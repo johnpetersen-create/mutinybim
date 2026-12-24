@@ -1098,7 +1098,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       } else if (step.type === "record_determination") {
         recordedInRun.add(step.determinationId);
       }
-      for (const id of directTouchedIdsOf(result) ?? result.changedIds) {
+      for (const id of directTouchedIdsOf(result)) {
         touched.add(id);
         const before = initialModel.elements[id];
         if (before && !GRAPH_RECORD_KINDS.has(before.kind)) {
@@ -1133,7 +1133,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
       // A last-resort fitting (an unvaned mitred elbow) the step made is a warning in the preview, never silent.
-      const lastResort = withPackSet(input.packs, () => lastResortFittingWords(priorElements, result.model.elements, directTouchedIdsOf(result) ?? result.changedIds));
+      const lastResort = withPackSet(input.packs, () => lastResortFittingWords(priorElements, result.model.elements, directTouchedIdsOf(result)));
       if (lastResort.length > 0) ctx.report(`Warning: step ${n} (${step.type}) made a last-resort fitting`, lastResort.join(" "));
     },
     parts: {

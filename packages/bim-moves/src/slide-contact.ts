@@ -1,19 +1,33 @@
 import type { Convex, P3 } from "@permitzip/bim-lint";
 
-const { min, max, hypot } = Math;
+const { abs, min, max, hypot } = Math;
 const INF = Number.POSITIVE_INFINITY;
+
+/** The gap (mm) that rounding alone can open between two faces in one plane. Turning a part
+ * moves each corner by a few units in the last place, so solids that touch can come out this
+ * far apart. It grows with the site coordinates and stays under a nanometre at 100 km. */
+export function slideRoundoff(solids: Iterable<Convex>, stroke: number): number {
+  let size = abs(stroke);
+  for (const s of solids) for (const p of s.points) size = max(size, abs(p.x), abs(p.y), abs(p.z));
+  return 16 * Number.EPSILON * size;
+}
 
 /** Closed distance interval (mm from the start) in which translating a solid touches
  * another convex solid. Fixed orientation only: the projection on each separating
  * axis moves linearly. Intersect those intervals, including contact at either end.
+ * A gap no wider than `slideRoundoff` counts as touching. All projections must touch
+ * at the same travel distance, even when one drifts by less than that allowance.
  * The caller supplies valid convex solids and a unit translation direction. */
 export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number): [number, number] | null {
   let lo = 0, hi = stroke;
+  // The same interval with the rounding allowance. Only its absence proves the solids stay apart.
+  let from = 0, to = stroke;
   const ap = a.points, bp = b.points;
   // Shift the common origin before projection (models can have large site coordinates).
   const origin = ap[0];
   if (!origin || !bp[0]) throw new RangeError("Slide contact requires two nonempty convex solids");
   const ox = origin.x, oy = origin.y, oz = origin.z;
+  const slack = slideRoundoff([a, b], stroke);
   const dx = d.x, dy = d.y, dz = d.z;
   const on = (nx: number, ny: number, nz: number): boolean => {
     const l = hypot(nx, ny, nz);
@@ -31,11 +45,19 @@ export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number
       bmin = min(bmin, val); bmax = max(bmax, val);
     }
     const v = dx * ax + dy * ay + dz * az;
-    if (v === 0) return amax >= bmin && bmax >= amin;
-    const u = (bmin - amax) / v, w = (bmax - amin) / v;
-    lo = max(lo, min(u, w));
-    hi = min(hi, max(u, w));
-    return lo <= hi;
+    if (v === 0) return amax + slack >= bmin && bmax + slack >= amin;
+    // Measure along the direction of motion. Widen before division so even a tiny
+    // nonzero speed can bound the contact interval without subtracting infinities.
+    const speed = abs(v);
+    const enter = v > 0 ? bmin - amax : amin - bmax;
+    const leave = v > 0 ? bmax - amin : amax - bmin;
+    const early = (enter - slack) / speed, late = (leave + slack) / speed;
+    const widen = speed * stroke <= slack || slack / speed > 1e-6;
+    lo = max(lo, widen ? early : enter / speed);
+    hi = min(hi, widen ? late : leave / speed);
+    from = max(from, early);
+    to = min(to, late);
+    return from <= to;
   };
   for (const n of a.normals) if (!on(n.x, n.y, n.z)) return null;
   for (const n of b.normals) if (!on(n.x, n.y, n.z)) return null;
@@ -44,5 +66,5 @@ export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number
       if (!on(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)) return null;
     }
   }
-  return [lo, hi];
+  return lo <= hi ? [lo, hi] : [from, to];
 }

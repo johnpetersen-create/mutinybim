@@ -1,4 +1,4 @@
-import { diagramNodes, drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
+import { diagramNodes, drainSystemKinds, elevationText, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { UnitSystem, DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
 import { edgeLengthText } from "./edge-text";
 import { classifyPlumbingDevice } from "./plumbing-topology";
@@ -35,14 +35,6 @@ const TICK_HALF_MM = 0.85;
 const TICK_OFFSET_MM = 1.1;
 
 const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
-
-function formatElevationFtIn(mm: number): string {
-  const neg = mm < -0.5;
-  const totalIn = Math.round(Math.abs(mm) / 25.4);
-  const ft = Math.floor(totalIn / 12);
-  const inc = totalIn % 12;
-  return `${neg ? "-" : ""}${ft}'-${inc}"`;
-}
 
 /** Right-handed 30° isometric projection for any viewing azimuth (`sw` default). Vertical Z always maps straight up. */
 export function projectIsometric(p: { readonly x: number; readonly y: number; readonly z: number }, azimuth: IsometricAzimuth = "sw"): Vec2 {
@@ -237,7 +229,7 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
     const sortedLevels = [...opts.levels].sort((a, b) => a.elevationMm - b.elevationMm);
     for (const lvl of sortedLevels) {
       const datumY = P({ x: refX, y: refY, z: lvl.elevationMm }).y;
-      const elevText = `${lvl.name.toUpperCase()} (${formatElevationFtIn(lvl.elevationMm)})`;
+      const elevText = `${lvl.name.toUpperCase()} (${elevationText(lvl.elevationMm)})`;
       items.push(
         { shape: "line", points: [round({ x: leftX, y: datumY }), round({ x: rightX, y: datumY })], weight: "thin", dashed: true, nodeId: "levels" },
         {

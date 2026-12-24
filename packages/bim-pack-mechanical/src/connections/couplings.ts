@@ -19,6 +19,7 @@ import {
   type ServiceLink,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { CONTROLS_LINK_ADAPTER } from "@permitzip/bim-pack-thermal";
 import { airflowText, airLinkFlow, isReturnAirStream, type LinkFlow } from "./air-link-flow";
 
 /**
@@ -700,13 +701,6 @@ function inferConnectorService(elements: Elements, elementId: ElementId, portId:
   if (!def) return null;
   return def.connectors.find((c) => c.id === portId)?.systemKind ?? null;
 }
-
-/**
- * The adapter of a control link fed from an air source (a rooftop unit's own controller to a space sensor or an
- * exhaust fan). `mechanical` from an air source is an airflow link, whose members need a duct connector; a signal
- * needs none. Its design is stored under `mechanical`, like every other mechanical link's.
- */
-export const CONTROLS_LINK_ADAPTER = "controls";
 
 /**
  * Extract mechanical logical & control links (`ServiceLink` with

@@ -3,6 +3,7 @@ import { normalizeLevelName } from "../../levels";
 import { loadPointPosition } from "../../load-points/model";
 import { pointInOutline } from "../../propose/perimeter";
 import { partToWorld } from "../../parts";
+import { readingKinds } from "../../elements/reads";
 import { elementsOfKind } from "../../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type Room, type Vec2 } from "../../types";
 
@@ -16,7 +17,8 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 const levelsByName = new WeakMap<Elements, ReadonlyMap<string, readonly Level[]>>();
 
-function levelIndex(elements: Elements): ReadonlyMap<string, readonly Level[]> {
+function levelIndex(model: Elements): ReadonlyMap<string, readonly Level[]> {
+  const elements = readingKinds(model, ["level"]);
   let index = levelsByName.get(elements);
   if (!index) {
     const map = new Map<string, Level[]>();
@@ -111,7 +113,8 @@ const floorKey = (elements: Elements, el: BimElement): string | null => {
 
 const roomsByFloor = new WeakMap<Elements, ReadonlyMap<string, readonly Room[]>>();
 
-function roomsOn(elements: Elements, key: string): readonly Room[] {
+function roomsOn(model: Elements, key: string): readonly Room[] {
+  const elements = readingKinds(model, ["room", "space", "level"]);
   let index = roomsByFloor.get(elements);
   if (!index) {
     const map = new Map<string, Room[]>();

@@ -17,6 +17,7 @@ import { activeLintRules } from "@permitzip/bim-lint";
 import { CALC_POINT, CODE_EDITION_POINT, DERIVED_ZONE_RULE_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PackSet, SERVICE_POINT, AGENT_TOOL_POINT, bindModelPacks, contribute, defineCalc, definePack, describePacks, runPackConformance, unbindModelPacks, withModelPacks, withPackSet, type RuleDef, type ServiceRow, type TradeAdapter } from "../src";
 import { FIRST_PARTY_ADDONS as FIRST_PARTY_PACKS } from "@permitzip/bim-first-party";
 import { ELECTRICAL_POINTS } from "@permitzip/bim-pack-electrical";
+import { THERMAL_POINTS } from "@permitzip/bim-pack-thermal";
 
 const zzAdapter: TradeAdapter = { trade: "mechanical", source: () => null, connectors: () => [], positionsNeeded: () => null, refusal: () => null, positionsRefusal: () => null };
 
@@ -111,7 +112,7 @@ describe("c5p conformance", () => {
   });
 
   it("the first-party packs pass", () => {
-    for (const p of FIRST_PARTY_PACKS) expect(runPackConformance(p, { points: ELECTRICAL_POINTS })).toEqual({ ok: true, problems: [] });
+    for (const p of FIRST_PARTY_PACKS) expect(runPackConformance(p, { points: [...ELECTRICAL_POINTS, ...THERMAL_POINTS] })).toEqual({ ok: true, problems: [] });
   });
 
   it("a broken pack fails, listing every problem", () => {

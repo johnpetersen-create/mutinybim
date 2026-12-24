@@ -1,0 +1,332 @@
+/** @jest-environment node */
+// SPDX-License-Identifier: Apache-2.0
+import {
+  bindWalkGame, DEFAULT_SETTINGS, stopShort, VIEW_WALK_GAME_FEATURE, WalkAisles, WalkGamePlay, walkGameSchema,
+  applyChangeset, asRevision, canonicalJson, commandSchema, planCommit, toDocumentRecord, withUpgradePolicy,
+  type BimElement, type ModelState, type WalkGame, type WalkGameEffect, type WalkGameObjective, type WalkGamePlayOptions, type WalkPlace,
+} from "../src";
+
+const at = (x: number, y = 0, z = 0) => ({ x, y, z });
+const feet = (role: string, x: number, y = 0, z = 0) => new Map([[role, at(x, y, z)]]);
+type Objective = WalkGameObjective;
+/** Places named for how far east they are. */
+const places = (...xs: number[]): Record<string, WalkPlace> => Object.fromEntries(xs.map((x) => [`x${x}`, { x, y: 0 }]));
+/** Parts whose ids are the game's own names for them. */
+const model = (...ids: string[]) => Object.fromEntries([["L1", { kind: "level", id: "L1", elevationMm: 0 }], ...ids.map((id) => [id, { kind: "part", id, levelId: "L1", position: { x: 0, y: 0 }, rotationDeg: 0 }])]) as unknown as Record<string, BimElement>;
+/** Parts that go wherever they are sent. */
+const obliging = { stateOf: () => null, readingOf: () => null, send: () => null };
+/** What `PartPlay` tells when someone uses a part. */
+const used = (play: WalkGamePlay, role: string, element: string, use: string, state?: string) => play.heard({ element, use, value: 0, ...(state !== undefined ? { state } : {}), cause: "used" }, role);
+function playOf(game: WalkGame, options: WalkGamePlayOptions = {}): WalkGamePlay {
+  const elements = model(...Object.keys(game.bindings.parts ?? {}));
+  return new WalkGamePlay(walkGameSchema.parse(game), bindWalkGame(game, elements), { parts: obliging, ...options });
+}
+
+/** A cook heats a pan and plates; a runner takes the plate out. */
+const dinner: WalkGame = {
+  version: 1, title: "Dinner",
+  bindings: { parts: { range: "range", plate: "plate" }, places: places(0, 2000, 2600, 3000, 4000, 9000) },
+  roles: [{ id: "cook", name: "Cook", start: "x0", speedMmPerSec: 1000 }, { id: "runner", name: "Runner", start: "x4000", speedMmPerSec: 2000 }],
+  items: [{ part: "plate", name: "Plate", at: "x3000" }],
+  objectives: [
+    { id: "heat", label: "Turn on the range", role: "cook", kind: "use", at: "x2600", part: "range", interaction: "knob", state: "On", points: 10 },
+    { id: "sear", label: "Sear", role: "cook", kind: "stay", at: "x2000", seconds: 5, points: 20, after: ["heat"] },
+    { id: "serve", label: "Take it out", role: "runner", kind: "bring", at: "x9000", part: "plate", heightMm: 750, points: 30, after: ["sear"] },
+  ],
+};
+const only = (objectives: Objective[], more: Partial<WalkGame> = {}): WalkGame =>
+  ({ version: 1, title: "Round", bindings: { places: places(0, 1000, 1200, 5000, 9000, 90_000) }, roles: [{ id: "me", name: "Me", start: "x0" }], objectives, ...more });
+const reach = (id: string, x: number, more: Partial<Extract<Objective, { kind: "reach" }>> = {}): Objective =>
+  ({ id, label: id, role: "me", kind: "reach", at: `x${x}`, ...more });
+const kinds = (effects: readonly WalkGameEffect[]) => effects.map((e) => e.type);
+const states = (play: WalkGamePlay) => Object.fromEntries(play.status().objectives.map((o) => [o.id, o.state]));
+
+describe("a saved game", () => {
+  it("is accepted whole, and refused in words where it can't be played", () => {
+    expect(walkGameSchema.parse(dinner)).toEqual(dinner);
+    const [heat, sear, serve] = dinner.objectives ?? [];
+    if (!heat || !sear || !serve) throw new Error("three objectives");
+    const cases: [Partial<WalkGame>, RegExp][] = [
+      [{ objectives: [heat, { ...sear, role: "host" }, serve] }, /no role "host"/],
+      [{ objectives: [{ ...heat, after: ["sear"] }, sear, serve] }, /earlier in the list/],
+      [{ objectives: [{ ...heat, after: ["heat"] }, sear, serve] }, /earlier in the list/],
+      [{ objectives: [heat, { ...sear, id: "heat" }, serve] }, /used twice/],
+      [{ items: [] }, /isn't one of the game's items/],
+      [{ roles: [...dinner.roles, { id: "host", name: "Host", start: "door" }] }, /"door" isn't in bindings.places/],
+      [{ objectives: [Object.assign({}, heat, { part: "oven" }), sear, serve] }, /"oven" isn't in bindings.parts/],
+      [{ bindings: { ...dinner.bindings, places: { ...dinner.bindings.places, odd: { level: "floor", x: 0, y: 0 } } } }, /"floor" isn't in bindings.levels/],
+      [{ rules: [{ id: "r", when: [{ kind: "counter", counter: "coins", atLeast: 1 }], do: [{ kind: "end" }] }] }, /no counter "coins"/],
+      [{ rules: [{ id: "r", when: [{ kind: "counter", counter: "score" }], do: [{ kind: "end" }] }] }, /atLeast, atMost or both/],
+      [{ rules: [{ id: "r", when: [{ kind: "begin" }], do: [{ kind: "count", counter: "score", by: 1, to: 2 }] }] }, /by or to/],
+      [{ objectives: [{ ...heat, latePoints: 5 }, sear, serve] }, /withinSeconds/],
+      [{ penalties: [{ id: "p", label: "P", points: 1, role: "guest", when: [{ kind: "enter", place: "x0" }] }] }, /no role "guest"/],
+      [{ bindings: { ...dinner.bindings, aisles: Array.from({ length: 4 }, (_, n) => ({ points: Array.from({ length: 25 }, (_, i) => at(i * 100, n)) })) } }, /at most 96 points/],
+    ];
+    for (const [patch, message] of cases) {
+      const parsed = walkGameSchema.safeParse({ ...dinner, ...patch });
+      expect(parsed.error?.issues.map((i) => i.message).join("\n")).toMatch(message);
+    }
+  });
+
+  it.each([
+    [{ version: 2 }], [{ title: " " }], [{ title: "x".repeat(65) }], [{ timeLimitSeconds: 0 }], [{ timeLimitSeconds: 7201 }],
+    [{ bindings: { places: places(Infinity) } }], [{ bindings: { places: places(...Array.from({ length: 129 }, (_, i) => i)) } }],
+    [{ objectives: [{ ...dinner.objectives?.[0], kind: "No Such Kind" }] }], [{ objectives: Array.from({ length: 65 }, (_, i) => ({ ...dinner.objectives?.[0], id: `o${i}` })) }],
+    [{ rules: Array.from({ length: 129 }, (_, i) => ({ id: `r${i}`, when: [{ kind: "begin" }], do: [{ kind: "end" }] })) }],
+    [{ rules: [{ id: "r", when: [{ kind: "begin" }], do: [{ kind: "sound", sound: "http://10.0.0.1/a.mp3" }] }] }],
+    [{ rules: [{ id: "r", when: [{ kind: "begin" }], do: [{ kind: "say", text: "x".repeat(201) }] }] }],
+    [{ newer: "x".repeat(200_000) }],
+  ])("stays bounded: %j", (patch) => {
+    expect(walkGameSchema.safeParse({ ...dinner, ...patch }).success).toBe(false);
+  });
+
+  it("keeps what a newer release wrote, and leaves it alone", () => {
+    const newer = {
+      ...dinner, weather: "snow",
+      objectives: [...(dinner.objectives ?? []), { id: "sing", label: "Sing", role: "cook", kind: "perform", song: "any" }],
+      rules: [{ id: "r", when: [{ kind: "acme.smoke", ppm: 5 }], if: [{ kind: "acme.night" }], do: [{ kind: "acme.sprinkle" }] }],
+    };
+    expect(walkGameSchema.parse(newer)).toEqual(newer);
+    const play = playOf(walkGameSchema.parse(newer));
+    for (let i = 0; i < 400; i++) play.step(0.05);
+    // Everything it knows is done, and the rest waits without stopping anything.
+    expect(states(play)).toEqual({ heat: "done", sear: "done", serve: "done", sing: "open" });
+    expect(play.status()).toMatchObject({ phase: "playing", rules: [{ id: "r", fired: 0, stopped: false }], objectives: [{}, {}, {}, { stuck: expect.stringMatching(/doesn't know/) }] });
+  });
+
+  it("goes to another project by filling in its names, and plays on without the ones left empty", () => {
+    const half = { ...dinner, bindings: { ...dinner.bindings, parts: { range: null, plate: "plate" }, places: { ...dinner.bindings.places, x2000: { level: "floor", x: 0, y: 0 } }, levels: { floor: "gone" } } };
+    const play = playOf(half);
+    for (let i = 0; i < 100; i++) play.step(0.1);
+    expect(play.status().missing).toEqual(['level "floor"', 'part "range"', 'place "x2000"']);
+    expect(play.status().objectives[0]).toMatchObject({ state: "open", stuck: expect.stringContaining('"range"') });
+    expect(play.playing()).toBe(true);
+  });
+});
+
+describe("a person playing", () => {
+  it("reaches a place with their feet, on its own storey, once", () => {
+    const play = playOf(only([reach("door", 1000, { points: 5 })], { bindings: { places: { x0: { x: 0, y: 0 }, x1000: { x: 1000, y: 0, radiusMm: 500 } } } }), { people: ["me"] });
+    expect(play.step(0.1, feet("me", 1000, 0, 3000))).toEqual([]);
+    expect(play.step(0.1, feet("me", 400))).toEqual([]);
+    expect(kinds(play.step(0.1, feet("me", 600)))).toEqual(["done", "finished"]);
+    expect(play.status()).toMatchObject({ phase: "complete", score: 5, elapsedSeconds: expect.closeTo(0.3) });
+    expect(play.step(1, feet("me", 600))).toEqual([]);
+  });
+
+  it("does ordered objectives one at a time, and free ones in any order", () => {
+    const list = [reach("a", 1000), reach("b", 5000), reach("c", 9000)];
+    const ordered = playOf(only(list, { ordered: true }), { people: ["me"] });
+    ordered.step(0.1, feet("me", 9000));
+    expect(states(ordered)).toEqual({ a: "open", b: "waiting", c: "waiting" });
+    ordered.step(0.1, feet("me", 1000));
+    expect(states(ordered)).toEqual({ a: "done", b: "open", c: "waiting" });
+    expect(ordered.marks("me")).toMatchObject([{ objectiveId: "b", at: at(5000), fetch: false }]);
+    const free = playOf(only(list), { people: ["me"] });
+    free.step(0.1, feet("me", 9000));
+    expect(states(free)).toEqual({ a: "open", b: "open", c: "done" });
+  });
+
+  it("uses a part into the state asked for, and isn't asked again for one already there", () => {
+    const ovens = { bindings: { parts: { oven: "oven" }, places: places(0, 9000) } };
+    const use = (id: string, state?: string, after?: string[]): Objective => ({ id, label: id, role: "me", kind: "use", at: "x0", part: "oven", interaction: "door", ...(state ? { state } : {}), ...(after ? { after } : {}) });
+    const play = playOf(only([use("open", "Open"), use("any"), reach("away", 9000, { after: ["open"] }), use("still-open", "Open", ["away"])], ovens), { people: ["me"], parts: { ...obliging, stateOf: () => "Open" } });
+    // Open from the start: done at once. One use then does one job.
+    expect(states(play)).toMatchObject({ open: "done", any: "open" });
+    used(play, "someone", "oven", "door", "Open");
+    used(play, "me", "fridge", "door", "Open");
+    expect(states(play)).toMatchObject({ any: "open" });
+    used(play, "me", "oven", "door", "Closed");
+    expect(states(play)).toMatchObject({ any: "done" });
+    play.step(0.1, feet("me", 9000));
+    expect(play.status().phase).toBe("complete");
+
+    const shut = playOf(only([use("open", "Open")], ovens), { people: ["me"], parts: { ...obliging, stateOf: () => "Closed" } });
+    used(shut, "me", "oven", "door", "Closed");
+    expect(shut.playing()).toBe(true);
+    used(shut, "me", "oven", "door", "Open");
+    expect(shut.playing()).toBe(false);
+  });
+
+  it("carries one thing at a time and sets it in place, or wherever they stand", () => {
+    const play = playOf(only([{ id: "serve", label: "Serve", role: "me", kind: "bring", part: "plate", at: "x9000", heightMm: 750 }],
+      { bindings: { parts: { plate: "plate", cup: "cup" }, places: places(0, 1000, 1200, 9000) }, items: [{ part: "plate", name: "Plate", at: "x1000" }, { part: "cup", name: "Cup", at: "x1200" }] }), { people: ["me"] });
+    expect(play.pickUp("me")).toBe(false);
+    play.step(0.1, feet("me", 0));
+    expect(play.reachable("me")).toEqual({ partId: "plate", name: "Plate" });
+    expect(play.pickUp("me")).toBe(true);
+    expect(play.pickUp("me")).toBe(false);
+    expect(play.itemAt("plate")).toBeNull();
+    expect(play.status().carrying).toEqual({ me: "Plate" });
+    expect(play.step(0.1, feet("me", 2500))).toEqual([{ type: "pick", role: "me", partId: "plate" }]);
+    play.putDown("me");
+    expect(play.step(0.1, feet("me", 2500))).toEqual([{ type: "drop", role: "me", partId: "plate", at: at(2500) }]);
+    expect(play.playing()).toBe(true);
+    play.pickUp("me");
+    play.step(0.1, feet("me", 8500));
+    play.putDown("me");
+    expect(play.status().phase).toBe("complete");
+    expect(play.step(0.1)).toMatchObject([{ type: "drop", at: at(9000, 0, 750) }, { type: "done" }, { type: "finished" }]);
+    expect(play.itemAt("plate")).toEqual(at(9000));
+  });
+
+  it("counts time in a place, and keeps it while they step out", () => {
+    const play = playOf(only([{ id: "mix", label: "Mix", role: "me", kind: "stay", at: "x0", seconds: 2 }]), { people: ["me"] });
+    play.step(1, feet("me", 0));
+    play.step(5, feet("me", 9000));
+    expect(play.status().objectives[0]).toMatchObject({ state: "open", progress: 0.5 });
+    play.step(1, feet("me", 0));
+    expect(play.status()).toMatchObject({ phase: "complete", roles: [{ workingSeconds: 2, walkedMm: 0 }] });
+  });
+
+  it("takes points for entering a place once each time, for a wrong use, and for being late", () => {
+    const play = playOf(only([reach("end", 9000, { points: 10, withinSeconds: 1, latePoints: 4 })], { penalties: [
+      { id: "line", label: "Crossed the hot line", points: 3, when: [{ kind: "enter", place: "x5000" }] },
+      { id: "alarm", label: "Pulled the alarm", points: 50, when: [{ kind: "used", part: "alarm", interaction: "pull" }] },
+    ], bindings: { parts: { alarm: "alarm" }, places: places(0, 5000, 9000) } }), { people: ["me"] });
+    for (const x of [5000, 5100, 5000, 0, 5000]) play.step(0.5, feet("me", x));
+    used(play, "me", "alarm", "pull");
+    expect(play.status()).toMatchObject({ score: -56, penalties: [{ times: 2 }, { times: 1 }] });
+    play.step(0.5, feet("me", 9000));
+    expect(play.status()).toMatchObject({ score: -50, objectives: [{ late: true }] });
+  });
+
+  it("stops at the time limit, and pays for seconds left", () => {
+    const game = only([reach("end", 9000, { points: 10 })], { timeLimitSeconds: 10, pointsPerSecondLeft: 2 });
+    const slow = playOf(game, { people: ["me"] });
+    expect(slow.step(60, feet("me", 0))).toEqual([{ type: "finished", phase: "time_up" }]);
+    expect(slow.status()).toMatchObject({ phase: "time_up", score: 0, secondsLeft: 0, elapsedSeconds: 10 });
+    slow.step(1, feet("me", 9000));
+    expect(slow.status().score).toBe(0);
+    const quick = playOf(game, { people: ["me"] });
+    quick.step(3.5, feet("me", 9000));
+    expect(quick.status()).toMatchObject({ phase: "complete", score: 10 + 6 * 2 });
+  });
+
+  it("measures walking, but not a jump to another place", () => {
+    const play = playOf(only([reach("end", 90_000)]), { people: ["me"] });
+    for (const x of [0, 500, 1000, 1000, 60_000, 60_500]) play.step(0.5, feet("me", x));
+    expect(play.status().roles[0]).toMatchObject({ npc: false, walkedMm: 1500, walkingSeconds: 1.5 });
+  });
+});
+
+describe("NPCs", () => {
+  it("play a whole game by themselves, and say what it cost each of them", () => {
+    const play = playOf(dinner);
+    const effects: WalkGameEffect[] = [];
+    for (let i = 0; i < 400 && play.playing(); i++) effects.push(...play.step(0.05));
+    expect(effects.filter((e) => e.type !== "done")).toEqual([
+      { type: "pick", role: "runner", partId: "plate" },
+      { type: "drop", role: "runner", partId: "plate", at: at(9000, 0, 750) },
+      { type: "finished", phase: "complete" },
+    ]);
+    const { score, elapsedSeconds, roles } = play.status();
+    // The cook stops 600 short of the range, 2 m off, and is already where the searing is. The runner fetches from 600 off, then 5.4 m more.
+    expect(score).toBe(60);
+    expect(roles).toMatchObject([
+      { id: "cook", npc: true, walkedMm: expect.closeTo(2000), walkingSeconds: expect.closeTo(2), workingSeconds: expect.closeTo(5), done: 2 },
+      { id: "runner", walkedMm: expect.closeTo(400 + 4800), done: 1 },
+    ]);
+    expect(roles[1]?.waitingSeconds).toBeCloseTo(7);
+    expect(elapsedSeconds).toBeCloseTo(7 + 2.6);
+  });
+
+  it("give the same answer whatever the frame rate, every time", () => {
+    const run = (step: number) => {
+      const play = playOf(dinner);
+      while (play.playing()) play.step(step);
+      return play.status();
+    };
+    const [fast, slow] = [run(0.1), run(1 / 20)];
+    expect(fast.phase).toBe("complete");
+    expect(fast.elapsedSeconds).toBeCloseTo(slow.elapsedSeconds);
+    expect(fast.roles[1]?.walkedMm).toBeCloseTo(slow.roles[1]?.walkedMm ?? 0, 3);
+    expect(run(0.1)).toEqual(fast);
+  });
+
+  it("wait for the person who took the other role, and fetch a thing from where that person left it", () => {
+    const play = playOf(dinner, { people: ["cook"] });
+    expect(play.npc("cook")).toBeNull();
+    play.step(1, feet("cook", 2600));
+    play.pickUp("cook");
+    used(play, "cook", "range", "knob", "On");
+    play.step(5, feet("cook", 2000));
+    expect(states(play)).toMatchObject({ sear: "done", serve: "open" });
+    // The cook still holds the plate.
+    play.step(3, feet("cook", 2000));
+    expect(play.npc("runner")).toMatchObject({ at: at(4000), carrying: null });
+    play.putDown("cook");
+    play.step(1, feet("cook", 2000));
+    expect(play.npc("runner")).toMatchObject({ at: at(2600 + 600), carrying: "plate" });
+    while (play.playing()) play.step(0.1, feet("cook", 2000));
+    expect(play.status().phase).toBe("complete");
+  });
+
+  it("walk the aisles, joined where they cross, and stop at a counter", () => {
+    const aisles = new WalkAisles([[at(0), at(10_000)], [at(6000, -4000), at(6000, 4000)], [at(0, 0, 3000), at(9000, 0, 3000)]]);
+    expect(aisles.route(at(1000, 200), at(6300, 3500))).toEqual([at(1000), at(6000), at(6000, 3500), at(6300, 3500)]);
+    // Close by, or on a storey with no way down: straight there.
+    expect(aisles.route(at(1000, 900), at(1500, 900))).toEqual([at(1500, 900)]);
+    expect(aisles.route(at(1000), at(6000, 0, 3000))).toEqual([at(6000, 0, 3000)]);
+    // A pass between two aisles is reached from whichever side is the shorter walk, though the other is nearer it.
+    const pass = new WalkAisles([[at(0), at(9000)], [at(0, 2000), at(9000, 2000)], [at(0), at(0, 2000)]]);
+    expect(pass.route(at(8000), at(5000, 1100)).at(-2)).toEqual(at(5000));
+    expect(pass.route(at(8000, 2000), at(5000, 900)).at(-2)).toEqual(at(5000, 2000));
+    // But nobody cuts a corner to save a step.
+    expect(pass.route(at(4000), at(200, 1000))).toEqual([at(4000), at(0), at(0, 1000), at(200, 1000)]);
+    expect(new WalkAisles([]).route(at(0), at(5))).toEqual([at(5)]);
+    expect(stopShort(at(0), [at(1000), at(1000, 200)], 600)).toEqual([at(600)]);
+    expect(stopShort(at(0), [at(100)], 600)).toEqual([]);
+  });
+
+  it("joins the worst aisles a game can save without holding up a frame", () => {
+    const zig = (n: number, turn: (i: number) => ReturnType<typeof at>) => Array.from({ length: n }, (_, i) => turn(i));
+    const lines = [zig(32, (i) => at(i * 100, i % 2 ? 9000 : 0)), zig(32, (i) => at(i % 2 ? 9000 : 0, i * 100)), zig(32, (i) => at(i % 2 ? 9000 : 0, 5000 + i * 90))];
+    const started = performance.now();
+    const route = new WalkAisles(lines).route(at(0), at(3000, 8000));
+    expect(route.length).toBeGreaterThan(2);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("on a view", () => {
+  const create = { type: "create_3d_view", viewId: "v", name: "Kitchen" };
+  const initial: ModelState = { modelId: "game", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  function save(head: ModelState, command: unknown, supports = true) {
+    const decision = withUpgradePolicy((f) => supports && f === VIEW_WALK_GAME_FEATURE, () => planCommit(head, [], {
+      actor: { id: "a", name: "Avery", kind: "human" }, idempotencyKey: `game-${head.revision}`, baseRevision: head.revision, command: commandSchema.parse(command),
+    }, () => "2026-12-23T10:00:00.000Z"));
+    if (!decision.ok) throw new Error(decision.error.message);
+    expect(canonicalJson(applyChangeset(head, decision.changeset))).toBe(canonicalJson(decision.model));
+    return decision.model;
+  }
+  function view(model: ModelState, id = "v") {
+    const v = model.elements[id];
+    if (v?.kind !== "view") throw new Error("Missing view");
+    return v;
+  }
+  const set = (walkGame: unknown, viewId = "v") => ({ type: "set_view_properties", viewId, props: { walkGame } });
+
+  it("is saved, kept through other edits, copied, cleared and undone, and only where peers can store it", () => {
+    const made = save(initial, create, false);
+    expect(() => save(made, set(dinner), false)).toThrow(/walk game/);
+    const saved = save(made, set(dinner));
+    expect(view(saved).props?.walkGame).toEqual(dinner);
+    const renamed = save(saved, { type: "rename_view", viewId: "v", name: "Line" }, false);
+    expect(view(renamed).props?.walkGame).toEqual(dinner);
+    const copy = { type: "duplicate_view", viewId: "v", newViewId: "copy" };
+    expect(() => save(renamed, copy, false)).toThrow(/walk game/);
+    expect(view(save(renamed, copy), "copy").props?.walkGame).toEqual(dinner);
+    const cleared = save(renamed, set(null), false);
+    expect(view(cleared).props?.walkGame).toBeUndefined();
+    const undo = { type: "restore_document_elements", items: [{ elementId: "v", expectedVersion: view(cleared).version, before: toDocumentRecord(view(renamed)) }] };
+    expect(() => save(cleared, undo, false)).toThrow(/walk game/);
+    expect(view(save(cleared, undo)).props?.walkGame).toEqual(dinner);
+  });
+
+  it("is refused on a plan, and when it is wrong", () => {
+    const plan = save(initial, { type: "create_view", viewId: "v", name: "Plan", viewType: "detail" });
+    expect(() => save(plan, set(dinner))).toThrow(/3D view/);
+    expect(commandSchema.safeParse(set({ ...dinner, items: [] })).success).toBe(false);
+  });
+});

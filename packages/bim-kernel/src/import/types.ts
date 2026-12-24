@@ -37,6 +37,8 @@ export interface ImportExtrusion {
   readonly polygonalVoid?: true;
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
   readonly holes?: readonly (readonly ImportPoint[])[];
+  /** Set when the profile has a hole that couldn't be read (a curve, or a line that isn't closed), so `base` alone overstates it. */
+  readonly holesUnread?: true;
   /**
    * Set when `base` is only the profile's outer bound, not its true outline: a hollow section's outside edge, a
    * rounded rectangle with its corners squared, or a rolled shape (I, L, T, U, C, Z) as the box around it. Only suitable
@@ -216,6 +218,12 @@ export interface ImportPort {
    * unit (the reader converts). A rule keeps the ones the connector schema takes. Absent or null: the file gives none.
    */
   readonly rated?: Readonly<Record<string, number>> | null;
+  /**
+   * True when `rated.flow` at a pipe port is a volume rate the file gives (gallons per minute), not a load in the unit
+   * its system counts. A system whose flow counts in a non-volumetric unit can't take it as its flow, so a rule leaves
+   * it off rather than misread a volume rate in another unit (#1315).
+   */
+  readonly flowIsRate?: boolean;
   /** Public connector inputs mapped by the reader, keyed exactly as in the connector schema. */
   readonly values?: Readonly<Record<string, ParamValue>>;
 }
@@ -361,6 +369,13 @@ export interface ImportProduct {
   readonly keptSets?: readonly IfcKeptSet[];
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
+  /**
+   * For a product the file has opening toward its own +y axis (an IFC door), `enumAttributes` as seen from its other
+   * side: left and right change places. Absent: the way the product faces says nothing about it.
+   */
+  readonly turnedEnumAttributes?: ImportProduct["enumAttributes"];
+  /** The file says it stands facing the way it opens (this exporter does, for a door). Absent: it doesn't say, as in files from before. */
+  readonly opensTowardY?: boolean;
   /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */
   readonly measuredAttributes?: Readonly<Record<string, Measure>>;
   /** Other complete readings of the same source attributes, also in canonical SI. Compare each as a unit. */
@@ -462,6 +477,11 @@ export interface ImportStorey {
   readonly name: string;
   /** Floor elevation in the host frame, mm. */
   readonly elevationMm: number;
+  /**
+   * The height the file states for the floor (`Elevation`), mm, and how far above it (below: negative) the file's own
+   * placement puts the floor, before the linked model is moved. Absent: the file states none that can be read.
+   */
+  readonly stated?: { readonly elevationMm: number; readonly offsetMm: number };
 }
 
 /**

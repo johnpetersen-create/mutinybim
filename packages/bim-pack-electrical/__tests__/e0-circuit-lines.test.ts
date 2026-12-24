@@ -9,9 +9,9 @@
  * corner per line against what is already drawn, step a parallel run beside
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
-import { builtinPartType, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
-import { circuitJoinNear, circuitJoinsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
-import { Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+import { builtinPartType, drawPartSymbol, type PartLabelBox, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { circuitGraphicsSchema, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
+import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const SCALE = 48;
 /** Runs closer than this side by side (paper mm) read as one line on the print. */
@@ -87,6 +87,45 @@ function lRoom(): Building {
 }
 
 describe("square circuit lines never stack or retrace", () => {
+  it("turns between perpendicular wall stubs without doubling back through either receptacle", () => withUpgradePolicy(() => true, () => {
+    const b = new Building();
+    b.ok({ type: "add_architecture", levelId: "lvl-1", openings: [], rooms: [], casework: [], walls: [
+      { wallId: "west", start: { x: -75, y: -625 }, end: { x: -75, y: 2000 }, thicknessMm: 150, heightMm: 3000 },
+      { wallId: "north", start: { x: -2000, y: -625 }, end: { x: -75, y: -625 }, thicknessMm: 150, heightMm: 3000 },
+    ] });
+    b.place("p", "panel208", { panel_name: "P" }, "P", { x: 3000, y: 0 });
+    b.ok({
+      type: "place_part", partId: "a", typeId: "round", levelId: "lvl-1", position: { x: 0, y: 0 }, rotationDeg: 270,
+      partType: { ...TYPES.receptacle, symbol: [{ kind: "circle", center: [0, 0], radius: 70 }] },
+      host: { kind: "wall_face", elementId: "west", side: -1, stationMm: 625 },
+    });
+    b.ok({
+      type: "place_part", partId: "b", typeId: "round", levelId: "lvl-1", position: { x: -600, y: -700 }, rotationDeg: 180,
+      host: { kind: "wall_face", elementId: "north", side: -1, stationMm: 1400 },
+    });
+    b.ok({ type: "create_service_link", linkId: "c", sourceId: "p", positions: [1], members: [{ elementId: "a" }, { elementId: "b" }] });
+    plan(b, { style: "chamfered", homeRuns: false });
+    const v = view(b.head);
+    const shown = shownParts(b.head);
+    const graphics = deriveCircuitGraphics(b.head, v, shown, 60);
+    const path = graphics[0]!.paths[0]!;
+    expect(path[0]!.x).toBeCloseTo(70);
+    expect(path.at(-1)!.y).toBeCloseTo(-770);
+    expect(stacked(graphics)).toEqual([]);
+    // The automatic turn stays outside both wall faces. Printing and picking agree.
+    expect(path.every(p => p.x > 0 || p.y < -700)).toBe(true);
+    const paper = ({ x, y }: Vec2) => ({ x: x / 60, y: y / 60 });
+    const [join] = circuitJoinsOnPaper(b.head, v, shown, 60, paper);
+    expect(join?.points).toEqual(layoutCircuitGraphics(graphics, paper)[0]!.lines[0]);
+
+    // Explicitly pinned vertices still win, even if the author chose the other turn.
+    const pins = [{ x: 250, y: 0 }, { x: -600, y: 0 }, { x: -600, y: -950 }];
+    const hints = { c: { waypoints: { "a|b": pins } } };
+    const pinned = { ...v, props: { ...v.props, circuitGraphics: { ...v.props?.circuitGraphics, hints } } };
+    const manual = deriveCircuitGraphics(b.head, pinned, shown, 60)[0]!.paths[0]!;
+    expect(manual).toEqual(expect.arrayContaining([pins[0], pins[2]]));
+  }));
+
   it("five receptacles in an L-shaped room: no two runs on top of each other", () => {
     const b = lRoom();
     plan(b, { style: "orthogonal" });
@@ -188,7 +227,7 @@ describe("the home-run tag keeps clear of the panel's own text", () => {
 });
 
 describe("power and switched lighting on the same plan", () => {
-  function row() {
+  function row(withSwitches = false) {
     const b = new Building();
     b.place("panel", "panel480", { panel_name: "H1" }, "H1", { x: -5000, y: 0 });
     for (const [id, typeId, x] of [
@@ -201,10 +240,121 @@ describe("power and switched lighting on the same plan", () => {
       if (!partType) throw new Error(typeId);
       b.ok({ type: "place_part", partId: id, typeId, ...(b.head.elements[typeId] ? {} : { partType }), levelId: "lvl-1", position: { x, y: 0 }, values: { switch_leg: "a" } });
     }
-    b.ok({ type: "create_service_link", linkId: "power", sourceId: "panel", positions: [1], members: ["f1", "f2", "f3"].map(elementId => ({ elementId })) });
+    const members = ["f1", "f2", "f3"];
+    if (withSwitches) {
+      b.ok({ type: "set_parameters", id: "sw", scope: "type", values: { voltage: 277 } });
+      b.ok({ type: "place_part", partId: "sw2", typeId: "builtin:switch-dimmer@1", levelId: "lvl-1", position: { x: 6000, y: 0 }, values: { switch_leg: "b" } });
+      b.ok({ type: "set_parameters", id: "f3", scope: "instance", values: { switch_leg: "b" } });
+      members.push("sw", "sw2");
+    }
+    b.ok({ type: "create_service_link", linkId: "power", sourceId: "panel", positions: [1], members: members.map(elementId => ({ elementId })) });
     plan(b, {});
     return b.head;
   }
+
+  it.each(["arcs", "orthogonal", "chamfered"] as const)("joins powered switches with %s and reaches each light by its leg alone", style => {
+    const m = row(true);
+    const shown = shownParts(m);
+    const v = { ...view(m), props: { ...view(m).props, circuitGraphics: { style } } };
+    const branches = deriveCircuitGraphics(m, v, shown, SCALE);
+    expect(branches[0]?.joins).toEqual([["sw", "sw2"]]);
+    expect(branches[0]?.homeRun?.memberId).toBe("sw");
+    expect(branches.slice(1).map(g => g.joins)).toEqual([[["sw", "f1"], ["f1", "f2"]], [["sw2", "f3"]]]);
+    const picked = circuitJoinsOnPaper(m, v, shown, SCALE, p => p);
+    expect(picked.filter(j => j.linkId === "power").map(j => [j.a, j.b])).toEqual([["sw", "sw2"]]);
+    expect(m.elements.power).toMatchObject({ members: expect.arrayContaining(["sw", "sw2", "f1", "f2", "f3"].map(elementId => expect.objectContaining({ elementId }))) });
+  });
+
+  it("keeps reused letters on their own branches, including multi-way controls", () => {
+    const b = new Building();
+    b.place("panel", "panel480", { panel_name: "H1" }, "H1", { x: -5000, y: 0 });
+    for (const [id, typeId, x] of [
+      ["s1", "builtin:switch-three-way@1", -2000],
+      ["s2", "builtin:switch-three-way@1", 2000],
+      ["s3", "builtin:switch-dimmer@1", 4000],
+      ["lamp1", "builtin:downlight-6-led@1", -1200],
+      ["lamp2", "builtin:downlight-6-led@1", 6000],
+    ] as const) {
+      const partType = builtinPartType(typeId)?.definition;
+      if (!partType) throw new Error(typeId);
+      b.ok({ type: "place_part", partId: id, typeId, ...(b.head.elements[typeId] ? {} : { partType }), levelId: "lvl-1", position: { x, y: 0 }, values: { switch_leg: "a" } });
+    }
+    for (const id of ["s1", "s3"]) b.ok({ type: "set_parameters", id, scope: "type", values: { voltage: 277 } });
+    b.ok({ type: "create_service_link", linkId: "first", sourceId: "panel", positions: [1], members: ["s1", "s2", "lamp1"].map(elementId => ({ elementId })) });
+    b.ok({ type: "create_service_link", linkId: "second", sourceId: "panel", positions: [3], members: ["s3", "lamp2"].map(elementId => ({ elementId })) });
+    plan(b, {});
+    const m = b.head;
+    const shown = shownParts(m);
+    const render = (showCircuits: boolean) => deriveCircuitGraphics(m, {
+      ...view(m), props: { ...view(m).props, circuitGraphics: { showCircuits } },
+    }, shown, SCALE);
+    for (const power of [true, false]) {
+      const legs = render(power).filter(g => g.kind === "switch_leg");
+      expect(legs.map(g => g.joins)).toEqual([[["s1", "s2"], ["s1", "lamp1"]], [["s3", "lamp2"]]]);
+      expect(legs.map(g => g.multiController)).toEqual([true, false]);
+      expect(legs.flatMap(g => g.numbers.map(n => n.text))).toEqual(Array(5).fill("a"));
+      expect(new Set(legs.map(g => g.key)).size).toBe(2);
+    }
+    expect(render(true).filter(g => g.kind === "circuit").flatMap(g => g.joins)).toEqual([["s1", "s2"]]);
+    shown.delete("s3");
+    expect(render(true).filter(g => g.kind === "switch_leg").flatMap(g => g.joins)).toEqual([["s1", "s2"], ["s1", "lamp1"]]);
+    expect(render(true).find(g => g.linkId === "second")?.homeRun?.memberId).toBe("lamp2");
+    // Cropping out the matching lamp and the other switch must not create
+    // a control connection between the two remaining, unrelated branches.
+    shown.delete("lamp1");
+    for (const id of ["s1", "s2"]) {
+      const control = shown.get(id);
+      if (!control) throw new Error(id);
+      shown.set(id, { ...control, values: { ...control.values, control_type: "0-10v" } });
+    }
+    expect(render(false).filter(g => g.kind === "switch_leg")).toEqual([]);
+  });
+
+  it("preserves other loads, power-only views, number tags and a manually pinned home run", () => {
+    const m = row(true);
+    const shown = shownParts(m);
+    const v = view(m);
+    const branch = (circuitGraphics: CircuitGraphicsProps) => deriveCircuitGraphics(m, { ...v, props: { ...v.props, circuitGraphics } }, shown, SCALE)[0]!;
+    expect(branch({ showSwitchedFixturePower: true }).joins).toHaveLength(4);
+    expect(branch({ switchLegs: false }).joins).toHaveLength(4);
+    expect(branch({ style: "numbers" }).numbers).toHaveLength(5);
+    const pinned = branch({ hints: { power: { homeRun: { memberId: "f2", tipOffset: { x: 0, y: 900 } } } } });
+    expect(pinned.homeRun).toMatchObject({ memberId: "f2", tip: { x: 2000, y: 900 } });
+    expect(pinned.joins).toEqual([["sw", "sw2"]]);
+    shown.delete("sw");
+    expect(new Set(branch({}).joins.flat())).toEqual(new Set(["f1", "f2", "sw2"]));
+    expect(branch({}).homeRun?.memberId).toBe("sw2");
+    const f3 = shown.get("f3")!;
+    shown.set("f3", { ...f3, values: { ...f3.values, emergency_mode: "unswitched" } });
+    expect(branch({}).joins.flat()).toContain("f3");
+  });
+
+  it("shows home runs independently of both power lines and circuit numbers", () => {
+    const m = row(true);
+    const v = view(m);
+    const graphics = (settings: CircuitGraphicsProps) => deriveCircuitGraphics(m, {
+      ...v, props: { ...v.props, circuitGraphics: { showCircuits: false, ...settings } },
+    }, shownParts(m), SCALE);
+    for (const style of ["arcs", "numbers"] as const) {
+      const [branch, ...legs] = graphics({ style, homeRuns: true });
+      expect(branch).toMatchObject({ kind: "circuit", joins: [], paths: [], numbers: [], homeRun: { label: "H1-1" } });
+      expect(legs.map(g => g.kind)).toEqual(["switch_leg", "switch_leg"]);
+      expect(graphics({ style, homeRuns: false }).map(g => g.kind)).toEqual(["switch_leg", "switch_leg"]);
+      expect(graphics({ style }).map(g => g.kind)).toEqual(["switch_leg", "switch_leg"]);
+    }
+    expect(graphics({ style: "off", homeRuns: true })).toEqual([]);
+  });
+
+  it("requires a boolean and compatible peers before writing the switched fixture option", () => {
+    const b = lRoom();
+    plan(b, {});
+    const circuitGraphics = { showSwitchedFixturePower: true };
+    expect(circuitGraphicsSchema.safeParse({ showSwitchedFixturePower: "true" }).success).toBe(false);
+    const edit = { type: "set_view_properties", viewId: "v-e1", props: { circuitGraphics } } as const;
+    expect(withUpgradePolicy(() => false, () => b.refused(edit))).toMatch(/older/);
+    withUpgradePolicy(() => true, () => b.ok(edit));
+    expect(view(b.head).props?.circuitGraphics).toEqual(circuitGraphics);
+  });
 
   it("prints and picks the solid and dashed arcs independently at both drawing scales", () => {
     const m = row();
@@ -228,6 +378,15 @@ describe("power and switched lighting on the same plan", () => {
     }
   });
 
+  it("picks a label saved by leg letter on a single controller", () => {
+    const m = row();
+    const v = view(m);
+    const hints = { "switch:a": { memberLabelOffsets: { f1: { x: 280, y: 75 } } } };
+    const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+    const labels = circuitSwitchLegLabelsOnPaper(m, edited, shownParts(m), SCALE, p => p);
+    expect(labels.find(l => l.memberId === "f1")).toMatchObject({ custom: true, hintKey: "switch:a", atPaper: { x: 280, y: 75 } });
+  });
+
   it("leaves manual bends, reversed arcs and switch-only drawings alone", () => {
     const m = row();
     const v = view(m);
@@ -240,5 +399,102 @@ describe("power and switched lighting on the same plan", () => {
     expect(leg({ hints: pinned })).toEqual(leg({ hints: pinned, showCircuits: false }));
     const flipped = { "switch:sw": { flipArc: { "f1|f2": true } } };
     expect(leg({ hints: flipped })).toEqual(leg({ hints: flipped, showCircuits: false }));
+  });
+});
+
+describe("lighting controls on a shared leg", () => {
+  function lightingPlan(withBranch = false) {
+    const b = new Building();
+    const sensor = builtinPartType("builtin:occupancy-sensor-ceiling@1")!.definition;
+    const lamp = builtinPartType("builtin:downlight-6-led@1")!.definition;
+    const dimmer = builtinPartType("builtin:switch-dimmer@1")!.definition;
+    // The first controller by ID is in the middle. Two loads sit near opposite ends.
+    for (const [id, x] of [["z", 0], ["a", 4000], ["b", 8000]] as const) {
+      const control = id === "a" && withBranch ? { typeId: "dimmer", partType: dimmer } : { typeId: "sensor", ...(id === "z" ? { partType: sensor } : {}) };
+      b.ok({ type: "place_part", partId: id, ...control, levelId: "lvl-1", position: { x, y: 0 }, values: { switch_leg: "g2" } });
+    }
+    const fixtures: [string, number, number][] = [["left", 0, 1200], ["right", 8000, 1200]];
+    if (withBranch) fixtures.push(["middle", 4000, 1200], ["l2", 0, 3400], ["m2", 4000, 3400], ["r2", 8000, 3400]);
+    for (const [id, x, y] of fixtures) {
+      b.ok({ type: "place_part", partId: id, typeId: "lamp", ...(id === "left" ? { partType: {
+        ...lamp, symbol: [...lamp.symbol, { kind: "text", at: [1.5, 0], anchor: "start", text: "L.2", heightMm: 2, units: "paper" }],
+      } } : {}), levelId: "lvl-1", position: { x, y }, values: { "electrical.switch_leg": "g2" } });
+    }
+    if (withBranch) {
+      b.place("panel", "panel480", { panel_name: "H1" }, "H1", { x: -5000, y: 1200 });
+      b.ok({ type: "create_service_link", linkId: "power", sourceId: "panel", positions: [1], members: fixtures.map(([elementId]) => ({ elementId })) });
+    }
+    plan(b, {});
+    return b.head;
+  }
+
+  it("chains travelers by location and starts each load cluster at its nearest controller", () => {
+    const m = lightingPlan();
+    const v = view(m);
+    for (const style of ["arcs", "orthogonal", "chamfered"] as const) {
+      const [leg] = deriveCircuitGraphics(m, { ...v, props: { ...v.props, circuitGraphics: { style } } }, shownParts(m), SCALE);
+      expect(leg?.joins).toEqual([["z", "a"], ["a", "b"], ["z", "left"], ["b", "right"]]);
+    }
+  });
+
+  it("keeps the chamfered control branches clear of the solid supply to the same six fixtures", () => {
+    const m = lightingPlan(true);
+    const v = view(m);
+    const graphics = deriveCircuitGraphics(m, { ...v, props: { ...v.props, circuitGraphics: { style: "chamfered", homeRuns: false } } }, shownParts(m), SCALE);
+    expect(graphics.map(g => g.kind)).toEqual(["circuit", "switch_leg"]);
+    expect(graphics[1]?.joins).toHaveLength(8);
+    expect(stacked(graphics)).toEqual([]);
+    expect(graphics[1]?.joins).toEqual(expect.arrayContaining([["z", "left"], ["b", "right"], ["a", "middle"]]));
+  });
+
+  it("keeps an edited span between loads and an explicit label offset", () => {
+    const m = lightingPlan();
+    const v = view(m);
+    const bend = { x: 4000, y: 2500 };
+    const offset = { x: -500, y: 400 };
+    const hints = { "switch:g2": { bends: { "left|right": bend }, flipArc: { "b|z": true }, memberLabelOffsets: { left: offset } } };
+    const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+    const joins = circuitJoinsOnPaper(m, edited, shownParts(m), SCALE, p => p);
+    expect(joins.find(j => j.waypointsModel.length)?.waypointsModel).toEqual([bend]);
+    expect(joins.find(j => j.flipped)).toMatchObject({ a: "b", b: "z" });
+    expect(joins).toHaveLength(4);
+    const labels = circuitSwitchLegLabelsOnPaper(m, edited, shownParts(m), SCALE, p => p);
+    expect(labels.find(l => l.memberId === "left")).toMatchObject({ custom: true, atPaper: { x: -500, y: 1600 } });
+  });
+
+  it("keeps an edited load span when only one controller remains visible", () => {
+    const m = lightingPlan();
+    const v = view(m);
+    const bend = { x: 4000, y: 2500 };
+    const hints = { "switch:g2": { bends: { "left|right": bend } } };
+    const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+    const shown = shownParts(m);
+    shown.delete("z");
+    shown.delete("b");
+    // The middle sensor is closer to both lights than they are to each other.
+    const joins = circuitJoinsOnPaper(m, edited, shown, SCALE, p => p);
+    expect(joins).toHaveLength(2);
+    expect(joins.find(j => j.waypointsModel.length)).toMatchObject({ linkId: "switch:g2", waypointsModel: [bend] });
+  });
+
+  it("prints and picks the letter clear of embedded fixture and sensor text at both scales", () => {
+    const m = lightingPlan();
+    const shown = shownParts(m);
+    for (const scale of [48, 96]) {
+      const toPaper = ({ x, y }: Vec2) => ({ x: x / scale, y: -y / scale });
+      const labels = circuitSwitchLegLabelsOnPaper(m, view(m), shown, scale, toPaper);
+      const prims: Primitive[] = [];
+      drawCircuitGraphics({ toPaper, scale, window: { min: { x: -50, y: -100 }, max: { x: 230, y: 100 } }, prims }, m, view(m), shown);
+      expect(labels).toHaveLength(5);
+      // The three-character fixture mark starts 1.5 paper mm to the right of center.
+      expect(labels.find(l => l.memberId === "left")!.atPaper.x).toBeGreaterThan(4.5);
+      for (const label of labels) {
+        const boxes: PartLabelBox[] = [];
+        drawPartSymbol(m, shown.get(label.memberId)!, () => {}, () => {}, null, "medium", { scale, takenBoxes: boxes, showMark: false });
+        const words = boxes.find(box => box.words)!;
+        expect(label.atPaper.x).toBeGreaterThanOrEqual(words.max.x / scale);
+        expect(prims).toContainEqual(expect.objectContaining({ kind: "text", text: "g2", at: label.atPaper }));
+      }
+    }
   });
 });

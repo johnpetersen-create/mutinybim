@@ -75,9 +75,11 @@ import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-p
 import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
-import { onCompleteWorking, onWorking, sliceOf, withWorkingEdits } from "./working";
+import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
+import { fabricDuct, fabricDuctOutlets, type FabricDuctOutletsResult, type FabricDuctOutletsSpec, type FabricDuctResult, type FabricDuctSpec } from "./kit-fabric-duct";
+import { indoorAirQuality, saveIndoorAirQualityDesign, type IndoorAirQualityReport, type IndoorAirQualitySpec } from "./kit-indoor-air-quality";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
@@ -162,6 +164,22 @@ function isControlDesign(design: LinkMechanicalSystemsSpec["design"]): boolean {
   return kind === "control" || kind === "signal";
 }
 
+function supplyCase(v: unknown): VentilationSupplyCase | null {
+  const r = asRecord(v);
+  if (!r) return null;
+  const number = (x: unknown): number | null => (typeof x === "number" ? x : null);
+  return { ev: number(r.ev), votCfm: number(r.votCfm), criticalZoneName: typeof r.criticalZoneName === "string" ? r.criticalZoneName : null };
+}
+
+/** The value and its trimmed reason, both null to clear; refuses a value out of range or without a reason. */
+function justified(helper: string, given: JustifiedValue | null, inRange: (v: number) => boolean, range: string): { readonly value: number | null; readonly reason: string | null } {
+  if (given === null) return { value: null, reason: null };
+  if (!Number.isFinite(given.value) || !inRange(given.value)) throw new ScriptRunError(`${helper}: ${given.value} isn't ${range}.`);
+  const reason = given.reason.trim();
+  if (reason === "") throw new ScriptRunError(`${helper}: give the reason. It prints beside the value.`);
+  return { value: given.value, reason };
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
@@ -222,10 +240,13 @@ export interface MechanicalSystemDesignSpec {
   readonly fittingDefaults?: SetSystemDesignCmd["fittingDefaults"];
 }
 
+/** How many ducts a `sizeDucts` report line names before it counts the rest. */
+const MAX_DUCTS_NAMED = 10;
+
 export interface SizeDuctsSpec {
   /** Duct system id or name (sizes all segments carrying airflow in that system). */
   readonly system?: string;
-  /** Explicit duct segment ids to size. */
+  /** Explicit duct segment ids to size. Omit for system sizing or a standalone lookup. An empty list is refused. */
   readonly segments?: readonly string[];
   /** Explicit airflow in CFM (for standalone sizing without routed segments, or overriding segment flow). */
   readonly cfm?: number;
@@ -240,7 +261,11 @@ export interface SizeDuctsSpec {
   readonly maxAspectRatio?: number;
   /** Apply proposed sizes via `resize_stretch` (default `false` — propose only). */
   readonly apply?: boolean;
-  /** Rethrow on unresizable short-stub refusals instead of skipping them cleanly (default `false`). */
+  /**
+   * With `apply: true`: stop the run on the first resize the model refuses (for example a leg too short for
+   * the fittings the new size needs) instead of leaving that segment as it is and listing it in `skipped`
+   * (default `false`).
+   */
   readonly strict?: boolean;
   /** Optional deterministic id prefix for `resize_stretch`. */
   readonly idPrefix?: string;
@@ -256,6 +281,12 @@ export interface DuctSizeProposal {
   readonly applied: boolean;
   readonly velocityFpm: number | null;
   readonly frictionInPer100Ft: number | null;
+  /** Rectangular: the depth the sizing held (`holdHeight`, else the segment's own), mm; `null` when none was held. */
+  readonly holdHeight: number | null;
+  /** Whether `suggested` is at `holdHeight`. `false`: no width at that depth meets the criteria, so `suggested` is the least sheet metal at any depth (see `note`). `null` when no depth was held. */
+  readonly heightHeld: boolean | null;
+  /** Why the depth was not held, when it was not. */
+  readonly note?: string;
 }
 
 export interface SizeDuctsResult {
@@ -263,6 +294,7 @@ export interface SizeDuctsResult {
   readonly applied: boolean;
   readonly appliedCount: number;
   readonly segments: readonly DuctSizeProposal[];
+  /** Segments not sized or not resized, and why. With `apply: true` the run's report also lists them. */
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
 }
 
@@ -751,6 +783,7 @@ export interface VentilationMultiZoneSpec {
   readonly systemLabel?: string;
   readonly standard?: "ashrae_62_1" | "imc";
   readonly method?: "simplified" | "appendix_a";
+  /** This run's D. Left out: the value stored on the unit with its reason (`mechanical.setOccupantDiversity`), else 1.0. */
   readonly occupantDiversityD?: number;
   /** Override system primary airflow Vps (`Measure` of `flow_air` or cfm number). */
   readonly systemPrimaryAirflow?: Measure | number;
@@ -769,7 +802,16 @@ export interface VentilationMultiZoneResult {
   readonly vpsCfm: number | null;
   readonly votCfm: number | null;
   readonly criticalZoneName: string | null;
+  /** The occupant diversity D this run used, and the unit's stored one with its reason. Null when the unit stores none. */
+  readonly occupantDiversity: { readonly value: number; readonly stored: number; readonly reason: string; readonly used: boolean } | null;
+  /** The system for cooling and for heating supply, and which one the result is. Null when no served space stores an Ez. */
+  readonly supplyCases: { readonly cooling: VentilationSupplyCase; readonly heating: VentilationSupplyCase; readonly governing: "cooling" | "heating" } | null;
+  /** The unit's outdoor air against the need: "meets", "short", or "unknown" with the reason in `issues`. With cool supply air, and with warm too when the unit states an outdoor airflow for heating: short in either is "short". */
   readonly unitComparison: string;
+  /** Model mode: the outdoor airflow the unit states for heating (`heating_outdoor_cfm`) against the need with warm supply air. Null when it states none. */
+  readonly heatingOutdoorAir: { readonly outdoorAirCfm: number; readonly requiredCfm: number | null; readonly comparison: string; readonly marginCfm: number | null } | null;
+  /** Model mode: which rooms were counted as ventilation zones of their own, and what part of a room other units supply too was counted. */
+  readonly zoningNotes: readonly string[];
   readonly conflicts: readonly string[];
   /**
    * Model mode (`unitId`): whether air from rooms that must be exhausted (art rooms, science labs, locker rooms, shops)
@@ -782,10 +824,29 @@ export interface VentilationMultiZoneResult {
   readonly raw: unknown;
 }
 
+export interface VentilationSupplyCase {
+  readonly ev: number | null;
+  readonly votCfm: number | null;
+  readonly criticalZoneName: string | null;
+}
+
+/** A value kept with the reason it stands. */
+export interface JustifiedValue {
+  readonly value: number;
+  readonly reason: string;
+}
+
+export interface AirDistributionSpec {
+  /** Ez while supplying cool air, 0.5 to 1.2, and the configuration it is for. `null` clears it. */
+  readonly cooling?: JustifiedValue | null;
+  /** Ez while supplying warm air. `null` clears it. */
+  readonly heating?: JustifiedValue | null;
+}
+
 export interface VentilationRecirculationCheck {
-  /** `not_applicable`: the air stays among such rooms, or the unit supplies outdoor air only. */
-  readonly status: "not_applicable" | "within" | "over";
-  /** One entry per limit: the rooms it covers, the supply to their zones, the exhaust their use requires, the exhaust counted (only exhaust modeled in a zone that holds nothing but such rooms, each zone capped at its own supply; required exhaust is a target, not a credit), and the share of the unit's supply that can be their air. */
+  /** `not_applicable`: the air stays among such rooms, or the unit supplies outdoor air only. `unknown`: what is stated is within the limit, but the model doesn't state all of such a room's supply air. */
+  readonly status: "not_applicable" | "within" | "over" | "unknown";
+  /** One entry per limit: the rooms it covers, this unit's supply to them (to their whole zone when its rooms can't be told apart), the exhaust their use requires, the exhaust counted (drawn for the room alone and capped at its supply; required exhaust is a target, not a credit), and the share of the unit's supply that can be their air. */
   readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
 }
 
@@ -1120,6 +1181,8 @@ export interface SpaceLoadAssumption extends Readonly<Record<string, unknown>> {
   readonly spaceName: string;
   readonly occupants: number;
   readonly occupantSource: string;
+  /** Set when the room has no design count: why, and what is counted instead (nobody, or a general default). */
+  readonly occupantNote?: string;
   readonly lpdWPerFt2: number;
   readonly lightingSource: string;
   readonly epdWPerFt2: number;
@@ -1496,13 +1559,28 @@ export const mechanical = {
    * Sizes one or more duct segments (or a standalone CFM lookup) using the Mechanical
    * pack's `mechanical.duct_size` criteria read. When `apply: true`, resizes changed
    * duct segments via `resize_stretch`.
+   *
+   * Sizing from the airflow a drawn duct carries needs its whole system: read
+   * `run_segment`, `run_fitting` and `part`, on the whole model rather than one
+   * level or zone. A partial read is refused, unless `cfm` is given.
    */
   sizeDucts(ctx: ScriptContext, spec: SizeDuctsSpec): SizeDuctsResult {
+    const holdOf = (ans: Record<string, unknown>): Pick<DuctSizeProposal, "holdHeight" | "heightHeld" | "note"> => ({
+      holdHeight: typeof ans.holdHeightMm === "number" ? ans.holdHeightMm : null,
+      heightHeld: typeof ans.heightHeld === "boolean" ? ans.heightHeld : null,
+      ...(typeof ans.note === "string" ? { note: ans.note } : {}),
+    });
     const holdHeightMm = spec.holdHeight !== undefined ? lengthMm(spec.holdHeight, "Duct holdHeight") : undefined;
+    // A script can pass null from a read. Only an actual override can skip the flow check.
+    const explicitCfm = spec.cfm ?? undefined;
 
     const target = onWorking(ctx, "mechanical.sizeDucts", (m) => {
       const sys = spec.system ? resolveDuctSystem(m, spec.system) : null;
-      if (spec.segments && spec.segments.length > 0) {
+      if (spec.segments !== undefined) {
+        const ids = spec.segments;
+        if (!Array.isArray(ids) || ids.length === 0) {
+          throw new ScriptRunError("mechanical.sizeDucts needs segments to be a non-empty list. Omit segments to size the whole system or look up a size by CFM.");
+        }
         return { systemId: sys?.id ?? null, segmentIds: [...spec.segments] };
       }
       if (sys) {
@@ -1516,11 +1594,11 @@ export const mechanical = {
 
     // Standalone sizing lookup (no segments, just cfm)
     if (target.segmentIds.length === 0) {
-      if (spec.cfm === undefined) {
+      if (explicitCfm === undefined) {
         throw new ScriptRunError("mechanical.sizeDucts needs `system`, `segments`, or an explicit `cfm` value.");
       }
       const ans = ctx.read<Record<string, unknown>>("mechanical.duct_size", {
-        cfm: spec.cfm,
+        cfm: explicitCfm,
         ...(spec.shape ? { shape: spec.shape } : {}),
         ...(target.systemId ? { system_id: target.systemId } : {}),
         ...(spec.systemKind ? { system_kind: spec.systemKind } : {}),
@@ -1539,7 +1617,7 @@ export const mechanical = {
         segments: [
           {
             segmentId: null,
-            cfm: spec.cfm,
+            cfm: explicitCfm,
             shape: size.shape === "round" ? "round" : "rect",
             current: null,
             suggested: size,
@@ -1547,11 +1625,14 @@ export const mechanical = {
             applied: false,
             velocityFpm: typeof pick?.velocityFpm === "number" ? pick.velocityFpm : null,
             frictionInPer100Ft: typeof pick?.frictionInPer100Ft === "number" ? pick.frictionInPer100Ft : null,
+            ...holdOf(ans),
           },
         ],
         skipped: [],
       };
     }
+
+    if (explicitCfm === undefined) requireWholeRuns(ctx, "mechanical.sizeDucts", target.segmentIds);
 
     const proposals: Array<{
       segmentId: string;
@@ -1563,6 +1644,9 @@ export const mechanical = {
       applied: boolean;
       velocityFpm: number | null;
       frictionInPer100Ft: number | null;
+      holdHeight: number | null;
+      heightHeld: boolean | null;
+      note?: string;
     }> = [];
     const skipped: Array<{ readonly segmentId: string; readonly reason: string }> = [];
     const prefix = spec.idPrefix ?? ctx.id("dsize");
@@ -1579,7 +1663,7 @@ export const mechanical = {
         skipped.push({ segmentId: segId, reason: "Not a duct segment." });
         continue;
       }
-      const cfm = spec.cfm ?? (segInfo.flow > 0 ? segInfo.flow : undefined);
+      const cfm = explicitCfm ?? (segInfo.flow > 0 ? segInfo.flow : undefined);
       if (cfm === undefined) {
         skipped.push({ segmentId: segId, reason: "Segment carries 0 CFM and no explicit `cfm` override was given." });
         continue;
@@ -1610,6 +1694,7 @@ export const mechanical = {
         applied: false,
         velocityFpm: typeof pick?.velocityFpm === "number" ? pick.velocityFpm : null,
         frictionInPer100Ft: typeof pick?.frictionInPer100Ft === "number" ? pick.frictionInPer100Ft : null,
+        ...holdOf(ans),
       });
     }
 
@@ -1719,6 +1804,22 @@ export const mechanical = {
         if (p) p.applied = true;
       }
       appliedCount = appliedIds.size;
+
+      // Say in the run's report what the apply did not do as asked, not only in the return value.
+      // One line each, with a few ids: a run's report is capped, and a large system must not fill it.
+      const some = (items: readonly string[], where: string): string =>
+        items.length > MAX_DUCTS_NAMED ? `${items.slice(0, MAX_DUCTS_NAMED).join("; ")}; and ${items.length - MAX_DUCTS_NAMED} more, listed in the result's ${where}` : items.join("; ");
+      const offDepth = proposals.filter((p) => p.applied && p.heightHeld === false);
+      if (offDepth.length > 0) {
+        ctx.report("mechanical.sizeDucts", `Resized without holding the depth: ${some(offDepth.map((p) => `${p.segmentId} (${p.note ?? "no width at that depth meets the criteria"})`), "segments")}`);
+      }
+      if (skipped.length > 0) {
+        const wanted = proposals.filter((p) => p.changed).length;
+        ctx.report(
+          "mechanical.sizeDucts",
+          `Resized ${appliedCount} of ${wanted} duct segment${wanted === 1 ? "" : "s"} that needed a new size. Left as they were: ${some(skipped.map((k) => `${k.segmentId} (${k.reason})`), "skipped")}.${appliedCount < wanted ? " Pass strict: true to stop the run at a refused resize instead." : ""}`,
+        );
+      }
     }
 
     return {
@@ -2299,7 +2400,7 @@ export const mechanical = {
    * Checks a unit's published capacity tables (`PartBuilder.coolingCapacityTables`)
    * against a design load at the conditions its coil will see, and passes or
    * fails it with the shortfall. A condition outside the published table is
-   * `not_verified`, never a pass. Needs licensed review.
+   * `not_verified`, never a pass. A screening check, not the manufacturer's selection.
    */
   selectUnit(ctx: ScriptContext, spec: UnitSelectionSpec): UnitSelectionReport {
     const degF = (v: Measure, what: string): number => {
@@ -2387,7 +2488,7 @@ export const mechanical = {
    * unknown, the section, the input used and whether the product provides it.
    * There is no default edition: with no code recorded or named it doesn't
    * run. A missing input is unknown, never a pass. Needs
-   * `mech.energy_code_check` in reads.calc and licensed review against the
+   * `mech.energy_code_check` in reads.calc. Check the result against the
    * locally adopted, amended code.
    */
   energyCodeCheck(ctx: ScriptContext, spec: EnergyCodeCheckSpec = {}): EnergyCodeReport {
@@ -2459,6 +2560,22 @@ export const mechanical = {
   },
 
   /**
+   * The airflow out of every outlet of a fabric duct, the static pressure
+   * along it, throw and air speed. With `part`, the placed duct takes the
+   * airflow (up its run), the static pressure it needs (into the fan's
+   * external static) and the results its schedule prints. Needs
+   * `mech.fabric_duct_airflow` in reads.calc.
+   */
+  fabricDuct(ctx: ScriptContext, spec: FabricDuctSpec): FabricDuctResult {
+    return withWorkingEdits(ctx, "mechanical.fabricDuct", () => fabricDuct(ctx, spec, mechanical));
+  },
+
+  /** How many outlets, or what size, pass the airflow at a static pressure. Needs `mech.fabric_duct_outlets` in reads.calc. */
+  fabricDuctOutlets(ctx: ScriptContext, spec: FabricDuctOutletsSpec): FabricDuctOutletsResult {
+    return fabricDuctOutlets(ctx, spec);
+  },
+
+  /**
    * Computes multi-zone ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (or IMC) system
    * ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev`,
    * surfacing serving-unit capacity checks and schedule conflicts.
@@ -2506,7 +2623,11 @@ export const mechanical = {
         vpsCfm: null,
         votCfm: null,
         criticalZoneName: null,
+        occupantDiversity: null,
+        supplyCases: null,
         unitComparison: "unknown",
+        heatingOutdoorAir: null,
+        zoningNotes: [],
         conflicts: [],
         recirculation: null,
         issues: [{ severity: "error", message: res.reason }],
@@ -2517,11 +2638,18 @@ export const mechanical = {
     const val = (k: string) => res.run.values.find((v) => v.key === k)?.value ?? null;
     const detailRec = asRecord(res.run.detail);
     const conflicts = Array.isArray(detailRec?.conflicts) ? detailRec.conflicts.filter((c): c is string => typeof c === "string") : [];
+    const zoningNotes = Array.isArray(detailRec?.zoningNotes) ? detailRec.zoningNotes.filter((n): n is string => typeof n === "string") : [];
     const recirc = asRecord(detailRec?.recirculation);
     const recirculation: VentilationRecirculationCheck | null =
-      recirc && (recirc.status === "not_applicable" || recirc.status === "within" || recirc.status === "over") && Array.isArray(recirc.groups)
+      recirc && (recirc.status === "not_applicable" || recirc.status === "within" || recirc.status === "over" || recirc.status === "unknown") && Array.isArray(recirc.groups)
         ? { status: recirc.status, groups: recirc.groups as VentilationRecirculationCheck["groups"] }
         : null;
+    const diversity = asRecord(detailRec?.occupantDiversity);
+    const cases = asRecord(detailRec?.ezCases);
+    const [cooling, heating] = [supplyCase(cases?.cooling), supplyCase(cases?.heating)];
+    const governing = cases?.governing;
+    const warm = asRecord(asRecord(detailRec?.unitCheck)?.heating);
+    const number = (v: unknown): number | null => (typeof v === "number" ? v : null);
     return {
       ok: true,
       ev: typeof val("ev") === "number" ? (val("ev") as number) : null,
@@ -2530,13 +2658,64 @@ export const mechanical = {
       vpsCfm: typeof val("vps_cfm") === "number" ? (val("vps_cfm") as number) : null,
       votCfm: typeof val("vot_cfm") === "number" ? (val("vot_cfm") as number) : null,
       criticalZoneName: typeof val("critical_zone") === "string" ? (val("critical_zone") as string) : null,
+      occupantDiversity:
+        diversity && typeof detailRec?.occupantDiversityD === "number" && typeof diversity.stored === "number"
+          ? { value: detailRec.occupantDiversityD, stored: diversity.stored, reason: typeof diversity.reason === "string" ? diversity.reason : "", used: diversity.used === true }
+          : null,
+      supplyCases: cooling && heating && (governing === "cooling" || governing === "heating") ? { cooling, heating, governing } : null,
       unitComparison: typeof val("unit_comparison") === "string" ? (val("unit_comparison") as string) : "unknown",
+      heatingOutdoorAir: warm && typeof warm.outdoorCfm === "number" ? { outdoorAirCfm: warm.outdoorCfm, requiredCfm: number(warm.votCfm) ?? number(warm.atLeastCfm), comparison: String(warm.comparison), marginCfm: number(warm.marginCfm) } : null,
+      zoningNotes,
       conflicts,
       recirculation,
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /**
+   * Stores a serving unit's occupant diversity D (the most people its system serves at once over the sum of its zones'
+   * people) with the reason, for `mechanical.ventilationMultiZone` and every read of the unit. `null` clears both.
+   */
+  setOccupantDiversity(ctx: ScriptContext, unitId: string, diversity: JustifiedValue | null): void {
+    const { value, reason } = justified("mechanical.setOccupantDiversity", diversity, (v) => v > 0 && v <= 1, "above 0 and at most 1");
+    ctx.edit({ type: "set_element_values", elementIds: [unitId], values: { "mechanical.occupant_diversity": value, "mechanical.occupant_diversity_reason": reason } });
+  },
+
+  /**
+   * Stores a space's zone air distribution effectiveness Ez for cooling and heating supply, each with its reason. The
+   * case that needs more outdoor air governs; one left out stays as stored, and nothing stored counts as 1.0.
+   */
+  setAirDistribution(ctx: ScriptContext, spaceId: string, spec: AirDistributionSpec): void {
+    if (spec.cooling === undefined && spec.heating === undefined) throw new ScriptRunError("mechanical.setAirDistribution: give cooling, heating or both.");
+    const values: Record<string, number | string | null> = {};
+    for (const supply of ["cooling", "heating"] as const) {
+      const given = spec[supply];
+      if (given === undefined) continue;
+      const { value, reason } = justified(`mechanical.setAirDistribution ${supply}`, given, (v) => v >= 0.5 && v <= 1.2, "from 0.5 to 1.2");
+      values[`mechanical.ez_${supply}`] = value;
+      values[`mechanical.ez_${supply}_reason`] = reason;
+    }
+    ctx.edit({ type: "set_element_values", elementIds: [spaceId], values });
+  },
+
+  /**
+   * Engineered ventilation: a steady contaminant balance over a unit's zones,
+   * and two tests reported apart, IMC 403.2's exception against the 403.3 rate
+   * and ASHRAE 62.1's IAQ procedure limits. Emission rates and outdoor levels
+   * are inputs with their sources. A cleaner with no test for a contaminant
+   * gets no credit, and a missing input is never a pass. The code official has
+   * to accept an engineered design. Needs `mech.indoor_air_quality` in
+   * reads.calc.
+   */
+  indoorAirQuality(ctx: ScriptContext, spec: IndoorAirQualitySpec | { readonly saved: string }): IndoorAirQualityReport {
+    return indoorAirQuality(ctx, spec);
+  },
+
+  /** Keeps an indoor air quality design in the project under a name, to run again with `{ saved: name }`. Gives back the name. */
+  saveIndoorAirQualityDesign(ctx: ScriptContext, name: string, design: IndoorAirQualitySpec): string {
+    return saveIndoorAirQualityDesign(ctx, name, design);
   },
 
   /** Compare signed hourly loads for one modeled room and an explicit ventilation stream. */

@@ -18,7 +18,7 @@ import TableProperties from 'lucide-react/icons/table-properties'
 import Wind from 'lucide-react/icons/wind'
 import X from 'lucide-react/icons/x'
 import ArrowLeft from 'lucide-react/icons/arrow-left'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, planReferenceViews, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
 import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
 import { atmosphereControlsFromView, viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
@@ -28,7 +28,7 @@ import { AWAITING_WRITE_ACCESS, type ConnectionProblem } from './operator-messag
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
 import { BUTTONS_RIGHT, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
 import type { LoadedReference, ModelViewer3D, Pick as ViewerPick, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
-import { currentHeapUtilization, elevationCut, getDeviceBudgets, kernelToScene, type Projection } from '@permitzip/bim-viewer-3d/startup'
+import { currentHeapUtilization, elevationCut, GAME_WALK_HELP, getDeviceBudgets, kernelToScene, type Projection } from '@permitzip/bim-viewer-3d/startup'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
@@ -85,6 +85,7 @@ import type { MergeApplyResult } from './merge/ProposeMergeDialog'
 import type { LineageRequest, MergePreview } from '@permitzip/bim-sync'
 
 const EditCatalogPart = dynamic(() => import('./parts-list/EditCatalogPart').then(m => m.EditCatalogPart), { ssr: false })
+const MeetPanel = dynamic(() => import('./meet/MeetPanel'), { ssr: false })
 const PartLibrary = dynamic(() => import('./parts-list/PartLibrary'), { ssr: false })
 const PartEditorWindow = dynamic(() => import('./part-editor/PartEditorWindow'), { ssr: false })
 const ModelSchedulePane = dynamic(() => import('./schedules/ModelSchedulePane').then((m) => m.ModelSchedulePane), { ssr: false })
@@ -234,7 +235,7 @@ import { newViewDisplay, useViewDisplayPrefsFrom } from './views-sheets/use-view
 import { useViewCameraMemoryFrom } from './views-sheets/use-view-camera-memory'
 import { CameraPlacement, cameraMemoryKey, framingSignature, startsGameWalk } from './views-sheets/view-camera-memory'
 import { FREE_3D_KEY } from '../contracts/building-model/view-camera-prefs'
-import { VIEW_TYPE_LABEL, newId, sameOpen, type CreatableViewType, type OpenItem, type ProjectHubSection, type SubmitCommand } from './views-sheets/types'
+import { VIEW_TYPE_LABEL, isDrawingOnlyView, newId, sameOpen, type CreatableViewType, type OpenItem, type ProjectHubSection, type SubmitCommand } from './views-sheets/types'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
 import { closeOpenTab, documentTabText, openItemKey, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
 import { useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
@@ -273,7 +274,11 @@ import type { ProvenanceBlockedEdit } from './checklist/ProvenanceOverrideDialog
 import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
-import { ZoomThroughNotice } from './ZoomThroughNotice'
+import { typingInField } from './input/typing-in-field'
+import { WalkControls } from './WalkControls'
+import { WalkGames } from './WalkGameHud'
+import { MeetButton } from './meet/MeetButton'
+import { useMeet } from './meet/use-meet'
 import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
 import { toolBlocker } from './tool-readiness'
 import { escapeLeavesField, leftFieldHint } from './escape-step'
@@ -292,6 +297,7 @@ import { ViewPhaseFields } from './organization/ViewPhaseFields'
 import { Portal } from 'radix-ui'
 import type { EditorFileChrome } from '@permitzip/bim-editor-host'
 import { useEditorHost } from '@permitzip/bim-editor/host'
+import { readProjectPicture } from '@permitzip/bim-editor/host/project-picture'
 import { ScrollStrip, useStudioAppearance, MutinyMark, MutinySplash, WindowControls, useFullscreen, useMutinyPortalContainer, useMutinyPresentation, useMutinyTheme } from '@permitzip/bim-ui'
 import { SessionChromeStore, useSessionChrome } from './state/session-chrome-store'
 import { partTypeEditBlockedReason } from './parts-list/part-edit'
@@ -309,11 +315,6 @@ const ORGANIZATION_ZONES: ReadonlySet<string> = new Set([ORGANIZATION_ZONE])
 export type BuildingModelView = '3d' | 'plan' | 'sheet'
 
 export type { BuildingModelTool } from './building-model-ribbon'
-
-/** Keys typed into a field are the field's, not the view's. */
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-}
 
 interface Props {
   projectId: string
@@ -404,6 +405,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
+  const picturesPort = host.data.sheetImages
   const hostCapabilities = host.capabilities
   const { dracoDecoderPath, ktx2TranscoderPath } = host.shell.visualAssetDecoderConfig ?? {}
   const linkedModelsPort = host.data.linkedModels
@@ -645,6 +647,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setQuestionFocus({ questionId })
     setCoordinationOpen(true)
   }, [])
+  const closeCoordination = useCallback(() => {
+    setCoordinationOpen(false)
+    setQuestionFocus(null)
+  }, [])
   /** One loads engine per open model, advanced from each edit (k2-loads). */
   const [loadsLayer] = useState(() => new LoadsLayer())
   const [sectionOn, setSectionOn] = useState(false)
@@ -872,7 +878,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setLoadingReferenceIds(ids)
         setLoadingReferenceLabel(label)
       },
-    }, getAccessToken, referencesPort, hostCapabilities, { dracoDecoderPath, ktx2TranscoderPath })
+    }, getAccessToken, referencesPort, hostCapabilities, { dracoDecoderPath, ktx2TranscoderPath }, (fileId, signal) => readProjectPicture(picturesPort, projectId, fileId, signal))
     session.setViewerColors(viewerColorsRef.current)
     session.setDisplayContext(freeDisplayRef.current)
     sessionRef.current = session
@@ -909,7 +915,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       setLoadingReferenceLabel(null)
       measureStore.publish(null, null)
     }
-  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities, dracoDecoderPath, ktx2TranscoderPath, projectId, userId])
+  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, picturesPort, hostCapabilities, dracoDecoderPath, ktx2TranscoderPath, projectId, userId])
 
   // Route checks read the firm's and the project's design limits (clearances); until they load, the add-ons' defaults.
   useEffect(() => {
@@ -995,7 +1001,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [calcDialog, setCalcDialog] = useState(false)
   const [placedFigure, setPlacedFigure] = useState<{ readonly id: string } | null>(null)
   // Detail views are only a drawing; ALL schedule views (scheduleV2, legacy list schedules, and form schedules such as panel / gas / lighting controls) open directly in the unified interactive schedule viewer unless the user switches to Print Preview (`viewDisplay === 'drawing'`).
-  const showDrawing = open.kind === 'sheet' || (openView !== null && (openView.viewType === 'detail' || viewDisplay === 'drawing'))
+  const showDrawing = open.kind === 'sheet' || (openView !== null && (isDrawingOnlyView(openView) || viewDisplay === 'drawing'))
   /** A schedule view on its live side opens as the editable grid. */
   const scheduleGridOpen = openView !== null && openView.viewType === 'schedule' && !showDrawing
   const savedInitialItem = useMemo(
@@ -1061,7 +1067,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return () => clearInterval(timer)
   }, [showDrawing, scheduleGridOpen])
   /** A saved view with a live model is showing its drawing: the model tools switch it to the live model. */
-  const liveViewOnDrawing = openView !== null && openView.viewType !== 'detail' && showDrawing
+  const liveViewOnDrawing = openView !== null && !isDrawingOnlyView(openView) && showDrawing
   const planOpen = openView !== null && (openView.viewType === 'floor_plan' || openView.viewType === 'ceiling_plan') && viewDisplay === 'model'
   /** Views drawn on screen as they print: every view on the open sheet, or the open view's drawing. */
   const drawingViews = useMemo(() => {
@@ -1129,7 +1135,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [pendingMergeApprovals.count])
   const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
-  const propertiesOpen = reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
+  const [gameWalking, setGameWalking] = useState(false)
+  const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
   const viewItemKey = open.kind === 'model' || open.kind === 'hub' ? null : `${open.kind}:${open.id}`
@@ -1218,7 +1225,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const walkProfile = !showDrawing && openView?.viewType === 'three_d' ? openView.props?.walkProfile : undefined
   useEffect(() => {
     if (!viewer || !walkProfile) return
-    viewer.setGameWalkProfile({ eyeHeightM: walkProfile.eyeHeightMm / 1000, bands: walkProfile.bandsMm, maxStepMm: walkProfile.maxStepMm })
+    viewer.setGameWalkProfile(walkProfile)
     return () => viewer.setGameWalkProfile()
   }, [viewer, walkProfile])
   // The camera follows what is open; drawings are drawn by the sheet engine instead.
@@ -1337,7 +1344,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // A walk shows its keys while it holds, however it started (the toolbar's Walk button or W); they leave with it.
   useEffect(() => {
     if (!viewer) return
-    const GAME_WALK_HINT = 'Game Walk — WASD / Arrows move · Click viewport for mouse look · Shift sprint · C crouch · Esc exit'
+    const GAME_WALK_HINT = `Game Walk — ${GAME_WALK_HELP.move} move · Click viewport for mouse look · ${GAME_WALK_HELP.sprint} sprint · ${GAME_WALK_HELP.crouch} crouch · Esc exit`
     const offWalk = viewer.onWalkChange((walking) => setToolHint((hint) => (walking ? WALKING_HINT : hint === WALKING_HINT ? null : hint)))
     const offGameWalk = viewer.onGameWalkChange((active) => setToolHint((hint) => (active ? GAME_WALK_HINT : hint === GAME_WALK_HINT ? null : hint)))
     return () => {
@@ -1353,8 +1360,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     viewer?.setVisualStyle(liveStyle)
   }, [viewer, liveStyle])
 
-  const [walkDropMode, setWalkDropMode] = useState(false)
-  const [gameWalking, setGameWalking] = useState(false)
+  const [flying, setFlying] = useState(false)
+  useEffect(() => {
+    setFlying(false)
+    return viewer?.onGameFlightChange?.(setFlying)
+  }, [viewer])
 
   useEffect(() => {
     if (!viewer) {
@@ -1372,77 +1382,22 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return () => { unsub?.() }
   }, [viewer])
 
+  const [walkHint, setWalkHint] = useState({ text: '', usable: false })
   useEffect(() => {
-    if (!walkDropMode) {
-      viewer?.setWalkDropPreview?.(null)
-      return
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.preventDefault()
-        setWalkDropMode(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      viewer?.setWalkDropPreview?.(null)
-    }
-  }, [walkDropMode, viewer])
+    if (!gameWalking || !viewer) return
+    return viewer.startWalkUse((text, usable) => setWalkHint({ text, usable }), actor.id)
+  }, [viewer, gameWalking, actor.id])
 
+  const pointInWalk = useCallback(() => {
+    if (viewer?.pointInWalk(actor) === false) toast('Nothing there to point at. Look at something closer.')
+  }, [viewer, actor])
+
+  const course = live3dOpen && openView?.viewType === 'three_d' ? openView.props?.walkCourse : undefined
+  const [reached, setReached] = useState(0)
   useEffect(() => {
-    if (showDrawing || planOpen) setWalkDropMode(false)
-  }, [showDrawing, planOpen])
-
-  const dropAtGroundFloor = useCallback(() => {
-    if (!viewer) return
-    let xM = 0
-    let yM = 0
-    let zM = 0
-    if (model) {
-      const levels = elementsOfKind(model.elements, 'level')
-      const sortedLevels = [...levels].sort((a, b) => a.elevationMm - b.elevationMm)
-      const groundLevel = sortedLevels.find((l) => l.elevationMm >= -100) ?? sortedLevels[0]
-      const groundElevMm = groundLevel?.elevationMm ?? 0
-      const groundLevelId = groundLevel?.id
-      const groundLevelName = groundLevel?.name
-      const onGround = (lvl?: string) => !groundLevel || !lvl || lvl === groundLevelId || lvl === groundLevelName
-      const rooms = elementsOfKind(model.elements, 'room').filter(
-        (e) => e.outline.length >= 3 && onGround(e.partition?.level),
-      )
-      const pickRoom = rooms.find((r) => /lobby|reception|entry|living|studio/i.test(r.name)) ?? rooms[0]
-      if (pickRoom) {
-        let sx = 0
-        let sy = 0
-        for (const p of pickRoom.outline) {
-          sx += p.x
-          sy += p.y
-        }
-        xM = sx / pickRoom.outline.length / 1000
-        yM = groundElevMm / 1000
-        zM = -(sy / pickRoom.outline.length) / 1000
-      } else {
-        const slabs = elementsOfKind(model.elements, 'slab').filter(
-          (e) => e.outline.length >= 3 && e.partition?.discipline !== 'civil' && onGround(e.partition?.level),
-        )
-        const slab = slabs[0]
-        if (slab) {
-          let sx = 0
-          let sy = 0
-          for (const p of slab.outline) {
-            sx += p.x
-            sy += p.y
-          }
-          xM = sx / slab.outline.length / 1000
-          yM = groundElevMm / 1000
-          zM = -(sy / slab.outline.length) / 1000
-        }
-      }
-    }
-    setWalkDropMode(false)
-    if (projection !== 'perspective') viewer.setProjection('perspective')
-    viewer.dropIntoGameWalk?.({ x: xM, y: yM, z: zM })
-  }, [viewer, model, projection])
+    if (!gameWalking || !course || !viewer) return
+    return viewer.startWalkCourse(course, setReached)
+  }, [viewer, gameWalking, course, openView?.id])
 
   const handleWalkToggle = useCallback(() => {
     if (!viewer) return
@@ -1454,19 +1409,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       viewer.setWalk(false)
       return
     }
-    if (walkDropMode) {
-      setWalkDropMode(false)
-      return
-    }
-    if (projection !== 'perspective') {
-      viewer.setProjection('perspective')
-    }
-    if (viewer.isCameraAerial?.()) {
-      setWalkDropMode(true)
-    } else {
-      viewer.setGameWalk(true)
-    }
-  }, [viewer, walkDropMode, projection])
+    viewer.enterWalk()
+  }, [viewer])
 
   const saved3dViews = useMemo(() => {
     if (!model) return []
@@ -1695,6 +1639,38 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     },
     [index, viewDisplayPrefs, requested, projectId, authorityModelId, userId],
   )
+
+  // A meeting puts people in Walk wherever they were: the 3D model first, then on their feet once it shows.
+  const [walkWanted, setWalkWanted] = useState<number | null>(null)
+  useEffect(() => {
+    if (walkWanted === null || !viewer || !model) return
+    if (!live3dOpen) return openItem({ kind: 'model', mode: '3d' })
+    setWalkWanted(null)
+    viewer.enterWalk(walkWanted)
+  }, [walkWanted, viewer, model, live3dOpen, openItem])
+  const joinOnOpen = searchParams.get('meet') === '1'
+  const meet = useMeet({
+    session: live,
+    branch: pageBranch,
+    online: socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem,
+    denied: connection === 'denied',
+    walking: gameWalking,
+    goWalk: setWalkWanted,
+    ...(host.data.meetingRelay ? { relay: host.data.meetingRelay } : {}),
+    ...(host.data.meetingVoiceWorker ? { voiceWorker: host.data.meetingVoiceWorker } : {}),
+    joinOnOpen,
+    // Used once: a reload after leaving must not walk back in.
+    onJoined: useCallback(() => {
+      const rest = new URLSearchParams(searchParams.toString())
+      rest.delete('meet')
+      router.replace(`${pathname}${rest.size > 0 ? `?${rest.toString()}` : ''}`)
+    }, [router, pathname, searchParams]),
+  })
+  const [meetPanelOpen, setMeetPanelOpen] = useState(true)
+  const meetLink = () => {
+    const query = new URLSearchParams(pageBranch ? { branch: pageBranch, meet: '1' } : { meet: '1' })
+    return new URL(`${pathname}?${query.toString()}`, window.location.href).href
+  }
 
   // The desk has its own Back and list navigation. Re-selecting a badge is
   // a new navigation even when the requested discussion id hasn't changed.
@@ -3399,17 +3375,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setMovingOrigin(true)
   }
   const saveLabel: SaveLabel = save.retrying > 0 || save.message ? 'not_saved' : save.pending > 0 ? 'saving' : 'saved'
-  const sectionsOnPlan = useMemo(
-    () =>
-      planOpen && openView
-        ? (index?.views ?? []).filter(
-            (v) =>
-              (v.viewType === 'section' || v.viewType === 'elevation') &&
-              (!v.props?.level || !openView.props?.level || v.props.level === openView.props.level),
-          )
-        : [],
-    [planOpen, openView, index],
-  )
+  /** The section and elevation marks the live plan shows: the ones the printed plan does. */
+  const sectionsOnPlan = useMemo(() => (planOpen && openView && documentsModel ? planReferenceViews(documentsModel, openView) : []), [planOpen, openView, documentsModel])
   const backSheet = returnSheet && open.kind === 'view' ? (index?.sheets.find((s) => s.id === returnSheet) ?? null) : null
   const openTitle =
     open.kind === 'model'
@@ -3419,7 +3386,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       : openSheet
         ? `${openSheet.number} · ${openSheet.title}`
         : openView
-          ? `${openView.name} · ${openView.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[openView.viewType]}`
+          ? `${openView.name} · ${VIEW_TYPE_LABEL[openView.viewType]}`
           : ''
 
   useEffect(() => {
@@ -3979,7 +3946,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     crop:
       (() => {
         const targetView = resolveActiveInspectedView(openView, openSheet, sheetModelView, index?.views ?? [], model?.elements)
-        return targetView && targetView.viewType !== 'detail'
+        return targetView && targetView.viewType !== 'detail' && targetView.viewType !== 'chart'
           ? {
               on: targetView.props?.cropView !== false,
               shown: targetView.props?.showCropBox !== false,
@@ -4103,7 +4070,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         ? {
             lines: () => focusViewSection(surfaceRef.current, 'view-lines'),
             range: targetView.viewType === 'floor_plan' || targetView.viewType === 'ceiling_plan' ? () => focusViewSection(surfaceRef.current, 'view-range') : null,
-            linked: currentReferences.length > 0 && targetView.viewType !== 'detail' ? () => focusViewSection(surfaceRef.current, 'view-linked-models') : null,
+            linked: currentReferences.length > 0 && !isDrawingOnlyView(targetView) ? () => focusViewSection(surfaceRef.current, 'view-linked-models') : null,
           }
         : null
     })(),
@@ -4246,6 +4213,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
+      <MeetButton meet={meet} panelOpen={meetPanelOpen} onTogglePanel={() => setMeetPanelOpen(!meetPanelOpen)} />
       {others.length > 0 && (
         <div className="flex -space-x-2" aria-label={`${others.length} other ${others.length === 1 ? 'person' : 'people'} here`}>
           {others.slice(0, 5).map(([id, p]) => (
@@ -4843,7 +4811,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               submit={submitWithUndo}
             />
           )}
-          {viewer && model && crop3d.active && crop3d.box && crop3d.shown && !showDrawing && (
+          {viewer && model && crop3d.active && crop3d.box && crop3d.shown && !showDrawing && !gameWalking && (
             <CropBox3dOverlay
               viewer={viewer}
               model={model}
@@ -5057,55 +5025,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onProjectionChange={changeProjection}
               saved3dViews={saved3dViews}
               onOpen3dView={(id) => openItem({ kind: 'view', id })}
-              walkDropActive={walkDropMode}
               onWalkToggle={handleWalkToggle}
+              walkSession={!meet.room && socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem ? live : null}
             />
-          )}
-          {walkDropMode && viewer && live3dOpen && (
-            <>
-              <div
-                className="absolute inset-0 z-20 cursor-crosshair"
-                data-testid="walk-drop-capture"
-                onPointerMove={(e) => {
-                  const pt = viewer.pickWalkDropPoint?.(e.clientX, e.clientY) ?? null
-                  viewer.setWalkDropPreview?.(pt)
-                }}
-                onPointerLeave={() => viewer.setWalkDropPreview?.(null)}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  const pt = viewer.pickWalkDropPoint?.(e.clientX, e.clientY) ?? null
-                  if (pt) {
-                    setWalkDropMode(false)
-                    viewer.dropIntoGameWalk?.(pt)
-                  }
-                }}
-              />
-              <div
-                className="pointer-events-none absolute inset-x-3 top-3 z-30 flex justify-center"
-                data-testid="walk-drop-hud"
-              >
-                <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
-                  <span className="font-medium">Click any floor or room to walk from there</span>
-                  <Button
-                    size="sm"
-                    variant="default"
-                    className="h-6 px-2.5 text-xs"
-                    onClick={dropAtGroundFloor}
-                    data-testid="walk-drop-ground-floor"
-                  >
-                    Drop at Ground Floor
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => setWalkDropMode(false)}
-                  >
-                    Cancel (Esc)
-                  </Button>
-                </div>
-              </div>
-            </>
           )}
           {redlineReview && live3dOpen && (
             <ModelFromStore store={modelStore}>
@@ -5611,22 +5533,36 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {gameWalking && !showDrawing && !planOpen && (
+            <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+              <div className="relative">
+                <div className="size-1.5 rounded-full border border-black/70 bg-white shadow" />
+                {walkHint.text && (
+                  <div role="status" data-testid="walk-use-hint" className="absolute left-1/2 top-20 flex w-max -translate-x-1/2 items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm font-medium text-white shadow">
+                    {walkHint.usable && <kbd className="rounded bg-white px-1.5 font-bold text-black">E</kbd>}<span>{walkHint.text}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {gameWalking && course && (
             <div
-              className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
-              data-testid="walk-controls-hud"
-              style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2) } : undefined}
+              className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[60%] items-center gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm text-foreground shadow-md"
+              role="status"
+              data-testid="walk-course-progress"
             >
-              <span className="font-semibold">WASD / Arrows</span> Move
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Click or Drag</span> Look
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Shift</span> Sprint
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">C</span> Crouch
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Scroll</span> Speed
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Esc</span> Exit
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{reached} / {course.checkpoints.length}</span>
+              <strong className="truncate">{course.checkpoints[reached]?.label ?? 'Course complete'}</strong>
+            </div>
+          )}
+          {gameWalking && viewer && live3dOpen && <WalkGames viewer={viewer} view={openView} views={index?.views ?? []} units={unitSystem} />}
+          {meet.room && meetPanelOpen && <MeetPanel meet={meet} room={meet.room} link={meetLink} onClose={() => setMeetPanelOpen(false)} />}
+          {gameWalking && !showDrawing && !planOpen && (
+            <div
+              className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[62%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md"
+              data-testid="walk-controls-hud"
+              style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2), maxWidth: `calc(100% - ${propertiesWidth + 24}px)` } : undefined}
+            >
+              <WalkControls flying={flying} onPoint={pointInWalk} abilities={walkProfile?.abilities} />
             </div>
           )}
           {!gameWalking && toolHint && !dragHint && !blocker && (
@@ -5634,7 +5570,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {showDrawing && <TrackpadHint />}
           {viewer && !showDrawing && !scheduleGridOpen && <OrbitPointMarker viewer={viewer} enabled={!planOpen && !gameWalking} />}
-          {viewer && !showDrawing && !scheduleGridOpen && !gameWalking && <ZoomThroughNotice viewer={viewer} />}
           {backSheet && !showDrawing && !drawingSection && !scheduleGridOpen && (
             <Button size="sm" variant="secondary" className="absolute left-3 top-3 shadow-sm" onClick={() => openItem({ kind: 'sheet', id: backSheet.id })} data-testid="back-to-sheet">
               <ArrowLeft data-icon="inline-start" />
@@ -5984,9 +5919,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       }
                     }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
-                    onClose={() => setCoordinationOpen(false)}
+                    onClose={closeCoordination}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {
-                      setCoordinationOpen(false)
+                      closeCoordination()
                       openMergeReview()
                     } : undefined}
                     questions={{

@@ -45,6 +45,11 @@ function fingerprintOf(space: Space, areaM2: number | null): string {
   return key;
 }
 
+/** The people the use's own density gives for an area, whatever count is typed. The same rounding as an untyped space, so the two can't differ by float noise. */
+export function tableOccupants(space: Pick<Space, "use">, areaM2: number | null): number | null {
+  return designOccupants(space.use ? { use: space.use } : {}, areaM2)?.value ?? null;
+}
+
 /** Area and design occupants for a space (occupants from the use's density when not typed). */
 export function spaceBasis(elements: Elements, space: Space): { readonly areaM2: number | null; readonly occupants: number | null; readonly occupantsBasis: "typed" | "use_default" | null } {
   const areaM2 = spaceMeasure(elements, space.id)?.areaM2 ?? null;

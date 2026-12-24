@@ -22,6 +22,12 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.energyCode`](#mechanicalenergycode): An energy code as data, with its amendments applied: `code.parameters`, `tables`, `derived`, `exceptions` and `provisions`. `codes` lists the ids this model can use, and `vocabulary` every value a formula may read about a unit, its rooms and the project, with units.
 - [`mechanical.saveEnergyCode`](#mechanicalsaveenergycode): Saves an energy code in the project and returns its id: a whole edition (`provisions` and what they read), or a state's, city's or firm's amendments to one (`base` and `changes`).
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
+- [`mechanical.setOccupantDiversity`](#mechanicalsetoccupantdiversity): Stores a serving unit's occupant diversity D with the reason: the most people the system serves at once over the sum of its zones' people, above 0 and at most 1. `mechanical.ventilationMultiZone` then uses it whenever a run gives no `occupantDiversityD`.
+- [`mechanical.setAirDistribution`](#mechanicalsetairdistribution): Stores a space's zone air distribution effectiveness Ez for cooling supply, heating supply or both, 0.5 to 1.2, each with its reason.
+- [`mechanical.indoorAirQuality`](#mechanicalindoorairquality): Engineered ventilation: tests a lower outdoor airflow by a steady contaminant balance over a unit's zones, with recirculated air, exhaust, Ez and air cleaners.
+- [`mechanical.saveIndoorAirQualityDesign`](#mechanicalsaveindoorairqualitydesign): Keeps an indoor air quality design (the `mechanical.indoorAirQuality` input, sources included) in the project under `name`, and returns the name.
+- [`mechanical.fabricDuct`](#mechanicalfabricduct): Fabric (textile) duct airflow: the CFM and velocity of every outlet (orifices, nozzles, micro-perforation, porous cloth) and the static pressure along the duct, with friction and static regain, so the outlets add up to the inlet airflow.
+- [`mechanical.fabricDuctOutlets`](#mechanicalfabricductoutlets): The reverse of `mechanical.fabricDuct`: how many equal outlets of `outletDiameter`, or what size for `outletsPerRow`, pass the airflow at the static pressure available, with one row at each clock position in `clocks` (6 is straight down).
 - [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
 - [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
 - [`mechanical.outdoorAirDelivery`](#mechanicaloutdoorairdelivery): One modeled room on one site summer day, 08–17 solar time.
@@ -63,7 +69,7 @@ export default defineScript({
 
 ## mechanical.sizeDucts
 
-Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`.
+Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`. Sizing from the airflow a drawn duct carries needs its whole system: put `run_segment`, `run_fitting` and `part` in reads.kinds, and leave out the run's level and zone. A partial read is refused, unless you give `cfm`. When no width at the held depth meets the criteria, a proposal has `heightHeld: false` and a `note`, and `suggested` is the least sheet metal at any depth. An apply can be partial: a segment the model refuses to resize (for example a short leg between two elbows) stays as it is and is listed in `skipped` and in the run's report; `strict: true` stops the run instead.
 
 ```ts
 sizeDucts(ctx: ScriptContext, spec: SizeDuctsSpec): SizeDuctsResult
@@ -80,6 +86,7 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
+    // Omit segments for a CFM lookup or whole-system sizing. An empty list is refused.
     const sized = mechanical.sizeDucts(ctx, { cfm: 1600, shape: "rect", holdHeight: units.in(12), frictionInPer100Ft: 0.08 });
     const pick = sized.segments[0]?.suggested;
     if (pick) routes.along(ctx, { level: "L1", domain: "duct", size: pick, system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });
@@ -609,7 +616,7 @@ export default defineScript({
 
 ## mechanical.selectUnit
 
-Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. `saveToUnit: true` also keeps the cooling conditions and loads on the placed unit (`design_*` values), so an `hvac_system_schematic` draws its numbered air states and airflows, solved again each time it is drawn. `fan.stageWatts` and `tablePressure` are not kept there. Needs licensed review.
+Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. `saveToUnit: true` also keeps the cooling conditions and loads on the placed unit (`design_*` values), so an `hvac_system_schematic` draws its numbered air states and airflows, solved again each time it is drawn. `fan.stageWatts` and `tablePressure` are not kept there. A screening check to compare with the manufacturer's selection.
 
 ```ts
 selectUnit(ctx: ScriptContext, spec: UnitSelectionSpec): UnitSelectionReport
@@ -647,7 +654,7 @@ Topics: equipment selection, unit selection, RTU, capacity check, undersized uni
  * The humidity targets are parameters: change them and run again.
  *
  * Every number for the unit is synthetic. Use the submitted unit's own tables,
- * at its own altitude and airflow. Needs licensed review.
+ * at its own altitude and airflow.
  *
  * Run it: `npm run example -- rtu-real-performance`.
  */
@@ -808,7 +815,7 @@ export default defineScript({
 
 ## mechanical.energyCodeCheck
 
-Checks each fan cooling unit's published data against the project's energy code of record (`code_of_record.energy`), or the one named in `code`, such as `iecc_2021`. There is no default edition: with neither, `ok` is false and `issues` says what to record. IECC 2021 C403 is supplied; `mechanical.saveEnergyCode` adds another edition or a place's amendments. It covers air economizer and exceptions, high limit, relief, fault detection, demand control ventilation, energy recovery, minimum efficiency, damper leakage, fan power and speed control, setback, automatic (optimum) start and electric heat. Each of `units[].checks` has `requirement` (`required`, `not_required`, `unknown`), `provided` (`yes`, `no`, `unknown`), `section`, `input`, `reason` and the local `amendments` it rests on. A missing input is `unknown`, never a pass; nominal tons and an estimated climate zone don't count. `openItems` lists what still needs an answer, `overall` the provisions over all units together (cooling without economizers), `notChecked` what the code data leaves out. `given` tries values the model doesn't hold (one size up, an added option). `tables.requirements`, `tables.openItems` and `tables.comcheck` go straight to `documents.staticTable` (view names are unique: give a second check `{ ...table, name }`); the last holds the values to type into COMcheck by hand, and nothing is sent there. Put product data on the type with `PartBuilder.hvacRatings` and `PartBuilder.energyCodeData`. Under a recorded code, a placed unit past a threshold without its option also gets a warning: `checks.clashes(ctx, { onlyRules: ['energy-code-option-missing'] })`. For review by a licensed professional against the locally adopted, amended code.
+Checks each fan cooling unit's published data against the project's energy code of record (`code_of_record.energy`), or the one named in `code`, such as `iecc_2021`. There is no default edition: with neither, `ok` is false and `issues` says what to record. IECC 2021 C403 is supplied; `mechanical.saveEnergyCode` adds another edition or a place's amendments. It covers air economizer and exceptions, high limit, relief, fault detection, demand control ventilation, energy recovery, minimum efficiency, damper leakage, fan power and speed control, setback, automatic (optimum) start and electric heat. Each of `units[].checks` has `requirement` (`required`, `not_required`, `unknown`), `provided` (`yes`, `no`, `unknown`), `section`, `input`, `reason` and the local `amendments` it rests on. A missing input is `unknown`, never a pass; nominal tons and an estimated climate zone don't count. `openItems` lists what still needs an answer, `overall` the provisions over all units together (cooling without economizers), `notChecked` what the code data leaves out. `given` tries values the model doesn't hold (one size up, an added option). `tables.requirements`, `tables.openItems` and `tables.comcheck` go straight to `documents.staticTable` (view names are unique: give a second check `{ ...table, name }`); the last holds the values to type into COMcheck by hand, and nothing is sent there. Put product data on the type with `PartBuilder.hvacRatings` and `PartBuilder.energyCodeData`. Under a recorded code, a placed unit past a threshold without its option also gets a warning: `checks.clashes(ctx, { onlyRules: ['energy-code-option-missing'] })`. Check the result against the locally adopted, amended code.
 
 ```ts
 energyCodeCheck(ctx: ScriptContext, spec?: EnergyCodeCheckSpec): EnergyCodeReport
@@ -844,8 +851,8 @@ Search phrases: does this rooftop unit need an economizer, hvac energy code chec
  * `energy-code-option-missing` warns about it too, once the project records its
  * energy code and the site states its climate zone.
  *
- * Every number is synthetic. For review by a licensed professional against the
- * locally adopted, amended code.
+ * Every number is synthetic. Check a real result against the locally adopted,
+ * amended code.
  *
  * Run it: `npm run example -- hvac-energy-code-check`.
  */
@@ -990,8 +997,7 @@ Search phrases: add a state energy code amendment, different energy code edition
  * rule `energy-code-option-missing` follows the same record.
  *
  * The city, its amendments and the unit are made up. Transcribe real ones from
- * the adopted text, say where you read them in `source`, and have a licensed
- * professional review the result.
+ * the adopted text, and say where you read them in `source`.
  *
  * Run it: `npm run example -- energy-code-local-amendment`.
  */
@@ -1070,13 +1076,13 @@ export default defineScript({
 
 ## mechanical.ventilationMultiZone
 
-Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts. With `unitId`, `recirculation` also checks rooms whose space use requires exhaust (art rooms, science labs, locker rooms, shops): the air they can return to the unit, after the exhaust modeled in zones that hold only such rooms (each zone's credit capped at its own supply; required exhaust alone is not credited, and a zone shared with other rooms counts its whole supply), against the use's limit on a shared supply airstream (IMC Table 403.3.1.1 note g: 10%). `over` adds a warning to `issues`. Example `school-ventilation`.
+Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts. With `unitId` it uses the occupant diversity D and the Ez values stored with their reasons, and `supplyCases` says whether cooling or heating supply governs. Rooms of one model zone count together only when their use, occupant density, Ez and airflow per floor area match. Otherwise each room is a ventilation zone of its own, and `zoningNotes` says so. A room other units bring outdoor air to counts by this unit's share of the supply air there, or whole when a share isn't known; `zoningNotes` then names the diffuser with no airflow. A return grille on a unit's supply link isn't counted as supply. Once a unit there states its own outdoor airflow for heating, heating has its own shares, from the units that bring outdoor air then. `unitComparison` is the verdict the ventilation table prints (enough, SHORT, not compared): the unit's outdoor air against the need, and `unknown` with a reason in `issues` when the model can't settle it. `outdoor_cfm` is compared with the need with cool supply air. A unit that states another outdoor airflow for heating (`heating_outdoor_cfm`, `hvacRatings`' `heatingOutdoorAirCfm`) also has that compared with the need with warm supply air, in `heatingOutdoorAir`, and short in either is `short`. Its warnings name rooms whose entered people still need approval, and rooms where D below 1 may credit the same absent people twice. With `unitId`, `recirculation` also checks rooms whose space use requires exhaust (art rooms, science labs, locker rooms, shops): the air they can return to the unit, against the use's limit on a shared supply airstream (IMC Table 403.3.1.1 note g: 10%). It uses the same ventilation zones, so such a room counts its own supply air less its own exhaust: grilles in the room whose ducts reach a fan and the fan's discharge, or a fan drawn for its zone. Required exhaust alone is never credited. Rooms that can't be told apart count their whole zone's supply. The words say what was credited or why not, and whether a stated lower fan speed isn't covered. `over` adds a warning to `issues`. Example `school-ventilation`.
 
 ```ts
 ventilationMultiZone(ctx: ScriptContext, spec: VentilationMultiZoneSpec): VentilationMultiZoneResult
 ```
 
-Topics: mechanical, hvac, ventilation, ashrae 62.1, multi-zone, ev, vot, outdoor air, critical zone, recirculation, exhaust required, note g, art room, science lab, locker room
+Topics: mechanical, hvac, ventilation, ashrae 62.1, multi-zone, ev, vot, outdoor air, critical zone, ventilation zone, ventilation table SHORT, room served by two units, recirculation, exhaust required, note g, art room, science lab, locker room
 
 <details><summary>Example script</summary>
 
@@ -1089,6 +1095,790 @@ export default defineScript({
   run(ctx) {
     const mz = mechanical.ventilationMultiZone(ctx, { systemLabel: "AHU-1", zones: [{ zoneId: "z1", name: "Office", voz: 200, primaryAirflow: 1000 }, { zoneId: "z2", name: "Conference", voz: 150, primaryAirflow: 300 }] });
     ctx.report("Multi-zone Ev/Vot", { ev: mz.ev, votCfm: mz.votCfm, critical: mz.criticalZoneName });
+  },
+});
+```
+
+</details>
+
+## mechanical.setOccupantDiversity
+
+Stores a serving unit's occupant diversity D with the reason: the most people the system serves at once over the sum of its zones' people, above 0 and at most 1. `mechanical.ventilationMultiZone` then uses it whenever a run gives no `occupantDiversityD`. An EnergyPlus run with `ventilation` counts everyone it puts in the rooms and doesn't use D, and its result says so. It is refused without a reason; a stored value with a blank reason is not used. `null` clears it. The unit must be mechanical equipment.
+
+```ts
+setOccupantDiversity(ctx: ScriptContext, unitId: string, diversity: JustifiedValue | null): void
+```
+
+Topics: occupant diversity, diversity, system population, D, Ps, multi-zone, outdoor air, Vou, ventilation, justification
+
+Search phrases: system population less than sum of zones
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Occupant counts beside the code table's. A room's use has a table density,
+ * and the table count (area × density, rounded) is what it is designed for
+ * until someone enters another number. This draws three rooms on one rooftop
+ * unit and shows the three cases:
+ *
+ * - an office at the table's count, nothing entered;
+ * - a classroom where the owner expects more people than the table;
+ * - a gym where the owner limits classes to 12 people. The table gives
+ *   5,000 sq ft × 7 per 1,000 sq ft = 35, so 12 needs approval.
+ *
+ * `building.occupancy` reads both counts, the reason and what still needs
+ * approval; the ventilation table prints the same words as footnotes. The
+ * gym's Ez for warm supply air and the unit's occupant diversity D are stored
+ * with their reasons too, so the system outdoor air doesn't depend on numbers
+ * typed into a calculation. D and a count below the table can both take off the
+ * same absent people, so the result warns of it. The counts, reasons and D here
+ * are made up.
+ *
+ * On a room of your own:
+ * `building.editSpace(ctx, id, { occupants: 12, occupantsBasis: { source: "owner_count", justification: "..." } })`.
+ */
+import { building, defineScript, mechanical, parts, units } from "@permitzip/bim-script";
+
+const UNIT = "occ-rtu-1";
+const ROOMS = ["sp-occ-office", "sp-occ-class", "sp-occ-gym"];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "space", "zone"], calc: ["mech.ventilation_multi_zone"] },
+  notes: { publicNote: "Drew an office, a classroom and a gym on one rooftop unit, each occupant count with its reason." },
+  parameters: {
+    gym_people: { type: "number", label: "People the owner expects in the gym (the table gives 35)", default: 12 },
+  },
+  run(ctx, { gym_people }) {
+    // Drawn once: a second run finds the rooms and only edits the gym's count.
+    if (!ctx.model.find(UNIT)) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      // Beside a building that is already there, not on top of it.
+      const clear = ctx.model.ofKind("space").length > 0;
+      const mmAt = (xFt: number, yFt: number) => ({ x: Math.round((clear ? 700_000 : 0) + xFt * 304.8), y: Math.round((clear ? 300_000 : 0) + yFt * 304.8) });
+      const at = (xFt: number, yFt: number) => ({ x: units.mm(mmAt(xFt, yFt).x), y: units.mm(mmAt(xFt, yFt).y) });
+      const outline = (x: number, w: number, d: number) => [at(x, 0), at(x + w, 0), at(x + w, d), at(x, d)];
+
+      const office = building.space(ctx, { id: "sp-occ-office", level, number: "T101", name: "OFFICE", use: "office_space", outline: outline(0, 40, 25) });
+      const classroom = building.space(ctx, {
+        id: "sp-occ-class", level, number: "T102", name: "CLASSROOM", use: "classroom_9_plus", outline: outline(50, 30, 30),
+        occupants: 36,
+        occupantsBasis: { source: "owner_count", justification: "Two sections share the room for testing", reference: "Owner's program" },
+      });
+      const gym = building.space(ctx, { id: "sp-occ-gym", level, number: "T103", name: "GYM", use: "gym_play_area", outline: outline(90, 100, 50) });
+
+      const box = parts.part("Occupancy example", { type: "Rooftop unit", category: "mechanical_equipment" });
+      box.box({ length: units.mm(2000), width: units.mm(2000), height: units.mm(1000) });
+      box.instanceParam("supply_cfm", { kind: "number", label: "Supply airflow", unit: "cfm", min: 0 });
+      box.instanceParam("outdoor_cfm", { kind: "number", label: "Outdoor airflow", unit: "cfm", min: 0 });
+      ctx.edit({ type: "place_part", partId: UNIT, typeId: "example.occupancy-rtu", partType: box.build(), levelId: level, position: mmAt(-12, 12), mark: "RTU-T1", values: { supply_cfm: 8000, outdoor_cfm: 2400 } });
+      for (const [spaceId, name, supply_cfm] of [[office, "Office", 1000], [classroom, "Classroom", 2000], [gym, "Gym", 5000]] as const) {
+        const zoneId = `zone-${spaceId}`;
+        ctx.edit({ type: "create_zone", zoneId, name: `Occupancy · ${name}`, purpose: "ventilation", spaceIds: [spaceId], servedBy: UNIT });
+        ctx.edit({ type: "set_element_values", elementIds: [zoneId], values: { supply_cfm } });
+      }
+    }
+
+    building.editSpace(ctx, "sp-occ-gym", {
+      occupants: gym_people,
+      occupantsBasis: {
+        source: "owner_count",
+        justification: `Classes are limited to ${gym_people} people`,
+        reference: "Owner's class schedule",
+        approval: { status: "requested", by: "Building official" },
+      },
+    });
+
+    ctx.report(
+      "Occupant counts",
+      building.occupancy(ctx, ROOMS).map((o) => ({
+        room: o.label,
+        category: o.category?.name ?? null,
+        per1000Ft2: o.density?.per1000Ft2 ?? null,
+        cite: o.density?.cite?.text ?? null,
+        table: o.tablePeople,
+        design: o.designPeople,
+        relation: o.relation,
+        needsApproval: o.needsApproval,
+        statement: o.statement,
+      })),
+    );
+
+    const system = (label: string) => {
+      const r = mechanical.ventilationMultiZone(ctx, { unitId: UNIT, standard: "imc" });
+      ctx.report(label, { ev: r.ev, vouCfm: r.vouCfm, votCfm: r.votCfm, diversity: r.occupantDiversity, supplyCases: r.supplyCases, warnings: r.issues.filter((i) => i.severity !== "info").map((i) => i.message) });
+    };
+    system("System outdoor air, Ez 1.0 and D 1.0");
+    mechanical.setAirDistribution(ctx, "sp-occ-gym", {
+      cooling: { value: 1, reason: "Ceiling supply of cool air" },
+      heating: { value: 0.8, reason: "Ceiling supply of warm air with ceiling return" },
+    });
+    mechanical.setOccupantDiversity(ctx, UNIT, { value: 0.8, reason: "The gym classes come from the classroom, so both are never full at once" });
+    system("System outdoor air with the stored Ez and D");
+  },
+});
+```
+
+</details>
+
+## mechanical.setAirDistribution
+
+Stores a space's zone air distribution effectiveness Ez for cooling supply, heating supply or both, 0.5 to 1.2, each with its reason. The case that needs more outdoor air sets the room's outdoor air, and `mechanical.ventilationMultiZone` solves the system for both and reports the governing one. An EnergyPlus run with `ventilation` uses the one for the air supplied at each step. One left out keeps what is stored; nothing stored counts as 1.0. `null` clears one.
+
+```ts
+setAirDistribution(ctx: ScriptContext, spaceId: string, spec: AirDistributionSpec): void
+```
+
+Topics: Ez, air distribution effectiveness, ventilation effectiveness, displacement, ceiling supply, warm air, heating, cooling, Voz, outdoor air, ventilation, justification
+
+Search phrases: zone air distribution effectiveness for heating, ceiling supply of warm air Ez 0.8
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Occupant counts beside the code table's. A room's use has a table density,
+ * and the table count (area × density, rounded) is what it is designed for
+ * until someone enters another number. This draws three rooms on one rooftop
+ * unit and shows the three cases:
+ *
+ * - an office at the table's count, nothing entered;
+ * - a classroom where the owner expects more people than the table;
+ * - a gym where the owner limits classes to 12 people. The table gives
+ *   5,000 sq ft × 7 per 1,000 sq ft = 35, so 12 needs approval.
+ *
+ * `building.occupancy` reads both counts, the reason and what still needs
+ * approval; the ventilation table prints the same words as footnotes. The
+ * gym's Ez for warm supply air and the unit's occupant diversity D are stored
+ * with their reasons too, so the system outdoor air doesn't depend on numbers
+ * typed into a calculation. D and a count below the table can both take off the
+ * same absent people, so the result warns of it. The counts, reasons and D here
+ * are made up.
+ *
+ * On a room of your own:
+ * `building.editSpace(ctx, id, { occupants: 12, occupantsBasis: { source: "owner_count", justification: "..." } })`.
+ */
+import { building, defineScript, mechanical, parts, units } from "@permitzip/bim-script";
+
+const UNIT = "occ-rtu-1";
+const ROOMS = ["sp-occ-office", "sp-occ-class", "sp-occ-gym"];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "space", "zone"], calc: ["mech.ventilation_multi_zone"] },
+  notes: { publicNote: "Drew an office, a classroom and a gym on one rooftop unit, each occupant count with its reason." },
+  parameters: {
+    gym_people: { type: "number", label: "People the owner expects in the gym (the table gives 35)", default: 12 },
+  },
+  run(ctx, { gym_people }) {
+    // Drawn once: a second run finds the rooms and only edits the gym's count.
+    if (!ctx.model.find(UNIT)) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      // Beside a building that is already there, not on top of it.
+      const clear = ctx.model.ofKind("space").length > 0;
+      const mmAt = (xFt: number, yFt: number) => ({ x: Math.round((clear ? 700_000 : 0) + xFt * 304.8), y: Math.round((clear ? 300_000 : 0) + yFt * 304.8) });
+      const at = (xFt: number, yFt: number) => ({ x: units.mm(mmAt(xFt, yFt).x), y: units.mm(mmAt(xFt, yFt).y) });
+      const outline = (x: number, w: number, d: number) => [at(x, 0), at(x + w, 0), at(x + w, d), at(x, d)];
+
+      const office = building.space(ctx, { id: "sp-occ-office", level, number: "T101", name: "OFFICE", use: "office_space", outline: outline(0, 40, 25) });
+      const classroom = building.space(ctx, {
+        id: "sp-occ-class", level, number: "T102", name: "CLASSROOM", use: "classroom_9_plus", outline: outline(50, 30, 30),
+        occupants: 36,
+        occupantsBasis: { source: "owner_count", justification: "Two sections share the room for testing", reference: "Owner's program" },
+      });
+      const gym = building.space(ctx, { id: "sp-occ-gym", level, number: "T103", name: "GYM", use: "gym_play_area", outline: outline(90, 100, 50) });
+
+      const box = parts.part("Occupancy example", { type: "Rooftop unit", category: "mechanical_equipment" });
+      box.box({ length: units.mm(2000), width: units.mm(2000), height: units.mm(1000) });
+      box.instanceParam("supply_cfm", { kind: "number", label: "Supply airflow", unit: "cfm", min: 0 });
+      box.instanceParam("outdoor_cfm", { kind: "number", label: "Outdoor airflow", unit: "cfm", min: 0 });
+      ctx.edit({ type: "place_part", partId: UNIT, typeId: "example.occupancy-rtu", partType: box.build(), levelId: level, position: mmAt(-12, 12), mark: "RTU-T1", values: { supply_cfm: 8000, outdoor_cfm: 2400 } });
+      for (const [spaceId, name, supply_cfm] of [[office, "Office", 1000], [classroom, "Classroom", 2000], [gym, "Gym", 5000]] as const) {
+        const zoneId = `zone-${spaceId}`;
+        ctx.edit({ type: "create_zone", zoneId, name: `Occupancy · ${name}`, purpose: "ventilation", spaceIds: [spaceId], servedBy: UNIT });
+        ctx.edit({ type: "set_element_values", elementIds: [zoneId], values: { supply_cfm } });
+      }
+    }
+
+    building.editSpace(ctx, "sp-occ-gym", {
+      occupants: gym_people,
+      occupantsBasis: {
+        source: "owner_count",
+        justification: `Classes are limited to ${gym_people} people`,
+        reference: "Owner's class schedule",
+        approval: { status: "requested", by: "Building official" },
+      },
+    });
+
+    ctx.report(
+      "Occupant counts",
+      building.occupancy(ctx, ROOMS).map((o) => ({
+        room: o.label,
+        category: o.category?.name ?? null,
+        per1000Ft2: o.density?.per1000Ft2 ?? null,
+        cite: o.density?.cite?.text ?? null,
+        table: o.tablePeople,
+        design: o.designPeople,
+        relation: o.relation,
+        needsApproval: o.needsApproval,
+        statement: o.statement,
+      })),
+    );
+
+    const system = (label: string) => {
+      const r = mechanical.ventilationMultiZone(ctx, { unitId: UNIT, standard: "imc" });
+      ctx.report(label, { ev: r.ev, vouCfm: r.vouCfm, votCfm: r.votCfm, diversity: r.occupantDiversity, supplyCases: r.supplyCases, warnings: r.issues.filter((i) => i.severity !== "info").map((i) => i.message) });
+    };
+    system("System outdoor air, Ez 1.0 and D 1.0");
+    mechanical.setAirDistribution(ctx, "sp-occ-gym", {
+      cooling: { value: 1, reason: "Ceiling supply of cool air" },
+      heating: { value: 0.8, reason: "Ceiling supply of warm air with ceiling return" },
+    });
+    mechanical.setOccupantDiversity(ctx, UNIT, { value: 0.8, reason: "The gym classes come from the classroom, so both are never full at once" });
+    system("System outdoor air with the stored Ez and D");
+  },
+});
+```
+
+</details>
+
+## mechanical.indoorAirQuality
+
+Engineered ventilation: tests a lower outdoor airflow by a steady contaminant balance over a unit's zones, with recirculated air, exhaust, Ez and air cleaners. Two results, never merged. `equivalence` is IMC 403.2's exception: each contaminant's highest zone at the proposed outdoor air against the 403.3 rate with the same sources and no cleaning, with `lowestOutdoorAirCfm` and what sets it (`leastText`). `iaqProcedure` compares with ASHRAE 62.1's design limits and mixtures for the `edition` you name; there is no default. `outcome` is `passes`, `fails` or `cannot_show`, and `text` says why. Nothing here is an approval: the code official has to accept an engineered design. Give `unitId` to read zones, people, areas, airflows and the 403.3 rate from the model, or `zones`. Outdoor levels, emission rates and cleaner removal are inputs with a `source`; MutinyBIM has no defaults for them, and a missing one is named in `missing`, never taken as zero. A cleaner with no `test` for a contaminant gets no credit, and unknown `ozone` can't pass. CO2 is an indicator, reported and not counted, unless `role: "test"`: only outdoor air or a tested CO2 removal device lowers it. `tables` go to `documents.staticTable`. Run a saved design with `{ saved: name }`. Limits aren't verified against the standard: check them before use.
+
+```ts
+indoorAirQuality(ctx: ScriptContext, spec: IndoorAirQualitySpec | { readonly saved: string }): IndoorAirQualityReport
+```
+
+Topics: indoor air quality, IAQ, IAQP, IAQ procedure, ASHRAE 62.1, IMC 403.2, engineered ventilation, outdoor air reduction, contaminant, mass balance, formaldehyde, PM2.5, ozone, CO2, design compounds, air cleaner, ionizer, bipolar ionization, sorbent, filter efficiency, gym, dense occupancy
+
+Search phrases: reduce outdoor air with an air cleaner, does an ionizer reduce the outdoor air required, indoor air quality procedure, engineered ventilation exception, can we use less outdoor air than the code rate
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Test a lower outdoor airflow against the code's rate by contaminant balance.
+ *
+ * Two classrooms on one unit need 666 cfm by IMC 403.3: 25 people × 10 cfm +
+ * 1,000 ft² × 0.12 cfm in one, and 20 × 10 + 800 × 0.12 in the other. Both take
+ * the same share of their supply air, so the system efficiency Ev is 1. The
+ * design proposes 333 cfm, half of it, with an air cleaner.
+ *
+ * 1. With a sorbent bed tested on every contaminant on the list, the test
+ *    passes with these inputs.
+ * 2. With an ionizer that only claims to remove them, it does not. A claim with
+ *    no test gets no credit, so the result is the same as with no cleaner.
+ *
+ * `mechanical.indoorAirQuality` reports two tests apart. `equivalence` is IMC
+ * 403.2's exception: no contaminant higher than the 403.3 rate gives.
+ * `iaqProcedure` is ASHRAE 62.1's own procedure: under the limits of the
+ * edition you name. Neither stands in for the other, and the code official has
+ * to accept an engineered design either way.
+ *
+ * Only outdoor air lowers CO2 here, so it rises. It is reported beside the
+ * tests as an indicator and isn't counted unless you give it `role: "test"`.
+ *
+ * MutinyBIM has no default emission rate, outdoor level or cleaner efficiency.
+ * The room emissions and outdoor levels below are a published worked example's
+ * (Trane IAQ-WPR001B-EN, May 2026, Table 3) and the CO2 rate is NIST's. The two
+ * cleaners are made up. Use your own building's numbers, each with its source.
+ *
+ * With `unit_id`, the zones, people, areas, airflows and the 403.3 rate come
+ * from that unit in the model instead.
+ *
+ * Run it: `npm run example -- indoor-air-quality`.
+ */
+import { defineScript, documents, mechanical, units, type AirCleanerSpec, type IndoorAirQualitySpec, type IndoorContaminantSpec } from "@permitzip/bim-script";
+
+const mm = units.mm;
+const PAPER = "Trane IAQ-WPR001B-EN (May 2026), Table 3";
+const MADE_UP = "Made up for this example, not a product";
+
+/** Outdoor level, µg/h given off per m² of floor, and the share the made-up bed removes when new. */
+const LISTED: readonly (readonly [IndoorContaminantSpec["id"], number, number, number])[] = [
+  ["acetaldehyde", 1.77, 16.5, 0.45],
+  ["acetone", 5.7, 37.7, 0.45],
+  ["benzene", 3.83, 0.21, 0.8],
+  ["dichloromethane", 0, 1.18, 0.55],
+  ["formaldehyde", 3.71, 59.2, 0.6],
+  ["naphthalene", 2.1, 0.38, 0.55],
+  ["phenol", 2.31, 6.25, 0.55],
+  ["tetrachloroethylene", 4.07, 0.14, 0.55],
+  ["toluene", 4.15, 3.84, 0.8],
+  ["xylene", 2.61, 3.13, 0.25],
+  ["carbon_monoxide", 0.001, 0, 0.25],
+  ["pm25", 5.7, 0, 0.1],
+  ["ozone", 1.2, 0, 0.25],
+];
+const contaminants: IndoorContaminantSpec[] = [
+  ...LISTED.map(([id, outdoor, perM2]): IndoorContaminantSpec => ({ id, outdoor: { value: outdoor, source: PAPER }, perArea: { value: perM2, unit: "ug/h/m2", source: PAPER } })),
+  { id: "co2", outdoor: { value: 425, source: "Assumed for this example" }, perPerson: { value: 0.003, unit: "L/s", source: "Persily and de Jonge (NIST), Healthy Buildings 2017 Europe, Table 2: boys 6 to 10 at 1.2 met" } },
+];
+
+const bed: AirCleanerSpec = {
+  id: "bed",
+  name: "Sorbent bed",
+  position: "supply",
+  removal: LISTED.map(([contaminant, , , fraction]) => ({ contaminant, fraction, ...(contaminant === "formaldehyde" ? { endOfLife: 0.2 } : {}), test: { method: "ASHRAE 145.2", conditions: "Full airflow", source: MADE_UP } })),
+  ozone: { mgPerHour: 0, source: MADE_UP },
+};
+const ionizer: AirCleanerSpec = { id: "ionizer", name: "Ionizer", position: "supply", removal: LISTED.map(([contaminant]) => ({ contaminant, fraction: 0.9 })) };
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Test half the code's outdoor air for two classrooms by contaminant balance, with a tested cleaner and with an untested one, and print the inputs, the balance and both tests." },
+  reads: { all: true, calc: ["mech.indoor_air_quality"] },
+  parameters: {
+    outdoor_air: { type: "number", label: "Proposed outdoor air, cfm", default: 333 },
+    unit_id: { type: "text", label: "Unit in the model (empty: the two classrooms)", default: "" },
+  },
+  run(ctx, { outdoor_air, unit_id }) {
+    const place: Pick<IndoorAirQualitySpec, "unitId" | "system" | "zones" | "codeOutdoorAirCfm"> = unit_id
+      ? { unitId: unit_id }
+      : {
+          system: "RTU-Q1",
+          zones: [
+            { id: "q101", name: "Classroom Q101", people: 25, areaFt2: 1000, supplyCfm: 1000 },
+            { id: "q102", name: "Classroom Q102", people: 20, areaFt2: 800, supplyCfm: 800 },
+          ],
+          codeOutdoorAirCfm: 666,
+        };
+    const design = (cleaner: AirCleanerSpec): IndoorAirQualitySpec => ({ ...place, outdoorAirCfm: outdoor_air, contaminants, cleaners: [cleaner], iaqProcedure: { edition: "ashrae_62_1_2025" } });
+
+    const tested = mechanical.indoorAirQuality(ctx, design(bed));
+    const untested = mechanical.indoorAirQuality(ctx, design(ionizer));
+    if (!tested.tables || !untested.tables) throw new Error([...tested.issues, ...untested.issues].map((i) => i.message).join(" "));
+    for (const [name, r] of [["Tested sorbent bed", tested], ["Untested ionizer", untested]] as const) {
+      ctx.report(name, {
+        equivalence: r.equivalence?.text,
+        leastOutdoorAir: r.equivalence?.leastText,
+        iaqProcedure: r.iaqProcedure?.text,
+        co2: r.contaminants.filter((c) => c.id === "co2").map((c) => ({ atCodeRate: c.atCodeRate?.peak, atProposed: c.atProposed?.peak })),
+        issues: r.issues.map((i) => i.message),
+      });
+    }
+    ctx.report("Beside either result", tested.notes);
+    // Keep the design with the model: `mechanical.indoorAirQuality(ctx, { saved: "RTU-Q1" })` runs it again.
+    mechanical.saveIndoorAirQualityDesign(ctx, "RTU-Q1", design(bed));
+
+    const print = (number: string, name: string, tables: readonly (typeof tested.tables.system | null)[]): void => {
+      const sheet = documents.sheet(ctx, { number, name });
+      let top = 30;
+      for (const table of tables) {
+        if (!table) continue;
+        const view = documents.staticTable(ctx, table);
+        const size = documents.printedSize(ctx, view);
+        documents.place(ctx, sheet, view, { x: mm(40 + size.widthMm / 2), y: mm(top + size.heightMm / 2) });
+        top += size.heightMm + 18;
+      }
+    };
+    const t = tested.tables;
+    // View names are unique in a model, so the second case's table gets its own.
+    const second = { ...untested.tables.equivalence, name: `${untested.tables.equivalence.name}, UNTESTED IONIZER` };
+    print("M-Q1", "INDOOR AIR QUALITY INPUTS", [t.system, t.contaminants, t.cleaners]);
+    print("M-Q2", "INDOOR AIR QUALITY BALANCE", [t.balance, second]);
+    print("M-Q3", "INDOOR AIR QUALITY TESTS", [t.equivalence, t.iaqProcedure]);
+    ctx.label(`${outdoor_air} cfm of outdoor air: ${tested.equivalence?.outcome} with the tested bed, ${untested.equivalence?.outcome} with the untested ionizer`);
+  },
+});
+```
+
+</details>
+
+## mechanical.saveIndoorAirQualityDesign
+
+Keeps an indoor air quality design (the `mechanical.indoorAirQuality` input, sources included) in the project under `name`, and returns the name. Results aren't stored: run it again with `mechanical.indoorAirQuality(ctx, { saved: name })`, and a design with `unitId` reads the model as it is then. In a script that doesn't read everything, include `service_catalog` in reads.kinds. Saving the same name again replaces it. Only a model manager can apply it.
+
+```ts
+saveIndoorAirQualityDesign(ctx: ScriptContext, name: string, design: IndoorAirQualitySpec): string
+```
+
+Topics: indoor air quality, IAQ, save, design record, engineered ventilation, air cleaner, sources
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Test a lower outdoor airflow against the code's rate by contaminant balance.
+ *
+ * Two classrooms on one unit need 666 cfm by IMC 403.3: 25 people × 10 cfm +
+ * 1,000 ft² × 0.12 cfm in one, and 20 × 10 + 800 × 0.12 in the other. Both take
+ * the same share of their supply air, so the system efficiency Ev is 1. The
+ * design proposes 333 cfm, half of it, with an air cleaner.
+ *
+ * 1. With a sorbent bed tested on every contaminant on the list, the test
+ *    passes with these inputs.
+ * 2. With an ionizer that only claims to remove them, it does not. A claim with
+ *    no test gets no credit, so the result is the same as with no cleaner.
+ *
+ * `mechanical.indoorAirQuality` reports two tests apart. `equivalence` is IMC
+ * 403.2's exception: no contaminant higher than the 403.3 rate gives.
+ * `iaqProcedure` is ASHRAE 62.1's own procedure: under the limits of the
+ * edition you name. Neither stands in for the other, and the code official has
+ * to accept an engineered design either way.
+ *
+ * Only outdoor air lowers CO2 here, so it rises. It is reported beside the
+ * tests as an indicator and isn't counted unless you give it `role: "test"`.
+ *
+ * MutinyBIM has no default emission rate, outdoor level or cleaner efficiency.
+ * The room emissions and outdoor levels below are a published worked example's
+ * (Trane IAQ-WPR001B-EN, May 2026, Table 3) and the CO2 rate is NIST's. The two
+ * cleaners are made up. Use your own building's numbers, each with its source.
+ *
+ * With `unit_id`, the zones, people, areas, airflows and the 403.3 rate come
+ * from that unit in the model instead.
+ *
+ * Run it: `npm run example -- indoor-air-quality`.
+ */
+import { defineScript, documents, mechanical, units, type AirCleanerSpec, type IndoorAirQualitySpec, type IndoorContaminantSpec } from "@permitzip/bim-script";
+
+const mm = units.mm;
+const PAPER = "Trane IAQ-WPR001B-EN (May 2026), Table 3";
+const MADE_UP = "Made up for this example, not a product";
+
+/** Outdoor level, µg/h given off per m² of floor, and the share the made-up bed removes when new. */
+const LISTED: readonly (readonly [IndoorContaminantSpec["id"], number, number, number])[] = [
+  ["acetaldehyde", 1.77, 16.5, 0.45],
+  ["acetone", 5.7, 37.7, 0.45],
+  ["benzene", 3.83, 0.21, 0.8],
+  ["dichloromethane", 0, 1.18, 0.55],
+  ["formaldehyde", 3.71, 59.2, 0.6],
+  ["naphthalene", 2.1, 0.38, 0.55],
+  ["phenol", 2.31, 6.25, 0.55],
+  ["tetrachloroethylene", 4.07, 0.14, 0.55],
+  ["toluene", 4.15, 3.84, 0.8],
+  ["xylene", 2.61, 3.13, 0.25],
+  ["carbon_monoxide", 0.001, 0, 0.25],
+  ["pm25", 5.7, 0, 0.1],
+  ["ozone", 1.2, 0, 0.25],
+];
+const contaminants: IndoorContaminantSpec[] = [
+  ...LISTED.map(([id, outdoor, perM2]): IndoorContaminantSpec => ({ id, outdoor: { value: outdoor, source: PAPER }, perArea: { value: perM2, unit: "ug/h/m2", source: PAPER } })),
+  { id: "co2", outdoor: { value: 425, source: "Assumed for this example" }, perPerson: { value: 0.003, unit: "L/s", source: "Persily and de Jonge (NIST), Healthy Buildings 2017 Europe, Table 2: boys 6 to 10 at 1.2 met" } },
+];
+
+const bed: AirCleanerSpec = {
+  id: "bed",
+  name: "Sorbent bed",
+  position: "supply",
+  removal: LISTED.map(([contaminant, , , fraction]) => ({ contaminant, fraction, ...(contaminant === "formaldehyde" ? { endOfLife: 0.2 } : {}), test: { method: "ASHRAE 145.2", conditions: "Full airflow", source: MADE_UP } })),
+  ozone: { mgPerHour: 0, source: MADE_UP },
+};
+const ionizer: AirCleanerSpec = { id: "ionizer", name: "Ionizer", position: "supply", removal: LISTED.map(([contaminant]) => ({ contaminant, fraction: 0.9 })) };
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Test half the code's outdoor air for two classrooms by contaminant balance, with a tested cleaner and with an untested one, and print the inputs, the balance and both tests." },
+  reads: { all: true, calc: ["mech.indoor_air_quality"] },
+  parameters: {
+    outdoor_air: { type: "number", label: "Proposed outdoor air, cfm", default: 333 },
+    unit_id: { type: "text", label: "Unit in the model (empty: the two classrooms)", default: "" },
+  },
+  run(ctx, { outdoor_air, unit_id }) {
+    const place: Pick<IndoorAirQualitySpec, "unitId" | "system" | "zones" | "codeOutdoorAirCfm"> = unit_id
+      ? { unitId: unit_id }
+      : {
+          system: "RTU-Q1",
+          zones: [
+            { id: "q101", name: "Classroom Q101", people: 25, areaFt2: 1000, supplyCfm: 1000 },
+            { id: "q102", name: "Classroom Q102", people: 20, areaFt2: 800, supplyCfm: 800 },
+          ],
+          codeOutdoorAirCfm: 666,
+        };
+    const design = (cleaner: AirCleanerSpec): IndoorAirQualitySpec => ({ ...place, outdoorAirCfm: outdoor_air, contaminants, cleaners: [cleaner], iaqProcedure: { edition: "ashrae_62_1_2025" } });
+
+    const tested = mechanical.indoorAirQuality(ctx, design(bed));
+    const untested = mechanical.indoorAirQuality(ctx, design(ionizer));
+    if (!tested.tables || !untested.tables) throw new Error([...tested.issues, ...untested.issues].map((i) => i.message).join(" "));
+    for (const [name, r] of [["Tested sorbent bed", tested], ["Untested ionizer", untested]] as const) {
+      ctx.report(name, {
+        equivalence: r.equivalence?.text,
+        leastOutdoorAir: r.equivalence?.leastText,
+        iaqProcedure: r.iaqProcedure?.text,
+        co2: r.contaminants.filter((c) => c.id === "co2").map((c) => ({ atCodeRate: c.atCodeRate?.peak, atProposed: c.atProposed?.peak })),
+        issues: r.issues.map((i) => i.message),
+      });
+    }
+    ctx.report("Beside either result", tested.notes);
+    // Keep the design with the model: `mechanical.indoorAirQuality(ctx, { saved: "RTU-Q1" })` runs it again.
+    mechanical.saveIndoorAirQualityDesign(ctx, "RTU-Q1", design(bed));
+
+    const print = (number: string, name: string, tables: readonly (typeof tested.tables.system | null)[]): void => {
+      const sheet = documents.sheet(ctx, { number, name });
+      let top = 30;
+      for (const table of tables) {
+        if (!table) continue;
+        const view = documents.staticTable(ctx, table);
+        const size = documents.printedSize(ctx, view);
+        documents.place(ctx, sheet, view, { x: mm(40 + size.widthMm / 2), y: mm(top + size.heightMm / 2) });
+        top += size.heightMm + 18;
+      }
+    };
+    const t = tested.tables;
+    // View names are unique in a model, so the second case's table gets its own.
+    const second = { ...untested.tables.equivalence, name: `${untested.tables.equivalence.name}, UNTESTED IONIZER` };
+    print("M-Q1", "INDOOR AIR QUALITY INPUTS", [t.system, t.contaminants, t.cleaners]);
+    print("M-Q2", "INDOOR AIR QUALITY BALANCE", [t.balance, second]);
+    print("M-Q3", "INDOOR AIR QUALITY TESTS", [t.equivalence, t.iaqProcedure]);
+    ctx.label(`${outdoor_air} cfm of outdoor air: ${tested.equivalence?.outcome} with the tested bed, ${untested.equivalence?.outcome} with the untested ionizer`);
+  },
+});
+```
+
+</details>
+
+## mechanical.fabricDuct
+
+Fabric (textile) duct airflow: the CFM and velocity of every outlet (orifices, nozzles, micro-perforation, porous cloth) and the static pressure along the duct, with friction and static regain, so the outlets add up to the inlet airflow. Works for any round duct with outlets along it. Gives the static pressure needed at the inlet, how uneven the outlets are, throw to `terminalVelocity` and the air speed at `speedAtHeight`; `conditions` adds cool and warm air for outlets pointing straight down or up, one outlet on its own. With `part`, a placed air terminal takes the airflow (so its duct run, `sizeDucts` and the unit carry it), the inlet static pressure (so the fan's external static counts it) and the results its schedule prints: `mechanical:schedule_template:fabric_duct_schedule`. No coefficient is built in: each is `{ value, source }` or `{ value, assumed: true }`, and the result and schedule name the assumed ones. Refuses in words what can't work. An estimate from ASHRAE Handbook methods: check it against the manufacturer's data. Not covered: throw from micro-perforation or cloth, angled or merged warm and cool jets, noise.
+
+```ts
+fabricDuct(ctx: ScriptContext, spec: FabricDuctSpec): FabricDuctResult
+```
+
+Topics: mechanical, hvac, fabric duct, textile duct, duct sock, air sock, sock duct, cloth duct, air dispersion, perforated duct, perforated, nozzle, orifice, permeable, porous cloth, static regain, throw, terminal velocity, outlet velocity, draft, cfm, air distribution, fabric duct schedule
+
+Search phrases: fabric duct cfm calculation, airflow out of each nozzle, static pressure along a perforated duct
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A fabric (textile) duct: how many outlets it needs, what each one delivers,
+ * and its airflow and static pressure on the unit that feeds it.
+ *
+ * A fabric duct is a long air terminal. Air leaves along its length through
+ * orifices, nozzles, micro-perforation or the cloth itself. As it leaves, the
+ * duct slows down and some velocity pressure returns as static pressure, so
+ * the outlets don't all deliver the same airflow. This script:
+ *   1. draws one 20 in. x 40 ft duct as an air terminal and runs a unit to it;
+ *   2. finds how many 2 in. orifices pass 1,600 CFM at 0.5 in. w.g.
+ *      (`mechanical.fabricDuctOutlets`);
+ *   3. solves every outlet and puts the result on the placed duct
+ *      (`mechanical.fabricDuct`): its airflow goes up the duct run, the static
+ *      pressure it needs goes into the unit's external static pressure;
+ *   4. lists it on a fabric duct schedule.
+ *
+ * Nothing is built in for a product. Each coefficient has a source, or says
+ * `assumed: true`, and then the result and the schedule name it. The two
+ * assumed here are placeholders: get the discharge coefficient and the jet
+ * constant from the manufacturer's test report.
+ *
+ * Run it: `npm run example -- fabric-duct-airflow`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+const CFM = 1600;
+const DIAMETER = inch(20);
+const LENGTH = ft(40);
+/** Static pressure the unit can spare at the fabric duct's inlet, in. w.g. */
+const STATIC = 0.5;
+/** The bottom of the fabric duct above the floor, and its centerline. */
+const BOTTOM_FT = 14;
+const CENTER_FT = BOTTOM_FT + 10 / 12;
+
+const roughness = { value: ft(0.0004), source: "ASHRAE Handbook—HVAC Applications (2023), ch. 58: coated polyester, no internal frame" } as const;
+const dischargeCoefficient = { value: 0.65, assumed: true } as const;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Lay out a fabric duct's outlets and put its airflow and static pressure on the unit that feeds it." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"], calc: ["mech.fabric_duct_airflow", "mech.fabric_duct_outlets", "mech.pressurization", "mech.duct_system_pressure"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The fabric duct as an air terminal, with a round inlet at one end.
+    const sock = parts.part("Fabric duct", { type: "20 in. x 40 ft", category: "air_terminal" });
+    sock.cylinder({ diameter: DIAMETER, length: LENGTH, axis: "x" });
+    sock.connector("back", { id: "inlet", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "round", diameter: DIAMETER, flowDirection: "in" });
+    ctx.edit({ type: "save_part_types", label: "Fabric duct, 20 in. x 40 ft", types: [{ typeId: "example.fabric-duct-20x40", definition: sock.build() }] });
+
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(18), mark: "RTU-1" });
+    const duct = equipment.place(ctx, { level, type: "example.fabric-duct-20x40", at: at(40, 0), height: ft(BOTTOM_FT), mark: "FD-1" });
+    const run = routes.along(ctx, {
+      id: "sa-fabric",
+      level,
+      domain: "duct",
+      size: routes.round(DIAMETER),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(CENTER_FT),
+      from: rtu.connector("supply"),
+      to: duct.connector("inlet"),
+      points: [],
+    });
+
+    // 2. The fewest 2 in. orifices, in rows at 5 and 7 o'clock, that pass the airflow at that static pressure.
+    const outlets = mechanical.fabricDuctOutlets(ctx, { diameter: DIAMETER, length: LENGTH, cfm: CFM, roughness, staticPressure: STATIC, clocks: [5, 7], outletDiameter: inch(2), dischargeCoefficient });
+
+    // 3. Every outlet, the pressure along the duct, throw, and the air speed at head height. `part` puts it on FD-1.
+    const jet = { constant: { value: 6, assumed: true }, area: "free" } as const;
+    const solved = mechanical.fabricDuct(ctx, {
+      part: duct,
+      diameter: DIAMETER,
+      length: LENGTH,
+      cfm: CFM,
+      staticPressure: STATIC,
+      roughness,
+      rows: [5, 7].map((clock) => ({ clock, outlet: "orifice" as const, diameter: inch(2), count: outlets.outletsPerRow, dischargeCoefficient, jet })),
+      terminalVelocity: units.of("velocity", 50, "ft/min"),
+      bottomHeight: ft(BOTTOM_FT),
+      speedAtHeight: ft(6),
+    });
+
+    // The unit's external static pressure now counts the duct run and what the fabric duct needs.
+    const pressure = mechanical.airBalance(ctx, { system: "sa-1" }).pressure;
+
+    // 4. The schedule: airflow, outlets, static pressure, spread, throw, and what is assumed.
+    documents.schedule(ctx, { template: "mechanical:schedule_template:fabric_duct_schedule", name: "Fabric duct schedule" });
+
+    ctx.report("fabricDuct", {
+      outletsPerRow: outlets.outletsPerRow,
+      inletStaticInWc: solved.inletStaticInWc,
+      endStaticInWc: solved.endStaticInWc,
+      airflow: solved.rows.map((r) => ({ row: r.name, first: r.outlets[0]?.cfm, last: r.outlets[r.outlets.length - 1]?.cfm, spreadPct: r.unevennessPct, throwFt: r.rowThrowFt, headHeightFpm: r.rowSpeedAtHeightFpm })),
+      ductRunCfm: solved.placed?.upstream?.cfm,
+      unitExternalStaticInWc: pressure?.requiredEspInWc,
+      assumed: solved.assumed,
+      issues: solved.issues.map((i) => i.message),
+      placed: { duct: duct.id, firstSegment: run.segment(1) },
+    });
+    ctx.label(`FD-1: ${outlets.outletCount} outlets deliver ${CFM} CFM and need ${solved.inletStaticInWc.toFixed(2)} in. w.g. at the inlet`);
+  },
+});
+```
+
+</details>
+
+## mechanical.fabricDuctOutlets
+
+The reverse of `mechanical.fabricDuct`: how many equal outlets of `outletDiameter`, or what size for `outletsPerRow`, pass the airflow at the static pressure available, with one row at each clock position in `clocks` (6 is straight down). A count is rounded up, so the duct needs no more than that pressure. Says when no layout fits, or when the cloth alone passes the airflow. Give the result to `mechanical.fabricDuct`.
+
+```ts
+fabricDuctOutlets(ctx: ScriptContext, spec: FabricDuctOutletsSpec): FabricDuctOutletsResult
+```
+
+Topics: mechanical, hvac, fabric duct, textile duct, duct sock, outlet size, number of nozzles, number of orifices, perforated duct, nozzle, static pressure, size outlets
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A fabric (textile) duct: how many outlets it needs, what each one delivers,
+ * and its airflow and static pressure on the unit that feeds it.
+ *
+ * A fabric duct is a long air terminal. Air leaves along its length through
+ * orifices, nozzles, micro-perforation or the cloth itself. As it leaves, the
+ * duct slows down and some velocity pressure returns as static pressure, so
+ * the outlets don't all deliver the same airflow. This script:
+ *   1. draws one 20 in. x 40 ft duct as an air terminal and runs a unit to it;
+ *   2. finds how many 2 in. orifices pass 1,600 CFM at 0.5 in. w.g.
+ *      (`mechanical.fabricDuctOutlets`);
+ *   3. solves every outlet and puts the result on the placed duct
+ *      (`mechanical.fabricDuct`): its airflow goes up the duct run, the static
+ *      pressure it needs goes into the unit's external static pressure;
+ *   4. lists it on a fabric duct schedule.
+ *
+ * Nothing is built in for a product. Each coefficient has a source, or says
+ * `assumed: true`, and then the result and the schedule name it. The two
+ * assumed here are placeholders: get the discharge coefficient and the jet
+ * constant from the manufacturer's test report.
+ *
+ * Run it: `npm run example -- fabric-duct-airflow`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+const CFM = 1600;
+const DIAMETER = inch(20);
+const LENGTH = ft(40);
+/** Static pressure the unit can spare at the fabric duct's inlet, in. w.g. */
+const STATIC = 0.5;
+/** The bottom of the fabric duct above the floor, and its centerline. */
+const BOTTOM_FT = 14;
+const CENTER_FT = BOTTOM_FT + 10 / 12;
+
+const roughness = { value: ft(0.0004), source: "ASHRAE Handbook—HVAC Applications (2023), ch. 58: coated polyester, no internal frame" } as const;
+const dischargeCoefficient = { value: 0.65, assumed: true } as const;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Lay out a fabric duct's outlets and put its airflow and static pressure on the unit that feeds it." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"], calc: ["mech.fabric_duct_airflow", "mech.fabric_duct_outlets", "mech.pressurization", "mech.duct_system_pressure"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The fabric duct as an air terminal, with a round inlet at one end.
+    const sock = parts.part("Fabric duct", { type: "20 in. x 40 ft", category: "air_terminal" });
+    sock.cylinder({ diameter: DIAMETER, length: LENGTH, axis: "x" });
+    sock.connector("back", { id: "inlet", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "round", diameter: DIAMETER, flowDirection: "in" });
+    ctx.edit({ type: "save_part_types", label: "Fabric duct, 20 in. x 40 ft", types: [{ typeId: "example.fabric-duct-20x40", definition: sock.build() }] });
+
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(18), mark: "RTU-1" });
+    const duct = equipment.place(ctx, { level, type: "example.fabric-duct-20x40", at: at(40, 0), height: ft(BOTTOM_FT), mark: "FD-1" });
+    const run = routes.along(ctx, {
+      id: "sa-fabric",
+      level,
+      domain: "duct",
+      size: routes.round(DIAMETER),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(CENTER_FT),
+      from: rtu.connector("supply"),
+      to: duct.connector("inlet"),
+      points: [],
+    });
+
+    // 2. The fewest 2 in. orifices, in rows at 5 and 7 o'clock, that pass the airflow at that static pressure.
+    const outlets = mechanical.fabricDuctOutlets(ctx, { diameter: DIAMETER, length: LENGTH, cfm: CFM, roughness, staticPressure: STATIC, clocks: [5, 7], outletDiameter: inch(2), dischargeCoefficient });
+
+    // 3. Every outlet, the pressure along the duct, throw, and the air speed at head height. `part` puts it on FD-1.
+    const jet = { constant: { value: 6, assumed: true }, area: "free" } as const;
+    const solved = mechanical.fabricDuct(ctx, {
+      part: duct,
+      diameter: DIAMETER,
+      length: LENGTH,
+      cfm: CFM,
+      staticPressure: STATIC,
+      roughness,
+      rows: [5, 7].map((clock) => ({ clock, outlet: "orifice" as const, diameter: inch(2), count: outlets.outletsPerRow, dischargeCoefficient, jet })),
+      terminalVelocity: units.of("velocity", 50, "ft/min"),
+      bottomHeight: ft(BOTTOM_FT),
+      speedAtHeight: ft(6),
+    });
+
+    // The unit's external static pressure now counts the duct run and what the fabric duct needs.
+    const pressure = mechanical.airBalance(ctx, { system: "sa-1" }).pressure;
+
+    // 4. The schedule: airflow, outlets, static pressure, spread, throw, and what is assumed.
+    documents.schedule(ctx, { template: "mechanical:schedule_template:fabric_duct_schedule", name: "Fabric duct schedule" });
+
+    ctx.report("fabricDuct", {
+      outletsPerRow: outlets.outletsPerRow,
+      inletStaticInWc: solved.inletStaticInWc,
+      endStaticInWc: solved.endStaticInWc,
+      airflow: solved.rows.map((r) => ({ row: r.name, first: r.outlets[0]?.cfm, last: r.outlets[r.outlets.length - 1]?.cfm, spreadPct: r.unevennessPct, throwFt: r.rowThrowFt, headHeightFpm: r.rowSpeedAtHeightFpm })),
+      ductRunCfm: solved.placed?.upstream?.cfm,
+      unitExternalStaticInWc: pressure?.requiredEspInWc,
+      assumed: solved.assumed,
+      issues: solved.issues.map((i) => i.message),
+      placed: { duct: duct.id, firstSegment: run.segment(1) },
+    });
+    ctx.label(`FD-1: ${outlets.outletCount} outlets deliver ${CFM} CFM and need ${solved.inletStaticInWc.toFixed(2)} in. w.g. at the inlet`);
   },
 });
 ```

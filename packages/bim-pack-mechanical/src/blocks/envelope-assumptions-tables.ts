@@ -144,6 +144,13 @@ function gainInputTag(...inputs: readonly GainInput<unknown>[]): string {
 
 const sharePct = (v: number): string => fmtInt(v * 100);
 
+/** One line for each reason rooms have no design count, with the rooms: nobody is counted, or a general default is. */
+function peopleLines(rooms: readonly SpaceLoadAssumptionRow[]): string[] {
+  const byNote = new Map<string, string[]>();
+  for (const { occupantNote, spaceNumber, spaceName } of rooms) if (occupantNote) byNote.set(occupantNote, [...(byNote.get(occupantNote) ?? []), spaceNumber || spaceName]);
+  return [...byNote].map(([note, names]) => `People in ${names.join(", ")}: ${note}`);
+}
+
 /** What a room's people, lights and equipment give off and how it splits: the inputs of EnergyPlus and of the quick estimate. */
 function gainCells(sp: SpaceLoadAssumptionRow, temp: (f: number) => string): string[] {
   const { people, lighting, equipment } = sp.gains;
@@ -446,7 +453,7 @@ export function renderLoadAssumptionsTable(
     ...gainRows(spaceAssumptions, temp),
   );
 
-  lines.push(...useLines(spaceAssumptions));
+  lines.push(...peopleLines(spaceAssumptions), ...useLines(spaceAssumptions));
 
   const named = new Map(
     spaceAssumptions.flatMap((sp) => [sp.gainHours, sp.gains.people.hours, sp.gains.lighting.hours, sp.gains.equipment.hours].flatMap((h) => (h.scheduleKey ? [[h.scheduleKey, h.scheduleName] as const] : []))),

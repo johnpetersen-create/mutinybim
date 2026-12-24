@@ -1,7 +1,7 @@
 import { canonicalJson, isLiveElement, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import type { Finding, Severity } from "@permitzip/bim-lint";
-import { clashChecksRead, evaluateClashes, type RawClashReportOptions } from "./kit-checks";
+import { finish, inTurns, LintDeadline, stepsWithin, type Finding, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashChecksRead, clashSteps, type RawClashReportOptions } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 
 /**
@@ -28,7 +28,7 @@ import { touchedScopeWarning } from "./touched-scope";
  * an edit no clash rule reads (a sheet title, a text note).
  *
  * A server that answers other people uses `verifyLandedInTurns`: the same
- * check in steps, with a pause after each and a time limit. A step that is
+ * check in small steps, with pauses for others and a time limit. A step that is
  * left out always says so in `findings.note`.
  */
 
@@ -36,7 +36,7 @@ export const LANDED_MAX_IDS = 10;
 export const LANDED_MAX_FINDINGS = 8;
 /** Past this many records the findings part is skipped (it reads the whole model twice, about 25 ms per 1,000 records); the landed-against-preview part always runs. Linked elements count toward it for the clash part. */
 export const LANDED_FINDINGS_MAX_RECORDS = 25_000;
-/** `verifyLandedInTurns`: how long the findings part may take in all, and how long the clash rules may run in one step (indexing the model comes on top). */
+/** `verifyLandedInTurns`: how long the findings part may take in all, and how long the clash check of one side may run. */
 export const LANDED_FINDINGS_MS = 10_000;
 export const LANDED_CLASH_STEP_MS = 2_000;
 
@@ -206,10 +206,28 @@ function modelFindingsOn(model: ModelState, touched: ReadonlySet<string>): Map<s
 }
 
 /** What the touched-scope clash check reports for `ids`. */
-function clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, deadline: number | undefined): Map<string, LandedFinding> {
+function* clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, limit: Required<LandedTurnOptions> | undefined): Steps<Map<string, LandedFinding>> {
   const present = ids.filter((id) => id in model.elements);
   if (present.length === 0) return new Map();
-  return new Map(withModelStatePacks(model, () => evaluateClashes(model, clashes, present, undefined, linked, deadline)).map((f) => [f.id, clashFinding(f)]));
+  const steps = stepsWithin((run) => withModelStatePacks(model, run), clashSteps(model, clashes, present, undefined, linked));
+  return new Map((yield* limit ? withinTime(steps, limit) : steps).map((f) => [f.id, clashFinding(f)]));
+}
+
+/** The steps, stopped with an error past `endsAt` or once they have run for `clashStepMs` themselves. Time others take in the pauses is not theirs. */
+function* withinTime<T>(steps: Steps<T>, limit: Required<LandedTurnOptions>): Steps<T> {
+  let ran = 0;
+  try {
+    for (;;) {
+      const since = performance.now();
+      if (ran > limit.clashStepMs || since > limit.endsAt) throw new LintDeadline();
+      const step = steps.next();
+      if (step.done) return step.value;
+      ran += performance.now() - since;
+      yield;
+    }
+  } finally {
+    steps.return(undefined as T);
+  }
 }
 
 /** Whether the clash check could answer differently after this save. When not, a host need not read the linked models. */
@@ -269,11 +287,7 @@ function byWorst(a: LandedFinding, b: LandedFinding): number {
 
 /** Compares what a save landed with what its preview said, and checks the landed records for findings the save introduced. */
 export function verifyLanded(input: VerifyLandedInput): LandedVerification {
-  const steps = landedSteps(input);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
+  return finish(landedSteps(input));
 }
 
 export interface LandedTurnOptions {
@@ -288,18 +302,13 @@ export interface LandedTurnOptions {
  * comparison with the preview always runs in full.
  */
 export async function verifyLandedInTurns(input: VerifyLandedInput, options: LandedTurnOptions = {}): Promise<LandedVerification> {
-  const steps = landedSteps(input, {
+  return inTurns(landedSteps(input, {
     endsAt: options.endsAt ?? performance.now() + LANDED_FINDINGS_MS,
     clashStepMs: options.clashStepMs ?? LANDED_CLASH_STEP_MS,
-  });
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-    await new Promise<void>((resume) => setTimeout(resume, 0));
-  }
+  }));
 }
 
-function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Generator<void, LandedVerification> {
+function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Steps<LandedVerification> {
   const diff = input.diff ?? landedDiff(input.before, input.after);
   yield;
   const landedIds = differingIds(diff);
@@ -350,7 +359,7 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
   const had = new Map<string, LandedFinding>();
   const has = new Map<string, LandedFinding>();
   // Both sides or neither: findings from one side alone would read as introduced, or as fixed.
-  function* bothSides(what: string, find: (model: ModelState) => Map<string, LandedFinding>): Generator<void, void> {
+  function* bothSides(what: string, find: (model: ModelState) => Map<string, LandedFinding> | Steps<Map<string, LandedFinding>>): Steps<void> {
     const found: Map<string, LandedFinding>[] = [];
     for (const model of [input.before, input.after]) {
       if (limit && performance.now() >= limit.endsAt) {
@@ -358,7 +367,8 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
         return;
       }
       try {
-        found.push(find(model));
+        const read = find(model);
+        found.push(read instanceof Map ? read : yield* read);
       } catch (err) {
         notes.push(`${what} did not finish: ${err instanceof Error ? err.message : String(err)}`);
         return;
@@ -385,7 +395,7 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
       if (records + linkedCount > LANDED_FINDINGS_MAX_RECORDS) {
         notes.push(`Clashes were not checked: the model has ${records} records and its linked models ${linkedCount} elements, together over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script.`);
       } else {
-        yield* bothSides("The clash check", (model) => clashFindingsOn(model, landedIds, clashes, input.linked, limit && Math.min(limit.endsAt, performance.now() + limit.clashStepMs)));
+        yield* bothSides("The clash check", (model) => clashFindingsOn(model, landedIds, clashes, input.linked, limit));
       }
     }
   }

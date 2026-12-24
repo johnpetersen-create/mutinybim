@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, ChevronDown, Footprints, Home, LayoutTemplate, Scan } from 'lucide-react'
+import { Camera, ChevronDown, Footprints, Home, Users, LayoutTemplate, Scan } from 'lucide-react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import {
   isElevationSide,
@@ -29,14 +29,67 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { PROJECTION_SHORTCUT } from '../building-model-ribbon'
 import { OrientationBall } from './OrientationBall'
+import { WalkAvatarPicker, type AvatarViewer } from './WalkAvatarPicker'
 
 const RAD_TO_DEG = 180 / Math.PI
 /** Keys that adjust a slider thumb; stop them from bubbling to the menu's roving focus or the window's geometry nudge, while leaving Escape and Tab alone. */
 const SLIDER_ADJUST_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
+interface WalkSession {
+  shareWalk(count: (n: number) => void): (() => void) | undefined
+}
+
+const WALK_ALONE_KEY = 'mutiny.walk.alone'
+
+/** People walking the same branch see each other. Someone who walks alone stays alone in this browser until they turn it back on. */
+function WalkTogetherButton({ session }: { session: WalkSession }) {
+  const [active, setActive] = useState(() => {
+    try {
+      return localStorage.getItem(WALK_ALONE_KEY) !== '1'
+    } catch {
+      return true
+    }
+  })
+  const [others, setOthers] = useState(0)
+  useEffect(() => {
+    return active ? session.shareWalk(setOthers) : undefined
+  }, [active, session])
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="sm"
+          variant={active ? 'secondary' : 'outline'}
+          className="mt-2 w-full"
+          aria-pressed={active}
+          aria-label="Walk together"
+          onClick={(event) => {
+            setOthers(0)
+            setActive(!active)
+            try {
+              localStorage.setItem(WALK_ALONE_KEY, active ? '1' : '0')
+            } catch {
+              // Private browsing: the choice lasts for this walk.
+            }
+            if (event.detail > 0) event.currentTarget.blur()
+          }}
+        >
+          <Users data-icon="inline-start" />
+          {active ? (others ? `Walking with ${others}` : 'Together · Just you') : 'Walking alone'}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>
+        {active ? 'Others walking this branch see you, and you see them. Click to walk alone' : 'Nobody sees you, and you see nobody. Click to walk together'}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 interface Props {
+  readonly walkSession?: WalkSession | null
   readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy' | 'frame' | 'camera3dState' | 'setFovDeg' | 'walking' | 'setWalk' | 'onWalkChange' | 'walkSpeed' | 'setWalkSpeed' | 'onWalkSpeedChange'> &
-    Partial<Pick<ModelViewer3D, 'gameWalking' | 'setGameWalk' | 'onGameWalkChange'>>
+    Partial<Pick<ModelViewer3D, 'gameWalking' | 'setGameWalk' | 'onGameWalkChange'>> &
+    AvatarViewer
   /** Space to leave on the right (the properties panel), px. */
   readonly rightInset: number
   readonly canCreateViews: boolean
@@ -52,8 +105,7 @@ interface Props {
   /** Saved 3D & walkthrough views for one-click jump right from the 3D orientation menu. */
   readonly saved3dViews?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly realistic?: boolean }>
   readonly onOpen3dView?: (viewId: string) => void
-  /** Smart Walk toggle (drops you onto a floor/room when zoomed out, or starts Game Walk immediately at eye level). */
-  readonly walkDropActive?: boolean
+  /** Starts the walk in the building, or ends it. */
   readonly onWalkToggle?: () => void
 }
 
@@ -66,7 +118,7 @@ export const otherProjection = (p: Projection): Projection => (p === 'orthograph
  * dial whose N is true north, and a concise options menu (saved 3D walkthroughs,
  * projection, FOV, and plan/elevation creation).
  */
-export function OrientationControls({ viewer, rightInset, canCreateViews, blockedReason, onCreatePlan, onCreateElevation, trueNorthDeg, projection, onProjectionChange, onCameraTools, cameraToolsOpen, saved3dViews, onOpen3dView, walkDropActive = false, onWalkToggle }: Props) {
+export function OrientationControls({ viewer, rightInset, canCreateViews, blockedReason, onCreatePlan, onCreateElevation, trueNorthDeg, projection, onProjectionChange, onCameraTools, cameraToolsOpen, saved3dViews, onOpen3dView, onWalkToggle, walkSession }: Props) {
   const dialRef = useRef<HTMLSpanElement | null>(null)
   const [squareOn, setSquareOn] = useState<Side | null>(null)
   const [available, setAvailable] = useState(true)
@@ -145,12 +197,12 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
           <TooltipTrigger asChild>
             <span>
               <Button
-                variant={anyWalking || walkDropActive ? 'secondary' : 'ghost'}
+                variant={anyWalking ? 'secondary' : 'ghost'}
                 size="sm"
                 className="h-7 gap-1 px-2 text-[11px] font-medium"
                 disabled={!onWalkToggle && projection === 'orthographic'}
                 aria-label="Walk the model"
-                aria-pressed={anyWalking || walkDropActive}
+                aria-pressed={anyWalking}
                 data-testid="orientation-walk"
                 onClick={(e) => {
                   if (onWalkToggle) {
@@ -161,23 +213,21 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
                   } else {
                     viewer.setWalk(!walking)
                   }
-                  // The keyboard belongs to the walk now: Space must not press this button again.
-                  e.currentTarget.blur()
+                  // Pointer activation hands the keys to Walk. Keyboard activation keeps focus.
+                  if (e.detail > 0) e.currentTarget.blur()
                 }}
               >
                 <Footprints className="size-3.5" />
-                <span>{walkDropActive ? 'Drop…' : anyWalking ? 'Exit' : 'Walk'}</span>
+                <span>{anyWalking ? 'Exit' : 'Walk'}</span>
               </Button>
             </span>
           </TooltipTrigger>
           <TooltipContent>
             {!onWalkToggle && projection === 'orthographic'
               ? `Walk mode needs perspective projection. Switch to perspective (${PROJECTION_SHORTCUT}) to walk.`
-              : walkDropActive
-                ? 'Click any floor or room to drop in at eye level (Esc cancels)'
-                : anyWalking
-                  ? 'First-person Walk active: WASD move, click viewport to look around, Shift sprint, Esc stops.'
-                  : 'Walk in first person: drops you onto any floor or room at eye level with WASD + mouse look, stairs & wall collision'}
+              : anyWalking
+                ? 'First-person Walk active: WASD move, click viewport to look around, Shift sprint, Esc stops.'
+                : 'Walk through the building in first person, with everyone else who is walking'}
           </TooltipContent>
         </Tooltip>
         <Tooltip>
@@ -330,6 +380,8 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
               viewer.setWalkSpeed(Math.pow(10, next))
             }}
           />
+          {gameWalking && <WalkAvatarPicker viewer={viewer} />}
+          {gameWalking && walkSession && <WalkTogetherButton session={walkSession} />}
         </div>
       )}
       {(onTop || side) && (

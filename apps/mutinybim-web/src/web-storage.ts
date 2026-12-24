@@ -22,7 +22,7 @@ import type { NotePublicationModels } from "./note-publication";
  * A replicated host must route hubFor to its shared model owner; independent
  * per-process authorities would allow conflicting writes to the same model.
  */
-export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave">;
+export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave"> & Partial<Pick<SyncHub, "meetingPeople">>;
 
 export interface WebModels extends Pick<ModelStore,
   "head" | "headFor" | "copyAdmission" | "copySharing" | "changeCopyShare" |
@@ -74,7 +74,7 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
       .catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }))
       .finally(() => touches.delete(touch));
     touches.add(touch);
-  }, undefined, db);
+  }, undefined, db, config.meetingVoice);
   const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const files = createModelFileStore({

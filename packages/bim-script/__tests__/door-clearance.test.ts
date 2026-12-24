@@ -138,6 +138,56 @@ const on = (fs: readonly Finding[], id: string) => fs.filter((f) => f.elementIds
 describe("door clearance: MEP and components in a door's swing or landing", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it.each(["solid", "opening", "low", "short", "removed", "exterior", "arc"])("identifies a wall only across a full landing (%s)", async (partition) => {
+    const script = defineScript({
+      kind: "layout", reads: READS, parameters: {},
+      run(ctx) {
+        const level = "L1";
+        const exterior = partition === "exterior";
+        const at = (x: number, y: number) => exterior ? { x: units.in(-y), y: units.in(x) } : { x: units.in(x), y: units.in(y) };
+        const host = building.wall(ctx, { level, from: at(0, 0), to: at(144, 0), thickness: units.in(6), height: units.ft(9) });
+        const door = building.door(ctx, { wall: host, along: units.ft(6), width: units.in(36), height: units.in(80), swing: "inward", external: exterior });
+        // The partition on the non-swing side starts 24 inches from the host face.
+        const wall = building.wall(ctx, {
+          level, from: at(partition === "short" ? 85 : 144, -29), to: at(0, -29),
+          thickness: units.in(4), height: units.ft(partition === "low" ? 4 : 9),
+        });
+        // The chord is between the door and the far pipe, but the arc bows 18 inches beyond it at midspan.
+        if (partition === "arc") ctx.edit({
+          type: "set_element_placement", elementId: wall,
+          placement: {
+            kind: "path", levelId: level, start: { x: 144 * IN, y: -29 * IN },
+            segments: [{ kind: "arc", to: { x: 0, y: -29 * IN }, bulge: -0.25 }], offsetMm: 0, lateral: "center",
+          },
+        });
+        if (partition === "opening") building.wallOpening(ctx, { wall, along: units.ft(6), width: units.in(36), height: units.in(80), sill: units.in(0) });
+        if (partition === "removed") ctx.edit({ type: "set_element_phases", ids: [wall], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+        const stack = (id: string, y: number) => routes.along(ctx, {
+          id, level, domain: "pipe", size: pipe, system: SAN, height: units.in(0),
+          points: [{ ...at(72, y), height: units.in(0) }, { ...at(72, y), height: units.ft(8) }],
+        }).segment(1);
+        const behind = stack("far", -36);
+        const front = stack("near", -16);
+        const hits = checks.doorClearance(ctx);
+        expect(on(hits, door)).toHaveLength(2);
+        expect(on(hits, front)[0]?.message).toContain("is in its landing");
+        const far = on(hits, behind)[0]!;
+        expect(far.rule).toBe(exterior ? EXT : RULE);
+        expect(far.severity).toBe(exterior ? "error" : "warning");
+        expect(far.elementIds).toHaveLength(2);
+        const divided = partition === "solid" || exterior;
+        expect(far.message).toContain(divided ? "beyond a wall" : "is in its landing");
+        expect(far.fix?.hint).toContain(divided ? "clear depth" : "Move it");
+        const ibc = checks.clashes(ctx, { types: ["door_clearance"], scope: "all", ruleParams: { [far.rule]: { code_basis: "IBC 1010.1.5" } } });
+        expect(on(ibc, behind)[0]?.id).toBe(far.id);
+        expect(on(ibc, behind)[0]?.message).toContain("44 in.");
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), script.manifest.reads, [], SERVER_FEATURES));
+    const output = await runScript(script, { slice, values: {}, scriptHash: "door-landing-wall" });
+    if (output.kind !== "edits") throw new Error(`script stopped: ${JSON.stringify(output)}`);
+  });
+
   it("checks rotated landings and tall swings at the hosted sill, excluding beams removed before the door", async () => {
     const script = defineScript({
       kind: "layout", reads: READS, parameters: {},

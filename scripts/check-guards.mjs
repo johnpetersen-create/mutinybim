@@ -7,6 +7,7 @@ import path from "node:path";
 import * as esbuild from "esbuild";
 
 const guards = [
+  ".github/scripts/__tests__/secret-scan.test.js",
   "packages/bim-agent/__tests__/layer-guard.test.ts",
   "packages/bim-ai/__tests__/layer-guard.test.ts",
   "packages/bim-devserver/__tests__/demo-scripts-cross-platform.test.ts",

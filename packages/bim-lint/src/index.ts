@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./engine";
+export { finish, inTurns, oneAtATime, stepsWithin, type Steps } from "./turns";
 export * from "./decision-review";
 export { assertDecisionCameraClear, decisionCameraPath } from "./decision-camera";
 export * from "./block";
@@ -10,6 +11,8 @@ export {
   RULESET_PACKS,
   effectiveRuleParams,
   elementTypeReadIssue,
+  ruleNotChecked,
+  type RuleNotChecked,
   findingId,
   inspectLintRules,
   mergeRuleOverrides,
@@ -39,9 +42,11 @@ export * from "./rules/format";
 export { emitNotChecked, isNotChecked, notCheckedWords } from "./rules/not-checked";
 export { isSiteSlabName, mountingOf, type Mounting } from "./rules/packs/placement";
 export { solidInWallOpening, type MissedWallOpening, type WallOpeningMatch } from "./rules/packs/coordination";
+export { fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit } from "./stud-space";
 export { measurePair, penetration, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
 export { convexBoundary, plateSolid, plateSolids, type CutPlate, planarGap, type PlanarPlate, type PlanarGap } from "./geometry/planar-fit";
 export { memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, type MemberFrame, type Ranges as MemberRanges, type Axis as MemberAxis } from "./geometry/member";
+export { wallHeightsAt } from "./shapes";
 export { UniformGrid } from "./spatial/grid";
 export { aabbOfPoints, aabbOverlap } from "./geometry/convex";
 export { p3 } from "./geometry/convex";

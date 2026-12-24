@@ -7,8 +7,10 @@ Making part types: a part's bodies, connectors and parameters.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`parts.previewTypeReload`](#partspreviewtypereload): Review one explicitly selected instance before replacing its current project part type with a supplied native library definition.
+- [`parts.typeChangeImpact`](#partstypechangeimpact): Before changing a part type's values (`set_parameters` with `scope: "type"`): every placed part of the type, with each parameter and connector flow, voltage or size that part would read differently, and the parts that would read the same.
 - [`parts.part`](#partspart): Build a part such as a rooftop unit with optional sizes, plan graphics and an assembly of components.
 - [`parts.unitAirPath`](#partsunitairpath): A packaged rooftop unit's or air handler's air path, for `parts.part(name, { …, assembly: parts.unitAirPath({ … }) })`: outdoor air hood and damper, return air and damper, relief (`barometric` or `powered`), economizer mixing box, filter (`filterMerv`), supply fan before or after the coil (`fan: "blow_through" | "draw_through"`), DX coil, `reheat` coil (`hot_gas` or `electric`), `heat` (`electric` or `gas`) and `smokeDetectors` (`supply`, `return`). `damperActuators` is `linked` (one motor on both economizer dampers) or `separate`; left out, no motor is drawn and the drawing says it isn't stated. `coolingStages` is the number of compressor stages. `economizerHighLimitF` and `economizerHighLimitBtuLb` are the outdoor conditions the economizer closes above; the energy export and the sequence of operation both read them. `connectors` names the unit's supply and return duct connectors (default `sa`, `ra`), and its `outdoor` and `relief` ones when it has them: the coil load needs the outdoor air connector. `mechanical.createSchematicView` with kind `hvac_system_schematic` draws the cutaway from it; `mechanical.selectUnit` with `saveToUnit` adds numbered air states and airflows.
+- [`parts.paint`](#partspaint): Changes how a part type already in the model looks, whoever made it and however its shape was drawn: repaint it, add a badge, put a picture on it, give an avatar other clothes.
 - [`parts.setPlanSymbol`](#partssetplansymbol): Updates the 2D plan symbol (`definition.symbol`, plus optional `planDisplay: "symbol" | "model" | "both"`) on an existing `part_type` in the model (by type id, family/type name, or placed part id/mark) without losing 3D geometry, connectors, or placed instances.
 - [`parts.faces`](#partsfaces): The faces a connector can go on: top, bottom, front, back, left, right.
 - [`parts.rect`](#partsrect): A rectangle profile (width along the view's first axis, height along its second), centred unless center moves it; corners filleted or chamfered.
@@ -16,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.polygon`](#partspolygon): Any closed polygon profile of fixed corners (wound either way); corners filleted or chamfered.
 - [`parts.pieceAlong`](#partspiecealong): One solid of a simple part type pushed from one point to another in the part's own frame, with its section across the push (centred on the line): a level or sloped rail, a raked baluster, a post.
 - [`parts.views`](#partsviews): The views a profile is drawn in: plan (x right, y up; bodies go up), front (y right, z up; bodies go toward the front, +x), side (x right, z up; bodies go left, +y).
+- [`parts.grip`](#partsgrip): How a walker's hand will take hold of a part when they use it: the body it moves with, and the grip's kind, point, directions and thickness in the part's own frame (mm).
 - [`parts.previewParameterDefinitions`](#partspreviewparameterdefinitions): Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key.
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): Search the starter library before authoring a custom type.
@@ -55,6 +58,41 @@ export default defineScript({
     ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make(10, 800) }] });
     const part = equipment.place(ctx, { level, type: typeId, at: { x: units.mm(0), y: units.mm(0) }, values: { setting: 15 } });
     ctx.report("Review one instance before a library reload", parts.previewTypeReload(ctx, { typeId, partId: part.id, replacement: make(20, 1000) }));
+  },
+});
+```
+
+</details>
+
+## parts.typeChangeImpact
+
+Before changing a part type's values (`set_parameters` with `scope: "type"`): every placed part of the type, with each parameter and connector flow, voltage or size that part would read differently, and the parts that would read the same. Stages nothing. Refuses an instance parameter, a formula parameter or a value the parameter doesn't take.
+
+```ts
+typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact
+```
+
+Topics: part type, type parameter, shared type, instance impact, every instance, which instances, edit type, set_parameters, type values, change type value, preview type change
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const b = parts.part("Unit heater", { type: "UH-A", category: "mechanical_equipment" });
+    b.box({ length: units.mm(600), width: units.mm(400), height: units.mm(450) });
+    const airflow = b.param("airflow", { label: "Airflow", value: 400, unit: "cfm" });
+    b.connector("front", { id: "discharge", label: "Discharge", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.mm(300), height: units.mm(200), flow: airflow, role: "source" });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "demo.uh-a", definition: b.build() }] });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    equipment.place(ctx, { level, type: "demo.uh-a", mark: "H1", at: { x: units.m(2), y: units.m(2) } });
+    equipment.place(ctx, { level, type: "demo.uh-a", mark: "H2", at: { x: units.m(8), y: units.m(2) } });
+    const impact = parts.typeChangeImpact(ctx, { typeId: "demo.uh-a", values: { airflow: 600 } });
+    ctx.report("Heaters the change reaches", impact.changed.map((p) => p.mark));
   },
 });
 ```
@@ -131,7 +169,7 @@ Search phrases: draw a rooftop unit schematic with state points, airside unit sc
  * The humidity targets are parameters: change them and run again.
  *
  * Every number for the unit is synthetic. Use the submitted unit's own tables,
- * at its own altitude and airflow. Needs licensed review.
+ * at its own altitude and airflow.
  *
  * Run it: `npm run example -- rtu-real-performance`.
  */
@@ -284,6 +322,35 @@ export default defineScript({
     documents.place(ctx, sheet, schematic.viewId, { x: units.mm(40 + size.widthMm / 2), y: units.mm(40 + size.heightMm / 2) });
     ctx.report("Schematic", { widthMm: size.widthMm, heightMm: size.heightMm });
     ctx.label(`RTU-C1: ${selection.verdict.replace("_", " ")}`);
+  },
+});
+```
+
+</details>
+
+## parts.paint
+
+Changes how a part type already in the model looks, whoever made it and however its shape was drawn: repaint it, add a badge, put a picture on it, give an avatar other clothes. It writes a finish of the part's own, as PartBuilder.material does, onto its solids and saves the type, so every copy of it changes in one undo step. bodies takes the ids of moving bodies and replaces a material the part wears now, to change only those. With neither, the whole part takes it. A finish nothing wears any more goes. Name the type by id, by its names, or by a placed part's id or mark. To change one copy, save the type under another id first.
+
+```ts
+paint(ctx: ScriptContext, partTypeRef: string, spec: PartMaterialSpec, where?: { bodies?: string[]; replaces?: string }): { typeId: string; material: string }
+```
+
+Topics: repaint, paint, texture, picture, logo, recolor, change finish, change colour, part finish, avatar clothes, customize, skin, photo on a part
+
+Search phrases: change the color of a part already in the model, put a picture on a part, customize an avatar
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const range = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-gas-range@1", at: { x: units.ft(10), y: units.ft(6) }, mark: "GR-1" });
+    parts.paint(ctx, range.id, { id: "enamel", name: "Red enamel", color: "#a4161a", roughness: 0.25, clearcoat: 0.6, fit: "once", faces: ["front"], paint: { color: { width: 256, height: 128, marks: [{ kind: "text", text: "HOT", x: 128, y: 64, height: 48, bold: true, fill: "#ffffff" }] } } });
   },
 });
 ```
@@ -485,6 +552,48 @@ export default defineScript({
     const b = parts.part("Plate", { type: "24", category: "generic" });
     for (const view of parts.views) if (view === "front") b.extrude(parts.rect(v.width, units.in(12)), { on: view, to: units.in(0.5) });
     ctx.parts.define("acme.plate.24", b.build());
+  },
+});
+```
+
+</details>
+
+## parts.grip
+
+How a walker's hand will take hold of a part when they use it: the body it moves with, and the grip's kind, point, directions and thickness in the part's own frame (mm). It is the interaction's own grip, or the one worked out from the shape of the body that moves and which way it goes, by the same rule a building's doors use. eye is where the person's eyes are and facing the point they look at, both in the part's frame. from says where the part is: a state by name (the first by default), or a level's value (where the part stands by default), and turn ("up" or "down") which way a level goes. At its limit a level is held as though it went on. For something to climb it is the hold nearest facing. Check it before a walk, and give the interaction a grip when the guess is wrong. Null when nothing it moves can be held.
+
+```ts
+grip(definition: PartTypeDefinition, spec: PartGripQuery): InteractionGrip | null
+```
+
+Topics: interactive parts, hand, grip, handle, walk, interaction, lever, knob
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Folding door", { type: "900 x 2100", category: "generic" });
+    b.instanceParam("fold", { label: "Fold angle", kind: "angle", min: 0, max: 90, default: 0 });
+    for (const [id, x] of [["near", 450], ["far", 1350]] as const) {
+      b.extrude(parts.rect(units.mm(900), units.mm(40), { center: [units.mm(x), units.mm(20)] }), { to: units.mm(2100), id });
+    }
+    b.mechanism({
+      bodies: [{ id: "first", name: "First leaf", features: ["near"] }, { id: "second", name: "Second leaf", features: ["far"] }],
+      joints: [
+        { kind: "revolute", id: "pivot", name: "Jamb pivot", parent: "ground", child: "first", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { param: "fold" } },
+        { kind: "revolute", id: "hinge", name: "Fold hinge", parent: "first", child: "second", axis: { at: { x: 900, y: 0, z: 0 }, along: "z" } },
+      ],
+      closures: [{ kind: "on_line", id: "track", name: "Head track", point: { body: "second", at: { x: 1800, y: 0, z: 2100 } }, line: { body: "ground", at: { x: 0, y: 0, z: 2100 }, along: "x" }, solve: { joints: ["hinge"], branch: 1 } }],
+    });
+    b.interaction({ id: "leaves", name: "Folding door", trigger: "use", states: [{ name: "Shut", values: { fold: 0 } }, { name: "Folded", action: "Open", values: { fold: 90 } }] });
+    const door = b.build();
+    ctx.report("How a hand takes it", { ...parts.grip(door, { interaction: "leaves", eye: [units.mm(450), units.mm(900), units.mm(1650)] }) });
+    ctx.parts.define("example.folding-door", door);
   },
 });
 ```

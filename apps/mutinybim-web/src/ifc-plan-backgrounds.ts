@@ -14,7 +14,7 @@ import { isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
-import { matchesRegistration } from "./ifc-surfaces";
+import { matchesRegistration } from "@permitzip/bim-mcp/linked-ifc";
 import type { HostedUploads } from "./uploads";
 
 type Skipped = { referenceId: string; label: string; reason: string; levelChoice?: { linkId: string; level: string; options: string[] } };

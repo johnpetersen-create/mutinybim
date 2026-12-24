@@ -8,7 +8,8 @@ import { READ_ONLY_TOOL } from "../annotations";
 import { validateBranchModelArgs, withBranchRouting } from "../branches";
 import type { ReadToolHost, RequirementsBinding } from "../host";
 import { BRANCH_ARG, PROJECT_SCHEMAS, area, type CoreSchemas } from "../schemas";
-import { notPlacedYet, questionsList, servedFromLinks, withDesignFacts } from "./design-reads";
+import { readBranchQuestions, SUMMARY_BRANCH_QUESTION_LIMITS } from "../branch-questions";
+import { notPlacedYet, otherBranchQuestions, questionsList, servedFromLinks, withDesignFacts } from "./design-reads";
 import { agentImpactOfRemoving, agentWhy } from "./graph";
 
 /**
@@ -106,6 +107,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
             const current_branch = cur
               ? { id: cur.branchId, name: cur.name, state: cur.state, base_revision: cur.baseRevision }
               : null;
+            let elsewhere: ReturnType<typeof otherBranchQuestions> | undefined;
             let branches: Array<{ id: string; name: string; state: string; base_revision: number }> | undefined;
             try {
               const ans = await s.request({ type: "branch_list" });
@@ -116,6 +118,10 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
                   state: b.state,
                   base_revision: b.baseRevision,
                 }));
+                if (host.withModel) {
+                  const asked = await readBranchQuestions({ withModel: host.withModel }, extra, args, s, ans.branches, true, SUMMARY_BRANCH_QUESTION_LIMITS, ask ?? undefined);
+                  if (asked?.ok && (asked.read.total > 0 || asked.read.notRead)) elsewhere = otherBranchQuestions(asked.read);
+                }
               }
             } catch {
               // Listing branches is advisory on summary; never fail summary if offline/unsupported.
@@ -123,6 +129,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
             branchBlock = {
               current_branch,
               ...(branches ? { branches } : {}),
+              ...(elsewhere ? { questions_on_other_branches: elsewhere } : {}),
             };
           }
           const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id, model.modelId)) === true;

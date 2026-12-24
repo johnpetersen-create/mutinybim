@@ -18,9 +18,12 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   COOLING_SOLAR_HOURS,
+  coolingModeTables,
+  coolingTableEstimates,
   roomGainSchedulesByKind,
   DEFAULT_SUPPLY_FAN,
   extractThermalEnvelopeAndAssumptions,
+  readCoolingCapacityTables,
   type DesignDayBasisRow,
   type LoadAssumptionSource,
   type SolverProvenanceSummary,
@@ -305,7 +308,9 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
     const where = env.spaceAssumptions.filter((r) => source(r) === "ashrae_default").map((r) => labelOf(r.spaceId));
     if (where.length > 0) add(topic, message, where);
   };
-  assumed("people", (r) => r.occupantSource, "No occupancy is given, so a general office density is assumed.");
+  const peopleNotes = new Map<string, string[]>();
+  for (const r of env.spaceAssumptions) if (r.occupantNote) peopleNotes.set(r.occupantNote, [...(peopleNotes.get(r.occupantNote) ?? []), labelOf(r.spaceId)]);
+  for (const [note, where] of peopleNotes) add("people", note, where);
   assumed("lighting", (r) => r.lightingSource, "No lighting power is given, so a general office value is assumed.");
   assumed("plug_loads", (r) => r.equipmentSource, "No plug load is given, so a general office value is assumed.");
   const unrecognized = new Map<string, string[]>();
@@ -331,6 +336,13 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
   if (short.length > 0) add("equipment", "The unit is scheduled with less outdoor air than its rooms need, so its peak leaves the rest out. Say which unit brings in the rest.", short);
   const rated = detail.units.filter((u) => u.ratedBtuh !== null).map((u) => u.mark);
   if (rated.length > 0) add("equipment", "The nameplate figure is not the unit's capacity at these conditions. Check total and sensible capacity in its product data.", rated);
+  const estimated = new Map<string, string[]>();
+  for (const { unit } of served) {
+    const type = elements[unit.typeId];
+    const { tables } = type?.kind === "part_type" ? readCoolingCapacityTables({ def: type.definition, values: unit.values }) : { tables: null };
+    for (const words of tables ? coolingModeTables(tables).flatMap((t) => coolingTableEstimates(t, metric) ?? []) : []) estimated.set(words, [...(estimated.get(words) ?? []), unit.mark || unit.id]);
+  }
+  for (const [words, marks] of estimated) add("equipment", `Capacity table, ${words}. Get these values from the maker before you select the unit on them.`, marks);
   const byReason = new Map<string, string[]>();
   for (const u of detail.incompleteUnits) byReason.set(u.reason, [...(byReason.get(u.reason) ?? []), u.mark]);
   for (const [reason, marks] of byReason) add("equipment", `The unit's coil load can't be worked. ${reason}`, marks);

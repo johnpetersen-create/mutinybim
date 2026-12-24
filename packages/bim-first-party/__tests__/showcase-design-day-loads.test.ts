@@ -46,8 +46,12 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
     // 75 °F (120 W, EnergyPlus Engineering Reference eq. 17.5), and 68.6 W in 201 (seated and quiet, 108 W).
     // 201: 18.9 × 4.4 = 83 W less. The other six, 18.08 people at their peak hours × 3 = 54 W less.
     // 137 W = 467 Btu/h, over 1.05 × 20 °F = 22 CFM less: 2,222 CFM.
-    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,222 / 2,000 | CFM");
-    expect(coil).toContain("Vot / Scheduled OA | 306 / 400 | CFM");
+    // Design people, whole and rounded up: 102 and 202 −0.63 each, 103 and 203 +0.76 each, 105 +0.66, 201 +0.10.
+    // 0.92 × 70.0 + 0.10 × 68.6 = 71 W = 244 Btu/h, over 21 = 12 CFM more: 2,234 CFM.
+    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,234 / 2,000 | CFM");
+    // The rooms differ in use and density, so each is a ventilation zone of its own. Vou 303, Xs = 303 / 2,234 = 0.136.
+    // 201 takes 118 of its 617 CFM, 0.191: Ev = 1 + 0.136 − 0.191 = 0.945, and 303 / 0.945 = 321 CFM.
+    expect(coil).toContain("Vot / Scheduled OA | 321 / 400 | CFM");
     expect(coil).toContain("room airflow exceeds RTU-1 scheduled supply");
     expect(coil).toContain("HYPOTHETICAL COIL • RETURN + RAW OUTDOOR AIR • NO RECOVERY");
     expect(coil).toContain("400 CFM OA only • Do not add to coil");
@@ -65,8 +69,8 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
     expect(block("blk-m301-psych")).not.toContain("out of date");
     const note = model.elements["note-m301-basis"];
     if (note?.kind !== "drawing_item") throw new Error("Missing the M-301 basis note");
-    // 201 by hand: 18.9 people × 108 W = 2,041 W, with the 2,627 W of sun, lights, plug, envelope and infiltration: 4.67 kW.
-    expect(JSON.stringify(note.note?.paragraphs)).toContain("COMBINED PEAK: 4.67 KW ROOM + 1.95 KW OUTDOOR AIR (118 CFM)");
+    // 201 by hand: 19 people × 108 W = 2,052 W, with the 2,627 W of sun, lights, plug, envelope and infiltration: 4.68 kW.
+    expect(JSON.stringify(note.note?.paragraphs)).toContain("COMBINED PEAK: 4.68 KW ROOM + 1.95 KW OUTDOOR AIR (118 CFM)");
     expect(JSON.stringify(note.note?.paragraphs)).not.toMatch(/at the coil/i);
     expect(JSON.stringify(note.note?.paragraphs)).toMatch(/201 CONFERENCE COOLING AIRFLOW: ROOM SENSIBLE [\d,]+ BTU\/H ÷ \(1\.05 × 20°F\) = \d+ CFM WITH 55°F SUPPLY AIR, OR \d+ CFM WITH 60°F/);
   });

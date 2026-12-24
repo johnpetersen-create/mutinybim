@@ -474,6 +474,7 @@ A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the s
 2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
+5. A pipe's or a part's pipe connector's number is written in the unit its system counts it in: a port's `VolumetricFlowRate` only where the system counts gallons per minute, a gas input (MBH) as `MutinyBIM_Run.GasLoad` in watts, fixture units in `MutinyBIM_FixtureUnits`. A system that names no unit leaves the number out and says so in the warnings. See the `ifc-connector-flow-units` example.
 
 Uses: `documents.exportModel`, `ctx.export`
 
@@ -485,7 +486,8 @@ Bringing an IFC model in is a step the person takes in the app, not a script cal
 
 1. Ask the person to use Link a model in the app. An app that doesn't keep linked model files shows Link a model switched off and says why.
 2. Once the model is linked, a script reads and edits around the linked reference.
-3. To send the model out as IFC, a script can make the file: search: "ifc export".
+3. Imported levels come in at the heights the file places them, which can differ from the heights it states for them (Elevation). When they all differ by one distance, the import report says how far and which way to move the linked model to read the stated heights.
+4. To send the model out as IFC, a script can make the file: search: "ifc export".
 
 Uses: `ctx.model`, `ctx.report`
 
@@ -508,7 +510,7 @@ Check a spread footing, a wall footing or a tied concrete column to ACI 318-19 w
 1. struct.spread_footing: plan size (width_x_ft, width_y_ft), thickness_in, column size and column_type (concrete, masonry, steel_base_plate), service dead_kip and live_kip (or pu_kip), allowable_bearing_psf from the geotechnical report, bottom bars_x (and bars_y). Checks soil bearing, punching and one-way shear, flexure and minimum steel, spacing, development and column bearing.
 2. struct.wall_footing: width_ft, thickness_in, wall_thickness_in, dead_klf and live_klf per foot of wall, allowable_bearing_psf, transverse_bars { size, spacing_in }, optional longitudinal_bars.
 3. struct.rc_column: b_in, h_in, f'c, bar_size, bars_per_b_face, bars_per_h_face, pu_kip and mu_kip_ft (or dead_kip and live_kip), optional mu_minor_kip_ft (Bresler) and unsupported_length_ft (slenderness flag).
-4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says a licensed engineer must review). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
+4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says it is a design aid). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
 5. Footing loads from the model: read gravity_dead, gravity_live and gravity_equipment from the Footing and Pile Cap Schedule (documents.scheduleRows). Use the schedule view id so a rename keeps working. Check that the row belongs to a pad footing before applying a spread footing calculation. A live sheet: add_field_block with calc { template: "struct.spread_footing" } on a pad footing.
 
 Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
@@ -517,7 +519,7 @@ Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
 
 Task: prestressed member
 
-Check a simply supported pretensioned precast member (double tee, inverted tee, rectangular or L beam, with or without a composite topping) to ACI 318-19 with `struct.prestressed_member`: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. Inputs are plain numbers with the unit in the name (section properties, strands, eccentricity at the end and midspan, a lump-sum loss, topping, loads, load factors). Needs licensed review.
+Check a simply supported pretensioned precast member (double tee, inverted tee, rectangular or L beam, with or without a composite topping) to ACI 318-19 with `struct.prestressed_member`: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. Inputs are plain numbers with the unit in the name (section properties, strands, eccentricity at the end and midspan, a lump-sum loss, topping, loads, load factors). A design aid.
 
 1. ctx.calc({ calc: "struct.prestressed_member", inputs }) with the section (area_in2, inertia_in4, yb_in, h_in, top_width_in, top_flange_in, web_width_in), concrete (fci_psi, fc_psi), strands (strand_count, e_end_in, e_mid_in, loss_percent), topping (topping_in, topping_fc_psi) and loads (superimposed_dead_plf, live_plf; dead_factor / live_factor default 1.2 / 1.6).
 2. Read run.values by key: phi_mn_kip_ft, mu_kip_ft, flexure_ratio, service_class, phi_vc_kip, vu_kip, camber_final_in, live_deflection_in, checks_failed; each error or warning issue names its ACI 318-19 clause.
@@ -529,7 +531,7 @@ Uses: `ctx.calc`, `building.beam`, `documents.sheet`, `documents.placeCalcBlock`
 
 Task: wood beam
 
-Check a simply supported wood header, joist, beam or girder with `struct.wood_beam`: sawn lumber (one or more plies) or structural composite lumber (LVL, PSL, LSL), by allowable stress design to the 2018 NDS. Bending with beam stability, shear, bearing, live and total deflection. There are no built-in species, grade or product values: state Fb, Fv, Fc-perp, E and Emin and their source. An aid for a licensed engineer, not a code compliance finding.
+Check a simply supported wood header, joist, beam or girder with `struct.wood_beam`: sawn lumber (one or more plies) or structural composite lumber (LVL, PSL, LSL), by allowable stress design to the 2018 NDS. Bending with beam stability, shear, bearing, live and total deflection. There are no built-in species, grade or product values: state Fb, Fv, Fc-perp, E and Emin and their source. A design aid, not a code compliance finding.
 
 1. ctx.calc({ calc: "struct.wood_beam", inputs }) with the actual (dressed) size of one ply (thickness_in, depth_in), plies, span_ft, dead_plf (own weight included), live_plf, point_loads [{ dead_lbf, live_lbf, at_ft }], the design values (fb_psi, fv_psi, fc_perp_psi, e_psi, emin_psi, design_value_source), compression_edge (continuously_braced or unbraced), bearing_length_in, live_deflection_limit and total_deflection_limit (360 for L/360).
 2. Factors: size_factor (CF, lumber under 5 in. nominal) or volume_factor (CV, composite lumber) is needed; load_duration_factor (default 1.0; dead load alone is always checked too, at 0.9), repetitive_member, incised, wet_service with its cm_ values, and sustained_temperature_f when they apply. Several plies buckle one at a time unless plies_buckle_as_one is true.
@@ -877,11 +879,12 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 3. Run subsequent read and edit scripts on the new branch by passing its id or exact name as the optional `branch` parameter on core MCP tools. Creating a branch never moves the connection: other agents sharing it stay where they were. Land each preview with its `apply_with.args` unchanged; the saved answer's `landed_on` names the branch it landed on, and an apply whose line differs from its preview's is refused.
 4. Switch the connection's current branch with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`; every agent on the connection then reads there when it names no branch), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
 5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. The branch approval rule applies. mergeInto never targets Main, which only changes through `branches.proposeMerge`.
-6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
-7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
-8. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
+6. Leave a message for the agent on another branch by asking on your own: `documents.addQuestion` with `askOf` set to that branch's name. `bim_model_summary` tells each branch what is waiting for it; read it with `branches.questions(ctx)` and answer with `documents.replyQuestion`.
+7. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+8. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+9. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+Uses: `branches.current`, `branches.list`, `branches.questions`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
 
 ## Path of travel past furniture
 
@@ -895,6 +898,19 @@ Route every seat, room or point on a level to the nearest exit door for a body o
 4. Read each route's status, length, narrowest width and between, and draw the routes on a plan with drafting.chain if wanted.
 
 Uses: `building.pathOfTravel`, `building.furniture`, `documents.planView`, `drafting.chain`, `documents.sheet`, `documents.place`
+
+## A chart on a sheet
+
+Task: chart
+
+A graph drawn from the model that redraws when its rows change.
+
+1. Make or find the schedule that lists the numbers (documents.schedule).
+2. charts.create with data: charts.schedule(id), and a layer naming the columns for x, y and series. Rows that share a place need an aggregate.
+3. documents.place it on a sheet, then read what it prints with charts.values.
+4. Numbers the model doesn't hold go in charts.table; the chart then prints TYPED VALUES.
+
+Uses: `documents.schedule`, `charts.create`, `charts.schedule`, `charts.table`, `charts.values`, `documents.sheet`, `documents.place`
 
 ## Line-of-sight study
 
@@ -920,7 +936,7 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 3. When no add-on has the finish or assembly, make it in the model: `rendering.defineMaterial(ctx, { id: "project.<word>", name, color, roughness, pattern, tile, rPerInch | thermalConductivityWPerMK, … })` and `rendering.defineLayerSet(ctx, { id, name, layers })`. No code change: they are model records every reader resolves (worked example: project-materials-assemblies).
 4. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
 5. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
-6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`. Add course for a game with ordered checkpoints and an optional NPC guide.
 
 Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
 

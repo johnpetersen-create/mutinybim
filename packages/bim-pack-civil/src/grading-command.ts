@@ -75,7 +75,7 @@ export const surfaceCutFillInput = z
 
 export type SurfaceCutFillInput = z.output<typeof surfaceCutFillInput>;
 
-const REVIEW = "A licensed civil engineer has not reviewed this volume. Don't use it for a permit or a bid until one has.";
+const REVIEW = "Preliminary volume. Not for permit or bid: check the surfaces and the overlap area first.";
 
 function roleWarning(surface: GradingSurface, treatedAs: "existing" | "proposed"): string | null {
   if (surface.role === "unassigned" || surface.role === treatedAs) return null;

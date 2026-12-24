@@ -9,9 +9,10 @@
  * the model as stored. Fails before: the hub sent the part type to every
  * page, and an older one took it by type and went live.
  */
-import { DEFAULT_SETTINGS, exampleFloorDrain, exampleFoldingLeaves, planCommit, withUpgradePolicy, type Actor, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, exampleFloorDrain, exampleFoldingLeaves, paintPart, planCommit, withUpgradePolicy, type Actor, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { POINT_READS_DELAY_MS } from "../src/point-reads-idle";
 import { BranchService, InMemoryBranchRegistry, storeHistory } from "../src/branches";
+import { expectAnswer, startHost } from "./support/b8-branch-host";
 import { DurableLog, GroupCommitMemoryStore, InMemoryCommitStore, Sequencer, SyncClient, SyncHub } from "../src";
 
 const avery: Actor = { id: "user-avery", name: "Avery", kind: "human" };
@@ -144,6 +145,24 @@ describe("a part type an older page can't read", () => {
     expect(old.received.map((m) => m.type)).toEqual(["denied"]);
     expect(old.received[0]?.reason).toMatch(/this version of the app can't read/);
     expect(current.received.find((m) => m.type === "welcome")?.model?.elements["the-type"]).toBeDefined();
+  });
+
+  it("a part with a finish of its own is one too, and a copy of the model has the same finish", async () => {
+    const painted = paintPart(drain, { id: "part.enamel", name: "Enamel", color: "#ffffff", textures: { paint: { color: { width: 16, height: 16, marks: [{ kind: "ellipse", x: 8, y: 8, rx: 4, ry: 4, fill: "#ff0000" }] } } } });
+    if (!painted) throw new Error("nothing to paint");
+    await historicalRead(painted);
+    const host = await startHost(modelWith(painted, "older-page-paint"));
+    const old = attach(host.main.hub, "old", true);
+    const current = attach(host.main.hub, "current", false);
+    await settle();
+    expect(old.received.map((m) => m.type)).toEqual(["denied"]);
+    expect(old.received[0]?.reason).toMatch(/this version of the app can't read/);
+    const stored = current.received.find((m) => m.type === "welcome")?.model?.elements["the-type"];
+    expect(stored).toMatchObject({ definition: { materials: [{ id: "part.enamel" }] } });
+
+    const { branch } = expectAnswer(await current.client.request({ type: "branch_create", name: "Another finish" }), "branch_saved");
+    const copy = await host.open(branch.modelId);
+    expect((await copy?.store.head())?.elements["the-type"]).toEqual((await host.main.store.head()).elements["the-type"]);
   });
 
   it("refuses a historical schema 3 record and keeps the readable session", () => historicalRead(exampleFoldingLeaves()));

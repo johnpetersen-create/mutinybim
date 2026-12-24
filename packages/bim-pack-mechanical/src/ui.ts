@@ -11,6 +11,7 @@ export const ADDON_UI = {
   // New schedule… names these while the add-on is off (schedules/templates.ts; keys and names kept in step by m15-air-device-schedule).
   scheduleTemplates: [
     { key: "air_device_schedule", name: "Air device schedule" },
+    { key: "fabric_duct_schedule", name: "Fabric duct schedule" },
     { key: "mechanical_equipment_schedule", name: "Mechanical equipment schedule" },
     { key: "space_thermal_loads_schedule", name: "Space thermal loads schedule" },
     { key: "building_envelope_thermal_schedule", name: "Building envelope thermal schedule" },

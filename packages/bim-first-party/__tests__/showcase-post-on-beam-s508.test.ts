@@ -16,6 +16,7 @@ import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { HSS_TUBE_IDS } from "../src/seed/showcase-hss-tubes";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
+import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { POST_ON_BEAM_CALC_BLOCK, POST_ON_BEAM_FOOTING_MARKS, POST_ON_BEAM_IDS, POST_ON_BEAM_SCHEDULE, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
 
 const model: ModelState = createShowcaseDemoModel("showcase-s508");
@@ -30,7 +31,7 @@ it("reports the one post on a beam and preserves the twelve unsupported columns 
     const findings = engine.check(options);
     expect(findings.filter((f) => f.rule === "struct.footing_unsupported").flatMap((f) => f.elementIds).sort()).toEqual([
       SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, HSS_TUBE_IDS.squareColumn, HSS_TUBE_IDS.rectColumn, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"],
-      ...SHELL_CROSSINGS_IDS.posts,
+      ...SHELL_CROSSINGS_IDS.posts, ...STUD_SPACE_IDS.posts,
     ].sort());
     expect(findings.filter((f) => f.rule === "struct.column_on_beam").map((f) => [f.rule, f.severity, f.message])).toEqual([
       ["struct.column_on_beam", "warning", "TP-9 stands on TB-1, but the load path does not yet carry its load into that beam"],

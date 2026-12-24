@@ -8,17 +8,25 @@ import {
   CHART_KIND_POINT,
   DEFAULT_SETTINGS,
   asRevision,
+  buildSheetBaseScene,
   chartKind,
   chartKinds,
   chartPrimitives,
+  commandSchema,
   evaluateFigure,
+  executeCommand,
+  figurePrimitives,
+  installModelSetupHost,
   lookupTable1D,
   lookupTable2D,
+  planCommit,
+  withUpgradePolicy,
   type ChartKind,
+  type Command,
   type ModelState,
 } from "../src";
 import { estimateTextWidthMm } from "../src/drawing/table-blocks";
-import { PackSet, contribute, definePack, withPackSet } from "../src/packs";
+import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "../src/packs";
 
 function emptyModel(): ModelState {
   return {
@@ -31,6 +39,48 @@ function emptyModel(): ModelState {
 }
 
 describe("CHART_KIND_POINT (kernel.chart_kind)", () => {
+  it("refreshes a sheet chart when its source view changes without a viewport", () => {
+    const kind: ChartKind = {
+      id: "sample.energy",
+      label: "Annual energy",
+      evaluate(model) {
+        const source = model.elements["months"];
+        if (source?.kind !== "view") return { reason: "Missing source" };
+        const axis = { label: "Units", min: 0, max: 1, step: 1 };
+        return { title: source.name, x: axis, y: axis, series: [], markers: [] };
+      },
+    };
+    const pack = definePack(
+      { id: "sample", version: "1.0.0", kernel: "^1.0.0", name: "Sample" },
+      [contribute(CHART_KIND_POINT, [kind])],
+    );
+    withPackSet(PackSet.create([pack]), () => {
+      let model = emptyModel();
+      function edit(command: Command) {
+        const result = planCommit(model, [], {
+          idempotencyKey: `chart-${model.revision}`, baseRevision: model.revision,
+          actor: { id: "author", name: "Author", kind: "human" }, command,
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        model = result.model;
+      }
+      edit({ type: "create_view", viewId: "months", name: "First run", viewType: "schedule",
+        props: { schedule: { category: "sheet_list", columns: [{ field: "number" }] } } });
+      edit({ type: "create_sheet", sheetId: "analysis", name: "Study", number: "AN-01" });
+      edit({ type: "create_sheet", sheetId: "other", name: "Other", number: "AN-02" });
+      edit({ type: "add_drawing_item", itemId: "energy", ownerId: "analysis", shape: "figure",
+        figure: { kind: "chart", chart: kind.id }, points: [{ x: 50, y: 50 }, { x: 250, y: 190 }] });
+      const scene = (id: string) => buildSheetBaseScene(model, id, { projectName: "Example" });
+      const labels = () => scene("analysis").primitives.flatMap(p => p.kind === "text" ? [p.text] : []);
+      expect(labels()).toContain("First run");
+      const other = scene("other");
+      edit({ type: "rename_view", viewId: "months", name: "Second run" });
+      expect(labels()).toContain("Second run");
+      expect(labels()).not.toContain("First run");
+      expect(scene("other")).toBe(other);
+    });
+  });
+
   it.each([90, 300])("fits wide glyphs inside a %d mm chart legend", (width) => {
     const label = "MM-001 × 1250.5 mm WIDE SAMPLE";
     const axis = { label: "Sample", min: 0, max: 1, step: 1 };
@@ -75,6 +125,53 @@ describe("CHART_KIND_POINT (kernel.chart_kind)", () => {
         expect(evaluated.markers).toHaveLength(1);
       }
     });
+
+    // A panel or a tool reads outside any scope: the model's own add-ons count there too.
+    const model = emptyModel();
+    bindModelPacks(model.modelId, set);
+    try {
+      expect(chartKind("sample.response_curve", model)?.label).toBe("Sample response curve");
+      expect(chartKinds(model).map((c) => c.id)).toContain("sample.response_curve");
+      expect(evaluateFigure(model, { kind: "chart", chart: "sample.response_curve" })).toMatchObject({ title: "Sample curve" });
+      expect(chartKinds().map((c) => c.id)).not.toContain("sample.response_curve");
+    } finally {
+      unbindModelPacks(model.modelId);
+    }
+  });
+});
+
+describe("a chart whose add-on isn't on for the model", () => {
+  const axis = { label: "A", min: 0, max: 1, step: 1 };
+  const chart: ChartKind = { id: "sample.response_curve", label: "Sample response curve", evaluate: () => ({ title: "Sample curve", x: axis, y: axis, series: [], markers: [] }) };
+  const pack = definePack({ id: "sample", version: "1.0.0", kernel: "^1.0.0", name: "Sample curves" }, [contribute(CHART_KIND_POINT, [chart])]);
+  const drawn = (model: ModelState, id = chart.id, width = 120) => figurePrimitives(model, { kind: "chart", chart: id }, { x: 0, y: 0 }, { x: width, y: 80 });
+  const words = (prims: ReturnType<typeof drawn>) => prims.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+  const turn = (model: ModelState, on: boolean): ModelState => {
+    const res = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse({ type: "set_model_addon", packId: "sample", version: "1.0.0", on })));
+    if (!res.ok) throw new Error(res.error.message);
+    return res.model;
+  };
+  let undo: () => void;
+  beforeAll(() => { undo = installModelSetupHost(() => [pack]); });
+  afterAll(() => undo());
+
+  it("names the add-on to turn on, inside the frame, and draws once it is on", () => {
+    const on = turn(emptyModel(), true);
+    expect(words(drawn(on))).toContain("Sample curve");
+    const off = turn(on, false);
+    const prims = drawn(off);
+    expect(words(prims)).toBe("This chart comes from Sample curves, which is off for this model. Turn it on in Manage › Model settings › Add-ons");
+    for (const p of prims) if (p.kind === "text") {
+      expect(estimateTextWidthMm(p.text, p.size)).toBeLessThanOrEqual(120);
+      expect(p.at.y).toBeGreaterThan(0);
+      expect(p.at.y).toBeLessThan(80);
+    }
+    expect(words(drawn(turn(off, true)))).toContain("Sample curve");
+  });
+
+  it("says when the add-on isn't installed, or has no such chart", () => {
+    expect(words(drawn(emptyModel(), "other.curve"))).toBe('No add-on installed here has the "other.curve" chart');
+    expect(words(drawn(turn(emptyModel(), true), "sample.old_curve"))).toBe('Sample curves has no "sample.old_curve" chart in this version');
   });
 });
 

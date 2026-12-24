@@ -56,23 +56,23 @@ describe("a generic part classed under the generic model keeps the IFC entity it
     expect(elementViewCategory(model.elements, part!)).not.toBe("structure");
   });
 
-  it("writes an imported plate as an IfcPlate before and after it is classed as a structural framing part", () => {
+  it.each([CLASS, "arch.roof_part"])("writes an imported plate as an IfcPlate before and after it is classed as %s", (classId) => {
     const { model, partId } = importedPlate();
     expect(written(model)).toMatchObject({ entity: "IfcPlate", predefinedType: "SHEET" });
 
-    const res = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_element_class", elementIds: [partId], classId: CLASS }));
+    const res = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_element_class", elementIds: [partId], classId }));
     if (!res.ok) throw new Error(res.error.message);
     const classed = written(res.model);
     expect(classed).toMatchObject({ entity: "IfcPlate", predefinedType: "SHEET" });
     expect(classed.text).not.toContain("IFCBUILDINGELEMENTPROXY(");
     // The subclass is named for a reader that knows it.
-    expect(classed.text).toContain(`'${CLASS}'`);
+    expect(classed.text).toContain(`'${classId}'`);
 
     const part = res.model.elements[partId]!;
     const type = part.kind === "part" ? res.model.elements[part.typeId] : null;
     if (type?.kind !== "part_type") throw new Error("Expected the plate's part type");
     const registry = activeClassRegistry();
-    expect(resolveIfcClass(registry, buildClassIndex(registry, res.model), part, type.definition)).toMatchObject({ classId: CLASS, entity: "IfcPlate", predefinedType: "SHEET", note: null });
+    expect(resolveIfcClass(registry, buildClassIndex(registry, res.model), part, type.definition)).toMatchObject({ classId, entity: "IfcPlate", predefinedType: "SHEET", note: null });
   });
 
   it("a part drawn here, with no IFC source, is still the proxy a generic model writes as", () => {

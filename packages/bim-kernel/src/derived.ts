@@ -98,7 +98,7 @@ export function recomputeDerived(model: ModelState): DerivedResult {
   for (const el of all) {
     if (el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "load_point" || (el.kind === "part" && el.links)) runSeeds.push(el.id);
   }
-  if (runSeeds.length > 0) for (const id of deriveRuns(next, runSeeds)) changed.add(id);
+  if (runSeeds.length > 0) for (const id of deriveRuns(next, runSeeds, model.storedFlows)) changed.add(id);
 
   // Openings follow their walls, then annotations follow whatever they point at.
   for (const el of all) {
@@ -243,7 +243,7 @@ export function derivedCheck(model: ModelState): DerivedCheck | null {
     },
     result() {
       if (recompute) return recomputeDerived(model).changedIds.length === 0;
-      if (runSeeds.length > 0 && deriveRuns(draftElements(elements), runSeeds).length > 0) derived = false;
+      if (runSeeds.length > 0 && deriveRuns(draftElements(elements), runSeeds, model.storedFlows).length > 0) derived = false;
       return derived;
     },
   };
@@ -546,7 +546,7 @@ function deriveRest(base: ModelState, draft: ModelState, net: NetworkIndex, touc
       for (const n of routingNeighbours(part)) runSeeds.add(n);
     }
   }
-  const runChanged = runSeeds.size > 0 ? deriveRunsAfter(base.elements, working, touched, runSeeds) : [];
+  const runChanged = runSeeds.size > 0 ? deriveRunsAfter(base.elements, working, touched, runSeeds, base.storedFlows) : [];
 
   const byOrder = (x: ElementId): number => net.order.get(x) ?? Number.MAX_SAFE_INTEGER;
   const openingCandidates = new Set<ElementId>();

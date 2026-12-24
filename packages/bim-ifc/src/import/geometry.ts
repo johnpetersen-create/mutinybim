@@ -589,9 +589,13 @@ export class GeometryReader {
     return { points: outline.map(({ x, y }) => apply(frame, { x, y, z: 0 })) };
   }
 
-  /** Validate the straight-edged extrusions the writer emits, including triangular facets. */
+  /** Validate the straight-edged extrusions the writer emits, including triangular facets and plates with holes through them. */
   readsPolygonalExtrusion(t: StepToken | undefined): boolean {
-    return this.readsStraightProfile(t, "polygon");
+    const profile = this.extrusionProfile(t);
+    if (profile?.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return this.readsStraightProfile(t, "polygon");
+    const voids = profile.args[3];
+    return profile.args.length === 4 && profile.args[0]?.kind === "enum" && profile.args[0].value === "AREA" && voids?.kind === "list" && voids.items.length > 0 &&
+      [profile.args[2], ...voids.items].every((curve) => this.readsStraightCurve(this.entity(curve), "polygon"));
   }
 
   /** A plain rectangle or a complete straight loop. Never a profile represented only by its envelope. */
@@ -604,7 +608,10 @@ export class GeometryReader {
     if (profile?.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return false;
     if (profile.type === "IFCRECTANGLEPROFILEDEF") return this.rectangularProfile(profile);
     if (profile.type !== "IFCARBITRARYCLOSEDPROFILEDEF" || profile.args.length !== 3) return false;
-    const curve = this.entity(profile.args[2]);
+    return this.readsStraightCurve(this.entity(profile.args[2]), shape);
+  }
+
+  private readsStraightCurve(curve: ReturnType<GeometryReader["entity"]>, shape: "polygon" | "box"): boolean {
     if (curve?.type === "IFCPOLYLINE") {
       const refs = curve.args[0];
       if (refs?.kind !== "list" || refs.items.length < 4 || (shape === "box" && refs.items.length !== 5)) return false;
@@ -885,6 +892,7 @@ export class GeometryReader {
           // representation of an arc cannot prove the wall thickness.
           ...(member && profile.holes?.length === 1 && this.profile(e.args[0])?.holes?.length === 1 ? { polygonalVoid: true as const } : {}),
           ...(profile.holes ? { holes: profile.holes.map((hole) => hole.map((p) => apply(local, { x: p.x, y: p.y, z: 0 }))) } : {}),
+          ...(profile.unread === OUTLINE_WITH_HOLES ? { holesUnread: true as const } : {}),
           ...(profile.outerBound ? { outerBound: true as const } : {}),
           // A beam's or column's line: where its solid is placed, which its section is drawn around (maybe off-centre).
           ...(opts.memberSections === true ? { origin: apply(local, { x: 0, y: 0, z: 0 }) } : {}),

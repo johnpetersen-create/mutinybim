@@ -1,8 +1,19 @@
+import { withCircuitChamferRadius } from "@permitzip/bim-pack-electrical";
 import { componentFootprintsOf } from "@permitzip/bim-pack-architecture";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import { isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
-import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
+import {
+  censusSpecReferences,
+  componentCatalogDigest,
+  reviewComponentRatings,
+  type ComponentRatingQuery,
+  type PinnedComponentCatalog,
+  type SpecReferenceCensusReport,
+  type SpecSheetTableSpec,
+  type SpecSourceMeta,
+  type SpecTableOfContents,
+} from "@permitzip/bim-kernel";
 import {
   FULL_PDF_PAGE, pdfAspect, sheetPdfSchema,
   reviewTitleBlockFields,
@@ -26,6 +37,8 @@ import {
   QUESTION_ANSWER_KIND,
   QUESTION_KIND,
   QUESTION_REPLY_KIND,
+  questionAt,
+  questionReplyRef,
   TAG_FIELDS,
   allUnderlays,
   asElementId,
@@ -77,6 +90,8 @@ import {
   documentIndex,
   DEFAULT_PLAN_SCALE,
   frameForViewport,
+  viewportPrintBoxes,
+  printedIntersection,
   printsAtOwnSize,
   viewportFrameSize,
   isAxisAlignedRectPolygon,
@@ -313,6 +328,10 @@ export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from ".
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
+import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
+export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
+import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
+export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -757,9 +776,14 @@ export type TextStyleChanges = Omit<UpdateTextStyle, "type" | "styleId">;
 
 /** Plan-level circuit & control wiring display settings (`ViewProps.circuitGraphics`). */
 export interface CircuitGraphicsSettingsSpec {
+  /** Positive corner radius in paper mm for chamfered wires. Short runs limit the radius. Pass null to restore automatic rounding. */
+  readonly chamferRadiusMm?: number | null;
   readonly style?: "arcs" | "chamfered" | "orthogonal" | "numbers" | "off";
-  /** Draw branch power circuits & home runs. Set `false` with `switchLegs: true` for a dedicated controls schematic plan. */
+  /** Draw branch power lines or numbers. Use `showCircuits: false, homeRuns: true` to keep arrows without branch lines. */
   readonly showCircuits?: boolean;
+  /** Set true to draw solid branch lines to switched lights as well as switch legs. Defaults to false. */
+  readonly showSwitchedFixturePower?: boolean;
+  /** Defaults to showCircuits if the plan has no explicit home run setting. */
   readonly homeRuns?: boolean;
   readonly switchLegs?: boolean;
   readonly switchLegLabels?: boolean;
@@ -1538,9 +1562,11 @@ export interface PlanViewSpec {
   /** Draw a combined multi-line callout tag listing each stacked run's service code, size, and elevation (suppresses redundant per-segment labels on grouped runs). */
   readonly stackedRunCallout?: boolean;
   /**
-   * Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan.
+   * Which vertical-view disciplines (`["architecture"]`, …) display their section/elevation callout markers on this plan;
+   * absent or `["all"]`, every one, and `[]`, none.
    * On a plan with a `discipline`, also which other disciplines' members (beams, columns, walls, slabs, footings) print their
    * automatic labels (`["structure"]` prints the beam sizes on a mechanical plan); absent, they print as reference without them.
+   * It also brings back beams, columns and trusses above the plan's cut, which another discipline's plan leaves out.
    */
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
@@ -1591,7 +1617,7 @@ export interface ViewChanges {
   readonly viewTop?: Measure | null;
   /** Plans: reference datum for `viewTop` (`"associated_level"`, `"level_above"`, `"unlimited"`, or `null` to reset). */
   readonly viewTopRef?: "associated_level" | "level_above" | "unlimited" | null;
-  /** Optional Project Browser folder/group label (`null` clears). */
+  /** Optional Project Browser folder/group label (`null` clears). Changing only the folder or sort order preserves the placed viewport. */
   readonly browserGroup?: string | null;
   /** Optional numeric sort key for ordering views in the Project Browser (`null` clears). */
   readonly sortOrder?: number | null;
@@ -1617,7 +1643,7 @@ export interface ViewChanges {
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
-  /** Replaces the individual element ids hidden in this view (`[]` shows all). */
+  /** Replaces the individual element ids hidden in this view (`[]` shows all). A level's id hides its line and head in a section or elevation. */
   readonly hideElements?: readonly string[];
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). */
   readonly showClearanceLabels?: boolean;
@@ -1804,7 +1830,7 @@ export interface VerticalViewSpec {
   readonly sortOrder?: number;
   /** Optional parent plan view id that owns/references this section or elevation cut. */
   readonly referencingView?: string;
-  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`, or `["all"]`). */
+  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan). */
   readonly showInDisciplines?: readonly string[];
   readonly hide?: ViewProps["hiddenCategories"];
   /** Per-category or per-service overrides in this section/elevation (e.g. `{ pipe: { detailLevel: "fine" } }`). */
@@ -2424,13 +2450,13 @@ function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, 
  * the whole model a script and the sheet read the same value; on part of it, a stack's fixture units
  * (or any value walked over the model) come out smaller with no sign they are, so refuse instead.
  */
-export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined): string | null {
+export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined, what: "Schedule" | "Chart" = "Schedule"): string | null {
   if (!reads || slice.complete || slice.reads.all) return null;
   const why = `so its values could differ from what the sheet prints`;
-  if (reads.whole) return `Schedule "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
+  if (reads.whole) return `${what} "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
   const missing = reads.kinds.filter((kind) => !sliceHoldsAll(slice, kind));
   if (missing.length === 0) return null;
-  return `Schedule "${name}" reads every ${reads.kinds.join(", ")} element, and this script's reads don't bring them all (missing ${missing.join(", ")}), ${why}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds, or set reads: { all: true }, and run the script again.`;
+  return `${what} "${name}" reads every ${reads.kinds.join(", ")} element, and this script's reads don't bring them all (missing ${missing.join(", ")}), ${why}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds, or set reads: { all: true }, and run the script again.`;
 }
 
 /** Options for placing a keynote (Plan Reference Note) tag on an element in a view. */
@@ -2632,8 +2658,15 @@ export interface PrintedSize {
   readonly placed: {
     readonly viewportId: ElementId;
     readonly sheetId: ElementId;
+    /** Frame first, then the separate title and north arrow when printed. */
+    readonly printBoxes: readonly SheetLayoutItemBox["box"][];
     readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
   } | null;
+}
+
+function paperBox({ min, max }: ReturnType<typeof viewportPrintBoxes>[number]): SheetLayoutItemBox["box"] {
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return { xMm: round(min.x), yMm: round(min.y), widthMm: round(max.x - min.x), heightMm: round(max.y - min.y) };
 }
 
 export interface SheetLayoutInspection {
@@ -2751,15 +2784,13 @@ export interface ReloadCadSpec {
   readonly vectors: UnderlayVectorData;
 }
 
-export interface LinkCadUnderlaySpec {
+export type LinkCadUnderlaySpec = {
   /** Opaque uploaded file id. Never pass a signed URL. */
   readonly modelFileId?: string;
   /** Optional explicit underlay element id (deterministic `ctx.id(...)` used when omitted). */
   readonly id?: string;
   /** Display name (usually the file name, e.g. `"A-101_Arch_Background.dwg"`). */
   readonly name: string;
-  /** File format (`"dwg"` | `"dxf"` | `"pdf"`). Default: `"dwg"`. */
-  readonly format?: "dwg" | "dxf" | "pdf";
   /** Optional source reference/path/URI stored on the underlay record. */
   readonly ref?: string;
   /** SHA-256 (sha256:<hex>) of the exact original bytes, from the reader that supplied the vectors. */
@@ -2770,11 +2801,7 @@ export interface LinkCadUnderlaySpec {
   readonly host: CadUnderlayHostSpec;
   /** Extracted CAD/PDF vector linework + layers (`UnderlayVectorData` or object segments). */
   readonly vectors: UnderlayVectorData | LinkCadVectorInput;
-  /** Linear CAD drawing unit (`"in"` | `"ft"` | `"mm"` | `"m"` | `"cm"`), or paper drawing scale (`"1/8\" = 1'-0\""` / `"1:100"`). Default: `cadUnit: "in"`. */
-  readonly cadUnit?: CadUnit;
-  /** Paper drawing scale for scaled vector PDFs (e.g. `"1/8\" = 1'-0\""` or `"1:100"`). Overrides `cadUnit` when supplied. */
-  readonly paperScale?: string;
-  /** Optional 2D origin offset in host-plane coordinates (`u`, `v`) where source `(0, 0)` lands. */
+  /** Where the first calibration point (otherwise the source origin) lands in host coordinates. */
   readonly modelAt?: { readonly x: Measure; readonly y: Measure };
   /** Rotation in the host plane (degrees counter-clockwise). */
   readonly rotationDeg?: number;
@@ -2790,7 +2817,22 @@ export interface LinkCadUnderlaySpec {
   readonly opacityPct?: number;
   /** Lock position after linking (default `true`). */
   readonly locked?: boolean;
-}
+  /** Drawing units for CAD. A PDF uses its calibration even if a unit is also supplied. */
+  readonly cadUnit?: CadUnit;
+} & (
+  | { readonly format?: "dwg" | "dxf"; readonly paperScale?: never; readonly twoPoints?: never }
+  | { readonly format: "pdf"; readonly paperScale: string; readonly twoPoints?: never }
+  | {
+      readonly format: "pdf";
+      readonly paperScale?: never;
+      /** Two positions in source PDF points and the real length between them. */
+      readonly twoPoints: {
+        readonly a: { readonly x: number; readonly y: number };
+        readonly b: { readonly x: number; readonly y: number };
+        readonly distance: Measure;
+      };
+    }
+);
 
 export interface EditCadUnderlayPatch {
   /** Re-host onto another level, reference plane, section/elevation view plane, or 3D plane. */
@@ -2861,7 +2903,24 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
   return onWorking(ctx, "documents.previewPublicationMetadata", (model) => preparePublicationReview(model, input));
 }
 
-export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+export type {
+  ComponentCatalog,
+  ComponentRatingQuery,
+  ComponentRatingReview,
+  PinnedComponentCatalog,
+  SpecCensusOverallStatus,
+  SpecCensusRow,
+  SpecCitationOccurrence,
+  SpecReferenceCensusReport,
+  SpecReferenceCoverage,
+  SpecReferenceStatus,
+  SpecSheetSection,
+  SpecSheetTableSpec,
+  SpecSourceMeta,
+  SpecTableOfContents,
+  SpecTocEntry,
+  SpecTocOccurrence,
+} from "@permitzip/bim-kernel";
 
 /** How a plan prints its grid heads, as `documents.gridHeads` takes it. */
 export interface GridHeadsSpec {
@@ -3047,6 +3106,18 @@ export const documents = {
   /** Report exact measured points and their declared tested extent without interpolation. */
   reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
     return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
+  /** Census section references in a `spec_sheet` against a TOC with explicit coverage and freshness. */
+  censusSpecReferences(spec: SpecSheetTableSpec, toc: SpecTableOfContents, specSource?: SpecSourceMeta): SpecReferenceCensusReport {
+    try {
+      return censusSpecReferences(
+        structuredClone(spec),
+        structuredClone(toc),
+        specSource === undefined ? undefined : structuredClone(specSource),
+      );
+    } catch (err) {
+      throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
   },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
@@ -3841,7 +3912,7 @@ export const documents = {
    * The size a view prints at on paper, before or after you place it: at `scale` (default: its viewport's, else
    * its own). A live diagram or schedule prints at its own size and ignores `scale` (`scale: null` in the answer).
    * Read it to fit a diagram to a sheet before `documents.place`. When the view is on a sheet, `placed` is its
-   * printed frame, the box `inspectSheetLayout` and Print Proof check.
+   * printed frame. `placed.printBoxes` includes the title and arrow as separate boxes for collision checks.
    */
   printedSize(ctx: ScriptContext, viewRef: string, scale?: number): PrintedSize {
     return onWorking(ctx, "documents.printedSize", (model) => {
@@ -3850,10 +3921,17 @@ export const documents = {
       const vp = documentIndex(model).viewportByView.get(view.id);
       const r2 = (n: number) => Math.round(n * 100) / 100;
       const frame = vp ? frameForViewport(model, vp, view) : null;
-      const placed =
-        vp && frame
-          ? { viewportId: vp.id, sheetId: vp.sheetId, box: { xMm: r2(frame.center.x - frame.size.x / 2), yMm: r2(frame.center.y - frame.size.y / 2), widthMm: r2(frame.size.x), heightMm: r2(frame.size.y) } }
-          : null;
+      let placed: PrintedSize["placed"] = null;
+      if (vp && frame) {
+        const sheet = model.elements[vp.sheetId];
+        if (sheet?.kind !== "sheet") {
+          throw new ScriptReadError(`documents.printedSize: viewport "${vp.id}" is placed on sheet "${vp.sheetId}". Include that sheet in reads.ids or add "sheet" to reads.kinds to measure it.`);
+        }
+        const number = sheetViewports(model, sheet).find(row => row.viewport.id === vp.id)?.number ?? 1;
+        const [first, ...rest] = viewportPrintBoxes(model, vp, view, number, frame);
+        const box = paperBox(first);
+        placed = { viewportId: vp.id, sheetId: vp.sheetId, box, printBoxes: [box, ...rest.map(paperBox)] };
+      }
       if (scale !== undefined && !(scale > 0)) throw new ScriptRunError(`documents.printedSize: scale must be a positive number (48 = 1/4" = 1'-0"), got ${String(scale)}.`);
       const s = ownSize ? 1 : (scale ?? vp?.scale ?? view.props?.scale ?? DEFAULT_PLAN_SCALE);
       const size = frame && (ownSize || s === vp?.scale) ? frame.size : viewportFrameSize(model, view, s);
@@ -4208,6 +4286,53 @@ export const documents = {
       ],
     });
     return questionId;
+  },
+  /**
+   * Reply to a question, here or on another branch. A question on this branch gets the reply on its thread (read
+   * `question`, `question_answer` and `question_reply`). One that `branches.questions` read on another branch isn't
+   * touched: the reply is kept on this branch as an answered question naming the original, and whoever asked reads it
+   * with `branches.questions`. It is pinned to the question's elements that this branch has; pass `elementIds` or
+   * `point` when it has none of them. Returns the id of the question that holds the reply.
+   */
+  replyQuestion(
+    ctx: ScriptContext,
+    spec: { readonly questionId: string; readonly text: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } } },
+  ): string {
+    const text = typeof spec?.text === "string" ? spec.text.trim() : "";
+    if (!text || text.length > 2000) throw new ScriptRunError("Give a reply of 1 to 2000 characters.");
+    const { questionId } = spec;
+    if (onWorking(ctx, "documents.replyQuestion", (m) => questionAt(m.elements, questionId))) {
+      const slice = sliceOf(ctx);
+      if (slice && ![QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND].every((kind) => sliceHoldsAll(slice, kind))) {
+        throw new ScriptReadError('Add "question_answer" and "question_reply" to reads.kinds so the preview can number the reply.');
+      }
+      ctx.edit({ type: "reply_question", questionId, text });
+      return questionId;
+    }
+    const slice = sliceOf(ctx);
+    const asked = slice?.branchQuestions?.questions.find((q) => q.id === questionId);
+    if (!slice || !asked) {
+      throw new ScriptRunError(`No open question ${questionId} was read. For one on this branch add "question" to reads.kinds. For one on another branch set reads.branchQuestions to true, or to that branch's name.`);
+    }
+    const elementIds = (spec.elementIds ?? asked.elementIds).filter((id) => spec.elementIds || slice.elements[id]);
+    const point = spec.point ?? (asked.point && slice.elements[asked.point.levelId] ? asked.point : undefined);
+    if (elementIds.length === 0 && !point) {
+      throw new ScriptRunError(`This branch has none of the elements ${asked.number} is about. Pass elementIds with something here that your reply is about, such as a level.`);
+    }
+    const quoted = `Re ${asked.number} on ${asked.line.name}: ${asked.text}`;
+    const replyId = ctx.id("reply");
+    ctx.edit({
+      type: "add_question",
+      questions: [{
+        questionId: replyId,
+        text: quoted.length > 1000 ? `${quoted.slice(0, 997)}...` : quoted,
+        askOf: asked.line.name.length <= 60 ? asked.line.name : asked.line.id,
+        anchor: { ...(elementIds.length ? { elementIds } : {}), ...(point ? { point } : {}) },
+        externalRefs: [questionReplyRef(asked.line.id, questionId)],
+      }],
+    });
+    ctx.edit({ type: "answer_question", questionId: replyId, answer: text });
+    return replyId;
   },
   /**
    * Record document conflicts as questions: for each, what source A says, what
@@ -5302,6 +5427,7 @@ export const documents = {
       ...cur,
       ...(settings.style !== undefined ? { style: settings.style } : {}),
       ...(settings.showCircuits !== undefined ? { showCircuits: settings.showCircuits } : {}),
+      ...(settings.showSwitchedFixturePower !== undefined ? { showSwitchedFixturePower: settings.showSwitchedFixturePower } : {}),
       ...(settings.homeRuns !== undefined ? { homeRuns: settings.homeRuns } : {}),
       ...(settings.switchLegs !== undefined ? { switchLegs: settings.switchLegs } : {}),
       ...(settings.switchLegLabels !== undefined ? { switchLegLabels: settings.switchLegLabels } : {}),
@@ -5310,7 +5436,15 @@ export const documents = {
       ...(settings.hashMarksOn !== undefined ? { hashMarksOn: settings.hashMarksOn } : {}),
       ...(settings.typLabelsOnce !== undefined ? { typLabelsOnce: settings.typLabelsOnce } : {}),
     };
+    if (settings.chamferRadiusMm === null) delete next.chamferRadiusMm;
+    else if (settings.chamferRadiusMm !== undefined) next.chamferRadiusMm = settings.chamferRadiusMm;
     ctx.edit({ type: "set_view_properties", viewId: view.id, props: { circuitGraphics: next } as ViewProps });
+  },
+  /** Set a chamfered wire span's radius in paper mm, or pass null to inherit the plan radius. */
+  setWireChamferRadius(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, radiusMm: number | null): void {
+    const view = onWorking(ctx, "documents.setWireChamferRadius", m => viewIn(m, viewRef, "plan view"));
+    const circuitGraphics = withCircuitChamferRadius(view, hintKey, fromElementId, toElementId, radiusMm);
+    ctx.edit({ type: "set_view_properties", viewId: view.id, props: { circuitGraphics } });
   },
   /**
    * Pins multi-vertex spline/orthogonal waypoints on one circuit or switch-leg wire span in a plan view.
@@ -6152,19 +6286,12 @@ export const documents = {
       const items: SheetLayoutItemBox[] = [];
       const seenIds = new Set<string>();
 
-      for (const { viewport, view } of sheetViewports(model, sheet)) {
+      const footprints = new Map<string, ReturnType<typeof viewportPrintBoxes>>();
+      for (const { viewport, view, number } of sheetViewports(model, sheet)) {
         const frame = frameForViewport(model, viewport, view);
-        items.push({
-          id: viewport.id,
-          kind: "viewport",
-          label: view.name,
-          box: {
-            xMm: r2(frame.center.x - frame.size.x / 2),
-            yMm: r2(frame.center.y - frame.size.y / 2),
-            widthMm: r2(frame.size.x),
-            heightMm: r2(frame.size.y),
-          },
-        });
+        const boxes = viewportPrintBoxes(model, viewport, view, number, frame);
+        footprints.set(viewport.id, boxes);
+        items.push({ id: viewport.id, kind: "viewport", label: view.name, box: paperBox(boxes[0]) });
         seenIds.add(viewport.id);
       }
 
@@ -6217,15 +6344,18 @@ export const documents = {
       }
 
       const overlaps: { readonly a: string; readonly b: string; readonly overlapAreaMm2: number }[] = [];
-      for (let i = 0; i < items.length; i++) {
-        for (let j = i + 1; j < items.length; j++) {
-          const a = items[i]!;
-          const b = items[j]!;
-          const ox = Math.min(a.box.xMm + a.box.widthMm, b.box.xMm + b.box.widthMm) - Math.max(a.box.xMm, b.box.xMm);
-          const oy = Math.min(a.box.yMm + a.box.heightMm, b.box.yMm + b.box.heightMm) - Math.max(a.box.yMm, b.box.yMm);
-          if (ox > 0.5 && oy > 0.5) {
-            overlaps.push({ a: a.id, b: b.id, overlapAreaMm2: r2(ox * oy) });
-          }
+      const occupied = items.map(({ id, box }) => ({
+        id,
+        boxes: footprints.get(id) ?? [
+          { min: { x: box.xMm, y: box.yMm }, max: { x: box.xMm + box.widthMm, y: box.yMm + box.heightMm } },
+        ],
+      }));
+      for (let i = 0; i < occupied.length; i++) {
+        for (let j = i + 1; j < occupied.length; j++) {
+          const a = occupied[i]!;
+          const b = occupied[j]!;
+          const hit = printedIntersection(a.boxes, b.boxes);
+          if (hit) overlaps.push({ a: a.id, b: b.id, overlapAreaMm2: r2(hit.areaMm2) });
         }
       }
 
@@ -6236,13 +6366,15 @@ export const documents = {
       const orientation = tbRow ? titleBlockOrientationOf(tbRow.definition) : "right";
       const paper = (mmVal: number): string => paperLengthText(mmVal, unitSystemOf(model));
       const outOfBounds: { readonly id: string; readonly reason: string }[] = [];
-      for (const item of items) {
-        const right = item.box.xMm + item.box.widthMm;
-        const bottom = item.box.yMm + item.box.heightMm;
-        if (item.box.xMm < drawingArea.min.x - t)
-          outOfBounds.push({ id: item.id, reason: `left edge ${paper(item.box.xMm)} < ${paper(drawingArea.min.x)} margin` });
-        else if (item.box.yMm < drawingArea.min.y - t)
-          outOfBounds.push({ id: item.id, reason: `top edge ${paper(item.box.yMm)} < ${paper(drawingArea.min.y)} margin` });
+      for (const item of occupied) {
+        const right = Math.max(...item.boxes.map(b => b.max.x));
+        const bottom = Math.max(...item.boxes.map(b => b.max.y));
+        const left = Math.min(...item.boxes.map(b => b.min.x));
+        const top = Math.min(...item.boxes.map(b => b.min.y));
+        if (left < drawingArea.min.x - t)
+          outOfBounds.push({ id: item.id, reason: `left edge ${paper(left)} < ${paper(drawingArea.min.x)} margin` });
+        else if (top < drawingArea.min.y - t)
+          outOfBounds.push({ id: item.id, reason: `top edge ${paper(top)} < ${paper(drawingArea.min.y)} margin` });
         else if (right > drawingArea.max.x + t)
           outOfBounds.push({
             id: item.id,
@@ -6521,6 +6653,19 @@ export const documents = {
   linkCad(ctx: ScriptContext, spec: LinkCadUnderlaySpec): string {
     if (spec.modelFileId !== undefined && (spec.ref !== undefined || !spec.sourceFileDigest || !/^[a-zA-Z0-9_-]{1,128}$/.test(spec.modelFileId)))
       throw new ScriptRunError("Supply a model file id with its original digest and omit ref.");
+    const { format = "dwg", paperScale, twoPoints } = spec;
+    // Check before resolving the host or copying potentially large vector arrays.
+    if (format === "pdf") {
+      if ((paperScale !== undefined && twoPoints !== undefined) ||
+          (twoPoints === undefined && (typeof paperScale !== "string" || !paperScale.trim()))) {
+        throw new ScriptRunError("documents.linkCad needs one PDF calibration. Give paperScale as printed on the sheet or twoPoints with a known distance. CAD units cannot scale a PDF.");
+      }
+      if (twoPoints !== undefined && (!twoPoints?.a || !twoPoints.b || !twoPoints.distance)) {
+        throw new ScriptRunError("documents.linkCad needs twoPoints.a and .b in PDF points and a real distance such as units.ft(10).");
+      }
+    } else if (paperScale !== undefined || twoPoints !== undefined) {
+      throw new ScriptRunError("documents.linkCad uses cadUnit for DWG and DXF. Use format \"pdf\" for a printed scale or two points.");
+    }
     const underlayId = spec.id ?? ctx.id("cad-underlay");
     const resolved = onWorking(ctx, "documents.linkCad", (model) => {
       const findLevelId = (ref: string): ElementId => {
@@ -6593,7 +6738,6 @@ export const documents = {
       return { levelId, placement, viewOnlyId };
     });
 
-    const format = spec.format ?? "dwg";
     const normalizeVectors = (input: UnderlayVectorData | LinkCadVectorInput): UnderlayVectorData => {
       if ("bounds" in input) return input;
       const layerList = [...input.layers];
@@ -6640,9 +6784,11 @@ export const documents = {
     };
 
     const vectors = normalizeVectors(spec.vectors);
-    const calibration = spec.paperScale
-      ? { method: "stated_scale" as const, scale: spec.paperScale }
-      : { method: "cad_units" as const, unit: spec.cadUnit ?? vectors.cadUnit ?? "in" };
+    const calibration = twoPoints
+      ? { method: "two_points" as const, a: twoPoints.a, b: twoPoints.b, distanceMm: mm(twoPoints.distance, "Calibration distance") }
+      : paperScale
+        ? { method: "stated_scale" as const, scale: paperScale }
+        : { method: "cad_units" as const, unit: spec.cadUnit ?? vectors.cadUnit ?? "in" };
 
     ctx.edit({
       type: "place_underlay",
@@ -6819,5 +6965,19 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Open the saved drawing and site before reviewing controls.");
     return underlayControlReview(sliceAsModel(slice), spec);
+  },
+  /** Read the body of a linked vector schedule by source column boundaries. */
+  readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead {
+    return onWorking(ctx, "documents.readDrawingSchedule", model => readDrawingSchedule(model, drawingRef, spec));
+  },
+  /**
+   * Reads tags such as `WC-1` or `LAV-2` from a linked drawing's text (a vector
+   * PDF or CAD plan on a level, calibrated). Each tag comes back with its mark
+   * and where its text sits in the model, and the read counts each mark. Text
+   * that looks like a tag with a prefix not asked for is listed in `notes`.
+   * It places nothing: place what the tags name with `equipment.place`.
+   */
+  readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead {
+    return onWorking(ctx, "documents.readDrawingTags", (model) => readDrawingTags(model, drawingRef, spec));
   },
 };

@@ -11,6 +11,8 @@ export * from "./derived";
 export * from "./tree-network";
 export * from "./kinds";
 export * from "./validate";
+export { finishSteps, type Steps } from "./steps";
+export { onTimedWork, timedSteps, timedWork, type WorkPiece } from "./work-clock";
 export * from "./validate-state";
 export * from "./solver";
 export * from "./commands";
@@ -59,6 +61,7 @@ export * from "./drawing/sheet";
 export * from "./drawing/svg";
 export * from "./documents";
 export * from "./documents/component-catalog";
+export * from "./documents/spec-census";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";
@@ -89,6 +92,18 @@ export * from "./drawing/insulation";
 export { FaceIndex, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
+export * from "./walk/place";
+export * from "./walk/aisles";
+export * from "./walk/words";
+export * from "./walk/word-point";
+export * from "./walk/areas";
+export * from "./walk/game";
+export * from "./walk/bind";
+export * from "./walk/rules";
+export * from "./walk/round";
+export * from "./walk/course";
+export * from "./walk/game-play";
+export * from "./walk/share";
 export * from "./reference-contact";
 export * from "./commands/view3d";
 export * from "./levels";
@@ -198,12 +213,33 @@ export * from "./quantities";
 export * from "./quantities/input";
 export * from "./load-points";
 export * from "./part-model/clearance";
+export * from "./part-model/grips";
+export * from "./part-model/grip-shape";
+export * from "./part-model/interaction-grip";
+export * from "./walk/body";
+export * from "./part-model/behaviors";
+export * from "./part-model/behavior-point";
+export * from "./part-model/drive";
+export * from "./part-model/drive-follow";
+export { WALK_LETTERS } from "./walk/keys";
+export * from "./walk/hearing";
+export * from "./walk/mark";
+export * from "./part-model/interactions";
+export * from "./part-model/play";
+export * from "./use/usable";
+export * from "./use/settings";
+export * from "./use/ride-schema";
+export * from "./use/ride";
+export { ReadIndex, readingKinds, withElementReads, type ElementReads } from "./elements/reads";
+export * from "./part-model/avatar";
+export * from "./part-model/avatar-gait";
 export * from "./spatial";
 export * from "./commands/spatial";
 export * from "./annotation/callouts";
 export * from "./annotation/grid-heads";
 export * from "./drawing/polygon-clip";
 export * from "./annotation/figures";
+export * from "./charts";
 export * from "./organization/typicals";
 export * from "./propose";
 export * from "./commands/architecture";
@@ -235,7 +271,7 @@ export * from "./graph";
 export * from "./graph/sensitivity";
 export * from "./ceilings/types";
 export * from "./ceilings";
-export { ceilingBody } from "./drawing/layer-bodies";
+export { ceilingBody, slabEdgeBodies } from "./drawing/layer-bodies";
 export * from "./commands/copy-to-levels";
 export * from "./qto/types";
 export * from "./qto";
@@ -296,7 +332,7 @@ export { wallEndAttachmentContact, lineJoinsOf, joinsChangeNothing, joinLinesNea
 export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
 export { openingBottomOffsetMm, hostVoidsOf, planHostHoles, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
-export { framedBlocksOf, framedLayoutOf, type FramedBlocks, type FramedLayout, type FramedPiece, type FramedSpan } from "./hosting/framed-layout";
+export { framedBlocksOf, framedLayoutOf, type FramedBlocks, type FramedLayout, type FramedPiece, type FramedSettings, type FramedSpan } from "./hosting/framed-layout";
 export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
 export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
 export { hostedIds, hostIdOf } from "./qto/hosted";
@@ -333,6 +369,7 @@ export { lineEndCommandSchemas, isLineEndCommand, type LineEndCommand } from "./
 export { joinedEndFollowers, carryJoinedEndsOfReshape } from "./joins/carry";
 // Shared material definitions (`kernel.material` v1): 2D plan/section poché and 3D appearance.
 export * from "./materials";
+export { PICTURE_LIMITS, readPictureFile, type PictureFile, type PictureMime } from "./picture-bytes";
 // Sheet review markups: non-printing felt-tip marker & highlighter ink on sheets (`documents:sheet_markups`).
 export * from "./annotation/markups";
 export * from "./annotation/markup-owners";
@@ -367,7 +404,8 @@ export * from "./coordination/technical-room-fit";
 export * from "./coordination/element-removals";
 export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
-export { hasMergeResolutionValue, MAX_MERGE_RESOLUTIONS, mergeResolutionInputSchema, mergeResolutionsInputSchema } from "./branches/merge-types";
+export { hasMergeResolutionValue, MAX_MERGE_RESOLUTIONS, MAX_MERGE_INTO_CHOICES, mergeIntoResolutionsInputSchema, mergeResolutionInputSchema, mergeResolutionsInputSchema } from "./branches/merge-types";
+export { expandMergeIntoResolutions, groupedKeepRefusal, type ExpandedMergeIntoResolutions } from "./branches/merge-into";
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {
   ConnectionChanges,
@@ -376,6 +414,8 @@ export type {
   MergeConflict,
   MergeConflictKind,
   MergeFieldConflict,
+  MergeIntoKeepGroup,
+  MergeIntoResolutionInput,
   MergePart,
   MergeProposal,
   MergeResolution,
@@ -404,6 +444,7 @@ export {
   MIN_AREA_MM2 as PLAN_OUTLINE_MIN_AREA_MM2, type UnionResult as PlanUnionResult, type RegionResult as PlanRegionResult,
 } from "./placement/outline-union";
 export { areaConvexPieces, clipConvexHalfPlane, convexIntersectionArea, isConvexRing, signedPolygonArea, subtractPlanPrisms, type PlanPrism, type PlanPoint } from "./placement/area-pieces";
+export { joinPlanPieces, wholePlates } from "./placement/join-pieces";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.

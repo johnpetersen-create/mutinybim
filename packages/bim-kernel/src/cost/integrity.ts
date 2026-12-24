@@ -154,19 +154,22 @@ export function compareCostSources(
   }
   const gapMap = new Map<string, ScopeLine & { missingInSources: string[]; partialInSources: string[] }>();
   const sources: BidLevelingSourceColumn[] = uniqueIds.map((id) => {
-    const { priced: p, systems, usesNativeScope } = pricedById.get(id)!;
+    const { priced: p, systems, usesNativeScope, pricedElsewhere } = pricedById.get(id)!;
     // A book without rates can borrow the comparison's scope only when all
     // classified rates in the comparison point to the same system.
     const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
     const pricedKeys = new Set(p.lines.map(scopeKey));
     const unpricedKeys = new Set<string>();
     for (const u of p.unpriced) if (u.system !== undefined && u.code !== undefined) unpricedKeys.add(scopeKey({ system: u.system, code: u.code, stageId: u.stageId ?? null }));
+    for (const u of p.unpriced) for (const c of u.alsoCoded ?? []) unpricedKeys.add(scopeKey({ ...c, stageId: u.stageId ?? null }));
     for (const n of p.noRate) unpricedKeys.add(scopeKey(n));
     const missingCodes = new Set<string>();
     const partialCodes = new Set<string>();
     const recordGap = (key: string, line: ScopeLine) => {
       const partial = pricedKeys.has(key);
       if (partial && !unpricedKeys.has(key)) return;
+      // Everything under this code was priced through its code in another of the book's systems.
+      if (!partial && !unpricedKeys.has(key) && pricedElsewhere.has(key)) return;
       (partial ? partialCodes : missingCodes).add(`${line.system}:${line.code}`);
       let gap = gapMap.get(key);
       if (!gap) gapMap.set(key, (gap = { ...line, missingInSources: [], partialInSources: [] }));

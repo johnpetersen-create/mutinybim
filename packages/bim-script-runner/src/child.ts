@@ -1,7 +1,7 @@
 /**
  * One script run, in its own process (bundled with the kit into
- * `script-child.cjs`). Started by the supervisor with `childNodeArgs`: the
- * permission model lets it read only this file, so the kit and the script
+ * `script-child.cjs.bundle`). Started by the supervisor with `childNodeArgs`: the
+ * permission model lets it read only the loader, bundle and code cache, so the kit and the script
  * live in this bundle and the request arrives on stdin.
  *
  * The script's source is evaluated in a fresh `vm` context that holds only the
@@ -74,6 +74,8 @@ async function runOnce(raw: string): Promise<ChildLine> {
   const addOns = parsedSlice.data.addOns;
   // The add-ons load only for a run whose slice names them: a run with none starts without their code in the heap the cap limits, and an opt-in add-on loads only when the slice pins it.
   const packs = addOns ? await (await import("./addons")).installRunAddOns(addOns) : undefined;
+  // Before any script text runs: the checks in a script then read modeled parts as the host's checks do.
+  await (await import("./part-geometry")).loadPartGeometry();
   const exportsSlot: { default?: unknown } = {};
   runInNewContext(scriptAsPlainCode(source), { __kit: kit, __exports: exportsSlot }, { filename: "script.ts" });
   const definition = exportsSlot.default;
@@ -106,7 +108,7 @@ export function scriptLineOf(err: unknown): string {
 
 /** A field of an error from any realm: the script's errors come from its own context's Error. */
 function errorField(err: unknown, field: "message" | "stack"): string {
-  const value = typeof err === "object" && err !== null ? Reflect.get(err, field) : undefined;
+  const value: unknown = typeof err === "object" && err !== null ? Reflect.get(err, field) : undefined;
   return typeof value === "string" ? value : "";
 }
 
@@ -160,4 +162,4 @@ async function main(): Promise<void> {
 }
 
 // Run as the bundled CommonJS entry only; an ES module import has no `require`.
-if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) void main();
+if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module && process.argv[2] !== "--warm-cache") void main();

@@ -26,8 +26,11 @@ import { createReadStream, existsSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { isRegistryIdShape } from "@permitzip/bim-kernel";
+import { fragmentReader, hostedSurfaces, sourceRevision } from "@permitzip/bim-mcp/linked-ifc";
+import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { z } from "zod";
 
 export const LINKED_ROUTE = "/api/local/linked-models/";
@@ -172,6 +175,12 @@ const updateSchema = z.object({
   }).strict(),
 }).strict();
 const unlinkSchema = z.object({ projectId: projectIdSchema, referenceId: z.string().regex(ID_RE) }).strict();
+/** A script's linked read, as the local MCP server asks it (`devServerLinkedSurfaces` in bim-mcp). The reader sets the limits. */
+const surfacesSchema = z.object({
+  projectId: projectIdSchema,
+  points: z.object({ xMm: z.number(), yMm: z.number() }).strict().array().max(256).optional(),
+  expected: z.union([z.literal("current"), z.string().max(200).array().max(64)]).optional(),
+}).strict();
 
 /** Only the file's own name, with no folders and nothing a terminal or page would act on. */
 function displayFileName(raw: string): string {
@@ -704,6 +713,48 @@ export class LocalLinkedModels {
     };
   }
 
+  /**
+   * The project's links as the shared linked IFC reader takes them (`IfcReference`, as the hosted app keeps them),
+   * with their converted versions. A link with no converted version to show (still converting, or its conversion
+   * failed) stays in the list naming its newest version, which has no Fragments: the reader then answers that the
+   * linked geometry is unavailable and linked checks are unverified, as it does hosted, rather than reading no links.
+   */
+  async surfaceReferences(projectId: string): Promise<IfcReference[]> {
+    await this.ready;
+    if (!this.usable || !this.options.servesProject(projectId)) return [];
+    return this.references(projectId).flatMap((r) => {
+      const versions = r.versions.flatMap((v) => v.status === "ready" && v.bytes && v.fragBytes ? [{
+        id: v.id, fileId: v.id, number: v.number, bytes: v.bytes, fragBytes: v.fragBytes,
+        originalFileName: v.originalFileName, createdAt: v.createdAt, suppliedBy: v.suppliedBy,
+      }] : []);
+      const shown = r.currentVersionId && versions.some((v) => v.id === r.currentVersionId) ? r.currentVersionId : r.versions[0]?.id;
+      if (!shown) return [];
+      return [{
+        id: r.id, label: r.label, currentVersionId: shown, disciplines: [...r.disciplines],
+        contributor: r.contributor && { ...(r.contributor.organization ? { organization: r.contributor.organization } : {}), ...(r.contributor.contact ? { contact: r.contributor.contact } : {}) },
+        adjustment: { ...r.adjustment }, adjustedAt: r.adjustedAt, versions,
+      }];
+    });
+  }
+
+  /**
+   * What a script reads of the project's links, through the reader the hosted app uses: each shown version's
+   * Fragments indexed at the link's placement in its own process. `expected` reads them for a working copy, as
+   * the hosted app does: the revisions it names, or "current" for the links as they stand.
+   */
+  readonly surfaces = hostedSurfaces((projectId) => this.surfaceReferences(projectId), fragmentReader({
+    open: async (versionId, bytes) => {
+      const file = await this.fragFile(versionId);
+      if (!file || (await stat(file)).size !== bytes) return null;
+      return { body: Readable.toWeb(createReadStream(file)) };
+    },
+  }));
+
+  /** The revision of each link a script read, to check that the links are unchanged before an edit is saved. */
+  async surfaceRevisions(projectId: string): Promise<string[]> {
+    return (await this.surfaceReferences(projectId)).map((ref) => sourceRevision(projectId, ref));
+  }
+
   /** The routes; false when the address isn't one of them. */
   handler() {
     return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -723,6 +774,11 @@ export class LocalLinkedModels {
         const projectId = url.searchParams.get("projectId") ?? "";
         if (!projectIdSchema.safeParse(projectId).success || !projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
         return send(res, 200, action === "list" ? await this.list(projectId) : { references: await this.sessionReferences(projectId) });
+      }
+      if (req.method === "GET" && action === "surfaces/revisions") {
+        const projectId = url.searchParams.get("projectId") ?? "";
+        if (!projectIdSchema.safeParse(projectId).success || !projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        return send(res, 200, { revisions: await this.surfaceRevisions(projectId) });
       }
       const frag = action.match(/^file\/([0-9a-f-]{36})\.frag$/);
       if (req.method === "GET" && frag?.[1]) {
@@ -770,6 +826,13 @@ export class LocalLinkedModels {
         if (!input || !projectOk(input.projectId)) return send(res, 400, { error: "That change can't be saved: check the numbers (metres, and a turn under 360 degrees)." });
         const r = await this.update(input);
         return send(res, r.status, r.body);
+      }
+      if (action === "surfaces") {
+        const input = parse(surfacesSchema);
+        if (!input) return send(res, 400, { error: "That linked read isn't one this server takes." });
+        if (!projectOk(input.projectId)) return send(res, 404, { error: "This local server doesn't serve that project.", notServed: true });
+        const { verify, ...read } = await this.surfaces(input.projectId, async () => projectOk(input.projectId), input.points, input.expected);
+        return send(res, 200, { ...read, guarded: !!verify });
       }
       if (action === "unlink") {
         const input = parse(unlinkSchema);

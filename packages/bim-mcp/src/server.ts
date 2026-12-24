@@ -58,6 +58,9 @@ export function familySlug(name: string): string | null {
   return slug && TOOL_FAMILIES.includes(slug) ? slug : null;
 }
 
+/** Whether MutinyBIM's own code names this tool: the core, a pack in the catalogue, or the one that turns packs on. */
+export const isOwnTool = (name: string): boolean => name === PACK_CONTROL_TOOL || bimPackOfTool(name) !== null;
+
 /** Core tools the catalogue doesn't list (always empty; a test holds it there). */
 export function coreToolsOutsideCatalogue(): string[] {
   return CORE_TOOLS.filter((name) => !bimPackOfTool(name));

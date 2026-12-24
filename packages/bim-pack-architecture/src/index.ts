@@ -28,16 +28,20 @@ export {
   type LinkedDoorPlanSymbolConfig,
   type LinkedDoorSymbolKind,
 } from "./linked-plan-display";
-export { ARCHITECTURE_CLASSES } from "./classes";
+export { ARCHITECTURE_CLASSES, ROOF_PART_CLASS_ID } from "./classes";
+export { isCurtainWall } from "./curtain-wall";
+export { bottomRailMm, bottomRailProblem, doorBottomRailMm, doorBottomRailProblem, hasBottomRail } from "./bottom-rail";
+export { mullionValues, type MullionSettings } from "./mullions";
 export { encodeGlazingDividers, readGlazingDividers, type GlazingDividers } from "./glazing-dividers";
-export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_POCKET_KEY, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
+export { ARCHITECTURE_PARAMETER_SET, BOTTOM_RAIL_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_POCKET_KEY, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
 export { sectionalDoorCommands } from "./sectional-placement";
 export { newCasedOpeningValues } from "./opening-dimensions";
-export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
+export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, hasGlazedLeaf, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
-export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
+export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofHolesCommand, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
 export { RAILING_KIND, RAILING_KIND_ROW, RAILING_STYLE_KEY, RAILING_HEIGHT_KEY, RAILING_POST_SPACING_KEY, RAILING_BALUSTER_SPACING_KEY, RAILING_HANDRAIL_KEY, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, IBC_COMMERCIAL_GUARD_MM, IBC_RESIDENTIAL_GUARD_MM, IBC_MAX_OPENING_MM, DEFAULT_POST_SPACING_MM, DEFAULT_BALUSTER_SPACING_MM, asRailing, encodeRailingPath, parseRailingPath, railingPath, railingPathClosed, railingPathForDrawing, railingPlacementEnd, railingSpec, railingCompliance, railingClassParts, type RailingRecord, type RailingStyle, type RailingSpec, type RailingCompliance } from "./railing";
 export { SWEEP_KIND, SWEEP_KIND_ROW, SWEEP_PATH_KEY, SWEEP_SECTION_KEY, SWEEP_SECTION_MAX_LENGTH, asSweep, encodeSweepPoints, parseSweepPoints, sweepBody, sweepClosed, sweepLengthMm, sweepPath, sweepSectionSize, TRIM_PROFILE_SHAPES, trimProfileSection, type SweepRecord, type TrimProfileShape } from "./sweep";
+export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./roof-zones";
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
 export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
@@ -49,6 +53,8 @@ export { ARCHITECTURE_SCHEDULE_TEMPLATES, DOOR_SCHEDULE, WINDOW_SCHEDULE, WALL_T
 export { ARCHITECTURE_STARTER_TYPES } from "./starter-types";
 export { ARCHITECTURE_MATERIALS } from "./materials";
 export { ARCHITECTURE_LAYER_SETS } from "./layer-sets";
+export { AVATAR_PART_TYPE_ID, AVATAR_PART_TYPE_ROWS } from "./avatars";
+export { playBack, type RecordedOutline, type RecordedPart, type RecordedSolid } from "./recorded-part";
 export { acousticPanel, TREATMENT_GROUP, treatmentTakeoff, type AcousticPanelSpec, type AcousticReport } from "./acoustic-treatment";
 export { TREATMENT_SCHEDULE } from "./schedules";
 export { reflectionPaths, exchangeTreatment, type ReflectionStudy } from "./reflection-paths";

@@ -3,6 +3,7 @@ import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
 import { centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
 import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { pieceEdgeStretches } from "./piece-seams";
 import type { ElementSolid } from "./solids";
 
 /**
@@ -133,10 +134,10 @@ function projectMeshInBox(
   for (const e of mesh.edges) {
     const silhouette = e.t1 >= 0 && facing[e.t0] !== facing[e.t1];
     if (!e.sharp && !silhouette) continue;
-    // A front edge of a concave mesh can be hidden by another face of
-    // the same mesh. Reserve the convex-piece shortcut for other bodies.
+    // A mesh is rarely convex (a part can be several bodies), so another of its
+    // faces can hide a front edge: only a convex piece's own never do.
     const front = facing[e.t0] || (e.t1 >= 0 && facing[e.t1]);
-    keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, mesh.closed ? undefined : front ? "front" : "back");
+    keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, front ? undefined : "back");
   }
   if (!mesh.closed) return;
   for (const pl of active) {
@@ -190,6 +191,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     nearest = Math.max(nearest, pa.near, pb.near);
     farthest = Math.min(farthest, pa.near, pb.near);
   };
+  const stretches = pieceEdgeStretches(solid);
   solid.pieces.forEach((piece, pi) => {
     const n = piece.r0.length;
     if (n < 2 || piece.r1.length !== n) return;
@@ -211,13 +213,16 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     });
     // Each edge's two faces: lateral face i with end cap n (ring 0) or n + 1 (ring 1); lengthwise edge i between laterals i - 1 and i.
     const side2 = (f: number, g: number): "front" | "back" => (facing[f] || facing[g] ? "front" : "back");
+    const draw = (slot: number, a: RunPoint, b: RunPoint, facing2: "front" | "back") => {
+      for (const [t0, t1] of stretches(pi, slot)) keep(mix(a, b, t0), mix(a, b, t1), pi, facing2);
+    };
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
-      if (piece.edge0) keep(piece.r0[i] as RunPoint, piece.r0[j] as RunPoint, pi, side2(i, n));
-      if (piece.edge1) keep(piece.r1[i] as RunPoint, piece.r1[j] as RunPoint, pi, side2(i, n + 1));
+      if (piece.edge0) draw(i, piece.r0[i] as RunPoint, piece.r0[j] as RunPoint, side2(i, n));
+      if (piece.edge1) draw(n + i, piece.r1[i] as RunPoint, piece.r1[j] as RunPoint, side2(i, n + 1));
       const prev = (i - 1 + n) % n;
       const silhouette = facing[i] !== facing[prev];
-      if (!piece.smooth || silhouette) keep(piece.r0[i] as RunPoint, piece.r1[i] as RunPoint, pi, side2(i, prev));
+      if (!piece.smooth || silhouette) draw(2 * n + i, piece.r0[i] as RunPoint, piece.r1[i] as RunPoint, side2(i, prev));
     }
     if (active.length === 0) return;
     // Edges of the convex piece: both rings and the lengthwise ones, as corner indices.

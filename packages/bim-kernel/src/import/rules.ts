@@ -14,7 +14,7 @@ import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPo
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
 import { matchesBranchHeading, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "../routing/hosted-double";
-import { branchFitsTrunk, connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, systemRules, transitionReason } from "../routing/rules";
+import { branchFitsTrunk, connectorDomainOf, fittingLabel, flowUnitLabel, sameSize, sizeFitsDomain, systemFlowUnitCode, systemRules, transitionReason } from "../routing/rules";
 import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
@@ -1182,8 +1182,17 @@ const opening: ImportRuleDef = {
     const offset = extent.offset + (into?.along ?? 0);
     const bottom = b.min.z + (into?.up ?? 0);
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
+    // One the file turns round in its wall opens toward its own +y, with its left and right as seen from there, and so
+    // does one whose file says it does. The wall can have come in running the other way, so the side is read against the
+    // wall as it is here. One that only stands along its wall says no side, as before.
+    const inFile = p.turnedEnumAttributes ? ctx.product?.(p.hostId)?.placement : null;
+    const turned = inFile ? facesBack(p, inFile.xAxis) : false;
+    const against = turned || (p.turnedEnumAttributes && p.opensTowardY) ? facesBack(p, { x: dx / length, y: dy / length }) : false;
+    const side = against ? -1 : turned ? 1 : null;
+    const own = base(ctx, side === -1 ? { ...p, enumAttributes: p.turnedEnumAttributes } : p, level);
     const plain: Opening = {
-      ...base(ctx, p, level),
+      ...own,
+      ...(side ? { values: { ...own.values, "host.side": side } } : {}),
       kind: "opening",
       openingType,
       mark: importedMark(ctx, p),
@@ -1214,6 +1223,12 @@ const opening: ImportRuleDef = {
     return { ok: true, records: [cut ? { ...placed, values: { ...placed.values, ...cut.values } } : placed] };
   },
 };
+
+/** Whether an upright product's own x axis runs against this direction in plan, so its own +y points to the direction's right. */
+function facesBack(p: ImportProduct, along: Vec2): boolean {
+  const own = p.placement;
+  return !!own && own.zAxis.z > 0.99 && own.xAxis.x * along.x + own.xAxis.y * along.y < -0.99;
+}
 
 const FILL_CUT_CONFLICT = "the file does not show a matching rectangular through-cut for its frame";
 
@@ -2455,7 +2470,7 @@ interface PortsRead {
   readonly left: ReadonlyMap<string, number>;
   /** How many face out of the nearest side of the box, the file not saying which way they face. */
   readonly facedBySide: number;
-  /** Notes about what a connector carries, where the file's word fits several kinds. */
+  /** Notes about what a connector carries, where the file's word fits several kinds or its flow is in a unit its system doesn't count. */
   readonly unsure: readonly string[];
 }
 
@@ -2503,6 +2518,7 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
   const byPort = new Map<string, string>();
   const unsure = new Map<string, { kinds: string[]; labels: string[] }>();
   let facedBySide = 0;
+  const flowsLeft: string[] = [];
   for (const { port, kind, at } of read) {
     if (connectors.length >= PART_CONNECTOR_LIMIT) {
       leave(`a part here takes ${PART_CONNECTOR_LIMIT} at most`);
@@ -2531,7 +2547,12 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
       ...(across && Math.abs(across[0] * direction[0] + across[1] * direction[1] + across[2] * direction[2]) < 0.01 ? { widthAxis: across } : {}),
     };
     // The numbers the file rates it at go on the connector's own fields; where the connector can't take them, it comes in without.
-    const rated = connectorSchema.safeParse({ ...port.rated, ...own });
+    // A volume rate goes on a pipe connector as its flow only where its system counts gallons per minute (or says no unit):
+    // a flow counts in its system's unit, and a non-volumetric load unit can't be read from a volume rate (#1315).
+    const flowUnit = port.flowIsRate && kind.domain === "pipe" && port.rated?.flow !== undefined ? systemFlowUnitCode(kind.systemKind) : "gpm";
+    const ratedHere = flowUnit === "gpm" || flowUnit === null ? port.rated : Object.fromEntries(Object.entries(port.rated ?? {}).filter(([field]) => field !== "flow"));
+    if (ratedHere !== port.rated) flowsLeft.push(`${own.label} gives ${port.rated?.flow} gpm, but ${systemRules(kind.systemKind).label} counts its flow in ${flowUnitLabel(flowUnit)}, so that flow wasn't brought in`);
+    const rated = connectorSchema.safeParse({ ...ratedHere, ...own });
     const made = rated.success ? rated : connectorSchema.safeParse(own);
     if (!made.success) {
       leave("it couldn't be read");
@@ -2553,7 +2574,7 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
     const which = named.length === 1 ? named.join("") : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
     return `the file doesn't say whether ${which} ${one ? "carries" : "carry"} ${kinds.slice(0, -1).join(", ")} or ${kinds[kinds.length - 1]}, so ${one ? "it was" : "they were"} brought in as ${kinds[0]}; change ${one ? "it" : "them"} on the type if that is wrong`;
   });
-  return { connectors, byPort, left, facedBySide, unsure: notes };
+  return { connectors, byPort, left, facedBySide, unsure: [...notes, ...flowsLeft] };
 }
 
 /** Per-plan map of source product id -> (source port id -> imported connector id), keyed on the plan's `joinedTo` closure. */

@@ -1,10 +1,11 @@
-import type { BimElement } from "@permitzip/bim-kernel";
+import { lengthText, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import { growAabb, sharedCentre, type P3 } from "../../geometry/convex";
 import { levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleDef } from "../registry";
 
 type Run = Extract<BimElement, { kind: "run_segment" }>;
+const MAX_PIPE_SEPARATION_MM = 150;
 const delta = (a: P3, b: P3) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const dot = (a: P3, b: P3) => a.x * b.x + a.y * b.y + a.z * b.z;
 const length = (a: P3) => Math.hypot(a.x, a.y, a.z);
@@ -26,20 +27,20 @@ function commonLength(a: Run, b: Run, levelDeltaMm: number): number {
   if (hi - lo < 100 - 1e-6) return 0;
   for (const t of [lo, hi]) {
     const s = (t - start) / projection;
-    if (Math.hypot(offset.x + e.x * s - u.x * t, offset.y + e.y * s - u.y * t, offset.z + e.z * s - u.z * t) > 150 + 1e-6) return 0;
+    if (Math.hypot(offset.x + e.x * s - u.x * t, offset.y + e.y * s - u.y * t, offset.z + e.z * s - u.z * t) > MAX_PIPE_SEPARATION_MM + 1e-6) return 0;
   }
   return hi - lo;
 }
 
 export const DUPLICATE_PIPE_RULE: RuleDef = {
   id: "duplicate-run", version: 1, pack: "coordination", severity: "warning",
-  title: "Nearly parallel same-service pipes share at least 100 mm within 150 mm",
+  title: "Nearly parallel pipes on the same service overlap",
   scope: "element", kinds: ["run_segment"], reads: ["mep_system"],
   run(ctx, el) {
     if (el.kind !== "run_segment" || el.domain !== "pipe" || el.flex) return;
     const body = ctx.body(el.id), service = ctx.model.elements[el.systemId];
     if (!body || service?.kind !== "mep_system") return;
-    for (const other of ctx.bodiesNear(growAabb(body.box, 150))) {
+    for (const other of ctx.bodiesNear(growAabb(body.box, MAX_PIPE_SEPARATION_MM))) {
       if (!other.elementId || other.elementId === el.id || body.layer !== other.layer) continue;
       const run = ctx.model.elements[other.elementId];
       if (run?.kind !== "run_segment" || run.domain !== "pipe" || run.flex) continue;
@@ -49,11 +50,12 @@ export const DUPLICATE_PIPE_RULE: RuleDef = {
       const [a, b] = el.id < run.id ? [el, run] : [run, el];
       const overlap = commonLength(a, b, levelElevation(ctx.model.elements, b.levelId) - levelElevation(ctx.model.elements, a.levelId));
       if (!overlap) continue;
+      const units = unitSystemOf(ctx.model);
       const c = sharedCentre(body.box, other.box);
       ctx.emit({
         rule: "duplicate-run", severity: "warning", elementIds: [a.id, b.id],
         at: { level: ctx.levelNameOf(a), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
-        message: clip(`${service.systemKind} pipes ${a.id} and ${b.id} overlap for ${Math.round(overlap)} mm within 150 mm. Check for double counting.`),
+        message: clip(`${service.systemKind} pipes ${a.id} and ${b.id} overlap for ${lengthText(overlap, units)} within ${lengthText(MAX_PIPE_SEPARATION_MM, units)}. Check for double counting.`),
       });
     }
   },
@@ -62,7 +64,7 @@ export const DUPLICATE_PIPE_RULE: RuleDef = {
 /** Proximity is a review list, not a clash. Keep it out of the automatic warnings. */
 export const NEARBY_FAMILY_RULE: RuleDef = {
   id: "nearby-family", version: 1, pack: "coordination", severity: "info",
-  title: "Two parts of one family are less than 1 m apart on one level",
+  title: "Two parts of one family are close together on one level",
   scope: "element", kinds: ["part"], reads: ["part_type"],
   run(ctx, el) {
     if (el.kind !== "part" || el.planned !== undefined) return;
@@ -81,7 +83,7 @@ export const NEARBY_FAMILY_RULE: RuleDef = {
       ctx.emit({
         rule: "nearby-family", severity: "info", elementIds: [el.id, part.id].sort(),
         at: { level: ctx.levelNameOf(el), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
-        message: clip(`Two ${type.definition.familyName} parts are ${Math.round(distance)} mm apart. Check their placements.`),
+        message: clip(`Two ${type.definition.familyName} parts are ${lengthText(distance, unitSystemOf(ctx.model))} apart. Check their placements.`),
       });
     }
   },

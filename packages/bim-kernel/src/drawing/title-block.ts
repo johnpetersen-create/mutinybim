@@ -8,7 +8,7 @@ import { sheetFieldValues } from "../project-parameters";
 import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asElementId, asRevision, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { drawNorthArrow } from "./north";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord, type TitleBlockFitSpec } from "./title-block-fit";
-import type { Primitive, SceneFont, SheetScene } from "./sheet";
+import { lineWidthMm, type Primitive, type SceneFont, type SheetScene } from "./sheet";
 import type { SheetImage } from "../annotation/figures";
 import {
   titleBlockDrawingArea,
@@ -815,7 +815,14 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
       }
     }
   });
-  return { primitives: prims, fonts: titleBlockSceneFonts(def), ...(codeSlot ? { codeSlot } : {}), slots: frames, fits, images };
+  // Zero, negative, or non-finite stroke widths are invisible in SVG and print as device hairlines (or corrupt streams) in PDF.
+  // Omit them from both outputs, preserving fills, text, and positively weighted linework.
+  const primitives = prims.filter((p) => {
+    if (p.kind !== "line" && p.kind !== "rect" && p.kind !== "circle") return true;
+    const w = lineWidthMm(p);
+    return Number.isFinite(w) && w > 0;
+  });
+  return { primitives, fonts: titleBlockSceneFonts(def), ...(codeSlot ? { codeSlot } : {}), slots: frames, fits, images };
 }
 
 /** A graphic slot's pictures on paper: placed from the slot's top-left, cut to the slot so one drawn too big never covers the next slot. */

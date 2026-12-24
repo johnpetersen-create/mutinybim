@@ -281,7 +281,6 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
 }
 
 function viewTypeLabel(viewType: ViewType): string {
-  if (viewType === 'profile') return 'Profile'
   return VIEW_TYPE_LABEL[viewType]
 }
 

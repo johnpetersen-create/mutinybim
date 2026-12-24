@@ -51,6 +51,7 @@ import {
   type WireMenuState,
   type WireSwitchLabelOnPaper,
 } from '../electrical/WireContextMenu'
+import { matchesWire, type WireSelection } from '../electrical/WireProperties'
 import { parseLength } from '../views-sheets/draft/draft-input'
 import { clipOf, clipWords, copiedHint, currentClip, pasteCommand, pasteIds, rememberClip, typingIn } from '../views-sheets/draft/copy-paste'
 import { snapMemberMove } from '../architecture/member-move'
@@ -312,6 +313,8 @@ interface Props {
   readonly paperMmPerPx: number
   /** A model element was picked here (the drawing's own selection of notes and viewports clears). */
   readonly onPicked?: () => void
+  readonly selectedWire?: WireSelection
+  readonly onSelectWire?: (join: WireJoinOnPaper, at: Vec2) => void
   /** Called when the user clicks an auto-placed pipe/part label (cleared when clicking a regular element) so Create Similar starts Tag mode instead of Route/Place. */
   readonly onSelectAutoMark?: (mark: AutoPartMarkHit | null) => void
 }
@@ -492,7 +495,7 @@ export function prioritizePickIds(model: Pick<ModelState, 'elements'>, ids: read
     .map((x) => x.id)
 }
 
-export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, paperMmPerPx, onPicked, onSelectAutoMark }: Props) {
+export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, paperMmPerPx, onPicked, selectedWire, onSelectWire, onSelectAutoMark }: Props) {
   const [cache] = useState(() => new PickIndexCache())
   const index = useMemo(() => cache.get(model, view.view), [cache, model, view.view])
   const locks = useSelectionLocks()
@@ -582,6 +585,10 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
     if (!isPlanView) return []
     return wireJoinsOnPaper(model, view.view, shownPlanParts, view.frame.scale, (q) => modelToPaperPoint(view, { x: q.x, y: q.y, z: 0 }))
   }, [isPlanView, model, shownPlanParts, view])
+  const pickedWire = useMemo(() => selectedWire && wireJoins.find((join) => matchesWire(selectedWire, join)), [selectedWire, wireJoins])
+  useEffect(() => {
+    if (selectedWire && !pickedWire) onPicked?.()
+  }, [selectedWire, pickedWire, onPicked])
   // Home runs on paper (plans only): drag arrow tip, curve shaft, or label.
   const wireHomeRuns = useMemo(() => {
     if (!isPlanView) return []
@@ -869,7 +876,8 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
         bridge.hover(null)
         setHoverHomeRun(null)
         setHoverJoin(join)
-        hoverHint(`${join.kind === 'switch_leg' ? join.name : `Circuit ${join.name}`}: drag to bend, right-click to insert/remove spline vertices or flip arc.`)
+        const actions = join.style === 'chamfered' ? 'Click to edit the radius in Properties. Drag to bend.' : 'Drag to bend, right-click to insert/remove spline vertices or flip arc.'
+        hoverHint(`${join.kind === 'switch_leg' ? join.name : `Circuit ${join.name}`}. ${actions}`)
         setHover(null)
         return
       }
@@ -1284,7 +1292,10 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
     }
     if (d.kind === 'run' && d.typed) return commitTyped(d)
     if (d.kind === 'bend') {
-      if (Math.hypot(d.to.x - d.from.x, d.to.y - d.from.y) < CLICK_PX * paperMmPerPx) return
+      if (Math.hypot(d.to.x - d.from.x, d.to.y - d.from.y) < CLICK_PX * paperMmPerPx) {
+        if (d.join.style === 'chamfered') onSelectWire?.(d.join, d.from)
+        return
+      }
       const at = view.mapping.toModel(paperToDrawing(view, d.to))
       if (!at) {
         emitHint(view.mapping.modelReason)
@@ -1401,7 +1412,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
       // A tool drawing on the plan (an add-on's Wall) takes a click on empty paper as its next point.
       if (d.id === null && bridge.claimEmptyClick?.()) return
       bridge.select(d.id)
-      if (d.id) onPicked?.()
+      if (d.id || selectedWire) onPicked?.()
       return
     }
     if (d.kind === 'box') {
@@ -1411,12 +1422,13 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
         const id = pickIdsAt(d.a)[0] ?? null
         if (id === null && bridge.claimEmptyClick?.()) return
         bridge.select(id)
+        if (selectedWire) onPicked?.()
         return
       }
       const { ids: rawIds, mode } = idsInBox(index, view, d.a, d.b)
       const ids = rawIds.filter((id) => isSelectableUnderLocks(model.elements[id], locks, model))
       emitHint(bridge.selectBox(ids, mode))
-      if (ids.length > 0) onPicked?.()
+      if (ids.length > 0 || selectedWire) onPicked?.()
       return
     }
     if (d.kind === 'run') {
@@ -1688,6 +1700,9 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
           })()}
         </g>
       )}
+      {pickedWire && !drag && (
+        <polyline pointerEvents="none" data-testid="selected-wire" points={points(pickedWire.points)} fill="none" stroke={PRIMARY} strokeWidth={0.8} />
+      )}
       {hoverJoin && !drag && (
         <g pointerEvents="none" data-testid="model-wire-hover">
           <polyline points={points(hoverJoin.points)} fill="none" stroke={PRIMARY} strokeOpacity={0.55} strokeWidth={0.9} />
@@ -1775,7 +1790,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
                     })
             return (
               <>
-                <polyline points={points(previewWireCurve(start, wps, end, drag.join.style))} fill="none" stroke={PRIMARY} strokeWidth={0.5} strokeDasharray="1.5 1" />
+                <polyline points={points(previewWireCurve(start, wps, end, drag.join.style, drag.join.chamferRadiusMm))} fill="none" stroke={PRIMARY} strokeWidth={0.5} strokeDasharray="1.5 1" />
                 {wps.map((wp, i) => (
                   <circle key={`dwp-${i}`} cx={wp.x} cy={wp.y} r={1.15} fill="#ffffff" stroke={PRIMARY} strokeWidth={0.45} />
                 ))}
@@ -1893,6 +1908,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
           bridge={bridge}
           homeRuns={wireHomeRuns}
           insertWaypoint={insertWaypointOrdered}
+          onSelectWire={onSelectWire}
           onClose={() => setWireMenu(null)}
         />
       )}

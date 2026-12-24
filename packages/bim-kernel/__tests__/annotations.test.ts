@@ -14,6 +14,7 @@ import {
   documentIndex,
   executeCommand,
   formatLength,
+  modelToPaper,
   planAutoTags,
   tagHeadBox,
   tagLines,
@@ -49,8 +50,30 @@ describe("formatting", () => {
   it("prints feet and inches with reduced fractions, and metric", () => {
     expect(formatLength(3048, DEFAULT_DIMENSION_STYLE)).toBe(`10'-0"`);
     expect(formatLength(3048 + 25.4 * 6.5, DEFAULT_DIMENSION_STYLE)).toBe(`10'-6 1/2"`);
-    expect(formatLength(25.4 * 0.375, DEFAULT_DIMENSION_STYLE)).toBe(`0'-3/8"`);
+    expect(formatLength(25.4 * 0.375, DEFAULT_DIMENSION_STYLE)).toBe(`0'-0 3/8"`);
     expect(formatLength(1234.4, { ...DEFAULT_DIMENSION_STYLE, units: "mm", roundTo: 5 })).toBe("1235");
+  });
+
+  it("keeps the zero inch between feet and a fraction", () => {
+    const ftIn = (inches: number, roundTo = 0.125) => formatLength(inches * 25.4, { ...DEFAULT_DIMENSION_STYLE, roundTo });
+    // 5'-3/8" is easily misread as 5'-3".
+    expect(ftIn(60.375)).toBe(`5'-0 3/8"`);
+    expect(ftIn(-60.375)).toBe(`5'-0 3/8"`);
+    expect(ftIn(60.0625, 1 / 16)).toBe(`5'-0 1/16"`);
+    // Whole inches have no fraction to separate.
+    expect(ftIn(60)).toBe(`5'-0"`);
+    expect(ftIn(63)).toBe(`5'-3"`);
+    expect(ftIn(63.375)).toBe(`5'-3 3/8"`);
+    // Rounding to zero, up to the next inch and up to the next foot.
+    expect([0, 0.01, -0.01].map((v) => ftIn(v))).toEqual([`0'-0"`, `0'-0"`, `0'-0"`]);
+    expect(ftIn(60.97)).toBe(`5'-1"`);
+    expect(ftIn(11 + 31 / 32, 1 / 16)).toBe(`1'-0"`);
+    expect(ftIn(71.97)).toBe(`6'-0"`);
+  });
+
+  it("prints a fraction alone when the style is inches", () => {
+    const style = { ...DEFAULT_DIMENSION_STYLE, units: "in" as const };
+    expect([0.375, 60.375, 0].map((v) => formatLength(v * 25.4, style))).toEqual([`3/8"`, `60 3/8"`, `0"`]);
   });
 });
 
@@ -94,6 +117,41 @@ describe("associative dimensions", () => {
     if (view?.kind !== "view" || item?.kind !== "drawing_item") throw new Error("missing");
     expect(dimensionLabels(m, view, item)).toEqual([`4'-0"`]);
     expect(texts(m, "det")).toContain(`4'-0"`);
+  });
+
+  it.each(["continuous", "baseline"] as const)("puts each vertical %s label on the interval it measures in plan", (chain) => {
+    // Pick the witnesses out of order. Increasing model Y runs up the page.
+    const points = [3600, 0, 1200].map((y) => ({ x: 1200, y }));
+    const metric = run(planModel(), { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    const m = run(metric, {
+      type: "add_drawing_item", ownerId: "plan", itemId: "chain", shape: "dimension", points,
+      dim: { kind: "linear", direction: "vertical", chain, offsetMm: 6, prefix: "V " },
+    });
+    const { scene, frame } = buildViewScene(m, "plan");
+    const labels = scene.primitives.flatMap((p) => p.kind === "text" && p.text.startsWith("V ") ? [p] : []);
+    expect(labels).toHaveLength(2);
+    const midpoint = (label: string) => {
+      const text = labels.find((p) => p.text === label);
+      if (!text) throw new Error(label);
+      return text.at.y - text.size / 2;
+    };
+    expect(midpoint("V 1200")).toBeCloseTo(modelToPaper(frame, { x: 1200, y: 600 }).y);
+    if (chain === "continuous") expect(midpoint("V 2400")).toBeCloseTo(modelToPaper(frame, { x: 1200, y: 2400 }).y);
+    else expect(midpoint("V 3600")).toBeCloseTo(modelToPaper(frame, { x: 1200, y: 1800 }).y);
+  });
+
+  it.each(["linear", "aligned"] as const)("keeps the selected direction of a horizontal %s chain", (kind) => {
+    const points = [3600, 0, 1200].map((x) => ({ x, y: 1200 }));
+    const metric = run(planModel(), { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    const m = run(metric, {
+      type: "add_drawing_item", ownerId: "plan", itemId: "chain", shape: "dimension", points,
+      dim: { kind, chain: "continuous", offsetMm: 6, prefix: "H " },
+    });
+    const { scene, frame } = buildViewScene(m, "plan");
+    const labels = scene.primitives.flatMap((p) => p.kind === "text" && p.text.startsWith("H ") ? [p] : []);
+    expect(labels.map((p) => p.text)).toEqual(kind === "aligned" ? ["H 2400", "H 1200"] : ["H 1200", "H 2400"]);
+    expect(labels.find((p) => p.text === "H 1200")?.at.x).toBeCloseTo(modelToPaper(frame, { x: 600, y: 1200 }).x);
+    expect(labels.find((p) => p.text === "H 2400")?.at.x).toBeCloseTo(modelToPaper(frame, { x: 2400, y: 1200 }).x);
   });
 
   it("chains: continuous measures each gap, baseline each from the first; angular and radial", () => {

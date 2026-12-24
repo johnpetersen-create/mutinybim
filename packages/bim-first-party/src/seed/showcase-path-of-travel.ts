@@ -23,7 +23,7 @@ import {
  * the plan draws it; the note gives its length, the doors it goes through and the
  * narrowest place outside a doorway with what bounds it. The same kernel check
  * runs from a script as `building.pathOfTravel`. A layout check, not a code
- * determination: needs licensed review.
+ * determination.
  */
 export const PATH_OF_TRAVEL_SHEET = "sheet-a1099-path-of-travel";
 export const PATH_OF_TRAVEL_PLAN = "view-a1099-path-of-travel";
@@ -128,7 +128,7 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
         ...(study.unread.length ? [{ runs: [{ text: `Incomplete check. Review ${study.unread.slice(0, 3).join(", ")}${study.unread.length > 3 ? " and " + (study.unread.length - 3) + " more" : ""} before relying on these routes.`, bold: true }] }] : []),
         ...lines.map((text) => ({ runs: [{ text }] })),
         ...study.obstructed.map((d) => ({ runs: [{ text: `In doorway ${study.exits[d.opening] ?? d.opening}: ${d.by.map((id) => nameOf(model, id)).join(", ")}.`, bold: true }] })),
-        { runs: [{ text: "Layout check only, not a code determination: needs licensed review. Recheck after the layout changes.", italic: true }] },
+        { runs: [{ text: "Layout check only, not a code determination. Recheck after the layout changes.", italic: true }] },
       ],
     },
   );

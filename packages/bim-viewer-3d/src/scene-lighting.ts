@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { isMesh } from "./scene-objects";
 import { VIEW_LIGHT_ENVIRONMENTS, type PhotometricDistribution } from "@permitzip/bim-kernel";
 import { MM, kernelToScene } from "./coords";
-import { buildMoodEnvironment, disposeEnvironmentTexture } from "./procedural-textures";
+import { buildMoodEnvironment, disposeEnvironmentTexture, environmentLight } from "./procedural-textures";
 import { buildIesSpotTexture, buildIesSpotTexture2d } from "./ies-cookie";
 
 /**
@@ -737,6 +737,13 @@ export class SceneLightingController {
   /** Fixed-size pre-allocated floor-to-ceiling upward bounce SpotLight pool for evening/night/blackout interior inter-reflection (zero allocations on orbit/zoom). */
   private bouncePool: THREE.SpotLight[] = [];
   private spotCandidates: PrecomputedSpotCandidate[] = [];
+  /**
+   * Stands in for the environment picture in a 3D view drawn without one. The
+   * picture is most of the light a surface turned from the sun gets. Being a
+   * second sky light, it also tells metals to reflect the sky (`reflectSkyLight`).
+   */
+  private readonly standInLight = new THREE.HemisphereLight();
+  private standInWanted = false;
   private scoredIndices: Array<{ idx: number; score: number }> = [];
   private bounceChosen: PrecomputedSpotCandidate[] = [];
   private readonly frustum = new THREE.Frustum();
@@ -758,6 +765,11 @@ export class SceneLightingController {
     private readonly defaultDayEnv: THREE.Texture | null,
     private readonly dayBackground: THREE.Color,
   ) {
+    this.standInLight.name = "environment-stand-in";
+    this.standInLight.visible = false;
+    scene.add(this.standInLight);
+    // three.js asks before it gathers the lights, for every frame, still, video and reflection.
+    scene.onBeforeRender = () => this.settleStandIn();
     this.envCache.set("day", defaultDayEnv);
     this.sunWantsShadow = sunLight.castShadow;
     this.sunWantsIntensity = sunLight.intensity;
@@ -866,6 +878,14 @@ export class SceneLightingController {
     this.hemiLight.color.setHex(active.hemiSkyHex);
     this.hemiLight.groundColor.setHex(active.hemiGroundHex);
     this.hemiLight.intensity = active.hemiIntensity;
+    this.standInWanted = options.is3d && options.renderQuality === "draft";
+    if (this.standInWanted) {
+      const { up, down } = environmentLight(active.mood);
+      this.standInLight.color.copy(up);
+      this.standInLight.groundColor.copy(down);
+      this.standInLight.intensity = active.envIntensity;
+    }
+    this.settleStandIn();
 
     const az = (active.sunAzimuthDeg * Math.PI) / 180;
     const el = (Math.max(4, Math.min(85, active.sunElevationDeg)) * Math.PI) / 180;
@@ -888,6 +908,11 @@ export class SceneLightingController {
     this.rebuildEmitters(options.is3d, options.renderQuality);
 
     return cfg;
+  }
+
+  /** Whether the stand-in lights what is drawn next. A style can bring its own environment picture after `apply`. */
+  private settleStandIn(): void {
+    this.standInLight.visible = this.standInWanted && !this.scene.environment;
   }
 
   /**
@@ -1131,6 +1156,8 @@ export class SceneLightingController {
   }
 
   dispose(): void {
+    this.scene.remove(this.standInLight);
+    this.scene.onBeforeRender = () => {};
     clearEmitterGroup(this.emitterRoot);
     this.spotPool = [];
     this.bouncePool = [];

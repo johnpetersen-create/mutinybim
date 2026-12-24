@@ -3,6 +3,7 @@
  */
 import {
   asElementId,
+  changesBetween,
   draftElements,
   elementEntries,
   elementOrder,
@@ -34,6 +35,15 @@ const template = demoElement();
 
 function element(id: string, n: number): BimElement {
   return { ...template, id: asElementId(id), version: n };
+}
+
+/** What changed between two records is what comparing them id by id finds. */
+function expectChanges(before: Readonly<Rec>, after: Readonly<Rec>): void {
+  const ids = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const plain = [...ids].filter((id) => before[id] !== after[id]).sort();
+  const found = changesBetween(before, after);
+  expect(found.map(({ id }) => id).sort()).toEqual(plain);
+  expect(found.every(({ id, was, is }) => was === before[id] && is === after[id])).toBe(true);
 }
 
 /** Every observable way a caller can read a record must match a plain object built by the same steps. */
@@ -95,6 +105,23 @@ describe("copy-on-write element records behave exactly like plain records", () =
     expect(selected(base)).toEqual(["z", "a"]);
   });
 
+  it("finds what an edit changed without looking up what it didn't write", () => {
+    const plain: Rec = {};
+    for (let i = 0; i < 20_000; i++) plain[`el-${i}`] = element(`el-${i}`, i);
+    const before = freezeElements(plain);
+    const draft = draftElements(before);
+    draft["el-15000"] = element("el-15000", -1);
+    delete draft["el-3"];
+    draft.added = element("added", 1);
+    const after = freezeElements(draft);
+    const get = jest.spyOn(Map.prototype, "get");
+    const found = changesBetween(before, after).map(({ id }) => id).sort();
+    const lookups = get.mock.calls.length;
+    get.mockRestore();
+    expect(found).toEqual(["added", "el-15000", "el-3"]);
+    expect(lookups).toBeLessThan(20);
+  });
+
   it("a delete leaves a hole instead of rebuilding the record; putting the id back moves it to the end", () => {
     const plain: Rec = {};
     for (let i = 0; i < 3000; i++) plain[`e-${i}`] = element(`e-${i}`, i);
@@ -131,6 +158,7 @@ describe("copy-on-write element records behave exactly like plain records", () =
       ids.forEach((id, i) => (plainStart[id] = element(id, i)));
       let frozen = freezeElements(plainStart);
       let mirror: Rec = { ...plainStart };
+      const start = frozen;
       const probe = [...new Set([...ids.slice(0, 40), "new-a", "new-b", "7", "77", "constructor", "missing"])];
       expectSame(frozen, mirror, probe);
 
@@ -162,6 +190,8 @@ describe("copy-on-write element records behave exactly like plain records", () =
             plain[pick] = el;
           }
         }
+        expectChanges(frozen, draft);
+        expectChanges(plainStart, draft);
         expectSame(draft, plain, probe);
         // A sibling built from the same revision must not see this one's appended keys.
         if (r() < 0.5) {
@@ -170,12 +200,17 @@ describe("copy-on-write element records behave exactly like plain records", () =
           const extra = element(`sibling-${seed}-${rev}`, 1);
           sibling[extra.id] = extra;
           siblingPlain[extra.id] = extra;
+          expectChanges(draft, sibling);
+          expectChanges(freezeElements(draft), freezeElements(sibling));
           expectSame(freezeElements(draft), plain, probe);
           expectSame(freezeElements(sibling), siblingPlain, probe);
           expectSame(frozen, mirror, probe);
         }
+        const before = frozen;
         frozen = freezeElements(draft);
         mirror = plain;
+        expectChanges(before, frozen);
+        expectChanges(frozen, start);
         expectSame(frozen, mirror, probe);
       }
     }

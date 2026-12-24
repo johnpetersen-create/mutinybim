@@ -1,11 +1,11 @@
-import type { Frame, LoftSection, Loop, Mat4Tuple, SolidStep, Vec3Tuple } from "@permitzip/bim-geometry";
+import type { Frame, LoftSection, Loop, Mat4Tuple, SolidStep, Vec2Tuple, Vec3Tuple } from "@permitzip/bim-geometry";
 import type { Dim } from "../part-dim";
 import { effectiveImportedBody } from "./bodies";
 import { applyMat4 as apply, mulMat4 as mul } from "./mat4";
 import { allPlanes, boundsOf, DEFAULT_CIRCULAR_SEGMENTS, float32Ulp, inFrame, resolveSketchSet, safeNum, type ModelIssue, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
 import type { DetailLevel, PlaneAxis } from "./schema";
 import type { PartFeature2, PartModel2, PartProfile } from "./schema-2";
-import { expandedEntities, sketchProfile, type Uv } from "./sketch";
+import { expandedEntities, segmentsFor, sketchProfile, type Uv } from "./sketch";
 
 /**
  * Part model schema 2 → the numeric solid program (the one body every reader
@@ -19,7 +19,7 @@ import { expandedEntities, sketchProfile, type Uv } from "./sketch";
 /** Most steps one model may resolve to (patterns multiply); past it the model is refused rather than slowed. */
 export const MAX_RESOLVED_STEPS = 2000;
 const MAX_PATTERN_COUNT = 200;
-/** Schema 2 samples circles and arcs to this chord error (mm), so a small hole isn't drawn with a large circle's 48 sides. */
+/** Schema 2 samples circles and arcs, and turns revolves and bends, to this chord error (mm), so a small hole or a thin wire isn't drawn with a large circle's 48 sides. */
 export const CHORD_TOLERANCE_MM = 0.5;
 const TOL = 0.5;
 
@@ -35,6 +35,17 @@ const unit = (a: Vec3Tuple): Vec3Tuple => {
   const l = len(a);
   return l < 1e-12 ? [0, 0, 0] : [a[0] / l, a[1] / l, a[2] / l];
 };
+
+/** The fewest sides a full turn gets, however thin, so it reads as round close up. */
+const MIN_TURN_SEGMENTS = 16;
+
+/** Sides for a full turn of `loops` about an axis on their plane, by the point furthest from it. Never more than `most`. */
+function turnSegments(loops: readonly Loop[], [au, av]: Vec2Tuple, [du, dv]: Vec2Tuple, most: number): number {
+  const l = Math.hypot(du, dv) || 1;
+  let r = 0;
+  for (const loop of loops) for (const [u, v] of loop) r = Math.max(r, Math.abs((u - au) * dv - (v - av) * du) / l);
+  return Math.min(most, Math.max(MIN_TURN_SEGMENTS, segmentsFor(r, most, CHORD_TOLERANCE_MM)));
+}
 
 /** Rodrigues: v turned by `rad` about unit axis k. */
 function rotate(v: Vec3Tuple, k: Vec3Tuple, rad: number): Vec3Tuple {
@@ -359,7 +370,7 @@ export function resolveSolidFeatures(model: SolidProgramModel, num: (d: Dim, fie
         const l = Math.hypot(b.u - a.u, b.v - a.v);
         const d = { u: (b.u - a.u) / l, v: (b.v - a.v) / l };
         const loops = [p.outer, ...p.holes];
-        if (visible) steps.push({ id: f.id, operation: f.operation, op: { kind: "revolve", frame: p.rs.frame, loops, axisPoint: [a.u, a.v], axisDirection: [d.u, d.v], startDeg, endDeg } });
+        if (visible) steps.push({ id: f.id, operation: f.operation, op: { kind: "revolve", frame: p.rs.frame, loops, axisPoint: [a.u, a.v], axisDirection: [d.u, d.v], startDeg, endDeg, segments: turnSegments(loops, [a.u, a.v], [d.u, d.v], segments) } });
         if (f.operation === "join") {
           const c0 = inFrame(p.rs.frame, a.u, a.v, 0);
           const k = unit(sub(inFrame(p.rs.frame, b.u, b.v, 0), c0));
@@ -425,7 +436,7 @@ export function resolveSolidFeatures(model: SolidProgramModel, num: (d: Dim, fie
             const rel = sub(c, frame.origin);
             const axisPoint = [dot(rel, frame.uAxis), dot(rel, frame.vAxis)] as const;
             const axisDirection = [dot(k, frame.uAxis), dot(k, frame.vAxis)] as const;
-            if (visible) steps.push({ id, operation: f.operation, op: { kind: "revolve", frame, loops, axisPoint, axisDirection, startDeg: 0, endDeg: deg } });
+            if (visible) steps.push({ id, operation: f.operation, op: { kind: "revolve", frame, loops, axisPoint, axisDirection, startDeg: 0, endDeg: deg, segments: turnSegments(loops, axisPoint, axisDirection, segments) } });
             // The revolve uses the axis projected into the profile plane.
             const center = inFrame(frame, ...axisPoint, 0);
             const axis = unit(add(scale(frame.uAxis, axisDirection[0]), scale(frame.vAxis, axisDirection[1])));

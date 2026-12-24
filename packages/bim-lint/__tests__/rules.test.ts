@@ -385,6 +385,18 @@ describe("systems", () => {
     expect(hits.join("\n")).toMatch(/v-tiny's crop is 0'-6 7\/8" x 0'-6 7\/8"/);
   });
 
+  it("unit-sanity: checks a flex duct's stored curve length, not only its straight chord", () => {
+    const m = new Model();
+    const ids = m.duct("fx", SUPPLY, [[0, 0], [3, 0]], 9, { shape: "round", diameter: 8 * IN });
+    const seg = m.head.elements[ids.find((x) => x.startsWith("fx-s")) as string];
+    if (seg?.kind !== "run_segment") throw new Error("no segment");
+    // Endpoints are 3 ft apart, but a bogus intermediate point sends the curve past two miles.
+    m.put({ ...seg, flex: { path: [{ x: 2_000_000, y: 0, z: seg.start.z }] } });
+    const hits = fired(m.head, "unit-sanity", []);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatch(/feet vs mm\?/);
+  });
+
   it("open-validation-issue: a run on a level that no longer exists names the issue", () => {
     const m = new Model();
     const ids = m.duct("sa", SUPPLY, [[0, 0], [20, 0]], 9);

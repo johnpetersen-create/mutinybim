@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
+import { BOTTOM_RAIL_KEY, mullionValues } from "@permitzip/bim-pack-architecture";
 
 const GROUP = "group-a1111-storefront";
 
@@ -77,7 +78,7 @@ export function showcaseStorefront(): readonly Command[] {
       width: 310, textSize: 3.4,
       paragraphs: [
         { runs: [{ text: "A STOREFRONT FRAMES ITS OWN OPENINGS", bold: true }] },
-        { runs: [{ text: "A mullion stands at each jamb of door SF-1 and window SF-W1. No mullion, track or glass crosses either one." }] },
+        { runs: [{ text: "A mullion stands at each jamb of door SF-1 and window SF-W1. No bar or glass crosses either one. The door's leaves are glazed." }] },
         { runs: [{ text: "The rest of the wall is split into even bays of 1200 mm or less." }] },
         { runs: [{ text: "The plan, elevation, section and 3D view draw the same bars and glass. At coarse detail an elevation or section draws the wall as one block." }] },
         { runs: [{ text: "Run the example storefront-door to build one with building.curtainWall(ctx, spec)." }] },
@@ -85,7 +86,69 @@ export function showcaseStorefront(): readonly Command[] {
     },
     { type: "place_viewport", viewportId: "vp-a1111-storefront-plan", sheetId, viewId: planId, center: { x: 125, y: 105 }, scale: 48, title: "none" },
     { type: "place_viewport", viewportId: "vp-a1111-storefront-elevation", sheetId, viewId: elevationId, center: { x: 125, y: 200 }, scale: 48 },
-    { type: "place_viewport", viewportId: "vp-a1111-storefront-section", sheetId, viewId: sectionId, center: { x: 285, y: 200 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-a1111-storefront-section", sheetId, viewId: sectionId, center: { x: 285, y: 200 }, scale: 48, titleOffsetMm: { x: -20, y: 0 } },
     { type: "place_viewport", viewportId: "vp-a1111-storefront", sheetId, viewId, center: { x: 285, y: 92 }, scale: 75 },
+  ];
+}
+
+/**
+ * A-1112: a storefront framed by its own settings, stored on its wall type: exact mullion positions, one face width and
+ * two transoms, the lower one in line with the bar over a single glazed door. The door has its own bottom rail height. Beside A-1111's, in the same group, so it
+ * stays out of the building's schedules too.
+ */
+export function showcaseMullionSettings(): readonly Command[] {
+  const typeId = "type-wall-storefront-set-out";
+  const wallId = "showcase-mullions-wall";
+  const doorId = "showcase-mullions-door";
+  const viewId = "view-a1112-mullions";
+  const planId = "view-a1112-mullions-plan";
+  const elevationId = "view-a1112-mullions-elevation";
+  const sheetId = "sheet-a1112-mullions";
+  const show = { discipline: "architecture", groupDisplay: { [GROUP]: "show" } } as const;
+  const placed = (x: number, y: number) => ({ x: 265_000 + x, y: 295_000 + y });
+  const framing = Object.fromEntries(Object.entries(mullionValues({ positionsMm: [900, 1800, 2700, 4950, 5800], widthMm: 50, transomsMm: [2159, 2750] })).flatMap(([k, v]) => (v === null ? [] : [[k, v] as const])));
+  return [
+    {
+      type: "create_element_type", typeId, name: "Storefront with set-out mullions", forKinds: ["wall"],
+      values: { "material.id": "architecture.curtain_wall_glass", "architecture.wall_function": "CURTAIN", "architecture.mullion_material": "architecture.charcoal_metal", ...framing },
+    },
+    {
+      type: "create_element", elementId: wallId, kind: "wall", levelId: "L1", typeId,
+      placement: { kind: "line", start: placed(0, 0), end: placed(7200, 0) },
+      size: { heightMm: 3300, thicknessMm: 127 },
+    },
+    {
+      type: "create_hosted", elementId: doorId, kind: "opening", openingType: "door", hostId: wallId,
+      s: 3600, side: 1, mark: "SF-2", size: { widthMm: 1000, heightMm: 2134 },
+      values: { "architecture.door_operation": "SINGLE_SWING_RIGHT", [BOTTOM_RAIL_KEY]: 255 },
+    },
+    { type: "assign_elements_to_group", groupId: GROUP, ids: [wallId, doorId] },
+    { type: "create_view", viewId, name: "Mullion settings in 3D", viewType: "three_d", props: { ...show, visualStyle: "realistic", projection: "perspective", detailLevel: "fine" } },
+    {
+      type: "set_3d_view_camera", viewId,
+      camera: { eye: { ...placed(-2000, -7000), z: 3000 }, target: { ...placed(3600, 0), z: 1600 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 55, orthoHeightMm: 5000 },
+    },
+    { type: "set_3d_crop_box", viewId, box: { center: { ...placed(3600, 0), z: 1700 }, halfSize: { x: 3800, y: 600, z: 1800 }, rotationDeg: 0 } },
+    { type: "create_view", viewId: planId, name: "Mullion settings plan", viewType: "floor_plan", crop: { min: placed(-300, -1200), max: placed(7500, 1500) }, props: { ...show, level: "Level 1", scale: 48 } },
+    {
+      type: "create_view", viewId: elevationId, name: "Mullion settings elevation", viewType: "elevation",
+      crop: { min: { x: -300, y: -200 }, max: { x: 9000, y: 3600 } },
+      props: { ...show, section: { start: placed(0, -1500), end: placed(7200, -1500), direction: 1, depthMm: 3000 }, scale: 48 },
+    },
+    { type: "create_sheet", sheetId, number: "A-1112", name: "STOREFRONT MULLIONS", discipline: "architecture", group: "Architectural", sortOrder: 1112, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-a1112-mullions", ownerId: sheetId, at: { x: 22, y: 20 }, width: 310, textSize: 3.4,
+      paragraphs: [
+        { runs: [{ text: "A STOREFRONT TAKES ITS MULLIONS FROM ITS TYPE", bold: true }] },
+        { runs: [{ text: "Mullions stand 900, 1800, 2700, 4950 and 5800 mm from the wall's start, and at each side of door SF-2." }] },
+        { runs: [{ text: "Exact positions win over a spacing. To use a spacing, clear the positions in the same edit." }] },
+        { runs: [{ text: "Every bar is 50 mm wide. The transoms are at 2159 mm, in line with the bar over the door, and 2750 mm." }] },
+        { runs: [{ text: "The door's glazed leaf takes the mullions' finish. Its bottom rail is 255 mm high. Left blank, it is 120 mm." }] },
+        { runs: [{ text: "Run the example storefront-mullions, or call building.setMullions(ctx, ids, spec) on a wall or a wall type." }] },
+      ],
+    },
+    { type: "place_viewport", viewportId: "vp-a1112-mullions-plan", sheetId, viewId: planId, center: { x: 110, y: 105 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-a1112-mullions-elevation", sheetId, viewId: elevationId, center: { x: 126, y: 200 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-a1112-mullions", sheetId, viewId, center: { x: 283, y: 150 }, scale: 60 },
   ];
 }

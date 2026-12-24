@@ -27,7 +27,7 @@ import { Switch } from '../../ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { CROP_HANDLES, HANDLE_CURSOR, HANDLE_LABEL, centerAndSize, dragRect, handlePoint, rectFromCenter, type CropHandle } from './crop-geometry'
-import { VIEW_DRAG_TYPE, newId, type SubmitCommand } from './types'
+import { VIEW_DRAG_TYPE, isDrawingOnlyView, newId, type SubmitCommand } from './types'
 import { useDrawingZoom } from './drawing-zoom'
 import { NoteHandles, type NoteEdge } from './notes/NoteHandles'
 import { useNoteFonts } from './notes/note-fonts'
@@ -45,6 +45,7 @@ import { withPrivatePartPositionPreview, type PrivatePartPositionPreview } from 
 import type { ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 import { PlanScalarHeatmapLayer } from './PlanScalarHeatmapLayer'
 import type { ModelEditBridge } from '../view-input/bridge'
+import { WireProperties, type WireSelection } from '../electrical/WireProperties'
 import { ModelDrawingLayer } from '../view-input/ModelDrawingLayer'
 import { LevelLinesLayer } from '../view-input/LevelLinesLayer'
 import { isElementLockedInModel, isSelectableUnderLocks, useSelectionLocks } from '../selection-locks'
@@ -126,7 +127,7 @@ type Tool = DrawingTool
 /** A sheet, or a view's printed drawing (drafting tools only in detail views). */
 type Target = DrawingTarget
 
-type Selection = { readonly kind: 'viewport'; readonly id: string } | { readonly kind: 'item'; readonly id: string } | null
+type Selection = WireSelection | { readonly kind: 'viewport'; readonly id: string } | { readonly kind: 'item'; readonly id: string } | null
 
 type Drag =
   | { readonly kind: 'move'; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly wasSelected?: boolean; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
@@ -387,6 +388,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
     [onToolChange],
   )
   const [selection, setSelection] = useState<Selection>(null)
+  const [wirePick, setWirePick] = useState(0)
   const selectionLocks = useSelectionLocks()
   const calloutsLocked = !selectionLocks.locked && organizationOf(model).lockedCategories.has('callouts')
   /** Create similar on a tag: new tags look like this one until the Tag tool is left. */
@@ -458,7 +460,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   const svg = useMemo(() => (drawn.scene ? sceneToSvg(drawn.scene, { pdfPreview: id => previews.get(id)?.url ?? null, ...(liveNoteId ? { hideNoteIds: new Set([liveNoteId]) } : {}), ...(imageHref ? { imageHref } : {}) }) : ''), [drawn.scene, liveNoteId, imageHref, previews])
   const paper = drawn.scene?.paper ?? { x: 1, y: 1 }
   const frame = drawn.frame
-  const zoomControl = useDrawingZoom(scrollRef, paperRef, paper)
+  const zoomControl = useDrawingZoom(scrollRef, paperRef, paper, selection?.kind === 'wire' ? selection.at : undefined)
   const { zoom, navigator: viewNav } = zoomControl
   // An edit drag (a grip, a frame, a new note, a move) owns the pointer: buttons don't pan under it. The wheel still zooms.
   const dragKind = drag?.kind ?? null
@@ -696,8 +698,9 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   /** The view under model editing: the open plan or section drawing, or the one opened on the sheet. */
   const modelView = useMemo(() => {
     if (active) return activeDrafting ? null : viewportOnPaper(model, active.viewport, active.view)
-    return frame && openView && openView.viewType !== 'detail' ? viewOnPaper(model, openView, frame) : null
+    return frame && openView && !isDrawingOnlyView(openView) ? viewOnPaper(model, openView, frame) : null
   }, [active, activeDrafting, model, frame, openView])
+  const selectedWire = selection?.kind === 'wire' && selection.viewId === modelView?.view.id && tool === 'select' ? selection : undefined
   /** Spaces draw on floor plans only: the plan by itself, or its viewport opened on a sheet. */
   const floorPlanView = modelView && modelView.view.viewType === 'floor_plan' ? modelView : null
   /** The Draw space tool owns the clicks (and Enter / Backspace / Esc) while it is on, over any drafting tool. */
@@ -1436,7 +1439,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           setChainLocked(false)
         }
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selection && canEdit) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selection && selection.kind !== 'wire' && canEdit) {
         e.preventDefault()
         if (selection.kind === 'item') {
           const ids = selectedIds
@@ -1477,7 +1480,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   // Tag elbow leaders (U9): the grip on a selected tag, the right-click Tags group, and a tag head dragged away.
   const tagElbows = useTagElbows({
     model,
-    view: annotatedView && annotatedView.viewType !== 'detail' ? annotatedView : null,
+    view: annotatedView && !isDrawingOnlyView(annotatedView) ? annotatedView : null,
     items,
     selectedIds,
     editBlocked: canEdit ? null : blockedReason,
@@ -1496,7 +1499,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   const drawingMenu = useDrawingContextMenu({
     model,
     onSheet: target.kind === 'sheet',
-    view: annotatedView && annotatedView.viewType !== 'detail' ? annotatedView : null,
+    view: annotatedView && !isDrawingOnlyView(annotatedView) ? annotatedView : null,
     canEdit,
     blockedReason,
     modelEdit,
@@ -2976,6 +2979,11 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
                   paperMmPerPx={1 / (pxPerMm || 1)}
                   onPicked={() => setSelection(null)}
                   onSelectAutoMark={setSelectedAutoMark}
+                  selectedWire={selectedWire}
+                  onSelectWire={({ linkId, a, b, name }, at) => {
+                    setSelection({ kind: 'wire', viewId: modelView.view.id, linkId, a, b, name, at })
+                    setWirePick((n) => n + 1)
+                  }}
                 />
               )}
               {modelEdit && modelView && tool === 'select' && !noteEdit && !placing && !tracing && <LevelLinesLayer model={model} view={modelView} bridge={modelEdit} paperOf={paperOf} paperMmPerPx={1 / (pxPerMm || 1)} />}
@@ -3897,6 +3905,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         testId="drawing-properties-rail"
         defaultCollapsed={target.kind === 'sheet'}
         hasSelection={!!selection || !!active}
+        expandNonce={wirePick}
         keepMounted
         title="Properties"
         defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
@@ -3904,7 +3913,9 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         className="border-l bg-background"
         bodyClassName="gap-3 p-3"
       >
-        {selectedViewport ? (
+        {selectedWire && modelView && modelEdit ? (
+          <WireProperties key={wirePick} wire={selectedWire} model={model} bridge={modelEdit} />
+        ) : selectedViewport ? (
           <>
           <ViewportProperties
             name={selectedViewport.view.name}
@@ -3915,6 +3926,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
             size={selectedViewport.frame.size}
             isometric={selectedViewport.view.viewType === 'three_d'}
             isSchedule={selectedViewport.view.viewType === 'schedule'}
+            isChart={selectedViewport.view.viewType === 'chart'}
             canEdit={canEdit}
             blockedReason={blockedReason}
             editing={active?.viewport.id === selectedViewport.viewport.id}
@@ -3980,6 +3992,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         ) : selectedItem && alsoPicked.length === 0 && selectedItem.shape === 'figure' ? (
           <FigureProperties
             item={selectedItem}
+            model={model}
             canEdit={canEdit}
             blockedReason={blockedReason}
             images={sheetImages}
@@ -4160,7 +4173,7 @@ function ViewportFrame({
           <title>{view.props?.formSchedule
             ? `${view.name}. Double-click to open the schedule.`
             : doubleClickOpensView(view)
-              ? `${view.name}. Double-click a cell to edit it. Drag a column edge to resize it.`
+              ? view.viewType === 'chart' ? `${view.name}. Double-click to open the chart.` : `${view.name}. Double-click a cell to edit it. Drag a column edge to resize it.`
               : `${view.name}. Double-click to edit it on the sheet.`}</title>
         </rect>
       )}
@@ -4734,6 +4747,7 @@ function ViewportProperties({
   size,
   isometric,
   isSchedule,
+  isChart,
   canEdit,
   blockedReason,
   editing,
@@ -4752,6 +4766,7 @@ function ViewportProperties({
   size: Vec2
   isometric: boolean
   isSchedule: boolean
+  isChart: boolean
   canEdit: boolean
   blockedReason: string
   editing: boolean
@@ -4767,21 +4782,21 @@ function ViewportProperties({
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Viewport</span>
       <span className="text-sm font-medium">{name}</span>
       <span className="text-xs text-muted-foreground">
-        {paperSizeText(size.x, size.y, units)} on paper: the view&apos;s crop box at this scale.
+        {paperSizeText(size.x, size.y, units)} on paper{isChart ? '. Drag its corners to resize it.' : <>: the view&apos;s crop box at this scale.</>}
       </span>
       <div className="flex gap-2">
-        <Button variant="outline" size="sm" className="flex-1" onClick={onEditHere} disabled={editing} data-testid="open-view-on-sheet">
+        {!isChart && <Button variant="outline" size="sm" className="flex-1" onClick={onEditHere} disabled={editing} data-testid="open-view-on-sheet">
           Open view on sheet
-        </Button>
+        </Button>}
         <Button variant="outline" size="sm" className="flex-1" onClick={onOpen}>
           Open by itself
         </Button>
       </div>
-      <Field>
+      {!isChart && <Field>
         <FieldLabel htmlFor="vp-scale">Scale on this sheet</FieldLabel>
         <DrawingScaleSelect id="vp-scale" units={units} value={scale} onChange={onScale} disabled={!canEdit} contentClassName={CLOSES_AT_ONCE} />
         <FieldDescription>{isometric ? '3D views print from their own camera, cropped to their 3D box; scale sets their size.' : canEdit ? 'The crop box stays; the frame grows or shrinks on paper.' : blockedReason}</FieldDescription>
-      </Field>
+      </Field>}
       {!isSchedule && (
         <>
           <Field>
@@ -4802,10 +4817,10 @@ function ViewportProperties({
             </Select>
             <FieldDescription>{canEdit ? 'The title under this view. No title prints nothing.' : blockedReason}</FieldDescription>
           </Field>
-          <Field orientation="horizontal">
+          {!isChart && <Field orientation="horizontal">
             <FieldLabel htmlFor="vp-north-arrow">North arrow</FieldLabel>
             <Switch id="vp-north-arrow" checked={northArrow} disabled={!canEdit} onCheckedChange={onNorthArrow} data-testid="viewport-north-arrow" />
-          </Field>
+          </Field>}
         </>
       )}
       <Tooltip>

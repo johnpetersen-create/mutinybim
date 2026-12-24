@@ -18,7 +18,8 @@
     "./examples": "./src/examples.ts",
     "./scripts/tier": "./src/scripts/tier.ts",
     "./render-service": "./src/render/service.ts",
-    "./script-machine": "./src/machine/scripts.ts"
+    "./script-machine": "./src/machine/scripts.ts",
+    "./linked-ifc": "./src/linked-ifc/index.ts"
   },
   "bin": {
     "mutinybim-mcp": "bin/mutinybim-mcp.mjs",
@@ -46,6 +47,8 @@
     "@permitzip/bim-script-runner": "*",
     "@permitzip/bim-sheets": "*",
     "@permitzip/bim-sync": "*",
+    "@thatopen/fragments": "^3.4.8",
+    "three": "*",
     "tsx": "*",
     "zod": "^4.0.0"
   }

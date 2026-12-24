@@ -27,10 +27,10 @@ export function showcaseBeamInventory(originals: readonly Beam[]) {
   expect(stretched.map((beam) => beam.id).sort()).toEqual(["s522-girder", "s522-joist-long", "s522-joist-short"]);
   const moved = level.filter((beam) => beam.id.startsWith("s532-"));
   expect(moved.map((beam) => beam.id).sort()).toEqual(["s532-girder", "s532-girder2"]);
-  // A-203's two rectangular beams under its shed roofs carry no class or
-  // section. Check their size and axes separately, outside the steel count.
-  const shell = level.filter((beam) => beam.groupId === "group-a203-shell");
-  expect(shell.map((beam) => beam.id).sort()).toEqual(["a203-beam-1", "a203-beam-2"]);
+  // A-203's two rectangular beams under its shed roofs and A-204's header in
+  // its stud wall carry no class or section. Check their size and axes separately, outside the steel count.
+  const shell = level.filter((beam) => beam.groupId === "group-a203-shell" || beam.groupId === "group-a204-studs");
+  expect(shell.map((beam) => beam.id).sort()).toEqual(["a203-beam-1", "a203-beam-2", "a204-header-1"]);
   const bay = level.filter((beam) => beam.id.startsWith("pc-"));
   expect(bay.map((beam) => beam.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
   const timber = level.filter((beam) => beam.id.startsWith("s508-"));

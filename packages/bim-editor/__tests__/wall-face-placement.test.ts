@@ -10,6 +10,7 @@ import {
   builtinPartType,
   executeCommand,
   modelToPaperPoint,
+  nearestWallFace,
   viewOnPaper,
   withUpgradePolicy,
   type Command,
@@ -157,5 +158,79 @@ describe("editor wall-face placement snapping and protocol feature advertisement
     );
     expect(cmd.type === "place_part" && cmd.host?.kind === "wall_face").toBe(true);
     expect(cmd.type === "place_part" && cmd.rotationDeg).toBe(0);
+  });
+});
+
+describe("native wall opening snaps", () => {
+  const commands: Command[] = [
+    { type: "create_level", levelId: "level", name: "Upper", elevationMm: 3600 },
+    { type: "add_architecture", levelId: "level", rooms: [], casework: [],
+      walls: [{ wallId: "wall", start: { x: 0, y: 0 }, end: { x: 7000, y: 0 }, thicknessMm: 160, heightMm: 3000 }],
+      openings: [
+        { openingId: "door", wallId: "wall", kind: "door", offsetMm: 2000, widthMm: 900, heightMm: 2100 },
+        { openingId: "window", wallId: "wall", kind: "window", offsetMm: 4000, widthMm: 1100, heightMm: 1200 },
+      ] },
+    { type: "create_view", viewId: "plan", name: "Upper plan", viewType: "floor_plan",
+      crop: { min: { x: -500, y: -500 }, max: { x: 7500, y: 4000 } },
+      props: { level: "Upper", scale: 96 } },
+  ];
+  const model = runCmds(commands);
+  const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+  const placed = runCmds([...commands, ...[1000, 3000].map((stationMm, i): Command => ({
+    type: "place_part", partId: "p" + i, typeId: duplex.id, ...(i ? {} : { partType: duplex.definition }),
+    levelId: "level", offsetMm: 450, position: { x: stationMm, y: 80 },
+    host: { kind: "wall_face", elementId: "wall", stationMm, side: 1 },
+  }))]);
+  const move = (ids: string[], x: number, y = 0, dzMm = 0) => withUpgradePolicy(() => true, () =>
+    executeCommand(placed, { type: "move_elements", ids, delta: { x, y }, dzMm }));
+
+  it("skips both faces of a doorway, choosing another nearby solid face when possible", () => {
+    for (const y of [-100, 100]) expect(nearestWallFace(model, "level", { x: 2000, y })).toBeNull();
+    expect(nearestWallFace(model, "level", { x: 1450, y: 100 })?.wallId).toBe("wall");
+    const nearby = runCmds([...commands, { type: "add_architecture", levelId: "level", rooms: [], casework: [], openings: [],
+      walls: [{ wallId: "other", start: { x: 0, y: 500 }, end: { x: 7000, y: 500 }, thicknessMm: 160, heightMm: 3000 }] }]);
+    expect(nearestWallFace(nearby, "level", { x: 2000, y: 100 })?.wallId).toBe("other");
+  });
+
+  it("uses actual insertion height on a plan, including below a sill and above a door", () => {
+    const view = model.elements.plan;
+    if (view?.kind !== "view") throw new Error("missing plan");
+    const vop = viewOnPaper(model, view, buildViewScene(model, "plan").frame);
+    const target = (x: number, height: number, wallSnap = true) => drawingPlacementTarget(model, vop,
+      modelToPaperPoint(vop, { x, y: 110, z: 3600 + height }), height, undefined, { wallSnap });
+    expect(target(4000, 1200)).toMatchObject({ ok: false, reason: expect.stringContaining("opening") });
+    expect(target(2000, 450)).toMatchObject({ ok: false });
+    expect(target(4000, 450)).toMatchObject({ ok: true, target: { host: { elementId: "wall" } } });
+    expect(target(2000, 2350)).toMatchObject({ ok: true, target: { host: { elementId: "wall" } } });
+    expect(target(2000, 450, false)).toMatchObject({ ok: true });
+  });
+
+  it("uses the new doorway position when the opening and part slide together in either order", () => {
+    for (const ids of [["p0", "p1", "door"], ["door", "p0", "p1"]]) {
+      const moved = move(ids, 1000);
+      expect(moved).toMatchObject({ ok: true, model: { elements: {
+        p0: { host: { stationMm: 2000 } }, p1: { host: { stationMm: 4000 } }, door: { offset: 3000 },
+      } } });
+      if (!moved.ok) throw new Error(moved.error.message);
+      // The draft and committed revision can share hosted ids but not their geometry.
+      for (const x of [2000, 3000]) {
+        const at = { x, y: 100 };
+        expect(nearestWallFace(moved.model, "level", at) === null).toBe(x === 3000);
+        expect(nearestWallFace(placed, "level", at) === null).toBe(x === 2000);
+      }
+    }
+  });
+
+  it("previews a drag below a window and refuses a blocked group move without silently dropping a host", () => {
+    expect(dragWallFace(placed, ["p1"], { x: 1000, y: 0 })?.host.kind).toBe("wall_face");
+    expect(dragWallFace(placed, ["p0"], { x: 1000, y: 0 })).toBeNull();
+    expect(move(["p1", "p0"], 1000)).toMatchObject({ ok: false, error: { code: "outside_host" } });
+    expect(move(["p1"], 1000, 0, 750)).toMatchObject({ ok: false, error: { code: "outside_host" } });
+    expect(move(["p0", "p1"], 200)).toMatchObject({ ok: true, model: { elements: {
+      p0: { host: { stationMm: 1200 } }, p1: { host: { stationMm: 3200 } },
+    } } });
+    const far = move(["p0"], 1000, 900);
+    if (!far.ok || far.model.elements.p0?.kind !== "part") throw new Error("expected free move");
+    expect(far.model.elements.p0.host).toBeUndefined();
   });
 });

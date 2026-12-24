@@ -1,5 +1,5 @@
 /**
- * Scripts in a sealed container: the runner's two bundled files, baked into
+ * Scripts in a sealed container: the runner's bundled files, baked into
  * the image `packages/bim-script-runner/Dockerfile` builds, started in a
  * fresh container for each run. Any machine with Docker can host other
  * people's scripts this way.
@@ -41,7 +41,7 @@ import { requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunRes
 
 /** The image's tag when it is built as the README says. */
 export const DEFAULT_SCRIPT_RUNNER_IMAGE = "mutinybim-script-runner";
-/** Where the image keeps the runner's two files. */
+/** Where the image keeps the runner's files. */
 export const CONTAINER_RUNNER_DIR = "/runner";
 /** Where the run's request file is mounted, read-only. */
 export const CONTAINER_REQUEST = "/request.json";
@@ -177,7 +177,7 @@ export const CONTAINER_PROBE_SOURCE = [
   "const wrote = places.filter((p) => { try { fs.writeFileSync(p === '/request.json' ? p : (p === '/' ? '' : p) + '/.probe', '1'); return true; } catch { return false; } });",
   "const status = read('/proc/self/status');",
   "let request = false; try { request = fs.readFileSync('/request.json', 'utf8') === '{}'; } catch {}",
-  `const runner = ['${SCRIPT_RUNNER_FILE}', '${SCRIPT_CHILD_FILE}'].every((f) => fs.existsSync('${CONTAINER_RUNNER_DIR}/' + f));`,
+  `const runner = ['${SCRIPT_RUNNER_FILE}', '${SCRIPT_CHILD_FILE}', '${SCRIPT_CHILD_FILE}.bundle'].every((f) => fs.existsSync('${CONTAINER_RUNNER_DIR}/' + f));`,
   "const pidsMax = read('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max'), memoryMax = read('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes');",
   "const report = (reached) => process.stdout.write(JSON.stringify({ interfaces: Object.keys(os.networkInterfaces()).filter((n) => n !== 'lo'), uid: process.getuid(), env: Object.keys(process.env), wrote, mountTable: mounts.length > 0, writableMounts, reached, runner, request, capEff: (/^CapEff:\\s*([0-9a-f]+)/m.exec(status) || [])[1] || '', noNewPrivs: /^NoNewPrivs:\\s*1/m.test(status), seccomp: (/^Seccomp:\\s*(\\d+)/m.exec(status) || [])[1] || '', pidsMax, memoryMax }) + '\\n');",
   "const s = net.connect({ host: '1.1.1.1', port: 53, timeout: 3000 });",
@@ -199,7 +199,7 @@ export const CONTAINER_PROBE_REPORT_SCHEMA = z.object({
   writableMounts: z.array(z.string()),
   /** Whether a connection to 1.1.1.1 got through. */
   reached: z.boolean(),
-  /** Whether the runner's two files are in the image. */
+  /** Whether the runner's files are in the image. */
   runner: z.boolean(),
   /** Whether the request file could be read. */
   request: z.boolean(),

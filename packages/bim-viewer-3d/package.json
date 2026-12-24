@@ -19,10 +19,14 @@
     "./light": "./src/light.ts",
     "./startup": "./src/startup.ts",
     "./pan-buttons": "./src/pan-buttons.ts",
+    "./walk-keys": "./src/walk-keys.ts",
     "./wheel-zoom": "./src/wheel-zoom.ts",
+    "./walk-scene": "./src/walk-scene.ts",
     "./realistic-pipeline": "./src/realistic-pipeline.ts",
     "./visual-assets": "./src/visual-assets.ts",
-    "./render-style-point": "./src/render-style-point.ts"
+    "./game-runtime": "./src/game-runtime.ts",
+    "./render-style-point": "./src/render-style-point.ts",
+    "./walk-mover-point": "./src/walk-mover-point.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

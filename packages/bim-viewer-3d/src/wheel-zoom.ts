@@ -41,3 +41,42 @@ export function wheelZoomLog({ deltaY, deltaMode, ctrlKey }: WheelDelta): number
 export function wheelMagnification(delta: WheelDelta): number {
   return Math.exp(wheelZoomLog(delta));
 }
+
+export type WheelSource = "mouse" | "trackpad";
+
+/** A mouse notch reports at least this much travel in pixel mode; a trackpad's stream reports small steps. */
+export const MOUSE_NOTCH_MIN_PX = 50;
+/** Wheel events closer together than this are one gesture: it keeps the source its first event had. */
+export const WHEEL_STREAM_GAP_MS = 150;
+
+export interface WheelLike extends WheelDelta {
+  readonly deltaX: number;
+  readonly shiftKey: boolean;
+  /** Chrome and Safari's legacy field: whole multiples of 120 per mouse notch, −3 × deltaY on a trackpad. */
+  readonly wheelDeltaY?: number;
+}
+
+/**
+ * Mouse wheel or trackpad, from one event: line or page deltas are a notched
+ * wheel; a sideways delta is two fingers; the legacy delta is a whole number
+ * of 120-steps only for a notch; otherwise a large whole pixel step with no
+ * sideways part is a notch and anything smaller is a trackpad.
+ */
+export function wheelSource(e: WheelLike): WheelSource {
+  if (e.deltaMode !== 0) return "mouse";
+  if (e.deltaX !== 0) return "trackpad";
+  const legacy = e.wheelDeltaY;
+  if (typeof legacy === "number" && legacy !== 0) return legacy % 120 === 0 ? "mouse" : "trackpad";
+  return Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= MOUSE_NOTCH_MIN_PX ? "mouse" : "trackpad";
+}
+
+/** Keeps a gesture's source steady across its events (a trackpad swipe can send one 120-sized step mid-stream). */
+export class WheelSourceTracker {
+  private last: { readonly source: WheelSource; readonly at: number } | null = null;
+
+  classify(e: WheelLike, at: number): WheelSource {
+    const source = this.last && at - this.last.at < WHEEL_STREAM_GAP_MS ? this.last.source : wheelSource(e);
+    this.last = { source, at };
+    return source;
+  }
+}

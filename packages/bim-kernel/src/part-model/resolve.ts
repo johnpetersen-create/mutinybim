@@ -31,8 +31,9 @@ export function featureMaterials(model: AnyPartModel) {
   return {
     finishes,
     forId(id: string): string | undefined {
-      const copy = id.indexOf("~");
-      return byId.get(copy < 0 ? id : id.slice(0, copy));
+      // A step is its feature's id, ".2" for the second piece along a path, then "~" and the copy.
+      const own = id.split("~", 1)[0] ?? id;
+      return byId.get(own) ?? byId.get(own.replace(/\.\d+$/, ""));
     },
   };
 }

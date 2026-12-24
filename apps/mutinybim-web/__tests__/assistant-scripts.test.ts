@@ -47,7 +47,7 @@ import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
 import { createUploads } from "../src/uploads";
 import { createLocalWebStorage } from "../src/web-storage";
-import { hostedSurfaces } from "../src/ifc-surfaces";
+import { hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
@@ -56,7 +56,9 @@ import { localScripts, type HostedScripts } from "../src/script-sandbox";
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const REDIRECT = "https://assistant.example/oauth/callback";
 const EDIT_FAMILY = toolFamily("bim_create_level") ?? "";
-const scripts: HostedScripts = localScripts(new LocalScriptRunner({ repoRoot: REPO_ROOT }));
+const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT });
+const scripts: HostedScripts = localScripts(runner);
+afterAll(() => runner.dispose());
 
 let dataDir = "";
 let port = 0;
@@ -2463,6 +2465,42 @@ test("hosted consent for a nested copy respects a parent's read grant withdrawn 
     expect(await run(control, childModel, propose)).toMatchObject({ status: "previewed", proposal: { target: "Restricted coordination" } });
     expect(await heads()).toEqual(before);
   } finally { main.close(); await Promise.all([guest.close(), control.close()]); }
+}, 120_000);
+
+test("a branch a person can't see, or no longer sees, reads like a name no branch has", async () => {
+  const ownerEmail = "names-owner@example.test";
+  const editorEmail = "names-editor@example.test";
+  const owner = await signUp(ownerEmail, "Names owner");
+  const editor = await signUp(editorEmail, "Names editor");
+  const stranger = await signUp("names-stranger@example.test", "Names stranger");
+  const modelId = await makeModel(owner, "Workshop");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: editorEmail, role: "edit" });
+  const editorRow = (await app!.db.userByEmail(editorEmail))!;
+  const main = await openMain(owner, modelId, (await app!.db.userByEmail(ownerEmail))!);
+  const made = await main.lineageRequest({ type: "lineage_create", name: "Private study", role: "private_option" }).finally(() => main.close());
+  if (made.type !== "lineage_saved") throw new Error(JSON.stringify(made));
+  const { id } = made.lineage;
+  const share = (data: Record<string, string>) => post(`/models/${modelId}/copy-access/${id}`, data, owner);
+  const [ownerClient, editorClient, strangerClient] = await Promise.all([owner, editor, stranger].map(async (cookie) => connect(await signInAssistant(cookie))));
+  if (!ownerClient || !editorClient || !strangerClient) throw new Error("not signed in");
+  const named = (client: Client, branch: string) => call(client, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch });
+  const unknown = (branch: string) => ({ message: `No hosted branch "${branch}" found. No open hosted branches exist on this model yet. Pass "main" to target Main.` });
+  try {
+    expect(await named(ownerClient, "Private study")).toMatchObject({ current_branch: { id } });
+    for (const name of ["Private study", id, "No such branch"]) expect(await named(editorClient, name)).toEqual(unknown(name));
+
+    expect((await share({ email: editorEmail, copy_access: "read" })).status).toBe(303);
+    expect(await named(editorClient, "Private study")).toMatchObject({ current_branch: { id } });
+    expect((await share({ recipient: editorRow.id, copy_access: "remove" })).status).toBe(303);
+    expect(await named(editorClient, "Private study")).toEqual(unknown("Private study"));
+
+    // Without the model, the branch isn't looked for at all. The same once access to it ends mid-session.
+    const refused = await named(strangerClient, "Private study");
+    expect(refused).toEqual({ message: expect.stringContaining("The model server refused access") });
+    expect(await named(strangerClient, "No such branch")).toEqual(refused);
+    expect((await post(`/models/${modelId}/share/${editorRow.id}/delete`, {}, owner)).ok).toBe(true);
+    expect(await named(editorClient, "Private study")).toEqual(refused);
+  } finally { await Promise.all([ownerClient.close(), editorClient.close(), strangerClient.close()]); }
 }, 120_000);
 
 test("CLI saves only to the approved copy or explicitly authorized Main", async () => {

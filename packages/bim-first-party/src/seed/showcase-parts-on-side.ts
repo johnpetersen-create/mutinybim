@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeDefinition, type Sketch } from "@permitzip/bim-kernel";
+import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeDefinition, type Sketch, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * G-909: parts on their side keep their own shape.
@@ -20,10 +20,15 @@ import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeD
  *   350 x 250 mm one 150 mm to one side, 600 mm long. Two sections with the
  *   same number of corners are joined corner to corner, so each of its four
  *   sides is one flat face: a trapezoid in the plan and in the long section.
+ * - HB-1: a block on a plinth with an opening cut through it and a pipe running through
+ *   the opening, clear all round. The clash checks read the block's solid, so
+ *   none is reported; read as its box, the opening would count as solid.
  *
  * Sheet G-909 holds a plan, a section across the L and the sleepers looking
- * along them (each shows its own cross-section) and a section along their
- * length.
+ * along them (each shows its own cross-section), a section along their
+ * length and a 3D view from the north-east. In 3D the L's upstand hides the
+ * foot behind it and HB-1's jamb hides the far end of its opening: a part
+ * hides its own far side, as two separate parts hide each other.
  * Synthetic, in its own group, shown only on G-909.
  */
 
@@ -41,6 +46,9 @@ export const PARTS_ON_SIDE_SHEET = "sheet-g909";
 export const PARTS_ON_SIDE_PLAN_VIEW = "view-g909-plan";
 export const PARTS_ON_SIDE_SECTION_VIEW = "view-g909-section";
 export const PARTS_ON_SIDE_LONG_SECTION_VIEW = "view-g909-long-section";
+export const PARTS_ON_SIDE_3D_VIEW = "view-g909-3d";
+/** The block with a pipe through its opening. */
+export const PARTS_ON_SIDE_HOLLOW = "g909-hollow";
 const PIPE = "g909-pipe";
 /** The corner pipe's system: kept off P-101's water riser diagram. */
 export const PARTS_ON_SIDE_SYSTEM = "g909-dcw";
@@ -124,7 +132,50 @@ export function rectTransition(): PartTypeDefinition {
   };
 }
 
-/** The L unit, the two sleepers, the pipe in the L's open corner, the sloping bar and the transition. */
+/**
+ * A block 600 long, 1400 wide and 900 high on a plinth 50 mm wider all round, with a 1000 x 600 opening cut through it
+ * along x, 150 mm above its base. An opening through more than one solid is read only by the solid engine.
+ */
+function hollowBlock(): PartTypeDefinition {
+  const rectangle = (id: string, half: number, low: number, high: number): Sketch => {
+    const corners: [number, number][] = [[-half, low], [half, low], [half, high], [-half, high]];
+    return {
+      id, name: id, plane: "center_lr",
+      points: corners.map(([u, v], i) => ({ id: `p${i + 1}`, u, v })),
+      entities: corners.map((_, i) => ({ kind: "line", id: `e${i + 1}`, a: `p${i + 1}`, b: `p${((i + 1) % 4) + 1}` })),
+      constraints: corners.map(([u, v], i) => ({ kind: "fix", point: `p${i + 1}`, u, v })),
+    };
+  };
+  return {
+    familyName: "Hollow block", typeName: "600 x 1400 x 900", category: "generic",
+    typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+    geometry: [], symbol: [], tagFields: ["mark"], source: { kind: "script", key: "showcase-g909" },
+    model: {
+      schema: 2, id: "hollow-block", planDisplay: "model", symbols: [], types: [], referencePlanes: [],
+      sketches: [rectangle("plinth", 750, 0, 50), rectangle("block", 700, 0, 900), rectangle("opening", 500, 150, 750)],
+      profiles: ["plinth", "block", "opening"].map(id => ({ id, name: id, sketch: id, outer: { edges: ["e1", "e2", "e3", "e4"] } })),
+      features: [
+        { kind: "extrude", id: "foot", name: "Plinth", operation: "join", profile: "plinth", start: -350, end: 350 },
+        { kind: "extrude", id: "solid", name: "Block", operation: "join", profile: "block", start: -300, end: 300 },
+        { kind: "extrude", id: "hole", name: "Opening", operation: "cut", profile: "opening", start: -300, end: 300 },
+      ],
+    },
+  };
+}
+
+/** A demonstration length of pipe along x, both ends capped so it has no open end to report. */
+function cappedPipe(idPrefix: string, elevationMm: number, from: Vec2, to: Vec2): Command[] {
+  return [
+    {
+      type: "route_run", idPrefix, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 2 * IN, material: "copper" }, elevationMm,
+      system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" }, points: [from, to],
+    },
+    { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s1`, end: "start", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-start` },
+    { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s1`, end: "end", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-end` },
+  ];
+}
+
+/** The L unit, the two sleepers, the pipe in the L's open corner, the sloping bar, the transition and the block with a pipe through it. */
 export function showcasePartsOnSide(): readonly Command[] {
   return [
     { type: "place_part", partId: "g909-bar", typeId: "g909-bar-type", partType: slopingBar(), levelId: "L1", position: at(500, 600), offsetMm: 160, mark: "B-1" },
@@ -133,20 +184,11 @@ export function showcasePartsOnSide(): readonly Command[] {
     { type: "place_part", partId: "g909-l-unit", typeId: "g909-l-type", partType: PARTS_ON_SIDE_L_TYPE, levelId: "L1", position: at(2000, 0), mount: "on_side", mark: "LU-1" },
     { type: "place_part", partId: "g909-sleeper-1", typeId: "g909-sleeper-type", partType: PARTS_ON_SIDE_SLEEPER_TYPE, levelId: "L1", position: at(2600, 1500), mount: "on_side", mark: "SL-1" },
     { type: "place_part", partId: "g909-sleeper-2", typeId: "g909-sleeper-type", levelId: "L1", position: at(2600, 3500), rotationDeg: 30, mount: "on_side", mark: "SL-2" },
-    {
-      type: "route_run",
-      idPrefix: PIPE,
-      levelId: "L1",
-      domain: "pipe",
-      size: { shape: "pipe", nominalMm: 2 * IN, material: "copper" },
-      // In the L's open corner: on its middle line, 400 mm up; inside its box, clear of its foot and upstand.
-      elevationMm: 400,
-      system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" },
-      points: [at(200, 0), at(1800, 0)],
-    },
-    // A demonstration length of pipe: both ends capped, so it has no open end to report.
-    { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "start", byMm: 0, cap: true, idPrefix: "g909-cap-start" },
-    { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "end", byMm: 0, cap: true, idPrefix: "g909-cap-end" },
+    // In the L's open corner: on its middle line, 400 mm up; inside its box, clear of its foot and upstand.
+    ...cappedPipe(PIPE, 400, at(200, 0), at(1800, 0)),
+    { type: "place_part", partId: PARTS_ON_SIDE_HOLLOW, typeId: "g909-hollow-type", partType: hollowBlock(), levelId: "L1", position: at(4300, 2400), mark: "HB-1" },
+    // Through the middle of the block's opening. Past the end of the section along the parts, which would cut the block's top off.
+    ...cappedPipe("g909-hollow-pipe", 450, at(3800, 2400), at(4800, 2400)),
   ];
 }
 
@@ -165,7 +207,7 @@ function innerFaceCheck() {
   return `5. LU-1 INNER FACES ONLY. A 100 MM CUBE ON THE PIPE AXIS TOUCHES ${hits(0)} TRIANGLES. SHIFTED 150 MM TOWARD THE UPSTAND IT TOUCHES ${hits(150)}.`;
 }
 
-/** The plan, the section and sheet G-909. Run after `showcasePartsOnSide`. */
+/** The plan, the sections, the 3D view and sheet G-909. Run after `showcasePartsOnSide`. */
 export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] {
   const ids = Object.keys(model.elements).filter((id) => id.startsWith("g909-") && model.elements[id]?.kind !== "part_type" && model.elements[id]?.kind !== "mep_system");
   const show = { [PARTS_ON_SIDE_GROUP]: "show" as const };
@@ -177,7 +219,7 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
       viewId: PARTS_ON_SIDE_PLAN_VIEW,
       name: "Parts on their side plan",
       viewType: "floor_plan",
-      crop: { min: at(-1000, -1000), max: at(4000, 4500) },
+      crop: { min: at(-1000, -1000), max: at(5000, 4500) },
       props: { level: "Level 1", scale: 24, discipline: "plumbing", groupDisplay: show },
     },
     {
@@ -208,10 +250,16 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
         section: { start: at(-500, -700), end: at(3500, -700), depthMm: 4500, direction: 1, referencingViewId: PARTS_ON_SIDE_PLAN_VIEW },
       },
     },
+    {
+      type: "create_3d_view", viewId: PARTS_ON_SIDE_3D_VIEW, name: "Parts from the north-east", lookFrom: "north_east", projection: "orthographic", showCropBox: false,
+      cropBox: { center: { ...at(2350, 1950), z: 550 }, halfSize: { x: 2650, y: 2450, z: 650 }, rotationDeg: 0 },
+    },
+    { type: "set_view_properties", viewId: PARTS_ON_SIDE_3D_VIEW, props: { scale: 32, discipline: "plumbing", groupDisplay: show } },
     { type: "create_sheet", sheetId: PARTS_ON_SIDE_SHEET, number: "G-909", name: "PARTS ON THEIR SIDE", discipline: "general", group: "Coordination", sortOrder: 909 },
     { type: "place_viewport", viewportId: "vp-g909-plan", sheetId: PARTS_ON_SIDE_SHEET, viewId: PARTS_ON_SIDE_PLAN_VIEW, center: { x: 220, y: 290 } },
     { type: "place_viewport", viewportId: "vp-g909-long-section", sheetId: PARTS_ON_SIDE_SHEET, viewId: PARTS_ON_SIDE_LONG_SECTION_VIEW, center: { x: 220, y: 110 } },
     { type: "place_viewport", viewportId: "vp-g909-section", sheetId: PARTS_ON_SIDE_SHEET, viewId: PARTS_ON_SIDE_SECTION_VIEW, center: { x: 580, y: 290 } },
+    { type: "place_viewport", viewportId: "vp-g909-3d", sheetId: PARTS_ON_SIDE_SHEET, viewId: PARTS_ON_SIDE_3D_VIEW, center: { x: 580, y: 450 }, titleOffsetMm: { x: 50, y: -15 } },
     {
       type: "create_text_note",
       itemId: "note-g909-basis",
@@ -227,7 +275,9 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
         { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
         { runs: [{ text: innerFaceCheck() }] },
         { runs: [{ text: "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM, 150 MM TO ONE SIDE. A LOFT OF TWO RECTANGLES IS JOINED CORNER TO CORNER: EACH OF ITS FOUR SIDES IS ONE FLAT FACE." }] },
-        { runs: [{ text: "7. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "7. HB-1: THE PIPE RUNS THROUGH THE OPENING CUT IN THE BLOCK, CLEAR OF IT, SO NO CLASH IS REPORTED. SCRIPTS AND THE CLASH REPORT READ THE SAME SOLID." }] },
+        { runs: [{ text: "8. IN 3D A PART HIDES ITS OWN FAR SIDE: LU-1'S UPSTAND HIDES THE FOOT BEHIND IT, AND HB-1'S JAMB HIDES THE FAR END OF ITS OPENING." }] },
+        { runs: [{ text: "9. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

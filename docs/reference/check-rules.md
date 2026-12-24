@@ -89,7 +89,7 @@ Built in.
 | --- | --- | --- | --- | --- | --- |
 | `clearance-intrusion` | error | 3 | `default`, `coordination`, `issue` | none | Something inside a part's clearance or an opening's fixed keep-out zone |
 | `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
-| `duct-ceiling-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step comes within the clearance of a duct's top |
+| `duct-ceiling-clearance` | warning | 2 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step comes within the clearance of a duct's top |
 | `typical-copy-intake-near-exhaust` | warning | 1 | `default`, `coordination`, `issue` | none | A typical copy's outdoor-air intake lands within 10 ft of another copy's exhaust or plumbing vent |
 
 ## coordination
@@ -99,16 +99,16 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 3 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 7 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 3 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 6 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 1 | `default`, `coordination`, `issue` | none | Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
-| `envelope-missing-thermal-data` | warning | 1 | `default`, `coordination`, `issue` | none | An exterior wall, ground/top slab, or exterior opening is missing typed thermal assembly data |
+| `envelope-missing-thermal-data` | warning | 2 | `default`, `coordination`, `issue` | none | An exterior wall, ground/top slab, or exterior opening is missing typed thermal assembly data |
 | `envelope-opening-geometry` | error | 1 | `default`, `coordination`, `issue` | none | A hosted opening extends outside its host wall bounds or overlaps a sibling opening on the same wall |
 | `envelope-missing-thermal-zone` | info | 1 | `default`, `coordination`, `issue` | none | A space is unassigned to any thermal zone or lacks a pinned SpaceUseRef inside a thermal zone |
 | `wall-junction-target` | warning | 2 | `default`, `coordination`, `issue` | none | A wall's explicitly bound top target is missing |
@@ -119,7 +119,7 @@ Built in.
 | `wall-top-slab-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended slab height |
 | `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
-| `ceiling-through-roof` | error | 1 | `default`, `coordination`, `issue` | none | A ceiling comes out through a roof, or lies above it |
+| `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue` | none | A ceiling comes out through a roof, or lies above it |
 
 ## documents
 
@@ -159,8 +159,8 @@ From an add-on.
 | `load-voltage-mismatch` | warning | 1 | `default`, `issue` | none | A power load whose panel can't serve its voltage or poles |
 | `feeder-raceway` | warning | 1 | `default`, `issue` | [`minimumTradeSizeIn`](#feeder-raceway) | Feeder raceway missing, inconsistent with the schedule or unverified |
 | `fire-alarm-connectivity` | warning | 1 | `default`, `issue` | none | A fire-alarm device with no circuit, an empty or broken circuit, a missing panel or type, or a device on a circuit type it does not accept. Model integrity only: no spacing, capacity or code check |
-| `photometrics-normal-illuminance` | warning | 1 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |
-| `photometrics-egress-compliance` | error | 1 | `default`, `issue` | none | Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria |
+| `photometrics-normal-illuminance` | warning | 2 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |
+| `photometrics-egress-compliance` | error | 2 | `default`, `issue` | none | Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria |
 | `electrical.site_spill_light` | warning | 1 | `default`, `issue` | none | Exterior site lighting exceeds property-line spill light limit (IES/IDA MLO) |
 
 ## placement
@@ -172,7 +172,7 @@ Built in.
 | `outside-building` | error | 6 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
 | `floating-equipment` | warning | 4 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
-| `no-host` | warning | 2 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |
+| `no-host` | warning | 3 | `default`, `coordination`, `issue` | none | A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height |
 | `slab-opening-invalid` | warning | 1 | `default`, `coordination`, `issue` | none | A slab opening outside the slab, duplicated, overlapping another or crossing itself |
 | `lighting-control-plan-symbol` | warning | 1 | `default`, `coordination`, `issue` | none | A lighting control with no plan symbol at any detail level |
 
@@ -194,7 +194,7 @@ From an add-on.
 | --- | --- | --- | --- | --- | --- |
 | `struct.stem_wall_support` | warning | 1 | `default`, `issue` | none | Structural wall that no longer sits on its footing |
 | `struct.footing_unsupported` | error | 3 | `default`, `issue` | limits: A column standing on a beam is reported by struct.column_on_beam, not here: run both to see every column the load path stops at. | Column with no footing, column or beam below it |
-| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
+| `struct.member_clash` | error | 3 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. A beam or column wholly in the studs of a wall isn't a clash either, when a layer of the wall's layer set says it is stud space (rendering.defineLayerSet `studSpace`, or a material of category framing); a script sees a wall type's layers only when its reads include element_type. Boring, notching and nailing of the studs and plates aren't checked. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
 | `struct.bearing_length` | error | 2 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`unstated_material`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length); limits: The ACI criterion is for precast seats. An explicitly seated steel end or check_steel uses the threshold only to request a connection review. It establishes no connection capacity. Other steel ends are struct.steel_connectivity's. | Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end short of the column the load path counts under it |
 | `struct.beam_end_unsupported` | warning | 2 | `default`, `coordination`, `issue` | [`candidate_part_ids`](#structbeam_end_unsupported); limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, and a steel end's reach on struct.steel_connectivity, so the rules read each beam end alike. An end said to be free (struct.end_condition_start or _end), or one tip of a Cantilever with a supported root, is not reported. Declaring both ends free does not establish support. Include part and part_type in script reads to identify structural parts or selected generic instances near the underside. Proximity does not establish bearing or capacity. Turn this rule off to stop reporting free ends. | Beam end with no verified support. Check the seat, framing connection or cantilever |
 | `struct.steel_connectivity` | error | 1 | `default`, `coordination`, `issue` | [`connection_tolerance_in`](#structsteel_connectivity); limits: Geometric inference from member centerlines and solids, or an explicit struct.start_support or struct.end_support. Naming a support does not waive the geometric tolerance. It checks no moment restraint, capacity, connection design or whether the support itself is carried. Members with different struct.separation_group values never connect. An end with no support near it is struct.beam_end_unsupported's. | Steel beam end whose analytical centerline misses the support it runs to (error), or has a partial overlap on top, rival supports or conflicting materials (warnings) |
@@ -271,6 +271,7 @@ Built in.
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
 | `energy-code-option-missing` | warning | 1 | `default`, `issue` | limits: the project's energy code of record: mechanical.energyCode(ctx), changed with mechanical.saveEnergyCode | A unit is past an energy-code threshold without the option it requires |
+| `occupancy-below-table` | warning | 1 | `default`, `issue` | none | A room has fewer people than its use's table count, with no approval recorded |
 | `control-point-no-device` | error | 1 | `default`, `issue` | none | A control point whose device or equipment section is gone |
 | `control-point-no-controller` | error | 1 | `default`, `issue` | none | A control point with no controller |
 | `control-terminal-used-twice` | error | 1 | `default`, `issue` | none | Two control points on one controller terminal |

@@ -78,6 +78,18 @@ export function segmentLength3(seg: Pick<RunSegment, "start" | "end">): number {
   return dist3(seg.start, seg.end);
 }
 
+/** Full 3D centreline before fitting cutbacks. A flex segment follows its stored path. */
+export function segmentAxisLengthMm(seg: Pick<RunSegment, "start" | "end" | "flex">): number {
+  if (!seg.flex) return segmentLength3(seg);
+  let previous = seg.start;
+  let length = 0;
+  for (const point of seg.flex.path) {
+    length += dist3(previous, point);
+    previous = point;
+  }
+  return length + dist3(previous, seg.end);
+}
+
 /** A part connector in model coordinates: plan from the part's insertion point and rotation, height above the level. */
 export interface WorldConnector {
   readonly connector: ResolvedConnector;

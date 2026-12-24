@@ -20,7 +20,7 @@ import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLE_SOURCES, MAX_LINKED_FOOTPRINT_POINTS, modelSliceSchema } from "@permitzip/bim-script";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
-import { fragmentReader, hostedSurfaces } from "../src/ifc-surfaces";
+import { fragmentReader, hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 
 const run = promisify(execFile);
 const REPO_ROOT = resolve(__dirname, "../../..");

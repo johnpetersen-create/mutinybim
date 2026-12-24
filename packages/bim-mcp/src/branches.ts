@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
-import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
+import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
+import { NO_AREA } from "./area";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
 
@@ -395,6 +396,42 @@ export async function listSessionBranches(session: AgentSession): Promise<readon
   return reply.type === "branches" ? reply.branches : [];
 }
 
+/**
+ * The branch a caller names, by id or by name, on the model a session is open on: null for Main. The server lists only
+ * the branches this caller may see, so one they can't see reads like one that doesn't exist. Every host asks here.
+ * Open the session with `NO_AREA`: this reads no element.
+ */
+export async function branchIdNamed(session: AgentSession, name: string): Promise<string | null> {
+  if (!session.branchesAvailable()) throw new Error(`This model server does not support hosted branches; cannot target branch "${name}".`);
+  const resolved = resolveBranchTarget(await listSessionBranches(session), name);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.branchId;
+}
+
+/**
+ * Where a branch's revision numbers start: its parent and the parent's revision. Null on Main.
+ *
+ * A rebase folds the branch's own revisions and counts again from the parent's, so the same number can come back
+ * with other work under it. A rebase always moves the start to a later revision, or to another parent once its own
+ * has merged. An edit or an undo never moves it. So a revision and this together name one state of the branch.
+ *
+ * `known`: the server's branch list, which names each branch's parent (the session's own record doesn't).
+ */
+export function branchStartOf(branch: BranchRef | null | undefined, known: readonly BranchRef[]): string | null {
+  if (!branch) return null;
+  const parent = known.find((b) => b.branchId === branch.branchId)?.parentBranchId;
+  return `${parent ?? "main"}@${branch.baseRevision}`;
+}
+
+export const BRANCH_REBASED = "The branch was rebased since the preview, so its revisions are numbered again and the preview's base revision is other work now.";
+
+/** `branchStartOf` for the line a session is on. Main asks the server nothing. */
+export async function sessionBranchStart(session: AgentSession): Promise<string | null> {
+  const branch = session.branch?.() ?? null;
+  if (!branch) return null;
+  return branchStartOf(branch, typeof session.branchesAvailable === "function" ? await listSessionBranches(session) : []);
+}
+
 /** Converts a kernel `BranchRef` to the script slice's branch metadata shape. */
 export function toSliceBranchInfo(ref: BranchRef, proposals: Proposals = []): SliceBranchInfo {
   // Only an open branch has an open proposal: one merged or closed since has nothing left to review.
@@ -596,7 +633,7 @@ export interface MergeIntoSessionInput {
   readonly source?: string;
   readonly target: string;
   readonly summary?: string;
-  readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+  readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
   readonly closeSource?: boolean;
   /** true: plan only, nothing saved. */
   readonly preview: boolean;
@@ -644,7 +681,7 @@ export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Prom
     target: resolved.target.branchId,
     ...(input.preview ? { preview: true } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
-    ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: [...input.resolutions] } : {}),
+    ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: input.resolutions.map(r => "elementIds" in r ? { choose: r.choose, elementIds: [...r.elementIds] } : r) } : {}),
     ...(input.closeSource ? { closeSource: true } : {}),
     ...(input.expect ? { expect: input.expect } : {}),
   });
@@ -887,7 +924,7 @@ function toolResultErrorText(result: ToolResult): string {
 function makeProbeOpener(host: BranchRoutableHost): ProbeOpener | null {
   if (host.withModel) {
     const open = host.withModel.bind(host);
-    return (extra, args, work) => open(extra, args, work);
+    return (extra, args, work) => open(extra, { ...args, level: NO_AREA }, work);
   }
   if (host.withArea) {
     const openArea = host.withArea.bind(host);
@@ -931,15 +968,7 @@ async function resolveRoutedModelArgs<T extends ModelArgs>(
     const resolvedBranchId = await openProbe(
       extra,
       { project_id: validated.project_id, model_id: baseModelId, branch: "main" },
-      async (probe) => {
-        if (!probe.branchesAvailable()) {
-          throw new Error(`This model server does not support hosted branches; cannot target branch "${targetBranch}".`);
-        }
-        const known = await listSessionBranches(probe);
-        const resolved = resolveBranchTarget(known, targetBranch);
-        if (!resolved.ok) throw new Error(resolved.message);
-        return resolved.branchId;
-      },
+      (probe) => branchIdNamed(probe, targetBranch),
     );
     const next = {
       ...validated,

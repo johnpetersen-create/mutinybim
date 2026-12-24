@@ -173,7 +173,7 @@ export class SunCsmController {
 
   private snapshotCamera(camera: THREE.PerspectiveCamera): void {
     this.lastCamAspect = camera.aspect;
-    this.lastCamFov = camera.fov;
+    this.lastCamFov = camera.getEffectiveFOV();
     this.lastCamNear = camera.near;
     this.lastCamFar = camera.far;
   }
@@ -348,7 +348,7 @@ export class SunCsmController {
 
   /**
    * Advance cascade light frustums for the current frame. Recomputes cascade
-   * splits only when camera `aspect`, `fov`, `near`, or `far` actually changed;
+   * splits only when camera `aspect`, field of view (zoom included), `near`, or `far` actually changed;
    * performs zero per-frame object allocations.
    */
   update(): void {
@@ -360,7 +360,7 @@ export class SunCsmController {
     try {
       if (
         cam.aspect !== this.lastCamAspect ||
-        cam.fov !== this.lastCamFov ||
+        cam.getEffectiveFOV() !== this.lastCamFov ||
         cam.near !== this.lastCamNear ||
         cam.far !== this.lastCamFar
       ) {

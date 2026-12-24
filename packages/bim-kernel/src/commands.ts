@@ -19,7 +19,7 @@ export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on
 export function branchApprovalsWords(rule: BranchApprovals): string {
   return rule === "none" ? "allow unattended agent edits, deletes, merges and rebases on eligible development branches" : "ask a person to approve each agent step";
 }
-import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
+import { directEdits, finish, guard, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
 import { executeViewCommand, isViewCommand, viewCommandSchemas } from "./commands/views";
 import { executeRoutingCommand, isRoutingCommand, resizeRoutedRun, routingCommandSchemas, slideRoutedBranch } from "./routing/commands";
@@ -573,10 +573,7 @@ function withViewportWarnings(result: ExecuteResult): ExecuteResult {
   if (!result.ok) return result;
   const found = storedViewportOverhangs(result.model, result.changedIds);
   if (found.length === 0) return result;
-  const wrapped = { ...result, summary: [...(result.summary ?? []), ...found.map((o) => o.message)] };
-  const direct = directTouchedIdsOf(result);
-  if (direct) recordDirectTouched(wrapped, direct);
-  return wrapped;
+  return { ...result, summary: [...(result.summary ?? []), ...found.map((o) => o.message)] };
 }
 
 registerConnectIntoExecutor((model, command) => executeCommand(model, command));
@@ -670,7 +667,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
       ok: true as const,
       model: { ...model, settings: { ...model.settings, branchApprovals: command.approvals } },
       changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
-      readSet: {}, authored: [], intents: [],
+      readSet: {}, authored: [], intents: [], [directEdits]: [],
       summary: [`Branches now ${branchApprovalsWords(command.approvals)}`],
     }));
   }

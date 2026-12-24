@@ -3,6 +3,8 @@ import {
   MATERIAL_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
   OPENING_SILL_KEY,
+  OverheadReader,
+  type SlabOverhead,
   allMaterials,
   boundaryFactsIn,
   boxOf,
@@ -17,6 +19,7 @@ import {
   selfIntersects,
   spaceLabel,
   spaceOutlines,
+  surfaceFaceKinds,
   unitSystemOf,
   wallBaseAtMm,
   wallBodyProfile,
@@ -32,8 +35,9 @@ import {
   type Wall,
   type WallBodyPoint,
 } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { clip, feet } from "../format";
-import type { RuleContext, RuleDef } from "../registry";
+import type { LintElementKind, RuleContext, RuleDef } from "../registry";
 
 /**
  * Building-envelope and space-convexity lint rules (#304):
@@ -221,7 +225,15 @@ function thermalZoneIndexOf(elements: Elements): ThermalZoneIndex {
 interface ExteriorEnvelopeIndex {
   readonly exteriorWalls: ReadonlySet<string>;
   readonly exteriorOpenings: ReadonlySet<string>;
-  readonly exteriorSlabs: ReadonlySet<string>;
+  /** Null for a slab with rooms on both sides, or on neither. Read when asked: a slab with thermal data never needs it. */
+  readonly slabFace: (slab: Slab) => SlabOverhead["kind"] | null;
+}
+
+/** A roof, deck, ceiling or level that moves can turn a slab from an indoor deck into an exterior one. */
+function envelopeReads(): readonly LintElementKind[] {
+  const set = activePackSet();
+  return set.memo("lint.envelope-missing-thermal-data.reads", () =>
+    [...new Set(["space", "wall", "element_type", "zone", "level", "organization", ...surfaceFaceKinds(set)])] as LintElementKind[]);
 }
 
 const exteriorEnvelopeCache = new WeakMap<Elements, ExteriorEnvelopeIndex>();
@@ -291,7 +303,7 @@ function exteriorEnvelopeIndexOf(elements: Elements): ExteriorEnvelopeIndex {
 
   const exteriorWalls = new Set<string>();
   const exteriorOpenings = new Set<string>();
-  const exteriorSlabs = new Set<string>();
+  const readOpenings = new Set<string>();
 
   const spaces = elementsOfKind(elements, "space");
   const spaceFootprints: Array<{ readonly floorZ: number; readonly outlines: ReadonlyArray<readonly Vec2[]> }> = [];
@@ -299,9 +311,13 @@ function exteriorEnvelopeIndexOf(elements: Elements): ExteriorEnvelopeIndex {
   for (const space of spaces) {
     if (space.bounds.kind === "bounded") {
       for (const fact of boundaryFactsIn(elements, space)) {
-        if (fact.virtual || fact.otherSide.kind !== "outside") continue;
-        if (fact.elementKind === "wall") exteriorWalls.add(fact.elementId);
-        for (const op of fact.openings) exteriorOpenings.add(op.elementId);
+        if (fact.virtual) continue;
+        if (fact.otherSide.kind === "outside" && fact.elementKind === "wall") exteriorWalls.add(fact.elementId);
+        // One long wall can pass a room and carry on outdoors: each opening is read where it stands.
+        for (const op of fact.openings) {
+          readOpenings.add(op.elementId);
+          if (op.otherSide.kind === "outside") exteriorOpenings.add(op.elementId);
+        }
       }
     }
     const outlines = validSpaceOutlines(elements, space);
@@ -310,32 +326,40 @@ function exteriorEnvelopeIndexOf(elements: Elements): ExteriorEnvelopeIndex {
     }
   }
 
-  // Ensure every opening hosted in an exterior wall is indexed even if its geometry is out of bounds.
+  // An opening no room edge holds (its geometry is past the wall's ends) counts with its wall.
   if (exteriorWalls.size > 0) {
     for (const op of elementsOfKind(elements, "opening")) {
-      if (exteriorWalls.has(op.hostId)) exteriorOpenings.add(op.id);
+      if (exteriorWalls.has(op.hostId) && !readOpenings.has(op.id)) exteriorOpenings.add(op.id);
     }
   }
 
-  // Ground slabs (spaces at/above only) and top/roof slabs (spaces below only) are exterior envelope slabs.
-  if (spaceFootprints.length > 0) {
-    for (const slab of elementsOfKind(elements, "slab")) {
-      if (slab.outline.length < 3) continue;
-      const slabZ = slabTopElevationMm(elements, slab);
-      let hasSpaceAtOrAbove = false;
-      let hasSpaceBelow = false;
-      for (const sf of spaceFootprints) {
-        if (!sf.outlines.some((o) => polygonsOverlapInPlan(slab.outline, o))) continue;
-        if (sf.floorZ >= slabZ - SLAB_VERTICAL_TOL_MM) hasSpaceAtOrAbove = true;
-        else hasSpaceBelow = true;
-      }
-      if (hasSpaceAtOrAbove !== hasSpaceBelow) {
-        exteriorSlabs.add(slab.id);
-      }
+  // A ground slab has rooms only on it. A slab with rooms only under it is a roof, an attic floor, or a deck
+  // standing in a taller room: what is over it says which.
+  const overhead = new OverheadReader(elements);
+  const faces = new Map<string, SlabOverhead["kind"] | null>();
+  const readSlab = (slab: Slab): SlabOverhead["kind"] | null => {
+    if (slab.outline.length < 3) return null;
+    const slabZ = slabTopElevationMm(elements, slab);
+    let hasSpaceAtOrAbove = false;
+    let hasSpaceBelow = false;
+    for (const sf of spaceFootprints) {
+      if (!sf.outlines.some((o) => polygonsOverlapInPlan(slab.outline, o))) continue;
+      if (sf.floorZ >= slabZ - SLAB_VERTICAL_TOL_MM) hasSpaceAtOrAbove = true;
+      else hasSpaceBelow = true;
     }
-  }
+    if (hasSpaceAtOrAbove === hasSpaceBelow) return null;
+    return hasSpaceBelow ? overhead.over(slab).kind : "outside";
+  };
+  const slabFace = (slab: Slab): SlabOverhead["kind"] | null => {
+    let face = faces.get(slab.id);
+    if (face === undefined) {
+      face = readSlab(slab);
+      faces.set(slab.id, face);
+    }
+    return face;
+  };
 
-  cached = { exteriorWalls, exteriorOpenings, exteriorSlabs };
+  cached = { exteriorWalls, exteriorOpenings, slabFace };
   exteriorEnvelopeCache.set(elements, cached);
   return cached;
 }
@@ -631,13 +655,15 @@ export const envelopeRules: readonly RuleDef[] = [
   },
   {
     id: "envelope-missing-thermal-data",
-    version: 1,
+    version: 2,
     pack: "coordination",
     severity: "warning",
     title: "An exterior wall, ground/top slab, or exterior opening is missing typed thermal assembly data",
     scope: "element",
     kinds: ["wall", "slab", "opening"],
-    reads: ["space", "wall", "element_type", "zone"],
+    get reads() {
+      return envelopeReads();
+    },
     available: (ctx) => {
       for (const el of elementsOfKind(ctx.model.elements, "space", "zone")) {
         if (el.kind === "space") return null;
@@ -650,14 +676,20 @@ export const envelopeRules: readonly RuleDef[] = [
       const env = exteriorEnvelopeIndexOf(elements);
 
       if (el.kind === "wall" || el.kind === "slab") {
-        const isExterior = el.kind === "wall" ? env.exteriorWalls.has(el.id) : env.exteriorSlabs.has(el.id);
-        if (!isExterior) return;
-        const label = `exterior ${ctx.name(el.id)}`;
+        if (el.kind === "wall" && !env.exteriorWalls.has(el.id)) return;
+        // What the element faces, in words, or null indoors. Asked only once its data is found short.
+        const labelOf = (): string | null => {
+          const face = el.kind === "slab" ? env.slabFace(el) : "outside";
+          if (face === "unroomed") return `${ctx.name(el.id)}, under a roof with no room drawn between them,`;
+          return face === "outside" ? `exterior ${ctx.name(el.id)}` : null;
+        };
         const at = elementAtPoint(ctx, el);
 
         // Flag legacy text thermal values (e.g. "R-20", "U-0.28") explicitly so they are upgraded to typed values.
         const legacy = findLegacyThermalString(elements, el, OPAQUE_THERMAL_KEYS);
         if (legacy) {
+          const label = labelOf();
+          if (!label) return;
           ctx.emit({
             rule: "envelope-missing-thermal-data",
             severity: "warning",
@@ -683,6 +715,8 @@ export const envelopeRules: readonly RuleDef[] = [
         if (hasLayerSet) {
           // If a material.id is also pinned and resolves to a material lacking conductivity (or is unknown when materials are registered), flag it.
           if (matId && !hasMatConductivity && (mat !== null || allMaterials().length > 0)) {
+            const label = labelOf();
+            if (!label) return;
             ctx.emit({
               rule: "envelope-missing-thermal-data",
               severity: "warning",
@@ -700,6 +734,8 @@ export const envelopeRules: readonly RuleDef[] = [
 
         if (hasNumericThermal || hasMatConductivity) return;
 
+        const label = labelOf();
+        if (!label) return;
         const reason = matId
           ? `material "${matId}" has no registered thermal conductivity and material.layer_set is unset`
           : "is missing material.layer_set (and has no typed thermal conductivity or u_value/r_value)";
@@ -711,7 +747,9 @@ export const envelopeRules: readonly RuleDef[] = [
           message: clip(`${label} ${reason}`),
           fix: {
             tool: "bim_run_script",
-            hint: "set material.layer_set on the element or its element_type, or provide numeric u_value/r_value",
+            hint: el.kind === "slab" && env.slabFace(el) === "unroomed"
+              ? "an attic or other unconditioned space: set material.layer_set or a numeric u_value/r_value on the slab. A conditioned space: draw it as a space"
+              : "set material.layer_set on the element or its element_type, or provide numeric u_value/r_value",
           },
         });
         return;

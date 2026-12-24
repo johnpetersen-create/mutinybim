@@ -3,8 +3,12 @@
  */
 import * as THREE from "three";
 import { asElementId } from "@permitzip/bim-kernel";
+import { cropBoxScenePlanes } from "../src/crop-box";
 import { DEFAULT_ATMOSPHERE_STATE } from "../src/atmosphere-controller";
 import { GameWalkController } from "../src/game-walk";
+import { WalkCompany } from "../src/walk-company";
+import { WalkAvatars } from "../src/walk-avatars";
+import { WalkMarks } from "../src/walk-marks";
 import { SiteContextRenderer } from "../src/site-context";
 import { ModelViewer3D } from "../src/viewer";
 import { WalkMotion } from "../src/walk";
@@ -29,6 +33,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
   const massingGroup = new THREE.Group();
 
   const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+  const walkPlay = { stop: jest.fn() };
   const fragments = { update: jest.fn(async () => {}) };
   Object.assign(viewer, {
     mode: "3d",
@@ -38,7 +43,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
     perspective,
     orthoView: ortho,
     container: canvas,
-    renderer: { domElement: canvas },
+    renderer: { domElement: canvas, clippingPlanes: [] },
     pointerClaims: new Set(),
     passThroughListeners: new Set(),
     cameraListeners: new Set(),
@@ -48,7 +53,12 @@ function viewerRig(floorMesh: THREE.Mesh) {
     walkOn: false,
     walkListeners: new Set(),
     gameWalk: new GameWalkController(),
+    company: new WalkCompany(),
+    walkPlay,
     gameWalkOn: false,
+    avatars: new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], material: () => new THREE.MeshBasicMaterial() }),
+    marks: new WalkMarks(),
+    walkEyesSet: false,
     pendingTeleport: null,
     gameWalkListeners: new Set(),
     releaseGameWalkMode: null,
@@ -72,13 +82,13 @@ function viewerRig(floorMesh: THREE.Mesh) {
   void controls.setLookAt(20, 15, 20, 0, 0, 0, false);
   controls.update(0);
 
-  return { viewer, controls, perspective, gameWalk: viewer["gameWalk"] as GameWalkController };
+  return { viewer, controls, perspective, walkPlay, gameWalk: viewer["gameWalk"] as GameWalkController };
 }
 
 describe("walk mode teleportCamera (#903)", () => {
   it("keeps gameWalkOn true and controls disabled when teleportCamera is called while walking", () => {
     const floor = makeFloorMesh(20, 20, 0, 0, 0);
-    const { viewer, controls, perspective, gameWalk } = viewerRig(floor);
+    const { viewer, controls, perspective, walkPlay, gameWalk } = viewerRig(floor);
     const events: boolean[] = [];
     viewer.onGameWalkChange((active) => events.push(active));
 
@@ -99,7 +109,9 @@ describe("walk mode teleportCamera (#903)", () => {
     expect(perspective.position.y).toBeCloseTo(1.65, 2);
     expect(perspective.position.z).toBeCloseTo(-2, 3);
 
+    expect(walkPlay.stop).not.toHaveBeenCalled();
     viewer.setGameWalk(false);
+    expect(walkPlay.stop).toHaveBeenCalledTimes(1);
     expect(viewer.gameWalking()).toBe(false);
     expect(gameWalk.isActive()).toBe(false);
     expect(controls.enabled).toBe(true);
@@ -411,4 +423,80 @@ describe("walk mode teleportCamera (#903)", () => {
     expect(perspective.position.z).toBeCloseTo(eye.z, 3);
     viewer.setGameWalk(false);
   });
+
+  const hall = { l1: { id: "l1", kind: "level", name: "L1", elevationMm: 0 }, hall: { id: "hall", kind: "space", number: "", name: "Hall", levelId: "l1", bounds: { kind: "outline", outline: [{ x: 0, y: 0 }, { x: 12000, y: 0 }, { x: 12000, y: 8000 }, { x: 0, y: 8000 }] } } };
+
+  it("walks straight into the building from a bird's-eye view", () => {
+    const { viewer, perspective, gameWalk } = viewerRig(makeFloorMesh(12, 8, 6, 0, -4));
+    Object.assign(viewer, { solidsById: new Map(), hiddenElements: new Set(), lastAuthored: { accepted: { elements: hall }, view: { elements: hall } } });
+    perspective.position.set(30, 25, 30);
+    viewer.enterWalk(0);
+    expect(viewer.gameWalking()).toBe(true);
+    for (let i = 0; i < 30; i++) gameWalk.step(1 / 30);
+    expect(perspective.position.x).toBeGreaterThan(3);
+    expect(perspective.position.x).toBeLessThan(9);
+    expect(perspective.position.z).toBeCloseTo(-4, 0);
+    expect(perspective.position.y).toBeLessThan(2);
+    viewer.setGameWalk(false);
+  });
+
+  it("walks in the part of the model a cropped view shows, not in the building it cuts away", () => {
+    const outline = [{ x: 60000, y: 0 }, { x: 80000, y: 0 }, { x: 80000, y: 15000 }, { x: 60000, y: 15000 }];
+    const elements = { ...hall, warehouse: { id: "warehouse", kind: "slab", outline, thickness: 100, partition: { level: "L1" } } };
+    const { viewer, perspective } = viewerRig(makeFloorMesh(20, 15, 70, 0, -7.5));
+    Object.assign(viewer, { solidsById: new Map([["warehouse", {}]]), hiddenElements: new Set(), lastAuthored: { accepted: { elements }, view: { elements } } });
+    viewer["renderer"].clippingPlanes = cropBoxScenePlanes({ center: { x: 70000, y: 7500, z: 2200 }, halfSize: { x: 10200, y: 7700, z: 2500 }, rotationDeg: 0 }, 3);
+    // As high as an eye over the floor's level, but beside the floor.
+    perspective.position.set(59, 1.7, 1);
+    expect(viewer.isCameraAerial()).toBe(true);
+    viewer.enterWalk(0);
+    expect(perspective.position.x).toBeCloseTo(70, 0);
+    expect(perspective.position.z).toBeCloseTo(-7.5, 0);
+    expect(viewer.isCameraAerial()).toBe(false);
+    viewer.setGameWalk(false);
+  });
+
+  it("starts where you already stand, on an upper floor too", () => {
+    const { viewer, perspective } = viewerRig(makeFloorMesh(12, 8, 6, 0, -4));
+    const upper = makeFloorMesh(12, 8, 6, 8, -4);
+    viewer["nativeRoot"].add(upper);
+    Object.assign(viewer, { solidsById: new Map(), hiddenElements: new Set(), lastAuthored: { accepted: { elements: hall }, view: { elements: hall } } });
+    perspective.position.set(2, 9.7, -2);
+    viewer.enterWalk();
+    expect(perspective.position.x).toBeCloseTo(2, 3);
+    expect(perspective.position.y).toBeGreaterThan(9);
+    viewer.setGameWalk(false);
+  });
+});
+
+it("keeps operated doors and scripted movers independent without rebuilding the static index", () => {
+  const walk = new GameWalkController();
+  const door = makeFloorMesh(1, 1, 0, 0, 0);
+  const part = makeFloorMesh(1, 1, 0, 0, 0);
+  const initial = walk.colliderBuild();
+  walk.setMovers([part]);
+  walk.setDoorMovers([door]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part, door]);
+  walk.setMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([door]);
+  walk.setMovers([part]);
+  walk.setDoorMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part]);
+  expect(walk.colliderBuild()).toBe(initial);
+});
+
+it("keeps operated doors and scripted movers independent without rebuilding the static index", () => {
+  const walk = new GameWalkController();
+  const door = makeFloorMesh(1, 1, 0, 0, 0);
+  const part = makeFloorMesh(1, 1, 0, 0, 0);
+  const initial = walk.colliderBuild();
+  walk.setMovers([part]);
+  walk.setDoorMovers([door]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part, door]);
+  walk.setMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([door]);
+  walk.setMovers([part]);
+  walk.setDoorMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part]);
+  expect(walk.colliderBuild()).toBe(initial);
 });

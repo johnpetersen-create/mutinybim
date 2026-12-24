@@ -279,17 +279,19 @@ describe("setTerminalAirflow on already routed terminals (#1340)", () => {
     expect(rows).toEqual([{ id: "sd-1", cfm: 410, upstream: { segmentId: "seg-trunk", cfm: 710 } }]);
   });
 
-  it("requires the catalog to include another grille's demand and refuses a shadowed edit", async () => {
+  it("counts another grille's demand from the catalog and refuses a shadowed edit", async () => {
     const { output, model: m } = await run(50);
     const [first, second] = grilleIds(output);
     const catalog = edit(m, { type: "save_connection_type", entry: { designator: "EG-70", trade: "mechanical", quantities: { cfm: 70 } } });
     const linked = edit(catalog, { type: "set_parameters", id: second!, scope: "instance", values: { connection_type: "EG-70" } });
     const kinds = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point"];
     const changes = [{ id: first!, cfm: 80 }];
-    await expect(revise(linked, changes, { kinds })).rejects.toThrow(/service_catalog/);
-    const { rows, after } = await revise(linked, changes, { kinds: [...kinds, "service_catalog"] });
-    expect(rows).toMatchObject([{ upstream: { cfm: 150 } }]);
-    expect(ductFlows(after)[0]).toBe(150);
+    // A read of every run and part brings the connection types, so the other grille's 70 CFM counts whether or not the script names them.
+    for (const read of [kinds, [...kinds, "service_catalog"]]) {
+      const { rows, after } = await revise(linked, changes, { kinds: read });
+      expect(rows).toMatchObject([{ upstream: { cfm: 150 } }]);
+      expect(ductFlows(after)[0]).toBe(150);
+    }
     await expect(revise(linked, [{ id: second!, cfm: 120 }])).rejects.toThrow(/connection type EG-70/i);
   });
 

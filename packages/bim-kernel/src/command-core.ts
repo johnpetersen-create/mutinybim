@@ -53,8 +53,22 @@ export interface SlideLimit {
   readonly binding: { readonly code: CommandError["code"]; readonly message: string } | null;
 }
 
+/**
+ * Where a result keeps the ids its command wrote itself. A symbol, so a copy
+ * (`{ ...result, summary }`) keeps them and JSON never carries them.
+ */
+export const directEdits: unique symbol = Symbol("direct edits");
+
+/** A result before it says which elements the command wrote itself (`recordDirectTouched`). */
+export type ExecuteOkBody = Omit<ExecuteOk, typeof directEdits>;
+
 export interface ExecuteOk {
   readonly ok: true;
+  /**
+   * The elements the command wrote or removed itself, without the ones that only had a value worked out again
+   * (the flow of a run elsewhere). Required, so no command can leave it out: a lock refuses an edit by these.
+   */
+  readonly [directEdits]: readonly ElementId[];
   /** New state with derived values recomputed (revision not yet bumped). */
   readonly model: ModelState;
   /** Elements created or changed (removed ones are in `removedIds`). */
@@ -309,43 +323,41 @@ export function finish(
     readSet: reader.readSet(),
     ...(reader.resolvedStoreys.length ? { resolvedStoreys: reader.resolvedStoreys } : {}),
     authored,
+    [directEdits]: touchedIds,
     intents: intentsFor(derived.model),
     ...(changes.summary && changes.summary.length > 0 ? { summary: changes.summary } : {}),
     ...(check.open.length > 0 ? { openIssues: check.open } : {}),
   };
   if (derived.model.elements === working) ownedRecords.set(result, working);
-  directTouched.set(result, touchedIds);
   return result;
 }
 
 /** Attach reporting-only settings without deriving or editing any records. */
-export function withReportingSettings(result: ExecuteOk, settings: ModelSettings): ExecuteOk {
+export function withReportingSettings(result: ExecuteOkBody | ExecuteOk, settings: ModelSettings): ExecuteOk {
   const { model: prior, openIssues: _priorIssues, ...unchanged } = result;
   // A distinct element record keeps the prior revision's facts (whose words use the prior units).
   const elements = draftElements(prior.elements);
   carryRevision(prior.elements, elements, []);
   const model = { ...prior, elements, settings };
   const openIssues = refreshValidationMessages(prior, model);
-  const next = { ...unchanged, model, ...(openIssues.length > 0 ? { openIssues } : {}) };
-  const direct = directTouchedIdsOf(result);
-  return direct ? recordDirectTouched(next, direct) : next;
+  return recordDirectTouched({ ...unchanged, model, ...(openIssues.length > 0 ? { openIssues } : {}) }, directTouchedIdsOf(result));
 }
 
-const directTouched = new WeakMap<ExecuteOk, readonly ElementId[]>();
-
-/** Record the directly authored/removed elements for an `ExecuteOk` (excluding incidental derived recomputations). */
-export function recordDirectTouched(result: ExecuteOk, touchedIds: readonly ElementId[]): ExecuteOk {
-  directTouched.set(result, touchedIds);
-  return result;
+/** A result with the elements its command wrote or removed itself (excluding incidental derived recomputations). */
+export function recordDirectTouched(result: ExecuteOkBody, touchedIds: readonly ElementId[]): ExecuteOk {
+  return { ...result, [directEdits]: touchedIds };
 }
 
-/** Elements directly authored or removed by a command, excluding incidental derived recomputations on unrelated systems. */
-export function directTouchedIdsOf(result: ExecuteOk): readonly ElementId[] | undefined {
-  return directTouched.get(result);
+/**
+ * Elements directly authored or removed by a command, excluding incidental derived recomputations on unrelated
+ * systems. A result that doesn't say (an add-on built before it had to) counts everything it changed.
+ */
+export function directTouchedIdsOf(result: ExecuteOkBody): readonly ElementId[] {
+  return (result as Partial<ExecuteOk>)[directEdits] ?? result.changedIds;
 }
 
 /** The requested records that were missing, distinct from IDs named for context.
- * Keep this local to execution, like directTouched, without expanding wire errors. */
+ * Keep this local to execution, like directEdits, without expanding wire errors. */
 interface MissingInput {
   readonly id: ElementId;
   readonly kind?: BimElement["kind"];

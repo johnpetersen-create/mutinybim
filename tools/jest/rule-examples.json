@@ -18,6 +18,9 @@
     "open-run-end",
     "outside-building"
   ],
+  "packages/bim-lint/__tests__/ceiling-devices.test.ts": [
+    "no-host"
+  ],
   "packages/bim-lint/__tests__/duplicate-footprint.test.ts": [
     "duplicate-footprint"
   ],
@@ -82,7 +85,6 @@
     "fed-from-text-mismatch",
     "labels-collide-on-sheet",
     "level-name-mismatch",
-    "no-host",
     "not-fed",
     "open-validation-issue",
     "part-draws-nothing",
@@ -219,6 +221,9 @@
   "packages/bim-pack-mechanical/__tests__/m14-lint-rated-crossing.test.ts": [
     "duct-ceiling-clearance",
     "duct-rated-crossing"
+  ],
+  "packages/bim-pack-mechanical/__tests__/occupancy-basis.test.ts": [
+    "occupancy-below-table"
   ],
   "packages/bim-pack-mechanical/__tests__/opposed-takeoffs-lint.test.ts": [
     "duct-opposed-takeoffs"

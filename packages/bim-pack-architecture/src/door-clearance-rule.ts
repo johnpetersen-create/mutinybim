@@ -21,7 +21,7 @@
  * the element in the way, so an edit to that element re-checks it, and the check's scope radius re-checks elements
  * near a door that moved.
  */
-import { elementsOfKind, componentPlanOutline, hostLineOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, type BimElement, type Opening, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, componentPlanOutline, hostLineOf, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, type BimElement, type Opening, type Vec2 } from "@permitzip/bim-kernel";
 import { clip, convexHull2, feet, UniformGrid, type BodyRecord, type LinkedRef, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { doorLeafSweeps, resolveDoorOperation, type DoorLeafSweep } from "./graphics";
 import { valueOf } from "./values";
@@ -364,6 +364,7 @@ interface DoorHit {
   readonly cite: string;
   readonly where: string;
   readonly exteriorLanding: boolean;
+  readonly singleLanding?: { zone: Extract<Zone, { kind: "landing" }>; outlines: Vec2[][] };
 }
 
 /** Every door whose swing or landing the element stands in, below the head. */
@@ -405,22 +406,54 @@ function hitsOf(index: DoorIndex, doors: readonly DoorZones[], bottomMm: number 
       return !protrudes || Math.max(...part.map((p) => dot(sub(p, z.centre), z.n) - z.face)) > PROTRUSION_MM;
     };
     const hit = (z: Zone): boolean => (z.kind === "landing" ? landing : swing).some((o) => inZone(o, z));
-    const landingsHit = d.zones.filter((z) => z.kind === "landing" && hit(z)).length;
+    const sides = d.zones.filter((z): z is Extract<Zone, { kind: "landing" }> => z.kind === "landing" && hit(z));
+    const landingsHit = sides.length;
     const swingHit = d.zones.some((z) => z.kind === "swing" && hit(z));
     if (landingsHit === 0 && !swingHit) continue;
     const where: string[] = [];
     if (swingHit) where.push("leaf swing");
     if (landingsHit > 0) where.push(landingsHit === 2 ? "landings on both sides" : "landing");
-    out.push({ d, cite: index.cite, where: where.join(" and "), exteriorLanding: d.exterior && landingsHit > 0 });
+    const singleLanding = !swingHit && landingsHit === 1 && sides[0] ? { zone: sides[0], outlines: landing } : undefined;
+    out.push({ d, cite: index.cite, where: where.join(" and "), exteriorLanding: d.exterior && landingsHit > 0, singleLanding });
   }
   return out;
 }
 
 const MESSAGE_MAX = 160;
 
-function emitHit(ctx: RuleContext, el: BimElement, rule: string, { d, cite, where }: DoorHit): void {
+/** Keep the finding. A full partition can cut the landing short even if the item behind it moves. */
+function wallAcrossLanding(ctx: RuleContext, el: BimElement, { d, singleLanding }: DoorHit): boolean {
+  if (!d.doorId || !singleLanding) return false;
+  const { zone, outlines } = singleLanding;
+  const depth = (p: Vec2) => dot(sub(p, zone.centre), zone.n);
+  const along = (p: Vec2) => dot(sub(p, zone.centre), { x: zone.n.y, y: -zone.n.x });
+  let nearest = Infinity;
+  for (const outline of outlines) for (const p of outline) nearest = Math.min(nearest, depth(p));
+  if (nearest <= zone.face) return false;
+  const corner = zone.poly[0];
+  if (!corner) return false;
+  const half = Math.abs(along(corner));
+  const { min, max } = boundsOf(zone.poly);
+  const top = Math.min(d.topMm, d.baseMm + HEADROOM_MM);
+  for (const b of ctx.bodiesNear({ min: { ...min, z: d.baseMm }, max: { ...max, z: top } })) {
+    const wall = b.elementId && ctx.model.elements[b.elementId];
+    if (!wall || wall.kind !== "wall" || b.layer !== null || b.box.min.z > d.baseMm || b.box.max.z < top) continue;
+    // Prove a straight, unbroken wall across the whole landing, including the jamb allowances.
+    if (wall.placement?.kind === "path" || !(wall.height > 0 && wall.thickness > 0) || wall.bodyProfile?.length) continue;
+    const a = depth(wall.start), z = depth(wall.end);
+    if (Math.abs(a - z) > 1e-6 || a - wall.thickness / 2 <= zone.face || a + wall.thickness / 2 >= nearest) continue;
+    const left = along(wall.start), right = along(wall.end);
+    if (Math.min(left, right) > -half || Math.max(left, right) < half) continue;
+    if (ctx.coexists(wall.id, el.id) && ctx.coexists(wall.id, d.doorId) && !hostVoidsOf(ctx.model.elements, wall.id).length) return true;
+  }
+  return false;
+}
+
+function emitHit(ctx: RuleContext, el: BimElement, rule: string, hit: DoorHit): void {
+  const { d, cite, where } = hit;
+  const divided = wallAcrossLanding(ctx, el, hit);
   const head = `${d.label}${d.exterior ? " (exterior)" : ""}: `;
-  const tail = ` is in its ${where} below the head (clear floor: ${cite})`;
+  const tail = divided ? ` is beyond a wall across the landing (clear floor: ${cite})` : ` is in its ${where} below the head (clear floor: ${cite})`;
   // Shorten the element's name, not the citation, so the code basis survives the message limit.
   let room = 36;
   let name = describe(ctx, el, room);
@@ -433,6 +466,6 @@ function emitHit(ctx: RuleContext, el: BimElement, rule: string, { d, cite, wher
     ...(d.linked ? { linked: [d.linked] } : {}),
     at: { level: d.level ?? ctx.levelNameOf(el), x_ft: feet(d.centre.x, 5), y_ft: feet(d.centre.y, 5), z_ft: feet(d.baseMm, 5) },
     message: clip(message, MESSAGE_MAX),
-    fix: { tool: "ctx.edit", hint: el.kind === "beam" ? "Coordinate framing and supports with the structural designer to clear the doorway. Do not field-cut the beam." : "Move it out of the door's swing and landing, or above the door head." },
+    fix: { tool: "ctx.edit", hint: divided ? "Check the clear depth to the wall with the designer before moving anything. Do not cut framing." : el.kind === "beam" ? "Coordinate framing and supports with the structural designer to clear the doorway. Do not field-cut the beam." : "Move it out of the door's swing and landing, or above the door head." },
   });
 }

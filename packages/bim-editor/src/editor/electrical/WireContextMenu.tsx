@@ -95,6 +95,7 @@ export function WireContextMenu({
   bridge,
   homeRuns,
   insertWaypoint,
+  onSelectWire,
   onClose,
 }: {
   menu: WireMenuState
@@ -103,6 +104,7 @@ export function WireContextMenu({
   bridge: ModelEditBridge
   homeRuns: readonly CircuitHomeRunOnPaper[]
   insertWaypoint: (aPos: Vec2, bPos: Vec2, existing: readonly Vec2[], point: Vec2) => Vec2[]
+  onSelectWire?: (join: CircuitJoinOnPaper, at: Vec2) => void
   onClose: () => void
 }) {
   if (typeof document === 'undefined') return null
@@ -118,6 +120,20 @@ export function WireContextMenu({
           <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
             {menu.join.kind === 'switch_leg' ? menu.join.name : `Circuit ${menu.join.name}`}
           </div>
+          {menu.join.style === 'chamfered' && onSelectWire && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-auto w-full justify-start px-2 py-1.5 text-xs font-normal"
+              onClick={() => {
+                onClose()
+                onSelectWire(menu.join, menu.paper)
+              }}
+            >
+              Wire properties
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -209,7 +225,7 @@ export function WireContextMenu({
                 if (refused) toast.error(refused)
               }}
             >
-              Reset wire to automatic
+              {menu.join.style === 'chamfered' ? 'Reset wire path' : 'Reset wire to automatic'}
             </Button>
           )}
         </>

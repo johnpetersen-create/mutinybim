@@ -87,6 +87,25 @@ export function lengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM, 
   return LENGTH[units](snapped(mm, LENGTH_STEP_MM[units], options?.round ?? "nearest") * SI_PER_MM);
 }
 
+/** Levels and heights are often kept to the whole millimetre (9'-0" as 2743 mm), so a reading this close is the value. */
+const KEPT_TO_MM = 0.5;
+
+/** `±` where a length printed to 1/16" isn't the length modelled, else nothing. */
+export function roundedMark(mm: number): "" | "±" {
+  const step = LENGTH_STEP_MM.imperial;
+  return Math.abs(mm - Math.round(mm / step) * step) > KEPT_TO_MM + 1e-6 ? "±" : "";
+}
+
+/**
+ * An elevation or a height above a level as a drawing prints it: a level head,
+ * a spot elevation, a tag, a note. Someone builds to it, so it is `lengthText`
+ * (to 1/16", or whole millimetres in a metric model) and, in feet and inches,
+ * a value that is still rounded says so: `9'-0"±`.
+ */
+export function elevationText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? lengthText(mm, units) : `${lengthText(mm, units)}${roundedMark(mm)}`;
+}
+
 /** A small length where a tolerance matters: `0.02"` or `0.5 mm`. */
 export function fineLengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   return FINE[units](mm * SI_PER_MM);

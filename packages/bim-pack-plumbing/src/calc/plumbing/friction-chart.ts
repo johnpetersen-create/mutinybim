@@ -253,7 +253,7 @@ export function frictionLossChartData(chart: FrictionLossChart): ChartData {
   };
 }
 
-/** Sheet ChartKind (`registerChartKind`): Hazen-Williams pipe friction loss with modeled operating points. */
+/** Sheet chart kind (contributed at `kernel.chart_kind`): Hazen-Williams pipe friction loss with modeled operating points. */
 export const FRICTION_LOSS_CHART_KIND: ChartKind = {
   id: "plumbing.friction_loss_chart",
   label: "Pipe friction loss (Hazen-Williams)",

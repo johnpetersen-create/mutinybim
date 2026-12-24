@@ -1,4 +1,6 @@
 import {
+  builtinPartType,
+  avatarOf,
   BUILTIN_SERVICES,
   BUILTIN_SYSTEM_KIND_IDS,
   CLEARANCE_FACES,
@@ -16,10 +18,17 @@ import {
   partConnectorWarnings,
   partDefinition,
   paramValue,
+  paintPart,
+  partMaterialSchema,
   partModelSchema2,
+  type PaintWhere,
+  type PartMaterial,
   partTypeDefinitionSchema,
   partTypeIssues,
   previewPartReloadImpact,
+  previewTypeChangeImpact,
+  type TypeChangeImpact,
+  type TypeChangeImpactSpec,
   type PartReloadImpact,
   type ClearanceZone,
   type ConnectorDisposition,
@@ -37,10 +46,29 @@ import {
   type RefreshBuiltinPartTypesOptions,
   type RefreshBuiltinPartTypesResult,
   type PartConnector,
+  AVATAR_BEHAVIOR,
+  DRIVE_BEHAVIOR,
+  RIDES_BEHAVIOR,
+  type PartBehavior,
+  type ModelState,
+  type PartDrive,
   type PartFeature2,
   type PartHostingMode,
   type PartModel2,
   type PartModel3,
+  type DriveKey,
+  type InteractionState,
+  type InteractionTrigger,
+  type PartGripKind,
+  type PartInteraction,
+  interactionGrip,
+  type InteractionGrip,
+  useRest,
+  useValues,
+  partInteractions,
+  type PartRide,
+  type AvatarMotionKind,
+  type PartAvatar,
   type PartPosition,
   type PartProfile,
   type PartSymbol,
@@ -60,12 +88,17 @@ import {
   HVAC_RATING_PARAM_DEFS,
   SELECTION_BASIS_PARAM_DEFS,
   buildCoolingCapacityTables,
+  coolingModeTables,
+  coolingTableCoverage,
+  coolingTableNotes,
+  readCoolingCapacityTables,
   coolingStageAirflowParam,
   unitAirPath,
   type UnitAirPath,
   type UnitAirPathSpec,
   type CoolingCapacityStageSpec,
   type CoolingCapacityTableSpec,
+  type CoolingTableCoverage,
   type CoolingModeTableSpec,
   type HvacHeatingType,
   ENERGY_CODE_EXCEPTION_ID,
@@ -73,6 +106,9 @@ import {
   ENERGY_CODE_PARAM_DEFS,
   ENERGY_CODE_PARAMS,
   energyCodeValueIssue,
+  VENTILATION_CONTROL_PARAM_DEFS,
+  VENTILATION_CONTROL_PARAMS,
+  type VentilationControl,
   type ECONOMIZER_RELIEFS,
   statedEconomizerType,
   type ECONOMIZER_TYPES,
@@ -82,10 +118,12 @@ import {
   type SYSTEM_ZONINGS,
 } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, type MaterialSpec } from "./kit-material-spec";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking, onWorkingIfAny } from "./working";
+import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
@@ -614,6 +652,8 @@ export interface HvacRatings {
   readonly airflowCfm?: number;
   /** Outdoor airflow, cfm, when the unit brings in outdoor air. */
   readonly outdoorAirCfm?: number;
+  /** Outdoor airflow while heating, cfm, when it is set and balanced apart from `outdoorAirCfm`. 0 says none. Left out, the unit has one outdoor airflow. */
+  readonly heatingOutdoorAirCfm?: number;
   readonly seer2?: number;
   readonly eer2?: number;
   readonly hspf2?: number;
@@ -636,6 +676,7 @@ const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating" | "
   supplementalHeatKw: HVAC_RATING_PARAMS.supplementalHeatKw,
   airflowCfm: HVAC_RATING_PARAMS.airflowCfm,
   outdoorAirCfm: HVAC_RATING_PARAMS.outdoorAirCfm,
+  heatingOutdoorAirCfm: HVAC_RATING_PARAMS.heatingOutdoorAirCfm,
   seer2: HVAC_RATING_PARAMS.seer2,
   eer2: HVAC_RATING_PARAMS.eer2,
   hspf2: HVAC_RATING_PARAMS.hspf2,
@@ -696,6 +737,32 @@ export interface EnergyCodeData {
 }
 const ENERGY_CODE_DATA_OPTIONS = knownOptionKeys<EnergyCodeData>(Object.fromEntries(Object.keys(ENERGY_CODE_PARAMS).map((k) => [k, true])) as Record<keyof EnergyCodeData, true>);
 
+/**
+ * How a unit sets its outdoor airflow, from its submittal or controls
+ * (`PartBuilder.ventilationControl`). The energy model reads it when a run
+ * asks for `ventilation`. Airflows in cfm.
+ */
+export interface VentilationControlData {
+  readonly control: VentilationControl;
+  /** A linear reset: indoor minus outdoor CO2 where the airflow starts to open, and where it is fully open, ppm. */
+  readonly lowDifferencePpm?: number;
+  readonly highDifferencePpm?: number;
+  /** Two steps instead: the room or return CO2 that opens the airflow, and the one that releases it, ppm. */
+  readonly setpointPpm?: number;
+  readonly releasePpm?: number;
+  readonly contaminantSetpointPpm?: number;
+  /** Least and most outdoor airflow. Without `maximumCfm`, the unit's stated outdoor airflow is the most. */
+  readonly minimumCfm?: number;
+  readonly maximumCfm?: number;
+  /** A different least airflow at low fan speed, or while heating, when the unit's controls have one. */
+  readonly lowFanMinimumCfm?: number;
+  readonly heatingMinimumCfm?: number;
+}
+const VENTILATION_CONTROL_OPTIONS = knownOptionKeys<VentilationControlData>({
+  control: true, lowDifferencePpm: true, highDifferencePpm: true, setpointPpm: true, releasePpm: true, contaminantSetpointPpm: true,
+  minimumCfm: true, maximumCfm: true, lowFanMinimumCfm: true, heatingMinimumCfm: true,
+});
+
 /** `EnergyCodeData` and `HvacRatings` keys as the stored parameter values, each checked. */
 export function energyCodeValues(data: EnergyCodeData & Omit<Partial<HvacRatings>, keyof EnergyCodeData>, where: string): Record<string, ParamValue> {
   const names: Readonly<Record<string, string>> = { ...HVAC_RATING_KEYS, heating: HVAC_RATING_PARAMS.heatingType, ...ENERGY_CODE_PARAMS };
@@ -719,9 +786,15 @@ export function energyCodeValues(data: EnergyCodeData & Omit<Partial<HvacRatings
   }
   return out;
 }
+/** What `PartBuilder.coolingTableReport` gives: each table's cells by where they come from, and the same in words. */
+export interface CoolingTableReport {
+  readonly tables: readonly CoolingTableCoverage[];
+  readonly notes: readonly string[];
+}
 const COOLING_TABLE_OPTIONS = knownOptionKeys<CoolingCapacityTableSpec>({ basis: true, source: true, stages: true });
-const COOLING_STAGE_OPTIONS = knownOptionKeys<CoolingCapacityStageSpec>({ airflowCfm: true, rows: true, indoorFanW: true, subcooling: true, hotGasReheat: true });
-const COOLING_MODE_OPTIONS = knownOptionKeys<CoolingModeTableSpec>({ rows: true, indoorFanW: true });
+const COOLING_STAGE_OPTIONS = knownOptionKeys<CoolingCapacityStageSpec>({ airflowCfm: true, rows: true, indoorFanW: true, extrapolateMissing: true, subcooling: true, hotGasReheat: true });
+const COOLING_MODE_OPTIONS = knownOptionKeys<CoolingModeTableSpec>({ rows: true, indoorFanW: true, extrapolateMissing: true, dryBulbCorrection: true });
+const DRY_BULB_CORRECTION_OPTIONS = knownOptionKeys<NonNullable<CoolingModeTableSpec["dryBulbCorrection"]>>({ tableDryBulbF: true, bypassFactors: true });
 /** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
 const TERMINAL_AIRFLOW = "airflow";
 const TERMINAL_ROOM = "room";
@@ -1007,6 +1080,213 @@ export interface PartHeadroom {
   readonly summary: string;
 }
 
+/** Where a person's hand holds what they use, in the part's own frame as it is drawn. It moves with the interaction's body. */
+export interface PartGripSpec {
+  /**
+   * `lever`, `bar`: fingers close round it. `push`: the open palm. `knob`: pinched, and turned with. `press`: one finger,
+   * straight on. `flick`: one finger beside it, pushing it over. `hook`: fingers round a free edge. `carry`: the palm on its side.
+   */
+  readonly kind: PartGripKind;
+  /** The middle of what is held, or the point touched. On something to climb, one point of it: hands go anywhere along `along` from there. */
+  readonly at: readonly [Length, Length, Length];
+  /** Out of its face, toward the person: [0, 1, 0]. */
+  readonly out: readonly [number, number, number];
+  /** The way a bar or an edge runs, or the way a flick pushes. Absent: level. */
+  readonly along?: readonly [number, number, number];
+  /** Toward its free side, away from the hinge. The nearer hand takes it. `hook` needs it. */
+  readonly free?: readonly [number, number, number];
+  /** How thick what the fingers close round is. */
+  readonly thickness?: Length;
+}
+
+/** What a person can do with a part while walking (`PartBuilder.interaction`). */
+export interface PartInteractionSpec {
+  readonly id: string;
+  /** What the person uses, as the prompt names it: "Panel door". */
+  readonly name: string;
+  /** `use`: they face it and press E. `stand`: their feet come down on it. `signal`: a part with the same link value was used. `climb`: they walk into it and climb it. `carry`: they carry the part in a game, and `grip` says how a hand holds it: one for one hand, two for both. */
+  readonly trigger: InteractionTrigger;
+  /** The one body this is about. Absent: any of the part. */
+  readonly body?: string;
+  /** Where the part goes, in order. Each use moves to the next. */
+  readonly states?: InteractionState[];
+  /** A value a person turns up and down, in place of states. `param` is a parameter that moves its joints, or a new name, which moves nothing. */
+  readonly level?: { readonly param: string; readonly min: number; readonly max: number; readonly step: number; readonly start: number; readonly unit?: string };
+  readonly seconds?: number;
+  /** It goes back to the first state by itself, this long after arriving. */
+  readonly returnAfterSeconds?: number;
+  /** It starts to move this long after it is used. */
+  readonly delaySeconds?: number;
+  /** It waits to go back to its first state while a person is this close. Without it, it still stops short of touching anyone. */
+  readonly clear?: Length;
+  /** What moves its drawing, by an add-on's id. Absent: the part's own bodies and joints. */
+  readonly mover?: string;
+  /** What that mover needs to know. */
+  readonly how?: PartInteraction["how"];
+  /** Throws a person standing on it this high. */
+  readonly bounce?: Length;
+  /** The text parameter whose value links it to other parts. */
+  readonly signal?: string;
+  /** Where a hand takes hold. Absent: worked out from the shape of the body that moves. */
+  readonly grip?: PartGripSpec;
+}
+
+function gripOf({ kind, at, out, along, free, thickness }: PartGripSpec): NonNullable<PartInteraction["grip"]> {
+  return {
+    kind, at: [mm(at[0], "A grip's x"), mm(at[1], "A grip's y"), mm(at[2], "A grip's z")], out: [...out],
+    ...(along ? { along: [...along] } : {}), ...(free ? { free: [...free] } : {}),
+    ...(thickness !== undefined ? { thicknessMm: mm(thickness, "A grip's thickness") } : {}),
+  };
+}
+
+/** Where a person stands to use a part, for `parts.grip`. */
+export interface PartGripQuery {
+  /** The interaction's id. */
+  readonly interaction: string;
+  /** The person's eyes, in the part's own frame as it is drawn. */
+  readonly eye: readonly [Measure | number, Measure | number, Measure | number];
+  /** The point they face. Absent: the middle of what moves. */
+  readonly facing?: readonly [Measure | number, Measure | number, Measure | number];
+  /** Where it is: a state by name (absent: the first), or a level's value (absent: where the part stands). */
+  readonly from?: string | number;
+  /** Which way a level is turned. Absent: up. At its limit it is held as though it went on. */
+  readonly turn?: "up" | "down";
+}
+
+const PART_GRIP_QUERY = knownOptionKeys<PartGripQuery>({ interaction: true, eye: true, facing: true, from: true, turn: true });
+
+/** What one of a driver's hands holds. */
+export interface DriveGripSpec extends PartGripSpec {
+  /** The moving body it is on, by id: the hand goes round with a wheel and over with a lever. Default: the body the seat is on. */
+  readonly body?: string;
+}
+
+/** How a person drives a part while walking (`PartBuilder.drive`). */
+export interface PartDriveSpec {
+  /** What they get on, as the prompt names it: "Forklift". */
+  readonly name: string;
+  /** The top of the seat, in the part's own frame as drawn (every joint at 0). `body` is the moving body it is on, by id: the driver goes up with a platform and round with a cab. */
+  readonly seat: { readonly x?: Length; readonly y?: Length; readonly z: Length; readonly body?: string };
+  /** They stand to drive it, and `seat` is where their feet are. Default: they sit. */
+  readonly standing?: boolean;
+  /** Which way is forward, degrees counterclockwise from the part's x axis. Default 90, along its y axis. */
+  readonly forwardDeg?: number;
+  /** How far it goes in a second at full speed. */
+  readonly topSpeed: Length;
+  /** Speed gained each second, as a distance: 2.5 m is 2.5 m/s². */
+  readonly acceleration: Length;
+  /** Degrees it turns in a second at full lock. */
+  readonly turnDegPerSec: number;
+  /** It turns where it stands, as tracks do. Default: it steers only while it rolls. */
+  readonly turnsInPlace?: boolean;
+  /** False: it only goes forward. Default: it reverses, at half its top speed. */
+  readonly reverses?: boolean;
+  /** Joints that extra keys move, each between its parameter's own min and max. */
+  readonly controls?: readonly {
+    /** "Forks", "Boom". */
+    readonly name: string;
+    /** The instance parameter it moves. */
+    readonly param: string;
+    /** How far it moves in a second: a length, or a plain number of degrees for an angle. */
+    readonly perSecond: Length;
+    /** The key that raises it and the key that lowers it. Default: R and F, then T and G, U and J. A walk needs W, A, S, D, E, Q, C and H. */
+    readonly keys?: readonly [DriveKey, DriveKey];
+  }[];
+  /** What each of the driver's hands holds while they drive: the sides of a wheel, a pair of levers. Fixed sizes, in the part's own frame as drawn (every joint at 0). Hands turn with a wheel when its joint follows `steered` and each grip's `body` names it. */
+  readonly grips?: { readonly left?: DriveGripSpec; readonly right?: DriveGripSpec };
+  /** A length parameter it sets to how far it has rolled, round and round between that parameter's min and max: make them whole turns apart, as min 0 and max 2 × π × the radius. A wheel's joint is then the formula rolled / radius * 57.2958. The driver sees exactly the ground covered; anyone watching sees an estimate, worked out from where the part was and is. */
+  readonly rolled?: string;
+  /** An angle parameter it sets to how far it is steered: its max at full left, 0 straight ahead, its min at full right. */
+  readonly steered?: string;
+}
+
+function fixedMm(value: Length, what: string): number {
+  const out = mm(value, what);
+  if (typeof out !== "number") throw new PartBuildError(`${what} is a fixed value, not a parameter.`);
+  return out;
+}
+
+/** A driver's grip, whose sizes can't follow a parameter. */
+function heldGrip({ at: [x, y, z], thickness, body, ...grip }: DriveGripSpec) {
+  const { kind, out, along, free } = gripOf({ ...grip, at: [x, y, z] });
+  return {
+    kind, at: [fixedMm(x, "A grip's x"), fixedMm(y, "A grip's y"), fixedMm(z, "A grip's z")] satisfies [number, number, number], out,
+    ...(along ? { along } : {}), ...(free ? { free } : {}), ...(thickness !== undefined ? { thicknessMm: fixedMm(thickness, "A grip's thickness") } : {}),
+    ...(body !== undefined ? { body } : {}),
+  };
+}
+
+/** A part type someone in a walk is to wear, checked: `what` begins the refusal. */
+export function wornTypeId(model: Pick<ModelState, "elements">, typeId: string, what: string): string {
+  const type = model.elements[typeId];
+  const definition = type?.kind === "part_type" ? type.definition : builtinPartType(typeId)?.definition;
+  if (!definition) throw new ScriptRunError(`${what}: no part type "${typeId}" in what this script reads. Read it, save it first (parts.define), or use a built-in one.`);
+  if (!avatarOf(definition)) throw new ScriptRunError(`${what}: "${typeId}" can't be worn. Give the type an avatar (PartBuilder.avatar).`);
+  return typeId;
+}
+
+/** A material a part type brings with it (`PartBuilder.material`, `parts.paint`). */
+export interface PartMaterialSpec extends MaterialSpec {
+  /** Lower case letters, digits or underscores: `"seat"`. Solids name it as `part.seat`, with or without the `part.` here. */
+  readonly id: string;
+  /** Its words from the id when left out. */
+  readonly name?: string;
+}
+
+const PAINT_WHERE_OPTIONS = knownOptionKeys<PaintWhere>({ bodies: true, replaces: true });
+
+/** The materials a part type's solids name now. */
+function partFinishes({ geometry, model }: PartTypeDefinition): string[] {
+  const solids: readonly object[] = [...geometry, ...(model?.features ?? [])];
+  return [...new Set(solids.flatMap((s) => ("material" in s && typeof s.material === "string" ? [s.material] : [])))];
+}
+
+const PART_MATERIAL_SPEC_OPTIONS = knownOptionKeys<PartMaterialSpec>({ id: true, name: true, ...MATERIAL_SPEC_OPTIONS });
+
+function ownMaterial(spec: PartMaterialSpec, helper: string): PartMaterial {
+  assertKnownOptions(spec, PART_MATERIAL_SPEC_OPTIONS, helper);
+  const word = String(spec.id).replace(/^part\./, "");
+  const read = partMaterialSchema.safeParse({ id: `part.${word}`, name: spec.name ?? word.replaceAll("_", " "), ...materialFields(spec, `${helper} ${word}`) });
+  if (!read.success) throw new ScriptRunError(`${helper} ${word}: ${firstIssue(read.error)}.`);
+  return read.data;
+}
+
+/** A part type by id, by family and type name, or by a placed part's id or mark. */
+function partTypeAt(model: ModelState, ref: string) {
+  const low = ref.trim().toLowerCase();
+  const types = Object.values(model.elements).filter((e): e is Extract<typeof e, { kind: "part_type" }> => e.kind === "part_type");
+  const type =
+    types.find((t) => t.id === ref) ??
+    types.find((t) => t.id.toLowerCase() === low) ??
+    types.find((t) => `${t.definition.familyName} ${t.definition.typeName}`.trim().toLowerCase() === low) ??
+    types.find((t) => t.definition.familyName.trim().toLowerCase() === low);
+  if (type) return type;
+  const placed = Object.values(model.elements).find((e): e is Extract<typeof e, { kind: "part" }> => e.kind === "part" && (e.id === ref || e.mark.trim().toLowerCase() === low));
+  const of = placed && model.elements[placed.typeId];
+  if (of?.kind === "part_type") return of;
+  throw new Error(`Part type "${ref}" was not found in the model.`);
+}
+
+/** How a part moves when a person wears it while walking (`PartBuilder.avatar`). */
+export interface PartAvatarSpec {
+  /** The wearer's eyes above the part's base. Absent: 1650 mm. */
+  readonly eyeHeight?: Length;
+  /** An angle parameter that follows the wearer's look, up positive. */
+  readonly look?: string;
+  /** Colours of the hands the wearer sees in front of them, as materials: `#ffd21f` or one the model has. */
+  readonly hands?: { readonly hand: string; readonly sleeve?: string };
+  /** What it does, by when. Each is one pose held, or several gone through in order and round again. Absent: it glides. */
+  readonly motions?: readonly {
+    /** `still`: always, under the others. `walk`, `crouch`, `air` (a jump or a flight). `use`: over them all while the wearer reaches for something, so name only the arm. */
+    readonly when: AvatarMotionKind;
+    readonly poses: readonly { readonly name?: string; readonly values: Readonly<Record<string, number>> }[];
+    /** One time round, by the clock. */
+    readonly seconds?: number;
+    /** One time round, by the ground covered. */
+    readonly stride?: Length;
+  }[];
+}
+
 export class PartBuilder {
   private readonly typeParams: ParamDef[] = [];
   private readonly instanceParams: ParamDef[] = [];
@@ -1021,7 +1301,12 @@ export class PartBuilder {
   private readonly clearances: NonNullable<PartTypeDefinition["clearances"]> = [];
   private motion: Mechanism | undefined;
   private tableCurves: PartTypeDefinition["curves"];
+  private tableReport: CoolingTableReport | undefined;
   private readonly positions: PartPosition[] = [];
+  private interactions: PartInteraction[] | undefined;
+  private readonly behaviors = new Map<string, PartBehavior>();
+  private readonly materials = new Map<string, PartMaterial>();
+  private readonly rideLines: PartRide[] = [];
   private readonly datumFrames: NonNullable<PartTypeDefinition["datumFrames"]> = [];
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
@@ -1047,6 +1332,107 @@ export class PartBuilder {
   position(spec: Omit<PartPosition, "envelopes"> & { envelopes?: PartPosition["envelopes"] }): this {
     this.positions.push({ ...spec, envelopes: spec.envelopes ?? [] });
     return this;
+  }
+
+  /**
+   * What a person can do with the part while walking through the model: open
+   * it, press it, stand on it. States move the part's joints, so give it a
+   * `mechanism` first. Using a part never edits the model. A part with parked
+   * positions can be used between them without this; `still` stops that.
+   */
+  interaction(spec: PartInteractionSpec): this {
+    const { bounce, clear, grip, ...stored } = spec;
+    const clearMm = clear === undefined ? undefined : mm(clear, "Clear distance");
+    if (clearMm !== undefined && typeof clearMm !== "number") throw new PartBuildError("A clear distance is a fixed length, not a parameter.");
+    const bounceMm = bounce === undefined ? undefined : mm(bounce, "Bounce");
+    if (bounceMm !== undefined && typeof bounceMm !== "number") throw new PartBuildError("A bounce is a fixed height, not a parameter.");
+    (this.interactions ??= []).push({ ...stored, ...(bounceMm !== undefined ? { bounceMm } : {}), ...(clearMm !== undefined ? { clearMm } : {}), ...(grip ? { grip: gripOf(grip) } : {}) });
+    return this;
+  }
+
+  /**
+   * How the part goes along when what it is put on moves in a walk: a hinge
+   * up with its door, a track not. Call it once for each body or drawn
+   * feature that needs saying, and once with no `body` for all the rest.
+   * What nobody says is told from where it sits.
+   */
+  rides(spec: PartRide): this {
+    this.rideLines.push(spec);
+    return this.behavior({ kind: RIDES_BEHAVIOR.kind, bodies: [...this.rideLines] });
+  }
+
+  /**
+   * A person can get on and drive the part while walking through the model:
+   * E gets on and off, W A S D drives, Space brakes, and `controls` move its
+   * joints with other keys. It needs a `mechanism`. Each body meets the
+   * building as a box around it, so give forks or a bucket a body of its own.
+   * One person at a time drives it, and others in the walk see it move.
+   * Driving never edits the model; leaving the walk puts the part back.
+   */
+  drive(spec: PartDriveSpec): this {
+    const { seat, topSpeed, acceleration, controls, grips, ...stored } = spec;
+    const drive: PartDrive = {
+      ...stored,
+      seat: { x: fixedMm(seat.x ?? 0, "Seat x"), y: fixedMm(seat.y ?? 0, "Seat y"), z: fixedMm(seat.z, "Seat height") },
+      ...(seat.body !== undefined ? { seatBody: seat.body } : {}),
+      topSpeedMmPerSec: fixedMm(topSpeed, "Top speed"),
+      accelerationMmPerSec2: fixedMm(acceleration, "Acceleration"),
+      ...(controls ? {
+        controls: controls.map(({ keys, perSecond, ...control }) => ({ ...control, perSecond: fixedMm(perSecond, `${control.name} speed`), ...(keys ? { keys: [...keys] } : {}) })),
+      } : {}),
+      ...(grips ? { grips: { ...(grips.left ? { left: heldGrip(grips.left) } : {}), ...(grips.right ? { right: heldGrip(grips.right) } : {}) } } : {}),
+    };
+    return this.behavior({ kind: DRIVE_BEHAVIOR.kind, ...drive });
+  }
+
+  /** Nobody can use this part while walking, whatever positions it has. */
+  still(): this {
+    this.interactions = [];
+    return this;
+  }
+
+  /**
+   * Lets a person wear the part while walking with others. It faces +x and
+   * stands on its base at its origin. Poses set the part's joints, so give it
+   * a `mechanism` first; without motions it glides. Give features plain
+   * colours (`material: "#ffd21f"`) and it looks the same in every model.
+   */
+  avatar(spec: PartAvatarSpec = {}): this {
+    const { eyeHeight, look, hands, motions } = spec;
+    const avatar: PartAvatar = {
+      ...(eyeHeight !== undefined ? { eyeHeightMm: fixed(eyeHeight, "Eye height") } : {}),
+      ...(look !== undefined ? { look } : {}),
+      ...(hands ? { hands: { ...hands } } : {}),
+      ...(motions ? {
+        motions: motions.map(({ stride, poses, ...motion }) => ({
+          ...motion,
+          poses: poses.map(({ values, ...pose }) => ({ ...pose, values: { ...values } })),
+          ...(stride !== undefined ? { strideMm: fixed(stride, "Stride") } : {}),
+        })),
+      } : {}),
+    };
+    return this.behavior({ kind: AVATAR_BEHAVIOR.kind, ...avatar });
+  }
+
+  /**
+   * What an add-on's `PART_BEHAVIOR_POINT` row lets a part do, as plain data:
+   * its `kind` is `<pack>.<name>`. `drive` and `avatar` are the built-in ones.
+   * One of each kind; saying it again replaces it.
+   */
+  behavior(spec: PartBehavior): this {
+    this.behaviors.set(spec.kind, spec);
+    return this;
+  }
+
+  /**
+   * A material of the part's own, plain or painted. It goes wherever the part
+   * goes: placed, worn, saved to a library or copied to another model. Returns
+   * what a solid takes as its `material`. Saying an id again changes it.
+   */
+  material(spec: PartMaterialSpec): string {
+    const material = ownMaterial(spec, "PartBuilder.material");
+    this.materials.set(material.id, material);
+    return material.id;
   }
 
   /** An upright named datum in this part's frame, not a reference to a mesh face. */
@@ -1169,8 +1555,9 @@ export class PartBuilder {
       const v = ratings[key];
       if (v === undefined) continue;
       const d = def(name);
-      if (typeof v !== "number" || !Number.isFinite(v) || (key === "supplementalHeatKw" ? v < 0 : v <= 0) || (d.max !== undefined && v > d.max)) {
-        throw new PartBuildError(`hvacRatings: ${key} is a positive number${key === "supplementalHeatKw" ? ", or 0 for none" : ""}${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
+      const zero = key === "supplementalHeatKw" || key === "heatingOutdoorAirCfm";
+      if (typeof v !== "number" || !Number.isFinite(v) || (zero ? v < 0 : v <= 0) || (d.max !== undefined && v > d.max)) {
+        throw new PartBuildError(`hvacRatings: ${key} is a positive number${zero ? ", or 0 for none" : ""}${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
       }
       this.#sharedParam(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
     }
@@ -1209,27 +1596,66 @@ export class PartBuilder {
   }
 
   /**
+   * How the unit sets its outdoor airflow, as type parameters the energy model
+   * reads (`thermal.runEnergyPlus` with `ventilation`): fixed, by the occupancy
+   * schedule, from a CO2 sensor in its return air or in rooms, or by
+   * EnergyPlus's indoor air quality procedure.
+   */
+  ventilationControl(data: VentilationControlData): this {
+    assertKnownOptions(data, VENTILATION_CONTROL_OPTIONS, "PartBuilder.ventilationControl");
+    const given = new Map<string, unknown>(Object.entries(data));
+    for (const [key, name] of Object.entries(VENTILATION_CONTROL_PARAMS)) {
+      const value = given.get(key);
+      const def = VENTILATION_CONTROL_PARAM_DEFS.find((d) => d.name === name);
+      if (value === undefined || !def) continue;
+      const max = def.max ?? Number.MAX_VALUE;
+      if (def.kind === "choice" ? !def.choices?.includes(value as string) : typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) {
+        throw new PartBuildError(`ventilationControl: ${key} is ${def.kind === "choice" ? `one of ${(def.choices ?? []).join(", ")}` : `a number from 0 to ${max.toLocaleString("en-US")}`} (got ${describeInvalidValue(value)}).`);
+      }
+      this.#sharedParam(def.name, { kind: def.kind, label: def.label, ...(def.unit ? { unit: def.unit } : {}), ...(def.choices ? { choices: def.choices } : {}), ...(def.max !== undefined ? { max: def.max } : {}), value: value as string | number });
+    }
+    return this;
+  }
+
+  /**
    * The unit's published cooling capacity by compressor stage: total and
    * sensible Btu/h at each airflow, entering wet bulb, entering dry bulb and
-   * outdoor temperature the manufacturer lists. Every combination of the
-   * values listed is required; a missing cell is refused, never filled in.
+   * outdoor temperature the manufacturer lists. Leave out what the maker
+   * leaves blank: a wet bulb above the dry bulb can't happen and is never
+   * asked for. Any other missing combination is refused, unless that table says
+   * `extrapolateMissing: true`: it is then worked out from the published cells
+   * and stays marked as an estimate.
    * `basis: "net"` needs the indoor fan power the table has deducted.
    * A stage's `subcooling` and `hotGasReheat` hold the tables published for
    * the unit's reheat coil, evaporator and reheat coil together; their
-   * sensible may be zero or negative. Each placed unit then takes a
+   * sensible may be zero or negative. One printed at a single entering dry
+   * bulb takes `dryBulbCorrection`, with that dry bulb and the maker's bypass
+   * factor at each airflow. Each placed unit then takes a
    * `dehumidification_setpoint_rh_pct` value: the room humidity that calls for
    * those modes. It has no default.
    * `thermal.compileEpJson` runs the unit's DX coil from the tables, one speed
    * per stage, and `mechanical.selectUnit` checks loads against them.
+   * `coolingTableReport()` says what in them is not the maker's own.
    */
   coolingCapacityTables(spec: CoolingCapacityTableSpec): this {
     assertKnownOptions(spec, COOLING_TABLE_OPTIONS, "PartBuilder.coolingCapacityTables");
     spec.stages.forEach((st) => {
       assertKnownOptions(st, COOLING_STAGE_OPTIONS, "PartBuilder.coolingCapacityTables stage");
-      for (const mode of [st.subcooling, st.hotGasReheat]) if (mode) assertKnownOptions(mode, COOLING_MODE_OPTIONS, "PartBuilder.coolingCapacityTables mode");
+      for (const mode of [st.subcooling, st.hotGasReheat]) {
+        if (mode) assertKnownOptions(mode, COOLING_MODE_OPTIONS, "PartBuilder.coolingCapacityTables mode");
+        if (mode?.dryBulbCorrection) assertKnownOptions(mode.dryBulbCorrection, DRY_BULB_CORRECTION_OPTIONS, "PartBuilder.coolingCapacityTables dryBulbCorrection");
+      }
     });
     const built = buildCoolingCapacityTables(spec);
     if (built.issues.length > 0) throw new PartBuildError(`coolingCapacityTables: ${built.issues.slice(0, 5).join(" ")}`);
+    const def = {
+      curves: built.curves, typeParams: [], instanceParams: [],
+      typeValues: { [COOLING_TABLE_SOURCE_PARAM]: spec.source, ...Object.fromEntries(built.stageAirflowCfm.map((cfm, i) => [coolingStageAirflowParam(i + 1), cfm])) },
+    };
+    const { tables, issues } = readCoolingCapacityTables({ def });
+    if (!tables) throw new PartBuildError(`coolingCapacityTables: ${issues.slice(0, 5).join(" ")}`);
+    const modes = coolingModeTables(tables);
+    this.tableReport = { tables: modes.map(coolingTableCoverage), notes: modes.flatMap(coolingTableNotes) };
     this.tableCurves = built.curves;
     this.param(COOLING_TABLE_SOURCE_PARAM, { kind: "text", label: "Cooling capacity source", value: spec.source.trim() });
     built.stageAirflowCfm.forEach((cfm, i) =>
@@ -1240,6 +1666,18 @@ export class PartBuilder {
       this.instanceParam(DEHUMIDIFICATION_SETPOINT_PARAM, { kind: "number", label: "Dehumidification setpoint, room RH", unit: "%", min: 1, max: 99 });
     }
     return this;
+  }
+
+  /**
+   * How much of each table given to `coolingCapacityTables` is the maker's own:
+   * cells published, cells that can't exist, cells from the maker's dry bulb
+   * correction, and every extrapolated cell by its conditions. `notes` says the
+   * same in words, with airflows that repeat each other. Put it in the result:
+   * `ctx.report("Capacity tables", unit.coolingTableReport().notes)`.
+   */
+  coolingTableReport(): CoolingTableReport {
+    if (!this.tableReport) throw new PartBuildError("coolingTableReport: give the unit its tables with coolingCapacityTables first.");
+    return this.tableReport;
   }
 
   /**
@@ -2017,6 +2455,9 @@ export class PartBuilder {
       ...(this.features.length > 0 || this.motion ? { model: this.motion ? { ...model, ...this.motion, schema: 3 } : model } : {}),
       ...(this.clearances.length > 0 ? { clearances: [...this.clearances] } : {}),
       ...(this.positions.length > 0 ? { positions: [...this.positions] } : {}),
+      ...(this.interactions ? { interactions: [...this.interactions] } : {}),
+      ...(this.behaviors.size > 0 ? { behaviors: [...this.behaviors.values()] } : {}),
+      ...(this.materials.size > 0 ? { materials: [...this.materials.values()] } : {}),
       ...(this.datumFrames.length > 0 ? { datumFrames: [...this.datumFrames] } : {}),
     });
   };
@@ -2109,6 +2550,11 @@ function fixedPoint(frame: ReturnType<typeof planeFrame>, u: number, v: number):
   return [frame.origin[0] + frame.uAxis[0] * u + frame.vAxis[0] * v, frame.origin[1] + frame.uAxis[1] * u + frame.vAxis[1] * v, frame.origin[2] + frame.uAxis[2] * u + frame.vAxis[2] * v];
 }
 
+export type { InteractionGrip } from "@permitzip/bim-kernel";
+export type { TypeChangeImpact, TypeChangeImpactSpec, TypeChangeInstance, TypeChangeValue } from "@permitzip/bim-kernel";
+
+const TYPE_CHANGE_IMPACT_OPTIONS = knownOptionKeys<TypeChangeImpactSpec>({ typeId: true, values: true });
+
 export interface PartTypeReloadSpec {
   readonly typeId: string;
   readonly partId: string;
@@ -2131,6 +2577,32 @@ const UNIT_AIR_PATH_OPTIONS = knownOptionKeys<UnitAirPathSpec>({ fan: true, econ
 
 export const parts = {
   previewParameterDefinitions,
+  /**
+   * How a walker's hand will take hold of a part when they use it from there:
+   * the body it moves with, and the grip in the part's own frame
+   * (millimetres). It is the interaction's own `grip`, or the one worked out
+   * from the shape of the body that moves. Null: nothing it moves can be held.
+   */
+  grip(definition: PartTypeDefinition, spec: PartGripQuery): InteractionGrip | null {
+    assertKnownOptions(spec, PART_GRIP_QUERY, "parts.grip");
+    const all = partInteractions(definition);
+    const interaction = all.find((i) => i.id === spec.interaction);
+    if (!interaction) throw new ScriptRunError(`parts.grip: ${definition.typeName} has no interaction "${spec.interaction}". It has ${all.map((i) => i.id).join(", ") || "none"}.`);
+    const states = interaction.states ?? [];
+    const { level } = interaction;
+    if (spec.turn !== undefined && !level) throw new ScriptRunError(`parts.grip: "${spec.interaction}" goes round its states, so it takes no "turn".`);
+    if (level && spec.from !== undefined && !(typeof spec.from === "number" && spec.from >= level.min && spec.from <= level.max)) throw new ScriptRunError(`parts.grip: "${spec.interaction}" turns from ${level.min} to ${level.max}, so "from" is a number between them.`);
+    // Where a walk finds it: a level is the part's own value before it is the level's start.
+    const from = typeof spec.from === "number" && level ? spec.from : spec.from === undefined ? (level ? useRest({ definition, values: {} }, interaction) : 0) : states.findIndex((s) => s.name === spec.from);
+    if (!level && from < 0) throw new ScriptRunError(`parts.grip: "${spec.interaction}" has no state "${spec.from}". It has ${states.map((s) => s.name).join(", ")}.`);
+    const fixed = (v: Measure | number): number => {
+      const dim = mm(v, "parts.grip: a point's x, y or z");
+      if (typeof dim !== "number") throw new ScriptRunError("parts.grip: a point is three lengths, not parameters.");
+      return dim;
+    };
+    const point = (p: PartGripQuery["eye"]) => [fixed(p[0]), fixed(p[1]), fixed(p[2])] as const;
+    return interactionGrip(definition, useValues(interaction, from), interaction, { at: from, turn: spec.turn === "down" ? -1 : 1, eye: point(spec.eye), ...(spec.facing ? { facing: point(spec.facing) } : {}) });
+  },
   /**
    * A packaged unit's air path for `parts.part(name, { …, assembly })`: outdoor
    * air hood and damper, return air, relief, economizer mixing box, filter, DX
@@ -2187,6 +2659,20 @@ export const parts = {
       return previewPartReloadImpact(model, spec.typeId, spec.partId, replacement.data);
     });
   },
+  /**
+   * Before changing a part type's values: every placed part of the type, with the parameters and
+   * connector flows, voltages and sizes each would read differently, and the parts that
+   * would read the same. Stages nothing.
+   */
+  typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact {
+    assertKnownOptions(spec, TYPE_CHANGE_IMPACT_OPTIONS, "parts.typeChangeImpact");
+    // Every placed part of the type, or the report would understate what the change reaches.
+    const slice = sliceOf(ctx);
+    if (slice && !slice.complete && !sliceHoldsAll(slice, "part")) {
+      throw new ScriptReadError('parts.typeChangeImpact lists every placed part of the type, but this script reads only some parts. Add "part" to reads.kinds (or set reads.all) and run it again.');
+    }
+    return onWorking(ctx, "parts.typeChangeImpact", (model) => previewTypeChangeImpact(model, spec, "parts.typeChangeImpact"));
+  },
   /** Search the starter library across disciplines, keeping literal matches ahead of the word fallback. */
   starterTypes(ctx: ScriptContext, words?: string): readonly LibraryEntry[] {
     const key = words?.trim().toLowerCase();
@@ -2238,26 +2724,7 @@ export const parts = {
   ): { readonly typeId: string } {
     const normalized = primitives.map(normalizePlanSymbolPrimitive);
     const resolved = onWorking(ctx, "parts.setPlanSymbol", (model) => {
-      const low = partTypeRef.trim().toLowerCase();
-      const types = Object.values(model.elements).filter(
-        (e): e is Extract<typeof e, { kind: "part_type" }> => e.kind === "part_type",
-      );
-      let pt =
-        types.find((t) => t.id === partTypeRef) ??
-        types.find((t) => t.id.toLowerCase() === low) ??
-        types.find((t) => `${t.definition.familyName} ${t.definition.typeName}`.trim().toLowerCase() === low) ??
-        types.find((t) => t.definition.familyName.trim().toLowerCase() === low);
-      if (!pt) {
-        const placed = Object.values(model.elements).find(
-          (e): e is Extract<typeof e, { kind: "part" }> =>
-            e.kind === "part" && (e.id === partTypeRef || e.mark.trim().toLowerCase() === low),
-        );
-        if (placed) {
-          const fromPlaced = model.elements[placed.typeId];
-          if (fromPlaced?.kind === "part_type") pt = fromPlaced;
-        }
-      }
-      if (!pt) throw new Error(`Part type "${partTypeRef}" was not found in the model.`);
+      const pt = partTypeAt(model, partTypeRef);
       const nextDef: PartTypeDefinition = {
         ...pt.definition,
         symbol: normalized,
@@ -2273,6 +2740,27 @@ export const parts = {
       types: [{ typeId: resolved.typeId, definition: resolved.definition }],
     });
     return { typeId: resolved.typeId };
+  },
+  /**
+   * Gives a part type or an avatar already in the model a finish of its own:
+   * a colour, a painted logo, a picture, wear. `bodies` and `replaces` choose
+   * the solids; without them all take it. Every placed part of the type and
+   * everyone who wears it shows it, and it is one undo step.
+   */
+  paint(ctx: ScriptContext, partTypeRef: string, spec: PartMaterialSpec, where: PaintWhere = {}): { readonly typeId: string; readonly material: string } {
+    assertKnownOptions(where, PAINT_WHERE_OPTIONS, "parts.paint");
+    const material = ownMaterial(spec, "parts.paint");
+    const { typeId, definition } = onWorking(ctx, "parts.paint", (model) => {
+      const type = partTypeAt(model, partTypeRef);
+      const painted = paintPart(type.definition, material, where);
+      if (!painted) {
+        const bodies = type.definition.model && "bodies" in type.definition.model ? type.definition.model.bodies.map((b) => b.id) : [];
+        throw new Error(`No solid of ${type.id} matches. Its bodies: ${bodies.join(", ") || "none, so leave bodies out"}. Its materials: ${partFinishes(type.definition).join(", ") || "none"}.`);
+      }
+      return { typeId: type.id, definition: painted };
+    });
+    ctx.edit({ type: "save_part_types", label: `Paint ${typeId}`, types: [{ typeId, definition }] });
+    return { typeId, material: material.id };
   },
   /**
    * Mark one connector on a placed part as intentionally open (`"open_as_designed"`, `"capped"`, `"future"`),

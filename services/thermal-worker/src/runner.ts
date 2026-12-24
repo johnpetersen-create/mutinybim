@@ -38,7 +38,7 @@ export interface ThermalWorkerRunOptions {
   readonly supplyAirDeltaTC?: number;
   readonly supplyAirHeatingDeltaTC?: number;
   readonly infiltrationAch?: number;
-  /** Force `--design-day` even when an EPW weather file is provided. */
+  /** True forces `--design-day`, false requires EPW text. Omit to infer from the file. */
   readonly designDayOnly?: boolean;
   /** Per-request timeout override in milliseconds (clamped to `maxTimeoutMs`). */
   readonly timeoutMs?: number;
@@ -419,6 +419,20 @@ export async function runEnergyPlusEpJson(
     };
   }
 
+  const hasEpw = typeof req.epw === "string" && req.epw.trim().length > 0;
+  if (req.options?.designDayOnly === false && !hasEpw) {
+    return {
+      ok: false,
+      status: "failed",
+      engine: "energyplus_native",
+      engineVersion: "unknown",
+      durationMs: elapsed(),
+      warnings: [],
+      code: "invalid_request",
+      error: "A weather-file run needs an EPW file. Supply the weather data or set designDayOnly to true for sizing.",
+    };
+  }
+
   const execFileFn = opts?.execFileFn ?? defaultExecFile;
   const binary = resolveEnergyPlusBin(opts?.energyPlusBin);
   let detectedVersion: string | undefined;
@@ -468,7 +482,6 @@ export async function runEnergyPlusEpJson(
     const inputBytes = Buffer.from(`${JSON.stringify(req.epJson, null, 2)}\n`, "utf8");
     await writeFile(epJsonPath, inputBytes);
 
-    const hasEpw = typeof req.epw === "string" && req.epw.trim().length > 0;
     const epwPath = join(workDir, "in.epw");
     if (hasEpw) {
       await writeFile(epwPath, req.epw!, "utf8");

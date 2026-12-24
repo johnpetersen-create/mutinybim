@@ -3,7 +3,7 @@ import type { KernelErrorCode } from "../model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
+import type { BimElement, ConnectorEnd, ElementId, ElementTypeSize, ModelSettings, ParamValue, Vec2 } from "../types";
 import type { RunPoint } from "../routing/types";
 import type { ObjectClass } from "./types";
 import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindMoveObstacleFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
@@ -209,6 +209,11 @@ export interface ElementKindItem {
   readonly sectionGraphics?: KindSectionGraphicsFace;
   /** True for vertical-circulation / multi-story kinds that span from their base level to an upper level (`topLevelId` or the next level above) and should appear on that upper level's floor plan. */
   readonly spansLevels?: boolean;
+  /**
+   * True for what stands over the floor when it is above the cut (a roof, trim): a plan leaves a record out when its whole body stands above the plan's cut
+   * plane, and a ceiling plan leaves out what is overhead (`planCutLeavesOut`). Needs `solid`. Absent: only the view range decides.
+   */
+  readonly hiddenAboveCut?: boolean;
   /** Contract 1.11.0: its body for sections, 3D views and plan hiding (registry/kind-row-faces.ts). */
   readonly solid?: KindSolidFace;
   /** Contract 1.15.0: additional physical parts shown in 3D but not part of the interchange body,
@@ -230,6 +235,13 @@ export interface ElementKindItem {
   ifcPredefinedType?(el: BimElement, cls: ObjectClass): { readonly entity: string; readonly predefinedType: string } | null;
   /** Contract 1.11.0: how `create_element` draws one record (registry/kind-row-faces.ts). Absent: it isn't drawn by command. */
   readonly create?: KindCreateFace;
+  /**
+   * Opts the kind into `set_element_type`: the record with a new type's drawn
+   * size applied (a roof takes the type's thickness). The command writes the
+   * type link itself; clearing a type keeps the current size. Absent: the
+   * kind's records take a type only when they are made.
+   */
+  applyTypeSize?(el: BimElement, size: ElementTypeSize): BimElement;
   /** Contract 1.11.0: the view category its records draw under (Visibility/Graphics, line looks). Absent: none. */
   readonly viewCategory?: ViewCategory;
   /** Contract 1.11.0: the one-sheet schedule lists its records (mark, type, headline value), in stored order or by mark. Absent: not listed. */

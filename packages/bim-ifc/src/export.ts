@@ -78,6 +78,9 @@ import {
   siteMapConversion,
   siteOf,
   roomsOfSpace,
+  occupancyApprovalLabel,
+  occupancyOf,
+  OCCUPANTS_BASIS_SOURCE_LABELS,
   spaceAreaM2,
   spaceOutlines,
   specOfSize,
@@ -112,6 +115,7 @@ import {
   keptSetsOf,
   roomBody,
   roomFloorPlacement,
+  wholePlates,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
@@ -125,7 +129,7 @@ import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
-import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
+import { ownAttributes, predefinedTypes, statedEnumMembers, turnedOperation, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
@@ -338,6 +342,17 @@ const PIPE_LOADS: Readonly<Record<string, { readonly set: string; readonly quant
  * names no primary quantity. Reading the primary quantity prevents a system like `domestic_hot_water_return` (whose
  * routing rules say `GPM` for loop sizing while load points sum `wsfu_hot` into `el.flow`) from exporting WSFU as GPM.
  */
+/**
+ * A pipe's or a pipe connector's number in the unit its system counts it in, as the property `PIPE_LOADS` names, with
+ * any conversion through bim-units (a gas load in MBH is written in watts). Null for a flow in gallons per minute (a
+ * `VolumetricFlowRate` instead) and for a system that says no unit.
+ */
+function pipeLoadProperty(unit: ServiceFlowUnit, value: number): { readonly set: string; readonly quantity: boolean; readonly prop: PropertyInput & { readonly kind: "number" } } | null {
+  const load = Object.hasOwn(PIPE_LOADS, unit) ? PIPE_LOADS[unit] : undefined;
+  if (!load) return null;
+  return { set: load.set, quantity: load.quantity, prop: { kind: "number", name: load.name, value: load.as ? fromSI(toSI(value, load.unit), load.as) : value, unit: load.as ?? load.unit } };
+}
+
 function pipeFlowUnitOf(systemKind: string | undefined, services: ServiceRegistry): ServiceFlowUnit {
   if (!systemKind) return "";
   const row = services.byId.get(systemKind);
@@ -414,7 +429,7 @@ interface PortFacts {
   readonly width?: number;
   readonly height?: number;
   readonly diameter?: number;
-  /** CFM at a duct port, GPM at a pipe port. */
+  /** CFM at a duct port, GPM at a pipe port (a pipe connector on a system that counts gallons per minute only). */
   readonly flow?: number;
   readonly voltage?: number;
   /** Electrical only: the breaker poles a load connector takes (1, 2 or 3). */
@@ -450,13 +465,14 @@ const USER_DEFINED_ATTRIBUTE: Readonly<Record<StatedEnumAttribute, string>> = { 
  * A stored door operation or window partitioning as the schema takes it: the
  * enumeration's own member when it has one (in any casing), else USERDEFINED
  * with the stored words beside it. Null when nothing is stated (blank, or not
- * text). Nothing a model stores here can stop the export.
+ * text). Nothing a model stores here can stop the export. `turned`: as the
+ * door reads from its other side, for one written turned round in its wall.
  */
-function statedEnum(attribute: StatedEnumAttribute, raw: unknown): Readonly<Record<string, StepValue>> | null {
+function statedEnum(attribute: StatedEnumAttribute, raw: unknown, turned = false): Readonly<Record<string, StepValue>> | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;
   const stated = raw.trim();
   const member = stated.toUpperCase();
-  if (statedEnumMembers(attribute).has(member)) return { [attribute]: en(member) };
+  if (statedEnumMembers(attribute).has(member)) return { [attribute]: en(turned ? turnedOperation(member) : member) };
   return { [attribute]: en("USERDEFINED"), [USER_DEFINED_ATTRIBUTE[attribute]]: str255(stated) };
 }
 
@@ -928,6 +944,21 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
 
   const pocketKey = "architecture.door_pocket";
   const activePocket = (el: BimElement) => homes.activeFlag(pocketKey, key => elementTypeValue(els, el, key));
+  const word = (el: BimElement, key: string) => {
+    const v = elementTypeValue(els, el, key);
+    return typeof v === "string" ? v.trim().toUpperCase() : "";
+  };
+  /** The side of its wall a door opens to as its swing direction and handing give it, before its own host side. */
+  const statedDoorSide = (el: BimElement): 1 | -1 => {
+    const swing = word(el, "architecture.door_swing");
+    if (swing === "OUTWARD" || swing === "INWARD") return swing === "OUTWARD" ? -1 : 1;
+    return ["LHR", "RHR"].includes(word(el, "architecture.door_handing")) ? -1 : 1;
+  };
+  /** The side of its wall a door opens to, as the plan draws it: 1 is the wall's left. */
+  const doorSide = (el: BimElement): 1 | -1 => {
+    const side = elementTypeValue(els, el, "host.side");
+    return side === 1 || side === -1 ? side : statedDoorSide(el);
+  };
   const parameterValues = (bag: PropertyBag, values: Readonly<Record<string, ParamValue>>, fallbackSet?: string, entity?: string) => {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
@@ -1005,13 +1036,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         parameterValues(bag, { ...values, [pocketKey]: activePocket(element) }, undefined, entity);
       } else if (values) parameterValues(bag, values, undefined, entity);
     }
-    // An explicit host side overrides handing and swing. It has no registered IFC
-    // home of its own, so preserve the divided leaf's face via the native swing field.
-    if (element?.kind === "opening" && element.openingType === "door"
-      && elementTypeValue(els, element, "architecture.glazed_leaf") === true
-      && elementTypeValue(els, element, "architecture.glazing_dividers") !== undefined) {
-      const side = elementTypeValue(els, element, "host.side");
-      if (side === 1 || side === -1) parameterValues(bag, { "architecture.door_swing": side === 1 ? "INWARD" : "OUTWARD" });
+    // A door's own host side overrides its swing direction and handing, and has no property of its own. Where they
+    // would give the other side, the swing direction written says the side it is on, as its placement does.
+    if (element?.kind === "opening" && element.openingType === "door" && doorSide(element) !== statedDoorSide(element)) {
+      parameterValues(bag, { "architecture.door_swing": doorSide(element) === 1 ? "INWARD" : "OUTWARD" });
     }
     // The sets the file gave an imported element, where the model writes no value of the same set and name. Its
     // quantity sets, and the sizes in its property sets, only while it is as it landed with the same openings in it:
@@ -1158,6 +1186,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (area !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "NetFloorArea", value: area, unit: "m2" });
     if (height) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "Height", value: height, unit: "mm" });
     if (sp.occupants !== undefined) bag.set("Pset_SpaceOccupancyRequirements", { kind: "number", name: "OccupancyNumber", value: sp.occupants, unit: "ea" });
+    // A justified count carries its reason, the table's count and the approval beside it.
+    const occupancy = sp.occupantsBasis ? occupancyOf(els, sp.id) : null;
+    if (occupancy?.basis) {
+      const { basis, tablePeople } = occupancy;
+      if (tablePeople !== null) bag.set("MutinyBIM_Space", { kind: "number", name: "TableOccupancyNumber", value: tablePeople, unit: "ea" });
+      const words = { OccupancyBasis: OCCUPANTS_BASIS_SOURCE_LABELS[basis.source], OccupancyJustification: basis.justification, OccupancyReference: basis.reference, OccupancyApproval: occupancyApprovalLabel(occupancy) };
+      for (const [name, value] of Object.entries(words)) if (value) bag.set("MutinyBIM_Space", { kind: "text", name, value });
+    }
     if (sp.use?.name) bag.set("Pset_SpaceOccupancyRequirements", { kind: "text", name: "OccupancyType", value: sp.use.name });
     if (sp.use) bag.set("MutinyBIM_Space", { kind: "text", name: "Use", value: `${sp.use.libraryId}/${sp.use.useId}` });
     bag.set("MutinyBIM_Space", { kind: "text", name: "Origin", value: sp.origin.kind });
@@ -1288,6 +1324,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   };
 
   const grids: GridLine[] = [];
+  /** The operation each door is written with, for the type it is written under; by its id. */
+  const doorOperations = new Map<string, Readonly<Record<string, StepValue>>>();
   /** The hole each hosted record cuts through its host, as a box in that record's own frame; by its id. */
   const voidBoxes = new Map<string, { readonly min: Vec3; readonly max: Vec3 }>();
   /** Openings nothing fills, written as the opening element itself (its hole), by id. */
@@ -1551,7 +1589,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const frameZ = (levelId: string | null): number => (levelId ? (levelElevations.get(levelId) ?? 0) : 0);
       const wallBase = hostEl ? wallBaseAtMm(hostEl, el.offset) : 0;
       const hostBase = hostEl ? wallBase + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
-      const angle = line ? (Math.atan2(line.end.y - line.start.y, line.end.x - line.start.x) * 180) / Math.PI : 0;
+      // IFC draws a door opening toward its own +y axis, so one that opens to the wall's right is turned to face that way.
+      const turned = el.openingType === "door" && doorSide(el) === -1;
+      // Said for our own reader: a file from before doors were turned places every door along its wall, whichever way it opens.
+      if (el.openingType === "door") bag.set("MutinyBIM_Placement", { kind: "text", name: "OpensToward", value: "+Y" });
+      const angle = (line ? (Math.atan2(line.end.y - line.start.y, line.end.x - line.start.x) * 180) / Math.PI : 0) + (turned ? 180 : 0);
       const depth = line?.widthMm ?? 0;
       const offset = openingFillOffsetMm(el);
       const across = offset ?? 0;
@@ -1561,9 +1603,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: hostBase + sill }, angle));
       // The hole it cuts: the void's own width and height, through the host's thickness, measured from this placement.
       if (v && depth > 0) {
-        const along = v.profile.map((q) => q.x - el.offset);
+        const way = turned ? -1 : 1;
+        const along = v.profile.map((q) => (q.x - el.offset) * way);
         const up = v.profile.map((q) => q.y - sill);
-        voidBoxes.set(el.id, { min: { x: Math.min(...along), y: -depth / 2 - across, z: Math.min(...up) }, max: { x: Math.max(...along), y: depth / 2 - across, z: Math.max(...up) } });
+        voidBoxes.set(el.id, { min: { x: Math.min(...along), y: -depth / 2 - across * way, z: Math.min(...up) }, max: { x: Math.max(...along), y: depth / 2 - across * way, z: Math.max(...up) } });
       }
       // An opening no class takes is a proxy, which the schema asks to be named: its kind in words ("Cased opening").
       const mark = el.mark.trim() || null;
@@ -1579,35 +1622,32 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       } else {
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
-        // A pocket door goes out with the frame and closed leaf the model draws.
-        if (el.openingType === "door" && activePocket(el)) {
+        // A pocket door, or a door the model draws with glass, goes out as the parts drawn, whatever its operation.
+        if (el.openingType === "door") {
           const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
-          if (parts) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
-        } else if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
-          const operation = elementTypeValue(els, el, "architecture.door_operation");
-          // Blank operations fall back to the handing or default swing in Architecture.
-          if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
-            const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
-            if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
+          if (parts && (activePocket(el) || parts.some(p => p.look === "glazing"))) {
+            body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
         }
         body ??= geo.box({ x: -el.width / 2, y: -fillDepth / 2, z: 0 }, { x: el.width / 2, y: fillDepth / 2, z: el.height });
       }
       const resolveIfcDoorOp = (): Readonly<Record<string, StepValue>> => {
-        const stated = statedEnum("OperationType", elementTypeValue(els, el, "architecture.door_operation"));
+        const stated = statedEnum("OperationType", elementTypeValue(els, el, "architecture.door_operation"), turned);
         if (stated) return stated;
-        const hand = elementTypeValue(els, el, "architecture.door_handing");
-        const h = typeof hand === "string" ? hand.trim().toUpperCase() : "";
-        if (h === "RH" || h === "RHR") return { OperationType: en("SINGLE_SWING_RIGHT") };
-        if (h === "LH" || h === "LHR") return { OperationType: en("SINGLE_SWING_LEFT") };
+        const hinge = (left: boolean) => ({ OperationType: en(left !== turned ? "SINGLE_SWING_LEFT" : "SINGLE_SWING_RIGHT") });
+        const h = word(el, "architecture.door_handing");
+        if (h === "RH" || h === "RHR") return hinge(false);
+        if (h === "LH" || h === "LHR") return hinge(true);
         // The imported GlobalId identifies a door whose operation the source didn't provide in a form we can keep.
         // Don't turn that into a specific swing on re-export. Keep the existing default for newly drawn doors.
-        return { OperationType: en(importedGlobalId(el) ? "NOTDEFINED" : "SINGLE_SWING_LEFT") };
+        return importedGlobalId(el) ? { OperationType: en("NOTDEFINED") } : hinge(true);
       };
+      const operation = el.openingType === "door" ? resolveIfcDoorOp() : {};
+      if (el.openingType === "door") doorOperations.set(el.id, operation);
       const extraOpening: Record<string, number | StepValue> = {
         OverallWidth: el.width,
         OverallHeight: el.height,
-        ...(el.openingType === "door" ? resolveIfcDoorOp() : {}),
+        ...operation,
         ...(el.openingType === "window" ? statedEnum("PartitioningType", elementTypeValue(els, el, "architecture.window_partitioning")) : {}),
       };
       product = writeElement(el, cls, openingName, mark, placement, body, extraOpening);
@@ -1659,8 +1699,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       if (el.domain === "pipe" && el.flow > 0) {
         const sk = system?.kind === "mep_system" ? system.systemKind : undefined;
         const unit = pipeFlowUnitOf(sk, services);
-        const load = Object.hasOwn(PIPE_LOADS, unit) ? PIPE_LOADS[unit] : undefined;
-        if (load) bag[load.quantity ? "quantity" : "set"](load.set, { kind: "number", name: load.name, value: load.as ? fromSI(toSI(el.flow, load.unit), load.as) : el.flow, unit: load.as ?? load.unit });
+        const load = pipeLoadProperty(unit, el.flow);
+        if (load) bag[load.quantity ? "quantity" : "set"](load.set, load.prop);
         else if (unit !== "GPM") {
           const rules = serviceRoutingRules(sk ?? "", services);
           warn(`${el.id}: it carries ${Math.round(el.flow * 100) / 100}, but its system (${rules.label}) doesn't say in what unit, so that number isn't in the file. To send it, put the pipe on a system whose kind counts its flow, then export again.`);
@@ -1872,7 +1912,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             }
             body = geo.mesh(shifted, shape.indices, false);
           } else if (shape) {
-            const blocks = shape.form === "prisms" ? shape.blocks : [shape];
+            // A body divided round its openings (a roof) is written as its whole plates, the openings as holes in their profiles.
+            const blocks = shape.form !== "prisms" ? [shape] : shape.divided ? wholePlates(shape.blocks) : shape.blocks;
             body = geo.blocks(blocks.map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
             // One flat body (a flat roof): its layers are built down from its top face.
             const [first] = blocks;
@@ -1956,11 +1997,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const tb = new PropertyBag();
       parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type", cls.typeEntity ?? undefined);
       // A door type has no partitioning attribute and a window type no operation, so the one that doesn't apply is never written.
+      const typeOperation = statedEnum("OperationType", elementType.values?.["architecture.door_operation"]);
       const extraEnums: Record<string, StepValue> = {
-        ...statedEnum("OperationType", elementType.values?.["architecture.door_operation"]),
+        ...typeOperation,
         ...statedEnum("PartitioningType", elementType.values?.["architecture.window_partitioning"]),
       };
-      writeType(`etype:${elementType.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
+      // A door's operation is its type's where the type states one, so a door hinged the other way (its own operation,
+      // or the same one seen from the other side of the wall) goes under its own copy of the type that says so.
+      const own = doorOperations.get(el.id);
+      const other = own && typeOperation && JSON.stringify(own) !== JSON.stringify(typeOperation);
+      if (other) Object.assign(extraEnums, { UserDefinedOperationType: $ }, own);
+      writeType(`etype:${elementType.id}|${cls.entity}${other ? `|${JSON.stringify(own)}` : ""}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
     }
     organizationSets(bag, el);
     // The subclass it is, so a reader can tell it from its parent where they share an IFC entity and predefined type
@@ -2443,8 +2490,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const [dx, dy, dz] = mountPoint(el.mount, c.direction);
         const across = def?.widthAxis ? mountPoint(el.mount, def.widthAxis) : null;
         const placement = host.placement ? geo.placement(host.placement, geo.facing({ x, y, z }, { x: dx, y: dy, z: dz }, across ? { x: across[0], y: across[1], z: across[2] } : undefined)) : null;
-        const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow: c.flow, voltage: c.voltage, poles: c.poles } : { diameter: c.diameter, flow: c.flow, voltage: c.voltage, poles: c.poles };
+        // A pipe connector's flow counts in its system's unit, as a pipe's on that system does (#1315): only gallons per
+        // minute is a flow rate. Fixture units and a gas load go on the port in the property a pipe carries them in.
+        const pipeUnit = c.domain === "pipe" && c.flow !== undefined && c.flow > 0 ? pipeFlowUnitOf(c.systemKind, services) : null;
+        const flow = pipeUnit === null || pipeUnit === "GPM" ? c.flow : undefined;
+        const facts: PortFacts = c.shape === "rect" ? { width: c.width, height: c.height, flow, voltage: c.voltage, poles: c.poles } : { diameter: c.diameter, flow, voltage: c.voltage, poles: c.poles };
         const port = writePort(el.id, c.id, c.label, def?.flowDirection, c.domain, c.systemKind, placement, facts);
+        if (port && pipeUnit !== null && pipeUnit !== "GPM" && c.flow !== undefined) {
+          const load = pipeLoadProperty(pipeUnit, c.flow);
+          if (load) sharePortSet(port, load.set, [load.prop]);
+          else warn(`${el.id}: its ${c.label} connector carries ${Math.round(c.flow * 100) / 100}, but its system (${serviceRoutingRules(c.systemKind, services).label}) doesn't say in what unit, so that number isn't in the file. To send it, put the connector on a system whose kind counts its flow, then export again.`);
+        }
         // Keep the standard single Voltage. Discrete nameplate ratings belong only to this port,
         // never the shared cable set reused by other connectors with the same voltage and poles.
         if (!port) continue;

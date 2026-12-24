@@ -51,7 +51,7 @@ import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./ki
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
@@ -608,7 +608,7 @@ export type IndirectWasteReview = {
 });
 
 export interface ProposeCleanoutsSpec {
-  /** Specific drainage segment ids to inspect (defaults to horizontal drain segments of `system` or the model). */
+  /** Specific drainage segment ids to inspect. Omit for horizontal drains of `system` or the model. An empty list is refused. */
   readonly segments?: readonly string[];
   /** Optional drainage system id or name (used when `segments` is omitted). */
   readonly system?: string;
@@ -1542,6 +1542,8 @@ export const plumbing = {
   ): PlumbingSizeSystemResult {
     const spec: PlumbingSizeSystemSpec = typeof specOrSystem === "string" ? { system: specOrSystem, ...(opts ?? {}) } : specOrSystem;
     const sys = onWorking(ctx, "plumbing.sizeSystem", (m) => resolvePipeSystem(m, spec.system));
+    // The calc itself refuses a read that leaves out kinds; this also catches a run on one level or zone.
+    if (sliceOf(ctx)?.areaOnly) requireWholeRuns(ctx, "plumbing.sizeSystem", onWorking(ctx, "plumbing.sizeSystem", (m) => elementsOfKind(m.elements, "run_segment").filter((s) => s.systemId === sys.id).map((s) => s.id)));
     const isGas = sys.systemKind === "natural_gas" || serviceOf(sys.systemKind) === "gas";
     const calcId = isGas ? ("plumbing.gas_system" as const) : ("plumbing.size_system" as const);
 
@@ -1918,7 +1920,13 @@ export const plumbing = {
     projectCodeSettings(ctx, "plumbing.proposeCleanouts");
     const { segmentIds, units } = onWorking(ctx, "plumbing.proposeCleanouts", (m) => {
       const units = unitSystemOf(m);
-      if (spec.segments && spec.segments.length > 0) return { segmentIds: [...spec.segments], units };
+      if (spec.segments !== undefined) {
+        const ids = spec.segments;
+        if (!Array.isArray(ids) || ids.length === 0) {
+          throw new ScriptRunError("plumbing.proposeCleanouts needs segments to be a non-empty list. Omit segments to check the named system or all eligible drains.");
+        }
+        return { segmentIds: [...spec.segments], units };
+      }
       const sysId = spec.system ? resolvePipeSystem(m, spec.system).id : null;
       const horizontalDrains = elementsOfKind(m.elements, "run_segment")
         .filter((s) => {
@@ -2851,7 +2859,7 @@ export const plumbing = {
    * Required plumbing fixtures from an occupant load, against the fixture table the person supplies, compared with
    * the fixtures modelled (idea 52). The kit ships no code table: `table` carries its rows and where they come from,
    * and the result repeats that source. A group no connection type is mapped to is unknown, never zero; a load that
-   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`. Needs a licensed reviewer before it is relied on.
+   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`.
    */
   requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult {
     return onCompleteWorking(ctx, "plumbing.requiredFixtures", (m) => {

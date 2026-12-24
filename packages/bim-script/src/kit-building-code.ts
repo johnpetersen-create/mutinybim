@@ -39,7 +39,7 @@ export interface BuildingCodeReport {
   readonly note: string;
 }
 
-const NOTE = "Geometry checks against the limits in force. Not a code review: limits and methods need licensed review, and only what is modelled is measured.";
+const NOTE = "Geometry checks against the limits in force. Not a code review: check limits and methods against the adopted code. Only what is modelled is measured.";
 
 /**
  * Run the building-code checks on a whole model with the parameters its

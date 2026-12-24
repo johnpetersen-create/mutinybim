@@ -95,6 +95,7 @@ from `@permitzip/bim-pack`. The most used ones:
 | `library.space_use` / `library.space_use_rate_value` | `SPACE_USE_POINT` / `SPACE_USE_RATE_VALUE_POINT` | Space uses and per-use rates (a live load on the office use). |
 | `kernel.library_rows` | `LIBRARY_ROWS_POINT` | Built-in library items as JSON rows (fields, formulas, schedule templates, tag types, lookup tables, design limits). |
 | `kernel.symbol`, `kernel.view_graphics`, `kernel.diagram_layout` | | How things draw on plans and diagrams. |
+| `kernel.chart_source`, `kernel.chart_space` | `CHART_SOURCE_POINT`, `CHART_SPACE_POINT` | Rows a chart can draw, and axis systems to draw them on. See [Charts](CHARTS.md). |
 | `kernel.ifc_import_rule`, `kernel.ifc_relation` | | How your classes come in from, and go out to, IFC. |
 
 There are many more (fitting families, pipe products, connector end types,

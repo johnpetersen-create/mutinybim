@@ -8,9 +8,7 @@ import { promisify } from "node:util";
 import { DEFAULT_SETTINGS, asElementId, asRevision, referenceSurfaceContacts, type ViewElement } from "@permitzip/bim-kernel";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { hostedPlans, scriptPlans } from "../src/ifc-plan-backgrounds";
-import { OccurrenceFaces } from "../src/ifc-faces";
-import { Elevations } from "../src/ifc-elevations";
-import { fragmentReader, hostedSurfaces } from "../src/ifc-surfaces";
+import { Elevations, OccurrenceFaces, fragmentReader, hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 
 const allow = async () => true;
 function fixture(id: string): IfcReference {

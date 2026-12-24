@@ -26,8 +26,9 @@
  */
 
 import { PanButtonGuard, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
-import { wheelMagnification, wheelTravelPx } from '@permitzip/bim-viewer-3d/wheel-zoom'
+import { wheelMagnification, wheelTravelPx, wheelSource, WheelSourceTracker, type WheelLike, type WheelSource } from '@permitzip/bim-viewer-3d/wheel-zoom'
 import { GestureArbiter, type PointerCamera } from './gesture-arbiter'
+import { typingInField } from './typing-in-field'
 
 /** + and − zoom by this much, about the middle of the view. */
 export const KEY_ZOOM_STEP = 1.25
@@ -52,50 +53,10 @@ export interface FlatNavOptions {
 
 export type WheelIntent = { readonly kind: 'zoom'; readonly factor: number } | { readonly kind: 'pan'; readonly dx: number; readonly dy: number }
 
-export type WheelSource = 'mouse' | 'trackpad'
+export { wheelSource, WheelSourceTracker, MOUSE_NOTCH_MIN_PX, WHEEL_STREAM_GAP_MS, type WheelLike, type WheelSource } from '@permitzip/bim-viewer-3d/wheel-zoom'
 
 /** What a plain (no Ctrl, no Shift) notched mouse wheel does on a flat view. The one place to flip it. */
 export const MOUSE_WHEEL_ACTION: 'zoom' | 'pan' = 'zoom'
-
-/** A mouse notch reports at least this much travel in pixel mode; a trackpad's stream reports small steps. */
-export const MOUSE_NOTCH_MIN_PX = 50
-/** Wheel events closer together than this are one gesture: it keeps the source its first event had. */
-export const WHEEL_STREAM_GAP_MS = 150
-
-export interface WheelLike {
-  readonly deltaX: number
-  readonly deltaY: number
-  readonly deltaMode: number
-  readonly ctrlKey: boolean
-  readonly shiftKey: boolean
-  /** Chrome and Safari's legacy field: whole multiples of 120 per mouse notch, −3 × deltaY on a trackpad. */
-  readonly wheelDeltaY?: number
-}
-
-/**
- * Mouse wheel or trackpad, from one event: line or page deltas are a notched
- * wheel; a sideways delta is two fingers; the legacy delta is a whole number
- * of 120-steps only for a notch; otherwise a large whole pixel step with no
- * sideways part is a notch and anything smaller is a trackpad.
- */
-export function wheelSource(e: WheelLike): WheelSource {
-  if (e.deltaMode !== 0) return 'mouse'
-  if (e.deltaX !== 0) return 'trackpad'
-  const legacy = e.wheelDeltaY
-  if (typeof legacy === 'number' && legacy !== 0) return legacy % 120 === 0 ? 'mouse' : 'trackpad'
-  return Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= MOUSE_NOTCH_MIN_PX ? 'mouse' : 'trackpad'
-}
-
-/** Keeps a gesture's source steady across its events (a trackpad swipe can send one 120-sized step mid-stream). */
-export class WheelSourceTracker {
-  private last: { readonly source: WheelSource; readonly at: number } | null = null
-
-  classify(e: WheelLike, at: number): WheelSource {
-    const source = this.last && at - this.last.at < WHEEL_STREAM_GAP_MS ? this.last.source : wheelSource(e)
-    this.last = { source, at }
-    return source
-  }
-}
 
 /**
  * What one wheel event does in a flat view: a pinch (Ctrl) zooms; Shift pans
@@ -117,10 +78,6 @@ export function wheelIntent(e: WheelLike, source: WheelSource = wheelSource(e)):
 
 /** Fired (bubbling) from a flat view the first time it sees a trackpad swipe or pinch, for the one-time hint. */
 export const TRACKPAD_GESTURE_EVENT = 'mutinybim:trackpad-gesture'
-
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-}
 
 /** Safari's trackpad pinch: non-standard gesture events with a running `scale`. */
 interface GestureLike extends Event {

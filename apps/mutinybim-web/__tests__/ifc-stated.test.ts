@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import type { ItemData } from "@thatopen/fragments";
-import { readStated, statesSiThermalUnit, type ReadItems } from "../src/ifc-stated";
+import { readStated, statesSiThermalUnit, type ReadItems } from "@permitzip/bim-mcp/linked-ifc";
 
 /** A tiny item store that answers like Fragments' getItemsData and records which ids each ask opened with which relations. */
 function store(items: Record<number, ItemData>) {

@@ -163,6 +163,11 @@ export interface MaterialLayer {
   readonly materialId: string;
   readonly thicknessMm: number;
   readonly function?: MaterialLayerFunction;
+  /**
+   * Contract 1.23.0. True: framing members with open or insulated space between them, so a post, a pipe or a box can
+   * stand in this layer. False: solid, whatever its material. Absent: see `isStudSpaceLayer`.
+   */
+  readonly studSpace?: boolean;
 }
 
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */
@@ -757,6 +762,13 @@ export interface ModelState {
   readonly elements: Readonly<Record<string, BimElement>>;
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
+  /**
+   * Run segments whose saved flow an edit must keep, because this copy was not
+   * given everything on their systems (a script's partial read): a flow worked
+   * out from what is here would be too low. Set on a working copy only, never
+   * saved or sent. Absent: the copy holds the whole model.
+   */
+  readonly storedFlows?: ReadonlySet<string>;
 }
 
 export interface ModelSettings {

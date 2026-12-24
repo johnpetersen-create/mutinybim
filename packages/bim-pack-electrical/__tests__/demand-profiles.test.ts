@@ -324,7 +324,7 @@ describe("profile selection across direct and script callers", () => {
     const ask = (id: string) => ELECTRICAL_SCRIPT_READS.find((entry) => entry.id === id)!.run(b.head, { ...optional, panel: "MP", facts: { floor_area: 100 } });
     const basis = { demandVa: 25_960, continuousVa: 6_240, sizingVa: 25_960 };
     expect(ask("electrical.loads")).toMatchObject({ demand: basis });
-    // Preserve the two existing paths pending licensed review. The feeder uses 125% of the continuous share.
+    // Preserve the two existing paths. The feeder uses 125% of the continuous share.
     expect(ask("electrical.feeder_proposal")).toMatchObject({
       entry: { ratingA: 125 },
       loadBasis: { ...basis, feederSizingVa: expect.closeTo(27_520, 6), notes: expect.arrayContaining([expect.stringContaining("not yet checked")]) },

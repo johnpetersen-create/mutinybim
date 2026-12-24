@@ -13,7 +13,7 @@ import {
   type Changeset,
   type ElementId,
   type MergeIntoBase,
-  type MergeResolution,
+  type MergeIntoResolutionInput,
   type ModelSettings,
   type ModelState,
 } from "@permitzip/bim-kernel";
@@ -56,7 +56,7 @@ export interface ComputeBranchMergeIntoInput {
   readonly ancestorRevision: number;
   readonly sourceLine: BranchLine;
   readonly targetLine: BranchLine;
-  readonly resolutions?: readonly MergeResolution[];
+  readonly resolutions?: readonly MergeIntoResolutionInput[];
 }
 
 export interface ComputedBranchMergeInto {

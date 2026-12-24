@@ -489,6 +489,43 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect(Object.keys(values("sp-201")!).filter((k) => /people_activity|light_mounting/.test(k))).toEqual([]);
   });
 
+  it.each([15, undefined])("checks each room's retained lighting shares before drawing a return plenum (retry with %p)", async (pct) => {
+    const model = createShowcaseDemoModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        ctx.label("Return plenum lighting");
+        ctx.note({ publicNote: "Check the lighting shares before changing either ceiling." });
+        mechanical.setSpaceThermalLoads(ctx, { spaceId: "sp-102", lights: { radiantPct: 65, visiblePct: 20, toReturnPct: 5 } });
+        const point = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+        const spec = {
+          rooms: ["sp-101", "sp-102"],
+          outline: [point(0, 0), point(18, 0), point(18, 28), point(0, 28)],
+          ceilingHeight: units.ft(8), depth: units.ft(1),
+        };
+        const rooms = () => spec.rooms.map(id => ctx.model.get(id));
+        const before = { levels: ctx.model.levels(), rooms: rooms(), spaces: ctx.model.ofKind("space").length };
+        expect(() => thermal.returnPlenum(ctx, { ...spec, number: "Rejected", lightingToReturnPct: 30 })).toThrow(/sp-102.*100%/);
+        expect(ctx.model.levels()).toEqual(before.levels);
+        expect(rooms()).toEqual(before.rooms);
+        expect(ctx.model.ofKind("space")).toHaveLength(before.spaces);
+        thermal.returnPlenum(ctx, { ...spec, number: "PL-1", lightingToReturnPct: pct });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], WAVE3_SCRIPT_FEATURES), values: {}, scriptHash: "plenum-lighting" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const after = applyCommands(model, out.batches);
+    const room = after.elements[asElementId("sp-102")];
+    expect(room?.kind === "space" && room.values).toMatchObject({
+      "mechanical.lighting_radiant_pct": 65,
+      "mechanical.lighting_visible_pct": 20,
+      "mechanical.lighting_to_return_pct": pct ?? 5,
+    });
+  });
+
   it("compares pure-model ScenarioOverlay alternatives synchronously and applies the winner undoably via ctx.edit", async () => {
     const model = buildWave3TestModel();
     const glazingUpgrade: ScenarioOverlay = {

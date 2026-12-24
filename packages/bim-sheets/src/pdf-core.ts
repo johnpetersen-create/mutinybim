@@ -29,6 +29,7 @@ import {
   type PDFFont,
 } from "pdf-lib";
 import {
+  baselineDropMm,
   PDF_URI_LIMIT,
   MARKUP_LABEL_COLOR,
   MARKUP_LABEL_FRAME_MM,
@@ -322,6 +323,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   }
 
   const drawStroke = (p: Extract<SheetScene["primitives"][number], { kind: "stroke" }>) => {
+    if (!Number.isFinite(p.widthMm) || p.widthMm <= 0) return;
     const strokeColor = p.preserveColor ? hexColor(p.color ?? "#dc2626") : toneColor(undefined, p.color);
     const opacity = p.opacity ?? 1;
     if (p.points.length === 1) {
@@ -404,6 +406,8 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       overlayStrokes.push(p);
       continue;
     }
+    if ((p.kind === "line" || p.kind === "rect" || p.kind === "circle") && !(Number.isFinite(lineWidthMm(p)) && lineWidthMm(p) > 0)) continue;
+    if (p.kind === "stroke" && !(Number.isFinite(p.widthMm) && p.widthMm > 0)) continue;
     setPdfClip(p.clipId);
     if (p.kind === "line") {
       if (!Number.isFinite(p.a.x) || !Number.isFinite(p.a.y) || !Number.isFinite(p.b.x) || !Number.isFinite(p.b.y)) continue;
@@ -500,8 +504,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       const safeHref = p.href ? resolveScheduleHref(p.href, print.resolveDocumentUrl) : null;
       const capPt = p.size * MM_TO_PT;
       const descPt = capPt * 0.24;
-      // Match SVG vAlign="middle": shift baseline down by 0.35 * cap height so centered inline codes align identically in PDF and SVG.
-      const vShiftMm = p.vAlign === "middle" ? p.size * 0.35 : 0;
+      const vShiftMm = baselineDropMm(p);
       const ox = x(p.at.x);
       const oy = y(p.at.y);
       const baselineOy = y(p.at.y + vShiftMm);

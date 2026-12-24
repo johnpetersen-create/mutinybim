@@ -498,9 +498,9 @@ export function showcaseDataHall(): readonly Command[] {
     ...[164, 172].flatMap((x, xi) =>
       [1, 10, 19].map((y, yi) => led(`lt-dc-mt-${xi}-${yi}`, x, y, `FMT-${xi * 3 + yi + 1}`)),
     ),
-    // NOC / Operations Center (x=212..232, y=24..52): 2×4 uniform office-level grid (>= 25 fc avg)
+    // NOC / Operations Center (x=212..232, y=24..52): 2×5 grid for the office target of its use (>= 30 fc avg), clear of the return grille at y=39
     ...[217, 227].flatMap((x, xi) =>
-      [28, 35, 42, 48].map((y, yi) => led(`lt-dc-noc-${xi}-${yi}`, x, y, `FNC-${xi * 4 + yi + 1}`)),
+      [26.8, 31.2, 35.6, 42.4, 49.2].map((y, yi) => led(`lt-dc-noc-${xi}-${yi}`, x, y, `FNC-${xi * 5 + yi + 1}`)),
     ),
     // Ops Office & Break Room (x=212..232, y=-4..24): 2×4 uniform office-level grid (>= 25 fc avg)
     ...[217, 227].flatMap((x, xi) =>

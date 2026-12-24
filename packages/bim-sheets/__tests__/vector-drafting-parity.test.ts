@@ -155,4 +155,52 @@ describe("vector drafting parity (PDF + SVG corners, caps, and true circles)", (
     expect(ops).toMatch(/\b1 J\b/);
     expect((ops.match(/ c\b/g) ?? []).length).toBe(4);
   });
+
+  it("omits zero, negative, and NaN width stroked primitives in both PDF and SVG while preserving fills", async () => {
+    const nonPositive: Primitive[] = [
+      { kind: "line", a: { x: 10, y: 10 }, b: { x: 60, y: 10 }, pen: "thin", widthMm: 0 },
+      { kind: "line", a: { x: 10, y: 15 }, b: { x: 60, y: 15 }, pen: "thin", widthMm: -0.5 },
+      { kind: "line", a: { x: 10, y: 20 }, b: { x: 60, y: 20 }, pen: "thin", widthMm: Number.NaN },
+      { kind: "rect", at: { x: 10, y: 25 }, size: { x: 30, y: 15 }, pen: "medium", widthMm: 0 },
+      { kind: "rect", at: { x: 50, y: 25 }, size: { x: 30, y: 15 }, pen: "medium", widthMm: -1 },
+      { kind: "rect", at: { x: 90, y: 25 }, size: { x: 30, y: 15 }, pen: "medium", widthMm: Number.NaN },
+      { kind: "circle", at: { x: 30, y: 60 }, r: 8, pen: "heavy", widthMm: 0 },
+      { kind: "circle", at: { x: 60, y: 60 }, r: 8, pen: "heavy", widthMm: -0.25 },
+      { kind: "circle", at: { x: 90, y: 60 }, r: 8, pen: "heavy", widthMm: Number.NaN },
+      { kind: "stroke", points: [{ x: 10, y: 80 }, { x: 50, y: 80 }], widthMm: 0 },
+      { kind: "stroke", points: [{ x: 10, y: 85 }], widthMm: -1 },
+      { kind: "stroke", points: [{ x: 10, y: 90 }, { x: 50, y: 90 }], widthMm: Number.NaN },
+      { kind: "stroke", points: [{ x: 10, y: 95 }, { x: 50, y: 95 }], widthMm: 0, markupId: "m-zero" },
+      { kind: "fill", points: [{ x: 10, y: 105 }, { x: 40, y: 105 }, { x: 40, y: 125 }, { x: 10, y: 125 }], grey: 0.5 },
+    ];
+
+    const scene = makeScene(nonPositive);
+    const pdf = await renderSheetPdfWith(scene, META, null);
+    const ops = await pdfOperators(pdf.bytes);
+    // No stroke operators (S, s, B, b) or line-width operators (w) are emitted, and no NaN corrupts the stream.
+    expect(ops).not.toMatch(/(?:^|\s)[SsBb](?:\s|$)/);
+    expect(ops).not.toMatch(/(?:^|\s)w(?:\s|$)/);
+    expect(ops).not.toContain("NaN");
+    // The fill primitive is still emitted cleanly.
+    expect(ops).toMatch(/(?:^|\s)f\*?(?:\s|$)/);
+
+    const svg = sceneToSvg(scene);
+    expect(svg).not.toContain("<line ");
+    expect(svg).not.toContain("<circle ");
+    expect(svg).not.toContain("<path ");
+    expect(svg).not.toContain("NaN");
+    expect(svg.match(/<rect /g)).toHaveLength(1);
+    expect(svg.match(/<polygon /g)).toHaveLength(1);
+
+    // Positive-width primitives alongside non-positive ones still emit their stroke normally.
+    const mixed = makeScene([
+      ...nonPositive,
+      { kind: "line", a: { x: 10, y: 135 }, b: { x: 60, y: 135 }, pen: "thin", widthMm: 0.5 },
+    ]);
+    const mixedPdf = await renderSheetPdfWith(mixed, META, null);
+    const mixedOps = await pdfOperators(mixedPdf.bytes);
+    expect(mixedOps.match(/(?:^|\s)S(?:\s|$)/g)).toHaveLength(1);
+    expect(mixedOps).not.toMatch(/(?:^|\s)0\s+w(?:\s|$)/);
+    expect(mixedOps).not.toContain("NaN");
+  });
 });

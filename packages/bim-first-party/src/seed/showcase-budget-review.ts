@@ -66,7 +66,8 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       rate("22 30 00", "qto.count", "ea", 925_000),
       rate("23 74 00", "qto.count", "ea", 2_425_000),
       rate("23 64 26", "qto.length", "ft", 32_000),
-      rate("23 64 26", "qto.count", "ea", 6_800_000),
+      // The code covers the cooling pipe too, which the length rate prices: a count rate is for the machines only.
+      { ...rate("23 64 26", "qto.count", "ea", 6_800_000), classId: "mep.mechanical_equipment" },
       rate("26 24 00", "qto.count", "ea", 8_500_000),
       rate("26 25 00", "qto.length", "ft", 42_000),
       rate("27 05 36", "qto.length", "ft", 16_500),

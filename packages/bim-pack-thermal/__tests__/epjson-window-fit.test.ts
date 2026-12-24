@@ -144,6 +144,32 @@ describe("epJSON windows fit their base surface", () => {
   });
 });
 
+describe("epJSON openings that fill a wall surface", () => {
+  const share = (rows: ReturnType<typeof written>["rows"]) => rows.reduce((t, r) => t + r.areaM2, 0) / rows[0]!.baseAreaM2;
+
+  it("leaves some wall around a passage as wide and tall as the room's face, and names it", () => {
+    const { compiled, rows } = written(twoRooms((s) => [{ ...win("passage", s, 2000, 4000, 3000, 0), openingType: "opening" }]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.inside).toBe(true);
+    expect(share(rows)).toBeCloseTo(0.9801, 3);
+    expect(compiled.warnings.join("\n")).toMatch(/leave no wall.*99% of its width and height/);
+    expect(compiled.warnings.join("\n")).toMatch(/Opening passage is a hole in exterior wall surface/);
+  });
+
+  it("leaves some wall around two windows that fill the face together", () => {
+    const { rows } = written(twoRooms((s) => [win("left", s, 1000, 2000, 3000, 0), win("right", s, 3000, 2000, 3000, 0)]));
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.inside)).toBe(true);
+    expect(share(rows)).toBeCloseTo(0.9801, 3);
+  });
+
+  it("writes openings that leave enough wall at their own size, with no warning", () => {
+    const { compiled, rows } = written(twoRooms((s) => [win("wide", s, 2000, 3600, 3000, 0)]));
+    expect(share(rows)).toBeCloseTo(0.9, 6);
+    expect(compiled.warnings.join("\n")).not.toMatch(/leave no wall|is a hole in/);
+  });
+});
+
 describe("fitSubSurfaceToBase", () => {
   const rect = (x0: number, x1: number, z0: number, z1: number): Vec3[] => [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
 

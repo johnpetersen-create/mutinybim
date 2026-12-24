@@ -9,13 +9,14 @@
 import { isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
+import type { MeetingAct, MeetingServerMessage } from '@permitzip/bim-sync/meetings'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
 import type { CategoryView, LoadedReference, ModelViewer3D, Pick, ReferenceItemProperties, ViewerColors, ViewerStats, VisualAssetDecoderConfig } from '@permitzip/bim-viewer-3d'
 import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { AWAITING_WRITE_ACCESS, MANAGER_ONLY, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, modelArriving, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
-import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
+import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, placementFaceAt,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
@@ -581,6 +582,9 @@ export class ModelSession {
   private view: ModelState | null = null
   private preview: ModelState | null = null
   private readonly people = new Map<string, Presence>()
+  private walkShare: { readonly counts: Set<(n: number) => void>; others: number; stop: () => void } | null = null
+  private meetingPeople = 0
+  private readonly meetingListeners = new Set<(message: MeetingServerMessage) => void>()
   private disposed = false
   private kernel: KernelModule | null = null
   /** The add-on that says which parts a power pick can land on; loaded with the kernel. */
@@ -761,6 +765,8 @@ export class ModelSession {
     /** Where the host says a missing service can be connected, for that plain message. */
     private readonly capabilities?: EditorHostCapabilities | null,
     private readonly visualAssetDecoderConfig?: VisualAssetDecoderConfig,
+    /** Reads a picture file of the project, for what is painted on its parts. */
+    private readonly readPicture?: (fileId: string, signal: AbortSignal) => Promise<Uint8Array>,
   ) {}
 
   /** Why linked models can't be shown here, in words a person can act on. */
@@ -882,11 +888,17 @@ export class ModelSession {
   }
 
   private createViewer(viewerModule: ViewerModule): ModelViewer3D {
+    const { readPicture } = this
     const viewer = new viewerModule.ModelViewer3D(this.container, {
       workerUrl: '/api/building-model/fragments-worker',
       visualAssetDecoderConfig: this.visualAssetDecoderConfig,
       onStats: (stats) => this.events.onStats(stats),
       colors: this.viewerColors,
+      ...(readPicture ? { pictures: ({ fileId }, signal) => readPicture(fileId, signal) } : {}),
+      onPictureProblem: ({ fileId }, why) => {
+        console.error('[model-session] a painted picture failed to load', { fileId, why })
+        this.events.onActivity(`A picture painted in this model can't be shown (${why}), so the color under it shows instead.`)
+      },
     })
     if (this.waitingForContent || this.canvasCovered) viewer.setPaused(true)
     return viewer
@@ -1294,6 +1306,7 @@ export class ModelSession {
     this.emitUndoState()
     this.people.clear()
     this.events.onPresence(new Map())
+    this.meetingPeople = 0
     this.status = 'connecting'
     this.events.onStatus('connecting')
     this.events.onProblem(null)
@@ -1375,6 +1388,8 @@ export class ModelSession {
             // Presence is keyed by server connection ID. A fresh socket receives a fresh roster.
             this.people.clear()
             this.events.onPresence(new Map())
+            this.meetingPeople = 0
+            for (const listen of this.meetingListeners) listen({ type: 'meeting_status', people: 0 })
           }
           if (status === 'live') {
             this.deviceOffline = false
@@ -1386,9 +1401,25 @@ export class ModelSession {
         },
         onSaveState: (state) => this.events.onSaveState(state),
         onPresence: (connectionId, presence) => {
+          // Motion goes straight to the animation loop. The hub sends a separate
+          // ordinary roster update on entry, so no React redraw per footstep.
+          // A late packet from a branch we left must not operate anything in the new view.
+          if (client !== this.client) return
+          if (presence?.activity.kind === 'idle' && presence.activity.walk) {
+            if (presence.actor.id !== this.actor.id && presence.actor.kind === 'human') {
+              this.viewer?.updateWalker(connectionId, { ...presence.actor, pose: presence.activity.walk })
+            }
+            return
+          }
+          this.viewer?.updateWalker(connectionId, null)
           if (presence) this.people.set(connectionId, presence)
           else this.people.delete(connectionId)
           this.events.onPresence(new Map(this.people))
+        },
+        onMeeting: (message) => {
+          if (client !== this.client) return
+          if (message.type === 'meeting_status') this.meetingPeople = message.people
+          for (const listen of this.meetingListeners) listen(message)
         },
         onRemoteChange: (revision, actor) => this.events.onActivity(`${actor.name} saved revision ${revision}`),
         onOutcome: (request, outcome, recovered) => this.settleOutcome(request, outcome, recovered),
@@ -2970,6 +3001,62 @@ export class ModelSession {
     return { s: limit.accepted, limited, reason: limit.binding ? (limit.binding.code === 'locked' ? limit.binding.message : operatorMessage(limit.binding.code)) : null }
   }
 
+  /** Walking together and a meeting can both want this. The first starts it and the last one to stop ends it. */
+  shareWalk(count: (n: number) => void) {
+    const client = this.client
+    if (!client) return
+    let share = this.walkShare
+    if (share) count(share.others)
+    else {
+      const counts = new Set<(n: number) => void>()
+      const next = { counts, others: 0, stop: () => undefined as void }
+      const stop = this.viewer?.shareWalk((walk) => {
+        if (client === this.client) client.publishPresence(walk ? { kind: 'idle', walk } : { kind: 'idle' })
+      }, (n) => {
+        next.others = n
+        for (const tell of counts) tell(n)
+      })
+      if (!stop) return
+      next.stop = stop
+      share = this.walkShare = next
+    }
+    const current = share
+    current.counts.add(count)
+    return () => {
+      if (!current.counts.delete(count) || current.counts.size > 0) return
+      if (this.walkShare === current) this.walkShare = null
+      current.stop()
+    }
+  }
+
+  /** Hear this model's meeting: how many are in (told at once), and while in it, what happens there. */
+  watchMeeting(listen: (message: MeetingServerMessage) => void): () => void {
+    this.meetingListeners.add(listen)
+    listen({ type: 'meeting_status', people: this.meetingPeople })
+    return () => { this.meetingListeners.delete(listen) }
+  }
+
+  /** False when this server has no meetings (an older one) or the line is down. */
+  meet(act: MeetingAct): boolean {
+    return this.client?.meet(act) ?? false
+  }
+
+  servesMeetings(): boolean {
+    return this.client?.servesMeetings() ?? false
+  }
+
+  followWalker(connectionId: string, ended: Parameters<ModelViewer3D['followWalker']>[1]): (() => void) | null {
+    return this.viewer?.followWalker(connectionId, ended) ?? null
+  }
+
+  comeToWalker(connectionId: string, place: number): void {
+    this.viewer?.comeToWalker(connectionId, place)
+  }
+
+  hearWalker(connectionId: string): ReturnType<ModelViewer3D['hearWalker']> {
+    return this.viewer?.hearWalker(connectionId) ?? null
+  }
+
   /** Tell everyone what you're doing (e.g. editing a note, which others then can't open). Never a model edit. */
   publishActivity(activity: Presence['activity']) {
     this.client?.publishPresence(activity)
@@ -3321,8 +3408,13 @@ export class ModelSession {
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
       !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
-        ? nearestPlacementFace(this.view, target.levelId, target.raw, linkedCandidates)
+        ? placementFaceAt(this.view, target.levelId, target.raw, linkedCandidates, undefined, undefined, target.offsetMm)
         : null
+    if (typeof wallHit === 'string') {
+      this.viewer?.setGhost(null)
+      this.pendingPlacement = null
+      return wallHit
+    }
     const snapped = wallHit
       ? { point: wallHit.position, kind: 'reference' as const, label: wallHit.label }
       : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())

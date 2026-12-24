@@ -157,9 +157,8 @@ describe("runner temporary folders", () => {
       expect(runnerDirs(root)).toHaveLength(1);
 
       // The script's own process killed from outside, mid-run.
-      const before = spawned.mock.results.length;
       const killedRun = run(FOREVER, "cleanup-killed");
-      const scriptChild = () => spawned.mock.results.slice(before).map((r) => r.value as childProcess.ChildProcess).find((c) => c.spawnargs.some((a) => a.endsWith("script-child.cjs")));
+      const scriptChild = () => spawned.mock.results.map((r) => r.value as childProcess.ChildProcess).find((c) => !c.killed && c.stdin?.writableEnded && c.spawnargs.some((a) => a.endsWith("script-child.cjs")));
       expect(await eventually(() => scriptChild() !== undefined)).toBe(true);
       scriptChild()!.kill("SIGKILL");
       expect(await killedRun).toMatchObject({ ok: false, code: "runner_error" });
@@ -170,7 +169,7 @@ describe("runner temporary folders", () => {
 
       runner.dispose();
       expect(runnerDirs(root)).toHaveLength(0);
-      // Nothing started from the folder outlives dispose(): script processes, the discovery standby, anything watching the folder.
+      // Nothing started from the folder outlives dispose(): script processes, either standby, anything watching the folder.
       const fromFolder = spawned.mock.results.map((r) => r.value as childProcess.ChildProcess).filter((c) => c.spawnargs.some((a) => a.includes(root)));
       expect(fromFolder.length).toBeGreaterThanOrEqual(6);
       expect(await eventually(() => fromFolder.every((c) => c.exitCode !== null || c.signalCode !== null))).toBe(true);

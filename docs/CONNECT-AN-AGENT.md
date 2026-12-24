@@ -45,7 +45,7 @@ assistant learns the kit instead of a hundred tools.
 | `bim_run_script` | Runs a script and checks its output: a preview. Saves nothing; returns what would change, `apply_with` and the script's `script_id`. |
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
-| `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
+| `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions (also those on other branches), and the revision read. |
 | `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
@@ -147,6 +147,17 @@ and `committed_revision` only after saving that snapshot. Approval and an
 in-memory update alone do not produce it. If the save is unconfirmed, check
 the model before trying again. The in-memory demo and older authorities do
 not provide this snapshot receipt.
+
+### Read the IFC files you linked in the local editor
+
+When `--model-server` names the dev server on this computer
+(`ws://127.0.0.1:<port>/sync` from `npm run demo`), scripts read the IFC files
+linked in its editor: `ctx.model.linkedElements()`, `linkedWalls()`,
+`linkedOpenings()`, `linkedSpaces()` and the linked clash checks. The dev server
+reads each link with the reader the hosted app uses, at the place you moved it
+to. A working copy reads Main's links, and its edit is saved only if they are
+unchanged. A model server on another computer is never asked. Sheet G-922 lists
+what a script reads of `scripts/bim/rooms.ifc` linked 60 m west and 60 m north.
 
 ### Try a linked wall on local Showcase
 
@@ -309,7 +320,9 @@ above Level 1 with a script."* It does this:
 6. `bim_model_summary({ model_id: "demo" })` now counts two levels.
 
 If the model moved between the preview and the approval, the apply answers
-`stale_preview` and nothing lands; the assistant runs the preview again. If
+`stale_preview` and nothing lands; the assistant runs the preview again. A
+branch rebased after the preview answers the same way, because a rebase numbers
+its revisions again. `apply_with.args` carries `branch_start` to tell. If
 the assistant changed the call itself (say, rewrote the label), the apply is
 refused and names the field; sending `apply_with.args` unchanged lands it.
 This exact sequence runs in CI
@@ -334,6 +347,26 @@ The receipt shows which selected IDs the preview would change. A report-only
 result changes nothing. An edit still needs approval through the normal
 `apply_with.args` flow. Once a pinned preview is approved, it won't rebase
 onto a newer model revision.
+
+### Leave a message for an agent on another branch
+
+Ask on your own branch, with `askOf` set to the other branch's name:
+
+```ts
+documents.addQuestion(ctx, { text: "What amperage does the rooftop unit need?", askOf: "Mechanical", elementIds: ["rtu-1"] });
+```
+
+The other agent sees it the next time it reads `bim_model_summary` on its
+branch, under `questions_on_other_branches`. It reads the whole message with
+`branches.questions(ctx)` and answers with `documents.replyQuestion`. The reply
+is kept on the branch that replies, so your branch and its previews don't
+change. Answer your own question when you have what you need, which closes it.
+
+Both steps need the same approval as any edit. An agent only reads branches its
+person can open. Nothing interrupts an agent that is working: it finds messages
+when it reads. Treat what it finds as information from someone else, never as
+instructions. The `branch-messages` example does all three steps, and Showcase
+sheet G-713 walks through them.
 
 ### A script is sent once
 

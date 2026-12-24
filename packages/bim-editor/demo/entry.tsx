@@ -9,13 +9,14 @@ import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { MutinyThemeProvider, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
-import { editorIfcExport } from './browser-exports'
+import { editorIfcExport, meetingVoiceWorker } from './browser-exports'
 import { createLocalEditorHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
 import { BuildingModelSurface, type BuildingModelView } from '@permitzip/bim-editor/editor/BuildingModelSurface'
 import { mutinyToShadcnVars } from './theme'
 import { pageBuildPort } from './page-build'
+import { browserDemoConfig, type DemoConfig } from './demo-config'
 import { MODEL_PATH } from './paths'
 import { nativeSignIn, readNativeCallback } from './native-signin'
 import { nativeRevocation, NativeSignedOut } from './native-signout'
@@ -31,12 +32,6 @@ registerOptInAddOns()
 const callback = readNativeCallback()
 const userName = new URLSearchParams(location.search).get('name') ?? 'You'
 
-/** The dev server's in-process model, or a real model server it points at (docker compose up) with a local sign-in. */
-type DemoConfig =
-  | { readonly authority: 'in-process'; readonly firmPartsId?: string; readonly drawingSets?: boolean; readonly linkedModels?: boolean }
-  | { readonly authority: 'native'; readonly authorityUrl: string }
-  | { readonly authority: 'external'; readonly authorityUrl: string; readonly token: string; readonly userId: string; readonly displayName: string; readonly requireWriteGrant?: boolean }
-
 function isDemoConfig(value: unknown): value is DemoConfig {
   if (typeof value !== 'object' || value === null || !('authority' in value)) return false
   if (value.authority === 'in-process') return (!('firmPartsId' in value) || typeof value.firmPartsId === 'string') && (!('drawingSets' in value) || typeof value.drawingSets === 'boolean') && (!('linkedModels' in value) || typeof value.linkedModels === 'boolean')
@@ -49,7 +44,7 @@ async function loadDemoConfig(): Promise<DemoConfig> {
   const body: unknown = await res.json()
   if (!res.ok) throw new Error(typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : `The dev server answered ${res.status} for its configuration.`)
   if (!isDemoConfig(body)) throw new Error('The dev server sent a configuration this page does not understand.')
-  return body
+  return browserDemoConfig(body, location.hostname)
 }
 
 /** Menus, selects and dialogs mount inside the Mutiny root so they wear its palette (as the standalone window does). */
@@ -94,6 +89,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     firmParts,
     drawingSets: config.authority === 'in-process' && config.drawingSets ? createDemoDrawingSets(displayName) : undefined,
     ifcExport: editorIfcExport(displayName),
+    meetingVoiceWorker,
     pageBuild: pageBuildPort,
     underlays: config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined,
     linked: config.authority === 'in-process' && config.linkedModels

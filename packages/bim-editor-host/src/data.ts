@@ -29,6 +29,9 @@ export interface EditorFileAnswer {
   readonly ok: boolean
   readonly status: number
   arrayBuffer(): Promise<ArrayBuffer>
+  /** With `body`, lets the editor turn a file away for its size before it has all come. A host that gives neither has the whole file read first. */
+  readonly headers?: { get(name: string): string | null }
+  readonly body?: ReadableStream<Uint8Array> | null
 }
 
 /** A JSON object the editor sends as a request body. */
@@ -203,9 +206,9 @@ export interface EditorDrawingSetsPort {
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */
 export interface EditorSheetImagesPort {
   /** Body: `{ download_url, download_error?, error? }`; 404 when the file is gone. */
-  link(input: { readonly projectId: string; readonly fileId: string }): Promise<EditorDataAnswer>
-  /** The bytes behind a link `link` gave. */
-  bytes(input: { readonly url: string }): Promise<EditorFileAnswer>
+  link(input: { readonly projectId: string; readonly fileId: string; readonly signal?: AbortSignal }): Promise<EditorDataAnswer>
+  /** The bytes behind a link `link` gave. A host that passes `signal` to its request stops a download nobody waits for any more. */
+  bytes(input: { readonly url: string; readonly signal?: AbortSignal }): Promise<EditorFileAnswer>
   /** Body: `{ results: [{ ok, id?, error? }], error? }`; 403 when the person can't add files. */
   upload(input: { readonly projectId: string; readonly file: Blob }): Promise<EditorDataAnswer>
 }
@@ -499,6 +502,10 @@ export interface EditorDataHost {
   readonly drawingSets?: EditorDrawingSetsPort
   /** Save an explicitly selected render to the current model's shared files. */
   readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
+  /** Short-lived relay access for voice in a meeting on this model. Absent: browsers connect directly where they can. */
+  readonly meetingRelay?: (signal: AbortSignal) => Promise<{ readonly iceServers: RTCIceServer[]; readonly expiresAt: number }>
+  /** A fresh worker running `@permitzip/bim-meetings/voice-worker`, which encrypts meeting voice. Absent: meetings here have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort

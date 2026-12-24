@@ -3,16 +3,17 @@
 import { type ViewElement, type ViewPropsPatch } from '@permitzip/bim-kernel'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { resolveCircuitGraphics, type CircuitGraphicStyle, type CircuitGraphicsProps, type HashMarkStyle } from '@permitzip/bim-pack-electrical'
+import { WireRadiusField } from '../electrical/WireProperties'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 
 const STYLES: ReadonlyArray<{ readonly value: CircuitGraphicStyle; readonly label: string; readonly hint: string }> = [
-  { value: 'arcs', label: 'Arcs', hint: 'Curved lines join each circuit’s devices, with a home run on the one nearest the panel.' },
+  { value: 'arcs', label: 'Arcs', hint: 'Curved lines connect devices on each branch.' },
   { value: 'chamfered', label: 'Chamfered', hint: 'Orthogonal runs with crisp rounded corners, room-side wall stubs, and matching switch legs.' },
   { value: 'orthogonal', label: 'Square', hint: 'Lines with 90° corners. Drag a line on the drawing to move its corner; it stays where you put it.' },
-  { value: 'numbers', label: 'Numbers', hint: 'The circuit number beside each device and one home run per circuit (multifamily style).' },
+  { value: 'numbers', label: 'Numbers', hint: 'Show the circuit number beside each device in place of branch lines.' },
   { value: 'off', label: 'Off', hint: 'No circuiting on this plan.' },
 ]
 
@@ -109,10 +110,28 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
             {disabledHint ?? (defaulted ? `${hint} ${view.props?.discipline === 'electrical' ? 'Electrical plans draw arcs unless you pick otherwise.' : 'Plans of other disciplines draw none unless you pick a style.'}` : hint)}
           </FieldDescription>
         </Field>
+        {resolved.style === 'chamfered' && (
+          <WireRadiusField
+            key={view.id + ':' + resolved.chamferRadiusMm}
+            scope="view"
+            value={resolved.chamferRadiusMm}
+            disabled={!canEdit}
+            onChange={(mm) => {
+              const { chamferRadiusMm: _old, ...rest } = current
+              set({ circuitGraphics: mm === null ? rest : { ...rest, chamferRadiusMm: mm } }, 'change default wire radius')
+            }}
+          />
+        )}
+        {!off && resolved.style !== 'numbers' && (
+          <FieldDescription className="text-xs">
+            Solid lines connect switches and unswitched loads. Dashed lines show switch groups. Show home runs separately.
+          </FieldDescription>
+        )}
         {([
-          ['showCircuits', 'Branch power lines', 'branch power lines', 'Draw branch power wires and home runs. Turn off with Switch legs on for a dedicated lighting controls schematic plan.', resolved.showCircuits],
-          ['homeRuns', 'Home runs', 'home runs', 'An arrow and the source tag (L1-1) on the device nearest the source. Drag its tip, shaft or label on the plan to adjust.', resolved.homeRuns],
-          ['switchLegs', 'Switch legs & controls', 'switch legs', 'Dashed switch legs (and dash-dot 0-10V / DALI control loops) from switches, dimmers and sensors to controlled loads.', resolved.switchLegs],
+          ['showCircuits', resolved.style === 'numbers' ? 'Circuit numbers' : 'Branch power lines', 'branch circuit graphics', 'Turn off to hide solid branch lines or circuit numbers. Home runs and switch legs have separate controls.', resolved.showCircuits],
+          ['homeRuns', 'Home runs', 'home runs', 'An arrow and source tag (L1-1) at the switch or other branch device. Drag its tip, shaft or label to adjust.', resolved.homeRuns],
+          ['switchLegs', 'Switch legs & controls', 'switch legs', 'Dashed legs can follow phase-dimmed power. Dash-dot lines show 0–10 V or network control groups. Route signal wiring separately per the driver and controller diagrams.', resolved.switchLegs],
+          ['showSwitchedFixturePower', 'Power lines to switched lights', 'power lines to switched lights', 'Also draw solid lines to lights with a switch on the same circuit. Applies when branch power lines and switch legs are on in Arcs, Chamfered or Square.', resolved.showSwitchedFixturePower],
           ['switchLegLabels', 'Switch-leg letters (a, b)', 'switch-leg letters', 'Lowercase ANSI/NECA 100 switch-leg designations beside switches and controlled fixtures. Drag any letter on the plan to move it.', resolved.switchLegLabels],
           ['allCopies', 'Show circuiting on all units', 'circuiting on all units', 'Typical units draw their own circuiting. Off: only the original, its home runs marked TYP.', resolved.allCopies],
         ] as const).map(([key, label, what, description, checked]) => (
@@ -120,8 +139,11 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
             <Checkbox
               id={`vp-circuit-${key}`}
               checked={checked}
-              disabled={!canEdit || off}
-              onCheckedChange={(v) => change({ [key]: v === true }, `${v === true ? 'show' : 'hide'} ${what}`)}
+              disabled={!canEdit || off || (key === 'showSwitchedFixturePower' && (!resolved.showCircuits || !resolved.switchLegs || resolved.style === 'numbers'))}
+              onCheckedChange={(v) => change(
+                key === 'showCircuits' ? { showCircuits: v === true, homeRuns: resolved.homeRuns } : { [key]: v === true },
+                `${v === true ? 'show' : 'hide'} ${what}`,
+              )}
               data-testid={`view-circuit-${key}`}
             />
             <FieldLabel htmlFor={`vp-circuit-${key}`} className="font-normal" title={off ? 'Pick a style first: this plan draws no circuits.' : description}>
@@ -215,6 +237,7 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
                     Object.entries(current.hints ?? {}).map(([id, h]) => [
                       id,
                       {
+                        ...(h.chamferRadiiMm ? { chamferRadiiMm: h.chamferRadiiMm } : {}),
                         ...(h.priority !== undefined ? { priority: h.priority } : {}),
                         ...(h.mwbcGroup !== undefined ? { mwbcGroup: h.mwbcGroup } : {}),
                       },

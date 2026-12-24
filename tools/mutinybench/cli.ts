@@ -23,6 +23,7 @@ import { pairedFeedbackReport } from "./feedback-report";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
+import { MAY_CHANGE_FORMS, unreadableMayChange } from "./check";
 import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, checkoutRoots, readSummaries, runCommand } from "./runner";
 import { isInside, physicalPath, sealedRunProblem } from "./sealed";
 
@@ -94,6 +95,23 @@ async function main(argv: readonly string[]): Promise<number> {
     const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
+  }
+  if (first === "lint") {
+    if (rest.length && (rest.length !== 2 || rest[0] !== "--requests" || !rest[1] || rest[1].startsWith("--"))) {
+      say("usage: mutinybench lint [--requests <file.jsonl>]");
+      return 2;
+    }
+    const at = rest.indexOf("--requests");
+    const file = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS;
+    const unread = unreadableMayChange(parseRequestSet(readFileSync(file, "utf8")));
+    for (const u of unread) say(`${u.id}\tmay_change ${JSON.stringify(u.piece)} isn't read (in ${JSON.stringify(u.text)})`);
+    if (unread.length === 0) {
+      say(`Every may_change line in ${path.basename(file)} is in a form the checker reads.`);
+      return 0;
+    }
+    say(`${unread.length} may_change piece(s) in ${path.basename(file)} aren't read; a run leaves them unchecked. The forms the checker reads:`);
+    for (const form of MAY_CHANGE_FORMS) say(`  ${form}`);
+    return 1;
   }
   if (first === "gate") {
     if (rest[0] !== "controls") {
@@ -171,7 +189,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], gate controls, feedback-report <study.json>.");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], lint [--requests <file>], gate controls, feedback-report <study.json>.");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

@@ -1,4 +1,5 @@
 import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
+import { baselineDropMm } from "../annotation/text-layout";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
 import { TEXT_TONE_GREY, TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
@@ -79,6 +80,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       );
   }
   const emitStroke = (p: Extract<SheetScene["primitives"][number], { kind: "stroke" }>) => {
+    if (!Number.isFinite(p.widthMm) || p.widthMm <= 0) return;
     const color = p.preserveColor ? (p.color ?? "#dc2626") : (ink(p.color) ?? "#000");
     const opacity = p.opacity !== undefined && p.opacity < 1 ? ` stroke-opacity="${p.opacity.toFixed(2)}"` : "";
     const fillOpacity = p.opacity !== undefined && p.opacity < 1 ? ` fill-opacity="${p.opacity.toFixed(2)}"` : "";
@@ -112,6 +114,8 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       overlayStrokes.push(p);
       continue;
     }
+    if ((p.kind === "line" || p.kind === "rect" || p.kind === "circle") && !(Number.isFinite(lineWidthMm(p)) && lineWidthMm(p) > 0)) continue;
+    if (p.kind === "stroke" && !(Number.isFinite(p.widthMm) && p.widthMm > 0)) continue;
     setClip(p.clipId);
     if (p.kind === "line") {
       const dot = detectSquareJunctionDot(scene.primitives, i, skipHidden);
@@ -160,7 +164,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       const styleAttr = p.italic ? ' font-style="italic"' : "";
       const safeHref = p.href && /^https?:\/\//i.test(p.href.trim()) ? p.href.trim() : null;
       const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone, undefined, TEXT_TONE_GREY)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
-      const baselineY = p.vAlign === "middle" ? p.at.y + p.size * 0.35 : p.at.y;
+      const baselineY = p.at.y + baselineDropMm(p);
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {
         const padX = Math.max(0.45, p.size * 0.22);

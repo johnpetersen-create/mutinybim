@@ -401,4 +401,86 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect(preview).toMatchObject({ status: "previewed", merge_into: { creates: ["lvl-elec"] } });
     expect(await call("bim_apply_output", (preview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved", branch_result: "merged" });
   }, 240_000);
+
+  it("forwards grouped elementIds, formats singular/plural approval summaries, pins stale heads, and commits with readback", async () => {
+    const a = await apply(script('branches.create(ctx, { name: "Unified 6" });'));
+    const aId = (a.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "Unified 6" });'));
+    await apply(script('branches.create(ctx, { name: "Mech 6", from: "Unified 6" });'));
+    await apply(script('branches.checkout(ctx, { target: "Mech 6" });'));
+    await apply(level("lvl-keep-1", "Keep 1", 3100));
+    await apply(level("lvl-keep-2", "Keep 2", 3200));
+    await apply(level("lvl-take-1", "Take 1", 3300));
+
+    // Singular wording: 1 listed target record (declined so target remains unchanged).
+    const singleSource = script('branches.mergeInto(ctx, { target: "Unified 6", resolutions: [{ choose: "ours", elementIds: ["lvl-keep-1"] }] });');
+    const singlePreview = await call("bim_run_script", { model_id, script: { source: singleSource } });
+    expect(singlePreview).toMatchObject({
+      status: "previewed",
+      merge_into: { status: "preview", creates: ["lvl-keep-2", "lvl-take-1"], conflicts: [] },
+    });
+    const promptBeforeSingle = prompts.length;
+    approve = false;
+    try {
+      expect(await call("bim_apply_output", (singlePreview.apply_with as { args: Body }).args)).toMatchObject({
+        status: "not_approved",
+        nothing_changed: true,
+      });
+    } finally {
+      approve = true;
+    }
+    expect(prompts[promptBeforeSingle]).toContain("Keep 1 listed target record and accept the whole source revision");
+    expect(prompts[promptBeforeSingle]).not.toContain("Keep 1 listed target records");
+
+    // Plural wording: 2 listed target records.
+    const groupSource = script('branches.mergeInto(ctx, { target: "Unified 6", resolutions: [{ choose: "ours", elementIds: ["lvl-keep-1", "lvl-keep-2"] }] });');
+    const groupPreview = await call("bim_run_script", { model_id, script: { source: groupSource } });
+    expect(groupPreview).toMatchObject({
+      status: "previewed",
+      merge_into: { status: "preview", creates: ["lvl-take-1"], conflicts: [] },
+    });
+    const promptBeforePlural = prompts.length;
+    approve = false;
+    try {
+      expect(await call("bim_apply_output", (groupPreview.apply_with as { args: Body }).args)).toMatchObject({
+        status: "not_approved",
+        nothing_changed: true,
+      });
+    } finally {
+      approve = true;
+    }
+    expect(prompts[promptBeforePlural]).toContain("Keep 2 listed target records and accept the whole source revision");
+
+    // Stale-head pinning: target advances after preview, so applying the stale preview is refused without prompting.
+    await apply(level("lvl-target-only", "Target only", 3400), { branch: aId });
+    const promptsBeforeStale = prompts.length;
+    const stale = await call("bim_apply_output", (groupPreview.apply_with as { args: Body }).args);
+    expect(stale).toMatchObject({ status: "stale_preview", nothing_changed: true });
+    expect(prompts).toHaveLength(promptsBeforeStale);
+
+    // Fresh preview + pinned apply commits cleanly and readback verifies kept records stayed out while lvl-take-1 landed.
+    const aBefore = await models.head(`${model_id}~${aId}`);
+    const freshPreview = await call("bim_run_script", { model_id, script: { source: groupSource } });
+    expect(freshPreview).toMatchObject({
+      status: "previewed",
+      merge_into: { status: "preview", creates: ["lvl-take-1"], conflicts: [] },
+    });
+    const merged = await call("bim_apply_output", (freshPreview.apply_with as { args: Body }).args);
+    expect(merged).toMatchObject({
+      status: "saved",
+      action: "merge_into",
+      branch_result: "merged",
+      merge_into: { status: "merged", revision: (aBefore?.revision ?? 0) + 1 },
+    });
+    const aAfter = await models.head(`${model_id}~${aId}`);
+    expect(aAfter?.revision).toBe((aBefore?.revision ?? 0) + 1);
+    expect(aAfter?.elements["lvl-take-1"]).toBeDefined();
+    expect(aAfter?.elements["lvl-target-only"]).toBeDefined();
+    expect(aAfter?.elements["lvl-keep-1"]).toBeUndefined();
+    expect(aAfter?.elements["lvl-keep-2"]).toBeUndefined();
+
+    // Follow-up merge preview is up_to_date (omitted changes do not return).
+    const next = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 6" });') } });
+    expect(next).toMatchObject({ status: "has_issues", merge_into: { status: "up_to_date" } });
+  }, 240_000);
 });

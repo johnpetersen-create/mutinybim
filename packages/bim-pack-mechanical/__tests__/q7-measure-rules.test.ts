@@ -46,4 +46,31 @@ describe("q7 mechanical measure rule", () => {
       expect(dm?.values["qto.area_surface"]).toBeCloseTo(((2 * (12 + 8) * IN) / 1000) * ((50 * FT) / 1000), 6);
     });
   });
+
+  it("measures a curved flex duct's length and surface along its stored path", () => {
+    const flex: BimElement = {
+      id: asElementId("fx1"),
+      kind: "run_segment",
+      version: 1,
+      authoredRev: {},
+      domain: "duct",
+      systemId: asElementId("sys"),
+      levelId: asElementId("lvl-1"),
+      start: { x: 0, y: 0, z: 2000 },
+      end: { x: 800, y: 0, z: 2000 },
+      size: { shape: "round", diameter: 200 },
+      flex: { path: [{ x: 400, y: 0, z: 1700 }] },
+      links: {},
+      branches: [],
+      flow: 0,
+    };
+    const m = modelOf([flex]);
+    withPackSet(PackSet.create([MECHANICAL_PACK]), () => {
+      expect(measureRuleFor(m.elements, flex)?.id).toBe("mechanical.duct");
+      const dm = measureElement(m.elements, flex);
+      // Two 500 mm legs give 1.0 m along the curve vs 0.8 m straight between ends.
+      expect(dm?.values["qto.length"]).toBeCloseTo(1, 6);
+      expect(dm?.values["qto.area_surface"]).toBeCloseTo(Math.PI * 0.2 * 1, 6);
+    });
+  });
 });

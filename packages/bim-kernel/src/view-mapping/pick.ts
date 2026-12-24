@@ -7,6 +7,7 @@ import { resolveViewProps } from "../documents";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { partPlanOutline } from "../drawing/runs";
 import { hull2 } from "../drawing/solids";
+import { openingDirection } from "../hosting/rows";
 import { projectSolidOutline } from "./body";
 import { spaceOutlines, outlineAreaMm2 } from "../spaces/space-geometry";
 import { modelLevels, viewLevelNames, viewModelLevel } from "../levels";
@@ -264,18 +265,10 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
     case "opening": {
       const half = Math.max(el.width / 2, 180);
       const host = b.model.elements[el.hostId];
-      let ux = 1;
-      let uy = 0;
+      const { x: ux, y: uy } = openingDirection(el, b.model.elements);
       let wallHalfT = 100;
       let zTop = mapping.floorMm + el.height;
       if (host?.kind === "wall") {
-        const dx = host.end.x - host.start.x;
-        const dy = host.end.y - host.start.y;
-        const len = Math.hypot(dx, dy);
-        if (len > 1e-6) {
-          ux = dx / len;
-          uy = dy / len;
-        }
         wallHalfT = host.thickness / 2;
         zTop = mapping.floorMm + host.height + 60;
       }

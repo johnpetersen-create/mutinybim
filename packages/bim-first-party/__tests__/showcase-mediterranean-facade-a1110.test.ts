@@ -9,10 +9,11 @@
  * circle of 128 corners, sent whole as one value longer than 400 characters. The trim schedule reads each sweep's length and section; the 3D
  * body is the kernel's mitred sweep.
  */
-import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, sheetProof, storedViewportOverhangs } from "@permitzip/bim-kernel";
+import { asElementId, buildSheetSceneFor, buildViewPickIndex, buildViewScene, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, pickAt, sheetProof, storedViewportOverhangs, visibleViewLevelElements, type ViewElement } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { SWEEP_KIND_ROW, SWEEP_SECTION_MAX_LENGTH, asRailing, asSweep, encodeRailingPath, encodeSweepPoints, railingClassParts, railingSpec, sweepLengthMm, sweepSectionSize } from "@permitzip/bim-pack-architecture";
 import { SWEEP_SECTION_MAX_CORNERS } from "@permitzip/bim-kernel";
+import { exportDwg, exportDxf } from "@permitzip/bim-cad";
 import { createShowcaseDemoModel } from "../src/seed";
 import { showcaseInUnits } from "../src/seed/showcase";
 import { MEDITERRANEAN_GROUP, MEDITERRANEAN_IDS, MEDITERRANEAN_SHEET, MEDITERRANEAN_TRIM_SCHEDULE, MEDITERRANEAN_VIEWS } from "../src/seed/showcase-mediterranean-facade";
@@ -24,8 +25,39 @@ it("draws A-1110 in its own group, hidden elsewhere, with every viewport on the 
   expect(model.elements[MEDITERRANEAN_SHEET]).toMatchObject({ kind: "sheet", number: "A-1110" });
   expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && (e as { number?: string }).number === "A-1110")).toHaveLength(1);
   expect(model.elements[MEDITERRANEAN_GROUP]).toMatchObject({ entry: { defaultVisibility: "hide" } });
-  expect(storedViewportOverhangs(model, ["vp-a1110-south", "vp-a1110-axon", "vp-a1110-plan", "vp-a1110-trim"])).toEqual([]);
+  expect(storedViewportOverhangs(model, ["vp-a1110-south", "vp-a1110-axon", "vp-a1110-plan", "vp-a1110-roof-plan", "vp-a1110-trim"])).toEqual([]);
   expect(sheetProof(model, MEDITERRANEAN_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+});
+
+it("leaves the roof out of the floor plan cut under it, and draws it in the roof plan cut over it, on paper, in picking and in CAD", () => {
+  const roofId = MEDITERRANEAN_IDS.roof;
+  const roofIn = (id: string) => {
+    const viewId = asElementId(id);
+    const view = model.elements[viewId] as ViewElement;
+    const printed = buildViewScene(model, viewId).scene.primitives.some((p) => p.kind === "text" && p.text === "4 in 12");
+    expect(visibleViewLevelElements(model, view).some((e) => e.id === roofId)).toBe(printed);
+    // Its south eave, clear of the walls and the basin.
+    const eave = { x: 440_000 + 4 * FT, y: -440_000 - 1.5 * FT };
+    expect(pickAt(buildViewPickIndex(model, view), eave, 30).includes(roofId)).toBe(printed);
+    expect(Buffer.from(exportDxf(model, { kind: "view", viewId }).bytes).toString("utf8").includes("4 in 12")).toBe(printed);
+    expect(exportDwg(model, { kind: "view", viewId }).counts?.lines).toBe(exportDxf(model, { kind: "view", viewId }).counts?.lines);
+    return printed;
+  };
+  expect(roofIn(MEDITERRANEAN_VIEWS.plan)).toBe(false);
+  expect(roofIn(MEDITERRANEAN_VIEWS.roofPlan)).toBe(true);
+});
+
+it("leaves the skylight and the conductor head out with the roof, and keeps the downspout the cut passes through", () => {
+  const shown = (id: string) => {
+    const viewId = asElementId(id);
+    const listed = visibleViewLevelElements(model, model.elements[viewId] as ViewElement).map((e) => e.id);
+    const printed = buildViewScene(model, viewId).scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    const parts = [["SK-1", MEDITERRANEAN_IDS.skylight], ["CH-1", MEDITERRANEAN_IDS.conductorHead], ["DS-1", MEDITERRANEAN_IDS.downspout]] as const;
+    for (const [mark, partId] of parts) expect(printed.includes(mark)).toBe(listed.includes(asElementId(partId)));
+    return parts.filter(([, partId]) => listed.includes(asElementId(partId))).map(([mark]) => mark);
+  };
+  expect(shown(MEDITERRANEAN_VIEWS.plan)).toEqual(["DS-1"]);
+  expect(shown(MEDITERRANEAN_VIEWS.roofPlan)).toEqual(["SK-1", "CH-1", "DS-1"]);
 });
 
 it("runs the cornice round all four outside faces as one closed sweep, and the sill course and ridge cap straight", () => {

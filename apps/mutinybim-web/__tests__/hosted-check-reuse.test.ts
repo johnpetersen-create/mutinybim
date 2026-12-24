@@ -108,9 +108,35 @@ test("open pull requests are checked once per branch head, while conflicts, revi
       expect(row.conflicts?.length).toBeGreaterThan(0);
     } finally { clock.mockRestore(); }
 
+    // A save on the branch stops the checks of the head before it at their next pause.
+    await edit(pulls[2]!.modelId, { type: "update_level", levelId: "storey-2", elevationMm: 28_500 });
+    const steps = LintEngine.prototype.checkSteps;
+    let stopped = false, first = true;
+    const started = Promise.withResolvers<void>();
+    const slow = jest.spyOn(LintEngine.prototype, "checkSteps").mockImplementation(function* (this: LintEngine, options) {
+      if (!first) return yield* steps.call(this, options);
+      first = false;
+      started.resolve();
+      // As a model of many parts: still running when the save lands.
+      let ended = false;
+      try {
+        for (const end = Date.now() + 10_000; Date.now() < end;) yield;
+        ended = true;
+        return yield* steps.call(this, options);
+      } finally { stopped = !ended; }
+    });
+    try {
+      const reading = read(pulls[2]!.id);
+      await started.promise;
+      const saved = await edit(pulls[2]!.modelId, { type: "update_level", levelId: "storey-2", elevationMm: 28_600 });
+      const row = await reading;
+      expect(stopped).toBe(true);
+      expect(row.checks).toMatchObject({ revision: saved, complete: true });
+    } finally { slow.mockRestore(); }
+
     // A failed read is retried even when the same comparison is still on screen.
     await edit(pulls[1]!.modelId, { type: "update_level", levelId: "storey-1", elevationMm: 24_550 });
-    const clash = jest.spyOn(LintEngine.prototype, "check").mockImplementationOnce(() => { throw new Error("Interrupted"); });
+    const clash = jest.spyOn(LintEngine.prototype, "checkSteps").mockImplementationOnce(() => { throw new Error("Interrupted"); });
     try {
       expect((await read(pulls[1]!.id)).checks?.checks?.clash.ran).toBe(false);
       expect((await read(pulls[1]!.id)).checks?.checks?.clash.ran).toBe(true);

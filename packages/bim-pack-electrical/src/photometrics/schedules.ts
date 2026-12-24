@@ -145,7 +145,7 @@ export const EXTERIOR_LUMINAIRE_SCHEDULE_TEMPLATE: FormTemplate = {
   },
   notes: [
     { mark: "1", text: "Full-cutoff Dark-Sky exterior LED luminaires (0% uplight above 90°, IES LM-63 Type C)." },
-    { mark: "2", text: "Property-line spill light verified <= 0.50 fc per IES/IDA MLO LZ-2/LZ-3 (needs licensed review)." },
+    { mark: "2", text: "Property-line spill light verified <= 0.50 fc per IES/IDA MLO LZ-2/LZ-3." },
   ],
 };
 

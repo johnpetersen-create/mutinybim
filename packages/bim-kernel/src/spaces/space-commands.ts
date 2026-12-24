@@ -18,6 +18,7 @@ import {
   outlineAreaMm2,
   outlineProblem,
   parseDrawingScale,
+  spaceAreaM2,
   spaceLabel,
   spaceOutlines,
   statedScaleMmPerUnit,
@@ -28,10 +29,12 @@ import {
 import { addCeilings, beginCeilingEdit, finishCeilingEdit } from "../ceilings/commands";
 import { peerReadsServiceFeature } from "../services/write-gate";
 import { pinnedSpaceUseSchema, SPACES_BUILTIN_USE_FEATURE, SPACES_PARAMETER_RATES_FEATURE } from "./space-use";
+import { occupantsBasisSchema, SPACES_OCCUPANTS_BASIS_FEATURE, withApprovedTableCount } from "./occupancy-basis";
+import { tableOccupants } from "./space-density";
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type OccupantsBasis, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -143,6 +146,8 @@ const spaceInput = z
     origin: originInput.optional(),
     use: pinnedSpaceUseSchema.optional(),
     occupants: z.number().int().min(0).max(100_000).optional(),
+    /** Why `occupants` differs from the use's table count. Needs `occupants`. */
+    occupantsBasis: occupantsBasisSchema.optional(),
     ceilingHeightMm: mm.optional(),
     slabToSlabMm: mm.optional(),
     block: z.boolean().optional(),
@@ -191,6 +196,8 @@ export const spaceCommandSchemas = [
       use: pinnedSpaceUseSchema.nullable().optional(),
       /** `null`: back to the use's default density. */
       occupants: z.number().int().min(0).max(100_000).nullable().optional(),
+      /** Why the typed count differs from the use's table count. `null` clears it; a new count without one drops the last count's. */
+      occupantsBasis: occupantsBasisSchema.nullable().optional(),
       ceilingHeightMm: mm.nullable().optional(),
       slabToSlabMm: mm.nullable().optional(),
       block: z.boolean().nullable().optional(),
@@ -485,13 +492,24 @@ function originFor(e: Edit, input: SpaceInput, levelId: ElementId | undefined): 
   }
 }
 
+const BASIS_NEEDS_COUNT = "A justification goes with a number of people. Send the count with it, or leave both out to use the table's count";
+
+/** A space with its approval tied to the table count as this command leaves it: its use, outline and rooms included. */
+function withRecordedApproval(e: Edit, space: Space, prior?: OccupantsBasis): Space {
+  if (space.occupantsBasis?.approval === undefined) return space;
+  // The count rests on these rooms' areas.
+  if (space.bounds.kind === "rooms") for (const id of space.bounds.roomIds) e.reader.find(id);
+  return { ...space, occupantsBasis: withApprovedTableCount(space.occupantsBasis, prior, tableOccupants(space, spaceAreaM2(e.working, space))) };
+}
+
 function newSpace(e: Edit, input: SpaceInput): Space {
   const spaceId = asElementId(input.spaceId);
   if (e.working[spaceId] ?? e.reader.find(spaceId)) refuse("already_exists", `${input.spaceId} already exists; choose a new id for the space`, [spaceId]);
+  if (input.occupantsBasis && input.occupants === undefined) refuse("invalid_value", BASIS_NEEDS_COUNT);
   const levelId = input.levelId !== undefined ? requireLevel(e, input.levelId) : undefined;
   if (input.outline && !levelId) refuse("invalid_value", "A drawn space needs its level");
   const bounds: SpaceBounds = input.outline ? { kind: "outline", outline: cleaned(input.outline) } : { kind: "none" };
-  return {
+  return withRecordedApproval(e, {
     id: spaceId,
     kind: "space",
     version: 0,
@@ -504,11 +522,12 @@ function newSpace(e: Edit, input: SpaceInput): Space {
     origin: originFor(e, input, levelId),
     ...(input.use ? { use: input.use } : {}),
     ...(input.occupants !== undefined ? { occupants: input.occupants } : {}),
+    ...(input.occupantsBasis ? { occupantsBasis: input.occupantsBasis } : {}),
     ...(input.ceilingHeightMm !== undefined ? { ceilingHeightMm: input.ceilingHeightMm } : {}),
     ...(input.slabToSlabMm !== undefined ? { slabToSlabMm: input.slabToSlabMm } : {}),
     ...(input.block !== undefined ? { block: input.block } : {}),
     ...(input.note ? { note: input.note } : {}),
-  };
+  });
 }
 
 function refuseDuplicateNumbers(e: Edit, made: readonly Space[]): void {
@@ -574,15 +593,18 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
     if (origin.kind !== "detected") refuse("invalid_value", `${spaceLabel(s)} wasn't proposed by a detector; there is nothing to accept`, [s.id]);
     origin = { ...origin, accepted: true };
   }
-  const { use: priorUse, occupants: priorOccupants, ceilingHeightMm: priorCeiling, slabToSlabMm: priorSlab, block: priorBlock, note: priorNote, estimateCounting: priorCounting, ...base } = s;
+  const { use: priorUse, occupants: priorOccupants, occupantsBasis: priorBasis, ceilingHeightMm: priorCeiling, slabToSlabMm: priorSlab, block: priorBlock, note: priorNote, estimateCounting: priorCounting, ...base } = s;
   const estimateCounting = keep(command.estimateCounting, priorCounting);
   const use = keep(command.use, priorUse);
   const occupants = keep(command.occupants, priorOccupants);
+  if (command.occupantsBasis && occupants === undefined) refuse("invalid_value", BASIS_NEEDS_COUNT, [s.id]);
+  // A reason, and any approval with it, belongs to the count it was given for.
+  const occupantsBasis = occupants === undefined ? undefined : keep(command.occupantsBasis, occupants === priorOccupants ? priorBasis : undefined);
   const ceilingHeightMm = keep(command.ceilingHeightMm, priorCeiling);
   const slabToSlabMm = keep(command.slabToSlabMm, priorSlab);
   const block = keep(command.block, priorBlock);
   const note = keep(command.note, priorNote);
-  const next: Space = {
+  const edited: Space = {
     ...base,
     ...(command.number !== undefined ? { number: command.number } : {}),
     ...(command.name !== undefined ? { name: command.name } : {}),
@@ -591,12 +613,14 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
     origin,
     ...(use !== undefined ? { use } : {}),
     ...(occupants !== undefined ? { occupants } : {}),
+    ...(occupantsBasis !== undefined ? { occupantsBasis } : {}),
     ...(ceilingHeightMm !== undefined ? { ceilingHeightMm } : {}),
     ...(slabToSlabMm !== undefined ? { slabToSlabMm } : {}),
     ...(block !== undefined ? { block } : {}),
     ...(note !== undefined && note !== "" ? { note } : {}),
     ...(estimateCounting !== undefined ? { estimateCounting } : {}),
   };
+  const next = command.occupantsBasis ? withRecordedApproval(e, edited, occupants === priorOccupants ? priorBasis : undefined) : edited;
   if (spatialDesignFingerprint(next) === spatialDesignFingerprint(s)) refuse("invalid_value", `Nothing to change: ${spaceLabel(s)} already reads that way`, [s.id]);
   put(e, next);
   if (command.number !== undefined) refuseDuplicateNumbers(e, [next]);
@@ -605,6 +629,8 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
   if (command.outline) what.push(`outline (${bounds.kind === "outline" ? sqft(outlineAreaMm2(bounds.outline)) : "no area"})`);
   if (command.use !== undefined) what.push(command.use ? `use ${command.use.name}` : "use cleared");
   if (command.occupants !== undefined) what.push(command.occupants === null ? "occupants from the use" : `${plural(command.occupants, "occupant")}`);
+  if (command.occupantsBasis) what.push("reason for the count recorded");
+  else if (priorBasis !== undefined && occupantsBasis === undefined) what.push("reason for the last count cleared");
   if (command.estimateCounting !== undefined) what.push(command.estimateCounting === null ? "estimates count as the model says" : `estimates count: ${ALLOCATION_POLICY_LABELS[command.estimateCounting].toLowerCase()}`);
   if (command.accept) what.push("accepted the proposed outline");
   e.summary.push(`Changed space ${spaceLabel(next)}${what.length > 0 ? `: ${what.join(", ")}` : ""}`);
@@ -1473,6 +1499,8 @@ function makeCeilingFromSpaceHeight(model: ModelState, command: Extract<SpaceDes
 
 /** A use with add-on parameter rates, or a link to a built-in use, is written only to peers that store them. */
 function requireUseWritable(command: SpaceDesignCommand): void {
+  const bases = command.type === "create_space" ? command.spaces.map((s) => s.occupantsBasis) : command.type === "edit_space" ? [command.occupantsBasis] : [];
+  if (bases.some((b) => b !== undefined) && !peerReadsServiceFeature(SPACES_OCCUPANTS_BASIS_FEATURE)) refuse("invalid_value", "The model server this model is open on can't store yet why a number of people was typed. Set the count alone, and add the reason once the server is updated.");
   const uses = command.type === "create_space" ? command.spaces.map((s) => s.use) : command.type === "edit_space" || command.type === "make_spaces_from_rooms" || command.type === "place_space_in_walls" ? [command.use] : [];
   if (uses.some((u) => u?.builtinUseId !== undefined) && !peerReadsServiceFeature(SPACES_BUILTIN_USE_FEATURE)) refuse("invalid_value", "This use names the built-in use it stands for, which the model server this model is open on can't store yet. Set it once the server is updated.");
   if (uses.some((u) => (u?.parameterRates?.length ?? 0) > 0) && !peerReadsServiceFeature(SPACES_PARAMETER_RATES_FEATURE)) refuse("invalid_value", "This use carries an add-on's rates (a live load), which the model server this model is open on can't store yet; set the use again once the server is updated");

@@ -102,6 +102,9 @@ import {
   type StillResolutionPreset,
   type View3dCamera,
   type WalkProfile,
+  type WalkCourse,
+  walkCourseSchema,
+  walkProfileSchema,
   type ViewAtmosphere,
   type ViewLightingPreset,
   type VisualAssetBoundsMm,
@@ -114,7 +117,9 @@ import {
   type ExportDetail,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
-import { convert, measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
+import { wornTypeId } from "./kit-parts";
 import { ScriptRunError, type ScriptContext } from "./context";
 import {
   RENDER_QUALITY_NOTE,
@@ -214,62 +219,10 @@ export interface RenderingMaterialInfo {
  * density, plan cut hatch). Saved as a record in the model, so it syncs,
  * branches, merges and undoes like any other edit.
  */
-export interface ProjectMaterialSpec {
+export interface ProjectMaterialSpec extends MaterialSpec {
   /** `project.` then lower case letters, digits or underscores: `project.white_stucco`. Saving the same id again changes it. */
   readonly id: string;
   readonly name: string;
-  /** Free grouping word shown in pickers: `"finish"`, `"masonry"`, `"roofing"`, … */
-  readonly category?: string;
-  /** Base colour, `#rrggbb`. */
-  readonly color: string;
-  /** 0 (polished) to 1 (matte). */
-  readonly roughness?: number;
-  /** 0 (dielectric) to 1 (metal). */
-  readonly metalness?: number;
-  /** Above 0 up to 1 (opaque). */
-  readonly opacity?: number;
-  /** Procedural surface pattern the viewer draws (`"stucco"`, `"stone"`, `"tile"`, `"wood"`, …): see `MATERIAL_PATTERNS`. */
-  readonly pattern?: MaterialPattern;
-  /** Procedural ripple texture for water surfaces. */
-  readonly ripples?: MaterialDef["ripples"];
-  /** Set false when the body is a liquid or other non-supporting volume. */
-  readonly supportsPlacement?: boolean;
-  /** Index of refraction, 1 to 2.5. */
-  readonly ior?: number;
-  /** Fraction of incident light transmitted, 0 to 1. */
-  readonly transmission?: number;
-  /** Real-world size of one repeat of the pattern: one length (square) or `{ width, height }`. */
-  readonly tile?: Measure | { readonly width: Measure; readonly height?: Measure };
-  /** Turn of the pattern on the surface, degrees (-360 to 360). */
-  readonly tileRotationDeg?: number;
-  /** Strength of the pattern's relief, 0 to 4 (1 as made). */
-  readonly relief?: number;
-  /** Thermal conductivity, W/(m·K). Give this or `rPerInch`, not both. */
-  readonly thermalConductivityWPerMK?: number;
-  /** R-value per inch of thickness (h·ft²·°F/Btu per in.), as product data sheets print it. Converted to conductivity. */
-  readonly rPerInch?: number;
-  readonly densityKgPerM3?: number;
-  readonly specificHeatJPerKgK?: number;
-  /** Visible reflectance, 0 to 1. */
-  readonly reflectance?: number;
-  /**
-   * `true`: the colour is only how it looks, not a measured surface, as an IFC import marks the materials it makes
-   * from its file's colours. Lighting then keeps its standard room values and glass is judged by opacity alone.
-   * Saving a material writes only what the spec gives, so leaving this out clears it.
-   */
-  readonly displayColorOnly?: true;
-  /** Solar reflectance, 0 to 1 (cool-roof data). */
-  readonly solarReflectance?: number;
-  /** Thermal emittance, 0 to 1 (cool-roof data). */
-  readonly thermalEmittance?: number;
-  readonly clearcoat?: number;
-  readonly clearcoatRoughness?: number;
-  /** Plan cut fill: `#rrggbb` or a grey level 0 to 1. */
-  readonly planCutFill?: string | number;
-  /** Plan cut hatch (`MATERIAL_CUT_HATCHES`). */
-  readonly planCutHatch?: string;
-  /** Elevation surface hatch (`MATERIAL_SURFACE_HATCHES`). */
-  readonly surfaceHatch?: string;
   /** Credit, licence (SPDX) and the library item this copies, kept on the record. Never a project's name. */
   readonly provenance?: ProjectAssetProvenance;
 }
@@ -282,6 +235,12 @@ export interface ProjectLayerSpec {
   readonly thickness: Measure;
   /** `"finish"`, `"structure"`, `"insulation"`, `"air_barrier"`, `"vapor_retarder"`, `"membrane"`, `"substrate"`, `"air_gap"`, or an add-on's `<pack>.<word>`. */
   readonly function?: string;
+  /**
+   * `true` for studs with open or insulated space between them: the clash checks then let a post, pipe or box that fits
+   * stand there. `false` for a solid layer. Left out, a layer 1 1/2 in. deep or more whose material's category is
+   * `"framing"` counts as stud space, and any other is solid.
+   */
+  readonly studSpace?: boolean;
 }
 
 /** A model's own layered assembly for `rendering.defineLayerSet(ctx, spec)`. */
@@ -380,11 +339,48 @@ export interface RealisticViewSpec {
   readonly discipline?: string;
 }
 
+/** The body people walk a view with. Speeds are distances per second. What is left out is a standing adult's. */
+export interface WalkerBodySpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. Default: tested near the eyes. */
+  readonly bands?: readonly Measure[];
+  /** The highest riser or threshold it steps over. Default 450 mm. */
+  readonly maxStep?: Measure;
+  /** The highest ledge it pulls itself up onto. Default 2.2 m. */
+  readonly ledge?: Measure;
+  /** Half its width against walls. Default 320 mm. */
+  readonly radius?: Measure;
+  readonly crouchEyeHeight?: Measure;
+  /** Default 3.2 m. */
+  readonly walkSpeed?: Measure;
+  /** Default 9.6 m. */
+  readonly sprintSpeed?: Measure;
+  /** Default 1.7 m. */
+  readonly crouchSpeed?: Measure;
+  /** Default 1.4 m. */
+  readonly ladderSpeed?: Measure;
+  /** Leaving the floor. Default 3.6 m, a jump of 0.66 m. */
+  readonly jumpSpeed?: Measure;
+  /** Gained each second while falling. Default 9.81 m. The moon's is 1.62 m. */
+  readonly gravity?: Measure;
+  /** Set one to false to stop it. */
+  readonly abilities?: { readonly fly?: boolean; readonly sprint?: boolean; readonly jump?: boolean; readonly climb?: boolean; readonly changeSpeed?: boolean };
+}
+
 /** Eye-level walkthrough camera preset centered inside a room or space. */
 export interface WalkthroughPresetSpec {
-  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
-  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
-  /** Optional explicit view id; generated deterministically via `ctx.id("view3d")` when omitted. */
+  /** Reach checkpoints in order. Offsets are east and north from the same interior point as startOffset.
+   * Check paths for obstructions. The optional guide moves in straight lines, independently of live participants. */
+  readonly course?: {
+    readonly checkpoints: readonly { readonly label: string; readonly offset: readonly [Measure, Measure] }[];
+    readonly radius?: Measure;
+    /** `avatar` is the id of a part type it wears (`PartBuilder.avatar`, or a built-in one). */
+    readonly guide?: { readonly name: string; readonly speedMps?: number; readonly avatar?: string };
+  };
+  /** Offset east and north from the interior point. Use opposite offsets for Walk together. */
+  readonly startOffset?: readonly [Measure, Measure];
+  /** How people walk it: probe heights, speeds, gravity and what they may do. */
+  readonly walkProfile?: WalkerBodySpec;
+  /** Optional view id. Use "guest-start" for the guest arrival camera. Only the owner can publish a link. */
   readonly id?: string;
   /** Target room or space element id. */
   readonly roomId?: string;
@@ -628,8 +624,11 @@ export interface RenderingKit {
   removeMaterial(id: string): void;
   /** Deletes a layer set of this model's own. Refused while an element or type names it. */
   removeLayerSet(id: string): void;
-  /** Validates `materialId` against registered materials and assigns `values["material.id"]`. */
-  setMaterial(elementIds: string | readonly string[], materialId: string): void;
+  /**
+   * Validates `materialId` against registered materials and assigns `values["material.id"]`; `null` takes it off. Pipe and
+   * duct pieces take one too. A fitting (elbow, tee, reducer) needs none: it looks like the runs it joins when they agree.
+   */
+  setMaterial(elementIds: string | readonly string[], materialId: string | null): void;
   /** Validates `layerSetId` against registered `kernel.material_layer_set` assemblies and assigns (or clears with `null`) `values["material.layer_set"]`. Fine-detail plans and sections at 1:50 or larger draw the joints between a cut wall's layers. */
   setLayerSet(elementIds: string | readonly string[], layerSetId: string | null): void;
   /** Validates every supplied material id and assigns per-face material keys and/or `material.exterior_side`. */
@@ -1020,32 +1019,7 @@ const LAYER_SET_FILTER_OPTIONS = knownOptionKeys<LayerSetFilter>({
 const PROJECT_MATERIAL_SPEC_OPTIONS = knownOptionKeys<ProjectMaterialSpec>({
   id: true,
   name: true,
-  category: true,
-  color: true,
-  roughness: true,
-  metalness: true,
-  opacity: true,
-  pattern: true,
-  ripples: true,
-  supportsPlacement: true,
-  ior: true,
-  transmission: true,
-  tile: true,
-  tileRotationDeg: true,
-  relief: true,
-  thermalConductivityWPerMK: true,
-  rPerInch: true,
-  densityKgPerM3: true,
-  specificHeatJPerKgK: true,
-  reflectance: true,
-  displayColorOnly: true,
-  solarReflectance: true,
-  thermalEmittance: true,
-  clearcoat: true,
-  clearcoatRoughness: true,
-  planCutFill: true,
-  planCutHatch: true,
-  surfaceHatch: true,
+  ...MATERIAL_SPEC_OPTIONS,
   provenance: true,
 });
 
@@ -1067,6 +1041,7 @@ const PROJECT_LAYER_SPEC_OPTIONS = knownOptionKeys<ProjectLayerSpec>({
   material: true,
   thickness: true,
   function: true,
+  studSpace: true,
 });
 
 const FACE_MATERIALS_OPTIONS = knownOptionKeys<FaceMaterialsSpec>({
@@ -1104,12 +1079,43 @@ const REALISTIC_VIEW_OPTIONS = knownOptionKeys<RealisticViewSpec>({
   discipline: true,
 });
 
-const WALK_PROFILE_OPTIONS = knownOptionKeys<NonNullable<WalkthroughPresetSpec["walkProfile"]>>({
-  bands: true,
-  maxStep: true,
+const WALK_PROFILE_OPTIONS = knownOptionKeys<WalkerBodySpec>({
+  bands: true, maxStep: true, ledge: true, radius: true, crouchEyeHeight: true, walkSpeed: true, sprintSpeed: true,
+  crouchSpeed: true, ladderSpeed: true, jumpSpeed: true, gravity: true, abilities: true,
 });
 
+/** The stored body a script's stands for. */
+function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number): WalkProfile {
+  const path = "rendering.walkthroughPreset walkProfile";
+  assertKnownOptions(spec, WALK_PROFILE_OPTIONS, path);
+  const { bands, abilities } = spec;
+  if (bands !== undefined && (!Array.isArray(bands) || bands.length < 1 || bands.length > 16)) {
+    throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
+  }
+  const length = (key: Exclude<keyof WalkerBodySpec, "bands" | "abilities">) => {
+    const value = spec[key];
+    return value === undefined ? undefined : mm(value, `${path} ${key}`);
+  };
+  const said = {
+    eyeHeightMm, bandsMm: spec.bands?.map((h) => mm(h, "rendering.walkthroughPreset probe")), maxStepMm: length("maxStep"),
+    ledgeMm: length("ledge"), radiusMm: length("radius"), crouchEyeHeightMm: length("crouchEyeHeight"),
+    walkMmPerSec: length("walkSpeed"), sprintMmPerSec: length("sprintSpeed"), crouchMmPerSec: length("crouchSpeed"),
+    ladderMmPerSec: length("ladderSpeed"), jumpMmPerSec: length("jumpSpeed"), gravityMmPerSec2: length("gravity"), abilities,
+  };
+  const parsed = walkProfileSchema.safeParse(Object.fromEntries(Object.entries(said).filter(([, value]) => value !== undefined)));
+  if (parsed.success) return parsed.data;
+  const [issue] = parsed.error.issues;
+  throw new ScriptRunError(`${path} ${issue ? [issue.path.join("."), issue.message].filter(Boolean).join(" ") : "is invalid."}`);
+}
+
+type CourseSpec = NonNullable<WalkthroughPresetSpec["course"]>;
+const COURSE_OPTIONS = knownOptionKeys<CourseSpec>({ radius: true, guide: true, checkpoints: true });
+const GUIDE_OPTIONS = knownOptionKeys<NonNullable<CourseSpec["guide"]>>({ name: true, speedMps: true, avatar: true });
+const CHECKPOINT_OPTIONS = knownOptionKeys<CourseSpec["checkpoints"][number]>({ label: true, offset: true });
+
 const WALKTHROUGH_PRESET_OPTIONS = knownOptionKeys<WalkthroughPresetSpec>({
+  course: true,
+  startOffset: true,
   walkProfile: true,
   id: true,
   roomId: true,
@@ -1181,16 +1187,6 @@ const DEFAULT_TITLE_CARD_SEC = 3;
 const KNOWN_PATTERNS: ReadonlySet<string> = new Set(MATERIAL_PATTERNS);
 const KNOWN_DETAILS: ReadonlySet<string> = new Set<ExportDetail>(["coarse", "medium", "fine"]);
 
-function mm(m: Measure, what: string): number {
-  if (!m || typeof m !== "object" || m.kind !== "length") {
-    throw new ScriptRunError(`${what} must be a length Measure (e.g. units.m(...) or units.ft(...)).`);
-  }
-  const value = measureIn(m, "mm");
-  if (!Number.isFinite(value)) {
-    throw new ScriptRunError(`${what} must be a finite length.`);
-  }
-  return Math.round(value * 1000) / 1000;
-}
 
 function tuple3Mm(
   tuple: readonly [Measure, Measure, Measure],
@@ -1290,38 +1286,6 @@ function projectIdOf(raw: unknown, what: string, helper: string): string {
   return raw.trim();
 }
 
-function firstIssue(error: { readonly issues: readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] }): string {
-  const issue = error.issues[0];
-  if (!issue) return "is not valid";
-  const path = issue.path.map(String).join(".");
-  return path ? `${path}: ${issue.message}` : issue.message;
-}
-
-/** W/(m·K) from an R-value per inch (h·ft²·°F/Btu per in.), through bim-units. */
-function conductivityFromRPerInch(rPerInch: number, helper: string): number {
-  if (typeof rPerInch !== "number" || !Number.isFinite(rPerInch) || rPerInch <= 0) {
-    throw new ScriptRunError(`${helper}: rPerInch must be a positive number (R per inch of thickness), got ${String(rPerInch)}.`);
-  }
-  const k = convert(1 / rPerInch, "Btu.in/h.ft2.degF", "W/m.K");
-  return Math.round(k * 1e6) / 1e6;
-}
-
-function tileTextures(spec: ProjectMaterialSpec, helper: string): MaterialTextureMaps | undefined {
-  const out: { tileWidthMm?: number; tileHeightMm?: number; rotationDeg?: number; normalScale?: number } = {};
-  if (spec.tile !== undefined) {
-    const tile = spec.tile;
-    if (tile !== null && typeof tile === "object" && "width" in tile) {
-      out.tileWidthMm = mm(tile.width, `${helper} tile.width`);
-      out.tileHeightMm = tile.height !== undefined ? mm(tile.height, `${helper} tile.height`) : out.tileWidthMm;
-    } else {
-      out.tileWidthMm = mm(tile as Measure, `${helper} tile`);
-      out.tileHeightMm = out.tileWidthMm;
-    }
-  }
-  if (spec.tileRotationDeg !== undefined) out.rotationDeg = spec.tileRotationDeg;
-  if (spec.relief !== undefined) out.normalScale = spec.relief;
-  return Object.keys(out).length > 0 ? out : undefined;
-}
 
 /** The `save_catalog_entry` record for a project material, checked by the kernel's own writer first for a plain message. */
 function projectMaterialEntry(spec: ProjectMaterialSpec): Record<string, unknown> {
@@ -1329,38 +1293,11 @@ function projectMaterialEntry(spec: ProjectMaterialSpec): Record<string, unknown
   if (spec === null || typeof spec !== "object") throw new ScriptRunError(`${helper} takes a spec object: { id, name, color, … }.`);
   assertKnownOptions(spec, PROJECT_MATERIAL_SPEC_OPTIONS, helper);
   const id = projectIdOf(spec.id, "material", helper);
-  if (spec.thermalConductivityWPerMK !== undefined && spec.rPerInch !== undefined) {
-    throw new ScriptRunError(`${helper} ${id}: give thermalConductivityWPerMK or rPerInch, not both.`);
-  }
-  const conductivity = spec.rPerInch !== undefined ? conductivityFromRPerInch(spec.rPerInch, `${helper} ${id}`) : spec.thermalConductivityWPerMK;
-  const textures = tileTextures(spec, `${helper} ${id}`);
   const entry: Record<string, unknown> = {
     type: PROJECT_MATERIAL_ENTRY_TYPE,
     id,
     name: typeof spec.name === "string" ? spec.name.trim() : spec.name,
-    ...(spec.category !== undefined ? { category: spec.category } : {}),
-    color: spec.color,
-    ...(spec.roughness !== undefined ? { roughness: spec.roughness } : {}),
-    ...(spec.metalness !== undefined ? { metalness: spec.metalness } : {}),
-    ...(spec.opacity !== undefined ? { opacity: spec.opacity } : {}),
-    ...(spec.pattern !== undefined ? { pattern: spec.pattern } : {}),
-    ...(spec.ripples !== undefined ? { ripples: spec.ripples } : {}),
-    ...(spec.supportsPlacement !== undefined ? { supportsPlacement: spec.supportsPlacement } : {}),
-    ...(spec.ior !== undefined ? { ior: spec.ior } : {}),
-    ...(spec.transmission !== undefined ? { transmission: spec.transmission } : {}),
-    ...(textures ? { textures } : {}),
-    ...(spec.planCutFill !== undefined ? { planCutFill: spec.planCutFill } : {}),
-    ...(spec.planCutHatch !== undefined ? { planCutHatch: spec.planCutHatch } : {}),
-    ...(spec.surfaceHatch !== undefined ? { surfaceHatch: spec.surfaceHatch } : {}),
-    ...(conductivity !== undefined ? { thermalConductivityWPerMK: conductivity } : {}),
-    ...(spec.densityKgPerM3 !== undefined ? { densityKgPerM3: spec.densityKgPerM3 } : {}),
-    ...(spec.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: spec.specificHeatJPerKgK } : {}),
-    ...(spec.reflectance !== undefined ? { reflectance: spec.reflectance } : {}),
-    ...(spec.displayColorOnly === true ? { displayColorOnly: true as const } : {}),
-    ...(spec.solarReflectance !== undefined ? { solarReflectance: spec.solarReflectance } : {}),
-    ...(spec.thermalEmittance !== undefined ? { thermalEmittance: spec.thermalEmittance } : {}),
-    ...(spec.clearcoat !== undefined ? { clearcoat: spec.clearcoat } : {}),
-    ...(spec.clearcoatRoughness !== undefined ? { clearcoatRoughness: spec.clearcoatRoughness } : {}),
+    ...materialFields(spec, `${helper} ${id}`),
     ...(spec.provenance !== undefined ? { provenance: spec.provenance } : {}),
   };
   const parsed = projectMaterialEntrySchema.safeParse(entry);
@@ -1721,6 +1658,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
         materialId: material.id,
         thicknessMm: mm(layer.thickness, `${where} thickness`),
         ...(layer.function !== undefined ? { function: layer.function } : {}),
+        ...(layer.studSpace !== undefined ? { studSpace: layer.studSpace } : {}),
       };
     });
     const entry = {
@@ -1772,10 +1710,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     ctx.edit({ type: "delete_catalog_entry", entryType: PROJECT_LAYER_SET_ENTRY_TYPE, name: key } as Command);
   }
 
-  function setMaterial(elementIds: string | readonly string[], materialId: string): void {
+  function setMaterial(elementIds: string | readonly string[], materialId: string | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterial");
-    const resolved = requireMaterial(ctx, materialId, "rendering.setMaterial");
-    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: resolved.id });
+    const id = materialId === null ? null : requireMaterial(ctx, materialId, "rendering.setMaterial").id;
+    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: id });
   }
 
   function setLayerSet(elementIds: string | readonly string[], layerSetId: string | null): void {
@@ -1924,7 +1862,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return savePerspective(spec);
   }
 
-  function savePerspective(spec: RealisticViewSpec, walkProfile?: WalkProfile): string {
+  function savePerspective(spec: RealisticViewSpec, walkProfile?: WalkProfile, walkCourse?: WalkCourse): string {
     assertKnownOptions(spec, REALISTIC_VIEW_OPTIONS, "rendering.realisticView");
     const cleanName = typeof spec.name === "string" ? spec.name.trim() : "";
     if (!cleanName) {
@@ -1972,6 +1910,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       viewId,
       camera,
       ...(walkProfile ? { walkProfile } : {}),
+      ...(walkCourse ? { walkCourse } : {}),
       projection: "perspective",
     });
 
@@ -2006,13 +1945,67 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
           `Room/space "${roomOrSpaceLabel(targetEl)}" (${targetEl.id}) has no floor outline polygon to place a walkthrough camera inside.`,
         );
       }
-      const center = polygonInteriorCenter(outline);
+      const origin = polygonInteriorCenter(outline);
+      let center = origin;
+      if (spec.startOffset !== undefined) {
+        if (!Array.isArray(spec.startOffset) || spec.startOffset.length !== 2) {
+          throw new ScriptRunError("Give startOffset as two distances east and north of the room center.");
+        }
+        center = {
+          x: center.x + mm(spec.startOffset[0], "walkthroughPreset east offset"),
+          y: center.y + mm(spec.startOffset[1], "walkthroughPreset north offset"),
+        };
+        if (!containsPoint(outline, center)) {
+          throw new ScriptRunError("The walkthrough start falls outside the room. Reduce startOffset or choose a different room.");
+        }
+      }
       const bounds = boxOf(outline);
       const spanMm = Math.hypot(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
       const lookDistMm = Math.max(1500, Math.min(10_000, spanMm * 0.45));
       const { elevationMm, levelName } = levelInfoForRoomOrSpace(model, targetEl);
       const label = roomOrSpaceLabel(targetEl);
-      return { center, lookDistMm, elevationMm, levelName, label };
+      let walkCourse: WalkCourse | undefined;
+      const course = spec.course;
+      if (course !== undefined) {
+        const path = "rendering.walkthroughPreset course";
+        if (!course || !Array.isArray(course.checkpoints) || course.checkpoints.length < 2 || course.checkpoints.length > 32) {
+          throw new ScriptRunError(path + " requires 2 to 32 checkpoints.");
+        }
+        assertKnownOptions(course, COURSE_OPTIONS, path);
+        const checkpoints = course.checkpoints.map((point: CourseSpec["checkpoints"][number], i) => {
+          const at = path + " checkpoint " + (i + 1);
+          if (!point || !Array.isArray(point.offset) || point.offset.length !== 2) {
+            throw new ScriptRunError(at + " needs an [east, north] offset.");
+          }
+          assertKnownOptions(point, CHECKPOINT_OPTIONS, at);
+          const xy = {
+            x: origin.x + mm(point.offset[0], at + " east"),
+            y: origin.y + mm(point.offset[1], at + " north"),
+          };
+          if (!containsPoint(outline, xy)) throw new ScriptRunError(at + " falls outside the room.");
+          return { label: point.label, ...xy, z: elevationMm };
+        });
+        const guide = course.guide;
+        if (guide !== undefined) {
+          if (!guide || typeof guide !== "object" || (guide.speedMps !== undefined && !Number.isFinite(guide.speedMps))) {
+            throw new ScriptRunError(path + " guide needs a name and an optional numeric speedMps.");
+          }
+          assertKnownOptions(guide, GUIDE_OPTIONS, path + " guide");
+        }
+        const parsed = walkCourseSchema.safeParse({
+          version: 1,
+          radiusMm: course.radius === undefined ? 800 : mm(course.radius, path + " radius"),
+          checkpoints,
+          ...(guide ? { guide: { name: guide.name, speedMmPerSec: (guide.speedMps ?? 1.4) * 1000, ...(guide.avatar !== undefined ? { avatar: wornTypeId(model, guide.avatar, path + " guide avatar") } : {}) } } : {}),
+        });
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          if (!issue) throw new ScriptRunError(path + " is invalid.");
+          throw new ScriptRunError(path + " " + issue.path.join(".") + " " + issue.message);
+        }
+        walkCourse = parsed.data;
+      }
+      return { center, lookDistMm, elevationMm, levelName, label, walkCourse };
     });
 
     const eyeZMm = plan.elevationMm + eyeHeightMm;
@@ -2022,15 +2015,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const viewName = spec.name?.trim() || `Walkthrough - ${plan.label}`;
 
     const body = spec.walkProfile;
-    if (body !== undefined && (!body || !Array.isArray(body.bands) || body.bands.length > 16)) {
-      throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
-    }
-    if (body) assertKnownOptions(body, WALK_PROFILE_OPTIONS, "rendering.walkthroughPreset walkProfile");
-    const profile = body && {
-      eyeHeightMm,
-      bandsMm: body.bands.map(h => mm(h, "rendering.walkthroughPreset probe")),
-      maxStepMm: mm(body.maxStep, "rendering.walkthroughPreset maxStep"),
-    };
+    if (body !== undefined && (!body || typeof body !== "object")) throw new ScriptRunError("rendering.walkthroughPreset walkProfile must be an object.");
+    const profile = body && walkProfileOf(body, eyeHeightMm);
     return savePerspective({
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       name: viewName,
@@ -2044,7 +2030,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(spec.atmosphere !== undefined ? { atmosphere: spec.atmosphere } : {}),
       ...(plan.levelName !== undefined ? { level: plan.levelName } : {}),
       ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
-    }, profile);
+    }, profile, plan.walkCourse);
   }
 
   function exportGlbSummary(opts: ExportGlbSummaryOptions & { readonly includeBase64: false }): GlbExportSummaryWithoutBase64;
@@ -2908,7 +2894,7 @@ export interface RenderingNamespace {
   libraryEntry(ctx: ScriptContext, id: string, opts?: LibraryEntryOptions): Readonly<Record<string, unknown>>;
   removeMaterial(ctx: ScriptContext, id: string): void;
   removeLayerSet(ctx: ScriptContext, id: string): void;
-  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void;
+  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string | null): void;
   setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void;
   setFaceMaterials(ctx: ScriptContext, elementIds: string | readonly string[], faces: FaceMaterialsSpec): void;
   attachVisualAsset(ctx: ScriptContext, partTypeId: string, asset: VisualAssetSpec): void;
@@ -2973,7 +2959,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   removeLayerSet(ctx: ScriptContext, id: string): void {
     createRenderingKit(ctx).removeLayerSet(id);
   },
-  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
+  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string | null): void {
     createRenderingKit(ctx).setMaterial(elementIds, materialId);
   },
   setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void {

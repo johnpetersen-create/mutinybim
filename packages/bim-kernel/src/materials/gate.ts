@@ -1,7 +1,9 @@
 import { refuse, registerEditHook } from "../command-core";
-import { decidingUndo } from "../elements/feature";
+import { decidingUndo, peerReads } from "../elements/feature";
 import type { PartTypeDefinition } from "../parts";
 import type { BimElement, ElementId } from "../types";
+import { MATERIALS_PAINT_FEATURE } from "./painting";
+import { partOwnMaterial } from "./part-materials";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "./project";
 import { allMaterials, materialIn } from "./registry";
 
@@ -10,8 +12,9 @@ import { allMaterials, materialIn } from "./registry";
  * hook over the records it touched):
  *
  * - a part type's body (a primitive's or a modeled feature's `material`)
- *   names a material in force: an add-on's (by id, name or alias) or the
- *   model's own project material (`project.<word>`);
+ *   names a material in force: an add-on's (by id, name or alias), the
+ *   model's own project material (`project.<word>`) or one the part type
+ *   brings with it (`part.<word>`);
  * - a project layer set's layers name materials in force;
  * - a project material's id is not an add-on's material id.
  *
@@ -48,6 +51,11 @@ function layerMaterials(el: BimElement | undefined): readonly string[] {
   return out;
 }
 
+function paintOf(entry: object): boolean {
+  const textures: unknown = "textures" in entry ? entry.textures : undefined;
+  return typeof textures === "object" && textures !== null && "paint" in textures && textures.paint !== undefined;
+}
+
 const unknownMaterial = (ref: string) =>
   `"${ref}" is not a material in this model. Name a material by its id (list them with rendering.materials), or save it first as a project material (rendering.defineMaterial)`;
 
@@ -56,7 +64,7 @@ function checkPartBodies(working: Elements, next: Extract<BimElement, { kind: "p
   if (refs.length === 0) return;
   const before = new Set(prior?.kind === "part_type" ? partBodyMaterials(prior.definition) : NO_REFS);
   for (const ref of refs) {
-    if (before.has(ref) || materialIn(working, ref)) continue;
+    if (before.has(ref) || partOwnMaterial(next.definition, ref) || materialIn(working, ref)) continue;
     const name = `${next.definition.familyName} ${next.definition.typeName}`.trim() || next.id;
     refuse("invalid_value", `${name}: its body material ${unknownMaterial(ref)}`, [next.id]);
   }
@@ -70,6 +78,9 @@ function checkProjectRecord(working: Elements, next: Extract<BimElement, { kind:
     const lower = id.toLowerCase();
     if (lower && allMaterials().some((m) => m.id.toLowerCase() === lower)) {
       refuse("already_exists", `${id} is already an add-on's material: use it as it is, or give the project material another id`, [next.id]);
+    }
+    if (paintOf(entry) && !peerReads(MATERIALS_PAINT_FEATURE)) {
+      refuse("invalid_value", `${id} can't be painted yet: the model server this model is open on is an older version that doesn't store paintings. Try again once the server is updated`, [next.id]);
     }
     return;
   }

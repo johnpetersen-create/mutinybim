@@ -10,8 +10,8 @@ import type { PackClass } from "@permitzip/bim-pack/runtime";
  */
 export const STRUCTURAL_CLASSES: readonly PackClass[] = [
   { id: "struct.grid", label: "Grids", discipline: "structure", ifc: { entity: "IfcGrid" }, recognize: { elementKinds: ["grid"] }, drawsUnder: "grids" },
-  { id: "struct.column", label: "Columns", discipline: "structure", ifc: { entity: "IfcColumn" }, recognize: { elementKinds: ["column"] }, drawsUnder: "structure" },
-  { id: "struct.beam", label: "Beams", discipline: "structure", ifc: { entity: "IfcBeam" }, recognize: { elementKinds: ["beam"] }, drawsUnder: "structure" },
+  { id: "struct.column", label: "Columns", discipline: "structure", ifc: { entity: "IfcColumn" }, recognize: { elementKinds: ["column"] }, drawsUnder: "structure", hiddenAboveCut: true },
+  { id: "struct.beam", label: "Beams", discipline: "structure", ifc: { entity: "IfcBeam" }, recognize: { elementKinds: ["beam"] }, drawsUnder: "structure", hiddenAboveCut: true },
   // The AEC library's row of the same id (Structural's library rows) replaces it with the same content.
   // An imported footing's depth, read from its proven block, comes in as its thickness (`kernel.component`'s `depthField`).
   { id: "struct.footing", label: "Footings", discipline: "structure", ifc: { entity: "IfcFooting", import: { rule: "kernel.component", options: { depthField: "struct.footing_thickness_mm", outlineProperty: "MutinyBIM_Structural.FootingOutline" } } }, recognize: { elementKinds: ["component"], where: [{ path: "category", op: "equals", value: "footing" }] }, drawsUnder: "structure" },

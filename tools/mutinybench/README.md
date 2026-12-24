@@ -398,7 +398,17 @@ that drops or blurs a check can't make a run complete.
   "script change notes" allows the record an applied script's `notes` adds),
   `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
-  unchecked.
+  unchecked. `npm run mutinybench -- lint [--requests <file.jsonl>]` lists,
+  before any run, every `may_change` piece the checker can't read, with the
+  forms it reads (`MAY_CHANGE_FORMS` in `check.ts`), and exits 1 when it lists
+  any. A name or system id is looked up only in a run's model, so a piece the
+  lint passes can still be unchecked on a model without that name.
+  Both run and gate controls validate the entire bank before selecting requests
+  or starting agents. Invalid rules stop execution with exit code 2 and list
+  line numbers, request IDs and accepted forms. Only the exact historical pilot,
+  v2 and v3 banks (SHA-384 after CRLF normalization) can continue with warnings.
+  Changing those files removes the exception. Lint still rejects their invalid
+  rules. Run lint locally because it prints the rule text.
 
 **Repetitions.** With `--reps k`, `check` also prints, per request, how many
 of its k runs passed and pass^k (whether all k did), then per family (the

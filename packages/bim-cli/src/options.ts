@@ -21,3 +21,39 @@ export function queryOptions(named: ReadonlyMap<string, string>) {
   const limit = Math.min(positiveInt(named.get("limit"), "limit", 50), 500);
   return { ...(kinds ? { kinds } : {}), ...(ids ? { ids } : {}), ...(level ? { level } : {}), limit };
 }
+
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes"]);
+
+export interface Parsed {
+  readonly positional: readonly string[];
+  readonly named: ReadonlyMap<string, string>;
+  readonly on: ReadonlySet<string>;
+}
+
+export function parseFlags(args: readonly string[]): Parsed {
+  const positional: string[] = [];
+  const named = new Map<string, string>();
+  const on = new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? "";
+    if (!a.startsWith("--")) {
+      positional.push(a);
+      continue;
+    }
+    const name = a.slice(2);
+    if (BOOLEAN_FLAGS.has(name)) {
+      on.add(name);
+      continue;
+    }
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) throw new UsageError(`--${name} needs a value.`);
+    if (named.has(name) && named.get(name) !== value) throw new UsageError(`Give --${name} a single value.`);
+    named.set(name, value);
+    i++;
+  }
+  return { positional, named, on };
+}
+
+export function targetsServer(parsed: Parsed): boolean {
+  return parsed.named.has("server") || parsed.named.has("branch") || parsed.on.has("main") || parsed.on.has("native") || parsed.on.has("member");
+}
