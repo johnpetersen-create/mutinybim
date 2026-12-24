@@ -7,6 +7,7 @@ import { elementsOfKind, type ModelState } from '@permitzip/bim-kernel'
 import type { SheetImageSource } from '@permitzip/bim-sheets/pdf-core'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorServiceUnavailableError, unavailableWords } from '@permitzip/bim-editor/host/unavailable'
+import { pictureBytes, pictureLink } from '@permitzip/bim-editor/host/project-picture'
 
 type SheetImagesPort = EditorDataHost['sheetImages']
 const PICTURES = 'Pictures on sheets'
@@ -37,7 +38,6 @@ export function usePictureTarget(images: SheetImages | null, id: string, canEdit
 
 const NO_LINKS: ReadonlyMap<string, string> = new Map()
 
-const linkReply = z.looseObject({ download_url: z.string().trim().min(1).nullish(), download_error: z.string().nullish() })
 const uploadReply = z.looseObject({
   results: z.tuple([z.discriminatedUnion('ok', [
     z.looseObject({ ok: z.literal(true), id: z.string().trim().min(1) }),
@@ -45,16 +45,6 @@ const uploadReply = z.looseObject({
   ])]),
   error: z.string().optional(),
 })
-
-/** A picture's short-lived download link, read through the workspace file route (the person's own access decides). */
-async function signedUrl(port: SheetImagesPort, projectId: string, fileId: string): Promise<string> {
-  if (!port) throw new EditorServiceUnavailableError(PICTURES)
-  const res = await port.link({ projectId, fileId })
-  if (res.status === 404) throw new Error('The picture is no longer in the workspace')
-  const body = await readAnswer(res, linkReply, 'load the sheet picture')
-  if (!body.download_url) throw new Error(body.download_error ?? 'The picture has no file to show')
-  return body.download_url
-}
 
 /**
  * Pictures placed on this model's sheets: their links for the screen, their
@@ -110,7 +100,7 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
     for (const id of fileIds) {
       if (scope.requested.has(id)) continue
       scope.requested.add(id)
-      signedUrl(scope.port, scope.projectId, id)
+      pictureLink(scope.port, scope.projectId, id)
         .then((url) => record(id, 'urls', url))
         .catch((err: unknown) => {
           console.error('[use-sheet-images] loading a sheet picture failed', { projectId: scope.projectId, fileId: id, err })
@@ -128,11 +118,9 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
           if (active.current !== scope) throw new Error('The open model changed. Reopen the sheet before printing.')
         }
         requireCurrent()
-        const link = urls.get(fileId) ?? (await signedUrl(port, projectId, fileId))
+        const link = urls.get(fileId) ?? (await pictureLink(port, projectId, fileId))
         requireCurrent()
-        const res = await port.bytes({ url: link })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const bytes = new Uint8Array(await res.arrayBuffer())
+        const bytes = await pictureBytes(port, link)
         requireCurrent()
         return bytes
       },

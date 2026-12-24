@@ -216,8 +216,8 @@ npx jest packages/bim-pack-civil
 ```
 
 CI runs the same checks on every pull request. It uses no secrets and calls no
-AI model. A pull request that touches the kernel, sync, viewers, editor or
-model server also runs the **Perf gate** (`npm run perf:bim:ci` and
+AI model. Changes to benchmarked packages, the model server, root dependencies
+or the benchmarks themselves also run the **Perf gate** (`npm run perf:bim:ci` and
 `npm run perf:suites`; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)), and
 every pull request runs the **proof-pack** check on its commits.
 The merge queue runs the same required checks again on the squashed commit
@@ -322,8 +322,9 @@ these rules.
   benchmarks under `benchmarks/` may use public-tender buildings under an open
   data license, with the public source linked, no copied tender sheets, and a
   "not for construction / not an as-built record" notice.
-- **No secrets.** Never commit keys, tokens or passwords. Secret scanning runs
-  on every push.
+- **No secrets.** Never commit keys, tokens or passwords. Secret scanning reads
+  the commits in each pull request that is ready for review and each merge queue
+  entry, and every branch after each merge to `main`.
 
 ## One look: the shared theme and components
 
@@ -343,20 +344,33 @@ components and theme in `packages/bim-ui`.
 - Printed sheets and issued PDFs never read the theme. Paper stays black on
   white.
 
-## Engineering calculations get a courtesy licensed review
+## Engineering review is a courtesy
 
-A change that adds or changes an engineering calculation, a code rule, a
-sizing method or a design default gets the `needs licensed review` label.
-The label invites a licensed professional in that discipline to look it over
-and give input before it merges. The invitation is not a gate: a maintainer
-decides when the pull request can proceed, with or without a response, and
-gives the reviewer a fair chance to answer first. It is a courtesy technical
-review:
+A change to an engineering calculation, a code rule, a sizing method or a
+design default can get the `requested licensed review` label. It asks anyone
+licensed in that discipline for input, if they want to give it. Whoever looks
+does it as a courtesy:
 
+- it never blocks a merge, and no response is needed;
 - it is not a seal, a stamp, a certification or a sign-off;
-- nobody who reviews takes on professional responsibility for the code, a
-  model, or any project that uses it;
-- the change rests on its cited sources and its tests, not on who reviewed it.
+- nobody who looks takes on professional responsibility for the code, a model,
+  or any project that uses it;
+- the change rests on its cited sources and its tests, not on who looked at it.
+
+**Never tie a licensed professional to this repository as a reviewer.** Git
+history is public and permanent, so a line like that can become a liability for
+a real person. This holds for an engineer of record too, and it covers code,
+docs, the Showcase, scripts, the app, commits and pull requests.
+
+- Never write that something needs, awaits, requires or had a licensed review.
+  Say what was checked, what wasn't, and what to compare it with: "Screening
+  check. Compare it with the manufacturer's selection."
+- Never record who reviewed something, or their license, on a calculation, a
+  sheet, a model or a change.
+- Never add a seal or stamp image, a license number, a signature or date block,
+  or words such as "sealed", "certified" or "approved by a PE".
+
+`review-is-a-courtesy.test.ts` catches the usual wording.
 
 Sealing applies only to issued record drawings, formal calculations and
 engineering reports, never to code, models or pull requests (see
@@ -442,7 +456,7 @@ engineering reports, never to code, models or pull requests (see
    check-in notice and the `stale` label. Draft pull requests close 7 days after
    that notice (14 days total idle); ready pull requests close 23 days after that
    notice (30 days total idle). Pull requests labelled `ready-to-merge`,
-   `needs licensed review`, or `keep-open` are exempt.
+   `requested licensed review`, or `keep-open` are exempt.
 8. Maintainers merge. We use squash merges and keep a linear history. The
    one exception is the proof rule: a commit that changes the Civil add-on's
    code changes nothing in `packages/bim-kernel`. Put a kernel change the
@@ -463,7 +477,7 @@ engineering reports, never to code, models or pull requests (see
 | `wip-limit` | Author is above the per-contributor open pull request limit. |
 | `stale` | Pull request has had no recent activity and will close unless updated. |
 | `keep-open` | Exempts a pull request from automated stale sweeps. |
-| `needs licensed review` | Invites a courtesy review from a licensed professional in the discipline. Not a seal or a sign-off. |
+| `requested licensed review` | Asks for a courtesy look from someone licensed in the discipline. Never blocks a merge. Not a seal or a sign-off. |
 | `kernel gap` | Must be fixed in the shared kernel, not worked around in an add-on. |
 | `discipline: architecture` · `structural` · `civil` · `fire protection` · `mechanical` · `electrical` · `plumbing` | Which trade it serves. |
 | `area: kernel` · `add-on` · `scripting` · `sheets` · `viewer` · `model-server` · `docs` · `perf` · `benchmarks` | Which part of the code it touches. |

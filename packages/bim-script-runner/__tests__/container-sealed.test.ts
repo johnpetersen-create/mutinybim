@@ -156,7 +156,8 @@ describe("container-sealed", () => {
         // got fetch past the kit); run by the container runner, only the container's network is left to stop it. If
         // the kit closes this way out, the first of the two fails: give ESCAPED another.
         const escapedTo = (path: string) => ({ source: ESCAPED, scriptHash: "sha256:container-escaped", values: { url: `http://${address}:8080${path}` }, slice: EMPTY });
-        const local = await new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: RUNNER_CONTRACT }).run(escapedTo("/escaped-local"));
+        const localRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: RUNNER_CONTRACT });
+        const local = await localRunner.run(escapedTo("/escaped-local")).finally(() => localRunner.dispose());
         expect(local).toMatchObject({ ok: false, code: "script_error", message: expect.stringContaining(PERMISSION_DENIES_NETWORK ? "blocked fetch failed (ERR_ACCESS_DENIED)" : "reached 200") });
         expect(hits("/escaped-local")).toBe(PERMISSION_DENIES_NETWORK ? 0 : 1);
         const sealed = await runner.run(escapedTo("/escaped-sealed"));

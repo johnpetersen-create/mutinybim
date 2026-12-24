@@ -11,7 +11,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
 - [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit), or takes it off with null.
 - [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
-- [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
+- [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, a painting of your own (`paint`, `fit` and `faces`, as PartBuilder.material takes them), and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
 - [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). `studSpace: true` on a layer says it is studs with open or insulated space between them: the clash checks then let a post, header, pipe or device box that fits stand there, and say by how much one that doesn't sticks out.
 - [`rendering.libraryEntry`](#renderinglibraryentry): The material library save body for one of the model's own materials: the definition, credit and licence, never the project.
 - [`rendering.removeMaterial`](#renderingremovematerial): Deletes one of the model's own materials.
@@ -183,13 +183,13 @@ export default defineScript({
 
 ## rendering.defineMaterial
 
-Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Returns its id.
+Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, a painting of your own (`paint`, `fit` and `faces`, as PartBuilder.material takes them), and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Returns its id.
 
 ```ts
 defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string
 ```
 
-Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour
+Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour, paint, texture, painted finish
 
 <details><summary>Example script</summary>
 
@@ -666,13 +666,13 @@ export default defineScript({
 
 ## rendering.walkthroughPreset
 
-Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk. For Walk together, give each person a separate saved view using opposite startOffset distances [east, north]. Check for obstacles. Each person opts into live avatars in Walk on the same branch. For a checkpoint game, course takes 2 to 32 labeled offsets from the room interior point, a radius (0.2–5 m, default 0.8) and an optional NPC guide (0.1–8 m/s, default 1.4). Check that straight segments are clear. Each player starts fresh on entering Walk. Optional walkProfile sets probe bands above the floor and a maximum step. Samples can miss thin obstacles.
+Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk. Set id to "guest-start" to choose the camera for new hosted guest links. Saving the view grants no access. For Walk together, give each person a separate saved view using opposite startOffset distances [east, north]. Check for obstacles. Each person opts into live avatars in Walk on the same branch. For a checkpoint game, course takes 2 to 32 labeled offsets from the room interior point, a radius (0.2–5 m, default 0.8) and an optional NPC guide (0.1–8 m/s, default 1.4). Check that straight segments are clear. Each player starts fresh on entering Walk. guide.avatar is a part type it wears (PartBuilder.avatar, or a built-in one). Optional walkProfile is the walker's body: probe bands above the floor (samples can miss thin obstacles), maxStep, ledge, radius, walk, sprint, crouch and ladder speeds, jumpSpeed and gravity as distances per second, and abilities (fly, sprint, jump, climb, changeSpeed), each on unless set to false. What it leaves out is a standing adult's.
 
 ```ts
 walkthroughPreset(ctx: ScriptContext, spec: RenderingWalkthroughPresetSpec): string
 ```
 
-Topics: rendering, walkthrough, game walk, walk together, shared walk, multiplayer, avatars, NPC, guide, checkpoint, walk course, game, startOffset, low body, walk profile, probe bands, step height, walkProfile, maxStep, first-person, camera, interior, realistic
+Topics: rendering, walkthrough, guest link, guest-start, game walk, walk together, shared walk, multiplayer, avatars, NPC, guide, checkpoint, walk course, game, startOffset, low body, walk profile, probe bands, step height, gravity, speed, sprint, jump, climb, fly, abilities, walker body, walkProfile, maxStep, first-person, camera, interior, realistic
 
 <details><summary>Example script</summary>
 
@@ -689,7 +689,7 @@ export default defineScript({
     const viewId = rendering.walkthroughPreset(ctx, {
       roomId,
       eyeHeight: units.m(1.2),
-      walkProfile: { bands: [units.mm(50), units.mm(740)], maxStep: units.mm(13) },
+      walkProfile: { bands: [units.mm(50), units.mm(740)], maxStep: units.mm(13), walkSpeed: units.m(1.5), abilities: { jump: false, climb: false, fly: false } },
       startOffset: [units.m(-2), units.m(0)], lookDirectionDeg: 0,
       course: { guide: { name: "Host" }, checkpoints: [
         { label: "Desk", offset: [units.m(0), units.m(0)] },

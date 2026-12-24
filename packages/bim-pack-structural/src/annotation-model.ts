@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { beamTopZ, clipSegment, lengthText, type Beam, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { beamTopZ, clipSegment, elevationText, lengthText, type Beam, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { camberInchesText } from "./tag-fields";
 
 /**
@@ -163,16 +163,14 @@ export function relativeOffsetText(offset: TosOffset, unitSystem: "imperial" | "
   const sign = offset.mm < 0 ? "-" : "+";
   if (unitSystem === "metric") return `${sign}${Math.round(Math.abs(offset.mm))}`;
   const inches = Math.abs(offset.mm) / 25.4;
-  if (inches < 12) return `${sign}${camberInchesText(inches)}"`;
-  const feet = Math.floor(inches / 12);
-  const rest = inches - feet * 12;
-  const restText = camberInchesText(rest);
-  return `${sign}${feet}'-${restText}"`;
+  // Compare what prints: 11 31/32" and up rounds to a foot.
+  if (Math.round(inches * 16) < 12 * 16) return `${sign}${camberInchesText(inches)}"`;
+  return `${sign}${lengthText(Math.abs(offset.mm), unitSystem)}`;
 }
 
 /** A reference's elevation as the marker prints it (`115'-0"`), or null when the reference can't be resolved. */
 export function referenceElevationText(model: Pick<ModelState, "elements">, ref: TosReference, unitSystem: "imperial" | "metric"): string | null {
   const mm = referenceElevationMm(model.elements, ref);
   if (mm === null) return null;
-  return lengthText(mm, unitSystem);
+  return elevationText(mm, unitSystem);
 }

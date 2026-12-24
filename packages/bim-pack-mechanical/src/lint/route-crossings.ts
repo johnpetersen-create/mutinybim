@@ -9,7 +9,7 @@ import { MECHANICAL_ROUTE_RULES } from "../constraints/rated-crossings";
  * for elements in the edit's region, never the whole model).
  *
  *   duct-rated-crossing     a duct crosses a rated wall or smoke barrier with no damper there
- *   duct-ceiling-clearance  a ceiling, soffit or step comes within the clearance of a duct's top
+ *   duct-ceiling-clearance  a ceiling, soffit or step comes within the clearance of a duct's top anywhere along it, or into it from below
  *
  * Select: the duct and what it meets. Fix: place the damper (bim_place_part),
  * or drop the run. Findings use the add-on's default clearance until the
@@ -58,7 +58,7 @@ export const routeCrossingRules: readonly RuleDef[] = [
   },
   {
     id: DUCT_CEILING_CLEARANCE_RULE_ID,
-    version: 1,
+    version: 2,
     pack: "clearance",
     severity: "warning",
     title: "A ceiling, soffit or step comes within the clearance of a duct's top",
@@ -76,7 +76,7 @@ export const routeCrossingRules: readonly RuleDef[] = [
           at: at(ctx, el, leg, hit),
           // A finding holds 160 characters: the limit's source is dropped before the height to drop to is (the design limits screen names it).
           message: clip(hit.basis && hit.message.length > 160 ? hit.message.replace(` (${hit.basis.source})`, "") : hit.message),
-          fix: { tool: "bim_move_elements", hint: "drop the run (or that piece) to the height the message gives" },
+          fix: { tool: "bim_move_elements", hint: "move the run (or that piece) to the height the message gives (routes.changeHeight)" },
         });
       }
     },

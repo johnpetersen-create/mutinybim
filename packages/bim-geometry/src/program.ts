@@ -40,6 +40,8 @@ export interface RevolveOp {
   /** Degrees about the axis (right-handed); `end` > `start`, at most 360 apart. */
   readonly startDeg: number;
   readonly endDeg: number;
+  /** Sides for a full turn. Absent: the program's own. */
+  readonly segments?: number;
 }
 
 /** One cross-section of a loft: a single closed loop (no holes) in its frame. */

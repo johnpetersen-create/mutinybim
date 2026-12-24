@@ -50,8 +50,30 @@ describe("formatting", () => {
   it("prints feet and inches with reduced fractions, and metric", () => {
     expect(formatLength(3048, DEFAULT_DIMENSION_STYLE)).toBe(`10'-0"`);
     expect(formatLength(3048 + 25.4 * 6.5, DEFAULT_DIMENSION_STYLE)).toBe(`10'-6 1/2"`);
-    expect(formatLength(25.4 * 0.375, DEFAULT_DIMENSION_STYLE)).toBe(`0'-3/8"`);
+    expect(formatLength(25.4 * 0.375, DEFAULT_DIMENSION_STYLE)).toBe(`0'-0 3/8"`);
     expect(formatLength(1234.4, { ...DEFAULT_DIMENSION_STYLE, units: "mm", roundTo: 5 })).toBe("1235");
+  });
+
+  it("keeps the zero inch between feet and a fraction", () => {
+    const ftIn = (inches: number, roundTo = 0.125) => formatLength(inches * 25.4, { ...DEFAULT_DIMENSION_STYLE, roundTo });
+    // 5'-3/8" is easily misread as 5'-3".
+    expect(ftIn(60.375)).toBe(`5'-0 3/8"`);
+    expect(ftIn(-60.375)).toBe(`5'-0 3/8"`);
+    expect(ftIn(60.0625, 1 / 16)).toBe(`5'-0 1/16"`);
+    // Whole inches have no fraction to separate.
+    expect(ftIn(60)).toBe(`5'-0"`);
+    expect(ftIn(63)).toBe(`5'-3"`);
+    expect(ftIn(63.375)).toBe(`5'-3 3/8"`);
+    // Rounding to zero, up to the next inch and up to the next foot.
+    expect([0, 0.01, -0.01].map((v) => ftIn(v))).toEqual([`0'-0"`, `0'-0"`, `0'-0"`]);
+    expect(ftIn(60.97)).toBe(`5'-1"`);
+    expect(ftIn(11 + 31 / 32, 1 / 16)).toBe(`1'-0"`);
+    expect(ftIn(71.97)).toBe(`6'-0"`);
+  });
+
+  it("prints a fraction alone when the style is inches", () => {
+    const style = { ...DEFAULT_DIMENSION_STYLE, units: "in" as const };
+    expect([0.375, 60.375, 0].map((v) => formatLength(v * 25.4, style))).toEqual([`3/8"`, `60 3/8"`, `0"`]);
   });
 });
 

@@ -256,7 +256,7 @@
       "count": 4
     },
     "no-restricted-syntax": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/bim-editor/src/editor/architecture/MaterialFinishPanel.tsx": {
@@ -1198,7 +1198,7 @@
   },
   "packages/bim-kernel/src/drawing/inline-picture.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 17
+      "count": 2
     }
   },
   "packages/bim-kernel/src/drawing/issue-variants.ts": {
@@ -2091,7 +2091,7 @@
   },
   "packages/bim-mcp/src/local/models.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/bim-mcp/src/machine/scripts.ts": {
@@ -2574,11 +2574,6 @@
       "count": 1
     }
   },
-  "packages/bim-pack-mechanical/src/calc/ventilation/multi-zone.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "packages/bim-pack-mechanical/src/connections/adapter.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -2860,7 +2855,7 @@
   },
   "packages/bim-pack-thermal/src/epjson/hvac-topology.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 29
+      "count": 24
     },
     "no-restricted-syntax": {
       "count": 1
@@ -3199,11 +3194,6 @@
       "count": 1
     }
   },
-  "packages/bim-viewer-3d/src/game-walk.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "packages/bim-viewer-3d/src/hdri-environment.ts": {
     "no-restricted-syntax": {
       "count": 1
@@ -3267,7 +3257,7 @@
   },
   "packages/bim-viewer-3d/src/viewer.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
+      "count": 6
     }
   },
   "services/bim-authority/src/server.ts": {

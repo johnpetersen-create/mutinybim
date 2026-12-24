@@ -196,6 +196,7 @@ export { layoutRowFor, ratedSegmentsNear, ROUTING_TAP_OFFSET_FEATURE, ROUTING_IN
 export { ROUTING_CONNECT_INTO_FEATURE, CONNECT_INTO_NOT_BUILT, planConnectInto, type ConnectInto, type ConnectIntoSource, type ConnectIntoPlan, type ConnectIntoAnswer, type ConnectIntoSourcePlan, type ConnectIntoSourceRefusal, type ConnectIntoFitting } from "@permitzip/bim-kernel";
 export { GEOMETRY_SOLID_PROGRAM_2_FEATURE, PART_MODEL_SCHEMA_2, PART_SYMBOL_VIEWS, IMPORTED_BODY_FORMATS, partModelSchema2, anyPartModelSchema, partModelSchemaVersion, type PartModel2, type AnyPartModel, type PartFeature2, type PartProfile, type PartSymbol, type ImportedBodyRef } from "@permitzip/bim-kernel";
 export { DOCUMENTS_SHEET_SETS_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, type ScheduleEditStep } from "@permitzip/bim-kernel";
+export { WALK_WORD_POINT, type WalkAddedWord, type WalkDo, type WalkHappening, type WalkNow, type WalkWordRow } from "@permitzip/bim-kernel";
 export { STARTER_ELEMENT_TYPE_POINT, type StarterElementTypeRow } from "@permitzip/bim-kernel";
 export { SURFACE_FACE_POINT, SURFACE_FACE_ROLES, WALLS_SURFACE_BINDING_FEATURE, surfaceFaceRow, type SurfaceFaceRow, type SurfaceFaceRole, type FacePair } from "@permitzip/bim-kernel";
 export { MATERIAL_POINT, MATERIAL_LAYER_SET_POINT, VISUAL_ASSET_POINT, VISUAL_ASSET_CATALOG_KINDS, MATERIAL_ID_KEY, MATERIAL_EXTERIOR_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_TOP_ID_KEY, MATERIAL_BOTTOM_ID_KEY, MATERIAL_PATTERNS, MATERIAL_CUT_HATCHES, MATERIAL_SURFACE_HATCHES, allMaterials, allMaterialLayerSets, materialLayerSetCatalogue, materialLayerSetOf, materialOf, allVisualAssets, visualAssetOf, listVisualAssets, parseHexColor, materialCutGrey, resolveElementMaterial, resolveElementFaceMaterials, computeSolarPosition, solarPositionForSite, dayOfYearFromMonthDay, type ElementFaceMaterials, type MaterialDef, type MaterialTextureMaps, type MaterialPattern, type MaterialCutHatch, type MaterialSurfaceHatch, type VisualAssetCatalogKind, type VisualAssetBoundsMm, type VisualAssetDef, type VisualAssetFilter, type SolarPositionInput, type SolarPosition, type SiteVisualContext, type SiteImageryDrape, type SiteContextMassing, type SiteScatterGroup, type SiteScatterInstance } from "@permitzip/bim-kernel";
@@ -253,6 +254,11 @@ export {
   arcCurveSummary,
   inlineTextLinePrimitives,
   hatchPolygonPrimitives,
+  USABLE_SOURCE_POINT,
+  type UsableSourceRow,
+  type Usable,
+  type UseAim,
+  type UseEvent,
   CHART_KIND_POINT,
   chartKind,
   chartKinds,
@@ -261,6 +267,24 @@ export {
   type ChartAxis,
   type ChartSeries,
   type ChartMarker,
+  CHART_SOURCE_POINT,
+  CHART_SPACE_POINT,
+  defineChartSource,
+  defineChartSpace,
+  type ChartChannel,
+  type ChartColumn,
+  type ChartFrame,
+  type ChartGridLine,
+  type ChartReads,
+  type ChartRefusal,
+  type ChartRows,
+  type ChartSource,
+  type ChartSourceChoice,
+  type ChartSourceResult,
+  type ChartSpace,
+  type ChartSpaceAxis,
+  type ChartSpaceContext,
+  type ChartStatus,
   lookupTable1D,
   lookupTable2D,
   type LookupPoint,

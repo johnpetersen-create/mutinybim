@@ -64,9 +64,9 @@ describe("the Mechanical add-on", () => {
     expect(lint).toHaveLength(22);
     expect(lint).toContainEqual(expect.objectContaining({ id: "duct-tap-overhang", version: 1, severity: "error" }));
     expect(lint).toContainEqual(expect.objectContaining({ id: "energy-code-option-missing", version: 1, severity: "warning" }));
-    // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
-    expect(count(DIAGRAM_GRAPH_POINT)).toBe(8);
-    expect(count(DIAGRAM_LAYOUT_POINT)).toBe(8);
+    // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams; a unit's operating modes and settings; its cooling capacity tables.
+    expect(count(DIAGRAM_GRAPH_POINT)).toBe(10);
+    expect(count(DIAGRAM_LAYOUT_POINT)).toBe(10);
     // Declared by lane T: none yet (the duct and airflow tools are generic host tools).
     expect(count(AGENT_TOOL_POINT)).toBe(0);
     // Mechanical airflow clearance purpose (`mechanical.airflow`).

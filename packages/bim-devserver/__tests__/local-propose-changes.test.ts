@@ -400,7 +400,7 @@ describe('Propose changes in the local demo', () => {
     const odd = Buffer.concat([IFC.subarray(0, start), Buffer.from('/* \u00e4 */', 'latin1'), IFC.subarray(start)]);
     await writeFile(path.join(dir, 'latin.ifc'), odd);
     const other = await childProcessReader({ ifcPath: path.join(dir, 'latin.ifc'), expectedSha256: sha256(odd), read }).result;
-    expect(other.file?.digest).toBe(`sha384:${createHash('sha384').update(odd).digest('hex')}`);
+    expect(other).toMatchObject({ file: { digest: `sha384:${createHash('sha384').update(odd).digest('hex')}` } });
     await writeFile(path.join(dir, 'broken.ifc'), 'not an ifc file');
     await expect(childProcessReader({ ifcPath: path.join(dir, 'broken.ifc'), expectedSha256: sha256('not an ifc file'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
     await writeFile(path.join(dir, 'empty.ifc'), '');

@@ -53,16 +53,16 @@ it("keeps one native drafting intent equivalent through editor, kit runner and M
   if (!editorCommand || typeof editorCommand === "string") throw new Error("Editor did not produce the line intent.");
   const editor = decide(start, editorCommand);
   const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: { memoryMb: 512, wallMs: 15_000, outputBytes: 2 * 1024 * 1024 } });
-  const run = await runner.run({
-    source: SOURCE, scriptHash: `sha256:${createHash("sha256").update(SOURCE).digest("hex")}`, values: {}, slice: sliceModel(start, READS),
-  });
-  if (!run.ok) throw new Error(run.message);
-  const script = parseScriptOutput(run.output);
-  if (script.kind !== "edits") throw new Error("The script did not produce edits.");
-  const kit = script.batches.reduce(decide, start);
   const models = startInMemoryModelServer();
   const client = new Client({ name: "mutinybench-native-parity", version: "1.0.0" });
   try {
+    const run = await runner.run({
+      source: SOURCE, scriptHash: `sha256:${createHash("sha256").update(SOURCE).digest("hex")}`, values: {}, slice: sliceModel(start, READS),
+    });
+    if (!run.ok) throw new Error(run.message);
+    const script = parseScriptOutput(run.output);
+    if (script.kind !== "edits") throw new Error("The script did not produce edits.");
+    const kit = script.batches.reduce(decide, start);
     await models.seed(start);
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, approve: "auto" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS });
@@ -88,6 +88,7 @@ it("keeps one native drafting intent equivalent through editor, kit runner and M
     }
     expect(Number(saved.revision)).toBe(Number(start.revision) + 1);
   } finally {
+    runner.dispose();
     await client.close();
     await models.close();
   }

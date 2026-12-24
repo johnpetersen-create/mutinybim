@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
+import type { PaintTextures } from "./paint-textures";
 import { BARREL_TILE_ID, holdProceduralMaps, proceduralMaterialMaps } from "./procedural-textures";
 import { buildWaterMaterial, clearWaterTextureCache } from "./water-surface";
 
@@ -47,6 +48,8 @@ export interface BuildPbrMaterialOptions {
   readonly doubleSide?: boolean;
   readonly polygonOffset?: { readonly factor: number; readonly units: number };
   readonly onTextureLoaded?: () => void;
+  /** Draws the material's paintings. Without it a painted material shows its colour. */
+  readonly paintings?: PaintTextures;
 }
 
 const SAFE_TEXTURE_URI_RE =
@@ -193,7 +196,7 @@ function periodicVoronoi(
 
 /**
  * Pure Sobel 3x3 tangent-space normal map generator from a tileable grayscale
- * heightfield (`Uint8Array` of length >= `size * size`). Returns packed RGBA
+ * heightfield (`Uint8Array` of length >= `size * rows`, `rows` as `size` unless given). Returns packed RGBA
  * bytes with unit-length tangent-space normals encoded into `[0, 255]`, where
  * a flat surface maps cleanly to `(128, 128, 255, 255)`.
  */
@@ -201,19 +204,20 @@ export function heightFieldToNormalRgba(
   height: Uint8Array,
   size: number,
   strength: number,
+  rows = size,
 ): Uint8ClampedArray {
-  if (size <= 0) return new Uint8ClampedArray(0);
-  const out = new Uint8ClampedArray(size * size * 4);
+  if (size <= 0 || rows <= 0) return new Uint8ClampedArray(0);
+  const out = new Uint8ClampedArray(size * rows * 4);
   const s = Number.isFinite(strength) ? strength : 1;
   const factor = s / 255;
 
   const sample = (x: number, y: number): number => {
     const wx = ((x % size) + size) % size;
-    const wy = ((y % size) + size) % size;
+    const wy = ((y % rows) + rows) % rows;
     return height[wy * size + wx] ?? 0;
   };
 
-  for (let y = 0; y < size; y++) {
+  for (let y = 0; y < rows; y++) {
     for (let x = 0; x < size; x++) {
       const tl = sample(x - 1, y - 1);
       const tc = sample(x, y - 1);
@@ -1435,6 +1439,10 @@ function tiledCopy(texture: THREE.Texture, tile: ProceduralTileTransform, materi
   return copy;
 }
 
+/** How far light turns on a painted edge: one from black to white reads as a clear step. */
+const RELIEF_STRENGTH = 3;
+const reliefNormals = (height: Uint8Array, width: number, rows: number) => heightFieldToNormalRgba(height, width, RELIEF_STRENGTH, rows);
+
 /**
  * Build a `THREE.MeshStandardMaterial` or `THREE.MeshPhysicalMaterial` with
  * full procedural PBR maps (in physical mode), optional external texture map
@@ -1472,7 +1480,9 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
         : options.group === "filler"
           ? "wood"
           : undefined;
-  const pattern = matDef?.pattern ?? defaultPattern;
+  // Laid once, a painting's own u and v take the place of the ones a pattern repeats on.
+  const paint = matDef?.textures?.paint;
+  const pattern = paint && matDef.textures?.fit === "once" ? undefined : (matDef?.pattern ?? (paint ? undefined : defaultPattern));
   const isTransparent = options.opacity !== undefined && options.opacity < 1;
   const colorHex = `#${(options.color & 0xffffff).toString(16).padStart(6, "0")}`;
 
@@ -1565,6 +1575,27 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
   if (externalMaps.emissiveMap) {
     mat.emissiveMap = externalMaps.emissiveMap;
     if (!matDef?.emissive) mat.emissive.set(0xffffff);
+  }
+
+  const painted = matDef && paint ? (options.paintings?.maps(matDef, mat, reliefNormals) ?? {}) : {};
+  if (painted.color) {
+    mat.map = painted.color;
+    mat.color.set(0xffffff);
+  }
+  if (painted.relief) {
+    mat.normalMap = painted.relief;
+    mat.bumpMap = null;
+    const scale = matDef?.textures?.normalScale ?? 1;
+    mat.normalScale.set(scale, scale);
+  }
+  if (painted.roughness) {
+    mat.roughnessMap = painted.roughness;
+    mat.roughness = 1;
+  }
+  if (painted.glow) {
+    mat.emissiveMap = painted.glow;
+    mat.emissive.set(0xffffff);
+    mat.emissiveIntensity = matDef?.emissiveIntensity ?? 1;
   }
 
   if (matDef?.emissive !== undefined) {

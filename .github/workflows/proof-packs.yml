@@ -41,6 +41,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
       - name: Self-test the check
         run: bash .github/scripts/report.sh --kind lines --name "Proof-pack commits self-test" -- bash scripts/bim/check-proof-pack-commits.sh --self-test
       - name: Check each commit of this pull request (or merge group)

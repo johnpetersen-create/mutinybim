@@ -59,6 +59,13 @@ describe("electrical demo model wall-face hosting, schedules, diagrams, and mult
       expect(rcpGraphics.some((g) => g.kind === "switch_leg" && g.numbers.some((n) => n.text === "a"))).toBe(true);
       expect(rcpGraphics.find((g) => g.kind === "switch_leg" && g.numbers.some((n) => n.text === "b"))?.dashPattern).toEqual([2.2, 0.8, 0.45, 0.8]);
       expect(rcpGraphics.some((g) => g.kind === "switch_leg" && g.numbers.some((n) => n.text === "c"))).toBe(true);
+      // The sensor's 120 V supply is separate from the 277 V lighting branch.
+      // The signal group must include both controls while retaining both feeds.
+      const c = rcpGraphics.find(g => g.kind === "switch_leg" && g.numbers.some(n => n.text === "c"));
+      expect(c?.lowVoltage).toBe(true);
+      expect(new Set(c?.joins.flat())).toEqual(new Set(["sw-rr1", "os-1", "lt-d3"]));
+      expect(rcpGraphics.find(g => g.linkId === "ckt-lp-5")?.joins.flat()).toContain("os-1");
+      expect(rcpGraphics.find(g => g.linkId === "ckt-hp-3")?.joins.flat()).toContain("lt-d3");
     }
 
     // 3. E104 Dedicated Controls Schematic Plan: hides branch circuits, keeps switch legs.
@@ -68,6 +75,7 @@ describe("electrical demo model wall-face hosting, schedules, diagrams, and mult
       const ctrlGraphics = deriveCircuitGraphics(demo, v104, shown, 96, "medium");
       expect(ctrlGraphics.some((g) => g.kind === "circuit")).toBe(false);
       expect(ctrlGraphics.some((g) => g.kind === "switch_leg")).toBe(true);
+      expect(ctrlGraphics.find(g => g.key === "switch:c")?.joins.flat()).toContain("lt-d3");
     }
 
     // 4. All plan scenes render cleanly with opaque masks.

@@ -8,10 +8,12 @@ import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { PackSet } from "../../packs/set";
 import { LOADS_FIELD_PROVIDER } from "./loads";
-import { PLACEMENT_FIELD_PROVIDER } from "./placement";
+import { PART_CLASSES, PLACEMENT_FIELD_PROVIDER } from "./placement";
 import { SERVES_PROVIDER } from "./serves";
 import { baseFieldProvider, SPATIAL_FIELD_PROVIDER } from "./spatial";
 import { withQtoFieldProvider } from "../../qto/fields";
+import { useFieldProvider } from "../../use/settings";
+import { USABLE_SOURCE_POINT } from "../../use/usable";
 
 export * from "./support";
 export { LOADS_FIELD_PROVIDER, estimateVsDevicesText } from "./loads";
@@ -19,7 +21,7 @@ export { PLACEMENT_FIELD_PROVIDER, PLACEMENT_PLACED, PLACEMENT_PLANNED } from ".
 export { RISER_FIELD_PROVIDER } from "./riser";
 export { SERVES_PROVIDER, SERVES_RULE_POINT, servesOf, sourceOf, type ServesRuleDef } from "./serves";
 export { SPATIAL_FIELD_PROVIDER, baseFieldProvider, levelOf, roomOf, roomText, withBaseFields } from "./spatial";
-export { PARAMETER_SET_POINT, packParameterField, withPackParameters, type PackParameter, type PackParameterSet } from "../pack-parameters";
+export { PARAMETER_SET_POINT, packParameterField, withPackParameters, yieldingValueRefusal, type PackParameter, type PackParameterSet } from "../pack-parameters";
 
 /**
  * The kernel's field providers on the kernel's classes: the registry every
@@ -76,6 +78,11 @@ export function fieldProviderRegistryBuilder(opts: RegistryOptions = { units: BI
   return b;
 }
 
+/** The `use.*` settings on parts and on the classes add-ons let people use. Add them after every class: an add-on names its own. */
+export function addUseFields(b: RegistryBuilder, set: PackSet): void {
+  b.addProvider(useFieldProvider([...PART_CLASSES, ...set.items(USABLE_SOURCE_POINT).flatMap((row) => row.classes ?? [])]));
+}
+
 /**
  * The kernel registry with every field provider of the set in force, unit-checked, plus that
  * set's classes and parameters (what `withPackParameters` joins). Built once per set, in one
@@ -86,6 +93,7 @@ export function fieldProviderRegistry(): Registry {
   return set.memo("kernel.field_provider#registry", () => {
     const b = fieldProviderRegistryBuilder();
     addPackClassesAndParameters(b, builtinRegistry(), set);
+    addUseFields(b, set);
     return b.build();
   });
 }

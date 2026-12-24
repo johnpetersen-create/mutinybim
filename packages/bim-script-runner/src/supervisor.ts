@@ -48,8 +48,8 @@ export function prepareRun(options: SuperviseOptions, discovery = false) {
   for (const pipe of child.stdio) if (pipe instanceof Socket) pipe.unref();
   let request: ScriptRunnerRequestFile["run"] | undefined;
   let send: (() => void) | undefined;
+  let settled = false;
   const result = new Promise<SupervisedResult>((resolve) => {
-    let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stderr = "";
     let pending = "";
@@ -124,6 +124,9 @@ export function prepareRun(options: SuperviseOptions, discovery = false) {
     });
   });
   return {
+    alive(): boolean {
+      return !settled && !child.killed && child.exitCode === null && child.signalCode === null;
+    },
     run(job: ScriptRunnerRequestFile["run"]) {
       if (request) throw new Error("This script process already has a request.");
       started = performance.now();

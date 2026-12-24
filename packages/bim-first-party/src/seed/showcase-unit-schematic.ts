@@ -74,7 +74,7 @@ export function showcaseUnitSchematicSheet(model: ModelState): readonly Command[
         { runs: [{ text: "The numbered points are in the table under the unit. They are solved from the design load and the published capacity tables each time the drawing is made: change a design value or the humidity setpoint on the unit and the table follows. They are at the site's elevation; M-308 is worked at sea level, so a wet bulb can differ by 0.1 °F." }] },
         { runs: [{ text: "Coil leaving and supply are the air the room needs. The rows below them are the air leaving the unit in each mode, flat out." }] },
         { runs: [{ text: "Run it: parts.unitAirPath gives the air path, mechanical.selectUnit with saveToUnit keeps the load, and mechanical.createSchematicView draws it. Example: rtu-real-performance." }] },
-        { runs: [{ text: "Every number is synthetic. Needs licensed review." }] },
+        { runs: [{ text: "Every number is synthetic." }] },
       ],
     },
   ];

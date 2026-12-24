@@ -19,7 +19,7 @@ just carry the thermal transmittance label. For an explicitly asserted but
 unusable occurrence field, the other independently authored values remain
 available.
 
-## Swing door geometry
+## Door geometry
 
 The **Glazed leaf** setting (`architecture.glazed_leaf`) controls the 3D
 leaf of a left or right single swing door. Its IFC property is
@@ -36,3 +36,29 @@ The native door uses standard frame and pane dimensions. Export writes one
 `IfcDoor` with opaque frame members and a separately styled pane. Source RGB,
 exact transparency and individual rail dimensions are not preserved. No
 thermal or daylight rating is calculated from this geometry.
+The one rail height a door can set, **Bottom rail height**
+(`architecture.door_bottom_rail_mm`), goes out in the geometry and as
+`MutinyBIM_Architecture.BottomRailHeight`. Import reads the property back. It
+does not measure rails in another program's geometry.
+
+The same goes for any door the model draws with glass: a sliding, revolving or
+sectional door, a door with a fixed glazed side, or a door in a glazed storefront.
+A door drawn without glass goes out as one solid box, except a pocket door, which
+goes out as its frame and closed leaf.
+
+## Which way a door opens
+
+IFC has a swinging door open toward its own +y axis, with its left and right hinges
+as seen looking that way. A door that opens to the left of its wall, looking from the
+wall's start to its end, is written along the wall. One that opens to the right is
+written turned round, with left and right changed places in `OperationType`. It is the
+same door in the same place, and other programs draw its swing where the model does.
+A door type's `OperationType` comes before the door's, so doors of one type that need
+different ones each go under a copy of the type that says theirs.
+
+On conversion, a door the file turns round in its wall comes back opening to that side,
+hinged on the same jamb. Our own files also say on each door that it faces the way it
+opens (`MutinyBIM_Placement.OpensToward`, `+Y`). That matters in a wall we convert running
+the other way than the file has it, such as one with a sloped top: a door written along
+that wall is then on its other side. A door that stands along its wall in a file that
+doesn't say this comes in as it always has, including from files exported before.

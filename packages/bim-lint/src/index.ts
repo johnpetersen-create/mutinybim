@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./engine";
+export { finish, inTurns, oneAtATime, stepsWithin, type Steps } from "./turns";
 export * from "./decision-review";
 export { assertDecisionCameraClear, decisionCameraPath } from "./decision-camera";
 export * from "./block";
@@ -10,6 +11,8 @@ export {
   RULESET_PACKS,
   effectiveRuleParams,
   elementTypeReadIssue,
+  ruleNotChecked,
+  type RuleNotChecked,
   findingId,
   inspectLintRules,
   mergeRuleOverrides,

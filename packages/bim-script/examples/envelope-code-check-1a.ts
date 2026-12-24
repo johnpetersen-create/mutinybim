@@ -17,7 +17,7 @@
  * (`climateZone: "1A"`): without it the site's own zone is used, estimated from
  * its latitude/longitude with a warning when the site does not set one.
  *
- * The IECC values are for review by a licensed professional against the
+ * Check the IECC values against the
  * edition and amendments the authority having jurisdiction adopted.
  *
  * Run it: `npm run example -- envelope-code-check-1a`.

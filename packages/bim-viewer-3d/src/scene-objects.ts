@@ -33,3 +33,12 @@ export function isMaterial(object: unknown): object is THREE.Material {
 export function isTexture(object: unknown): object is THREE.Texture {
   return object instanceof THREE.Texture;
 }
+
+/** A drawing that stays where it is put: its place is worked out once here, not again in every frame. */
+export function holdStill<T extends THREE.Object3D>(object: T): T {
+  object.traverse((child) => {
+    child.updateMatrix();
+    child.matrixAutoUpdate = false;
+  });
+  return object;
+}

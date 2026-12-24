@@ -149,7 +149,7 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
       textSize: 3.1,
       paragraphs: [
         { runs: [{ bold: true, text: "SHOWCASE: HVAC SYSTEMS IN THE ENERGY MODEL (epJSON, hvacMode auto)  |  Snapshot at model creation." }] },
-        { runs: [{ text: "Each unit goes to the zones it serves: its service links, a zone's servedBy, or the diffusers on its ducts; a packaged terminal unit that serves nothing listed goes to the room it sits in. A ducted DX unit serving several rooms is ONE AirLoopHVAC with one AirLoopHVAC:UnitarySystem and a constant-volume terminal per zone, sized once. A packaged terminal unit is a PTHP only when its data says heat pump, else a PTAC with its stated heat." }] },
+        { runs: [{ text: "Each unit goes to the zones it serves: its service links, a zone's servedBy, or the diffusers on its ducts; a packaged terminal unit that serves nothing listed goes to the room it sits in. A ducted DX unit serving several rooms is ONE AirLoopHVAC with one AirLoopHVAC:UnitarySystem and a constant-volume terminal per zone, sized once. The room whose thermostat or temperature sensor is linked to that unit runs it (its control zone). With none linked, the only thermostat in its rooms decides, then the largest design cooling load, then the largest floor area. A packaged terminal unit is a PTHP only when its data says heat pump, else a PTAC with its stated heat." }] },
         { runs: [{ text: "Sizing: product data = hard-sized from the unit's ratings; design data = from the model's diffusers; autosized = EnergyPlus sizes it from design days; ASSUMED = a default the data does not state." }] },
         { runs: [{ bold: true, text: `IN THE SIMULATION (${mapped.length})` }] },
         ...unitParagraphs,
@@ -166,7 +166,7 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
         { runs: [{ bold: true, text: "LOADS FROM A NATIVE ENERGYPLUS RUN" }] },
         { runs: [{ text: `Outdoor air: ${outdoorAir.fromVentilationCalc} of ${roomOfZone.size} room zones take the governing ventilation result (Voz) from the ventilation calculation, ${outdoorAir.totalCfm.toLocaleString("en-US")} cfm in all, written per zone as DesignSpecification:OutdoorAir. The design-day load calculation uses the same figure. thermal.compileEpJson's summary.designOutdoorAir lists each zone's flow and its source.` }] },
         { runs: [{ text: "A design-day run on ideal-loads systems (thermal.runEnergyPlus, hvacMode ideal_loads) returns coil loads with outdoor air: sensible, latent and outdoor-air flow read from EnergyPlus at the cooling peak, at 50 % indoor relative humidity (loadBasis coil_with_ventilation). A run that cannot report them returns the room's sensible load only (loadBasis zone): the latent load and total are unknown, never estimated, and the space's load record is not replaced. Run the energyplus-coil-loads example." }] },
-        { runs: [{ text: "Verify systems, sizing and controls with a licensed professional before relying on the model." }] },
+        { runs: [{ text: "Check systems, sizing and controls before relying on the model." }] },
       ],
     },
   ];

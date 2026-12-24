@@ -26,6 +26,7 @@ export const PACKAGES_DIR = path.resolve(DEMO_DIR, '../..')
 export const REPO_ROOT = path.resolve(PACKAGES_DIR, '..')
 
 const ENTRY = path.join(DEMO_DIR, 'entry.tsx')
+const VOICE_WORKER = path.join(PACKAGES_DIR, 'bim-meetings/src/voice-worker.ts')
 const STYLES = path.join(DEMO_DIR, 'styles.css')
 const OPT_IN_MODULE = path.join(DEMO_DIR, 'opt-in-addons.ts')
 /**
@@ -75,6 +76,8 @@ export interface BuildOptions {
   readonly entry?: string
   /** Bundle the shared file worker for a custom host entry. The local demo always uses it. */
   readonly fileWorker?: boolean
+  /** Bundle the worker that encrypts meeting voice, for a host whose model server has meetings. */
+  readonly voiceWorker?: boolean
   /** Other host UI sources with Tailwind classes, relative to the build's working directory or absolute. */
   readonly cssSources?: readonly string[]
   /**
@@ -167,7 +170,7 @@ function isBuildReport(value: unknown): value is BuildReport {
 async function stampPageBuild(outDir: string): Promise<void> {
   const app = path.join(outDir, 'app.js')
   const digest = createHash('sha384')
-  for (const name of ['app.js', 'styles.css', 'file-worker.js']) {
+  for (const name of ['app.js', 'styles.css', 'file-worker.js', 'voice-worker.js']) {
     const file = path.join(outDir, name)
     if ((await mtimeMs(file)) !== null) digest.update(name).update('\0').update(await readFile(file)).update('\0')
   }
@@ -193,7 +196,9 @@ export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn
   if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
   for (const out of ['app.js', 'styles.css', PAGE_BUILD_FILE]) if ((await mtimeMs(path.join(outDir, out))) === null) return null
-  if (report.inputs.includes(path.join(DEMO_DIR, 'file-worker.ts')) && (await mtimeMs(path.join(outDir, 'file-worker.js'))) === null) return null
+  for (const [source, out] of [[path.join(DEMO_DIR, 'file-worker.ts'), 'file-worker.js'], [VOICE_WORKER, 'voice-worker.js']] as const) {
+    if (report.inputs.includes(source) && (await mtimeMs(path.join(outDir, out))) === null) return null
+  }
   // A large editor has thousands of inputs. Check a bounded batch per turn
   // instead of serialising every stat or queuing the entire tree at once.
   const files = [...BUILD_FILES, ...report.inputs]
@@ -218,6 +223,7 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     entryPoints: {
       app: options.entry ?? ENTRY,
       ...(!options.entry || options.fileWorker ? { 'file-worker': path.join(DEMO_DIR, 'file-worker.ts') } : {}),
+      ...(!options.entry || options.voiceWorker ? { 'voice-worker': VOICE_WORKER } : {}),
     },
     absWorkingDir: REPO_ROOT,
     bundle: true,

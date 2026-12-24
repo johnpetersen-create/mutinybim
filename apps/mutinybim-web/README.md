@@ -120,8 +120,11 @@ by address and the person signs in; there is no key to paste.
   the same grant and read the original result. Access is checked again.
   This applies to the native Web assistant, not CLI grants or linked servers.
   The running app retains up to 256 pending-call results for up to 24 hours.
-  A restart clears this memory. Check the model before retrying after a
-  restart, a new sign-in or a long delay.
+  A restart clears this memory. The same call then finds its save in the
+  model's last 300 revisions and answers with the revision and what changed,
+  without the first answer's clash check. An apply that also wrote files or
+  ran an analysis isn't found this way. Check the model before retrying one
+  of those, or after a new sign-in or a long delay.
 - **Its name.** The assistant's changes, and the editor's list of who is
   here, carry the name it registered with ("Claude", "ChatGPT"), marked as an
   agent.
@@ -129,6 +132,11 @@ by address and the person signs in; there is no key to paste.
   database. After a restart an assistant carries on in the same session
   (the same agent run, the families it turned on), and a change approved
   after the restart still lands.
+- **Many sessions.** A person's assistants keep ten sessions open. A new one
+  closes the longest unused, which carries on when it is next used. A session
+  with a call running, or a question open in the chat, isn't closed to make
+  room, so more can be open while they work, up to 30. The next one is then
+  told to wait. Signing an assistant out closes its sessions at once.
 
 ### The sealed script box
 
@@ -175,6 +183,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_SIGNUP` | `open` | `closed` stops new email sign-ups. |
 | `MUTINYBIM_WEB_PROVIDERS` | none | JSON array of sign-in providers, below. |
 | `MUTINYBIM_WEB_QUOTE` | none (off) | Optional quote link, below. Leave unset. |
+| `MUTINYBIM_WEB_STARTER_TEMPLATE` | none (`/app/starter-template` in the image) | A sample starter built ahead of time, so a start does not build it ("Deploying"). |
 | `MUTINYBIM_WEB_SCRIPTS` | `sealed` | Where outside assistants' scripts run: `sealed` (the box above; Linux with bubblewrap, as in the image), `off`, or `local` (plain processes on this computer; allowed only when the public address is a loopback address). |
 | `MUTINYBIM_WEB_SCRIPT_RUNNER` | `/usr/local/lib/mutinybim/script-runner` | The runner's two built files (the image builds them there, root-owned). |
 | `MUTINYBIM_WEB_SCRIPT_RUNS` | `2` | Scripts running at once on this machine; each may use about 1.2 GB. |
@@ -196,6 +205,10 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_SCRIPT_URL` | none (scripts run in this machine's box) | A [script machine](#script-machine) for sealed scripts, such as `http://mutinybim-scripts.flycast`. Used only with `MUTINYBIM_WEB_SCRIPTS=sealed`. |
 | `MUTINYBIM_WEB_SCRIPT_SECRET` | none | The secret this app and its script machine share: 32+ random characters, set as a secret on both. With only one of the two set, every script is refused in words that say which is missing; the server still starts. |
 | `MUTINYBIM_WEB_SCRIPT_FALLBACK` | `refuse` | `local` runs the script in this machine's box when the script machine can't be reached; `refuse` says so in words instead. |
+| `MUTINYBIM_WEB_MEETING_VOICE` | `on` | `off` removes voice from [meetings](#meetings). Everything else in them stays. |
+| `MUTINYBIM_WEB_ICE_SERVERS` | `[]` | JSON list of STUN servers that help [meeting](#meetings) browsers find each other. |
+| `MUTINYBIM_WEB_TURN_URLS`, `MUTINYBIM_WEB_TURN_SHARED_SECRET` | none | Your own coturn relay for [meetings](#meetings): its addresses, comma separated, and its `static-auth-secret` (a secret). |
+| `MUTINYBIM_WEB_CF_TURN_API_ORIGIN`, `MUTINYBIM_WEB_CF_TURN_KEY_ID`, `MUTINYBIM_WEB_CF_TURN_API_TOKEN`, `MUTINYBIM_WEB_CF_TURN_TTL_SECONDS` | none | Cloudflare Realtime TURN for [meetings](#meetings) instead of your own relay. The token is a secret. The last one defaults to 7,200 seconds, which is also the most. |
 | `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds. |
 
 ### Supabase Auth & Google sign-in
@@ -558,6 +571,20 @@ Acceptance uses one of their model slots. If their account is full, they
 can free a slot and accept the same offer before it expires. The model ID,
 history and other people's shares stay with the model. Removing the
 recipient's share ends the offer.
+
+## Meetings
+
+**Meet** in a project starts a meeting there, or joins the one that is on, and puts you in Walk with everyone else. `/meet` lists the projects you can open, with live meetings first. **Copy link** in the meeting gives the project's own address with `meet=1`, which joins on open.
+
+- **Who can come in.** Whoever can open the model, checked by the same sign-in and access rules. The link grants nothing: someone without access gets the usual page saying so. A view-only person can join. Taking someone's access away closes their connection, which takes them out of the meeting.
+- **Who hosts.** The person who started it. If they leave, whoever has been in longest hosts until they come back. The host can mute someone, take someone out until the meeting ends, bring everyone to where they stand, and end it. The model's owner can also end it.
+- **Pointing.** P marks the spot in the middle of your view for six seconds. Everyone walking the model sees it with your name, and an arrow to it when they face away. This works in Walk together too. The mark is never saved, and one person can place about one a second.
+- **Changing the building.** Anyone who can edit the model can change it while people walk in it. Someone standing where a new wall goes up is moved to the nearest clear spot. If their floor goes up or down, they stay on it. What people are using or driving stays as it is.
+- **What is kept.** Nothing. The people list, chat and hosting live in memory with the open model and are gone when the last person leaves. Voice and chat are never recorded, and a late arrival sees no earlier chat.
+- **How voice travels.** Voice goes straight between browsers (WebRTC), so a meeting holds eight people. Browsers in a call can see each other's network addresses. Chat and connection details pass through this server.
+- **How voice is protected.** Every audio frame is encrypted with a key this server gives only to the people in the meeting, and changes when someone leaves ([details and limits](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). It needs a browser that supports this (Chrome or Edge 141, Firefox 117, Safari 15.4 or newer) and HTTPS. In others there is no voice, and everything else works. `MUTINYBIM_WEB_MEETING_VOICE=off` turns voice off for everyone.
+
+Browsers on the same network, or on open ones, connect with nothing set. Some offices and phone networks block direct calls. Set a relay (TURN) for those, with one of the two groups in [Settings](#settings). `POST /api/models/<id>/meeting/ice` gives a signed-in person with access to that model relay access that lasts at most two hours, and at most 20 times in ten minutes. The permanent secret stays on the server. If a setting is wrong the app still starts, the log says which one, and meetings go on without a relay. The [standalone meeting room](../mutiny-meetings/README.md#configure-connections) reads the same settings under `MEETINGS_`, and its guide shows how to get each one.
 
 ## Stored files
 
@@ -942,10 +969,13 @@ files unchanged shows nothing.
 The image starts as root only to give the mounted `/data` to its own user
 (`docker-entrypoint.sh`), then runs the app as that user.
 
-Before it listens, the server builds the sample starter (the Showcase) once
-and keeps a copy, so the first model made from it does not hold up other
-requests; the start-up log gives the time as `starterTemplatesMs` (several
-seconds; Fly's health check allows 30). The **Start from** cards on My models
+Before it listens, the server gets the sample starter (the Showcase) ready, so
+the first model made from it does not hold up other requests. The image keeps
+one already built, in the file `MUTINYBIM_WEB_STARTER_TEMPLATE` names
+(`src/build-starter-template.ts` writes it). A file built by other code, or a
+damaged one, is not used: the server logs why and builds the starter itself, as
+it does when the setting is unset. That takes most of a start. The start-up log
+gives the time as `starterTemplatesMs`. The **Start from** cards on My models
 never build it: they show the levels and sheets the Showcase seed declares
 (`SHOWCASE_OUTLINE` in `@permitzip/bim-first-party/seed`, checked against the
 real build by `packages/bim-first-party/__tests__/showcase-outline.test.ts`).
@@ -1004,9 +1034,31 @@ ending at that timestamp with failed health checks and request timeouts.
 - `elapsedMs` is the whole interval between ticks. `delayMs` is the excess over one second.
 - `cpuMs` is process CPU time across threads for the interval. It can exceed elapsed time.
 - `rssMiB` and `heapUsedMiB` are resident memory and used JavaScript heap at recovery.
+  `heapBeforeMiB` is the heap at the tick before it.
+- `work` lists the timed pieces of work that ran in the interval, longest first: loading
+  or indexing a model, one rule of a check, a script's edits. Each has its own time, without
+  the pieces inside it, and the number of records when that is known.
+- `unnamedMs` is the part of the interval no timed piece accounts for. Waiting counts here too.
+- `memory` is the time spent freeing memory. A full collection counts from the start of its
+  marking, and other work can run in between. It can fall inside any piece, so don't add it to them.
+- `doing` lists the requests, model messages and tools under way or just answered, newest
+  first, each with its age. Being on the list doesn't prove that one held the loop.
+
+The warning holds no ids, names, addresses or anything else a person typed. Tools, messages
+and methods are named only when the code lists them, and `other` stands for the rest.
+
+A script preview or apply that takes over five seconds, not counting a person's approval,
+writes `[bim-mcp] a slow script call` when it ends, even if the loop was never late:
+
+- `stages` is where its time went: reading the model and linked models, waiting for a script
+  turn, handing the script to the script machine and waiting for its answer, waiting for
+  another clash check, checking, approval, saving, and comparing the save with its preview.
+  Each has its own time, without the stages inside it. Two stages can run at once.
+- `scriptMs` is what the script itself took. It is part of the stages that wait for it.
+- `unnamedMs` is time in none of the stages.
 
 Check machine CPU and memory charts alongside those readings. A delayed tick alone
-cannot identify a slow request or prove memory exhaustion. A process that never
+cannot prove which request was slow, or that memory ran out. A process that never
 resumes cannot write this warning. Check machine exits and proxy errors too.
 
 ### Sheet and view pictures, and PDFs
@@ -1392,3 +1444,12 @@ printing. Check the returned linked plan count and print notes. Section and 3D
 viewports print native geometry only. Keep the original sheet and linked
 sources for coordination. The legacy single-sheet pack tool stores a local
 file and does not use this route.
+
+## Guest walkthroughs
+
+In the hosted editor, the owner can choose **Copy guest link** on Main and paste the URL in a meeting chat. Use **End link** to close it for everyone. A new link then captures a new revision. Guests enter a display name, use WASD or the arrow keys, and move the mouse to look. Holding it near any edge keeps turning. Double-tap Space to fly. Audio stays on the call.
+
+- Anyone with the link can enter. Names and avatar positions are visible to others in the room. Names are self-reported. Do not use them to identify someone for approvals.
+- The link shares **all exportable Main geometry**, including areas hidden by view settings. It does not follow later edits. The export omits source element and material names, model IDs, notes, uploads and linked IFC files. Like any downloaded 3D geometry, it can be saved by recipients. Ending access cannot erase copies.
+- The first saved walkthrough camera is used when possible. Give a 3D view the ID `guest-start` to override it, for example with `rendering.walkthroughPreset`. Preparing a camera never publishes the model.
+- One host process holds the room for two hours or until ended. A restart closes all rooms. Multi-instance hosting needs shared room storage or routing to the same host. Each room supports 32 concurrent visitors. The host limits snapshots to one million triangles or 64 MiB per building, with 128 MiB total.

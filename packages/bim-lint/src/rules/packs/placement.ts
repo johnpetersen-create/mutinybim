@@ -68,6 +68,12 @@ function onWallFace(ctx: RuleContext, part: PartInstance): boolean {
   return hostState(ctx.model, part).status !== "missing";
 }
 
+/** Its own host is a wall, whatever its type says. */
+const onWall = (part: PartInstance): boolean => part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face";
+
+/** Categories whose parts mount on something and are small enough to lose: the ones worth counting when their type doesn't say what they mount on. */
+const HOSTED_DEVICES: ReadonlySet<string> = new Set(["lighting_fixture", "electrical_device"]);
+
 function isSite(part: PartInstance, type: PartTypeElement): boolean {
   const flag = (v: unknown) => v === true || (typeof v === "string" && /^(site|true|yes)$/i.test(v));
   return flag(part.values.site) || flag(type.definition.typeValues.site) || flag(part.values.location);
@@ -298,20 +304,32 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "no-host",
-    version: 2,
+    version: 3,
     pack: "placement",
     severity: "warning",
-    title: "A ceiling air terminal with no ceiling at its height",
+    title: "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height",
     scope: "element",
     kinds: ["part"],
-    reads: ["ceiling"],
+    // A ceiling has no body, and phases say which ceilings and slabs stand beside the device. An edit to anything else it
+    // reads (its type, plane or level, a slab or roof over it) already puts the device in the edit's own scope.
+    reads: ["ceiling", "organization"],
+    notChecked: {
+      skips: (model, el) => {
+        if (el.kind !== "part" || el.planned !== undefined || onWall(el)) return false;
+        const type = model.elements[el.typeId];
+        return type?.kind === "part_type" && type.definition.hosting === undefined && HOSTED_DEVICES.has(type.definition.category);
+      },
+      words: (n) => `not checked for a ceiling: ${n} light${n === 1 ? "" : "s"} or electrical device${n === 1 ? "" : "s"}, because ${n === 1 ? "its type doesn't" : "their types don't"} say what ${n === 1 ? "it mounts" : "they mount"} on. Set the type's hosting to "ceiling" to check for a ceiling, or to "wall_face", "floor" or "free".`,
+    },
     available: (ctx) => (ctx.hasNativeCeilings || ctx.linked.some((m) => m.elements.some((e) => e.kind === "covering")) ? null : "No ceilings in this model or its linked models to host terminals"),
     run: (ctx, el) => {
+      const type = el.kind === "part" && !onWall(el) ? ctx.model.elements[el.typeId] : undefined;
+      if (type?.kind !== "part_type") return;
+      const { category, hosting } = type.definition;
+      // An air terminal goes in a ceiling unless its type says otherwise. Anything else is checked only when its type says "ceiling".
+      if (hosting !== "ceiling" && (category !== "air_terminal" || hosting === "wall_face" || hosting === "floor")) return;
       const p = placed(ctx, el);
-      if (!p || p.type.definition.category !== "air_terminal") return;
-      const { hosting } = p.type.definition;
-      const host = p.part.host?.kind;
-      if (hosting === "wall_face" || hosting === "floor" || host === "wall_face" || host === "linked_wall_face") return;
+      if (!p) return;
       const body = ctx.body(el.id);
       if (!body) return;
       const reach = 150;
@@ -319,12 +337,13 @@ export const placementRules: readonly RuleDef[] = [
       if (linkedCeiling) return;
       const elements = ctx.model.elements;
       const story = elements[p.part.levelId];
-      if (story?.kind === "level" && ceilingsAt(elements, story.id, { x: p.cx, y: p.cy }).some(hit => {
+      const panels = story?.kind !== "level" ? [] : ceilingsAt(elements, story.id, { x: p.cx, y: p.cy }).flatMap((hit) => {
         const panel = asCeiling(elements[hit.ceilingId]);
-        if (!panel || isOpenToStructure(panel) || !ctx.coexists(p.part.id, panel.id)) return false;
+        if (!panel || isOpenToStructure(panel) || !ctx.coexists(p.part.id, panel.id)) return [];
         const underside = story.elevationMm + hit.heightMm;
-        return underside <= body.box.max.z + reach && underside + ceilingThicknessMm(panel) >= body.box.min.z - reach;
-      })) return;
+        return [{ id: panel.id, cloud: hit.form === "cloud", underside, top: underside + ceilingThicknessMm(panel) }];
+      });
+      if (panels.some((c) => c.underside <= body.box.max.z + reach && c.top >= body.box.min.z - reach)) return;
       const level = p.part.partition?.level;
       const legacyCeiling = ctx.nativeCeilings().some((id) => {
         const e = ctx.model.elements[id];
@@ -332,7 +351,24 @@ export const placementRules: readonly RuleDef[] = [
       });
       if (legacyCeiling) return;
       const name = ctx.name(el.id);
-      ctx.emit({ rule: "no-host", severity: "warning", elementIds: [el.id], at: at(ctx, p), message: clip(`${name} has no ceiling within ${lengthText(reach, unitSystemOf(ctx.model))} of it`), fix: { tool: "bim_set_parameters", hint: `check the ceiling outline and openings, then align ${name} with the ceiling height` } });
+      const units = unitSystemOf(ctx.model);
+      const finding = { rule: "no-host", severity: "warning", elementIds: [el.id], at: at(ctx, p) } as const;
+      // The highest ceiling under it hides it from the room, even with structure right above. A cloud leaves the structure around it open.
+      const under = panels.filter((c) => !c.cloud && c.top < body.box.min.z).at(-1);
+      if (under) {
+        const gap = lengthText(body.box.min.z - under.underside, units);
+        ctx.emit({ ...finding, message: clip(`${name} is ${gap} above its ceiling (${ctx.name(under.id)})`), fix: { tool: "bim_set_parameters", hint: clip(`lower ${name} by ${gap}, to the ceiling`, 120) } });
+        return;
+      }
+      const tol = ctx.config.tolerance_in * MM_PER_IN;
+      if (ctx.surfacesAt(p.cx, p.cy).some((s) => s.kind !== "room" && s.kind !== "space" && s.bottom >= body.box.min.z - tol && s.bottom <= body.box.max.z + reach && (s.elementId === null || ctx.coexists(p.part.id, s.elementId)))) return;
+      // A mounting plane is only a height: it says how high the part goes, not what holds it up.
+      const plane = p.part.planeId === undefined ? undefined : elements[p.part.planeId];
+      if (plane?.kind === "mounting_plane") {
+        ctx.emit({ ...finding, message: clip(`${clip(name, 50)} hangs at mounting plane "${clip(plane.name, 40)}", but no ceiling, slab or roof is drawn there. Draw what it hangs from`), fix: { tool: "bim_run_script", hint: "a mounting plane is only a height: draw the ceiling, slab or roof at it" } });
+        return;
+      }
+      ctx.emit({ ...finding, message: clip(`${name} has no ceiling, slab or roof within ${lengthText(reach, units)} of it`), fix: { tool: "bim_set_parameters", hint: `check the ceiling outline and openings, then align ${name} with the ceiling height` } });
     },
   },
   ...slabOpeningRules,

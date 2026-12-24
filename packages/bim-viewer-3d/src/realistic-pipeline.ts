@@ -220,8 +220,6 @@ function quantizeDeg(deg: number, step: number): number {
 export class PhysicalSkyController {
   private sky: Sky | null = null;
   private attachedScene: THREE.Scene | null = null;
-  private userVisible = true;
-  private lastPresetVisible = true;
   private readonly sunVec = new THREE.Vector3();
   private readonly envSunVec = new THREE.Vector3();
   /** Baked environments by sky key, least recently used first. */
@@ -420,8 +418,7 @@ export class PhysicalSkyController {
     const useHdri = style.environment === "hdri" && Boolean(style.environmentMapUri && isSafeHdriUri(style.environmentMapUri));
     // Never leave the Preetham sky dome drawn over an explicit HDRI preset/custom environment.
     const showSkyDome = !useHdri && params.visible && !(style.environmentAsBackground === true);
-    this.lastPresetVisible = showSkyDome;
-    sky.visible = this.userVisible && showSkyDome;
+    sky.visible = showSkyDome;
 
     if (useHdri && style.environmentMapUri) {
       if (!this.hdriLoader) this.hdriLoader = new HdriEnvironmentLoader();
@@ -470,12 +467,9 @@ export class PhysicalSkyController {
     }
   }
 
-  /** Show or hide the physical sky dome (still respects night/blackout dimming on sync). */
-  setVisible(visible: boolean): void {
-    this.userVisible = visible;
-    if (this.sky) {
-      this.sky.visible = this.userVisible && this.lastPresetVisible;
-    }
+  /** Hide the sky dome while another style is drawn. The next `sync` shows it again. */
+  hide(): void {
+    if (this.sky) this.sky.visible = false;
   }
 
   /** Dispose the sky mesh, all cached PMREM render targets, and the PMREM generator. */

@@ -9,16 +9,19 @@
  * Before this change the text, the balance and the results were fixed for one
  * 2,000 CFM gas unit.
  */
-import { asElementId, type Command, type LibraryEntry, type ModelState, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, type BimElement, type Command, type ElementId, type LibraryEntry, type ModelState, type PartInstance, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { CFM_TO_M3S } from "@permitzip/bim-pack-thermal";
 import { FT, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
 import { Drawing } from "../src/automation/drawing-paper";
 import { drawModes, drawTests } from "../src/automation/drawing-program";
 import { CREATE_CONTROL_POINTS, POINT } from "../src/controls/points";
 import { starterPointsOf } from "../src/controls/starter";
+import { airBalanceOf } from "../src/sequence/balance";
 import { sequenceRules } from "../src/sequence/lint";
 import { drawControlStrip } from "../src/automation/drawing-strip";
 import { sequenceProgramOf } from "../src/sequence/program";
+import { SEQUENCE_VENTILATION_READER } from "../src/sequence/ventilation-settings";
 import { RECORD_SEQUENCE_TEST } from "../src/sequence/record-test";
 import { starterSequenceOf } from "../src/sequence/starter";
 import { CREATE_SEQUENCE_STEPS, STEP, stepRefKey } from "../src/sequence/steps";
@@ -121,15 +124,19 @@ describe("sequence of operation", () => {
     for (const id of ["u1", "u2", "u3"]) m.starter(id, { ehi: "72" });
     expect(step(m.head, "economizer", "u1").text).toContain("(OAT) at or below 65 °F, open");
     expect(step(m.head, "economizer", "u2").text).toContain("(OAT) at or below 70 °F and 28 Btu/lb, open");
-    // No limit stated: someone sets one, and the finding says the simulation doesn't have it.
+    // No limit stated: the sequence sets one, and the energy model now runs with it.
     expect(step(m.head, "economizer", "u3").text).toContain("(OAT) at or below 72 °F, open");
     expect(program(m.head, "u1").names.ehi).toBeUndefined();
     const found = () => findings(m.head).filter((f) => f.startsWith("sequence-energy-economizer"));
-    expect(found()).toEqual(["sequence-energy-economizer: RTU-3 closes free cooling above 72 °F in its sequence, and the unit states no dry bulb limit for its EnergyPlus run"]);
+    expect(found()).toEqual([]);
     m.points("u1", [{ purpose: "economizer.high_limit", name: "Economizer high limit", tag: "ECON-HI", type: "AV", units: "°F", setpoint: "70" }]);
     m.points("u2", [{ purpose: "economizer.high_limit", name: "Economizer high limit", tag: "ECON-HI", type: "AV", units: "°F", setpoint: "70" }]);
-    expect(found()).toHaveLength(2);
-    expect(found()).toContain("sequence-energy-economizer: RTU-1 closes free cooling above 70 °F in its sequence, and at 65 °F in its EnergyPlus run");
+    // RTU-2 states the same 70 °F.
+    expect(found()).toEqual(["sequence-energy-economizer: RTU-1 closes free cooling above 70 °F in its sequence, and at 65 °F in its EnergyPlus run"]);
+    // A unit that doesn't say it has an economizer runs without one, whatever its sequence says.
+    m.unit("u4", type("t-modulating", [section("oa_damper", "Outdoor air damper", "damper", { control: "modulating" }), ...FAN_AND_DX, OWN], { supply_cfm: 1600, outdoor_cfm: 500 }), 60 * FT, "RTU-4");
+    m.starter("u4", { ehi: "72" });
+    expect(found()[1]).toBe("sequence-energy-economizer: RTU-4 closes free cooling above 72 °F in its sequence, and its data doesn't say it has an economizer, so its EnergyPlus run has no free cooling");
   });
 
   it("the control flow strip shows a damper position until the unit measures outdoor air, and leaves out what a step no longer says", () => {
@@ -222,6 +229,27 @@ describe("sequence of operation", () => {
     expect(sheet).toMatch(/Outdoor\n1,000\n500\n500\nMISSING\n3,200/);
   });
 
+  it("adds the heating case only for a unit that states its own outdoor airflow for heating", () => {
+    const m = new Plant();
+    m.unit("u1", HEAT_PUMP_LIKE, 0, "RTU-1");
+    m.unit("u2", HEAT_PUMP_LIKE, 20 * FT, "RTU-2");
+    m.place("ef", FAN, 40 * FT, 0, 12 * FT, "EF-1");
+    m.ok(as({ type: "set_parameters", id: "t-fan", scope: "type", values: { exhaust_cfm: 700 } }));
+    m.ok(as({ type: CREATE_CONTROL_POINTS, points: [{ id: "ef-start", hostId: "ef", sectionId: "fan", name: "Exhaust start", tag: "EF-C", type: "BO", interlockIds: ["u1.supply_fan.proof", "u2.supply_fan.proof"] }] }));
+    m.starter("u1");
+    const heatingRows = (elements: ModelState["elements"]) => airBalanceOf(elements, "u1")!.rows.filter((r) => r.case.startsWith("Heating")).map((r) => [r.case, r.supply, r.outdoor, r.exhaust, r.relief, r.recirculated, r.short]);
+    expect(heatingRows(m.head.elements)).toEqual([]);
+    // RTU-1 brings in 650 cfm while heating. RTU-2 states one airflow, 500 cfm, so it brings that in then too.
+    const u1 = m.head.elements["u1" as ElementId] as PartInstance;
+    const type = m.head.elements[u1.typeId] as Extract<BimElement, { kind: "part_type" }>;
+    const typed = { ...type, id: "t-own" as ElementId, definition: { ...type.definition, instanceParams: [...type.definition.instanceParams, { name: "heating_outdoor_cfm", label: "Outdoor airflow, heating", kind: "number" as const, unit: "cfm" }] } };
+    const elements = { ...m.head.elements, "t-own": typed, u1: { ...u1, typeId: typed.id, values: { ...u1.values, heating_outdoor_cfm: 650 } } } as ModelState["elements"];
+    expect(heatingRows(elements)).toEqual([
+      ["Heating", 3200, 1150, 700, 450, 2050, 0],
+      ["Heating, only RTU-1", 1600, 650, 700, 0, 950, 50],
+    ]);
+  });
+
   it("claims a simulated result only for the unit the simulation runs", () => {
     const m = new Plant();
     m.unit("u1", HEAT_PUMP_LIKE, 0, "RTU-1");
@@ -295,6 +323,34 @@ describe("sequence of operation", () => {
     if (!point) throw new Error("Missing humidity setpoint");
     m.ok(set(point.id, { [POINT.setpoint]: "55" }));
     expect(findings(m.head).some(s => s.startsWith("sequence-energy-humidity:"))).toBe(false);
+  });
+
+  it("a setpoint with misplaced commas is a finding and nothing is worked out from it", () => {
+    const m = new Plant();
+    m.unit("u1", type("t-rh", [...(HEAT_PUMP_LIKE.definition.sections ?? [])], { supply_cfm: 1600, outdoor_cfm: 500, dehumidification_setpoint_rh_pct: 60 }), 0, "RTU-1");
+    m.starter("u1", { rhsp: "5,,5", rhrel: "50", co2sp: "1,,100", co2rel: "950", boost: "6,50" });
+    const why = "which can't be read as a number: commas only group thousands, as in 1,200.5";
+    const warnings = findings(m.head);
+    expect(warnings).toContainEqual(expect.stringContaining(`can't use Dehumidification setpoint: it is "5,,5", ${why}`));
+    expect(warnings).toContainEqual(expect.stringContaining(`can't use Outdoor airflow on CO2: it is "6,50", ${why}`));
+    // Read as 55 it would differ from the unit's 60 %, and that would be a false finding.
+    expect(warnings.some((w) => w.startsWith("sequence-energy-humidity:"))).toBe(false);
+    expect(program(m.head).balance!.notes.join(" ")).toContain(`Outdoor airflow on CO2 is "6,50", ${why}`);
+
+    const u1 = asElementId("u1");
+    expect(SEQUENCE_VENTILATION_READER.controls!(m.head.elements, u1)!.find((c) => c.id === "space.humidity_setpoint")).toMatchObject({ value: null, problem: `is "5,,5", ${why}` });
+    expect(SEQUENCE_VENTILATION_READER.read(m.head.elements, u1)).toMatchObject({
+      setpointPpm: null, releasePpm: 950, airflowM3PerS: null, blank: [], unreadable: [{ name: "CO2 setpoint", problem: `is "1,,100", ${why}` }, { name: "Outdoor airflow on CO2", problem: `is "6,50", ${why}` }],
+    });
+
+    m.ok(set("u1.outdoor.co2_airflow", { [POINT.setpoint]: "1,200" }));
+    m.ok(set("u1.space.co2_setpoint", { [POINT.setpoint]: "1,100" }));
+    m.ok(set("u1.space.humidity_setpoint", { [POINT.setpoint]: "55" }));
+    expect(findings(m.head).some((w) => w.includes("can't use"))).toBe(false);
+    expect(findings(m.head)).toContain("sequence-energy-humidity: RTU-1 dehumidifies at 55% RH in its sequence and at 60% RH in its EnergyPlus run");
+    const read = SEQUENCE_VENTILATION_READER.read(m.head.elements, u1)!;
+    expect(read).toMatchObject({ setpointPpm: 1100, blank: [], unreadable: [] });
+    expect(read.airflowM3PerS! / CFM_TO_M3S).toBeCloseTo(1200, 6);
   });
 
   it("alarms name a point the unit has, by id", () => {

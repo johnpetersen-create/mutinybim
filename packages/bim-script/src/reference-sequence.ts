@@ -38,7 +38,7 @@ export const SEQUENCE_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "sequence.addStarter",
-    summary: "Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Needs licensed review.",
+    summary: "Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.",
     topics: [...TOPICS, "add sequence", "setpoints", "BA-102", "write a sequence"],
     signature: "addStarter(ctx: ScriptContext, unit: ControlDevice, options?: StarterSequenceOptions): AddedSequence",
     example: script(`${STARTED}    ctx.report("Added", { steps: Object.keys(added.steps), missing: added.missing });`),

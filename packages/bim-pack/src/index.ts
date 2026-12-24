@@ -38,3 +38,6 @@ export { INTAKE_COLUMN_POINT, type IntakeColumnRow, type TableReader, type Table
 // On the root and on kernel subpaths, off the Building Model's first download until an add-on uses them.
 export { RATING_KIND_POINT, type RatingKindRow, ratingKindRow, ratingOf, formatRating, ROUTE_CONSTRAINT_POINT, type RouteConstraintRow, type CrossingRule, type ClearanceRule, type RouteSpan, type RouteConstraintHit, routeConstraintsFor, checkRouteSpan } from "@permitzip/bim-kernel/rated-routes";
 export { type AssemblyStub, assemblyStubs } from "@permitzip/bim-kernel/typicals";
+
+// Contract 1.26.0: what a part does while people walk through the model.
+export { PART_BEHAVIOR_POINT, behaviorReader, partBehaviorRowProblems, type PartBehavior, type PartBehaviorRow, type PartBehaviorSubject } from "@permitzip/bim-kernel";

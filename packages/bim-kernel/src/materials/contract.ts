@@ -1,5 +1,7 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { defineExtensionPoint } from "../packs/contract";
+import type { ClearanceFace } from "../part-model/faces";
+import { materialPaintSchema, PAINT_FITS, type MaterialPaint, type PaintFit } from "./painting";
 import { isMaterialLayerFunction, KNOWN_MATERIAL_LAYER_FUNCTIONS, type MaterialLayerSet } from "../types";
 
 /**
@@ -149,6 +151,12 @@ export interface MaterialTextureMaps {
   readonly rotationDeg?: number;
   /** Normal-map strength multiplier in [0, 4] (default 1). */
   readonly normalScale?: number;
+  /** What is painted on it (`painting.ts`), over its color. Used in place of the maps and pattern it covers. */
+  readonly paint?: MaterialPaint;
+  /** How `paint` is laid: `repeat` at its real tile size (the default), or `once`, fitted to each side it is on. */
+  readonly fit?: PaintFit;
+  /** The sides `paint` is on, in the object's own frame, with `fit: "once"`. Absent: all of them. */
+  readonly faces?: readonly ClearanceFace[];
 }
 
 export const MATERIAL_CUT_HATCHES = ["solid", "diagonal", "cross", "none"] as const;
@@ -333,6 +341,13 @@ export function materialRowProblems(items: readonly MaterialDef[]): string[] {
         if (uri !== undefined && (typeof uri !== "string" || !SAFE_TEXTURE_URI_RE.test(uri))) {
           out.push(`material ${item.id} textures.${slot} must be an https://, relative /..., or base64 data:image URI`);
         }
+      }
+      if (item.textures.paint !== undefined) {
+        const read = materialPaintSchema.safeParse(item.textures.paint);
+        if (!read.success) out.push(`material ${item.id} textures.paint: ${read.error.issues[0]?.message ?? "can't be read"}`);
+      }
+      if (item.textures.fit !== undefined && !PAINT_FITS.includes(item.textures.fit)) {
+        out.push(`material ${item.id} textures.fit must be ${PAINT_FITS.join(" or ")}`);
       }
       if (item.textures.tileWidthMm !== undefined && (!Number.isFinite(item.textures.tileWidthMm) || item.textures.tileWidthMm <= 0)) {
         out.push(`material ${item.id} textures.tileWidthMm must be > 0`);

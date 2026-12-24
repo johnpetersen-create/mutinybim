@@ -191,7 +191,7 @@ function viewMatchReason(view: ViewElement, el: BimElement, levels: readonly Lev
   if (sysId && Array.isArray(linkedSys) && linkedSys.includes(sysId)) return "linked_detail";
 
   // Schedules, diagrams, and pure detail views without explicit links are not geometric element views.
-  if (view.viewType === "schedule" || view.viewType === "detail" || view.viewType === "profile" || view.props?.diagram) {
+  if (view.viewType === "schedule" || view.viewType === "detail" || view.viewType === "profile" || view.viewType === "chart" || view.props?.diagram) {
     return null;
   }
 

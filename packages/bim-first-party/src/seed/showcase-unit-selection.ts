@@ -16,6 +16,7 @@ import {
   unitAirPath,
   type CoolingCapacityRow,
   type CoolingCapacityTables,
+  type CoolingCapacityTableSpec,
 } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 
@@ -66,13 +67,24 @@ function rows(stage: SyntheticStage, reheatShare: number): CoolingCapacityRow[] 
 const SOURCE = "Synthetic table SYN-RTU-5R, not a manufacturer's data";
 const airflow = (stage: number): ParamDef => ({ name: coolingStageAirflowParam(stage), label: `Supply airflow, cooling stage ${stage}`, kind: "number", unit: "cfm" });
 
-/** Made-up capacity for every stage, in cooling, subcooling and hot gas reheat: the curves, parameters and values a part type carries. */
-export function syntheticCapacity(source: string, stages: readonly SyntheticStage[]): { readonly curves: NonNullable<PartTypeDefinition["curves"]>; readonly params: readonly ParamDef[]; readonly values: Readonly<Record<string, string | number>> } {
-  const built = buildCoolingCapacityTables({
+/** The curves, parameters and values a part type carries for its capacity tables. */
+export interface CapacityOnType {
+  readonly curves: NonNullable<PartTypeDefinition["curves"]>;
+  readonly params: readonly ParamDef[];
+  readonly values: Readonly<Record<string, string | number>>;
+}
+
+/** Made-up capacity for every stage, in cooling, subcooling and hot gas reheat. */
+export const syntheticCapacity = (source: string, stages: readonly SyntheticStage[]): CapacityOnType =>
+  capacityOnType({
     basis: "gross",
     source,
     stages: stages.map((stage) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } })),
   });
+
+export function capacityOnType(spec: CoolingCapacityTableSpec): CapacityOnType {
+  const { source } = spec;
+  const built = buildCoolingCapacityTables(spec);
   if (built.issues.length > 0) throw new Error(`${source}: ${built.issues.join(" ")}`);
   return {
     curves: built.curves,
@@ -189,9 +201,9 @@ export function showcaseUnitSelectionSheet(): readonly Command[] {
     showcaseTable(UNIT_SELECTION_SHEET, "note-m308-modes", 4, 45, 312, 680, "CAPACITY AND LEAVING AIR IN EACH MODE, ROOM AT 55% RH", ["Mode | Total | Sensible | Latent | Sensible heat ratio | Air leaving, db / wb", ...leavingLine(shown), "The setpoint is an input, on the check and on each placed unit (dehumidification_setpoint_rh_pct). None is assumed."]),
     note("energyplus", 372, "THE SAME TABLES IN ENERGYPLUS", [
       `thermal.compileEpJson runs the unit's coil from these tables (Coil:Cooling:DX, one speed per stage). Largest difference from the published total: ${worst("totalMaxPct")}% over ${count((f) => f.residual.points)} points; from the published sensible in normal cooling: ${worst("sensibleMaxPct", "cooling")}%.`,
-      `The reheat coil in EnergyPlus 26.1 runs at the top stage only and needs a cooling call. It never heats the air: ${count((f) => f.pointsBelowZeroSensible)} published points with sensible below zero are held at zero. Each export lists what its simulation leaves out.`,
+      `The reheat coil in EnergyPlus 26.1 runs at the top stage only and needs a cooling call. It never heats the air: ${count((f) => f.pointsBelowZeroSensible)} published points with sensible below zero are held at zero, which leaves out up to ${n0(Math.max(...good.map((f) => f.mostHeatingLeftOut?.btuh ?? 0)))} Btu/h of heating. Each export lists what its simulation leaves out.`,
       `Run the rtu-real-performance example for the full path, or check this type live: mechanical.selectUnit(ctx, { unit: "${UNIT_SELECTION_TYPE}", … }).`,
-      "Needs licensed review. Use the submitted unit's own tables.",
+      "A screening check. Use the submitted unit's own tables.",
     ]),
   ];
 }

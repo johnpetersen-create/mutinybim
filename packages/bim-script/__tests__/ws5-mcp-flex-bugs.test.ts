@@ -426,6 +426,28 @@ describe("WS-5 (#209): 7 live MCP flex bugs + configurable code rules", () => {
     expect(out.appliedCount).toBeGreaterThan(0);
   });
 
+  test.each(["ducts", "cleanouts"] as const)("an empty segment selection cannot apply %s across the system", async (task) => {
+    const script = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { kinds: ["level", "mep_system", "run_segment", "run_fitting", "part", "part_type", "service_catalog"] },
+      run(ctx) {
+        try {
+          if (task === "ducts") {
+            ctx.report("unexpected", mechanical.sizeDucts(ctx, { system: "sys-sa", segments: [], cfm: 1200, apply: true }));
+          } else {
+            ctx.report("unexpected", plumbing.proposeCleanouts(ctx, { segments: [], spacing: units.ft(20), apply: true }));
+          }
+        } catch (error) {
+          ctx.report("refusal", String(error));
+        }
+      },
+    });
+    const { output, model: updated } = await execScript(model, script);
+    expect(output.report).toEqual([expect.objectContaining({ label: "refusal", value: expect.stringMatching(/segments.*empty/i) })]);
+    expect(updated).toBe(model);
+  });
+
   test("Bug #4b: mechanical.sizeDucts({ system: 'sys-sa', apply: true }) groups contiguous stretches and survives short stubs without crashing", async () => {
     const script = defineScript({
       kind: "layout",

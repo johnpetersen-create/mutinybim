@@ -3,6 +3,7 @@ import type { BimElement, PartInstance, PartSection } from "@permitzip/bim-kerne
 import { CONTROL_POINT_KIND } from "../controls/points";
 import { controlName, controlsIndexOf, sectionsOf, type ResolvedControlPoint } from "../controls/resolve";
 import { namesIn } from "./aliases";
+import { settingProblem } from "./control-settings";
 import { readSequenceSteps, UNIT_REF, type SequenceStep } from "./steps";
 import { fillLiveText } from "./text";
 
@@ -83,6 +84,9 @@ function resolveStep(elements: Elements, step: SequenceStep): ResolvedStep {
     points.push({ name, point });
     const gone = point.problems.find((p) => p.kind === "no_host" || p.kind === "no_section");
     if (gone) add("no_device", `uses {${name}}: ${gone.message}`);
+    // The text prints what is written. Nothing is worked out from it until it is a number.
+    const unusable = step.text.includes(`{${name}.setpoint`) ? settingProblem(point.point) : null;
+    if (unusable !== null) add("no_value", `can't use ${point.point.name}: it ${unusable}`);
   }
   const used = namesIn(step.text);
   for (const name of used) {

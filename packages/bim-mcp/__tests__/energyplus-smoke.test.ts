@@ -17,7 +17,9 @@
  * The rtu-real-performance example's rooftop unit runs from its published
  * capacity tables: the coil load EnergyPlus reports is compared with the table
  * at the same entering air, with two stages, short of capacity, and with the
- * reheat coil holding a humidity setpoint.
+ * reheat coil holding a humidity setpoint. The published-cooling-tables
+ * example's unit does the same from tables printed at one entering dry bulb,
+ * with the setpoint stated only in its sequence of operation.
  *
  * The return-plenum example's rooms return through a ceiling plenum: the unit's
  * return air is warmer than with the same rooms in duct, and the heat picked up
@@ -87,6 +89,25 @@ describe("energyplus-smoke", () => {
       expect(eio).toMatch(/AirLoopHVAC:UnitarySystem, AHU_AHU-1_UNITARYSYSTEM/i);
       expect(eio).toMatch(/ZoneHVAC:PackagedTerminalAirConditioner, PTAC_PTAC-1/i);
       expect(eio).toMatch(/ZoneHVAC:PackagedTerminalHeatPump, PTHP_VPAK-1/i);
+    }, 600_000);
+
+    it("runs a packaged terminal heat pump with an outdoor airflow of its own for heating", async () => {
+      const { model } = await runExample(KIT_EXAMPLE_SOURCES["hvac-zone-map"] ?? "", { repoRoot: REPO_ROOT, modelId: "hvac-heating-outdoor", ...(runner ? { runner } : {}) });
+      const type = model.elements["example.vpak-hp-1-5t"];
+      if (type?.kind !== "part_type") throw new Error("Missing the heat pump's type");
+      const stated: ModelState = { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, typeValues: { ...type.definition.typeValues, outdoor_cfm: 60, heating_outdoor_cfm: 75 } } } } };
+      const compiled = compileModelToEpJson(stated, { hvacMode: "auto" });
+      expect(compiled.warnings.filter((w) => /outdoor airflow for heating/.test(w))).toEqual([]);
+      const input = join(dir, "heating-outdoor.epJSON");
+      writeFileSync(input, compiled.jsonText);
+      const out = join(dir, "heating-outdoor");
+      const run = spawnSync(BIN, ["-d", out, input], { encoding: "utf8", timeout: 300_000 });
+      const severe = readFileSync(join(out, "eplusout.err"), "utf8").split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
+      expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
+      // 60 cfm while cooling, 75 cfm while heating.
+      const eio = readFileSync(join(out, "eplusout.eio"), "utf8");
+      expect(eio).toMatch(/PTHP_VPAK-1\w*[^,]*, User-Specified Outdoor Air Flow Rate During Cooling Operation \[m3\/s\], 2\.832\d*E-002/i);
+      expect(eio).toMatch(/PTHP_VPAK-1\w*[^,]*, User-Specified Outdoor Air Flow Rate During Heating Operation \[m3\/s\], 3\.540\d*E-002/i);
     }, 600_000);
 
     const withDrawThroughFan = (model: ModelState, typeId: string): ModelState => {
@@ -369,6 +390,54 @@ describe("energyplus-smoke", () => {
         expect(sheet(second.model)).toMatchObject({ status: "current" });
         expect(sheet(second.model).groups).not.toEqual(sheet(first.model).groups);
         expect(second.saved.parts).toEqual(first.saved.parts);
+      }, 900_000);
+
+      it("runs tables typed in the way a maker prints them, drying to a setpoint stated only in the sequence", async () => {
+        const { model } = await runExample(KIT_EXAMPLE_SOURCES["published-cooling-tables"] ?? "", { repoRoot: REPO_ROOT, modelId: "published-cooling-tables", ...(runner ? { runner } : {}) });
+        const unit = Object.values(model.elements).find((e) => e.kind === "part" && e.mark === "RTU-K1");
+        if (unit?.kind !== "part") throw new Error("Missing RTU-K1");
+        expect(unit.values.dehumidification_setpoint_rh_pct).toBeUndefined();
+        const dried = simulate("catalog-reheat", model);
+        expect(dried.compiled.hvacReport[0]!.dehumidification).toEqual({ setpointRhPct: 55, modes: ["subcooling", "hot_gas_reheat"] });
+        const row = dried.compiled.hvacTopology!.equipment.find((e) => e.equipmentMark === "RTU-K1")!.coolingTable!;
+        expect(row.stages).toHaveLength(6);
+        expect(row.dehumidification!.limits.join(" ")).toMatch(/points in the tables have sensible capacity below zero.*up to [\d,]+ Btu\/h, at /);
+        expect(dried.compiled.warnings.join(" ")).toMatch(/RTU-K1 cooling stage 2, hot gas reheat: 3 cells of 81 are estimates/);
+        const reheatHours = (s: HvacSystemResult) => [s.dehumidification!.hours.subcooling ?? 0, s.dehumidification!.hours.hot_gas_reheat ?? 0] as const;
+        expect(reheatHours(dried.system)[0]).toBeGreaterThan(0);
+        // A lower humidity in the sequence, and nothing else changed, brings on hot gas reheat.
+        const drier = simulate("catalog-reheat-45", {
+          ...model,
+          elements: Object.fromEntries(Object.entries(model.elements).map(([id, e]) => {
+            const values = "values" in e ? (e.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+            return [id, values?.["mechanical.point_purpose"] === "space.humidity_setpoint" ? { ...e, values: { ...values, "mechanical.point_setpoint": "45" } } : e];
+          })) as ModelState["elements"],
+        });
+        expect(drier.system.dehumidification).toMatchObject({ setpointRhPct: 45, atPeak: { mode: "hot_gas_reheat" } });
+        expect(reheatHours(drier.system)[1]).toBeGreaterThan(0);
+        // At the peak the coil is the table's normal and reheat capacity, carried to this dry bulb by the maker's correction, in the share EnergyPlus reports.
+        for (const { system, compiled } of [dried, drier]) {
+          const cooling = system.cooling!;
+          const { mode, share } = system.dehumidification!.atPeak!;
+          const on = cooling.states.coilEntering!;
+          const entering = { airflowCfm: 1900, edbF: convert(on.dryBulbC, "degC", "degF"), ewbF: convert(on.wetBulbC, "degC", "degF"), odbF: convert(cooling.outdoorDryBulbC!, "degC", "degF") };
+          const normal = coolingCapacityAt(table(compiled), entering);
+          const dry = coolingCapacityAt(table(compiled).modes[mode as "subcooling" | "hot_gas_reheat"]!, entering);
+          if (!normal.ok || !dry.ok) throw new Error(JSON.stringify([normal, dry]));
+          expect(dry.reads).toEqual(["makers_correction"]);
+          const blendedW = (of: "grossTotalBtuh" | "grossSensibleBtuh") => convert(normal[of] * (1 - share) + dry[of] * share, "Btu/h", "W") * cooling.runtimeFraction;
+          expect(Math.abs(cooling.coilTotalW / blendedW("grossTotalBtuh") - 1)).toBeLessThan(0.03);
+          expect(Math.abs(cooling.coilSensibleW - blendedW("grossSensibleBtuh")) / blendedW("grossTotalBtuh")).toBeLessThan(0.03);
+        }
+
+        // The same unit with no sequence has no setpoint: both stages run in normal cooling, and the rooms are more humid.
+        const elements = Object.fromEntries(Object.entries(model.elements).filter(([, e]) => !/control_point|sequence_step/.test(e.kind))) as ModelState["elements"];
+        const plain = simulate("catalog-cooling", { ...model, elements });
+        expect(Object.keys((plain.compiled.epJson as Record<string, object>)["Coil:Cooling:DX:CurveFit:Speed"]!)).toHaveLength(2);
+        expect(plain.system.dehumidification).toBeNull();
+        expect(plain.compiled.warnings.join(" ")).toMatch(/subcooling reheat and hot gas reheat left out of the simulation because no humidity setpoint is stated/);
+        const wettest = (s: HvacSystemResult) => Math.max(...s.zones.map((z) => z.maxRelativeHumidityPct!));
+        expect(wettest(dried.system)).toBeLessThan(wettest(plain.system));
       }, 900_000);
 
       it("leaves the reheat modes out when no humidity setpoint is stated, and says so", () => {

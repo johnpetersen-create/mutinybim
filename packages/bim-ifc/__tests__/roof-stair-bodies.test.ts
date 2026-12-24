@@ -11,7 +11,8 @@
  * flights share their owner’s frame and carry no duplicate geometry. A roof or stair the model has no shape for is written without a
  * body, and the report names it.
  */
-import { kindRowOf, tiltedZ, type ModelState } from "@permitzip/bim-kernel";
+import { elementTypeValue } from "@permitzip/bim-kernel/elements";
+import { kindRowOf, signedPolygonArea, tiltedZ, wholePlates, type ModelState } from "@permitzip/bim-kernel";
 import { asRoof, asStair } from "@permitzip/bim-pack-architecture";
 import { danglingReferences, exportIfc, importIfc, readIfcSource, readStep, type ReadEntity, type StepFile, type StepToken } from "../src";
 import { representedRoofAssemblies } from "../src/export-score";
@@ -61,8 +62,10 @@ function drawnCorners(model: ModelState, id: string): { readonly corners: string
   const el = model.elements[id];
   const shape = el ? kindRowOf(el.kind)?.solid?.(el, { elements: model.elements, floorMm: 0 }) : null;
   if (shape?.form !== "prisms") throw new Error(`${id} has no blocks`);
-  const corners = shape.blocks.flatMap((b) => b.outline.flatMap((q): Corner[] => [[q.x, q.y, tiltedZ(b.z0, b.tilt0, q)], [q.x, q.y, tiltedZ(b.z1, b.tilt1, q)]]));
-  return { corners: tidy(corners), blocks: shape.blocks.length };
+  // A body divided round its openings is drawn as its whole plates, their openings cut in them.
+  const blocks: readonly ((typeof shape.blocks)[number] & { readonly holes?: readonly (readonly { x: number; y: number }[])[] })[] = shape.divided ? wholePlates(shape.blocks) : shape.blocks;
+  const corners = blocks.flatMap((b) => [b.outline, ...(b.holes ?? [])].flat().flatMap((q): Corner[] => [[q.x, q.y, tiltedZ(b.z0, b.tilt0, q)], [q.x, q.y, tiltedZ(b.z1, b.tilt1, q)]]));
+  return { corners: tidy(corners), blocks: blocks.length };
 }
 
 /** Every corner of the body the file gives `entity`, in world millimetres, as the package's own reader reads it. */
@@ -70,11 +73,42 @@ function writtenCorners(ifc: string, entity: string): { readonly corners: string
   const product = readIfcSource(ifc, { sourceId: "v", label: "Read back", disciplines: ["architecture"] }).products.find((p) => p.entity === entity);
   if (!product) throw new Error(`no ${entity} with a shape in the file`);
   expect(product.geometry.unread).toBeNull();
-  const corners = product.geometry.extrusions.flatMap((x) => x.base.flatMap((q): Corner[] => [[q.x, q.y, q.z], [q.x + x.along.x, q.y + x.along.y, q.z + x.along.z]]));
+  const corners = product.geometry.extrusions.flatMap((x) => [x.base, ...(x.holes ?? [])].flat().flatMap((q): Corner[] => [[q.x, q.y, q.z], [q.x + x.along.x, q.y + x.along.y, q.z + x.along.z]]));
   return { corners: tidy(corners), blocks: product.geometry.extrusions.length };
 }
 
 describe("roofs and stairs in the exported file", () => {
+  it("keeps roof geometry on clear and refuses a type made for another kind", () => {
+    const m = twoLevels("roof-type-controls");
+    m.ok({ type: "create_element_type", typeId: "R1", name: "R1", forKinds: ["architecture.roof"], size: { thicknessMm: 180 }, values: { "architecture.assembly_name": "Deck R1" } });
+    m.ok({ type: "create_element_type", typeId: "W1", name: "W1", forKinds: ["wall"] });
+    m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", typeId: "R1", placement: { kind: "area", outline: RECT } });
+    expect(asRoof(m.head.elements.r!)).toMatchObject({ typeId: "R1", thicknessMm: 180 });
+    expect(elementTypeValue(m.head.elements, m.head.elements.r!, "architecture.assembly_name")).toBe("Deck R1");
+    expect(m.refused({ type: "set_element_type", elementIds: ["r"], typeId: "W1" })).toMatch(/type for walls/);
+    m.ok({ type: "set_element_type", elementIds: ["r"], typeId: null });
+    expect(asRoof(m.head.elements.r!)?.thicknessMm).toBe(180);
+    expect(m.head.elements.r).not.toHaveProperty("typeId");
+    expect(elementTypeValue(m.head.elements, m.head.elements.r!, "architecture.assembly_name")).toBeUndefined();
+  });
+
+  it("exports the assigned roof type and the net pitched area around a triangular opening", () => {
+    const m = twoLevels("typed-roof-hole");
+    m.ok({ type: "create_element_type", typeId: "R1", name: "R1 deck", forKinds: ["architecture.roof"], size: { thicknessMm: 240 } });
+    m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2",
+      placement: { kind: "area", outline: RECT, holes: [[{ x: 4000, y: 3000 }, { x: 6000, y: 3000 }, { x: 5000, y: 5000 }]] },
+      values: { "architecture.roof_form": "gable", "architecture.slope_rise": 0.25 } });
+    m.ok({ type: "set_element_type", elementIds: ["r"], typeId: "R1" });
+    const { text: ifc, file, entityOf } = exported(m.head);
+    const roofType = ofType(file, "IFCROOFTYPE").find(t => text(t, 2) === "R1 deck");
+    expect(roofType).toBeDefined();
+    const rel = ofType(file, "IFCRELDEFINESBYTYPE").find(r => ref(r, 5) === roofType?.id);
+    expect(refs(rel!, 4)).toContain(entityOf("r").id);
+    // The roof's ROOF slab part carries its body: the two pitched halves less the opening.
+    const slab = readIfcSource(ifc, { sourceId: "r", label: "Read back", disciplines: ["architecture"] }).products.find(p => p.entity === "IfcSlab")!;
+    expect(slab.geometry.extrusions.reduce((sum, e) => sum + Math.abs(signedPolygonArea(e.base)), 0)).toBeCloseTo(78_000_000, 1);
+    expect(writtenCorners(ifc, "IfcSlab")).toEqual(drawnCorners(m.head, "r"));
+  });
   it("a flat roof and a straight stair are placed in their storeys with the body the 3D view draws", () => {
     const model = building();
     const { text: ifc, file, entityOf, warnings } = exported(model);

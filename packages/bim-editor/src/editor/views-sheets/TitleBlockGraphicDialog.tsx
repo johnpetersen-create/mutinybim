@@ -9,6 +9,7 @@ import {
   DEFAULT_ALIGNMENT_GUIDES,
   sheetAlignmentGuides,
   TONE_GREY,
+  baselineDropMm,
   buildTitleBlockPreviewScene,
   fillGrey,
   lineWidthMm,
@@ -170,7 +171,7 @@ export function TitleBlockSvgPreview({
       case 'text': {
         const face = p.font ? fontById.get(p.font) : undefined
         const fontSize = p.size / (face?.capHeight ?? 0.72)
-        const baselineY = p.vAlign === 'middle' ? p.at.y + p.size * 0.35 : p.at.y
+        const baselineY = p.at.y + baselineDropMm(p)
         return (
           <text
             key={idx}

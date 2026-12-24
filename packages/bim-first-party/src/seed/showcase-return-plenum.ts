@@ -106,7 +106,7 @@ export function showcaseReturnPlenumSheet(model: ModelState): readonly Command[]
     note("run", 45, 212, 710, "WHAT A NATIVE RUN REPORTS", [
       "At the cooling peak, hvacSystems[].returnPlenums reports the sensible heat change from the rooms to the plenum outlet in watts. Check the actual recirculated share after relief air. Use units.of('thermal_power', watts, 'W') for a verified positive plenumHeat in a separate selection at that hour. Do not add heat already in the coil load or count the lights twice.",
       "Lighting heat carried off at the lights is a value on each room (mechanical.lighting_to_return_pct, from the light's data). Left blank, all of it stays in the room.",
-      "One plenum goes to one air loop: draw one for each unit. Ideal-loads runs return no air through a plenum. Run the return-plenum example for the full path. Needs licensed review.",
+      "One plenum goes to one air loop: draw one for each unit. Ideal-loads runs return no air through a plenum. Run the return-plenum example for the full path.",
     ]),
   ];
 }

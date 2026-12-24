@@ -9,6 +9,10 @@ import {
   type PerformanceCurve,
 } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
+import {
+  canExist, cellCount, cellOf, cellsOf, cellWords, correctedSensible, extrapolateMissing, fillImpossible, originsAround, possibleCount, repeatedAirflows, STANDARD_AIR_BTUH_PER_CFM_F,
+  type CellCapacity, type CellOrigin, type CoolingGrid, type CoolingTableCells, type DryBulbCorrection,
+} from "./cooling-table-cells";
 import { BTUH_TO_W } from "./hvac-product-data";
 import { known } from "./known";
 
@@ -22,7 +26,12 @@ import { known } from "./known";
  * This module reads them, gives capacity at any condition inside the
  * published range, and fits them to an EnergyPlus `Coil:Cooling:DX`
  * (`CurveFit` speeds with `Table:Lookup` modifiers). Outside the published
- * range there is no answer: a table is never extrapolated.
+ * range there is no answer: a condition past the table's edge is refused.
+ *
+ * Blank cells: a maker prints nothing where the wet bulb would be above the
+ * dry bulb, and may print a reheat table at one dry bulb with a correction to
+ * others. `cooling-table-cells.ts` completes the grid EnergyPlus needs. What is
+ * stored stays what was printed, and every value says where it comes from.
  *
  * Gross and net: a published net capacity has the indoor fan's heat taken
  * out of both total and sensible (AHRI 210/240, 340/360). Net tables carry
@@ -42,10 +51,12 @@ export const DEHUMIDIFICATION_MODES: readonly DehumidificationMode[] = ["subcool
 export const COOLING_MODE_LABELS: Readonly<Record<CoolingMode, string>> = { cooling: "normal cooling", subcooling: "subcooling reheat", hot_gas_reheat: "hot gas reheat" };
 
 type TableQuantity = "total_capacity" | "sensible_capacity" | "compressor_power" | "fan_power";
-const QUANTITIES: readonly TableQuantity[] = ["total_capacity", "sensible_capacity", "compressor_power", "fan_power"];
+/** Beside the quantities: which cells are estimates (1) and which published (0), and the maker's bypass factor by airflow. */
+type TableRecord = "extrapolated_cells" | "bypass_factor";
+const STORED: readonly (TableQuantity | TableRecord)[] = ["total_capacity", "sensible_capacity", "compressor_power", "fan_power", "extrapolated_cells", "bypass_factor"];
 
 /** Curve keys on `PartTypeDefinition.curves`, by stage (1 is the lowest) and mode. */
-export const coolingCapacityCurveKey = (stage: number, quantity: TableQuantity, mode: CoolingMode = "cooling"): string => `${mode}_${quantity}_stage_${stage}`;
+export const coolingCapacityCurveKey = (stage: number, quantity: TableQuantity | TableRecord, mode: CoolingMode = "cooling"): string => `${mode}_${quantity}_stage_${stage}`;
 /** Type parameters written with the tables. */
 export const coolingStageAirflowParam = (stage: number): string => `cooling_stage_${stage}_airflow_cfm`;
 export const COOLING_TABLE_SOURCE_PARAM = "cooling_capacity_source";
@@ -71,7 +82,18 @@ export interface CoolingCapacityRow {
 
 /** One mode's published points at a stage. Dehumidification modes run at the stage's own airflow. */
 export interface CoolingModeTableSpec {
+  /** Leave out what the maker leaves blank. A wet bulb above the dry bulb can't happen and is never needed. */
   readonly rows: readonly CoolingCapacityRow[];
+  /** Work out the other blank cells from the published cells in line with them. They are kept, and reported, as estimates. Without it a blank cell that can exist is refused. */
+  readonly extrapolateMissing?: boolean;
+  /**
+   * For a table printed at one entering dry bulb: that dry bulb, and the
+   * maker's bypass factor at each airflow. Other dry bulbs, those of the
+   * stage's normal cooling, then follow the maker's correction: sensible
+   * changes by 1.08 × cfm × (1 − bypass factor) × (dry bulb − table dry bulb),
+   * never past total. Total stays the same.
+   */
+  readonly dryBulbCorrection?: { readonly tableDryBulbF: number; readonly bypassFactors: Readonly<Record<number, number>> };
   /** Net tables only: as on the stage, when this mode's table deducts a different fan power. */
   readonly indoorFanW?: number | Readonly<Record<number, number>>;
 }
@@ -79,7 +101,10 @@ export interface CoolingModeTableSpec {
 export interface CoolingCapacityStageSpec {
   /** The unit's supply airflow while this stage runs, cfm. */
   readonly airflowCfm: number;
+  /** Leave out what the maker leaves blank. A wet bulb above the dry bulb can't happen and is never needed. */
   readonly rows: readonly CoolingCapacityRow[];
+  /** As on a mode: work out the other blank cells and keep them as estimates. Each mode says so for itself. */
+  readonly extrapolateMissing?: boolean;
   /** Net tables only: the indoor fan power the published capacity already has deducted, W, at each published airflow (or one value for all). */
   readonly indoorFanW?: number | Readonly<Record<number, number>>;
   /** Published capacity with the reheat coil fed by subcooled liquid, evaporator and reheat coil together. Omit when the unit has no such mode at this stage. */
@@ -114,6 +139,8 @@ export interface CoolingModeTable {
   readonly power?: LookupPerformanceCurveND;
   /** Fan power deducted from a net table, W, by airflow. */
   readonly fan?: PerformanceCurve;
+  /** Where each cell comes from, when they are not all published. */
+  readonly cells?: CoolingTableCells;
 }
 
 /** A stage in normal cooling, with the dehumidification modes published for it. */
@@ -134,6 +161,8 @@ export type CoolingCapacityReading =
       readonly grossSensibleBtuh: number;
       readonly grossLatentBtuh: number;
       readonly compressorKw: number | null;
+      /** The kinds of cell it is read from other than published ones. Left out when all are published. */
+      readonly reads?: readonly Exclude<CellOrigin, "published">[];
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -148,7 +177,7 @@ const ascending = (values: Iterable<number>): number[] => [...new Set(values)].s
 const pos = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 const n1 = (v: number): string => (Math.round(v * 10) / 10).toLocaleString("en-US");
 
-/** Curves and airflow parameters for a part type, or every reason the rows can't be a table. Never fills a missing cell. */
+/** Curves and airflow parameters for a part type, or every reason the rows can't be a table. */
 export function buildCoolingCapacityTables(
   spec: CoolingCapacityTableSpec,
 ): { readonly curves: Readonly<Record<string, PerformanceCurve>>; readonly stageAirflowCfm: readonly number[]; readonly issues: readonly string[] } {
@@ -167,7 +196,10 @@ export function buildCoolingCapacityTables(
     for (const [mode, own] of [["subcooling", st.subcooling], ["hot_gas_reheat", st.hotGasReheat]] as const) {
       if (!own) continue;
       const indoorFanW = own.indoorFanW ?? st.indoorFanW;
-      addTable(stage, mode, { rows: own.rows, ...(indoorFanW !== undefined ? { indoorFanW } : {}) });
+      addTable(stage, mode, { ...own, ...(indoorFanW !== undefined ? { indoorFanW } : {}) });
+      if (own.dryBulbCorrection && new Set([...st.rows.map((r) => r.edbF), own.dryBulbCorrection.tableDryBulbF]).size < 2) {
+        issues.push(`stage ${stage}, ${COOLING_MODE_LABELS[mode]}: dryBulbCorrection takes its other dry bulbs from the stage's normal cooling, which has none.`);
+      }
     }
   });
 
@@ -175,12 +207,12 @@ export function buildCoolingCapacityTables(
     const say = (m: string): void => void issues.push(`stage ${stage}${mode === "cooling" ? "" : `, ${COOLING_MODE_LABELS[mode]}`}: ${m}`);
     if (st.rows.length === 0) return say("has no rows.");
     const before = issues.length;
-    const key = (q: TableQuantity): string => coolingCapacityCurveKey(stage, q, mode);
+    const key = (q: TableQuantity | TableRecord): string => coolingCapacityCurveKey(stage, q, mode);
     st.rows.forEach((r, k) => {
       if (![r.airflowCfm, r.totalBtuh].every(pos) || ![r.sensibleBtuh, r.ewbF, r.edbF, r.odbF].every((v) => typeof v === "number" && Number.isFinite(v)) || (mode === "cooling" && !pos(r.sensibleBtuh))) {
         say(`row ${k + 1} needs positive airflow and capacities and finite temperatures${mode === "cooling" ? "" : " (sensible may be zero or negative in this mode)"}.`);
       } else {
-        if (r.sensibleBtuh > r.totalBtuh) say(`row ${k + 1}: sensible capacity (${n1(r.sensibleBtuh)}) is more than total (${n1(r.totalBtuh)}).`);
+        if (r.sensibleBtuh > r.totalBtuh) say(`row ${k + 1} (${cellWords(r)}): sensible capacity (${n1(r.sensibleBtuh)}) is more than total (${n1(r.totalBtuh)}), so the coil would add moisture to the air. Check it against the source. If it is printed that way, leave the row out; extrapolateMissing can then estimate it.`);
         if (r.ewbF > r.edbF) say(`row ${k + 1}: entering wet bulb (${r.ewbF} °F) is above dry bulb (${r.edbF} °F).`);
       }
       if (r.compressorKw !== undefined && !pos(r.compressorKw)) say(`row ${k + 1}: compressorKw is a positive number.`);
@@ -189,28 +221,47 @@ export function buildCoolingCapacityTables(
     if (withPower > 0 && withPower < st.rows.length) say(`compressorKw is on ${withPower} of ${st.rows.length} rows; give it on every row or none.`);
     if (issues.length > before) return;
 
-    const listed = (a: (typeof AXES)[number]): number[] => ascending(st.rows.map((r) => r[a.key]));
-    const [flows, wetBulbs, dryBulbs, outdoors] = [listed(AXES[0]), listed(AXES[1]), listed(AXES[2]), listed(AXES[3])];
-    const axes = AXES.map((a) => ({ variable: a.variable, unit: a.unit, values: listed(a), interpolation: "linear" as const, extrapolation: "clamp" as const }));
+    const listed = (key: (typeof AXES)[number]["key"]): number[] => ascending(st.rows.map((r) => r[key]));
+    const grid: CoolingGrid = { airflowCfm: listed("airflowCfm"), ewbF: listed("ewbF"), edbF: listed("edbF"), odbF: listed("odbF") };
+    const flows = grid.airflowCfm;
+    const axes = AXES.map((a) => ({ variable: a.variable, unit: a.unit, values: [...grid[a.key]], interpolation: "linear" as const, extrapolation: "clamp" as const }));
     const cell = (c: CoolingConditions): string => `${c.airflowCfm}|${c.ewbF}|${c.edbF}|${c.odbF}`;
     const byCell = new Map<string, CoolingCapacityRow>();
     for (const r of st.rows) {
-      if (byCell.has(cell(r))) say(`two rows at ${r.airflowCfm} cfm, ${r.ewbF} °F wb, ${r.edbF} °F db, ${r.odbF} °F outdoors.`);
+      if (byCell.has(cell(r))) say(`two rows at ${cellWords(r)}.`);
       byCell.set(cell(r), r);
     }
-    const ordered: CoolingCapacityRow[] = [];
-    const missing: string[] = [];
-    // A sparse import can describe far more combinations than it supplies.
-    // Count the absent cells directly and visit only enough to show three examples.
-    const cells = flows.length * wetBulbs.length * dryBulbs.length * outdoors.length;
-    const absent = cells - byCell.size;
-    grid: for (const airflowCfm of flows) for (const ewbF of wetBulbs) for (const edbF of dryBulbs) for (const odbF of outdoors) {
-      const r = byCell.get(cell({ airflowCfm, ewbF, edbF, odbF }));
-      if (r) ordered.push(r);
-      else missing.push(`${airflowCfm} cfm, ${ewbF} °F wb, ${edbF} °F db, ${odbF} °F outdoors`);
-      if (missing.length === 3) break grid;
+    // A sparse import can describe far more combinations than it supplies: count the blank cells, and visit only enough to name three.
+    const possible = possibleCount(grid);
+    const blank = possible - byCell.size;
+    let ordered: readonly CellCapacity[] = [];
+    let extrapolated: readonly number[] = [];
+    if (blank > 0 && (st.extrapolateMissing !== true || blank > byCell.size)) {
+      const named: string[] = [];
+      for (const c of cellsOf(grid)) {
+        if (canExist(c) && !byCell.has(cell(c))) named.push(cellWords(c));
+        if (named.length === 3) break;
+      }
+      say(`the table is missing ${blank} of ${possible} combinations (${named.join("; ")}${blank > 3 ? "; …" : ""}). ${st.extrapolateMissing === true
+        ? "That is more than it publishes, too many to extrapolate."
+        : "Give every combination of the airflows and temperatures listed that can exist, or set extrapolateMissing to have them worked out from the published cells and marked as estimates."}`);
+    } else {
+      const published = [...cellsOf(grid)].map((c) => byCell.get(cell(c)));
+      const filled = blank > 0 ? extrapolateMissing(grid, published, mode === "cooling") : { values: published, extrapolated: [] };
+      if (typeof filled === "string") say(`${filled}`);
+      else {
+        ordered = fillImpossible(grid, filled.values, mode === "cooling");
+        extrapolated = filled.extrapolated;
+      }
     }
-    if (absent > 0) say(`the table is missing ${absent} of ${cells} combinations (${missing.join("; ")}${absent > 3 ? "; …" : ""}). Give every combination of the airflows and temperatures listed; a missing cell is not filled in.`);
+
+    const correction = st.dryBulbCorrection;
+    if (correction) {
+      const { tableDryBulbF, bypassFactors } = correction;
+      if (grid.edbF.length > 1 || grid.edbF[0] !== tableDryBulbF) say(`dryBulbCorrection is for a table printed at one dry bulb, ${tableDryBulbF} °F, and the rows are at ${grid.edbF.join(", ")} °F.`);
+      const bad = flows.filter((f) => { const v = bypassFactors[f]; return typeof v !== "number" || !(v >= 0 && v < 1); });
+      if (bad.length > 0) say(`dryBulbCorrection needs the maker's bypass factor, from 0 up to 1, at every airflow (missing at ${bad.join(", ")} cfm).`);
+    }
 
     if (spec.basis === "net") {
       const fanAt = (cfm: number): number | undefined => (typeof st.indoorFanW === "number" ? st.indoorFanW : st.indoorFanW?.[cfm]);
@@ -225,10 +276,20 @@ export function buildCoolingCapacityTables(
     } else if (st.indoorFanW !== undefined) say("indoorFanW belongs to a net table; a gross table has no fan heat deducted.");
     if (issues.length > before) return;
 
-    const nd = (dependentVar: string, dependentUnit: string, pick: (r: CoolingCapacityRow) => number): PerformanceCurve => ({ kind: "table_lookup_nd", axes, dependentVar, dependentUnit, values: ordered.map(pick) });
+    const nd = (dependentVar: string, dependentUnit: string, pick: (r: CellCapacity, index: number) => number): PerformanceCurve => ({ kind: "table_lookup_nd", axes, dependentVar, dependentUnit, values: ordered.map(pick) });
     curves[key("total_capacity")] = nd(`${spec.basis}_total_cooling_capacity`, "Btu/h", (r) => r.totalBtuh);
     curves[key("sensible_capacity")] = nd(`${spec.basis}_sensible_cooling_capacity`, "Btu/h", (r) => r.sensibleBtuh);
     if (withPower > 0) curves[key("compressor_power")] = nd("compressor_and_outdoor_fan_power", "kW", (r) => known(r.compressorKw, "compressor power"));
+    if (extrapolated.length > 0) {
+      const estimates = new Set(extrapolated);
+      curves[key("extrapolated_cells")] = nd("extrapolated", "1", (_, index) => (estimates.has(index) ? 1 : 0));
+    }
+    if (correction) {
+      curves[key("bypass_factor")] = {
+        kind: "table_lookup", independentVar: "airflow", independentUnit: "cfm", dependentVar: "coil_bypass_factor", dependentUnit: "1", interpolation: "linear", extrapolation: "clamp",
+        points: flows.map((x) => ({ x, y: known(correction.bypassFactors[x], "the bypass factor") })),
+      };
+    }
   }
   return { curves, stageAirflowCfm: spec.stages.map((s) => s.airflowCfm), issues };
 }
@@ -239,7 +300,7 @@ export function readCoolingCapacityTables(input: {
   readonly values?: Readonly<Record<string, unknown>>;
 }): { readonly tables: CoolingCapacityTables | null; readonly issues: readonly string[] } {
   const curves = input.def.curves ?? {};
-  const has = (s: number, mode: CoolingMode): boolean => QUANTITIES.some((q) => curves[coolingCapacityCurveKey(s, q, mode)] !== undefined);
+  const has = (s: number, mode: CoolingMode): boolean => STORED.some((q) => curves[coolingCapacityCurveKey(s, q, mode)] !== undefined);
   const stagesWithData = Array.from({ length: MAX_COOLING_STAGES }, (_, i) => i + 1).filter((s) => has(s, "cooling") || DEHUMIDIFICATION_MODES.some((m) => has(s, m)));
   const read = (name: string): unknown => paramValue(input.def as PartTypeDefinition, (input.values ?? {}) as never, name);
   if (stagesWithData.length === 0) {
@@ -248,9 +309,9 @@ export function readCoolingCapacityTables(input: {
   }
   const issues: string[] = [];
   const stages: CoolingCapacityStage[] = [];
-  const readMode = (stage: number, mode: CoolingMode, airflowCfm: number): CoolingModeTable | undefined => {
+  const readMode = (stage: number, mode: CoolingMode, airflowCfm: number, dryBulbs?: readonly number[]): CoolingModeTable | undefined => {
     const say = (m: string): undefined => void issues.push(`cooling stage ${stage}${mode === "cooling" ? "" : `, ${COOLING_MODE_LABELS[mode]}`}: ${m}`);
-    const table = (q: "total_capacity" | "sensible_capacity" | "compressor_power", required: boolean): LookupPerformanceCurveND | undefined => {
+    const table = (q: "total_capacity" | "sensible_capacity" | "compressor_power" | "extrapolated_cells", required: boolean): LookupPerformanceCurveND | undefined => {
       const key = coolingCapacityCurveKey(stage, q, mode);
       const c = curves[key];
       if (c === undefined) {
@@ -262,6 +323,10 @@ export function readCoolingCapacityTables(input: {
         return undefined;
       }
       const wrong = performanceCurveIssues(c);
+      if (q === "extrapolated_cells") {
+        if (wrong.length === 0 && c.values.every((v) => v === 0 || v === 1)) return c;
+        return say(`${key} says which cells are estimates: 1 for those and 0 for published ones.`);
+      }
       const signed = q === "sensible_capacity" && mode !== "cooling";
       if (wrong.length > 0 || (!signed && c.values.some((v) => !(v > 0)))) {
         issues.push(`${key}: ${wrong[0] ?? "every value must be positive."}`);
@@ -276,14 +341,17 @@ export function readCoolingCapacityTables(input: {
     const total = table("total_capacity", true);
     const sensible = table("sensible_capacity", true);
     const power = table("compressor_power", false);
+    const estimates = table("extrapolated_cells", false);
     if (!total || !sensible) return undefined;
     const grid = JSON.stringify(total.axes.map((a) => a.values));
-    if ([sensible, power].some((c) => c && JSON.stringify(c.axes.map((a) => a.values)) !== grid)) return say("total, sensible and power tables must share one grid.");
+    if ([sensible, power, estimates].some((c) => c && JSON.stringify(c.axes.map((a) => a.values)) !== grid)) return say("total, sensible and power tables must share one grid.");
     if (sensible.values.some((v, k) => v > (total.values[k] ?? 0))) return say("sensible capacity is more than total somewhere in the table.");
     const basis = total.dependentVar === "gross_total_cooling_capacity" ? "gross" : total.dependentVar === "net_total_cooling_capacity" ? "net" : null;
     if (!basis || sensible.dependentVar !== `${basis}_sensible_cooling_capacity`) return say("the tables must both say gross or both say net.");
     const fan = curves[coolingCapacityCurveKey(stage, "fan_power", mode)];
-    const data = { stage, mode, airflowCfm, basis, total, sensible, ...(power ? { power } : {}) } as const;
+    const full = completed({ total, sensible, ...(power ? { power } : {}) }, estimates, curves[coolingCapacityCurveKey(stage, "bypass_factor", mode)], dryBulbs);
+    if (typeof full === "string") return say(full);
+    const data = { stage, mode, airflowCfm, basis, ...full } as const;
     if (basis === "gross") return fan === undefined ? data : say("a gross table cannot deduct fan power.");
     if (!fan || typeof fan === "string" || fan.kind !== "table_lookup") return say(`a net table needs the fan power it has deducted (${coolingCapacityCurveKey(stage, "fan_power", mode)}).`);
     const flows = known(total.axes[0], "the published airflow axis").values;
@@ -300,7 +368,7 @@ export function readCoolingCapacityTables(input: {
     if (!pos(airflowCfm)) return void issues.push(`${coolingStageAirflowParam(stage)} is missing: the supply airflow while stage ${stage} runs.`);
     const cooling = readMode(stage, "cooling", airflowCfm);
     const modes = Object.fromEntries(DEHUMIDIFICATION_MODES.filter((m) => has(stage, m)).flatMap((m) => {
-      const t = readMode(stage, m, airflowCfm);
+      const t = readMode(stage, m, airflowCfm, cooling?.total.axes[2]?.values);
       return t ? [[m, t] as const] : [];
     }));
     if (cooling) stages.push({ ...cooling, modes });
@@ -310,6 +378,143 @@ export function readCoolingCapacityTables(input: {
   if (typeof source !== "string" || !source.trim()) return { tables: null, issues: ["Cooling capacity source is missing. Give the submittal, table and date."] };
   return { tables: { source: source.trim(), stages }, issues };
 }
+
+const gridOf = (table: LookupPerformanceCurveND): CoolingGrid => {
+  const values = (k: number): readonly number[] => known(table.axes[k], "a table axis").values;
+  return { airflowCfm: values(0), ewbF: values(1), edbF: values(2), odbF: values(3) };
+};
+
+type Capacities = Pick<CoolingModeTable, "total" | "sensible" | "power">;
+
+/** The table as it is read: carried to other dry bulbs by the maker's correction when it has one, with where each cell comes from. Text is why it can't be. A corrected sensible can pass total here; every reader holds it. */
+function completed(stored: Capacities, estimates: LookupPerformanceCurveND | undefined, bypass: PerformanceCurve | string | undefined, dryBulbs: readonly number[] | undefined): (Capacities & Pick<CoolingModeTable, "cells">) | string {
+  const from = gridOf(stored.total);
+  const size = cellCount(from);
+  // No blank cell, no estimate and no correction: nothing to say about any cell but whether two airflows repeat.
+  const origins: CellOrigin[] = Array.from({ length: size }, (_, i) => (!canExist(cellOf(from, i)) ? "impossible" : estimates?.values[i] === 1 ? "extrapolated" : "published"));
+  const capacity = origins.map((_, i) => ({ totalBtuh: known(stored.total.values[i], "a total"), sensibleBtuh: known(stored.sensible.values[i], "a sensible") }));
+  const repeated = repeatedAirflows(from, capacity, origins);
+  if (bypass === undefined) {
+    return repeated.length === 0 && origins.every((o) => o === "published") ? stored : { ...stored, cells: { origins, heldAtTotal: 0, repeatedAirflows: repeated } };
+  }
+  const tableDryBulbF = from.edbF[0];
+  if (typeof bypass === "string" || bypass.kind !== "table_lookup" || bypass.independentVar !== "airflow" || bypass.independentUnit !== "cfm" || bypass.dependentVar !== "coil_bypass_factor" ||
+      bypass.points.length !== from.airflowCfm.length || bypass.points.some((p, i) => p.x !== from.airflowCfm[i] || !(p.y >= 0 && p.y < 1))) {
+    return "the bypass factor must be from 0 up to 1 at every published airflow in cfm.";
+  }
+  if (from.edbF.length !== 1 || tableDryBulbF === undefined) return "a bypass factor goes with a table published at one dry bulb.";
+  if (!dryBulbs) return "its other dry bulbs come from the stage's normal cooling, which can't be read.";
+  const to: CoolingGrid = { ...from, edbF: ascending([...dryBulbs, tableDryBulbF]) };
+  const correction: DryBulbCorrection = { tableDryBulbF, bypassFactors: bypass.points.map((p) => ({ airflowCfm: p.x, factor: p.y })) };
+  const cells: { origin: CellOrigin; total: number; sensible: number; power: number | undefined }[] = [];
+  let heldAtTotal = 0;
+  let index = -1;
+  for (const cell of cellsOf(to)) {
+    index += 1;
+    const per = to.edbF.length * to.odbF.length;
+    const source = Math.floor(index / per) * to.odbF.length + (index % to.odbF.length);
+    const own = cell.edbF === tableDryBulbF;
+    const total = known(stored.total.values[source], "a total");
+    const printed = known(stored.sensible.values[source], "a sensible");
+    const factor = known(bypass.points[from.airflowCfm.indexOf(cell.airflowCfm)], "a bypass factor").y;
+    const moved = own ? printed : correctedSensible(printed, cell, tableDryBulbF, factor);
+    if (moved > total && canExist(cell)) heldAtTotal += 1;
+    const base = known(origins[source], "a cell's origin");
+    cells.push({
+      origin: !canExist(cell) ? "impossible" : own || base === "extrapolated" ? base : "makers_correction",
+      // Kept past total here and held at it where it is read: holding the cells first would make latent capacity appear between two dry bulbs.
+      total, sensible: moved, power: stored.power?.values[source],
+    });
+  }
+  const spread = (c: LookupPerformanceCurveND, values: number[]): LookupPerformanceCurveND => ({ ...c, axes: c.axes.map((a, k) => (k === 2 ? { ...a, values: [...to.edbF] } : a)), values });
+  return {
+    total: spread(stored.total, cells.map((c) => c.total)),
+    sensible: spread(stored.sensible, cells.map((c) => c.sensible)),
+    ...(stored.power ? { power: spread(stored.power, cells.map((c) => known(c.power, "compressor power"))) } : {}),
+    cells: { origins: cells.map((c) => c.origin), correction, heldAtTotal, repeatedAirflows: repeated },
+  };
+}
+
+/** One cell of a table as it is read, on its own basis (gross or net), with where it comes from. */
+export interface CoolingTableCell extends CoolingConditions {
+  readonly totalBtuh: number;
+  readonly sensibleBtuh: number;
+  readonly origin: CellOrigin;
+}
+
+/** Every cell of a table, outdoor temperature fastest. */
+export const coolingTableCells = (table: CoolingModeTable): readonly CoolingTableCell[] =>
+  [...cellsOf(gridOf(table.total))].map((cell, i) => ({
+    ...cell, totalBtuh: known(table.total.values[i], "a total"), sensibleBtuh: Math.min(known(table.total.values[i], "a total"), known(table.sensible.values[i], "a sensible")), origin: table.cells?.origins[i] ?? "published",
+  }));
+
+/** How much of one table is the maker's own, and what the rest is. */
+export interface CoolingTableCoverage {
+  readonly stage: number;
+  readonly mode: CoolingMode;
+  readonly published: number;
+  /** Wet bulb above dry bulb: blank in the source, filled only to complete the grid. */
+  readonly impossible: number;
+  /** From the maker's own correction to other dry bulbs. */
+  readonly corrected: number;
+  readonly correction?: DryBulbCorrection;
+  /** Corrected cells whose sensible is held at total. */
+  readonly heldAtTotal: number;
+  /** Every estimate: a cell that can exist, is blank in the source, and was extrapolated because the author asked. */
+  readonly extrapolated: readonly CoolingConditions[];
+  /** Neighbouring airflows with identical capacity in every row while others differ. */
+  readonly repeatedAirflows: readonly (readonly [number, number])[];
+}
+
+export function coolingTableCoverage(table: CoolingModeTable): CoolingTableCoverage {
+  const grid = gridOf(table.total);
+  const origins = table.cells?.origins ?? table.total.values.map((): CellOrigin => "published");
+  const count = (o: CellOrigin): number => origins.filter((x) => x === o).length;
+  return {
+    stage: table.stage, mode: table.mode,
+    published: count("published"), impossible: count("impossible"), corrected: count("makers_correction"),
+    ...(table.cells?.correction ? { correction: table.cells.correction } : {}),
+    heldAtTotal: table.cells?.heldAtTotal ?? 0,
+    extrapolated: origins.flatMap((o, i) => (o === "extrapolated" ? [cellOf(grid, i)] : [])),
+    repeatedAirflows: table.cells?.repeatedAirflows ?? [],
+  };
+}
+
+const cells = (n: number): string => `${n.toLocaleString("en-US")} ${n === 1 ? "cell" : "cells"}`;
+
+const tableWords = (c: Pick<CoolingTableCoverage, "stage" | "mode">): string => `cooling stage ${c.stage}${c.mode === "cooling" ? "" : `, ${COOLING_MODE_LABELS[c.mode]}`}`;
+
+/** How many of a table's cells are estimates, and where. Null when none are. */
+export function coolingTableEstimates(table: CoolingModeTable, metric = false): string | null {
+  if (!table.cells?.origins.includes("extrapolated")) return null;
+  const c = coolingTableCoverage(table);
+  return `${tableWords(c)}: ${cells(c.extrapolated.length)} of ${(c.published + c.corrected + c.extrapolated.length).toLocaleString("en-US")} ${c.extrapolated.length === 1 ? "is an estimate" : "are estimates"}, extrapolated from the published ones and not the maker's: ${c.extrapolated.slice(0, 3).map((x) => cellWords(x, metric)).join("; ")}${c.extrapolated.length > 3 ? `; and ${c.extrapolated.length - 3} more` : ""}`;
+}
+
+/** What a reader must know about a table that is not all the maker's, one sentence each. Empty for one that is. */
+export function coolingTableNotes(table: CoolingModeTable): readonly string[] {
+  if (!table.cells) return [];
+  const c = coolingTableCoverage(table);
+  const at = tableWords(c);
+  const estimates = coolingTableEstimates(table);
+  return [
+    ...(estimates ? [estimates] : []),
+    ...(c.correction ? [`${at}: published at ${c.correction.tableDryBulbF} °F entering dry bulb only. ${cells(c.corrected)} at other dry bulbs follow the maker's correction, sensible changing by ${STANDARD_AIR_BTUH_PER_CFM_F} (sea level) × cfm × (1 − bypass factor) × the difference${c.heldAtTotal > 0 ? `; sensible is held at total in ${c.heldAtTotal}` : ""}`] : []),
+    ...(c.impossible > 0 ? [`${at}: ${cells(c.impossible)} would have a wet bulb above the dry bulb, which can't happen. They are filled only because EnergyPlus needs a full grid`] : []),
+    ...c.repeatedAirflows.map(([a, b]) => `${at}: ${a} and ${b} cfm have the same capacity in every row, and other airflows differ. Check the source for a column given twice`),
+  ];
+}
+
+/** What a capacity was read from, in words, when it isn't all published. Null when it is. */
+export function readsInWords(reads: readonly Exclude<CellOrigin, "published">[] | undefined): string | null {
+  if (!reads || reads.length === 0) return null;
+  const words = { extrapolated: "estimated cells the maker left blank", makers_correction: "the maker's dry bulb correction", impossible: "a filled cell past saturation" } as const;
+  return (["extrapolated", "makers_correction", "impossible"] as const).filter((o) => reads.includes(o)).map((o) => words[o]).join(" and ");
+}
+
+/** Every table of a unit, normal cooling first in each stage. */
+export const coolingModeTables = (tables: CoolingCapacityTables): readonly CoolingModeTable[] =>
+  tables.stages.flatMap((st) => [st, ...DEHUMIDIFICATION_MODES.flatMap((m) => (st.modes[m] ? [st.modes[m]] : []))]);
 
 /** The lowest and highest published value on one axis. */
 function published(table: CoolingModeTable, axis: number): { readonly lo: number; readonly hi: number } {
@@ -322,8 +527,19 @@ export function topCoolingStage(tables: CoolingCapacityTables): CoolingCapacityS
   return known(tables.stages[tables.stages.length - 1], "a cooling stage");
 }
 
-/** Gross total and sensible capacity at one condition, interpolated between published points; refused outside them. */
+/** A saturated state worked out or printed to two decimals can have its wet bulb this far above its dry bulb, °F. */
+const SATURATION_ROUNDING_F = 0.05;
+
+/** Gross total and sensible capacity at one condition, interpolated between published points; refused outside them and where the air can't exist. */
 export function coolingCapacityAt(stage: CoolingModeTable, at: CoolingConditions): CoolingCapacityReading {
+  if (at.ewbF > at.edbF + SATURATION_ROUNDING_F) {
+    return { ok: false, reason: `stage ${stage.stage}${stage.mode === "cooling" ? "" : ` ${COOLING_MODE_LABELS[stage.mode]}`}: entering wet bulb ${n1(at.ewbF)} °F is above entering dry bulb ${n1(at.edbF)} °F, which can't happen` };
+  }
+  return gridCapacityAt(stage, at);
+}
+
+/** As `coolingCapacityAt`, at any point of the grid. The EnergyPlus curves need values at its filled cells too. */
+function gridCapacityAt(stage: CoolingModeTable, at: CoolingConditions): CoolingCapacityReading {
   const outside: string[] = [];
   AXES.forEach((a, k) => {
     const v = at[a.key];
@@ -335,15 +551,17 @@ export function coolingCapacityAt(stage: CoolingModeTable, at: CoolingConditions
   if (outside.length > 0) return { ok: false, reason: `stage ${stage.stage}${stage.mode === "cooling" ? "" : ` ${COOLING_MODE_LABELS[stage.mode]}`}: ${outside.join("; ")}` };
   const coords = AXES.map((a) => at[a.key]);
   const total = known(evaluatePerformanceCurve(stage.total, coords), "total capacity");
-  const sensible = known(evaluatePerformanceCurve(stage.sensible, coords), "sensible capacity");
+  const sensible = Math.min(total, known(evaluatePerformanceCurve(stage.sensible, coords), "sensible capacity"));
   const fanBtuh = stage.fan ? known(evaluatePerformanceCurve(stage.fan, at.airflowCfm), "the deducted fan power") / BTUH_TO_W : 0;
   const power = stage.power ? evaluatePerformanceCurve(stage.power, coords) : null;
-  return { ok: true, grossTotalBtuh: total + fanBtuh, grossSensibleBtuh: sensible + fanBtuh, grossLatentBtuh: total - sensible, compressorKw: power };
+  const reads = stage.cells ? [...originsAround(gridOf(stage.total), stage.cells.origins, at)].filter((o): o is Exclude<CellOrigin, "published"> => o !== "published") : [];
+  return { ok: true, grossTotalBtuh: total + fanBtuh, grossSensibleBtuh: sensible + fanBtuh, grossLatentBtuh: total - sensible, compressorKw: power, ...(reads.length > 0 ? { reads } : {}) };
 }
 
 /**
  * How far the EnergyPlus coil is from the published table, over every
- * published point: percent of the published value. In a dehumidification mode
+ * published point and those from the maker's own correction: percent of the
+ * published value. Estimates and impossible cells don't count. In a dehumidification mode
  * the sensible error is a percent of the published total, because the
  * published sensible passes through zero.
  */
@@ -365,6 +583,8 @@ export interface CoilFitStage {
   readonly referenceAt: { readonly edbF: number; readonly ewbF: number; readonly odbF: number };
   /** Published points whose sensible is below zero. EnergyPlus holds this coil's sensible heat ratio at zero or more, so it leaves out that much heating. */
   readonly pointsBelowZeroSensible: number;
+  /** The most heating left out at one of them, and where. Left out when there are none. */
+  readonly mostHeatingLeftOut?: { readonly btuh: number; readonly at: CoolingConditions };
   /** Gross capacity at the reference condition and the stage's airflow. */
   readonly referenceGrossTotalBtuh: number;
   readonly referenceSensibleHeatRatio: number;
@@ -402,7 +622,7 @@ export function fitCoolingStage(stage: CoolingModeTable): CoilFitStage | string 
   const edbF = nearest(2, DX_RATING_POINT.edbF);
   const odbF = nearest(3, DX_RATING_POINT.odbF);
   const cfm = stage.airflowCfm;
-  const at = (c: Partial<CoolingConditions>): CoolingCapacityReading => coolingCapacityAt(stage, { airflowCfm: cfm, edbF, ewbF, odbF, ...c });
+  const at = (c: Partial<CoolingConditions>): CoolingCapacityReading => gridCapacityAt(stage, { airflowCfm: cfm, edbF, ewbF, odbF, ...c });
   const ref = at({});
   if (!ref.ok) return `the table does not cover the airflow the stage runs at: ${ref.reason}`;
   const [flows, wbs, dbs, ods] = stage.total.axes.map((a) => a.values) as [number[], number[], number[], number[]];
@@ -444,8 +664,10 @@ export function fitCoolingStage(stage: CoolingModeTable): CoilFitStage | string 
   const refCop = ref.compressorKw !== null ? 1 / eir({}) : null;
 
   const curve = (c: PerformanceCurve, x: number | readonly number[]): number => known(evaluatePerformanceCurve(c, x), "a fitted curve value");
+  let index = -1;
   let n = 0;
   let below = 0;
+  let most: CoilFitStage["mostHeatingLeftOut"];
   let tMax = 0;
   let tSum = 0;
   let sMax = 0;
@@ -454,14 +676,20 @@ export function fitCoolingStage(stage: CoolingModeTable): CoilFitStage | string 
   let worstAt: CoolingConditions = { airflowCfm: cfm, edbF, ewbF, odbF };
   for (const f of flows) for (const w of wbs) for (const d of dbs) for (const o of ods) {
     const c = { airflowCfm: f, ewbF: w, edbF: d, odbF: o };
+    index += 1;
+    const origin = stage.cells?.origins[index];
+    if (origin === "impossible" || origin === "extrapolated") continue;
     // Published points are the grid itself, in its row-major order: read them, don't interpolate.
     const fan = stage.fan ? known(evaluatePerformanceCurve(stage.fan, f), "the deducted fan power") / BTUH_TO_W : 0;
-    const pub = { grossTotalBtuh: known(stage.total.values[n], "a published total") + fan, grossSensibleBtuh: known(stage.sensible.values[n], "a published sensible") + fan };
+    const pub = { grossTotalBtuh: known(stage.total.values[index], "a published total") + fan, grossSensibleBtuh: Math.min(known(stage.total.values[index], "a published total"), known(stage.sensible.values[index], "a published sensible")) + fan };
     const total = ref.grossTotalBtuh * curve(capT, [toC(w), toC(o)]) * curve(capF, f / cfm);
     const sensible = total * Math.min(1, ratedShr * curve(shrT, [toC(w), toC(d)]) * curve(shrF, f / cfm));
     const te = (Math.abs(total - pub.grossTotalBtuh) / pub.grossTotalBtuh) * 100;
     const se = (Math.abs(sensible - pub.grossSensibleBtuh) / (stage.mode === "cooling" ? pub.grossSensibleBtuh : pub.grossTotalBtuh)) * 100;
-    if (pub.grossSensibleBtuh < 0) below += 1;
+    if (pub.grossSensibleBtuh < 0) {
+      below += 1;
+      if (-pub.grossSensibleBtuh > (most?.btuh ?? 0)) most = { btuh: Math.round(-pub.grossSensibleBtuh), at: c };
+    }
     n += 1;
     tSum += te;
     sSum += se;
@@ -478,6 +706,7 @@ export function fitCoolingStage(stage: CoolingModeTable): CoilFitStage | string 
     mode: stage.mode,
     referenceAt: { edbF, ewbF, odbF },
     pointsBelowZeroSensible: below,
+    ...(most ? { mostHeatingLeftOut: most } : {}),
     airflowCfm: cfm,
     referenceGrossTotalBtuh: ref.grossTotalBtuh,
     referenceSensibleHeatRatio: refShr,

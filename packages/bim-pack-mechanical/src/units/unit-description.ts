@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isLiveElement, orderedPartSections, paramValue, resolveConnectors, type ElementId, type ModelState, type PartInstance, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { economizerHighLimit, readHvacProductData, unitSections, type EconomizerHighLimit } from "@permitzip/bim-pack-thermal";
+import { cfmOfM3PerS, economizerHighLimit, readHvacProductData, unitSections, type EconomizerHighLimit } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 
 /**
@@ -28,7 +28,7 @@ export interface UnitDescription {
   /** The outdoor conditions the unit states its economizer closes above. The energy export reads the same values. Empty: none stated. */
   readonly economizerLimit: EconomizerHighLimit;
   readonly relief: "barometric" | "powered" | null;
-  readonly airflow: { readonly supply: UnitAirflow; readonly outdoor: UnitAirflow; readonly return: UnitAirflow; readonly relief: UnitAirflow };
+  readonly airflow: { readonly supply: UnitAirflow; readonly outdoor: UnitAirflow; /** Only when the unit states one of its own for heating, cfm. Otherwise `outdoor` holds then too. */ readonly heatingOutdoor?: number; readonly return: UnitAirflow; readonly relief: UnitAirflow };
   readonly returnPath: "ducted" | "plenum" | "unknown";
 }
 
@@ -87,7 +87,7 @@ export function unitDescription(elements: ModelState["elements"], unitId: string
     // A limit the export refuses reads as not stated, so the sequence asks for one.
     economizerLimit: "invalid" in limit ? {} : limit,
     relief: withRole("powered_exhaust") ? "powered" : withRole("relief") ? "barometric" : null,
-    airflow: { supply, outdoor, return: ret, relief },
+    airflow: { supply, outdoor, ...(data.heatingOutdoorAirM3s ? { heatingOutdoor: cfmOfM3PerS(data.heatingOutdoorAirM3s.value) } : {}), return: ret, relief },
     returnPath: returnOpensToPlenum(part, def) ? "plenum" : returnPort && part.links?.[returnPort.id] ? "ducted" : "unknown",
   };
 }

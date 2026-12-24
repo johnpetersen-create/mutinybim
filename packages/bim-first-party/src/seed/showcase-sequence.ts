@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { controlsIndexOf, CREATE_CONTROL_POINTS, CREATE_SEQUENCE_STEPS, isHardwarePoint, rtuDrawingCommands, starterPointsOf, starterSequenceOf, type ControlPointInput } from "@permitzip/bim-pack-mechanical";
+import { controlsIndexOf, CREATE_CONTROL_POINTS, CREATE_SEQUENCE_STEPS, isHardwarePoint, rtuDrawingCommands, starterPointsOf, starterSequenceOf, UNIT_OPERATION_DIAGRAM, type ControlPointInput } from "@permitzip/bim-pack-mechanical";
 import { DEHUMIDIFICATION_SETPOINT_PARAM, unitAirPath } from "@permitzip/bim-pack-thermal";
 import { syntheticCapacity } from "./showcase-unit-selection";
 import { signal } from "./showcase-coordination";
@@ -9,7 +9,7 @@ import { asElementId, builtinPartType, parseCommand, planRings, type Command, ty
  * Sequences of operation, one record per step, for two units that differ:
  * RTU-1 (gas heat) on BA-102 and BA-103, and RTU-81 (electric heat, hot gas
  * reheat, economizer, barometric relief and a ceiling plenum return) on BA-201
- * to BA-205. Each unit's steps are the starter for the sections its type has,
+ * to BA-205, with its operating modes and settings on BA-206. Each unit's steps are the starter for the sections its type has,
  * and every number in the text is read from the unit or a control point.
  *
  * RTU-81 is made up. It sits on Building B over room 218, with its supply
@@ -200,7 +200,7 @@ const exhaustDuct = (): readonly Command[] => [{
 function hidden(model: ModelState): readonly Command[] {
   const ids = Object.keys(model.elements).filter((id) => id.startsWith("ba201-") && id !== SUPPLY_SYSTEM && id !== EXHAUST.system).map(asElementId);
   return [
-    { type: "create_group", groupId: SEQUENCE_GROUP, name: "BA-201 Rooftop unit with a plenum return", description: "RTU-81, its exhaust fan, supply duct and grilles over room 218; shown only on BA-201 to BA-205.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: SEQUENCE_GROUP, name: "BA-201 Rooftop unit with a plenum return", description: "RTU-81, its exhaust fan, supply duct and grilles over room 218; shown only on BA-201 to BA-206.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId: SEQUENCE_GROUP },
   ];
 }
@@ -337,9 +337,17 @@ function steps(model: ModelState, unitId: string): readonly Command[] {
   })];
 }
 
+/** BA-206: RTU-81's modes and settings, from the operating model its EnergyPlus run reads. */
+const operatingModelSheet = (): readonly Command[] => [
+  { type: "create_view", viewId: "view-ba206", name: "BA-206 RTU-81 OPERATING MODES AND SETTINGS", viewType: "detail", props: { discipline: "mechanical.automation", diagram: { kind: UNIT_OPERATION_DIAGRAM, hints: { roots: [SEQUENCE_UNIT] } } } },
+  { type: "create_sheet", sheetId: "sheet-ba206", number: "BA-206", name: "RTU-81 OPERATING MODES AND SETTINGS", discipline: "mechanical.automation", group: "Building Automation", sortOrder: 410 },
+  { type: "place_viewport", viewportId: "vp-ba206", viewId: "view-ba206", sheetId: "sheet-ba206", center: { x: 407, y: 305 }, title: "none" },
+];
+
 /** Each stage reads the model the one before it left. Run last, on the finished campus. */
 export const SEQUENCE_STAGES: readonly ((model: ModelState) => readonly Command[])[] = [
   showcaseSequenceEquipment, supplyMain, supplyDrops, exhaustDuct, controls, hidden,
   ...[RTU_1, RTU_81].flatMap((p) => [(m: ModelState) => devicePoints(m, p), (m: ModelState) => settingPoints(m, p), (m: ModelState) => steps(m, p.unitId)]),
   () => rtuDrawingCommands(SEQUENCE_UNIT, "RTU-81", 201),
+  operatingModelSheet,
 ];

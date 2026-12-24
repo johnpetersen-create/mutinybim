@@ -671,7 +671,9 @@ export const routes = {
    * `"duct.wye.pants"`, `"duct.tee.rect"`) to pick a specific SMACNA takeoff family.
    * A branch is on its trunk's system unless an add-on lets the branch's service
    * leave the trunk's (`SERVICE_BRANCH_POINT`): a vent run may leave a sanitary, grease waste or
-   * indirect waste pipe (an air admittance valve on its trap arm).
+   * indirect waste pipe (an air admittance valve on its trap arm). A domestic
+   * hot water return may tee off the hot supply. Each keeps its own system.
+   * See the domestic-water-recirc-pressure-loss example.
    *
    * `face: "top"` on a vertical riser goes on up out of its top, straight into
    * `to` directly above it (no points): from an open top as `routes.along`

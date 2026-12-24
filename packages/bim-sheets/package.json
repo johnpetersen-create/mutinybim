@@ -14,6 +14,7 @@
   "description": "MutinyBIM sheet output: vector PDF writer for the shared sheet scene graph, and IFC plan backgrounds cut on Node (./ifc-plan). Must not import any host app's code.",
   "exports": {
     "./audience-pdf-surfaces": "./src/audience-pdf-surfaces.ts",
+    "./external-plot-page": "./src/external-plot-page.ts",
     ".": "./src/index.ts",
     "./ifc-plan": "./src/ifc-plan.ts",
     "./pdf-core": "./src/pdf-core.ts",

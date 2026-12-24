@@ -77,3 +77,13 @@ it.each([
   }
   await expect(readFile(file, "utf8")).resolves.toBe(damaged);
 });
+
+it("keeps what was painted on a material and no picture file, whoever sends it", async () => {
+  const picture = { kind: "picture", picture: { fileId: "private-file", contentHash: `sha384:${"0".repeat(96)}` }, x: 0, y: 0, width: 9, height: 9 };
+  const drawn = { kind: "rect", x: 0, y: 0, width: 9, height: 9, fill: "#ff0000" };
+  const material = { id: "flag", name: "Flag", color: "#ffffff", textures: { paint: { color: { width: 64, height: 64, marks: [picture, drawn] } } } };
+  expect((await fetch(`${base}/materials`, { method: "POST", body: JSON.stringify({ material }) })).status).toBe(201);
+  const kept = await (await fetch(`${base}/materials`)).text();
+  expect(kept).toContain("#ff0000");
+  expect(kept).not.toContain("private-file");
+});

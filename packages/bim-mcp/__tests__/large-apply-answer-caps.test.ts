@@ -45,6 +45,11 @@ function saved(changedIds: readonly ElementId[], summary?: readonly string[]): A
 }
 
 describe("editResultBody: a large apply answers in a few KB with the true counts", () => {
+  it("a saved change that couldn't be read back is never called nothing", () => {
+    const body = editResultBody({ ...saved([]), changesUnread: true } as AgentEditResult, "demo");
+    expect(body.message).toBe("Saved as Rev 2. What it changed couldn't be read back. Read the model before sending this again.");
+  });
+
   it("a small apply answers exactly as before", () => {
     const body = editResultBody(saved(["wall-1", "wall-2"] as ElementId[], ["Add walls: 1 step", "Drew 2 walls on Level 1"]), "demo");
     expect(body).toEqual({
@@ -263,4 +268,16 @@ describe("bim_run_script and bim_apply_output: 600 walls in one step answer in a
       await client.close();
     }
   }, 180_000);
+});
+
+describe("a save's changes that have no element id", () => {
+  const change = (more: object) => editResultBody({ ...saved([]), ...more } as Parameters<typeof editResultBody>[0], "demo");
+
+  it("names changed settings and counts connections, and keeps the rebase", () => {
+    expect(change({ changedSettings: ["unitSystem"] }).message).toBe("Saved as Rev 2. Changed: model settings (unitSystem).");
+    expect(change({ changedConnections: { made: 1, cut: 2 }, rebased: true })).toMatchObject({
+      message: "Saved as Rev 2 (applied on top of newer changes that did not overlap). Changed: 1 connection made; 2 connections cut.",
+      changedConnections: { made: 1, cut: 2 }, rebased: true,
+    });
+  });
 });

@@ -603,7 +603,7 @@ export function strictProvenanceRefusal(
 ): ExecuteResult {
   if (!result.ok || beforeModel.settings.strictProvenance !== true) return result;
   const touchedSet = new Set<string>();
-  const candidateIds = directTouchedIdsOf(result) ?? result.changedIds;
+  const candidateIds = directTouchedIdsOf(result);
   for (const eid of [...candidateIds, ...result.removedIds]) {
     const prior = beforeModel.elements[eid];
     if (!prior) continue;

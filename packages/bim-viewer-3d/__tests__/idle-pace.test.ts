@@ -99,17 +99,43 @@ test("whatever changes the picture is drawn in the next frame, and every frame f
   pace.dispose();
 });
 
-test("walking, a realistic picture getting better and a link being toned are never slowed", () => {
+test("a walk rests while nothing in it moves, and draws the frame anything does", () => {
+  const moves = { company: false, walker: false, part: false, hands: false, avatar: false, mark: false };
+  const step = jest.fn(() => moves.part);
+  const { run, pace } = idleViewer({
+    gameWalkOn: true,
+    company: { step: () => moves.company },
+    gameWalk: { step: () => moves.walker },
+    walkPlay: { step },
+    walkUse: { step: () => moves.hands, show: noop },
+    avatars: { step: () => moves.avatar, group: {} },
+    marks: { step: () => moves.mark, group: {} },
+  });
+  run(5_000);
+  step.mockClear();
+  expect(run(10_000).drawn).toBeLessThanOrEqual(40);
+  // Resting is the picture's alone: the parts still step in every frame.
+  expect(step).toHaveBeenCalledTimes(600);
+  for (const what of ["company", "walker", "part", "hands", "avatar", "mark"] as const) {
+    run(5_000);
+    while (run(FRAME).drawn === 0);
+    expect([what, run(FRAME).drawn]).toEqual([what, 0]);
+    moves[what] = true;
+    expect([what, run(6_000)]).toEqual([what, { drawn: 360, frames: 360 }]);
+    moves[what] = false;
+  }
+  pace.dispose();
+});
+
+test("a realistic picture getting better and a link being toned are never slowed", () => {
   const render = jest.fn(() => true);
-  const walking = idleViewer({ gameWalkOn: true, gameWalk: { step: () => false } });
   const realistic = idleViewer({ visualStyle: "realistic", realisticStyle: {}, activeBackend: { render } });
   Object.assign(realistic.view, { renderer: { render: noop, info: { reset: noop }, getPixelRatio: () => 1 } });
   const toning = idleViewer({ referenceMaterialFrames: 1000 });
-  expect(walking.run(6_000)).toEqual({ drawn: 360, frames: 360 });
   expect(toning.run(6_000)).toEqual({ drawn: 360, frames: 360 });
   realistic.run(6_000);
   expect(render).toHaveBeenCalledTimes(360);
-  for (const { pace } of [walking, realistic, toning]) pace.dispose();
+  for (const { pace } of [realistic, toning]) pace.dispose();
 });
 
 test("a view that is gone listens to nothing", () => {

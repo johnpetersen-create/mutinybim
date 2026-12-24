@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, Box, Maximize2, Minimize2, PencilRuler, FlipVertical2, RotateCw, RotateCcw, X } from 'lucide-react'
 import {
-  localBounds, materialOf, partGroupName, partTypeIssues, partTypeImportReport, resolveConnectors, resolveGeometry,
+  localBounds, partMaterial, partGroupName, partTypeIssues, partTypeImportReport, resolveConnectors, resolveGeometry,
   serviceLabel, type ResolvedConnector,
 } from '@permitzip/bim-kernel'
 import { newId } from '../views-sheets/types'
@@ -142,7 +142,7 @@ export function ProductInspector({ entry, usePlan, canEdit, onPlace, onClose, st
           </label>}
           <p className="leading-relaxed text-muted-foreground">{String(v.reference_notes ?? initial.description ?? '')}</p>
           {preview?.materials.map(id => {
-            const material = materialOf(id)
+            const material = partMaterial(definition, id)
             return <div className="flex items-center gap-2" key={id}><span className="size-3 shrink-0 rounded-sm border" style={{ backgroundColor: material?.color }} />{material?.name ?? id}</div>
           })}
         </>}

@@ -60,6 +60,8 @@ import { permitsTool } from "./cli-grant";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantGrant, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
 import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
+import { startToolCall } from "./loop-delay";
+import { callsIn, SessionWork } from "./session-work";
 import { isBearerExport, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
@@ -71,6 +73,8 @@ import { MergeRefusal, stale } from "./hosted-pull-access";
 export interface ModelEndpoint {
   send(data: string): void;
   close(code: number, reason: string): void;
+  /** Bytes sent that the network hasn't taken yet. */
+  waitingBytes?(): number;
 }
 
 /** One connection's half of the model server: messages in, leave on close. */
@@ -159,8 +163,13 @@ function linkedChangeDetails(args: Record<string, unknown>): string[] {
 const BODY_LIMIT = 4 * 1024 * 1024;
 /** Shown beside an eligible export's `download_url`: the file route takes this server's own bearer token. */
 const DOWNLOAD_AUTH = "Send this tool server's Authorization: Bearer header only to its own origin.";
-/** Sessions kept open in memory per person; older ones close and come back from the database when used. */
+/**
+ * Sessions kept open in memory per person; the longest unused close and come back from the database when used. One with
+ * a call running stays open, so a person can have more than this, up to `BUSY_SESSIONS_PER_PERSON`.
+ */
 const SESSIONS_PER_PERSON = 10;
+const BUSY_SESSIONS_PER_PERSON = 30;
+const SESSIONS_FULL = `${BUSY_SESSIONS_PER_PERSON} sessions have calls running. Wait for one to finish.`;
 const SESSION_IDLE_MS = 60 * 60_000;
 /** Sessions kept in the database per person, and for how long unused. */
 const SESSIONS_KEPT_PER_PERSON = 30;
@@ -215,8 +224,24 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: R
   res.end(JSON.stringify(body));
 }
 
+interface McpCall {
+  body: unknown;
+  /** The tool server has the message, whatever it was, so it may have run: nobody may say that it didn't. */
+  handedOver: boolean;
+}
+
+/** The id a `tools/call` waits for an answer under, or null for any other message. */
+function toolCallId(body: unknown): string | number | null {
+  if (typeof body !== "object" || body === null || !("method" in body) || body.method !== "tools/call" || !("id" in body)) return null;
+  return typeof body.id === "string" || typeof body.id === "number" ? body.id : null;
+}
+
 function rpcError(res: ServerResponse, status: number, code: number, message: string, headers: Record<string, string> = {}): void {
   sendJson(res, status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
+}
+
+function tooBusy(res: ServerResponse): void {
+  rpcError(res, 429, -32000, SESSIONS_FULL, { "retry-after": "5" });
 }
 
 async function readRaw(req: IncomingMessage, limit: number): Promise<string | null> {
@@ -257,6 +282,9 @@ function commandDetails(command: Command): string[] {
 
 /** Requests the person approved on the approvals page while the tool call now running waited; settled when that call ends. */
 const approvedInCall = new AsyncLocalStorage<Set<string>>();
+
+/** Aborts when the connection the tool calls now running answer on closes. */
+const connectionClosed = new AsyncLocalStorage<AbortSignal>();
 
 /** Calls that answered pending, by their request: how to settle what they approved once the apply ends. */
 const settleWhenEnded = new WeakMap<object, (result: unknown) => Promise<void>>();
@@ -415,6 +443,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   const origin = auth.origin;
   const allowedHost = new URL(origin).host;
   const sessions = new Map<string, Session>();
+  const work = new SessionWork();
   // A reconnect creates a fresh MCP server and run id, even when the grant
   // is unchanged. Keep only pending work and its bounded receipts here.
   const pendingApplies = createApplyLedger({
@@ -445,7 +474,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     void track((async () => {
       const cutoff = Date.now() - SESSION_IDLE_MS;
       for (const [id, s] of sessions) {
-        if (s.lastSeen < cutoff || !(await db.assistantGrantExists(s.grantId))) await closeSession(id);
+        if ((s.lastSeen < cutoff && !work.busy(s.server)) || !(await db.assistantGrantExists(s.grantId))) await closeSession(id);
       }
       await db.deleteAssistantSessionsBefore(Date.now() - SESSION_KEEP_MS);
     })().catch((err: unknown) => console.error("[mutinybim-web] assistant session sweep failed", { err })));
@@ -548,10 +577,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     if (askInBox && spec.waiting) {
       // The person may answer in the box or on the page: the box's answer is recorded on the page, so one answer decides.
       const askedAt = Date.now();
+      work.start(server, item);
       void approvalIoFromRequest(extraValue).confirm(boxQuestion()).then(async (said) => {
         if (said === "approved") await approvals.answer(person.id, item.id, true);
         else if (said === "declined" && Date.now() - askedAt >= INSTANT_DECLINE_MS) await approvals.answer(person.id, item.id, false);
-      }).catch((err: unknown) => console.error("[mutinybim-web] the assistant's approval box failed; the approvals page still asks", { userId: person.id, err }));
+      }).catch((err: unknown) => console.error("[mutinybim-web] the assistant's approval box failed; the approvals page still asks", { userId: person.id, err }))
+        .finally(() => work.end(server, item));
     } else if (elicitation?.url && extra.sendRequest) {
       extra
         .sendRequest({ method: "elicitation/create", params: { mode: "url", elicitationId: item.id, url: link, message: `Approve or decline ${clientName}'s change to “${spec.modelName}” in MutinyBIM.` } }, ElicitResultSchema)
@@ -928,6 +959,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       ...(options.applyAnswerMs !== undefined ? { applyAnswerMs: options.applyAnswerMs } : {}),
       canReadApplyResult: () => db.assistantGrantExists(grant.grantId),
       applyEnded: settleApply,
+      callerLeft: () => connectionClosed.getStore(),
       ...(!cli ? { applyResume: { ledger: pendingApplies, scopeId: grant.grantId } } : {}),
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
@@ -1276,10 +1308,28 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     return transport;
   }
 
-  /** Makes room for one more open session of this person (the oldest open ones close; they stay restorable). */
-  async function roomFor(userId: string): Promise<void> {
+  /** The trim keeps the records seen last. A busy session is being used however long ago its call started, so it counts as seen now. */
+  async function markBusySeen(userId: string): Promise<void> {
+    const nowMs = Date.now();
+    await Promise.all([...sessions.values()].filter((s) => s.userId === userId && work.busy(s.server)).map(async (s) => {
+      if (!s.row) return;
+      await db.touchAssistantSession(s.row.id, nowMs);
+      s.touched = nowMs;
+    }));
+  }
+
+  /** Makes room for one more open session of this person: the longest unused close, and stay restorable. False when too many are working. */
+  async function roomFor(userId: string): Promise<boolean> {
     const mine = [...sessions.entries()].filter(([, s]) => s.userId === userId).sort((a, b) => a[1].lastSeen - b[1].lastSeen);
-    for (const [id] of mine.slice(0, Math.max(0, mine.length - SESSIONS_PER_PERSON + 1))) await closeSession(id);
+    let open = mine.length;
+    for (const [id, s] of mine) {
+      if (open < SESSIONS_PER_PERSON) break;
+      // Asked for each one just before it closes: a call can start on it while another closes.
+      if (work.busy(s.server)) continue;
+      await closeSession(id);
+      open -= 1;
+    }
+    return open < BUSY_SESSIONS_PER_PERSON;
   }
 
   /**
@@ -1288,10 +1338,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * families on, the assistant's initialize replayed so its approval box
    * and links work as before.
    */
-  async function restore(id: string, signedIn: AssistantGrant): Promise<Session | null> {
+  async function restore(id: string, signedIn: AssistantGrant): Promise<Session | "full" | null> {
     const row = await db.assistantSession(id);
     if (!row || row.user_id !== signedIn.user.id || row.grant_id !== signedIn.grantId || !isInitializeRequest(row.init)) return null;
-    await roomFor(signedIn.user.id);
+    if (!await roomFor(signedIn.user.id)) return "full";
     const server = await newServer(signedIn.user, signedIn, row.family, row.run_id, row.families, await linkedLine(signedIn.user));
     const live: { session: Session | null } = { session: null };
     const transport = sessionTransport(() => row.id, live);
@@ -1313,7 +1363,25 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     return live.session;
   }
 
-  async function handleMcp(req: IncomingMessage, res: ServerResponse, family: string): Promise<void> {
+  /** One tool request. When our own records don't answer in time, the assistant reads what to do next, not the site's error page. */
+  async function answerMcp(req: IncomingMessage, res: ServerResponse, family: string): Promise<void> {
+    const call: McpCall = { body: undefined, handedOver: false };
+    try {
+      await handleMcp(req, res, family, call);
+    } catch (err) {
+      const late = typeof err === "object" && err !== null && "name" in err && err.name === "TimeoutError";
+      if (call.handedOver || res.headersSent || !late) throw err;
+      // The sign-in is checked before the body is read.
+      if (req.method === "POST" && !req.readableEnded) call.body = await readRaw(req, BODY_LIMIT).then((raw) => JSON.parse(raw ?? "null") as unknown).catch(() => undefined);
+      const id = toolCallId(call.body);
+      console.error("[mutinybim-web] a tool request ended before it ran: the database didn't answer in time", { method: req.method });
+      const words = `The server's records didn't answer in time, so this ${id === null ? "request" : "call"} wasn't run and nothing changed. Send it again.`;
+      if (id === null) return rpcError(res, 503, -32000, words, { "retry-after": "2" });
+      sendJson(res, 200, { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: words }], isError: true } });
+    }
+  }
+
+  async function handleMcp(req: IncomingMessage, res: ServerResponse, family: string, call: McpCall): Promise<void> {
     const method = req.method ?? "GET";
     if (method === "OPTIONS") {
       res.writeHead(204, CORS);
@@ -1330,6 +1398,13 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const sessionId = typeof req.headers["mcp-session-id"] === "string" ? req.headers["mcp-session-id"] : undefined;
     let raw: string | undefined;
     let body: unknown;
+    let answering: Session | undefined;
+    let left = false;
+    // Its answer was sent, or its connection dropped: either way nothing waits on these calls any more.
+    res.once("close", () => {
+      left = true;
+      if (answering) for (const id of callsIn(body).started) work.end(answering.server, id);
+    });
     if (method === "POST") {
       const read = await readRaw(req, BODY_LIMIT);
       if (read === null) return rpcError(res, 413, -32000, "That request is larger than 4 MB.");
@@ -1340,6 +1415,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         console.error("[mutinybim-web] an assistant sent JSON that didn't parse", { err });
         return rpcError(res, 400, -32700, "That request isn't JSON.");
       }
+      call.body = body;
+      res.once("close", startToolCall(body));
     }
     const abort = new AbortController();
     if (sessionId) {
@@ -1347,7 +1424,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       // saves too, so an earlier family list can't overwrite a later one.
       const known = await prepareSession(sessionId, async () => {
         const session = sessions.get(sessionId) ?? await restore(sessionId, signedIn);
+        if (session === "full") return session;
         if (!session || session.userId !== signedIn.user.id || session.grantId !== signedIn.grantId) return null;
+        const calls = callsIn(body);
+        for (const id of calls.cancelled) work.end(session.server, id);
+        if (!left) {
+          answering = session;
+          for (const id of calls.started) work.start(session.server, id);
+        }
         const nowMs = Date.now();
         session.lastSeen = nowMs;
         const row = session.row;
@@ -1364,13 +1448,15 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         return session;
       });
+      if (known === "full") return tooBusy(res);
       if (!known) return rpcError(res, 404, -32001, "That session ended or isn't yours. Start a new one.");
       // An approval response must be able to reach a tool call that is still running.
-      return sendWeb(res, await known.transport.handleRequest(webRequest(req, raw, abort.signal), { parsedBody: body }), abort);
+      call.handedOver = true;
+      return sendWeb(res, await connectionClosed.run(abort.signal, () => known.transport.handleRequest(webRequest(req, raw, abort.signal), { parsedBody: body })), abort);
     }
     if (method !== "POST") return rpcError(res, 400, -32000, "No session: start with an initialize request.");
     if (!isInitializeRequest(body)) return rpcError(res, 400, -32000, "No session: start with an initialize request (or the session ended; reconnect).");
-    await roomFor(signedIn.user.id);
+    if (!await roomFor(signedIn.user.id)) return tooBusy(res);
     const runId = `web-${randomUUID().slice(0, 12)}`;
     const server = await newServer(signedIn.user, signedIn, family, runId, [], await linkedLine(signedIn.user));
     const live: { session: Session | null } = { session: null };
@@ -1380,9 +1466,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const row: AssistantSessionRow = { id: newId, user_id: signedIn.user.id, grant_id: signedIn.grantId, family, families: [], run_id: runId, init: body, last_seen_at: nowMs };
     live.session = { transport, server, userId: signedIn.user.id, grantId: signedIn.grantId, row, lastSeen: nowMs, touched: nowMs };
     await server.connect(transport);
+    call.handedOver = true;
     const response = await transport.handleRequest(webRequest(req, raw, abort.signal), { parsedBody: body });
     if (sessions.has(newId)) {
       await db.saveAssistantSession(row);
+      await markBusySeen(signedIn.user.id);
       await db.trimAssistantSessions(signedIn.user.id, SESSIONS_KEPT_PER_PERSON);
       console.log("[mutinybim-web] an assistant session started", { userId: signedIn.user.id, family: family || "core" });
     }
@@ -1484,7 +1572,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       }
       const family = toolPathOf(pathname, auth.families);
       if (family === null) return false;
-      await handleMcp(req, res, family);
+      await answerMcp(req, res, family);
       return true;
     },
     async close() {

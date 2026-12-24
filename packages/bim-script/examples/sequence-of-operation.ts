@@ -17,7 +17,7 @@
  * - the live sheets BA-102 and BA-103.
  *
  * Every value here is made up for the example. The words are a start for the
- * engineer to edit, and the result needs licensed review.
+ * engineer to edit.
  *
  * Run it: `npm run example -- sequence-of-operation`.
  */

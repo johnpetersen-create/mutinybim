@@ -66,7 +66,7 @@ export const energyCodeCheckCalc = defineCalc({
   domain: "mechanical",
   title: "HVAC equipment energy code check",
   summary:
-    "Checks each fan cooling unit's published capacity, efficiency, airflows, fans, dampers and controls against the project's energy code of record, or a code you name. Codes are data: IECC 2021 C403 is supplied, and a script saves another edition or a place's amendments. Each answer is required, not required or unknown, with the section, the input used, whether the product provides it, and any local change it rests on. A missing input is unknown, never a pass. Also gives the values to type into COMcheck; nothing is sent there. Needs licensed review against the locally adopted, amended code.",
+    "Checks each fan cooling unit's published capacity, efficiency, airflows, fans, dampers and controls against the project's energy code of record, or a code you name. Codes are data: IECC 2021 C403 is supplied, and a script saves another edition or a place's amendments. Each answer is required, not required or unknown, with the section, the input used, whether the product provides it, and any local change it rests on. A missing input is unknown, never a pass. Also gives the values to type into COMcheck; nothing is sent there. Check the result against the locally adopted, amended code.",
   codeFamily: null,
   needsModel: true,
   input: energyCodeInput,

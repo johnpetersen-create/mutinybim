@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { z } from "zod";
 import { canonicalJson, sheetViewports, type ModelState, type Sheet, type SheetRevision, type ViewElement } from "@permitzip/bim-kernel";
 import {
@@ -74,8 +73,6 @@ export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary
 export type OpenSession = <T>(work: (session: AgentSession) => Promise<T>) => Promise<T>;
 /** A preflight needs only the committed model. In-process hosts can supply their own head. */
 type ReadSession = <T>(work: (session: { model(): ModelState | Promise<ModelState> } & Partial<Pick<AgentSession, "requireOpen">>) => Promise<T>) => Promise<T>;
-
-ensureBimChartKinds();
 
 const printRecordSchema = z.object({
   kind: z.literal("set_print"),

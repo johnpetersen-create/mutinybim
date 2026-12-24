@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isKnownDiscipline, isStoredDiscipline, reviewPartition, type Partition, type BimElement, type Discipline } from "@permitzip/bim-kernel";
+import { isKnownDiscipline, isLiveElement, isStoredDiscipline, partitionOf, reviewPartition, type Partition, type BimElement, type Discipline, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * Sheet designator letters (the drawing-set convention: "E-101", "M1.01",
@@ -31,20 +31,23 @@ export function sheetNumberDiscipline(sheetNumber: string): Discipline | null {
  * Keep the review rules for shared types and redlines. Sheet designators and
  * circuit adapters are search hints only and cannot grant review authority.
  */
-export function readPartition(el: BimElement): Partition {
+export function readPartition(el: BimElement, elements?: ModelState["elements"]): Partition {
   const area = reviewPartition(el);
   if (el.kind === "service_link") {
     const adapter = el.adapter;
     return { ...area, discipline: adapter && isKnownDiscipline(adapter) ? adapter : el.trade };
   }
-  if (el.kind === "sheet") {
-    const given = el.props?.discipline;
-    const discipline = isStoredDiscipline(given) ? given : sheetNumberDiscipline(el.number);
+  // Ordinary sheet annotations inherit their owner's stored trade. Follow its
+  // current search discipline only when that owner is in the loaded slice.
+  const owner = el.kind === "drawing_item" && el.shape !== "markup" ? elements?.[el.ownerId] : el;
+  if (owner?.kind === "sheet" && isLiveElement(owner) && area.discipline === partitionOf(owner).discipline) {
+    const given = owner.props?.discipline;
+    const discipline = isStoredDiscipline(given) ? given : sheetNumberDiscipline(owner.number);
     if (discipline) return { ...area, discipline };
   }
   return area;
 }
 
-export function elementDiscipline(el: BimElement): Discipline {
-  return readPartition(el).discipline;
+export function elementDiscipline(el: BimElement, elements?: ModelState["elements"]): Discipline {
+  return readPartition(el, elements).discipline;
 }

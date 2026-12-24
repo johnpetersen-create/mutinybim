@@ -90,6 +90,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "A railing of many pieces": { stage: "model" },
   "Line-of-sight study": { stage: "check" },
   "Path of travel past furniture": { stage: "check" },
+  "A chart on a sheet": { stage: "document" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
 /** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */

@@ -20,11 +20,6 @@
       "count": 1
     }
   },
-  "packages/bim-cli/src/cli.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "packages/bim-cli/src/federation-review.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1

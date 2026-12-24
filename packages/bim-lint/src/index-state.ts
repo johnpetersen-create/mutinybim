@@ -3,6 +3,7 @@ import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, hasFlatSides, levelElevation, placedFloor, type BodyRole } from "./shapes";
 import { UniformGrid } from "./spatial/grid";
+import { finish, type Steps } from "./turns";
 import type { LinkedElement, LinkedKind, LinkedModelIndex, LinkedRef } from "./types";
 
 /**
@@ -524,12 +525,11 @@ export class IndexState {
 
   /** Index every element of the model. */
   buildAll(): void {
-    const steps = this.buildSteps();
-    while (!steps.next().done);
+    finish(this.buildSteps());
   }
 
-  /** `buildAll` in small steps, for a caller that must let other work in between. Nothing may read the index before the last one. */
-  *buildSteps(): Generator<void, void> {
+  /** `buildAll`, then the linked models, in small steps. Nothing may read the index before the last one. */
+  *buildSteps(linked: readonly LinkedModelIndex[] = []): Steps<void> {
     this.beginBulk();
     try {
       this.levelElevations = this.elevationsIn(this.elements);
@@ -538,6 +538,10 @@ export class IndexState {
         if (++n % ELEMENTS_PER_STEP === 0) yield;
         this.indexEndAttachments(el, true);
         this.put(el);
+      }
+      if (linked.length > 0) {
+        yield;
+        this.setLinked(linked);
       }
     } finally {
       this.endBulk();

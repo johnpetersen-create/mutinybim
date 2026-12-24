@@ -113,6 +113,7 @@ export function showcaseChangeHeightSheet(model: ModelState): readonly Command[]
     { type: "create_group", groupId, name: "M-208 Change Height", description: "Two unit supply trees, one as drawn and one lowered 250 mm with its riser shrinking; shown only on M-208.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
     // Looking north at both trees: the lowered one's trunk, tee and registers 250 mm down, its riser 250 mm shorter.
+    // Both trees stop below Level 2, so this view alone hides that level's line and head.
     {
       type: "create_view",
       viewId: CHANGE_HEIGHT_ELEVATION,
@@ -123,6 +124,7 @@ export function showcaseChangeHeightSheet(model: ModelState): readonly Command[]
         scale: 48,
         discipline: "mechanical",
         groupDisplay: { [groupId]: "show" },
+        hiddenElementIds: ["L2"],
         section: { start: at(-4, -20), end: at(54, -20), depthMm: Math.round(40 * FT), direction: 1 },
       },
     },
@@ -148,6 +150,7 @@ export function showcaseChangeHeightSheet(model: ModelState): readonly Command[]
         { runs: [{ text: "Two identical unit supply trees on Level 1. Each rises from the top of its air handler to 10'-0\" into a bullhead tee, splits north and south into 10\"x8\" trunks ending in sidewall registers, and has a side tap off each trunk to another register." }] },
         { runs: [{ text: "Left (A): as drawn. Right (B): lowered 250 mm in one edit and one undo step. The trunks, elbow, taps, tee and the four registers moved together; the riser, joined to the air handler that stays, is 250 mm shorter. A drop that would shrink the riser below its shortest straight piece is refused, naming it." }] },
         { runs: [{ text: "Script: routes.changeHeight({ prefixes: [\"m208-b-sa-\"], by: units.mm(-250) }). building.copyToLevels takes a dzMm per target level, so a copied floor can sit lower and its riser stretches. The change-height example demonstrates both." }] },
+        { runs: [{ text: "This elevation hides Level 2, because both trees stop below it. Other sections and elevations still draw it. Script: documents.setView with hideElements, as in the hide-levels example." }] },
       ],
     },
   ];

@@ -55,7 +55,7 @@ describe("Showcase M-309 ceiling return plenum", () => {
 
   it("prints on the sheet and fits it", () => {
     const text = sceneToSvg(buildSheetSceneFor(model, RETURN_PLENUM_SHEET, { projectName: "Showcase" })).replace(/<[^>]+>/g, " ").replace(/[\u00a0\s]+/g, " ").toLowerCase();
-    for (const words of ["through pl-1", "straight to the unit", "adiabatic", "needs licensed review", "thermal_power", "check exhaust", "outdoor air connection", "do not add heat"]) expect(text).toContain(words);
+    for (const words of ["through pl-1", "straight to the unit", "adiabatic", "thermal_power", "check exhaust", "outdoor air connection", "do not add heat"]) expect(text).toContain(words);
     expect(sheetProof(model, RETURN_PLENUM_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });
 });

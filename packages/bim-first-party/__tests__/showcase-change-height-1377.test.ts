@@ -9,7 +9,7 @@
  * handler that stays, is 250 mm shorter. Tree A is the control, as drawn.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, collectHeightChange, executeCommand, sceneToSvg, validateModel, withUpgradePolicy, type BimElement, type PartInstance, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, collectHeightChange, executeCommand, sceneToSvg, validateModel, withUpgradePolicy, type BimElement, type PartInstance, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { CHANGE_HEIGHT_DROP_MM, CHANGE_HEIGHT_ELEVATION, CHANGE_HEIGHT_PLAN, CHANGE_HEIGHT_SHEET, CHANGE_HEIGHT_TREES, CHANGE_HEIGHT_TRUNK_MM, changeHeightRunPrefix } from "../src/seed/showcase-change-height";
 
 describe("Showcase M-208: lower a duct network with its terminals (#1377)", () => {
@@ -67,6 +67,15 @@ describe("Showcase M-208: lower a duct network with its terminals (#1377)", () =
   it("adds no error to the model", () => {
     const ids = new Set([...tree("a"), ...tree("b")]);
     expect(validateModel(m).filter((i) => i.elementIds.some((id) => ids.has(id)))).toEqual([]);
+  });
+
+  it("the elevation hides Level 2, which the building elevations keep", () => {
+    const levels = (viewId: string) => buildViewScene(m, viewId).scene.primitives.flatMap((p, i, all) => {
+      const name = all[i - 1];
+      return p.kind === "text" && p.text.startsWith("EL. ") && name?.kind === "text" ? [name.text] : [];
+    });
+    expect(levels(CHANGE_HEIGHT_ELEVATION).sort()).toEqual(["L1 CEILING", "LEVEL 1"]);
+    expect(levels("view-elev-south").sort()).toEqual(["L1 CEILING", "LEVEL 1", "LEVEL 2", "ROOF"]);
   });
 
   it("M-208 shows both trees in elevation and plan, and they stay off the building sheets", () => {

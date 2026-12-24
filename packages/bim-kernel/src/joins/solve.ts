@@ -1,9 +1,10 @@
 import { wallSpan } from "../placement/wall-span";
-import { activePackSet } from "../packs/scope";
+import { ReadIndex, withElementReads } from "../elements/reads";
+import { activePackSet, withPackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { phasePairKey, type PhaseStanding } from "../organization/standing";
 import { registerRevisionCarry } from "../revision-carry";
-import { recordsOfKinds } from "../store";
+import { recordsOfKinds, type ElementChange } from "../store";
 import { asElementId, type BimElement, type ElementId, type Vec2, type Wall, type WallEndAttachment } from "../types";
 import { DISALLOW_JOIN_KEYS, LINE_JOIN_POINT, type EndCleanup, type LineJoinRow } from "./contract";
 
@@ -14,7 +15,9 @@ import { DISALLOW_JOIN_KEYS, LINE_JOIN_POINT, type EndCleanup, type LineJoinRow 
  * An endpoint index per level (a spatial hash of each joinable line's box)
  * is built once per element record and carried to the next revision by
  * moving only the lines that changed, so an edit re-joins only the elements
- * near the edited ends: a query reads one cell.
+ * near the edited ends: a query reads one cell. What a row looks up for a line
+ * besides its own record (a type, a material, a level) is noted, so a line is
+ * asked about again when one of those changes.
  *
  * Each end of a line is one of:
  * - `free`: nothing meets it (or its "Disallow join" value is on);
@@ -57,12 +60,36 @@ interface Layer {
   readonly lines: ReadonlyMap<string, JoinLine | null>;
   readonly cells: ReadonlyMap<string, readonly string[]>;
   readonly depth: number;
+  /** Lines whose answers in `parent` no longer hold here. Every other answer is read from there. */
+  readonly stale: ReadonlySet<string>;
   readonly priorities: Map<string, number>;
   readonly solved: Map<string, LineJoins>;
   /** The phases its lines were ever built and demolished in, by `phasePairKey`. */
   readonly phases: ReadonlyMap<string, BimElement>;
   /** Per `PhaseStanding.key`: the solved ends in that phase, or null when it tells none of the lines apart (use `solved`). */
   readonly standing: Map<string, Map<string, LineJoins> | null>;
+  readonly looked: LookedUp;
+}
+
+/**
+ * The records the rows looked up for each line, in any revision made from the
+ * one it was built for. It only grows, since an undone edit can be read again:
+ * a line asked about once too often gives the same line and priority as before.
+ */
+class LookedUp {
+  private readonly index = new ReadIndex();
+
+  /** What `work` finds out about a line, noting the records it reads. */
+  note<T>(id: string, elements: Elements, work: (elements: Elements) => T): T {
+    const { result, reads } = withElementReads(elements, work);
+    this.index.add(id, reads);
+    return result;
+  }
+
+  /** The lines whose row looked up any of what changed. */
+  touchedBy(changes: readonly ElementChange[]): ReadonlySet<string> {
+    return this.index.touchedBy(changes);
+  }
 }
 
 type Table = ReadonlyMap<string, LineJoinRow>;
@@ -71,11 +98,16 @@ const NONE: readonly string[] = Object.freeze([]);
 const tableOf = (set: PackSet): Table => new Map(set.items(LINE_JOIN_POINT).map((r) => [r.kind, r] as const));
 const tableIn = (set: PackSet): Table => set.memo("kernel.line_join#table", tableOf);
 
-function lineOf(row: LineJoinRow, el: BimElement, elements: Elements): JoinLine | null {
-  const l = row.line(el, elements);
+function lineOf(row: LineJoinRow, el: BimElement, elements: Elements, looked?: LookedUp): JoinLine | null {
+  const l = looked ? looked.note(el.id, elements, (view) => row.line(el, view)) : row.line(el, elements);
   if (!l || !Number.isFinite(l.start.x + l.start.y + l.end.x + l.end.y + l.widthMm)) return null;
   if (Math.hypot(l.end.x - l.start.x, l.end.y - l.start.y) < 1e-6) return null;
   return { id: el.id, kind: el.kind, start: l.start, end: l.end, widthMm: Math.max(0, l.widthMm), levelId: l.levelId };
+}
+
+function priorityIn(row: LineJoinRow, el: BimElement, elements: Elements, looked: LookedUp): number {
+  const p = looked.note(el.id, elements, (view) => row.priority(el, view));
+  return Number.isFinite(p) ? p : 0;
 }
 
 function cellKeys(line: JoinLine): string[] {
@@ -109,14 +141,25 @@ function lookupCell(layer: Layer, key: string): readonly string[] {
   return NONE;
 }
 
+/** An answer kept for a line in this layer, or in one below it since which nothing near the line has changed. */
+function lookupAnswer<T>(layer: Layer, id: string, answersOf: (layer: Layer) => ReadonlyMap<string, T> | undefined): T | undefined {
+  for (let l: Layer | null = layer; l; l = l.parent) {
+    const hit = answersOf(l)?.get(id);
+    if (hit !== undefined) return hit;
+    if (l.stale.has(id)) return undefined;
+  }
+  return undefined;
+}
+
 function build(elements: Elements, table: Table): Layer {
   const lines = new Map<string, JoinLine | null>();
   const cells = new Map<string, string[]>();
   const phases = new Map<string, BimElement>();
+  const looked = new LookedUp();
   if (table.size > 0) {
     for (const el of recordsOfKinds(elements, [...table.keys()])) {
       const row = table.get(el.kind);
-      const line = row ? lineOf(row, el, elements) : null;
+      const line = row ? lineOf(row, el, elements, looked) : null;
       if (!line) continue;
       lines.set(el.id, line);
       phases.set(phasePairKey(el), el);
@@ -127,31 +170,44 @@ function build(elements: Elements, table: Table): Layer {
       }
     }
   }
-  return { parent: null, lines, cells, depth: 0, phases, ...unsolved() };
+  return { parent: null, lines, cells, depth: 0, phases, stale: new Set(), looked, ...unsolved() };
 }
 
 const unsolved = (): Pick<Layer, "priorities" | "solved" | "standing"> => ({ priorities: new Map(), solved: new Map(), standing: new Map() });
 
+/** One layer that says what a whole chain does: from the oldest up, each layer's answers go in once the ones it no longer holds to are out. */
 function fold(layer: Layer): Layer {
   const chain: Layer[] = [];
   for (let l: Layer | null = layer; l; l = l.parent) chain.push(l);
   const lines = new Map<string, JoinLine | null>();
   const cells = new Map<string, readonly string[]>();
-  for (let i = chain.length - 1; i >= 0; i--) {
-    for (const [k, v] of chain[i]?.lines ?? []) lines.set(k, v);
-    for (const [k, v] of chain[i]?.cells ?? []) cells.set(k, v);
+  const { priorities, solved, standing } = unsolved();
+  for (const l of chain.reverse()) {
+    for (const answers of [priorities, solved, ...standing.values()]) if (answers) for (const id of l.stale) answers.delete(id);
+    for (const [id, line] of l.lines) lines.set(id, line);
+    for (const [key, ids] of l.cells) cells.set(key, ids);
+    for (const [id, priority] of l.priorities) priorities.set(id, priority);
+    for (const [id, joins] of l.solved) solved.set(id, joins);
+    if (l.phases !== layer.phases) continue;
+    for (const [key, answers] of l.standing) {
+      const held = standing.get(key);
+      if (!answers || !held) standing.set(key, answers && new Map(answers));
+      else for (const [id, joins] of answers) held.set(id, joins);
+    }
   }
-  return { parent: null, lines, cells, depth: 0, phases: layer.phases, ...unsolved() };
+  return { ...layer, parent: null, lines, cells, depth: 0, stale: new Set(), priorities, solved, standing };
 }
 
 const sameLine = (a: JoinLine | null, b: JoinLine | null): boolean =>
   a === b || (a !== null && b !== null && a.kind === b.kind && a.levelId === b.levelId && a.widthMm === b.widthMm && a.start.x === b.start.x && a.start.y === b.start.y && a.end.x === b.end.x && a.end.y === b.end.y);
 
-function derive(base: Layer, to: Elements, changedIds: readonly string[], table: Table): Layer {
+function derive(base: Layer, from: Elements, to: Elements, changedIds: readonly string[], table: Table): Layer {
+  const { looked } = base;
   const lines = new Map<string, JoinLine | null>();
   const cells = new Map<string, string[]>();
   let phases = base.phases;
-  let joinOrTypeTouched = false;
+  const stale = new Set<string>();
+  const near = new Set<string>();
   const cellFor = (key: string): string[] => {
     let list = cells.get(key);
     if (!list) {
@@ -160,14 +216,22 @@ function derive(base: Layer, to: Elements, changedIds: readonly string[], table:
     }
     return list;
   };
-  for (const id of changedIds) {
+  const changed = new Set(changedIds);
+  const lookedUp = looked.touchedBy(changedIds.map((id) => ({ id, was: from[id], is: to[id] })));
+  for (const id of new Set([...changed, ...lookedUp])) {
     const was = lookupLine(base, id);
     const el = to[id];
     const row = el ? table.get(el.kind) : undefined;
-    const now = el && row ? lineOf(row, el, to) : null;
-    if (was !== null || now !== null || el?.kind === "element_type") joinOrTypeTouched = true;
+    const now = el && row ? lineOf(row, el, to, looked) : null;
+    if (was === null && now === null) continue;
+    const same = sameLine(was, now);
+    // Only what its row looked up changed: with the line and priority it had, it joins as it did.
+    if (same && !changed.has(id) && el && row && priorityIn(row, el, to, looked) === lookupAnswer(base, id, (l) => l.priorities)) continue;
+    stale.add(id);
+    // Its height, its type or a switch on one of its ends can change a join and leave its line as it was.
+    for (const line of [was, now]) if (line) for (const key of cellKeys(line)) near.add(key);
     if (el && now && !phases.has(phasePairKey(el))) phases = new Map(phases).set(phasePairKey(el), el);
-    if (sameLine(was, now)) continue;
+    if (same) continue;
     if (was) {
       for (const key of cellKeys(was)) {
         const list = cellFor(key);
@@ -178,13 +242,32 @@ function derive(base: Layer, to: Elements, changedIds: readonly string[], table:
     if (now) for (const key of cellKeys(now)) cellFor(key).push(id);
     lines.set(id, now);
   }
-  if (!joinOrTypeTouched) return base;
-  if (lines.size === 0) return { parent: base.parent, lines: base.lines, cells: base.cells, depth: base.depth, phases, ...unsolved() };
-  const next: Layer = { parent: base, lines, cells, depth: base.depth + 1, phases, ...unsolved() };
+  if (stale.size === 0) return base;
+  // An end is solved from the lines in its own cell, so only lines in a changed line's cells can be answered differently.
+  for (const key of near) for (const list of [lookupCell(base, key), cells.get(key) ?? NONE]) for (const id of list) stale.add(id);
+  const next: Layer = { parent: base, lines, cells, depth: base.depth + 1, phases, stale, looked, ...unsolved() };
   return next.depth > MAX_DEPTH ? fold(next) : next;
 }
 
 const cache = new WeakMap<Elements, Map<PackSet, Layer>>();
+
+/**
+ * A priority is first read when two lines compete. A revision already made
+ * from this one could have changed a record that priority reads, before we
+ * knew to invalidate it. Only answers known at carry time may be shared.
+ */
+const shared = new WeakSet<Layer>();
+
+function forNewAnswers(layer: Layer, elements: Elements, set: PackSet): Layer {
+  if (!shared.has(layer)) return layer;
+  const next: Layer = {
+    parent: layer, lines: new Map(), cells: new Map(), depth: layer.depth + 1,
+    phases: layer.phases, stale: new Set(), looked: layer.looked, ...unsolved(),
+  };
+  const own = next.depth > MAX_DEPTH ? fold(next) : next;
+  cache.get(elements)?.set(set, own);
+  return own;
+}
 
 function indexFor(elements: Elements, set: PackSet): Layer {
   let held = cache.get(elements);
@@ -209,7 +292,8 @@ registerRevisionCarry("kernel.line_join", (from, to, changedIds) => {
       target = new Map();
       cache.set(to, target);
     }
-    target.set(set, derive(layer, to, changedIds, tableIn(set)));
+    shared.add(layer);
+    target.set(set, withPackSet(set, () => derive(layer, from, to, changedIds, tableIn(set))));
   }
 });
 
@@ -306,12 +390,11 @@ function standsWith(ctx: Ctx, id: string, other: string): boolean {
 }
 
 function priorityOf(ctx: Ctx, f: Frame): number {
-  const hit = ctx.layer.priorities.get(f.line.id);
+  const hit = lookupAnswer(ctx.layer, f.line.id, (l) => l.priorities);
   if (hit !== undefined) return hit;
   const el = ctx.elements[f.line.id];
   const row = ctx.table.get(f.line.kind);
-  const p = el && row ? row.priority(el, ctx.elements) : 0;
-  const value = Number.isFinite(p) ? p : 0;
+  const value = el && row ? priorityIn(row, el, ctx.elements, ctx.layer.looked) : 0;
   ctx.layer.priorities.set(f.line.id, value);
   return value;
 }
@@ -532,12 +615,14 @@ export function lineJoinsOf(elements: Elements, id: string, set: PackSet = activ
   if (table.size === 0) return null;
   const layer = indexFor(elements, set);
   const own = standing ? solvedIn(layer, standing) : null;
-  const solved = own ?? layer.solved;
-  const cached = solved.get(id);
+  // The same lines stand in a phase for as long as no line is built or demolished in one that was new.
+  const cached = lookupAnswer(layer, id, own && standing ? (l) => (l.phases === layer.phases ? (l.standing.get(standing.key) ?? undefined) : undefined) : (l) => l.solved);
   if (cached) return cached;
   const line = lookupLine(layer, id);
   if (!line) return null;
-  const ctx: Ctx = { elements, table, layer, standing: own ? standing : null };
+  const writable = forNewAnswers(layer, elements, set);
+  const solved = (standing && solvedIn(writable, standing)) ?? writable.solved;
+  const ctx: Ctx = { elements, table, layer: writable, standing: own ? standing : null };
   const me = frameOf(line);
   const s = solveEnd(ctx, me, "start");
   const e = solveEnd(ctx, me, "end");

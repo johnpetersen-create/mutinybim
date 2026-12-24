@@ -12,6 +12,7 @@ import { liveViewRangeExcludes } from "../src/live-display";
 installFirstPartyAddOns();
 
 const FT = 304.8;
+type Raw = Parameters<Log["ok"]>[0];
 const outline = [{ x: 0, y: 0 }, { x: 9000, y: 0 }, { x: 9000, y: 6000 }, { x: 0, y: 6000 }];
 
 const ROOF = { kind: "architecture.roof", placement: { kind: "area", outline }, size: { thicknessMm: 250 } };
@@ -19,10 +20,20 @@ const TRIM = { kind: "architecture.sweep", placement: { kind: "polyline", points
 
 const hidesRoof = (baseFt: number, viewType: string, props: object = {}, template?: object) => hides(ROOF, baseFt, viewType, props, template);
 
-function hides(what: { readonly kind: string; readonly values?: object }, baseFt: number, viewType: string, props: object = {}, template?: object): boolean {
+/** A 6 in. box placed as a part, given a class or left without one. */
+const part = (classId: string | null) => (baseFt: number): readonly Raw[] => [
+  { type: "place_part", partId: "it", typeId: "t", levelId: "L1", position: { x: 3000, y: 0 }, offsetMm: baseFt * FT, partType: {
+    familyName: "Test box", typeName: "6 in.", category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+    geometry: [{ kind: "box", center: [0, 0, 75], size: [150, 150, 150] }], symbol: [{ kind: "rect", center: [0, 0], size: [150, 150] }], source: { kind: "builtin", libraryVersion: "test" },
+  } },
+  ...(classId ? [{ type: "set_element_class", elementIds: ["it"], classId } as Raw] : []),
+];
+
+function hides(what: { readonly kind: string; readonly values?: object } | ((baseFt: number) => readonly Raw[]), baseFt: number, viewType: string, props: object = {}, template?: object): boolean {
   const m = new Log({ modelId: "live-roof", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS });
   m.ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
-  m.ok({ type: "create_element", elementId: "it", levelId: "L1", ...what, values: { ...what.values, "architecture.base_offset_mm": baseFt * FT } });
+  if (typeof what === "function") for (const c of what(baseFt)) m.ok(c);
+  else m.ok({ type: "create_element", elementId: "it", levelId: "L1", ...what, values: { ...what.values, "architecture.base_offset_mm": baseFt * FT } });
   m.ok({ type: "create_view", viewId: "v", name: "Plan", viewType, props: { level: "Level 1", ...props } });
   if (template) {
     m.ok({ type: "create_view_template", viewTemplateId: "vt", name: "Plans", locks: ["view_range"], props: template });
@@ -54,5 +65,12 @@ describe("the live plan and a roof on its own level", () => {
     expect(hides(TRIM, 0, "floor_plan")).toBe(false);
     expect(hides(TRIM, 3, "floor_plan")).toBe(false);
     expect(hides(TRIM, 9, "floor_plan", { cutHeightMm: 12 * FT })).toBe(false);
+  });
+
+  it("hides a part classed as a roof part above the cut, and no part that has no class", () => {
+    expect(hides(part("arch.roof_part"), 9, "floor_plan")).toBe(true);
+    expect(hides(part("arch.roof_part"), 3, "floor_plan")).toBe(false);
+    expect(hides(part("arch.roof_part"), 9, "ceiling_plan")).toBe(true);
+    expect(hides(part(null), 9, "floor_plan")).toBe(false);
   });
 });

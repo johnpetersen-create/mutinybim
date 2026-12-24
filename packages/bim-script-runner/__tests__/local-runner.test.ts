@@ -13,6 +13,7 @@ import { KIT_ENTRIES } from "@permitzip/bim-script";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { SLICE_FORMAT, type ModelSlice } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
+import * as build from "../src/build";
 import { NEVER_FINISHED_WORDS, UNAWAITED_WORDS } from "../src/protocol";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -24,6 +25,26 @@ describe("local-runner", () => {
 
   it("is available on this Node", async () => {
     expect(await runner.availability()).toEqual({ ok: true });
+  }, 120_000);
+
+  it("keeps a new build when a disposed build fails late", async () => {
+    const local = new LocalScriptRunner({ repoRoot: REPO_ROOT });
+    let failOld!: (error: Error) => void;
+    const oldBuild = new Promise<never>((_, reject) => { failOld = reject; });
+    const builds = jest.spyOn(build, "buildScriptRunner").mockReturnValueOnce(oldBuild);
+    try {
+      const first = local.discover({ discover: 'k => k.signature("ctx.edit")', offset: 0, addOns: [] });
+      local.dispose();
+      const restarted = local.run({ source: PART, scriptHash: "sha256:restart", values: {}, slice: EMPTY });
+      failOld(new Error("old build failed"));
+      await expect(first).rejects.toThrow("old build failed");
+      expect(await restarted).toMatchObject({ ok: true });
+      expect(await local.availability()).toEqual({ ok: true });
+      expect(builds).toHaveBeenCalledTimes(2);
+    } finally {
+      builds.mockRestore();
+      local.dispose();
+    }
   }, 120_000);
 
   it("starts no standby until the first discovery, then claims and replaces it", async () => {
@@ -39,6 +60,56 @@ describe("local-runner", () => {
         expect(spawn.mock.results[i]?.value.killed).toBe(false);
       }
       expect(new Set(spawn.mock.results.map(r => r.value.pid)).size).toBe(3);
+    } finally {
+      spawn.mockRestore();
+      runner.dispose();
+    }
+  }, 120_000);
+
+  it("claims a fresh process per overlapping run and kills the unused standby on dispose", async () => {
+    await runner.availability();
+    const spawn = jest.spyOn(childProcess, "spawn");
+    const request = { source: PART, scriptHash: "sha256:standby", values: {}, slice: EMPTY };
+    try {
+      expect(await runner.run(request)).toMatchObject({ ok: true });
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(spawn.mock.results[1]?.value.killed).toBe(false);
+      const results = await Promise.all([runner.run(request), runner.run(request)]);
+      expect(results).toMatchObject([{ ok: true }, { ok: true }]);
+      expect(new Set(spawn.mock.results.map(r => r.value.pid)).size).toBe(4);
+      expect(spawn.mock.results.map(r => r.value.killed)).toEqual([true, true, true, false]);
+      const pending = runner.run(request);
+      runner.dispose();
+      expect(await pending).toMatchObject({ ok: false, code: "runner_error" });
+      expect(spawn.mock.results.map(r => r.value.killed)).toEqual([true, true, true, true]);
+    } finally {
+      spawn.mockRestore();
+      runner.dispose();
+    }
+  }, 120_000);
+
+  it("replaces a dead idle standby instead of poisoning the next run", async () => {
+    await runner.availability();
+    const spawn = jest.spyOn(childProcess, "spawn");
+    const request = { source: PART, scriptHash: "sha256:dead-standby", values: {}, slice: EMPTY };
+    try {
+      expect(await runner.run(request)).toMatchObject({ ok: true });
+      expect(spawn).toHaveBeenCalledTimes(2);
+      const standby = spawn.mock.results[1]?.value as childProcess.ChildProcess;
+      expect(standby.pid).toBeDefined();
+      expect(standby.killed).toBe(false);
+      const closed = new Promise<void>((resolve) => {
+        if (standby.exitCode !== null || standby.signalCode !== null) resolve();
+        else standby.once("close", () => resolve());
+      });
+      process.kill(standby.pid!, "SIGKILL");
+      await closed;
+      expect(standby.signalCode).toBe("SIGKILL");
+
+      const next = await runner.run(request);
+      expect(next).toMatchObject({ ok: true });
+      expect(spawn).toHaveBeenCalledTimes(4);
+      expect(new Set(spawn.mock.results.map((r) => (r.value as childProcess.ChildProcess).pid)).size).toBe(4);
     } finally {
       spawn.mockRestore();
       runner.dispose();
@@ -103,12 +174,13 @@ describe("local-runner", () => {
     }
 
     const callerDir = mkdtempSync(join(os.tmpdir(), "mutinybim-caller-outdir-"));
+    const explicitRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, outDir: callerDir, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
     try {
-      const explicitRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, outDir: callerDir, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
       expect(await explicitRunner.availability()).toEqual({ ok: true });
       explicitRunner.dispose();
       expect(existsSync(callerDir)).toBe(true);
     } finally {
+      explicitRunner.dispose();
       rmSync(callerDir, { recursive: true, force: true });
     }
   }, 120_000);
