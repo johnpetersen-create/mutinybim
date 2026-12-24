@@ -119,6 +119,20 @@ describe("when nothing settles it", () => {
     expect(linkedReasons(p)).toEqual([UNSETTLED, UNSETTLED]);
   });
 
+  it.each([true, false])("stays linked when one opening is joined at contradictory ends (top first: %s)", (topFirst) => {
+    const t = start();
+    const stub = box(t, "Stub", [0, 0, 3000], 400, 300, 400, 400);
+    const west = box(t, "Level", [-1200, 0, 3000], 2000, 300, 400, 2000);
+    const top = box(t, "Riser", [0, 0, 3400], 400, 300, 2000, 2000);
+    const opening = port(t, stub, "", null);
+    const level = port(t, west, "End", [-200, 0, 3200]);
+    const upright = port(t, top, "Bottom", [0, 0, 3400], [0, 0, -1]);
+    for (const neighbour of topFirst ? [upright, level] : [level, upright]) join(t, opening, neighbour);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([UNSETTLED]);
+    expect(lines(p)).toHaveLength(2);
+  });
+
   it("stays linked when its openings point two ways", () => {
     const t = start();
     const id = box(t, "Bent", [0, 0, 3000], 400, 300, 400, 400);
