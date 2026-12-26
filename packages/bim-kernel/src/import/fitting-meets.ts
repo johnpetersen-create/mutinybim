@@ -113,6 +113,19 @@ function sameSection(a: StraightSweep, b: StraightSweep): boolean {
   return false;
 }
 
+/** A collar continues a branch's actual section. A swapped width and height describe
+ * the same rectangle only when the two width directions are also a quarter turn apart. */
+function collarFitsBranch(body: StraightSweep, branch: StraightSweep): boolean {
+  const s = body.section;
+  const t = branch.section;
+  if (s.shape !== "rect" || t.shape !== "rect") return sameSection(body, branch);
+  if (!body.across || !branch.across) return false;
+  const alignment = Math.abs(dot(body.across, branch.across));
+  // Match the half-degree profile rounding allowed by straightSweep.
+  if (alignment > 0.99996) return Math.abs(s.width - t.width) <= MEET_MM && Math.abs(s.height - t.height) <= MEET_MM;
+  return alignment < 0.009 && Math.abs(s.width - t.height) <= MEET_MM && Math.abs(s.height - t.width) <= MEET_MM;
+}
+
 /** Where two lines come nearest: how far along each from its point, and how far apart they are there. Null when they run side by side. */
 function nearest(a: ImportPoint, da: ImportPoint, b: ImportPoint, db: ImportPoint): { readonly s: number; readonly t: number; readonly gap: number } | null {
   const w = sub(a, b);
@@ -249,7 +262,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
       const move = reading.moves[0];
       const from = move?.meeting.at;
       const body = straightSweep(fitting.geometry);
-      if (!reading.tapDepthMm || !move || !from || !body || !sameSection(body, move.meeting.sweep)) continue;
+      if (!reading.tapDepthMm || !move || !from || !body || !collarFitsBranch(body, move.meeting.sweep)) continue;
       if (!(dist(body.start, from) <= MEET_MM && dist(body.end, move.to) <= MEET_MM)
         && !(dist(body.end, from) <= MEET_MM && dist(body.start, move.to) <= MEET_MM)) continue;
     }

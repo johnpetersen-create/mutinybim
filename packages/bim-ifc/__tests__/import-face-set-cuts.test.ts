@@ -187,6 +187,33 @@ describe("an IFC4 face set reads as fully as the same IFC2X3 brep", () => {
     expect(shapes(fromTriangles, kind)).toHaveLength(1);
   });
 
+  it.each([[10, 1], [16, 0]] as const)("a %i mm pocket counts toward the same 3%% slab volume limit in polygons and triangles", (depth, count) => {
+    // The pocket covers a quarter of the top. It removes 2.5% or 4% of the slab.
+    const ring = (lo: number, z: number): P3[] => {
+      const hi = 1000 - lo;
+      return [[lo, lo, z], [hi, lo, z], [hi, hi, z], [lo, hi, z]];
+    };
+    const points = [...ring(0, 0), ...ring(0, 100), ...ring(250, 100), ...ring(250, 100 - depth)];
+    // IFC indices start at one. Walk up the outside, across the rim and down inside.
+    const strip = (a: number, b: number) => [0, 1, 2, 3].map((i) => {
+      const j = (i + 1) % 4;
+      return [a + i, a + j, b + j, b + i];
+    });
+    const faces = [[4, 3, 2, 1], ...strip(1, 5), ...strip(9, 13), [13, 14, 15, 16]];
+    const split = [...faces, ...strip(5, 9)].map((face) => face.map((i) => points[i - 1]!));
+    const fromTriangles = importOne("IFCSLAB", split, asTriangles, ".FLOOR.");
+    expect(shapes(fromTriangles, "slab")).toHaveLength(count);
+    const polygons = importOne("IFCSLAB", split, (f) => {
+      const coords = points.map((p) => `(${p.map((n) => `${n}.`).join(",")})`);
+      const list = f.add("IFCCARTESIANPOINTLIST3D", `(${coords.join(",")})`);
+      const ids = faces.map((face) => f.add("IFCINDEXEDPOLYGONALFACE", `(${face.join(",")})`));
+      ids.push(f.add("IFCINDEXEDPOLYGONALFACEWITHVOIDS", "(5,6,7,8),((12,11,10,9))"));
+      return f.add("IFCPOLYGONALFACESET", `#${list},.T.,(${ids.map((id) => `#${id}`).join(",")}),$`);
+    }, ".FLOOR.");
+    expect(shapes(polygons, "slab")).toEqual(shapes(fromTriangles, "slab"));
+    expect(linkedReasons(polygons)).toEqual(linkedReasons(fromTriangles));
+  });
+
   it("the gable's top comes in as its two planes, not as the box under it", () => {
     const plan = importOne("IFCWALL", gableWall(), asTriangles);
     const wall = plan.records.find((r): r is Wall => r.kind === "wall");

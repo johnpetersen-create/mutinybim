@@ -220,6 +220,39 @@ function offsetTap(branch: { readonly side?: number; readonly top?: number; read
   return t;
 }
 
+describe("declared rectangular tap collars", () => {
+  function withCollar(width: number, height: number, across: P3) {
+    const t = start();
+    const trunk = rectDuct(t, "Trunk", 0, 4000, 0, 3150, 600, 300, 3);
+    const branch = rectDuctAlong(t, "Branch", [2000, 350, 3150], [0, 1, 0], 1150, 200, 100);
+    // Each collar bridges exactly the same 50 mm from the trunk face to the branch.
+    const placement = t.axis3([2000, 300, 3150], [0, 1, 0], across);
+    const body = t.body([t.extrude(t.rect(width, height), 50, placement)]);
+    const tap = t.product("Level 1", "IFCDUCTFITTING", "Takeoff", [0, 0, 0], body, ".JUNCTION.");
+    t.pset("Mechanical", [tap], SUPPLY);
+    join(t, trunk.ports[2]!, port(t, tap, "Trunk", null));
+    join(t, port(t, tap, "Branch", null), branch.ports[0]!);
+    return plan(t);
+  }
+
+  it("seats a collar whose 200 mm side runs along the trunk, allowing either profile direction", () => {
+    for (const sign of [1, -1]) {
+      const p = withCollar(200, 100, [sign, 0, 0]);
+      expect(fittings(p)).toMatchObject([{ fittingType: "tap", tapDepthMm: 50 }]);
+      expect(segments(p)[1]?.start.y).toBe(300);
+    }
+  });
+
+  it("leaves a taller or rolled collar linked and keeps the actual start of the branch", () => {
+    for (const p of [withCollar(100, 200, [1, 0, 0]), withCollar(200, 100, [Math.SQRT1_2, 0, Math.SQRT1_2])]) {
+      expect(fittings(p)).toEqual([]);
+      expect(segments(p)).toHaveLength(2);
+      expect(segments(p)[1]?.start.y).toBe(350);
+      expect(segments(p)[0]?.branches).toEqual([]);
+    }
+  });
+});
+
 describe("taps off the centre of a rectangular duct's face", () => {
   it.each([300, 350])("exports the seated length and retains tracking when the source branch starts at y=%s mm", (y) => {
     const t = start();

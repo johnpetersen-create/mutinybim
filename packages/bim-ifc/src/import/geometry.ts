@@ -1761,7 +1761,16 @@ function faceSetCutsAsRead(raw: readonly MeshFace[], opts: ReadShapeOptions): Im
     }
   }
   if (opts.notchedPrisms) {
-    const wound = raw.map((f) => ({ loops: f.loops, normal: f.loops.reduce((n, loop, i) => (i === 0 ? add(n, areaVector(loop)) : add(n, mul(areaVector(loop), -1))), { x: 0, y: 0, z: 0 }) }));
+    const wound = raw.map(({ loops }) => {
+      const outer = areaVector(loops[0] ?? []);
+      let normal = outer;
+      // A hole wound opposite the outer loop already has a negative signed area.
+      for (let i = 1; i < loops.length; i++) {
+        const hole = areaVector(loops[i] ?? []);
+        normal = add(normal, dot(outer, hole) > 0 ? mul(hole, -1) : hole);
+      }
+      return { loops, normal };
+    });
     for (const faces of sets) {
       if (faces.length < 6 || faces.length > MESH_PRISM_MAX_FACES) continue;
       const notched = notchedPrismFromFaces(faces.map((f) => ({ loops: f.loops, normal: areaVector(f.loops[0] ?? []) })), wound);

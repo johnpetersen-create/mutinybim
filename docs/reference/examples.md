@@ -24723,7 +24723,7 @@ export default defineScript({
 });
 ```
 
-## List the fittings an imported duct run came in with
+## Read the end cap and duct branches on imported IFC fittings sheet G-920
 
 Reads the imported supply duct on Showcase G-920: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Then reads which way an upright duct beside it is turned. Makes no edits.
 
