@@ -335,6 +335,63 @@ describe("i9 proposal owner (product decision answer 7)", () => {
 });
 
 describe("i9 import service", () => {
+  it.each(["saved", "rejected"])("waits for the terminal receipt before offering a size review (%s)", async (outcome) => {
+    const t = start();
+    const pipe = segment(t, "IFCPIPESEGMENT", "Pipe", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+    t.pset("Dimensions", [pipe.id], { Size: "15 mmø" });
+    material(t, "Copper", [pipe.id]);
+    t.pset("Mechanical", [pipe.id], { "System Classification": "Domestic Cold Water", "System Name": "Cold Water 1" });
+    const text = t.text();
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const update = runs.update.bind(runs);
+    const saving = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    runs.update = async (id, patch) => {
+      if (patch.report) {
+        saving.resolve();
+        await release.promise;
+        if (outcome === "rejected") throw new Error("Test receipt unavailable");
+      }
+      await update(id, patch);
+    };
+    const service = new ImportService({
+      runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
+      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
+      convert: ({ read }) => ({ result: Promise.resolve(readIfcSource(text, read)), cancel: () => undefined }),
+      allowedSource: () => true,
+    });
+    const login = { userId: rao.id };
+    const body = {
+      name: "Water", personName: rao.name, referenceId: "ref-water", versionId: "ver-water-1",
+      label: "Synthetic water", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/water.ifc",
+      sha256: createHash("sha256").update(text).digest("hex"),
+    };
+    const runId = await service.start("site-1", login, body, "test");
+    try {
+      await saving.promise;
+      expect(await runs.get(runId)).toMatchObject({ status: "landing", report: null });
+      expect(await service.progress(runId, login, "site-1")).toMatchObject({ status: "landing", report: null });
+    } finally {
+      release.resolve();
+    }
+    await settle();
+    const finished = await service.progress(runId, login, "site-1");
+    if (outcome === "rejected") {
+      expect(finished).toMatchObject({ status: "failed", report: null, branch: null, error: expect.stringContaining("couldn't confirm") });
+      expect((await runs.get(runId))?.report).toBeNull();
+      return;
+    }
+    const group = finished?.report?.pipeSizeReview?.groups.find((g) => !g.reviewed);
+    if (!group) throw new Error("Expected the stored review group");
+    expect(finished?.status).toBe((await runs.get(runId))?.status);
+    const retry = await service.start("site-1", login, {
+      ...body, name: "Reviewed water", reviewPipeSizesFromRun: { runId, groupIds: [group.id] },
+    }, "test");
+    await settle();
+    expect(await service.progress(retry, login, "site-1")).toMatchObject({ status: "done" });
+  });
+
   it("uses only the starter's finished review for the same source bytes and exact selected groups", async () => {
     const seed = new Log({ modelId: "kitchen", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
     const output = await runScript(commercialKitchen, {
