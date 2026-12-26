@@ -1765,9 +1765,15 @@ function alongSide(m: RunMeeting): number | null {
 }
 
 /** The system a converted run piece is in (made when the piece came in). */
-function systemOfRun(ctx: ImportRuleContext, joined: { readonly product: ImportProduct; readonly segment: RunSegment }): MepSystem | string {
+function systemOfRun(ctx: ImportRuleContext, fitting: ImportProduct, joined: { readonly product: ImportProduct; readonly segment: RunSegment }): MepSystem | string {
   const system = systemFor(ctx, joined.product, joined.segment.domain);
   if (typeof system === "string") return system;
+  // The runs can agree with each other but disagree with the fitting between them.
+  // Check the source group identity, since different systems can share a display name.
+  const assignment = groupOf(ctx, fitting);
+  if (typeof assignment === "string") return assignment;
+  if (assignment && ctx.idFor(assignment.id) !== system.id) return "the file puts it in a different system from the run it joins";
+  if (fitting.unresolvedSystemName !== undefined && fitting.unresolvedSystemName !== system.name) return "it names a different system from the run it joins";
   return system.id === joined.segment.systemId ? system : "the system of the run it joins couldn't be read from the file";
 }
 
@@ -1895,7 +1901,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
   ) : ends;
   const [a, b] = sizedEnds;
   if (!a || sizedEnds.some((e) => !sizeFitsDomain(e.size, domain))) return fail("the part's connection point it joins isn't a size these runs have");
-  const system = systemOfRun(ctx, run);
+  const system = systemOfRun(ctx, p, run);
   if (typeof system === "string") return fail(system);
   let angleDeg: number | undefined;
   if (b) {
@@ -2015,7 +2021,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   if (branch.segment.id === host.id) return fail("the file joins its branch to the run it sits on");
   if (branch.segment.systemId !== host.systemId) return fail("it joins runs of different systems");
   if (ctx.fields.domain !== undefined && ctx.fields.domain !== host.domain) return fail(`${ctx.cls.label} doesn't take the kind of run it joins`);
-  const system = systemOfRun(ctx, on.meeting);
+  const system = systemOfRun(ctx, p, on.meeting);
   if (typeof system === "string") return fail(system);
   const rules = systemRules(system.systemKind);
   const lie = sub3(host.end, host.start);
@@ -2117,7 +2123,7 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
     return fail("it sits inline on a run, and the file joins only one of its faces to that run");
   }
   if (ctx.fields.domain !== undefined && ctx.fields.domain !== run.domain) return fail(`${ctx.cls.label} doesn't take the kind of run it sits on`);
-  const system = systemOfRun(ctx, a.meeting);
+  const system = systemOfRun(ctx, p, a.meeting);
   if (typeof system === "string") return fail(system);
   const names = [p.objectType?.trim() ?? "", p.name?.trim() ?? ""].filter((n) => n !== "");
   // The make the file names, with the settings it gives; else the inline make the file's name for it says, with its own.
