@@ -316,11 +316,11 @@ describe('Propose changes in the local demo', () => {
     }
   })
 
-  /** Sanitary drains sloped 100 mm in 3 m, each [outside diameter, the file's material word]. */
-  function drains(pipes: readonly (readonly [number, string])[]): typeof IFC {
+  /** Sanitary drains sloped 100 mm in 3 m until levelFrom, each [outside diameter, the file's material word]. */
+  function drains(pipes: readonly (readonly [number, string])[], levelFrom = Infinity): typeof IFC {
     const t = startIfc()
     pipes.forEach(([od, word], i) => {
-      const drain = segment(t, 'IFCPIPESEGMENT', `Drain ${i}`, [0, i * 1000, 3100], [3000, i * 1000, 3000], { r: od / 2 })
+      const drain = segment(t, 'IFCPIPESEGMENT', `Drain ${i}`, [0, i * 1000, i >= levelFrom ? 3000 : 3100], [3000, i * 1000, 3000], { r: od / 2 })
       t.pset('Mechanical', [drain.id], { 'System Classification': 'Sanitary', 'System Name': 'Sanitary 1', Material: word })
     })
     return Buffer.from(t.text())
@@ -341,6 +341,25 @@ describe('Propose changes in the local demo', () => {
     const choose = async (groupIds: string[]) => start(s, referenceId, { agreementVersion: await version(), name: 'Chosen', choosePipeMaterialsFromRun: { runId, groupIds } })
     return { referenceId, materials, id, choose }
   }
+
+  it('counts only landed pipes when a chosen drain is refused for its slope', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      const { referenceId, id, choose } = await firstReport(s, drains([[48.26, 'Plastic'], [48.26, 'Plastic'], [15.875, 'Plastic']], 1))
+      const { runId } = proposeStartedSchema.parse((await choose([id('PVC DWV, schedule 40')])).body)
+      const done = await finished(s, referenceId, runId)
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId)
+      const head = await (await s.host.open(branch!.modelId))!.store.head()
+      expect(elementValues(head.elements).filter(e => e.kind === 'run_segment')).toHaveLength(1)
+      expect(done.report?.pipeMaterialReview?.materials[0]?.products).toContainEqual(expect.objectContaining({ chosen: true, planned: 2 }))
+      expect(done.report).toMatchObject({ converted: 1, stayLinked: 2 })
+      expect(done.report?.summary).toMatch(/^Converted 1 pipe[.]/)
+      expect(done.report?.classes).toContainEqual(expect.objectContaining({ label: 'Pipe', converted: 1 }))
+      expect(done.report?.classes.flatMap(c => c.linked).reduce((n, row) => n + row.count, 0)).toBe(2)
+    } finally {
+      await s.close()
+    }
+  })
 
   it('retries all 100 long material names within the existing request limit', async () => {
     const s = await serve(dir, inProcessReader)

@@ -1770,10 +1770,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "ifc-pipe-choices",
-    title: "Read what the person chose at import for unclear IFC pipes",
+    title: "Compare the IFC file material with the selected product for pipes on G-919",
     builds: "Reads the pipes on Showcase G-919: two drains whose file said only \"Plastic\", which came in as the PVC DWV product the person chose, and a copper pipe drawn at its nominal size, which came in at its reviewed size. Lists each choice next to what the file said. Makes no edits.",
     fixture: "showcase",
-    topics: ["ifc", "import", "imported", "pipe material", "plastic pipe", "unknown material", "pipe size", "nominal size", "chosen at import", "import choice", "review", "revit pipes"],
+    topics: ["ifc", "import", "imported", "pipe material", "plastic pipe", "unknown material", "pipe size", "nominal size", "chosen at import", "import choice", "review", "revit pipes", "file material", "selected product", "G-919"],
   },
   {
     name: "ifc-kept",

@@ -744,6 +744,8 @@ export interface IfcImportPlan {
   readonly records: readonly BimElement[];
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
+  /** One destination per counted source, in report.classes order. Kept only for branch landing. */
+  readonly convertedByClass?: readonly (readonly ElementId[])[];
   /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;

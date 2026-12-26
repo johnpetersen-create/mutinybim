@@ -59,6 +59,8 @@ export interface PlanImportOptions {
   readonly sourceKey: string;
   /** Keep every linked source reason for an exhaustive audit. Ordinary proposals keep the bounded receipt. */
   readonly collectLinkedReasons?: boolean;
+  /** Keep source counts by destination for a branch that may refuse individual records. */
+  readonly trackClassConversions?: boolean;
   /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
   readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Selected catalog groups from a previous review of this exact source. */
@@ -106,6 +108,17 @@ function plural(n: number, label: string): string {
   if (nouns.length > 1) return `${n} ${n === 1 ? nouns.map((p) => p.split(" ").map((w, i, a) => (i === a.length - 1 ? one(w) : w)).join(" ")).join(" or ") : nouns.join(" and ")}`;
   const words = (nouns[0] ?? "").split(" ");
   return `${n} ${words.map((w, i) => (i === words.length - 1 ? (n === 1 ? one(w) : many(w)) : w)).join(" ")}`;
+}
+
+/** Conversions that survived landing, items left linked at planning, then any additional refusals. */
+export function importSummary(classes: readonly ImportClassLine[], refused = 0): string {
+  const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
+  const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
+  return [
+    did.length > 0 ? `Converted ${list(did)}.` : "Nothing in this linked model could be converted.",
+    left.length > 0 ? `Left ${list(left)} as the linked model.` : refused ? "" : "Everything else came in too.",
+    refused === 1 ? "1 more stays linked because the model refused it." : refused ? `${refused} more stay linked because the model refused them.` : "",
+  ].filter(Boolean).join(" ");
 }
 
 /** "IfcCurtainWall" → "Curtain walls". */
@@ -510,7 +523,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   };
   // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
   const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units });
-  const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
+  const lines = new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
     let l = lines.get(key);
     if (!l) {
@@ -518,6 +531,16 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       lines.set(key, l);
     }
     return l;
+  };
+  // A shared record can represent several source products. Generated helpers
+  // such as system records, on the other hand, need not represent any.
+  const counted = opts.trackClassConversions ? new Map<string, ElementId[]>() : undefined;
+  const count = (key: string, classId: string | null, label: string, id: ElementId | undefined) => {
+    line(key, classId, label).converted += 1;
+    if (!counted || !id) return;
+    const ids = counted.get(key);
+    if (ids) ids.push(id);
+    else counted.set(key, [id]);
   };
   const stay = (key: string, classId: string | null, label: string, reason: string, count = 1) => {
     const l = line(key, classId, label);
@@ -630,7 +653,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       const id = byId.has(ownId) ? ownId : converted.get(whole);
       if (id) converted.set(product.sourceId, id);
       if (id && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(cls.label, 120) });
-      line(cls.id, cls.id, cls.label).converted += 1;
+      count(cls.id, cls.id, cls.label, id);
       continue;
     }
     // A part rule can reserve a shared type. Refuse before that happens if no instance could land.
@@ -799,7 +822,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       }
     }
     if (!own) linkedEvidence(product, "its conversion did not create an editable element");
-    line(landed.id, landed.id, landed.label).converted += 1;
+    count(landed.id, landed.id, landed.label, own?.id);
   }
   for (const { product, leave } of unhomed) {
     const whole = cameWith.get(product.sourceId);
@@ -811,7 +834,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     converted.set(product.sourceId, id);
     const label = entityWords(product.entity);
     if (convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(label, 120) });
-    line(product.entity, null, label).converted += 1;
+    count(product.entity, null, label, id);
   }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
@@ -874,7 +897,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     for (const r of result.records) push(r);
     const own = result.records[result.records.length - 1];
     if (own) converted.set(group.sourceId, own.id);
-    line(cls.id, cls.id, cls.label).converted += 1;
+    count(cls.id, cls.id, cls.label, own?.id);
   }
   for (const u of source.unreadable) {
     const match = u.classHint && map.choose({ entity: u.entity, ...u.classHint });
@@ -917,18 +940,15 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     `${boxCount} ${boxCount === 1 ? "solid came in as a generic model" : "solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
   ];
 
-  const classes: ImportClassLine[] = [...lines.values()]
-    .map((l) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }))
-    .sort((a, b) => b.converted - a.converted || a.label.localeCompare(b.label));
+  const ordered = [...lines.entries()].sort(([, a], [, b]) => b.converted - a.converted || a.label.localeCompare(b.label));
+  const classes: ImportClassLine[] = ordered.map(([, l]) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }));
   const convertedCount = classes.reduce((s, c) => s + c.converted, 0);
   // Floors all one distance from the heights the file states: ahead of every other note, since it is about the whole import. Nothing to say of an import that brought nothing in.
   const floors = convertedCount > 0 ? floorOffsetNote(source.storeys, floorsBefore, units) : null;
   // The move it suggests brings these floors to their levels, so the levels' own heights are right.
   for (const id of floors?.settledByMove ?? []) notes.delete(levelNotes.get(id) ?? "");
   const linkedCount = classes.reduce((s, c) => s + c.linked.reduce((t, r) => t + r.count, 0), 0);
-  const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
-  const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
-  const summary = [did.length > 0 ? `Converted ${list(did)}.` : "Nothing in this linked model could be converted.", left.length > 0 ? `Left ${list(left)} as the linked model.` : "Everything else came in too."].join(" ");
+  const summary = importSummary(classes);
   const plannedSlopeGroups = new Set<string>();
   if (slopeGroupCount > 0) {
     for (const record of records) {
@@ -1011,7 +1031,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { records, converted, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**

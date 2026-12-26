@@ -25800,7 +25800,7 @@ export default defineScript({
 });
 ```
 
-## Read what the person chose at import for unclear IFC pipes
+## Compare the IFC file material with the selected product for pipes on G-919
 
 Reads the pipes on Showcase G-919: two drains whose file said only "Plastic", which came in as the PVC DWV product the person chose, and a copper pipe drawn at its nominal size, which came in at its reviewed size. Lists each choice next to what the file said. Makes no edits.
 

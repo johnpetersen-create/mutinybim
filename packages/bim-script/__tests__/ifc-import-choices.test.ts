@@ -5,9 +5,13 @@ import { importIfc } from "@permitzip/bim-ifc";
 import { landImport } from "@permitzip/bim-kernel";
 import { hostModel } from "../../bim-ifc/__tests__/i9-fixtures";
 import { READ, segment, start } from "../../bim-ifc/__tests__/revit-mep-fixtures";
-import { defineScript, ifc, runScript, sliceModel } from "../src";
+import { defineScript, ifc, runScript, searchReference, sliceModel } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
+
+it.each(["file material", "selected product", "G-919"])("finds the pipe choices example for %s", (query) => {
+  expect(searchReference(query, 3).map((hit) => hit.name)).toContain("ifc-pipe-choices");
+});
 
 it("reads only the requested pipe and returns detached decisions, even to local scripts", async () => {
   const t = start();

@@ -6,6 +6,7 @@ import {
   disciplineLabel,
   elementValues,
   importChunks,
+  importSummary,
   importRefusals,
   keptRefusing,
   linksLostWith,
@@ -135,6 +136,7 @@ export function reviewedImportGroups(
 
 export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLandInput): Promise<ImportLandResult> {
   const options = {
+    trackClassConversions: true,
     model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey,
     ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
     ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
@@ -193,7 +195,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   for (const [i, chunk] of chunks.entries()) {
     if (await input.isCancelled?.()) {
       await closeQuietly(deps, branch.modelId);
-      return { status: "cancelled", report: withDropped(plan.report, dropped, plan.records, lostLinks, needing), landed };
+      return { status: "cancelled", report: withDropped(plan, dropped, lostLinks, needing), landed };
     }
     for (const lost of linksLostWith(chunk, goneIds(dropped, lostLinks, needing))) if (!lostLinks.some((l) => l.id === lost.id)) lostLinks.push(lost);
     const initial = settleDropped(chunk, goneIds(dropped, lostLinks, needing));
@@ -241,7 +243,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
-  const report = withDropped(plan.report, dropped, plan.records, lostLinks, needing);
+  const report = withDropped(plan, dropped, lostLinks, needing);
   let branchElements: ModelState["elements"] | undefined;
   if (landed > 0 && (plan.fieldProbes || input.source.duplicateSourceIds)) {
     try {
@@ -318,17 +320,33 @@ function goneIds(dropped: readonly ImportSetAside[], lostLinks: readonly ImportS
 }
 
 /** The plan's report with what the model refused, and what can't land without it, moved to "stays linked". */
-function withDropped(report: IfcImportReport, dropped: readonly ImportSetAside[], records: readonly BimElement[], lostLinks: readonly ImportSetAside[] = [], needing: readonly ImportSetAside[] = []): IfcImportReport {
+function withDropped(plan: IfcImportPlan, dropped: readonly ImportSetAside[], lostLinks: readonly ImportSetAside[] = [], needing: readonly ImportSetAside[] = []): IfcImportReport {
+  const { report, convertedByClass } = plan;
   if (dropped.length === 0) return report;
   const ids = goneIds(dropped, lostLinks, needing);
-  const lost = records.filter((r) => ids.has(r.id)).length;
+  // Receipt rows are capped. Count the full conversion plan, including
+  // multiple source objects represented by one destination.
+  if (!convertedByClass) throw new Error("Branch import is missing its class counts");
+  let lost = 0;
+  const counts = report.classes.map((line, i) => {
+    let refused = 0;
+    for (const id of convertedByClass[i] ?? []) if (ids.has(id)) refused++;
+    lost += refused;
+    return { line, refused };
+  });
+  const surviving = counts.map(({ line, refused }) => refused ? { ...line, converted: line.converted - refused } : line);
+  const classes = surviving.map((line, i) => {
+    const count = counts[i]?.refused ?? 0;
+    return count ? { ...line, linked: [...line.linked, { reason: "the model refused the conversion", count }] } : line;
+  });
   const first = dropped[0]?.reason ?? "";
   const needs = needing.length === 0 ? [] : [`${needing.length} of them ${needing.length === 1 ? "needs" : "need"} something that didn't fit (${needing[0]?.reason ?? ""})`];
   return {
     ...report,
-    converted: Math.max(0, report.converted - lost),
+    classes,
+    converted: report.converted - lost,
     stayLinked: report.stayLinked + lost,
-    notes: [...report.notes, `${lost} converted ${lost === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...needs, ...lostLinks.map((l) => l.reason)],
-    summary: `${report.summary} ${lost} more stay linked because the model refused them.`,
+    notes: [...report.notes, `${ids.size} converted ${ids.size === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...needs, ...lostLinks.map((l) => l.reason)],
+    summary: importSummary(surviving, lost),
   };
 }
