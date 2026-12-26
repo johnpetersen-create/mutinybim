@@ -67,21 +67,23 @@ function pointsAround(p: ImportProduct): ImportPoint[][] {
   return out;
 }
 
-/** The end of the box one opening is at: a fitting edge and which way along it. Null: it doesn't say, or says two. */
-function endOf(box: Box, port: ImportPort, joined: readonly { readonly port: ImportPort; readonly product: ImportProduct }[]): { readonly edge: Edge; readonly way: 1 | -1 } | null {
+interface BoxEnd { readonly edge: Edge; readonly way: 1 | -1 }
+
+/** All ends consistent with at least one placement. Conflicting placements cannot choose the run's axis by file order. */
+function endsOf(box: Box, port: ImportPort, joined: readonly { readonly port: ImportPort; readonly product: ImportProduct }[]): BoxEnd[] {
   const ends = box.edges.filter((e) => e.fits).flatMap((edge) => ([1, -1] as const).map((way) => ({ edge, way })));
-  for (const at of [port.position, ...joined.map((j) => j.port.position)]) {
-    if (!at) continue;
-    const found = ends.find(({ edge, way }) => len(sub(at, add(box.centre, edge.unit, way * edge.half))) <= MEET_MM);
-    if (found) return found;
-  }
+  const positions = [port.position, ...joined.map((j) => j.port.position)];
+  const placed = ends.filter(({ edge, way }) => {
+    const centre = add(box.centre, edge.unit, way * edge.half);
+    return positions.some((at) => at && len(sub(at, centre)) <= MEET_MM);
+  });
+  if (placed.length > 0) return placed;
   // No place that is an end's: the side of the box its neighbour is wholly beyond, across from that end.
-  const found = ends.filter(({ edge, way }) => joined.some(({ product }) => pointsAround(product).some((corners) => {
+  return ends.filter(({ edge, way }) => joined.some(({ product }) => pointsAround(product).some((corners) => {
     const reach = (e: Edge) => corners.map((q) => dot(sub(q, box.centre), e.unit));
     return Math.min(...reach(edge).map((d) => d * way)) >= edge.half - MEET_MM
       && box.edges.every((e) => e === edge || (Math.min(...reach(e)) < e.half && Math.max(...reach(e)) > -e.half));
   })));
-  return found.length === 1 ? found[0] ?? null : null;
 }
 
 /**
@@ -90,7 +92,12 @@ function endOf(box: Box, port: ImportPort, joined: readonly { readonly port: Imp
  * have a branch on its side, so each of them must be placed.
  */
 function lineOf(box: Box, p: ImportProduct, joinedTo: (port: ImportPort) => readonly { readonly port: ImportPort; readonly product: ImportProduct }[]): Edge | null {
-  const placed = p.ports.flatMap((port) => endOf(box, port, joinedTo(port)) ?? []);
+  const placed: BoxEnd[] = [];
+  for (const port of p.ports) {
+    const candidates = endsOf(box, port, joinedTo(port));
+    if (candidates.length > 1) return null;
+    if (candidates[0]) placed.push(candidates[0]);
+  }
   if (p.ports.length > 2 && placed.length < p.ports.length) return null;
   const through = box.edges.filter((edge) => ([1, -1] as const).every((way) => placed.some((e) => e.edge === edge && e.way === way)));
   if (through.length > 0) return through.length === 1 ? through[0] ?? null : null;
