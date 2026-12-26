@@ -107,36 +107,40 @@ test("imperial script dimensions and the editor's wall and door inputs produce t
   if (!door.command) throw new Error("The editor did not place the door.");
   const editor = mustApply(drawn, door.command);
   const machine = runner();
-  const direct = await runDirect(machine, start, EDIT);
-  if (!direct.ok) throw new Error(direct.message);
-  const output = parseScriptOutput(direct.output);
-  if (output.kind !== "edits") throw new Error("Expected editable building output.");
-  const kit = output.batches.reduce(mustApply, start);
+  try {
+    const direct = await runDirect(machine, start, EDIT);
+    if (!direct.ok) throw new Error(direct.message);
+    const output = parseScriptOutput(direct.output);
+    if (output.kind !== "edits") throw new Error("Expected editable building output.");
+    const kit = output.batches.reduce(mustApply, start);
 
-  await withSurface(start, machine, async (client, model) => {
-    const request = { script: { source: EDIT }, model_id: start.modelId };
-    expect(await answer(client, "bim_check_output", request)).toMatchObject({ status: "ok", findings: [] });
-    const preview = await answer(client, "bim_run_script", request);
-    expect(preview).toMatchObject({ status: "previewed", changes: { creates: 2, edits: 0, deletes: 0 } });
-    expect(await model.head(start.modelId)).toEqual(start);
-    expect(await answer(client, preview.apply_with.tool, preview.apply_with.args)).toMatchObject({ status: "saved" });
-    const applied = await model.head(start.modelId);
-    if (!applied) throw new Error("Expected a saved model.");
-    for (const result of [editor, kit, applied]) {
-      expect(Object.keys(result.elements).filter((id) => !start.elements[id]).sort()).toEqual([DOOR, WALL]);
-      expect(result.elements[LEVEL]).toEqual(start.elements[LEVEL]);
-      expect(result.elements[WALL]).toMatchObject({ kind: "wall", start: { x: 0, y: 0 }, end: { x: 4876.8, y: 0 },
-        thickness: 203.2, height: 2743.2 });
-      expect(result.elements[DOOR]).toMatchObject({ kind: "opening", openingType: "door", hostId: WALL, mark: "D1",
-        width: 914.4, height: 2133.6, offset: 1828.8 });
-    }
-    const ifc = exactIfc(editor);
-    expect(ifc).toContain("IFCRELVOIDSELEMENT");
-    expect(ifc).toContain("IFCRELFILLSELEMENT");
-    expect(exactIfc(kit)).toBe(ifc);
-    expect(exactIfc(applied)).toBe(ifc);
-    expect(Number(applied.revision)).toBe(Number(start.revision) + 1);
-  });
+    await withSurface(start, machine, async (client, model) => {
+      const request = { script: { source: EDIT }, model_id: start.modelId };
+      expect(await answer(client, "bim_check_output", request)).toMatchObject({ status: "ok", findings: [] });
+      const preview = await answer(client, "bim_run_script", request);
+      expect(preview).toMatchObject({ status: "previewed", changes: { creates: 2, edits: 0, deletes: 0 } });
+      expect(await model.head(start.modelId)).toEqual(start);
+      expect(await answer(client, preview.apply_with.tool, preview.apply_with.args)).toMatchObject({ status: "saved" });
+      const applied = await model.head(start.modelId);
+      if (!applied) throw new Error("Expected a saved model.");
+      for (const result of [editor, kit, applied]) {
+        expect(Object.keys(result.elements).filter((id) => !start.elements[id]).sort()).toEqual([DOOR, WALL]);
+        expect(result.elements[LEVEL]).toEqual(start.elements[LEVEL]);
+        expect(result.elements[WALL]).toMatchObject({ kind: "wall", start: { x: 0, y: 0 }, end: { x: 4876.8, y: 0 },
+          thickness: 203.2, height: 2743.2 });
+        expect(result.elements[DOOR]).toMatchObject({ kind: "opening", openingType: "door", hostId: WALL, mark: "D1",
+          width: 914.4, height: 2133.6, offset: 1828.8 });
+      }
+      const ifc = exactIfc(editor);
+      expect(ifc).toContain("IFCRELVOIDSELEMENT");
+      expect(ifc).toContain("IFCRELFILLSELEMENT");
+      expect(exactIfc(kit)).toBe(ifc);
+      expect(exactIfc(applied)).toBe(ifc);
+      expect(Number(applied.revision)).toBe(Number(start.revision) + 1);
+    });
+  } finally {
+    machine.dispose();
+  }
 }, 120_000);
 
 test("an overwide door is refused without a saved change on the editor, runner or MCP surface", async () => {
@@ -146,17 +150,21 @@ test("an overwide door is refused without a saved change on the editor, runner o
   expect(step.command).toBeNull();
   expect(step.draft.aim).toMatchObject({ ok: false, reason: expect.stringContaining("doesn't fit") });
   const machine = runner();
-  const direct = await runDirect(machine, start, TOO_WIDE);
-  expect(direct).toMatchObject({ ok: false, code: "step_refused", kernel_code: "invalid_value", element_ids: [WALL] });
+  try {
+    const direct = await runDirect(machine, start, TOO_WIDE);
+    expect(direct).toMatchObject({ ok: false, code: "step_refused", kernel_code: "invalid_value", element_ids: [WALL] });
 
-  await withSurface(start, machine, async (client, model) => {
-    const request = { script: { source: TOO_WIDE }, model_id: start.modelId };
-    const preview = await answer(client, "bim_run_script", request);
-    expect(preview).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "invalid_value", element_ids: [WALL], nothing_changed: true });
-    expect(preview).not.toHaveProperty("apply_with");
-    expect(await model.head(start.modelId)).toEqual(start);
-    expect(start.elements[DOOR]).toBeUndefined();
-  });
+    await withSurface(start, machine, async (client, model) => {
+      const request = { script: { source: TOO_WIDE }, model_id: start.modelId };
+      const preview = await answer(client, "bim_run_script", request);
+      expect(preview).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "invalid_value", element_ids: [WALL], nothing_changed: true });
+      expect(preview).not.toHaveProperty("apply_with");
+      expect(await model.head(start.modelId)).toEqual(start);
+      expect(start.elements[DOOR]).toBeUndefined();
+    });
+  } finally {
+    machine.dispose();
+  }
 }, 120_000);
 
 test.each([{ x: 0, offset: 457.2 }, { x: 4876.8, offset: 4419.6 }])("editor placement clamps fractional door widths inside either wall end", ({ x, offset }) => {

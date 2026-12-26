@@ -86,7 +86,7 @@ function revolve(wasm: ManifoldToplevel, scope: Scope, op: RevolveOp, circularSe
     .filter((l) => l.length >= 3)
     .map((l) => l.map((p) => ({ x: Math.max(0, (p[0] - au) * s[0] + (p[1] - av) * s[1]), y: (p[0] - au) * d[0] + (p[1] - av) * d[1] })));
   const cs = section(wasm, scope, contours, stepId);
-  const segments = Math.max(3, Math.round((circularSegments * sweep) / 360));
+  const segments = Math.max(3, Math.round(((op.segments ?? circularSegments) * sweep) / 360));
   // Manifold 4 interprets a numeric quality as a full circle. Preserve the divisions of this arc.
   const solid = scope.keep(cs.revolve(wasm.forDivisions(segments, sweep), sweep));
   const turned = Math.abs(op.startDeg) > EPS ? scope.keep(solid.rotate(0, 0, op.startDeg)) : solid;
@@ -611,13 +611,16 @@ let loading: Promise<SolidEngine> | null = null;
 
 /**
  * Load manifold-3d (browser: fetches the 0.5 MB WASM next to the module; Node:
- * reads it from disk). One module per realm: every caller shares the first
- * load. A failed load is not kept, so the next call tries again.
+ * reads it from disk; `wasmBinary`: uses these bytes and reads nothing, for a
+ * process that may open no file). One module per realm: every caller shares
+ * the first load. A failed load is not kept, so the next call tries again.
  */
-export function loadManifoldEngine(): Promise<SolidEngine> {
+export function loadManifoldEngine(wasmBinary?: Uint8Array): Promise<SolidEngine> {
   loading ??= (async () => {
     const mod = await import("manifold-3d");
-    const wasm = await mod.default();
+    // Emscripten's own option, missing from the package's types. `locateFile` keeps it from working out a path it won't read.
+    const options = wasmBinary ? { wasmBinary, locateFile: () => "manifold.wasm" } : undefined;
+    const wasm = await mod.default(options);
     wasm.setup();
     return createManifoldEngine(wasm);
   })().catch((err: unknown) => {

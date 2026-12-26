@@ -710,7 +710,10 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
+    // The quick estimate has no CO2 in it. It says so instead of leaving the question out.
+    const { ventilation, ...compileOptions } = solveCompileOptions(request);
+    const compiled = compileModelToEpJson(request.model, compileOptions);
+    const warnings = ventilation ? ["The quick estimate does not simulate CO2 or outdoor airflow control. Run EnergyPlus for them.", ...compiled.warnings] : compiled.warnings;
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       engineVersion: this.engineVersion,
@@ -739,7 +742,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
         watchedElementIds: compiled.watchedElementIds,
         spaces: [],
         totals: sumThermalSpaceLoads([], floorAreaBySpace),
-        warnings: compiled.warnings,
+        warnings,
         diagnostics,
         durationMs: Math.max(0, Date.now() - startMs),
         error: `Compiled epJSON failed structural validation (${validation.errors.length} error(s)).`,
@@ -776,7 +779,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       // The hour-by-hour figures stay with the evaluator: a saved run keeps each room's peak.
       spaces: evaluated.spaces.map(({ coolingHours: _hours, ...space }) => space),
       totals: sumThermalSpaceLoads(evaluated.spaces, floorAreaBySpace),
-      warnings: compiled.warnings,
+      warnings,
       diagnostics,
       durationMs: Math.max(0, Date.now() - startMs),
     };

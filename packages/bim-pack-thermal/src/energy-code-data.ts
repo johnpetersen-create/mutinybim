@@ -2,7 +2,7 @@
 
 import { evaluatePerformanceCurve, paramValue, type ParamValue, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
-import { DX_RATING_POINT, coolingCapacityAt, readCoolingCapacityTables, topCoolingStage } from "./epjson/cooling-capacity-table";
+import { DX_RATING_POINT, coolingCapacityAt, readsInWords, readCoolingCapacityTables, topCoolingStage } from "./epjson/cooling-capacity-table";
 import { ECONOMIZER_TYPES, statedEconomizerType, HVAC_HEATING_TYPES, HVAC_RATING_PARAM_DEFS, HVAC_RATING_PARAMS, readHeatingType, type HvacHeatingType, type Sourced } from "./epjson/hvac-product-data";
 import { economizerHighLimit, sectionEconomizer, unitSections, type EconomizerHighLimit } from "./epjson/unit-sections";
 
@@ -215,7 +215,7 @@ function ratedCooling(input: EnergyCodeDataInput, numberOf: (name: string) => So
     const point = { airflowCfm: top.airflowCfm, ...DX_RATING_POINT };
     const reading = coolingCapacityAt(top, point);
     if (!reading.ok) return { kind: "unknown", reason: `the capacity table doesn't reach the rating point (${reading.reason}). State the rated net capacity (cooling_capacity_btuh)` };
-    const from = `${tables.source}, stage ${top.stage} at 80/67 °F entering, 95 °F outdoor`;
+    const from = `${tables.source}, stage ${top.stage} at 80/67 °F entering, 95 °F outdoor${reading.reads ? `, read from ${readsInWords(reading.reads)}` : ""}`;
     if (top.basis === "gross") return { kind: "gross_only", grossBtuh: Math.round(reading.grossTotalBtuh * 10) / 10, from, reason: "the capacity table is gross, before the fan's heat. State the rated net capacity (cooling_capacity_btuh)" };
     // The table's own published net number at this point.
     const fanW = top.fan ? evaluatePerformanceCurve(top.fan, top.airflowCfm) : null;

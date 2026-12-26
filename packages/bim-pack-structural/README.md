@@ -62,7 +62,7 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   the PCI Design Handbook tabulates them and live-load deflection (Table
   24.2.2). The same check is a live calculation sheet block
   (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
-  given, the live load from the gravity load path. Needs licensed review.
+  given, the live load from the gravity load path. A design aid.
 - **A wood beam calc** (`struct.wood_beam`, #2074): a simply supported,
   horizontal, rectangular header, joist, beam or girder in sawn lumber (one or
   more plies) or structural composite lumber, by allowable stress design to
@@ -72,7 +72,7 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   grades or products: the engineer states Fb, Fv, Fc-perp, E and Emin with
   their source, and the calc refuses if one is missing. The same check is a
   live calculation sheet block that reads the span, size and mark from a beam.
-  Needs licensed review.
+  A design aid.
 
 ## Secondary beams framing into girders
 
@@ -172,8 +172,8 @@ Physical against analytical, with 10 in. columns 20 ft apart:
 | parallel, 30 in. to one side | `beam_end_unsupported` warning |
 
 **Settings** (`checks.configureRules`): `connection_tolerance_in` on
-`struct.steel_connectivity` (default 2 in., a modeling default that wants a
-structural engineer's review); `check_steel: true` on `struct.bearing_length`
+`struct.steel_connectivity` (default 2 in., a modeling default, not a code
+limit); `check_steel: true` on `struct.bearing_length`
 measures every steel end as a seat.
 
 **Statements on a beam** (instance or type values):

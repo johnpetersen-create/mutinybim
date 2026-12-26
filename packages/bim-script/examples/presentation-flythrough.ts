@@ -61,6 +61,20 @@ export default defineScript({
       walkProfile: { bands: [units.mm(50), units.mm(450), units.mm(740), units.m(1.1)], maxStep: units.mm(13) },
     });
 
+    // Open one view per person on the same branch, then Walk. You see each other.
+    const partnerWalk = rendering.walkthroughPreset(ctx, {
+      id: "guest-start", roomId: deck, name: "Walkthrough - Deck partner", startOffset: [units.m(-4), units.m(0)], lookDirectionDeg: 0,
+      course: {
+        radius: units.m(0.8),
+        guide: { name: "Deck guide", speedMps: 1.4 },
+        checkpoints: [
+          { label: "West gate", offset: [units.m(-2), units.m(0)] },
+          { label: "Midpoint", offset: [units.m(0), units.m(2)] },
+          { label: "East gate", offset: [units.m(3), units.m(0)] },
+        ],
+      },
+    });
+
     // Five realistic shots. Each is a saved 3D view on its own, too.
     const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
     const homes = rendering.realisticView(ctx, { name: "Shot 2 — Homes above the shops", eye: xyz(40, -90, 45), target: xyz(60, 30, 30), fovDeg: 45, lightingPreset: "afternoon" });
@@ -90,7 +104,7 @@ export default defineScript({
     const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
     ctx.report("Flythrough", {
       id: flythrough,
-      deckWalk,
+      deckWalk, partnerWalk,
       durationSec: saved?.durationSec,
       shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
       unitMix: UNIT_MIX,

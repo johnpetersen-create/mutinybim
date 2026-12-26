@@ -193,7 +193,7 @@ describe("what it refuses and what it says", () => {
   it("says it is an engineer's aid, what it leaves out, and where each value comes from", () => {
     const r = run(BASE);
     const info = r.messages("info").join(" ");
-    expect(info).toMatch(/design aid for a licensed engineer, not a finding that the member meets a code/);
+    expect(info).toMatch(/design aid, not a finding that the member meets a code/);
     for (const left of ["load combinations", "uplift", "posts", "notches", "connections"]) expect(info).toContain(left);
     expect(r.values.filter((v) => v.cite.length === 0)).toEqual([]);
     expect(r.citations.map((c) => c.text)).toEqual(expect.arrayContaining([expect.stringContaining("NDS 2018 3.4.2"), "Stated design values: sample numbers for a test"]));

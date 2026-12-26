@@ -15,8 +15,8 @@
  *
  * Every rate is a default with its citation: give `sewerRates`, `meterSchedule`
  * or `peakFactor` to use the serving utility's own, which govern. The table on
- * the sheet is marked PRELIMINARY, FOR COORDINATION ONLY: a licensed engineer
- * reviews it before it goes to a utility.
+ * the sheet is marked PRELIMINARY, FOR COORDINATION ONLY: check it
+ * before it goes to a utility.
  *
  * The templates' fixture units are illustrative: use the firm's adopted
  * private-use values (the code's table, IPC Table E103.3(2), is not in the
@@ -60,7 +60,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.label("Utility demand summary for a service-availability letter");
-    ctx.note({ publicNote: "Preliminary water and sewer demand for the utility's service-availability letter, for coordination; a licensed engineer reviews it before it is sent." });
+    ctx.note({ publicNote: "Preliminary water and sewer demand for the utility's service-availability letter, for coordination; check it before it is sent." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
     building.loadTemplate(ctx, unitTemplate("P801-1BR", "P-801 One bedroom", 1));

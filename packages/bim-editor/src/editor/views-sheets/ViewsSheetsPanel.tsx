@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState } from 'react'
-import { ArrowUpDown, Box, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
+import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
 import { canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -109,6 +109,7 @@ const GROUPS: ReadonlyArray<{ type: ViewElement['viewType']; title: string }> = 
   { type: 'three_d', title: '3D views' },
   { type: 'detail', title: 'Detail views' },
   { type: 'schedule', title: 'Schedules' },
+  { type: 'chart', title: 'Charts' },
 ]
 
 /** The New menu, shared by the toolbar and the list's header. */
@@ -720,7 +721,7 @@ function OpenRow({ icon: Icon, label, description, active, onOpen, testId }: { i
 
 const VIEW_ICONS: Record<ViewElement['viewType'], LucideIcon> = {
   floor_plan: Layers, ceiling_plan: SquareDashed, section: Scissors, elevation: Compass,
-  profile: PenLine, three_d: Box, detail: PenLine, schedule: TableProperties,
+  profile: PenLine, three_d: Box, detail: PenLine, schedule: TableProperties, chart: ChartColumn,
 }
 
 function ViewRow({
@@ -754,7 +755,7 @@ function ViewRow({
   const [renaming, setRenaming] = useState(false)
   const [draftName, setDraftName] = useState(view.name)
   const draggable = canEdit && onSheet === null && !renaming
-  const viewTypeLabel = view.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[view.viewType]
+  const viewTypeLabel = VIEW_TYPE_LABEL[view.viewType]
   const levelSuffix = viewRowLevelSuffix(view.name, levelName, groupedByLevel)
   const boundElementSuffix = boundElementName?.trim() || null
   const metaParts = [boundElementSuffix, levelSuffix].filter((part): part is string => Boolean(part))

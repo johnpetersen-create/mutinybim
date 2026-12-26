@@ -51,6 +51,20 @@ import type { SceneLightingPreset, ScenePresetConfig } from "./scene-lighting";
 const SKY_DOME_RADIUS = 1600;
 
 /**
+ * Ambient occlusion that reads the depth the picture was just drawn with, and
+ * works out which way each surface faces from it. three.js's own pass draws the
+ * whole scene a second time for that.
+ */
+export class DepthGTAOPass extends GTAOPass {
+  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean): void {
+    // The composer swaps its two targets, so the scene's depth is in whichever one it hands over.
+    const depth = readBuffer.depthTexture;
+    for (const { uniforms } of [this.gtaoMaterial, this.pdMaterial]) if (uniforms.tDepth) uniforms.tDepth.value = depth;
+    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+  }
+}
+
+/**
  * Three.js `Sky` outputs raw Preetham HDR radiance (~10–80 near the horizon and
  * sun), which overexposes both an EffectComposer HalfFloat buffer and any PMREM
  * baked with `NoToneMapping`. Compressing `texColor` with a photographic soft
@@ -64,8 +78,10 @@ function calibrateSkyRadiance(sky: Sky, radianceScale: number): void {
     const scale = radianceScale.toFixed(4);
     mat.fragmentShader = mat.fragmentShader.replace(
       marker,
-      `texColor *= ${scale};\n\t\t\ttexColor = texColor / ( vec3( 1.0 ) + texColor * 0.45 );\n\t\t\t${marker}`,
+      `texColor *= ${scale} * daylight;\n\t\t\ttexColor = texColor / ( vec3( 1.0 ) + texColor * 0.45 );\n\t\t\t${marker}`,
     );
+    mat.uniforms.daylight = { value: 1 };
+    mat.fragmentShader = `uniform float daylight;\n${mat.fragmentShader}`;
     mat.needsUpdate = true;
   }
 }
@@ -220,8 +236,6 @@ function quantizeDeg(deg: number, step: number): number {
 export class PhysicalSkyController {
   private sky: Sky | null = null;
   private attachedScene: THREE.Scene | null = null;
-  private userVisible = true;
-  private lastPresetVisible = true;
   private readonly sunVec = new THREE.Vector3();
   private readonly envSunVec = new THREE.Vector3();
   /** Baked environments by sky key, least recently used first. */
@@ -419,15 +433,19 @@ export class PhysicalSkyController {
 
     const useHdri = style.environment === "hdri" && Boolean(style.environmentMapUri && isSafeHdriUri(style.environmentMapUri));
     // Never leave the Preetham sky dome drawn over an explicit HDRI preset/custom environment.
-    const showSkyDome = !useHdri && params.visible && !(style.environmentAsBackground === true);
-    this.lastPresetVisible = showSkyDome;
-    sky.visible = this.userVisible && showSkyDome;
+    // In fog there is no sky to see, only fog.
+    const asBackground = style.environmentAsBackground === true && !config.fog;
+    const backgroundHex = config.fog?.colorHex ?? config.backgroundHex;
+    const daylight = config.daylight ?? 1;
+    setSkyUniform(sky, "daylight", daylight);
+    const showSkyDome = !useHdri && params.visible && !config.fog && !(style.environmentAsBackground === true);
+    sky.visible = showSkyDome;
 
     if (useHdri && style.environmentMapUri) {
       if (!this.hdriLoader) this.hdriLoader = new HdriEnvironmentLoader();
-      const intensity = style.environmentIntensity ?? Math.min(config.envIntensity * 0.85, 0.75);
-      if (style.environmentAsBackground !== true) {
-        scene.background = new THREE.Color(config.backgroundHex);
+      const intensity = (style.environmentIntensity ?? Math.min((config.envIntensity / (daylight || 1)) * 0.85, 0.75)) * daylight;
+      if (!asBackground) {
+        scene.background = new THREE.Color(backgroundHex);
       }
       void this.hdriLoader
         .apply({
@@ -436,7 +454,7 @@ export class PhysicalSkyController {
           uri: style.environmentMapUri,
           intensity,
           rotationDeg: style.environmentRotationDeg ?? 0,
-          asBackground: style.environmentAsBackground === true,
+          asBackground,
         })
         .then(() => {
           if (!this.disposed) onHdriApplied?.();
@@ -448,34 +466,33 @@ export class PhysicalSkyController {
     if (style.environment === "none") {
       scene.environment = null;
       if (!(scene.background instanceof THREE.Color)) {
-        scene.background = new THREE.Color(config.backgroundHex);
+        scene.background = new THREE.Color(backgroundHex);
       }
     } else if (envTexture) {
       scene.environment = envTexture;
       // Keep physical sky IBL balanced with direct sun + hemisphere fill so white walls retain shadow depth.
+      // `envIntensity` has the darkness in it already; the caps are for full daylight.
       scene.environmentIntensity =
-        style.environmentIntensity ??
-        (style.environment === "room" ? config.envIntensity : Math.min(config.envIntensity * 0.72, 0.52));
+        style.environmentIntensity !== undefined
+          ? style.environmentIntensity * daylight
+          : style.environment === "room" ? config.envIntensity : Math.min(config.envIntensity * 0.72, 0.52 * daylight);
       if (scene.environmentRotation && typeof scene.environmentRotation.y === "number") {
         scene.environmentRotation.y = ((style.environmentRotationDeg ?? 0) * Math.PI) / 180;
       }
-      if (style.environmentAsBackground === true) {
+      if (asBackground) {
         scene.background = envTexture;
         if (scene.backgroundRotation && typeof scene.backgroundRotation.y === "number") {
           scene.backgroundRotation.y = ((style.environmentRotationDeg ?? 0) * Math.PI) / 180;
         }
       } else if (!(scene.background instanceof THREE.Color)) {
-        scene.background = new THREE.Color(config.backgroundHex);
+        scene.background = new THREE.Color(backgroundHex);
       }
     }
   }
 
-  /** Show or hide the physical sky dome (still respects night/blackout dimming on sync). */
-  setVisible(visible: boolean): void {
-    this.userVisible = visible;
-    if (this.sky) {
-      this.sky.visible = this.userVisible && this.lastPresetVisible;
-    }
+  /** Hide the sky dome while another style is drawn. The next `sync` shows it again. */
+  hide(): void {
+    if (this.sky) this.sky.visible = false;
   }
 
   /** Dispose the sky mesh, all cached PMREM render targets, and the PMREM generator. */
@@ -578,6 +595,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
 
     if (!this.composer) {
       try {
+        const depthTexture = new THREE.DepthTexture(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
         const target = new THREE.WebGLRenderTarget(
           Math.max(1, Math.floor(w * pr)),
           Math.max(1, Math.floor(h * pr)),
@@ -586,6 +604,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
             minFilter: THREE.LinearFilter,
             magFilter: THREE.LinearFilter,
             depthBuffer: true,
+            depthTexture,
             stencilBuffer: false,
           },
         );
@@ -596,7 +615,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
 
         let gtaoPass: GTAOPass | null = null;
         try {
-          gtaoPass = new GTAOPass(frame.scene, frame.camera, Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+          gtaoPass = new DepthGTAOPass(frame.scene, frame.camera, Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { depthTexture });
           gtaoPass.output = GTAOPass.OUTPUT.Default;
           const samples = frame.quality === "high" ? 16 : 12;
           gtaoPass.updateGtaoMaterial({

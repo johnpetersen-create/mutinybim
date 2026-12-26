@@ -29,6 +29,7 @@ import {
   type PDFFont,
 } from "pdf-lib";
 import {
+  baselineDropMm,
   PDF_URI_LIMIT,
   MARKUP_LABEL_COLOR,
   MARKUP_LABEL_FRAME_MM,
@@ -503,8 +504,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       const safeHref = p.href ? resolveScheduleHref(p.href, print.resolveDocumentUrl) : null;
       const capPt = p.size * MM_TO_PT;
       const descPt = capPt * 0.24;
-      // Match SVG vAlign="middle": shift baseline down by 0.35 * cap height so centered inline codes align identically in PDF and SVG.
-      const vShiftMm = p.vAlign === "middle" ? p.size * 0.35 : 0;
+      const vShiftMm = baselineDropMm(p);
       const ox = x(p.at.x);
       const oy = y(p.at.y);
       const baselineOy = y(p.at.y + vShiftMm);

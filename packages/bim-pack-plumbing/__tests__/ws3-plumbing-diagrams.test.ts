@@ -754,6 +754,10 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
     expect(datumWords.some((w) => w.includes("LEVEL 1") && w.includes("0'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 3") && w.includes("24'-0\""))).toBe(true);
+    // Each at its own elevation, to 1/16 in.: a level 3/8 in. up printed as 12'-0" before.
+    const raised = Object.fromEntries(Object.entries(s.head.elements).map(([id, el]) => [id, el.kind === "level" && el.name === "Level 2" ? { ...el, elevationMm: el.elevationMm + 0.375 * 25.4 } : el]));
+    const raisedWords = evalTexts(evaluateDiagram(raised, makeIsoView("v-iso-raised", { azimuth: "se", showFloorDatums: true }), "imperial")!);
+    expect(raisedWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0 3/8\""))).toBe(true);
     // Floor datum lines are light dashed lines ordered strictly upward (L3 > L2 > L1)
     const datumLines = datumEv.items.filter(
       (i) => i.shape === "line" && i.lineStyle?.weight === "thin" && i.lineStyle?.pattern === "dashed" && Math.abs(i.points[0]!.y - i.points[1]!.y) < 0.05,

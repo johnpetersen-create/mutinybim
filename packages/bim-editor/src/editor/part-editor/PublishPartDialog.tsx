@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Library } from 'lucide-react'
-import type { PartTypeDefinition } from '@permitzip/bim-kernel'
+import { partWithoutPictures, picturesLeftWords, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
@@ -112,6 +112,7 @@ export function PublishPartDialog({ open, onOpenChange, definition, baseRevision
           <DialogTitle>Publish {partName}</DialogTitle>
           <DialogDescription>
             {stage.kind === 'checking' ? 'Checking the firm library…' : stage.kind === 'unconfirmed' ? 'Your original edit and its publish ID are ready to retry.' : current === null ? 'Close this dialog to return to your part.' : current === 0 ? `Publish ${sizesText} as the first revision in the firm library.` : `The library has revision ${current}. Publish ${sizesText} as revision ${current + 1}. Projects using this part can review the update.`}
+            {current !== null && picturesLeftWords(partWithoutPictures(definition).pictures)}
           </DialogDescription>
         </DialogHeader>
         {(stage.kind === 'failed' || stage.kind === 'unconfirmed') && (

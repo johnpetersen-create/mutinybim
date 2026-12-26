@@ -66,7 +66,7 @@ export const GIVEN_LOAD_BASIS: Citation = {
 
 /** Said on every run: these calcs are checks, never a stamped design. */
 export const LICENSED_REVIEW_NOTICE =
-  "A licensed engineer has not reviewed this concrete design check. Do not use it for a permit or for construction until one has.";
+  "A design aid, not a finding that the member meets a code. Check the loads, the inputs, the clauses and every result before relying on it.";
 
 /** ASTM A615 / A706 deformed bars: nominal diameter (in) and area (in²). */
 export const REBAR: Readonly<Record<string, { readonly db: number; readonly area: number }>> = {

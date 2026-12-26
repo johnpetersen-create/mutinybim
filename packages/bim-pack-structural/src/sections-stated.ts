@@ -142,6 +142,18 @@ export function encodeSectionDefinition(def: WideFlangeDefinition): string {
   });
 }
 
+/** The stored definition with its dimensions alone, for someone who may see the shape and not which book it came from. */
+export function sectionWithoutSource(text: string): string | null {
+  try {
+    const json: unknown = JSON.parse(text);
+    // Only the fields named here, where the stored one keeps a newer version's.
+    const read = z.object(storedDefinition.shape).safeParse(json);
+    return read.success ? JSON.stringify({ ...read.data, source: "Guest" }) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What a stored definition is: the section, or why it can't be used. */
 export type SectionDefinitionReading = { readonly section: StatedWideFlangeSection } | { readonly problem: string };
 

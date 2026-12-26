@@ -10,7 +10,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  buildViewPickIndex, buildViewScene, DEFAULT_SETTINGS, DISCIPLINE_POINT, explainPlanVisibility, pickAt, visibleViewLevelElements,
+  buildViewPickIndex, buildViewScene, DEFAULT_SETTINGS, DISCIPLINE_POINT, explainPlanVisibility, pickAt, planReferenceViews, visibleViewLevelElements,
   type ModelState, type PartTypeDefinition, type Primitive, type ViewElement,
 } from "@permitzip/bim-kernel";
 import { contribute, installedFirstPartyPacks, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -204,11 +204,18 @@ describe("framing above a floor plan's cut", () => {
     const finding = report.findings.find((f) => f.code === "overhead_framing_left_out");
     expect(finding).toMatchObject({ severity: "setting" });
     expect(finding?.message).toMatch(/^1 framing member stands wholly above this plan's 4'-0" cut/);
-    expect(finding?.fix).toContain('set showReferenceDisciplines to ["electrical","structure"]');
-    // Doing what it says works, and the finding goes.
-    const back = run([set({ showReferenceDisciplines: ["electrical", "structure"] })], low);
+    expect(finding?.fix).toContain('set showReferenceDisciplines to ["all"]');
+    // Doing what it says works, the finding goes, and the plan keeps the section marks it had.
+    const cut = { type: "create_view", viewId: "sec", name: "Building section", viewType: "section", props: { section: { start: { x: 0, y: 1000 }, end: { x: 9000, y: 1000 }, direction: 1, depthMm: 5000 } } } as const;
+    const marks = (x: ModelState) => planReferenceViews(x, x.elements["plan"] as ViewElement).map((v) => v.id);
+    const back = run([cut, set({ showReferenceDisciplines: ["all"] })], low);
     expect(listed(back)).toBe(true);
+    expect(marks(back)).toEqual(marks(run([cut], low)));
+    expect(marks(back)).toEqual(["sec"]);
     expect(explainPlanVisibility(back, "plan")!.findings.map((f) => f.code)).not.toContain("overhead_framing_left_out");
+    // A plan with a list of its own keeps it and adds what is missing.
+    const own = explainPlanVisibility(run([set({ showReferenceDisciplines: ["architecture"] })], low), "plan")!;
+    expect(own.findings.find((f) => f.code === "overhead_framing_left_out")?.fix).toContain('set showReferenceDisciplines to ["architecture","structure"]');
   });
 
   it("counts in the report only the framing the setting would bring back", () => {
@@ -219,6 +226,16 @@ describe("framing above a floor plan's cut", () => {
       { type: "set_element_placement", elementId: "far", placement: { kind: "line", levelId: "L1", start: { x: 90000, y: 0 }, end: { x: 99000, y: 0 }, startOffsetMm: 10 * FT, endOffsetMm: 10 * FT, lateral: "center", vertical: "bottom" } },
     ]);
     expect(explainPlanVisibility(m, "plan")!.findings.find((f) => f.code === "overhead_framing_left_out")?.message).toMatch(/^1 framing member stands /);
+  });
+
+  it("does not offer to restore framing above the plan's top by listing its discipline", () => {
+    const m = run([...LEVELS, ...beam(10), plan({ cutHeightMm: 4 * FT, viewTopMm: 8 * FT })]);
+    const report = explainPlanVisibility(m, "plan");
+    expect(report?.elements.find((e) => e.id === "m")).toMatchObject({ drawn: false, reason: "outside the view range" });
+    expect(report?.findings.map((f) => f.code)).not.toContain("overhead_framing_left_out");
+    const withStructure = run([set({ showReferenceDisciplines: ["electrical", "structure"] })], m);
+    expect(listed(withStructure)).toBe(false);
+    expect(listed(run([set({ viewTopMm: 12 * FT })], withStructure))).toBe(true);
   });
 
   it("prints no automatic mark for a hidden framing part", () => {

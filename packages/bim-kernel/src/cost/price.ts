@@ -3,8 +3,9 @@ import { resolveClassification } from "../classification/resolve";
 import { activePackSet, modelPackSet, withPackSet } from "../packs/scope";
 import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
 import { measureClassOf, measureElement } from "../qto/measure";
-import { takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
+import { takeoffElementLines, takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { CostBasis, CostBasisLevel, CostParty, CostProvenance, CostRate, CostRateBreakdown, Money } from "../qto/types";
+import { activeClassRegistry } from "../registry";
 import { elementValues } from "../store";
 import type { BimElement, ModelState } from "../types";
 import { costSourceFor, type ReaderCostSources, type ReaderParty } from "./sources";
@@ -76,6 +77,25 @@ export interface UnpricedLine {
   readonly stageId?: string | null;
   readonly typeId?: string | null;
   readonly elementCount?: number;
+  /** Set when the elements were left out because the source rates them in more than one code system: their codes in the other systems. */
+  readonly alsoCoded?: readonly { readonly system: string; readonly code: string }[];
+  /** The elements themselves, when `alsoCoded` is set. */
+  readonly elementIds?: readonly string[];
+}
+
+/**
+ * Elements one code (or class or type) priced by more than one measure, such
+ * as pipe charged by length and again by count. All of it is in the total,
+ * because some price lists mean it; this names it so a person can check.
+ */
+export interface PricedTwice {
+  readonly system: string;
+  readonly code: string;
+  readonly classId: string | null;
+  /** The `qto.*` measures that each priced these elements. */
+  readonly measures: readonly string[];
+  readonly elementIds: readonly string[];
+  readonly message: string;
 }
 
 export interface DerivedTotalProvenance extends CostProvenance {
@@ -114,6 +134,8 @@ export interface PricedTakeoff {
    * Present only when there is one. The amounts still use the unit rate; this says the breakdown shown beside them is off.
    */
   readonly breakdownGaps?: readonly RateBreakdownGap[];
+  /** Elements priced by more than one measure of one code. Present only when there is one. */
+  readonly pricedTwice?: readonly PricedTwice[];
   readonly totalProvenance: DerivedTotalProvenance;
 }
 
@@ -332,6 +354,12 @@ function unpricedReasonForGroup(
   return `No rate for ${target} in this book fits ${elemPhrase}`;
 }
 
+/** Rooms and spaces are areas to read, not work a code list leaves out. A list that rates them by class still prices them. */
+function isSpaceLine(line: TakeoffTotal): boolean {
+  const entity = line.classId ? activeClassRegistry().getClass(line.classId)?.ifc?.entity : undefined;
+  return entity === "IfcSpace" || line.group.key === "kind:room" || line.group.key === "kind:space";
+}
+
 function nativeGroupBucketKey(line: TakeoffTotal): string {
   return `${line.group.key}\u0000${line.stageId ?? ""}\u0000${line.typeId ?? ""}\u0000${line.sizeGroup ?? ""}\u0000${line.systemId ?? ""}`;
 }
@@ -405,6 +433,138 @@ function unclassifiedTotalsExcluding(
   return [...totals.values()];
 }
 
+interface AcrossSystems {
+  /** Per system: what to take off each takeoff line, by key. */
+  readonly remove: ReadonlyMap<string, ReadonlyMap<string, { readonly value: number; readonly elementCount: number }>>;
+  readonly conflicts: readonly UnpricedLine[];
+  /** Elements left out because two systems rate them. */
+  readonly conflictIds: ReadonlySet<string>;
+  /** `system, code, stage` of elements priced through their code in another system. */
+  readonly pricedElsewhere: ReadonlySet<string>;
+}
+
+const ONE_SYSTEM: AcrossSystems = { remove: new Map(), conflicts: [], conflictIds: new Set(), pricedElsewhere: new Set() };
+
+function codeAndStage(system: string, code: string, stageId: string | null): string {
+  return `${system}\u0000${code}\u0000${stageId ?? ""}`;
+}
+
+/**
+ * Elements coded in more than one of the source's systems. One that a rate
+ * reaches through two systems is a conflict: it is priced in neither, and
+ * named. One that a rate reaches through a single system is priced there, and
+ * its codes in the other systems are not missing a price.
+ */
+function resolveAcrossSystems(
+  elements: Readonly<Record<string, BimElement>>,
+  totalsBySystem: ReadonlyMap<string, readonly TakeoffTotal[]>,
+  hasRate: (line: TakeoffTotal) => boolean,
+  linesFor: (id: string, system: string) => ReturnType<typeof takeoffElementLines>,
+): AcrossSystems {
+  if (totalsBySystem.size < 2) return ONE_SYSTEM;
+  const ratedKeys = new Map([...totalsBySystem].map(([system, totals]) => [system, new Set(totals.filter(hasRate).map((l) => l.key))] as const));
+  const remove = new Map([...totalsBySystem.keys()].map((system) => [system, new Map<string, { value: number; elementCount: number }>()] as const));
+  const pricedElsewhere = new Set<string>();
+  const conflictIds = new Set<string>();
+  const conflicts = new Map<string, { readonly codes: readonly { readonly system: string; readonly code: string }[]; readonly stageId: string | null; readonly ids: string[] }>();
+  for (const el of elementValues(elements)) {
+    const codes = resolveClassification(elements, el)
+      .filter((c) => totalsBySystem.has(c.system))
+      .map(({ system, code }) => ({ system, code, lines: linesFor(el.id, system) }))
+      .filter((c) => c.lines.length > 0);
+    if (codes.length < 2) continue;
+    const rated = codes.filter((c) => c.lines.some((l) => ratedKeys.get(c.system)?.has(l.key)));
+    if (rated.length === 0) continue;
+    const stageId = constructionStageIdOf(el);
+    for (const c of codes) {
+      if (rated.length === 1 && c === rated[0]) continue;
+      const from = remove.get(c.system);
+      if (!from) continue;
+      for (const line of c.lines) {
+        const prior = from.get(line.key);
+        from.set(line.key, { value: (prior?.value ?? 0) + line.value, elementCount: (prior?.elementCount ?? 0) + 1 });
+      }
+      if (rated.length === 1) pricedElsewhere.add(codeAndStage(c.system, c.code, stageId));
+    }
+    if (rated.length === 1) continue;
+    conflictIds.add(el.id);
+    const named = rated.map(({ system, code }) => ({ system, code })).sort((a, b) => a.system.localeCompare(b.system));
+    const key = [...named.map((c) => `${c.system}:${c.code}`), stageId ?? ""].join("\u0000");
+    const seen = conflicts.get(key);
+    if (seen) seen.ids.push(el.id);
+    else conflicts.set(key, { codes: named, stageId, ids: [el.id] });
+  }
+  return {
+    remove,
+    conflictIds,
+    pricedElsewhere,
+    conflicts: [...conflicts].map(([key, { codes, stageId, ids }]): UnpricedLine => ({
+      takeoffKey: `conflict\u0000${key}`,
+      groupLabel: codes.map((c) => c.code).join(" / "),
+      measure: "qto.count",
+      reason: `Coded ${codes.map((c) => `${c.code} in ${c.system}`).join(" and ")}, and this price list rates ${codes.length === 2 ? "both" : "all of them"}. Left out of the total so ${ids.length === 1 ? "it isn't" : "they aren't"} priced twice; keep one code or one rate`,
+      ...codes[0],
+      stageId,
+      elementCount: ids.length,
+      alsoCoded: codes.slice(1),
+      elementIds: ids.sort(),
+    })),
+  };
+}
+
+function withoutElements(totals: readonly TakeoffTotal[], remove: ReadonlyMap<string, { readonly value: number; readonly elementCount: number }> | undefined): readonly TakeoffTotal[] {
+  if (!remove || remove.size === 0) return totals;
+  return totals.flatMap((line) => {
+    const out = remove.get(line.key);
+    if (!out) return [line];
+    const elementCount = line.elementCount - out.elementCount;
+    return elementCount > 0 ? [{ ...line, value: line.value - out.value, elementCount }] : [];
+  });
+}
+
+/** Elements that more than one priced line of one code or native group counts. `priced`: by the system the lines are grouped in ("" for none), the priced lines by key. */
+function findPricedTwice(
+  elements: Readonly<Record<string, BimElement>>,
+  priced: ReadonlyMap<string, ReadonlyMap<string, { readonly system: string; readonly code: string; readonly measure: string }>>,
+  skip: ReadonlySet<string>,
+  linesFor: (id: string, system: string) => ReturnType<typeof takeoffElementLines>,
+): readonly PricedTwice[] {
+  const found = new Map<string, { readonly system: string; readonly code: string; readonly classId: string | null; readonly measures: readonly string[]; readonly ids: string[] }>();
+  for (const [system, byKey] of priced) {
+    const measuresOf = new Map<string, Set<string>>();
+    for (const l of byKey.values()) {
+      const k = `${l.system}\u0000${l.code}`;
+      measuresOf.set(k, (measuresOf.get(k) ?? new Set<string>()).add(l.measure));
+    }
+    // Walk the elements only when some code was priced by two measures at all.
+    if (![...measuresOf.values()].some((m) => m.size > 1)) continue;
+    for (const el of elementValues(elements)) {
+      if (skip.has(el.id)) continue;
+      const own = linesFor(el.id, system);
+      const hits = own.flatMap((l) => byKey.get(l.key) ?? []);
+      const first = hits[0];
+      if (!first || hits.length < 2) continue;
+      const classId = own[0]?.classId ?? null;
+      const measures = hits.map((h) => h.measure).sort();
+      const key = [first.system, first.code, classId ?? "", ...measures].join("\u0000");
+      const seen = found.get(key);
+      if (seen) seen.ids.push(el.id);
+      else found.set(key, { system: first.system, code: first.code, classId, measures, ids: [el.id] });
+    }
+  }
+  return [...found.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, { ids, ...f }]) => {
+      const label = f.classId === null ? undefined : activeClassRegistry().getClass(f.classId)?.label;
+      const what = `${ids.length} element${ids.length === 1 ? "" : "s"}${label ? ` (${label})` : ""}`;
+      return {
+        ...f,
+        elementIds: ids.sort(),
+        message: `${f.code}: ${what} ${ids.length === 1 ? "is" : "are"} priced by ${f.measures.map(readableMeasure).join(" and by ")}, and the total adds them. If that isn't meant, limit one of the rates to a class, type or size.`,
+      };
+    });
+}
+
 /** Price the model's takeoff with source `sourceId`, as `reader` (who must be allowed to read it). */
 export function priceTakeoff(model: ModelState, sourceId: string, reader: ReaderParty, options: PriceTakeoffOptions = {}): PricedTakeoff {
   return evaluatePriceTakeoff(model, sourceId, reader, options).priced;
@@ -417,7 +577,7 @@ export function evaluatePriceTakeoff(
   reader: ReaderParty,
   options: PriceTakeoffOptions,
   takeoffBySystem?: Map<string, readonly TakeoffTotal[]>,
-): { readonly priced: PricedTakeoff; readonly systems: ReadonlySet<string>; readonly usesNativeScope: boolean } {
+): { readonly priced: PricedTakeoff; readonly systems: ReadonlySet<string>; readonly usesNativeScope: boolean; readonly pricedElsewhere: ReadonlySet<string> } {
   return withPackSet(modelPackSet(model.modelId), () => {
     const set = activePackSet();
     const source = costSourceFor(set, sourceId, reader, options.sources ?? []);
@@ -429,6 +589,7 @@ export function evaluatePriceTakeoff(
     const selectorByMeasure = new Map<string, CostRate[]>();
     const systems = new Set<string>();
     const ratedCodes = new Set<string>();
+    const classCodes = new Map<string, Set<string>>();
     for (const r of rates) {
       if (r.unitRate.currency !== source.currency) {
         throw new Error(`Price list ${source.id} is in ${source.currency} but a rate for ${rateTargetLabel(r)} is in ${r.unitRate.currency}. Fix the rate in the list.`);
@@ -437,6 +598,10 @@ export function evaluatePriceTakeoff(
         systems.add(r.classification.system);
         const codeKey = `${r.classification.system}\u0000${r.classification.code}`;
         ratedCodes.add(codeKey);
+        if (r.classId !== undefined) {
+          const { system, code } = r.classification;
+          classCodes.set(system, (classCodes.get(system) ?? new Set<string>()).add(code));
+        }
         const byCode = ratesByCode.get(codeKey);
         if (byCode) byCode.push(r);
         else ratesByCode.set(codeKey, [r]);
@@ -472,6 +637,17 @@ export function evaluatePriceTakeoff(
     let total = zeroMoney(source.currency);
     let classifiedGroupsSeen = 0;
     const systemTotalsCache = new Map<string, readonly TakeoffTotal[]>();
+    /** Priced lines by the system they are grouped in ("" for none), then by key. */
+    const pricedKeys = new Map<string, Map<string, { system: string; code: string; measure: string }>>();
+    const notePriced = (groupedIn: string, line: TakeoffTotal, identity: { readonly system: string; readonly code: string }) => {
+      let keys = pricedKeys.get(groupedIn);
+      if (!keys) pricedKeys.set(groupedIn, (keys = new Map<string, { system: string; code: string; measure: string }>()));
+      keys.set(line.key, { ...identity, measure: line.measure.key });
+    };
+    const classifiedRatesFor = (line: TakeoffTotal): readonly CostRate[] => {
+      const c = line.group.classification;
+      return c ? (byKey.get(`${c.system}\u0000${c.code}\u0000${line.measure.key}`) ?? []).filter((r) => classificationRateMatches(r, line)) : [];
+    };
 
     const applyLineRate = (
       line: TakeoffTotal,
@@ -545,12 +721,23 @@ export function evaluatePriceTakeoff(
         totals = takeoffTotals(model.elements, { system });
         takeoffBySystem?.set(system, totals);
       }
+      const splitByClass = classCodes.get(system);
+      if (splitByClass) totals = takeoffTotals(model.elements, { system, splitByClass });
       systemTotalsCache.set(system, totals);
+      classifiedGroupsSeen += totals.filter((l) => l.group.classification).length;
+    }
+    const linesFor = (id: string, system: string) => {
+      const splitByClass = classCodes.get(system);
+      return takeoffElementLines(model.elements, id, system === "" ? {} : splitByClass ? { system, splitByClass } : { system });
+    };
+    const across = resolveAcrossSystems(model.elements, systemTotalsCache, (line) => classifiedRatesFor(line).length > 0, linesFor);
+    unpriced.push(...across.conflicts);
+
+    for (const [system, all] of systemTotalsCache) {
       const ratedGroups = new Map<string, TakeoffTotal[]>();
-      for (const line of totals) {
+      for (const line of withoutElements(all, across.remove.get(system))) {
         const c = line.group.classification;
         if (!c) continue;
-        classifiedGroupsSeen += 1;
         const codeKey = `${c.system}\u0000${c.code}`;
         if (!ratedCodes.has(codeKey)) {
           const k = `${c.system}\u0000${c.code}\u0000${line.stageId ?? ""}`;
@@ -560,7 +747,8 @@ export function evaluatePriceTakeoff(
           else if (line.elementCount > seen.elementCount) seen.elementCount = line.elementCount;
           continue;
         }
-        const groupKey = `${codeKey}\u0000${line.stageId ?? ""}\u0000${line.typeId ?? ""}\u0000${line.sizeGroup ?? ""}\u0000${line.systemId ?? ""}`;
+        const classKey = classCodes.get(system)?.has(c.code) ? line.classId ?? "" : "";
+        const groupKey = `${codeKey}\u0000${line.stageId ?? ""}\u0000${line.typeId ?? ""}\u0000${line.sizeGroup ?? ""}\u0000${line.systemId ?? ""}\u0000${classKey}`;
         const bucket = ratedGroups.get(groupKey);
         if (bucket) bucket.push(line);
         else ratedGroups.set(groupKey, [line]);
@@ -571,12 +759,15 @@ export function evaluatePriceTakeoff(
         let reportedUnitError = false;
         for (const line of group) {
           const c = line.group.classification!;
-          const candidates = (byKey.get(`${c.system}\u0000${c.code}\u0000${line.measure.key}`) ?? []).filter((r) => classificationRateMatches(r, line));
+          const candidates = classifiedRatesFor(line);
           if (candidates.length === 0) continue;
           const rate = candidates.reduce((best, r) => (specificity(r) > specificity(best) ? r : best));
-          const outcome = applyLineRate(line, rate, { system: c.system, code: c.code });
-          if (outcome === "priced") pricedInGroup += 1;
-          else reportedUnitError = true;
+          const identity = { system: c.system, code: c.code };
+          const outcome = applyLineRate(line, rate, identity);
+          if (outcome === "priced") {
+            pricedInGroup += 1;
+            notePriced(system, line, identity);
+          } else reportedUnitError = true;
         }
         if (pricedInGroup === 0 && !reportedUnitError) {
           const rep = group.find((l) => l.measure.key === "qto.count") ?? group[0]!;
@@ -599,18 +790,18 @@ export function evaluatePriceTakeoff(
       }
     }
 
-    const usesNativeScope = selectorRates.length > 0;
-    if (usesNativeScope) {
-      let nativeTotals: readonly TakeoffTotal[];
-      if (systems.size === 0) {
-        nativeTotals = takeoffTotals(model.elements);
-      } else if (systems.size === 1) {
-        const onlySystem = [...systems][0]!;
-        nativeTotals = (systemTotalsCache.get(onlySystem) ?? []).filter((l) => !l.group.classification);
-      } else {
-        nativeTotals = unclassifiedTotalsExcluding(model.elements, systems);
-      }
+    /** What no rated code system covers, by type, class or kind. */
+    const uncodedTotals = (): readonly TakeoffTotal[] => {
+      if (systems.size === 0) return takeoffTotals(model.elements);
+      if (systems.size > 1) return unclassifiedTotalsExcluding(model.elements, systems);
+      const [onlySystem] = systems;
+      return (systemTotalsCache.get(onlySystem!) ?? []).filter((l) => !l.group.classification);
+    };
 
+    const usesNativeScope = selectorRates.length > 0;
+    const onlySystemRated = systems.size === 1 ? [...systems].join("") : "";
+    if (usesNativeScope) {
+      const nativeTotals = uncodedTotals();
       const nativeGroups = new Map<string, TakeoffTotal[]>();
       for (const line of nativeTotals) {
         const gk = nativeGroupBucketKey(line);
@@ -626,9 +817,12 @@ export function evaluatePriceTakeoff(
           const candidates = (selectorByMeasure.get(line.measure.key) ?? []).filter((r) => selectorRateMatches(r, line));
           if (candidates.length === 0) continue;
           const rate = candidates.reduce((best, r) => (specificity(r) > specificity(best) ? r : best));
-          const outcome = applyLineRate(line, rate, nativeLineIdentity(line));
-          if (outcome === "priced") pricedInGroup += 1;
-          else reportedUnitError = true;
+          const identity = nativeLineIdentity(line);
+          const outcome = applyLineRate(line, rate, identity);
+          if (outcome === "priced") {
+            pricedInGroup += 1;
+            notePriced(onlySystemRated, line, identity);
+          } else reportedUnitError = true;
         }
         if (pricedInGroup === 0 && !reportedUnitError) {
           const rep = group.find((l) => l.measure.key === "qto.count") ?? group[0]!;
@@ -668,9 +862,11 @@ export function evaluatePriceTakeoff(
           }
         }
       }
-    } else if (classifiedGroupsSeen === 0) {
-      // Never report coverage.status === "complete" with 0 priced lines when measured takeoff groups exist in the model.
-      const nativeTotals = takeoffTotals(model.elements);
+    } else {
+      // A list with only code rates can't price an object that has no code, so name it: never "complete" beside measured, unpriced work.
+      const uncoded = uncodedTotals();
+      const built = uncoded.filter((l) => !isSpaceLine(l));
+      const nativeTotals = built.length > 0 || classifiedGroupsSeen > 0 ? built : uncoded;
       if (nativeTotals.length > 0) {
         const nativeGroups = new Map<string, TakeoffTotal[]>();
         for (const line of nativeTotals) {
@@ -734,6 +930,7 @@ export function evaluatePriceTakeoff(
           (a.sizeGroup ?? "").localeCompare(b.sizeGroup ?? "") ||
           (a.systemId ?? "").localeCompare(b.systemId ?? ""),
       );
+    const pricedTwice = findPricedTwice(model.elements, pricedKeys, across.conflictIds, linesFor);
     const priced: PricedTakeoff = {
       source: {
         id: source.id,
@@ -750,8 +947,9 @@ export function evaluatePriceTakeoff(
       coverage: pricingCoverage(lines.length, unpriced.length + noRateSorted.length),
       ...(breakdownTotals ? { breakdownTotals } : {}),
       ...(breakdownGaps.length > 0 ? { breakdownGaps } : {}),
+      ...(pricedTwice.length > 0 ? { pricedTwice } : {}),
       totalProvenance: { ownedBy: { party: source.party.id }, source: source.id, date: source.effectiveDate, lines: lines.map((l) => l.takeoffKey) },
     };
-    return { priced, systems, usesNativeScope };
+    return { priced, systems, usesNativeScope, pricedElsewhere: across.pricedElsewhere };
   });
 }

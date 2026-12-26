@@ -273,13 +273,16 @@ describe("extensible 5D costing, bid leveling, pricing integrity lint & pinned c
     const pType = priceTakeoff(mType, "book-type", reader, { sources: [typeOnlyBook] });
     expect(pType.lines).toHaveLength(0);
     expect(pType.noRate).toHaveLength(0);
-    expect(pType.unpriced).toHaveLength(1);
-    expect(pType.unpriced[0]).toMatchObject({
+    // The three doors carry no code, so a list with only code rates names them too.
+    const doors = expect.objectContaining({ code: "arch.door", elementCount: 3, reason: expect.stringMatching(/^Not classified in /) });
+    expect(pType.unpriced).toHaveLength(2);
+    expect(pType.unpriced).toContainEqual(doors);
+    expect(pType.unpriced.find((u) => u.code === "TEST-01")).toMatchObject({
       code: "TEST-01",
       elementCount: 5,
       reason: expect.stringMatching(/t-other/),
     });
-    expect(pType.coverage).toEqual({ status: "unpriced", pricedCount: 0, unpricedCount: 1 });
+    expect(pType.coverage).toEqual({ status: "unpriced", pricedCount: 0, unpricedCount: 2 });
 
     // 2. Stage mismatch: rate exists only for stage "new", while 2 walls are in stage "demo"
     let mStage = commit(mType, { type: "add_construction_stage", stageId: "new", name: "New" });
@@ -292,14 +295,15 @@ describe("extensible 5D costing, bid leveling, pricing integrity lint & pinned c
     const pStage = priceTakeoff(mStage, "book-stage", reader, { sources: [stageBook] });
     expect(pStage.total).toEqual(usd(30_000));
     expect(pStage.lines).toHaveLength(1);
-    expect(pStage.unpriced).toHaveLength(1);
-    expect(pStage.unpriced[0]).toMatchObject({
+    expect(pStage.unpriced).toHaveLength(2);
+    expect(pStage.unpriced).toContainEqual(doors);
+    expect(pStage.unpriced.find((u) => u.code === "TEST-01")).toMatchObject({
       code: "TEST-01",
       stageId: "demo",
       elementCount: 2,
       reason: expect.stringMatching(/stage new.*demo/i),
     });
-    expect(pStage.coverage).toEqual({ status: "partial", pricedCount: 1, unpricedCount: 1 });
+    expect(pStage.coverage).toEqual({ status: "partial", pricedCount: 1, unpricedCount: 2 });
 
     // 3. Measure mismatch: pricing walls by length never flags their count/area, while a missing measure is flagged
     const lengthBook = makeSource("book-len", "GC Length Book", [
@@ -307,8 +311,8 @@ describe("extensible 5D costing, bid leveling, pricing integrity lint & pinned c
     ]);
     const pLength = priceTakeoff(mType, "book-len", reader, { sources: [lengthBook] });
     expect(pLength.lines).toHaveLength(1);
-    expect(pLength.unpriced).toHaveLength(0);
-    expect(pLength.coverage).toEqual({ status: "complete", pricedCount: 1, unpricedCount: 0 });
+    expect(pLength.unpriced).toEqual([doors]);
+    expect(pLength.coverage).toEqual({ status: "partial", pricedCount: 1, unpricedCount: 1 });
 
     // Doors D-12..D-14 have count and area but no volume -> volume-only rate flags them cleanly
     const mDoors = commit(threeOffices(), {
@@ -322,13 +326,14 @@ describe("extensible 5D costing, bid leveling, pricing integrity lint & pinned c
     ]);
     const pVol = priceTakeoff(mDoors, "book-vol", reader, { sources: [volumeOnlyBook] });
     expect(pVol.lines).toHaveLength(0);
-    expect(pVol.unpriced).toHaveLength(1);
-    expect(pVol.unpriced[0]).toMatchObject({
+    expect(pVol.unpriced).toHaveLength(2);
+    expect(pVol.unpriced).toContainEqual(expect.objectContaining({ code: "arch.wall", elementCount: 5, reason: expect.stringMatching(/^Not classified in /) }));
+    expect(pVol.unpriced.find((u) => u.code === "TEST-01")).toMatchObject({
       code: "TEST-01",
       elementCount: 3,
       reason: expect.stringMatching(/volume.*3 elements have no volume/i),
     });
-    expect(pVol.coverage).toEqual({ status: "unpriced", pricedCount: 0, unpricedCount: 1 });
+    expect(pVol.coverage).toEqual({ status: "unpriced", pricedCount: 0, unpricedCount: 2 });
   });
 
   it("sums quantities per source and computes blended unit rates in compareCostSources across types (#684)", () => {

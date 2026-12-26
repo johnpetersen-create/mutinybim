@@ -15,7 +15,6 @@
     "maxTotalOpenPrs": 5,
     "extended": {
       "logins": [
-        "5hyycjb77y",
         "Ah-chill",
         "AyushSki",
         "Binoybalanpz",
@@ -23,8 +22,6 @@
         "herinreynold",
         "keneek",
         "Pnbpz",
-        "ReverseZoom2151",
-        "sc-frederick",
         "vibhanshu-mishra",
         "VonHoltenCodes",
         "vsmidhun"
@@ -32,6 +29,12 @@
       "maxReadyOpenPrs": 12,
       "maxDraftOpenPrs": 12,
       "maxTotalOpenPrs": 20
+    },
+    "mutinymaxx": {
+      "logins": ["5hyycjb77y", "ReverseZoom2151", "sc-frederick"],
+      "maxReadyOpenPrs": 50,
+      "maxDraftOpenPrs": 50,
+      "maxTotalOpenPrs": 50
     },
     "closeNewOverLimit": true,
     "grandfatherDraftsBefore": "2026-12-07T00:00:00Z"
@@ -41,7 +44,7 @@
     "draftCloseGraceDays": 7,
     "readyNudgeDays": 7,
     "readyCloseGraceDays": 23,
-    "exemptLabels": ["keep-open", "ready-to-merge", "needs licensed review"]
+    "exemptLabels": ["keep-open", "ready-to-merge", "requested licensed review"]
   },
   "labels": {
     "needs-review": {

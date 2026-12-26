@@ -1,3 +1,4 @@
+import { useSettingsProblem } from "../use/settings";
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { gridAxisFamily } from "../datums/rows";
@@ -273,6 +274,8 @@ function drawnAs(kind: string, as: "line" | "polyline" | "area" | "point" | "cha
  */
 function checkValueLengths(kind: string, values: Readonly<Record<string, unknown>> | undefined): void {
   if (!values) return;
+  const useWhy = useSettingsProblem(values);
+  if (useWhy) refuse("invalid_value", useWhy);
   const face = DRAWN[kind] === undefined ? kindRowOf(kind)?.create : undefined;
   for (const [key, value] of Object.entries(values)) {
     if (typeof value !== "string") continue;
@@ -498,7 +501,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         placement: checkedKindPlacement(placement, eid),
         ...(type ? { typeId: type.id } : {}),
         ...(input.values ? { values: input.values } : {}),
-        ...(input.size ? { size: input.size } : {}),
+        // A kind that takes shared types draws at its type's size unless the command gives its own.
+        ...(kindRowOf(input.kind)?.applyTypeSize && Object.keys(size).length > 0 ? { size } : input.size ? { size: input.size } : {}),
         ...(input.label !== undefined ? { label: input.label } : {}),
       },
       d.working,

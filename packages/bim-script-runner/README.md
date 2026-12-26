@@ -14,6 +14,8 @@ memory, 30 s, 2 MB of output) and prints one result. Build and deploy the entire
   reuse. Changing the heap limit can change that tag on some Node versions.
   If the tag, Node version, architecture or bundle differs, or V8 rejects
   the cache, the child compiles the bundle itself.
+  The bundle also carries the solid geometry engine, so a script's clash checks
+  read modeled parts as the host's do. A script can't reach the engine itself.
 
 Three ways to run them:
 

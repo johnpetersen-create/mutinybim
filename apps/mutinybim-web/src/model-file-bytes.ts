@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FileHandle } from "node:fs/promises";
-import type { Changeset, ModelState } from "@permitzip/bim-kernel";
+import { timedWork, type Changeset, type ModelState } from "@permitzip/bim-kernel";
 import type { InMemoryHostSnapshot } from "@permitzip/bim-sync";
 
 const COMMA = Buffer.from(",");
@@ -71,7 +71,7 @@ export class ModelFileBytes {
     this.encodedCount += 1;
     // A short Buffer.from(string) can pin a whole slab for one small edit.
     // Keep exactly the bytes charged to the shared limit, including UTF-8.
-    const text = JSON.stringify(record);
+    const text = timedWork("write a model to its file", undefined, () => JSON.stringify(record));
     const bytes = Buffer.alloc(Buffer.byteLength(text));
     bytes.write(text);
     return bytes;

@@ -3,6 +3,7 @@ import { LIBRARY_ROWS_POINT } from "../library/rows-point";
 import type { Registry } from "../registry/types";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
+import { OCCUPANCY_COLUMNS, occupancyColumnValue } from "../spaces/occupancy-fields";
 import type { BimElement, ElementId } from "../types";
 import { isParamFieldPath, resolveParamField } from "./params";
 import { PIPE_FIELD_PATHS, resolvePipingField } from "./piping";
@@ -104,6 +105,18 @@ const PIPING: FieldResolverDef = {
   resolve: (elements, elementId, path, opts) => resolvePipingField(elements, elementId, path, opts.unitSystem),
 };
 
+/** A space's people beside its use's table count, for tags and templates (schedules read the same columns from the registry). */
+const OCCUPANCY: FieldResolverDef = {
+  id: "occupancy",
+  resolveRank: 25,
+  listRank: 25,
+  paths: OCCUPANCY_COLUMNS.map((c) => ({ path: c.path, label: c.label, example: c.example, on: "class", classes: ["gen.space"] })),
+  resolve: (elements, elementId, path) => {
+    const value = occupancyColumnValue(elements, elementId, path);
+    return value === undefined ? null : { value, text: value === null ? "" : String(value) };
+  },
+};
+
 /** `param.<name>` on a part, for every trade: after the pack rows that answer their own prefixes, before the hop rows. */
 const PARAMS: FieldResolverDef = {
   id: "params",
@@ -114,8 +127,8 @@ const PARAMS: FieldResolverDef = {
   resolvable: isParamFieldPath,
 };
 
-/** Field resolvers (v1). The built-in rows answer pipe paths and `param.<name>`; each trade's are its pack's. */
-export const FIELD_RESOLVER_POINT = defineExtensionPoint<FieldResolverDef>({ id: "kernel.field_resolver", version: 1, label: "Field resolvers", idOf: (r) => r.id, builtins: () => [PIPING, PARAMS] });
+/** Field resolvers (v1). The built-in rows answer pipe paths, a space's people and `param.<name>`; each trade's are its pack's. */
+export const FIELD_RESOLVER_POINT = defineExtensionPoint<FieldResolverDef>({ id: "kernel.field_resolver", version: 1, label: "Field resolvers", idOf: (r) => r.id, builtins: () => [PIPING, OCCUPANCY, PARAMS] });
 
 interface ResolverTable {
   readonly byResolve: readonly FieldResolverDef[];

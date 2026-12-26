@@ -11,7 +11,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`thermal.roomGainSchedule`](#thermalroomgainschedule): Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike.
 - [`thermal.exportEpJson`](#thermalexportepjson): Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: "epjson"`) for the whole model or a single level.
 - [`thermal.runEnergyPlus`](#thermalrunenergyplus): Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones.
+- [`thermal.unitOperatingModel`](#thermalunitoperatingmodel): Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing). `controls` has the thermostat differentials, stage delays, compressor minimum run and off times, humidity on and off, economizer limits and night setpoints that apply to the unit.
 - [`thermal.unitAirStates`](#thermalunitairstates): Read the saved EnergyPlus result of one packaged unit.
+- [`thermal.ventilationResult`](#thermalventilationresult): Read the saved CO2 and outdoor airflow of a unit, or the CO2 of a room, from an EnergyPlus run with `ventilation` and `writeback: true`.
+- [`thermal.placeVentilationChart`](#thermalplaceventilationchart): Place a live chart of a unit's saved EnergyPlus run on a sheet, over one design day. `show: "co2"` draws its CO2 sensor against its most crowded room. `show: "outdoor_air"` draws the outdoor airflow against what the rooms need for the people in them, and the minimum the control asks for. `designDay` defaults to the one with the most CO2.
 - [`thermal.verifyEquipmentCutSheet`](#thermalverifyequipmentcutsheet): Synchronously verify every `PerformanceCurve` authored on a `part_type` and its composable `sections` (structural validity, physical bounds, monotonicity, and optional manufacturer cut-sheet operating points).
 - [`thermal.listWeatherStations`](#thermallistweatherstations): Return the 8 built-in offline ASHRAE 169 climate-zone EPW starter weather station descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`, `longitudeDeg`).
 - [`thermal.siteClimate`](#thermalsiteclimate): The climate zone every thermal read uses for this model's site, and where it came from: `authored` (site.climate.climateZone), `weather_station` (the pinned built-in station), `nearest_reference_station` (estimated from the site's latitude/longitude, within 150 km), or `assumed_default` (4A, with a loud CLIMATE ZONE NOT SET warning).
@@ -53,7 +56,7 @@ export default defineScript({
 
 ## thermal.returnPlenum
 
-Draws an unconditioned ceiling space above rooms on one level. Each room takes `ceilingHeight` as its ceiling. The plenum extends up by `depth`. In EnergyPlus auto mode check `summary.hvacTopology.returnPlenums` for the room paths. Draw one plenum per loop. Name direct returns in `ductedRooms`. Set `lightingToReturnPct` from lighting data or omit it to keep each room’s setting. The return, radiant and visible shares must total at most 100% in every room. A run reports the sensible change to the outlet in `hvacSystems[].returnPlenums[].heatPickupW`. Check recirculation and relief separately from outdoor air. For a separate selection at the same hour pass only verified positive recirculated gain as `plenumHeat: units.of('thermal_power', watts, 'W')`. A bare number means Btu/h. Do not add the same heat twice. Read all elements. Needs licensed review.
+Draws an unconditioned ceiling space above rooms on one level. Each room takes `ceilingHeight` as its ceiling. The plenum extends up by `depth`. In EnergyPlus auto mode check `summary.hvacTopology.returnPlenums` for the room paths. Draw one plenum per loop. Name direct returns in `ductedRooms`. Set `lightingToReturnPct` from lighting data or omit it to keep each room’s setting. The return, radiant and visible shares must total at most 100% in every room. A run reports the sensible change to the outlet in `hvacSystems[].returnPlenums[].heatPickupW`. Check recirculation and relief separately from outdoor air. For a separate selection at the same hour pass only verified positive recirculated gain as `plenumHeat: units.of('thermal_power', watts, 'W')`. A bare number means Btu/h. Do not add the same heat twice. Read all elements.
 
 ```ts
 returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced
@@ -88,8 +91,7 @@ Search phrases: return air plenum, plenum heat pickup, open plenum return, ceili
  *    means Btu/h. Do not count lighting twice or add it to a coil result.
  *
  * The share of the lights' heat that goes to the return air is an input: take
- * it from the light's data. Every number for the unit is synthetic. Needs
- * licensed review.
+ * it from the light's data. Every number for the unit is synthetic.
  *
  * Run it: `npm run example -- return-plenum`.
  */
@@ -251,7 +253,7 @@ export default defineScript({
 
 ## thermal.runEnergyPlus
 
-Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Use `designDayOnly: true` for sizing even with an EPW. For a weather-file run supply EPW data or use `annual: true` for the site’s reference weather. The worker must confirm the requested mode when weather is involved. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: "auto"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance.
+Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Use `designDayOnly: true` for sizing even with an EPW. For a weather-file run supply EPW data or use `annual: true` for the site’s reference weather. The worker must confirm the requested mode when weather is involved. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: "auto"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance. With `ventilation` it simulates CO2, one other contaminant and each unit's outdoor airflow control.
 
 ```ts
 runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
@@ -271,6 +273,135 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });
+  },
+});
+```
+
+</details>
+
+## thermal.unitOperatingModel
+
+Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing). `controls` has the thermostat differentials, stage delays, compressor minimum run and off times, humidity on and off, economizer limits and night setpoints that apply to the unit. Each value says its `source`: unit, sequence, run or assumed. A value nobody states is null and is in `gaps` with how to set it; nothing is guessed. `conflicts` lists settings the unit and its sequence disagree on; the unit's data is used. The EnergyPlus export reads the same model, and adds the heating a unit gets only through its connections, such as an outdoor unit or hot water piping. A view with the diagram kind `mechanical.unit_operation` and the unit as its root prints it on a sheet. Use `reads: { all: true }`.
+
+```ts
+unitOperatingModel(ctx: ScriptContext, unit: string | { id: string }, run?: { indoorRelativeHumidity?: number }): UnitOperatingModel
+```
+
+Topics: thermal, energyplus, operating model, operating modes, control settings, rooftop unit, packaged unit, two-stage, stages, stage-up delay, minimum run time, minimum off time, thermostat differential, dead band, humidity setpoint, dehumidification, hot gas reheat, subcooling, economizer high limit, night setback, fan only, sequence of operation, missing settings, BA-206
+
+Search phrases: what modes does the rooftop unit have, what is missing from the unit's controls, compressor minimum on and off time, does the unit agree with its sequence, stage 2 delay, which settings does the energy model use
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * How a two-stage rooftop unit runs, read from its data and its sequence.
+ *
+ * A packaged unit has a handful of modes (fan only, each cooling stage,
+ * subcooling, hot gas reheat, each heating stage) and a few settings that move
+ * it between them. This script builds one, then asks for both with
+ * `thermal.unitOperatingModel`. The EnergyPlus export reads the same answer.
+ *
+ * Demonstrates:
+ * - each mode with its supply airflow, outdoor airflow and capacity. This unit
+ *   states another outdoor airflow for heating (`heatingOutdoorAirCfm`);
+ * - each setting with its source: the unit, its sequence, the run, or a stated
+ *   assumption;
+ * - `gaps`: the compressor's minimum off time is left out on purpose, so it is
+ *   named with the way to set it, and never guessed;
+ * - `conflicts`: the unit dries at 55% RH and its sequence at 60%, on purpose;
+ * - both put right with `controls.addPoints` and `controls.setPoint`;
+ * - sheet BA-107, which prints the modes and settings live.
+ *
+ * Every number is made up for the example.
+ *
+ * Run it: `npm run example -- unit-operating-model`.
+ */
+import { building, controls, defineScript, documents, equipment, parts, sequence, thermal, units, type ScriptContext, type UnitOperatingModel } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+
+/** Made-up gross capacity that falls as it gets hotter outdoors and rises with the entering wet bulb. */
+function capacityRows(cfm: number, btuh: number, reheatShare = 0) {
+  const row = (airflowCfm: number, ewbF: number, edbF: number, odbF: number) => {
+    const total = Math.round(btuh * (1 + 0.012 * (ewbF - 67)) * (1 - 0.006 * (odbF - 95)) * (1 + (0.1 * (airflowCfm - cfm)) / cfm));
+    const cooling = Math.min(total, Math.round(total * (0.72 + 0.03 * (edbF - 80) - 0.035 * (ewbF - 67))));
+    // Reheat puts part of the capacity back into the air as heat.
+    return { airflowCfm, ewbF, edbF, odbF, totalBtuh: total, sensibleBtuh: Math.round(cooling - reheatShare * total) };
+  };
+  return [0.85, 1, 1.15].flatMap((f) => [62, 67, 72].flatMap((ewb) => [75, 80, 85].flatMap((edb) => [85, 95, 105].map((odb) => row(Math.round(cfm * f), ewb, edb, odb)))));
+}
+
+function rooftopUnit(ctx: ScriptContext): string {
+  const path = parts.unitAirPath({ fan: "draw_through", economizer: true, economizerHighLimitF: 68, reheat: "hot_gas", heat: "electric", coolingStages: 2 });
+  const unit = parts.part("Rooftop unit", {
+    type: "Two-stage with reheat (synthetic)",
+    category: "mechanical_equipment",
+    // The product data says this heater has one stage. Without it, the model lists the heating stages as missing.
+    assembly: { ...path, sections: path.sections.map((s) => (s.role === "heating_coil" ? { ...s, params: { ...s.params, stages: 1 } } : s)) },
+  });
+  unit.box({ length: inch(90), width: inch(54), height: inch(42) });
+  unit.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+  unit.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+  unit.hvacRatings({ heating: "electric_resistance", coolingBtuh: 57_000, heatingBtuh: 51_200, airflowCfm: 1900, outdoorAirCfm: 300, heatingOutdoorAirCfm: 375, seer2: 14 });
+  unit.coolingCapacityTables({
+    basis: "gross",
+    source: "Synthetic table SYN-EXAMPLE, not a manufacturer's data",
+    stages: [[1300, 38_000], [1900, 60_000]].map(([cfm = 0, btuh = 0]) => ({
+      airflowCfm: cfm, rows: capacityRows(cfm, btuh), subcooling: { rows: capacityRows(cfm, btuh, 0.25) }, hotGasReheat: { rows: capacityRows(cfm, btuh, 0.65) },
+    })),
+  });
+  ctx.edit({ type: "save_part_types", label: "Two-stage rooftop unit", types: [{ typeId: "example.operating.rtu", definition: unit.build() }] });
+  return "example.operating.rtu";
+}
+
+/** The two tables on the sheet, as rows. */
+const modeRows = (m: UnitOperatingModel) =>
+  m.modes.map((mode) => ({
+    mode: mode.label,
+    supplyCfm: mode.supplyAirflow.value ? Math.round(units.in_(mode.supplyAirflow.value, "cfm")) : null,
+    from: mode.supplyAirflow.source ?? "missing",
+    outdoorCfm: mode.outdoorAirflow.value ? Math.round(units.in_(mode.outdoorAirflow.value, "cfm")) : null,
+    capacity: mode.capacity?.kind ?? "none",
+  }));
+const settingRows = (m: UnitOperatingModel) => m.controls.map((c) => ({ setting: c.label, value: c.text, source: c.source ?? "missing" }));
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Read a two-stage rooftop unit's operating modes and control settings, with what is missing and what disagrees." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Equipment platform", elevation: ft(0) });
+    const unit = equipment.place(ctx, { level, type: rooftopUnit(ctx), at: { x: ft(10), y: ft(10) }, mark: "RTU-E1", values: { dehumidification_setpoint_rh_pct: 55 } });
+
+    // Its sequence of operation. The compressor's minimum off time (coff) is left out on purpose.
+    controls.addPoints(ctx, { device: unit, points: controls.starterPoints(ctx, unit) });
+    const { settings } = sequence.addStarter(ctx, unit, {
+      setpoints: { uhsp: "62", ucsp: "84", hdif: "1", cdif: "1", cs2t: "300", cs2d: "2", con: "180", edly: "120", rhsp: "60", rhrel: "50" },
+    });
+
+    const before = thermal.unitOperatingModel(ctx, unit);
+    ctx.report("Modes", modeRows(before));
+    ctx.report("Settings", settingRows(before));
+    ctx.report("Missing", before.gaps.map((g) => g.message));
+    ctx.report("The unit and its sequence disagree", before.conflicts.map((c) => c.message));
+
+    // Set both right: the off time from the made-up submittal, and one humidity for the unit and its sequence.
+    if (!settings.coff || !settings.rhsp) throw new Error("The starter sequence has no compressor off time or humidity setpoint.");
+    controls.setPoint(ctx, settings.coff, { setpoint: "300" });
+    controls.setPoint(ctx, settings.rhsp, { setpoint: "55" });
+    const after = thermal.unitOperatingModel(ctx, unit);
+    ctx.report("After the two edits", { missing: after.gaps.map((g) => g.id), disagree: after.conflicts.length, minimumOff: after.controls.find((c) => c.id === "cooling.minimum_off")?.text });
+
+    // The live sheet. It prints this model, so nothing on it is typed.
+    const viewId = ctx.id("view");
+    ctx.edit({ type: "create_view", viewId, name: "RTU-E1 operating modes and settings", viewType: "detail", props: { discipline: "mechanical.automation", diagram: { kind: "mechanical.unit_operation", hints: { roots: [unit.id] } } } });
+    const sheet = documents.sheet(ctx, { number: "BA-107", name: "RTU-E1 OPERATING MODES AND SETTINGS", discipline: "mechanical.automation" });
+    documents.place(ctx, sheet, viewId, { x: units.mm(407), y: units.mm(305) });
+    ctx.label(`RTU-E1: ${after.modes.length} modes and ${after.controls.length} settings on BA-107`);
   },
 });
 ```
@@ -306,6 +437,282 @@ export default defineScript({
     }
     const { status, run, values } = thermal.unitAirStates(ctx, unit.id);
     ctx.report("RTU-1 air states", { status, run, cooling: values.filter((v) => v.mode === "cooling") });
+  },
+});
+```
+
+</details>
+
+## thermal.ventilationResult
+
+Read the saved CO2 and outdoor airflow of a unit, or the CO2 of a room, from an EnergyPlus run with `ventilation` and `writeback: true`. Each design day has `values` and `hours`. A unit's `values` hold its least, most and mean outdoor airflow, the most its rooms need, hours short of that, hours set by the minimum, free cooling or exhaust, and its sensor against the most crowded room where they differ most. A room's hold its CO2 peak, the clock hour of it and the hours above the run's limit, and the same for the other contaminant. What the rooms need is for the people the run has in them at each step, at each room's Ez for the cool or warm air supplied then. A room that two units bring outdoor air to is split by the supply air each brings, or counted whole for both with a note when the model doesn't say. It uses no occupant diversity (D) and no system ventilation efficiency (Ev), so hours short are not a finding under the code: `mechanical.ventilationMultiZone` works out the code's outdoor air intake. A null value is explained in `reasons`. `status` says when the model changed after the run. Ask for a run with `ventilation: { outdoorCo2Ppm, co2LimitPpm, contaminant, units }`. A unit's control comes from its type (`PartBuilder.ventilationControl`) or its sequence of operation settings, and `units` tries another by mark or id for one run. A CO2 control with no settings, a sensor nobody placed and a unit without an air loop are refused in words. The contaminant's source, outdoor level and limit are inputs. None is built in.
+
+```ts
+ventilationResult(ctx: ScriptContext, unitOrRoom: string | { id: string }): SavedVentilation
+```
+
+Topics: thermal, energyplus, CO2, carbon dioxide, ppm, demand control ventilation, DCV, return air sensor, room CO2 sensor, outdoor air, ventilation, indoor air quality, IAQ procedure, contaminant, formaldehyde, hours above limit, saved result, runEnergyPlus
+
+Search phrases: simulate demand controlled ventilation, co2 level in a room over the day, does the return sensor see the crowded room, outdoor air reset on co2, simulate a contaminant in energyplus, energyplus iaq procedure
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Simulate a rooftop unit that sets its outdoor air from CO2.
+ *
+ * A gym and an office share one packaged unit. Its factory CO2 sensor sits in
+ * the return air, so it reads the mixture of both rooms: the gym runs above
+ * what the sensor sees.
+ *
+ * 1. The unit's type says how it controls outdoor air
+ *    (`PartBuilder.ventilationControl`): a linear reset between two
+ *    indoor-minus-outdoor CO2 differences, from a least to a most airflow. Take
+ *    these from the unit's controls submittal.
+ * 2. `thermal.compileEpJson` with `ventilation` reads that control, checks it
+ *    against the rooms' own rates and says where it read each value. The least
+ *    airflow never goes below what the rooms' floor area needs.
+ * 3. `thermal.runEnergyPlus` simulates it. The result's `ventilation` has CO2 by
+ *    room with its peak and hours above the limit, the outdoor airflow against
+ *    what the people in the rooms need, and the sensor against the most crowded
+ *    room. `units` tries another control for one run without changing the model.
+ *    With `writeback: true`, `thermal.ventilationResult` reads it back and
+ *    `thermal.placeVentilationChart` draws it on a sheet.
+ *
+ * EnergyPlus carries CO2 and one other contaminant in a run. Give the other one
+ * its source rate, outdoor level and limit from a test report or a named
+ * standard. There is no built-in rate. Every number for the unit is synthetic.
+ *
+ * Run it: `npm run example -- co2-outdoor-air-control`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, thermal, units, type VentilationRunOptions } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const degF = (v: number) => units.of("temperature", v, "degF");
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(3000 + x), y: ft(1400 + y) });
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "A gym and an office on one rooftop unit whose outdoor air follows its return air CO2 sensor, compiled and queued for EnergyPlus." },
+  reads: { all: true },
+  parameters: {
+    outdoor_co2: { type: "number", label: "Outdoor CO2, ppm (measured, or from a source you name)", default: 420 },
+    co2_limit: { type: "number", label: "Count hours above this room CO2, ppm", default: 1100 },
+    contaminant_ml_per_h: { type: "number", label: "Another contaminant given off in the gym, mL/h (0: none)", default: 0 },
+  },
+  run(ctx, { outdoor_co2, co2_limit, contaminant_ml_per_h }) {
+    // A model with no weather yet gets a synthetic site; one with its own keeps it.
+    const site = building.siteLocation(ctx);
+    if (!site.location && !site.climate && site.designConditions.length === 0) {
+      building.setSiteLocation(ctx, {
+        location: { latitudeDeg: 37.5, longitudeDeg: -77.3, elevation: ft(160), timeZoneOffsetHours: -5, label: "Synthetic site" },
+        climate: { climateZone: "4A" },
+        designConditions: [
+          { id: "summer", label: "Summer", season: "summer", basis: "cooling_dry_bulb", dryBulb: degF(95), wetBulb: degF(76), dailyRange: units.of("temperature_delta", 20, "delta_degF"), month: 7, day: 21 },
+          { id: "winter", label: "Winter", season: "winter", basis: "heating_dry_bulb", dryBulb: degF(18), month: 1, day: 21 },
+        ],
+      });
+    }
+    const level = building.level(ctx, { name: "Gym demo level", elevation: ft(0) });
+
+    // 1. The rooms, and when people are in them.
+    const outline = [at(0, 0), at(60, 0), at(60, 40), at(0, 40)];
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(8), height: ft(14) });
+    building.wall(ctx, { level, from: at(44, 0), to: at(44, 40), thickness: inch(5), height: ft(14) });
+    const gym = building.spaceInWalls(ctx, { level, inside: at(22, 20), number: "G101", name: "Gym", use: "gym_play_area" });
+    const office = building.spaceInWalls(ctx, { level, inside: at(52, 20), number: "G102", name: "Office", use: "office_space" });
+    building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(14) });
+    const classes = thermal.upsertSchedule(ctx, {
+      id: "gym_classes", name: "Gym classes", valueType: "fraction",
+      rules: [{ dayTypes: ["all_days"], periods: [{ untilHour: 8, value: 0 }, { untilHour: 12, value: 0.5 }, { untilHour: 16, value: 0.25 }, { untilHour: 20, value: 1 }, { untilHour: 24, value: 0 }] }],
+    });
+    thermal.roomGainSchedule(ctx, { rooms: [gym], schedule: classes.key });
+
+    // 2. The unit, with its return air CO2 sensor and how it controls outdoor air.
+    const air = parts.unitAirPath({ fan: "blow_through", economizer: true, damperActuators: "separate", relief: "barometric", filterMerv: 13, heat: "electric" });
+    const rtu = parts.part("Packaged rooftop unit", {
+      type: "5 ton with a return CO2 sensor (synthetic)",
+      category: "mechanical_equipment",
+      assembly: { ...air, sections: [...(air.sections ?? []), { id: "co2", name: "Return CO2", role: "sensor", params: { sensor_kind: "co2" }, schematic: { label: "C" } }] },
+    });
+    rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+    rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+    rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.hvacRatings({ heating: "electric_resistance", coolingBtuh: 59000, heatingBtuh: 51200, airflowCfm: 2000, outdoorAirCfm: 700, seer2: 14.3, eer2: 11 });
+    rtu.ventilationControl({ control: "return_co2", lowDifferencePpm: 100, highDifferencePpm: 600, minimumCfm: 380, maximumCfm: 700 });
+    ctx.edit({ type: "save_part_types", label: "RTU with CO2 control", types: [{ typeId: "example.rtu-co2-control", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-co2-control", at: at(5, 9), height: ft(15), mark: "RTU-G1" });
+    const diffusers = ([[8, 550], [20, 550], [34, 550], [52, 350]] as const).map(([x, airflow], i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 6), height: ft(10), mark: `SG-${i + 1}`, values: { airflow } }));
+    const main = routes.along(ctx, { id: "rtug1-sa", level, domain: "duct", size: routes.rect(inch(20), inch(14)), system: { id: "rtug1-supply", kind: "supply_air", name: "RTU-G1 supply" }, height: ft(12), from: unit.connector("sa"), points: [at(3, 9), at(56, 9)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: main.segment(2) });
+
+    // 3. The energy model, with CO2 in it.
+    const ventilation: VentilationRunOptions = {
+      outdoorCo2Ppm: outdoor_co2,
+      co2LimitPpm: co2_limit,
+      // 1 mL/h is 1e-6 m³ in 3,600 s.
+      ...(contaminant_ml_per_h > 0 ? { contaminant: { name: "Contaminant from the gym", outdoorPpm: 0, rooms: [{ spaceId: String(gym), generationM3PerS: (contaminant_ml_per_h * 1e-6) / 3600 }] } } : {}),
+    };
+    const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto", ventilation, includeEpJson: false });
+    const control = summary.ventilation?.units.find((u) => u.equipmentId === unit.id);
+    if (!summary.valid || !control) throw new Error(`RTU-G1 has no outdoor air control in the energy model: ${JSON.stringify(summary.validationErrors.concat(warnings))}`);
+    const cfm = (m3PerS: number | null) => (m3PerS === null ? null : Math.round(m3PerS * 2118.88));
+    ctx.report("Outdoor air control", {
+      control: control.control, readFrom: control.from, leastCfm: cfm(control.minimumM3PerS), mostCfm: cfm(control.maximumM3PerS), floorAreaNeedsCfm: cfm(control.areaFloorM3PerS),
+      opensFromPpm: outdoor_co2 + (control.lowPpm ?? 0), fullyOpenAtPpm: outdoor_co2 + (control.highPpm ?? 0), notes: control.notes,
+    });
+    ctx.report("Rooms on the unit", control.rooms.map((r) => ({ room: r.label, cfmForEachPerson: cfm(r.perPersonM3PerS), cfmForTheFloor: cfm(r.areaM3PerS), standard: r.standardLabel })));
+
+    // 4. Runs on a host with an EnergyPlus worker: as the unit is set, and with outdoor air for the people scheduled.
+    thermal.runEnergyPlus(ctx, { label: "RTU-G1 on its return CO2 sensor", hvacMode: "auto", ventilation, writeback: false });
+    thermal.runEnergyPlus(ctx, { label: "RTU-G1 by the people scheduled", hvacMode: "auto", ventilation: { ...ventilation, units: { "RTU-G1": { control: "occupancy_schedule" } } }, writeback: false });
+
+    // 5. A chart that fills in when a run is saved, and says so until then.
+    const sheet = documents.sheet(ctx, { number: "M-614", name: "RTU-G1 CO2 AND OUTDOOR AIR", discipline: "mechanical" });
+    for (const [i, show] of (["co2", "outdoor_air"] as const).entries()) thermal.placeVentilationChart(ctx, sheet, { x: units.mm(40), y: units.mm(40 + i * 190), width: units.mm(300), height: units.mm(175) }, { unit, show });
+    ctx.report("Saved run", { gym: thermal.ventilationResult(ctx, String(gym)).status, office: thermal.ventilationResult(ctx, String(office)).status });
+    ctx.label(`RTU-G1 opens from ${cfm(control.minimumM3PerS)} to ${cfm(control.maximumM3PerS)} cfm of outdoor air on return CO2`);
+  },
+});
+```
+
+</details>
+
+## thermal.placeVentilationChart
+
+Place a live chart of a unit's saved EnergyPlus run on a sheet, over one design day. `show: "co2"` draws its CO2 sensor against its most crowded room. `show: "outdoor_air"` draws the outdoor airflow against what the rooms need for the people in them, and the minimum the control asks for. `designDay` defaults to the one with the most CO2. It says so when no run is saved, or when the model changed after it.
+
+```ts
+placeVentilationChart(ctx: ScriptContext, sheet: string, box: { x: Measure; y: Measure; width: Measure; height: Measure }, spec: VentilationChartSpec): string
+```
+
+Topics: chart, sheet, CO2, outdoor air, demand control ventilation, DCV, energyplus, thermal
+
+Search phrases: chart co2 on a sheet, outdoor air over the day
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Simulate a rooftop unit that sets its outdoor air from CO2.
+ *
+ * A gym and an office share one packaged unit. Its factory CO2 sensor sits in
+ * the return air, so it reads the mixture of both rooms: the gym runs above
+ * what the sensor sees.
+ *
+ * 1. The unit's type says how it controls outdoor air
+ *    (`PartBuilder.ventilationControl`): a linear reset between two
+ *    indoor-minus-outdoor CO2 differences, from a least to a most airflow. Take
+ *    these from the unit's controls submittal.
+ * 2. `thermal.compileEpJson` with `ventilation` reads that control, checks it
+ *    against the rooms' own rates and says where it read each value. The least
+ *    airflow never goes below what the rooms' floor area needs.
+ * 3. `thermal.runEnergyPlus` simulates it. The result's `ventilation` has CO2 by
+ *    room with its peak and hours above the limit, the outdoor airflow against
+ *    what the people in the rooms need, and the sensor against the most crowded
+ *    room. `units` tries another control for one run without changing the model.
+ *    With `writeback: true`, `thermal.ventilationResult` reads it back and
+ *    `thermal.placeVentilationChart` draws it on a sheet.
+ *
+ * EnergyPlus carries CO2 and one other contaminant in a run. Give the other one
+ * its source rate, outdoor level and limit from a test report or a named
+ * standard. There is no built-in rate. Every number for the unit is synthetic.
+ *
+ * Run it: `npm run example -- co2-outdoor-air-control`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, thermal, units, type VentilationRunOptions } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const degF = (v: number) => units.of("temperature", v, "degF");
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(3000 + x), y: ft(1400 + y) });
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "A gym and an office on one rooftop unit whose outdoor air follows its return air CO2 sensor, compiled and queued for EnergyPlus." },
+  reads: { all: true },
+  parameters: {
+    outdoor_co2: { type: "number", label: "Outdoor CO2, ppm (measured, or from a source you name)", default: 420 },
+    co2_limit: { type: "number", label: "Count hours above this room CO2, ppm", default: 1100 },
+    contaminant_ml_per_h: { type: "number", label: "Another contaminant given off in the gym, mL/h (0: none)", default: 0 },
+  },
+  run(ctx, { outdoor_co2, co2_limit, contaminant_ml_per_h }) {
+    // A model with no weather yet gets a synthetic site; one with its own keeps it.
+    const site = building.siteLocation(ctx);
+    if (!site.location && !site.climate && site.designConditions.length === 0) {
+      building.setSiteLocation(ctx, {
+        location: { latitudeDeg: 37.5, longitudeDeg: -77.3, elevation: ft(160), timeZoneOffsetHours: -5, label: "Synthetic site" },
+        climate: { climateZone: "4A" },
+        designConditions: [
+          { id: "summer", label: "Summer", season: "summer", basis: "cooling_dry_bulb", dryBulb: degF(95), wetBulb: degF(76), dailyRange: units.of("temperature_delta", 20, "delta_degF"), month: 7, day: 21 },
+          { id: "winter", label: "Winter", season: "winter", basis: "heating_dry_bulb", dryBulb: degF(18), month: 1, day: 21 },
+        ],
+      });
+    }
+    const level = building.level(ctx, { name: "Gym demo level", elevation: ft(0) });
+
+    // 1. The rooms, and when people are in them.
+    const outline = [at(0, 0), at(60, 0), at(60, 40), at(0, 40)];
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(8), height: ft(14) });
+    building.wall(ctx, { level, from: at(44, 0), to: at(44, 40), thickness: inch(5), height: ft(14) });
+    const gym = building.spaceInWalls(ctx, { level, inside: at(22, 20), number: "G101", name: "Gym", use: "gym_play_area" });
+    const office = building.spaceInWalls(ctx, { level, inside: at(52, 20), number: "G102", name: "Office", use: "office_space" });
+    building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(14) });
+    const classes = thermal.upsertSchedule(ctx, {
+      id: "gym_classes", name: "Gym classes", valueType: "fraction",
+      rules: [{ dayTypes: ["all_days"], periods: [{ untilHour: 8, value: 0 }, { untilHour: 12, value: 0.5 }, { untilHour: 16, value: 0.25 }, { untilHour: 20, value: 1 }, { untilHour: 24, value: 0 }] }],
+    });
+    thermal.roomGainSchedule(ctx, { rooms: [gym], schedule: classes.key });
+
+    // 2. The unit, with its return air CO2 sensor and how it controls outdoor air.
+    const air = parts.unitAirPath({ fan: "blow_through", economizer: true, damperActuators: "separate", relief: "barometric", filterMerv: 13, heat: "electric" });
+    const rtu = parts.part("Packaged rooftop unit", {
+      type: "5 ton with a return CO2 sensor (synthetic)",
+      category: "mechanical_equipment",
+      assembly: { ...air, sections: [...(air.sections ?? []), { id: "co2", name: "Return CO2", role: "sensor", params: { sensor_kind: "co2" }, schematic: { label: "C" } }] },
+    });
+    rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+    rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+    rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.hvacRatings({ heating: "electric_resistance", coolingBtuh: 59000, heatingBtuh: 51200, airflowCfm: 2000, outdoorAirCfm: 700, seer2: 14.3, eer2: 11 });
+    rtu.ventilationControl({ control: "return_co2", lowDifferencePpm: 100, highDifferencePpm: 600, minimumCfm: 380, maximumCfm: 700 });
+    ctx.edit({ type: "save_part_types", label: "RTU with CO2 control", types: [{ typeId: "example.rtu-co2-control", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-co2-control", at: at(5, 9), height: ft(15), mark: "RTU-G1" });
+    const diffusers = ([[8, 550], [20, 550], [34, 550], [52, 350]] as const).map(([x, airflow], i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 6), height: ft(10), mark: `SG-${i + 1}`, values: { airflow } }));
+    const main = routes.along(ctx, { id: "rtug1-sa", level, domain: "duct", size: routes.rect(inch(20), inch(14)), system: { id: "rtug1-supply", kind: "supply_air", name: "RTU-G1 supply" }, height: ft(12), from: unit.connector("sa"), points: [at(3, 9), at(56, 9)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: main.segment(2) });
+
+    // 3. The energy model, with CO2 in it.
+    const ventilation: VentilationRunOptions = {
+      outdoorCo2Ppm: outdoor_co2,
+      co2LimitPpm: co2_limit,
+      // 1 mL/h is 1e-6 m³ in 3,600 s.
+      ...(contaminant_ml_per_h > 0 ? { contaminant: { name: "Contaminant from the gym", outdoorPpm: 0, rooms: [{ spaceId: String(gym), generationM3PerS: (contaminant_ml_per_h * 1e-6) / 3600 }] } } : {}),
+    };
+    const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto", ventilation, includeEpJson: false });
+    const control = summary.ventilation?.units.find((u) => u.equipmentId === unit.id);
+    if (!summary.valid || !control) throw new Error(`RTU-G1 has no outdoor air control in the energy model: ${JSON.stringify(summary.validationErrors.concat(warnings))}`);
+    const cfm = (m3PerS: number | null) => (m3PerS === null ? null : Math.round(m3PerS * 2118.88));
+    ctx.report("Outdoor air control", {
+      control: control.control, readFrom: control.from, leastCfm: cfm(control.minimumM3PerS), mostCfm: cfm(control.maximumM3PerS), floorAreaNeedsCfm: cfm(control.areaFloorM3PerS),
+      opensFromPpm: outdoor_co2 + (control.lowPpm ?? 0), fullyOpenAtPpm: outdoor_co2 + (control.highPpm ?? 0), notes: control.notes,
+    });
+    ctx.report("Rooms on the unit", control.rooms.map((r) => ({ room: r.label, cfmForEachPerson: cfm(r.perPersonM3PerS), cfmForTheFloor: cfm(r.areaM3PerS), standard: r.standardLabel })));
+
+    // 4. Runs on a host with an EnergyPlus worker: as the unit is set, and with outdoor air for the people scheduled.
+    thermal.runEnergyPlus(ctx, { label: "RTU-G1 on its return CO2 sensor", hvacMode: "auto", ventilation, writeback: false });
+    thermal.runEnergyPlus(ctx, { label: "RTU-G1 by the people scheduled", hvacMode: "auto", ventilation: { ...ventilation, units: { "RTU-G1": { control: "occupancy_schedule" } } }, writeback: false });
+
+    // 5. A chart that fills in when a run is saved, and says so until then.
+    const sheet = documents.sheet(ctx, { number: "M-614", name: "RTU-G1 CO2 AND OUTDOOR AIR", discipline: "mechanical" });
+    for (const [i, show] of (["co2", "outdoor_air"] as const).entries()) thermal.placeVentilationChart(ctx, sheet, { x: units.mm(40), y: units.mm(40 + i * 190), width: units.mm(300), height: units.mm(175) }, { unit, show });
+    ctx.report("Saved run", { gym: thermal.ventilationResult(ctx, String(gym)).status, office: thermal.ventilationResult(ctx, String(office)).status });
+    ctx.label(`RTU-G1 opens from ${cfm(control.minimumM3PerS)} to ${cfm(control.maximumM3PerS)} cfm of outdoor air on return CO2`);
   },
 });
 ```
@@ -395,7 +802,7 @@ export default defineScript({
 
 ## thermal.envelopeCodeLimits
 
-The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: "iecc_2021"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `"ashrae_90_1_2019"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables. Values are for licensed review against the adopted edition and its amendments; the Florida Building Code, Energy Conservation is not encoded.
+The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: "iecc_2021"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `"ashrae_90_1_2019"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables. Check the values against the adopted edition and its amendments; the Florida Building Code, Energy Conservation is not encoded.
 
 ```ts
 envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet

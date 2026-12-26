@@ -18,6 +18,7 @@ import {
   planLanding,
   threeWayMerge,
   threeWayMergeSettings,
+  timedWork,
   topologyConnections,
   type ApprovalRule,
   type BimElement,
@@ -198,13 +199,29 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
   const both = [...new Set<ElementId>([...onBranch, ...onMain])];
   // Across a merged parent the base is the branch's own line at its base revision, not the target's.
   const baseLine = fork ? sides.branchHistory : sides.mainHistory;
-  const [atBase, atMain, atBranch, { baseSettings, mainSettings }] = await Promise.all([
+  const [atBase, atMain, atBranch, settings] = await Promise.all([
     baseLine.elementsAt(base, both),
     sides.mainHistory.elementsAt(mainHead, both),
     sides.branchHistory.elementsAt(branchHead, onBranch),
     fork ? forkSettings(sides, base, mainHead) : resolveSettings(sides, base, mainHead, mainChanges, branchChanges),
   ]);
-  const read = (rec: Record<string, BimElement | null>) => (id: ElementId) => rec[id] ?? null;
+  return timedWork("compare a branch with its parent", both.length, () =>
+    mergeOf(sides, snapshot, { base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, ...settings }));
+}
+
+type Records = Record<string, BimElement | null>;
+
+/** The comparison itself, in one piece, from what both histories answered. */
+function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
+  readonly base: number; readonly mainHead: number; readonly branchHead: number;
+  readonly fork: Awaited<ReturnType<typeof targetSinceFork>> | null;
+  readonly mainChanges: readonly Changeset[]; readonly branchChanges: readonly Changeset[];
+  readonly onBranch: ElementId[]; readonly onMain: ReadonlySet<ElementId>; readonly both: readonly ElementId[];
+  readonly atBase: Records; readonly atMain: Records; readonly atBranch: Records;
+  readonly baseSettings: ModelSettings; readonly mainSettings: ModelSettings;
+}): ComputedMerge {
+  const { base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, baseSettings, mainSettings } = held;
+  const read = (rec: Records) => (id: ElementId) => rec[id] ?? null;
   // Unchanged ids have the same value in both heads. Use the held branch
   // kind index for those only, and Main's exact history for every touched id.
   const docs: BimElement[] = [];

@@ -22,8 +22,8 @@ const point3Schema = z.object({ x: dimSchema, y: dimSchema, z: dimSchema });
 export const partBodySchema = z.object({
   id: idSchema,
   name: nameSchema,
-  /** The features that make this body, built in the model's feature order. */
-  features: z.array(idSchema).min(1).max(400),
+  /** The features that make this body, built in the model's feature order. Empty: it only carries other bodies, as a steering knuckle carries its wheel. */
+  features: z.array(idSchema).max(400),
 });
 export type PartBody = z.infer<typeof partBodySchema>;
 

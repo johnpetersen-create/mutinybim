@@ -8,6 +8,7 @@ import { sizeLabel } from "../../routing/rules";
 import { insulationLabel } from "../../routing/run-insulation";
 import { elementOrder, elementValues, elementsOfKind, isFrozenElements } from "../../store";
 import { registerRevisionCarry } from "../../revision-carry";
+import { OCCUPANCY_COLUMNS, occupancyColumnValue } from "../../spaces/occupancy-fields";
 import { spaceBasis } from "../../spaces/space-density";
 import { isCalibrated, spaceLabel } from "../../spaces/space-geometry";
 import { spaceMeasure, spaceOf, spacesOfZone, zonesOfSpace, zonesServedBy } from "../../spaces/space-index";
@@ -305,7 +306,24 @@ function zoneTotals(elements: Elements, z: Zone): { readonly areaM2: number; rea
   return { areaM2, occupants };
 }
 
+/** A space's people columns (occupancy-fields.ts), which tags read by the same names. */
+const occupancyFields: ProviderField[] = OCCUPANCY_COLUMNS.map((c): ProviderField => ({
+  path: c.path,
+  label: c.label,
+  classes: SPACE,
+  ...(c.kind === "people" ? { valueType: "quantity", kind: "occupants", unit: "occ", aggregation: "sum" } : { valueType: "text" }),
+  writer: locked("Enter the number of people, and why, where spaces are listed, or with building.editSpace."),
+  deps: { elementKinds: ["room"] },
+  group: "Occupancy",
+  description: c.description,
+  read: (el, ctx) => {
+    const v = el.kind === "space" ? occupancyColumnValue(ctx.elements, el.id, c.path) : null;
+    return typeof v === "number" ? finite(v) : textOrNull(v);
+  },
+}));
+
 const spaceFields: ProviderField[] = [
+  ...occupancyFields,
   { path: "number", label: "Space number", classes: SPACE, valueType: "text", writer: command("edit_space", "number"), group: "Identity", read: (el) => textOrNull(asSpace(el)?.number) },
   { path: "name", label: "Space name", classes: SPACE, valueType: "text", writer: command("edit_space", "name"), group: "Identity", read: (el) => textOrNull(asSpace(el)?.name) },
   { path: "space_use", label: "Use", classes: SPACE, valueType: "text", writer: locked("Pick the use from the list in the Spaces panel; it brings its code rates with it."), group: "Use", read: (el) => { const s = asSpace(el); return s ? textOrNull(pinnedUse(s)?.name ?? null) : null; } },

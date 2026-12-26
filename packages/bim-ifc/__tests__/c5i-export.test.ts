@@ -16,6 +16,7 @@ import {
   builtinRegistryBuilder,
   isIfcOrganizationPset,
   type BimElement,
+  type Space,
   firstPartyServiceRegistry,
 } from "@permitzip/bim-kernel";
 import {
@@ -211,6 +212,22 @@ describe("the file", () => {
     const room = ofType(file, "IFCSPACE").find((s) => s.args[9]?.kind === "enum" && s.args[9].value === "INTERNAL");
     const agg = ofType(file, "IFCRELAGGREGATES").find((r) => r.args[4]?.kind === "ref" && r.args[4].id === kitchen.id);
     expect(agg?.args[5]).toEqual({ kind: "list", items: [{ kind: "ref", id: room?.id }] });
+  });
+
+  it("writes why an entered number of people stands beside the number, and nothing more when no reason is recorded", () => {
+    const ours = (occupantsBasis?: Space["occupantsBasis"]) => {
+      const model = syntheticModel();
+      const kitchen = model.elements["sp-101"];
+      if (kitchen?.kind !== "space") throw new Error("no kitchen space");
+      const elements = { ...model.elements, [kitchen.id]: { ...kitchen, ...(occupantsBasis ? { occupantsBasis } : {}) } };
+      const res = exportIfc(opts({ model: { ...model, elements } }));
+      return { text: res.text, names: ofType(readStep(res.text), "IFCPROPERTYSINGLEVALUE").flatMap((p) => (p.args[0]?.kind === "string" && p.args[0].value.startsWith("Occupancy") ? [p.args[0].value] : [])).sort() };
+    };
+    expect(ours().names).toEqual(["OccupancyNumber"]);
+    const justified = ours({ source: "fixed_seats", justification: "Six work stations", approval: { status: "approved", by: "Code official", date: "2026-03-02" } });
+    expect(justified.names).toEqual(["OccupancyApproval", "OccupancyBasis", "OccupancyJustification", "OccupancyNumber"]);
+    expect(justified.text).toContain("Six work stations");
+    expect(justified.text).toContain("Approved by Code official 2026-03-02");
   });
 
   it("puts parameters in their IFC homes and never under a reserved name of our own", () => {

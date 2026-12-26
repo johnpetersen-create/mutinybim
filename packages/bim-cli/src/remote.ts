@@ -1,15 +1,8 @@
-import { remoteFiles } from "./remote-files";
 import { queryOptions } from "./options";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import type { ModelState } from "@permitzip/bim-kernel";
-import { LOCAL_PROJECT_ID } from "@permitzip/bim-mcp";
-import { callCore, runConnectedScript } from "@permitzip/bim-mcp/examples";
 import type { MutinyIo, Out, Parsed } from "./cli";
 import { credential, failure, hosted, openBrowser, serverOrigin } from "./login";
-import { nativeModel } from "./native";
-import { parseModelFile } from "./model-file";
 
 type Script = { source: string; values?: Record<string, string | number | boolean>; apply: boolean };
 
@@ -103,23 +96,29 @@ export async function runRemote(command: string, p: Parsed, io: MutinyIo, print:
   let prepared: Script | undefined;
   if (command === "files") {
     if (account.scope !== scope && account.scope !== "cli:links:" + target) return failure("denied", "Sign in with auth login " + (links ? "--links" : "--files") + " --model " + target);
+    const { remoteFiles } = await import("./remote-files");
     const result = await remoteFiles(origin, target, token, p, io, print);
     if (typeof result === "number" || !("source" in result)) return result;
     prepared = result;
   }
   if (command === "run" && account.scope !== scope && !(main && ["cli:files:" + target, "cli:links:" + target].includes(account.scope))) return failure("denied", "Sign in for the requested model and edit scope.");
-  const standalone = native ? nativeModel(origin, token, account.name, target) : null;
+  const standalone = native ? (await import("./native")).nativeModel(origin, token, account.name, target) : null;
   if (command === "export" || command === "render") {
     let model: ModelState;
     if (standalone) model = await standalone.snapshot();
     else {
       const result = await fetch(origin + "/cli/snapshot?model=" + encodeURIComponent(target), { headers, redirect: "error", signal: AbortSignal.timeout(60000) });
       if (!result.ok) return failure("denied", "Cannot export this model. Check your access.");
+      const { parseModelFile } = await import("./model-file");
       model = parseModelFile(await result.text(), target);
     }
     if (model.modelId !== target) return failure("response", "Server returned a different model.");
     return model;
   }
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const { LOCAL_PROJECT_ID } = await import("@permitzip/bim-mcp");
+  const { callCore, runConnectedScript } = await import("@permitzip/bim-mcp/examples");
   const client = new Client({ name: "mutiny-cli", version: "1" }, { capabilities: native ? { elicitation: {} } : {} });
   const transport = standalone ? null : new StreamableHTTPClientTransport(new URL("/mcp", origin), { requestInit: { headers, redirect: "error" } });
   const args = { project_id: native ? LOCAL_PROJECT_ID : account.project_id, model_id: target };

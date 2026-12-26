@@ -27,7 +27,7 @@ import { Switch } from '../../ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { CROP_HANDLES, HANDLE_CURSOR, HANDLE_LABEL, centerAndSize, dragRect, handlePoint, rectFromCenter, type CropHandle } from './crop-geometry'
-import { VIEW_DRAG_TYPE, newId, type SubmitCommand } from './types'
+import { VIEW_DRAG_TYPE, isDrawingOnlyView, newId, type SubmitCommand } from './types'
 import { useDrawingZoom } from './drawing-zoom'
 import { NoteHandles, type NoteEdge } from './notes/NoteHandles'
 import { useNoteFonts } from './notes/note-fonts'
@@ -698,7 +698,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   /** The view under model editing: the open plan or section drawing, or the one opened on the sheet. */
   const modelView = useMemo(() => {
     if (active) return activeDrafting ? null : viewportOnPaper(model, active.viewport, active.view)
-    return frame && openView && openView.viewType !== 'detail' ? viewOnPaper(model, openView, frame) : null
+    return frame && openView && !isDrawingOnlyView(openView) ? viewOnPaper(model, openView, frame) : null
   }, [active, activeDrafting, model, frame, openView])
   const selectedWire = selection?.kind === 'wire' && selection.viewId === modelView?.view.id && tool === 'select' ? selection : undefined
   /** Spaces draw on floor plans only: the plan by itself, or its viewport opened on a sheet. */
@@ -1480,7 +1480,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   // Tag elbow leaders (U9): the grip on a selected tag, the right-click Tags group, and a tag head dragged away.
   const tagElbows = useTagElbows({
     model,
-    view: annotatedView && annotatedView.viewType !== 'detail' ? annotatedView : null,
+    view: annotatedView && !isDrawingOnlyView(annotatedView) ? annotatedView : null,
     items,
     selectedIds,
     editBlocked: canEdit ? null : blockedReason,
@@ -1499,7 +1499,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   const drawingMenu = useDrawingContextMenu({
     model,
     onSheet: target.kind === 'sheet',
-    view: annotatedView && annotatedView.viewType !== 'detail' ? annotatedView : null,
+    view: annotatedView && !isDrawingOnlyView(annotatedView) ? annotatedView : null,
     canEdit,
     blockedReason,
     modelEdit,
@@ -3926,6 +3926,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
             size={selectedViewport.frame.size}
             isometric={selectedViewport.view.viewType === 'three_d'}
             isSchedule={selectedViewport.view.viewType === 'schedule'}
+            isChart={selectedViewport.view.viewType === 'chart'}
             canEdit={canEdit}
             blockedReason={blockedReason}
             editing={active?.viewport.id === selectedViewport.viewport.id}
@@ -3991,6 +3992,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         ) : selectedItem && alsoPicked.length === 0 && selectedItem.shape === 'figure' ? (
           <FigureProperties
             item={selectedItem}
+            model={model}
             canEdit={canEdit}
             blockedReason={blockedReason}
             images={sheetImages}
@@ -4171,7 +4173,7 @@ function ViewportFrame({
           <title>{view.props?.formSchedule
             ? `${view.name}. Double-click to open the schedule.`
             : doubleClickOpensView(view)
-              ? `${view.name}. Double-click a cell to edit it. Drag a column edge to resize it.`
+              ? view.viewType === 'chart' ? `${view.name}. Double-click to open the chart.` : `${view.name}. Double-click a cell to edit it. Drag a column edge to resize it.`
               : `${view.name}. Double-click to edit it on the sheet.`}</title>
         </rect>
       )}
@@ -4745,6 +4747,7 @@ function ViewportProperties({
   size,
   isometric,
   isSchedule,
+  isChart,
   canEdit,
   blockedReason,
   editing,
@@ -4763,6 +4766,7 @@ function ViewportProperties({
   size: Vec2
   isometric: boolean
   isSchedule: boolean
+  isChart: boolean
   canEdit: boolean
   blockedReason: string
   editing: boolean
@@ -4778,21 +4782,21 @@ function ViewportProperties({
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Viewport</span>
       <span className="text-sm font-medium">{name}</span>
       <span className="text-xs text-muted-foreground">
-        {paperSizeText(size.x, size.y, units)} on paper: the view&apos;s crop box at this scale.
+        {paperSizeText(size.x, size.y, units)} on paper{isChart ? '. Drag its corners to resize it.' : <>: the view&apos;s crop box at this scale.</>}
       </span>
       <div className="flex gap-2">
-        <Button variant="outline" size="sm" className="flex-1" onClick={onEditHere} disabled={editing} data-testid="open-view-on-sheet">
+        {!isChart && <Button variant="outline" size="sm" className="flex-1" onClick={onEditHere} disabled={editing} data-testid="open-view-on-sheet">
           Open view on sheet
-        </Button>
+        </Button>}
         <Button variant="outline" size="sm" className="flex-1" onClick={onOpen}>
           Open by itself
         </Button>
       </div>
-      <Field>
+      {!isChart && <Field>
         <FieldLabel htmlFor="vp-scale">Scale on this sheet</FieldLabel>
         <DrawingScaleSelect id="vp-scale" units={units} value={scale} onChange={onScale} disabled={!canEdit} contentClassName={CLOSES_AT_ONCE} />
         <FieldDescription>{isometric ? '3D views print from their own camera, cropped to their 3D box; scale sets their size.' : canEdit ? 'The crop box stays; the frame grows or shrinks on paper.' : blockedReason}</FieldDescription>
-      </Field>
+      </Field>}
       {!isSchedule && (
         <>
           <Field>
@@ -4813,10 +4817,10 @@ function ViewportProperties({
             </Select>
             <FieldDescription>{canEdit ? 'The title under this view. No title prints nothing.' : blockedReason}</FieldDescription>
           </Field>
-          <Field orientation="horizontal">
+          {!isChart && <Field orientation="horizontal">
             <FieldLabel htmlFor="vp-north-arrow">North arrow</FieldLabel>
             <Switch id="vp-north-arrow" checked={northArrow} disabled={!canEdit} onCheckedChange={onNorthArrow} data-testid="viewport-north-arrow" />
-          </Field>
+          </Field>}
         </>
       )}
       <Tooltip>

@@ -34,12 +34,14 @@
   },
   "peerDependencies": {
     "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-geometry": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
     "@permitzip/bim-moves": "*",
     "@permitzip/bim-pack-civil": "*",
     "@permitzip/bim-script": "*",
     "esbuild": "*",
+    "manifold-3d": "^4.0.0",
     "zod": "^4.0.0"
   }
 }

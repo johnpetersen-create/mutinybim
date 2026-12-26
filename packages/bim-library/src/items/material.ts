@@ -1,11 +1,14 @@
 import { z } from "zod";
 import {
+  CLEARANCE_FACES,
   MATERIAL_CUT_HATCHES,
   MATERIAL_PATTERNS,
   MATERIAL_RIPPLES,
   MATERIAL_SURFACE_HATCHES,
+  PAINT_FITS,
   REGISTRY_ID_MAX_LENGTH,
   REGISTRY_ID_PATTERN,
+  materialPaintSchema,
   type MaterialDef,
   type MaterialTextureMaps,
 } from "@permitzip/bim-kernel";
@@ -45,6 +48,9 @@ export const materialTextureMapsSchema = z
     tileHeightMm: z.number().finite().positive().optional(),
     rotationDeg: z.number().finite().optional(),
     normalScale: z.number().finite().min(0).max(4).optional(),
+    paint: materialPaintSchema.optional(),
+    fit: z.enum(PAINT_FITS).optional(),
+    faces: z.array(z.enum(CLEARANCE_FACES)).min(1).max(6).optional(),
   })
   .strict();
 
@@ -134,6 +140,9 @@ function copyTextureMaps(t: NonNullable<MaterialItem["textures"]>): MaterialText
     ...(t.tileHeightMm !== undefined ? { tileHeightMm: t.tileHeightMm } : {}),
     ...(t.rotationDeg !== undefined ? { rotationDeg: t.rotationDeg } : {}),
     ...(t.normalScale !== undefined ? { normalScale: t.normalScale } : {}),
+    ...(t.paint !== undefined ? { paint: t.paint } : {}),
+    ...(t.fit !== undefined ? { fit: t.fit } : {}),
+    ...(t.faces !== undefined ? { faces: t.faces } : {}),
   };
 }
 

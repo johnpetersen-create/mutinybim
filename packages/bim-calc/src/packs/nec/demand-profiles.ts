@@ -8,8 +8,8 @@ import type { DemandStep, LightingOccupancy } from "./tables";
  * `necDemandProfile` holds only values already transcribed in tables.ts and
  * reproduces the Electrical add-on's `demandLoad` for the same inventory (a
  * test there keeps the two equal). `necDwellingOptionalProfile` is new
- * engineering content and is marked unverified until a licensed reviewer has
- * checked it against the code book.
+ * engineering content and is marked unverified until it has been compared with
+ * the code book.
  *
  * The load classes are the Electrical add-on's: lighting, receptacle,
  * kitchen, motor, hvac, heating, cooling, other.
@@ -93,13 +93,13 @@ export function necDemandProfile(nec: NecEdition, occupancy: LightingOccupancy =
  *
  * Both stay unverified for the reasons in `NEC_DWELLING_OPTIONAL_OPEN`.
  */
-export const NEC_DWELLING_OPTIONAL_OPEN = "Licensed electrical review is required before issue. A positive floor area is required for each dwelling. Without it the optional calculation is unavailable. Verify the area basis and exclusions. Confirm eligibility under 220.82(A) for one 120/240 V or 208Y/120 V 3-wire service or feeder of at least 100 A. The calculation does not check eligibility. It treats class hvac as a heat-pump compressor and omits it when air conditioning governs. It does not model 40% for four or more separately controlled heating units under (C)(5) or 100% for thermal storage under (C)(6).";
+export const NEC_DWELLING_OPTIONAL_OPEN = "A positive floor area is required for each dwelling. Without it the optional calculation is unavailable. Verify the area basis and exclusions. Confirm eligibility under 220.82(A) for one 120/240 V or 208Y/120 V 3-wire service or feeder of at least 100 A. The calculation does not check eligibility. It treats class hvac as a heat-pump compressor and omits it when air conditioning governs. It does not model 40% for four or more separately controlled heating units under (C)(5) or 100% for thermal storage under (C)(6).";
 const UNVERIFIED_BY_EDITION: Readonly<Record<string, string>> = {
   "2020": `Figures cross-checked on 2026-12-16 against 220.82(B) and (C) of the Virginia Electrical Code (NEC 2020 text). Verify the adopted edition and local amendments. ${NEC_DWELLING_OPTIONAL_OPEN}`,
 };
 /** Why the optional dwelling profile of an edition is not yet to be relied on. */
 export function necDwellingOptionalUnverified(nec: NecEdition): string {
-  return UNVERIFIED_BY_EDITION[nec.edition] ?? `Entered from memory of the optional dwelling-unit method and not compared with the NEC ${nec.edition} text. A licensed electrical engineer must check every value before it is used for permit work. ${NEC_DWELLING_OPTIONAL_OPEN}`;
+  return UNVERIFIED_BY_EDITION[nec.edition] ?? `Entered from memory of the optional dwelling-unit method and not compared with the NEC ${nec.edition} text. Compare every value with the code book before relying on it. ${NEC_DWELLING_OPTIONAL_OPEN}`;
 }
 
 /** "nec-2023-dwelling-optional". */

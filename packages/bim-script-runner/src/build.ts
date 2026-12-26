@@ -56,8 +56,38 @@ type Common = Parameters<typeof build>[0];
  * names collide even without minifying, so a DXF read in the child lost its
  * `$INSUNITS` and misread entities. #804 fixed the same thing in the editor
  * bundle (`EDITOR_MINIFY`).
+ *
+ * `loader`, `define` and `supported` are for the geometry engine
+ * (`part-geometry.ts`): its WebAssembly goes in the bundle, which the child may
+ * read, and its module gets a URL, which a CommonJS bundle has none of, to look
+ * up Node's built-in modules from. Nothing is read from that URL. `loader.ts`
+ * runs the bundle as a `vm.Script`, where `import()` is refused, so it is
+ * bundled as `require`.
  */
-export const SCRIPT_CHILD_BUNDLE = { keepNames: true } as const;
+export const SCRIPT_CHILD_BUNDLE = {
+  keepNames: true,
+  loader: { ".wasm": "binary" },
+  define: { "import.meta.url": JSON.stringify("file:///script-child.cjs") },
+  // Template text becomes ordinary strings, which esbuild escapes (`asciiProgram`).
+  supported: { "dynamic-import": false, "template-literal": false },
+} as const;
+
+/**
+ * The child's program as pure ASCII. V8 keeps a program's text in the heap the
+ * caps limit, one byte a character, or two for every character once a single
+ * one is outside Latin-1. One `″` doubled a 23 MB bundle, and lookups ran
+ * within a few megabytes of their cap before they were asked anything.
+ *
+ * esbuild escapes strings, and `SCRIPT_CHILD_BUNDLE` has it write template
+ * text as strings, so a tag still reads the raw text its author wrote. With
+ * comments stripped, what is left are regular expressions and names, where
+ * `\uXXXX` means the same character. A backslash before one in a regular
+ * expression says nothing, and goes: kept, it would escape the escape.
+ */
+export function asciiProgram(source: string): string {
+  return source.replace(/(\\*)([\u0080-\uffff])/g, (_, slashes: string, c: string) =>
+    `${slashes.slice(slashes.length % 2)}\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
 
 /**
  * Loads each listed module once, in a throwaway process (never the script
@@ -118,11 +148,16 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
   const inventory = join(dir, OPT_IN_INVENTORY_FILE);
   await build({ ...common, entryPoints: [entries.runner], outfile: runner });
   await build({ ...common, entryPoints: [join(dirname(entries.child), "loader.ts")], outfile: child });
-  await build({
+  const bundled = await build({
     ...childCommon, entryPoints: [entries.child], outfile: child + ".bundle", plugins: [optInPlugin(optInAddOns, repoRoot)],
+    // Whitespace and comments count against every run's heap too. Lines stay short enough to read in an error.
+    minifyWhitespace: true, lineLimit: 500, write: false,
     banner: { js: "(function(exports, require, module, __filename, __dirname) {" },
     footer: { js: "})" },
   });
+  const program = bundled.outputFiles[0];
+  if (!program) throw new Error("The script machine's program wasn't built.");
+  writeFileSync(program.path, asciiProgram(program.text));
   // Same flags and empty environment as a real run. Only the builder writes files.
   const { stdout: cache } = await promisify(execFile)(process.execPath, [...childNodeArgs(SCRIPT_RUNNER_CAPS, child), "--warm-cache"], {
     env: childEnv(), encoding: "buffer", maxBuffer: 64 * 1024 * 1024,

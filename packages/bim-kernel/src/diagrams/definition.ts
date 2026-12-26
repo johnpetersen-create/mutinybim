@@ -112,7 +112,7 @@ export const diagramHintsSchema = z
     phaseScope: z.enum(["all", "new", "existing", "demolition"]),
     /** Specific equipment element ids to always include as diagram loads (bypassing minLoadRatingA / showLoads). */
     includeEquipmentIds: z.array(idSchema).max(200),
-    /** Specific equipment element ids to exclude from diagram loads even when they match minLoadRatingA. */
+    /** Specific equipment element ids to exclude from diagram loads even when they match minLoadRatingA. A controls diagram leaves these devices and loads off. */
     excludeEquipmentIds: z.array(idSchema).max(200),
     /** Target maximum diagram paper width (mm) for wide risers (e.g. 820 mm for ARCH D). Absent: unconstrained natural width. */
     maxWidthMm: z.number().finite().min(80).max(5000),

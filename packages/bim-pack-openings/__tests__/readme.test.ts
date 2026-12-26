@@ -12,8 +12,8 @@ describe("README", () => {
     for (const id of ALL_RULE_IDS) expect([id, basis.includes(`\`${id}\``)]).toEqual([id, true]);
   });
 
-  it("says the checks need licensed review and read only tables saved in the model", () => {
-    expect(readme).toMatch(/needs licensed review/);
+  it("says the checks are a drafting aid and read only tables saved in the model", () => {
+    expect(readme).toMatch(/drafting aid, not a code finding/);
     expect(readme).toMatch(/reads only rating tables saved in the model/);
   });
 

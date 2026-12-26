@@ -17,9 +17,10 @@ import { danglingReferences, entityCounts, exportIfc4Architecture, importIfc, re
 import { asRevision, commandSchema, executeCommand, withUpgradePolicy, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { CORE_TOOL_BUDGET } from "@permitzip/bim-mcp";
 import { starterModel } from "@permitzip/bim-mcp/local";
-import { KIT_EXAMPLES } from "@permitzip/bim-script";
+import { evaluateClashReport, KIT_EXAMPLES } from "@permitzip/bim-script";
 import { runMutiny, type MutinyIo } from "../src/cli";
-import { modelIdForPath, parseModelFile } from "../src/model-file";
+import { crossingGridModel } from "../../bim-mcp/testing/crossing-grid";
+import { modelFileText, modelIdForPath, parseModelFile } from "../src/model-file";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 
@@ -292,6 +293,30 @@ describe("mutiny check: an exit code for CI", () => {
   it("refuses a ruleset it doesn't know", async () => {
     expect((await mutiny("check", at("office.model.json"), "--ruleset", "everything")).code).toBe(2);
   });
+
+  it("points to the last page at the clash limit and explains named scope", async () => {
+    installFirstPartyAddOns();
+    const grid = crossingGridModel("large-grid", 77); // 13 × 77 = 1001
+    writeFileSync(at("large-grid.model.json"), modelFileText(grid));
+    const first = await mutiny("check", at("large-grid.model.json"), "--max", "1000");
+    expect(first.out.match(/\[clash-hard\]/g)).toHaveLength(1000);
+    expect(first.out).toContain('1 more. For the next page, use checks.clashReport(ctx, { ruleset: "coordination", offset: 1000 }');
+    expect(first.out).not.toContain("List more with --max");
+    expect(evaluateClashReport(grid, { ruleset: "coordination", offset: 1000 })).toMatchObject({ shown: 1, total: 1001 });
+    const named = evaluateClashReport(grid, { scope: "touched", ids: ["duct-01-s1"], involving: true }, ["L1"]);
+    expect(named.total).toBe(77);
+    expect(named.warning).toContain("supplied ids replace the edited elements");
+  }, 60_000);
+
+  it("check lists every finding of a long list with --max, and says how many it left out", async () => {
+    writeFileSync(at("grid.model.json"), modelFileText(crossingGridModel("grid")));
+    const some = await mutiny("check", at("grid.model.json"));
+    expect(some.out.match(/\[clash-hard\]/g)).toHaveLength(50);
+    expect(some.out).toContain("  210 more. List more with --max.");
+    const all = await mutiny("check", at("grid.model.json"), "--max", "300");
+    expect(all.out.match(/\[clash-hard\]/g)).toHaveLength(260);
+    expect(all.out).not.toContain("more. List more");
+  }, 60_000);
 });
 
 describe("mutiny export ifc and render sheet", () => {

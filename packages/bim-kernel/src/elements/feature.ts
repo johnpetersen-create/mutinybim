@@ -1,7 +1,7 @@
 import { schemaSteps, stepAllowed, type SchemaStep } from "../schema-version/registry";
-import type { MepSystem, RunSegment } from "../routing/types";
+import type { MepSystem, RunFitting, RunSegment } from "../routing/types";
 import type { Space, Zone } from "../spaces/types";
-import type { BimElement, Beam, Column, Component, ElementTypeElement, GridLine, Opening, PartInstance, Room, Slab, Wall } from "../types";
+import type { BimElement, Beam, Column, Component, ElementTypeElement, GridLine, Opening, ParamValue, PartInstance, Room, Slab, Wall } from "../types";
 
 /**
  * Typed elements (KERNEL-FOUNDATION §3.1, FOUNDATION-COVERAGE §2.7 items 2–3):
@@ -17,6 +17,13 @@ export const ELEMENTS_CORE_FEATURE = "elements:core";
 /** The protocol feature for `element_type` records (shared types for the building and structure kinds). */
 export const ELEMENT_TYPES_FEATURE = "elements:types";
 
+/**
+ * The protocol feature for a run fitting's own material (`values` with `material.*` keys). A server without it refuses
+ * the edit as the wrong kind, so a client asks first and says so in words; a fitting's look from the runs it joins
+ * stores nothing and needs no feature.
+ */
+export const FITTING_FINISH_FEATURE = "routing:fitting_finish";
+
 export const ELEMENT_CORE_KINDS = ["wall", "slab", "opening", "room", "grid", "column", "beam", "component"] as const;
 export type ElementCoreKind = (typeof ELEMENT_CORE_KINDS)[number];
 export type CoreElement = Wall | Slab | Opening | Room | GridLine | Column | Beam | Component;
@@ -27,12 +34,17 @@ export function isCoreElement(el: BimElement | undefined): el is CoreElement {
   return el !== undefined && CORE_KINDS.has(el.kind);
 }
 
+/** Elements that can name a shared element type: the building kinds and add-on kinds (a roof). An add-on record keeps `typeId` and `values` as stored fields. */
+export function hasElementTypeFields(el: BimElement): el is BimElement & { readonly typeId?: string; readonly values?: Readonly<Record<string, ParamValue>> } {
+  return isCoreElement(el) || el.kind.includes(".");
+}
+
 /** Kinds that carry `classId` and `provenance` (and, but for parts, `values`) without the rest of element core. */
 export const CLASSIFIED_KINDS = ["zone", "space", "mep_system", "run_segment", "part", "element_type"] as const;
 export type ClassifiedKind = (typeof CLASSIFIED_KINDS)[number];
 export type ClassifiedElement = Zone | Space | MepSystem | RunSegment | PartInstance | ElementTypeElement;
-/** Classified kinds whose `values` are element-core values (a part's are its type's instance parameters). */
-export type ValuedElement = Zone | Space | MepSystem | RunSegment | ElementTypeElement;
+/** Kinds without the rest of element core whose `values` are element-core values (a part's are its type's instance parameters; a run fitting's hold only its material). */
+export type ValuedElement = Zone | Space | MepSystem | RunSegment | RunFitting | ElementTypeElement;
 
 const CLASSIFIED: ReadonlySet<string> = new Set(CLASSIFIED_KINDS);
 
@@ -41,7 +53,7 @@ export function isClassifiedElement(el: BimElement | undefined): el is Classifie
 }
 
 export function isValuedElement(el: BimElement | undefined): el is ValuedElement {
-  return isClassifiedElement(el) && el.kind !== "part";
+  return el?.kind === "run_fitting" || (isClassifiedElement(el) && el.kind !== "part");
 }
 
 export const ELEMENT_CORE_STEP = "element_core";

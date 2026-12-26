@@ -49,6 +49,7 @@ export function priceBookCostSource(readable: ReadablePriceBook): CostSourceDef 
       classification: { system: r.system, code: r.code },
       ...(r.stageId !== null ? { stageId: r.stageId } : {}),
       ...(r.typeKey !== null ? { typeId: r.typeKey } : {}),
+      ...(r.classId ? { classId: r.classId } : {}),
       unitRate: { minor: r.unitRateMinor, currency: book.currency },
       ...(r.breakdown ? { breakdown: toKernelBreakdown(r.breakdown, book.currency) } : {}),
       ...(r.description ? { description: r.description } : {}),

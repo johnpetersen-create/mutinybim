@@ -3,9 +3,11 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runInNewContext } from "node:vm";
+import { transform } from "esbuild";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
-import { KIT_ENTRIES, SLICE_FORMAT } from "@permitzip/bim-script";
-import { buildScriptRunner } from "../src/build";
+import { DISCOVERY_CAPS, KIT_ENTRIES, SLICE_FORMAT } from "@permitzip/bim-script";
+import { SCRIPT_CHILD_BUNDLE, asciiProgram, buildScriptRunner } from "../src/build";
 import { OPT_IN_INVENTORY_FILE } from "../src/opt-in";
 import { childEnv, childNodeArgs, SCRIPT_CHILD_FILE, SCRIPT_RUNNER_CAPS, SCRIPT_RUNNER_FILE } from "../src/protocol";
 
@@ -58,6 +60,43 @@ it("runs the same part with a warm, rejected, stale or missing read-only cache",
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+it("leaves a lookup room to grow under its memory cap", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "script-lookup-memory-"));
+  try {
+    const { child } = await buildScriptRunner(dir, resolve(__dirname, "../../.."));
+    // One character outside ASCII would keep the whole program at two bytes a character.
+    expect(readFileSync(child + ".bundle").findIndex((byte) => byte > 0x7f)).toBe(-1);
+    const memoryMb = DISCOVERY_CAPS.memoryMb - 16;
+    const result = spawnSync(process.execPath, [...childNodeArgs({ ...SCRIPT_RUNNER_CAPS, memoryMb }, child), "--discovery"], {
+      env: childEnv(), encoding: "utf8",
+      input: JSON.stringify({ discover: 'kit => [kit.declarations("PlanPoint"), kit.example("building.grid"), kit.search("defineScript"), kit.lines("insulat")]', offset: 0, addOns: [] }),
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('"ok":true');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("writes special characters as escapes that mean the same, whatever a template's tag reads", async () => {
+  const source = String.raw`
+    const raw = String.raw, own = (strings) => [strings[0], strings.raw[0]];
+    const breve = "é", π = 3;
+    result = [/^\d+\s*[″²]$/u.test("5 ″"), /^\″\\″$/.test("″\\″"), /^[\u{1F600}😀]$/u.test("😀"), raw${"`5″\\n`"}, own${"`6″\\t`"}, ${"`${breve}″${π}`"}];
+  `;
+  const { code } = await transform(source, { ...SCRIPT_CHILD_BUNDLE, loader: "js", target: "node22", minifyWhitespace: true });
+  const ascii = asciiProgram(code);
+  expect(ascii).toMatch(/^[\t\n -~]+$/);
+  const run = (program: string) => {
+    const context: { result?: unknown } = {};
+    runInNewContext(program, context);
+    return JSON.stringify(context.result);
+  };
+  expect(run(ascii)).toBe(run(source));
+  expect(run(ascii)).toBe(JSON.stringify([true, true, true, "5″\\n", ["6″\t", "6″\\t"], "é″3"]));
+});
 
 it("canonicalizes a symlinked outDir so Node --permission allows reading the child", async () => {
   const root = mkdtempSync(join(tmpdir(), "script-cache-symlink-"));

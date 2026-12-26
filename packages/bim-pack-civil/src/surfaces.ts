@@ -671,6 +671,35 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
   kind: GRADING_SURFACE_KIND,
   label: "Grading surface",
   nature: "physical",
+  play: {
+    fields: [],
+    blank: { name: "Ground" },
+    // Keep the original point order and send only the coordinates and face indices that draw the mesh.
+    shape(surface) {
+      const stored: unknown = Reflect.get(surface, "points");
+      const triangles: unknown = Reflect.get(surface, "faces");
+      const role: unknown = Reflect.get(surface, "role");
+      const linearUnit: unknown = Reflect.get(surface, "linearUnit");
+      const levelId: unknown = Reflect.get(surface, "levelId");
+      const name: unknown = Reflect.get(surface, "name");
+      if (typeof name !== "string" || !name.trim() || !isRole(role) || !isLengthUnit(linearUnit)) return null;
+      if (!Array.isArray(stored) || stored.length < 3 || !Array.isArray(triangles) || !triangles.length) return null;
+      const points: StoredTinPoint[] = [];
+      for (const [i, value] of stored.entries()) {
+        const point = decodePoint(value, i);
+        if (typeof point === "string") return null;
+        // Its id can be the surveyor's own note.
+        points.push({ ...point, id: String(i + 1) });
+      }
+      const faces: StoredTinFace[] = [];
+      for (const [i, value] of triangles.entries()) {
+        const face = decodeFace(value, i, points.length);
+        if (typeof face === "string") return null;
+        faces.push(face);
+      }
+      return { ...(typeof levelId === "string" ? { levelId } : {}), role, linearUnit, points, faces };
+    },
+  },
   classId: CIVIL_CLASS.gradingSurface,
   upgrade: { newForOlderPeers: true },
   shape: {

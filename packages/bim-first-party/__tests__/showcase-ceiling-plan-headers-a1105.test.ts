@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /** Sheet A-1105: the ceiling plan shows the wall over the first two openings and nothing over the third, which reaches the wall's top. The floor plan of the same wall shows none. */
-import { buildViewScene, paperToModel, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildViewScene, paperToModel, sheetProof, sheetViewportOverhangs, type ModelState } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 import { CEILING_PLAN_HEADERS_GROUP } from "../src/seed/showcase-ceiling-plan-headers";
@@ -24,7 +24,21 @@ it("shows the wall over the first two openings in the ceiling plan only, and not
   expect(overOpenings("view-a1105-floor-plan")).toEqual([]);
 });
 
+it("runs an opening's line along its wall, in a north-south and a 45 degree wall too", () => {
+  const { scene, frame } = buildViewScene(model, "view-a1105-turned-walls");
+  const lines = scene.primitives.flatMap((p) => {
+    if (p.kind !== "line" || p.pen !== "thin") return [];
+    const ends = [paperToModel(frame, p.a), paperToModel(frame, p.b)].map((q) => [Math.round(q.x - 250_000), Math.round(q.y - 268_000)] as const).sort((a, b) => a[1] - b[1]);
+    return [ends];
+  });
+  expect(lines).toHaveLength(2);
+  // 1200 mm centred 1200 mm along each wall: due north at x = 9000, and at 45 degrees from x = 9800.
+  expect(lines).toContainEqual([[9000, 600], [9000, 1800]]);
+  expect(lines).toContainEqual([[10224, 424], [11073, 1273]]);
+});
+
 it("prints with no labels colliding", () => {
+  expect(sheetViewportOverhangs(model, "sheet-a1105-ceiling-plan-headers")).toEqual([]);
   expect(sheetProof(model, "sheet-a1105-ceiling-plan-headers", { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
 });
 

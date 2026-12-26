@@ -161,3 +161,13 @@ describe("schedule columns for values elements store that nothing declares", () 
     expect(storedScheduleFields(m.head)(["arch.wall"])).toEqual([]);
   });
 });
+
+it("lists what a type is used by, and not the type itself, when the type names the class of what uses it", () => {
+  const m = twoLevels("typed-beams");
+  m.ok({ type: "create_element_type", typeId: "t1", name: "Precast beam", classId: "struct.beam", forKinds: ["beam"], values: { "demo.source": "A" } });
+  beam(m, "b1", undefined, "t1");
+  const opened = open(m.head, schedule(["demo.source"]));
+  expect(opened.rows().rowKeys).toEqual(["b1"]);
+  // A list of the types themselves still has it.
+  expect(rows(m.head, { ...schedule([]), source: { kind: "classes", classes: ["gen.element_type"], includeSubclasses: true } }).rowKeys).toEqual(["t1"]);
+});

@@ -19,7 +19,7 @@
  * Each route is checked exactly: every straight piece keeps 18 in. clear of
  * everything, or 16 in. inside a doorway. A "not_found" seat is one the search
  * could not route at its grid step, which is not a proof that no route exists.
- * This is a layout check, not a code determination: it needs licensed review.
+ * This is a layout check, not a code determination.
  *
  * The plan with the full room's routes goes on sheet A-901.
  *

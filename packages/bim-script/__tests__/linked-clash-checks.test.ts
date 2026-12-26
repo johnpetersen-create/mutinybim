@@ -506,7 +506,7 @@ describe("bim-script linked-IFC clash detection", () => {
       expect(whole).toMatchObject({ include_linked: true, linked_models: 1 });
       expect(whole).not.toHaveProperty("warning");
       const scoped = evaluateClashReport(model, { ...options, level: "L1" }, [], model, SYNTHETIC_LINKED_SOURCES);
-      expect(scoped).toEqual({ ...whole, warning: expect.stringContaining("limited to a level or zone") });
+      expect(scoped).toEqual({ ...whole, filtered_by: ["level"], warning: expect.stringContaining("limited to a level or zone") });
     }
   });
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { branchModelId, forkState, ForkHistoryError, modelChange, projectModelForAudience, summarizeChangeset } from "@permitzip/bim-kernel";
+import { branchModelId, elementCount, forkState, ForkHistoryError, modelChange, projectModelForAudience, summarizeChangeset, timedWork } from "@permitzip/bim-kernel";
 import type { InMemoryBranchHost, PullCommit, PullRequestAction, PullRequestView } from "@permitzip/bim-sync";
 import { MergeRefusal, stale, unavailable } from "./hosted-pull-access";
 
@@ -19,7 +19,7 @@ export async function readReview(host: InMemoryBranchHost, modelId: string, pull
       const head = await served.sequencer.head();
       try {
         const changes = head.revision === revision ? [] : await served.store.changesSince(revision);
-        return projectModelForAudience(forkState(head, revision, changes));
+        return timedWork("rebuild a saved revision", elementCount(head.elements), () => projectModelForAudience(forkState(head, revision, changes)));
       } catch (error) {
         if (error instanceof ForkHistoryError) throw new MergeRefusal(409, "This saved revision is no longer available.");
         throw error;
@@ -28,7 +28,7 @@ export async function readReview(host: InMemoryBranchHost, modelId: string, pull
     const before = await snapshot(pull.targetId ? branchModelId(modelId, pull.targetId) : modelId, pull.mainHead);
     const after = await snapshot(branchModelId(modelId, pull.branchId), pull.branchHead);
     // Nearly all of both is the same. An older page, or an element order the page could not give back, gets both whole.
-    const change = compare.changesOnly ? modelChange(before, after) : null;
+    const change = compare.changesOnly ? timedWork("compare two saved revisions", undefined, () => modelChange(before, after)) : null;
     return { comparison: change ? { before, change } : { before, after }, pull };
   }
 

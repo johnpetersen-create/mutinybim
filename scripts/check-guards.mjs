@@ -7,10 +7,12 @@ import path from "node:path";
 import * as esbuild from "esbuild";
 
 const guards = [
+  ".github/scripts/__tests__/secret-scan.test.js",
   "packages/bim-agent/__tests__/layer-guard.test.ts",
   "packages/bim-ai/__tests__/layer-guard.test.ts",
   "packages/bim-devserver/__tests__/demo-scripts-cross-platform.test.ts",
   "packages/bim-devserver/__tests__/start-bundle-paths.test.ts",
+  "packages/bim-editor/__tests__/one-walk.test.ts",
   "packages/bim-editor/__tests__/sheet-diff-host-stacking.test.ts",
   "packages/bim-kernel/__tests__/a13-kernel-names-no-building-discipline.test.ts",
   "packages/bim-kernel/__tests__/a9-trade-terms-drop.test.ts",

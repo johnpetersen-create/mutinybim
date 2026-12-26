@@ -1,7 +1,7 @@
 import { executeCommand, withTypeInstances, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
-import type { Severity } from "@permitzip/bim-lint";
-import { evaluateClashes } from "./kit-checks";
+import { finish, stepsWithin, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashSteps } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 import { parseScriptOutput, type ScriptOutput } from "./output";
 
@@ -74,6 +74,10 @@ export function evaluateSelfClashesOnModel(
   touchedIds: readonly string[],
   options: SelfClashOptions = {},
 ): SelfClashReport {
+  return finish(stepsOnModel(after, touchedIds, options));
+}
+
+function* stepsOnModel(after: ModelState, touchedIds: readonly string[], options: SelfClashOptions): Steps<SelfClashReport> {
   // An edited part type reshapes its placed parts: they are checked as touched.
   const reach = withTypeInstances(after.elements, touchedIds);
   const cut = touchedScopeWarning(reach);
@@ -96,8 +100,9 @@ export function evaluateSelfClashesOnModel(
   }
 
   const checkedSet = new Set(checkedIds);
-  const rawFindings = withPackSet(options.packs, () =>
-    evaluateClashes(
+  const rawFindings = yield* stepsWithin(
+    (run) => withPackSet(options.packs, run),
+    clashSteps(
       after,
       {
         ruleset: "coordination",
@@ -164,6 +169,15 @@ export function evaluateSelfClashes(
   rawOutput: ScriptOutput | unknown,
   options: SelfClashOptions = {},
 ): SelfClashReport {
+  return finish(selfClashSteps(before, rawOutput, options));
+}
+
+/** `evaluateSelfClashes` in small steps, for a host that must let other work in between (`inTurns`). */
+export function* selfClashSteps(
+  before: ModelState,
+  rawOutput: ScriptOutput | unknown,
+  options: SelfClashOptions = {},
+): Steps<SelfClashReport> {
   const output: ScriptOutput = parseScriptOutput(rawOutput);
   if (output.kind !== "edits" || output.batches.length === 0) {
     return {
@@ -195,7 +209,8 @@ export function evaluateSelfClashes(
     }),
   );
 
-  return evaluateSelfClashesOnModel(head, [...touched], options);
+  yield;
+  return yield* stepsOnModel(head, [...touched], options);
 }
 
 /** Formats a concise error message when `failOnSelfClash: true` rejects a run. */

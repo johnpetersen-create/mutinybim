@@ -88,7 +88,7 @@ export function woodBeamSheetSpec(model: ModelState, request: CalcSheetBuildRequ
       { section: "NDS 3.3, 3.4, 3.5, 3.10 and Chapter 4 or 8", edition: "2018", note: "allowable stress design" },
       { section: "Not checked", note: WOOD_BEAM_NOT_CHECKED.replace(/^Not checked: /, "") },
       ...issues.filter((issue) => issue.severity === "warning").map((issue) => ({ section: "Caution", note: issue.message })),
-      { section: "Engineer's review", note: WOOD_BEAM_NOTICE },
+      { section: "Use", note: WOOD_BEAM_NOTICE },
     ],
     sections: [
       {

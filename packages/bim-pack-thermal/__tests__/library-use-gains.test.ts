@@ -69,7 +69,8 @@ describe("defaults for a use from another library", () => {
   it("values stated on the room and rates pinned with the use still win", () => {
     const stated = loadsOf(table("gym", "Office spaces", { occupantsPerM2: 0.2 }), { [SPACE_THERMAL_PARAM.lightingWPerM2]: 5, [SPACE_THERMAL_PARAM.plugLoadWPerM2]: 3, [SPACE_GAIN_PARAM.peopleHeatW]: 150 });
     expect(stated).toMatchObject({ lpdWPerM2: 5, plugLoadWPerM2: 3, sources: { lighting: "authored", equipment: "authored", occupants: "space_use" } });
-    expect(stated.occupants).toBeCloseTo(0.2 * AREA_M2, 3);
+    // 0.2 × 92.9 m² = 18.58: a design count is whole people, rounded up.
+    expect(stated.occupants).toBe(Math.ceil(0.2 * AREA_M2));
     expect(stated.gains.people.heatW).toMatchObject({ value: 150, source: "authored" });
     const pinned = loadsOf({ ...table("office", "Office spaces"), parameterRates: [{ key: "mechanical.lighting_power_density", per: "area", value: 4 }] } as SpaceUseRef);
     expect(pinned.lpdWPerM2).toBe(4);

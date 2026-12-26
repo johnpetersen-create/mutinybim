@@ -47,6 +47,19 @@ it("leaves the roof out of the floor plan cut under it, and draws it in the roof
   expect(roofIn(MEDITERRANEAN_VIEWS.roofPlan)).toBe(true);
 });
 
+it("leaves the skylight and the conductor head out with the roof, and keeps the downspout the cut passes through", () => {
+  const shown = (id: string) => {
+    const viewId = asElementId(id);
+    const listed = visibleViewLevelElements(model, model.elements[viewId] as ViewElement).map((e) => e.id);
+    const printed = buildViewScene(model, viewId).scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    const parts = [["SK-1", MEDITERRANEAN_IDS.skylight], ["CH-1", MEDITERRANEAN_IDS.conductorHead], ["DS-1", MEDITERRANEAN_IDS.downspout]] as const;
+    for (const [mark, partId] of parts) expect(printed.includes(mark)).toBe(listed.includes(asElementId(partId)));
+    return parts.filter(([, partId]) => listed.includes(asElementId(partId))).map(([mark]) => mark);
+  };
+  expect(shown(MEDITERRANEAN_VIEWS.plan)).toEqual(["DS-1"]);
+  expect(shown(MEDITERRANEAN_VIEWS.roofPlan)).toEqual(["SK-1", "CH-1", "DS-1"]);
+});
+
 it("runs the cornice round all four outside faces as one closed sweep, and the sill course and ridge cap straight", () => {
   const cornice = asSweep(model.elements[MEDITERRANEAN_IDS.cornice]!)!;
   // 24 x 16 ft centrelines, 8 in. walls: the outside faces are 24'-8" x 16'-8".

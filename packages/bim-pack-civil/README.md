@@ -86,10 +86,8 @@ is not measured as zero depth. Check the reported overlap area against the area 
 grade before you use the volume. The test `counts only the overlap, not either surface's full
 area` in `__tests__/c5v-landxml-cutfill.test.ts` holds these numbers.
 
-**Licensed review is pending.** This calculation is not for a permit set or a bid until a
-licensed civil engineer has reviewed it. Issue
-[#44](https://github.com/permitzip/mutinybim/issues/44) carries the `needs licensed review`
-label for that reason. The calc repeats the warning on every run.
+**Preliminary.** This calculation is not for a permit set or a bid. Check the surfaces, the
+overlap area and the volumes first. The calc repeats the warning on every run.
 
 **Not in this slice.** Spot elevations and slopes as their own objects, contours, corridors,
 mass haul, a shrink or swell factor, and drawing the TIN in plan or 3D. A 2D uniform grid and
@@ -132,5 +130,5 @@ still waits until every peer stores add-on shapes (`kinds:addon_shapes`).
   "Foundation gaps found".
 - Grading is TIN-to-TIN cut and fill over the overlap only. No corridors, mass haul, shrink or
   swell, spot-elevation objects, or a drawn surface. See "Grading surfaces and earthwork".
-- Earthwork volumes need a licensed civil engineer's review before they are used. Pending.
+- Earthwork volumes are preliminary.
 - Synthetic test data only (`demo-site`).

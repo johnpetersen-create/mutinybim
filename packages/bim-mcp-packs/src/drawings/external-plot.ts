@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { assessExternalPlot, canonicalBytes, externalPlotExpectationSchema, payloadDigest,
-  type ExternalPlotEvidence, type ExternalPlotExpectation, type PlotPointMm } from "@permitzip/bim-kernel";
-import { pdfPointsToMm, receivedMediaBox } from "@permitzip/bim-sheets";
+import { canonicalBytes, payloadDigest } from "@permitzip/bim-kernel/audience";
+import { assessExternalPlot, externalPlotExpectationSchema,
+  type ExternalPlotEvidence, type PlotPointMm } from "@permitzip/bim-kernel/external-plot";
+import { pdfPointsToMm, receivedMediaBox } from "@permitzip/bim-sheets/external-plot-page";
 import { loadPdfjs, type PdfTextItemLike } from "../support/cut-sheet/pdfjs";
 
 export const MAX_EXTERNAL_PLOT_BYTES = 25 * 1024 * 1024;
@@ -38,7 +39,7 @@ function wordsInBlock(items: readonly TextAt[]): string[] {
  * Parses the original, selected author PDF only. Does not render a native model or change an issued set.
  * PDF text anchors attest a measured interval only; they don't establish scale for other regions or visibility of raster text.
  */
-export async function inspectReceivedPlot(original: Uint8Array, input: ExternalPlotExpectation) {
+export async function inspectReceivedPlot(original: Uint8Array, input: unknown) {
   const expected = externalPlotExpectationSchema.parse(input);
   if (!original.length || original.length > MAX_EXTERNAL_PLOT_BYTES) throw new Error("Select an author PDF smaller than 25 MB.");
   if (norm(new TextDecoder().decode(original.subarray(0, 5))) !== "%PDF-") throw new Error("Choose the original author PDF, not an image or another document.");

@@ -158,7 +158,7 @@ export function showcasePrinted3dFloorsSheet(): readonly Command[] {
     { type: "set_view_properties", viewId: PRINTED_3D_FLOORS_VIEWS.vault, props: show },
     { type: "create_sheet", sheetId: PRINTED_3D_FLOORS_SHEET, number: "A-1097", name: "3D FLOORS, ROOFS, CEILINGS", discipline: "architecture", group: "Architectural", sortOrder: 1097, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-a1097-pavilion-sw", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.whole, center: { x: 262, y: 92 }, scale: 128 },
-    { type: "place_viewport", viewportId: "vp-a1097-level-2-cut", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.cut, center: { x: 262, y: 212 }, scale: 128 },
+    { type: "place_viewport", viewportId: "vp-a1097-level-2-cut", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.cut, center: { x: 240, y: 210 }, scale: 128 },
     { type: "place_viewport", viewportId: "vp-a1097-vault", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.vault, center: { x: 98, y: 212 }, scale: 96 },
     {
       type: "create_text_note",

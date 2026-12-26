@@ -450,6 +450,7 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
       if (lum.photo.hasExitLegend) {
         out.push({
           id: `${lum.id}:sign`,
+          elementId: lum.id,
           positionMm: signCenter,
           direction: [0, 0, -1],
           intensityCandela: 0,
@@ -480,6 +481,7 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
       const emScale = lum.photo.emergencyScale
       out.push({
         id: `${lum.id}:em-heads`,
+        elementId: lum.id,
         positionMm: floodPos,
         direction: [0, 0, -1],
         intensityCandela: peakCd,
@@ -556,6 +558,7 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
     const emScale = lum.photo.isEmergency ? lum.photo.emergencyScale : 0
     out.push({
       id: lum.id,
+      elementId: lum.id,
       positionMm: emitterPos,
       direction: dir,
       intensityCandela: peakCd,

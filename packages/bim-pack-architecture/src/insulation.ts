@@ -7,7 +7,7 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { convexBoundary, elementShape, penetration, planarGap, plateSolid, plateSolids, type Convex, type PlanarGap, type CutPlate } from "@permitzip/bim-lint";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { asRoof, roofPlane } from "./kinds";
+import { asRoof, roofFacets, roofPlane } from "./kinds";
 
 type Elements = ModelState["elements"];
 type HoldsAll = (kind: string) => boolean;
@@ -146,6 +146,7 @@ function plate(elements: Elements, el: BimElement): CutPlate | null {
   if (!roof || !kindRowOf(el.kind)?.solid || !positive(roof.thicknessMm) || roof.form === "gable" || roof.form === "hip") return null;
   // The tolerant renderer ignores unrecognised fields. A verifier must not flatten them.
   if ((roof.form === "shed" && !roof.slope?.rise) || (roof.form === "flat" && roof.slope?.rise)
+    || ("zones" in el && el.zones !== undefined)
     || ("form" in el && el.form !== undefined && !roof.form)
     || ("slope" in el && el.slope !== undefined && !roof.slope)
     || ("baseOffsetMm" in el && el.baseOffsetMm !== undefined && !Number.isFinite(el.baseOffsetMm))) return null;
@@ -176,6 +177,24 @@ function beamPieces(elements: Elements, el: Beam): readonly Convex[] | null {
   return pieces?.every(c => c.points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))) ? pieces : null;
 }
 
+/** The lowest underside of a piecewise planar roof occurs at a facet corner.
+ * A plate entirely below it cannot penetrate, even if either solid has openings.
+ * This bound says nothing about contact or about overlap above the low point. */
+function belowZones(elements: Elements, el: BimElement, other: CutPlate): boolean {
+  const roof = asRoof(el);
+  if (!roof?.zones || roof.form || roof.slope || !positive(roof.thicknessMm) ||
+    !kindRowOf(el.kind)?.solid || classSolidsFace(el, elements, activeClassRegistry()) ||
+    ("baseOffsetMm" in el && el.baseOffsetMm !== undefined && !Number.isFinite(el.baseOffsetMm))) return false;
+  const level = elements[roof.levelId];
+  if (!usableLevel(level) || !plateSolids(other)?.length) return false;
+  const datum = level.elevationMm + roof.baseOffsetMm;
+  const top = Math.max(...other.outline.map(p => tiltedZ(other.z1, other.tilt, p)));
+  return roofFacets(roof).every(face => face.outline.every(p => {
+    const bottom = tiltedZ(datum, { at: face.low, rise: face.rise }, p);
+    return Number.isFinite(bottom) && top <= bottom + EPS_MM;
+  }));
+}
+
 /** A positive minimum separating-axis overlap proves volume for these nondegenerate convex solids. */
 export function checkInsulationPenetration(elements: Elements, spec: InsulationPenetrationSpec, holdsAll: HoldsAll): InsulationPenetrationResult {
   const { insulationId, counterpartId } = spec;
@@ -187,6 +206,10 @@ export function checkInsulationPenetration(elements: Elements, spec: InsulationP
   if (issue) return { ...ids, status: "not_verified", reason: issue };
   const first = a && plate(elements, a);
   const second = b && b.kind !== "beam" ? plate(elements, b) : null;
+  if (a && b && a !== b && ((!first && second && belowZones(elements, a, second)) ||
+    (!second && first && belowZones(elements, b, first)))) {
+    return { ...ids, toleranceMm, penetrationMm: 0, status: "clear" };
+  }
   const pieces = b?.kind === "beam" ? beamPieces(elements, b) : second && plateSolids(second);
   if (a === b || !first || !pieces || !pieces.length) {
     return { ...ids, status: "not_verified", reason: "Check that each solid has one unambiguous level. Use distinct convex flat or shed roofs or flat slabs (up to 64 outer corners and 64 per opening). A dimensioned rectangular beam can also be the counterpart." };

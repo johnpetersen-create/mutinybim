@@ -729,7 +729,7 @@ export const EARTHWORK_BALANCE_EXAMPLE: z.input<typeof earthworkBalanceInput> = 
 };
 
 const REVIEW_NOTICE =
-  "A licensed civil engineer has not reviewed this earthwork takeoff. Do not use it for a permit or bid until one has.";
+  "Preliminary earthwork takeoff. Not for permit or bid: check the surfaces, the overlap area and the volumes first.";
 
 function fmt(n: number, digits = 2): string {
   return n.toFixed(digits);

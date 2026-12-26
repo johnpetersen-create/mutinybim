@@ -78,7 +78,7 @@ export function unitAirStates(elements: Readonly<Record<string, BimElement>>, pa
     if (!dry.holdsBoth && dry.roomDrift) notes.push(`With humidity held first, the room drifts ${u.drift(dry.roomDrift.driftF)}.`);
   }
   notes.push("The outdoor air is taken to enter the return mix at the unit.");
-  notes.push("Needs licensed review.");
+  notes.push("Screening check. Compare it with the manufacturer's selection.");
 
   const outdoor = at("outdoor")?.airflowCfm;
   const ret = at("return")?.airflowCfm;

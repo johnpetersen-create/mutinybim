@@ -50,7 +50,7 @@ function parts(entries: LibraryPartTypeEntry[] = []) {
   }
 }
 
-function openPublish(firmParts: ReturnType<typeof parts>, onCatalogUpdate: (definition: PartTypeDefinition) => Promise<string | null> = async () => null, definition = revised) {
+function openPublish(firmParts: ReturnType<typeof parts>, onCatalogUpdate: (definition: PartTypeDefinition) => Promise<string | null> = async () => null, definition: PartTypeDefinition = revised) {
   const host = createLocalEditorHost({ authorityUrl, firmParts })
   const done = jest.fn()
   const view = render(
@@ -224,6 +224,31 @@ it('preserves the separate publish and Place part writes of a legacy host', asyn
   expect(publish).toHaveBeenCalledWith({ definition: revised })
   expect(mirror).toHaveBeenCalledWith({ definition: revised })
   expect(catalog.result.current.entries).toHaveLength(3)
+})
+
+it('publishes what was drawn on a part, leaves its picture files in the project, and says so first', async () => {
+  const dot = { kind: 'ellipse', x: 8, y: 8, rx: 4, ry: 4, fill: '#ff0000' } as const
+  const picture = { kind: 'picture', picture: { fileId: 'team-photo', contentHash: `sha384:${'a'.repeat(96)}` }, x: 0, y: 0, width: 16, height: 16 } as const
+  const painted = kernel.paintPart(revised, { id: 'part.badge', name: 'Badge', color: '#ffffff', textures: { paint: { color: { width: 16, height: 16, marks: [picture, dot] } }, fit: 'once' } })
+  if (!painted) throw new Error('nothing to paint')
+  const firmParts = parts()
+  const mirrored = jest.fn(async () => null)
+  const { done } = openPublish(firmParts, mirrored, painted)
+  const confirm = await screen.findByRole('button', { name: 'Publish revision 1' })
+  expect(screen.getByRole('dialog')).toHaveTextContent('Its picture stays in this project, so copies elsewhere show the color under it.')
+  fireEvent.click(confirm)
+  await waitFor(() => expect(done).toHaveBeenCalledWith(expect.objectContaining({ ok: true })))
+  const sent = firmParts.publishPartTypeAtRevision.mock.calls[0]?.[0].definition
+  expect(JSON.stringify(sent)).not.toMatch(/team-photo|aaaaaaaa/)
+  expect(sent).toMatchObject({ materials: [{ id: 'part.badge', textures: { fit: 'once', paint: { color: { marks: [dot] } } } }] })
+
+  // The older library route leaves them too.
+  const port = createLocalEditorHost({ authorityUrl }).data.firmLibrary!
+  const mirror = jest.spyOn(port, 'importPartType').mockResolvedValue(jsonAnswer({}))
+  jest.spyOn(port, 'firmParts').mockResolvedValue(jsonAnswer({ canWrite: true, parts: [] }))
+  const catalog = renderHook(() => useFirmPartLibraryFrom(port, true))
+  await act(async () => { await catalog.result.current.save(painted) })
+  expect(JSON.stringify(mirror.mock.calls[0])).not.toMatch(/team-photo|aaaaaaaa/)
 })
 
 function run(model: ModelState, command: Command): ModelState {

@@ -169,7 +169,7 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     }
     expect(lp!.basis).toContain("Deck and footing self-weight are excluded");
     expect(lp!.basis).toContain("Only equipment with a modeled weight and a load path contributes");
-    expect(lp!.basis).toContain("licensed structural engineer");
+    expect(lp!.basis).toContain("Check the loads and supports");
     expect(lp!.unsupportedBeamEnds).toEqual([]);
     // The same numbers the host computes on the whole model (detached: the report is plain data).
     expect(JSON.parse(JSON.stringify(lp))).toEqual(JSON.parse(JSON.stringify(structuralLoadPath(model))));

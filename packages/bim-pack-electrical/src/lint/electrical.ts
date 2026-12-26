@@ -366,7 +366,7 @@ const loadEvidenceReview: RuleDef = {
 };
 
 /** A schedule can choose a method even if the panel itself has no override.
- * Report each scope once and leave the area policy to the licensed reviewer. */
+ * Report each scope once and leave the area policy to the person using it. */
 const demandAreaReview: RuleDef = {
   id: "electrical.demand_area_review",
   version: 1,

@@ -1,6 +1,7 @@
 import type { Command } from "../commands";
 import type { BimElement } from "../types";
 import type { MaterialDef } from "./contract";
+import { materialPaintSchema, texturesWithoutPictures } from "./painting";
 import {
   PROJECT_ASSET_ID_MAX_LENGTH,
   PROJECT_ASSET_SOURCE_SCOPES,
@@ -74,7 +75,7 @@ const COPIED_FIELDS = [
   "clearcoatRoughness",
 ] as const;
 
-const TEXTURE_FIELDS = ["tileWidthMm", "tileHeightMm", "rotationDeg", "normalScale"] as const;
+const TEXTURE_FIELDS = ["tileWidthMm", "tileHeightMm", "rotationDeg", "normalScale", "paint", "fit", "faces"] as const;
 
 /** A field a library row keeps on itself (a `MaterialDef`) or in its `metadata` (the hosted store's rows). */
 function fieldOf(raw: Raw, key: string): unknown {
@@ -162,6 +163,26 @@ export function applyLibraryMaterialCommand(
   return { command, materialId: copy.id, copied: true };
 }
 
+/**
+ * A material or asset row as a library may keep it, whoever sent it: a
+ * picture file stays with the project that keeps it, and what was drawn goes.
+ * Reads the row's own `textures` and its `metadata`'s. A paint that can't be
+ * read could name anything, so it goes too. Everything that writes such a row
+ * into a library passes it through here first.
+ */
+export function libraryRowWithoutPictures<T extends object>(row: T): T {
+  const clean = (holder: Raw): Raw => {
+    if (!isRecord(holder.textures) || holder.textures.paint === undefined) return holder;
+    const read = materialPaintSchema.safeParse(holder.textures.paint);
+    if (read.success) return { ...holder, textures: texturesWithoutPictures({ ...holder.textures, paint: read.data }) };
+    const { paint: _paint, fit: _fit, faces: _faces, ...rest } = holder.textures;
+    return { ...holder, textures: rest };
+  };
+  if (!isRecord(row)) return row;
+  const own = clean(row);
+  return (isRecord(own.metadata) ? { ...own, metadata: clean(own.metadata) } : own) as T;
+}
+
 /** Library scopes a body can name. `community` is a proposal for the open library: the host decides whether it is accepted. */
 export type LibraryMaterialScope = "personal" | "firm" | "community";
 
@@ -194,7 +215,8 @@ export function libraryMaterialBody(
   }
   if (def.textures) {
     const kept: Record<string, unknown> = {};
-    for (const key of TEXTURE_FIELDS) if (def.textures[key] !== undefined) kept[key] = def.textures[key];
+    const textures = texturesWithoutPictures(def.textures);
+    for (const key of TEXTURE_FIELDS) if (textures[key] !== undefined) kept[key] = textures[key];
     if (Object.keys(kept).length > 0) metadata.textures = kept;
   }
   const source = opts.scope !== "community" ? opts.provenance?.source : undefined;

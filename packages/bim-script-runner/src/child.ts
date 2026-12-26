@@ -74,6 +74,8 @@ async function runOnce(raw: string): Promise<ChildLine> {
   const addOns = parsedSlice.data.addOns;
   // The add-ons load only for a run whose slice names them: a run with none starts without their code in the heap the cap limits, and an opt-in add-on loads only when the slice pins it.
   const packs = addOns ? await (await import("./addons")).installRunAddOns(addOns) : undefined;
+  // Before any script text runs: the checks in a script then read modeled parts as the host's checks do.
+  await (await import("./part-geometry")).loadPartGeometry();
   const exportsSlot: { default?: unknown } = {};
   runInNewContext(scriptAsPlainCode(source), { __kit: kit, __exports: exportsSlot }, { filename: "script.ts" });
   const definition = exportsSlot.default;

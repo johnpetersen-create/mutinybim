@@ -40,6 +40,8 @@ export interface DeviceResourceBudgets {
   readonly viewer3dShadowMapSize: number;
   /** Max cached plan-text CanvasTextures in ModelViewer3D. */
   readonly viewer3dPlanTextTexturesMax: number;
+  /** Painted texture pixels (materials/painting.ts in the kernel) kept at full size; past it, new ones are drawn smaller. */
+  readonly viewer3dPaintPixelsMax: number;
   /** Heap ratio (`usedJSHeapSize / jsHeapSizeLimit`) that triggers proactive cache pruning. */
   readonly heapPressureThreshold: number;
 }
@@ -65,6 +67,7 @@ const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
     viewer3dMaxDpr: 1.25,
     viewer3dShadowMapSize: 1024,
     viewer3dPlanTextTexturesMax: 128,
+    viewer3dPaintPixelsMax: 16_000_000,
     heapPressureThreshold: 0.72,
   },
   standard: {
@@ -78,6 +81,7 @@ const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
     viewer3dMaxDpr: 1.5,
     viewer3dShadowMapSize: 2048,
     viewer3dPlanTextTexturesMax: 256,
+    viewer3dPaintPixelsMax: 48_000_000,
     heapPressureThreshold: 0.78,
   },
   workstation: {
@@ -91,6 +95,7 @@ const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
     viewer3dMaxDpr: 2,
     viewer3dShadowMapSize: 2048,
     viewer3dPlanTextTexturesMax: 512,
+    viewer3dPaintPixelsMax: 96_000_000,
     heapPressureThreshold: 0.85,
   },
 };

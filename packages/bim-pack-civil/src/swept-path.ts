@@ -58,7 +58,7 @@ const CITE_AASHTO_GDHS: Citation = {
   code: "AASHTO Green Book (GDHS) / NFPA 1901 / IFC App. D",
   edition: "7th Ed. (2018)",
   clause: "Ch. 2 Design Vehicles & IFC Appendix D Fire Apparatus Access",
-  text: "AASHTO Policy on Geometric Design of Highways and Streets (7th Ed.) Ch. 2 & IFC Appendix D — kinematic turning templates and minimum fire apparatus access radii (needs licensed civil review)",
+  text: "AASHTO Policy on Geometric Design of Highways and Streets (7th Ed.) Ch. 2 & IFC Appendix D — kinematic turning templates and minimum fire apparatus access radii (check against the adopted fire code)",
 };
 
 export const DESIGN_VEHICLE_IDS = ["fire_apparatus", "su_30", "refuse_truck", "wb_50", "wb_67"] as const;
@@ -744,7 +744,7 @@ export function sweptPathPrimitives(
 
 const TERRAIN_CRITERIA: Citation = {
   source: "design_criteria", code: "Project vehicle limits", edition: null, clause: "civil.swept_path terrain",
-  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Project limits need licensed civil review.",
+  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Check the limits against the project's vehicle.",
 };
 
 function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string {
@@ -788,7 +788,7 @@ export const SWEPT_PATH_CALC = defineCalc({
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
-    "Runs a pure-TS kinematic Ackerman / bicycle & articulated-trailer swept-path simulation for fire apparatus, SU-30, refuse truck, WB-50, WB-67, or a project-supplied custom vehicle along a centerline, outputting body envelope, tire tracks, clearance buffer, min turning radius, and obstacle conflicts. Optional terrain checks screen grade, cross slope, break-over and overhangs on a named surface. Needs licensed civil review.",
+    "Runs a pure-TS kinematic Ackerman / bicycle & articulated-trailer swept-path simulation for fire apparatus, SU-30, refuse truck, WB-50, WB-67, or a project-supplied custom vehicle along a centerline, outputting body envelope, tire tracks, clearance buffer, min turning radius, and obstacle conflicts. Optional terrain checks screen grade, cross slope, break-over and overhangs on a named surface. Preliminary: check it against the project's vehicle and the adopted fire code.",
   codeFamily: null,
   needsModel: false,
   input: sweptPathInput,
@@ -869,7 +869,7 @@ export const SWEPT_PATH_CALC = defineCalc({
 
     issues.push({
       severity: "info",
-      message: "Needs licensed review: kinematic swept-path templates must be verified by a licensed civil engineer and local fire marshal (IFC Appendix D).",
+      message: "Preliminary: check the swept path against the project's vehicle, and fire access with the local fire marshal (IFC Appendix D).",
       cite: [CITE_AASHTO_GDHS],
     });
 

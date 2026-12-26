@@ -104,7 +104,7 @@ interface ZoneEntry {
   readonly totalWatts: number;
 }
 
-function collectControlZones(elements: Elements): {
+function collectControlZones(elements: Elements, hints: DiagramHints): {
   readonly zones: readonly ZoneEntry[];
   readonly panels: readonly { readonly id: ElementId; readonly name: string; readonly ratings: string }[];
   readonly reads: readonly ElementId[];
@@ -116,11 +116,12 @@ function collectControlZones(elements: Elements): {
     for (const m of el.members) linkByMember.set(m.elementId, el);
   }
 
+  const leftOff = new Set<string>(hints.excludeEquipmentIds);
   const byLeg = new Map<string, { controllers: PartInstance[]; loads: PartInstance[] }>();
   const unswitchedEmLoads: PartInstance[] = [];
 
   for (const el of Object.values(elements)) {
-    if (el.kind !== "part" || el.planned !== undefined || ("deleted" in el && el.deleted)) continue;
+    if (el.kind !== "part" || leftOff.has(el.id) || el.planned !== undefined || ("deleted" in el && el.deleted)) continue;
     const type = partTypeOf(elements, el);
     if (!type) continue;
     const cat = type.definition.category;
@@ -236,8 +237,8 @@ function collectControlZones(elements: Elements): {
 }
 
 /** Graph builder for `DIAGRAM_GRAPH_POINT` (`kind: "electrical.controls_diagram"`). */
-export function lightingControlsDiagramGraph(elements: Elements, _hints: DiagramHints): DiagramGraph {
-  const { zones, panels, reads } = collectControlZones(elements);
+export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramHints): DiagramGraph {
+  const { zones, panels, reads } = collectControlZones(elements, hints);
   if (zones.length === 0) return { roots: [], warnings: [], reads };
 
   const zoneNodes: DiagramNode[] = zones.map((z) => {
@@ -322,7 +323,7 @@ function wrapLabelLines(text: string, maxChars: number): OneLineTextLine[] {
 /** Lay out the live lighting controls schematic diagram in drawing mm (y up). */
 export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): DiagramGraphLayoutResult {
   const { elements, hints } = input;
-  const { zones, panels } = collectControlZones(elements);
+  const { zones, panels } = collectControlZones(elements, hints);
   const items: OneLineItem[] = [];
   const nodes: DiagramLayoutNode[] = [];
   const ranges: Record<string, readonly [number, number]> = {};

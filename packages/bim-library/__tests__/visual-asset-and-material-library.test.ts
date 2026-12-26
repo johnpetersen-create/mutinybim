@@ -82,6 +82,12 @@ describe("visual_asset & material firm-library items", () => {
     expect(materialItemSchema.safeParse({ ...water, ripples: "unknown" }).success).toBe(false);
   });
 
+  it("keeps what is painted on a material, and how it is laid", () => {
+    const textures = { tileWidthMm: 300, paint: { color: { width: 64, height: 64, marks: [{ kind: "rect" as const, x: 0, y: 0, width: 32, height: 32, fill: "#ff0000" }] } }, fit: "once" as const, faces: ["top" as const] };
+    const item = materialItemSchema.parse({ id: "painted", revision: 1, key: "firm.painted", name: "Painted", color: "#ffffff", textures });
+    expect(materialDefFromItem(item).textures).toEqual(textures);
+  });
+
   it("parses, hashes, converts, and round-trips material items through a LibraryBundle", () => {
     const parsed = materialItemSchema.parse({
       id: "mat-firm-brick-1",

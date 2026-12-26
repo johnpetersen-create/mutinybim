@@ -220,13 +220,17 @@ export function calibrateTwoPoints(a: Vec2, b: Vec2, distanceMm: number, opts: {
 export function parseDrawingScale(text: string): number | null {
   const t = text.trim().replace(/[″”]/g, '"').replace(/[′’]/g, "'");
   const ratio = /^1\s*:\s*(\d+(?:\.\d+)?)$/.exec(t);
-  if (ratio) return Number(ratio[1]);
+  if (ratio) {
+    const scale = Number(ratio[1]);
+    return Number.isFinite(scale) && scale > 0 ? scale : null;
+  }
   const m = /^(\d+(?:\s+\d+)?(?:\/\d+)?|\d*\.\d+)\s*"\s*=\s*(\d+(?:\.\d+)?)\s*'(?:\s*-?\s*(\d+(?:\.\d+)?)\s*"?)?$/.exec(t);
   if (!m) return null;
   const paperIn = fractionInches(m[1] ?? "");
   const realIn = Number(m[2]) * 12 + (m[3] ? Number(m[3]) : 0);
   if (!(paperIn > 0) || !(realIn > 0)) return null;
-  return realIn / paperIn;
+  const scale = realIn / paperIn;
+  return Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
 function fractionInches(s: string): number {

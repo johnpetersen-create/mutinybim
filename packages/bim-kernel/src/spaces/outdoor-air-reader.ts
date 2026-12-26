@@ -35,6 +35,16 @@ export interface VentilationInput<K extends "airflow_per_person" | "airflow_per_
   readonly cite: VentilationCite;
 }
 
+/** Which air a space is being supplied with: Ez differs between them, so the outdoor air does too. */
+export type EzCaseId = "cooling" | "heating";
+
+export interface EzCase {
+  readonly ez: number;
+  /** Why it differs from the default; null when nothing is stored for this case and the default stands. */
+  readonly reason: string | null;
+  readonly voz: Quantity<"flow_air"> | null;
+}
+
 /**
  * One standard's answer for one space. `ok`: every number below is set.
  * `not_required`: the use's row gives no outdoor air rate (toilet rooms: exhaust only).
@@ -53,6 +63,8 @@ export interface SpaceStandardVentilation {
   readonly vbz: Quantity<"flow_air"> | null;
   /** Zone outdoor air, Vbz / Ez. */
   readonly voz: Quantity<"flow_air"> | null;
+  /** Set only when the space stores an Ez for cooling or heating supply: both cases, and which one gives the larger Voz printed above. */
+  readonly ezCases?: { readonly cooling: EzCase; readonly heating: EzCase; readonly governing: EzCaseId };
   /** Required exhaust from the use's area rate; null with `exhaustReason` when the row has none. */
   readonly exhaust: Quantity<"flow_air"> | null;
   readonly exhaustReason: string | null;
@@ -96,9 +108,17 @@ export interface ZoneServingUnit {
   readonly mark: string;
   /** The unit's outdoor air (its `outdoor_cfm` parameter), when typed. */
   readonly outdoorAir: Quantity<"flow_air"> | null;
+  /** The unit's outdoor air while it supplies warm air, when it states one of its own. `comparison` then covers both. */
+  readonly outdoorAirWarm?: Quantity<"flow_air">;
   /** Zones this unit serves. More than one: a multiple-zone system (see `systemNote`). */
   readonly zoneCount: number;
   readonly comparison: "meets" | "short" | "unknown";
+  /** What the unit's whole system needs with cool supply air, which `outdoorAir` is compared with. Null or absent: not known. */
+  readonly required?: Quantity<"flow_air"> | null;
+  /** The need with warm supply air, when it differs. `outdoorAir` is the cooling figure; only `outdoorAirWarm` is compared with this. */
+  readonly requiredWarm?: Quantity<"flow_air"> | null;
+  /** `required` is only the least the system can need. */
+  readonly requiredAtLeast?: true;
 }
 
 export interface ZoneVentilation {
@@ -108,7 +128,7 @@ export interface ZoneVentilation {
   readonly standards: Readonly<Record<VentilationStandardId, ZoneStandardVentilation>>;
   readonly governing: GoverningStandard;
   readonly servedBy: ZoneServingUnit | null;
-  /** "Single-zone system: Vot = Voz (IMC 403.3.1.1.2.3.1)" or "multi-zone system efficiency not calculated yet". */
+  /** How the unit's need was worked out, and why it wasn't compared: "RTU-1 serves this zone only: single-zone system, Vot = Voz (IMC 2021 403.3.1.1.2.3.1)." */
   readonly systemNote: string;
 }
 

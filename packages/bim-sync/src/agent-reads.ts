@@ -55,6 +55,8 @@ import {
   loadAnchorOf,
   pinnedUse,
   runEndOf,
+  departsFromTable,
+  occupancyOf,
   spaceBasis,
   linkAdapterId,
   linkServing,
@@ -118,7 +120,7 @@ export function summarizeModel(model: ModelState, coverage: "whole-model" | "vis
     liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
     countsByKind[el.kind] = (countsByKind[el.kind] ?? 0) + 1;
-    const p = readPartition(el);
+    const p = readPartition(el, model.elements);
     const key = partitionKey(p);
     const area = areas.get(key) ?? { partition: p, elements: 0 };
     area.elements += 1;
@@ -331,6 +333,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
     case "space": {
       const level = el.levelId ? model.elements[el.levelId] : undefined;
       const basis = spaceBasis(model.elements, el);
+      const occupancy = occupancyOf(model.elements, el.id);
       const use = pinnedUse(el);
       return {
         number: el.number,
@@ -340,6 +343,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(basis.occupants !== null
           ? { occupants: basis.occupants, occupants_from: basis.occupantsBasis === "typed" ? "typed" : "use default" }
           : {}),
+        ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
         ...(use ? { use: use.name, use_id: use.useId } : {}),
       };
     }
@@ -733,7 +737,7 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
   for (const el of candidates) {
     if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
-    const p = readPartition(el);
+    const p = readPartition(el, model.elements);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;
     if (query.discipline && p.discipline !== query.discipline) continue;
@@ -792,7 +796,7 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   }
   const row = (id: string): ElementRow | null => {
     const found = model.elements[id];
-    return found ? { id: found.id, kind: found.kind, area: partitionKey(readPartition(found)), facts: factsOf(found, model) } : null;
+    return found ? { id: found.id, kind: found.kind, area: partitionKey(readPartition(found, model.elements)), facts: factsOf(found, model) } : null;
   };
   const connectedTo = [...new Set(neighbors.get(elementId) ?? [])].map(row).filter((r): r is ElementRow => r !== null);
 

@@ -45,6 +45,8 @@ export type CoordinationState =
       readonly linkedNote: string | null
       readonly notAvailable: ReadonlyArray<{ readonly rule: string; readonly reason: string | null }>
       readonly availableRuleCount: number
+      /** What rules ran on but couldn't judge, in words. */
+      readonly partlyChecked: ReadonlyArray<{ readonly rule: string; readonly count: number; readonly message: string }>
       readonly modelId: string
       readonly revision: number
     }
@@ -144,6 +146,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
           linkedNote: server.linkedNote,
           notAvailable: availability.filter((r) => !r.available).map(({ rule, reason }) => ({ rule, reason })),
           availableRuleCount: availability.filter((r) => r.available).length,
+          partlyChecked: availability.flatMap(({ notChecked }) => (notChecked ? [{ rule: notChecked.rule, count: notChecked.count, message: notChecked.message }] : [])),
           modelId: model.modelId,
           revision: model.revision,
         })

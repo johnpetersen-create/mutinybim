@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { registerRevisionCarry, TYPE_INSTANCE_REACH_LIMIT, type ModelState, type TypeInstanceReach } from "@permitzip/bim-kernel";
-import { activeLintRules, DUPLICATE_PIPE_RULE, LintEngine, readLintConfig, type Finding } from "@permitzip/bim-lint";
+import { activeLintRules, DUPLICATE_PIPE_RULE, finish, LintEngine, readLintConfig, type Finding, type Steps } from "@permitzip/bim-lint";
 
 type Elements = ModelState["elements"];
 interface Pending {
@@ -26,6 +26,10 @@ registerRevisionCarry("script.duplicate-preview", (from, to, ids) => {
 });
 
 function indexAt(head: ModelState): LintEngine {
+  return finish(indexSteps(head));
+}
+
+function* indexSteps(head: ModelState): Steps<LintEngine> {
   const rules = activeLintRules();
   const held = indexes.get(head.elements);
   let engine: LintEngine;
@@ -37,7 +41,7 @@ function indexAt(head: ModelState): LintEngine {
   } else {
     engine = new LintEngine([...rules.filter(rule => rule.id === "duplicate-footprint" ||
       (rule.previewOnPlacement && rule.scope === "element" && rule.kinds?.includes("part"))), DUPLICATE_PIPE_RULE]);
-    engine.build(head);
+    yield* engine.buildSteps(head);
   }
   indexes.set(head.elements, { engine, base: head.elements, rules });
   return engine;
@@ -47,15 +51,24 @@ function subject(el: Elements[string] | undefined): boolean {
   return el?.kind === "part" || el?.kind === "slab" || (el?.kind === "run_segment" && el.domain === "pipe");
 }
 
+function reviews(after: ModelState, touched: readonly string[]): boolean {
+  return touched.some(id => {
+    const el = after.elements[id];
+    return subject(el) || el?.kind === "part_type" || el?.kind === "element_type";
+  });
+}
+
+/** Reads `before` ahead of `previewPlacementFindings`, which then only moves the index to the draft and back. */
+export function* placementIndexSteps(before: ModelState, after: ModelState, touched: readonly string[]): Steps<void> {
+  if (reviews(after, touched)) yield* indexSteps(before);
+}
+
 /** Synchronous preview. Advance and restore the index before another caller can observe the draft. */
 export function previewPlacementFindings(before: ModelState, after: ModelState, touched: readonly string[]): {
   readonly findings: readonly Finding[];
   readonly reach: TypeInstanceReach;
 } | undefined {
-  if (!touched.some(id => {
-    const el = after.elements[id];
-    return subject(el) || el?.kind === "part_type" || el?.kind === "element_type";
-  })) return;
+  if (!reviews(after, touched)) return;
   const engine = indexAt(before);
   try {
     engine.advance(after, touched);

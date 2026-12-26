@@ -125,6 +125,8 @@ describe("the catalogue", () => {
       "mech.duct_friction",
       "mech.duct_system_pressure",
       "mech.energy_code_check",
+      "mech.fabric_duct_airflow",
+      "mech.fabric_duct_outlets",
       "mech.heat_pump_electrical",
       "mech.indoor_air_quality",
       "mech.load_calculation_report",

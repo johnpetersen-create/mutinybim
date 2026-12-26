@@ -320,7 +320,9 @@ above Level 1 with a script."* It does this:
 6. `bim_model_summary({ model_id: "demo" })` now counts two levels.
 
 If the model moved between the preview and the approval, the apply answers
-`stale_preview` and nothing lands; the assistant runs the preview again. If
+`stale_preview` and nothing lands; the assistant runs the preview again. A
+branch rebased after the preview answers the same way, because a rebase numbers
+its revisions again. `apply_with.args` carries `branch_start` to tell. If
 the assistant changed the call itself (say, rewrote the label), the apply is
 refused and names the field; sending `apply_with.args` unchanged lands it.
 This exact sequence runs in CI

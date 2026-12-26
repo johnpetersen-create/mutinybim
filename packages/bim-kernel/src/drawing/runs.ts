@@ -3,7 +3,7 @@ import { paperTextWidth } from "../annotation/text-layout";
 import { partToWorld } from "../parts";
 import { flexPlanLines, flexPlanPoints } from "../routing/flex";
 import { FaceIndex, planProjector, projectSolid, splitHidden } from "./projection";
-import { elementSolid, ringPoints } from "./solids";
+import { elementSolid, ringPoints, type ElementSolid } from "./solids";
 import { fittingBody, segmentRings, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
 import { resolveFitting } from "../routing/fittings/library";
 import { resolveSegmentFlowDirection } from "../routing/flow-direction";
@@ -240,6 +240,14 @@ export function isSingleLineRun(domain: RunSegment["domain"], size: RunSegment["
   if (detail === "coarse") return true;
   if (detail === "fine") return false;
   return domain !== "duct";
+}
+
+/** Whether a section or elevation draws this run as its centreline, which hides nothing. */
+export function drawsCentreline(solid: ElementSolid, look: { readonly singleLineBelowMm: number | null }, detail: DetailLevel): boolean {
+  if (!solid.centerline || solid.centerline.length === 0) return false;
+  if (solid.category !== "duct" && solid.category !== "duct_fitting" && solid.category !== "pipe") return false;
+  if (look.singleLineBelowMm !== null) return look.singleLineBelowMm > 0 && (solid.sizeMm ?? 0) < look.singleLineBelowMm;
+  return isSingleLineRun(solid.category === "pipe" ? "pipe" : "duct", solid.sizeMm !== undefined ? { shape: "round", diameter: solid.sizeMm } : undefined, detail, null);
 }
 
 /** The system's line pattern and weight (system-graphics.ts): vent dashed, cold water dash-dot, gas long dash, or the system's own. */
@@ -1495,8 +1503,8 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
 }
 
 /** A modeled part seen from above: its sharp and outline edges, with the ones it hides itself left out. */
-function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn): void {
-  const solid = elementSolid(model, part, 0);
+function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn, detail: DetailLevel): void {
+  const solid = elementSolid(model, part, 0, "display", undefined, detail);
   if (!solid?.mesh) return;
   const projected = projectSolid(solid, planProjector(false));
   if (projected.faces.length === 0) return;
@@ -1713,7 +1721,7 @@ export function drawPartSymbol(
   const resolved = opts.resolvedPlan === undefined ? resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale) : opts.resolvedPlan;
   if (!resolved) return;
   const w = (q: Vec2) => partToWorld(part, q);
-  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line);
+  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line, detail);
   const symbols = resolved.symbols;
   const fill = opts.fill;
   const bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };

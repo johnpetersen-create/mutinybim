@@ -24,6 +24,7 @@ describe("level planes in 3D", () => {
 
   it("labels a level below project zero with its sign", () => {
     expect(levelPlaneLayout([{ id: "b", name: "Basement", elevationMm: -10 * FT }], EXTENT)[0]!.text).toBe(`Basement  -10'-0"`);
+    expect(levelPlaneLayout([{ id: "m", name: "Mezzanine", elevationMm: 8 * FT + 5.0625 * 25.4 }], EXTENT)[0]!.text).toBe(`Mezzanine  8'-5 1/16"`);
   });
 
   it("builds one outline and one label per level, hides with the toggle, and frees them on dispose", () => {

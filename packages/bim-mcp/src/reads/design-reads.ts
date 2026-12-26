@@ -1,4 +1,4 @@
-import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionThread, threadEntryWords, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, underlayHostLevelId, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone } from "@permitzip/bim-kernel";
+import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionThread, threadEntryWords, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, underlayHostLevelId, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone, occupancyOf, departsFromTable } from "@permitzip/bim-kernel";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import type { SliceBranchQuestions } from "@permitzip/bim-script";
 import { PACK_READ_POINT, activePackSet } from "@permitzip/bim-kernel/packs";
@@ -282,6 +282,7 @@ function loadsText(groups: readonly AllocationGroup[] | undefined): Facts {
 function spaceFacts(elements: Elements, space: Space): Facts {
   const m2 = spaceAreaM2(elements, space);
   const occupants = designOccupants(space, m2);
+  const occupancy = occupancyOf(elements, space.id);
   const zones = zonesOfSpace(elements, space.id);
   const level = levelName(elements, space.levelId);
   return {
@@ -291,6 +292,7 @@ function spaceFacts(elements: Elements, space: Space): Facts {
     ...(space.use?.name ? { use: space.use.name } : {}),
     area_ft2: m2 === null ? "no area until drawn" : Math.round(m2 * FT2_PER_M2),
     ...(occupants ? { occupants: occupants.value, occupants_from: occupants.basis === "typed" ? "typed" : "use default" } : {}),
+    ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
     ...(zones.length > 0 ? { zones: zones.map((z) => z.name).join(", ") } : {}),
     origin: originText(elements, space),
     estimates_count: space.estimateCounting ? ALLOCATION_POLICY_LABELS[space.estimateCounting] : `as the model says (${ALLOCATION_POLICY_LABELS[allocationPolicyOf(elements)].toLowerCase()})`,
@@ -358,7 +360,7 @@ export function withDesignFacts<T extends { readonly rows: readonly Row[] }>(res
     if (el.kind === "zone") return { ...row, facts: { ...row.facts, ...zoneFacts(model.elements, el), ...loadsOf(`zone:${el.id}`) } };
     if (el.kind === "drawing_underlay") return { ...row, facts: { ...row.facts, ...underlayFacts(model.elements, el) } };
     const own = el.kind === "part" || el.kind === "service_link" ? rowFactsOf(model.elements, el.id, ELEMENT_ROW_FACTS_SUFFIX).facts : {};
-    const core = isCoreElement(el) || isClassifiedElement(el) ? elementCoreFacts(model.elements, el) : {};
+    const core = isCoreElement(el) || isClassifiedElement(el) || el.kind === "run_fitting" ? elementCoreFacts(model.elements, el) : {};
     return Object.keys(own).length + Object.keys(core).length > 0 ? { ...row, facts: { ...row.facts, ...own, ...core } } : row;
   });
   return { ...result, rows };

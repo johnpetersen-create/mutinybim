@@ -378,7 +378,7 @@ const clauseFindings = (model: ModelState, config: LintConfig = DEFAULT_LINT_CON
   return engine.check({ config }).filter((f) => f.rule === clauseRule.id || f.rule === RULE);
 };
 
-describe("a departure from the shipped rule is visible (#1128 licensed review)", () => {
+describe("a departure from the shipped rule is visible (#1128)", () => {
   it("a finding whose severity a setting changed carries the rule's own severity and who changed it", () => {
     const m = new Model();
     m.settings("Firm", { [RULE]: { params: { maxElevationFt: 20 } } });

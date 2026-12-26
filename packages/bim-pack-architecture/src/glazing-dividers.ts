@@ -9,6 +9,7 @@ export interface GlazingDividers {
 
 
 export const STILE_MM = 60;
+/** The bottom rail's height unless the door or its type gives one (`doorBottomRailMm`). */
 export const BOTTOM_RAIL_MM = 120;
 export const DIVIDER_MM = 30;
 export const MIN_PANE_MM = 20;
@@ -35,13 +36,13 @@ function positions(axis: string, input: readonly number[] | undefined, span: num
   return input;
 }
 
-function checked(layout: GlazingDividers, widthMm: number, heightMm: number, units?: UnitSystem): GlazingDividers {
+function checked(layout: GlazingDividers, widthMm: number, heightMm: number, units: UnitSystem | undefined, bottomRailMm: number): GlazingDividers {
   if (!layout || typeof layout !== "object" || Array.isArray(layout)
     || Object.keys(layout).some(key => key !== "horizontal" && key !== "vertical")) {
     throw new Error("Use horizontal or vertical lists of glazing divider positions.");
   }
   const width = widthMm - 2 * (FRAME_FACE_MM + STILE_MM);
-  const height = heightMm - FRAME_FACE_MM - STILE_MM - BOTTOM_RAIL_MM;
+  const height = heightMm - FRAME_FACE_MM - STILE_MM - bottomRailMm;
   const horizontal = positions("horizontal", layout.horizontal, height, units);
   const vertical = positions("vertical", layout.vertical, width, units);
   if ((horizontal.length || vertical.length)
@@ -52,15 +53,15 @@ function checked(layout: GlazingDividers, widthMm: number, heightMm: number, uni
 }
 
 /** The registered text parameter and its native IFC property carry the same compact JSON. */
-export function encodeGlazingDividers(layout: GlazingDividers, widthMm: number, heightMm: number, units?: UnitSystem): string {
-  return JSON.stringify(checked(layout, widthMm, heightMm, units));
+export function encodeGlazingDividers(layout: GlazingDividers, widthMm: number, heightMm: number, units?: UnitSystem, bottomRailMm = BOTTOM_RAIL_MM): string {
+  return JSON.stringify(checked(layout, widthMm, heightMm, units, bottomRailMm));
 }
 
 /** Recheck on read. Imported data and a later resize must never produce overlapping or inverted solids. */
-export function readGlazingDividers(value: unknown, widthMm: number, heightMm: number): GlazingDividers | null {
+export function readGlazingDividers(value: unknown, widthMm: number, heightMm: number, bottomRailMm = BOTTOM_RAIL_MM): GlazingDividers | null {
   if (typeof value !== "string" || value.length > 400) return null;
   try {
-    return checked(JSON.parse(value), widthMm, heightMm);
+    return checked(JSON.parse(value), widthMm, heightMm, undefined, bottomRailMm);
   } catch {
     return null;
   }

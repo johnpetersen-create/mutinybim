@@ -32,6 +32,8 @@ import {
   mountPoint,
   lyingConvexPieces,
   partConvexPieces,
+  partHollowPrisms,
+  PartModelError,
   partGeometryReady,
   partClashGeometry,
   partThroughRings,
@@ -256,11 +258,20 @@ export function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[]
   return pieces;
 }
 
-/** A modeled part's solid as placed convex pieces, before connector accessories. Throws when the part doesn't resolve (callers report it). */
-function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): Convex[] {
+/** A modeled part's solid as placed convex pieces, before connector accessories; null when this process can't build it, so its feature boxes stand in. */
+function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): Convex[] | null {
+  if (!partGeometryReady()) return null;
   const out: Convex[] = [];
-  // Medium detail: the body sheets draw, without fine-only grooves and louvres (which only take material away).
-  for (const piece of partConvexPieces(type.definition, el.values, "medium").pieces) {
+  let solid: ReturnType<typeof partConvexPieces>;
+  try {
+    // Medium detail: the body sheets draw, without fine-only grooves and louvres (which only take material away).
+    solid = partConvexPieces(type.definition, el.values, "medium");
+  } catch (err) {
+    // not skipped: the part's feature boxes are checked instead, and each finding says so. An imported body this process hasn't loaded (a script never has one) must not stop the check of every other part.
+    if (err instanceof PartModelError) return null;
+    throw err;
+  }
+  for (const piece of solid.pieces) {
     const mounted = mountedPositions(piece.positions, el.mount);
     const pts: P3[] = [];
     for (let i = 0; i + 2 < mounted.length; i += 3) {
@@ -290,6 +301,14 @@ export function boreEntries(pieces: readonly Convex[]): readonly (readonly P3[])
 }
 export function isHollowBody(pieces: readonly Convex[]): boolean {
   return hollowBodies.has(pieces);
+}
+
+/** `isHollowBody` of a placed part, read from its profiles: asking builds no solid, which takes milliseconds per type. */
+export function isHollowPart(elements: ModelState["elements"], part: PartInstance): boolean {
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type" || !partHollowPrisms(type.definition, part.values)) return false;
+  const resolved = partPrimitives(type, part);
+  return !("error" in resolved) && resolved.extras.length === 0;
 }
 
 function prismPlacement(part: PartInstance, baseMm: number) {
@@ -678,15 +697,18 @@ export interface RoofRegion {
   readonly top: readonly P3[];
 }
 
-/** A roof's real faces, patch by patch: its slopes, with its cutouts and hosted openings left out. Null for anything that is not a roof. */
-export function roofRegions(elements: Elements, el: BimElement): readonly RoofRegion[] | null {
+/**
+ * A roof's real faces, patch by patch: its slopes, with its cutouts and hosted openings left out, or with `part`
+ * `"openings"` only what those openings cut away. Null for anything that is not a roof.
+ */
+export function roofRegions(elements: Elements, el: BimElement, part: "material" | "openings" = "material"): readonly RoofRegion[] | null {
   const row = surfaceFaceRow(el.kind);
   if (row?.role !== "roof") return null;
   const outer = row.footprint(el, elements);
-  const facets = row.planarFacets?.(el, elements);
+  const facets = row.planarFacets?.(el, elements, part === "openings");
   if (!outer || !facets?.length) return null;
   const holes = planHostHoles(elements, el);
-  const footprint = areaConvexPieces(outer, holes);
+  const footprint = part === "material" ? areaConvexPieces(outer, holes) : holes.flatMap((hole) => areaConvexPieces(hole));
   // Split only at changes of roof plane. A gable ridge can be higher than
   // every perimeter corner. Clipping also preserves cutouts and concavities.
   const plans = facets.length === 1 && facets[0] === outer ? footprint :
@@ -712,6 +734,11 @@ export function roofRegions(elements: Elements, el: BimElement): readonly RoofRe
 function roofShape(elements: Elements, el: BimElement): ElementShape | null {
   const pieces = roofRegions(elements, el)?.map(({ underside, top }) => loftConvex(underside, top));
   return pieces?.length ? { role: "roof", box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces } : null;
+}
+
+/** A roof's openings as solids that follow its slopes, drawn or hosted. Empty when nothing cuts it. */
+export function roofOpeningPieces(elements: Elements, el: BimElement): readonly Convex[] {
+  return roofRegions(elements, el, "openings")?.map(({ underside, top }) => loftConvex(underside, top)) ?? [];
 }
 
 /** A modelled bend whose port legs have no length. Its body comes from the swept rings. */
@@ -823,8 +850,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
-          const mesh = partGeometryReady();
-          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, prims, z);
+          const mesh = modeledPartPieces(type, el, z);
+          const approximate = mesh ?? partPieces(el, prims, z);
           if (mesh && extras.length) approximate.push(...partPieces(el, extras, z));
           approximations.set(approximate, mesh ? "mesh" : "features");
           return approximate;

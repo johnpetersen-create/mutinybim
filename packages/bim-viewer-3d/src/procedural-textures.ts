@@ -733,50 +733,104 @@ export function disposeEnvironmentTexture(tex: THREE.Texture | null | undefined)
   }
 }
 
+function studioEnvironmentScene(): THREE.Scene {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0xcde0f2);
+  // Sky zenith dome
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(24, 24, 16),
+    new THREE.MeshBasicMaterial({ color: 0xb7d4ee, side: THREE.BackSide }),
+  );
+  envScene.add(sky);
+  // Bright crisp architectural horizon band (gives glass curtain walls realistic horizon reflection)
+  const horizon = new THREE.Mesh(
+    new THREE.CylinderGeometry(21, 21, 10, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xf4f7fb, side: THREE.BackSide }),
+  );
+  horizon.position.y = 1.5;
+  envScene.add(horizon);
+  // Warm sunlit softbox panel
+  const sunPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfff6e5, side: THREE.DoubleSide }),
+  );
+  sunPanel.position.set(12, 14, 9);
+  sunPanel.lookAt(0, 0, 0);
+  envScene.add(sunPanel);
+  // Cool opposite sky fill bounce
+  const coolPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(14, 10),
+    new THREE.MeshBasicMaterial({ color: 0xdceafb, side: THREE.DoubleSide }),
+  );
+  coolPanel.position.set(-14, 8, -10);
+  coolPanel.lookAt(0, 0, 0);
+  envScene.add(coolPanel);
+  // Warm neutral architectural ground bounce
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshBasicMaterial({ color: 0x9aa0a6, side: THREE.DoubleSide }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -4;
+  envScene.add(ground);
+  return envScene;
+}
+
 /** Build a rich architectural daylight studio environment texture for authentic glass & metal reflections. */
 export function buildStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture | null {
+  return bakeEnvironment(renderer, studioEnvironmentScene, 0.035);
+}
+
+/** Build a tailored PMREM reflection environment for day, evening twilight, or night scenes. */
+export function buildMoodEnvironment(
+  renderer: THREE.WebGLRenderer,
+  mood: "day" | "evening" | "night",
+): THREE.Texture | null {
+  if (mood === "day") return buildStudioEnvironment(renderer);
+  return bakeEnvironment(renderer, () => moodEnvironmentScene(mood), 0.05);
+}
+
+function moodEnvironmentScene(mood: "day" | "evening" | "night"): THREE.Scene {
+  if (mood === "day") return studioEnvironmentScene();
+  const envScene = new THREE.Scene();
+  const isEvening = mood === "evening";
+  envScene.background = new THREE.Color(isEvening ? 0x1e2c44 : 0x0b1220);
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(24, 24, 16),
+    new THREE.MeshBasicMaterial({ color: isEvening ? 0x223454 : 0x0c1424, side: THREE.BackSide }),
+  );
+  envScene.add(sky);
+  const horizon = new THREE.Mesh(
+    new THREE.CylinderGeometry(21, 21, 8, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: isEvening ? 0x5c4b5e : 0x162238, side: THREE.BackSide }),
+  );
+  horizon.position.y = 1.2;
+  envScene.add(horizon);
+  if (isEvening) {
+    // Low warm sunset horizon glow for dusk glass reflections
+    const duskPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(18, 9),
+      new THREE.MeshBasicMaterial({ color: 0xd97d4c, side: THREE.DoubleSide }),
+    );
+    duskPanel.position.set(-16, 4, 2);
+    duskPanel.lookAt(0, 0, 0);
+    envScene.add(duskPanel);
+  }
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshBasicMaterial({ color: isEvening ? 0x1a1f2b : 0x0a0d14, side: THREE.DoubleSide }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -4;
+  envScene.add(ground);
+  return envScene;
+}
+
+function bakeEnvironment(renderer: THREE.WebGLRenderer, make: () => THREE.Scene, blur: number): THREE.Texture | null {
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0xcde0f2);
-    // Sky zenith dome
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(24, 24, 16),
-      new THREE.MeshBasicMaterial({ color: 0xb7d4ee, side: THREE.BackSide }),
-    );
-    envScene.add(sky);
-    // Bright crisp architectural horizon band (gives glass curtain walls realistic horizon reflection)
-    const horizon = new THREE.Mesh(
-      new THREE.CylinderGeometry(21, 21, 10, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xf4f7fb, side: THREE.BackSide }),
-    );
-    horizon.position.y = 1.5;
-    envScene.add(horizon);
-    // Warm sunlit softbox panel
-    const sunPanel = new THREE.Mesh(
-      new THREE.PlaneGeometry(16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfff6e5, side: THREE.DoubleSide }),
-    );
-    sunPanel.position.set(12, 14, 9);
-    sunPanel.lookAt(0, 0, 0);
-    envScene.add(sunPanel);
-    // Cool opposite sky fill bounce
-    const coolPanel = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 10),
-      new THREE.MeshBasicMaterial({ color: 0xdceafb, side: THREE.DoubleSide }),
-    );
-    coolPanel.position.set(-14, 8, -10);
-    coolPanel.lookAt(0, 0, 0);
-    envScene.add(coolPanel);
-    // Warm neutral architectural ground bounce
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-      new THREE.MeshBasicMaterial({ color: 0x9aa0a6, side: THREE.DoubleSide }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -4;
-    envScene.add(ground);
-    const rt = pmrem.fromScene(envScene, 0.035);
+    const envScene = make();
+    const rt = pmrem.fromScene(envScene, blur);
     disposeEnvScene(envScene);
     pmrem.dispose();
     ENV_RENDER_TARGETS.set(rt.texture, rt);
@@ -786,51 +840,45 @@ export function buildStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Tex
   }
 }
 
-/** Build a tailored PMREM reflection environment for day, evening twilight, or night scenes. */
-export function buildMoodEnvironment(
-  renderer: THREE.WebGLRenderer,
-  mood: "day" | "evening" | "night",
-): THREE.Texture | null {
-  if (mood === "day") return buildStudioEnvironment(renderer);
-  try {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = new THREE.Scene();
-    const isEvening = mood === "evening";
-    envScene.background = new THREE.Color(isEvening ? 0x1e2c44 : 0x0b1220);
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(24, 24, 16),
-      new THREE.MeshBasicMaterial({ color: isEvening ? 0x223454 : 0x0c1424, side: THREE.BackSide }),
-    );
-    envScene.add(sky);
-    const horizon = new THREE.Mesh(
-      new THREE.CylinderGeometry(21, 21, 8, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: isEvening ? 0x5c4b5e : 0x162238, side: THREE.BackSide }),
-    );
-    horizon.position.y = 1.2;
-    envScene.add(horizon);
-    if (isEvening) {
-      // Low warm sunset horizon glow for dusk glass reflections
-      const duskPanel = new THREE.Mesh(
-        new THREE.PlaneGeometry(18, 9),
-        new THREE.MeshBasicMaterial({ color: 0xd97d4c, side: THREE.DoubleSide }),
-      );
-      duskPanel.position.set(-16, 4, 2);
-      duskPanel.lookAt(0, 0, 0);
-      envScene.add(duskPanel);
-    }
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-      new THREE.MeshBasicMaterial({ color: isEvening ? 0x1a1f2b : 0x0a0d14, side: THREE.DoubleSide }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -4;
-    envScene.add(ground);
-    const rt = pmrem.fromScene(envScene, 0.05);
-    disposeEnvScene(envScene);
-    pmrem.dispose();
-    ENV_RENDER_TARGETS.set(rt.texture, rt);
-    return rt.texture;
-  } catch {
-    return null;
+/** The light an environment throws on a surface facing straight up, and on one facing straight down (linear RGB). */
+export interface EnvironmentLight {
+  readonly up: THREE.Color;
+  readonly down: THREE.Color;
+}
+
+const ENVIRONMENT_LIGHT = new Map<"day" | "evening" | "night", EnvironmentLight>();
+/** Directions looked in, spread evenly over the sphere. */
+const ENVIRONMENT_LIGHT_SAMPLES = 256;
+
+/**
+ * What `buildMoodEnvironment`'s picture lights a surface with, measured from the
+ * same scene without a GPU. A view that draws without that picture gives this
+ * back through its sky light, so it isn't darker for the lack of it.
+ * Worked out once per mood: 256 rays against at most five shapes.
+ */
+export function environmentLight(mood: "day" | "evening" | "night"): EnvironmentLight {
+  const known = ENVIRONMENT_LIGHT.get(mood);
+  if (known) return known;
+  const scene = moodEnvironmentScene(mood);
+  scene.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  const dir = new THREE.Vector3();
+  const seen = new THREE.Color();
+  const up = new THREE.Color(0, 0, 0);
+  const down = new THREE.Color(0, 0, 0);
+  for (let i = 0; i < ENVIRONMENT_LIGHT_SAMPLES; i++) {
+    const y = 1 - (2 * (i + 0.5)) / ENVIRONMENT_LIGHT_SAMPLES;
+    const around = i * Math.PI * (3 - Math.sqrt(5));
+    const flat = Math.sqrt(1 - y * y);
+    ray.set(scene.position, dir.set(Math.cos(around) * flat, y, Math.sin(around) * flat));
+    const hit = ray.intersectObjects(scene.children, false)[0];
+    const material = hit && (hit.object as THREE.Mesh).material;
+    seen.copy(material instanceof THREE.MeshBasicMaterial ? material.color : (scene.background as THREE.Color));
+    // Each direction stands for 4π / samples of the sphere, weighted by how squarely it falls on the surface.
+    (y > 0 ? up : down).add(seen.multiplyScalar((Math.abs(y) * 4 * Math.PI) / ENVIRONMENT_LIGHT_SAMPLES));
   }
+  disposeEnvScene(scene);
+  const light = { up, down };
+  ENVIRONMENT_LIGHT.set(mood, light);
+  return light;
 }

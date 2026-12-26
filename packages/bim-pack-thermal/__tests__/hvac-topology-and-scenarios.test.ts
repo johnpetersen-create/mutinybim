@@ -440,6 +440,25 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(resA.objects["NodeList"]?.[`${z0.zoneName}_InletNodeList`]).toBeDefined();
   });
 
+  it("gives a packaged terminal unit its own outdoor airflow for heating, and says a fan coil's isn't used", () => {
+    const base = freshShowcase("hvac-heating-outdoor-test");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const compile = (values: Record<string, number>, sections: PartTypeDefinition["sections"] = []) => compileHvacTopologyToEpJson(withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-fcu", { familyName: "Four-Pipe Fan Coil Unit", typeName: "FCU-4P-600", category: "mechanical_equipment" }),
+      makePartType("pt-pthp", { familyName: "Packaged Terminal Heat Pump", typeName: "PTHP-12K", category: "mechanical_equipment", sections }),
+      makePart("eq-fcu-1", "pt-fcu", levelId, "FCU-1", { x: 0, y: 0 }, { space_id: zones[0]!.spaceId, ...values }),
+      makePart("eq-pthp-1", "pt-pthp", levelId, "PTHP-1", { x: 1000, y: 0 }, { space_id: zones[1]!.spaceId, outdoor_cfm: 60, ...values }),
+    ]), zones);
+    const rates = (r: ReturnType<typeof compile>) => Object.values(r.objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {}).map((o) => [o.cooling_outdoor_air_flow_rate, o.heating_outdoor_air_flow_rate, o.no_load_outdoor_air_flow_rate]);
+    // 60 and 75 cfm in m³/s.
+    expect(rates(compile({}))).toEqual([[0.02832, 0.02832, 0]]);
+    const closed = [{ id: "oa", name: "Outdoor air", role: "damper", order: 0, params: { heating_outdoor_cfm: 0 } }];
+    expect(rates(compile({}, closed))).toEqual([[0.02832, 0, 0]]);
+    const stated = compile({ heating_outdoor_cfm: 75 }, closed);
+    expect(rates(stated)).toEqual([[0.02832, 0.0354, 0]]);
+    expect(stated.warnings.filter((w) => /outdoor airflow for heating/.test(w))).toEqual([expect.stringMatching(/^FCU-1: .*so the one sized from its rooms is used in heating too/)]);
+  });
+
   it("compiles ZoneHVAC FourPipeFanCoil + PTHP and warns on IdealLoads fallback for unserved zones", () => {
     const base = freshShowcase("hvac-zone-units-test");
     const { zones, levelId } = zoneInputsFromShowcase(base, 3);
@@ -1509,11 +1528,12 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
   });
 
   describe("published cooling capacity tables", () => {
-    const setup = (id: string, opts: { reheat?: boolean; over?: Record<string, unknown>; values?: Record<string, number>; indoorRelativeHumidity?: number } = {}) => {
+    const setup = (id: string, opts: { reheat?: boolean; blankCell?: boolean; over?: Record<string, unknown>; values?: Record<string, number>; indoorRelativeHumidity?: number } = {}) => {
       const base = freshShowcase(id);
       const { zones: found, levelId } = zoneInputsFromShowcase(base, 2);
       const zones = found.map((z, i) => ({ ...z, floorAreaM2: 40 + i }));
-      const built = buildCoolingCapacityTables(syntheticSpec(opts.reheat));
+      const spec = syntheticSpec(opts.reheat);
+      const built = buildCoolingCapacityTables(opts.blankCell ? { ...spec, stages: spec.stages.map((st) => ({ ...st, rows: st.rows.slice(1), extrapolateMissing: true })) } : spec);
       const { typeValues, ...tables } = partTypeWith(built.curves, built.stageAirflowCfm);
       const type = makePartType("pt-rtu", { familyName: "Rooftop unit", typeName: "Two-stage", category: "mechanical_equipment", connectors: supplyAir, typeValues: { heating_type: "electric_resistance", cooling_capacity_btuh: 59000, heating_capacity_btuh: 51200, supply_airflow_cfm: 2000, outdoor_cfm: 250, eer2: 11, ...typeValues, ...opts.over } }) as Extract<BimElement, { kind: "part_type" }>;
       const model = withAddedElements(withoutExistingHvac(base), [
@@ -1522,8 +1542,19 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
         makeZone("zone-rtu", "RTU-1 zones", zones.map((z) => z.spaceId), "eq-rtu-1"),
       ]);
       const res = compileHvacTopologyToEpJson(model, zones, {}, opts.indoorRelativeHumidity === undefined ? {} : { indoorRelativeHumidity: opts.indoorRelativeHumidity });
-      return { res, objects: res.objects as EpObjects, row: res.summary.equipment.find((e) => e.equipmentMark === "RTU-1")! };
+      return { model, res, objects: res.objects as EpObjects, row: res.summary.equipment.find((e) => e.equipmentMark === "RTU-1")! };
     };
+
+    it("puts estimated cells ahead of every other warning, where a reader who sees only the first ones finds them", () => {
+      const { model, row } = setup("hvac-tables-estimate", { blankCell: true });
+      expect(row.coolingTable?.coverage?.map((c) => c.extrapolated.length)).toEqual([1, 1]);
+      const { warnings } = compileModelToEpJson(model, { hvacMode: "auto" });
+      const estimates = warnings.filter((w) => w.includes("is an estimate"));
+      expect(estimates).toHaveLength(2);
+      expect(warnings.slice(0, 2)).toEqual(estimates);
+      expect(warnings.length).toBeGreaterThan(2);
+      expect(setup("hvac-tables-no-estimate").res.estimateWarnings).toEqual([]);
+    });
 
     it("compiles a two-stage unit as one Coil:Cooling:DX speed per stage, at gross capacity", () => {
       const { res, objects, row } = setup("hvac-tables-two-stage");

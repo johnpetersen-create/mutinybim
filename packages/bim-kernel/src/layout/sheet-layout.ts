@@ -124,6 +124,8 @@ export function snapSheetDelta(grid: AlignmentGrid | null, box: Rect, delta: Vec
 
 /** A viewport whose frame runs past its sheet's drawing area, in words an agent or a person can act on. */
 export interface ViewportOverhang {
+  /** Paper mm at a misplaced annotation, when the frame itself fits. */
+  readonly at?: Vec2;
   readonly viewportId: string;
   readonly viewId: string;
   readonly sheetId: string;

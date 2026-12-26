@@ -194,6 +194,6 @@ export function showcaseLandscapeSheet(): readonly Command[] {
       ],
     },
     { type: "place_viewport", viewportId: "vp-a1102-plan", sheetId: LANDSCAPE_SHEET, viewId: LANDSCAPE_PLAN, center: { x: 127, y: 80 }, scale: 128, title: "none" },
-    { type: "place_viewport", viewportId: "vp-a1102-3d", sheetId: LANDSCAPE_SHEET, viewId: LANDSCAPE_3D, center: { x: 127, y: 196 }, scale: 256, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1102-3d", sheetId: LANDSCAPE_SHEET, viewId: LANDSCAPE_3D, center: { x: 127, y: 205 }, scale: 256, title: "none" },
   ];
 }

@@ -61,7 +61,7 @@ const CITE_ITE_11: Citation = {
   code: "ITE Trip Generation Manual",
   edition: "11th Ed. (2021)",
   clause: "Average Vehicle Trip Ends (VTE) per 1,000 SF GFA / DU",
-  text: "ITE Trip Generation Manual, 11th Ed. (2021) — representative commercial/industrial average trip rates (needs licensed traffic review)",
+  text: "ITE Trip Generation Manual, 11th Ed. (2021) — representative commercial/industrial average trip rates (check against the manual)",
 };
 
 // ── ITE Trip Generation Reference Table (11th Ed. representative rates) ──────
@@ -868,7 +868,7 @@ export const SITE_STATISTICS_CALC = defineCalc({
   domain: "civil",
   title: "Live site statistics, zoning compliance, open space, parking/ADA & ITE trip generation",
   summary:
-    "Computes parcel area & metes-and-bounds, building footprint/GFA, FAR, impervious coverage breakdown, open-space vs. non-open-space %, parking & 2010 ADA §208.2 compliance, LOD acreage, setback/easement checks, and ITE 11th Ed. weekday/peak trip generation live from model geometry. Needs licensed civil/traffic review.",
+    "Computes parcel area & metes-and-bounds, building footprint/GFA, FAR, impervious coverage breakdown, open-space vs. non-open-space %, parking & 2010 ADA §208.2 compliance, LOD acreage, setback/easement checks, and ITE 11th Ed. weekday/peak trip generation live from model geometry. Preliminary: check it against the local ordinance.",
   codeFamily: null,
   needsModel: true,
   input: siteStatisticsInput,
@@ -950,7 +950,7 @@ export const SITE_STATISTICS_CALC = defineCalc({
 
     issues.push({
       severity: "info",
-      message: "Needs licensed review: zoning bulk/coverage, ADA stall geometry, and ITE trip generation must be verified by a licensed civil/traffic engineer against local AHJ ordinances.",
+      message: "Preliminary: check zoning bulk and coverage, ADA stall geometry and ITE trip generation against the local ordinances.",
       cite: [CITE_ZONING, CITE_ADA_208, CITE_ITE_11],
     });
 

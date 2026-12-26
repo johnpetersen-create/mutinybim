@@ -58,7 +58,7 @@ export const CIVIL_SITE_STATISTICS_TEMPLATE: FormTemplate = {
   },
   notes: [
     { mark: "1", text: "Computed live from parcel, building footprint, slabs, parking bays, and easements." },
-    { mark: "2", text: "ADA spaces per 2010 ADA Standards §208.2; ITE trips per 11th Ed. (needs licensed review)." },
+    { mark: "2", text: "ADA spaces per 2010 ADA Standards §208.2; ITE trips per 11th Ed. Preliminary." },
   ],
 };
 

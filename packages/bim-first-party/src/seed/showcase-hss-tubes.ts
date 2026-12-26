@@ -17,7 +17,7 @@ import { hollowRectangleSection, type Command, type ModelState, type ScheduleDef
  * Sheet S-510 holds a plan (the columns cut as rings), a section across both
  * beams (the tube is a ring, the bar is full) and a HSS TUBE TAKEOFF schedule.
  * Corners are square and the wall is the nominal one: drawn shape, not a
- * tabulated property, and engineering choices a licensed engineer confirms.
+ * tabulated property.
  *
  * Synthetic, in its own group, shown only on S-510.
  */

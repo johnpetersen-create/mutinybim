@@ -1,4 +1,4 @@
-import { partTypeDefinitionSchema } from '@permitzip/bim-kernel'
+import { partTypeDefinitionSchema, partWithoutPictures, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost, EditorPartPublishRequest } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import { confirmedPartPublish, isPartPublishRefusal, type LibraryPartTypeEntry } from '../../contracts/bim/firm-part-versions'
@@ -61,8 +61,9 @@ export async function fetchLibraryPartTypesFrom(port: LibraryPort): Promise<{ re
   return { canPublish: body.canPublish === true, partTypes }
 }
 
-export async function publishPartTypeFrom(port: LibraryPort, definition: unknown, baseRevision?: number, requestId?: string): Promise<PublishAnswer> {
+export async function publishPartTypeFrom(port: LibraryPort, whole: PartTypeDefinition, baseRevision?: number, requestId?: string): Promise<PublishAnswer> {
   if (!port) return { ok: false, message: unavailableWords('Publishing to the firm library') }
+  const { definition } = partWithoutPictures(whole)
   let request: EditorPartPublishRequest | undefined
   let res: EditorDataAnswer
   if (port.publishPartTypeAtRevision) {

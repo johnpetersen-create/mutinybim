@@ -1,6 +1,7 @@
 import type { ConvexPieces, SolidProgram, TriangleMesh } from "@permitzip/bim-geometry";
 import { canonicalJson } from "../canonical";
 import type { ParamValue } from "../types";
+import { timedWork } from "../work-clock";
 import { importedBodyGeometryKey } from "./bodies";
 import type { DetailLevel } from "./schema";
 import type { ImportedBodyRef } from "./schema-2";
@@ -16,7 +17,10 @@ export let partMeshProvider: PartMeshProvider | null = null;
 export let partMeshProviderGeneration = 0;
 
 export function registerPartMeshProvider(next: PartMeshProvider | null): void {
-  partMeshProvider = next;
+  partMeshProvider = next && {
+    get: (key, program) => timedWork("part meshes", undefined, () => next.get(key, program)),
+    pieces: (key, program) => timedWork("part solids for clashes", undefined, () => next.pieces(key, program)),
+  };
   partMeshProviderGeneration++;
 }
 

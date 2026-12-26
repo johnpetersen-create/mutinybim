@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { isReferencePlane, type BimElement, type Command, type ModelState } from '@permitzip/bim-kernel'
 import { CHORD_MS } from './create-similar'
+import { typingInField } from './input/typing-in-field'
 
 /**
  * Revit-style two-key chords and 2-click sessions for model Trim/Extend (`T R`)
@@ -12,11 +13,6 @@ import { CHORD_MS } from './create-similar'
  * any other key in between, a pause longer than `CHORD_MS`, modifier keys, or
  * typing in an input/textarea/select breaks the chord.
  */
-
-function typingInField(target: EventTarget | null): boolean {
-  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
-  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-}
 
 /** Tracks the two-key chord `T` then `R` (Trim/Extend to Corner). */
 export class TrimExtendChord {

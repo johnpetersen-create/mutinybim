@@ -97,6 +97,9 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
         expect(values(front)).toMatchObject({
           "architecture.mullion_positions": "1524, 4000", "architecture.mullion_width": 50.8, "architecture.transom_heights": "none",
         });
+        // Its own positions would win, so a spacing alone is refused and nothing changes.
+        expect(() => building.setMullions(ctx, front, { spacing: units.mm(900) })).toThrow(/Mullion positions.*in place of.*Mullion spacing.*Clear/);
+        expect(values(front)).not.toHaveProperty(["architecture.mullion_spacing"]);
         building.setMullions(ctx, front, { positions: null, spacing: units.mm(900) });
         expect(values(front)).not.toHaveProperty(["architecture.mullion_positions"]);
         expect(values(front)).toHaveProperty(["architecture.mullion_spacing"], 900);
@@ -117,6 +120,47 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
     const out = await runScript(script, {
       slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
       values: {}, scriptHash: "sha256:mullions",
+    });
+    expect(out.kind).toBe("edits");
+  });
+
+  it("sets a door's or a door type's bottom rail, and refuses in words what can't be drawn", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+      parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+        const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+        const wall = building.wall(ctx, { level, from: at(0, 0), to: at(9000, 0), thickness: units.mm(200), height: units.mm(3000) });
+        const front = building.curtainWall(ctx, { level, from: at(0, 5000), to: at(9000, 5000), thickness: units.mm(127), height: units.mm(3000) });
+        const spec = { wall, width: units.mm(900), height: units.mm(2100), bottomRail: units.mm(255) };
+        expect(() => building.door(ctx, { ...spec, along: units.mm(1000) })).toThrow(/glazed leaf, or a sliding door/);
+        expect(() => building.door(ctx, { ...spec, along: units.mm(1000), glazedLeaf: true, bottomRail: units.mm(1970) })).toThrow(/no room for glass/);
+        expect(() => building.door(ctx, { ...spec, along: units.mm(1000), glazedLeaf: true, bottomRail: units.mm(5) })).toThrow(/at least/);
+        const glazed = building.door(ctx, { ...spec, along: units.mm(1000), glazedLeaf: true, glazingDividers: { horizontal: [0.05] } });
+        const sliding = building.door(ctx, { ...spec, along: units.mm(3000), operation: "sliding_left" });
+        const inFront = building.door(ctx, { ...spec, wall: front, along: units.mm(3000) });
+        for (const id of [glazed, sliding, inFront]) expect(building.bottomRail(ctx, id)).toBe(255);
+        // 5% of the glass above a 1300 mm rail is under the bar and the 20 mm pane it needs below it.
+        expect(() => building.setBottomRail(ctx, glazed, units.mm(1300))).toThrow(/dividers don't fit/);
+        building.setBottomRail(ctx, [glazed, inFront], null);
+        expect(building.bottomRail(ctx, glazed)).toBe(120);
+
+        ctx.edit({ type: "create_element_type", typeId: "t", name: "Glazed", forKinds: ["opening"], size: { widthMm: 900, heightMm: 2100 }, values: { "architecture.glazed_leaf": true } });
+        const typed = building.door(ctx, { wall, along: units.mm(5000), typeId: "t" });
+        const low = building.door(ctx, { wall, along: units.mm(7000), typeId: "t", height: units.mm(1000) });
+        building.setBottomRail(ctx, "t", units.mm(300));
+        expect([typed, low].map((id) => building.bottomRail(ctx, id))).toEqual([300, 300]);
+        // The type is 2100 mm high and could hold it. The low door that follows it can't.
+        expect(() => building.setBottomRail(ctx, "t", units.mm(900))).toThrow(/no room for glass/);
+        expect(() => building.setBottomRail(ctx, wall, units.mm(300))).toThrow(/bottom rail to set/);
+      },
+    });
+    const empty: ModelState = { modelId: "rail", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const out = await runScript(script, {
+      slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+      values: {}, scriptHash: "sha256:rail",
     });
     expect(out.kind).toBe("edits");
   });

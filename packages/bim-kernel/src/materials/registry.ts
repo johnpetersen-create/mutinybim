@@ -1,8 +1,9 @@
 import { parseHexColor } from "./luminance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, MaterialLayerSet, ModelState } from "../types";
-import { isCoreElement } from "../elements/feature";
+import type { RunFitting } from "../routing/types";
+import type { BimElement, ElementId, MaterialLayerSet, ModelState } from "../types";
+import { hasElementTypeFields, isCoreElement } from "../elements/feature";
 import { elementTypeValue } from "../elements/types";
 import {
   DEFAULT_MATERIAL_UV_TRANSFORM,
@@ -24,6 +25,7 @@ import {
   type MaterialDef,
   type MaterialUvTransform,
 } from "./contract";
+import { partOwnMaterial, type OwnsMaterials } from "./part-materials";
 import { projectLayerSetOf, projectMaterialOf } from "./project";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -95,7 +97,21 @@ export function materialLayerSetOf(id: string | undefined | null, packSet: PackS
   return materialLayerSetCatalogue(packSet).get(trimmed) ?? null;
 }
 
-/** Look up a material by exact id (e.g. "pack.gypsum_partition"), or case-insensitive name/alias, in O(1). */
+const PLAIN_COLOR = /^#[0-9a-f]{6}$/;
+const plainColors = new Map<string, MaterialDef>();
+
+/** A material that is only a colour, named by it (`#ffd21f`), so a part can carry its own colours to any model with nothing else to install. */
+function plainColor(ref: string): MaterialDef | null {
+  if (!PLAIN_COLOR.test(ref)) return null;
+  let found = plainColors.get(ref);
+  if (!found) {
+    if (plainColors.size >= 1000) plainColors.clear();
+    plainColors.set(ref, (found = { id: ref, name: ref, color: ref, roughness: 0.65 }));
+  }
+  return found;
+}
+
+/** Look up a material by exact id (e.g. "pack.gypsum_partition"), or case-insensitive name/alias, in O(1). A `#rrggbb` reference is that plain colour. */
 export function materialOf(ref: string | undefined | null, packSet: PackSet = activePackSet()): MaterialDef | null {
   if (!ref || typeof ref !== "string") return null;
   const trimmed = ref.trim();
@@ -108,7 +124,7 @@ export function materialOf(ref: string | undefined | null, packSet: PackSet = ac
     idx.byLowerName.get(lower) ??
     idx.byLowerId.get(lower) ??
     idx.bySuffix.get(lower.replace(/[^a-z0-9]+/g, "_")) ??
-    null
+    plainColor(lower)
   );
 }
 
@@ -176,19 +192,83 @@ export function assignedMaterialId(elements: Elements, el: BimElement): string |
   return typeof id === "string" ? id : null;
 }
 
-/** An explicit material on this instance overrides its part's individual finishes. */
+/** More fittings than this joined one straight to the next, with no run between them, is not a real joint: they keep their own look. */
+const MAX_JOINED_FITTINGS = 32;
+
+/**
+ * The material the runs around a fitting share: the straight it sits on (a tap, tee or valve) and the piece at each
+ * opening. A fitting joined straight to this one is read through to its own runs, unless it has a finish of its own.
+ * Null when two differ, when one has none, or when it joins no run. Parts it meets don't count.
+ */
+function joinedRunMaterial(elements: Elements, fitting: RunFitting, packSet: PackSet): MaterialDef | null {
+  const seen = new Set<string>([fitting.id]);
+  const open = [fitting];
+  let fittingCount = 1;
+  let shared: MaterialDef | null = null;
+  for (let f = open.pop(); f !== undefined; f = open.pop()) {
+    for (let i = f.host ? -1 : 0; i < f.ports.length; i++) {
+      const id = i < 0 ? f.host?.segmentId : f.ports[i]?.link?.elementId;
+      const el = id === undefined || seen.has(id) ? undefined : elements[id];
+      if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") continue;
+      seen.add(el.id);
+      const ref = instanceMaterialId(el);
+      if (ref === null) {
+        if (el.kind === "run_segment" || fittingCount >= MAX_JOINED_FITTINGS) return null;
+        fittingCount += 1;
+        open.push(el);
+        continue;
+      }
+      const mat = materialIn(elements, ref, packSet);
+      if (!mat || (shared && shared.id !== mat.id)) return null;
+      shared = mat;
+    }
+  }
+  return shared;
+}
+
+/**
+ * The fittings whose look can change when this run piece's finish does (`joinedRunMaterial`, read the other way): the
+ * ones it joins, and on through fittings with no finish of their own. For a display that redraws only what changed.
+ */
+export function fittingsShowingFinishOf(elements: Elements, id: ElementId): ElementId[] {
+  const seen = new Set<string>([id]);
+  const out: ElementId[] = [];
+  const open = [id];
+  for (let at = open.pop(); at !== undefined; at = open.pop()) {
+    const el = elements[at];
+    const joined = el?.kind === "run_segment"
+      ? [el.links.start?.elementId, el.links.end?.elementId, ...el.branches]
+      : el?.kind === "run_fitting" ? el.ports.map((p) => p.link?.elementId) : [];
+    for (const next of joined) {
+      if (next === undefined || seen.has(next)) continue;
+      seen.add(next);
+      const fitting = elements[next];
+      if (fitting?.kind !== "run_fitting" || instanceMaterialId(fitting) !== null) continue;
+      out.push(next);
+      open.push(next);
+    }
+  }
+  return out;
+}
+
+/**
+ * The material that covers this whole instance and overrides its part's individual finishes: the one set on it, else,
+ * for a run fitting, the one the runs it joins share (`joinedRunMaterial`). Every renderer and exporter reads it here,
+ * so an elbow looks the same on screen, in a still and in an export.
+ */
 export function instanceMaterial(
   model: Pick<ModelState, "elements">,
   el: BimElement,
   packSet: PackSet = activePackSet(),
 ): MaterialDef | null {
   const id = instanceMaterialId(el);
-  return id === null ? null : materialIn(model.elements, id, packSet);
+  if (id !== null) return materialIn(model.elements, id, packSet);
+  return el.kind === "run_fitting" ? joinedRunMaterial(model.elements, el, packSet) : null;
 }
 
 /**
  * Resolve the active MaterialDef for an element:
- * 1. `el.values["material.id"]` or its element type's `values["material.id"]`
+ * 1. `el.values["material.id"]`, else a run fitting's shared run finish, else its element type's `values["material.id"]`
  * 2. `column.material` (e.g. "concrete", "steel")
  * 3. null when unassigned
  */
@@ -207,7 +287,7 @@ export function resolveElementMaterial(
       if (found) return found;
     }
   }
-  if (isCoreElement(el) && el.typeId !== undefined) {
+  if (hasElementTypeFields(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, MATERIAL_ID_KEY);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -247,7 +327,7 @@ export function resolveElementSurfaceMaterial(
   if (primary) return primary;
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   let ref: unknown = directValues?.[MATERIAL_LAYER_SET_KEY];
-  if (ref === undefined && isCoreElement(el) && el.typeId !== undefined) {
+  if (ref === undefined && hasElementTypeFields(el) && el.typeId !== undefined) {
     ref = elementTypeValue(model.elements, el, MATERIAL_LAYER_SET_KEY);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -298,7 +378,7 @@ function resolveTypeKeyedMaterial(
   key: string,
   packSet: PackSet,
 ): MaterialDef | null {
-  if (isCoreElement(el) && el.typeId !== undefined) {
+  if (hasElementTypeFields(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, key);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -385,7 +465,7 @@ export function resolveElementFaceMaterials(
   if (!bottom) bottom = resolveTypeKeyedMaterial(model, el, MATERIAL_BOTTOM_ID_KEY, packSet);
 
   // Tier 5: Type layered assembly default
-  if (isCoreElement(el)) {
+  if (hasElementTypeFields(el)) {
     let typeSetRef: unknown = elementTypeValue(model.elements, el, "material.layer_set");
     if (typeSetRef === undefined && el.typeId !== undefined) {
       const type = model.elements[el.typeId];
@@ -418,7 +498,7 @@ function resolveNumericKey(
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   const direct = directValues?.[key];
   if (typeof direct === "number" && Number.isFinite(direct)) return direct;
-  if (isCoreElement(el) && el.typeId !== undefined) {
+  if (hasElementTypeFields(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, key);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -484,7 +564,7 @@ export function resolveElementPlanarReflection(
 ): ElementPlanarReflection {
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   let explicitFlag: unknown = directValues?.[MATERIAL_PLANAR_REFLECTION_KEY];
-  if (explicitFlag === undefined && isCoreElement(el) && el.typeId !== undefined) {
+  if (explicitFlag === undefined && hasElementTypeFields(el) && el.typeId !== undefined) {
     explicitFlag = elementTypeValue(model.elements, el, MATERIAL_PLANAR_REFLECTION_KEY);
     if (explicitFlag === undefined) {
       const type = model.elements[el.typeId];
@@ -496,4 +576,9 @@ export function resolveElementPlanarReflection(
   const rawOpacity = resolveNumericKey(model, el, MATERIAL_PLANAR_REFLECTION_OPACITY_KEY) ?? mat?.planarReflectionOpacity ?? 0.45;
   const opacity = Math.min(1, Math.max(0, Number.isFinite(rawOpacity) ? rawOpacity : 0.45));
   return { enabled, opacity };
+}
+
+/** What a part type's body names: its own material (`part.<word>`), or an add-on's. A model's own (`project.<word>`) is read with `materialIn`. */
+export function partMaterial(definition: OwnsMaterials, ref: string | undefined): MaterialDef | null {
+  return partOwnMaterial(definition, ref) ?? materialOf(ref);
 }

@@ -169,6 +169,18 @@ describe("which edges of a body's pieces are seams", () => {
     expect(length(body([box(0, 0, 0, 1000, 200, 1000), box(1000, 0, 0, 2500, 200, 1000), box(0, 0, 1000, 1000, 200, 3000), box(1000, 0, 1000, 2500, 200, 3000)]))).toBeCloseTo(boxLength(2500, 200, 3000), 3);
   });
 
+  test("an edge above a gap cannot bring its two sides within the 0.5 mm seam tolerance", () => {
+    const left = pieceEdgeStretches(body([
+      a, box(1000.8, 0, 0, 2500, 200, 3000),
+      box(0, 0, 4000, 1000.4, 200, 5000), box(1000.8, 0, 4000, 2500, 200, 5000),
+    ]));
+    // The lower edges are 0.8 mm apart. Only the upper pair is within tolerance.
+    expect(left(0, 9)).toEqual([[0, 1]]);
+    expect(left(1, 8)).toEqual([[0, 1]]);
+    expect(left(2, 9)).toEqual([]);
+    expect(left(3, 8)).toEqual([]);
+  });
+
   test("a shorter block beside a taller one keeps the corner over it", () => {
     // One L-shaped face: the seam goes up to 2000, the step's corner from there to 3000 stays, and the foot of the step is drawn.
     const step = length(body([a, box(1000, 0, 0, 2500, 200, 2000)]));

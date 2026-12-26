@@ -5,7 +5,6 @@
  */
 export { PLUMBING_GAS_PACK } from "./pack";
 export { ADDON_UI } from "./ui";
-export { BIM_CALC_CHART_KINDS } from "./calc/plumbing/hunter-chart";
 export { fuelGasAdoptionFrom } from "./calc/plumbing/gas-system";
 export { isAutoSizeExempt, planAutoSize } from "./calc/plumbing/auto-size";
 export { plumbingAdoptionFrom } from "./calc/plumbing/system-sizing";

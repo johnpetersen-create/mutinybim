@@ -1,6 +1,7 @@
 import { checkRuleOverridesSchema, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { Aabb, Convex, P3 } from "./geometry/convex";
+import { RULESETS } from "./rulesets";
 
 export type Severity = "error" | "warning" | "info";
 
@@ -15,8 +16,7 @@ export function isKnownRulePack(pack: string): pack is KnownRulePack {
   return (KNOWN_RULE_PACKS as readonly string[]).includes(pack);
 }
 
-export const RULESETS = ["default", "coordination", "documents", "issue"] as const;
-export type Ruleset = (typeof RULESETS)[number];
+export * from "./rulesets";
 
 export const SNAPSHOT_MODES = ["off", "on_request", "after_edit", "auto_if_vision"] as const;
 export type SnapshotMode = (typeof SNAPSHOT_MODES)[number];

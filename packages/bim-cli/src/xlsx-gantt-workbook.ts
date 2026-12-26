@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { ganttCellAddress, ganttCellPosition, ganttRangeBounds, styledGanttSelection, type GanttCellFill, type GanttCellValue, type StyledGanttEvidence, type StyledGanttLayout } from "@permitzip/bim-kernel/schedules";
+import { ganttCellAddress, ganttCellPosition, ganttRangeBounds, styledGanttSelection, type GanttCellFill, type GanttCellValue, type StyledGanttEvidence, type StyledGanttLayout } from "@permitzip/bim-kernel/received-files";
 
 const MAX_FILE = 16 * 1024 * 1024;
 const MAX_PART = 12 * 1024 * 1024;

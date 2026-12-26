@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  designOccupants,
   elementsOfKind,
   loadAnchorOf,
   loadPointQuantities,
+  OCCUPANT_DENSITY_SOURCE_POINT,
   pinnedUse,
   registeredPressureTargets,
   registeredVentilationReader,
   spaceLabel,
+  spaceMeasure,
   spaceRoleOf,
   type ElementId,
   type ModelState,
@@ -531,7 +534,10 @@ export type RoomUseMatch = BuiltinUseMatch & {
 };
 
 export interface ResolvedSpaceInternalLoads {
+  /** The people the room is designed for: the kernel's `designOccupants`, or what `occupantsNote` says stands in for it. */
   readonly occupants: number;
+  /** Set when there is no design count: why, and what the loads use instead. */
+  readonly occupantsNote?: string;
   readonly lightingW: number;
   readonly equipmentW: number;
   /** Resolved effective lighting power density (W/m²). */
@@ -579,6 +585,44 @@ function firstFiniteNumber(vals: Readonly<Record<string, unknown>> | undefined, 
   return undefined;
 }
 
+/** What stands in for a count nothing gives, in words without a unit: the reports print it in either unit system. */
+const GENERAL_DENSITY = "a general office density (default) is assumed";
+
+/** People per 1,000 ft² from the table row a use reads: null when the row gives none, undefined when no table on file has the row. */
+function tableDensityOf(use: NonNullable<Space["use"]>, builtinUseId: string | undefined): { readonly per1000Ft2: number | null; readonly source: string } | undefined {
+  const own = activePackSet().items(OCCUPANT_DENSITY_SOURCE_POINT).filter((s) => s.libraryId === use.libraryId).at(-1);
+  const ownRow = own?.row(use.useId);
+  if (own && ownRow) return { per1000Ft2: ownRow.per1000Ft2, source: own.minimum.text };
+  const row = builtinUseId === undefined ? undefined : activePackSet().items(SPACE_USE_POINT).find((r) => r.id === builtinUseId);
+  return row && { per1000Ft2: row.occupantsPer1000Ft2?.value ?? null, source: "The built-in space-use table" };
+}
+
+/**
+ * The people a room is designed for. The count is the kernel's own
+ * (`designOccupants`: typed, else the use's density × area, rounded up), so
+ * the loads can't differ from the ventilation calculation. Without one, a use
+ * whose table row gives no density has nobody in it, and any other room keeps
+ * the general default. Both are said in words.
+ */
+function roomPeople(
+  model: ModelState,
+  space: Space,
+  floorAreaM2: number,
+  builtinUseId: string | undefined,
+): { readonly occupants: number; readonly source: LoadAssumptionSource; readonly note?: string } {
+  // A return plenum is no room, whatever is typed on it.
+  if (spaceRoleOf(space) === "plenum") return { occupants: 0, source: "authored" };
+  const design = designOccupants(space, spaceMeasure(model.elements, space.id)?.areaM2 ?? floorAreaM2);
+  if (design) return { occupants: design.value, source: design.basis === "typed" ? "authored" : "space_use" };
+  const general = { occupants: DEFAULT_OCCUPANTS_PER_M2 * floorAreaM2, source: "ashrae_default" } as const;
+  if (!space.use) return { ...general, note: `No use and no people count are given, so ${GENERAL_DENSITY}. Set the room's use or enter its people.` };
+  const name = space.use.name ?? space.use.useId;
+  const table = tableDensityOf(space.use, builtinUseId);
+  if (table?.per1000Ft2 === null) return { occupants: 0, source: "space_use", note: `${table.source} gives "${name}" no occupant density and no people are entered, so nobody is counted. Enter the people if the room is occupied.` };
+  if (table) return { ...general, note: `The use "${name}" was set without its table's occupant density, so ${GENERAL_DENSITY}. Set the use again or enter the room's people.` };
+  return { ...general, note: `The use "${name}" has no occupant density and isn't in a table on file here, so ${GENERAL_DENSITY}. Enter the room's people.` };
+}
+
 /**
  * Resolve space occupants, lighting W/LPD, plug/equipment W/EPD, infiltration ACH,
  * thermostat setpoints, and outdoor air rates from one single source of truth:
@@ -604,21 +648,9 @@ export function resolveSpaceInternalLoads(
   const isPlenum = spaceRoleOf(space) === "plenum";
 
   // 1. Occupants
-  let occupants: number;
-  let occupantSource: LoadAssumptionSource;
-  if (isPlenum) {
-    occupants = 0;
-    occupantSource = "authored";
-  } else if (typeof space.occupants === "number" && Number.isFinite(space.occupants) && space.occupants >= 0) {
-    occupants = space.occupants;
-    occupantSource = "authored";
-  } else if (typeof space.use?.occupantsPerM2 === "number" && Number.isFinite(space.use.occupantsPerM2) && space.use.occupantsPerM2 >= 0) {
-    occupants = space.use.occupantsPerM2 * safeArea;
-    occupantSource = "space_use";
-  } else {
-    occupants = DEFAULT_OCCUPANTS_PER_M2 * safeArea;
-    occupantSource = "ashrae_default";
-  }
+  const use: RoomUseMatch | undefined = space.use && { name: space.use.name ?? space.use.useId, ...matchBuiltinUse(space.use) };
+  const builtinUseId = use && "builtinUseId" in use ? use.builtinUseId : undefined;
+  const { occupants, source: occupantSource, note: occupantsNote } = roomPeople(model, space, safeArea, builtinUseId);
 
   let lightingW: number | null = null;
   let lightingSource: LoadAssumptionSource = "ashrae_default";
@@ -682,8 +714,6 @@ export function resolveSpaceInternalLoads(
   ]);
   if (authoredHtg !== undefined) heatingSetpointC = roundN(authoredHtg, 2);
 
-  const use: RoomUseMatch | undefined = space.use && { name: space.use.name ?? space.use.useId, ...matchBuiltinUse(space.use) };
-  const builtinUseId = use && "builtinUseId" in use ? use.builtinUseId : undefined;
   const gains = resolveRoomGainInputs(vals, builtinUseId);
 
   if (isPlenum) {
@@ -797,6 +827,7 @@ export function resolveSpaceInternalLoads(
 
   return {
     occupants: roundN(occupants, 3),
+    ...(occupantsNote ? { occupantsNote } : {}),
     lightingW: roundN(finalLightingW, 2),
     equipmentW: roundN(finalEquipmentW, 2),
     lpdWPerM2: roundN(finalLightingW / safeArea, 3),
