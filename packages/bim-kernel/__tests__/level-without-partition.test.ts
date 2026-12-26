@@ -210,7 +210,7 @@ describe("merging a level stored with and without its partition", () => {
 
 describe("a part type stored without a partition", () => {
   const stated = (t: PartTypeElement): PartTypeElement => ({ ...t, partition: GLOBAL_PARTITION });
-  const TYPE: PartTypeElement = { id: asElementId("imp-type"), kind: "part_type", version: 0, authoredRev: {}, definition: { ...builtinPartTypes()[0]!.definition, category: "furniture", typeName: "Imported" } };
+  const TYPE: PartTypeElement = { id: asElementId("imp-type"), kind: "part_type", version: 0, authoredRev: {}, definition: { ...builtinPartTypes()[0]!.definition, category: "generic", typeName: "Imported" } };
   const merge = (main: BimElement, branch: BimElement) => threeWayMerge(() => null, () => main, () => branch, [TYPE.id], [TYPE.id]);
   const model = () => landed(imported(), TYPE);
 
@@ -233,10 +233,10 @@ describe("a part type stored without a partition", () => {
   });
 
   it("is approved by its category's discipline, with or without the partition (as before)", () => {
-    const rows = ["mechanical", "architecture", "plumbing"].map((d): Responsibility => ({ id: d, party: { kind: "person", ref: d, label: d }, discipline: d, acceptedAt: "2026-12-01T00:00:00Z" }));
+    const rows = ["mechanical", "architecture", "plumbing", "electrical"].map((d): Responsibility => ({ id: d, party: { kind: "person", ref: d, label: d }, discipline: d, acceptedAt: "2026-12-01T00:00:00Z" }));
     const ctx = modelCoverageContext(model());
     const who = (t: PartTypeElement) => coveringResponsibilities([t], rows, ctx).map((c) => [c.discipline, c.covering.map((r) => r.id)]);
-    for (const [category, discipline] of [["furniture", "architecture"], ["mechanical_equipment", "mechanical"], ["plumbing_fixture", "plumbing"]] as const) {
+    for (const [category, discipline] of [["electrical_equipment", "electrical"], ["mechanical_equipment", "mechanical"], ["plumbing_fixture", "plumbing"]] as const) {
       const t: PartTypeElement = { ...TYPE, definition: { ...TYPE.definition, category } };
       expect(who(t)).toEqual([[discipline, [discipline]]]);
       expect(who(stated(t))).toEqual(who(t));
