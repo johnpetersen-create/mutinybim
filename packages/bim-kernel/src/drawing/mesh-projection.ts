@@ -112,17 +112,27 @@ export function meshCutSegments<T, Q extends P2>(
   distance: (point: T) => number,
   crossing: (a: T, b: T, t: number) => Q,
 ): Array<[Q, Q]> {
+  const corner = (at: number): T => {
+    const index = indices[at];
+    const point = index === undefined ? undefined : vertices[index];
+    if (point === undefined) throw new Error("A mesh triangle is missing one of its corners.");
+    return point;
+  };
   const segments: Array<[Q, Q]> = [];
   for (let i = 0; i < indices.length; i += 3) {
+    const a = corner(i);
+    const b = corner(i + 1);
+    const c = corner(i + 2);
+    const da = distance(a);
+    const db = distance(b);
+    const dc = distance(c);
     const hits: Q[] = [];
-    for (let k = 0; k < 3; k++) {
-      const a = vertices[indices[i + k]!]!;
-      const b = vertices[indices[i + ((k + 1) % 3)]!]!;
-      const da = distance(a);
-      const db = distance(b);
-      if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
-    }
-    if (hits.length === 2 && Math.hypot(hits[0]!.u - hits[1]!.u, hits[0]!.v - hits[1]!.v) > 1e-6) segments.push([hits[0]!, hits[1]!]);
+    if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
+    if ((db < 0) !== (dc < 0)) hits.push(crossing(b, c, db / (db - dc)));
+    if ((dc < 0) !== (da < 0)) hits.push(crossing(c, a, dc / (dc - da)));
+    const from = hits[0];
+    const to = hits[1];
+    if (hits.length === 2 && from && to && Math.hypot(from.u - to.u, from.v - to.v) > 1e-6) segments.push([from, to]);
   }
   return segments;
 }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
+import { laidWhole, type MaterialDef, type MaterialPattern, type MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
 import { PICTURE_SLOTS, UV_UNIT_MM, wearPictures } from "./material-pictures";
 import type { PaintTextures } from "./paint-textures";
@@ -358,7 +358,7 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
           : undefined;
   // Laid once, a painting's own u and v take the place of the ones a pattern repeats on.
   const paint = matDef?.textures?.paint;
-  const pattern = paint && matDef.textures?.fit === "once" ? undefined : (matDef?.pattern ?? (paint ? undefined : defaultPattern));
+  const pattern = paint && laidWhole(matDef.textures?.fit) ? undefined : (matDef?.pattern ?? (paint ? undefined : defaultPattern));
   const isTransparent = options.opacity !== undefined && options.opacity < 1;
   const colorHex = `#${(options.color & 0xffffff).toString(16).padStart(6, "0")}`;
 
@@ -453,6 +453,31 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     mat.roughnessMap = painted.roughness;
     mat.roughness = 1;
   }
+  if (painted.normal) {
+    mat.normalMap = painted.normal;
+    mat.bumpMap = null;
+    const scale = matDef?.textures?.normalScale ?? 1;
+    mat.normalScale.set(scale, scale);
+  }
+  if (painted.shine) {
+    // One picture for both: roughness is read from its green, metal from its blue.
+    mat.roughnessMap = painted.shine;
+    mat.metalnessMap = painted.shine;
+    mat.roughness = matDef?.roughness ?? 1;
+    mat.metalness = matDef?.metalness ?? 1;
+  }
+  if (painted.cutout) {
+    mat.alphaMap = painted.cutout;
+    mat.alphaTest = matDef?.textures?.cutout ?? 0.5;
+    // Where the screen is smoothed, so is the cut edge: thin hairs fade out instead of breaking into dots. Nothing has to be sorted for it.
+    mat.alphaToCoverage = true;
+    // How much of a pixel an edge covers is said by its alpha, which mustn't stay in the picture: the page behind it would shine through as white dots.
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.OneFactor;
+    mat.blendDst = THREE.ZeroFactor;
+    mat.blendSrcAlpha = THREE.OneFactor;
+    mat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+  }
   if (painted.glow) {
     mat.emissiveMap = painted.glow;
     mat.emissive.set(0xffffff);
@@ -490,7 +515,7 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
 
     if ((matDef?.transmission ?? 0) > 0) {
       mat.envMapIntensity = 1.35;
-    } else if (options.metalness >= 0.5) {
+    } else if (options.metalness >= 0.5 && !painted.shine) {
       mat.envMapIntensity = 1.15;
     } else if ((matDef?.clearcoat ?? 0) > 0) {
       mat.envMapIntensity = 1.1;

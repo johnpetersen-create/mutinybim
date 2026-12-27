@@ -3,6 +3,7 @@ import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 import { dimSchema } from "../part-dim";
 import { SKIN_FILE_LIMITS } from "./skin-file";
 import { DETAIL_LEVELS, PLANE_AXES, partTypeRowSchema, referencePlaneSchema, sketchSchema } from "./schema";
+import { isRecord, storedList } from "../stored-record";
 
 /**
  * Part model schema 2: the solid program (contract 1.13.0). One description
@@ -261,7 +262,22 @@ export type SkinFeature = Extract<PartFeature2, { kind: "skin" }>;
 
 /** What each of a skin's surfaces wears, in turn: undefined for one that wears the skin's own. */
 export function skinWears({ patches, surface }: SkinFeature): (string | undefined)[] {
-  return [...patches.flatMap((p) => [p.material, ...(p.materials ?? []).map((m) => m.material)]), ...(surface ? (surface.materials ?? [undefined]) : [])];
+  const named = surface?.materials;
+  return [...storedList(patches).flatMap((p) => [p.material, ...storedList(p.materials).map((m) => m.material)]), ...(surface ? (Array.isArray(named) ? named : [undefined]) : [])];
+}
+
+/**
+ * The skin with what its surfaces wear changed by `to`: every patch and span that names a material, and each of its
+ * file's. Reads the same places as `skinWears`.
+ */
+export function mapSkinWears(skin: SkinFeature, to: <M extends string | undefined>(material: M) => M | string): SkinFeature {
+  const worn = <T extends { readonly material?: string | undefined }>(of: T): T => (isRecord(of) && of.material !== undefined ? { ...of, material: to(of.material) } : of);
+  const { patches, surface } = skin;
+  return {
+    ...skin,
+    ...(Array.isArray(patches) ? { patches: patches.map((p) => worn(isRecord(p) && Array.isArray(p.materials) ? { ...p, materials: p.materials.map(worn) } : p)) } : {}),
+    ...(surface && Array.isArray(surface.materials) ? { surface: { ...surface, materials: surface.materials.map((m) => to(m)) } } : {}),
+  };
 }
 
 /** Directions a symbol is drawn for: from above (plans), from below (reflected ceiling plans), and the four sides. */

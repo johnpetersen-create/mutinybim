@@ -146,6 +146,7 @@ describe("paintings as textures", () => {
     const context = new Proxy({}, {
       get: (_target, name) => {
         if (name === "getImageData") return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) });
+        if (name === "createImageData") return (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
         return (...args: unknown[]) => { asked.push(`${String(name)}(${args.filter((a) => typeof a === "number").join()})`); };
       },
       set: () => true,
@@ -188,6 +189,27 @@ describe("paintings as textures", () => {
     const limit = budgetsForTier("workstation").viewer3dPaintPixelsMax;
     for (let i = 0; i < 200; i++) build(paintings, { ...flag, color: `#0000${i.toString(16).padStart(2, "0")}`, textures: { paint: { color: { ...square, width: 2048, height: 2048 } } } });
     expect(paintings.pixels).toBeLessThan(limit * 1.2);
+  });
+
+  it("wears the pictures another program exports: bumps, one for what shines, and an outline to be cut to", () => {
+    const paintings = new PaintTextures(undefined, jest.fn(), jest.fn());
+    const paint = { color: square, normal: square, shine: square };
+    const worn = build(paintings, { ...flag, roughness: 0.6, metalness: 0.9, textures: { paint, fit: "wrap", normalScale: 0.5, cutout: 0.35 } });
+    expect(worn.normalMap?.colorSpace).toBe(THREE.NoColorSpace);
+    expect(worn.normalScale.toArray()).toEqual([0.5, 0.5]);
+    // One texture for both, read in different channels, each times the material's own.
+    expect(worn.roughnessMap).toBe(worn.metalnessMap);
+    expect([worn.roughness, worn.metalness]).toEqual([0.6, 0.9]);
+    expect([worn.alphaTest, worn.alphaToCoverage, worn.transparent, worn.alphaMap === null]).toEqual([0.35, true, false, false]);
+    // An edge that covers part of a pixel leaves the picture as solid as it was.
+    expect([worn.blending, worn.blendSrc, worn.blendDst, worn.blendSrcAlpha, worn.blendDstAlpha]).toEqual([THREE.CustomBlending, THREE.OneFactor, THREE.ZeroFactor, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor]);
+    // The outline brings its own smaller sizes, so thin strands stay from afar.
+    expect([worn.alphaMap?.mipmaps?.length, worn.map?.mipmaps?.length]).toEqual([7, 0]);
+    // A surface with its own picture coordinates may use the picture over again.
+    for (const map of [worn.map, worn.normalMap, worn.roughnessMap, worn.alphaMap]) expect([map?.wrapS, map?.channel, map?.repeat.x]).toEqual([THREE.RepeatWrapping, 1, 1]);
+    expect(paintings.pixels).toBe(4 * 64 * 64);
+    worn.dispose();
+    expect(paintings.pixels).toBe(0);
   });
 
   const bytes = new Uint8Array(32);

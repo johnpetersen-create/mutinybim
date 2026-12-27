@@ -45,6 +45,7 @@ import {
 } from "@permitzip/bim-kernel";
 import type { WalkState } from "@permitzip/bim-sync";
 import type { GameWalkController } from "./game-walk";
+import type { Riding } from "./walk-behind";
 import type { PartBodySolid } from "./native-geometry";
 import type { SkinShapes, WornSkins } from "./skin-meshes";
 import type { HandHold, Held } from "./walk-grip";
@@ -734,6 +735,12 @@ export class WalkPlay implements SharedDriving {
   /** The name of what the walker is driving, null when they are on their feet. */
   driving(): string | null {
     return this.ride?.driven.drive.name ?? null;
+  }
+
+  /** How big what they drive is and whether they stand to it. Null when they are on their feet. */
+  riding(): Riding | null {
+    const driven = this.ride?.driven;
+    return driven ? { sizeM: driven.sizeM(), standing: driven.drive.standing === true } : null;
   }
 
   /** What the hands of someone driving hold: null when they are on their feet. */

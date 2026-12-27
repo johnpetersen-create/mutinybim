@@ -1916,6 +1916,8 @@ export interface EnlargedPlanSpec {
   readonly scale?: number;
   /** Optional callout head label (e.g. "EEP"); absent: live detail number on its sheet. */
   readonly label?: string;
+  /** Print the enlarged view name beside the bubble (default true). */
+  readonly showLabel?: boolean;
   /** Optional head bubble position on plan; absent: just outside the upper-left corner. */
   readonly head?: { readonly x: Measure; readonly y: Measure };
   readonly discipline?: string;
@@ -3728,6 +3730,7 @@ export const documents = {
         ...(polygon ? { polygon } : {}),
         ...(spec.scale ? { scale: spec.scale } : {}),
         ...(spec.label ? { label: spec.label } : {}),
+        ...(spec.showLabel !== undefined ? { showLabel: spec.showLabel } : {}),
         ...(head ? { head } : {}),
         ...(spec.discipline ? { discipline: spec.discipline } : {}),
         ...(cutHeightMm !== undefined ? { cutHeightMm } : {}),

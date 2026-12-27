@@ -178,8 +178,9 @@ function penetration(a: readonly Vec2[], b: readonly Vec2[]): number {
   let least = Infinity;
   for (const poly of [a, b]) {
     for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]!;
-      const q = poly[(i + 1) % poly.length]!;
+      const p = poly[i];
+      const q = poly[(i + 1) % poly.length];
+      if (!p || !q) continue;
       const len = Math.hypot(q.x - p.x, q.y - p.y);
       if (len < 1e-9) continue;
       const nx = -(q.y - p.y) / len;
@@ -373,7 +374,8 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
       if (opts.labelsOnly && !hasSheetNotes) continue;
       const rows = opts.labelsOnly ? [] : scheduleProof(model, view, frame, texts, findings);
       texts.forEach((t, i) => {
-        const cell = { ...printed(t, null, "view", view.id, vp), ...(rows[i] ? { rowIds: rows[i]! } : {}) };
+        const rowIds = rows[i];
+        const cell = { ...printed(t, null, "view", view.id, vp), ...(rowIds ? { rowIds } : {}) };
         if (hasSheetNotes && t.text.trim()) scheduleCells.push(cell);
         if (!opts.labelsOnly) allTexts.push(cell);
       });
@@ -383,7 +385,8 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     grids ??= gridIdsByLabel(model);
     const owners = attribute(model, view, rawView, frame, texts, tags, index.itemsByOwner.get(view.id) ?? [], grids);
     texts.forEach((t, i) => {
-      const o = owners[i]!;
+      const o = owners[i];
+      if (!o) throw new Error(`No owner was worked out for the text "${t.text}" in view ${view.id}.`);
       const pt = printed(t, o.owner, o.kind, view.id, vp);
       allTexts.push(pt);
       labels.push(pt);
@@ -435,8 +438,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     views.push({ viewId, labels: mine.length, crowded: hit, dense: mine.length >= DENSE_VIEW_MIN_LABELS && hit >= DENSE_VIEW_CROWDED_SHARE * mine.length });
   });
   const denseIds = new Set(views.filter((v) => v.dense).map((v) => v.viewId));
-  for (let i = 0; i < findings.length; i++) {
-    const f = findings[i]!;
+  for (const [i, f] of findings.entries()) {
     if ((f.kind === "collision" || f.kind === "tight") && f.viewId && denseIds.has(f.viewId)) findings[i] = { ...f, dense: true };
   }
   if (!opts.labelsOnly && unitSystemOf(model) === "metric") {
@@ -562,7 +564,8 @@ function attribute(
   return texts.map((t) => {
     if (t.noteId) return { owner: t.noteId, kind: "dimension" as const };
     const hits = byKey.get(key(t.text, t.at));
-    if (hits && hits.length > 0) return hits.length > 1 ? hits.shift()! : hits[0]!;
+    const hit = hits && hits.length > 1 ? hits.shift() : hits?.[0];
+    if (hit) return hit;
     const up = t.text.trim().toUpperCase();
     const space = spaceAt.find((s) => s.lines.some((l) => l.up === up && Math.hypot(l.at.x - t.at.x, l.at.y - t.at.y) < 0.05));
     if (space) return { owner: space.id, kind: "space_label" as const };
@@ -625,11 +628,10 @@ function safeMarks(model: ModelState, view: ViewElement, frame: ViewFrame) {
 function overlaps(labels: readonly PrintedText[], scheduleCells: PrintedText[], tol: number, findings: SheetProofFinding[]): Set<PrintedText> {
   const crowded = new Set<PrintedText>();
   const sorted = [...labels].sort((a, b) => a.box.minX - b.box.minX);
-  for (let i = 0; i < sorted.length; i++) {
-    const a = sorted[i]!;
+  for (const [i, a] of sorted.entries()) {
     for (let j = i + 1; j < sorted.length; j++) {
-      const b = sorted[j]!;
-      if (b.box.minX > a.box.maxX - tol) break;
+      const b = sorted[j];
+      if (!b || b.box.minX > a.box.maxX - tol) break;
       compare(a, b);
     }
   }
@@ -754,13 +756,13 @@ function containsIdentifierToken(text: string, mark: string): boolean {
 /** Authored tag text against its host, and tags that print "?" for a missing host or value. */
 function tagValueProof(model: ModelState, view: ViewElement, labels: readonly PrintedText[], tags: readonly { readonly elementId: string; readonly text: string; readonly at: Vec2 }[], findings: SheetProofFinding[]): void {
   for (const l of labels) {
-    if (l.ownerKind !== "tag" || l.text.trim() !== "?") continue;
+    if (l.ownerKind !== "tag" || l.owner === null || l.text.trim() !== "?") continue;
     const item = elementOf(model, l.owner);
     const hostId = item?.kind === "drawing_item" ? item.tag?.elementId : undefined;
     const reason = hostId && !elementOf(model, hostId)
       ? `its host ${hostId} is missing. Check the tag's target`
       : "its host has no value for the field the tag names";
-    findings.push({ kind: "value_mismatch", ids: [l.owner!, ...(hostId ? [hostId] : [])], at: round(l.center), message: `tag prints "?" in view ${view.id}: ${reason}` });
+    findings.push({ kind: "value_mismatch", ids: [l.owner, ...(hostId ? [hostId] : [])], at: round(l.center), message: `tag prints "?" in view ${view.id}: ${reason}` });
   }
   const tagEls = elementsOfKind(model.elements, "tag");
   if (tagEls.length === 0) return;

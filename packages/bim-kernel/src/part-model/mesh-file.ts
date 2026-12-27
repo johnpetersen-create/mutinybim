@@ -614,7 +614,6 @@ export class MeshFileBodies {
   private *reading(digest: string, bytes: Uint8Array): Sliced<string | null> {
     if (this.files.has(digest)) return null;
     if (isSkinFile(bytes)) {
-      if (bytes.length > MESH_FILE_MAX_BYTES) return `it is ${bytes.length} bytes; at most ${MESH_FILE_MAX_BYTES}`;
       const skin = readSkinFile(digest, bytes);
       if (typeof skin === "string") return skin;
       this.files.set(digest, { skin });

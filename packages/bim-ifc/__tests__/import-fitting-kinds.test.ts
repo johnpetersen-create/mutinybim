@@ -9,7 +9,7 @@
  * Fails before the fix: every cap and off-centre tap here stayed linked as "a kind of fitting that isn't read from
  * the file yet".
  */
-import { DEFAULT_SETTINGS, asRevision, fittingBody, keptSetsCurrent, keptSetsOf, landImport, measuredRunPiece, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, fittingBody, keptSetsCurrent, keptSetsOf, landImport, measuredRunPiece, playCopy, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { legacyScheduleRecord } from "../../bim-kernel/src/schedules/records";
 import { elementSolid } from "../../bim-kernel/src/drawing/solids";
 import { exportIfc, importIfc, readIfcSource } from "../src";
@@ -219,6 +219,19 @@ function offsetTap(branch: { readonly side?: number; readonly top?: number; read
   join(t, tap.ports[1]!, b.ports[0]!);
   return t;
 }
+
+it("keeps the measured tap in a guest copy but shares only the three axis coordinates", () => {
+  const p = plan(offsetTap({ side: 3210 }));
+  const { model } = landImport(hostModel(), p.records);
+  const trunk = segments(p).find((run) => run.branches.length > 0);
+  const [tap] = fittings(p);
+  if (!trunk || !tap) throw new Error("Expected a trunk and tap");
+  const widthAxis = { x: 0, y: 1, z: 0, future: "private" };
+  const guest = playCopy({ ...model, elements: { ...model.elements, [trunk.id]: { ...trunk, widthAxis } } }).model;
+  expect(guest.elements[trunk.id]).toMatchObject({ widthAxis: { x: 0, y: 1, z: 0 } });
+  expect(guest.elements[trunk.id]).not.toHaveProperty("widthAxis.future");
+  expect(guest.elements[tap.id]).toMatchObject({ tapDepthMm: 50 });
+});
 
 describe("declared rectangular tap collars", () => {
   function withCollar(width: number, height: number, across: P3) {

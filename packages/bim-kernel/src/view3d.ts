@@ -12,7 +12,7 @@ import { elementSlots, elementValues, freezeElements } from "./store";
 import { activePackSet } from "./packs/scope";
 import type { PackSet } from "./packs/set";
 import type { RunPoint } from "./routing/types";
-import { VIEW_WALKER_FEATURE, walkProfileNeedsWalker, walkProfileSchema, type WalkProfile } from "./walk/body";
+import { VIEW_WALK_BEHIND_FEATURE, VIEW_WALKER_FEATURE, walkProfileNeedsWalker, walkProfileSchema, type WalkProfile } from "./walk/body";
 import type { ViewProps } from "./documents";
 import { gridArcOf } from "./datums/grid-curve";
 import type { BimElement, ModelState, ViewElement } from "./types";
@@ -119,11 +119,22 @@ export type WalkCourse = z.infer<typeof walkCourseSchema>;
 /** Why these walk settings can't be saved while some open page or server is older. Null when they can: everyone reads them, or `before` has the same. */
 export function walkerWriteRefusal(next: { readonly walkProfile?: WalkProfile | null | undefined; readonly walkCourse?: WalkCourse | null | undefined }, before: { readonly walkProfile?: WalkProfile | undefined; readonly walkCourse?: WalkCourse | undefined } | undefined, reads: (feature: string) => boolean): string | null {
   const { walkProfile: body, walkCourse: course } = next;
+  // Do not let a page receiving the older projection silently replace the saved preference.
+  if (body !== undefined && body?.startBehind !== before?.walkProfile?.startBehind && !reads(VIEW_WALK_BEHIND_FEATURE)) {
+    return "Update the model server and all open pages before changing how this view starts its walk.";
+  }
   const newBody = body && walkProfileNeedsWalker(body) && canonicalJson(body) !== canonicalJson(before?.walkProfile ?? null);
   const newGuide = course?.guide?.avatar !== undefined && course.guide.avatar !== before?.walkCourse?.guide?.avatar;
   return (newBody || newGuide) && !reads(VIEW_WALKER_FEATURE)
     ? "Update the model server and all open pages before changing how people walk this view."
     : null;
+}
+
+/** A page from before startBehind reads the same body and keeps its own camera choice. */
+export function lowerWalkBehindForOlderPeer(el: BimElement): BimElement {
+  if (el.kind !== "view" || el.props?.walkProfile?.startBehind === undefined) return el;
+  const { walkProfile: { startBehind: _startBehind, ...body }, ...props } = el.props;
+  return { ...el, props: Object.keys(body).length ? { ...props, walkProfile: body } : props };
 }
 
 /** The saved-3D-view fields a view record carries (restore and undo take them back). */

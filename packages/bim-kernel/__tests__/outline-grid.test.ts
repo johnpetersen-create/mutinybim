@@ -29,6 +29,16 @@ describe("OutlineGrid", () => {
     expect(grid.at({ x: -5, y: -5 })).toEqual([]);
   });
 
+  it("gathers each box candidate once in insertion order, even across cells or remote coordinates", () => {
+    const remote = square("remote", 500, 500, 10);
+    const grid = new OutlineGrid<Patch>(10, within, [roof, room, remote, paper, tag]);
+    const start = { x: 0, y: 0 };
+    expect(names(grid.nearBox(start, { x: 20, y: 20 }))).toEqual(["roof", "room", "paper", "tag"]);
+    const all = ["roof", "room", "remote", "paper", "tag"];
+    expect(names(grid.nearBox(start, { x: 1000, y: 1000 }))).toEqual(all);
+    expect(names(grid.nearBox(start, { x: 1e20, y: 1e20 }))).toEqual(all);
+  });
+
   it("finds the newest covering outline whether it is nearby or broad", () => {
     const at = { x: 7, y: 7 };
     expect(new OutlineGrid<Patch>(10, within, [roof, room, paper, tag]).lastAt(at)).toBe(tag);

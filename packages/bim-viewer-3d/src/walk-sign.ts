@@ -56,11 +56,15 @@ export class WalkSign {
   /** Hold it at a readable size however far off. False once its time is up. */
   step(seconds: number, camera: THREE.Camera): boolean {
     this.left -= seconds;
+    this.frame(camera);
+    return this.left > 0;
+  }
+
+  frame(camera: THREE.Camera): void {
     if (this.sprite) {
       const h = THREE.MathUtils.clamp(this.root.position.distanceTo(camera.position) * 0.05, 0.2, 1.1);
       this.sprite.scale.set(h * this.aspect, h, 1);
     }
-    return this.left > 0;
   }
 
   dispose(): void {

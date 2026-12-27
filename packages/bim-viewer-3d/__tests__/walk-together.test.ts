@@ -4,7 +4,8 @@ import { GameWalkController } from "../src/game-walk";
 import { PersonFigure } from "../src/walk-person";
 import { Wardrobe } from "../src/walk-avatars";
 import { WalkTogether, WALK_HISTORY_WAIT_MS, type Walker, type WalkPose } from "../src/walk-together";
-import { HAND_ZONES, handShape, type HandZone } from "../src/walk-hand-shape";
+import { HAND_ZONES, type HandZone } from "../src/walk-hand-shape";
+import { madeHands } from "./made-hands";
 import { WalkHands } from "../src/walk-hands";
 
 const headHeight = (body: THREE.Object3D) => new THREE.Box3().setFromObject(body).max.y;
@@ -309,6 +310,7 @@ it.each(["door", "thermostat", "part"] as const)("shows one visible reach for a 
 });
 
 it("accents both first-person gloves in the colour other walkers see, over the same graphite for everyone", () => {
+  madeHands();
   const scene = new THREE.Scene();
   const share = new WalkTogether(scene, jest.fn(), jest.fn());
   const pose = { x: 1, y: 0, z: -3, yaw: 0, pitch: 0, eyeHeight: 1.65 };
@@ -330,7 +332,7 @@ it("accents both first-person gloves in the colour other walkers see, over the s
     const mesh = hands.group.children[0];
     if (!(mesh instanceof THREE.SkinnedMesh)) throw new Error("Missing hands");
     const tints = mesh.geometry.getAttribute("color");
-    const { zone } = handShape();
+    const { zone } = madeHands();
     const want = shell.material.color;
     for (const first of [0, zone.length]) {
       const lightestOf = (on: HandZone) => Array.from(zone, (z, i) => (z === on ? new THREE.Color().fromBufferAttribute(tints, first + i) : null)).filter((c) => c !== null)
@@ -521,4 +523,56 @@ it("keeps a non-lock part on the old sequence/state protocol even in an ordered-
     expect(f.states.mock.calls.at(-1)?.[0]).toEqual([{id:"fold",use:"key",value:0}]);
     expect(f.share.ordersHistory()).toBe(true);
   } finally { f.done(); }
+});
+
+it("poses people only once at the drawn rear lens, publishing from the eyes", () => {
+  const eyes = new THREE.PerspectiveCamera(60, 1);
+  eyes.position.set(0, 1.65, 0);
+  const rear = new THREE.PerspectiveCamera(60, 1);
+  rear.position.set(0, 2.15, 8);
+  const controller = new GameWalkController();
+  controller.start(eyes, null, () => []);
+  const send = jest.fn();
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn());
+  // Behind the eyes, but visible between the walker and the rear camera.
+  const pose = { x: 0, y: 0, z: 4.5, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+  share.receive("peer", { id: "a", name: "Avery", pose }, 0);
+  const step = jest.spyOn(PersonFigure.prototype, "step");
+  share.step(controller, eyes, .1, 0, "defer");
+  expect(step).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith(controller.pose());
+  share.frame(rear);
+  expect(step).toHaveBeenCalledTimes(1);
+  expect(step.mock.calls[0]?.[0].awayM).toBeCloseTo(Math.hypot(2.15, 3.5));
+  expect(share.group.children[0]?.visible).toBe(true);
+  share.frame(rear);
+  expect(step).toHaveBeenCalledTimes(1);
+  // Now looking from the eyes, the peer is behind the lens and isn't posed.
+  share.step(controller, eyes, .1, 100, "defer");
+  share.frame(eyes);
+  expect(step).toHaveBeenCalledTimes(1);
+  share.dispose();
+  controller.stop();
+});
+
+it("requests redraw for moving peers only in the drawn lens when framing is deferred", () => {
+  const eyes = new THREE.PerspectiveCamera(60, 1);
+  const rear = new THREE.PerspectiveCamera(60, 1);
+  rear.position.set(0, 1.65, 8);
+  const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
+  const controller = new GameWalkController();
+  const move = (z: number, now: number, reflected = false) => {
+    share.receive("a", { id: "a", name: "Avery", pose: { x: 0, y: 0, z, yaw: 0, pitch: 0, eyeHeight: 1.65 } }, now);
+    share.step(controller, eyes, .1, now, "defer");
+    return share.frame(rear, reflected);
+  };
+  move(3, 0);
+  expect(move(4, 100)).toBe(true); // Behind the eyes, in front of the rear lens.
+  expect(share.frame(rear)).toBe(false); // Already drawn.
+  expect(move(15, 200)).toBe(true); // Clear the frame they leave.
+  expect(move(16, 300)).toBe(false);
+  expect(move(17, 400, true)).toBe(true); // Visible to a reflection or second eye.
+  expect(move(18, 500)).toBe(true); // Clear the secondary view once.
+  expect(move(19, 600)).toBe(false);
+  share.dispose();
 });

@@ -715,11 +715,14 @@ function renderPartSymbolInCell(
       case "poly": {
         const pts = lp.pts.map(mapPt);
         const pen = legendPen(lp.pen);
-        for (let i = 0; i + 1 < pts.length; i++) {
-          prims.push({ kind: "line", a: pts[i]!, b: pts[i + 1]!, pen, ...owner });
+        const [first] = pts;
+        let from: Vec2 | undefined;
+        for (const to of pts) {
+          if (from) prims.push({ kind: "line", a: from, b: to, pen, ...owner });
+          from = to;
         }
-        if (lp.closed && pts.length > 2) {
-          prims.push({ kind: "line", a: pts[pts.length - 1]!, b: pts[0]!, pen, ...owner });
+        if (lp.closed && pts.length > 2 && from && first) {
+          prims.push({ kind: "line", a: from, b: first, pen, ...owner });
         }
         break;
       }
@@ -1044,11 +1047,12 @@ export function renderLegendBlockPrimitives(
 
       const displayText = showDescriptions ? sys.name : (sys.lineCode ?? sys.name);
       const descLines = wrapLegendText(displayText, labelW, baseSize);
-      if (descLines.length === 1) {
+      const [onlyLine] = descLines;
+      if (descLines.length === 1 && onlyLine !== undefined) {
         prims.push({
           kind: "text",
           at: { x: labelX, y: midY },
-          text: descLines[0]!,
+          text: onlyLine,
           size: baseSize,
           anchor: "start",
           vAlign: "middle",
@@ -1091,11 +1095,12 @@ export function renderLegendBlockPrimitives(
       renderRiseDropSample(entry, sampleX0, sampleX1, midY, prims, owner);
 
       const descLines = wrapLegendText(entry.label, labelW, baseSize);
-      if (descLines.length === 1) {
+      const [onlyLine] = descLines;
+      if (descLines.length === 1 && onlyLine !== undefined) {
         prims.push({
           kind: "text",
           at: { x: labelX, y: midY },
-          text: descLines[0]!,
+          text: onlyLine,
           size: baseSize,
           anchor: "start",
           vAlign: "middle",
@@ -1177,11 +1182,12 @@ export function renderLegendBlockPrimitives(
 
       const label = formatPartLabel(entry, showDescriptions);
       const descLines = wrapLegendText(label, descW, baseSize);
-      if (descLines.length === 1) {
+      const [onlyLine] = descLines;
+      if (descLines.length === 1 && onlyLine !== undefined) {
         prims.push({
           kind: "text",
           at: { x: descX, y: midY },
-          text: descLines[0]!,
+          text: onlyLine,
           size: baseSize,
           anchor: "start",
           vAlign: "middle",

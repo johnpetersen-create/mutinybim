@@ -12,7 +12,10 @@ import {
   BUILTIN_SYSTEM_KIND_IDS,
   CLEARANCE_FACES,
   DEFAULT_SKIN_AROUND,
+  PAINT_LAYERS,
   PAINT_LIMITS,
+  PART_MATERIAL_LIMITS,
+  type Painting,
   skinFileInfoOf,
   skinPicture,
   type SkinFileInfo,
@@ -138,6 +141,7 @@ import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partConnectorFit, partHostingRead, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { figureOf } from "./skin-rig";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
@@ -578,8 +582,10 @@ export interface SkinFileRead {
   readonly source: { readonly title: string; readonly author: string; readonly license: string; readonly url?: string };
   /** What its points follow: each one's name, the one it hangs from and where it turns. */
   readonly bones: readonly { readonly name: string; readonly parent: string | null; readonly at: readonly [x: number, y: number, z: number] }[];
-  /** `picture`: its colors are in a picture, which comes with it. */
-  readonly materials: readonly { readonly name: string; readonly color: string; readonly roughness: number; readonly metalness: number; readonly picture: boolean }[];
+  /** `picture`: its colors are in a picture, which comes with it. `normal` and `shine`: so are its fine bumps, and what shines. */
+  readonly materials: readonly { readonly name: string; readonly color: string; readonly roughness: number; readonly metalness: number; readonly picture: boolean; readonly normal: boolean; readonly shine: boolean }[];
+  /** Its own movements, for `PartBuilder.skinFigure`: how long one time round takes, and the ground it covers (0 when it stays), millimetres. */
+  readonly moves: readonly { readonly name: string; readonly seconds: number; readonly travel: number }[];
   readonly bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
   readonly vertices: number;
   readonly triangles: number;
@@ -593,6 +599,18 @@ export interface PartSkinFileSpec extends Omit<BodyOptions, "cut" | "material" |
   readonly materials?: Readonly<Record<string, string>>;
   /** Drawn from inside too. */
   readonly bothSides?: boolean;
+}
+
+/** How a part becomes a whole figure from a file (`PartBuilder.skinFigure`). */
+export interface PartSkinFigureSpec extends Omit<PartSkinFileSpec, "bodies">, Omit<PartAvatarSpec, "motions" | "look" | "turn"> {
+  /** Which of the file's movements it does when: `{ still: "Idle", walk: "Walk" }`. The names are in `file.moves`. */
+  readonly motions?: Readonly<Partial<Record<AvatarMotionKind, string>>>;
+  /** The ground one time round `walk` covers, where the file doesn't say well. */
+  readonly stride?: Length;
+  /** The bone of its head, which then follows where its wearer looks. */
+  readonly head?: string;
+  /** Bones to make bodies of though no movement turns them, for joints or things of your own. */
+  readonly bones?: readonly string[];
 }
 
 export type PathSegment = { readonly straight: Length } | { readonly bend: { readonly radius: Length; readonly angle: number; readonly turn: "left" | "right" } };
@@ -685,6 +703,7 @@ const PART_BODY_OPTIONS = knownOptionKeys<BodyOptions>({
 });
 
 const SKIN_OPTIONS = knownOptionKeys<PartSkinSpec>({ patches: true, follow: true, regions: true, smooth: true, bothSides: true, show: true, material: true, id: true });
+const SKIN_FIGURE_OPTIONS = knownOptionKeys<PartSkinFigureSpec>({ motions: true, stride: true, head: true, bones: true, materials: true, bothSides: true, show: true, id: true, eyeHeight: true, hands: true, holds: true, layers: true });
 const SKIN_FILE_OPTIONS = knownOptionKeys<PartSkinFileSpec>({ bodies: true, materials: true, bothSides: true, show: true, id: true });
 const SKIN_PATCH_OPTIONS = knownOptionKeys<PartSkinPatch>({ rings: true, around: true, sheet: true, ends: true, holes: true, material: true, materials: true });
 const SKIN_RING_OPTIONS = knownOptionKeys<{ [K in "points" | "at" | "radius" | "across" | "facing" | "toward" | keyof SkinRingFollow]: unknown }>({ points: true, at: true, radius: true, across: true, facing: true, toward: true, follow: true, sharp: true });
@@ -723,6 +742,44 @@ function bodiesOfBones(bones: SkinFileInfo["bones"], named: Readonly<Record<stri
     if (body === undefined) throw new PartBuildError(`PartBuilder.skinFile: say which body the bone "${bones[i]?.name}" goes with. Nothing it hangs from or holds is named.`);
     return body;
   });
+}
+
+type FileLayer = "picture" | "normal" | "shine";
+
+/**
+ * A painting of one of the file's pictures. A part may hold only so many
+ * painted pixels, so where its pictures come to more, the largest are drawn
+ * at half their size, the colors last.
+ */
+function filePaintings(info: SkinFileInfo, had: Iterable<Pick<PartMaterial, "textures">>, replaced: (name: string) => boolean): (layer: FileLayer, place: number | undefined, look: string) => Painting | null {
+  const keyOf = (layer: FileLayer, place: number, look: string) => `${layer}|${place}|${layer === "picture" ? look : ""}`;
+  const used = new Map<string, { readonly layer: FileLayer; width: number; height: number }>();
+  for (const m of info.materials) for (const layer of ["picture", "normal", "shine"] as const) {
+    const place = m[layer];
+    const picture = place === undefined ? undefined : info.pictures[place];
+    if (place === undefined || !picture || replaced(m.name)) continue;
+    const fits = Math.min(1, PAINT_LIMITS.maxSide / Math.max(picture.width, picture.height, 1));
+    const side = (n: number) => Math.max(PAINT_LIMITS.minSide, Math.round(n * fits));
+    used.set(keyOf(layer, place, `${m.color}|${m.cutout !== undefined}`), { layer, width: side(picture.width), height: side(picture.height) });
+  }
+  let room: number = PART_MATERIAL_LIMITS.pixels;
+  for (const { textures } of had) for (const layer of PAINT_LAYERS) room -= (textures?.paint?.[layer]?.width ?? 0) * (textures?.paint?.[layer]?.height ?? 0);
+  const pixels = () => [...used.values()].reduce((sum, { width, height }) => sum + width * height, 0);
+  // The largest is halved until they fit: of equal ones what shines first, then bumps, then colors, the last material's before the first's.
+  const order = (["shine", "normal", "picture"] as const).flatMap((layer) => [...used.values()].reverse().filter((u) => u.layer === layer));
+  while (pixels() > room) {
+    const next = order.reduce<(typeof order)[number] | undefined>((most, one) => (one.width * one.height > (most ? most.width * most.height : PAINT_LIMITS.minSide ** 2) ? one : most), undefined);
+    if (!next) break;
+    next.width = Math.max(PAINT_LIMITS.minSide, Math.round(next.width / 2));
+    next.height = Math.max(PAINT_LIMITS.minSide, Math.round(next.height / 2));
+  }
+  return (layer, place, look) => {
+    const picture = place === undefined ? null : skinPicture(info, place);
+    const size = place === undefined ? undefined : used.get(keyOf(layer, place, look));
+    if (!picture || !size) return null;
+    const { width, height } = size;
+    return { width, height, marks: [{ kind: "picture", picture, x: 0, y: 0, width, height }] };
+  };
 }
 
 /** An outline stood in a part at `at`, square to `facing`, as a ring of a skin. */
@@ -2348,20 +2405,86 @@ export class PartBuilder {
     const wrong = Object.keys(named).filter((name) => !info.materials.some((m) => m.name === name));
     if (wrong.length > 0) throw new PartBuildError(`PartBuilder.skinFile: the file has no material ${wrong.map((n) => `"${n}"`).join(", ")}. Its materials are ${info.materials.map((m) => m.name).join(", ")}.`);
     const bones = bodiesOfBones(info.bones, bodies);
+    const painted = filePaintings(info, this.materials.values(), (name) => Object.hasOwn(named, name));
     const materials = info.materials.map((m, i) => {
       if (Object.hasOwn(named, m.name)) return named[m.name] ?? "";
-      const picture = m.picture === undefined ? undefined : info.pictures[m.picture];
-      const ref = m.picture === undefined ? null : skinPicture(info, m.picture);
-      const fits = picture && Math.min(1, PAINT_LIMITS.maxSide / Math.max(picture.width, picture.height));
-      const [width, height] = picture && fits ? [picture.width, picture.height].map((side) => Math.max(PAINT_LIMITS.minSide, Math.round(side * fits))) : [];
+      const look = `${m.color}|${m.cutout !== undefined}`;
+      const color = painted("picture", m.picture, look), normal = painted("normal", m.normal, look), shine = painted("shine", m.shine, look);
       const word = m.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "surface";
       return this.material({
         id: this.materials.has(`part.${word}`) ? `${word}_${i + 1}` : word, name: m.name, color: m.color, roughness: m.roughness, metalness: m.metalness,
-        ...(ref && width && height ? { fit: "once" as const, paint: { color: { width, height, marks: [{ kind: "picture" as const, picture: ref, x: 0, y: 0, width, height }] } } } : {}),
+        ...(m.opacity !== undefined ? { opacity: m.opacity } : {}),
+        ...(color || normal || shine ? { fit: "wrap" as const, paint: { ...(color ? { color } : {}), ...(normal ? { normal } : {}), ...(shine ? { shine } : {}) } } : {}),
+        ...(normal && m.normalScale !== undefined && m.normalScale !== 1 ? { relief: m.normalScale } : {}),
+        ...(color && m.cutout !== undefined ? { cutout: m.cutout } : {}),
       });
     });
     this.body({ kind: "skin", ...this.base(opts, info.source.title), operation: "join", patches: [], surface: { fileId: file.fileId, contentHash: info.digest, bones, materials }, ...(bothSides ? { bothSides } : {}) });
     return this;
+  }
+
+  /**
+   * A whole figure from a file that has its own movements: bodies, joints and
+   * angles for the bones that move, dressed in its surface, with the
+   * movements `motions` names as what it does while it stands, walks and so
+   * on. It takes the part's one `mechanism` and its `avatar`. Name the bones
+   * yourself with `skinFile` for anything else.
+   */
+  skinFigure(file: SkinFileRead, spec: PartSkinFigureSpec = {}): this {
+    assertKnownOptions(spec, SKIN_FIGURE_OPTIONS, "PartBuilder.skinFigure");
+    const info = readSkinFiles.get(file);
+    if (!info) throw new PartBuildError("PartBuilder.skinFigure needs a file from parts.skinFiles(ctx), as it was read.");
+    if (this.motion) throw new PartBuildError("PartBuilder.skinFigure makes the part's mechanism itself, and this part has one. Use PartBuilder.skinFile to dress it.");
+    const { motions = {}, stride, head, bones = [], eyeHeight, hands, holds, layers, ...surface } = spec;
+    const named = [...bones, ...(head === undefined ? [] : [head])];
+    const lost = named.filter((name) => !info.bones.some((b) => b.name === name));
+    if (lost.length > 0) throw new PartBuildError(`PartBuilder.skinFigure: the file has no bone ${lost.map((n) => `"${n}"`).join(", ")}. Its bones are ${info.bones.map((b) => b.name).join(", ")}.`);
+    const plays = Object.entries(motions).flatMap(([when, name]) => {
+      if (name === undefined) return [];
+      const move = info.moves?.find((m) => m.name === name);
+      if (!move) throw new PartBuildError(`PartBuilder.skinFigure: the file has no movement "${name}". ${info.moves?.length ? `Its movements are ${info.moves.map((m) => m.name).join(", ")}` : "It has none; move the part with skinFile, a mechanism and an avatar"}.`);
+      return [{ when, move }];
+    });
+    const { joints, bodies, poses } = figureOf(info, plays.map((p) => p.move), named);
+    // Set down anywhere, it stands as it does when it is still, not with its arms out as it was drawn.
+    const rest = poses[Math.max(0, plays.findIndex((p) => p.when === "still"))]?.[0] ?? {};
+    for (const { param, label, kind, least, most } of joints) {
+      this.instanceParams.push({ name: param, label, kind: kind === "prismatic" ? "length" : "angle", default: rest[param] ?? 0, min: Math.floor(least - 45), max: Math.ceil(most + 45) });
+    }
+    const parts = joints.map(({ id, label }) => ({ id, name: label, features: [] as string[] }));
+    const turns: Mechanism["joints"][number][] = joints.map(({ id, from, kind, at: [x, y, z], along, param }) => ({ kind, id: `${id}_joint`, name: id, parent: from, child: id, axis: { at: { x, y, z }, along }, value: { param } }));
+    const headAt = info.bones.find((b) => b.name === head)?.at;
+    const worn = { ...bodies };
+    if (head !== undefined && headAt) {
+      const [x, y, z] = headAt;
+      for (const [id, name, param, most, along, by] of [["looks_aside", "Looks left and right", "look_aside", 70, "z", "look_aside"], ["looks_up", "Looks up and down", "look_up", 45, "y", "0 - look_up"]] as const) {
+        this.instanceParams.push({ name: param, label: name, kind: "angle", default: 0, min: -most, max: most });
+        parts.push({ id, name, features: [] });
+        turns.push({ kind: "revolute", id: `${id}_joint`, name: id, parent: id === "looks_aside" ? (bodies[head] ?? "ground") : "looks_aside", child: id, axis: { at: { x, y, z }, along }, value: { formula: by } });
+      }
+      worn[head] = "looks_up";
+    }
+    this.mechanism({ bodies: parts, joints: turns, closures: [] });
+    // What nothing moves stays with the part.
+    for (const b of info.bones) if (b.parent < 0) worn[b.name] ??= "ground";
+    this.skinFile(file, { ...surface, bodies: worn });
+    const strideMm = stride === undefined ? undefined : fixed(stride, "Stride");
+    this.avatar({ hands, holds, layers, ...(head === undefined ? {} : { look: "look_up", turn: "look_aside" }) });
+    const eyeHeightMm = eyeHeight === undefined ? Math.min(4000, Math.max(100, Math.round(headAt ? headAt[2] + 0.55 * (info.bounds.max[2] - headAt[2]) : 0.93 * info.bounds.max[2]))) : fixed(eyeHeight, "Eye height");
+    return this.behavior({
+      ...this.behaviors.get(AVATAR_BEHAVIOR.kind), kind: AVATAR_BEHAVIOR.kind, eyeHeightMm,
+      motions: plays.map(({ when, move }, n) => {
+        const covers = when === "walk" || when === "crouch" ? (when === "walk" ? strideMm : undefined) ?? move.travelMm : 0;
+        const list = poses[n] ?? [];
+        // One that never changes is one position, held.
+        const changes = list.some((p) => joints.some(({ param }) => Math.abs((p[param] ?? 0) - (list[0]?.[param] ?? 0)) > 0.5));
+        return {
+          when,
+          poses: (changes ? list : list.slice(0, 1)).map((pose) => ({ values: Object.fromEntries(joints.flatMap(({ param }) => ((pose[param] ?? 0) === (rest[param] ?? 0) ? [] : [[param, pose[param] ?? 0]]))) })),
+          ...(covers >= 50 ? { strideMm: covers } : { seconds: Math.min(60, Math.max(0.1, move.seconds)) }),
+        };
+      }),
+    });
   }
 
   /** A box standing on the base, centred on the insertion point unless `at` (its centre on plan, and its base height) says otherwise. The first box is the part's envelope: faces for connectors are its faces. */
@@ -3251,7 +3374,8 @@ export const parts = {
       const file: SkinFileRead = {
         fileId: el.id, digest: info.digest, source: info.source, bounds: info.bounds, vertices: info.vertices, triangles: info.triangles,
         bones: info.bones.map(({ name, parent, at }) => ({ name, parent: info.bones[parent]?.name ?? null, at })),
-        materials: info.materials.map(({ name, color, roughness, metalness, picture }) => ({ name, color, roughness, metalness, picture: picture !== undefined })),
+        moves: (info.moves ?? []).map(({ name, seconds, travelMm }) => ({ name, seconds, travel: travelMm })),
+        materials: info.materials.map(({ name, color, roughness, metalness, picture, normal, shine }) => ({ name, color, roughness, metalness, picture: picture !== undefined, normal: normal !== undefined, shine: shine !== undefined })),
       };
       readSkinFiles.set(file, info);
       return [file];

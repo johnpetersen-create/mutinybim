@@ -1,12 +1,12 @@
-import { faceHoldsUp, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
-import { growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
+import { faceHoldsUp, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { measureSlabPair, slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { boxGap, depthText, enoughDepthMm, measureBodyPair, moveOutText } from "../../measure-bodies";
 import type { BodyRecord } from "../../index-state";
-import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
+import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
 import { linkedMountOf, type LinkedMount } from "../../linked-mount";
 import { FIT_SLACK_MM, fitInStudSpace, studOverrunWords, withinWallHeights, type StudOverrun } from "../../stud-space";
 import { clip, feet } from "../format";
@@ -75,6 +75,10 @@ import { CLASH_OUTLINE, framingThroughShell, crossesRoofFace } from "./shell-cro
  * sleeve across a doorway), goes through the glass or the leaf: still a
  * clash with the wall.
  *
+ * A frame that says how it wraps its opening's edge (`openingWrapOf`) meets
+ * that wall by design too: its hole must be there, the wall must fit its
+ * throat, and its own solid must clear the wall (`matchWrap`).
+ *
  * What stands wholly in the studs of a wall that states its layers (a riser, a
  * device box) meets no wall either: `fitInStudSpace`. One that doesn't fit is
  * clash-hard, and says how far it stands into which layer.
@@ -103,6 +107,8 @@ interface PairResult {
   readonly studs?: StudOverrun;
   /** It misses the pocket its type declares in the wall it is mounted on. */
   readonly pocket?: PocketMiss;
+  /** It wraps an opening's edge, and this wall doesn't fit its throat. */
+  readonly throat?: ThroatMiss;
   /** It is mounted on this linked wall, but leaves the wall or isn't on its face. */
   readonly linkedMount?: Exclude<LinkedMount, "inside">;
 }
@@ -451,6 +457,52 @@ function fitInPocket(ctx: RuleContext, pieces: readonly Convex[], wall: Extract<
   return deepest <= pocketMm + SERVICE_OVERLAP_EPS_MM && insetMm <= FIT_SLACK_MM ? "fits" : { pastMm: deepest + insetMm - pocketMm, pocketMm, insetMm };
 }
 
+/** A wall that doesn't fit the throat of the frame that wraps it: how thick each is, and how far the wall's middle is from the throat's, mm. */
+interface ThroatMiss { readonly wallMm: number; readonly throatMm: number; readonly offMm: number }
+
+/**
+ * A frame against the wall whose opening it wraps (`openingWrapOf`). The hole
+ * and the throat its type states can only find fault: they say which of the two
+ * is wrong. What clears it is its own solid, read with its throat open
+ * (`partMaterialPieces`): the wall may meet none of it outside the hole.
+ *
+ * Null when the type states no wrap, it is turned across the wall, no opening
+ * is where it stands, or its solid meets the wall or can't be read that
+ * closely. The clash is then read as any other part's.
+ */
+function matchWrap(model: ModelState, wall: Extract<BimElement, { kind: "wall" }>, wallBox: Aabb, part: BimElement): Exclude<WallOpeningMatch, null> | { readonly throat: ThroatMiss } | null {
+  if (part.kind !== "part" || part.mount) return null;
+  const type = model.elements[part.typeId];
+  const wrap = type?.kind === "part_type" ? openingWrapOf(type.definition) : null;
+  const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
+  const len = Math.hypot(dx, dy);
+  if (!wrap || !len) return null;
+  const across = (p: Vec2) => ((p.x - wall.start.x) * -dy + (p.y - wall.start.y) * dx) / len;
+  const { widthMm, heightMm, throatMm, offsetMm } = wrap;
+  const middle = partToWorld(part, { x: 0, y: offsetMm });
+  // Over a metre, so the turn it allows doesn't grow as the stated hole shrinks.
+  if (Math.abs(across(partToWorld(part, { x: 1000, y: offsetMm })) - across(middle)) > OPENING_FIT_MM) return null;
+  const match = matchOpening(model, part, wall, middleBase(wall, wallBox), len, {
+    along: ((middle.x - wall.start.x) * dx + (middle.y - wall.start.y) * dy) / len,
+    z: levelElevation(model.elements, part.levelId) + part.offsetMm + heightMm / 2,
+    support: (x, y) => (Math.abs(x) * widthMm + Math.abs(y) * heightMm) / 2,
+  });
+  if (!match || "missed" in match) return match;
+  const offMm = Math.abs(across(middle));
+  if (offMm + wall.thickness / 2 > throatMm / 2 + OPENING_FIT_MM) return { throat: { wallMm: wall.thickness, throatMm, offMm } };
+  const solid = partMaterialPieces(model.elements, part);
+  const own = solid && solidInWallOpening(model, solid, wall, wallBox, part);
+  return own && "fit" in own ? own : null;
+}
+
+/** What to say of a wall that doesn't fit the frame that wraps it, and what to do. */
+function throatMissWords({ wallMm, throatMm, offMm }: ThroatMiss, name: string, wallName: string, units: UnitSystem): { readonly message: string; readonly hint: string } {
+  const len = (mm: number) => fineLengthText(mm, units);
+  return wallMm > throatMm
+    ? { message: `${name} has a throat of ${len(throatMm)}, and ${wallName} is ${len(wallMm)} thick`, hint: `make the frame for a ${len(wallMm)} wall, or make the wall thinner` }
+    : { message: `${name} has its throat ${len(offMm)} off the middle of ${wallName}, so the wall runs into its face`, hint: `move ${name} ${len(offMm)} across the wall, so its throat is on the middle` };
+}
+
 /** What to say of a part that misses its own pocket, and what to do. */
 function pocketMissWords(miss: PocketMiss, name: string, wallName: string, units: UnitSystem): { readonly message: string; readonly hint: string } {
   const len = (mm: number) => (mm < MM_PER_IN ? fineLengthText(mm, units) : lengthText(mm, units));
@@ -485,7 +537,7 @@ function pocketMissWords(miss: PocketMiss, name: string, wallName: string, units
  * the void its projection overlaps, if any, and whether that opening is too
  * small for it or off its centre.
  */
-export function solidInWallOpening(model: ModelState, pieces: readonly Convex[], wall: Extract<BimElement, { kind: "wall" }>, wallBox: Aabb, part: BimElement): WallOpeningMatch {
+export function solidInWallOpening(model: ModelState, pieces: readonly ConvexCorners[], wall: Extract<BimElement, { kind: "wall" }>, wallBox: Aabb, part: BimElement): WallOpeningMatch {
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   if (!len) return null;
@@ -679,7 +731,9 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // A part in a wall opening (a unit's wall plenum in its louver opening, a sleeve in its bore) never meets the wall.
     // Cache the opening result with the measured pair so hard, soft and
     // penetration rules do one sweep and agree on the same cut.
-    const inOpening = obstacle?.kind !== "wall" ? null : isPart
+    const wrapped = obstacle?.kind === "wall" && isPart ? matchWrap(ctx.model, obstacle, other.box, el) : null;
+    const throat = wrapped && "throat" in wrapped ? wrapped.throat : undefined;
+    const inOpening = obstacle?.kind !== "wall" || throat ? null : wrapped && !("throat" in wrapped) ? wrapped : isPart
       ? solidInWallOpening(ctx.model, body.pieces(), obstacle, other.box, el)
       : matchRun(ctx.model, el, obstacle, middleBase(obstacle, other.box));
     if (inOpening && "fit" in inOpening) continue;
@@ -694,7 +748,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // unless it stands in one of the wall's openings and misses it (that is the opening's clash).
     if (isPart && !inOpening && bearsOnThisWall(ctx, el, other, measure)) continue;
     // Between the studs of a layered wall there is room for it. One in an opening it misses is that opening's clash.
-    const studs = obstacle?.kind === "wall" && !inOpening && measure.kind === "overlap" && measure.depthMm > SERVICE_OVERLAP_EPS_MM
+    const studs = obstacle?.kind === "wall" && !inOpening && !throat && measure.kind === "overlap" && measure.depthMm > SERVICE_OVERLAP_EPS_MM
       ? fitInStudSpace(ctx.model, el, body.pieces(), obstacle, other.box, pocket !== null && "pastMm" in pocket) : null;
     if (studs && "fits" in studs) continue;
     const opened = other.kind === "roof" && obstacle !== undefined && inHostOpening(ctx, body, other, obstacle);
@@ -718,6 +772,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
       ...(linkedFace !== undefined ? { linkedFace } : {}),
       ...(studs ? { studs: studs.over } : {}),
       ...(pocket ? { pocket } : {}),
+      ...(throat ? { throat } : {}),
       ...(linkedMount ? { linkedMount } : {}),
       ...(inOpening ? ("missed" in inOpening ? inOpening : { crossing: inOpening }) : {}),
       // A part through a roof with no opening for it goes through, however thin its own walls are.
@@ -857,6 +912,11 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, rule: "clash-hard" | "clas
     }
     if (p.studs) {
       const { message, hint } = studOverrunWords(p.studs, a, b, units);
+      emitPair(ctx, rule, "error", el, p, message, hint, moveTool(el));
+      continue;
+    }
+    if (p.throat) {
+      const { message, hint } = throatMissWords(p.throat, a, b, units);
       emitPair(ctx, rule, "error", el, p, message, hint, moveTool(el));
       continue;
     }

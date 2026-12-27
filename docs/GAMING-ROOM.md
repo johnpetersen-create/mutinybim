@@ -31,8 +31,8 @@ A person describes what they want, and their agent writes a script. So:
   sound, keep score. Avatars, characters and vehicles are parts too, as
   detailed as any other part and saved in the same library.
 - A character drawn in another program can come in too: a person brings the
-  rigged `.glb` in, and a script says which bones go with which bodies
-  (`parts.skinFiles`, the `rigged-character` example).
+  rigged `.glb` in with its pictures and movements, and a script says when it
+  does which (`parts.skinFiles`, the `rigged-character` example).
 - What a character does and how a game is played are data a script writes. A new
   game must never need a new release.
 - When a script can't do something, add the missing piece to the kernel, with a

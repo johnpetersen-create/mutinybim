@@ -7,13 +7,13 @@ import type { PartBehavior } from "../part-model/behaviors";
 import type { PartPosition } from "../part-model/clearance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { OPENING_ACCESSORY_PARAM, referencedParams, storedPartTypeDefinitionSchema, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
+import { OPENING_ACCESSORY_PARAM, OPENING_WRAP_OFFSET, OPENING_WRAP_PARAMS, referencedParams, storedPartTypeDefinitionSchema, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
 import { playMaterial } from "./material";
 import { namedOnly, sentOf, travels, type Decided } from "./named";
 import { playValueKept } from "./values";
 
 /** Parameters code looks up by name, whatever the part's drawing says. */
-const NAMED: readonly string[] = [OPENING_ACCESSORY_PARAM.name, WALL_RECESS_OFFSET.name, ...WALL_RECESS_PARAMS.map((p) => p.name), "material_id"];
+const NAMED: readonly string[] = [OPENING_ACCESSORY_PARAM.name, OPENING_WRAP_OFFSET.name, WALL_RECESS_OFFSET.name, ...[...OPENING_WRAP_PARAMS, ...WALL_RECESS_PARAMS].map((p) => p.name), "material_id"];
 
 /** Its label is a note to whoever fills the part in, so the name stands in for it. */
 const PARAM: Decided<ParamDef> = {

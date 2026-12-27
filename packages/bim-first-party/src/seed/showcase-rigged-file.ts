@@ -3,8 +3,9 @@ import { writeSkinFile, type SkinFile } from "@permitzip/bim-kernel";
 
 /**
  * A newt with a skeleton, as a file from another program would bring one: one
- * surface, a bone for each stretch of it, and a picture of its markings. It
- * is made here, so the Showcase has one with nobody's work in it but ours.
+ * surface, a bone for each stretch of it, pictures of its markings, its warts
+ * and how wet it looks, a crest cut to the shape its picture has, and how it
+ * rests and walks. It is made here, so the Showcase has one with nobody's work in it but ours.
  */
 type Point = readonly [x: number, y: number, z: number];
 type Rig = Parameters<typeof writeSkinFile>[0];
@@ -35,44 +36,111 @@ const LEGS = [
 ] as const;
 
 const BACK = [0x2f, 0x4d, 0x3c], BELLY = [0xe2, 0x7a, 0x2c], SPOT = [0xf0, 0xc9, 0x3d], RIDGE = [0x1d, 0x30, 0x27];
-const [WIDE, TALL] = [96, 192];
+const [WIDE, TALL] = [256, 512];
+const wrapped = (n: number, size: number) => ((n % size) + size) % size;
+/** The same number from 0 to 1 every time for the same place. */
+const chance = (x: number, y: number) => { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); };
 
-/** Its markings, belly at the left and right edges and the back up the middle, nose at the top. */
-function markings(): Uint8Array {
-  const spots = Array.from({ length: 34 }, (_, i) => ({ u: 0.24 + 0.52 * ((i * 0.618) % 1), v: 0.08 + 0.9 * ((i + 0.5) / 34), r: 2.2 + ((i * 7) % 5) * 0.55 }));
-  const rows = new Uint8Array(TALL * (1 + WIDE * 3));
-  for (let y = 0; y < TALL; y++) for (let x = 0; x < WIDE; x++) {
-    const [u, v] = [(x + 0.5) / WIDE, 1 - (y + 0.5) / TALL];
-    const off = Math.abs(u - 0.5);
-    const edge = 0.3 + 0.018 * Math.sin(v * 46) + 0.012 * Math.sin(v * 97);
-    const spotted = spots.some((s) => Math.hypot((u - s.u) * WIDE, (v - s.v) * TALL) < s.r);
-    const color = off > edge ? BELLY : spotted ? SPOT : off < 0.028 + 0.008 * Math.sin(v * 70) ? RIDGE : BACK;
-    color.forEach((c, k) => { rows[y * (1 + WIDE * 3) + 1 + x * 3 + k] = c; });
-  }
-  return png(WIDE, TALL, rows);
+/** Rows of pixels, each led by its filter byte (0): what `paint` says of each, from the top left. */
+function pixels(width: number, height: number, channels: number, paint: (x: number, y: number) => readonly number[]): Uint8Array {
+  const rows = new Uint8Array(height * (1 + width * channels));
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) paint(x, y).forEach((v, k) => { rows[y * (1 + width * channels) + 1 + x * channels + k] = Math.round(clamp(v, 0, 255)); });
+  return rows;
 }
 
-/** A PNG of rows already led by their filter byte (0), packed as they are: the simplest file that is one. */
-function png(width: number, height: number, rows: Uint8Array): Uint8Array {
+const SPOTS = Array.from({ length: 34 }, (_, i) => ({ u: 0.24 + 0.52 * ((i * 0.618) % 1), v: 0.08 + 0.9 * ((i + 0.5) / 34), r: 6 + ((i * 7) % 5) * 1.5 }));
+/** What a place on its hide is, belly at the left and right edges and the back up the middle, nose at the top. */
+function hide(x: number, y: number): "belly" | "spot" | "ridge" | "back" {
+  const [u, v] = [(x + 0.5) / WIDE, 1 - (y + 0.5) / TALL];
+  const off = Math.abs(u - 0.5);
+  if (off > 0.3 + 0.018 * Math.sin(v * 46) + 0.012 * Math.sin(v * 97)) return "belly";
+  if (SPOTS.some((s) => Math.hypot((u - s.u) * WIDE, (v - s.v) * TALL) < s.r)) return "spot";
+  return off < 0.028 + 0.008 * Math.sin(v * 70) ? "ridge" : "back";
+}
+/** How high the hide stands, 0 to 1: a wart in each cell of a grid, none quite in its middle, small ones on the belly. */
+function warts(x: number, y: number): number {
+  const CELL = 8;
+  const [cx, cy] = [Math.floor(x / CELL), Math.floor(y / CELL)];
+  let high = 0;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const [gx, gy] = [wrapped(cx + i, WIDE / CELL), cy + j];
+    const [px, py] = [(cx + i + 0.1 + 0.8 * chance(gx, gy)) * CELL, (gy + 0.1 + 0.8 * chance(gy + 0.5, gx)) * CELL];
+    const size = 1.2 + 3 * chance(gx + 9, gy + 4) ** 2;
+    high = Math.max(high, clamp(1 - Math.hypot(x - px, y - py) / size) * (size / 4.2));
+  }
+  return high * (hide(wrapped(x, WIDE), y) === "belly" ? 0.35 : 1);
+}
+
+/** Its colors, which way its warts face, and how wet it looks. */
+const PICTURES = {
+  colors: () => png(WIDE, TALL, 3, (x, y) => ({ belly: BELLY, spot: SPOT, ridge: RIDGE, back: BACK })[hide(x, y)].map((c) => c * (0.86 + 0.2 * warts(x, y) + 0.08 * chance(x, y)))),
+  bumps: () => png(WIDE, TALL, 3, (x, y) => {
+    const n = [2.2 * (warts(x - 1, y) - warts(x + 1, y)), 2.2 * (warts(x, y + 1) - warts(x, y - 1)), 1];
+    const long = Math.hypot(...n);
+    return n.map((v) => 127.5 + (127.5 * v) / long);
+  }),
+  wet: () => png(WIDE, TALL, 3, (x, y) => [0, 255 * ({ belly: 0.34, spot: 0.4, ridge: 0.6, back: 0.5 }[hide(x, y)] + 0.12 * chance(x + 3, y) - 0.14 * warts(x, y)), 0]),
+  /** Clear above its ragged edge. */
+  crest: () => png(512, 32, 4, (x, y) => {
+    const up = 1 - (y + 0.5) / 32;
+    const tooth = Math.abs(((x / 19) % 1) - 0.42);
+    const fades = ease(clamp(up * 1.5));
+    return [0x23 + 150 * fades, 0x38 + 60 * fades, 0x2c, up < 0.94 - 0.9 * tooth ? 255 : 0];
+  }),
+} as const;
+
+/** A PNG with its pixels as they are, unpacked: the simplest file that is one. */
+function png(width: number, height: number, channels: 3 | 4, paint: (x: number, y: number) => readonly number[]): Uint8Array {
+  const rows = pixels(width, height, channels, paint);
   const table = Uint32Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     return c;
   });
   const big = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-  const chunk = (name: string, data: ArrayLike<number>): number[] => {
-    const body = [...Array.from(name, (c) => c.charCodeAt(0)), ...Array.from(data)];
+  const chunk = (name: string, data: Uint8Array): Uint8Array => {
+    const out = new Uint8Array(12 + data.length);
+    out.set([...big(data.length), ...Array.from(name, (c) => c.charCodeAt(0))]);
+    out.set(data, 8);
     let crc = 0xffffffff;
-    for (const b of body) crc = (table[(crc ^ b) & 255] ?? 0) ^ (crc >>> 8);
-    return [...big(data.length), ...body, ...big((crc ^ 0xffffffff) >>> 0)];
+    for (let i = 4; i < 8 + data.length; i++) crc = (table[(crc ^ (out[i] ?? 0)) & 255] ?? 0) ^ (crc >>> 8);
+    out.set(big((crc ^ 0xffffffff) >>> 0), 8 + data.length);
+    return out;
   };
   let [a, b] = [1, 0];
   for (const v of rows) { a = (a + v) % 65521; b = (b + a) % 65521; }
-  const size = rows.length;
-  if (size > 65535) throw new Error("the picture is too big for one block");
-  const packed = [0x78, 0x01, 1, size & 255, size >> 8, ~size & 255, (~size >> 8) & 255, ...rows, ...big(((b << 16) | a) >>> 0)];
-  return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...chunk("IHDR", [...big(width), ...big(height), 8, 2, 0, 0, 0]), ...chunk("IDAT", packed), ...chunk("IEND", [])]);
+  // Kept in blocks of what one may hold.
+  const BLOCK = 65535;
+  const blocks = Math.ceil(rows.length / BLOCK);
+  const packed = new Uint8Array(2 + blocks * 5 + rows.length + 4);
+  packed.set([0x78, 0x01]);
+  for (let i = 0; i < blocks; i++) {
+    const part = rows.subarray(i * BLOCK, (i + 1) * BLOCK), to = 2 + i * (BLOCK + 5), n = part.length;
+    packed.set([i === blocks - 1 ? 1 : 0, n & 255, n >> 8, ~n & 255, (~n >> 8) & 255], to);
+    packed.set(part, to + 5);
+  }
+  packed.set(big(((b << 16) | a) >>> 0), packed.length - 4);
+  const parts = [Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk("IHDR", Uint8Array.from([...big(width), ...big(height), 8, channels === 4 ? 6 : 2, 0, 0, 0])), chunk("IDAT", packed), chunk("IEND", new Uint8Array())];
+  const file = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+  let to = 0;
+  for (const part of parts) { file.set(part, to); to += part.length; }
+  return file;
 }
+
+/** How far each bone is turned about `x` and `z` at a share of the way round, degrees. */
+type Turning = (bone: string, t: number) => { readonly x?: number; readonly z: number };
+const wave = (t: number) => Math.cos(2 * Math.PI * t);
+/** The body bends one way as much as the tail the other, so its head stays ahead. */
+const bent = (bone: string, sway: number, tail: number) => ({ Hips: -sway, Spine_1: 1.6 * sway, Spine_2: 0.4 * sway, Head: -sway, Tail_1: 0.8 * tail, Tail_2: tail, Tail_3: 1.2 * tail, Tail_4: 1.4 * tail }[bone] ?? 0);
+const resting: Turning = (bone, t) => ({ z: bent(bone, wave(t), 9 * wave(t)) });
+/** Opposite feet step together, each lifted as it comes forward, and the body bends towards the pair that is back. */
+const walking: Turning = (bone, t) => {
+  const [leg, part, side] = bone.split("_");
+  if (leg !== "Front" && leg !== "Hind") return { z: bent(bone, 9 * wave(t), 12 * wave(t - 0.2)) };
+  const [out, way] = [side === "L" ? 1 : -1, t + ((leg === "Front") === (side === "L") ? 0 : 0.5)];
+  const [swing, lift] = [26 * wave(way) * out, 16 * Math.max(0, -Math.sin(2 * Math.PI * way)) * out];
+  return part === "Upper" ? { x: lift, z: -swing } : { x: -0.5 * lift, z: 0.5 * swing };
+};
 
 function newt(): Rig {
   const bones: { name: string; parent: number; at: Point }[] = [];
@@ -91,18 +159,23 @@ function newt(): Rig {
   const positions: number[] = [], uvs: number[] = [], boneIndex: number[] = [], boneWeight: number[] = [], indices: number[] = [], normals: number[] = [];
   const pieces: { material: number; from: number; count: number }[] = [];
   const place = (name: string) => bones.findIndex((b) => b.name === name);
-  /** A closed tube through rings, each with what it follows: `names` in turn, the change from one to the next spread over a stretch either side of `joints`. */
+  /** What a place `along` a chain of bones follows: `names` in turn, the change from one to the next spread over a stretch either side of `joints`. */
+  const follow = (along: number, names: readonly string[], joints: readonly number[], spread: number) => {
+    const past = joints.map((j) => ease(clamp((along - j + spread) / (2 * spread))));
+    return names.map((name, i) => ({ bone: place(name), share: (i === 0 ? 1 : (past[i - 1] ?? 0)) - (past[i] ?? 0) })).filter((s) => s.share > 0).sort((a, b) => b.share - a.share).slice(0, 4);
+  };
+  const follows = (shares: ReturnType<typeof follow>) => { for (let k = 0; k < 4; k++) { boneIndex.push(shares[k]?.bone ?? 0); boneWeight.push(shares[k]?.share ?? 0); } };
+  /** A closed tube through rings, each with what it follows (`follow`). */
   const tube = (rings: readonly { readonly at: Point; readonly across: Point; readonly up: Point; readonly along: number }[], names: readonly string[], joints: readonly number[], spread: number) => {
     const [from, start] = [indices.length, positions.length / 3];
     rings.forEach(({ at, across, up, along }, r) => {
-      const past = joints.map((j) => ease(clamp((along - j + spread) / (2 * spread))));
-      const shares = names.map((name, i) => ({ bone: place(name), share: (i === 0 ? 1 : (past[i - 1] ?? 0)) - (past[i] ?? 0) })).filter((s) => s.share > 0).sort((a, b) => b.share - a.share).slice(0, 4);
+      const shares = follow(along, names, joints, spread);
       for (let j = 0; j <= AROUND; j++) {
         // Round from below, up the right side.
         const turn = (2 * Math.PI * (j % AROUND)) / AROUND;
         for (let k = 0; k < 3; k++) positions.push(SIZE * ((at[k] ?? 0) - (across[k] ?? 0) * Math.sin(turn) - (up[k] ?? 0) * Math.cos(turn)));
         uvs.push(j / AROUND, r / (rings.length - 1));
-        for (let k = 0; k < 4; k++) { boneIndex.push(shares[k]?.bone ?? 0); boneWeight.push(shares[k]?.share ?? 0); }
+        follows(shares);
         const v = start + r * (AROUND + 1) + j;
         if (r > 0 && j > 0) indices.push(v - AROUND - 2, v, v - AROUND - 1, v - AROUND - 2, v - 1, v);
       }
@@ -138,12 +211,13 @@ function newt(): Rig {
     pieces.push({ material, from, count: indices.length - from });
   };
 
+  const ALONG_SPINE = [SPINE.map(([name]) => name), SPINE.slice(1).map(([, x]) => x), 60] as const;
   wear(0, () => {
     const stations = Array.from({ length: 75 }, (_, i) => -900 + (1462 * i) / 74);
     tube(stations.map((x) => {
       const [, z = 0, wide = 0, high = 0] = between(BODY, x);
       return { at: [x, 0, z], across: [0, wide, 0], up: [0, 0, high], along: x };
-    }), SPINE.map(([name]) => name), SPINE.slice(1).map(([, x]) => x), 60);
+    }), ...ALONG_SPINE);
   });
   wear(1, () => {
     for (const leg of LEGS) for (const [k, s] of [["L", 1], ["R", -1]] as const) {
@@ -179,14 +253,40 @@ function newt(): Rig {
       return { at: [452, s * 65, 239 - c * 16] as Point, across: [0, r * 16, 0] as Point, up: [r * 16, 0, 0] as Point, along: i };
     }), ["Head"], [], 1);
   });
+  // The crest is one thin sheet down its back, cut to the shape its picture has.
+  wear(3, () => {
+    const start = positions.length / 3;
+    const COLUMNS = 60;
+    for (let i = 0; i <= COLUMNS; i++) {
+      const t = i / COLUMNS;
+      const x = -860 + 1130 * t;
+      const [, z = 0, , high = 0] = between(BODY, x);
+      const shares = follow(x, ...ALONG_SPINE);
+      for (const up of [0, 1]) {
+        positions.push(x * SIZE, 0, (z + high - 6 + up * (12 + 60 * Math.sin(Math.PI * Math.sqrt(t)))) * SIZE);
+        normals.push(0, 1, 0);
+        uvs.push(t, up);
+        follows(shares);
+      }
+      const v = start + i * 2;
+      if (i > 0) indices.push(v - 2, v - 1, v, v, v - 1, v + 1);
+    }
+  });
+  const POSES = 16;
+  const move = (name: string, seconds: number, travelMm: number, turning: Turning): Rig["moves"][number] => ({
+    name, seconds, travelMm, center: 0, shift: new Array<number>(POSES * 3).fill(0),
+    turns: bones.map((b, i) => ({ bone: i, by: Array.from({ length: POSES }, (_, p) => { const { x = 0, z } = turning(b.name, p / POSES); return [x, 0, z].map((v) => Math.round(v * 10) / 10 + 0); }).flat() })),
+  });
   return {
+    moves: [move("Rest", 5, 0, resting), move("Walk", 1.1, 620, walking)],
     bones, positions: Float32Array.from(positions), normals: Float32Array.from(normals), uvs: Float32Array.from(uvs), boneIndex: Uint16Array.from(boneIndex), boneWeight: Float32Array.from(boneWeight), indices: Uint32Array.from(indices), pieces,
     materials: [
-      { name: "Hide", color: "#2f4d3c", metalness: 0, roughness: 0.42, bothSides: false, picture: 0 },
+      { name: "Hide", color: "#2f4d3c", metalness: 0, roughness: 1, bothSides: false, picture: 0, normal: 1, normalScale: 1, shine: 2 },
       { name: "Legs", color: "#35543f", metalness: 0, roughness: 0.5, bothSides: false },
       { name: "Eyes", color: "#0d0b08", metalness: 0, roughness: 0.08, bothSides: false },
+      { name: "Crest", color: "#5a4a2c", metalness: 0, roughness: 0.6, bothSides: true, picture: 3, cutout: 0.5 },
     ],
-    pictures: [{ type: "image/png", bytes: markings() }], notes: [],
+    pictures: [PICTURES.colors, PICTURES.bumps, PICTURES.wet, PICTURES.crest].map((draw) => ({ type: "image/png" as const, bytes: draw() })), notes: [],
   };
 }
 

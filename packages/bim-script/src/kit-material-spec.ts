@@ -62,16 +62,18 @@ export interface MaterialSpec {
   /** Elevation surface hatch (`MATERIAL_SURFACE_HATCHES`). */
   readonly surfaceHatch?: string;
   /**
-   * What is painted on it, as data: `{ color?, relief?, roughness?, glow? }`, each a painting
+   * What is painted on it, as data: `{ color?, relief?, roughness?, glow?, normal?, shine? }`, each a painting
    * `{ width, height, marks }`. Marks are drawn in order: `rect`, `ellipse`, `path`, `text`, `speckle`,
    * `picture` (a file the project keeps, by id and digest) `repeat` (its marks again in columns
    * and rows) and `ring` (its marks again round a point).
    */
   readonly paint?: MaterialPaint;
-  /** `"repeat"`: the painting at its real size (`tile`), again and again. `"once"`: fitted to each side of a body. */
+  /** `"repeat"`: the painting at its real size (`tile`), again and again. `"once"`: fitted to each side of a body. `"wrap"`: by a file's own picture coordinates (`skinFile`). */
   readonly fit?: PaintFit;
   /** With `fit: "once"`, only these sides: `"front"` (+x), `"back"`, `"left"` (+y), `"right"`, `"top"`, `"bottom"`. */
   readonly faces?: readonly ClearanceFace[];
+  /** Not there where `paint.color` covers less than this, 0 to 1: hair, leaves, netting. */
+  readonly cutout?: number;
 }
 
 /** Every key of `MaterialSpec`, for `knownOptionKeys`. */
@@ -92,6 +94,7 @@ export const MATERIAL_SPEC_OPTIONS = {
   paint: true,
   fit: true,
   faces: true,
+  cutout: true,
   thermalConductivityWPerMK: true,
   rPerInch: true,
   densityKgPerM3: true,
@@ -151,6 +154,7 @@ function tileTextures(spec: MaterialSpec, helper: string): MaterialTextureMaps |
   if (spec.paint !== undefined) out.paint = spec.paint;
   if (spec.fit !== undefined) out.fit = spec.fit;
   if (spec.faces !== undefined) out.faces = spec.faces;
+  if (spec.cutout !== undefined) out.cutout = spec.cutout;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

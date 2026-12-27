@@ -3858,6 +3858,22 @@ export interface PlaceWoodTrussesSpec {
   readonly truss: string; readonly level: string; readonly at: PlanPoint; readonly rotationDeg?: number; readonly height: Measure;
   readonly count?: number; readonly spacing?: Measure; readonly side?: "left" | "right"; readonly id?: string;
 }
+export interface HollowMetalFrameSpec {
+  readonly mark: string; readonly hand?: "LH" | "RH" | "LHR" | "RHR"; readonly wall?: Measure; readonly wallKind?: "steel_stud" | "masonry" | "existing";
+  readonly leafWidth?: Measure; readonly leafHeight?: Measure;
+  readonly face?: Measure; readonly steel?: Measure; readonly depth?: Measure; readonly throat?: Measure; readonly closer?: boolean; readonly id?: string;
+}
+export interface HollowMetalFramePiece { readonly mark: string; readonly name: string; readonly qty: number; readonly type: string; readonly length: Measure; readonly width: Measure }
+export interface HollowMetalFramePrep {
+  readonly id: string; readonly on: "hinge_jamb" | "strike_jamb" | "head" | "leaf"; readonly what: string;
+  readonly fromFloor: Measure; readonly height: Measure; readonly flat?: readonly [Measure, Measure];
+}
+export interface HollowMetalFrameInfo {
+  readonly opening: string; readonly apart: string; readonly pieces: readonly HollowMetalFramePiece[];
+  readonly profile: readonly { readonly name: string; readonly size: Measure }[]; readonly preps: readonly HollowMetalFramePrep[];
+  readonly blankWidth: Measure; readonly depth: Measure; readonly throat: Measure; readonly holeWidth: Measure; readonly holeHeight: Measure;
+  readonly wallCenter: Measure; readonly notes: readonly string[];
+}
 export interface StemWallSpec {
   readonly footing: string;
   readonly thickness: Measure;
@@ -4923,8 +4939,10 @@ export interface SkinFileRead {
   readonly source: { readonly title: string; readonly author: string; readonly license: string; readonly url?: string };
   /** What its points follow: each one's name, the one it hangs from and where it turns. */
   readonly bones: readonly { readonly name: string; readonly parent: string | null; readonly at: readonly [x: number, y: number, z: number] }[];
-  /** \`picture\`: its colors are in a picture, which comes with it. */
-  readonly materials: readonly { readonly name: string; readonly color: string; readonly roughness: number; readonly metalness: number; readonly picture: boolean }[];
+  /** \`picture\`: its colors are in a picture, which comes with it. \`normal\` and \`shine\`: so are its fine bumps, and what shines. */
+  readonly materials: readonly { readonly name: string; readonly color: string; readonly roughness: number; readonly metalness: number; readonly picture: boolean; readonly normal: boolean; readonly shine: boolean }[];
+  /** Its own movements, for \`PartBuilder.skinFigure\`: how long one time round takes, and the ground it covers (0 when it stays), millimetres. */
+  readonly moves: readonly { readonly name: string; readonly seconds: number; readonly travel: number }[];
   readonly bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
   readonly vertices: number;
   readonly triangles: number;
@@ -4938,6 +4956,17 @@ export interface PartSkinFileSpec extends Omit<BodyOptions, "cut" | "material"> 
   readonly materials?: Readonly<Record<string, string>>;
   /** Drawn from inside too. */
   readonly bothSides?: boolean;
+}
+/** How a part becomes a whole figure from a file (\`PartBuilder.skinFigure\`). */
+export interface PartSkinFigureSpec extends Omit<PartSkinFileSpec, "bodies">, Omit<PartAvatarSpec, "motions" | "look" | "turn"> {
+  /** Which of the file's movements it does when: \`{ still: "Idle", walk: "Walk" }\`. The names are in \`file.moves\`. */
+  readonly motions?: Readonly<Partial<Record<"still" | "walk" | "crouch" | "air" | "climb" | "sit" | "use", string>>>;
+  /** The ground one time round \`walk\` covers, where the file doesn't say well. */
+  readonly stride?: Length;
+  /** The bone of its head, which then follows where its wearer looks. */
+  readonly head?: string;
+  /** Bones to make bodies of though no movement turns them, for joints or things of your own. */
+  readonly bones?: readonly string[];
 }
 /** How a part moves when a person wears it while walking (\`PartBuilder.avatar\`). */
 export interface PartAvatarSpec {
@@ -5023,6 +5052,38 @@ export interface SpaceOccupancy {
   readonly needsApproval: boolean;
   readonly approvalClause: OccupancyCite | null;
   readonly statement: string;
+}
+/** \`building.similarSpaces\`: what to compare. Weights 0 or above, at least one above 0; none ship as the right ones. */
+export type SimilarSpaceProperty = "use" | "area" | "aspect" | "ceilingHeight" | "exteriorWallLength" | "doors";
+export interface SimilarSpacesSpec { readonly to: string; readonly by: Readonly<Partial<Record<SimilarSpaceProperty, number>>>; readonly limit?: number }
+/** One property of one room: its value (use id, m2, long/short ratio, mm, m, count), or why it has none. */
+export type SpaceTrait = { readonly value: number | string; readonly missing?: undefined } | { readonly value: null; readonly missing: string };
+export interface SimilarSpaceQuestion { readonly id: string; readonly number: string; readonly text: string }
+export interface SpaceTraits {
+  readonly spaceId: string; readonly number: string; readonly name: string; readonly levelId: string | null;
+  readonly traits: Readonly<Record<SimilarSpaceProperty, SpaceTrait>>;
+  readonly wallTypes: readonly string[]; readonly partTypes: readonly string[]; readonly openQuestions: readonly SimilarSpaceQuestion[];
+}
+/** One property of a match beside the query: close 0 to 1 (1 the same), null with \`missing\` when either room can't give it. */
+export interface SimilarSpaceComparison {
+  readonly name: SimilarSpaceProperty; readonly unit: string; readonly weight: number;
+  readonly query: number | string | null; readonly match: number | string | null; readonly close: number | null;
+  readonly missing?: { readonly side: "query" | "match" | "both"; readonly reason: string };
+}
+export interface SimilarSpaceMatch {
+  readonly spaceId: string; readonly number: string; readonly name: string; readonly levelId: string | null;
+  /** Weighted mean of the closeness figures, a missing property counting 0. The order. */
+  readonly weighted: number;
+  readonly properties: readonly SimilarSpaceComparison[];
+  readonly missing: readonly SimilarSpaceProperty[];
+  readonly extra: { readonly wallTypes: readonly string[]; readonly partTypes: readonly string[]; readonly openQuestions: readonly SimilarSpaceQuestion[] };
+}
+export interface SimilarSpaces {
+  readonly query: SpaceTraits;
+  readonly weights: Readonly<Partial<Record<SimilarSpaceProperty, number>>>;
+  readonly results: readonly SimilarSpaceMatch[];
+  readonly compared: number;
+  readonly excluded: readonly { readonly spaceId: string; readonly number: string; readonly name: string; readonly reason: string }[];
 }
 export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number; readonly lpdWPerFt2?: number; readonly plugLoadWPerFt2?: number; readonly outdoorAirCfmPerPerson?: number; readonly outdoorAirCfmPerFt2?: number; readonly exhaustCfmPerFt2?: number; readonly recirculation?: { readonly maxSupplyFraction: number; readonly why: string; readonly cite: string }; readonly ventilationCite?: string; readonly note?: string }
 export interface ScheduleMatchSpec { readonly elementIds?: readonly string[]; readonly rows: readonly Readonly<Record<string, string | number | null | undefined>>[]; readonly key: string; readonly to: "room" | "space" | "opening" }
@@ -6624,8 +6685,8 @@ export type PaintMark = PaintSimpleMark
   | { readonly kind: "ring"; readonly marks: readonly PaintSimpleMark[]; readonly x: number; readonly y: number; readonly count: number; readonly sweepDeg?: number };
 /** 8 to 2048 pixels a side. */
 export interface Painting { readonly width: number; readonly height: number; readonly marks: readonly PaintMark[] }
-/** What is drawn on a material. relief is height (#808080 is flat), roughness is black for polished and white for matt, glow is light on black. */
-export interface MaterialPaint { readonly color?: Painting; readonly relief?: Painting; readonly roughness?: Painting; readonly glow?: Painting }
+/** What is drawn on a material. relief is height (#808080 is flat), roughness is black for polished and white for matt, glow is light on black. normal and shine hold what other programs export, in place of relief and roughness: normal is which way the surface faces (#8080ff straight out, green up), shine is roughness in green and metal in blue, each times the material's own. */
+export interface MaterialPaint { readonly color?: Painting; readonly relief?: Painting; readonly roughness?: Painting; readonly glow?: Painting; readonly normal?: Painting; readonly shine?: Painting }
 /** A finish a part type brings with it (\`PartBuilder.material\`, \`parts.paint\`). */
 export interface PartMaterialSpec extends Omit<RenderingProjectMaterialSpec, "id" | "name" | "provenance"> {
   /** Lower case letters, digits or underscores: "seat". Solids name it as "part.seat". */
@@ -8097,6 +8158,15 @@ export interface DrawingTag {
 export interface DrawingTagRead {
   readonly underlayId: string; readonly underlayName: string; readonly levelId: string; readonly sourceUnit: string;
   readonly tags: readonly DrawingTag[]; readonly counts: readonly { readonly mark: string; readonly count: number }[]; readonly notes: readonly string[];
+}
+export interface ReadFixtureSymbolsSpec { readonly layers?: readonly string[] }
+export interface FixtureSymbol {
+  readonly kind: "sink" | "locker_bank" | "water_closet" | "lavatory" | "shower" | "floor_drain"; readonly at: PlanPoint; readonly rotationDeg: number; readonly width: Measure; readonly depth: Measure;
+  readonly bowls?: number; readonly leaves?: number; readonly evidence: string;
+}
+export interface FixtureSymbolRead {
+  readonly underlayId: string; readonly underlayName: string; readonly levelId: string; readonly sourceUnit: string;
+  readonly symbols: readonly FixtureSymbol[]; readonly notes: readonly string[];
 }
 export interface UnderlayAlignmentReport {
   readonly underlayId: string;
@@ -12427,10 +12497,12 @@ export interface RenderingProjectMaterialSpec {
   readonly clearcoat?: number; readonly clearcoatRoughness?: number;
   readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
   readonly paint?: MaterialPaint;
-  /** "repeat": the painting at its real size (tile), again and again. "once": fitted to each side of a body. */
-  readonly fit?: "repeat" | "once";
+  /** "repeat": the painting at its real size (tile), again and again. "once": fitted to each side of a body. "wrap": by a file's own picture coordinates (skinFile). */
+  readonly fit?: "repeat" | "once" | "wrap";
   /** With fit "once", only these sides: "front" (+x), "back", "left" (+y), "right", "top", "bottom". */
   readonly faces?: readonly ("front" | "back" | "left" | "right" | "top" | "bottom")[];
+  /** Not there where paint.color covers less than this, 0 to 1: hair, leaves, netting. */
+  readonly cutout?: number;
   readonly provenance?: RenderingAssetProvenance;
 }
 /** One layer, exterior (or top) first: an add-on's or a project material, a thickness, and a function. */
@@ -12684,6 +12756,8 @@ export interface RenderingRealisticViewSpec {
 }
 /** The body people walk a view with. Speeds are distances per second. What is left out is a standing adult's. */
 export interface WalkerBodySpec {
+  /** True starts the walk seen from behind the walker, false from their eyes. Default: the way that person last chose. They can switch with 2. */
+  readonly startBehind?: boolean;
   /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. Default: tested near the eyes. */
   readonly bands?: readonly Measure[];
   /** The highest riser or threshold it steps over. Default 450 mm. */

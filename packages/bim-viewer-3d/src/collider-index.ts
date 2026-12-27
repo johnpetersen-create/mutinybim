@@ -5,8 +5,12 @@ import { SolidBatch } from "./solid-batch";
 export const CELL_M = 4;
 /** A collider over more cells than this is tested by its bounds on every query instead of being listed in each cell. */
 const MAX_CELLS = 4096;
+/** The same for one that is still closed. Fewer: it is listed only until a query or spare time opens it. */
+const MAX_CLOSED_CELLS = 64;
 /** Meshes with more triangles than this are split, so a ray near one wall never reads the rest of its storey. */
 const SPLIT_TRIANGLES = 96;
+/** A large mesh is opened this many triangles at a time, which takes about a millisecond. */
+const BUNDLE_TRIANGLES = 2048;
 /** Cell and chunk keys are whole numbers: 21 bits for each axis, 5 for a chunk's size. */
 const AXIS = 2 ** 21;
 const MAX_CHUNK_LEVEL = 20;
@@ -64,6 +68,10 @@ class Entry {
     return this.maxX >= minX && this.minX <= maxX && this.maxZ >= minZ && this.minZ <= maxZ;
   }
 
+  away(x: number, z: number): number {
+    return Math.max(this.minX - x, x - this.maxX, 0) + Math.max(this.minZ - z, z - this.maxZ, 0);
+  }
+
   /** False once the drawing it stands for is hidden, as a part's still drawing is while the part moves. */
   shown(): boolean {
     const { source, instance } = this;
@@ -76,6 +84,11 @@ class Entry {
     const { array } = source.instanceMatrix;
     const at = instance * 16;
     return array[at] !== 0 || array[at + 1] !== 0 || array[at + 2] !== 0;
+  }
+
+  /** What it was drawn as, without making a target. */
+  drawnAs(): ReturnType<typeof colliderSource> {
+    return this.source instanceof SolidBatch || this.instance >= 0 ? { object: this.source, piece: this.instance } : colliderSource(this.source);
   }
 
   colliders(): readonly THREE.Object3D[] {
@@ -140,41 +153,186 @@ function pieces(source: THREE.Mesh, material: THREE.Material | THREE.Material[],
   const position = source.geometry.getAttribute("position");
   const out: THREE.Mesh[] = [];
   const point = new THREE.Vector3(), size = new THREE.Vector3();
+  // Read once: a lot is halved again and again. Each triangle's least and greatest x, y and z, and three times its middle.
+  const least = new Float64Array(3 * faces.length).fill(Infinity), most = new Float64Array(3 * faces.length).fill(-Infinity), middle = new Float64Array(3 * faces.length);
+  for (let i = 0; i < corners.length; i++) {
+    point.fromBufferAttribute(position, corners[i] ?? 0);
+    for (let axis = 0; axis < 3; axis++) {
+      const to = 3 * Math.floor(i / 3) + axis, value = point.getComponent(axis);
+      if (value < (least[to] ?? 0)) least[to] = value;
+      if (value > (most[to] ?? 0)) most[to] = value;
+      middle[to] = (middle[to] ?? 0) + value;
+    }
+  }
   /** `lot` holds places in `faces`. */
-  const halve = (lot: readonly number[]) => {
-    const own = lot.flatMap((at) => corners.slice(3 * at, 3 * at + 3));
+  const halve = (lot: Uint32Array) => {
     const box = new THREE.Box3();
-    for (const corner of own) box.expandByPoint(point.fromBufferAttribute(position, corner));
+    const { min, max } = box;
+    for (const at of lot) {
+      min.set(Math.min(min.x, least[3 * at] ?? 0), Math.min(min.y, least[3 * at + 1] ?? 0), Math.min(min.z, least[3 * at + 2] ?? 0));
+      max.set(Math.max(max.x, most[3 * at] ?? 0), Math.max(max.y, most[3 * at + 1] ?? 0), Math.max(max.z, most[3 * at + 2] ?? 0));
+    }
     if (lot.length > SPLIT_TRIANGLES) {
       box.getSize(size);
       const axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
-      const middle = (at: number) => [0, 1, 2].reduce((sum, i) => sum + position.getComponent(corners[3 * at + i] ?? 0, axis), 0);
-      const order = lot.map((at) => ({ at, middle: middle(at) })).sort((a, b) => a.middle - b.middle).map(({ at }) => at);
-      halve(order.slice(0, order.length >> 1));
-      halve(order.slice(order.length >> 1));
+      lot.sort((a, b) => (middle[3 * a + axis] ?? 0) - (middle[3 * b + axis] ?? 0));
+      halve(lot.subarray(0, lot.length >> 1));
+      halve(lot.subarray(lot.length >> 1));
       return;
     }
+    const own = new Uint32Array(3 * lot.length);
+    lot.forEach((at, i) => { for (let k = 0; k < 3; k++) own[3 * i + k] = corners[3 * at + k] ?? 0; });
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", position);
-    geometry.setIndex(own);
+    geometry.setIndex(new THREE.BufferAttribute(own, 1));
     geometry.boundingBox = box;
     geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     const piece = standIn(source, geometry, material, source.matrixWorld);
-    pieceOwners.set(piece, { object: source, faces: lot.map((at) => faces[at] ?? -1) });
+    pieceOwners.set(piece, { object: source, faces: Array.from(lot, (at) => faces[at] ?? -1) });
     out.push(piece);
   };
-  halve(faces.map((_, at) => at));
+  halve(Uint32Array.from(faces, (_, at) => at));
   return out;
 }
 
-/** Triangles of one mesh grouped by plan cell. A bigger triangle goes in a bigger cell, so every chunk stays near its triangles. */
-function split(mesh: THREE.Mesh): Entry[] {
+/** What is in a `Bundle`: smaller bundles, or chunks. */
+type Inside = { readonly bundles: readonly Bundle[] } | { readonly chunks: readonly Entry[] };
+
+/**
+ * Triangles nobody has been near yet: a whole mesh, or a run of it. Its bounds
+ * hold all of them, so a query knows when it must look inside.
+ */
+class Bundle extends Entry {
+  private inside: (() => Inside) | null;
+
+  constructor(source: THREE.Mesh, instance: number, inside: () => Inside) {
+    super(source, instance);
+    this.inside = inside;
+  }
+
+  get opened(): boolean {
+    return this.inside === null;
+  }
+
+  /** What is in it, the first time. It then lets go of the coordinates it was read from. */
+  open(): Inside | null {
+    const { inside } = this;
+    this.inside = null;
+    return inside?.() ?? null;
+  }
+}
+
+/** Colliders listed by plan cell, so a query reads those around it and not the building's. */
+class PlanCells<T extends Entry> {
+  private readonly cells = new Map<number, T[]>();
+  private wide: T[] = [];
+
+  /** One over more than `most` cells is looked at by every query. */
+  constructor(private readonly most: number) {}
+
+  clear(): void {
+    this.cells.clear();
+    this.wide = [];
+  }
+
+  insert(entry: T): void {
+    const cx0 = Math.floor(entry.minX / CELL_M), cx1 = Math.floor(entry.maxX / CELL_M);
+    const cz0 = Math.floor(entry.minZ / CELL_M), cz1 = Math.floor(entry.maxZ / CELL_M);
+    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > this.most) {
+      this.wide.push(entry);
+      return;
+    }
+    for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
+      const key = cellKey(cx, cz);
+      const bucket = this.cells.get(key);
+      if (bucket) bucket.push(entry);
+      else this.cells.set(key, [entry]);
+    }
+  }
+
+  /** Every one that shows and reaches into these bounds, once for each `mark`. `found` inserts nothing here. */
+  within(minX: number, maxX: number, minZ: number, maxZ: number, mark: number, found: (entry: T) => void): void {
+    const look = (entry: T) => {
+      if (entry.stamp === mark) return;
+      entry.stamp = mark;
+      if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) found(entry);
+    };
+    this.wide.forEach(look);
+    for (let cx = Math.floor(minX / CELL_M); cx <= Math.floor(maxX / CELL_M); cx++) {
+      for (let cz = Math.floor(minZ / CELL_M); cz <= Math.floor(maxZ / CELL_M); cz++) this.cells.get(cellKey(cx, cz))?.forEach(look);
+    }
+  }
+
+  /** Drop the wide ones that `gone` names. Those in cells cost only who comes by. */
+  forgetWide(gone: (entry: T) => boolean): void {
+    this.wide = this.wide.filter((entry) => !gone(entry));
+  }
+}
+
+/** Closed bundles, nearest to a point first (a binary heap). Taking or adding one of n costs log n. */
+class NearestFirst {
+  private heap: { readonly bundle: Bundle; readonly away: number }[] = [];
+  private x = 0;
+  private z = 0;
+
+  clear(): void {
+    this.heap = [];
+  }
+
+  /** Count from this point. The order is made again only when it is some way from the last one. */
+  from(x: number, z: number): void {
+    if (Math.abs(x - this.x) + Math.abs(z - this.z) <= CELL_M) return;
+    this.x = x;
+    this.z = z;
+    this.heap = this.heap.flatMap(({ bundle }) => (bundle.opened ? [] : [{ bundle, away: bundle.away(x, z) }]));
+    for (let i = (this.heap.length >> 1) - 1; i >= 0; i--) this.sink(i);
+  }
+
+  add(bundle: Bundle): void {
+    let at = this.heap.push({ bundle, away: bundle.away(this.x, this.z) }) - 1;
+    while (at > 0 && this.away(at) < this.away((at - 1) >> 1)) at = this.swap(at, (at - 1) >> 1);
+  }
+
+  /** The nearest that is still closed, if any. It stays until it is opened. */
+  first(): Bundle | null {
+    for (;;) {
+      const first = this.heap[0];
+      if (!first || !first.bundle.opened) return first?.bundle ?? null;
+      const last = this.heap.pop();
+      if (!last || last === first) continue;
+      this.heap[0] = last;
+      this.sink(0);
+    }
+  }
+
+  private away(at: number): number {
+    return this.heap[at]?.away ?? Infinity;
+  }
+
+  private swap(from: number, to: number): number {
+    const a = this.heap[from], b = this.heap[to];
+    if (a && b) [this.heap[from], this.heap[to]] = [b, a];
+    return to;
+  }
+
+  private sink(from: number): void {
+    for (let at = from; ;) {
+      const left = 2 * at + 1;
+      const next = this.away(left + 1) < this.away(left) ? left + 1 : left;
+      if (this.away(next) >= this.away(at)) return;
+      at = this.swap(at, next);
+    }
+  }
+}
+
+/** A mesh of many triangles in runs of `BUNDLE_TRIANGLES`. `source` and `instance` are how it was drawn. */
+function runsOf(mesh: THREE.Mesh, source: THREE.Mesh, instance: number): Bundle[] {
   const { geometry, matrixWorld } = mesh;
   const position = geometry.getAttribute("position");
   const index = geometry.getIndex();
   const x = new Float64Array(position.count);
   const z = new Float64Array(position.count);
-  // Plan coordinates only: a storey can hold a million vertices, and this runs again after each edit.
+  // Plan coordinates only: a storey can hold a million vertices.
   const [m0 = 1, , m2 = 0, , m4 = 0, , m6 = 0, , m8 = 0, , m10 = 1, , m12 = 0, , m14 = 0] = matrixWorld.elements;
   for (let i = 0; i < position.count; i++) {
     const px = position.getX(i);
@@ -183,35 +341,42 @@ function split(mesh: THREE.Mesh): Entry[] {
     x[i] = m0 * px + m4 * py + m8 * pz + m12;
     z[i] = m2 * px + m6 * py + m10 * pz + m14;
   }
-  const out: Entry[] = [];
-  forEachColliderRange(mesh, index?.count ?? position.count, (from, to, material) => {
-    const chunks = new Map<number, Entry>();
-    for (let i = from; i + 2 < to; i += 3) {
-      const a = index ? index.getX(i) : i;
-      const b = index ? index.getX(i + 1) : i + 1;
-      const c = index ? index.getX(i + 2) : i + 2;
-      const ax = x[a] ?? NaN, bx = x[b] ?? NaN, cx = x[c] ?? NaN;
-      const az = z[a] ?? NaN, bz = z[b] ?? NaN, cz = z[c] ?? NaN;
-      const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
-      const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
-      const extent = Math.max(maxX - minX, maxZ - minZ);
-      if (!Number.isFinite(extent) || !Number.isFinite(minX + minZ)) continue;
-      const level = extent <= CELL_M ? 0 : Math.min(MAX_CHUNK_LEVEL, Math.ceil(Math.log2(extent / CELL_M)));
-      const size = CELL_M * 2 ** level;
-      const key = cellKey(Math.floor((minX + maxX) / 2 / size), Math.floor((minZ + maxZ) / 2 / size)) * 32 + level;
-      let chunk = chunks.get(key);
-      if (!chunk) {
-        chunk = new Entry(mesh, -1, [], material);
-        chunks.set(key, chunk);
-        out.push(chunk);
-      }
-      chunk.corners?.push(a, b, c);
-      chunk.faces.push(Math.floor(i / 3));
-      chunk.include(minX, minZ);
-      chunk.include(maxX, maxZ);
+  const corner = (i: number) => (index ? index.getX(i) : i);
+  const out: Bundle[] = [];
+  forEachColliderRange(mesh, index?.count ?? position.count, (first, last, material) => {
+    for (let from = first; from + 2 < last; from += 3 * BUNDLE_TRIANGLES) {
+      const to = Math.min(last, from + 3 * BUNDLE_TRIANGLES);
+      const run = new Bundle(source, instance, () => ({ chunks: chunksOf(mesh, material, x, z, corner, from, to) }));
+      for (let i = from; i < to; i++) run.include(x[corner(i)] ?? NaN, z[corner(i)] ?? NaN);
+      // Without one place that is a number, nothing in it can be touched.
+      if (run.minX <= run.maxX && run.minZ <= run.maxZ) out.push(run);
     }
   });
   return out;
+}
+
+/** Some triangles of one mesh grouped by plan cell. A bigger triangle goes in a bigger cell, so every chunk stays near its triangles. */
+function chunksOf(mesh: THREE.Mesh, material: THREE.Material, x: Float64Array, z: Float64Array, corner: (i: number) => number, from: number, to: number): Entry[] {
+  const chunks = new Map<number, Entry>();
+  for (let i = from; i + 2 < to; i += 3) {
+    const a = corner(i), b = corner(i + 1), c = corner(i + 2);
+    const ax = x[a] ?? NaN, bx = x[b] ?? NaN, cx = x[c] ?? NaN;
+    const az = z[a] ?? NaN, bz = z[b] ?? NaN, cz = z[c] ?? NaN;
+    const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+    const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
+    const extent = Math.max(maxX - minX, maxZ - minZ);
+    if (!Number.isFinite(extent) || !Number.isFinite(minX + minZ)) continue;
+    const level = extent <= CELL_M ? 0 : Math.min(MAX_CHUNK_LEVEL, Math.ceil(Math.log2(extent / CELL_M)));
+    const size = CELL_M * 2 ** level;
+    const key = cellKey(Math.floor((minX + maxX) / 2 / size), Math.floor((minZ + maxZ) / 2 / size)) * 32 + level;
+    let chunk = chunks.get(key);
+    if (!chunk) chunks.set(key, (chunk = new Entry(mesh, -1, [], material)));
+    chunk.corners?.push(a, b, c);
+    chunk.faces.push(Math.floor(i / 3));
+    chunk.include(minX, minZ);
+    chunk.include(maxX, maxZ);
+  }
+  return [...chunks.values()];
 }
 
 function splits(mesh: THREE.Mesh): boolean {
@@ -239,10 +404,16 @@ interface MoverPieces {
  * only the triangles around the walker, whatever the building's size. The
  * viewer merges a storey's walls into one mesh and repeats boxes as
  * instances, so the unit here is a chunk of a mesh or one instance.
+ *
+ * Meshes of many triangles go in closed (`Bundle`). A query opens the ones it
+ * reaches before it answers, so an answer is always complete, and `openNearest`
+ * opens the rest in spare time.
  */
 export class ColliderSpatialIndex {
-  private readonly cells = new Map<number, Entry[]>();
-  private wide: Entry[] = [];
+  private readonly cells = new PlanCells<Entry>(MAX_CELLS);
+  /** What no query has reached yet, by place and in the order to read it ahead. */
+  private readonly closed = new PlanCells<Bundle>(MAX_CLOSED_CELLS);
+  private readonly ahead = new NearestFirst();
   private stamp = 0;
   private meshCount = 0;
   /** How many times this index has been built. */
@@ -260,7 +431,8 @@ export class ColliderSpatialIndex {
 
   clear(): void {
     this.cells.clear();
-    this.wide = [];
+    this.closed.clear();
+    this.ahead.clear();
     this.meshCount = 0;
   }
 
@@ -306,23 +478,13 @@ export class ColliderSpatialIndex {
     const { minX, maxX, minZ, maxZ } = entry;
     if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return false;
     if (maxX - minX < 1e-4 && maxZ - minZ < 1e-4) return false;
-    const cx0 = Math.floor(minX / CELL_M);
-    const cx1 = Math.floor(maxX / CELL_M);
-    const cz0 = Math.floor(minZ / CELL_M);
-    const cz1 = Math.floor(maxZ / CELL_M);
-    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > MAX_CELLS) {
-      this.wide.push(entry);
-      return true;
-    }
-    for (let cx = cx0; cx <= cx1; cx++) {
-      for (let cz = cz0; cz <= cz1; cz++) {
-        const key = cellKey(cx, cz);
-        const bucket = this.cells.get(key);
-        if (bucket) bucket.push(entry);
-        else this.cells.set(key, [entry]);
-      }
-    }
+    this.cells.insert(entry);
     return true;
+  }
+
+  private close(bundle: Bundle): void {
+    this.closed.insert(bundle);
+    this.ahead.add(bundle);
   }
 
   rebuild(roots: readonly THREE.Object3D[]): void {
@@ -338,21 +500,27 @@ export class ColliderSpatialIndex {
       entry.include(box.max.x, box.max.z);
       if (this.insert(entry)) this.meshCount++;
     };
+    const close = (source: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4, mesh: () => THREE.Mesh) => {
+      const all = new Bundle(source, at, () => ({ bundles: runsOf(mesh(), source, at) }));
+      box.copy(bounds).applyMatrix4(world);
+      // Bounds that aren't numbers can't say who is near, so every query looks inside.
+      const known = [box.min.x, box.min.z, box.max.x, box.max.z].every(Number.isFinite);
+      all.include(known ? box.min.x : -Infinity, known ? box.min.z : -Infinity);
+      all.include(known ? box.max.x : Infinity, known ? box.max.z : Infinity);
+      this.close(all);
+      this.meshCount++;
+    };
     const visit = (obj: THREE.Object3D) => {
       if (!obj.visible || obj.userData?.nonPickable === true) return;
       if (isMesh(obj) && obj.geometry) {
         if (obj instanceof SolidBatch) {
           obj.solids.forEach((_, piece) => {
             const id = obj.getGeometryIdAt(piece);
-            const long = obj.getGeometryRangeAt(id).count > SPLIT_TRIANGLES * 3;
-            if (!long) {
-              const bounds = obj.getBoundingBoxAt(id, pieceBox);
-              if (bounds) whole(obj, piece, bounds, obj.worldOf(piece, instance));
-              return;
-            }
-            let added = false;
-            for (const chunk of split(standInFor(obj, piece))) added = this.insert(chunk) || added;
-            if (added) this.meshCount++;
+            const bounds = obj.getBoundingBoxAt(id, pieceBox);
+            if (!bounds) return;
+            const world = obj.worldOf(piece, instance);
+            if (obj.getGeometryRangeAt(id).count > SPLIT_TRIANGLES * 3) close(obj, piece, bounds, world, () => standInFor(obj, piece));
+            else whole(obj, piece, bounds, world);
           });
           return;
         }
@@ -365,9 +533,7 @@ export class ColliderSpatialIndex {
             whole(obj, i, bounds, instance.premultiply(obj.matrixWorld));
           }
         } else if (splits(obj)) {
-          let added = false;
-          for (const chunk of split(obj)) added = this.insert(chunk) || added;
-          if (added) this.meshCount++;
+          close(obj, -1, bounds, obj.matrixWorld, () => obj);
         } else {
           whole(obj, -1, bounds, obj.matrixWorld);
         }
@@ -380,9 +546,39 @@ export class ColliderSpatialIndex {
     }
   }
 
+  /** Open a bundle. What is in it stays closed unless `reached`. */
+  private unpack(bundle: Bundle, reached: (inner: Bundle) => boolean): void {
+    const inside = bundle.open();
+    if (!inside) return;
+    if ("chunks" in inside) {
+      for (const chunk of inside.chunks) this.insert(chunk);
+      return;
+    }
+    for (const inner of inside.bundles) {
+      if (reached(inner)) this.unpack(inner, reached);
+      else this.close(inner);
+    }
+  }
+
+  /** Open what is still closed, nearest to a point first, while there is time. True once nothing is left. */
+  openNearest(x: number, z: number, more: () => boolean): boolean {
+    this.ahead.from(x, z);
+    let next = this.ahead.first();
+    for (; next && more(); next = this.ahead.first()) this.unpack(next, () => false);
+    this.closed.forgetWide((bundle) => bundle.opened);
+    return next === null;
+  }
+
   /** Raycast targets whose plan bounds come within `radius` of a point, each once. A target can stand in for part of a mesh, so read `userData`, never identity. */
   query(x: number, z: number, radius: number, out: THREE.Object3D[] = []): THREE.Object3D[] {
     return this.collect(x, z, radius, out, false);
+  }
+
+  /** What `query`'s targets were drawn as (`colliderSource`), without making any. One drawing can come more than once. */
+  drawnNear(x: number, z: number, radius: number): ReturnType<typeof colliderSource>[] {
+    const out = this.moversNear(x, z, radius).map((mover) => colliderSource(mover));
+    this.entriesNear(x, z, radius, (entry) => out.push(entry.drawnAs()));
+    return out;
   }
 
   /** `query` for a ray that reads only what it hits: a mover of many triangles comes in pieces too, where `query` gives the mover itself. */
@@ -390,31 +586,35 @@ export class ColliderSpatialIndex {
     return this.collect(x, z, radius, [], true);
   }
 
-  private collect(x: number, z: number, radius: number, out: THREE.Object3D[], inPieces: boolean): THREE.Object3D[] {
-    out.length = 0;
-    for (const mover of this.movers) {
+  private moversNear(x: number, z: number, radius: number): THREE.Mesh[] {
+    return this.movers.filter((mover) => {
       if (!mover.geometry.boundingSphere) mover.geometry.computeBoundingSphere();
       const bounds = mover.geometry.boundingSphere;
-      if (!bounds) continue;
+      if (!bounds) return false;
       const { center, radius: r } = this.sphere.copy(bounds).applyMatrix4(mover.matrixWorld);
-      if (Math.abs(center.x - x) <= radius + r && Math.abs(center.z - z) <= radius + r) out.push(...(inPieces ? this.moverPiecesOf(mover) : [mover]));
-    }
-    if (this.meshCount === 0) return out;
+      return Math.abs(center.x - x) <= radius + r && Math.abs(center.z - z) <= radius + r;
+    });
+  }
+
+  private collect(x: number, z: number, radius: number, out: THREE.Object3D[], inPieces: boolean): THREE.Object3D[] {
+    out.length = 0;
+    for (const mover of this.moversNear(x, z, radius)) out.push(...(inPieces ? this.moverPiecesOf(mover) : [mover]));
+    this.entriesNear(x, z, radius, (entry) => out.push(...entry.colliders()));
+    return out;
+  }
+
+  /** Every entry that shows and whose plan bounds come within `radius`, once. */
+  private entriesNear(x: number, z: number, radius: number, found: (entry: Entry) => void): void {
+    if (this.meshCount === 0) return;
     const minX = x - radius;
     const maxX = x + radius;
     const minZ = z - radius;
     const maxZ = z + radius;
     const mark = ++this.stamp;
-    for (const entry of this.wide) if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(...entry.colliders());
-    for (let cx = Math.floor(minX / CELL_M); cx <= Math.floor(maxX / CELL_M); cx++) {
-      for (let cz = Math.floor(minZ / CELL_M); cz <= Math.floor(maxZ / CELL_M); cz++) {
-        for (const entry of this.cells.get(cellKey(cx, cz)) ?? []) {
-          if (entry.stamp === mark) continue;
-          entry.stamp = mark;
-          if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(...entry.colliders());
-        }
-      }
-    }
-    return out;
+    const reached: Bundle[] = [];
+    this.closed.within(minX, maxX, minZ, maxZ, mark, (bundle) => { if (!bundle.opened) reached.push(bundle); });
+    for (const bundle of reached) this.unpack(bundle, (inner) => inner.near(minX, maxX, minZ, maxZ));
+    if (reached.length) this.closed.forgetWide((bundle) => bundle.opened);
+    this.cells.within(minX, maxX, minZ, maxZ, mark, found);
   }
 }

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fingerFrames, POSE_SIZE, thumbFrames, type HandPose } from "./walk-grip";
-import { BONES, fingerBone, FINGERS, FOREARM, FOREARM_M, HAND_ZONES, handShape, PALM, THUMB, THUMB_BONE, UPPER_ARM, UPPER_ARM_M } from "./walk-hand-shape";
+import { BONES, fingerBone, FINGERS, FOREARM, FOREARM_M, HAND_ZONES, handShapeWithin, PALM, THUMB, THUMB_BONE, UPPER_ARM, UPPER_ARM_M, type HandShape } from "./walk-hand-shape";
 
 /** The colours of the hands a walker sees: their own avatar's. */
 export interface HandColors {
@@ -132,16 +132,36 @@ export class HandBones {
   }
 }
 
-/** Both hands as one mesh and one draw. It stands in the camera's space, casts no shadow and takes no pick. */
+/** Both hands as one mesh and one draw. It stands in the camera's space, casts no shadow and takes no pick. It is out of sight until the hands' shape is worked out (`fill`). */
 export class HandMesh {
   readonly mesh: THREE.SkinnedMesh<THREE.BufferGeometry, GloveMaterial>;
   readonly hands = [new HandBones(-1), new HandBones(1)] as const;
   private readonly skeleton: RestingSkeleton;
+  private shape: HandShape | null = null;
+  private zones: readonly THREE.Color[] = [];
 
   constructor() {
-    const shape = handShape();
+    this.mesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), new GloveMaterial());
+    this.mesh.visible = false;
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+    this.mesh.onBeforeRender = (renderer) => this.mesh.material.exposed(renderer.toneMappingExposure);
+    this.mesh.raycast = () => {};
+    this.mesh.userData.nonPickable = true;
+    this.mesh.bindMode = THREE.DetachedBindMode;
+    this.skeleton = new RestingSkeleton(this.hands.flatMap((hand) => hand.bones), this.bind());
+    this.mesh.bind(this.skeleton, new THREE.Matrix4());
+    this.fill();
+  }
+
+  /** Give the hands their shape, if it is worked out by now (`handShapeWithin`). True once they have it. */
+  fill(): boolean {
+    if (this.shape) return true;
+    const shape = handShapeWithin(() => false);
+    if (!shape) return false;
+    this.shape = shape;
+    const { geometry } = this.mesh;
     const count = shape.zone.length;
-    const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(count * 6), normals = new Float32Array(count * 6);
     const skinIndex = new Uint16Array(count * 8), skinWeight = new Float32Array(count * 8);
     const finish = new Float32Array(count * 8), glove = new Float32Array(count * 4);
@@ -176,15 +196,9 @@ export class HandMesh {
     geometry.setAttribute("finish", new THREE.BufferAttribute(finish, 4));
     geometry.setAttribute("glove", new THREE.BufferAttribute(glove, 2));
     geometry.setIndex(new THREE.BufferAttribute(index, 1));
-    this.mesh = new THREE.SkinnedMesh(geometry, new GloveMaterial());
-    this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
-    this.mesh.onBeforeRender = (renderer) => this.mesh.material.exposed(renderer.toneMappingExposure);
-    this.mesh.raycast = () => {};
-    this.mesh.userData.nonPickable = true;
-    this.mesh.bindMode = THREE.DetachedBindMode;
-    this.skeleton = new RestingSkeleton(this.hands.flatMap((hand) => hand.bones), this.bind());
-    this.mesh.bind(this.skeleton, new THREE.Matrix4());
+    this.tint(this.zones);
+    this.mesh.visible = true;
+    return true;
   }
 
   /** The bones as the hand was drawn: fingers fanned, the arm straight back. */
@@ -233,7 +247,9 @@ export class HandMesh {
 
   /** Colour each zone, in the order of HAND_ZONES. */
   tint(zones: readonly THREE.Color[]): void {
-    const { zone, shade } = handShape();
+    this.zones = zones;
+    if (!this.shape) return;
+    const { zone, shade } = this.shape;
     const color = this.mesh.geometry.getAttribute("color");
     for (let i = 0; i < color.count; i++) {
       const at = i % zone.length;

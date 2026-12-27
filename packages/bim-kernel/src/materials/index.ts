@@ -113,6 +113,9 @@ export {
 } from "./library-copy";
 export {
   MATERIALS_PAINT_FEATURE,
+  MATERIALS_PAINT_2_FEATURE,
+  laidWhole,
+  texturesNeedPaint2,
   PAINT_FITS,
   PAINT_LAYERS,
   PAINT_LIMITS,

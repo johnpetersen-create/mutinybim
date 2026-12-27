@@ -2,6 +2,7 @@ import type { BimElement, MaterialLayer } from "../types";
 import { resolveViewProps, type ViewProps } from "../documents";
 import type { GroupEntry, OrganizationEntry, PhaseEntry, PhaseFilterEntry } from "../organization/model";
 import { modelLevels } from "../levels";
+import { measuredTapDepth } from "../routing/fittings/geometry";
 import { partHostSchema, type PartHost } from "../spatial";
 import type { SiteContextMassing, SiteScatterGroup, SiteScatterInstance } from "../site";
 import type { view3dPropsShape } from "../view3d";
@@ -162,8 +163,21 @@ export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>
       blank: { name: "" },
       shape: ({ graphics }) => (graphics?.colour ? { graphics: { colour: graphics.colour } } : {}),
     }),
-    play("run_segment", [...RUN, "start", "end", "size", "links", "branches", "flex", "widthAxis"], { blank: { flow: 0 } }),
-    play("run_fitting", [...RUN, "fittingType", "position", "angleDeg", "ports", "host", "family", "params"], { blank: { label: "" } }),
+    play("run_segment", [...RUN, "start", "end", "size", "links", "branches", "flex"], {
+      blank: { flow: 0 },
+      shape({ widthAxis }) {
+        if (!widthAxis) return {};
+        const { x, y, z } = widthAxis;
+        return [x, y, z].every(Number.isFinite) ? { widthAxis: { x, y, z } } : {};
+      },
+    }),
+    play("run_fitting", [...RUN, "fittingType", "position", "angleDeg", "ports", "host", "family", "params"], {
+      blank: { label: "" },
+      shape(fitting) {
+        const tapDepthMm = measuredTapDepth(fitting);
+        return tapDepthMm === null ? {} : { tapDepthMm };
+      },
+    }),
     play("riser_segment", ["riserId", "service", "position", "profile"]),
     play("organization", [], {
       shape({ entry, deleted }) {

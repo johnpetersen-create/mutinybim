@@ -166,3 +166,37 @@ it("keeps older pages from silently restoring an automatic Count column", async 
   expect(((await seq.head()).elements.sched as ViewElement).props?.scheduleV2?.showAutoCount).toBeUndefined();
   fresh.close();
 });
+
+it("keeps a page without fixed dimension units from reading or restoring them", async () => {
+  const feature = PROTOCOL_FEATURES.annotationDimensionFixedUnits;
+  const seq = await Sequencer.start(new InMemoryCommitStore(seedModel()));
+  const hub = new SyncHub(seq);
+  const fresh = attach(hub, avery, "fresh");
+  await settle();
+  fresh.client.submit({ type: "create_view", viewId: "shop", name: "Shop", viewType: "detail", props: { scale: 5 } });
+  await settle();
+  const dim = { kind: "linear", direction: "horizontal", offsetMm: 6 } as const;
+  fresh.client.submit({ type: "add_drawing_item", itemId: "width", ownerId: "shop", shape: "dimension", points: [{ x: 0, y: 0 }, { x: 295.75, y: 0 }], dim: { ...dim, style: { units: "mm", fixedUnits: true } } });
+  await settle();
+  expect(fresh.outcomes[1]?.status).toBe("committed");
+  const late = attach(hub, priya, "late", feature);
+  await settle();
+  expect(late.denials).toEqual([expect.stringContaining("dimension that keeps its own units")]);
+  late.close();
+  fresh.client.submit({ type: "update_drawing_item", itemId: "width", dim });
+  await settle();
+  expect(fresh.outcomes[2]?.status).toBe("committed");
+  const older = attach(hub, priya, "older", feature);
+  await settle();
+  expect(older.denials).toEqual([]);
+  const undo = { type: "undo", revision: (await seq.head()).revision } as const;
+  fresh.client.submit(undo);
+  await settle();
+  expect(fresh.outcomes[3]?.status).toBe("rejected");
+  older.close();
+  await settle();
+  fresh.client.submit(undo);
+  await settle();
+  expect(fresh.outcomes[4]?.status).toBe("committed");
+  fresh.close();
+});

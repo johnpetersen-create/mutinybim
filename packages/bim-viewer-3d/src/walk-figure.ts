@@ -1,4 +1,5 @@
-import type * as THREE from "three";
+import * as THREE from "three";
+import type { WalkInteraction } from "@permitzip/bim-sync";
 import type { GroundTouch } from "@permitzip/bim-kernel";
 import type { Spread } from "./walk-foot-shadows";
 
@@ -53,4 +54,22 @@ export interface Figure {
   readonly touches: readonly GroundTouch[];
   step(step: FigureStep): void;
   dispose(): void;
+}
+
+/** A hand going out to what someone uses, and back. */
+export class Reach {
+  private elapsed = Infinity;
+  private hold = 0;
+
+  begin(kind: WalkInteraction["kind"]): void {
+    this.elapsed = 0;
+    this.hold = kind === "door" ? 0.6 : 0.32;
+  }
+
+  /** How far out it is now: 0 at rest, 1 at what they use. */
+  step(seconds: number): number {
+    this.elapsed += seconds;
+    const { elapsed, hold } = this;
+    return elapsed >= hold + 0.33 ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, 0.26) * (1 - THREE.MathUtils.smoothstep(elapsed, hold, hold + 0.33));
+  }
 }

@@ -38,6 +38,7 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
   "builtin:plumbing-sink-2@1": ["IfcSanitaryTerminal", "SINK"],
   "builtin:plumbing-sink-3@1": ["IfcSanitaryTerminal", "SINK"],
   "builtin:plumbing-mop-sink@1": ["IfcSanitaryTerminal", "SINK"],
+  "builtin:plumbing-shower@1": ["IfcSanitaryTerminal", "SHOWER"],
   "builtin:plumbing-floor-drain@1": ["IfcWasteTerminal", "FLOORTRAP"],
   "builtin:plumbing-floor-sink@1": ["IfcWasteTerminal", "FLOORWASTE"],
   "builtin:plumbing-trench-drain@1": ["IfcWasteTerminal", "FLOORWASTE"],

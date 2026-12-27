@@ -16,6 +16,10 @@ import type { ResolvedSkin, SkinMesh, SkinSurface } from "./skin";
 const EACH = 4;
 /** How far apart points of a level are, in lengths of the file's usual edge. Fine is the file as it is. */
 const APART: Record<DetailLevel, number> = { fine: 0, medium: 2.2, coarse: 4.5 };
+/** And never farther apart than this share of its own size: what a pixel or two covers from where the level is seen, so a light file keeps its face and hands. */
+const MOST_APART: Record<DetailLevel, number> = { fine: 0, medium: 1 / 250, coarse: 1 / 90 };
+/** Unless that would leave more triangles than about this many, which a crowd can't all have. */
+const MANY: Record<DetailLevel, number> = { fine: Infinity, medium: 20_000, coarse: 10_000 };
 /** Fewer points than this are drawn as they are, however far off. */
 const FEW = 1500;
 
@@ -159,6 +163,7 @@ export interface FileSkin {
 export function* fileSkin(file: SkinFile, bones: readonly string[], wears: readonly (string | undefined)[], bothSides: boolean, uvUnitMm: number): Steps<FileSkin> {
   const { bodies, level: full } = yield* onBodies(file, bones);
   const { edge, pictureMm } = measures(full);
+  const triangles = full.pieces.reduce((sum, { indices }) => sum + indices.length / 3, 0);
   yield;
   const twice = file.info.materials.map((m) => m.bothSides || bothSides);
   const levels = new Map<number, SkinMesh>();
@@ -174,10 +179,12 @@ export function* fileSkin(file: SkinFile, bones: readonly string[], wears: reado
       if (p > (high[k] ?? 0)) high[k] = p;
     }
   });
+  const size = Math.max(0, ...[0, 1, 2].map((k) => Math.max(...max.map((m) => m[k] ?? 0)) - Math.min(...min.map((m) => m[k] ?? 0))));
   const corner = (list: readonly number[]): Vec3Tuple => [list[0] ?? 0, list[1] ?? 0, list[2] ?? 0];
   const boxes = bodies.flatMap((body, b) => (Number.isFinite(must(min[b])[0]) ? [{ body, min: corner(must(min[b])), max: corner(must(max[b])) }] : []));
   function* mesh(detail: DetailLevel): Steps<SkinMesh> {
-    const apart = full.positions.length / 3 <= FEW ? 0 : APART[detail] * edge;
+    const crowded = triangles > MANY[detail] ? edge * Math.sqrt(triangles / MANY[detail]) : 0;
+    const apart = full.positions.length / 3 <= FEW ? 0 : Math.min(APART[detail] * edge, Math.max(MOST_APART[detail] * size, crowded));
     let made = levels.get(apart);
     if (made) return made;
     const level = apart > 0 ? yield* fewer(full, apart) : full;

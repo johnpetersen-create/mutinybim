@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { landImport, meshFileBodies, meshFileRecord, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { avatarOf, landImport, meshFileBodies, meshFileRecord, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { showcaseRiggedFile } from "./showcase-rigged-file";
 import { SHOWCASE_SKINS } from "./showcase-skins.recorded";
 
@@ -25,11 +25,12 @@ export function withSkinFiles(model: ModelState): ModelState {
 export function showcaseSkinsSheet(): readonly Command[] {
   const show = { discipline: "architecture", groupDisplay: { [groupId]: "show" } } as const;
   const floorId = "showcase-skins-floor";
+  const midStep = avatarOf(SHOWCASE_SKINS.newt.definition)?.motions?.find((m) => m.when === "walk")?.poses[0]?.values;
   const placed: readonly { id: string; typeId: string; mark: string; x: number; y?: number; rotationDeg: number; values: Record<string, number> }[] = [
     { id: "showcase-skins-arm-down", typeId: SHOWCASE_SKINS.arm.typeId, mark: "ARM-1", x: 0, rotationDeg: 0, values: { lift: 0 } },
     { id: "showcase-skins-arm-up", typeId: SHOWCASE_SKINS.arm.typeId, mark: "ARM-2", x: 2600, rotationDeg: 0, values: { lift: 65 } },
     { id: "showcase-skins-fox", typeId: SHOWCASE_SKINS.fox.typeId, mark: "FOX-1", x: 5000, rotationDeg: -120, values: { tail: 20, gaze: 8 } },
-    { id: "showcase-skins-newt", typeId: SHOWCASE_SKINS.newt.typeId, mark: "NEWT-1", x: 2900, y: -780, rotationDeg: 187, values: { sway: 12, tail: 18, gaze: 12, front_l: 20, hind_r: 20, front_r: -20, hind_l: -20 } },
+    { id: "showcase-skins-newt", typeId: SHOWCASE_SKINS.newt.typeId, mark: "NEWT-1", x: 2900, y: -780, rotationDeg: 187, values: { ...midStep, look_up: 12 } },
   ];
   return [
     { type: "create_group", groupId, name: "G-449 Surfaces that bend", description: "Synthetic sample; show on its own views only.", defaultVisibility: "hide" },
@@ -59,7 +60,7 @@ export function showcaseSkinsSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g449-skins", ownerId: sheetId, at: { x: 22, y: 20 }, width: 318, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC SAMPLE", bold: true }] },
-        { runs: [{ text: "ARM-1 and ARM-2 are one part, down and raised. Their hoses are single surfaces that follow the post and the arm at once, so they bend at the pivot and never come apart. FOX-1 is drawn the same way. NEWT-1 is a rigged file: its surface, bones and markings are the file's, its joints and walk a script's. In a 3D walk, face the arm and press E to raise it, or choose the fox or the newt under Avatar. The skins, rigged-character and person script examples make these and a person in work clothes. Copy one to make your own." }] },
+        { runs: [{ text: "ARM-1 and ARM-2 are one part, down and raised. Their hoses are single surfaces that follow the post and the arm at once, so they bend at the pivot and never come apart. FOX-1 is drawn the same way. NEWT-1 is a rigged file: its surface, bones, markings, warts and walk are all the file's. In a 3D walk, face the arm and press E to raise it, or choose the fox or the newt under Avatar. The skins, rigged-character and person script examples make these and a person in work clothes. Copy one to make your own." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g449-3d", sheetId, viewId, center: { x: 118, y: 110 }, scale: 48 },

@@ -170,6 +170,8 @@ export interface MaterialTextureMaps {
   readonly fit?: PaintFit;
   /** The sides `paint` is on, in the object's own frame, with `fit: "once"`. Absent: all of them. */
   readonly faces?: readonly ClearanceFace[];
+  /** The surface isn't there where the `color` painting covers less than this much of it, 0 to 1: hair, leaves, netting. */
+  readonly cutout?: number;
 }
 
 export const MATERIAL_CUT_HATCHES = ["solid", "diagonal", "cross", "none"] as const;

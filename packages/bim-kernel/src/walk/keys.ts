@@ -43,3 +43,6 @@ export const FREE_WALK_PAIRS = PAIRS.filter((pair): pair is FreeWalkPair => !pai
  * free is one a driven part can use.
  */
 export const WALK_LIGHT_KEY = { code: "Digit1", label: "1" } as const;
+
+/** Changes between seeing from their own eyes and from behind themselves. */
+export const WALK_VIEW_KEY = { code: "Digit2", label: "2" } as const;

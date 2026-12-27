@@ -1,13 +1,17 @@
 /** @mutinybim-bare-kernel Local first-person overlay geometry. */
 import * as THREE from "three";
 import { fingerFrames, graspFor, REST_POSE, thumbFrames, type GripKind, type HandGrip, type HandHold, type HandPose } from "../src/walk-grip";
-import { BONES, fingerBone, FINGERS, FOREARM, FOREARM_M, HAND_ZONES, handShape, PALM, THUMB, UPPER_ARM, UPPER_ARM_M, type HandZone } from "../src/walk-hand-shape";
+import { BONES, fingerBone, FINGERS, FOREARM, FOREARM_M, HAND_ZONES, PALM, THUMB, UPPER_ARM, UPPER_ARM_M, type HandZone } from "../src/walk-hand-shape";
+import { madeHands } from "./made-hands";
 import { HandBones } from "../src/walk-hand-rig";
 import { SunCsmController } from "../src/csm-shadows";
 import { ARM_REACH_M, CONTACT_SECONDS, WalkHands } from "../src/walk-hands";
 
 const EYE = 1.65;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+// A walk shows its hands once their shape is made. These tests are about what comes after.
+beforeAll(() => { madeHands(); });
 
 function rig(reduced: boolean | (() => boolean) = false, fov = 45) {
   const scene = new THREE.Scene();
@@ -645,7 +649,7 @@ test("the sun's cascades light the gloves and leave their shader as it was", () 
 });
 
 test("the grip is on the palm and the fingertips, and off the back of the hand", () => {
-  const { grip, joint, normal, position, zone } = handShape();
+  const { grip, joint, normal, position, zone } = madeHands();
   const share = (of: (i: number) => boolean) => {
     const on = Array.from(zone.keys()).filter((i) => zone[i] === HAND_ZONES.fabric && of(i));
     return on.filter((i) => (grip[i] ?? 0) > 0).length / on.length;
@@ -665,7 +669,7 @@ test("hands take no picks, wear a walker's colours, and leave nothing behind", (
   hands.wear({ hand: new THREE.Color(0, 0, 1), sleeve: new THREE.Color(0, 1, 0) });
   for (let i = 0; i < color.count; i += 97) expect(color.getX(i)).toBe(0);
   hands.wear(null);
-  expect(color.getX(handShape().zone.indexOf(HAND_ZONES.panel))).toBeGreaterThan(0);
+  expect(color.getX(madeHands().zone.indexOf(HAND_ZONES.panel))).toBeGreaterThan(0);
   const release = jest.spyOn(mesh.geometry, "dispose");
   hands.dispose();
   expect(scene.children).toHaveLength(0);
@@ -674,7 +678,7 @@ test("hands take no picks, wear a walker's colours, and leave nothing behind", (
 
 test("the glove keeps its plates, cuff and neon trim in any colours, and each plate rides on one bone", () => {
   const { scene, hands, mesh } = rig();
-  const { zone, skinWeight, skinIndex } = handShape();
+  const { zone, skinWeight, skinIndex } = madeHands();
   const color = mesh.geometry.getAttribute("color");
   const lightest = (on: HandZone) => {
     const out = new THREE.Color(0, 0, 0), c = new THREE.Color();

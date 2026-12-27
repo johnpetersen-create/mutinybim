@@ -24,12 +24,12 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13
 const still = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 
 /** A strip 2 m tall on two bones, the upper one hung 1 m up from the lower one, inside a group the file calls Armature. */
-export const arm = (change: { doc?: Record<string, unknown>; joints?: readonly number[]; weights?: readonly number[]; normals?: readonly number[]; prim?: Record<string, unknown>; upper?: Record<string, unknown>; index?: readonly number[] } = {}) => glb({
+export const arm = (change: { doc?: Record<string, unknown>; joints?: readonly number[]; weights?: readonly number[]; normals?: readonly number[]; prim?: Record<string, unknown>; upper?: Record<string, unknown>; index?: readonly number[]; /** Views 9 and on. */ more?: Parameters<typeof glb>[1] } = {}) => glb({
   scene: 0, scenes: [{ nodes: [0, 3] }],
   nodes: [{ name: "Armature", children: [1] }, { name: "Root", children: [2] }, { name: "Upper", translation: [0, 1, 0], ...change.upper }, { mesh: 0, skin: 0 }],
   skins: [{ joints: [1, 2], inverseBindMatrices: 5 }],
   meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, JOINTS_0: 3, WEIGHTS_0: 4 }, indices: 6, material: 0, ...change.prim }] }],
-  materials: [{ name: "Cloth", doubleSided: true, pbrMetallicRoughness: { baseColorFactor: [1, 0.2158605, 0, 1], metallicFactor: 0, roughnessFactor: 0.8, baseColorTexture: { index: 0 } }, normalTexture: { index: 1, scale: 0.5 } }],
+  materials: [{ name: "Cloth", doubleSided: true, pbrMetallicRoughness: { metallicRoughnessTexture: { index: 1 }, baseColorFactor: [1, 0.2158605, 0, 1], metallicFactor: 0, roughnessFactor: 0.8, baseColorTexture: { index: 0 } }, normalTexture: { index: 1, scale: 0.5 } }],
   textures: [{ source: 0 }, { source: 1 }], images: [{ bufferView: 7, mimeType: "image/png" }, { bufferView: 8, mimeType: "image/png" }],
   ...change.doc,
 }, [
@@ -40,5 +40,5 @@ export const arm = (change: { doc?: Record<string, unknown>; joints?: readonly n
   ["VEC4", 5126, change.weights ?? [1, 0, 0, 0, 1, 0, 0, 0, 0.25, 0.75, 0, 0, 1, 0, 0, 0]],
   ["MAT4", 5126, [...still(0, 0, 0), ...still(0, -1, 0)]],
   ["SCALAR", 5123, change.index ?? [0, 1, 2, 2, 1, 3]],
-  PNG, PNG,
+  PNG, PNG, ...(change.more ?? []),
 ]);

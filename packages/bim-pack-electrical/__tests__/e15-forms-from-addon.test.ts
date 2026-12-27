@@ -36,12 +36,12 @@ describe("e15-forms-from-addon", () => {
       "mechanical.rtu_points", "mechanical.rtu_proof", "mechanical.rtu_spaces", "mechanical.rtu_sequence",
       "mechanical.rtu_bacnet", "mechanical.rtu_alarms", "mechanical.rtu_commissioning",
     ];
-    expect(formScheduleKinds()).toEqual(["panel", "switchboard", "feeder", "connection_types", "equipment_connections", "lighting_controls", "photometric_summary", "egress_lighting_compliance", "exterior_luminaire_schedule", "exterior_photometrics_summary", "gas_equipment", "civil_site_statistics", "civil_esc_takeoff", "civil_landscape_compliance", "gas_connections", "pipe_insulation", ...rooftop, "architecture.layout_points"]);
+    expect(formScheduleKinds()).toEqual(["panel", "switchboard", "feeder", "connection_types", "equipment_connections", "lighting_controls", "photometric_summary", "egress_lighting_compliance", "exterior_luminaire_schedule", "exterior_photometrics_summary", "gas_equipment", "civil_site_statistics", "civil_esc_takeoff", "civil_landscape_compliance", "gas_connections", "pipe_insulation", ...rooftop, "architecture.layout_points", "architecture.similar_spaces"]);
     expect(formScheduleKinds().map(formScheduleKindLabel)).toEqual(["Panel schedule", "Switchboard schedule", "Feeder schedule", "Electrical connection type schedule", "Equipment connection schedule", "Lighting controls schedule", "Photometric summary schedule", "Emergency / egress lighting compliance schedule", "Exterior site luminaire schedule", "Exterior site photometrics summary", "Gas equipment schedule", "Site statistics & zoning compliance summary", "Phased E&SC quantity takeoff", "Landscape & buffer compliance summary", "Gas connection schedule", "Pipe insulation schedule",
       "HVAC control points", "Fan proof checks", "Supply by space", "RTU sequence of operation",
-      "BACnet points and trends", "RTU alarms", "RTU commissioning", "Layout points",
+      "BACnet points and trends", "RTU alarms", "RTU commissioning", "Layout points", "Rooms like this one",
     ]);
-    expect(formScheduleKinds().filter(isBoundFormKind)).toEqual(["panel", "switchboard", ...rooftop, "architecture.layout_points"]);
+    expect(formScheduleKinds().filter(isBoundFormKind)).toEqual(["panel", "switchboard", ...rooftop, "architecture.layout_points", "architecture.similar_spaces"]);
     // Moved verbatim: a schedule made before the move starts from the same template.
     expect(builtinFormTemplate("panel")).toBe(PANEL_TEMPLATE);
     expect(() => builtinFormTemplate("architecture.unknown")).toThrow("No add-on loaded here makes");

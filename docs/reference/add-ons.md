@@ -68,7 +68,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Add-on library rows | 4 |
 | Agent tools | 3 |
 | Block tables | 1 |
-| Built-in part types | 118 |
+| Built-in part types | 119 |
 | Calculation sheets | 5 |
 | Calculations | 16 |
 | Catalog record types | 2 |
@@ -104,7 +104,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Services that allow intentional open ends | 2 |
 | Services that branch off other services | 2 |
 | Sheet chart kinds | 2 |
-| Starter connection types | 91 |
+| Starter connection types | 92 |
 | System words | 1 |
 | Tag style presets | 10 |
 | Values a guest's walk reads | 1 |
@@ -202,7 +202,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Element classes | 18 |
 | Element kinds | 8 |
 | Field providers | 1 |
-| Form schedules | 1 |
+| Form schedules | 2 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |

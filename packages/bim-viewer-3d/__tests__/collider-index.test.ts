@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { interactionHit } from "../src/collider-index";
+import { colliderSource, interactionHit } from "../src/collider-index";
 import { ColliderSpatialIndex, GameWalkController, resolveGroundHeight, resolveHorizontalSlide } from "../src/game-walk";
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
@@ -209,6 +209,7 @@ describe("walk colliders", () => {
       boxes.setMatrixAt(i, new THREE.Matrix4().makeRotationY(next() * 6).setPosition(next() * 30, next() * 2, next() * 30));
     }
     const { root, index } = indexed(storey(6), turned, boxes);
+    root.children.forEach((child, i) => { child.userData.elementId = `drawn-${i}`; });
     const whole = new THREE.Raycaster();
     const local = new THREE.Raycaster();
     let hits = 0;
@@ -223,8 +224,122 @@ describe("walk colliders", () => {
       const actual = local.intersectObjects(index.query(from.x, from.z, 1.5), false)[0];
       expect(actual?.distance ?? null).toEqual(expected ? expect.closeTo(expected.distance, 6) : null);
       if (expected) hits++;
+      // What was drawn there can be told without making anything to aim at.
+      const as = (list: readonly ReturnType<typeof colliderSource>[]) => [...new Set(list.map(({ object, piece }) => `${object.userData.elementId}:${piece ?? ""}`))].sort();
+      expect(as(index.drawnNear(from.x, from.z, 1.5))).toEqual(as(index.query(from.x, from.z, 1.5).map(colliderSource)));
     }
     expect(hits).toBeGreaterThan(50);
+  });
+
+  it("starts without reading any triangle, and still holds up and stops whoever gets anywhere first", () => {
+    // Every storey stands 100 m from the last, on a floor of 5,000 triangles.
+    const storeys = [0, 1, 2, 3].map((i) => {
+      const walls = storey(12), floor = new THREE.Mesh(new THREE.PlaneGeometry(70, 70, 50, 50).rotateX(-Math.PI / 2).translate(30, 0, 30), material);
+      for (const mesh of [walls, floor]) mesh.position.x = i * 100;
+      return [walls, floor] as const;
+    });
+    const meshes = storeys.flat();
+    for (const { geometry } of meshes) geometry.computeBoundingBox();
+    const read = meshes.map(({ geometry }) => jest.spyOn(geometry.getAttribute("position") as THREE.BufferAttribute, "getX"));
+    const reads = () => storeys.map((_, i) => (read[2 * i]?.mock.calls.length ?? 0) + (read[2 * i + 1]?.mock.calls.length ?? 0));
+    const { index } = indexed(...meshes);
+    expect(reads()).toEqual([0, 0, 0, 0]);
+
+    // Someone put down in the third storey, which nobody has read ahead.
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(202.5, 1.65, 2.5);
+    camera.lookAt(202.5, 1.65, -10);
+    const walk = new GameWalkController();
+    walk.start(camera, null, () => meshes);
+    try {
+      expect(walk.standingAt()?.y).toBeCloseTo(0);
+      expect(reads().map((n) => n > 0)).toEqual([false, false, true, false]);
+      // The wall in front of them, from z -0.1 to 0.1 between x 200 and 203.8.
+      expect(walk.walkTo(202.5, -3)).toBe(false);
+      expect(camera.position.z).toBeGreaterThan(0.1);
+      // And a jump to another storey lands on its floor.
+      walk.standAt({ x: 302.5, y: 0, z: 2.5 }, 0);
+      expect(walk.standingAt()?.y).toBeCloseTo(0);
+      expect(walk.walkTo(302.5, -3)).toBe(false);
+      expect(reads().map((n) => n > 0)).toEqual([false, false, true, true]);
+    } finally {
+      walk.stop();
+    }
+    expect(index.size()).toBe(meshes.length);
+  });
+
+  it("reads the rest ahead, nearest first and only while there is time, and hits the same after it", () => {
+    const meshes = [300, 0, 200, 100].map((x) => {
+      const mesh = storey(12);
+      mesh.position.x = x;
+      return mesh;
+    });
+    const read: number[] = [];
+    for (const mesh of meshes) {
+      const position = mesh.geometry.getAttribute("position") as THREE.BufferAttribute, getX = position.getX.bind(position);
+      mesh.geometry.computeBoundingBox();
+      jest.spyOn(position, "getX").mockImplementation((i) => {
+        if (read.at(-1) !== mesh.position.x) read.push(mesh.position.x);
+        return getX(i);
+      });
+    }
+    const { root, index } = indexed(...meshes);
+    let turns = 0;
+    const some = (n: number) => { let left = n; return () => left-- > 0; };
+    expect(index.openNearest(130, 30, () => false)).toBe(false);
+    expect(read).toEqual([]);
+    while (!index.openNearest(130, 30, some(1))) turns++;
+    expect(read).toEqual([100, 200, 0, 300]);
+    // A storey is several turns' work, never one.
+    expect(turns).toBeGreaterThan(2 * meshes.length);
+    const local = new THREE.Raycaster(), whole = new THREE.Raycaster();
+    const next = sequence(5);
+    let hits = 0;
+    for (let i = 0; i < 200; i++) {
+      const from = new THREE.Vector3(next() * 360, 1, next() * 60), angle = next() * 7;
+      for (const ray of [local, whole]) {
+        ray.set(from, new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)));
+        ray.far = 2;
+      }
+      const expected = whole.intersectObject(root, true)[0], actual = local.intersectObjects(index.query(from.x, from.z, 2), false)[0];
+      expect(actual?.distance ?? null).toEqual(expected ? expect.closeTo(expected.distance, 6) : null);
+      if (expected) hits++;
+    }
+    expect(hits).toBeGreaterThan(30);
+  });
+
+  it("goes on from where the walker is now, and skips what they reached themselves", () => {
+    const opened: number[] = [];
+    // 300 round posts of more triangles than are read at once, 5 m apart and in no order.
+    const posts = Array.from({ length: 300 }, (_, i) => {
+      const at = (i * 7) % 300, post = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, 1, 64), material);
+      post.position.x = at * 5;
+      post.geometry.computeBoundingBox();
+      const position = post.geometry.getAttribute("position") as THREE.BufferAttribute, getX = position.getX.bind(position);
+      jest.spyOn(position, "getX").mockImplementation((v) => {
+        if (opened.at(-1) !== at) opened.push(at);
+        return getX(v);
+      });
+      return post;
+    });
+    const { index } = indexed(...posts);
+    const read = (n: number, x: number) => {
+      opened.length = 0;
+      while (new Set(opened).size < n && !index.openNearest(x, 0, once())) { /* one at a time */ }
+      return [...new Set(opened)];
+    };
+    const once = () => { let left = 1; return () => left-- > 0; };
+    expect(read(4, 1)).toEqual([0, 1, 2, 3]);
+    index.query(1000, 0, 1);
+    // Beside post 200, which they reached themselves.
+    expect(read(4, 1001)).toEqual([201, 199, 202, 198]);
+    opened.length = 0;
+    while (!index.openNearest(1001, 0, once())) { /* the rest */ }
+    // Everything once: 300 posts, less the nine that were open and the one begun.
+    expect(new Set(opened).size).toBeGreaterThanOrEqual(300 - 10);
+    opened.length = 0;
+    expect(index.openNearest(0, 0, () => true)).toBe(true);
+    expect(opened).toEqual([]);
   });
 
   it("offers each nearby instance once, not the whole batch once per neighbour", () => {

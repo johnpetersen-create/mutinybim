@@ -1449,6 +1449,7 @@ describe("createShowcaseDemoModel", () => {
       "G-457",
       "G-458",
       "G-459",
+      "G-460",
       "G-463",
       "G-700",
       "G-704",
@@ -1492,6 +1493,7 @@ describe("createShowcaseDemoModel", () => {
       "G-945",
       "G-946",
       "G-950",
+      "G-965",
       "G-970",
       "G-975",
       "M-101",
@@ -1563,6 +1565,7 @@ describe("createShowcaseDemoModel", () => {
       "P-112",
       "P-113",
       "P-114",
+      "P-115",
       "P-116",
       "P-501",
       "Q-001",
@@ -1859,6 +1862,10 @@ describe("createShowcaseDemoModel", () => {
         // Two of one unit behind a screen. bim-script's showcase-service test asks for each line on it.
         const svg = sceneToSvg(scene);
         for (const mark of ["RTU-21", "RTU-22", "SCREEN-1", "There is room.", "There is 14 in. to SCREEN-1."]) expect(svg).toContain(mark);
+      } else if (sh.number === "G-460") {
+        // One opening from its inputs to the flat steel. showcase-hollow-metal.test.ts holds the drawings to the numbers.
+        const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["THROAT 128", "BLANK 295.75", "CUT LIST, ONE HM-1 FRAME", "Hinge jamb", "10 mm deeper"]) expect(svg).toContain(text);
       } else if (sh.number === "G-463") {
         const walk = model.elements["view-g463-winter-walk"];
         expect(walk).toMatchObject({ kind: "view", props: { atmosphere: { fog: { visibilityMm: 270_000, sky: true } } } });
@@ -1917,7 +1924,7 @@ describe("createShowcaseDemoModel", () => {
         expect(model.elements["vp-a1100"]).toMatchObject({ viewId: "view-3d-walkthrough-low-body", sheetId: sh.id });
         expect(model.elements["view-3d-walkthrough-low-body"]).toMatchObject({
           props: {
-            walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 250, 450, 740, 1100], maxStepMm: 13, walkMmPerSec: 1500, sprintMmPerSec: 3000, abilities: { jump: false, climb: false, fly: false } },
+            walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 250, 450, 740, 1100], maxStepMm: 13, walkMmPerSec: 1500, sprintMmPerSec: 3000, startBehind: true, abilities: { jump: false, climb: false, fly: false } },
             walkCourse: { version: 1, guide: { name: "Scout", avatar: "builtin:avatar-robot@1" }, checkpoints: [{ label: "Approach" }, { label: "First riser" }] },
           },
         });
@@ -2124,6 +2131,10 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("IFC GLOBALID");
         expect(text).toContain("Hidden by GlobalId");
+      } else if (sh.number === "P-115") {
+        // One small plan of the linked staff-room sheet beside the table of what the read returns, and the note.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("FIXTURE AND LOCKER SYMBOLS READ FROM THE LINKED A-102");
       } else if (sh.number === "P-114") {
         // One small plan of the two linked PDFs beside the table of what the reads return, and the note.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -2244,6 +2255,10 @@ describe("createShowcaseDemoModel", () => {
         // One live schedule: the bill of materials, with two long-lead rows (showcase-bill-of-materials.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-e153-bill-of-materials")).toBe(true);
+      } else if (sh.number === "G-965") {
+        // One live schedule: 219A and the five rooms most like it (showcase-similar-spaces.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g965-similar-spaces")).toBe(true);
       } else if (sh.number === "G-946") {
         // A guide and a bar chart with a printed count for every discipline.
         const ids = new Set(scene.textBlocks?.map(block => block.itemId));

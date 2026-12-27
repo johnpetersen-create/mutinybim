@@ -45,7 +45,7 @@ const MADE_BY = "title=Arm&author=The%20tests&license=CC0-1.0";
 
 it("keeps a rigged file beside the model, saves its record once, and says what its bones are", async () => {
   const { status, body } = await send(MADE_BY);
-  expect({ status, body }).toMatchObject({ status: 200, body: { bones: [{ name: "Root", parent: null, at: [0, 0, 0] }, { name: "Upper", parent: "Root", at: [0, 0, 1000] }], materials: ["Cloth"], notes: [expect.stringContaining("normal maps")] } });
+  expect({ status, body }).toMatchObject({ status: 200, body: { bones: [{ name: "Root", parent: null, at: [0, 0, 0] }, { name: "Upper", parent: "Root", at: [0, 0, 1000] }], materials: ["Cloth"], moves: [], notes: ["1 material tints its picture; the picture is shown as it is"] } });
   const digest = String(body.digest);
   expect(kept.has(digest)).toBe(true);
   expect(skinFileInfoOf(model.elements[meshFileId(digest)])).toMatchObject({ digest, source: { title: "Arm", author: "The tests", license: "CC0-1.0" } });
@@ -56,6 +56,8 @@ it("keeps a rigged file beside the model, saves its record once, and says what i
 it.each([
   ["nobody named as its maker", "title=Arm&license=CC0-1.0", undefined, 400, /who made it/],
   ["a link that isn't https", `${MADE_BY}&url=http://example.com`, undefined, 400, /https/],
+  ["a movement it doesn't have", `${MADE_BY}&moves=Walk`, undefined, 422, /no movement "Walk"/],
+  ["a movement to stand in that it doesn't have", `${MADE_BY}&stand=Idle`, undefined, 422, /no movement "Idle" to stand as/],
   ["a scale that isn't one", `${MADE_BY}&mmPerUnit=-1`, undefined, 400, /mmPerUnit/],
   ["a model this server doesn't have", `${MADE_BY}&model=m-2`, undefined, 409, /no model/],
   ["something else", MADE_BY, "not a glTF", 422, /JSON|glTF/],

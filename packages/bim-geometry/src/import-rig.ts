@@ -2,13 +2,15 @@
 import { decodeDataUri, det3, mul, openGltf, placedNodes, type GltfDoc, type GltfFile, type GltfPrimitive, type Mat } from "./gltf-file";
 import { ImportBodyError } from "./import-limits";
 import type { RigBone, RiggedBody, RigMaterial, RigPicture, Vec3Tuple } from "./program";
+import { readRigMoves, standingAs } from "./rig-moves";
 
 /**
  * A surface that bends, from another program: the triangles of a glTF 2.0
  * file that follow its bones, with their colors and pictures. It comes in as
  * the file stands when it's opened, in millimetres, z up and facing +x, the
- * part's own frame. Movement, cameras, lights and anything the file holds
- * for its own program are left out, and `notes` says so.
+ * part's own frame. Its movements come as the positions they go through
+ * (`rig-moves.ts`). Cameras, lights and anything the file holds for its own
+ * program are left out, and `notes` says so.
  */
 export const RIG_LIMITS = {
   /** Both are drawn again for everyone who wears it, so they are far less than a still body may have. */
@@ -16,10 +18,13 @@ export const RIG_LIMITS = {
   triangles: 80_000,
   bones: 256,
   materials: 32,
-  pictures: 4,
+  pictures: 16,
 } as const;
 /** Bones one point may follow, as drawn. A file with more keeps the strongest. */
 export const BONES_EACH = 4;
+
+/** Where the soft edge of a see-through picture is cut: low enough to keep the ends of hairs. */
+const SOFT_CUT = 0.35;
 
 const share = (v: unknown, or: number): number => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : or);
 /** glTF colors are light, not screen, values. */
@@ -62,12 +67,21 @@ function materialsOf({ doc, bytes }: GltfFile, used: readonly number[]): { mater
     const m = index < 0 ? undefined : doc.materials?.[index];
     if (index >= 0 && !m) throw new ImportBodyError(`The file names material ${index}, which isn't there`);
     const name = typeof m?.name === "string" && m.name.trim() !== "" ? m.name.trim().slice(0, 80) : `Material ${index + 1}`;
-    const { baseColorFactor = [], baseColorTexture, metallicFactor, roughnessFactor } = m?.pbrMetallicRoughness ?? {};
+    const { baseColorFactor = [], baseColorTexture, metallicFactor, roughnessFactor, metallicRoughnessTexture } = m?.pbrMetallicRoughness ?? {};
     const of = picture(baseColorTexture, name);
+    const normal = picture(m?.normalTexture, name);
+    const shine = picture(metallicRoughnessTexture, name);
+    const mode = m?.alphaMode ?? "OPAQUE";
+    const cutout = mode === "OPAQUE" || of === undefined ? undefined : mode === "MASK" ? Math.max(0.01, share(m?.alphaCutoff, 0.5)) : SOFT_CUT;
+    const opacity = mode === "BLEND" ? Math.max(0.02, share(baseColorFactor[3], 1)) : 1;
     return {
       name, color: `#${hex(baseColorFactor[0])}${hex(baseColorFactor[1])}${hex(baseColorFactor[2])}`,
       metalness: share(metallicFactor, 1), roughness: share(roughnessFactor, 1), bothSides: m?.doubleSided === true,
       ...(of !== undefined ? { picture: of } : {}),
+      ...(normal !== undefined ? { normal, normalScale: Math.min(4, Math.max(0, m?.normalTexture?.scale ?? 1)) } : {}),
+      ...(shine !== undefined ? { shine } : {}),
+      ...(cutout !== undefined ? { cutout } : {}),
+      ...(opacity < 1 ? { opacity } : {}),
     };
   });
   return { materials, pictures };
@@ -77,6 +91,8 @@ type Skin = readonly { readonly bone: number; readonly move: Mat }[];
 
 interface Bones {
   readonly bones: RigBone[];
+  /** The node each one is. */
+  readonly nodeOf: readonly number[];
   /** By the file's own number for it, each skin the scene draws with: what a point beside each of its joints is moved by, and which bone that is. */
   readonly skins: ReadonlyMap<number, Skin>;
 }
@@ -107,7 +123,7 @@ function bonesOf({ doc, read }: GltfFile, nodes: ReturnType<typeof placedNodes>,
       return { bone, move: back ? mul(m, back.slice(i * 16, i * 16 + 16)) : m };
     })];
   }));
-  return { bones, skins };
+  return { bones, nodeOf: [...place.keys()], skins };
 }
 
 const along = (m: Mat, x: number, y: number, z: number): Vec3Tuple => [
@@ -147,13 +163,14 @@ interface PointList {
   readonly mirrored: boolean;
 }
 
-/** Read a rigged glTF file (`.glb`, or `.gltf` with everything inside it). `mmPerUnit`: glTF is in metres, so 1000 unless its maker says otherwise. */
-export function readRiggedGltf(file: Uint8Array, { mmPerUnit = 1000 }: { readonly mmPerUnit?: number } = {}): RiggedBody {
+/** Read a rigged glTF file (`.glb`, or `.gltf` with everything inside it). `mmPerUnit`: glTF is in metres, so 1000 unless its maker says otherwise. `moves`: the names of the movements to bring, or all of them. `stand`: the movement whose first position it stands in when nothing moves it, instead of as it was drawn. */
+export function readRiggedGltf(file: Uint8Array, { mmPerUnit = 1000, moves: only, stand }: { readonly mmPerUnit?: number; readonly moves?: readonly string[]; readonly stand?: string } = {}): RiggedBody {
   if (!(mmPerUnit > 0) || !Number.isFinite(mmPerUnit)) throw new ImportBodyError("The file's scale must be a positive number (millimetres per file unit)");
-  const gltf = openGltf(file);
+  const opened = openGltf(file);
+  const gltf = stand === undefined ? opened : standingAs(opened, stand);
   const { doc, read } = gltf;
   const nodes = placedNodes(doc);
-  const { bones, skins } = bonesOf(gltf, nodes, mmPerUnit);
+  const { bones, nodeOf, skins } = bonesOf(gltf, nodes, mmPerUnit);
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], boneIndex: number[] = [], boneWeight: number[] = [];
   /** By material, so each is drawn in one go. */
   const drawn = new Map<number, number[]>();
@@ -243,30 +260,51 @@ export function readRiggedGltf(file: Uint8Array, { mmPerUnit = 1000 }: { readonl
   const used = [...drawn.keys()];
   if (used.length > RIG_LIMITS.materials) throw new ImportBodyError(`The file wears ${count(used.length, "material")}; at most ${RIG_LIMITS.materials}. Join some in the program it came from`);
   const { materials, pictures } = materialsOf(gltf, used);
+  const followed = new Set(boneIndex.filter((_, i) => (boneWeight[i] ?? 0) > 0));
+  const moving = readRigMoves(gltf, nodes, bones.map(({ parent }, i) => ({ node: nodeOf[i] ?? -1, parent, points: followed.has(i) })), mmPerUnit, only);
   const indices: number[] = [];
   const pieces = [...drawn.values()].map((list, material) => {
     const from = indices.length;
     for (const v of list) indices.push(v);
     return { material, from, count: list.length };
   });
+  const seen = materials.map((m, i): RigMaterial => {
+    const list = [...drawn.values()][i] ?? [];
+    return m.bothSides && drawnTwice(positions, list) ? { ...m, bothSides: false } : m;
+  });
   return {
     bones, positions: Float32Array.from(positions), normals: Float32Array.from(normals), uvs: Float32Array.from(uvs), boneIndex: Uint16Array.from(boneIndex), boneWeight: Float32Array.from(boneWeight),
-    indices: Uint32Array.from(indices), pieces, materials, pictures, notes: leftOut(doc, { still, crowded, shapes }, used),
+    indices: Uint32Array.from(indices), pieces, materials: seen, pictures, moves: moving.moves, notes: [...moving.notes, ...leftOut(doc, { still, crowded, shapes }, used)],
   };
 }
 
 function leftOut(doc: GltfDoc, { still, crowded, shapes }: { still: number; crowded: number; shapes: number }, used: readonly number[]): string[] {
-  const seeThrough = used.filter((i) => (doc.materials?.[i]?.alphaMode ?? "OPAQUE") !== "OPAQUE").length;
+  const wears = used.flatMap((i) => doc.materials?.[i] ?? []);
+  const soft = wears.filter((m) => m.alphaMode === "BLEND" && m.pbrMetallicRoughness?.baseColorTexture !== undefined).length;
+  const tinted = wears.filter(({ pbrMetallicRoughness: p }) => p?.baseColorTexture !== undefined && p.baseColorFactor?.slice(0, 3).some((v) => v < 0.98)).length;
   return [
-    ...(doc.animations?.length ? [`Its ${count(doc.animations.length, "movement")} didn't come in. Say how it moves with PartBuilder.avatar or an interaction`] : []),
     ...(shapes > 0 ? ["Its face shapes didn't come in, so a face moves only where it has bones"] : []),
     ...(still > 0 ? [`${count(still, "piece")} that ${still === 1 ? "follows" : "follow"} no bone didn't come in`] : []),
     ...(crowded > 0 ? [`${count(crowded, "point")} followed more than ${BONES_EACH} bones and ${crowded === 1 ? "keeps" : "keep"} the strongest ${BONES_EACH}`] : []),
-    ...(seeThrough > 0 ? [`${count(seeThrough, "see-through material")} came in solid`] : []),
-    ...(used.some((i) => doc.materials?.[i]?.normalTexture !== undefined) ? ["The fine bumps painted on it (its normal maps) didn't come in"] : []),
-    ...(used.some((i) => doc.materials?.[i]?.pbrMetallicRoughness?.metallicRoughnessTexture !== undefined) ? ["Its pictures of what shines didn't come in, so each material shines the same all over"] : []),
+    ...(soft > 0 ? [`${count(soft, "material")} with a soft see-through edge ${soft === 1 ? "has" : "have"} a clean one here`] : []),
+    ...(tinted > 0 ? [`${count(tinted, "material")} ${tinted === 1 ? "tints its" : "tint their"} picture; the picture is shown as it is`] : []),
     ...(doc.cameras?.length ? ["Its cameras didn't come in"] : []),
   ];
+}
+
+/** Whether most triangles have another in the same place facing back: strands of hair are often drawn so, and a second back would flicker through the first. */
+function drawnTwice(p: readonly number[], index: readonly number[]): boolean {
+  const spot = (v: number) => [0, 1, 2].map((k) => Math.round((p[v * 3 + k] ?? 0) * 10)).join();
+  /** A triangle by its corners' places, from the same one whichever way it goes round. */
+  const key = (a: string, b: string, c: string) => (a < b && a < c ? [a, b, c] : b < c ? [b, c, a] : [c, a, b]).join("|");
+  const all = new Set<string>();
+  const faces: (readonly [string, string, string])[] = [];
+  for (let t = 0; t + 2 < index.length; t += 3) {
+    const face = [spot(index[t] ?? 0), spot(index[t + 1] ?? 0), spot(index[t + 2] ?? 0)] as const;
+    faces.push(face);
+    all.add(key(...face));
+  }
+  return faces.filter(([a, b, c]) => all.has(key(a, c, b))).length > faces.length / 2;
 }
 
 /** Which way each corner faces where the file doesn't say, from the triangles round it. */

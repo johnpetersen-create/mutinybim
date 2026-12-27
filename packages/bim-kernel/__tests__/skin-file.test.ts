@@ -28,7 +28,7 @@ function tube(rows = 21, change: Partial<RiggedBody> = {}): RiggedBody {
   return {
     bones: [{ name: "Root", parent: -1, at: [0, 0, 0] }, { name: "Knee", parent: 0, at: [0, 0, 500] }, { name: "Tip", parent: 1, at: [0, 0, 900] }],
     positions: Float32Array.from(positions), normals: Float32Array.from(normals), uvs: Float32Array.from(uvs), boneIndex: Uint16Array.from(boneIndex), boneWeight: Float32Array.from(boneWeight), indices: Uint32Array.from(indices),
-    pieces: [{ material: 0, from: 0, count: indices.length }], materials: [{ name: "Reed", color: "#336633", metalness: 0, roughness: 0.7, bothSides: false, picture: 0 }], pictures: [{ type: "image/png", bytes: PNG }], notes: [], ...change,
+    pieces: [{ material: 0, from: 0, count: indices.length }], materials: [{ name: "Reed", color: "#336633", metalness: 0, roughness: 0.7, bothSides: false, picture: 0 }], pictures: [{ type: "image/png", bytes: PNG }], moves: [], notes: [], ...change,
   };
 }
 const made = (rig = tube()): SkinFile => {
@@ -61,6 +61,12 @@ describe("the file of a surface that bends", () => {
     // It is no solid, so nothing measures or exports it as one.
     expect(meshFileInfoOf(record)).toBeNull();
     expect(meshFileDigestsOf({ [record.id]: record })).toEqual([file.info.digest]);
+  });
+
+  it("says what to do about pictures too large to keep", () => {
+    const big = new Uint8Array(16_000_000);
+    big.set(PNG);
+    expect(writeSkinFile(tube(21, { pictures: [{ type: "image/png", bytes: big }] }), SOURCE)).toMatch(/comes to 17 MB with its pictures; at most 15. Save its pictures as JPEG/);
   });
 
   it.each([
@@ -166,6 +172,24 @@ describe("a skin that takes its surface from a file", () => {
     expect([...edges.values()].filter((n) => n % 2 === 1).length).toBeLessThanOrEqual(8);
   });
 
+  it("keeps the shape of one with few triangles, whose edges are long", () => {
+    const file = made(tube(401));
+    meshFileBodies.add("m-1", file.info.digest, file.bytes);
+    const [fine, medium, coarse] = (["fine", "medium", "coarse"] as const).map((detail) => at(() => partDrawnSkins(reed(file), {}, detail))[0]?.surface.positions ?? new Float32Array());
+    // The farthest any point of the file is from one still drawn. It is a metre long.
+    const farthest = (level: Float32Array | undefined) => {
+      let most = 0;
+      for (let v = 0; v < (fine?.length ?? 0); v += 3) {
+        let near = Infinity;
+        for (let i = 0; i < (level?.length ?? 0); i += 3) near = Math.min(near, Math.hypot((level?.[i] ?? 0) - (fine?.[v] ?? 0), (level?.[i + 1] ?? 0) - (fine?.[v + 1] ?? 0), (level?.[i + 2] ?? 0) - (fine?.[v + 2] ?? 0)));
+        most = Math.max(most, near);
+      }
+      return most;
+    };
+    expect(farthest(medium)).toBeLessThan(7);
+    expect(farthest(coarse)).toBeLessThan(20);
+  });
+
   it("draws both sides of a material that has two", () => {
     const thin = tube();
     const file = made({ ...thin, materials: thin.materials.map((m) => ({ ...m, bothSides: true })) });
@@ -218,5 +242,40 @@ describe("a skin that takes its surface from a file", () => {
     const sent = JSON.stringify(playPartType(reed(file), new Set()).definition);
     expect(sent).toContain(file.info.digest);
     expect(sent).not.toContain(meshFileId(file.info.digest));
+  });
+
+  it("keeps which of its pictures are bumps, shine and an outline, and refuses one it doesn't have", () => {
+    const [cloth] = tube().materials;
+    if (!cloth) throw new Error("no material");
+    const file = made(tube(21, { materials: [{ ...cloth, normal: 0, normalScale: 0.5, shine: 0, cutout: 0.4 }] }));
+    expect(file.info.materials[0]).toMatchObject({ picture: 0, normal: 0, normalScale: 0.5, shine: 0, cutout: 0.4 });
+    expect(writeSkinFile(tube(21, { materials: [{ ...cloth, shine: 3 }] }), SOURCE)).toMatch(/picture it doesn't have/);
+  });
+});
+
+describe("materials with pictures from another program", () => {
+  const sheet = (side: number) => ({ width: side, height: side, marks: [{ kind: "rect" as const, x: 0, y: 0, width: side, height: side, fill: "#808080" }] });
+  const withMaterials = (materials: readonly object[]) => partTypeDefinitionSchema.safeParse({ ...reed(made()), materials });
+  const seat = { id: "part.seat", name: "Seat", color: "#ffffff" };
+
+  it("need a peer that reads them", () => {
+    const needs = (textures: object) => { const read = withMaterials([{ ...seat, textures }]); if (!read.success) throw read.error; return partTypeProtocolFeatures(read.data).includes("materials:paint_2"); };
+    expect(needs({ paint: { color: sheet(8), roughness: sheet(8) }, fit: "once" })).toBe(false);
+    for (const textures of [{ paint: { normal: sheet(8) } }, { paint: { shine: sheet(8) } }, { paint: { color: sheet(8) }, cutout: 0.5 }, { paint: { color: sheet(8) }, fit: "wrap" }]) expect(needs(textures)).toBe(true);
+  });
+
+  it.each([
+    ["two ways of saying how it is raised", { paint: { relief: sheet(8), normal: sheet(8) } }, /relief or normal/],
+    ["two ways of saying how it shines", { paint: { roughness: sheet(8), shine: sheet(8) } }, /roughness or shine/],
+    ["an outline with nothing to cut by", { paint: { normal: sheet(8) }, cutout: 0.5 }, /paint.color/],
+  ])("refuse %s", (_, textures, why) => {
+    const read = withMaterials([{ ...seat, textures }]);
+    expect(read.success ? "" : read.error.message).toMatch(why);
+  });
+
+  it("count a painting several of them show once, as it is drawn", () => {
+    const shared = Array.from({ length: 6 }, (_, i) => ({ ...seat, id: `part.seat_${i}`, textures: { paint: { color: sheet(2048), normal: sheet(2048), shine: sheet(2048) }, fit: "wrap" } }));
+    expect(withMaterials(shared).success).toBe(true);
+    expect(withMaterials(shared.map((m, i) => ({ ...m, color: `#00000${i}` }))).success).toBe(false);
   });
 });

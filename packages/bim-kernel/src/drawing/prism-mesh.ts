@@ -13,12 +13,15 @@ export function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { p
   const at = new Map(ring.map((p, i) => [`${p.x},${p.y}`, i]));
   const tris = triangulateSimplePolygon(ring, true);
   if (tris.length !== n - 2) return null;
-  const caps: number[] = [];
+  const caps: Array<readonly [number, number, number]> = [];
   let covered = 0;
   for (const tri of tris) {
-    const ids = tri.map((p) => at.get(`${p.x},${p.y}`));
-    if (ids.some((i) => i === undefined)) return null;
-    caps.push(...(ids as number[]));
+    const [p, q, r] = tri;
+    const a = at.get(`${p.x},${p.y}`);
+    const b = at.get(`${q.x},${q.y}`);
+    const c = at.get(`${r.x},${r.y}`);
+    if (a === undefined || b === undefined || c === undefined) return null;
+    caps.push([a, b, c]);
     covered += signedPolygonArea(tri);
   }
   const area = signedPolygonArea(ring);
@@ -36,28 +39,33 @@ export function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { p
 export function convexPrismMesh([a, b]: HollowPrism): { positions: Float64Array; indices: Uint32Array } {
   const n = a.length;
   const positions = new Float64Array(6 * n);
-  const caps: number[] = [];
+  const caps: Array<readonly [number, number, number]> = [];
+  const [a0, a1, a2] = a;
+  const [b0] = b;
+  if (!a0 || !a1 || !a2 || !b0) throw new Error("A prism needs an end ring of at least three corners.");
   // Orient the first ring toward the other end, including reflected features.
-  const [x, y, z] = a[0]!;
-  const [ux, uy, uz] = a[1]!;
-  const [vx, vy, vz] = a[2]!;
-  const [dx, dy, dz] = b[0]!;
+  const [x, y, z] = a0;
+  const [ux, uy, uz] = a1;
+  const [vx, vy, vz] = a2;
+  const [dx, dy, dz] = b0;
   const span = (dx - x) * ((uy - y) * (vz - z) - (uz - z) * (vy - y))
     + (dy - y) * ((uz - z) * (vx - x) - (ux - x) * (vz - z))
     + (dz - z) * ((ux - x) * (vy - y) - (uy - y) * (vx - x));
   for (let i = 0; i < n; i++) {
     const j = span < 0 ? n - 1 - i : i;
-    positions.set(a[j]!, i * 3);
-    positions.set(b[j]!, (n + i) * 3);
-    if (i >= 2) caps.push(0, i - 1, i);
+    const near = a[j];
+    const far = b[j];
+    if (!near || !far) throw new Error("A prism's two end rings don't match corner for corner.");
+    positions.set(near, i * 3);
+    positions.set(far, (n + i) * 3);
+    if (i >= 2) caps.push([0, i - 1, i]);
   }
   return { positions, indices: prismIndices(n, caps) };
 }
 
-function prismIndices(n: number, caps: readonly number[]): Uint32Array {
+function prismIndices(n: number, caps: ReadonlyArray<readonly [number, number, number]>): Uint32Array {
   const indices: number[] = [];
-  for (let t = 0; t < caps.length; t += 3) {
-    const [a, b, c] = [caps[t]!, caps[t + 1]!, caps[t + 2]!];
+  for (const [a, b, c] of caps) {
     indices.push(a, c, b, n + a, n + b, n + c);
   }
   for (let i = 0; i < n; i++) {

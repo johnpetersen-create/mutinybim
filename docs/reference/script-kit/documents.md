@@ -1956,13 +1956,13 @@ export default defineScript({
 
 ## documents.enlargedPlan
 
-A Revit-style enlarged plan in one step: creates a cropped plan view on the same level at enlarged scale (default 1/4" or 1/2" = 1'-0") with either a rectangular box (`from`..`to`) OR a custom closed L-shape / P-line `polygon` crop, AND places a live parametric callout bubble on the parent plan whose detail#/sheet# head auto-updates when the enlarged plan moves sheets. Returns `{ viewId, calloutId }`.
+A Revit-style enlarged plan in one step: creates a cropped plan view on the same level at enlarged scale (default 1/4" or 1/2" = 1'-0") with either a rectangular box (`from`..`to`) OR a custom closed L-shape / P-line `polygon` crop, AND places a live parametric callout bubble on the parent plan whose detail#/sheet# head auto-updates when the enlarged plan moves sheets. Set `showLabel: false` to hide the view name beside the callout while keeping the live detail and sheet numbers. Returns `{ viewId, calloutId }`.
 
 ```ts
 enlargedPlan(ctx: ScriptContext, spec: EnlargedPlanSpec): { viewId: string; calloutId: string }
 ```
 
-Topics: view, enlarged plan, callout, callout bubble, plan callout, detail callout, polygon, p-line, l-shape, crop polygon
+Topics: view, enlarged plan, callout, callout bubble, plan callout, detail callout, polygon, p-line, l-shape, crop polygon, showLabel, hide callout label, hide view name, enlarged plan label
 
 <details><summary>Example script</summary>
 
@@ -1978,6 +1978,7 @@ export default defineScript({
     const { viewId } = documents.enlargedPlan(ctx, {
       parent: plan,
       name: "Enlarged Wet Core",
+      showLabel: false,
       polygon: [
         { x: units.ft(0), y: units.ft(0) },
         { x: units.ft(14), y: units.ft(0) },

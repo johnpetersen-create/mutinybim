@@ -199,12 +199,16 @@ describe("a part type's own material", () => {
 
   it("bounds what all its paintings together ask of a graphics card", () => {
     const big: Painting = { ...star, width: 2048, height: 2048 };
-    const materials = Array.from({ length: 5 }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color: big } } }));
+    /** One dot apart, so no two are the same painting. */
+    const own = (painting: Painting, i: number): Painting => ({ ...painting, marks: [...painting.marks, { kind: "rect", x: i, y: 0, width: 1, height: 1, fill: "#000000" }] });
+    const materials = Array.from({ length: 5 }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color: own(big, i) } } }));
     const read = partTypeDefinitionSchema.safeParse({ ...leaves, materials });
     expect(read.error?.issues[0]?.message).toContain(`the most is ${PART_MATERIAL_LIMITS.pixels}`);
+    // The same painting on all of them is drawn once.
+    expect(partTypeDefinitionSchema.safeParse({ ...leaves, materials: materials.map((m) => ({ ...m, textures: { paint: { color: big } } })) }).success).toBe(true);
 
     // Each of these paintings is fine by itself. Together they would keep whoever opens the model waiting.
-    const together = (color: Painting) => partTypeDefinitionSchema.safeParse({ ...leaves, materials: Array.from({ length: PART_MATERIAL_LIMITS.materials }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color } } })) }).error?.issues[0]?.message;
+    const together = (color: Painting) => partTypeDefinitionSchema.safeParse({ ...leaves, materials: Array.from({ length: PART_MATERIAL_LIMITS.materials }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color: own(color, i) } } })) }).error?.issues[0]?.message;
     const dots: Painting = { width: 8, height: 8, marks: [{ kind: "speckle", x: 0, y: 0, width: 8, height: 8, count: 5000, seed: 1, minSize: 0.1, maxSize: 0.1, colors: ["#000000"] }] };
     for (let i = 0; i < 3; i++) dots.marks.push(dots.marks[0]!);
     expect(paintingSchema.safeParse({ ...dots, width: 128, height: 128 }).success).toBe(true);

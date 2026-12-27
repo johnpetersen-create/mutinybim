@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  laidWhole,
   drawingCommand,
   elementsOfKind,
   finishPainting,
@@ -116,7 +117,7 @@ export function PaintWindow({ partId, finish: first, model, now, save, readPictu
   const sides = useMemo(() => (definition && ready ? finishSides(finishPieces(definition, values ?? {}, finish)) : []), [definition, finish, ready, values])
   const had = definition ? finishPainting(model.elements, definition, finish) : null
   const material = definition ? partFinish(model.elements, definition, finish) : null
-  const repeats = had !== null && material?.textures?.fit !== 'once'
+  const repeats = had !== null && !laidWhole(material?.textures?.fit)
   const [picked, setPicked] = useState<readonly ClearanceFace[] | null>(null)
   const faces = picked ?? material?.textures?.faces ?? (had ? PAINT_SIDES.map((s) => s.side) : sides[0] ? [sides[0].side] : [])
   const shown = sides.find((s) => faces.includes(s.side))?.shape

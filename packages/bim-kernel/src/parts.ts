@@ -34,7 +34,8 @@ import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelHasFileSkins, partModelHasS
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "./part-model/grips";
 import { partBehaviorIssues, partBehaviorsSchema } from "./part-model/behavior-point";
-import { isPartMaterialRef, partBodyMaterials, PARTS_MATERIALS_FEATURE, partMaterialsSchema, partOwnMaterial } from "./materials/part-materials";
+import { MATERIALS_PAINT_2_FEATURE } from "./materials/painting";
+import { isPartMaterialRef, materialsNeedPaint2, partBodyMaterials, PARTS_MATERIALS_FEATURE, partMaterialsSchema, partOwnMaterial } from "./materials/part-materials";
 import { PARTS_BEHAVIORS_FEATURE, type PartBehaviorSubject } from "./part-model/behaviors";
 import { CARRY_TRIGGER, interactionNeedsFeature2, interactionNeedsFeature3, PARTS_INTERACTIONS_2_FEATURE, PARTS_INTERACTIONS_3_FEATURE, PARTS_INTERACTIONS_FEATURE, partInteractionsSchema } from "./part-model/interactions";
 import { PARTS_SECTIONS_FEATURE, partSectionCurveRefSchema, partSectionIssues, partSectionLinkSchema, partSectionLinksIssues, partSectionSchema } from "./part-model/sections";
@@ -523,20 +524,50 @@ export const WALL_RECESS_OFFSET = {
   name: "wall_recess_offset", label: "Recess centre above insertion", kind: "length", unit: "mm", default: 0,
 } as const satisfies ParamDef;
 
+/** A plain length a type states: null when it is missing, worked by a formula or not above zero. */
+function statedLength(def: PartTypeDefinition, { name }: ParamDef): number | null {
+  const param = def.typeParams.find(p => p.name === name);
+  if (param?.kind !== "length" || param.formula) return null;
+  const value = def.typeValues[name] ?? param.default;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** A plain length either side of zero: 0 when the type has no such parameter, null when it can't be read. */
+function statedOffset(def: PartTypeDefinition, { name }: ParamDef): number | null {
+  const param = def.typeParams.find(p => p.name === name);
+  if (!param) return 0;
+  if (param.kind !== "length" || param.formula) return null;
+  const value = def.typeValues[name] ?? param.default;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 export function wallRecessOf(def: PartTypeDefinition) {
   if (def.hosting !== "wall_face") return null;
-  const length = ({ name }: typeof WALL_RECESS_PARAMS[number]) => {
-    const param = def.typeParams.find(p => p.name === name);
-    if (param?.kind !== "length" || param.formula) return null;
-    const value = def.typeValues[name] ?? param.default;
-    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-  };
-  const [widthMm, heightMm, depthMm] = WALL_RECESS_PARAMS.map(length);
-  if (!widthMm || !heightMm || !depthMm) return null;
-  const offset = def.typeParams.find(p => p.name === WALL_RECESS_OFFSET.name);
-  if (offset && (offset.kind !== "length" || offset.formula)) return null;
-  const offsetMm = offset ? def.typeValues[offset.name] ?? offset.default : 0;
-  return typeof offsetMm === "number" && Number.isFinite(offsetMm) ? { widthMm, heightMm, depthMm, offsetMm } : null;
+  const [widthMm, heightMm, depthMm] = WALL_RECESS_PARAMS.map(p => statedLength(def, p));
+  const offsetMm = statedOffset(def, WALL_RECESS_OFFSET);
+  return widthMm && heightMm && depthMm && offsetMm !== null ? { widthMm, heightMm, depthMm, offsetMm } : null;
+}
+
+/** A frame that stands in a wall opening and wraps its edge: the wall runs past
+ * the edge of the hole into the frame's throat. The hole is centred on the
+ * insertion along the part's x and starts at its base. These say what the frame
+ * is made for, so a check can say which of them is wrong. They never excuse a
+ * clash: the clash check reads the solid itself against the wall. */
+export const OPENING_WRAP_PARAMS = [
+  { name: "opening_wrap_width", label: "Hole width", kind: "length", unit: "mm" },
+  { name: "opening_wrap_height", label: "Hole height", kind: "length", unit: "mm" },
+  { name: "opening_wrap_throat", label: "Throat", kind: "length", unit: "mm" },
+] as const satisfies readonly ParamDef[];
+
+/** Signed local y from the insertion point to the middle of the throat. */
+export const OPENING_WRAP_OFFSET = {
+  name: "opening_wrap_offset", label: "Throat middle from insertion", kind: "length", unit: "mm", default: 0,
+} as const satisfies ParamDef;
+
+export function openingWrapOf(def: PartTypeDefinition) {
+  const [widthMm, heightMm, throatMm] = OPENING_WRAP_PARAMS.map(p => statedLength(def, p));
+  const offsetMm = statedOffset(def, OPENING_WRAP_OFFSET);
+  return widthMm && heightMm && throatMm && offsetMm !== null ? { widthMm, heightMm, throatMm, offsetMm } : null;
 }
 
 /** Default mounting/hosting behavior declared by a part type (discipline-neutral). */
@@ -2136,6 +2167,7 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (def.interactions?.some(interactionNeedsFeature3)) out.push(PARTS_INTERACTIONS_3_FEATURE);
   if (def.behaviors) out.push(PARTS_BEHAVIORS_FEATURE);
   if (def.materials) out.push(PARTS_MATERIALS_FEATURE);
+  if (materialsNeedPaint2(def.materials)) out.push(MATERIALS_PAINT_2_FEATURE);
   if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {
     out.push(PARTS_SECTIONS_FEATURE);
   }

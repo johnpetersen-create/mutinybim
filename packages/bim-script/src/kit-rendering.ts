@@ -343,6 +343,8 @@ export interface RealisticViewSpec {
 
 /** The body people walk a view with. Speeds are distances per second. What is left out is a standing adult's. */
 export interface WalkerBodySpec {
+  /** True starts the walk seen from behind the walker, false from their eyes. Default: the way that person last chose. They can switch with 2. */
+  readonly startBehind?: boolean;
   /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. Default: tested near the eyes. */
   readonly bands?: readonly Measure[];
   /** The highest riser or threshold it steps over. Default 450 mm. */
@@ -1084,18 +1086,18 @@ const REALISTIC_VIEW_OPTIONS = knownOptionKeys<RealisticViewSpec>({
 
 const WALK_PROFILE_OPTIONS = knownOptionKeys<WalkerBodySpec>({
   bands: true, maxStep: true, ledge: true, radius: true, crouchEyeHeight: true, walkSpeed: true, sprintSpeed: true,
-  crouchSpeed: true, ladderSpeed: true, jumpSpeed: true, gravity: true, abilities: true,
+  crouchSpeed: true, ladderSpeed: true, jumpSpeed: true, gravity: true, abilities: true, startBehind: true,
 });
 
 /** The stored body a script's stands for. */
-function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number): WalkProfile {
+function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number | undefined): WalkProfile {
   const path = "rendering.walkthroughPreset walkProfile";
   assertKnownOptions(spec, WALK_PROFILE_OPTIONS, path);
   const { bands, abilities } = spec;
   if (bands !== undefined && (!Array.isArray(bands) || bands.length < 1 || bands.length > 16)) {
     throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
   }
-  const length = (key: Exclude<keyof WalkerBodySpec, "bands" | "abilities">) => {
+  const length = (key: Exclude<keyof WalkerBodySpec, "bands" | "abilities" | "startBehind">) => {
     const value = spec[key];
     return value === undefined ? undefined : mm(value, `${path} ${key}`);
   };
@@ -1103,7 +1105,7 @@ function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number): WalkProfile {
     eyeHeightMm, bandsMm: spec.bands?.map((h) => mm(h, "rendering.walkthroughPreset probe")), maxStepMm: length("maxStep"),
     ledgeMm: length("ledge"), radiusMm: length("radius"), crouchEyeHeightMm: length("crouchEyeHeight"),
     walkMmPerSec: length("walkSpeed"), sprintMmPerSec: length("sprintSpeed"), crouchMmPerSec: length("crouchSpeed"),
-    ladderMmPerSec: length("ladderSpeed"), jumpMmPerSec: length("jumpSpeed"), gravityMmPerSec2: length("gravity"), abilities,
+    ladderMmPerSec: length("ladderSpeed"), jumpMmPerSec: length("jumpSpeed"), gravityMmPerSec2: length("gravity"), abilities, startBehind: spec.startBehind,
   };
   const parsed = walkProfileSchema.safeParse(Object.fromEntries(Object.entries(said).filter(([, value]) => value !== undefined)));
   if (parsed.success) return parsed.data;
@@ -2022,7 +2024,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 
     const body = spec.walkProfile;
     if (body !== undefined && (!body || typeof body !== "object")) throw new ScriptRunError("rendering.walkthroughPreset walkProfile must be an object.");
-    const profile = body && walkProfileOf(body, eyeHeightMm);
+    // Only choosing the camera leaves each person the eye height of what they wear.
+    const onlyCamera = spec.eyeHeight === undefined && !!body && Object.entries(body).every(([key, value]) => key === "startBehind" || value === undefined);
+    const profile = body && walkProfileOf(body, onlyCamera ? undefined : eyeHeightMm);
     return savePerspective({
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       name: viewName,

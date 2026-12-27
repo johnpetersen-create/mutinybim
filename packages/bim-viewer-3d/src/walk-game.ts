@@ -373,7 +373,7 @@ export class WalkGameRun {
   }
 
   /** Advance one frame. True while the game draws something that moves. */
-  step(pose: WalkPose | null, camera: THREE.Camera, dt: number): boolean {
+  step(pose: WalkPose | null, camera: THREE.Camera, dt: number, deferFrame = false): boolean {
     this.camera = camera;
     this.pose = pose;
     const was = this.play?.playing() ?? false;
@@ -397,11 +397,17 @@ export class WalkGameRun {
     this.sounds?.follow();
     const talking = this.said.length > 0 || this.signs.length > 0;
     if (this.hush(dt, camera)) this.shownSecond = -1;
-    for (const [id, body] of this.npcs) this.pace(play, id, body, camera, dt);
+    for (const [id, body] of this.npcs) this.pace(play, id, body, camera, dt, deferFrame);
     this.hold(play);
     this.mark(play, dt);
     if (play.revision() !== this.shownRevision || Math.floor(play.secondsPlayed()) !== this.shownSecond) this.show();
     return was || talking;
+  }
+
+  /** Only the drawing changes. What the walker hears and can use still goes by their eyes. */
+  frame(camera: THREE.Camera): void {
+    for (const body of this.npcs.values()) body.frame(camera);
+    for (const { sign } of this.signs) sign.frame(camera);
   }
 
   /** The prompt for a part the walker faces, saying so when a lock keeps it shut. */
@@ -649,7 +655,7 @@ export class WalkGameRun {
     return 0;
   }
 
-  private pace(play: WalkGamePlay, id: string, body: ReturnType<typeof avatar>, camera: THREE.Camera, dt: number): void {
+  private pace(play: WalkGamePlay, id: string, body: ReturnType<typeof avatar>, camera: THREE.Camera, dt: number, deferFrame: boolean): void {
     const npc = play.npc(id);
     if (!npc || !walkIsFor(npc, this.calm)) {
       this.unseen.add(id);
@@ -661,7 +667,7 @@ export class WalkGameRun {
     body.target = { ...body.target, x, y, z, yaw: yawTo(npc.heading) };
     // Back in the game: there at once.
     if (this.unseen.delete(id)) body.root.position.set(x, y, z);
-    body.step(dt, camera);
+    body.step(dt, camera, null, deferFrame);
   }
 
   /** What NPCs and other people hold goes with them. The walker's goes with their hands. */

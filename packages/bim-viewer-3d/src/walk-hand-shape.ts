@@ -146,19 +146,26 @@ function handDistance(digits: readonly Chain[], x: number, y: number, z: number)
   return blend(blend(palm, fingers, 0.009), thumb, 0.013);
 }
 
+/** Work that can stop for a while at each `yield`, about a millisecond apart, and ends with what it made. */
+type Steps<T> = Generator<void, T, void>;
+
 /** One closed surface around everything `distance` says is inside: a point in each cell the surface crosses, joined to its neighbours (surface nets). */
-function surface(min: THREE.Vector3, max: THREE.Vector3, cell: number, distance: (x: number, y: number, z: number) => number): { readonly points: number[]; readonly faces: number[] } {
+function* surface(min: THREE.Vector3, max: THREE.Vector3, cell: number, distance: (x: number, y: number, z: number) => number): Steps<{ readonly points: number[]; readonly faces: number[] }> {
   const nx = Math.ceil((max.x - min.x) / cell) + 1, ny = Math.ceil((max.y - min.y) / cell) + 1, nz = Math.ceil((max.z - min.z) / cell) + 1;
   const field = new Float32Array(nx * ny * nz);
   // A block whose middle is further from the surface than its corners are from that middle has none of it.
   const BLOCK = 4, clear = (BLOCK / 2) * cell * Math.sqrt(3) + 0.003;
-  for (let k0 = 0; k0 < nz; k0 += BLOCK) for (let j0 = 0; j0 < ny; j0 += BLOCK) for (let l0 = 0; l0 < nx; l0 += BLOCK) {
+  const measure = (j0: number, k0: number, l0: number) => {
     const half = (BLOCK - 1) / 2;
     const middle = distance(min.x + (l0 + half) * cell, min.y + (j0 + half) * cell, min.z + (k0 + half) * cell);
     const all = Math.abs(middle) > clear;
     for (let k = k0; k < Math.min(k0 + BLOCK, nz); k++) for (let j = j0; j < Math.min(j0 + BLOCK, ny); j++) for (let l = l0; l < Math.min(l0 + BLOCK, nx); l++) {
       field[l + nx * (j + ny * k)] = all ? middle : distance(min.x + l * cell, min.y + j * cell, min.z + k * cell);
     }
+  };
+  for (let k0 = 0; k0 < nz; k0 += BLOCK) for (let j0 = 0; j0 < ny; j0 += BLOCK) {
+    for (let l0 = 0; l0 < nx; l0 += BLOCK) measure(j0, k0, l0);
+    yield;
   }
   const steps = [1, nx, nx * ny] as const;
   const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => (c & 1) * steps[0] + ((c >> 1) & 1) * steps[1] + (c >> 2) * steps[2]);
@@ -166,7 +173,7 @@ function surface(min: THREE.Vector3, max: THREE.Vector3, cell: number, distance:
   const vertex = new Int32Array(field.length).fill(-1);
   const points: number[] = [];
   const faces: number[] = [];
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let l = 0; l < nx - 1; l++) {
+  const join = (j: number, k: number, l: number) => {
     const at = l * steps[0] + j * steps[1] + k * steps[2];
     let x = 0, y = 0, z = 0, count = 0;
     for (const [c, d] of edges) {
@@ -178,10 +185,10 @@ function surface(min: THREE.Vector3, max: THREE.Vector3, cell: number, distance:
       z += lerp(c >> 2, d >> 2, t);
       count++;
     }
-    if (count === 0) continue;
+    if (count === 0) return;
     vertex[at] = points.length / 3;
     points.push(min.x + (l + x / count) * cell, min.y + (j + y / count) * cell, min.z + (k + z / count) * cell);
-    if (l === 0 || j === 0 || k === 0) continue;
+    if (l === 0 || j === 0 || k === 0) return;
     for (let axis = 0; axis < 3; axis++) {
       const inside = (field[at] ?? 0) < 0;
       if (inside === (field[at + (steps[axis] ?? 0)] ?? 0) < 0) continue;
@@ -191,6 +198,10 @@ function surface(min: THREE.Vector3, max: THREE.Vector3, cell: number, distance:
       const [a = 0, b = 0, c = 0, d = 0] = quad;
       faces.push(a, b, c, a, c, d);
     }
+  };
+  for (let k = 0; k < nz - 1; k++) {
+    for (let j = 0; j < ny - 1; j++) for (let l = 0; l < nx - 1; l++) join(j, k, l);
+    yield;
   }
   return { points, faces };
 }
@@ -257,8 +268,8 @@ class Corners {
 }
 
 /** The glove itself. Fingers fan out here, so each has a surface of its own before the bones bring them together. */
-function addHand(out: Corners, digits: readonly Chain[], distance: Distance): void {
-  const { points, faces } = surface(new THREE.Vector3(-0.108, -0.052, -0.066), new THREE.Vector3(0.068, 0.202, 0.026), CELL_M, distance);
+function* addHand(out: Corners, digits: readonly Chain[], distance: Distance): Steps<void> {
+  const { points, faces } = yield* surface(new THREE.Vector3(-0.108, -0.052, -0.066), new THREE.Vector3(0.068, 0.202, 0.026), CELL_M, distance);
   const p = new THREE.Vector3(), n = new THREE.Vector3();
   const slope = () => {
     const e = 0.0006, d = distance(p.x, p.y, p.z);
@@ -266,7 +277,7 @@ function addHand(out: Corners, digits: readonly Chain[], distance: Distance): vo
   };
   const near = digits.map(() => 0);
   const first = out.zone.length;
-  for (let i = 0; i < points.length; i += 3) {
+  const cover = (i: number) => {
     p.set(points[i] ?? 0, points[i + 1] ?? 0, points[i + 2] ?? 0);
     p.addScaledVector(slope(), -distance(p.x, p.y, p.z));
     slope();
@@ -308,13 +319,17 @@ function addHand(out: Corners, digits: readonly Chain[], distance: Distance): vo
     out.grip[add] = grip;
     out.joint[add] = joint;
     out.shade[add] = shade;
+  };
+  for (let i = 0; i < points.length; i += 3) {
+    cover(i);
+    if (i % 96 === 0) yield;
   }
   for (const f of faces) out.index.push(first + f);
-  soften(out.grip, faces);
+  yield* soften(out.grip, faces);
 }
 
 /** Level each value a little with its neighbours', so the edge drawn where the grip starts runs smooth. */
-function soften(values: number[], faces: readonly number[]): void {
+function* soften(values: number[], faces: readonly number[]): Steps<void> {
   const sum = new Float32Array(values.length), count = new Uint8Array(values.length);
   for (let round = 0; round < 9; round++) {
     sum.fill(0);
@@ -325,6 +340,7 @@ function soften(values: number[], faces: readonly number[]): void {
       count[a] = (count[a] ?? 0) + 1;
     });
     count.forEach((n, i) => { if (n > 0) values[i] = ((values[i] ?? 0) + (sum[i] ?? 0) / n) / 2; });
+    yield;
   }
 }
 
@@ -493,21 +509,41 @@ function addSleeve(out: Corners): void {
   }
 }
 
-let built: HandShape | null = null;
-
-/** The right glove and sleeve in the drawn pose: fingers fanned, the arm straight back along -Y. Worked out once. */
-export function handShape(): HandShape {
-  if (built) return built;
+/** The right glove and sleeve in the drawn pose: fingers fanned, the arm straight back along -Y. */
+function* makeShape(): Steps<HandShape> {
   const out = new Corners();
   const digits = chains();
   const skin: Distance = (x, y, z) => handDistance(digits, x, y, z);
-  addHand(out, digits, skin);
-  for (const plate of handPlates(digits)) addPlate(out, skin, plate);
+  yield* addHand(out, digits, skin);
+  for (const plate of handPlates(digits)) {
+    addPlate(out, skin, plate);
+    yield;
+  }
   for (const plate of CUFF_PLATES) addPlate(out, cuffDistance, plate);
+  yield;
   addSleeve(out);
-  return (built = {
+  yield;
+  return {
     position: Float32Array.from(out.position), normal: Float32Array.from(out.normal),
     skinIndex: Uint16Array.from(out.skinIndex), skinWeight: Float32Array.from(out.skinWeight),
     zone: Uint8Array.from(out.zone), grip: Float32Array.from(out.grip), joint: Float32Array.from(out.joint), shade: Float32Array.from(out.shade), index: Uint32Array.from(out.index),
-  });
+  };
+}
+
+let built: HandShape | null = null;
+let making: Steps<HandShape> | null = null;
+
+/**
+ * The shape of every pair of hands on this page, worked out once. Null while
+ * it isn't finished: each call goes on with it while `more` gives time.
+ */
+export function handShapeWithin(more: () => boolean): HandShape | null {
+  while (!built && more()) {
+    making ??= makeShape();
+    const step = making.next();
+    if (!step.done) continue;
+    built = step.value;
+    making = null;
+  }
+  return built;
 }

@@ -158,8 +158,9 @@ function projectMeshInBox(
     const others = active.filter((p) => p !== pl);
     const loops = rings.map((r) => clipPolygon3(r.map((q) => q.point), others).map(proj.project))
       .filter((loop) => Math.abs(signedArea(loop)) > 1);
-    if (!loops.length) continue;
-    const plane = planeOf(loops[0]!);
+    const [firstLoop] = loops;
+    if (!firstLoop) continue;
+    const plane = planeOf(firstLoop);
     if (!plane) continue;
     cutOutlines.push(...loops);
     for (const strip of evenOddStrips(loops, (u, v) => ({ u, v, near: plane.a * u + plane.b * v + plane.c }))) {

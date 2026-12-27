@@ -21,6 +21,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | [`track-supply.ts`](track-supply.ts) | Two 50 VA heads contribute 100 VA through one powered track on Showcase E-102. |
 | [`bollard-reader.ts`](bollard-reader.ts) | Mount a reader and move its post. Try moving BOL-1 on Showcase C-100. |
 | [`finish-schedule-join.ts`](finish-schedule-join.ts) | Join a linked specification table to selected rooms and list unmatched rows. |
+| [`fixture-symbols.ts`](fixture-symbols.ts) | Read five fixture symbols, connect their waste ports and count lockers separately. |
 | [`plumbing-plan-tags.ts`](plumbing-plan-tags.ts) | Read a linked fixture schedule and plan, place the tagged fixtures and compare their marks in a model schedule. |
 | [`storefront-door.ts`](storefront-door.ts) | A storefront wall that frames the double door and window hosted in it. |
 | [`view-default-crops.ts`](view-default-crops.ts) | Frame a plan of an empty floor around its grids. Refit a section after adding a penthouse with `documents.setCrop(ctx, view, { fit: true })`. See Showcase A-1117. |

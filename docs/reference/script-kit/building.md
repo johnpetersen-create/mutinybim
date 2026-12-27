@@ -41,6 +41,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.placeWoodTrusses`](#buildingplacewoodtrusses): Places a run of one wood truss: `at` is the first truss's left end on the middle of its thickness, `rotationDeg` the way its span runs, `height` its seat (the top of the plate) over the level. `count` trusses stand at `spacing` (default the truss's own), to the `left` or `right` of the first looking along the span.
 - [`building.woodTrussData`](#buildingwoodtrussdata): What is stored for a wood truss, by its type or a placed truss: `data` (points, chords, webs, plates, bearings, reactions, loads, supplier; millimetres, newtons, pascals), cut `members`, and `warnings`, which name any figure changed by hand on the type. `data` is a copy: change it and pass it to `building.setWoodTrussData`.
 - [`building.setWoodTrussData`](#buildingsetwoodtrussdata): Saves changed truss data to its type: every placed truss of that mark is cut again, checked as `building.woodTruss` checks it.
+- [`building.hollowMetalFrame`](#buildinghollowmetalframe): A pressed-steel (hollow metal) door frame and its leaf from one set of inputs: `wall` thickness and `hand` (from the pull side, hinges are left for `LHR` and `RH`, right for `RHR` and `LH`; the key is on the pull side for `LHR` and `RHR`, else the push side).
 - [`building.stemWall`](#buildingstemwall): A concrete stem wall along one continuous footing; returns its id.
 - [`building.stemWallRun`](#buildingstemwallrun): Stem walls around several continuous footings in order, one wall per footing; returns their ids.
 - [`building.structuralWall`](#buildingstructuralwall): A structural concrete wall (class `struct.wall`; `kind: "stem"` makes it a stem wall) not tied to a footing.
@@ -123,6 +124,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
 - [`building.matchSchedule`](#buildingmatchschedule): Joins schedule rows (a finish or door schedule read from a specification, one object per row) to rooms or spaces by number, or openings by mark, and reconciles the counts both ways: rows that name nothing in the model, rows with no mark, rooms, spaces or openings no row names, and marks repeated on rows or on elements.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses with what each sets: occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², a recirculation limit where the room must be exhausted, and `ventilationCite`, the table row to cite.
+- [`building.similarSpaces`](#buildingsimilarspaces): Ranks the model's other rooms by how like one room they are (`to`: its id or number), on the properties and weights you state in `by`: `use`, `area` (m2), `aspect` (long side over short side of the smallest rectangle around it), `ceilingHeight` (mm), `exteriorWallLength` (m, edges with no room beyond) and `doors`.
 - [`building.occupancy`](#buildingoccupancy): Each space's people beside the code table's count for its use: `density` with its citation, `tablePeople`, `designPeople`, `relation` (`table`, `equal`, `above`, `below`, or `unknown` with `unknownReason`), the recorded reason, `approval`, and `needsApproval` with `approvalClause` when fewer people than the table are designed for.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id.
 - [`building.zoneCeilingAssembly`](#buildingzoneceilingassembly): Reads an exact saved native spaces-zone and compares its rooms' authored hosted ceiling heights at their stored probe points.
@@ -1696,6 +1698,36 @@ export default defineScript({
     });
     const { data } = building.woodTrussData(ctx, t.type);
     building.setWoodTrussData(ctx, t.type, { ...data, webs: data.webs.map((w) => (w.id === "W2" ? { ...w, size: "2x6", depthMm: 139.7 } : w)) });
+  },
+});
+```
+
+</details>
+
+## building.hollowMetalFrame
+
+A pressed-steel (hollow metal) door frame and its leaf from one set of inputs: `wall` thickness and `hand` (from the pull side, hinges are left for `LHR` and `RH`, right for `RHR` and `LH`; the key is on the pull side for `LHR` and `RHR`, else the push side). The frame's depth comes from the wall, or give `depth` or `throat`; `face` and `steel` default to 50 and 1.6 mm, `leafWidth` and `leafHeight` to 915 and 2134 mm (a taller leaf gets more hinges), and `closer: false` leaves out the closer's plate, which a thin wall has no room for. Returns part types to place with `equipment.place`: `opening` (a frame and a door that swings, `open_deg` 0 to 90; its origin is mid-opening at the floor on the pull face, the wall toward +y), `apart` (the same frame in pieces) and `pieces` (each piece of steel flat, with holes, bend lines and `qty`). A cut list counts the flats you place, not the openings: `qty` is for one frame, so lay one set flat for every opening of that type. It also returns `holeWidth` and `holeHeight` for `building.wallOpening`, `wallCenter` from the pull face, `blankWidth`, `profile` (the folded section, face by face), `preps` (every hinge, strike and lock place, up from the floor and across the flat), and `notes` to check. Hinge and strike places don't move when the wall changes. The frame wraps the wall's edge on purpose, and a clash check knows it: it asks for that hole and a wall that fits the throat, and the frame's own steel must clear the wall. Refuses in words a wall too thick for the throat, a prep on a bend and a leaf that binds. Call it again with the same `id` and every one placed follows; a piece the frame no longer has is deleted with every one placed, and `notes` names them and any new piece to lay flat. Keep `part_type` and `part` in `reads.kinds`. The leaf is 45 mm thick. Sizes are typical, to check with the shop: no rating, listing or code approval is claimed.
+
+```ts
+hollowMetalFrame(ctx: ScriptContext, spec: HollowMetalFrameSpec): HollowMetalFrameInfo
+```
+
+Topics: hollow metal, hollow metal frame, hollow metal door, pressed steel frame, steel door frame, door frame, frame shop drawing, door shop drawing, throat, jamb depth, rabbet, soffit, flat blank, flat pattern, bend allowance, k-factor, brake, sheet metal, cut list, hinge prep, strike prep, hardware prep, mortise lock prep, anchor, welded frame, handing, LHR, RHR
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const frame = building.hollowMetalFrame(ctx, { mark: "HM-1", hand: "LHR", wall: units.mm(124) });
+    const wall = building.wall(ctx, { level: "L1", from: { x: units.mm(-1500), y: frame.wallCenter }, to: { x: units.mm(1500), y: frame.wallCenter }, thickness: units.mm(124), height: units.mm(2700) });
+    building.wallOpening(ctx, { wall, along: units.mm(1500), width: frame.holeWidth, height: frame.holeHeight, sill: units.mm(0) });
+    equipment.place(ctx, { level: "L1", type: frame.opening, mark: "HM-1", at: { x: units.mm(0), y: units.mm(0) } });
+    ctx.report("Cut list", frame.pieces.map((p) => p.qty + " x " + p.mark + " " + p.name));
   },
 });
 ```
@@ -4437,6 +4469,74 @@ export default defineScript({
   run(ctx) {
     const school = building.spaceUses(ctx).filter((u) => u.category === "Education");
     ctx.report("School space uses", school.map((u) => ({ id: u.id, people: u.occupantsPer1000Ft2, rp: u.outdoorAirCfmPerPerson, ra: u.outdoorAirCfmPerFt2, exhaust: u.exhaustCfmPerFt2, recirculation: u.recirculation?.maxSupplyFraction, cite: u.ventilationCite })));
+  },
+});
+```
+
+</details>
+
+## building.similarSpaces
+
+Ranks the model's other rooms by how like one room they are (`to`: its id or number), on the properties and weights you state in `by`: `use`, `area` (m2), `aspect` (long side over short side of the smallest rectangle around it), `ceilingHeight` (mm), `exteriorWallLength` (m, edges with no room beyond) and `doors`. Weights are 0 or above, at least one above 0; none ship as the right ones, and an empty `by` is refused. Each match lists every weighted property's `query` and `match` values and `close` (0 to 1, 1 the same; numbers the smaller over the larger). A property either room can't give is `missing` with its side (`query`, `match`, `both`) and reason (not drawn, no ceiling height, not bounded by walls, an edge whose wall is gone) and counts as no match. `weighted` is the order, printed: the weighted mean of the closeness figures. `extra` lists the wall types and part types it has that the query hasn't, and its open questions. Rooms the query sits inside, or that sit inside it, are in `excluded` with the reason. `limit` 1 to 50 (default 5). Needs reads: { all: true }. Saves nothing. See similar-spaces.
+
+```ts
+similarSpaces(ctx: ScriptContext, spec: SimilarSpacesSpec): SimilarSpaces
+```
+
+Topics: similar rooms, similar spaces, rooms like this one, precedent, compare rooms, room comparison, similarity, weights, missing property, wall types, space use, area, aspect ratio, ceiling height, exterior wall, doors
+
+Search phrases: find rooms like this one, which rooms are similar to this room, rank rooms by similarity
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Rooms like this one: the model's other rooms ranked by how like one room
+ * they are, on properties and weights the script states. On Showcase the
+ * query is office 219A; sheet G-965 shows the same comparison with every
+ * weight 1.
+ *
+ * Each match lists, property by property, its value beside the query's and
+ * how close it is (1 the same, 0 nothing alike). A property either room
+ * can't give is named as missing with the reason and counts as no match:
+ * only rooms made from their walls give exterior wall length and doors.
+ * `weighted` is the order, the weighted mean of the closeness figures;
+ * there is no hidden score. Each match also lists the wall types, part types
+ * and open questions it has that the query hasn't. The read saves nothing.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- similar-spaces --showcase`.
+ */
+import { building, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Showcase's office 219A; on a model without it, say so and stop.
+    if (!ctx.model.ofKind("space").some((s) => s.number === "219A")) {
+      ctx.report("Rooms like it", "This model has no room 219A to compare with. Give building.similarSpaces the id or number of one of yours.");
+      return;
+    }
+    // Weights are yours to choose: use and area count most here, the walls and doors less.
+    const like = building.similarSpaces(ctx, {
+      to: "219A",
+      by: { use: 1, area: 1, aspect: 0.5, ceilingHeight: 0.5, exteriorWallLength: 0.5, doors: 0.25 },
+      limit: 5,
+    });
+    ctx.report("Query", { room: `${like.query.number} ${like.query.name}`, ...Object.fromEntries(Object.entries(like.query.traits).map(([k, t]) => [k, t.value ?? `missing: ${t.missing}`])) });
+    ctx.report(
+      "Rooms like it",
+      like.results.map((m) => ({
+        room: `${m.number} ${m.name}`,
+        weighted: m.weighted,
+        close: Object.fromEntries(m.properties.map((p) => [p.name, p.close ?? `missing (${p.missing?.side}): ${p.missing?.reason}`])),
+        hasThatQueryHasnt: m.extra,
+      })),
+    );
+    ctx.report("Compared", { rooms: like.compared, leftOut: like.excluded });
   },
 });
 ```

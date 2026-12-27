@@ -2,6 +2,8 @@ import { z } from "zod";
 
 /** A peer that advertises this stores how a view's walkers are made (`walkProfile` past its first three fields, a guide's avatar); an older one would refuse the view. */
 export const VIEW_WALKER_FEATURE = "views:walker";
+/** An optional local camera preference, not a different body or shared pose. */
+export const VIEW_WALK_BEHIND_FEATURE = "views:walk-behind";
 
 export const WALKER_ABILITIES = ["fly", "sprint", "jump", "climb", "changeSpeed"] as const;
 export type WalkerAbility = (typeof WALKER_ABILITIES)[number];
@@ -63,6 +65,8 @@ export const walkProfileSchema = z.object({
   ladderMmPerSec: speed,
   jumpMmPerSec: speed,
   gravityMmPerSec2: z.number().finite().min(500).max(50_000).optional(),
+  /** True starts this view's walk from behind the walker, false from their eyes. Left out: the way that person last chose. */
+  startBehind: z.boolean().optional(),
   abilities: z.object({ fly: may, sprint: may, jump: may, climb: may, changeSpeed: may }).strict().optional(),
 }).strict().refine(({ bandsMm, maxStepMm = DEFAULT_WALKER_BODY.maxStepMm }) => !bandsMm || bandsMm.some((h) => h > maxStepMm), {
   message: "At least one walk probe must be above the step limit.",
@@ -70,7 +74,7 @@ export const walkProfileSchema = z.object({
 export type WalkProfile = z.infer<typeof walkProfileSchema>;
 
 /** Whether an older peer, which knows only the first three fields and wants them all, would refuse this profile. */
-export function walkProfileNeedsWalker({ eyeHeightMm, bandsMm, maxStepMm, ...more }: WalkProfile): boolean {
+export function walkProfileNeedsWalker({ eyeHeightMm, bandsMm, maxStepMm, startBehind: _startBehind, ...more }: WalkProfile): boolean {
   return eyeHeightMm === undefined || bandsMm === undefined || maxStepMm === undefined || Object.values(more).some((value) => value !== undefined);
 }
 

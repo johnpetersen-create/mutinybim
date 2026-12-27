@@ -1,7 +1,7 @@
 import { refuse, registerEditHook } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import type { BimElement, ElementId } from "../types";
-import { MATERIALS_PAINT_FEATURE } from "./painting";
+import { MATERIALS_PAINT_2_FEATURE, MATERIALS_PAINT_FEATURE } from "./painting";
 import { partBodyMaterials, partOwnMaterial } from "./part-materials";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "./project";
 import { layerMaterials } from "./record-refs";
@@ -31,6 +31,14 @@ function paintOf(entry: object): boolean {
   return typeof textures === "object" && textures !== null && "paint" in textures && textures.paint !== undefined;
 }
 
+/** The stored form of `texturesNeedPaint2`: an entry is checked by its own schema after this. */
+function paint2Of(entry: object): boolean {
+  const textures: unknown = "textures" in entry ? entry.textures : undefined;
+  if (typeof textures !== "object" || textures === null) return false;
+  const paint: unknown = "paint" in textures ? textures.paint : undefined;
+  return ("fit" in textures && textures.fit === "wrap") || ("cutout" in textures && textures.cutout !== undefined) || (typeof paint === "object" && paint !== null && ("normal" in paint || "shine" in paint));
+}
+
 const unknownMaterial = (ref: string) =>
   `"${ref}" is not a material in this model. Name a material by its id (list them with rendering.materials), or save it first as a project material (rendering.defineMaterial)`;
 
@@ -56,6 +64,9 @@ function checkProjectRecord(working: Elements, next: Extract<BimElement, { kind:
     }
     if (paintOf(entry) && !peerReads(MATERIALS_PAINT_FEATURE)) {
       refuse("invalid_value", `${id} can't be painted yet: the model server this model is open on is an older version that doesn't store paintings. Try again once the server is updated`, [next.id]);
+    }
+    if (paint2Of(entry) && !peerReads(MATERIALS_PAINT_2_FEATURE)) {
+      refuse("invalid_value", `${id} can't have normal or shine paintings or a cutout yet: the model server this model is open on is an older version that doesn't store them. Try again once the server is updated`, [next.id]);
     }
     return;
   }

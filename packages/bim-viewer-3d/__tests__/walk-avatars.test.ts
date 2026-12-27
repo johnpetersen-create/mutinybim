@@ -12,6 +12,7 @@ import { DEFAULT_GAME_WALK_CONFIG, GameWalkController } from "../src/game-walk";
 import { partTypeMeshes, partTypeSkins } from "../src/native-geometry";
 import { WalkAvatars, Wardrobe, type WardrobeHost } from "../src/walk-avatars";
 import { WalkHands } from "../src/walk-hands";
+import { madeHands } from "./made-hands";
 import { initialsOf, PersonFigure } from "../src/walk-person";
 import { WalkCourseRun } from "../src/walk-course";
 import { WalkTogether, type Walker } from "../src/walk-together";
@@ -340,6 +341,7 @@ describe("what a walker wears themselves", () => {
   });
 
   it("sees hands in the avatar's own colours, or in their own as the default person", () => {
+    madeHands();
     const mine = new WalkAvatars(host({ costume, clawed: { ...costume, behaviors: [{ kind: "avatar", hands: { hand: "#2f9157", sleeve: "#c4453a" } }] } }).from);
     expect(mine.hands()).toBeNull();
     mine.wear("clawed");

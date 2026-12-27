@@ -86,9 +86,9 @@ function entriesFromFrozenText(frozenText: string, showGroups: boolean): Keynote
   for (const raw of frozenText.split("\n")) {
     const line = raw.trim();
     if (!line) continue;
-    const match = /^(\S+)\s{2,}(.+)$/.exec(line);
-    if (match) {
-      out.push({ kind: "item", key: match[1]!, text: match[2]! });
+    const [, key, text] = /^(\S+)\s{2,}(.+)$/.exec(line) ?? [];
+    if (key !== undefined && text !== undefined) {
+      out.push({ kind: "item", key, text });
     } else if (showGroups) {
       out.push({ kind: "group", text: line });
     }
@@ -257,8 +257,7 @@ export function renderKeynotesBlockPrimitives(
     let spanStart = showColumnHeaders ? headerTopY : startY;
     let itemIndex = 0;
 
-    for (let idx = 0; idx < bandEntries.length; idx++) {
-      const entry = bandEntries[idx]!;
+    for (const [idx, entry] of bandEntries.entries()) {
       if (entry.kind === "group") {
         if (y > spanStart) colSpans.push([spanStart, y]);
         const groupSize = baseSize * 0.9;
@@ -311,8 +310,7 @@ export function renderKeynotesBlockPrimitives(
       const textStartBaselineY = wrapped.length === 1
         ? y + rowH / 2 + baseSize * 0.36
         : y + padY + baseSize;
-      for (let li = 0; li < wrapped.length; li++) {
-        const line = wrapped[li]!;
+      for (const [li, line] of wrapped.entries()) {
         if (!line) continue;
         prims.push({
           kind: "text",

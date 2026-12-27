@@ -52,6 +52,7 @@ export const materialTextureMapsSchema = z
     paint: materialPaintSchema.optional(),
     fit: z.enum(PAINT_FITS).optional(),
     faces: z.array(z.enum(CLEARANCE_FACES)).min(1).max(6).optional(),
+    cutout: z.number().finite().gt(0).max(1).optional(),
   })
   .strict();
 

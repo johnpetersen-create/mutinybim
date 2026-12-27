@@ -11,15 +11,15 @@ export function textUnderColour(prims: readonly Primitive[], end: number, colour
   const covered = new Set<Primitive>();
   const over = (fills: readonly Primitive[], from: number, to: number, at: Vec2, colour: boolean) => {
     for (let i = from; i < to; i++) {
-      const q = fills[i]!;
-      if (q.kind === "fill" && (colour ? q.color !== undefined : q.grey === 1) && pointInPolygon(at, q.points)) return true;
+      const q = fills[i];
+      if (q?.kind === "fill" && (colour ? q.color !== undefined : q.grey === 1) && pointInPolygon(at, q.points)) return true;
     }
     return false;
   };
   if (!colours.some((q) => q.kind === "fill" && q.color !== undefined)) return covered;
   for (let i = 0; i < end; i++) {
-    const t = prims[i]!;
-    if (t.kind !== "text") continue;
+    const t = prims[i];
+    if (t?.kind !== "text") continue;
     const shift = t.anchor === "start" ? 0.5 : t.anchor === "end" ? -0.5 : 0;
     const middle = { x: t.at.x + shift * paperTextWidth(t.text, t.size), y: t.vAlign === "middle" ? t.at.y : t.at.y - t.size / 2 };
     if (over(colours, 0, colours.length, middle, true) && !over(prims, i + 1, end, middle, false)) covered.add(t);
@@ -57,7 +57,11 @@ export function overlayLabelWriter(prims: Primitive[], scale: number, window: { 
     if (b) taken.add(box(b.min, b.max));
   }
   return (label: Extract<Primitive, { kind: "text" }>, outline: readonly Vec2[]) => {
-    const bounds = polygonBounds(estimatedTextBox(label))!;
+    const bounds = polygonBounds(estimatedTextBox(label));
+    if (!bounds) {
+      prims.push(label);
+      return;
+    }
     const step = label.size + 1;
     const shifts = [0, 1, -1, 2, -2, 3, -3, 4, -4];
     const move = (pt: Vec2, dy: number) => ({ x: pt.x, y: pt.y + dy });
@@ -68,7 +72,11 @@ export function overlayLabelWriter(prims: Primitive[], scale: number, window: { 
       if (taken.overlaps(box(min, max))) continue;
       if (min.x < window.min.x || min.y < window.min.y || max.x > window.max.x || max.y > window.max.y) continue;
       const at = move(label.at, dy);
-      if (!pointInPolygon(at, outline) || outline.some((p, i) => clipSegment(p, outline[(i + 1) % outline.length]!, min, max))) continue;
+      const crosses = (p: Vec2, i: number) => {
+        const next = outline[(i + 1) % outline.length];
+        return next !== undefined && clipSegment(p, next, min, max) !== null;
+      };
+      if (!pointInPolygon(at, outline) || outline.some(crosses)) continue;
       prims.push({ ...label, at });
       taken.add(box(min, max));
       return;

@@ -58,6 +58,27 @@ export class OutlineGrid<T extends { readonly outline: readonly Vec2[] }> {
     return this.cells.get(cellKey(Math.floor(p.x / this.cellSize), Math.floor(p.y / this.cellSize))) ?? [];
   }
 
+  /** Broad phase for a rectangle. Includes wide items and preserves insertion order.
+   * Bound the cell walk even when an imported drawing has very distant endpoints. */
+  nearBox(min: Vec2, max: Vec2): readonly T[] {
+    const i0 = Math.floor(min.x / this.cellSize), i1 = Math.floor(max.x / this.cellSize);
+    const j0 = Math.floor(min.y / this.cellSize), j1 = Math.floor(max.y / this.cellSize);
+    const entries = new Set(this.wide);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS || ![i0, i1, j0, j1].every(Number.isSafeInteger)) {
+      // Scan occupied buckets only. The same entry can occur in several cells.
+      for (const list of this.cells.values()) {
+        for (const entry of list) entries.add(entry);
+      }
+    } else {
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+          for (const entry of this.cells.get(cellKey(i, j)) ?? []) entries.add(entry);
+        }
+      }
+    }
+    return [...entries].sort((a, b) => a.id - b.id).map(({ item }) => item);
+  }
+
   /** Preserve surface lookup order: nearby surfaces first, then broad surfaces. */
   at(p: Vec2): T[] {
     const out: T[] = [];

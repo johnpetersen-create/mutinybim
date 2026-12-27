@@ -1026,6 +1026,8 @@ export interface EnlargedPlanCommandInput {
   readonly scale?: number;
   /** Optional head label overriding the automatic detail number. */
   readonly label?: string;
+  /** Print the enlarged view name beside the bubble (default true). */
+  readonly showLabel?: boolean;
   /** Optional callout head bubble position in model mm; defaults just outside the upper-left corner. */
   readonly head?: Vec2;
   /** Optional discipline override; defaults to the parent plan's discipline. */
@@ -1103,6 +1105,7 @@ export function enlargedPlanCommands(model: Pick<ModelState, "elements">, input:
       callout: {
         viewId: input.viewId,
         ...(input.label?.trim() ? { label: input.label.trim() } : {}),
+        ...(input.showLabel !== undefined ? { showLabel: input.showLabel } : {}),
         ...(useCustomPoly && cleanedPoly ? { boundary: cleanedPoly } : {}),
       },
     },

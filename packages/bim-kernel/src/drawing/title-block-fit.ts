@@ -161,7 +161,8 @@ export function fitTitleBlockText(text: string, spec: TitleBlockFitSpec): TitleB
   let line = "";
   let rest = 0;
   for (; rest < words.length; rest++) {
-    const word = words[rest]!;
+    const word = words[rest];
+    if (word === undefined) break;
     const next = line ? `${line} ${word}` : word;
     if (!line || width(next) <= spec.widthMm + EPS) line = next;
     else {

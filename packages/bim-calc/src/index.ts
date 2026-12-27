@@ -6,6 +6,7 @@ export * from "./units";
 export * from "./density";
 export * from "./loads/required-fixtures";
 export * from "./part-inventory";
+export { fixtureSymbolsFromLinework, type FixtureSymbol } from "./fixture-symbols";
 export * from "./registry";
 export * from "./packs/nec/pack";
 export * from "./packs/structural/editions";

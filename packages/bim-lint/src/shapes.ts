@@ -34,6 +34,7 @@ import {
   lyingConvexPieces,
   partConvexPieces,
   partHollowPrisms,
+  partJoinedPrisms,
   PartModelError,
   partGeometryReady,
   partClashCells,
@@ -57,6 +58,8 @@ import {
   type ConvexCell,
   type ConvexLoft,
   type CutBlock,
+  type HollowPrism,
+  type JoinedPrisms,
   type ModelState,
   type PartInstance,
   type PartTypeElement,
@@ -70,7 +73,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { profiledWallPieces } from "./geometry/wall-pieces";
-import { aabbOfPoints, boxConvex, growAabb, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
+import { aabbOfPoints, boxConvex, growAabb, hullConvex, lessCut, loftConvex, p3, planarHull, prismConvex, type Aabb, type Convex, type ConvexCorners, type P3 } from "./geometry/convex";
 
 type Elements = ModelState["elements"];
 
@@ -384,6 +387,39 @@ function placePrisms(prisms: readonly (readonly [readonly Vec3[], readonly Vec3[
   return prisms.map(([start, end]) => loftConvex(start.map(place), end.map(place)));
 }
 
+/** What each size of part is made of, in its own frame, kept as long as the kernel keeps the prisms it is made from. */
+const materialPieces = new WeakMap<readonly JoinedPrisms[], readonly ConvexCorners[]>();
+function lessCuts(joined: readonly JoinedPrisms[]): readonly ConvexCorners[] {
+  const known = materialPieces.get(joined);
+  if (known) return known;
+  const local = ([start, end]: HollowPrism) => loftConvex(start.map((q) => p3(...q)), end.map((q) => p3(...q)));
+  const out = joined.flatMap(({ material, cuts }) => {
+    const taken = cuts.map(local);
+    return material.flatMap((prism) => taken.reduce<ConvexCorners | null>((left, cut) => left && lessCut(left, cut), local(prism)) ?? []);
+  });
+  materialPieces.set(joined, out);
+  return out;
+}
+
+/**
+ * A placed part's material with its hollows open and its ends mitred: never less than its solid (`lessCut`), so what
+ * clears it clears the part. Null when it can't be read that closely, which proves nothing.
+ */
+export function partMaterialPieces(elements: ModelState["elements"], part: PartInstance): readonly ConvexCorners[] | null {
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type") return null;
+  const resolved = partPrimitives(type, part);
+  if ("error" in resolved) return null;
+  const z = levelElevation(elements, part.levelId) + part.offsetMm;
+  if (!type.definition.model) return partPieces(part, [...resolved.prims, ...resolved.extras], z);
+  const joined = partJoinedPrisms(type.definition, part.values);
+  const place = prismPlacement(part, z);
+  return joined && [
+    ...lessCuts(joined).map(({ points, topology }) => ({ points: points.map(({ x, y, z: up }) => place([x, y, up])), topology })),
+    ...partPieces(part, resolved.extras, z),
+  ];
+}
+
 /** Place the exact witness prisms in the model's coordinate frame. */
 export function sweepWitnessPieces(state: SweepState, part: PartInstance, baseMm: number): Convex[] {
   return placePrisms(sweepWitnessPrisms(state), part, baseMm);
@@ -391,21 +427,7 @@ export function sweepWitnessPieces(state: SweepState, part: PartInstance, baseMm
 
 /** Convex hull of plan points (counter-clockwise). */
 export function convexHull2(points: ReadonlyArray<{ readonly x: number; readonly y: number }>): Array<{ x: number; y: number }> {
-  const pts = [...points].map((q) => ({ x: q.x, y: q.y })).sort((a, b) => a.x - b.x || a.y - b.y);
-  if (pts.length < 3) return pts;
-  const cross = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower: Array<{ x: number; y: number }> = [];
-  for (const q of pts) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, q) <= 0) lower.pop();
-    lower.push(q);
-  }
-  const upper: Array<{ x: number; y: number }> = [];
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const q = pts[i]!;
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, q) <= 0) upper.pop();
-    upper.push(q);
-  }
-  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+  return planarHull(points.map(({ x, y }) => ({ x, y })));
 }
 
 /** A part's mounted feature primitives, or the reason they don't resolve. */

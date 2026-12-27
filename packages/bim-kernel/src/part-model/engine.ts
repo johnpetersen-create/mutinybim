@@ -9,7 +9,8 @@ import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPart
 import { areaRingsProblem } from "../placement/area-holes";
 import { areaConvexPieces, isConvexRing, signedPolygonArea } from "../placement/area-pieces";
 import { DEFAULT_CIRCULAR_SEGMENTS, featureMaterials, inFrame, resolvePartModel, type ResolvedBody, type ResolvedPartModel } from "./resolve";
-import { apply } from "./resolve-2";
+import { apply, boxCorners } from "./resolve-2";
+import { boundsOf } from "./resolve-common";
 import { posePreparedPartModel3, preparePartModel3 } from "./resolve-3";
 import type { DetailLevel } from "./schema";
 import { GROUND_BODY, isPartModel3, isSolidProgramModel, type AnyPartModel, type PartModel3 } from "./schema-3";
@@ -108,6 +109,47 @@ export function partMesh(def: PartTypeDefinition, values: Readonly<Record<string
   const hit = recent(posedMeshes, key);
   if (hit) return hit;
   return remember(posedMeshes, key, joinedMesh(partBodyMeshes(def, values, detail).map((b) => b.mesh)));
+}
+
+/** Where a modeled part is, in its local frame (millimetres), as far as its features say without a solid built. */
+export interface PartRoughSize {
+  /** Nothing the part draws stands outside this: its solid features' own boxes, with the voids not cut. */
+  readonly outer: TriangleMesh["bounds"];
+  /** Its top is at least `topOver` and its bottom at most `bottomUnder`: some of every feature that nothing cuts is there. Null when every body is cut. */
+  readonly sure: { readonly topOver: number; readonly bottomUnder: number } | null;
+}
+
+const roughSizes = new Map<string, PartRoughSize | null>();
+
+/**
+ * How big a modeled part is, roughly, for a question that may not need its solid: building one costs far more. Null
+ * when only the solid can say: no geometry engine, a mesh file, or a model `partMesh` would refuse.
+ */
+export function partRoughSize(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartRoughSize | null {
+  const { model } = def;
+  if (!model || !provider || meshFileBodyOf(def)) return null;
+  const key = partMeshKey(def, values, detail);
+  const hit = recent(roughSizes, key);
+  return hit !== undefined ? hit : remember(roughSizes, key, roughSizeOf(resolvePartModel(model, (d) => resolveDim(def, values, d), { detail })), ROUGH_SIZES_KEPT);
+}
+
+function roughSizeOf({ program, bodies, featureBounds, issues, unloaded }: ResolvedPartModel): PartRoughSize | null {
+  if (issues.length > 0 || unloaded?.length || featureBounds.length === 0) return null;
+  let topOver = -Infinity;
+  let bottomUnder = Infinity;
+  for (const body of bodies ?? [{ program, transform: IDENTITY_MOVE, drawnBounds: featureBounds }]) {
+    const { steps } = body.program;
+    if (steps.some((s) => s.operation !== "join")) continue;
+    // A feature this detail level leaves out has a box and no step.
+    const drawn = new Set(steps.map((s) => s.id));
+    for (const b of body.drawnBounds) {
+      if (!drawn.has(b.id)) continue;
+      const { min, max } = boundsOf(boxCorners(b).map((q) => apply(body.transform, q)));
+      topOver = Math.max(topOver, min[2]);
+      bottomUnder = Math.min(bottomUnder, max[2]);
+    }
+  }
+  return { outer: boundsOf(featureBounds.flatMap((b) => [b.min, b.max])), sure: topOver === -Infinity ? null : { topOver, bottomUnder } };
 }
 
 /** One material bucket of a modeled part's triangles in its local frame (millimetres). */
@@ -489,6 +531,8 @@ export function partConvexPieces(def: PartTypeDefinition, values: Readonly<Recor
 
 /** Posed results kept per size and joint values, so drawing a placed part again costs nothing. Small: a body's own solid lives in the provider. */
 const POSED_CAPACITY = 256;
+/** A few numbers each, so a floor of parts that are all different still fits. */
+const ROUGH_SIZES_KEPT = 8192;
 const posedMeshes = new Map<string, TriangleMesh>();
 const posedPieces = new Map<string, ConvexPieces>();
 /** A posed skin has its own copy of its vertices, up to a few megabytes, so fewer are kept. */
@@ -666,6 +710,43 @@ export function partClashPrisms(
 ): readonly HollowPrism[] | null {
   const geometry = partClashGeometry(def, values, detail);
   return geometry?.kind === "prisms" ? geometry.pieces : null;
+}
+
+/** One joined extrusion of a part as convex prisms, and what is cut out of it later, each where the part's joints now put it. */
+export interface JoinedPrisms {
+  readonly material: readonly HollowPrism[];
+  readonly cuts: readonly HollowPrism[];
+}
+const joinedPrisms = new Map<string, readonly JoinedPrisms[] | null>();
+
+/**
+ * A part's material extrusion by extrusion, so a folded section keeps its
+ * hollow, which feature boxes and mesh hulls fill. A cut that isn't a straight
+ * extrusion is left out: the solid is always inside `material`, cut or not.
+ * Null when what is joined isn't all straight extrusions.
+ */
+export function partJoinedPrisms(
+  def: PartTypeDefinition,
+  values: Readonly<Record<string, ParamValue>> = {},
+  detail: DetailLevel = "fine",
+): readonly JoinedPrisms[] | null {
+  const model = def.model;
+  if (!model || !model.features.every((f) => f.kind === "extrude" || f.kind === "mirror" || f.kind === "pattern")) return null;
+  const key = partMeshKey(def, values, detail);
+  const hit = recent(joinedPrisms, key);
+  if (hit !== undefined) return hit;
+  const bodies = isPartModel3(model) ? posedBodies(def, model, values, detail) : [{ program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
+  const out: JoinedPrisms[] = [];
+  for (const { program: { steps }, transform } of bodies) {
+    const cuts = steps.map((step) => (step.operation === "cut" ? featurePrisms({ ...step, operation: "join" }, [], transform) ?? [] : []));
+    for (const [i, step] of steps.entries()) {
+      if (step.operation !== "join") continue;
+      const material = featurePrisms(step, [], transform);
+      if (!material) return remember(joinedPrisms, key, null);
+      out.push({ material, cuts: cuts.slice(i + 1).flat() });
+    }
+  }
+  return remember(joinedPrisms, key, out.length > 0 ? out : null);
 }
 
 /** Cache the exact result or, only without a solid engine, a conservative enclosure. */

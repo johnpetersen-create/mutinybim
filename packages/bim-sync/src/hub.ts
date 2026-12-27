@@ -10,6 +10,7 @@ import {
   KINDS_ADDON_OWNED_FEATURE,
   lowerForOlderPeer,
   lowerPipeJointForOlderPeer,
+  lowerWalkBehindForOlderPeer,
   partTypeProtocolFeatures,
   PIPES_ADDON_PRODUCTS_FEATURE,
   serverOnlyCommandRefusal,
@@ -755,7 +756,7 @@ export class SyncHub {
         throw err;
       });
       const why = reply.type === "undo_history_result" ? this.unreadableHistory(conn.id, reply.changesets) : null;
-      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
+      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : this.historyFor(conn.id, reply));
       return;
     }
     if (isBranchClientMessage(msg)) {
@@ -775,7 +776,7 @@ export class SyncHub {
           : reply.type === "branch_base_result"
             ? this.unreadableRecords(conn.id, Object.values(reply.base.elements).filter((el) => el !== null)) // full-scan-ok: bounded to the ids asked for
             : null;
-      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
+      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : this.historyFor(conn.id, reply));
       return;
     }
     if (isLineageClientMessage(msg)) {
@@ -1053,9 +1054,13 @@ export class SyncHub {
     const peer = this.peers.get(connectionId);
     const readsBorders = peerHas(peer, PROTOCOL_FEATURES.documentsTitleBlockBorders);
     const unread = (def: PartTypeDefinition): string | null => (partTypeProtocolFeatures(def).some((f) => !peerHas(peer, f)) ? `This model has a part type (${def.typeName}) that this version of the app can't read. Reload the page to update the app, then open the model again` : null);
+    const readsFixedUnits = peerHas(peer, PROTOCOL_FEATURES.annotationDimensionFixedUnits);
     const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
     const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     for (const el of elements) {
+      if (!readsFixedUnits && el.kind === "drawing_item" && !el.deleted && el.dim?.style?.fixedUnits !== undefined) {
+        return "This model has a dimension that keeps its own units. Reload the page to update the app, then open the model again";
+      }
       if (!readsCount && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.showAutoCount !== undefined) {
         return "This model sets the automatic Count column on a schedule. Reload the page to update the app, then open the model again";
       }
@@ -1389,6 +1394,25 @@ export class SyncHub {
     }
   }
 
+  /** History returns whole records. Match the walk profile seen on join and live,
+   * without changing the stored history or the commands used for replay. */
+  private historyFor(connectionId: string, reply: ServerMessage): ServerMessage {
+    if (peerHas(this.peers.get(connectionId), PROTOCOL_FEATURES.viewsWalkBehind)) return reply;
+    const lower = lowerWalkBehindForOlderPeer;
+    const records = (elements: BranchBase["elements"]) => Object.fromEntries(
+      Object.entries(elements).map(([id, el]) => [id, el && lower(el)]),
+    );
+    if (reply.type === "state_at_result") return { ...reply, elements: records(reply.elements) };
+    if (reply.type === "branch_base_result") return { ...reply, base: { ...reply.base, elements: records(reply.base.elements) } };
+    if (reply.type !== "undo_history_result") return reply;
+    const changesets = reply.changesets.map((cs) => ({
+      ...cs,
+      elements: cs.elements.map(lower),
+      ...(cs.before ? { before: records(cs.before) } : {}),
+    }));
+    return { ...reply, changesets };
+  }
+
   /** Why this connection can't be sent these whole changesets (an `undo_history` answer), records and before-images both, or null. */
   private unreadableHistory(connectionId: string, changesets: readonly Changeset[]): string | null {
     for (const cs of changesets) {
@@ -1452,18 +1476,21 @@ export class SyncHub {
    * How one record is lowered for this connection, or null when it gets
    * records as stored: add-on kinds into their stored form (A9) and, for a
    * peer without `pipes:addon_products`, a pipe fitting's joint kept by end
-   * type back to its stored joint name (P10).
+   * type back to its stored joint name (P10). A page before the saved walk camera
+   * preference reads the body without startBehind; the authoritative record is untouched.
    */
   private olderPeerLowering(connectionId: string): { readonly set: PackSet; readonly lower: (el: BimElement) => BimElement } | null {
     const set = (this.modelId ? modelPackSet(this.modelId) : null) ?? activePackSet();
     const table = this.olderPeerTable(connectionId, set);
     const pipes = !peerHas(this.peers.get(connectionId), PIPES_ADDON_PRODUCTS_FEATURE);
-    if (!table && !pipes) return null;
+    const behind = !peerHas(this.peers.get(connectionId), PROTOCOL_FEATURES.viewsWalkBehind);
+    if (!table && !pipes && !behind) return null;
     return {
       set,
       lower: (el) => {
         const kinds = table ? lowerForOlderPeer(el, table) : el;
-        return pipes ? lowerPipeJointForOlderPeer(kinds) : kinds;
+        const joints = pipes ? lowerPipeJointForOlderPeer(kinds) : kinds;
+        return behind ? lowerWalkBehindForOlderPeer(joints) : joints;
       },
     };
   }

@@ -18,6 +18,11 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** A stored list's readable entries: the objects in it, and none when it isn't a list. */
+export function storedList<L extends readonly object[]>(list: L | undefined): readonly L[number][] {
+  return Array.isArray(list) ? list.filter((entry: L[number]) => isRecord(entry)) : [];
+}
+
 /** The same object, its fields read by name. Each value is unknown until checked. */
 export function storedFields(record: object): StoredFields {
   return record as StoredFields;

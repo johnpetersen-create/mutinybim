@@ -339,16 +339,18 @@ export function projectSolidFaces(solid: ElementSolid, proj: Projector): Face[] 
   const lo = proj.nearMin;
   const hi = proj.nearMax;
   const cut = Number.isFinite(hi);
-  for (let pi = 0; pi < solid.pieces.length; pi++) {
-    const piece = solid.pieces[pi]!;
+  let pi = -1;
+  for (const piece of solid.pieces) {
+    pi++;
     const n = piece.r0.length;
     if (n < 2 || piece.r1.length !== n) continue;
     const center = centroid([...piece.r0, ...piece.r1]);
     const p0 = piece.r0.map((q) => proj.project(q));
     const p1 = piece.r1.map((q) => proj.project(q));
     const world = pieceFaces(piece);
-    for (let fi = 0; fi < world.length; fi++) {
-      const wf = world[fi]!;
+    let fi = -1;
+    for (const wf of world) {
+      fi++;
       const normal = outwardNormal(wf, center);
       const toward = dot(normal, proj.toViewer);
       if (toward <= 1e-6) continue;
@@ -401,7 +403,11 @@ function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces
     const i0 = mesh.indices[3 * t] ?? 0;
     const i1 = mesh.indices[3 * t + 1] ?? 0;
     const i2 = mesh.indices[3 * t + 2] ?? 0;
-    let poly = clipPoly([projected[i0]!, projected[i1]!, projected[i2]!], lo, hi);
+    const c0 = projected[i0];
+    const c1 = projected[i1];
+    const c2 = projected[i2];
+    if (!c0 || !c1 || !c2) throw new Error("A mesh triangle is missing one of its corners.");
+    let poly = clipPoly([c0, c1, c2], lo, hi);
     if (poly.length < 3) continue;
     const area = signedArea(poly);
     if (Math.abs(area) < 1e-6) continue;

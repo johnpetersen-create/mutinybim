@@ -42,6 +42,7 @@ describe("documents enlargedPlan, callout, sectionView, elevationView, setCrop",
           scale: 24,
           id: "v-enlarged",
           calloutId: "co-enlarged",
+          showLabel: false,
         });
         const sec = documents.sectionView(ctx, {
           name: "Section A-A",
@@ -102,7 +103,10 @@ describe("documents enlargedPlan, callout, sectionView, elevationView, setCrop",
 
     const secView = m.elements["v-sec"] as ViewElement;
     expect(secView.viewType).toBe("section");
-    expect(m.elements["co-enlarged"]?.kind).toBe("drawing_item");
+    expect(m.elements["co-enlarged"]).toMatchObject({
+      kind: "drawing_item",
+      callout: { viewId: "v-enlarged", showLabel: false },
+    });
     expect(m.elements["co-sec"]?.kind).toBe("drawing_item");
   });
 

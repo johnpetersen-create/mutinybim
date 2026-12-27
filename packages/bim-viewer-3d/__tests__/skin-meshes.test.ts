@@ -296,7 +296,7 @@ describe("a worn skin", () => {
     const file = writeSkinFile({
       bones: [{ name: "Root", parent: -1, at: [0, 0, 0] }], positions: Float32Array.from([0, 0, 0, 900, 0, 0, 0, 0, 900]), normals: Float32Array.from([0, 1, 0, 0, 1, 0, 0, 1, 0]), uvs: new Float32Array(6),
       boneIndex: new Uint16Array(12), boneWeight: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), indices: Uint32Array.from([0, 1, 2]), pieces: [{ material: 0, from: 0, count: 3 }],
-      materials: [{ name: "Sail", color: "#336699", metalness: 0, roughness: 0.8, bothSides: true }], pictures: [], notes: [],
+      materials: [{ name: "Sail", color: "#336699", metalness: 0, roughness: 0.8, bothSides: true }], pictures: [], moves: [], notes: [],
     }, { title: "Sail", author: "The tests", license: "CC0-1.0" });
     if (typeof file === "string" || !plain.model || !isPartModel3(plain.model)) throw new Error("a sail on the leaves");
     const { digest } = file.info;

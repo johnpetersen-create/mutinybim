@@ -93,6 +93,8 @@ export interface DimensionStyle {
   readonly terminator: (typeof TERMINATORS)[number];
   /** Cap height of the value, paper mm. */
   readonly textSizeMm: number;
+  /** Print in `units` on a model of either system: a shop drawing in millimetres in a feet-and-inches model. Absent: units from the other system read as their pair. */
+  readonly fixedUnits?: boolean;
 }
 
 export const DEFAULT_DIMENSION_STYLE: DimensionStyle = { units: "ft_in", roundTo: 0.125, terminator: "tick", textSizeMm: 2.4 };
@@ -184,7 +186,7 @@ export const LEADER_ARROWS = ["arrow", "filled_arrow", "dot", "filled_dot", "tic
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 export const anchorRefSchema = z.object({ elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), anchor: z.enum(ANCHORS), index: z.number().int().min(0).max(49).optional() }).strict();
 export const dimensionStyleSchema = z
-  .object({ units: z.enum(DIMENSION_UNITS), roundTo: z.number().positive().max(1000), terminator: z.enum(TERMINATORS), textSizeMm: z.number().min(1.5).max(10) })
+  .object({ units: z.enum(DIMENSION_UNITS), roundTo: z.number().positive().max(1000), terminator: z.enum(TERMINATORS), textSizeMm: z.number().min(1.5).max(10), fixedUnits: z.boolean() })
   .partial()
   .strict();
 export const DIMENSION_MAX_OFFSET_MM = 200;
@@ -718,7 +720,8 @@ export function formatLength(mm: number, style: DimensionStyle): string {
       return `${fraction(Math.round(abs / 25.4 / step) * step, step)}"`;
     }
     case "mm":
-      return `${Math.round(abs / style.roundTo) * style.roundTo}`;
+      // Six places drop what the multiplication leaves behind (0.1 x 3), and no more than any step needs.
+      return String(Number((Math.round(abs / style.roundTo) * style.roundTo).toFixed(6)));
     case "m":
       return `${(Math.round(abs / style.roundTo) * style.roundTo / 1000).toFixed(3)}`;
   }
@@ -758,10 +761,12 @@ export function dimensionUnitsOf(system: UnitSystem): readonly DimensionStyle["u
  * units follows the model's (`units`): whole millimetres on a metric model,
  * feet and inches otherwise. Units the style names from the model's own
  * system win; units from the other system read as their pair, so a model
- * switched to metric prints its dimensions in metric.
+ * switched to metric prints its dimensions in metric. A style with
+ * `fixedUnits` keeps the units it names on either.
  */
 export function styleOf(spec: Pick<DimSpec, "style"> | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): DimensionStyle {
   const own = spec?.style ?? {};
+  if (own.fixedUnits && own.units !== undefined) return { ...DEFAULT_DIMENSION_STYLE, ...dimensionUnitStyle(own.units), ...own };
   const base = units === "metric" && own.units === undefined ? METRIC_DIMENSION_STYLE : DEFAULT_DIMENSION_STYLE;
   const pair = own.units === undefined ? undefined : DIMENSION_UNIT_PAIR[units][own.units];
   return pair ? { ...base, ...own, ...dimensionUnitStyle(pair) } : { ...base, ...own };

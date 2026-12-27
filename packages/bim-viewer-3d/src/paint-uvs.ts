@@ -11,7 +11,7 @@
  * shared by two sides needs one on each. Grows with the triangles, once per
  * shape and way of laying it.
  */
-import type { DrawnSurface, MaterialTextureMaps } from "@permitzip/bim-kernel";
+import { laidWhole, type DrawnSurface, type MaterialTextureMaps } from "@permitzip/bim-kernel";
 
 /** Triangles in the object's own frame, millimetres. */
 export type PaintSurface = DrawnSurface;
@@ -48,7 +48,7 @@ function vOf(face: number, x: number, z: number): number {
 }
 
 function layPiece({ positions: p, indices, unrolled }: PaintSurface, laying: Laying, out: Float32Array, at: number): void {
-  const own = unrolled && !(laying.fit === "once" && laying.faces) ? unrolled[laying.fit === "once" ? "whole" : "real"] : undefined;
+  const own = unrolled && !(laying.fit === "once" && laying.faces) ? unrolled[laidWhole(laying.fit) ? "whole" : "real"] : undefined;
   if (own) {
     indices.forEach((v, i) => {
       out[at + i * 2] = own[v * 2] ?? 0;
@@ -60,7 +60,7 @@ function layPiece({ positions: p, indices, unrolled }: PaintSurface, laying: Lay
   const faces = new Uint8Array(triangles);
   const lo = new Float64Array(12).fill(Infinity);
   const hi = new Float64Array(12).fill(-Infinity);
-  const once = laying.fit === "once";
+  const once = laidWhole(laying.fit);
   for (let t = 0; t < triangles; t++) {
     const a = (indices[t * 3] ?? 0) * 3, b = (indices[t * 3 + 1] ?? 0) * 3, c = (indices[t * 3 + 2] ?? 0) * 3;
     const ax = p[a] ?? 0, ay = p[a + 1] ?? 0, az = p[a + 2] ?? 0;
@@ -110,7 +110,7 @@ export function paintUVs(pieces: readonly PaintSurface[], laying: Laying): Float
 /** Which way of laying a painting this is, as text: shapes laid alike share buffers. */
 export function layingKey(textures: MaterialTextureMaps | undefined): string {
   if (!textures?.paint) return "";
-  return textures.fit === "once" ? `once:${textures.faces ? [...textures.faces].sort().join() : "all"}` : "repeat";
+  return laidWhole(textures.fit) ? `once:${textures.faces ? [...textures.faces].sort().join() : "all"}` : "repeat";
 }
 
 const laid = new WeakMap<Float32Array, Map<string, Float32Array>>();

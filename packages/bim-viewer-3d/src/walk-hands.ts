@@ -433,7 +433,7 @@ export class WalkHands {
    * `offscreen` is for a view drawn by way of a buffer, which needs another.
    */
   warm(renderer: THREE.WebGLRenderer, camera: THREE.Camera, offscreen: boolean, done: () => void): void {
-    if (this.warmed) return;
+    if (this.warmed || !this.body.fill()) return;
     this.warmed = true;
     this.body.warm(renderer, camera, this.scene, offscreen, done);
   }

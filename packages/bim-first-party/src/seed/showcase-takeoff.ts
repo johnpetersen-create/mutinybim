@@ -35,6 +35,7 @@ import { EXCLUDE_CHASE_GAME } from "./showcase-chase-game";
 import { EXCLUDE_FINDING_GAME } from "./showcase-finding-game";
 import { EXCLUDE_WALK_GAME } from "./showcase-walk-game";
 import { DOOR_HARDWARE_GROUP } from "./showcase-door-hardware";
+import { HOLLOW_METAL_GROUP, HOLLOW_METAL_HOLE_GROUP } from "./showcase-hollow-metal";
 import { POWERED_ROOM_GROUP } from "./showcase-powered-room";
 import { PLUG_CHECK_GROUP } from "./showcase-plug-check";
 import { CEILING_CLEARANCE_GROUP } from "./showcase-ceiling-clearance";
@@ -114,6 +115,8 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     CARRY_GROUP,
     DIGGER_GROUP,
     SERVICE_GROUP,
+    HOLLOW_METAL_GROUP,
+    HOLLOW_METAL_HOLE_GROUP,
   ],
 } as const;
 

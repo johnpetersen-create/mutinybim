@@ -432,6 +432,12 @@ export class DrivenPart {
     return TO.set(0, this.outline.max.y, 0).applyMatrix4(this.here).y;
   }
 
+  /** Corner to corner across the floor. */
+  sizeM(): number {
+    const { min, max } = this.outline;
+    return Math.hypot(max.x - min.x, max.z - min.z);
+  }
+
   /** The way the driver's seat faces, as a camera's yaw. */
   yaw(): number {
     const [x = 0, , z = 0] = this.here.elements;

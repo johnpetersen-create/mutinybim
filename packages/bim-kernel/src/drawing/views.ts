@@ -3485,10 +3485,12 @@ function drawView3dAnnotations(p: Painter, model: ModelState, view: ViewElement,
 /**
  * The elements a plan draws, for its placed tags: a tag on an element the plan doesn't draw (another discipline's run
  * left out, a category the view hides, a member outside its view range, work on a level it doesn't reach) is not drawn
- * either, the way an element's own labels leave with it. Elements are drawn or not by `visibleViewLevelElements`.
+ * either, the way an element's own labels leave with it. Elements are drawn or not by `visibleViewLevelElements`, which
+ * is asked about the tagged ones only: it shapes a part to learn its height, and a level can hold thousands of others.
  */
-function tagHostsDrawn(model: ModelState, view: ViewElement): ReadonlySet<string> {
-  return new Set(visibleViewLevelElements(model, view).map((e) => e.id));
+function tagHostsDrawn(model: ModelState, view: ViewElement, items: readonly DrawingItem[]): ReadonlySet<string> {
+  const tagged = new Set(items.flatMap((item) => (item.shape === "tag" && item.tag ? [item.tag.elementId] : [])));
+  return new Set(tagged.size > 0 ? visibleViewLevelElements(model, view, tagged).map((e) => e.id) : []);
 }
 
 /** Explicit annotation uses its own margin at the plan's scale, independent of the host's footprint. */
@@ -3932,7 +3934,7 @@ function drawViewBody(
   // Plans, sections and elevations carry their own notes, dimensions and tags, drawn over the model at paper size.
   if (view.viewType === "floor_plan" || view.viewType === "ceiling_plan" || view.viewType === "section" || view.viewType === "elevation") {
     const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
-    if (items.length > 0) drawItemsInModel(p, items, model, view, view.viewType === "floor_plan" || view.viewType === "ceiling_plan" ? tagHostsDrawn(model, view) : null);
+    if (items.length > 0) drawItemsInModel(p, items, model, view, view.viewType === "floor_plan" || view.viewType === "ceiling_plan" ? tagHostsDrawn(model, view, items) : null);
   }
   if (clipId && clipRegions && clipRegion) {
     let needsClip = Boolean(clipRegion.polygon);

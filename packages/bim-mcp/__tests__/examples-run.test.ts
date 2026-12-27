@@ -2527,6 +2527,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(trusses("Example truss schedule")).toEqual([9, 1]);
   }, 120_000);
 
+  it("hollow-metal-opening: one change to the wall moves the placed door, the frame apart and every flat blank", async () => {
+    const { report, model } = await run("hollow-metal-opening");
+    expect(report?.find((r) => r.label.startsWith("One change"))?.value).toEqual({
+      before: { depth: 154, throat: 128, blank: 295.75, hole: "991 x 2182" }, after: { depth: 220, throat: 194, blank: 361.75, hole: "991 x 2182" },
+    });
+    expect(ofKind(model, "part")).toHaveLength(28);
+    expect(ofKind(model, "opening")).toHaveLength(1);
+  }, 120_000);
+
   it.each(["steel frame parts clash with the wall they stand in", "mark a part as structure"])("%s finds equipment.setClass or its example", (query) => {
     expect(searchReference(query, 5).map(hit => hit.name).some((name) => name === "equipment.setClass" || name === "structural-frame-parts")).toBe(true);
   });
@@ -3089,6 +3098,31 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
       matched: [{ row: 1, room: "101", floor: "Sealed concrete" }, { row: 2, room: "102", floor: "Resilient sheet" }, { row: 3, room: "103", floor: "Carpet tile" }],
       unmatchedRows: [{ row: 4, mark: "105", reason: "no_element" }], unscheduled: [],
     } }]);
+  }, 120_000);
+
+  it("fixture-symbols: the sheet's sink is placed as a sink and exports as IfcSanitaryTerminal SINK; the lockers stay furniture", async () => {
+    const { model: m, report } = await run("fixture-symbols");
+    const parts = ofKind(m, "part");
+    expect(parts.map((p) => field<string>(p, "mark")).sort()).toEqual(["FD-1", "LAV-1", "SH-1", "SK-1", "WC-1"]);
+    expect(report).toEqual([{ label: "Fixture symbols read", value: {
+      fixtures: expect.any(Array),
+      sinks: [{ bowls: 2, evidence: "2 drain circles inside the outline" }],
+      lockerBanks: [{ leaves: 6, evidence: "6 equal leaves between 5 full-depth lines, and no drain" }],
+      notes: [],
+    } }]);
+    const { text } = exportIfc({ model: m, project: { id: "fixture-symbols", name: "Fixture symbols", number: "001" }, timeStamp: "2026-01-01T00:00:00Z" });
+    const file = readStep(text);
+    expect(danglingReferences(file)).toEqual([]);
+    const counts = entityCounts(file);
+    expect(counts.IFCSANITARYTERMINAL).toBe(4);
+    expect(counts.IFCWASTETERMINAL).toBe(1);
+    expect(counts.IFCFURNITURE ?? 0).toBe(0);
+    const terminals = [...file.entities.values()].filter((e) => ["IFCSANITARYTERMINAL", "IFCWASTETERMINAL"].includes(e.type));
+    expect(terminals.map((t) => t.args.at(-1))).toEqual(expect.arrayContaining(
+      ["SINK", "SHOWER", "WASHHANDBASIN", "TOILETPAN", "FLOORTRAP"].map((value) => ({ kind: "enum", value })),
+    ));
+    const group = [...file.entities.values()].find((e) => e.type === "IFCRELASSIGNSTOGROUP");
+    expect(group?.args[4]).toEqual(expect.objectContaining({ items: expect.arrayContaining(terminals.map((t) => ({ kind: "ref", id: t.id }))) }));
   }, 120_000);
 
   it("plumbing-plan-tags: four fixture tags on a linked plan become four placed fixtures with their marks", async () => {
@@ -3865,6 +3899,29 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(exported).toBeUndefined();
     expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/no saved survey basis/);
   }, 120_000);
+
+  it("similar-spaces ranks Showcase's rooms like 219A, explains each property and names what a room can't give", async () => {
+    const { report, model } = await runExample(KIT_EXAMPLE_SOURCES["similar-spaces"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(model.revision).toBe(freshShowcase().revision);
+    const query = report?.find((r) => r.label === "Query")?.value as Record<string, unknown>;
+    expect(query).toMatchObject({ room: "219A OPS OFFICE & BREAK", use: "office_space", doors: 1 });
+    const rows = report?.find((r) => r.label === "Rooms like it")?.value as { room: string; weighted: number; close: Record<string, number | string> }[];
+    expect(rows).toHaveLength(5);
+    expect(rows[0]?.room).toBe("219B OPS OFFICE & BREAK");
+    expect(rows.map((r) => r.weighted)).toEqual([...rows.map((r) => r.weighted)].sort((a, b) => b - a));
+    expect(String(rows[1]?.close.doors)).toMatch(/^missing \(match\): not bounded by walls/);
+    expect(report?.find((r) => r.label === "Compared")?.value).toMatchObject({ leftOut: [{ spaceId: "sp-219", reason: "the query sits inside it" }] });
+  }, 120_000);
+
+  it("similar-spaces refuses a partial read, an empty or omitted weight list and an unknown room, in words", async () => {
+    const script = (reads: string, call: string) => `import { building, defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: ${reads}, parameters: {}, run(ctx) { ctx.report("r", building.similarSpaces(ctx, ${call})); } });`;
+    await expect(runExample(script(`{ kinds: ["space"] }`, `{ to: "219A", by: { use: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/needs the whole model: set reads: \{ all: true \}/);
+    await expect(runExample(script("{ all: true }", `{ to: "219A", by: {} }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/at least one weight above 0/);
+    await expect(runExample(script("{ all: true }", `{ to: "219A" }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/Give the weights/);
+    await expect(runExample(script("{ all: true }", `{ to: "999Z", by: { use: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/there is no space .{0,4}999Z/);
+    await expect(runExample(script("{ all: true }", `{ to: "219A", by: { use: 1 }, weights: { use: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/weights/);
+  }, 240_000);
 
   it("schedule-footer-notes: sets, patches, and removes list schedule footer notes in one undo step (#1334)", async () => {
     const { model: m, report, label } = await run("schedule-footer-notes");

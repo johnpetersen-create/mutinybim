@@ -31,7 +31,7 @@ const EACH = 4;
 const FULL = 65_535;
 
 /** Everyone who wears one draws it again, so it is far less than a still body may be. */
-export const SKIN_FILE_LIMITS = { vertices: 120_000, triangles: 80_000, bones: 256, materials: 32, pictures: 4, headBytes: 200_000, extentMm: 300_000 } as const;
+export const SKIN_FILE_LIMITS = { /** What a store keeps of any one file. */ bytes: 15_600_016, vertices: 120_000, triangles: 80_000, bones: 256, materials: 32, pictures: 16, moves: 12, poses: 16, headBytes: 200_000, extentMm: 300_000 } as const;
 
 const at = z.number().int().min(0);
 const text = (most: number) => z.string().trim().min(1).max(most);
@@ -64,8 +64,29 @@ const materialSchema = z.object({
   bothSides: z.boolean(),
   /** The picture its colors are in, by its place in `pictures`. */
   picture: at.optional(),
+  /** The picture of which way its surface faces, and how strongly (0 to 4). */
+  normal: at.optional(),
+  normalScale: z.number().min(0).max(4).optional(),
+  /** The picture of what shines: green is roughness and blue is metal. */
+  shine: at.optional(),
+  /** Not there where its colors cover less than this. */
+  cutout: z.number().gt(0).max(1).optional(),
+  opacity: z.number().gt(0).max(1).optional(),
 });
 export type SkinFileMaterial = z.infer<typeof materialSchema>;
+const moveSchema = z.object({
+  name: text(80),
+  seconds: z.number().positive(),
+  /** For each position, the axis times the degrees about it, beside the bone it hangs from: x forward, y left, z up. */
+  turns: z.array(z.object({ bone: at, by: z.array(z.number()).length(SKIN_FILE_LIMITS.poses * 3) })).max(SKIN_FILE_LIMITS.bones),
+  /** The bone the rest hangs from, and how far from its place it is at each position. */
+  center: at,
+  shift: z.array(z.number()).length(SKIN_FILE_LIMITS.poses * 3),
+  travelMm: z.number().min(0),
+});
+/** One of a file's own movements, as the positions its bones go through. */
+export type SkinFileMove = z.infer<typeof moveSchema>;
+const movesSchema = z.array(moveSchema).max(SKIN_FILE_LIMITS.moves).optional();
 const pictureSchema = z.object({ digest: z.string(), type: z.enum(["image/png", "image/jpeg"]), width: at, height: at });
 export type SkinFilePicture = z.infer<typeof pictureSchema>;
 
@@ -78,6 +99,7 @@ const headSchema = z.object({
   pieces: z.array(at),
   /** How long each picture is. */
   pictures: z.array(at).max(SKIN_FILE_LIMITS.pictures),
+  moves: movesSchema,
   source: skinFileSourceSchema,
 });
 
@@ -93,6 +115,7 @@ export const skinFileInfoSchema = z.object({
   bones: bonesSchema,
   materials: materialsSchema,
   pictures: z.array(pictureSchema).max(SKIN_FILE_LIMITS.pictures),
+  moves: movesSchema,
   source: skinFileSourceSchema,
 });
 export type SkinFileInfo = z.infer<typeof skinFileInfoSchema>;
@@ -137,6 +160,7 @@ export function writeSkinFile(rig: RiggedBody, source: SkinFileSource): SkinFile
     }),
     pieces: rig.pieces.map((p) => p.count / 3),
     pictures: rig.pictures.map((p) => p.bytes.length),
+    ...(rig.moves.length > 0 ? { moves: rig.moves.map((m) => ({ ...m, turns: m.turns.map(({ bone, by }) => ({ bone, by: [...by] })), shift: [...m.shift] })) } : {}),
     source,
   };
   const json = new TextEncoder().encode(JSON.stringify(head));
@@ -178,6 +202,7 @@ function headOf(bytes: Uint8Array): z.infer<typeof headSchema> | string {
 /** One read back from its bytes, which are already known to match `digest`, or why it can't be used. Every number is checked: it is data from outside. */
 export function readSkinFile(digest: string, bytes: Uint8Array): SkinFile | string {
   if (!isSkinFile(bytes)) return "it isn't a surface file (MBSKIN01)";
+  if (bytes.length > SKIN_FILE_LIMITS.bytes) return `it comes to ${Math.ceil(bytes.length / 1e6)} MB with its pictures; at most ${Math.floor(SKIN_FILE_LIMITS.bytes / 1e6)}. Save its pictures as JPEG, or make them smaller`;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const [vertices, triangles, headBytes] = [view.getUint32(8, true), view.getUint32(12, true), view.getUint32(16, true)];
   const { vertices: mostVertices, triangles: mostTriangles, headBytes: mostHead, extentMm } = SKIN_FILE_LIMITS;
@@ -191,7 +216,7 @@ export function readSkinFile(digest: string, bytes: Uint8Array): SkinFile | stri
   if (bytes.length !== HEADER_BYTES + headBytes + vertices * POINT_BYTES + triangles * 12 + pictureBytes) return "its length doesn't match the counts in it";
   if (bones.some((b, i) => b.parent >= i)) return "a bone hangs from one listed after it";
   if (head.pieces.length !== materials.length || head.pieces.reduce((sum, n) => sum + n, 0) !== triangles) return "its triangles don't all have a material";
-  if (materials.some((m) => m.picture !== undefined && m.picture >= head.pictures.length)) return "a material names a picture it doesn't have";
+  if (materials.some((m) => [m.picture, m.normal, m.shine].some((p) => p !== undefined && p >= head.pictures.length))) return "a material names a picture it doesn't have";
 
   let from = HEADER_BYTES + headBytes;
   const floats = (count: number): Float32Array | null => {
@@ -235,7 +260,7 @@ export function readSkinFile(digest: string, bytes: Uint8Array): SkinFile | stri
   let start = 0;
   const pieces = head.pieces.map((count, material) => ({ material, from: start, count: (start += count * 3, count * 3) }));
   return {
-    info: { digest, format: SKIN_FILE_FORMAT, bytes: bytes.length, vertices, triangles, unit: "mm", bounds: { min, max }, bones, materials, pictures: infos, source },
+    info: { digest, format: SKIN_FILE_FORMAT, bytes: bytes.length, vertices, triangles, unit: "mm", bounds: { min, max }, bones, materials, pictures: infos, ...(head.moves ? { moves: head.moves } : {}), source },
     bytes, positions, normals, uvs, boneIndex, boneWeight, indices, pieces, pictures,
   };
 }

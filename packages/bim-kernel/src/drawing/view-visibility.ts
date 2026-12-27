@@ -14,7 +14,7 @@ import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across
 import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
 import { componentBaseMm, componentHeightMm, keepsOwnHeight } from "../elements/component-box";
-import { elementSolid, kindHasBody, type ElementSolid } from "./solids";
+import { elementSolid, kindHasBody, roughPartHeights, type ElementSolid } from "./solids";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { viewDrawsBox } from "../layout/view-graphics-point";
 
@@ -249,7 +249,7 @@ export function standsAboveCut(model: ModelState, view: Pick<ViewElement, "viewT
   const cut = planCutHeightMm(view);
   const planeMm = viewFloor(model, view) + (ceiling ? Math.min(cut, DEFAULT_CUT_HEIGHT_MM) : cut);
   return (el) => {
-    const z = cachedHeightRange(model, el, ownFloor(model, el, 0)) ?? cachedMemberHeightRange(model, el);
+    const z = heightRangeAgainst(model, el, ownFloor(model, el, 0), null, planeMm + REACH_EPS_MM) ?? cachedMemberHeightRange(model, el);
     return z !== null && z[0] > planeMm + REACH_EPS_MM;
   };
 }
@@ -276,7 +276,7 @@ export function planHeightRangeExcludes(model: ModelState, view: Pick<ViewElemen
   if (range.lowMm === null && range.highMm === null) return null;
   const drawsBox = viewDrawsBox(view.props);
   return (el) => {
-    const z = cachedHeightRange(model, el, floor) ?? cachedMemberHeightRange(model, el) ?? (drawsBox(el) ? standingBoxRange(model, el) : null);
+    const z = heightRangeAgainst(model, el, floor, range.lowMm, range.highMm) ?? cachedMemberHeightRange(model, el) ?? (drawsBox(el) ? standingBoxRange(model, el) : null);
     return z !== null && ((range.lowMm !== null && z[1] < range.lowMm) || (range.highMm !== null && z[0] > range.highMm));
   };
 }
@@ -369,6 +369,24 @@ function cachedHeightRange(model: ModelState, el: BimElement, floorMm: number): 
 }
 
 /**
+ * An element's heights for one question only: whether its top is over `lowMm`, and its bottom under `highMm` (null:
+ * not asked). A level can hold thousands of modeled parts, and building every solid just to learn which side of a
+ * plane it stands on is most of what a plan costs to draw. So a part's rough heights answer wherever they settle both,
+ * and only a part they don't settle is built. Any other element is always measured.
+ */
+function heightRangeAgainst(model: ModelState, el: BimElement, floorMm: number, lowMm: number | null, highMm: number | null): readonly [number, number] | null {
+  const rough = roughPartHeights(model, el);
+  if (rough) {
+    const { bottomMm, topMm, topOverMm, bottomUnderMm } = rough;
+    // Padding proves exclusion only. Thin or nearly cut-away parts may end inside
+    // that margin, so use the guaranteed extents for inclusion or measure them.
+    if ((lowMm !== null && topMm < lowMm) || (highMm !== null && bottomMm > highMm)) return [bottomMm, topMm];
+    if ((lowMm === null || topOverMm > lowMm) && (highMm === null || bottomUnderMm < highMm)) return [bottomMm, topMm];
+  }
+  return cachedHeightRange(model, el, floorMm);
+}
+
+/**
  * A framing or foundation member's heights from its class body, measured from its own level's floor; null for any other
  * element or one with no body. Only the plan's own range test reads it: work on other levels still reaches into a plan
  * by `otherLevelReach`, as it always has.
@@ -443,7 +461,7 @@ export function otherLevelReach(model: ModelState, view: Pick<ViewElement, "view
   const addIfReached = (el: BimElement) => {
     const floorMm = floors.get(partitionOf(el).level);
     if (floorMm === undefined) return;
-    const z = cachedHeightRange(model, el, floorMm);
+    const z = heightRangeAgainst(model, el, floorMm, reach.lowMm + REACH_EPS_MM, reach.highMm - REACH_EPS_MM);
     if (z !== null && z[1] > reach.lowMm + REACH_EPS_MM && z[0] < reach.highMm - REACH_EPS_MM) out.push({ el, floorMm });
   };
   if (selected) {

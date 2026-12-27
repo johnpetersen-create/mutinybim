@@ -41,8 +41,8 @@ export type GltfNode = z.infer<typeof nodeSchema>;
 const textureRefSchema = z.object({ index: at, texCoord: at.optional() });
 const materialSchema = z.object({
   name: z.string().optional(),
-  pbrMetallicRoughness: z.object({ baseColorFactor: numbers(4).optional(), baseColorTexture: textureRefSchema.optional(), metallicFactor: z.number().optional(), roughnessFactor: z.number().optional(), metallicRoughnessTexture: z.unknown().optional() }).optional(),
-  normalTexture: z.unknown().optional(), alphaMode: z.string().optional(), doubleSided: z.boolean().optional(),
+  pbrMetallicRoughness: z.object({ baseColorFactor: numbers(4).optional(), baseColorTexture: textureRefSchema.optional(), metallicFactor: z.number().optional(), roughnessFactor: z.number().optional(), metallicRoughnessTexture: textureRefSchema.optional() }).optional(),
+  normalTexture: textureRefSchema.extend({ scale: z.number().optional() }).optional(), alphaMode: z.string().optional(), alphaCutoff: z.number().optional(), doubleSided: z.boolean().optional(),
 });
 /** What is read of a file's own description. Anything else in it is dropped here. */
 const docSchema = z.object({
@@ -57,7 +57,11 @@ const docSchema = z.object({
   materials: list(materialSchema).optional(),
   textures: list(z.object({ source: at.optional() })).optional(),
   images: list(z.object({ uri: z.string().optional(), bufferView: at.optional() })).optional(),
-  animations: list(z.unknown()).optional(),
+  animations: list(z.object({
+    name: z.string().optional(),
+    channels: list(z.object({ sampler: at, target: z.object({ node: at.optional(), path: z.string() }) })),
+    samplers: list(z.object({ input: at, output: at, interpolation: z.string().optional() })),
+  })).optional(),
   cameras: list(z.unknown()).optional(),
   scenes: list(z.object({ nodes: list(at).optional() })).optional(),
   scene: at.optional(),

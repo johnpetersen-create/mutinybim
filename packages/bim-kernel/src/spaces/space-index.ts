@@ -427,19 +427,30 @@ export function openBoundedSpaces(elements: Elements): Space[] {
  * specific answer.
  */
 export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space | null {
+  let best: SpaceEntry | null = null;
+  for (const e of containingSpaces(elements, levelId, point, accept)) {
+    if (!best || (e.areaM2 ?? Infinity) < (best.areaM2 ?? Infinity)) best = e;
+  }
+  return best ? best.space : null;
+}
+
+/** Every containing room, including overlapping and nested spaces. */
+export function spacesAtPoint(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space[] {
+  return Array.from(containingSpaces(elements, levelId, point, accept), (e) => e.space);
+}
+
+function* containingSpaces(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Generator<SpaceEntry> {
   const state = indexFor(elements);
   const g = state.grids.get(levelId);
-  if (!g) return null;
+  if (!g) return;
   const cell = g.cells.get(cellKey(Math.floor(point.x / SPACE_GRID_MM), Math.floor(point.y / SPACE_GRID_MM)));
-  let best: SpaceEntry | null = null;
   for (const id of [...(cell ?? []), ...g.wide]) {
     const e = state.spaces.get(id);
     if (!e?.box || !inBox(point, e.box)) continue;
     if (accept && !accept(e.space)) continue;
     if (!e.outlines.some((o) => containsPoint(o, point))) continue;
-    if (!best || (e.areaM2 ?? Infinity) < (best.areaM2 ?? Infinity)) best = e;
+    yield e;
   }
-  return best ? best.space : null;
 }
 
 /** Where an element is, for `spaceOf`: a level and a plan point, or the space it names. */

@@ -58,6 +58,23 @@ it.each([
   expect(dimensionLabels(m, null, { ...item, dim: edited })).toEqual([printed])
 })
 
+it('shows the units a dimension keeps, and goes back to the model\'s when one of those is picked', async () => {
+  const m = model('imperial')
+  const dim: DimSpec = { kind: 'linear', direction: 'horizontal', offsetMm: 3, style: { units: 'mm', roundTo: 0.01, fixedUnits: true } }
+  const item: DrawingItem = {
+    kind: 'drawing_item', shape: 'dimension', id: asElementId('dim'), ownerId: asElementId('view'), version: 1, authoredRev: {},
+    points: [{ x: 0, y: 0 }, { x: 457.2, y: 0 }], dim,
+  }
+  const save = jest.fn<void, [DimSpec]>()
+  show(<AnnotationProperties item={item} model={m} view={null} canEdit blockedReason="" onDim={save} onTag={jest.fn()} onDelete={jest.fn()} />)
+  expect(screen.getByLabelText('Units')).toHaveTextContent('Millimetres')
+  await choose('Units', /Inches/, 4)
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+  const edited = save.mock.calls[0]![0]
+  expect(edited.style).toEqual({ units: 'in', roundTo: 0.125 })
+  expect(dimensionLabels(m, null, { ...item, dim: edited })).toEqual(['18"'])
+})
+
 it('shows a saved feet tag in metres until the user explicitly chooses millimetres', async () => {
   const result = executeCommand(model('metric'), { type: 'create_tag_style', styleId: 'tst-length', name: 'Length', lines: ['{length}'], units: 'ft' })
   if (!result.ok) throw new Error(result.error.message)

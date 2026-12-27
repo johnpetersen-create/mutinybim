@@ -219,6 +219,28 @@ export interface RigMaterial {
   readonly bothSides: boolean;
   /** The picture its colors are in, by its place in the list. */
   readonly picture?: number;
+  /** The picture of which way its surface faces, green up, and how strongly. */
+  readonly normal?: number;
+  readonly normalScale?: number;
+  /** The picture of what shines: green times `roughness`, blue times `metalness`. */
+  readonly shine?: number;
+  /** Not there where its picture is clearer than this, such as between hairs. */
+  readonly cutout?: number;
+  /** Seen through all over, such as a visor: less than 1. */
+  readonly opacity?: number;
+}
+
+/** One movement. Its axes are the part's: x forward, y left, z up. */
+export interface RigMove {
+  readonly name: string;
+  readonly seconds: number;
+  /** Only the bones that turn beside the one they hang from: for each position, the axis times the degrees about it. */
+  readonly turns: readonly { readonly bone: number; readonly by: readonly number[] }[];
+  /** The bone the rest hangs from, and how far it is from its place at each position, millimetres. What the whole figure covers is left out. */
+  readonly center: number;
+  readonly shift: readonly number[];
+  /** The ground covered in one time round, millimetres; 0 when it stays. */
+  readonly travelMm: number;
 }
 
 export interface RiggedBody {
@@ -235,6 +257,7 @@ export interface RiggedBody {
   readonly pieces: readonly { readonly material: number; readonly from: number; readonly count: number }[];
   readonly materials: readonly RigMaterial[];
   readonly pictures: readonly RigPicture[];
+  readonly moves: readonly RigMove[];
   /** What the file held that didn't come in, in words. */
   readonly notes: readonly string[];
 }

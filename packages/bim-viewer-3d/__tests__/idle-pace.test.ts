@@ -102,13 +102,14 @@ test("whatever changes the picture is drawn in the next frame, and every frame f
 });
 
 test("a walk rests while nothing in it moves, and draws the frame anything does", () => {
-  const moves = { company: false, walker: false, part: false, hands: false, avatar: false, mark: false };
+  const moves = { company: false, walker: false, part: false, hands: false, behind: false, avatar: false, mark: false };
   const step = jest.fn(() => moves.part);
   const { run, pace } = idleViewer({
     gameWalkOn: true,
     company: { step: () => moves.company },
     gameWalk: { step: () => moves.walker },
-    walkPlay: { step },
+    walkPlay: { step, riding: () => null },
+    behind: { step: () => moves.behind, place: noop, restore: noop, shown: () => false },
     walkEffects: { reading: false },
     walkUse: { step: () => moves.hands, warm: noop, show: noop },
     avatars: { step: () => moves.avatar, group: {} },
@@ -119,7 +120,7 @@ test("a walk rests while nothing in it moves, and draws the frame anything does"
   expect(run(10_000).drawn).toBeLessThanOrEqual(40);
   // Resting is the picture's alone: the parts still step in every frame.
   expect(step).toHaveBeenCalledTimes(600);
-  for (const what of ["company", "walker", "part", "hands", "avatar", "mark"] as const) {
+  for (const what of ["company", "walker", "part", "hands", "behind", "avatar", "mark"] as const) {
     run(5_000);
     while (run(FRAME).drawn === 0);
     expect([what, run(FRAME).drawn]).toEqual([what, 0]);
@@ -127,6 +128,56 @@ test("a walk rests while nothing in it moves, and draws the frame anything does"
     expect([what, run(6_000)]).toEqual([what, { drawn: 360, frames: 360 }]);
     moves[what] = false;
   }
+  pace.dispose();
+});
+
+test("marks are laid out for the camera the frame is drawn from, not the eyes in front of it", () => {
+  const seenFrom: number[] = [];
+  const { run, pace } = idleViewer({
+    gameWalkOn: true,
+    perspective: new THREE.PerspectiveCamera(),
+    company: { step: noop }, gameWalk: { step: noop }, walkEffects: { reading: false }, avatars: { step: noop, group: {} },
+    walkPlay: { step: noop, riding: () => null },
+    behind: {
+      step: noop, shown: () => true,
+      place: (camera: THREE.Camera) => { camera.position.z += 4; },
+      restore: (camera: THREE.Camera) => { camera.position.z -= 4; },
+    },
+    marks: { step: (camera: THREE.Camera) => { seenFrom.push(camera.position.z); }, group: {} },
+  });
+  run(3 * FRAME);
+  expect(seenFrom).toEqual([4, 4, 4]);
+  pace.dispose();
+});
+
+test("the rear camera hides a peer at the lens while sharing the position of the walker", () => {
+  const perspective = new THREE.PerspectiveCamera();
+  perspective.position.y = 1.65;
+  const publish = jest.fn();
+  const together = new WalkTogether(new THREE.Scene(), publish, jest.fn());
+  const pose = () => ({ x: 0, y: 0, z: perspective.position.z, yaw: 0, pitch: 0, eyeHeight: 1.65 });
+  together.receive("near", { id: "a", name: "Ana", pose: { ...pose(), z: 3.9, y: 0.5 } });
+  together.receive("far", { id: "b", name: "Bo", pose: { ...pose(), z: -2 } });
+  let rear = true;
+  const { run, pace } = idleViewer({
+    gameWalkOn: true, perspective, together, camera: () => perspective,
+    company: { step: noop }, gameWalk: { step: noop, pose }, walkEffects: { reading: false },
+    avatars: { step: noop, group: {} }, marks: { step: noop, group: {} },
+    walkPlay: { step: noop, riding: () => null },
+    behind: {
+      step: noop, shown: () => rear,
+      place: () => { if (rear) perspective.position.set(0, 2.15, 3.9); },
+      restore: () => { perspective.position.set(0, 1.65, 0); },
+    },
+  });
+  run(FRAME);
+  expect(together.group.children.filter((child) => child.name === "Walk together").map((peer) => peer.visible)).toEqual([false, true]);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledWith(pose());
+  rear = false;
+  run(FRAME);
+  expect(together.group.children.filter((child) => child.name === "Walk together").map((peer) => peer.visible)).toEqual([true, true]);
+  together.dispose();
   pace.dispose();
 });
 
