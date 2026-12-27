@@ -1,10 +1,10 @@
-import { fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
+import { beamSizeComponents, fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
-import { STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
+import { beamDepthMm, STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { SLAB_TYPE_FIELDS } from "./slab-types";
 import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
@@ -75,9 +75,10 @@ function loadPathFor(elements: Elements, connectorToleranceMm = DEFAULT_SETTINGS
   if (hit) return hit;
   const model: ModelState = { modelId: "", revision: 0 as ModelState["revision"], settings: { ...DEFAULT_SETTINGS, connectorToleranceMm }, elements: elements as ModelState["elements"], connections: [] };
   const result = structuralLoadPath(model);
+  // A member nothing was counted on has no calculated force: its fields are blank, never a printed zero.
   const idx: LoadPathIndex = {
-    beams: new Map(result.beams.map((b) => [b.id, b] as const)),
-    columns: new Map(result.columns.map((c) => [c.id, c] as const)),
+    beams: new Map(result.beams.filter((b) => b.loadCounted).map((b) => [b.id, b] as const)),
+    columns: new Map(result.columns.filter((c) => c.loadCounted).map((c) => [c.id, c] as const)),
     footings: new Map([...result.footings, ...result.pedestals].filter(hasFootingReaction).map((f) => [f.id, f] as const)),
   };
   byTolerance.set(connectorToleranceMm, idx);
@@ -153,7 +154,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     mmLength("top_offset", "Top offset", ["struct.column"], (el) => (el.kind === "column" && (el.placement?.kind === "point" || el.placement?.kind === "line") ? (el.placement.topOffsetMm ?? 0) : null)),
     { path: "section", label: "Section", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.section on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => sectionDisplayOf(ctx.elements, el) },
     { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
-    { path: "grade", label: "Steel grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
+    { path: "grade", label: "Material grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
     {
       path: "start_support",
       label: "Start support member id",
@@ -190,23 +191,19 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
         if (el.kind !== "beam") return null;
         if (memberSectionOutline(el)) return el.widthMm ?? null;
         const precast = precastSectionOf(els, el);
-        return precast ? to(precast.width, "mm") : el.widthMm ?? null;
+        return precast ? to(precast.width, "mm") : beamSizeComponents(els, el).widthMm ?? null;
       },
-      locked("Its section sets the width. Choose a catalogue section to replace the outline."),
+      locked("Its section or its own stated size sets the width. Change it in the model."),
       READS_TYPE,
     ),
-    // Beam nominal depth (its own outline's overall depth, when it has one) & live structural forces
+    // Beam nominal depth: its own outline's overall depth, else its section's, else the rectangle it states, as drawn.
+    // A steel beam whose section is unresolved draws no body, so a size left from an earlier section is not its depth.
     mmLength(
       "depth",
       "Depth",
       ["struct.beam"],
-      (el, els) => {
-        if (el.kind !== "beam") return null;
-        if (memberSectionOutline(el)) return el.depthMm ?? null;
-        const sec = memberSectionOf(els, el);
-        return sec ? to(sec.depth, "mm") : null;
-      },
-      locked("Set struct.section on the beam or its type."),
+      (el, els) => (el.kind === "beam" ? beamDepthMm(els, el) : null),
+      locked("Its section or its own stated size sets the depth. Change it in the model."),
       READS_TYPE,
     ),
     {
@@ -260,6 +257,16 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
         if (b?.maxDeflection === undefined) return null;
         return deflectionRatio(b.span, b.maxDeflection);
       },
+    },
+    {
+      path: "deflection_input_status",
+      label: "Deflection input status",
+      classes: ["struct.beam"],
+      valueType: "text",
+      writer: locked("Computed by the gravity load path from the inputs it could read."),
+      group: "Loads",
+      deps: READS_FRAME,
+      read: (el, ctx) => loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id)?.deflectionInputStatus ?? "Unavailable",
     },
     {
       path: "max_live_deflection",

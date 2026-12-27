@@ -4,6 +4,7 @@ import {
   ancestorsOf,
   describePlanOrientation,
   elementsOfKind,
+  isUnfilledOpening,
   materialIn,
   paperSizeText,
   parseThermalTextValue,
@@ -59,7 +60,10 @@ import {
   type IeccRoofClass,
   type IeccWallClass,
 } from "./code-limits";
-import { glazedWallFenestration } from "./epjson/glazed-wall";
+import { glazedWallFenestration, storefrontFenestration, unfilledOpeningWarnings, type GlazedWallFenestration } from "./epjson/glazed-wall";
+import { personSensibleW, type ResolvedRoomGainInputs } from "./gain-inputs";
+import type { RoomUseMatch } from "./internal-loads";
+import { roomGainHours, roomGainSchedulesByKind, type RoomGainHours } from "./gain-schedules";
 
 /**
  * ASHRAE 90.1 / 183 / 62.1 Building Envelope & HVAC Load Basis extractor,
@@ -294,6 +298,8 @@ export interface SpaceLoadAssumptionRow {
   readonly occupants: number;
   readonly ft2PerPerson: number;
   readonly occupantSource: LoadAssumptionSource;
+  /** Set when the room has no design count: why, and what is counted instead. */
+  readonly occupantNote?: string;
   readonly lpdWPerFt2: number;
   readonly lightingW: number;
   readonly lightingSource: LoadAssumptionSource;
@@ -309,6 +315,17 @@ export interface SpaceLoadAssumptionRow {
   readonly oaSource: LoadAssumptionSource;
   readonly coolingSetpointF: number;
   readonly heatingSetpointF: number;
+  /** When its people, lights and equipment run, and whether the room, its unit or nothing says so. One with its own schedule says so in `gains`. */
+  readonly gainHours: RoomGainHours;
+  /** The room's use and the built-in use its defaults follow, or why none matched. Absent when the room has no use. */
+  readonly use?: RoomUseMatch;
+  /** What its people, lights and equipment give off, how it splits, when they run, and where each input came from. */
+  readonly gains: {
+    /** `sensibleW`: of one person's heat at the room's cooling setpoint. The rest is latent. */
+    readonly people: ResolvedRoomGainInputs["people"] & { readonly sensibleW: number; readonly hours: RoomGainHours };
+    readonly lighting: ResolvedRoomGainInputs["lighting"] & { readonly hours: RoomGainHours };
+    readonly equipment: ResolvedRoomGainInputs["equipment"] & { readonly hours: RoomGainHours };
+  };
 }
 
 export interface SolverProvenanceSummary {
@@ -385,6 +402,8 @@ export interface ThermalEnvelopeAndAssumptionsReport {
   readonly spaceAssumptions: readonly SpaceLoadAssumptionRow[];
   readonly simulationBasis: ThermalSimulationBasisSummary;
   readonly warnings: readonly string[];
+  /** The warnings that name an opening to outdoors with nothing in it, for the spaces this report covers. */
+  readonly unfilledOpenings: readonly string[];
   readonly compiled: EpJsonCompileResult;
 }
 
@@ -694,6 +713,10 @@ function evaluateCodeCompliance(
   return { limitLabel: "—", compliance: "N/A" };
 }
 
+function glassSource(glass: GlazedWallFenestration): EnvelopeThermalSource {
+  return glass.uSource === "authored" || glass.shgcSource === "authored" ? "Authored" : "ASHRAE Default";
+}
+
 function resolveSubSurfaceThermalMetrics(
   sub: AnalyticalSubSurface,
   model: ModelState,
@@ -705,6 +728,17 @@ function resolveSubSurfaceThermalMetrics(
   readonly source: EnvelopeThermalSource;
   readonly isGlazedDoor: boolean;
 } {
+  const storefront = storefrontFenestration(model, sub);
+  if (storefront) {
+    return {
+      uSi: storefront.uSi,
+      rSi: 1 / storefront.uSi,
+      shgc: storefront.shgc,
+      visibleTransmittance: storefront.visibleTransmittance,
+      source: glassSource(storefront),
+      isGlazedDoor: false,
+    };
+  }
   const el = model.elements[sub.elementId];
   const typeEl = el && "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
   const elVals = el && "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
@@ -809,7 +843,7 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
       mode: isNative ? "energyplus_native" : "ashrae_design_day_reference",
       label: isNative
         ? `EnergyPlus ${latest.engineVersion || EPJSON_VERSION} (Native)`
-        : `ASHRAE Design-Day Reference (${latest.engineVersion || "v1"})`,
+        : `Quick estimate, not EnergyPlus (${latest.engineVersion || "v1"})`,
       ...(latest.engineVersion ? { engineVersion: latest.engineVersion } : {}),
       ...(latest.id ? { runId: latest.id } : {}),
       ...(latest.status ? { status: latest.status } : {}),
@@ -829,7 +863,7 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
   if (thermalLoadPoints.length > 0) {
     return {
       mode: "ashrae_design_day_reference",
-      label: "ASHRAE Design-Day Reference (E+ epJSON Ready)",
+      label: "Quick estimate, not EnergyPlus",
       loadPointCount: thermalLoadPoints.length,
     };
   }
@@ -1004,6 +1038,8 @@ export function extractThermalEnvelopeAndAssumptions(
     /** What counts toward the IECC mass-assembly test (`massClassOf`). */
     massClass?: { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number };
     isGlazedDoor: boolean;
+    /** False for the second and later pieces of one storefront's glass. */
+    counted?: boolean;
   }): void {
     const key = `${sample.category}::${sample.assemblyName}::${sample.metricAssemblyName ?? ""}::${sample.epConstructionName}`;
     let acc = assemblyMap.get(key);
@@ -1038,7 +1074,7 @@ export function extractThermalEnvelopeAndAssumptions(
       };
       assemblyMap.set(key, acc);
     }
-    acc.count += 1;
+    if (sample.counted !== false) acc.count += 1;
     acc.orientations.add(sample.orientation);
     if (sample.bearing) {
       acc.planCardinals.add(sample.bearing.planCardinal);
@@ -1088,6 +1124,9 @@ export function extractThermalEnvelopeAndAssumptions(
 
   const surfaceDetails: EnvelopeSurfaceDetailRow[] = [];
   const spaceAssumptions: SpaceLoadAssumptionRow[] = [];
+  const roomGains = roomGainSchedulesByKind(model);
+  const summer = compiled.designConditions.find((day) => day.season === "summer");
+  const coolingDay = { month: summer?.month ?? 7, day: summer?.day ?? 21 };
   const nonConvexSpaceNames: string[] = [];
 
   for (const sp of filteredSpaces) {
@@ -1115,7 +1154,8 @@ export function extractThermalEnvelopeAndAssumptions(
       let subDoorM2 = 0;
       if (s.adjacency.kind === "outside") {
         for (const sub of s.subSurfaces) {
-          if (sub.grossAreaM2 < 1e-4) continue;
+          // A hole with nothing in it is no window: it stays in the wall's net area, and a warning names it.
+          if (sub.grossAreaM2 < 1e-4 || isUnfilledOpening(sub)) continue;
           const subMetrics = resolveSubSurfaceThermalMetrics(sub, model);
           const subEpConst = compiled.subSurfaceConstructionNames.get(sub.id) ?? (sub.openingType === "door" ? "Const_Door_Default" : "Const_Window_Default");
           const subCat: EnvelopeCategory =
@@ -1124,8 +1164,8 @@ export function extractThermalEnvelopeAndAssumptions(
               : cat === "Roof"
                 ? "Skylight"
                 : "Window / Glazing";
-          const subAssemblyName = resolveAssemblyLabel(model, sub.elementId, subCat);
-          const metricName = resolveAssemblyLabel(model, sub.elementId, subCat, true);
+          const subAssemblyName = resolveAssemblyLabel(model, sub.elementId, sub.glazedWall ? "Storefront" : subCat);
+          const metricName = resolveAssemblyLabel(model, sub.elementId, sub.glazedWall ? "Storefront" : subCat, true);
 
           addAssemblySample({
             category: subCat,
@@ -1144,6 +1184,7 @@ export function extractThermalEnvelopeAndAssumptions(
             thermalMassMode: subMetrics.source === "ASHRAE Default" ? "default" : "no_mass",
             heatCapacityJPerM2K: 0,
             isGlazedDoor: subMetrics.isGlazedDoor,
+            ...(sub.part ? { counted: false } : {}),
           });
 
           if (sub.openingType === "door") {
@@ -1160,16 +1201,15 @@ export function extractThermalEnvelopeAndAssumptions(
       }
 
       const subTotalM2 = subWindowM2 + subDoorM2;
-      const netM2 = Math.max(0, s.grossAreaM2 - subTotalM2);
-
       // A glass wall (curtain-wall function, glazing material or layer set, or an SHGC on the
       // wall) is vertical fenestration: its own row with the glazing's U and SHGC, counted in WWR.
       const isCurtainWall = cat === "Exterior Wall" && s.glazedWall !== undefined;
+      const netM2 = isCurtainWall ? s.netAreaM2 : Math.max(0, s.grossAreaM2 - subTotalM2);
       const glass = isCurtainWall ? glazedWallFenestration(model, s) : undefined;
       const effectiveWallShgc = glass?.shgc;
       const rowCategory: EnvelopeCategory = isCurtainWall ? "Window / Glazing" : cat;
       const wallU = glass ? glass.uSi : metrics.uSi;
-      const wallSource: EnvelopeThermalSource = glass ? (glass.uSource === "authored" || glass.shgcSource === "authored" ? "Authored" : "ASHRAE Default") : metrics.source;
+      const wallSource: EnvelopeThermalSource = glass ? glassSource(glass) : metrics.source;
       const glassConst = isCurtainWall ? compiled.subSurfaceConstructionNames.get(`${s.id}:glazing`) : undefined;
 
       addAssemblySample({
@@ -1275,6 +1315,7 @@ export function extractThermalEnvelopeAndAssumptions(
         occupants: reportValue(loads.occupants, 1),
         ft2PerPerson: loads.occupants > 0 ? reportValue(areaFt2 / loads.occupants, 0) : 0,
         occupantSource: loads.sources.occupants,
+        ...(loads.occupantsNote ? { occupantNote: loads.occupantsNote } : {}),
         lpdWPerFt2: reportValue(lpdWPerFt2, 2),
         lightingW: reportValue(loads.lightingW, 0),
         lightingSource: loads.sources.lighting,
@@ -1290,6 +1331,13 @@ export function extractThermalEnvelopeAndAssumptions(
         oaSource: loads.sources.outdoorAir,
         coolingSetpointF: reportValue(cToF(loads.coolingSetpointC ?? defaultCoolingSetpointC), 1),
         heatingSetpointF: reportValue(cToF(loads.heatingSetpointC ?? defaultHeatingSetpointC), 1),
+        gainHours: roomGainHours(roomGains.shared, sp.spaceId, coolingDay),
+        ...(loads.use ? { use: loads.use } : {}),
+        gains: {
+          people: { ...loads.gains.people, sensibleW: roundN(personSensibleW(loads.gains.people.heatW.value, loads.coolingSetpointC ?? defaultCoolingSetpointC, loads.gains.people.sensibleFraction.value), 1), hours: roomGainHours(roomGains.people, sp.spaceId, coolingDay) },
+          lighting: { ...loads.gains.lighting, hours: roomGainHours(roomGains.lighting, sp.spaceId, coolingDay) },
+          equipment: { ...loads.gains.equipment, hours: roomGainHours(roomGains.equipment, sp.spaceId, coolingDay) },
+        },
       });
     }
   }
@@ -1494,6 +1542,7 @@ export function extractThermalEnvelopeAndAssumptions(
     spaceAssumptions,
     simulationBasis,
     warnings: [...new Set([...reportWarnings, ...compiled.warnings])],
+    unfilledOpenings: unfilledOpeningWarnings(model, filteredSpaces),
     compiled,
   };
 }

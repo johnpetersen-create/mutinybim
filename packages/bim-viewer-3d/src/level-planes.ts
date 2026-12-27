@@ -1,3 +1,4 @@
+import { elevationText } from "@permitzip/bim-kernel";
 import * as THREE from "three";
 import { isLineLoop, isMaterial } from "./scene-objects";
 
@@ -38,14 +39,6 @@ const LABEL_SCREEN_HEIGHT = 0.028;
 const LABEL_FOV_CALIBRATION_DEG = 45;
 const LABEL_FOV_CALIBRATION_TAN = Math.tan(THREE.MathUtils.degToRad(LABEL_FOV_CALIBRATION_DEG) / 2);
 
-/** Feet and inches for the label: 26'-6". */
-function heightText(mm: number): string {
-  const inches = Math.round((Math.abs(mm) / 25.4) * 4) / 4;
-  const ft = Math.floor(inches / 12);
-  const rest = Math.round((inches - ft * 12) * 4) / 4;
-  return `${mm < 0 ? "-" : ""}${ft}'-${rest}"`;
-}
-
 /** Where each level's outline and label go, around `extent` grown by the margin. */
 export function levelPlaneLayout(levels: readonly LevelPlaneSpec[], extent: PlanExtentMm): LevelPlaneLayout[] {
   const x0 = (extent.min.x - LEVEL_PLANE_MARGIN_MM) * MM;
@@ -64,7 +57,7 @@ export function levelPlaneLayout(levels: readonly LevelPlaneSpec[], extent: Plan
         [x0, y, zNorth],
       ],
       label: [x0, y, zSouth],
-      text: `${l.name}  ${heightText(l.elevationMm)}`,
+      text: `${l.name}  ${elevationText(l.elevationMm)}`,
     };
   });
 }

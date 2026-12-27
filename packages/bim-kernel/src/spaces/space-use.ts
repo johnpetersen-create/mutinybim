@@ -29,6 +29,9 @@ export const densityRateSchema = z
 /** Peers that read and store `PinnedSpaceUse.parameterRates`. A writer pins them only to a peer that lists it. */
 export const SPACES_PARAMETER_RATES_FEATURE = "spaces:parameter_rates";
 
+/** Peers that read and store `PinnedSpaceUse.builtinUseId`. A writer pins it only to a peer that lists it. */
+export const SPACES_BUILTIN_USE_FEATURE = "spaces:builtin_use";
+
 export const parameterRateSchema = z
   .object({
     key: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN),
@@ -54,6 +57,12 @@ export const pinnedSpaceUseSchema = z
      * this release; written only to peers advertising `spaces:parameter_rates`.
      */
     parameterRates: z.array(parameterRateSchema).max(20).optional(),
+    /**
+     * The built-in use this one stands for ("gym_play_area"), when the row is
+     * from another library. An add-on's defaults by use follow it. Written only
+     * to peers advertising `spaces:builtin_use`.
+     */
+    builtinUseId: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 
@@ -76,7 +85,7 @@ export function designOccupants(space: Pick<Space, "occupants" | "use">, areaM2:
   const density = pinnedUse(space)?.occupantsPerM2;
   if (density === undefined || areaM2 === null) return null;
   // The epsilon keeps 600 ft² × 70/1,000 ft² at 42, not 43 from float noise.
-  return { value: Math.ceil(areaM2 * density - 1e-9), basis: "use_default" };
+  return { value: Math.max(0, Math.ceil(areaM2 * density - 1e-9)), basis: "use_default" };
 }
 
 export interface DensityInputs {

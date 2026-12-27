@@ -207,7 +207,11 @@ export type GeneratedAssetBasis = ReturnType<typeof generateAssetBasis>;
 
 /** Which stable objects changed; a coordinate frame change is independent of local geometry. */
 export function compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis) {
-  const before = generateAssetBasis(previous), after = generateAssetBasis(revised);
+  return compareGeneratedAssetBases(generateAssetBasis(previous), generateAssetBasis(revised));
+}
+
+/** Compare the exact proofs already used to plan a native revision. */
+export function compareGeneratedAssetBases(before: GeneratedAssetBasis, after: GeneratedAssetBasis) {
   if (before.key !== after.key) throw new Error("To compare revisions, both design bases must identify the same asset.");
   if (before.revision === after.revision && before.basisSha256 !== after.basisSha256) throw new Error("Changed inputs need a distinct revision ID.");
   const objects = (basis: GeneratedAssetBasis) => new Map([...basis.grids, ...basis.zones, ...basis.members, ...basis.sections].map((row) => [row.id, payloadDigest(canonicalBytes(row))]));

@@ -11,8 +11,11 @@
 import {
   DEFAULT_SETTINGS,
   builtinPartType,
+  deriveRunsAfter,
   fittingBody,
+  partNode,
   planCommit,
+  upstreamRunSegments,
   type BimElement,
   type Changeset,
   type Command,
@@ -21,6 +24,7 @@ import {
   type RunFitting,
   type RunSegment,
 } from "../src";
+import { captureTree, setFlowForest } from "../src/routing/flow-trees";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -95,6 +99,63 @@ describe("airflow on a run no unit feeds yet", () => {
     expect(neckLeg).toBeGreaterThan(0);
     expect(m.seg("run-s2").flow).toBe(neckLeg);
     expect(m.seg("run-s3").flow).toBe(neckLeg);
+  });
+
+  it("locates the open end from the neck with or without a cached flow tree", () => {
+    const { elements } = routedFromDiffuser().head;
+    const neck = partNode("sd", "neck");
+    for (const snapshot of [elements, copy(elements)]) {
+      expect(upstreamRunSegments(snapshot, [neck]).get(neck)).toBe("run-s3");
+    }
+  });
+
+  it("withholds the whole path when a link is dangling, including after caching", () => {
+    const { elements } = routedFromDiffuser().head;
+    const broken = { ...elements };
+    delete broken["run-s3"];
+    const neck = partNode("sd", "neck");
+    expect(upstreamRunSegments(broken, [neck]).has(neck)).toBe(false);
+    const id = broken["sd"]!.id;
+    deriveRunsAfter({}, broken, [id], [id]);
+    expect(upstreamRunSegments(broken, [neck]).has(neck)).toBe(false);
+  });
+
+  it("does not treat absent nodes as complete runs with no segment", () => {
+    const { elements } = routedFromDiffuser().head;
+    expect(upstreamRunSegments(elements, ["missing", partNode("missing", "neck"), partNode("sd", "absent")]).size).toBe(0);
+  });
+
+  it.each(["loop", "wrong port", "missing type", "missing system"])("withholds a %s on both cold and cached runs", (fault) => {
+    const m = routedFromDiffuser();
+    const broken = { ...m.head.elements };
+    const last = m.seg("run-s3");
+    if (fault === "loop") broken[last.id] = { ...last, links: { ...last.links, end: { elementId: last.id, port: "end" } } };
+    if (fault === "wrong port") broken[last.id] = { ...last, links: { ...last.links, start: { ...last.links.start!, port: "absent" } } };
+    if (fault === "missing type") delete broken[DIFFUSER.id];
+    if (fault === "missing system") delete broken[last.systemId];
+    const neck = partNode("sd", "neck");
+    expect(upstreamRunSegments(broken, [neck]).has(neck)).toBe(false);
+    deriveRunsAfter({}, broken, [last.id], [last.id]);
+    expect(upstreamRunSegments(broken, [neck]).has(neck)).toBe(false);
+  });
+
+  it("visits only the requested paths on a cached tree, including separate legs at a root fitting", () => {
+    const m = routedFromDiffuser();
+    const left = m.seg("run-s1");
+    const right = m.seg("run-s3");
+    const a = partNode("a", "neck");
+    const b = partNode("b", "neck");
+    const parent = new Map([["root", null], [left.id, "root"], [right.id, "root"], [a, left.id], [b, right.id]]);
+    const tree = captureTree([...parent.keys()], parent, new Map(), new Map(), false, false);
+    const snapshot = { ...m.head.elements };
+    setFlowForest(snapshot, { treeOf: new Map([[a, tree], [b, tree]]) });
+    const reads = jest.spyOn(parent, "get");
+    expect(upstreamRunSegments(snapshot, [a]).get(a)).toBe(left.id);
+    expect(reads.mock.calls.flat()).toEqual([a, left.id, "root"]);
+    reads.mockClear();
+    expect(upstreamRunSegments(snapshot, [a, b])).toEqual(new Map([[a, left.id], [b, right.id]]));
+    expect(reads).toHaveBeenCalledTimes(5);
+    reads.mockRestore();
   });
 
   it("an offset whose ids sort first rewrites only what it builds and splits", () => {

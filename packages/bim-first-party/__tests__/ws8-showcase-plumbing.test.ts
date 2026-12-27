@@ -172,6 +172,8 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     }
     const dhwrSegs = allSegs.filter((el) => el.systemId === "sys-dhwr");
     expect(dhwrSegs.length).toBeGreaterThanOrEqual(4);
+    const tee = elementsOfKind(model.elements, "run_fitting").find((f) => f.systemId === "sys-dhwr" && f.host?.segmentId.startsWith("dhw-riser-s"));
+    expect(tee?.fittingType).toBe("tee");
 
     const rp1 = model.elements["rp-1"];
     expect(rp1?.kind).toBe("part");

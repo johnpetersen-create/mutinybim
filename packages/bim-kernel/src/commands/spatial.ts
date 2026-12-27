@@ -8,12 +8,13 @@ import { draftElements } from "../store";
 import { instanceValueIssues, partTypeIssues, type PartTypeDefinition } from "../parts";
 import { PARTS_POSITION_VALUES_FEATURE, clearanceOverrideIssues, clearanceOverrideSchema, clearanceZoneSchema, type ClearanceOverride } from "../part-model/clearance";
 import { peerReads } from "../elements/feature";
-import { MAX_CURB_MM, hostName, hostSupport, partHostSchema, linkedWallFrame, wallFaceFrame } from "../spatial";
+import { MAX_CURB_MM, hostName, hostSupport, hostWord, partHostSchema, linkedWallFrame, surfaceSupportTopMm, wallFaceFrame } from "../spatial";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { setPartLevel, setPartLevelSchema } from "./part-level";
+import { standingHost } from "./standing-host";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -136,12 +137,8 @@ function partName(p: PartInstance): string {
 function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type: "set_part_host" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const host = command.host;
-  if (host?.kind === "slab") {
-    const slab = reader.find(asElementId(host.elementId));
-    if (!slab) refuse("element_not_found", `There is no slab ${host.elementId}`, [asElementId(host.elementId)]);
-    requireKind(slab, "slab");
-    if (!supportsPlacement(model, slab)) refuse("invalid_value", `The material of ${hostName(model, host)} cannot support placement. Choose another slab.`, [slab.id]);
-  }
+  const surface = host?.kind === "slab" ? standingHost(reader, host, command.ids.length === 1 ? "the part" : "the parts", []) : null;
+  if (host && surface && !supportsPlacement(model, surface)) refuse("invalid_value", `The material of ${hostName(model, host)} cannot support placement. Choose another slab or roof.`, [surface.id]);
   const hostWall =
     host?.kind === "wall_face"
       ? (() => {
@@ -180,7 +177,12 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
       } else {
         // Over an opening in a slab, the part's footprint decides: a curb bearing on the slab round it stands on the slab.
         const { topMm: top, opening } = hostSupport(model, part, host);
-        if (opening === "clear") refuse("invalid_value", `${partName(part)} is over an opening in ${hostName(model, host)}, with none of the slab under it; move it so its curb bears on the slab round the opening`, [part.id]);
+        const word = hostWord(model, host);
+        if (opening === "clear") refuse("invalid_value", `${partName(part)} is over an opening in ${hostName(model, host)}, with none of the ${word} under it; move it so its curb bears on the ${word} round the opening`, [part.id]);
+        // A roof's planes carry on past its edges, so off the roof there is a height but nothing to stand on.
+        if (surface && surface.kind !== "slab" && surfaceSupportTopMm(model, surface, part) === null) {
+          refuse("outside_host", `${partName(part)} isn't over ${hostName(model, host)}: its insertion point is outside the ${word}. Move it onto the ${word}, or name what is under it`, [part.id, surface.id]);
+        }
         if (top === null) refuse("element_not_found", `${hostName(model, host)} isn't there to stand on`, [part.id]);
         const level = requireKind(reader.get(part.levelId), "level");
         offsetMm = round(top + (curbMm ?? 0) - level.elevationMm);

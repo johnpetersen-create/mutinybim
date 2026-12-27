@@ -1,0 +1,88 @@
+/** @jest-environment node */
+// Showcase sheet G-451 shows three confirmed contacts. Here its own script asks for real, and each distance is worked by hand.
+import { SHOWCASE_MOVES } from "@permitzip/bim-first-party/seed";
+import { asElementId, elementsOfKind, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import example from "../examples/check-showcase-moves";
+import { runScript, searchReference, sliceModel } from "../src";
+
+it.each(["slide a part", "does a part collide", "swing a door", "check paths", "will it fit"])(
+  "finds the motion check for %s",
+  (query) => {
+    expect(searchReference(query, 3).map((hit) => hit.name)).toContain("checks.move");
+  },
+);
+
+const freshShowcase = withShowcaseFixture();
+const { forklift, door, truck } = SHOWCASE_MOVES;
+
+async function answers(model: ModelState) {
+  const slice = sliceModel(model, { all: true }, [], Object.values(PROTOCOL_FEATURES), {}, {});
+  const out = await runScript(example, { slice, scriptHash: "sha256:g451", values: {} });
+  expect(out).toMatchObject({ kind: "edits", steps: 0 });
+  return (out.report ?? []).map((r) => r.value) as unknown as Record<string, unknown>[];
+}
+const moved = (model: ModelState, id: string, by: { readonly x: number; readonly y: number }): ModelState => {
+  const part = model.elements[asElementId(id)];
+  if (part?.kind !== "part") throw new Error(`${id} should be a part`);
+  return { ...model, elements: { ...model.elements, [id]: { ...part, position: { x: part.position.x + by.x, y: part.position.y + by.y } } } };
+};
+
+it("finds what each one meets, where the sheet and the arithmetic say", async () => {
+  const [drive, swing, turn] = await answers(freshShowcase());
+  // No link inventory was supplied. All three contacts are real, but an
+  // unread obstacle could be in the way from the very start.
+  expect(swing?.clearToDeg).toBe(0);
+  expect(turn?.clearToMm).toBe(0);
+  expect(drive).toMatchObject({ state: "blocked", meets: "RAIL-A", clearToMm: 0, firstContactMm: null });
+  expect(swing?.firstContactDeg).toBeNull();
+  expect(turn?.firstContact).toBeNull();
+  for (const answer of [drive, swing, turn]) expect(answer?.unresolvedCount).toBeGreaterThan(0);
+  // The carriage's face is 930 ahead of the truck's middle, and the rail's is 6,930.
+  expect(drive?.afterMm).toBeCloseTo(6930 - 930, 3);
+  expect(forklift.stopsMm).toBe(6000);
+
+  // The leaf's face passes through its hinge, and the column's near corner is 500 along and 600 out from it.
+  const corner = Math.atan2(600, 500) * 180 / Math.PI;
+  expect(swing).toMatchObject({ state: "blocked", meets: "COLUMN-A" });
+  expect(swing?.contactFromDeg).toBeLessThanOrEqual(corner);
+  expect(swing?.touchingByDeg).toBeGreaterThanOrEqual(corner);
+  expect(door.stopsDeg).toBeCloseTo(corner, 3);
+
+  // After 1,500 straight, the tail corner (2,100 behind, 570 right) turns about a centre 1,800 to the left. The pallets are 1,000 to the right.
+  const meets = 1500 + 1800 * (Math.atan(2100 / 2370) - Math.acos(2800 / Math.hypot(2100, 2370)));
+  expect(turn).toMatchObject({ state: "blocked", meets: "PALLET-A1", with: "counterweight" });
+  expect(turn?.contactFromMm).toBeLessThanOrEqual(meets);
+  expect(turn?.touchingByMm).toBeGreaterThanOrEqual(meets);
+  expect(truck.stopsMm).toBeCloseTo(meets, 3);
+}, 120_000);
+
+it("answers for where things are now, and never says clear in a model it can't read all of", async () => {
+  const model = [[forklift.meets, { x: -1000, y: 0 }], [door.meets, { x: 5000, y: 0 }], [truck.meets, { x: 0, y: -100 }]] as const;
+  const [drive, swing, turn] = await answers(model.reduce((m, [id, by]) => moved(m, id, by), freshShowcase()));
+  expect(drive).toMatchObject({ state: "blocked", meets: "RAIL-A" });
+  expect(drive?.afterMm).toBeCloseTo(5000, 3);
+  expect(swing).toMatchObject({ state: "not-proven", meets: "Nothing found in the way." });
+  // The tail swings on until it reaches 1,100 to the right.
+  const later = 1500 + 1800 * (Math.atan(2100 / 2370) - Math.acos(2900 / Math.hypot(2100, 2370)));
+  expect(turn).toMatchObject({ state: "blocked", meets: "PALLET-A1", with: "counterweight" });
+  expect(turn?.contactFromMm).toBeLessThanOrEqual(later);
+  expect(turn?.touchingByMm).toBeGreaterThanOrEqual(later);
+}, 120_000);
+
+it("draws each one touching what stopped it, and the truck inside the boxes the script checks", () => {
+  const { elements } = freshShowcase();
+  const [stopped, start] = ["-stopped", ""].map((tag) => elements[asElementId(truck.partId + tag)] as PartInstance);
+  const type = elementsOfKind(elements, "part_type").find((t) => t.id === start?.typeId);
+  if (!stopped || !type) throw new Error("G-451 needs its truck");
+  // The tail corner of the parked copy, in the second row, 20 m up the page.
+  const a = stopped.rotationDeg * Math.PI / 180, pallet = elements[asElementId(`${truck.meets}-stopped`)] as PartInstance;
+  expect(stopped.position.y + 570 * Math.sin(a) - 2100 * Math.cos(a)).toBeCloseTo(pallet.position.y + 500, 2);
+  const boxes = [[-300, 300, 450, 1520, 10, 50], [-500, 500, 230, 450, 100, 2100], [-560, 560, -1900, 230, 10, 960], [-570, 570, -2100, -1450, 200, 1050], [-540, 540, -1520, 180, 960, 2150]] as const;
+  for (const solid of type.definition.geometry) {
+    if (solid.kind !== "box") throw new Error("the truck is drawn in boxes");
+    const spans = [0, 1, 2].map((k) => [Number(solid.center[k]) - Number(solid.size[k]) / 2, Number(solid.center[k]) + Number(solid.size[k]) / 2] as const);
+    expect(boxes.some((box) => spans.every(([lo, hi], k) => lo >= (box[2 * k] ?? 0) && hi <= (box[2 * k + 1] ?? 0)))).toBe(true);
+  }
+});

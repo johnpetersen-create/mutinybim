@@ -1,11 +1,13 @@
 import type { Rect } from "../crop";
 import { ceilingsOfSpace } from "../ceilings/ceiling-index";
-import { ceilingSectionCuts, otherLevelElementsInRange, planViewRangeExcludes, viewCropAndWindow } from "../drawing/views";
+import { ceilingInSection } from "../drawing/section-cuts";
+import { otherLevelElementsInRange, planViewRangeExcludes, viewCropAndWindow } from "../drawing/views";
 import { planGraphicsContext, planGraphicsOf } from "../drawing/plan-graphics";
 import { resolveViewProps } from "../documents";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { partPlanOutline } from "../drawing/runs";
 import { hull2 } from "../drawing/solids";
+import { openingDirection } from "../hosting/rows";
 import { projectSolidOutline } from "./body";
 import { spaceOutlines, outlineAreaMm2 } from "../spaces/space-geometry";
 import { modelLevels, viewLevelNames, viewModelLevel } from "../levels";
@@ -15,7 +17,8 @@ import { straightPiece } from "../routing/fittings/geometry";
 import type { RunPoint, RunSegment } from "../routing/types";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type Vec2, type ViewElement } from "../types";
 import { viewMapping, type ViewMapping } from "./mapping";
-import { elementEntries } from "../store";
+import { elementEntries, elementsOfKind } from "../store";
+import { surfaceFaceRow } from "../surfaces/faces";
 import { elementLook } from "../categories/element";
 import { kindRowOf } from "../kinds/rows";
 
@@ -64,8 +67,8 @@ export interface Footprint {
   readonly poly: readonly Vec2[];
   /** Cutout polygons inside `poly` (e.g. stairwell holes in a ceiling) excluded from interior hits. */
   readonly holes?: ReadonlyArray<readonly Vec2[]>;
-  /** Horizontal section cuts at one elevation. Gaps between spans remain empty. */
-  readonly cuts?: readonly { readonly a: Vec2; readonly b: Vec2 }[];
+  /** The separate shapes it draws in a section (a two-point one is a line). Only these pick; the gaps between them stay empty. */
+  readonly parts?: ReadonlyArray<readonly Vec2[]>;
   /** A straight run's centreline and half-width; picks by distance to the line. */
   readonly strip: { readonly a: Vec2; readonly b: Vec2; readonly half: number } | null;
   readonly min: Vec2;
@@ -262,18 +265,10 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
     case "opening": {
       const half = Math.max(el.width / 2, 180);
       const host = b.model.elements[el.hostId];
-      let ux = 1;
-      let uy = 0;
+      const { x: ux, y: uy } = openingDirection(el, b.model.elements);
       let wallHalfT = 100;
       let zTop = mapping.floorMm + el.height;
       if (host?.kind === "wall") {
-        const dx = host.end.x - host.start.x;
-        const dy = host.end.y - host.start.y;
-        const len = Math.hypot(dx, dy);
-        if (len > 1e-6) {
-          ux = dx / len;
-          uy = dy / len;
-        }
         wallHalfT = host.thickness / 2;
         zTop = mapping.floorMm + host.height + 60;
       }
@@ -304,9 +299,13 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
     }
     case "ceiling": {
       if (section) {
-        const cuts = ceilingSectionCuts(b.model, b.view, el, mapping.look);
-        if (!cuts.length) return null;
-        return { ...make(cuts.flatMap(({ a, b }) => [a, b]), 0, 0, null, false), cuts };
+        const seen = ceilingInSection(b.model, b.view, el, b.levelZ.get(el.levelId) ?? mapping.floorMm);
+        const shapes = seen.bodies.flatMap((s) => [...s.cuts, ...s.cutFills, ...s.faces.map((f) => f.poly)]);
+        const parts = [...seen.lines.map(({ a, b }) => [a, b]), ...shapes.map((poly) => poly.map((q) => ({ x: q.u, y: q.v })))];
+        if (parts.length === 0) return null;
+        // A finish line lies on the cut (depth 0); a body runs back from where the section first meets it.
+        const depths = shapes.flatMap((poly) => poly.map((q) => Math.min(0, q.near)));
+        return { ...make(hull2(parts.flat()), Math.max(...depths, seen.lines.length > 0 ? 0 : -Infinity), Math.min(...depths, 0), null, false), parts };
       }
       if (b.view.viewType !== "ceiling_plan" || el.outline.length < 3) return null;
       const z = (b.levelZ.get(el.levelId) ?? mapping.floorMm) + (el.heightMm ?? 2700);
@@ -408,7 +407,7 @@ function shownFilter(model: ModelState, view: ViewElement): (el: BimElement) => 
       if (el.bounds?.kind !== "outline" || el.bounds.outline.length < 3) return false;
       if (level && el.bounds.levelId !== level.id) return false;
       if (String(el.purpose).startsWith("civil.") && !isSiteOrCivilPlan) return false;
-    } else if (el.kind === "ceiling" && view.viewType !== "section") {
+    } else if (el.kind === "ceiling" && view.viewType !== "section" && view.viewType !== "elevation") {
       if (view.viewType !== "ceiling_plan") return false;
       if (level && el.levelId !== level.id) return false;
     } else if (names && !names.has((el.partition ?? DEFAULT_PARTITION).level) && !reached?.has(el.id)) {
@@ -534,6 +533,10 @@ export function buildViewPickIndex(model: ModelState, view: ViewElement, previou
           for (const port of el.ports) if (port.link) withLegs.add(port.link.elementId);
         }
       }
+      // A soffit's skirt runs up to the roof or deck over it: a changed one re-measures the soffits a section shows. (A changed slab or level rebuilds the index.)
+      if (previous.mapping.kind === "section" && changed.some((id) => [model.elements[id], previous.model.elements[id]].some((el) => el && el.kind !== "ceiling" && surfaceFaceRow(el.kind)))) {
+        for (const c of elementsOfKind(model.elements, "ceiling")) if (c.form === "soffit") withLegs.add(c.id);
+      }
       const footprints = previous.footprints;
       const grid = { cells: previous.cells, big: previous.big };
       const build: Build = { model, view, mapping: previous.mapping, levelZ: previous.levelZ };
@@ -601,17 +604,19 @@ function insidePoly(p: Vec2, poly: readonly Vec2[]): boolean {
 
 /** Distance from a drawing point to the footprint (0 inside, excluding any interior cutout holes). */
 export function footprintDistance(f: Footprint, p: Vec2): number {
-  if (f.cuts) return Math.min(...f.cuts.map(({ a, b }) => distToSegment(p, a, b)));
+  if (f.parts) return Math.min(...f.parts.map((part) => (insidePoly(p, part) ? 0 : distToOutline(p, part))));
   if (f.strip) return Math.max(0, distToSegment(p, f.strip.a, f.strip.b) - f.strip.half);
   if (insidePoly(p, f.poly)) {
     const hole = f.holes?.find((h) => insidePoly(p, h));
     if (!hole) return 0;
-    let best = Infinity;
-    for (let i = 0; i < hole.length; i++) best = Math.min(best, distToSegment(p, hole[i] as Vec2, hole[(i + 1) % hole.length] as Vec2));
-    return best;
+    return distToOutline(p, hole);
   }
+  return distToOutline(p, f.poly);
+}
+
+function distToOutline(p: Vec2, poly: readonly Vec2[]): number {
   let best = Infinity;
-  for (let i = 0; i < f.poly.length; i++) best = Math.min(best, distToSegment(p, f.poly[i] as Vec2, f.poly[(i + 1) % f.poly.length] as Vec2));
+  for (let i = 0; i < poly.length; i++) best = Math.min(best, distToSegment(p, poly[i] as Vec2, poly[(i + 1) % poly.length] as Vec2));
   return best;
 }
 
@@ -660,14 +665,17 @@ function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
 
 function touchesRect(f: Footprint, r: Rect): boolean {
   if (!(f.max.x >= r.min.x && f.min.x <= r.max.x && f.max.y >= r.min.y && f.min.y <= r.max.y)) return false;
-  if (f.cuts) return f.cuts.some(({ a, b }) => a.x <= r.max.x && b.x >= r.min.x);
+  return (f.parts ?? [f.poly]).some((poly) => polyTouchesRect(poly, r));
+}
+
+function polyTouchesRect(poly: readonly Vec2[], r: Rect): boolean {
   const inR = (q: Vec2) => q.x >= r.min.x && q.x <= r.max.x && q.y >= r.min.y && q.y <= r.max.y;
-  if (f.poly.some(inR)) return true;
+  if (poly.some(inR)) return true;
   const corners = [r.min, { x: r.max.x, y: r.min.y }, r.max, { x: r.min.x, y: r.max.y }];
-  if (corners.some((c) => insidePoly(c, f.poly))) return true;
-  for (let i = 0; i < f.poly.length; i++) {
-    const a = f.poly[i] as Vec2;
-    const b = f.poly[(i + 1) % f.poly.length] as Vec2;
+  if (corners.some((c) => insidePoly(c, poly))) return true;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i] as Vec2;
+    const b = poly[(i + 1) % poly.length] as Vec2;
     for (let k = 0; k < 4; k++) if (segmentsCross(a, b, corners[k] as Vec2, corners[(k + 1) % 4] as Vec2)) return true;
   }
   return false;

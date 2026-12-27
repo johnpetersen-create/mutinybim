@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { z } from "zod";
+import { libraryRowWithoutPictures } from "@permitzip/bim-kernel";
 
 const MAX_GLB_BYTES = 16 * 1024 * 1024;
 const MAX_TEX_BYTES = 8 * 1024 * 1024;
@@ -35,7 +36,7 @@ function readDefinition(raw: Buffer, kind: "asset" | "material") {
   const body = requestBody.safeParse(json);
   if (!body.success) return null;
   const entry = definition.safeParse(kind in body.data ? body.data[kind] : body.data);
-  return entry.success ? { value: entry.data, scope: body.data.scope ?? "personal" } : null;
+  return entry.success ? { value: libraryRowWithoutPictures(entry.data), scope: body.data.scope ?? "personal" } : null;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

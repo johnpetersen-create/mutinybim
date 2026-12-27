@@ -12,10 +12,12 @@
  *    an add-on draws one (which may sit wholly below the floor), else the box it is drawn as
  *    in 3D (`component-box.ts`), turned by its rotation.
  *
- * Every outline is convex. It is graded "exact" when it is the body's own plan
- * shape across the whole band (an upright prism, an upright box), and "outer" when
- * it is the plan hull of a body that is not upright (a sloped piece, a mesh): an
- * outer outline is never smaller than the body, so a passage it leaves open is open.
+ * Every outline is convex, and a body has as many as its shape needs: a U-shaped trim is
+ * the strips it stands on, never the floor between them (`body-footprint.ts`). Only the
+ * part of a body inside the band counts. An outline is graded "exact" when it is the
+ * body's own plan shape there, and "outer" when it is a hull that can be larger than the
+ * body (a sloped piece, a mesh with an open edge). An outer outline is never smaller than
+ * the body, so a passage it leaves open is open, but being inside one proves nothing.
  * A component whose category has no height of its own is taken as filling the
  * whole band ("outer"). A body this read cannot take is listed in `unread`, never
  * dropped: a caller must not call a route clear while anything is unread.
@@ -29,13 +31,12 @@ import { levelOf } from "../fields/providers/level-room";
 import { componentPlanOutline, convexHullCcw } from "../geometry";
 import { elementValues } from "../store";
 import type { BimElement, ModelState, Vec2 } from "../types";
+import { bodyFootprintInBand, type FootprintPiece } from "./body-footprint";
 
-export interface PlanObstacle {
+/** One convex piece of what a body stands on. A body of any other shape has several, under one id. */
+export interface PlanObstacle extends FootprintPiece {
   /** The element's id, or the id a caller gave a declared zone. */
   readonly id: string;
-  /** Convex, counter-clockwise, world millimetres. */
-  readonly outline: readonly Vec2[];
-  readonly grade: "exact" | "outer";
 }
 
 /** A door on the level: where its gap is in its host wall. */
@@ -133,30 +134,9 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
       if (expectsBody(el)) unread.push(el.id);
       continue;
     }
-    for (const piece of solid.pieces) {
-      const ring = [...piece.r0, ...piece.r1];
-      let lo = Infinity, hi = -Infinity;
-      for (const p of ring) { lo = Math.min(lo, p.z); hi = Math.max(hi, p.z); }
-      if (!inBand(lo, hi)) continue;
-      const outline = convexHull2D(ring);
-      if (outline.length < 3) continue; // a body with no plan area (a line) cannot narrow a passage below its own nothing
-      const upright = piece.r0.length === piece.r1.length &&
-        piece.r0.every((p, i) => Math.abs(p.x - piece.r1[i]!.x) < 1e-3 && Math.abs(p.y - piece.r1[i]!.y) < 1e-3);
-      obstacles.push({ id: el.id, outline, grade: upright ? "exact" : "outer" });
-    }
-    const mesh = solid.mesh?.positions;
-    if (mesh && mesh.length >= 9) {
-      let lo = Infinity, hi = -Infinity;
-      const pts: Vec2[] = [];
-      for (let i = 0; i + 2 < mesh.length; i += 3) {
-        lo = Math.min(lo, mesh[i + 2]!); hi = Math.max(hi, mesh[i + 2]!);
-        pts.push({ x: mesh[i]!, y: mesh[i + 1]! });
-      }
-      if (inBand(lo, hi)) {
-        const outline = convexHull2D(pts);
-        if (outline.length >= 3) obstacles.push({ id: el.id, outline, grade: "outer" });
-      }
-    }
+    const footprint = bodyFootprintInBand(solid, bottom, top);
+    if (footprint.flat) unread.push(el.id);
+    for (const piece of footprint.pieces) obstacles.push({ id: el.id, ...piece });
   }
   return { levelId, bandMm: { bottom, top }, obstacles, unread: unread.sort(), openings: openings.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
 }
@@ -200,10 +180,11 @@ export function doorwayObstructions(read: PlanObstacleRead, reachMm = 0): { read
     return { ob, x0, y0, x1, y1 };
   });
   for (const o of read.openings) {
-    const rect = openingOutline(o, reachMm);
+    // Drawn in by the 1 mm, so a body in many thin pieces is found whichever of them stands in the way.
+    const rect = openingOutline({ ...o, widthMm: o.widthMm - 2, depthMm: o.depthMm - 2 }, reachMm);
     const rx0 = Math.min(...rect.map((p) => p.x)), rx1 = Math.max(...rect.map((p) => p.x)), ry0 = Math.min(...rect.map((p) => p.y)), ry1 = Math.max(...rect.map((p) => p.y));
     const near = boxes.filter((b) => b.ob.outline.length >= 3 && b.x0 < rx1 && b.x1 > rx0 && b.y0 < ry1 && b.y1 > ry0);
-    const by = [...new Set(near.filter((b) => overlaps(rect, b.ob.outline, 1)).map((b) => b.ob.id))].sort();
+    const by = [...new Set(near.filter((b) => overlaps(rect, b.ob.outline, 1e-6)).map((b) => b.ob.id))].sort();
     if (by.length) out.push({ opening: o.id, by });
   }
   return out;

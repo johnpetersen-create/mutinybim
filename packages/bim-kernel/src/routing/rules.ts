@@ -1,5 +1,6 @@
+import { findUnit, QUANTITY_BINDINGS, UNITS, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import type { ConnectorDomain } from "../parts";
-import { activeServiceRegistry, serviceById, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
+import { activeServiceRegistry, primaryQuantityKeyOf, serviceById, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
 import type { Discipline } from "../types";
 import { defaultPipeSpec } from "./pipe/specs";
 import { pipeMaterialOf } from "./pipe/material-rows";
@@ -24,13 +25,35 @@ export interface SystemRules {
   readonly branchMayEqualTrunk: boolean;
 }
 
+/**
+ * Stored flow unit code for a system (from its primary load quantity when declared,
+ * falling back to `SystemRules.flowUnit`). Null when the system declares no unit.
+ */
+export function systemFlowUnitCode(systemKind: string): UnitCode | null {
+  const rules = systemRules(systemKind);
+  if (!rules.flowUnit) return null;
+  const primary = primaryQuantityKeyOf(systemKind);
+  if (primary && Object.prototype.hasOwnProperty.call(QUANTITY_BINDINGS, primary)) {
+    return QUANTITY_BINDINGS[primary as LegacyQuantityKey].unit;
+  }
+  return findUnit(rules.flowUnit);
+}
+
+/** Plain-English wording for a system flow unit code in notes. */
+export function flowUnitLabel(code: UnitCode | null): string {
+  if (!code) return "no unit";
+  const def = UNITS[code];
+  const words = def.label ? def.label.replace(/^[A-Z](?=[a-z])/, (ch) => ch.toLowerCase()) : "";
+  return words ? `${words} (${def.symbol || code})` : (def.symbol || code);
+}
+
 const RULES_BY_REGISTRY = new WeakMap<ServiceRegistry, Map<string, SystemRules>>();
 
 /** Rules for a stored kind, derived from its service row in the registry in force; one this reader doesn't know routes as Other pipe under its own words. */
 export function systemRules(kind: string): SystemRules {
   const registry = activeServiceRegistry();
   let byKind = RULES_BY_REGISTRY.get(registry);
-  if (!byKind) RULES_BY_REGISTRY.set(registry, (byKind = new Map()));
+  if (!byKind) RULES_BY_REGISTRY.set(registry, (byKind = new Map<string, SystemRules>()));
   let rules = byKind.get(kind);
   if (!rules) byKind.set(kind, (rules = serviceRoutingRules(kind, registry)));
   return rules;

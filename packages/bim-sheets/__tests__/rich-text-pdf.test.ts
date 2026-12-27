@@ -23,7 +23,7 @@ import {
   type SheetScene,
 } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
-import { NOTE_FONTS_DIR, NoteFontMismatchError, nodeNoteFonts } from "../src/pdf";
+import { NOTE_FONTS_DIR, NoteFontMismatchError, nodeNoteFonts, renderSheetPdf } from "../src/pdf";
 import { renderSheetPdfWith } from "../src/pdf-core";
 
 const MM_TO_PT = 72 / 25.4;
@@ -112,6 +112,26 @@ function svgTextRuns(scene: SheetScene, paperHeightMm: number): Array<{ x: numbe
 }
 
 describe("rich note PDF output", () => {
+  it("keeps multiline notes literal beside a field table with identical pipe separators in SVG and PDF", async () => {
+    const lines = ["North | Verify opening", "South | Check finish"];
+    let m = commit(createDemoModel(), { type: "create_sheet", sheetId: "s-1", number: "A-101", name: "Notes" });
+    m = commit(m, { type: "create_text_note", itemId: "n-1", ownerId: "s-1", at: { x: 60, y: 80 }, width: 100, textSize: 2.38,
+      paragraphs: lines.map((text) => ({ runs: [{ text }] })) });
+    m = commit(m, { type: "add_field_block", itemId: "table-1", sheetId: "s-1", at: { x: 250, y: 80 }, block: { title: "Directions", template: lines.join("\n") } });
+
+    const scene = buildSheetSceneFor(m, "s-1", { projectName: "P" });
+    expect(scene.primitives.some((p) => p.kind === "rect" && p.noteId === "table-1")).toBe(true);
+    expect(scene.primitives.some((p) => p.kind === "rect" && p.noteId === "n-1")).toBe(false);
+    const note = scene.textBlocks?.find((b) => b.itemId === "n-1");
+    expect(note?.layout.lines.map((l) => l.pieces.map((p) => p.text).join(""))).toEqual(lines);
+    const screen = svgTextRuns(scene, scene.paper.y);
+    expect(screen.length).toBeGreaterThan(0);
+    // The public PDF path attempts table expansion a second time.
+    const pdf = await renderSheetPdf(scene, { title: "A-101", modelRevision: scene.revision, snapshotSha256: "t", renderer: "test" });
+    const printed = (await pdfTextRuns(pdf.bytes)).filter((r) => r.font.includes("MutinyBIMNotes"));
+    expect(printed.map((r) => r.glyphs)).toEqual(screen.map((r) => r.chars));
+  });
+
   it("prints every laid-out piece at the layout's position, with the face it was measured in", async () => {
     const scene = sceneWithNote();
     const block = scene.textBlocks?.[0];

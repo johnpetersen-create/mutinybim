@@ -157,7 +157,22 @@ export function estimateTextWidthMm(text: string, capHeightMm: number, bold = fa
   return units * em * boldFactor * 1.06;
 }
 
-function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold = false): string[] {
+/** Size the legend and fit its text with the same glyph widths used for tables. */
+export function fitTextToWidth(text: string, size: number, width: number, bold = false): string {
+  if (estimateTextWidthMm(text, size, bold) <= width) return text;
+  let room = width - estimateTextWidthMm("…", size, bold);
+  if (room < 0) return "";
+  let prefix = "";
+  for (const ch of text) {
+    room -= estimateTextWidthMm(ch, size, bold);
+    if (room < 0) break;
+    prefix += ch;
+  }
+  return `${prefix.trimEnd()}…`;
+}
+
+/** Text as lines no wider than `widthMm`, broken at words, then inside a word that is too long alone. */
+export function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold = false): string[] {
   const clean = text.trim();
   if (!clean) return [""];
   const maxW = Math.max(6, widthMm);
@@ -638,6 +653,27 @@ function textBlockRawLines(block: TextBlock): { readonly firstBoldTitle: string 
   return { firstBoldTitle, text: body.join("\n") };
 }
 
+/**
+ * Older drawings store tables as notes. Only infer a table when the first
+ * paragraph after any bold title is a header and its rows line up. Do this
+ * before the calculation parser pads short rows or discards extra cells.
+ */
+function isTableNote(text: string, titled: boolean): boolean {
+  const [first, ...lines] = text.trim().split("\n");
+  if (!first || !hasDelimiter(first)) return false;
+  const headers = splitRowCells(first);
+  if (headers.length < 2 || headers.some((h) => !/\p{L}/u.test(h) || /[:=]/.test(h))) return false;
+  // Untitled detail tables use capitalized headings above measured values.
+  if (!titled && headers.some((h) => h !== h.toUpperCase() || /\d/.test(h))) return false;
+  let rows = 0;
+  for (const line of lines) {
+    if (!hasDelimiter(line)) break;
+    if (splitRowCells(line).length !== headers.length) return false;
+    rows++;
+  }
+  return titled ? rows >= 2 : rows > 0 && /\d/.test(lines[0] ?? "");
+}
+
 export interface ExpandStructuredTableOptions {
   /** Preserve case-sensitive symbols in headings, including those of subtables. */
   readonly preserveHeaderCase?: boolean;
@@ -670,7 +706,7 @@ export function expandStructuredTableBlocks(scene: SheetScene, opts: ExpandStruc
 
   for (const block of blocks) {
     const { firstBoldTitle, text } = textBlockRawLines(block);
-    const parsed = parseStructuredBlockTable(text, firstBoldTitle);
+    const parsed = block.sourceShape === "text" && !isTableNote(text, firstBoldTitle !== null) ? null : parseStructuredBlockTable(text, firstBoldTitle);
     if (!parsed) {
       keptBlocks.push(block);
       continue;

@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // openings.door_swing_plan_overlap (Gauntlet m24): furniture or casework overlapping, in plan, the swing drawn for a door.
-import { runPackLint } from "@permitzip/bim-pack";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { runPackLint, withPackSet } from "@permitzip/bim-pack";
+import { fieldProviderRegistry, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
 import { LAYOUT_RULE_IDS } from "../src";
 import { SWING_RULES } from "../src/rules/swing";
@@ -54,6 +54,23 @@ describe("openings.door_swing_plan_overlap", () => {
   it("checks both sides of a double-acting door, and both leaves of a pair", () => {
     expect(hits(model(door({ "architecture.door_operation": "DOUBLE_SWING_LEFT" }), [piece("C-1", 1300, -600)]))).toStrictEqual(["C-1"]);
     expect(hits(model(door({ "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING" }), [piece("C-L", 1150, 400, 200), piece("C-R", 1850, 400, 200)]))).toStrictEqual(["C-L", "C-R"]);
+  });
+
+  it("says the swing wasn't checked when the handing that picks its hinge can't be read", () => {
+    // No operation, so only the handing says which jamb the leaf hangs on. A guess would clear a right-hand door.
+    const m = model(door(), [piece("C-1", 1800, 700, 100)]);
+    withPackSet(set, () => {
+      const field = fieldProviderRegistry().field("arch.door", "handing");
+      const side = fieldProviderRegistry().field("arch.door", "swing_side");
+      const reads = [jest.spyOn(field!, "read" as never).mockImplementationOnce((() => { throw new Error("provider failed"); }) as never), jest.spyOn(side!, "read" as never).mockReturnValue("inward" as never)];
+      try {
+        const engine = new LintEngine(SWING_RULES);
+        engine.build(m);
+        expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toMatchObject([{ rule: RULE, elementIds: ["D-1"], subject: "not-checked", message: "D-1's leaf swing not checked. The check failed: its handing couldn't be read" }]);
+      } finally {
+        reads.forEach((r) => r.mockRestore());
+      }
+    });
   });
 
   it("doesn't assess a door that slides, or an operation that doesn't say how the door moves", () => {

@@ -7,6 +7,7 @@ import {
 import { to } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
+import { alternatingBlockStorm, rainfallDepthsFromIdf, type RainfallDepth } from "./design-storm";
 import { GRAVITY_FPS2, type StormHydraulicsResult } from "./hec22";
 import { FT2_PER_ACRE } from "./hydrology";
 import { CIVIL_CLASS } from "./ids";
@@ -941,12 +942,35 @@ export const DETENTION_ROUTING_CALC = defineCalc({
 
 export interface SwmmInpOptions {
   readonly title?: string;
-  /** Design storm duration (hours) for the synthetic block rain time series. Default 2. */
+  /** Design storm duration (hours), a multiple of the rain step. Default 2. */
   readonly stormDurationHr?: number;
+  /** Rain step (whole minutes). Default 5. */
+  readonly rainStepMin?: number;
+  /**
+   * Published rainfall depths for the design return period, such as NOAA
+   * Atlas 14 at the site. Defaults to the table the hydraulics were solved
+   * with. Required when they were solved with one constant intensity.
+   */
+  readonly rainfallDepths?: readonly RainfallDepth[];
   /** Optional hydraulic routing model. Default `"DYNWAVE"`. */
   readonly flowRouting?: "STEADY" | "KINWAVE" | "DYNWAVE";
   /** Optional fixed outfall boundary stage (ft). When omitted, uses `"FREE"`. */
   readonly outfallStageFt?: number;
+}
+
+/** Simulated time after the rain stops, so the network can drain. */
+const SWMM_DRAIN_MIN = 120;
+
+function clock(totalMin: number): string {
+  return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
+}
+
+function swmmRainfallDepths(hydraulics: StormHydraulicsResult, options: SwmmInpOptions): readonly RainfallDepth[] {
+  if (options.rainfallDepths) return options.rainfallDepths;
+  if (hydraulics.idfCurves) return rainfallDepthsFromIdf(hydraulics.idfCurves, hydraulics.returnPeriodYr);
+  throw new RangeError(
+    "[civil/detention] this storm network was solved with one constant intensity, which doesn't say how much rain falls over a whole storm. Solve it with useIdf: true, or give rainfallDepths",
+  );
 }
 
 function swmmId(raw: string): string {
@@ -959,11 +983,21 @@ function swmmId(raw: string): string {
  * `[SUBCATCHMENTS]`, `[SUBAREAS]`, `[INFILTRATION]`, `[JUNCTIONS]`,
  * `[OUTFALLS]`, `[CONDUITS]`, `[XSECTIONS]`, `[TIMESERIES]`, `[REPORT]`,
  * and `[COORDINATES]`.
+ *
+ * The rain is an alternating-block storm that totals the published depth for
+ * its duration. Its peak block is the published intensity for one rain step.
  */
 export function buildSwmmInp(hydraulics: StormHydraulicsResult, options: SwmmInpOptions = {}): string {
   const title = options.title ?? `MutinyBIM Civil Storm Network (${hydraulics.returnPeriodYr}-YR)`;
   const flowRouting = options.flowRouting ?? "DYNWAVE";
-  const stormDurationHr = options.stormDurationHr ?? 2;
+  const storm = alternatingBlockStorm({
+    depths: swmmRainfallDepths(hydraulics, options),
+    durationMin: Math.round((options.stormDurationHr ?? 2) * 60),
+    ...(options.rainStepMin !== undefined ? { stepMin: options.rainStepMin } : {}),
+  });
+  const endMin = storm.durationMin + SWMM_DRAIN_MIN;
+  const endDate = new Date(Date.UTC(2026, 0, 1 + Math.floor(endMin / 1440)));
+  const endDateText = `${String(endDate.getUTCMonth() + 1).padStart(2, "0")}/${String(endDate.getUTCDate()).padStart(2, "0")}/${endDate.getUTCFullYear()}`;
   const site = hydraulics.network.site;
   const structById = new Map(site.structures.map((s) => [s.id, s]));
   const pipeById = new Map(hydraulics.pipeCapacity.map((p) => [p.pipeId, p]));
@@ -972,6 +1006,7 @@ export function buildSwmmInp(hydraulics: StormHydraulicsResult, options: SwmmInp
   lines.push("[TITLE]");
   lines.push(`;;Project Title/Notes`);
   lines.push(title);
+  lines.push(`Design storm: ${to(storm.totalDepth, "in").toFixed(3)} in of rain in ${storm.durationMin} min, alternating ${storm.stepMin}-min blocks`);
   lines.push("");
 
   lines.push("[OPTIONS]");
@@ -986,8 +1021,8 @@ export function buildSwmmInp(hydraulics: StormHydraulicsResult, options: SwmmInp
   lines.push("START_TIME           00:00:00");
   lines.push("REPORT_START_DATE    01/01/2026");
   lines.push("REPORT_START_TIME    00:00:00");
-  lines.push("END_DATE             01/01/2026");
-  lines.push(`END_TIME             ${String(Math.min(23, Math.max(1, Math.round(stormDurationHr + 2)))).padStart(2, "0")}:00:00`);
+  lines.push(`END_DATE             ${endDateText}`);
+  lines.push(`END_TIME             ${clock(endMin % 1440)}:00`);
   lines.push("REPORT_STEP          00:05:00");
   lines.push("WET_STEP             00:05:00");
   lines.push("DRY_STEP             01:00:00");
@@ -996,7 +1031,7 @@ export function buildSwmmInp(hydraulics: StormHydraulicsResult, options: SwmmInp
 
   lines.push("[RAINGAGES]");
   lines.push(";;Name           Format    Interval SCF      Source");
-  lines.push("RG1              INTENSITY 0:05     1.0      TIMESERIES DESIGN_STORM");
+  lines.push(`RG1              INTENSITY ${clock(storm.stepMin).padEnd(8)} 1.0      TIMESERIES DESIGN_STORM`);
   lines.push("");
 
   lines.push("[SUBCATCHMENTS]");
@@ -1076,22 +1111,12 @@ export function buildSwmmInp(hydraulics: StormHydraulicsResult, options: SwmmInp
   }
   lines.push("");
 
-  // Synthetic design storm rainfall block derived from the network's design intensity.
-  const peakIntensity =
-    hydraulics.structures.reduce((m, s) => Math.max(m, s.intensityInPerHr), 0) || 4.0;
   lines.push("[TIMESERIES]");
   lines.push(";;Name           Date       Time       Value");
-  const totalSteps = Math.max(6, Math.round((stormDurationHr * 60) / 5));
-  for (let i = 0; i <= totalSteps; i++) {
-    const totalMin = i * 5;
-    const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
-    const mm = String(totalMin % 60).padStart(2, "0");
-    const frac = i / totalSteps;
-    // Alternating-block-style triangular peak at midpoint.
-    const weight = frac <= 0.5 ? frac * 2 : (1 - frac) * 2;
-    const val = i === totalSteps ? 0 : Math.max(0.1, peakIntensity * (0.25 + 0.75 * weight));
-    lines.push(`DESIGN_STORM                ${hh}:${mm}      ${val.toFixed(3)}`);
+  for (const block of storm.blocks) {
+    lines.push(`DESIGN_STORM                ${clock(block.startMin)}      ${to(block.intensity, "in/h").toFixed(4)}`);
   }
+  lines.push(`DESIGN_STORM                ${clock(storm.durationMin)}      0.0000`);
   lines.push("");
 
   lines.push("[REPORT]");

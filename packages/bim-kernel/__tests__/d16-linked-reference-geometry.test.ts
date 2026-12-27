@@ -65,6 +65,30 @@ describe("d16 linked reference rules", () => {
   });
 });
 
+describe("d16 a linked roof made of slabs", () => {
+  const box = [0, 0, 3000, 8000, 6000, 3200] as const;
+  const model = { modelId: LINK_ID, label: "Architect", elements: [
+    { globalId: "part", name: "Roof slab", ifcClass: "IfcSlab", kind: "roof", box },
+    { globalId: "whole", name: "Roof", ifcClass: "IFCROOF", kind: "roof", box },
+    { globalId: "floor", name: "Floor", ifcClass: "IFCSLAB", kind: "slab", box },
+    { globalId: "before", name: "Slab of an index that names no kind", ifcClass: "IFCSLAB", box },
+  ] };
+  const roofs = { id: "test.roofs", label: "Roofs", ifcEntities: ["IFCROOF"], noun: "roof", snap: false, boundsRooms: false, envelope: "roof" } as const;
+  const slabs = { id: "test.slabs", label: "Slabs", ifcEntities: ["IFCSLAB"], noun: "slab", snap: true, boundsRooms: false } as const;
+  const nouns = (...rows: Parameters<typeof linkedReferenceRulesOf>[0]) =>
+    Object.fromEntries(buildLinkedReferenceIndex([model], linkedReferenceRulesOf(rows, [])).items.map((i) => [i.ref.globalId, i.rule.noun]));
+
+  it("follows the rule for roofs and keeps its own class; a floor follows no roof rule", () => {
+    expect(nouns(roofs)).toEqual({ part: "roof", whole: "roof" });
+    expect(nouns(slabs, roofs)).toEqual({ part: "roof", whole: "roof", floor: "slab", before: "slab" });
+    expect(buildLinkedReferenceIndex([model], linkedReferenceRulesOf([roofs], [])).items[0]?.ifcClass).toBe("IFCSLAB");
+  });
+
+  it("follows its class's rule when no add-on has one for roofs", () => {
+    expect(nouns(slabs)).toEqual({ part: "slab", floor: "slab", before: "slab" });
+  });
+});
+
 describe("d16 long, thin outlines", () => {
   it("a wall's hull gives its axis, both faces and its width, whatever its angle", () => {
     for (const deg of [0, 30, 90, 137]) {

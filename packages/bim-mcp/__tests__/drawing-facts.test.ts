@@ -8,6 +8,7 @@ import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer } from "@pe
 
 it("queries note, schedule, mask and tag facts without expanding an entire drawing (#1144)", async () => {
   const base = { kind: "drawing_item", ownerId: "detail" as ElementId, version: 1, authoredRev: {}, points: [{ x: 12, y: 7 }] } as const;
+  const marker = { elementId: "panel", template: "fields", fields: ["keynote"], leader: true } as const;
   const model: ModelState = {
     modelId: "review", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
     elements: {
@@ -24,6 +25,14 @@ it("queries note, schedule, mask and tag facts without expanding an entire drawi
       } },
       mask: { ...base, id: "mask" as ElementId, shape: "region", fill: { pattern: "solid", masking: true }, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] },
       tag: { ...base, id: "tag" as ElementId, shape: "tag", tag: { elementId: "panel", template: "mark", leader: false } },
+      key: { ...base, id: "key" as ElementId, shape: "tag", tag: marker },
+      mixed: { ...base, id: "mixed" as ElementId, shape: "tag", tag: { ...marker, fields: ["keynote", "mark"] } },
+      styled: { ...base, id: "styled" as ElementId, shape: "tag", tag: { ...marker, styleId: "label" } },
+      panel: {
+        kind: "part", id: "panel" as ElementId, version: 1, authoredRev: {}, mark: "P1",
+        typeId: "panel-type" as ElementId, levelId: "level-1" as ElementId, position: { x: 0, y: 0 },
+        offsetMm: 0, rotationDeg: 0, values: { keynote: " E4 " },
+      },
     },
   };
   const models = startInMemoryModelServer();
@@ -49,6 +58,16 @@ it("queries note, schedule, mask and tag facts without expanding an entire drawi
     expect(facts.mask).toMatchObject({ shape: "region", fill_pattern: "solid", masking: true });
     expect(facts.mask).not.toHaveProperty("text");
     expect(facts.tag).toMatchObject({ shape: "tag", tagged_element_id: "panel" });
+    expect(facts.key).toMatchObject({ shape: "tag", tagged_element_id: "panel", keynote_tag: true });
+    for (const label of [facts.tag, facts.mixed, facts.styled]) expect(label).not.toHaveProperty("keynote_tag");
+    // A drawing-only query can identify a marker but must not copy its target's values.
+    expect(content[0]?.text).not.toContain("E4");
+    const carrier = await client.callTool({ name: "bim_query_elements", arguments: { model_id: "review", ids: ["panel"] } });
+    const answer = carrier.content as { text: string }[];
+    expect(JSON.parse(answer[0]?.text ?? "{}")).toMatchObject({ rows: [{ id: "panel", facts: { mark: "P1", keynote: "E4" } }] });
+    const network = await client.callTool({ name: "bim_inspect_network", arguments: { model_id: "review", element_id: "panel" } });
+    const inspection = network.content as { text: string }[];
+    expect(JSON.parse(inspection[0]?.text ?? "{}")).toMatchObject({ element: { id: "panel", facts: { keynote: "E4" } } });
   } finally {
     await client.close();
     await models.close();

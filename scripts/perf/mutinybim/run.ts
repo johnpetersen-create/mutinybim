@@ -29,12 +29,14 @@ import {
   combineRuns,
   gitInfo,
   hardware,
+  invariantVerdict,
   loadBudgets,
   metricsWithoutTolerance,
-  quickRoundFailure,
   regressionVerdict,
   round,
+  roundFailure,
   runShape,
+  suiteOf,
   summarize,
   timingUnit,
   toleranceFor,
@@ -54,8 +56,6 @@ const ALL_SUITES = ["synthetic", "reference", "browser", "remote", "parameters",
 /** What CI measures: the synthetic tier, the part editor, the calc plugins, electrical load totals and circuiting, plumbing load point totals, sheets (view regen, tag styles, linked plan cuts from a synthetic IFC), schedules (row engine, formula column, unit formatting, class recognition), the schedule grid scroll, and the batch hot paths (linked reference index and snap, door and window bodies, discipline lookup); no recorded fixtures, no browser, no network. */
 const CI_SUITES = ["synthetic", "parts", "calc", "electrical", "plumbing", "sheets", "lint", "schedules", "grid", "batch"] as const;
 type SuiteName = (typeof ALL_SUITES)[number];
-/** Rows the schedules suite emits (schedule.evaluate stays with sheets). */
-const SCHEDULE_SUITE_METRIC = /^(schedule\.(grid|patch|formula|paste|authority|join)\.|schedules\.equipment\.|units\.|registry\.|fields\.|serves\.)/;
 
 // ------------------------------------------------------------------ self-test
 
@@ -98,7 +98,7 @@ function selfTest(): void {
   };
   cases.push(
     ["the full run takes every round, one at a time", [true, false].every((relative) => shape(relative, false) === "1 at once, sheets 3, synthetic 3")],
-    ["a quick run keeps every round of the suites that measure sizes", shape(true, true) === "2 at once, sheets 1, synthetic 3"],
+    ["a quick run keeps every round of the suites that measure sizes", shape(true, true) === "3 at once, sheets 1, synthetic 3"],
     ["absolute budgets refuse a quick run", shape(false, true) === "refused"],
     ["no rounds, or not a number, is refused", ["0", "-1", "1.5", "", "x"].every((n) => shape(true, false, n) === "refused")],
     ["the gate refuses fewer rounds than it judges by", shape(true, true, "1") === "refused" && shape(false, false, "2") === "refused"],
@@ -106,6 +106,12 @@ function selfTest(): void {
       const sample = { metric: "m", values: [1] };
       const row = aggregate([{ samples: [sample, sample, sample] }, { samples: [sample] }]).get("m");
       return row?.rounds === 2 && row.perRun.length === 4;
+    })()],
+    ["a sample that isn't a number is no round", (() => {
+      const lost: unknown = JSON.parse(JSON.stringify([Number.NaN, 1, 1]));
+      const bad = { metric: "m", values: lost as number[] };
+      const good = { metric: "m", values: [1] };
+      return aggregate([{ samples: [bad, good] }, { samples: [good, bad] }, { samples: [good] }]).get("m")?.rounds === 1;
     })()],
   );
   const failed = cases.filter(([, ok]) => !ok);
@@ -177,7 +183,7 @@ function runChild(script: string, childArgs: string[], heapMB: number, nodeArgs:
       const seconds = round((performance.now() - started) / 1000, 1);
       childSeconds.push({ script, seconds });
       console.log(`[perf]   ${script} ${seconds} s`);
-      resolve(JSON.parse(line.slice(RESULT_PREFIX.length)) as SuiteOutput);
+      resolve({ ...(JSON.parse(line.slice(RESULT_PREFIX.length)) as SuiteOutput), script });
     });
   });
 }
@@ -224,26 +230,28 @@ interface Row {
   readonly perRun: Summary[];
   /** How many children measured it. One child can give several samples of it, which are not several rounds. */
   rounds: number;
+  readonly script: string | undefined;
   counts?: Counts;
   note?: string;
 }
 
-function aggregate(outputs: ReadonlyArray<Pick<SuiteOutput, "samples">>): Map<string, Row> {
+function aggregate(outputs: ReadonlyArray<Pick<SuiteOutput, "samples" | "script">>): Map<string, Row> {
   const rows = new Map<string, Row>();
   for (const out of outputs) {
-    const counted = new Set<Row>();
+    const valid = new Map<Row, boolean>();
     for (const s of out.samples) {
       const key = s.variant ? `${s.metric}|${s.variant}` : s.metric;
       const summary = summarize(s.values);
       if (!summary) continue;
-      const row = rows.get(key) ?? { key, metric: s.metric, variant: s.variant, perRun: [], rounds: 0 };
+      const row = rows.get(key) ?? { key, metric: s.metric, variant: s.variant, perRun: [], rounds: 0, script: out.script };
       row.perRun.push(summary);
-      if (!counted.has(row)) row.rounds++;
-      counted.add(row);
+      // JSON turns NaN into null, which would sort as the smallest value: a round with one measured nothing.
+      valid.set(row, valid.get(row) !== false && s.values.every(Number.isFinite));
       if (s.counts) row.counts = s.counts;
       if (s.note) row.note = s.note;
       rows.set(key, row);
     }
+    for (const [row, ok] of valid) if (ok) row.rounds++;
   }
   return rows;
 }
@@ -303,10 +311,10 @@ async function main(): Promise<void> {
   const ci = flag("ci");
   const tier = arg("tier", ci ? budgets.ci.tier : "250k");
   const samplesPerRun = arg("samples", "21");
-  const suites = arg("suites", (ci ? CI_SUITES : ALL_SUITES).join(","))
-    .split(",")
-    .filter((s): s is SuiteName => (ALL_SUITES as readonly string[]).includes(s));
-  if (suites.length === 0) throw new Error(`--suites names no suite: use ${ALL_SUITES.join(", ")}`);
+  const suites = arg("suites", (ci ? CI_SUITES : ALL_SUITES).join(",")).split(",");
+  if (!suites.every((s): s is SuiteName => (ALL_SUITES as readonly string[]).includes(s))) {
+    throw new Error(`--suites=${suites.join(",")} contains an unknown or empty name. Use ${ALL_SUITES.join(", ")}`);
+  }
   const enforce = ci || flag("enforce");
   const factor = ci ? budgets.ci.budgetFactor : 1;
   const budgetMode = process.env.MUTINYBIM_PERF_BUDGETS ?? "absolute";
@@ -372,6 +380,8 @@ async function main(): Promise<void> {
   ]);
   // Needs web-ifc and a synthetic architect's IFC; local only until a CI fixture exists.
   eachRound("linked", () => [{ script: "linked-background-switch.ts", args: [samplesArg], heapMB: 4096 }]);
+  // Start the longest suite alongside synthetic. Otherwise it waits for a synthetic round before it can start.
+  if (quick) plan.sort((a, b) => Number(b.script === "sheets.ts") - Number(a.script === "sheets.ts"));
   outputs.push(...(await runPlan(plan, atOnce)));
 
   const fixtureHere = existsSync(fixtureDir);
@@ -426,6 +436,8 @@ async function main(): Promise<void> {
   const knownNowPassing: string[] = [];
   const selected = new Set<string>(suites);
   const coverageFailures: string[] = [];
+  /** How many rounds a script ran: `--runs` for most, `--reference-runs` for the private models. */
+  const roundsRun = (script: string | undefined): number => outputs.filter((o) => o.script === script).length;
   for (const [metric, b] of Object.entries(budgets.metrics)) {
     // Sizes and same-run ratios do not depend on the runner's speed.
     const hardwareIndependent = b.unit === "MB" || b.unit === "KB" || b.unit === "ratio";
@@ -433,12 +445,12 @@ async function main(): Promise<void> {
     const budget = { p50: b.p50 * scale, p95: b.p95 * scale };
     const matching = [...rows.values()].filter((r) => r.metric === metric);
     if (matching.length === 0) {
-      const suite = metric.startsWith("3d.reference.convert") || metric.startsWith("3d.reference.tessellate") ? "reference" : metric.startsWith("3d.") || metric.startsWith("memory.browser") || metric === "markup.draw.frame" ? "browser" : metric.startsWith("markup.") ? "sheets" : metric.startsWith("remote.") ? "remote" : metric.startsWith("revit.parameters.") ? "parameters" : metric.startsWith("part.") || metric.startsWith("geometry.") ? "parts" : metric.startsWith("calc.") ? "calc" : metric.startsWith("electrical.") || metric.startsWith("diagram.") ? "electrical" : metric.startsWith("plumbing.") ? "plumbing" : metric.startsWith("lint.") ? "lint" : SCHEDULE_SUITE_METRIC.test(metric) ? "schedules" : metric.startsWith("grid.") ? "grid" : metric.startsWith("planned.") || metric.startsWith("spaces.") || metric.startsWith("requirements.") || metric.startsWith("struct.") || metric.startsWith("kernel.packs.") || metric.startsWith("kernel.discipline.") || metric.startsWith("library.install.verify.") || metric.startsWith("linked.reference.") || metric.startsWith("viewer.opening.body.") ? "batch" : metric.startsWith("linked.") ? "linked" : metric.startsWith("stress.") ? "stress" : "synthetic";
+      const suite = suiteOf(metric);
       const absent = hostChildrenAbsent.find((c) => c.rows.test(metric));
       const expected = selected.has(suite) && !notRun[suite] && !absent;
       const reason = absent ? `measures ${absent.what}, which this checkout does not have (${absent.script})`
         : expected ? `suite "${suite}" did not report this metric` : `suite "${suite}" not selected`;
-      const failure = quick && quickRoundFailure(metric, b, expected ? 0 : undefined, requiredRounds);
+      const failure = roundFailure(metric, b, expected ? 0 : undefined, requiredRounds);
       if (failure) coverageFailures.push(failure);
       results.push({
         metric,
@@ -456,7 +468,7 @@ async function main(): Promise<void> {
       continue;
     }
     for (const row of matching) {
-      const failure = quick && quickRoundFailure(row.key, b, row.rounds, requiredRounds);
+      const failure = roundFailure(row.key, b, row.rounds, quick ? requiredRounds : roundsRun(row.script));
       if (failure) coverageFailures.push(failure);
       const current = combineRuns(row.perRun);
       if (!current) continue;
@@ -483,25 +495,30 @@ async function main(): Promise<void> {
   const info = [...rows.values()].filter((r) => !(r.metric in budgets.metrics)).map((r) => ({ key: r.key, current: combineRuns(r.perRun), counts: r.counts, note: r.note }));
 
   // Invariants: worst value across runs.
-  const invariantValues: Record<string, number> = {};
+  const invariantValues: Record<string, { value: number; measured: number; required: number }> = {};
   for (const out of outputs) {
-    for (const [k, v] of Object.entries(out.invariants ?? {})) invariantValues[k] = Math.max(invariantValues[k] ?? Number.NEGATIVE_INFINITY, v);
-    const sliceRow = out.samples.find((s) => s.metric === "join.cold");
-    if (sliceRow?.counts?.subscribedElements !== undefined) invariantValues.subscribedElements = Math.max(invariantValues.subscribedElements ?? 0, sliceRow.counts.subscribedElements);
+    const subscribed = out.samples.find((s) => s.metric === "join.cold")?.counts?.subscribedElements;
+    for (const [k, v] of Object.entries({ ...out.invariants, ...(subscribed === undefined ? {} : { subscribedElements: subscribed }) })) {
+      // JSON turns NaN into null, which Math.max would read as 0: a value that isn't a number is no value.
+      if (!Number.isFinite(v)) continue;
+      const seen = (invariantValues[k] ??= { value: v, measured: 0, required: roundsRun(out.script) });
+      seen.value = Math.max(seen.value, v);
+      seen.measured++;
+    }
   }
   const otherTier = tier === "1M" ? "250k" : tier === "250k" ? "1M" : null;
   const otherBaseline = otherTier ? readBaseline(baselinePath(hw.hardwareClass, otherTier)) : null;
+  const previewRow = rows.get("edit.preview.slide_branch");
   const previewNow = results.find((r) => r.metric === "edit.preview.slide_branch")?.current?.p50;
   const previewOther = otherBaseline?.metrics["edit.preview.slide_branch"]?.p50;
-  if (previewNow !== undefined && previewOther !== undefined && previewOther > 0) {
-    invariantValues.previewScale = tier === "1M" ? previewNow / previewOther : previewOther / previewNow;
+  if (previewRow && previewNow !== undefined && previewOther !== undefined && previewOther > 0) {
+    invariantValues.previewScale = { value: tier === "1M" ? previewNow / previewOther : previewOther / previewNow, measured: previewRow.rounds, required: roundsRun(previewRow.script) };
   }
-  const tierRank: Record<string, number> = { XS: 0, "250k": 1, "500k": 2, "1M": 3 };
+  const unavailable = { ...notRun, ...(previewOther ? {} : { previewScale: `needs a ${otherTier ?? "250k and a 1M"} baseline from this kind of machine to compare with` }) };
+  const picked = args.some((a) => a.startsWith("--suites=")) ? selected : null;
   const invariants = Object.entries(budgets.invariants).map(([id, inv]) => {
-    const value = invariantValues[id];
-    const applies = !inv.minTier || (tierRank[tier] ?? 0) >= (tierRank[inv.minTier] ?? 0);
-    const status = value === undefined || !applies ? "NOT-RUN" : value <= inv.max ? "PASS" : "FAIL";
-    return { id, label: inv.label, max: inv.max, value: value === undefined ? null : round(value, 4), status };
+    const seen = invariantValues[id];
+    return { id, label: inv.label, max: inv.max, value: seen ? round(seen.value, 4) : null, ...invariantVerdict(id, inv, { tier, picked, unavailable }, seen) };
   });
 
   // Relative budgets: a timing says nothing on a runner of unknown speed, so only sizes and same-run ratios block.
@@ -510,7 +527,7 @@ async function main(): Promise<void> {
     ...results.filter((r) => r.verdict === "FAIL" && !known.has(r.metric) && blocks(r)).map((r) => `${r.metric}: over absolute budget`),
     ...results.filter((r) => r.regression === "REGRESSED" && blocks(r)).map((r) => `${r.metric}: regressed vs baseline${hw.noisy ? " (noisy run: re-run before acting)" : ""}`),
     ...coverageFailures,
-    ...invariants.filter((i) => i.status === "FAIL").map((i) => `invariant ${i.id} = ${i.value} > ${i.max}`),
+    ...invariants.flatMap((i) => i.failure ?? []),
     ...(relative ? [] : knownNowPassing.map((k) => `${k} now passes: delete it from knownBudgetFailures["${tier}"]`)),
   ];
 
@@ -565,7 +582,7 @@ async function main(): Promise<void> {
     );
   }
   lines.push("", "## Invariants (exact)", "", "| Invariant | Value | Max | Status |", "| --- | --- | --- | --- |");
-  for (const i of invariants) lines.push(`| ${i.id} — ${i.label} | ${i.value ?? "–"} | ${i.max} | ${i.status} |`);
+  for (const i of invariants) lines.push(`| ${i.id} — ${i.label} | ${i.value ?? "–"} | ${i.max} | ${i.status}${i.note ? `: ${i.note}` : ""} |`);
   if (info.length > 0) {
     lines.push("", "## Informational", "", "| Metric | p50 | p95 | Counts |", "| --- | --- | --- | --- |");
     for (const i of info) lines.push(`| ${i.key} | ${fmt(i.current?.p50, "ms")} | ${fmt(i.current?.p95, "ms")} | ${countsText(i.counts)} |`);

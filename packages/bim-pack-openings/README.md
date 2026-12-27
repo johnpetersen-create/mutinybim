@@ -496,8 +496,8 @@ practitioner confirms them;** a correction is an edit to that table, and to the 
 - Each rule has a citation slot: code, edition and clause, empty until the practitioner adds them, and a note that
   names only the kind of clause. The add-on ships no code text.
 
-These checks are a drafting aid. Each needs licensed review before permit, bid or construction use: a design
-professional decides what the project's rules are and saves the table that encodes them.
+These checks are a drafting aid, not a code finding. The project team decides what the project's rules are and
+saves the table that encodes them.
 
 Open trade questions for slice 2:
 

@@ -26,6 +26,6 @@ module.exports = () => {
       });
     }
   }
-  globalThis[CURRENT] = fs.mkdtempSync(path.join(os.tmpdir(), "mutinybim-jest-"));
+  globalThis[CURRENT] = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mutinybim-jest-")));
   process.env.MUTINYBIM_JEST_RUN_FOLDER = globalThis[CURRENT]; // workers start after this and inherit it
 };

@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from '../../ui/separator'
 import { Switch } from '../../ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
+import { DiagramDetailField } from './DiagramDetailField'
 import type { SubmitCommand } from '../views-sheets/types'
 import {
   diagramEmptyMessage,
@@ -162,20 +163,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
             </SelectContent>
           </Select>
         </Field>
-        <Field>
-          <FieldLabel htmlFor="diagram-detail">Detail</FieldLabel>
-          <Select value={hints.detail ?? 'full'} onValueChange={(v) => set({ detail: v === 'schematic' ? 'schematic' : undefined }, v === 'schematic' ? 'show the diagram schematic' : 'show every rating')} disabled={!canEdit}>
-            <SelectTrigger id="diagram-detail" size="sm" data-testid="diagram-detail">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="full">Every rating</SelectItem>
-                <SelectItem value="schematic">Schematic</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
+        <DiagramDetailField hints={hints} canEdit={canEdit} set={set} fullLabel="Every rating" />
       </div>
 
       {(

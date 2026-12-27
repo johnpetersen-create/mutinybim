@@ -14,6 +14,7 @@ import { EARTHWORK_BALANCE_CALC } from "./earthwork";
 import { TIME_OF_CONCENTRATION_CALC } from "./hydrology";
 import { HEC22_HGL_CALC, HYDRAULIC_LINT_RULES } from "./hec22";
 import { INLET_CAPACITY_CALC, INLET_CAPACITY_CHART_KIND } from "./inlets";
+import { DESIGN_STORM_CALC } from "./design-storm";
 import { DETENTION_ROUTING_CALC } from "./detention";
 import {
   CIVIL_UTILITY_CLASSES,
@@ -211,6 +212,7 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
     HEC22_HGL_CALC,
     INLET_CAPACITY_CALC,
     DETENTION_ROUTING_CALC,
+    DESIGN_STORM_CALC,
     FIRE_FLOW_CALC,
     UTILITY_DEMAND_CALC,
     PRESSURE_HYDRAULICS_CALC,

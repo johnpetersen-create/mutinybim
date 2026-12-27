@@ -145,7 +145,7 @@ describe('pictures on sheets when the upload never reaches the app', () => {
     } as unknown as EditorDataHost['sheetImages']
     function Properties({ project }: { project: string }) {
       const images = useSheetImagesFrom(port, project, withImage)
-      return <><span>{images.url('same-id')}</span><FigureProperties item={item} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} /></>
+      return <><span>{images.url('same-id')}</span><FigureProperties item={item} model={withImage} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} /></>
     }
     const { rerender } = render(<Properties project="a" />)
     expect(await screen.findByText('private')).toBeVisible()
@@ -163,7 +163,7 @@ describe('pictures on sheets when the upload never reaches the app', () => {
     const item: DrawingItem = { kind: 'drawing_item', id: 'fig' as ElementId, version: 1, authoredRev: {}, ownerId: sheet.id, shape: 'figure', points: [{ x: 0, y: 0 }, { x: 100, y: 75 }], figure: { kind: 'image', image: { fileId: 'old', name: 'old.png', mime: 'image/png' } } }
     function Properties() {
       const images = useSheetImagesFrom(port, 'p', model)
-      return <FigureProperties item={item} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} />
+      return <FigureProperties item={item} model={model} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} />
     }
     render(<Properties />)
     const input = screen.getByLabelText<HTMLInputElement>('Replace picture')

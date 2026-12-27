@@ -16,6 +16,7 @@ import { networkOf } from "../network";
 import { linksOf } from "../routing/geometry";
 import { routingNeighbours } from "../routing/validate";
 import { isLiveElement } from "../store";
+import { storedSliderParentRef } from "../straight-slider";
 import type { BimElement, Connection, ElementId, ModelState } from "../types";
 import { asElementId } from "../types";
 import { MODEL_SETTINGS_DISCIPLINE, type LandingGroup, type LandingPlan, type MergeConflict, type MergePart, type PartVerdict, type PartWait } from "./merge-types";
@@ -72,14 +73,17 @@ function hostRefs(el: BimElement): ElementId[] {
 }
 
 /**
- * What a record stands on: its host, type, system and level, and the level
- * its placement, anchor or partition names. Paper references (a markup's
- * sheet, a tag's view) are left out: the kernel keeps such a record and
- * reports it as orphaned (#1180), so a merge does the same.
+ * What a record stands on: its host, type, system and level, the guide its
+ * saved slider travels on, and the level its placement, anchor or partition
+ * names. Paper references (a markup's sheet, a tag's view) are left out: the
+ * kernel keeps such a record and reports it as orphaned (#1180), so a merge
+ * does the same.
  */
 export function mergeReferencedIds(el: BimElement): ElementId[] {
   const out = new Set(hostRefs(el));
   if (el.kind === "part" && el.supportedRunId) out.add(el.supportedRunId);
+  const guide = el.kind === "part" ? idAt(storedSliderParentRef(el), "partId") : null;
+  if (guide) out.add(guide);
   for (const key of ["levelId", "typeId", "systemId"]) {
     const id = idAt(el, key);
     if (id) out.add(id);

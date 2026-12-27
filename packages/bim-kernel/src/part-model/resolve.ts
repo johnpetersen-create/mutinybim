@@ -8,6 +8,7 @@ import { boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, resolveSketchSet, safeNum
 import { sketchProfile } from "./sketch";
 
 export { allPlanes, boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, planeFrame, planeLineIn, resolveSketchSet, safeNum, type ModelIssue, type ResolvedBody, type ResolvedClosure, type ResolvedJoint, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
+export type { ResolvedSkin } from "./skin";
 
 /**
  * Part model → solved sketches, a numeric solid program and bounds. Pure
@@ -25,16 +26,24 @@ export function featureMaterials(model: AnyPartModel) {
   for (const feature of model.features) {
     if (!("operation" in feature) || feature.operation !== "join") continue;
     const material = feature.material?.trim() || undefined;
+    if (feature.kind === "skin") for (const { material: own, materials = [] } of feature.patches) for (const m of [own, ...materials.map((x) => x.material)]) if (m) finishes.add(m);
     if (material) byId.set(feature.id, material);
     finishes.add(material);
   }
   return {
     finishes,
     forId(id: string): string | undefined {
-      const copy = id.indexOf("~");
-      return byId.get(copy < 0 ? id : id.slice(0, copy));
+      // A step is its feature's id, ".2" for the second piece along a path, then "~" and the copy.
+      const own = id.split("~", 1)[0] ?? id;
+      return byId.get(own) ?? byId.get(own.replace(/\.\d+$/, ""));
     },
   };
+}
+
+/** Whether a resolved solid (by its `featureBounds` id) comes from a feature marked `support`; a pattern's or mirror's copies follow the feature they repeat. */
+export function supportFeatures(model: AnyPartModel): { has(id: string): boolean } {
+  const ids = new Set(model.features.flatMap((f) => ("support" in f && f.support ? [f.id] : [])));
+  return { has: (id) => ids.size > 0 && ids.has(id.split("~", 1)[0] ?? id) };
 }
 
 export function featureShows(feature: PartFeature, detail: DetailLevel): boolean {

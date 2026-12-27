@@ -1,4 +1,5 @@
-import { referenceTopic, scriptAddOnReadTopic, searchReference, type ReferenceHit } from "./reference";
+import type { CarriedTypes } from "./kit-types";
+import { commandNamed, kitTypes, referenceTopic, scriptAddOnReadTopic, searchReference, type ReferenceHit } from "./reference";
 
 export const DISCOVERY_LIMIT = 6000;
 export const KEPT_SCRIPT_HOURS = 36;
@@ -46,11 +47,11 @@ export const SENDING_SCRIPTS = {
     "Landing by id runs the script with exactly what its preview ran with (model, level or zone, values, selection). To change any of them, preview again.",
     "A replacement whose old text isn't in the script, or is there more than once, changes nothing and says which one (with a numbered excerpt).",
     "After an error change only what the message/excerpt names: inspect with bim_script_reference({ script_id, lines | grep }) if needed, then send one or two replacements — never the whole script again.",
-    'A long apply answers { status: "pending", apply_id, waiting_for, approval_url? } (slow model server, or the person has not approved yet). Send the same apply_with.args again to read its result: it never lands twice. Do not split the script or preview again.',
+    'A long apply answers { status: "pending", apply_id, waiting_for, approval_url? } (slow model server, or the person has not approved yet). Send the same apply_with.args again to read its result: it never lands twice. Do not split the script or preview again, unless it answers "stale_preview": the model changed while the request waited, so the person can no longer approve it. Then run bim_run_script again and show them the new preview.',
   ],
 } as const;
 
-const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep", "apply pending", "pending apply", "apply timed out", "apply timeout", "outcome unknown"];
+const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep", "apply pending", "pending apply", "apply timed out", "apply timeout", "outcome unknown", "stale preview", "stale_preview"];
 
 /** One kit function, recipe or tool topic by its exact name or topic tag (any case), whole; null when there is none. */
 export function kitTopic(key: string) {
@@ -59,16 +60,35 @@ export function kitTopic(key: string) {
   return referenceTopic(key);
 }
 
+/** Most characters of types an answer carries: one topic, or a search, which has several functions to show. */
+export const TOPIC_TYPES_LIMIT = 5000;
+export const SEARCH_TYPES_LIMIT = 2500;
+
+/** The fields of the shared types a search's whole hits name, each type once. */
+export function hitTypes(hits: readonly object[]): CarriedTypes {
+  return kitTypes().carried(hits.flatMap((h) => ("signature" in h && typeof h.signature === "string" ? [h.signature] : [])), SEARCH_TYPES_LIMIT);
+}
+
 /**
- * A kit topic, else an add-on read of the model in scope, by its exact name.
+ * A kit topic, else an add-on read of the model in scope, by its exact name,
+ * else a type the kit's signatures name. A function comes with the types its
+ * signature names, one level deep: a type is a topic too, for going deeper.
  * A read's id is its add-on's choice (pack reads aren't namespaced), so it can
  * share a kit topic's name: the kit keeps the name and the answer names the
  * read too, so neither is hidden.
  */
 export function discoveryTopic(name: string) {
   const key = name.trim().toLowerCase();
-  const kit = kitTopic(key);
+  const topic = kitTopic(key);
   const read = scriptAddOnReadTopic(key);
+  // Follow a type link such as "Length" even when "length" is a topic tag.
+  // Exact kit names, recipe tasks, reads and commands keep their meaning.
+  const exact = topic?.name.toLowerCase() === key || (topic?.kind === "recipe" && topic.task.toLowerCase() === key);
+  if (!exact && !read) {
+    const type = kitTypes().topic(key, TOPIC_TYPES_LIMIT);
+    if (type && (!topic || type.name === name.trim())) return commandNamed(key) === null ? type : null;
+  }
+  const kit = topic?.kind === "function" ? { ...topic, ...kitTypes().carried([topic.signature], TOPIC_TYPES_LIMIT) } : topic;
   if (kit && read) return { ...kit, addon_read: read, note: `The ${read.addOn} add-on also has a read named "${read.name}". This topic is the kit's ${kit.name}; call the read with ${read.signature}.` };
   return kit ?? read ?? null;
 }

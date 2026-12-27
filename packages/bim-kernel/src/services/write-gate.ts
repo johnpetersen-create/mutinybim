@@ -1,8 +1,9 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSliderParentRef } from "../straight-slider";
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
-import { LEGACY_PART_CONNECTOR_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_DATUM_FRAMES_FEATURE, storedFormulas, type PartConnector } from "../parts";
+import { LEGACY_PART_CONNECTOR_LIMIT, LEGACY_PART_GEOMETRY_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_EXTENDED_GEOMETRY_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SUPPORT_SOLIDS_FEATURE, marksSupports, storedFormulas, type PartConnector } from "../parts";
 import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
 import { activeServiceRegistry, connectorDomainIds, isBearingPort, isMemberPort, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
@@ -10,9 +11,13 @@ import { peerReads } from "../elements/feature";
 import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
 import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
-import { GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
-import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel } from "../part-model/schema-3";
+import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
+import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel, partModelHasSkins } from "../part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
+import { PARTS_MATERIALS_FEATURE } from "../materials/part-materials";
+import { PARTS_INTERACTION_GRIPS_FEATURE } from "../part-model/grips";
+import { PARTS_BEHAVIORS_FEATURE } from "../part-model/behaviors";
+import { interactionNeedsFeature2, PARTS_INTERACTIONS_2_FEATURE, PARTS_INTERACTIONS_FEATURE } from "../part-model/interactions";
 
 /**
  * Writers validate services at command time (MIGRATION-PLAN §3, §6
@@ -82,7 +87,7 @@ function servicesOf(el: BimElement | undefined, out: Map<string, View>): void {
       const e: object = el.entry;
       const type = "type" in e ? e.type : undefined;
       if (type === "pipe_type" && "systemKinds" in e) for (const k of stringsOf(e.systemKinds)) out.set(k, "system");
-      if (type === "plumbing_settings" && "pipeInsulation" in e && Array.isArray(e.pipeInsulation)) {
+      if (type === "plumbing_settings" && "pipeInsulation" in e && isReadonlyArray(e.pipeInsulation)) {
         for (const row of e.pipeInsulation) if (typeof row === "object" && row !== null && "systemKinds" in row) for (const k of stringsOf(row.systemKinds)) out.set(k, "system");
       }
       return;
@@ -229,17 +234,30 @@ function checkConnectors(working: Record<string, BimElement>, next: Extract<BimE
 
 interface PartFeatureGate {
   readonly feature: string;
-  readonly needed: (def: PartTypeElement["definition"]) => boolean;
+  readonly needed: (def: PartTypeElement["definition"], prior?: PartTypeElement["definition"]) => boolean;
   readonly unchanged: (next: PartTypeElement["definition"], prior: PartTypeElement["definition"]) => boolean;
   readonly cant: string;
 }
 
 const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
   {
+    feature: PARTS_SUPPORT_SOLIDS_FEATURE,
+    // A whole replacement from an older editor can omit every support mark.
+    needed: (d, prior) => marksSupports(d) || (prior !== undefined && marksSupports(prior)),
+    unchanged: (n, p) => sameJson(p.model, n.model) && sameJson(p.geometry, n.geometry),
+    cant: "doesn't store which solids are supports",
+  },
+  {
     feature: PARTS_EXTENDED_CONNECTORS_FEATURE,
     needed: (d) => d.connectors.length > LEGACY_PART_CONNECTOR_LIMIT,
     unchanged: (n, p) => sameJson(n.connectors, p.connectors),
     cant: `stores at most ${LEGACY_PART_CONNECTOR_LIMIT} connectors per part`,
+  },
+  {
+    feature: PARTS_EXTENDED_GEOMETRY_FEATURE,
+    needed: (d) => d.geometry.length > LEGACY_PART_GEOMETRY_LIMIT,
+    unchanged: (n, p) => sameJson(n.geometry, p.geometry),
+    cant: `stores at most ${LEGACY_PART_GEOMETRY_LIMIT} simple solids per part`,
   },
   {
     feature: GEOMETRY_SOLID_PROGRAM_2_FEATURE,
@@ -260,10 +278,46 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     cant: "doesn't store parts that move (bodies and joints)",
   },
   {
+    feature: GEOMETRY_PART_SKIN_1_FEATURE,
+    needed: (d) => partModelHasSkins(d.model),
+    unchanged: (n, p) => sameJson(p.model, n.model),
+    cant: "doesn't store smooth skins that follow a part's bodies",
+  },
+  {
     feature: PARTS_POSITION_VALUES_FEATURE,
     needed: (d) => Boolean(d.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)),
     unchanged: (n, p) => sameJson(p.positions, n.positions),
     cant: "doesn't store positions that set values or sweep a range",
+  },
+  {
+    feature: PARTS_INTERACTIONS_FEATURE,
+    needed: (d) => d.interactions !== undefined,
+    unchanged: (n, p) => sameJson(p.interactions, n.interactions),
+    cant: "doesn't store what people can do with a part while walking",
+  },
+  {
+    feature: PARTS_INTERACTION_GRIPS_FEATURE,
+    needed: (d) => Boolean(d.interactions?.some((i) => i.grip)),
+    unchanged: (n, p) => sameJson(p.interactions, n.interactions),
+    cant: "doesn't store how a hand holds a part while walking",
+  },
+  {
+    feature: PARTS_INTERACTIONS_2_FEATURE,
+    needed: (d) => Boolean(d.interactions?.some(interactionNeedsFeature2)),
+    unchanged: (n, p) => sameJson(p.interactions, n.interactions),
+    cant: "doesn't store parts with a level to turn, a wait or a mover",
+  },
+  {
+    feature: PARTS_BEHAVIORS_FEATURE,
+    needed: (d) => d.behaviors !== undefined,
+    unchanged: (n, p) => sameJson(p.behaviors, n.behaviors),
+    cant: "doesn't store what a part does while people walk, such as being driven or worn",
+  },
+  {
+    feature: PARTS_MATERIALS_FEATURE,
+    needed: (d) => d.materials !== undefined,
+    unchanged: (n, p) => sameJson(p.materials, n.materials),
+    cant: "doesn't store parts with materials of their own",
   },
 ];
 
@@ -277,7 +331,7 @@ function checkPartTypeFeatures(next: PartTypeElement, prior: BimElement | undefi
     refuse("invalid_value", `${recordName(next)}'s named datum frames can't be changed from this older model version. Update the server and connected peers before editing datum frames`, [next.id]);
   }
   for (const gate of PART_FEATURE_GATES) {
-    if (!gate.needed(def)) continue;
+    if (!gate.needed(def, prior?.kind === "part_type" ? prior.definition : undefined)) continue;
     if (prior?.kind === "part_type" && gate.unchanged(def, prior.definition)) continue;
     if (peerReadsServiceFeature(gate.feature)) continue;
     refuse("invalid_value", `${recordName(next)} can't be saved yet: the model server this model is open on is an older version that ${gate.cant}. Try again once the server is updated`, [next.id]);

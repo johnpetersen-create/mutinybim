@@ -13,9 +13,9 @@ import { register } from "tsx/esm/api";
 register();
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const { runMutiny } = await import(new URL("../src/cli.ts", import.meta.url).href);
+const { runMutiny } = await import(new URL("../src/entry.ts", import.meta.url).href);
 // The add-on tool families are on the `mutiny mcp` server but off unless --packs names them, as in mutinybim-mcp.
-const packs = await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null);
+const packs = process.argv[2] === "mcp" ? await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null) : null;
 const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
 
 const controller = new AbortController();
@@ -106,4 +106,8 @@ process.exitCode = await runMutiny(process.argv.slice(2), io);
 await Promise.all([process.stdout, process.stderr].map((stream) =>
   new Promise((resolve, reject) => stream.write("", (err) => err ? reject(err) : resolve())),
 ));
+// tsx saves its compiled files in the background. Exiting mid-save leaves empty ones that it
+// neither reads nor replaces for a day, so every command would compile everything again.
+const saveBy = Date.now() + 5_000;
+while (process.getActiveResourcesInfo().includes("FSReqPromise") && Date.now() < saveBy) await new Promise((resolve) => setImmediate(resolve));
 process.exit(process.exitCode);

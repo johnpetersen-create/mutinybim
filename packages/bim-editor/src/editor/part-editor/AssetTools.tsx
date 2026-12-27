@@ -85,6 +85,7 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
     const candidate = featureSchema2.safeParse({
       kind: 'imported', id: initial?.id ?? freshId('import', model.features.map(f => f.id)), name: name.trim() || 'Vendor body',
       body: reference, at, rotationDeg: turn, operation, visibility: levels, material: material.trim() || undefined,
+      ...(operation === 'join' && initial?.support ? { support: true } : {}),
     })
     if (!candidate.success) { setError(candidate.error.issues[0]?.message ?? 'Check the body fields.'); return }
     if (!initial && model.features.length >= 400) { setError('This part already has 400 features.'); return }

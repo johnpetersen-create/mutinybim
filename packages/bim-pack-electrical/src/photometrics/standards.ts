@@ -219,6 +219,22 @@ const OCCUPANCY_RULES: readonly (readonly [RegExp, string])[] = [
   [/\b(office|private|exec|manager|suite)\b/i, "office_enclosed"],
 ];
 
+/** A lecture hall is a teaching room and a data entry room is a workroom: in these use ids "hall" and "entry" aren't ways out. */
+const NOT_A_WAY_OUT: readonly (readonly [RegExp, string])[] = [
+  [/\blecture hall\b/gi, "lecture"],
+  [/\bdata entry\b/gi, "data"],
+];
+
+/**
+ * The words the rules here read: a room's use, then its name. A use id joins
+ * its words with "_" or "." (`main_entry_lobby`), and "_" is a letter to `\b`,
+ * so the id is spelled out as words first. A room's name is read as written.
+ */
+export function roomWords(occupancyHint?: string | null, spaceName?: string | null): string {
+  const use = NOT_A_WAY_OUT.reduce((text, [phrase, words]) => text.replace(phrase, words), (occupancyHint ?? "").replace(/[_.]+/g, " "));
+  return `${use} ${spaceName ?? ""}`.trim();
+}
+
 /** Match an occupancy lighting target from a space's explicit occupancy key, use id/name, or room name. */
 export function resolveNormalLightingTarget(
   occupancyHint?: string | null,
@@ -227,7 +243,7 @@ export function resolveNormalLightingTarget(
   if (occupancyHint && Object.prototype.hasOwnProperty.call(NORMAL_LIGHTING_TARGETS, occupancyHint)) {
     return NORMAL_LIGHTING_TARGETS[occupancyHint]!;
   }
-  const combined = `${occupancyHint ?? ""} ${spaceName ?? ""}`.trim();
+  const combined = roomWords(occupancyHint, spaceName);
   for (const [pattern, key] of OCCUPANCY_RULES) {
     if (pattern.test(combined)) return NORMAL_LIGHTING_TARGETS[key]!;
   }
@@ -236,6 +252,6 @@ export function resolveNormalLightingTarget(
 
 /** True when a space/room is part of a building's interior means of egress (corridors, lobbies, stairs, exits). */
 export function isEgressSpace(occupancyHint?: string | null, spaceName?: string | null): boolean {
-  const combined = `${occupancyHint ?? ""} ${spaceName ?? ""}`.trim();
+  const combined = roomWords(occupancyHint, spaceName);
   return /\b(corridor|hall|hallway|circulation|lobby|reception|vestibule|entry|foyer|stair|stairwell|exit|egress)\b/i.test(combined);
 }

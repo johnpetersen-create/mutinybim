@@ -12,6 +12,7 @@ import {
   SITE_ID,
   VISUAL_ASSET_POINT,
   asElementId,
+  draftElements,
   type BimElement,
   type ElementKindItem,
   type MaterialDef,
@@ -48,6 +49,7 @@ import {
   SiteContextRenderer,
   isSafeSiteImageryUri,
 } from "../src/site-context";
+import { KeptDraws } from "../src/kept-draws";
 
 function emptyModel(modelId = "site-context-test"): ModelState {
   return { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -392,10 +394,10 @@ describe("SiteContextRenderer", () => {
       mode: "plan", scene, siteContextRenderer: site, controls, makeControls: () => controls,
       perspective: new THREE.PerspectiveCamera(), ortho: new THREE.OrthographicCamera(),
       last3dTarget: new THREE.Vector3(), planUpDeg: 0, pointerClaims: new Set(), carryControlState: noop,
-      palette: {}, references: new Map(), fragments: { update: noop, models: { materials: { list: new Map() } } }, walk: { stop: noop },
+      palette: { edge: new THREE.LineBasicMaterial() }, references: new Map(), fragments: { update: noop, models: { materials: { list: new Map() } } }, walk: { stop: noop },
       releaseCameraMode: noop, setPlanCategoriesVisible: noop, applyClipping: noop, placeMarkers: noop,
       nativeRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), nativeEntries: [], nativeEntriesByElement: new Map(),
-      instanceLookup: new Map(), instanceSlotsByElement: new Map(), authoredLevels: null,
+      piecesByElement: new Map(), keptDraws: new KeptDraws(), solidsById: new Map(), authoredLevels: null,
       markPlanFootprintsStale: noop, drawHighlight: noop, drawOverlay: noop, drawPlanSymbols: noop,
       drawCadUnderlays: noop, invalidateShadows: noop, refreshOrbitFallback: noop,
     });
@@ -584,6 +586,54 @@ describe("SiteContextRenderer", () => {
 
       renderer.dispose();
     });
+  });
+
+  it("resamples site geometry after terrain edits, undo and removal without rebuilding on unrelated edits", () => {
+    const vc: SiteVisualContext = {
+      imageryDrape: { uri: "/a.png", boundsMm: { minX: 0, minY: 0, maxX: 4000, maxY: 4000 } },
+      surroundingMassing: [{
+        id: "auto",
+        outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }],
+        heightMm: 6000,
+      }],
+      scatterGroups: [{
+        id: "trees",
+        assetId: TEST_TREE_ASSET_ID,
+        instances: [{ x: 1000, y: 2000 }, { x: 2000, y: 2000, z: 0 }, { x: 3000, y: 2000, z: 3200 }],
+      }],
+    };
+    const original = makeModelWithSiteContext(vc, { baseZ: 1000 });
+    const raised = makeModelWithSiteContext(vc, { baseZ: 2500 });
+    const renderer = new SiteContextRenderer({ textureLoader: () => undefined });
+    const check = (model: ModelState, ground: number, centroid: number, tree: number) => {
+      renderer.sync(model);
+      const batch = renderer.scatterGroup.children[0]!.children[0] as THREE.InstancedMesh;
+      const matrix = new THREE.Matrix4();
+      [tree, 0, 3.2].forEach((height, i) => {
+        batch.getMatrixAt(i, matrix);
+        expect(matrix.elements[13]).toBeCloseTo(height, 4);
+      });
+      const imagery = renderer.imageryGroup.children[0] as THREE.Mesh;
+      expect(imagery.geometry.getAttribute("position").getY(0)).toBeCloseTo(ground + 0.025, 4);
+      expect(new THREE.Box3().setFromObject(renderer.massingGroup).min.y).toBeCloseTo(centroid, 4);
+    };
+
+    withPackSet(makeTestPackSet(), () => {
+      // 5% slope adds 50 mm at the tree and 100 mm at the massing centroid.
+      check(original, 1, 1.1, 1.05);
+      check(raised, 2.5, 2.6, 2.55);
+      expect(renderer.sync(raised)).toBe(false);
+      const elements = draftElements(raised.elements);
+      elements[SITE_ID] = { ...raised.elements[SITE_ID]!, version: 2 };
+      expect(renderer.sync({ ...raised, elements })).toBe(false);
+      expect(renderer.sync(raised)).toBe(false);
+      check(original, 1, 1.1, 1.05);
+      check(makeModelWithSiteContext({ ...vc }), 0, 0, 0);
+      check(raised, 2.5, 2.6, 2.55);
+    });
+    // Same records, but the synthetic surface kind is no longer active.
+    check(raised, 0, 0, 0);
+    renderer.dispose();
   });
 
   it("turns a drape by its rotationDeg about its centre, keeping its true size", () => {

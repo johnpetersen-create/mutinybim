@@ -1,6 +1,7 @@
 import { elementKindTable, kernelKindRow, registerKernelKindRows, type ElementKindItem, type ElementKindTable } from "../registry/element-kind-point";
 import type { BimElement, Vec2 } from "../types";
 import { lineJoinPlanGraphics } from "../joins/plan";
+import { KERNEL_PLAY } from "../play/kernel-kinds";
 
 /**
  * One record registry (round 11): every stored kind is one row of the same
@@ -36,8 +37,10 @@ function centroid(points: readonly Vec2[]): Vec2 {
 
 /** A kernel kind's row: its label, nature and where one sits. `anchor` sees only records of `kind` (anything else sits nowhere). */
 function row<K extends BimElement["kind"]>(kind: K, label: string, nature: ElementKindItem["nature"], anchor?: (el: KindOf<K>) => Vec2 | null): ElementKindItem {
-  if (anchor === undefined) return { kind, label, nature };
-  return { kind, label, nature, anchor: (el: BimElement) => (el.kind === kind ? anchor(el as KindOf<K>) : null) };
+  const play = KERNEL_PLAY[kind];
+  const base = { kind, label, nature, ...(play === undefined ? {} : { play }) };
+  if (anchor === undefined) return base;
+  return { ...base, anchor: (el: BimElement) => (el.kind === kind ? anchor(el as KindOf<K>) : null) };
 }
 
 const positionOf = (el: { readonly position: Vec2 }): Vec2 => el.position;

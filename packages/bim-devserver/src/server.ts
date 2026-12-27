@@ -33,10 +33,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
-import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, parseBranchModelId, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, parseBranchModelId, PICTURE_LIMITS, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
+import { readRequestBody } from "./request-body";
 import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
 import { seedShowcaseMergedParent } from "./showcase-merged-parent";
@@ -46,6 +47,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel, SHOWCASE_PROPOSED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
+import { starterModel } from "../../bim-mcp/src/local/starter-model";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
 import { buildSampleMarketGas } from "../../bim-kernel/__tests__/fixtures/sample-market-gas";
 import { createEditorDemo, type EditorDemo } from "../../bim-editor/demo/server";
@@ -134,7 +136,9 @@ const startingModel =
                   ? enlargedPlansDemoModel()
                   : process.env.BIM_DEV_MODEL === "firm-parts-a" || process.env.BIM_DEV_MODEL === "firm-parts-b"
                     ? firmPartsDemo(process.env.BIM_DEV_MODEL)
-                    : createDemoModel("f-a-demo");
+                    : process.env.BIM_DEV_MODEL === "blank"
+                      ? starterModel("blank-demo")
+                      : createDemoModel("f-a-demo");
 // Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host).
 const localMerges = process.env.BIM_DEV_AUTHORITY_URL ? null : new LocalMerges(startingModel.modelId);
 /** The model's mesh files on this computer (`mesh-files.ts`), once the editor is served. */
@@ -294,27 +298,38 @@ async function serveFirmParts(req: IncomingMessage, res: ServerResponse, url: UR
     return json(403, { error: "Open the local editor on this computer to use its catalog." });
   }
   if (url.searchParams.get("library") !== catalog.id) return json(412, { error: "The editor is connected to a different parts catalog." });
+  if (url.pathname.endsWith("/pictures")) return serveFirmPictures(req, res, url, catalog);
   if (req.method === "GET") return json(200, catalog.list());
   if (req.method !== "POST") return json(405, { error: "Use GET to list parts or POST to publish." });
   if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return json(415, { error: "The publish request must be JSON." });
 
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > 8 * 1024 * 1024) {
-      req.resume();
-      return json(413, { error: "The part definition exceeds the 8 MiB local catalog limit." });
-    }
-    chunks.push(chunk);
-  }
+  const bytes = await readRequestBody(req, 8 * 1024 * 1024);
+  if (bytes === "too large") return json(413, { error: "The part definition exceeds the 8 MiB local catalog limit." });
+  if (bytes === "invalid") return json(400, { error: "The publish request could not be read as JSON." });
   let request: unknown;
   try {
-    request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    request = JSON.parse(bytes.toString("utf8"));
   } catch {
     return json(400, { error: "The publish request could not be read as JSON." });
   }
   const result = catalog.publish(request);
+  return json(result.status, result.body);
+}
+
+/** The catalog's own copies of the pictures its parts are painted with. */
+async function serveFirmPictures(req: IncomingMessage, res: ServerResponse, url: URL, catalog: LocalFirmParts) {
+  const json = (status: number, body: unknown) => send(res, status, "application/json", JSON.stringify(body));
+  if (req.method === "GET") {
+    const found = catalog.picture(url.searchParams.get("digest") ?? "");
+    if (!found) return json(404, { error: "This library keeps no such picture." });
+    return send(res, 200, found.mime, found.bytes, { "x-content-type-options": "nosniff" });
+  }
+  if (req.method !== "POST") return json(405, { error: "Use GET to read a picture or POST to keep one." });
+  if (req.headers["content-type"] !== "application/octet-stream") return json(415, { error: "Send the picture's bytes as they are." });
+  const bytes = await readRequestBody(req, PICTURE_LIMITS.bytes);
+  if (bytes === "too large") return json(413, { error: `The picture is over ${PICTURE_LIMITS.bytes / 1024 ** 2} MB.` });
+  if (bytes === "invalid") return json(400, { error: "The picture didn't arrive whole." });
+  const result = catalog.keepPicture(bytes);
   return json(result.status, result.body);
 }
 
@@ -364,20 +379,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   if (localMerges && url.pathname === "/api/dev/merges" && req.method === "POST") {
     const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));
     if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return answer(415, { error: "Use JSON to review a merge." });
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > 16 * 1024 * 1024) return answer(413, { error: "The proposal exceeds the local review limit." });
-      chunks.push(chunk);
-    }
+    const bytes = await readRequestBody(req, 16 * 1024 * 1024);
+    if (bytes === "too large") return answer(413, { error: "The proposal exceeds the local review limit." });
+    if (bytes === "invalid") return answer(400, { error: "Could not read the merge request." });
     try {
-      return answer(200, localMerges.handle(JSON.parse(Buffer.concat(chunks).toString("utf8"))));
+      return answer(200, localMerges.handle(JSON.parse(bytes.toString("utf8"))));
     } catch (err) {
       return answer(400, { error: err instanceof Error ? err.message.slice(0, 350) : "Could not review this merge." });
     }
   }
-  if (firmParts && url.pathname === "/api/bim/library/part-types") return serveFirmParts(req, res, url, firmParts);
+  if (firmParts && ["/api/bim/library/part-types", "/api/bim/library/pictures"].includes(url.pathname)) return serveFirmParts(req, res, url, firmParts);
   if (await localLibraryHandler(req, res, url)) return;
   if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
@@ -449,10 +460,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     return send(res, 200, "application/json", JSON.stringify({ proposals }));
   }
   if (url.pathname === "/api/dev/proposals" && req.method === "POST") {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const bytes = await readRequestBody(req);
+    if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Partial<EnqueueProposalInput>;
+      const body = JSON.parse(bytes.toString("utf8")) as Partial<EnqueueProposalInput>;
       if (!body.title || !body.agent || !Array.isArray(body.commands) || body.commands.length === 0) {
         return send(res, 400, "application/json", JSON.stringify({ error: "Provide title, agent, and at least one command." }));
       }
@@ -480,12 +491,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
       return send(res, 400, "application/json", JSON.stringify({ error: "Invalid proposal id." }));
     }
     const action = proposalAction[2]!;
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const bytes = await readRequestBody(req);
+    if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
     let body: Record<string, unknown> = {};
-    if (chunks.length > 0) {
+    if (bytes.length > 0) {
       try {
-        body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        body = JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
       } catch {
         return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
       }
@@ -522,11 +533,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
       try {
         const probe = await fetch("http://127.0.0.1:8090/health", { signal: AbortSignal.timeout(300) });
         if (probe.ok) {
-          const info = (await probe.json()) as { energyPlusAvailable?: boolean };
-          if (info.energyPlusAvailable) remoteUrl = "http://127.0.0.1:8090";
+          const info = (await probe.json()) as { energyPlusAvailable?: unknown } | null;
+          if (info?.energyPlusAvailable === true) remoteUrl = "http://127.0.0.1:8090";
         }
       } catch {
-        // No local thermal worker running on :8090 — fall back to built-in ASHRAE design-day reference.
+        // No local thermal worker running on :8090 — fall back to built-in quick estimate.
       }
     }
     if (remoteUrl) {
@@ -537,7 +548,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
 
     const refSolver = new AnalyticalDesignDaySolver();
     const solved = await refSolver.solve({ model: head });
-    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
+    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "This is the built-in quick estimate, not EnergyPlus. Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
   }
   if (req.method === "GET" && url.pathname === "/api/thermal/epjson") {
     const targetModelId = url.searchParams.get("model") ?? mainModelId;
@@ -714,7 +725,7 @@ async function main() {
     }).handler()
     : null;
   const server = createServer((req, res) => {
-    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err) => {
+    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err: unknown) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
       send(res, 500, "text/plain", "Server error: see devserver log");
     });

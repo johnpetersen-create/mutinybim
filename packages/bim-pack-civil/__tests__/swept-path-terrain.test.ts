@@ -414,3 +414,23 @@ test("a short custom wheelbase subdivides a turn without losing the requested st
   expect(r.poses.every(p => Number.isFinite(p.headingRad))).toBe(true);
   expect(r.pass).toBe(false);
 });
+
+test("a coarse plan step cannot skip a trench caught at the default terrain spacing", () => {
+  // The front axle crosses the 880 mm trench between the 10 ft and 15 ft stations.
+  const drive = tin(x => x === 3530 || x === 4406 ? -470 : 0, [3528, 3530, 4406, 4408]);
+  const model: ModelState = {
+    modelId: "trench", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
+    elements: { drive },
+  };
+  const run = (extra: object) => {
+    const inputs = { vehicle: "su_30", centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 20, yFt: 0 }], ...extra };
+    const r = runPackCalc(set, { calc: "civil.swept_path", model, inputs });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.run.calc.version).toBe("1.3.0");
+    return r.run.detail;
+  };
+  const terrain = { surfaceId, maxGradePct: 6 };
+  expect(run({ stepFt: 5 })).toMatchObject({ pass: true, leftTireTrackMm: { length: 5 } });
+  expect(run({ terrain })).toMatchObject({ pass: false, terrain: { status: "CONFLICT" } });
+  expect(run({ terrain, stepFt: 5 })).toEqual(run({ terrain }));
+});

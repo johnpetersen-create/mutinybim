@@ -8,7 +8,7 @@
  * its viewports and notes pointing at nothing (the Building Model specs' 9071
  * model, Oct 31: 12 viewports and 40 notes whose owner was gone).
  */
-import { planCommit, type Command, type CommandRequest, type ModelState } from "../src";
+import { planCommit, validateModel, type Command, type CommandRequest, type ModelState } from "../src";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 
 const FT = 304.8;
@@ -55,6 +55,43 @@ describe("r7 delete_elements with views and sheets", () => {
     const d = attempt(placedPlan(), { type: "delete_elements", ids: ["v-plan"], policy: "refuse" });
     expect(d.ok).toBe(false);
     if (!d.ok) expect(d.error.message).toMatch(/Nothing deleted/);
+  });
+
+  test("deleting the viewport first preserves the view, and deleting that view later leaves a valid sheet", () => {
+    const m = commit(placedPlan(), { type: "delete_elements", ids: ["vp-1"], policy: "cascade" });
+    expect(live(m, "v-plan")).toBe(true);
+    expect(live(m, "note-view")).toBe(true);
+    expect(m.elements["s-1"]).toMatchObject({ viewIds: [] });
+    const placed = commit(m, { type: "place_viewport", viewportId: "vp-2", sheetId: "s-1", viewId: "v-plan", center: { x: 300, y: 250 } });
+    expect(placed.elements["s-1"]).toMatchObject({ viewIds: ["v-plan"] });
+    const deleted = commit(m, { type: "delete_elements", ids: ["v-plan"], policy: "cascade" });
+    expect(validateModel(deleted)).toEqual([]);
+  });
+
+  test("deleting a view also repairs a sheet left with its id by an earlier viewport deletion", () => {
+    const m = placedPlan();
+    const elements = { ...m.elements };
+    delete elements["vp-1"];
+    const deleted = commit({ ...m, elements }, { type: "delete_elements", ids: ["v-plan"], policy: "cascade" });
+    expect(deleted.elements["s-1"]).toMatchObject({ viewIds: [] });
+    expect(validateModel(deleted)).toEqual([]);
+  });
+
+  test("legacy unplaced views can be deleted or placed again without ghost or duplicate sheet references", () => {
+    const m = placedPlan();
+    const elements = { ...m.elements };
+    delete elements["vp-1"];
+    const old = { ...m, elements };
+    const removed = commit(old, { type: "delete_view", viewId: "v-plan" });
+    expect(removed.elements["s-1"]).toMatchObject({ viewIds: [] });
+    const place = (head: ModelState, sheetId: string) => commit(head, {
+      type: "place_viewport", viewportId: "vp-2", sheetId, viewId: "v-plan", center: { x: 300, y: 250 },
+    });
+    expect(place(old, "s-1").elements["s-1"]).toMatchObject({ viewIds: ["v-plan"] });
+    const next = place(commit(old, { type: "create_sheet", sheetId: "s-2", number: "M-102", name: "Other" }), "s-2");
+    expect(next.elements["s-1"]).toMatchObject({ viewIds: [] });
+    expect(next.elements["s-2"]).toMatchObject({ viewIds: ["v-plan"] });
+    expect(validateModel(next)).toEqual([]);
   });
 
   test("cascade on a view takes its viewport and notes, and the sheet stops listing it", () => {

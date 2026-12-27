@@ -360,7 +360,7 @@ describe("importIfc: a generic model shaped by a free-form mesh comes in with it
     proxy(t, [1500, 2500, 0], faceSet(t, corners, PYRAMID.tris), [0, 0, 1], [0, 1, 0]);
     const round = (ifc: string) => {
       const plan = importIfc(ifc, opts);
-      for (const [digest, bytes] of plan.meshFiles ?? []) expect(meshFileBodies.add(digest, bytes)).toBeNull();
+      for (const [digest, bytes] of plan.meshFiles ?? []) expect(meshFileBodies.add(opts.model.modelId, digest, bytes)).toBeNull();
       const model = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
       return { plan, out: exportIfc({ model, project, timeStamp }).text };
     };
@@ -386,6 +386,10 @@ describe("importIfc: a generic model shaped by a free-form mesh comes in with it
       expect(out).not.toContain("IFCTRIANGULATEDFACESET");
       expect(out).not.toContain("IFCBLOCK");
       expect(out).not.toMatch(/IFCEXTRUDEDAREASOLID/);
+      // Loaded for another model in the same process, it still isn't written into this one's file.
+      for (const [digest, bytes] of plan.meshFiles ?? []) expect(meshFileBodies.add("someone-elses", digest, bytes)).toBeNull();
+      expect(exportIfc({ model, project, timeStamp }).text).not.toContain("IFCTRIANGULATEDFACESET");
+      expect(exportIfc({ model: { ...model, modelId: "someone-elses" }, project, timeStamp }).text).toContain("IFCTRIANGULATEDFACESET");
     } finally {
       errors.mockRestore();
     }

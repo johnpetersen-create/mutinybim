@@ -230,7 +230,7 @@ export function chainAt(elements: Elements, id: ElementId, filter: VerticalRunFi
   if (full) return full.byMember.get(id) ?? null;
   const byState = cacheFor(chainCache, filter);
   let memo = byState.get(elements);
-  if (!memo) byState.set(elements, (memo = new Map()));
+  if (!memo) byState.set(elements, (memo = new Map<ElementId, VerticalChain | null>()));
   if (memo.has(id)) return memo.get(id) ?? null;
   const el = elements[id];
   let seed: ElementId | null = null;

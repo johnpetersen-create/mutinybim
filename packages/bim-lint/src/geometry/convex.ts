@@ -308,8 +308,11 @@ type DepthMode = "intersection" | "separation";
  * Separating-axis test. Positive: the least projected intersection width,
  * or the shortest separating translation in separation mode. Zero or negative: they
  * don't overlap; the magnitude is a lower bound on the gap.
+ *
+ * With `enough`, the test stops at the first axis that shows the overlap is
+ * no more than that, and answers with what it found there.
  */
-export function penetration(a: Convex, b: Convex, mode: DepthMode = "intersection"): number {
+export function penetration(a: Convex, b: Convex, mode: DepthMode = "intersection", enough = 0): number {
   // Same arithmetic as projecting with `dot` and normalising with `unit(cross(…))`, without allocating per axis.
   const ap = a.points;
   const bp = b.points;
@@ -318,13 +321,13 @@ export function penetration(a: Convex, b: Convex, mode: DepthMode = "intersectio
     const n = a.normals[i]!;
     const overlap = axisOverlap(ap, bp, n.x, n.y, n.z, mode);
     if (overlap < least) least = overlap;
-    if (!(overlap > 0)) return least;
+    if (!(overlap > enough)) return least;
   }
   for (let i = 0; i < b.normals.length; i++) {
     const n = b.normals[i]!;
     const overlap = axisOverlap(ap, bp, n.x, n.y, n.z, mode);
     if (overlap < least) least = overlap;
-    if (!(overlap > 0)) return least;
+    if (!(overlap > enough)) return least;
   }
   for (let i = 0; i < a.edges.length; i++) {
     const ea = a.edges[i]!;
@@ -350,7 +353,7 @@ export function penetration(a: Convex, b: Convex, mode: DepthMode = "intersectio
       const k = 1 / l;
       const overlap = axisOverlap(ap, bp, cx * k, cy * k, cz * k, mode);
       if (overlap < least) least = overlap;
-      if (!(overlap > 0)) return least;
+      if (!(overlap > enough)) return least;
     }
   }
   return least;
@@ -476,28 +479,35 @@ function closestOnTetra(a: P3, b: P3, c: P3, d: P3): Closest | null {
   return best; // null: the origin is inside
 }
 
-/** Exact distance between two convex pieces; 0 when they touch or overlap. */
-export function distance(a: Convex, b: Convex): number {
+/** Closest point of A minus B to the origin: a candidate separating direction, zero when they touch or overlap.
+ * Zero alone doesn't prove contact: two flat faces a small gap apart can read zero too. */
+export function closestVector(a: Convex, b: Convex): P3 {
   const minkowski = (d: P3): P3 => sub(support(a, d), support(b, scale(d, -1)));
   let v = minkowski(p3(1, 0, 0));
   let simplex: Closest["keep"] = [v];
   for (let iter = 0; iter < 64; iter++) {
     const vv = dot(v, v);
-    if (vv < 1e-12) return 0;
+    if (vv < 1e-12) return p3(0, 0, 0);
     const w = minkowski(scale(v, -1));
-    if (vv - dot(v, w) <= 1e-9 * vv + 1e-9) return Math.sqrt(vv);
+    if (vv - dot(v, w) <= 1e-9 * vv + 1e-9) return v;
     // The retained vertices come first. Pass the new support point last
     // without copying the simplex to append it and again to reduce it.
     let cl: Closest | null;
     if (simplex.length === 1) cl = closestOnSegment(simplex[0], w);
     else if (simplex.length === 2) cl = closestOnTriangle(simplex[0], simplex[1], w);
     else cl = closestOnTetra(simplex[0], simplex[1], simplex[2], w);
-    if (!cl) return 0;
+    if (!cl) return p3(0, 0, 0);
     const next = cl.point;
-    if (dot(next, next) >= vv - 1e-12) return Math.sqrt(Math.min(vv, dot(next, next)));
+    if (dot(next, next) >= vv - 1e-12) return dot(next, next) < vv ? next : v;
     v = next;
     simplex = cl.keep;
   }
+  return v;
+}
+
+/** Exact distance between two convex pieces; 0 when they touch or overlap. */
+export function distance(a: Convex, b: Convex): number {
+  const v = closestVector(a, b);
   return Math.sqrt(dot(v, v));
 }
 
@@ -513,9 +523,10 @@ export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: n
   let nearest = Infinity;
   for (const pa of a) {
     for (const pb of b) {
-      const s = penetration(pa, pb, mode);
-      if (s > 0) {
-        if (s > deepest) deepest = s;
+      // Once two pieces overlap, only a deeper pair changes the answer.
+      const s = penetration(pa, pb, mode, deepest);
+      if (s > deepest) {
+        deepest = s;
         continue;
       }
       if (deepest > 0 || -s >= farMm || -s >= nearest) continue;

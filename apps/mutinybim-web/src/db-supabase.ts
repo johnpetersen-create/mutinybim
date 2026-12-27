@@ -31,6 +31,7 @@ import {
   type WebStore,
 } from "./db";
 import type { Fetch } from "./oauth";
+import { withinLimit } from "./answer-limit";
 import { invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
 import { transferResult, transferRow } from "./model-transfers";
@@ -83,13 +84,15 @@ export function webRest(options: SupabaseStoreOptions) {
     };
     if (init.prefer) headers.prefer = init.prefer;
     if (init.body !== undefined) headers["content-type"] = "application/json";
-    const response = await fetchImpl(`${baseUrl}${pathAndQuery}`, {
-      method: init.method ?? "GET",
-      headers,
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(REST_TIMEOUT_MS),
+    const { response, text } = await withinLimit(REST_TIMEOUT_MS, async (signal) => {
+      const response = await fetchImpl(`${baseUrl}${pathAndQuery}`, {
+        method: init.method ?? "GET",
+        headers,
+        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        signal,
+      });
+      return { response, text: init.method === "HEAD" ? "" : await response.text() };
     });
-    const text = init.method === "HEAD" ? "" : await response.text();
     if (!response.ok) {
       throw new Error(`[mutinybim-web supabase-db] ${init.method ?? "GET"} ${pathAndQuery.split("?")[0]} failed (${response.status}): ${text.slice(0, 300)}`);
     }

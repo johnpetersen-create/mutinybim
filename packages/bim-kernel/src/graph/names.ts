@@ -1,4 +1,5 @@
 import type { BimElement } from "../types";
+import { storedField } from "../stored-record";
 
 /**
  * How the graph names things in its sentences: a space as "Office 101" (its
@@ -13,7 +14,7 @@ function words(kind: string): string {
 
 function field(el: BimElement, name: string): string | null {
   if (!(name in el)) return null;
-  const v: unknown = (el as unknown as Readonly<Record<string, unknown>>)[name];
+  const v = storedField(el, name);
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
 }
 
@@ -54,12 +55,14 @@ export function listWords(items: readonly string[], max = 3): string {
   return `${unique.slice(0, max).join(", ")} and ${unique.length - max} more`;
 }
 
+const decisionDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 /** "Oct 30" from an ISO date; the text as given when it isn't one. */
 export function shortDate(iso: string | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return decisionDate.format(d);
 }
 
 /** A value with its unit, for sentences ("150 L/s", "B", "yes"). */

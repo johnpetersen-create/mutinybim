@@ -1,7 +1,7 @@
 import { contribute, type Pack } from "../packs/contract";
 import { firstPartyBaseRevision, installedFirstPartyPacks, PackSet, PackSetError, type PackPin } from "../packs/set";
 import { pinKey, type PackDigest, type PackTier } from "../packs/pin";
-import { setModelStateBinder, type ModelPackState, type ModelStateBinder } from "../packs/scope";
+import { activePackSet, modelStatePackSet, setModelStateBinder, type ModelPackState, type ModelStateBinder } from "../packs/scope";
 import { DISCIPLINE_POINT, type DisciplineDef } from "../disciplines/types";
 import { organizationOf } from "./model";
 import { registerRevisionCarry } from "../revision-carry";
@@ -247,6 +247,20 @@ export function installModelSetupHost(available: () => readonly Pack[], options:
 /** The add-ons the registered host installs; null when no host registered (a script, a kernel test without one). */
 export function modelSetupHostPacks(): readonly Pack[] | null {
   return hostPacks ? hostPacks() : null;
+}
+
+/**
+ * Why a model can't show content that names an add-on's item (`<add-on>.<name>`),
+ * and what to do about it: the add-on is off, isn't installed here, or its
+ * version here has no such item. `what` is the content in words ("chart").
+ */
+export function missingAddOnWords(model: ModelPackState, itemId: string, what: string): string {
+  const owns = (packId: string) => itemId.startsWith(`${packId}.`);
+  const found = (modelStatePackSet(model) ?? activePackSet()).packs.find((p) => owns(p.manifest.id));
+  if (found) return `${found.manifest.name} has no "${itemId}" ${what} in this version`;
+  const installed = (hostPacks?.() ?? []).find((p) => owns(p.manifest.id));
+  if (installed) return `This ${what} comes from ${installed.manifest.name}, which is off for this model. Turn it on in Manage › Model settings › Add-ons`;
+  return `No add-on installed here has the "${itemId}" ${what}`;
 }
 
 export interface ModelStateBinderOptions {

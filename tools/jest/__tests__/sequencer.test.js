@@ -11,9 +11,9 @@ import examplesBySuite from "../rule-examples.json";
 import Sequencer from "../sequencer.cjs";
 const rootDir = path.resolve(__dirname, "../../..");
 
-const scale = "packages/bim-kernel/__tests__/scale-equivalence.test.ts";
-const examples = "packages/bim-mcp/__tests__/examples-run.part-1-of-4.test.ts";
-const assistant = "apps/mutinybim-web/__tests__/assistant-scripts.test.ts";
+const scale = "packages/bim-kernel/__tests__/scale-equivalence.part-1-of-2.test.ts";
+const examples = "packages/bim-mcp/__tests__/examples-run.part-1-of-8.test.ts";
+const assistant = "apps/mutinybim-web/__tests__/assistant-scripts.part-1-of-3.test.ts";
 const heavy = [scale, examples, assistant];
 const longestFirst = (files) => [...files].sort((a, b) => durations[b] - durations[a]);
 const others = Array.from({ length: 40 }, (_, i) => `unmeasured/other-${i}.test.ts`);
@@ -84,6 +84,9 @@ it("runs every suite Jest finds exactly once across CI's unit-test shards", () =
   expect(Object.keys(examplesBySuite).filter(file => !all.includes(file))).toEqual([]);
 
   const shards = partition(all, count);
+  const s3 = "apps/mutinybim-web/__tests__/model-files.test.ts";
+  expect(shards[0]).toContain(s3);
+  expect(workflow).toContain("image: ${{ matrix.shard == 1 && 'quay.io/rustfs/");
   const union = shards.flat().sort();
   expect(union.length).toBe(all.length); // no suite on two shards
   expect(union).toEqual(all); // and none left out

@@ -1,4 +1,4 @@
-import type { ImportPiece, ImportPoint, ImportProduct } from "@permitzip/bim-kernel";
+import { LEGACY_PART_GEOMETRY_LIMIT, type ImportPiece, type ImportPoint, type ImportProduct } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepToken } from "../read";
 import { apply, compose, numberList, type Frame, type GeometryReader } from "./geometry";
 
@@ -105,8 +105,8 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   return facedEvidence(geo, frame, scale, item, body?.args[0]);
 }
 
-/** The most separate solids read one by one for a product: a part type keeps at most 64 (`partTypeDefinitionSchema`). */
-export const MAX_PIECES = 64;
+/** The most separate solids read one by one for a product: as many as every part library stores (`LEGACY_PART_GEOMETRY_LIMIT`). */
+export const MAX_PIECES = LEGACY_PART_GEOMETRY_LIMIT;
 
 /** What a piece is in words, when it can't be read one by one. */
 const PIECE_WORDS: Readonly<Record<string, string>> = {
@@ -165,7 +165,7 @@ export function pieceEvidence(geo: GeometryReader, frame: Frame, scale: number, 
   };
   for (const ref of list(body.args[3])) visit(ref, frame, body.args[0], 0);
   if (pieces.length < 2) return;
-  if (pieces.length > MAX_PIECES) return [{ extrusions: [], unread: `more than ${MAX_PIECES} separate solids, more than a part keeps` }];
+  if (pieces.length > MAX_PIECES) return [{ extrusions: [], unread: `more than ${MAX_PIECES} separate solids, more than are read one by one` }];
   return pieces;
 }
 

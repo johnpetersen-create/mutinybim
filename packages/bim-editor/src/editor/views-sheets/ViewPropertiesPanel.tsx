@@ -34,10 +34,12 @@ import { Spinner } from '../../ui/spinner'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '../../ui/tooltip'
-import { VIEW_TYPE_LABEL, type SubmitCommand } from './types'
+import { ChartViewFacts } from './ChartViewFacts'
+import { VIEW_TYPE_LABEL, isDrawingOnlyView, type SubmitCommand } from './types'
 import type { BackgroundNote, BackgroundState } from './view-backgrounds'
 import { Crop3dFields, type Crop3dControls } from './Crop3dFields'
 import { CircuitGraphicsFields } from './CircuitGraphicsFields'
+import { ComponentFootprintFields } from './ComponentFootprintFields'
 import { StructuralAnnotationFields } from './StructuralAnnotationFields'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { PhotometricsFields } from './PhotometricsFields'
@@ -247,7 +249,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
     save: (id, next, label) => set({ references: withReferenceDisplay(props.references, id, next) }, label),
   })
   const visibleSections = useMemo<readonly { readonly id: string; readonly defaultCollapsed: boolean }[]>(() => {
-    if (view.viewType === 'schedule') return []
+    if (view.viewType === 'schedule' || view.viewType === 'chart') return []
     const sections: { readonly id: string; readonly defaultCollapsed: boolean }[] = [
       { id: 'vp-general', defaultCollapsed: false },
     ]
@@ -291,7 +293,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
     <div className="@container/properties flex min-w-0 flex-col gap-1.5" data-testid="view-properties">
       <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
         <span className="mr-auto min-w-0 break-words whitespace-normal font-medium">
-          {view.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[view.viewType]}
+          {VIEW_TYPE_LABEL[view.viewType]}
           {props.level && view.viewType !== 'detail' && <span data-testid="view-properties-level"> · {levelName ?? props.level}</span>}
         </span>
         <TooltipHint text={disabledHint ?? 'Rename view'}>
@@ -335,7 +337,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
         <DetailLinkedElements model={{ elements }} viewId={view.id} onSelectElement={onSelectElement} />
       )}
       {view.viewType === 'section' && <p className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">A section opens as its drawing: the cut at the line, what is beyond it, and its levels. Show the live model to edit in it.</p>}
-      {view.viewType !== 'detail' && (
+      {!isDrawingOnlyView(view) && (
         <ToggleGroup
           type="single"
           size="sm"
@@ -355,7 +357,9 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
       )}
 
       {/* A schedule is a table: it has no scale, crop, discipline, linked models or lines to set. */}
-      {view.viewType === 'schedule' ? (
+      {view.viewType === 'chart' ? (
+        props.chart && <ChartViewFacts chart={props.chart} elements={elements} units={units} />
+      ) : view.viewType === 'schedule' ? (
         <>
           {!props.formSchedule && props.scheduleV2 && (
             <SheetTableGraphicsSection
@@ -460,7 +464,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
               </SelectContent>
             </Select>
             {(lockHint('discipline') || props.discipline) && (
-              <FieldDescription className="col-span-full text-xs">{lockHint('discipline') ?? 'Other disciplines print in halftone. Plans omit their runs.'}</FieldDescription>
+              <FieldDescription className="col-span-full text-xs">{lockHint('discipline') ?? 'Other disciplines print in halftone. Plans omit their runs, and beams, columns and trusses above the cut.'}</FieldDescription>
             )}
           </Field>
         )}
@@ -564,6 +568,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
               <TemplateLockNotice template={boundTemplate} group="view_range" canEdit={canEdit} onEditLocks={() => openManageTemplate('view_range')} onDetach={() => applyTemplate(null)} />
             )}
             <HeightRangeFields view={view} levels={levels} canEdit={canEdit && !locked.has('view_range')} set={set} />
+            {view.viewType === 'floor_plan' && <ComponentFootprintFields view={view} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />}
           </LayoutSection>
         </>
       )}

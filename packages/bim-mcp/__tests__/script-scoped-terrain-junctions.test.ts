@@ -74,14 +74,14 @@ export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, p
   }
   try {
     const full = await report("touched");
-    expect(await report("touched", "Level 1")).toEqual(full);
+    expect(await report("touched", "Level 1")).toEqual({ ...full, filtered_by: ["types", "level"] });
     const whole = await report("all");
     expect(whole).not.toHaveProperty("warning");
     expect(await report("all", "Level 1")).toEqual({
-      ...whole, warning: expect.stringContaining("limited to a level or zone"),
+      ...whole, filtered_by: ["types", "level"], warning: expect.stringContaining("limited to a level or zone"),
     });
     if (options.withRoof) {
-      expect(await report("touched", "Level 2", "Level 1")).toEqual(full);
+      expect(await report("touched", "Level 2", "Level 1")).toEqual({ ...full, filtered_by: ["types", "level"] });
       const level = await report("all", undefined, "Level 1");
       expect(level.warning).toEqual(expect.stringContaining("limited to a level or zone"));
       expect(await report("all", "Level 2", "Level 1")).toEqual(level);

@@ -484,7 +484,7 @@ export class ViewRenderers implements SavedDrawings {
     if (stopped()) return;
     for (const digest of meshFileDigestsOf(elements)) {
       if (stopped()) return;
-      const mesh = meshFileBodies.exactMesh(digest);
+      const mesh = meshFileBodies.exactMesh(model.modelId, digest);
       if (!mesh) continue;
       await post({ digest, meshFile: encodeMeshFile(mesh.positions, mesh.indices) });
       await breathe();

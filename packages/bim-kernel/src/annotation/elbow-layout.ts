@@ -1,4 +1,5 @@
 import { documentIndex } from "../commands/views";
+import { planTagRunOffset } from "../drawing/views";
 import type { DrawingItem } from "../documents";
 import type { ModelState, Vec2, ViewElement } from "../types";
 import { tagHasLeader, tagItemBox, tagLeaderTarget, tagTarget, type TagSpec } from "./annotations";
@@ -77,13 +78,13 @@ export function planTagSpread(model: ModelState, viewId: string, itemIds: readon
  * elbow grip. Null when the tag draws no leader, has no elbow setting (a
  * straight leader from before U9) or sits on its element.
  */
-export function tagElbowLeader(model: ModelState, view: ViewElement, item: DrawingItem): ElbowLeader | null {
+export function tagElbowLeader(model: ModelState, view: ViewElement, item: DrawingItem, offset?: Vec2 | null): ElbowLeader | null {
   const spec = item.tag;
   if (!spec || spec.elbow === undefined || !tagHasLeader(model, spec)) return null;
   const { toPaper } = paperMapping(view);
   const box = tagItemBox(model, view, item, toPaper);
   const toward = spec.elbow !== "auto" ? spec.elbow : item.points[0];
-  const target = tagLeaderTarget(model, view, spec, toward);
+  const target = tagLeaderTarget(model, view, spec, toward, offset === undefined ? planTagRunOffset(model, view, spec.elementId) : offset);
   if (!box || !target) return null;
   const useOrtho = spec.anchorT !== undefined || spec.anchorPoint !== undefined;
   return elbowLeaderPath(box, toPaper(target), spec.elbow === "auto" ? undefined : toPaper(spec.elbow), useOrtho ? { orthogonal: true } : undefined);

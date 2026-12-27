@@ -218,9 +218,11 @@ function bendBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
     const phi = (turn * i) / steps;
     rings.push(ring(add3(O, rotate(va, k, phi)), rotate(tin, k, phi), od));
   }
+  const tubes: Tube[] = [{ rings, faceted: false }];
+  if (!rf.family.pipe?.continuousBend) tubes.push(hubTube(A, pa.direction, od, rf.params), hubTube(B, pb.direction, od, rf.params));
   return {
     family: rf.family,
-    tubes: [{ rings, faceted: false }, hubTube(A, pa.direction, od, rf.params), hubTube(B, pb.direction, od, rf.params)],
+    tubes,
     plates: [],
     faces: { [pa.id]: { center: A, normal: pa.direction, size: pa.size }, [pb.id]: { center: B, normal: pb.direction, size: pb.size } },
     takeoffs: { [pa.id]: takeout, [pb.id]: takeout },

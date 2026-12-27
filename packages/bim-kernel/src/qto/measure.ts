@@ -11,6 +11,7 @@ import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { memberSectionAreaMm2 } from "../elements/member-section";
 import { activeClassRegistry } from "../registry";
+import { segmentAxisLengthMm } from "../routing/geometry";
 import { spaceAreaM2 } from "../spaces/space-geometry";
 import type { BimElement, Wall } from "../types";
 import { hostVoidsOf, netWallFaceM2 } from "../hosting/voids";
@@ -326,7 +327,7 @@ const RUN_RULE: MeasureRuleDef = {
   measures: [primary({ ...LENGTH, from: "centreline length, slope included" }), COUNT, MASS_LINEAR],
   measure(el, elements) {
     if (el.kind !== "run_segment") return {};
-    const length = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z) / MM_PER_M;
+    const length = segmentAxisLengthMm(el) / MM_PER_M;
     const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
     withLinearMass(out, elements, el, length);
     return out;

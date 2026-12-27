@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState } from 'react'
-import { ArrowUpDown, Box, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
+import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
 import { canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -29,7 +29,7 @@ import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { drawingSetsUnavailableReason } from '../host-capability-reasons'
 import { startsGameWalk } from './view-camera-memory'
 import { VIEW_DRAG_TYPE, VIEW_TYPE_LABEL, sameOpen, type CreatableViewType, type OpenItem } from './types'
-import { SHEET_DISCIPLINE_NONE, disciplineDisplayLabel, sheetDisciplineChoices, sheetGroupLabel, suggestSheetDiscipline } from './sheet-category'
+import { SHEET_DISCIPLINE_NONE, disciplineDisplayLabel, sheetDisciplineChoices, sheetGroupLabel, suggestSheetDiscipline, viewSubfolder } from './sheet-category'
 import { availableDiagramKinds } from '../diagrams/diagram-commands'
 
 export type PanelRequest =
@@ -109,6 +109,7 @@ const GROUPS: ReadonlyArray<{ type: ViewElement['viewType']; title: string }> = 
   { type: 'three_d', title: '3D views' },
   { type: 'detail', title: 'Detail views' },
   { type: 'schedule', title: 'Schedules' },
+  { type: 'chart', title: 'Charts' },
 ]
 
 /** The New menu, shared by the toolbar and the list's header. */
@@ -257,6 +258,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     const distinct = new Set<string>()
     for (const v of visibleViews) {
       const ep = effectivePropsOf(v)
+      if (viewSubfolder(ep.discipline, ep.browserGroup)) return true
       const label = ep.browserGroup?.trim() || ep.discipline?.trim()
       if (label) distinct.add(label.toLowerCase())
       if (distinct.size >= 2) return true
@@ -283,13 +285,16 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
   }, [model, viewSortBy, effectivePropsOf])
   const customViewGroups = useMemo(() => {
     if (!model || viewGroupBy === 'type') return null
+    const folderOf = new Map<ViewElement, string>()
     const buckets = new Map<string, { readonly label: string; readonly number: string; minSort: number; readonly items: ViewElement[] }>()
     for (const v of visibleViews) {
       const ep = effectivePropsOf(v)
       let label: string
       let number = ''
       if (viewGroupBy === 'discipline') {
-        label = ep.browserGroup?.trim() || disciplineDisplayLabel(ep.discipline)
+        const folder = viewSubfolder(ep.discipline, ep.browserGroup)
+        if (folder) folderOf.set(v, folder)
+        label = (!folder && ep.browserGroup?.trim()) || disciplineDisplayLabel(ep.discipline)
       } else if (viewGroupBy === 'level') {
         label = viewLevelLabel(model, v) ?? 'Unassociated (Diagrams / Schedules)'
       } else {
@@ -317,18 +322,22 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
         return a.minSort - b.minSort || a.label.localeCompare(b.label, undefined, { numeric: true })
       })
       .map((b) => {
-        if (viewGroupBy !== 'discipline') return { ...b, subgroups: null as null | ReadonlyArray<{ readonly label: string; readonly items: readonly ViewElement[] }> }
+        if (viewGroupBy !== 'discipline') return { ...b, folders: [], direct: b.items, subgroups: null }
+        // Explicit folders contain their views directly. Keep automatic type headings for the rest.
+        const folders = new Map<string, ViewElement[]>()
         const subs = new Map<string, ViewElement[]>()
         for (const v of b.items) {
-          const cat = viewCategoryHeading(v)
-          const list = subs.get(cat)
+          const folder = folderOf.get(v)
+          const groups = folder ? folders : subs
+          const key = folder ?? viewCategoryHeading(v)
+          const list = groups.get(key)
           if (list) list.push(v)
-          else subs.set(cat, [v])
+          else groups.set(key, [v])
         }
         const ordered = [...subs.entries()]
           .sort(([ca], [cb]) => (VIEW_CATEGORY_ORDER[ca] ?? 99) - (VIEW_CATEGORY_ORDER[cb] ?? 99) || ca.localeCompare(cb))
           .map(([label, items]) => ({ label, items }))
-        return { ...b, subgroups: ordered.length > 1 ? ordered : null }
+        return { ...b, folders: [...folders], direct: ordered[0]?.items ?? [], subgroups: ordered.length > 1 ? ordered : null }
       })
   }, [model, visibleViews, viewGroupBy, sheetNumberOf, sortViews, effectivePropsOf])
   // Natural sheet-number order, the same everywhere sheets are listed. A sheet's stored `sortOrder` does not reorder this list.
@@ -355,8 +364,8 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
 
   // On large projects, mount just the group headings and the active branch.
   // The list can grow to hundreds of interactive rows, each with its own menu.
-  const viewGroup = (label: string, items: readonly ViewElement[]) =>
-    groupState(`views:${viewGroupBy}:${label}`, visibleViews.length <= 20 || (open.kind === 'view' && items.some((v) => v.id === open.id)))
+  const viewGroup = (label: string, items: readonly ViewElement[], parent?: string) =>
+    groupState(parent ? `folder:${JSON.stringify([parent, label])}` : `views:${viewGroupBy}:${label}`, visibleViews.length <= 20 || (open.kind === 'view' && items.some((v) => v.id === open.id)))
   const sheetGroup = (label: string, items: readonly Sheet[]) =>
     groupState(`sheets:${label}`, sheets.length <= 20 || (open.kind === 'sheet' && items.some((s) => s.id === open.id)))
   // Page in exactly the same order as the tree, including grouped drawing sets.
@@ -553,7 +562,13 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
               {customViewGroups
                 ? customViewGroups.map((g) => (
                     <Group key={g.label} title={g.label} count={g.items.length} {...viewGroup(g.label, g.items)}>
-                      {() => g.subgroups
+                      {() => <>
+                        {g.folders.map(([folder, items]) => (
+                          <Group key={folder} title={folder} count={items.length} {...viewGroup(folder, items, g.label)}>
+                            {() => items.map(renderView)}
+                          </Group>
+                        ))}
+                        {g.subgroups
                         ? g.subgroups.map((sg) => (
                             <div key={`${g.label}:${sg.label}`} className="flex flex-col gap-0.5 pt-1 first:pt-0">
                               <span className="px-2 pt-1 text-[11px] font-medium text-muted-foreground">
@@ -562,7 +577,8 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                               {sg.items.map(renderView)}
                             </div>
                           ))
-                        : g.items.map(renderView)}
+                        : g.direct.map(renderView)}
+                      </>}
                     </Group>
                   ))
                 : GROUPS.map((group) => {
@@ -720,7 +736,7 @@ function OpenRow({ icon: Icon, label, description, active, onOpen, testId }: { i
 
 const VIEW_ICONS: Record<ViewElement['viewType'], LucideIcon> = {
   floor_plan: Layers, ceiling_plan: SquareDashed, section: Scissors, elevation: Compass,
-  profile: PenLine, three_d: Box, detail: PenLine, schedule: TableProperties,
+  profile: PenLine, three_d: Box, detail: PenLine, schedule: TableProperties, chart: ChartColumn,
 }
 
 function ViewRow({
@@ -754,7 +770,7 @@ function ViewRow({
   const [renaming, setRenaming] = useState(false)
   const [draftName, setDraftName] = useState(view.name)
   const draggable = canEdit && onSheet === null && !renaming
-  const viewTypeLabel = view.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[view.viewType]
+  const viewTypeLabel = VIEW_TYPE_LABEL[view.viewType]
   const levelSuffix = viewRowLevelSuffix(view.name, levelName, groupedByLevel)
   const boundElementSuffix = boundElementName?.trim() || null
   const metaParts = [boundElementSuffix, levelSuffix].filter((part): part is string => Boolean(part))

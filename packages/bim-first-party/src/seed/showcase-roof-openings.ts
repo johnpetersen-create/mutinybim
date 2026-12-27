@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { Command, PartTypeDefinition, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+
+/**
+ * A-1109: openings through a pitched roof. A 40 x 24 ft gable roof on the
+ * Roof level, 4 in 12, hosts four openings: a rectangular duct's, a round
+ * duct's, a hatch's, and a skylight's that crosses the ridge. Each duct and
+ * each curb comes up through its opening from below the roof with 1 in clear,
+ * so the clash check is quiet; close an opening and it reports what stood in
+ * it. The roof takes its thickness from its roof type, and the roof schedule
+ * gives the type and the areas less the openings. Synthetic, far outside the
+ * campus.
+ */
+const FT = 304.8;
+const IN = 25.4;
+const X0 = 640_000;
+const Y0 = -300_000;
+const mm = (ft: number) => Math.round(ft * FT);
+const at = (xFt: number, yFt: number) => ({ x: X0 + mm(xFt), y: Y0 + mm(yFt) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+const around = (x: number, y: number, widthIn: number, depthIn: number) => rect(x - widthIn / 24, y - depthIn / 24, x + widthIn / 24, y + depthIn / 24);
+
+export const ROOF_OPENINGS_SHEET = "sheet-a1109-roof-openings";
+export const ROOF_OPENINGS_VIEWS = {
+  plan: "view-a1109-roof-plan",
+  ducts: "view-a1109-section-ducts",
+  ridge: "view-a1109-section-ridge",
+  body: "view-a1109-3d",
+  area: "view-a1109-roof-area",
+} as const;
+export const ROOF_OPENINGS_IDS = { type: "a1109-roof-type", roof: "a1109-roof", hatch: "a1109-hatch-curb", skylight: "a1109-skylight-curb" } as const;
+export const ROOF_OPENINGS_DUCTS = { rect: "a1109-supply", round: "a1109-exhaust" } as const;
+const GROUP = "group-a1109-roof-openings";
+const SYSTEMS = { rect: "sys-a1109-supply", round: "sys-a1109-exhaust" } as const;
+/** The two ducts are isolated runs: kept out of the building's air schematics. */
+export const ROOF_OPENINGS_SYSTEMS: readonly string[] = Object.values(SYSTEMS);
+
+const W = 40;
+const D = 24;
+/** Rise per run: 4 in 12. */
+const RISE = 1 / 3;
+/** The roof's underside above the Roof level, ft, `y` ft from its south eave. */
+const underside = (y: number) => Math.min(y, D - y) * RISE;
+
+/** Where each opening is, ft from the roof's south-west corner, and its size in plan, in. */
+export const ROOF_OPENINGS = {
+  rect: { x: 8, y: 6, widthIn: 22, depthIn: 16 },
+  round: { x: 8, y: 18, widthIn: 14, depthIn: 14 },
+  hatch: { x: 32, y: 6, widthIn: 38, depthIn: 32 },
+  skylight: { x: 25, y: D / 2, widthIn: 50, depthIn: 50 },
+} as const;
+
+const ROOF_AREA_SCHEDULE: ScheduleDefinitionV2 = {
+  name: "ROOF AREA LESS OPENINGS",
+  source: { kind: "classes", classes: ["arch.roof"], includeSubclasses: true },
+  columns: [
+    { id: "type", kind: "field", path: "type", heading: "ROOF TYPE" },
+    { id: "name", kind: "field", path: "architecture.roof_form", heading: "ROOF FORM" },
+    { id: "qto.area", kind: "field", path: "qto.area", heading: "PLAN AREA" },
+    { id: "qto.area_surface", kind: "field", path: "qto.area_surface", heading: "SURFACE AREA" },
+  ],
+  filters: [{ path: "group_id", op: "equals", value: GROUP }],
+  sort: [],
+  groups: [],
+  grandTotals: false,
+  itemize: true,
+  presentation: { kind: "list" },
+  display: { textSizeMm: 2.3, emptyText: "NONE" },
+};
+
+/** An open curb, 2 in thick, 1 in clear of its opening all round. */
+function curbType(typeName: string, opening: { readonly widthIn: number; readonly depthIn: number }, heightFt: number): PartTypeDefinition {
+  const width = Math.round((opening.widthIn - 2) * IN), depth = Math.round((opening.depthIn - 2) * IN), wall = Math.round(2 * IN);
+  const rings = [["outer", width, depth], ["bore", width - 2 * wall, depth - 2 * wall]] as const;
+  const corners = (w: number, d: number) => [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]] as const;
+  return {
+    familyName: "Roof curb", typeName, category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], geometry: [],
+    symbol: rings.map(([, w, d]) => ({ kind: "rect", center: [0, 0], size: [w, d] })),
+    tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase" },
+    model: {
+      schema: 2, id: "roof-curb", referencePlanes: [], symbols: [], types: [], planDisplay: "model",
+      sketches: rings.map(([id, w, d]) => ({
+        id, name: id, plane: "base",
+        points: corners(w, d).map(([u, v], i) => ({ id: `${id}-p${i}`, u, v })),
+        entities: [0, 1, 2, 3].map((i) => ({ kind: "line", id: `${id}-e${i}`, a: `${id}-p${i}`, b: `${id}-p${(i + 1) % 4}` })),
+        constraints: corners(w, d).map(([u, v], i) => ({ kind: "fix", point: `${id}-p${i}`, u, v })),
+      })),
+      profiles: rings.map(([id]) => ({ id: `${id}-profile`, name: id, sketch: id, outer: { edges: [0, 1, 2, 3].map((i) => `${id}-e${i}`) } })),
+      features: rings.map(([id]) => ({ kind: "extrude", id: `${id}-body`, name: id, operation: id === "outer" ? "join" : "cut", profile: `${id}-profile`, start: 0, end: mm(heightFt) })),
+    },
+  };
+}
+
+/** The roof with its four openings, and the ducts and curbs that pass through them. */
+export function showcaseRoofOpenings(): readonly Command[] {
+  const { rect: supply, round, hatch, skylight } = ROOF_OPENINGS;
+  const curb = (partId: string, typeId: string, partType: PartTypeDefinition, opening: { readonly x: number; readonly y: number }, bottomFt: number, mark: string): Command => ({
+    type: "place_part", partId, typeId, partType, levelId: "ROOF", position: at(opening.x, opening.y), offsetMm: mm(bottomFt), mark, values: {},
+  });
+  const riser = (idPrefix: string, system: { readonly id: string; readonly kind: "supply_air" | "exhaust_air"; readonly name: string }, size: { readonly shape: "rect"; readonly width: number; readonly height: number } | { readonly shape: "round"; readonly diameter: number }, opening: { readonly x: number; readonly y: number }): Command => ({
+    type: "route_run", idPrefix, levelId: "ROOF", domain: "duct", system, size, elevationMm: mm(underside(opening.y) - 2),
+    points: [at(opening.x, opening.y), { ...at(opening.x, opening.y), elevationMm: mm(underside(opening.y) + 4) }],
+  });
+  return [
+    { type: "create_group", groupId: GROUP, name: "A-1109 Roof Openings", description: "A gable roof with openings for ducts, a hatch and a skylight; shown only on A-1109.", defaultVisibility: "hide" },
+    { type: "create_element_type", typeId: ROOF_OPENINGS_IDS.type, name: "R-1", forKinds: ["architecture.roof"], size: { thicknessMm: Math.round(10 * IN) }, values: { "architecture.assembly_name": "A-1109 roof (gable)" } },
+    {
+      type: "create_element", kind: "architecture.roof", elementId: ROOF_OPENINGS_IDS.roof, levelId: "ROOF", typeId: ROOF_OPENINGS_IDS.type,
+      placement: { kind: "area", outline: rect(0, 0, W, D), holes: Object.values(ROOF_OPENINGS).map((o) => around(o.x, o.y, o.widthIn, o.depthIn)) },
+      values: { "architecture.roof_form": "gable", "architecture.slope_rise": RISE, "architecture.slope_direction_deg": 90 },
+    },
+    // Rectangular duct sides run with the plan axes: 20 in along x, 14 in along y.
+    riser(ROOF_OPENINGS_DUCTS.rect, { id: SYSTEMS.rect, kind: "supply_air", name: "A-1109 supply" }, { shape: "rect", width: Math.round(14 * IN), height: Math.round(20 * IN) }, supply),
+    riser(ROOF_OPENINGS_DUCTS.round, { id: SYSTEMS.round, kind: "exhaust_air", name: "A-1109 exhaust" }, { shape: "round", diameter: Math.round(12 * IN) }, round),
+    curb(ROOF_OPENINGS_IDS.hatch, "showcase:a1109-hatch-curb@1", curbType("Hatch, 36 x 30 in", hatch, 3), hatch, underside(hatch.y) - 1, "RH-1"),
+    curb(ROOF_OPENINGS_IDS.skylight, "showcase:a1109-skylight-curb@1", curbType("Skylight, 48 x 48 in", skylight, 3.5), skylight, underside(skylight.y) - 1.5, "SK-1"),
+  ];
+}
+
+/** A-1109's group, plan, two sections, 3D view, roof area schedule, sheet and note. Run after `showcaseRoofOpenings`. */
+export function showcaseRoofOpeningsSheet(ids: readonly string[]): readonly Command[] {
+  const show = { [GROUP]: "show" } as const;
+  const section = (viewId: string, name: string, xFt: number): Command => ({
+    type: "create_view", viewId, name, viewType: "section",
+    crop: { min: { x: 0, y: mm(20) }, max: { x: mm(D + 4), y: mm(31) } },
+    props: { scale: 64, discipline: "architecture", groupDisplay: show, section: { start: at(xFt, -2), end: at(xFt, D + 2), depthMm: mm(4), direction: 1, referencingViewId: ROOF_OPENINGS_VIEWS.plan, showInDisciplines: ["architecture"] } },
+  });
+  return [
+    { type: "assign_elements_to_group", ids: [...ids], groupId: GROUP },
+    {
+      type: "create_view", viewId: ROOF_OPENINGS_VIEWS.plan, name: "Roof openings plan", viewType: "floor_plan",
+      crop: { min: at(-3, -7), max: at(W + 3, D + 3) }, props: { level: "Roof", discipline: "architecture", scale: 96, showLineCodes: false, groupDisplay: show },
+    },
+    section(ROOF_OPENINGS_VIEWS.ducts, "Section through the ducts", ROOF_OPENINGS.rect.x),
+    section(ROOF_OPENINGS_VIEWS.ridge, "Section through the skylight at the ridge", ROOF_OPENINGS.skylight.x + 1.5),
+    {
+      type: "create_3d_view", viewId: ROOF_OPENINGS_VIEWS.body, name: "Roof openings from the south-west", lookFrom: "south_west", projection: "orthographic", showCropBox: false,
+      cropBox: { center: { ...at(W / 2, D / 2), z: mm(26) }, halfSize: { x: mm(W / 2 + 2), y: mm(D / 2 + 2), z: mm(7) }, rotationDeg: 0 },
+    },
+    // No discipline: an architecture one would fade the ducts out of the live view.
+    { type: "set_view_properties", viewId: ROOF_OPENINGS_VIEWS.body, props: { detailLevel: "fine", groupDisplay: show } },
+    {
+      type: "create_view", viewId: ROOF_OPENINGS_VIEWS.area, name: "Roof Area Less Openings", viewType: "schedule",
+      props: {
+        discipline: "architecture",
+        scheduleV2: ROOF_AREA_SCHEDULE,
+      },
+    },
+    { type: "create_sheet", sheetId: ROOF_OPENINGS_SHEET, number: "A-1109", name: "ROOF OPENINGS", discipline: "architecture", group: "Architectural", sortOrder: 1109, titleBlock: "ansi_b_mutinybim" },
+    { type: "place_viewport", viewportId: "vp-a1109-plan", sheetId: ROOF_OPENINGS_SHEET, viewId: ROOF_OPENINGS_VIEWS.plan, center: { x: 262, y: 74 } },
+    { type: "place_viewport", viewportId: "vp-a1109-ducts", sheetId: ROOF_OPENINGS_SHEET, viewId: ROOF_OPENINGS_VIEWS.ducts, center: { x: 98, y: 205 } },
+    { type: "place_viewport", viewportId: "vp-a1109-ridge", sheetId: ROOF_OPENINGS_SHEET, viewId: ROOF_OPENINGS_VIEWS.ridge, center: { x: 262, y: 205 } },
+    { type: "place_viewport", viewportId: "vp-a1109-3d", sheetId: ROOF_OPENINGS_SHEET, viewId: ROOF_OPENINGS_VIEWS.body, center: { x: 98, y: 112 }, scale: 128 },
+    { type: "place_viewport", viewportId: "vp-a1109-area", sheetId: ROOF_OPENINGS_SHEET, viewId: ROOF_OPENINGS_VIEWS.area, center: { x: 262, y: 163 } },
+    {
+      type: "create_text_note", itemId: "note-a1109-roof-openings", ownerId: ROOF_OPENINGS_SHEET, at: { x: 19, y: 20 }, width: 160, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE: OPENINGS THROUGH A PITCHED ROOF", bold: true }] },
+        { runs: [{ text: "A flat, shed, gable or hip roof hosts openings as a floor slab does. Each opening is cut plumb, and its size is level, as a curb is measured, not along the slope." }] },
+        { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
+        { runs: [{ text: "1. Plan: four openings. The ridge line stops at the skylight and carries on past it." }] },
+        { runs: [{ text: "2. Sections: each duct and curb comes up through its opening with 1 in clear, so the clash check has no finding for it." }] },
+        { runs: [{ text: "3. Schedule: the roof's plan and surface areas are less its openings. Its type, R-1, gives it its 10 in thickness." }] },
+        { runs: [{ text: "Run it: building.roofOpening(ctx, { roof, center, width, depth }) cuts a roof already drawn. In the editor: Architecture, Roof opening. building.roofType makes a type and building.setType changes a roof to it: the openings stay. The roof-opening example runs all three." }] },
+      ],
+    },
+  ];
+}

@@ -148,7 +148,7 @@ export function MotionTools({ def, change, preview }: Props) {
           <span className="text-muted-foreground">{'operation' in f && f.operation !== 'join' ? f.operation : f.kind}</span>
         </label>)}
       </div>
-      {editing ? <Button type="button" size="sm" className="self-start" disabled={!members.length} onClick={() => group('fixed')}>Update group</Button> :
+      {editing ? <Button type="button" size="sm" className="self-start" disabled={!members.length && body?.features.length !== 0} onClick={() => group('fixed')}>Update group</Button> :
         <div className="flex flex-wrap gap-1.5">
           <Button type="button" size="sm" disabled={!members.length} onClick={() => group('revolute')}><RotateCw data-icon="inline-start" />Hinge</Button>
           <Button type="button" size="sm" disabled={!members.length} onClick={() => group('prismatic')}><ArrowLeftRight data-icon="inline-start" />Slide</Button>

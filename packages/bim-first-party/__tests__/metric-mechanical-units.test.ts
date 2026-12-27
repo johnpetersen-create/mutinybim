@@ -52,7 +52,9 @@ describe("mechanical load sheets print in the model's units", () => {
   it("prints the ventilation table in L/s, m², L/s/person and L/s·m²", () => {
     expect(si.ventilation).toContain("Space | Use | Area | People | Rp L/s/person | Ra L/s·m² | Vbz L/s | Ez | Voz L/s | Exhaust L/s | Voz by standard");
     expect(si.ventilation).toMatch(/^101 MEP \/ ELECTRICAL \| Storage rooms \| 35\.1 m² \|/m);
-    expect(si.ventilation).toMatch(/^RTU-1 Level 1 Thermal Zone: Σ Voz \d+ L\/s \(IMC \d+ \/ 62\.1 \d+\); RTU-1 outdoor air \d+ L\/s, enough\./m);
+    // RTU-1's 400 cfm against 434: 303 cfm over Ev 1 + 303 / 2,000 − 118 / 260 (201 CONFERENCE) = 0.699.
+    expect(si.ventilation).toContain("Zone | Total Voz L/s | Voz by standard | Unit | Unit outdoor air L/s | Unit needs L/s | Result");
+    expect(si.ventilation).toContain("RTU-1 Level 1 Thermal Zone | 68 | IMC 68 / 62.1 68 | RTU-1 | 189 | 205 | SHORT");
     expect(si.ventilation).not.toMatch(/cfm|ft²/i);
   });
 
@@ -66,7 +68,7 @@ describe("mechanical load sheets print in the model's units", () => {
   });
 
   it("prints load assumptions in m², metres, W/m², L/s and °C", () => {
-    expect(si.assumptions).toContain("SPACE | ZONE | AREA (m²) | CLG HT | OCC (m²/P) | LPD (W/m²) | EPD (W/m²) | INFIL (ACH / L/s) | OA (L/s) | CLG / HTG SP | E+ GEOM");
+    expect(si.assumptions).toContain("SPACE | ZONE | AREA (m²) | CLG HT | OCC (m²/P) | LPD (W/m²) | EPD (W/m²) | INFIL (ACH / L/s) | OA (L/s) | CLG / HTG SP | GAIN HOURS | E+ GEOM");
     expect(si.assumptions).toMatch(/^102 RESTROOM \| [^|]+ \| 11\.7 \| 2\.74 m \|/m);
     expect(si.assumptions).toContain("23.9°C / 21.1°C");
     expect(si.assumptions).toMatch(/Elev [\d.]+ m, Patm [\d.]+ kPa/);

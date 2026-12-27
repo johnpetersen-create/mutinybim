@@ -4,9 +4,9 @@ import {
   elementsOfKind,
   fitsZonePurpose,
   lengthText,
+  occupancyOf,
   outlineAreaMm2,
   pinnedUse,
-  spaceBasis,
   spaceLabel,
   unitSystemOf,
   zoneBoundsOf,
@@ -17,6 +17,7 @@ import {
   type ModelState,
   type QuantityTotals,
   type Space,
+  type SpaceOccupancy,
   type UnitSystem,
   type Zone,
   type ZonePurpose,
@@ -54,6 +55,8 @@ export interface SpaceRow {
   readonly areaFt2: number | null
   readonly occupants: number | null
   readonly occupantsTyped: boolean
+  /** The table's count beside the design count, and why they differ. */
+  readonly occupancy: SpaceOccupancy | null
   readonly zones: readonly string[]
   readonly origin: Space['origin']['kind']
   /** "Drawn", "Traced over A-101.pdf", "Not drawn yet". */
@@ -83,7 +86,8 @@ function madeBy(model: ModelState, s: Space): string {
 export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow[] {
   return elementsOfKind(model.elements, 'space')
     .map((s) => {
-      const basis = spaceBasis(model.elements, s)
+      const occupancy = occupancyOf(model.elements, s.id)
+      const areaM2 = occupancy?.areaM2 ?? null
       const level = s.levelId ? model.elements[s.levelId] : undefined
       const use = pinnedUse(s)
       return {
@@ -95,9 +99,10 @@ export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow
         levelName: level?.kind === 'level' ? level.name : null,
         useName: use?.name ?? null,
         useId: s.use?.useId ?? null,
-        areaFt2: basis.areaM2 === null ? null : basis.areaM2 * FT2_PER_M2,
-        occupants: basis.occupants,
-        occupantsTyped: basis.occupantsBasis === 'typed',
+        areaFt2: areaM2 === null ? null : areaM2 * FT2_PER_M2,
+        occupants: occupancy?.designPeople ?? null,
+        occupantsTyped: occupancy?.typed ?? false,
+        occupancy,
         zones: zonesOfSpace(model.elements, s.id).map((z) => z.name),
         origin: s.origin.kind,
         madeBy: madeBy(model, s),
@@ -105,6 +110,17 @@ export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow
       }
     })
     .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }) || a.name.localeCompare(b.name))
+}
+
+/** Under the design count: "Table 35", and what a typed count still needs. */
+export function tableCountText(row: Pick<SpaceRow, 'occupancy'>): string {
+  const o = row.occupancy
+  if (!o || o.tablePeople === null) return o?.typed && !o.basis && o.relation === 'unknown' ? 'No table count, no reason' : 'No table count'
+  const table = `Table ${o.tablePeople.toLocaleString('en-US')}`
+  if (o.relation !== 'above' && o.relation !== 'below') return table
+  if (!o.basis) return `${table}, no reason`
+  if (o.approvalLapse) return `${table}, ${o.approvalLapse === 'outgrown' ? 'needs approval again' : 'confirm approval'}`
+  return o.needsApproval ? `${table}, needs approval` : table
 }
 
 export interface ZoneRow {

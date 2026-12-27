@@ -585,6 +585,50 @@ describe("bim-script rendering kit", () => {
             lightingPreset: "morning",
           });
 
+          r.walkthroughPreset({
+            id: "v-walk-partner", name: "Walk together", roomName: "Lobby",
+            startOffset: [units.m(3), units.m(-1)], lookDirectionDeg: 180,
+            course: {
+              guide: { name: "Scout", speedMps: 1.25 },
+              checkpoints: [
+                { label: "Start", offset: [units.m(1), units.m(-1)] },
+                { label: "Finish", offset: [units.m(-2), units.m(1)] },
+              ],
+            },
+          });
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", course: { checkpoints: [
+              { label: "Start", offset: [units.m(0), units.m(0)] },
+              { label: "Beyond", offset: [units.m(0), units.m(6)] },
+            ] },
+          })).toThrow(/checkpoint 2 falls outside/);
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", course: { checkpoints: [] },
+          })).toThrow(/2 to 32/);
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", course: {
+              guide: { name: "Scout", speedMps: 12 },
+              checkpoints: [
+                { label: "Start", offset: [units.m(0), units.m(0)] },
+                { label: "End", offset: [units.m(0), units.m(1)] },
+              ],
+            },
+          })).toThrow(/speedMmPerSec/);
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", startOffset: [units.m(6), units.m(0)],
+          })).toThrow(/outside the room/);
+
+          expect(() => r.walkthroughPreset({ roomName: "Lobby", walkProfile: { gravity: units.mm(1) } })).toThrow(/walkProfile gravityMmPerSec2/);
+          expect(() => r.walkthroughPreset({ roomName: "Lobby", walkProfile: { bands: [] } })).toThrow(/1 to 16 walkProfile bands/);
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby",
+            course: { guide: { name: "Scout", avatar: "nobody" }, checkpoints: [{ label: "Start", offset: [units.m(0), units.m(0)] }, { label: "End", offset: [units.m(0), units.m(1)] }] },
+          })).toThrow(/guide avatar: no part type "nobody"/);
+          r.walkthroughPreset({
+            id: "v-walk-moon", roomName: "Lobby", name: "Moon walk",
+            walkProfile: { gravity: units.m(1.62), walkSpeed: units.m(2), ledge: units.m(3), abilities: { changeSpeed: false } },
+          });
+
           const studioWalkId = r.walkthroughPreset({
             id: "v-walk-studio",
             roomId: spaceId,
@@ -600,7 +644,7 @@ describe("bim-script rendering kit", () => {
 
       const base = emptyModel("realistic-views");
       const out = await runScript(script, {
-        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
         values: {},
         scriptHash: "sha256:realistic-views",
       });
@@ -629,9 +673,18 @@ describe("bim-script rendering kit", () => {
       expect(lobbyWalk.props?.camera3d?.target.y).toBeCloseTo(3000, 3);
       expect(lobbyWalk.props?.camera3d?.target.z).toBe(1680);
 
+      const partner = model.elements["v-walk-partner"] as ViewElement;
+      expect(partner.props?.camera3d?.eye).toEqual({ x: 8000, y: 2000, z: 1680 });
+      expect(partner.props?.camera3d?.target.x).toBeLessThan(8000);
+      expect(lobbyWalk.props?.walkCourse).toBeUndefined();
+      expect(partner.props?.walkCourse).toEqual({
+        version: 1, radiusMm: 800, guide: { name: "Scout", speedMmPerSec: 1250 },
+        checkpoints: [{ label: "Start", x: 6000, y: 2000, z: 0 }, { label: "Finish", x: 3000, y: 4000, z: 0 }],
+      });
       const studioWalk = model.elements["v-walk-studio"] as ViewElement;
       expect(lobbyWalk.props?.walkProfile).toBeUndefined();
       expect(studioWalk.props?.walkProfile).toEqual({ eyeHeightMm: 1750, bandsMm: [50, 1100], maxStepMm: 13 });
+      expect((model.elements["v-walk-moon"] as ViewElement).props?.walkProfile).toEqual({ eyeHeightMm: 1680, ledgeMm: 3000, walkMmPerSec: 2000, gravityMmPerSec2: 1620, abilities: { changeSpeed: false } });
       expect(studioWalk.name).toBe("Studio North Look");
       expect(studioWalk.props?.visualStyle).toBe("realistic");
       expect(studioWalk.props?.level).toBe("Level 2");
@@ -839,7 +892,7 @@ describe("bim-script rendering kit", () => {
             rendering.defineLayerSet(ctx, {
               id: `project.copy_${i}`,
               name: `Copy of ${set.name}`,
-              layers: set.layers.map((l) => ({ material: l.materialId, thickness: units.mm(l.thicknessMm), ...(l.function !== undefined ? { function: l.function } : {}) })),
+              layers: set.layers.map((l) => ({ material: l.materialId, thickness: units.mm(l.thicknessMm), ...(l.function !== undefined ? { function: l.function } : {}), ...(l.studSpace !== undefined ? { studSpace: l.studSpace } : {}) })),
             });
           }
           ctx.report("copied", sets.map((s) => s.id));
@@ -853,6 +906,8 @@ describe("bim-script rendering kit", () => {
       const model = applyOutput(base, out);
       const stucco = copied.indexOf("architecture.ext_wall_stucco_r20");
       expect(layerSetIn(model.elements, `project.copy_${stucco}`)?.layers.map((l) => l.function)).toEqual(["finish", "insulation", "structure", "finish"]);
+      const partition = copied.indexOf("architecture.int_partition_gypsum");
+      expect(layerSetIn(model.elements, `project.copy_${partition}`)?.layers.map((l) => l.studSpace)).toEqual([undefined, true, undefined]);
     });
 
     it("refuses a layer function outside the vocabulary, for a project set and an add-on row alike", async () => {

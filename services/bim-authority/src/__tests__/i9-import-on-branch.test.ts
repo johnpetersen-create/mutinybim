@@ -176,17 +176,18 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis",
+  "untouched", "turned", "window-as-drawn", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
-  const turned = variant === "turned-window" || variant === "upper-storey";
+  const drawn = variant === "window-as-drawn";
+  const turned = variant === "turned" || drawn || variant === "upper-storey";
   const expected = turned ? { x: 0, y: 1500 } : { x: 1500, y: 0 };
   const native = twoLevels("opening-fidelity");
   native.ok({ type: "create_element", elementId: "w1", levelId: variant === "upper-storey" ? "L2" : "L1", kind: "wall", size: { thicknessMm: variant === "width-not-longer" ? 1200 : 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: turned ? { x: 0, y: 6000 } : { x: 6000, y: 0 } } });
-  native.ok({ type: "create_hosted", elementId: "fill1", kind: "opening", openingType: turned ? "window" : "door", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 } });
+  native.ok({ type: "create_hosted", elementId: "fill1", kind: "opening", openingType: drawn ? "window" : "door", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 }, values: turned ? { "opening.sill_mm": 900 } : {} });
   const exported = exportIfc({ model: native.head, project: { id: "opening-fidelity", name: "Synthetic opening" }, timeStamp: "2026-11-25T00:00:00" });
   const file = readStep(exported.text);
-  const [opening] = ofType(file, turned ? "IFCWINDOW" : "IFCDOOR");
+  const [opening] = ofType(file, drawn ? "IFCWINDOW" : "IFCDOOR");
   const [fill] = ofType(file, "IFCRELFILLSELEMENT");
   const [voidLink] = ofType(file, "IFCRELVOIDSELEMENT");
   if (!opening || !fill || !voidLink) throw new Error("the fixture must export the filler and its relationship");
@@ -258,13 +259,15 @@ it.each([
   expect(onBranch).toMatchObject({ kind: "opening", position: expected, provenance: { ifcGlobalId: openingGuid } });
   if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
+  // A window is written as the solids it is drawn with, and none of them alone is a rectangle to measure it by.
+  const centreUnread = variant === "unmeasured-axis" || drawn;
   expect(row.fieldChecks).toEqual([
     expect.objectContaining({ label: "Host wall", outcome: hostUnread ? "unread" : "preserved", sourceValue: hostUnread ? null : guid, branchValue: guid }),
-    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unmeasured-axis" ? "unread" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(expected.x), branchValue: mm(expected.x) }),
-    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unmeasured-axis" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
+    expect.objectContaining({ label: "Plan centre X", outcome: centreUnread ? "unread" : "preserved", sourceValue: centreUnread ? null : mm(expected.x), branchValue: mm(expected.x) }),
+    expect.objectContaining({ label: "Plan centre Y", outcome: centreUnread ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: centreUnread ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
   ]);
   const bottom = variant === "upper-storey" ? 4900 : turned ? 900 : 0;
-  const unreadGeometry = variant === "unmeasured-axis" || variant === "unread-body";
+  const unreadGeometry = centreUnread || variant === "unread-body";
   const axisUnread = unreadGeometry || variant === "square-body";
   const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
   const nativeAngle = turned ? 90 : 0;

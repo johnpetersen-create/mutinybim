@@ -257,3 +257,46 @@ describe("IBC 2021 406 parking garages and 1015 guards", () => {
     }
   });
 });
+
+describe("a body that can't be read", () => {
+  const model = build([level("L1", 0), level("L2", 11), slab("floor-1", "L1", rect(-6, -2, 20, 14), 8), stair("st", "L1", "L2", 20, "u_shape")]);
+  const fault = () => { throw new Error("injected fault"); };
+  let logged: jest.SpyInstance;
+  beforeEach(() => { logged = jest.spyOn(console, "error").mockImplementation(() => undefined); });
+  afterEach(() => logged.mockRestore());
+
+  const checkWith = (rule: (typeof BUILDING_CODE_RULES)[number]) => {
+    const engine = new LintEngine([{ ...rule, run: (ctx, el) => rule.run({ ...ctx, obstaclesNear: (box) => ctx.obstaclesNear(box).map((b) => ({ ...b, pieces: fault })) }, el) }]);
+    engine.build(model);
+    return engine.check({ config: readLintConfig({ ruleset: "issue" }) });
+  };
+
+  it("stops the check that needed it, and lint says so instead of measuring without it", () => withPackSet(packs, () => {
+    const rule = BUILDING_CODE_RULES.find((r) => r.id === STAIR_RISER_TREAD_RULE)!;
+    const found = checkWith(rule);
+    expect(found).toMatchObject([{ rule: STAIR_RISER_TREAD_RULE, elementIds: ["st"], subject: "not-checked" }]);
+    expect(found[0]!.message).toMatch(/not checked for .*The check failed: injected fault$/);
+  }));
+
+  it("is reported by the missing-evidence rule when it runs without the others", () => withPackSet(packs, () => {
+    const rule = BUILDING_CODE_RULES.find((r) => r.id === BUILDING_CODE_UNVERIFIED_RULE)!;
+    expect(checkWith(rule)).toContainEqual(expect.objectContaining({ rule: BUILDING_CODE_UNVERIFIED_RULE, elementIds: ["st"], subject: "not-checked", message: "st's missing evidence not listed. The check failed: injected fault" }));
+  }));
+
+  it("isn't dropped when it is a part whose size formula reads a missing parameter", () => {
+    const type = { id: "beam-type", version: 1, authoredRev: {}, kind: "part_type", definition: {
+      familyName: "Overhead", typeName: "Box", category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 0], size: [{ formula: "missing + 1" }, 300, 300] }], symbol: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+    } };
+    const part = { id: "overhead", version: 1, authoredRev: {}, kind: "part", typeId: "beam-type", levelId: "L1", position: { x: 600, y: 4 * FT }, offsetMm: 1500, rotation: 0, values: {}, mark: "OH-1" };
+    const items = review({ ...model, elements: { ...model.elements, "beam-type": type, overhead: part } as unknown as ModelState["elements"] }, [STAIR_HEADROOM_RULE]);
+    expect(items).toContainEqual(expect.objectContaining({ status: "unverified", elementIds: ["overhead"], message: expect.stringMatching(/^overhead's body couldn't be read.*missing/) }));
+  });
+
+  it("is listed as unverified by a script's review, beside what could be measured", () => {
+    const damaged = { ...model, elements: { ...model.elements, "floor-1": new Proxy(model.elements["floor-1"]!, { get: (t, k) => (k === "outline" ? fault() : Reflect.get(t, k)) }) } };
+    const items = review(damaged, [STAIR_WIDTH_RULE]);
+    expect(items).toContainEqual(expect.objectContaining({ rule: BUILDING_CODE_UNVERIFIED_RULE, status: "unverified", elementIds: ["floor-1"], message: "floor-1's body couldn't be read, so nothing near it was checked against it: injected fault" }));
+    expect(items.some((i) => i.rule === STAIR_WIDTH_RULE && i.status === "pass")).toBe(true);
+  });
+});

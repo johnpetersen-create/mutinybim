@@ -23,8 +23,11 @@ import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
 import { schedule } from "./kit-schedule";
 import { sequence } from "./kit-sequence";
+import { effects } from "./kit-effects";
 import { sightlines } from "./kit-sightlines";
+import { charts } from "./kit-charts";
 import { thermal } from "./kit-thermal";
+import { use } from "./kit-use";
 import { KIT_ENTRIES } from "./reference";
 import { mayBeScriptContext } from "./working";
 
@@ -49,6 +52,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   building,
   equipment,
   documents,
+  charts,
   markups,
   drafting,
   checks,
@@ -65,9 +69,11 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   civil,
   rendering,
   sightlines,
+  effects,
   ifc,
   branches,
   pullRequests,
+  use,
 };
 
 /** One namespace function that takes the script context first, with its parameter names as the reference declares them. */

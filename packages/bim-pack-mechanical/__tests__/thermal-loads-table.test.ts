@@ -133,7 +133,8 @@ describe("Sheet M-301 HVAC Loads & Psychrometric Coil block tables (#307)", () =
       const old = model.elements[asElementId("lp-104")];
       if (old?.kind !== "load_point") throw new Error("lp-104");
       const values = current ? setAirflowBasis(old.values, { roomCoolingSensibleW: 3900, roomHeatingW: 3000, coolingSupplyDeltaTC: 75 / 9, heatingSupplyDeltaTC: 170 / 9 }) : old.values;
-      run({ type: "edit_load_point", loadId: old.id, values, source: { kind: "calc", ref: "thermal:ashrae_design_day_reference:abc" } });
+      // The fixture's load names another calculation, so an estimate takes its place only on purpose.
+      run({ type: "edit_load_point", loadId: old.id, values, source: { kind: "calc", ref: "thermal:ashrae_design_day_reference:abc" }, replaceSavedLoads: true });
       const partType: PartTypeDefinition = {
         familyName: "Rooftop unit", typeName: "900 cfm", category: "mechanical_equipment",
         typeParams: [

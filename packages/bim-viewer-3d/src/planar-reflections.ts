@@ -149,7 +149,7 @@ function readOptionalNumber(obj: unknown, key: string): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function hasPlanarReflectionFlag(obj: unknown): boolean {
+export function hasPlanarReflectionFlag(obj: unknown): boolean {
   if (!obj || typeof obj !== "object") return false;
   const rec = obj as Record<string, unknown>;
   if (rec.planarReflection === true) return true;

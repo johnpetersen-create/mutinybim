@@ -34,7 +34,7 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_lint_check: "checks.clashes(ctx, { ruleset, onlyRules })",
 
   // drafting (17 covered)
-  bim_list_view_annotations: "bim_query_elements (drawing items of a view)",
+  bim_list_view_annotations: "view-annotations example: filter ctx.model.ofKind(\"drawing_item\") by ownerId for stored ids and shapes",
   bim_add_dimension: "documents.dimension (or ctx.edit: add_drawing_item)",
   bim_auto_dimension: "documents.autoDimension(ctx, { view, elements, mode })",
   bim_add_tag: "documents.tag (or ctx.edit: add_drawing_item)",

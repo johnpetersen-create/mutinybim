@@ -18,6 +18,7 @@ import {
   executeCommand,
   evaluateFormSchedule,
   sceneToSvg,
+  spaceIdForRoom,
   withUpgradePolicy,
   type Command,
   type ModelState,
@@ -333,6 +334,7 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     emergencyMode: "none" | "battery_pack" | "generator_circuit";
     emergencyLumens?: number;
     fixtureCount: 1 | 2;
+    roomName?: string;
   }): ModelState {
     const troffer = builtinPartType("builtin:troffer-2x4-led-em@1")!;
     let m = emptyModel("egress-corridor");
@@ -351,7 +353,7 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
           {
             roomId: "corr-1",
             number: "100",
-            name: "Main Egress Corridor",
+            name: opts.roomName ?? "Main Egress Corridor",
             outline: [
               { x: 0, y: 0 },
               { x: 30 * FT, y: 0 },
@@ -546,6 +548,26 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     lint.build(m);
     const findings = lint.check({ config: readLintConfig({ ruleset: "default", include_linked: false }) });
     expect(findings.filter((f) => f.rule === "photometrics-egress-compliance")).toEqual([]);
+  });
+
+  it.each([
+    { label: "firm lobby", use: { useId: "firm.101", builtinUseId: "main_entry_lobby" }, occupancy: "office_space", egress: true },
+    { label: "firm office", use: { useId: "reception_area", builtinUseId: "office_space" }, occupancy: "corridor", egress: false },
+    { label: "legacy occupancy", use: null, occupancy: "corridor", egress: true },
+  ])("lint and the egress calculation agree for $label", ({ use, occupancy, egress }) => {
+    // Use a neutral room name so only the space's use can put the dim room on the egress check.
+    const base = buildCorridorModel({ emergencyMode: "battery_pack", emergencyLumens: 700, fixtureCount: 1, roomName: "Room 101" });
+    const id = spaceIdForRoom("corr-1");
+    const model = runCmds(base, [
+      { type: "make_spaces_from_rooms", roomIds: ["corr-1"], ...(use ? { use: { libraryId: "firm", name: "Room type", ...use } } : {}) },
+      { type: "set_element_values", elementIds: [id], values: { occupancy } },
+    ]);
+    expect(evaluateEgressPhotometrics(model).paths.map((path) => path.pathId)).toEqual(egress ? [id] : []);
+    const lint = new LintEngine();
+    lint.build(model);
+    const findings = lint.check({ config: readLintConfig({ ruleset: "default", include_linked: false }) });
+    const errors = findings.filter((f) => f.rule === "photometrics-egress-compliance");
+    expect(errors.map((f) => [f.severity, ...f.elementIds])).toEqual(egress ? [["error", id]] : []);
   });
 
   it("detects NFPA 101 initial + 90-min failures, distinguishes generator vs battery 90-min derate, and draws crimson fail highlights in SVG", () => {

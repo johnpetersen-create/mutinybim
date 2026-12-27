@@ -57,7 +57,7 @@ afterEach(() => jest.restoreAllMocks());
 
 describe("the check after a save", () => {
   it.each([["a sheet title", TITLE], ["a text note", NOTE]])("indexes no geometry for %s, and says nothing is missing", (_what, command) => {
-    const build = jest.spyOn(LintEngine.prototype, "build");
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const input = edit(command);
     expect(landedNeedsClashCheck(input.before, input.after)).toBe(false);
     const verified = verifyLanded({ ...input, linkedNote: "The linked models could not be read." });
@@ -74,12 +74,60 @@ describe("the check after a save", () => {
     expect(await verifyLandedInTurns(input, { endsAt: Infinity, clashStepMs: Infinity })).toEqual(once);
   });
 
+  it.each([
+    { shift: 10, secondId: "shared", changedWall: true, overlap: true },
+    { shift: 10, secondId: "shared", changedWall: true, overlap: true, reverse: true },
+    { shift: 10, secondId: "shared", changedWall: true },
+    { shift: 10, secondId: "different", changedWall: true },
+    { shift: 0.1, secondId: "shared", changedWall: false },
+  ])("compares linked walls by file and GlobalId after a $shift ft move (case $#)", async ({ shift, secondId, changedWall, overlap, reverse }) => {
+    const segment = Object.values(base.elements).find(el => el.kind === "run_segment");
+    if (!segment) throw new Error("Missing return duct");
+    const wall = (modelId: string, globalId: string, x: number, end = x): LinkedSurfaceSource => ({
+      modelId, label: modelId,
+      elements: [{ globalId, name: modelId, ifcClass: "IfcWall", kind: "wall", box: [x - 500, 4000, 0, end + 500, 4200, 3600] }],
+    });
+    const west = wall("West", "shared", 30 * FT, overlap ? 40 * FT : 30 * FT);
+    const east = wall("East", secondId, 40 * FT);
+    const input = {
+      ...edit({ type: "move_elements", ids: [segment.id], delta: { x: shift * FT, y: 0 } }),
+      linked: reverse ? [east, west] : [west, east],
+    };
+    const once = verifyLanded(input);
+    expect(once.findings).toEqual(changedWall
+      ? { already_present: overlap ? 1 : 0, resolved: overlap ? 0 : 1, introduced: [expect.objectContaining({
+        id: `clash-hard:${segment.id}|linked:${secondId}`, message: expect.stringContaining("East"),
+      })] }
+      : { already_present: 1, resolved: 0, introduced: [] });
+    expect(once.verdict).toBe(changedWall ? "verified with new findings" : "verified");
+    expect(await verifyLandedInTurns(input, { endsAt: Infinity, clashStepMs: Infinity })).toEqual(once);
+  });
+
+  it("lists both newly hit files in the same order even when their GlobalIds match", async () => {
+    const segment = Object.values(base.elements).find(el => el.kind === "run_segment");
+    if (!segment) throw new Error("Missing return duct");
+    const moved = edit({ type: "move_elements", ids: [segment.id], delta: { x: 10 * FT, y: 0 } });
+    const linked = ["West", "East"].map((modelId): LinkedSurfaceSource => ({
+      modelId, label: modelId,
+      elements: [{ globalId: "shared", name: modelId, ifcClass: "IfcWall", kind: "wall", box: [40 * FT - 500, 4000, 0, 40 * FT + 500, 4200, 3600] }],
+    }));
+    const once = verifyLanded({ ...moved, linked });
+    expect(once.findings.introduced).toEqual(["East", "West"].map(name => expect.objectContaining({
+      id: `clash-hard:${segment.id}|linked:shared`, message: expect.stringContaining(name),
+    })));
+    const reversed = { ...moved, linked: [...linked].reverse() };
+    expect(verifyLanded(reversed)).toEqual(once);
+    expect(await verifyLandedInTurns(reversed, { endsAt: Infinity, clashStepMs: Infinity })).toEqual(once);
+  });
+
   it("answers others between its steps, and never does two of the heavy ones in one", async () => {
     const order: string[] = [];
-    const build = LintEngine.prototype.build;
-    jest.spyOn(LintEngine.prototype, "build").mockImplementation(function (this: LintEngine, ...args) {
+    const build = LintEngine.prototype.buildSteps;
+    jest.spyOn(LintEngine.prototype, "buildSteps").mockImplementation(function* (this: LintEngine, ...args) {
       order.push("index");
-      return build.apply(this, args);
+      // As long as a real model takes.
+      for (const until = performance.now() + 20; performance.now() < until;);
+      yield* build.apply(this, args);
     });
     let checking = true;
     const other = () => { order.push("other"); if (checking) setTimeout(other, 0); };
@@ -94,7 +142,7 @@ describe("the check after a save", () => {
   });
 
   it("past its time it leaves the findings out and says so, but still compares what landed", async () => {
-    const build = jest.spyOn(LintEngine.prototype, "build");
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const input = edit(CROSSING);
     const late = await verifyLandedInTurns(input, { endsAt: 0 });
     expect(build).not.toHaveBeenCalled();
@@ -114,7 +162,7 @@ describe("the check after a save", () => {
   });
 
   it("counts linked elements toward the limit", () => {
-    const build = jest.spyOn(LintEngine.prototype, "build");
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const input = edit(CROSSING);
     const big = verifyLanded({ ...input, linked: linkedOf(LANDED_FINDINGS_MAX_RECORDS) });
     expect(build).not.toHaveBeenCalled();

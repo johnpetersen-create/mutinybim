@@ -32,5 +32,7 @@ is at 39.75 m, leaving 950 mm clear. The view spans both levels.
 On Showcase A-201 the Print 105 inset shows an existing 1800 mm cut at
 2700 mm above Level 1. This demonstrates drawing only. Use the separate
 G-915 exercise to review a proposed finish under an uncut rectangular slab.
-Only horizontal, four-corner room-hosted clouds without holes are included
-in this section treatment. A cut along an outside edge has no interior span.
+Only horizontal, four-corner room-hosted clouds with no holes and no stated
+thickness draw this way: one line where cut, and nothing beyond the cut. A cut
+along an outside edge has no interior span. Once its type states a thickness,
+or it is any other ceiling, the section draws its board at that thickness.

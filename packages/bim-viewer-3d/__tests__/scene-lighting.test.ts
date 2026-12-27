@@ -121,7 +121,7 @@ describe("3D scene lighting presets & frustum-culled SpotLight pool", () => {
       penumbra: 0.8,
       rangeMm: 500,
       apertureMm: [280, 96],
-      diffuserPlane: "vertical_double_face",
+      plane: "vertical_double_face",
       signDepthMm: 52,
       mountKind: "wall",
       emitterRole: "sign",

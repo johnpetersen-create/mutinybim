@@ -18,6 +18,7 @@ import {
   type ScheduleDayType,
   type ScheduleValueType,
 } from "@permitzip/bim-kernel";
+import { lookupInLibrary } from "./library";
 
 /**
  * Deterministic EnergyPlus 26.1 epJSON compilers for shared kernel performance
@@ -200,15 +201,6 @@ function mapExtrapolationMethod(method?: "clamp" | "linear"): "Constant" | "Line
 
 const DEFAULT_MIN_INPUT = -1e10;
 const DEFAULT_MAX_INPUT = 1e10;
-
-function lookupInLibrary<T>(
-  library: ReadonlyMap<string, T> | Readonly<Record<string, T>> | undefined,
-  key: string,
-): T | undefined {
-  if (!library) return undefined;
-  if (library instanceof Map) return library.get(key);
-  return (library as Readonly<Record<string, T>>)[key];
-}
 
 // ---------------------------------------------------------------- curves
 

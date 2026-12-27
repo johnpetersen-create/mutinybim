@@ -27,7 +27,7 @@ import { DEFAULT_SUPPLY_FAN, supplyFanHeatW, unitCoolingPeak, type AnalyticalSpa
 import { convert } from "@permitzip/bim-units";
 import { designAirState } from "./psychrometrics/design-state";
 import { mechanicalLogicalLinks } from "../connections/couplings";
-import { UNIT_OUTDOOR_AIR_PARAMS } from "./ventilation/engine";
+import { UNIT_OUTDOOR_AIR_PARAMS } from "./ventilation/multi-zone";
 import { evaluateMultiZoneSystemFromModel, type MultiZoneVentilationResult } from "./ventilation/multi-zone";
 
 /**

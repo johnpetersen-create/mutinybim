@@ -9,7 +9,8 @@ import type { Command, PartTypeDefinition } from "@permitzip/bim-kernel";
  * does), so condenser M212-1 standing on it is inside the footprint and on
  * the roof. Condenser M212-2, 20 ft past the roof's edge and over nothing of
  * the building, is still an ERROR measured from the roof's edge (and has
- * nothing under it, a floating-equipment WARNING). Synthetic,
+ * nothing under it, a floating-equipment WARNING). Condenser M212-3 names the
+ * roof as its host and stands on a 14 in. curb over it. Synthetic,
  * far outside the campus.
  */
 const pt = (x: number, y: number) => ({ x, y });
@@ -28,6 +29,7 @@ export const ROOFTOP_FOOTPRINT_IDS = {
   shaftCap: "m209-shaft-cap",
   onRoof: "m209-cu-1",
   pastEdge: "m209-cu-2",
+  onCurb: "m209-cu-3",
 } as const;
 const ROOFTOP_FOOTPRINT_GROUP = "group-m209-rooftop-footprint";
 export const ROOFTOP_FOOTPRINT_UNIT_TYPE = "showcase:m209-condensing-unit@1";
@@ -47,7 +49,7 @@ const CONDENSING_UNIT: PartTypeDefinition = {
   source: { kind: "builtin", libraryVersion: "showcase" },
 };
 
-/** The roofed wing, the shaft cap and the two condensers. */
+/** The roofed wing, the shaft cap and the three condensers. */
 export function showcaseRooftopFootprint(): readonly Command[] {
   return [
     { type: "create_group", groupId: ROOFTOP_FOOTPRINT_GROUP, name: "M-212 Rooftop Footprint", description: "Rooftop condensers against the modeled footprint; shown only on M-212.", defaultVisibility: "hide" },
@@ -61,6 +63,8 @@ export function showcaseRooftopFootprint(): readonly Command[] {
     { type: "create_element", kind: "slab", elementId: ROOFTOP_FOOTPRINT_IDS.shaftCap, levelId: "ROOF", typeId: "type-slab-concrete", placement: { kind: "area", outline: rect(100, 10, 104, 14) }, size: { thicknessMm: Math.round(6 * IN) } },
     { type: "place_part", partId: ROOFTOP_FOOTPRINT_IDS.onRoof, typeId: ROOFTOP_FOOTPRINT_UNIT_TYPE, partType: CONDENSING_UNIT, levelId: "ROOF", position: at(20, 12), mark: "M212-1", values: {} },
     { type: "place_part", partId: ROOFTOP_FOOTPRINT_IDS.pastEdge, typeId: ROOFTOP_FOOTPRINT_UNIT_TYPE, levelId: "ROOF", position: at(60, 12), mark: "M212-2", values: {} },
+    { type: "place_part", partId: ROOFTOP_FOOTPRINT_IDS.onCurb, typeId: ROOFTOP_FOOTPRINT_UNIT_TYPE, levelId: "ROOF", position: at(32, 12), mark: "M212-3", values: {} },
+    { type: "set_part_host", ids: [ROOFTOP_FOOTPRINT_IDS.onCurb], host: { kind: "slab", elementId: ROOFTOP_FOOTPRINT_IDS.roof }, curbMm: 14 * IN },
   ];
 }
 
@@ -81,6 +85,7 @@ export function showcaseRooftopFootprintSheet(): readonly Command[] {
     ...[
       { target: ROOFTOP_FOOTPRINT_IDS.onRoof, point: at(20, 18) },
       { target: ROOFTOP_FOOTPRINT_IDS.pastEdge, point: at(60, 18) },
+      { target: ROOFTOP_FOOTPRINT_IDS.onCurb, point: at(32, 18) },
     ].map(({ target, point }): Command => ({
       type: "add_drawing_item", itemId: "tag-" + target, ownerId: ROOFTOP_FOOTPRINT_VIEW, shape: "tag", points: [point],
       tag: { elementId: target, template: "equipment", leader: true },
@@ -99,6 +104,7 @@ export function showcaseRooftopFootprintSheet(): readonly Command[] {
         { runs: [{ text: "READ IT ON THE PLAN", bold: true }] },
         { runs: [{ text: "1. M212-1 stands on the wing roof. The only slab on this level is the 4 ft shaft cap to the east, but the roof is the footprint here: no finding." }] },
         { runs: [{ text: "2. M212-2 is 20 ft past the roof's edge, over no slab, roof or room: an ERROR, \"outside the modeled footprint, 20'-0\" past the edge of roof m209-roof-wing\", and a WARNING that it has no floor, roof or curb under it." }] },
+        { runs: [{ text: "3. M212-3 names the wing roof as what it stands on (equipment.place with onSlab: \"m209-roof-wing\" and curb: units.in(14)): its base is the roof's top plus the 14 in. curb, 2'-0\" above the level. No finding. On a pitched roof the height is the slope's at the unit's origin." }] },
         { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\"] }) or checks.clashReport(ctx, { types: [\"placement\"] }); building.surfacesAt(ctx, { element: \"m209-cu-1\" }) gives the roof as its floor. Preview native-roof-clash here. Only the upper trial duct intersects the wing roof. For linked roofs, use linked-run-crossings and verify bounds warnings in section." }] },
       ],
     },

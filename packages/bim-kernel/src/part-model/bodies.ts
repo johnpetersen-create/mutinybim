@@ -13,14 +13,18 @@ import type { ImportedBodyRef } from "./schema-2";
 export interface ImportedBodySource {
   /** The body in the part's frame (millimetres, z up) for one detail level, or null when the host hasn't loaded it. */
   body(ref: ImportedBodyRef, detail: DetailLevel): TriangleMesh | null;
+  /** For a source that answers differently from one model to another: a number for what it has for the model being read, different whenever that may differ. */
+  readonly heldKey?: () => number;
 }
 
 let source: ImportedBodySource | null = null;
 let epoch = 0;
 
-/** Changes whenever the bodies a host has loaded change (a source set, a fallback added or gone, a file loaded): a drawing cached before is stale. */
-export function importedBodiesEpoch(): number {
-  return epoch;
+/** Changes whenever the bodies a host has loaded change (a source set, a fallback added or gone, a file loaded): a drawing cached before is stale. It also differs between two models that hold different files, so neither is given the other's drawing. */
+export function importedBodiesEpoch(): string {
+  let key = String(epoch);
+  for (const f of fallbacks) if (f.heldKey) key += `:${f.heldKey()}`;
+  return key;
 }
 
 /** Say that the loaded bodies changed (a source loaded another file). */

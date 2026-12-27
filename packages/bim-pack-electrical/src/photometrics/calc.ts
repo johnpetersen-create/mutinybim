@@ -14,6 +14,7 @@ import {
   type ModelState,
   type Opening,
   type PartInstance,
+  type PartTypeDefinition,
   type Room,
   type Slab,
   type Space,
@@ -46,6 +47,7 @@ import {
   DEFAULT_ROOM_REFLECTANCES,
   NFPA101_IBC_EGRESS_THRESHOLDS,
   isEgressSpace,
+  roomWords,
   resolveNormalLightingTarget,
   type NormalLightingTarget,
   type RoomReflectances,
@@ -550,50 +552,60 @@ export function emitsNormalLight(lum: PlacedLuminaire): boolean {
 }
 
 export function collectLuminaires(model: ModelState, battery90MinDerate: number): PlacedLuminaire[] {
-  const levels = resolveLevels(model).byId;
   const catalog = indexPhotometricCatalog(model);
   const emParts = findEmergencyCircuitParts(model);
   const out: PlacedLuminaire[] = [];
-
-  for (const part of elementsOfKind(model.elements, "part") as Iterable<PartInstance>) {
+  for (const part of elementsOfKind(model.elements, "part")) {
     const pt = model.elements[part.typeId];
     if (pt?.kind !== "part_type" || pt.definition.category !== "lighting_fixture") continue;
-    const level = levels.get(part.levelId);
-    const levelElevationMm = level?.elevationMm ?? 0;
-    const photo = resolveLuminairePhotometrics(model, part, pt.definition, catalog, emParts, battery90MinDerate);
-    const rotationDeg = part.rotationDeg ?? 0;
-    const rotRad = rotationDeg * DEG;
-    const tiltRad = photo.tiltDeg * DEG;
-    const label = `${pt.definition.familyName} ${pt.definition.typeName}`.toLowerCase();
-    const mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard" =
-      /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
-        ? "pole"
-        : /\b(bollard)\b/.test(label)
-          ? "bollard"
-          : pt.definition.hosting === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
-            ? "wall"
-            : /\b(pendant|suspended|linear)\b/.test(label)
-              ? "pendant"
-              : "ceiling";
-    out.push({
-      id: part.id,
-      mark: part.mark || part.id,
-      levelId: part.levelId,
-      levelElevationMm,
-      xMm: part.position.x,
-      yMm: part.position.y,
-      zMm: levelElevationMm + (part.offsetMm ?? 2700),
-      rotationDeg,
-      mountKind,
-      cosRot: Math.cos(rotRad),
-      sinRot: Math.sin(rotRad),
-      cosTilt: Math.cos(tiltRad),
-      sinTilt: Math.sin(tiltRad),
-      tiltFactor: sampleTiltFactor(photo.web, photo.tiltDeg),
-      photo,
-    });
+    out.push(placedLuminaire(model.elements, part, pt.definition, catalog, emParts, battery90MinDerate));
   }
   return out;
+}
+
+/** One placed fixture, from its own record, its type and its level. */
+export function placedLuminaire(
+  elements: ModelState["elements"],
+  part: PartInstance,
+  def: PartTypeDefinition,
+  catalog: ReturnType<typeof indexPhotometricCatalog>,
+  emergencyParts: ReadonlySet<string>,
+  battery90MinDerate = DEFAULT_BATTERY_90MIN_DERATE,
+): PlacedLuminaire {
+  const level = elements[part.levelId];
+  const levelElevationMm = level?.kind === "level" ? level.elevationMm : 0;
+  const photo = resolveLuminairePhotometrics({ elements }, part, def, catalog, emergencyParts, battery90MinDerate);
+  const rotationDeg = part.rotationDeg ?? 0;
+  const rotRad = rotationDeg * DEG;
+  const tiltRad = photo.tiltDeg * DEG;
+  const label = `${def.familyName} ${def.typeName}`.toLowerCase();
+  const mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard" =
+    /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
+      ? "pole"
+      : /\b(bollard)\b/.test(label)
+        ? "bollard"
+        : def.hosting === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
+          ? "wall"
+          : /\b(pendant|suspended|linear)\b/.test(label)
+            ? "pendant"
+            : "ceiling";
+  return {
+    id: part.id,
+    mark: part.mark || part.id,
+    levelId: part.levelId,
+    levelElevationMm,
+    xMm: part.position.x,
+    yMm: part.position.y,
+    zMm: levelElevationMm + (part.offsetMm ?? 2700),
+    rotationDeg,
+    mountKind,
+    cosRot: Math.cos(rotRad),
+    sinRot: Math.sin(rotRad),
+    cosTilt: Math.cos(tiltRad),
+    sinTilt: Math.sin(tiltRad),
+    tiltFactor: sampleTiltFactor(photo.web, photo.tiltDeg),
+    photo,
+  };
 }
 
 /** Resolve a Space's outline polygon (supports `outline`, `bounded`, and `rooms` bounds). */
@@ -621,6 +633,12 @@ function levelOfRoom(room: Room, levels: { readonly byId: ReadonlyMap<string, Le
   return levels.all[0];
 }
 
+/** A firm can use a different id for a built-in use or reuse one for another purpose. */
+export function photometricOccupancyHint(space: Space): string | undefined {
+  return space.use?.builtinUseId ?? space.use?.useId ?? space.use?.name ??
+    (typeof space.values?.occupancy === "string" ? space.values.occupancy : undefined);
+}
+
 /** Discover active Spaces (and fallback Rooms not already wrapped by a Space). */
 export function collectModelSpaces(
   model: ModelState,
@@ -646,7 +664,7 @@ export function collectModelSpaces(
     if (!matchesLevelFilter(level, levelFilter)) continue;
     const areaMm2 = outlineAreaMm2(outline);
     if (areaMm2 < 10_000) continue;
-    const occHint = space.use?.useId ?? space.use?.name ?? (typeof space.values?.occupancy === "string" ? space.values.occupancy : undefined);
+    const occHint = photometricOccupancyHint(space);
     out.push({
       id: space.id,
       name: space.name || space.number || space.id,
@@ -706,7 +724,7 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoo
 
   for (const sp of allSpaces) {
     if (isEgressSpace(sp.occupancyHint, sp.name)) {
-      const isStair = /\b(stair|stairwell)\b/i.test(`${sp.occupancyHint ?? ""} ${sp.name}`);
+      const isStair = /\b(stair|stairwell)\b/i.test(roomWords(sp.occupancyHint, sp.name));
       out.push({
         ...sp,
         egressKind: isStair ? "stair" : "corridor_space",
@@ -1452,9 +1470,7 @@ export function evaluateNormalPhotometrics(
     let radiosityField: RoomRadiosityField | null = null;
     let uniformReflectedFc = 0;
 
-    const isOutdoorArea = /\b(balcony|terrace|patio|exterior|outdoor|porch|plaza|courtyard|rooftop)\b/i.test(
-      `${poly.name} ${poly.occupancyHint ?? ""}`,
-    );
+    const isOutdoorArea = /\b(balcony|terrace|patio|exterior|outdoor|porch|plaza|courtyard|rooftop)\b/i.test(roomWords(poly.occupancyHint, poly.name));
 
     if (interReflectance) {
       if (radiosityMethod === "patch_radiosity" && !isOutdoorArea && (candidates.length > 0 || skyDome !== null)) {

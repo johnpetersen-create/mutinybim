@@ -1,6 +1,8 @@
 import { readPartition } from "./element-discipline";
 import {
   headlineKindValue,
+  isDedicatedKeynoteTag,
+  keynoteOf,
   noteText,
   blockTableScopeId,
   builtinPartTypes,
@@ -21,11 +23,13 @@ import {
   runLabel,
   scaleLabel,
   unitSystemOf,
+  segmentAxisLengthMm,
   sizeLabel,
   systemRules,
   validateModel,
   orphanedMarkups,
   type BimElement,
+  type ValidationCoverage,
   type Discipline,
   type ElementKind,
   type ModelState,
@@ -54,6 +58,8 @@ import {
   loadAnchorOf,
   pinnedUse,
   runEndOf,
+  departsFromTable,
+  occupancyOf,
   spaceBasis,
   linkAdapterId,
   linkServing,
@@ -106,7 +112,7 @@ export interface ModelSummary {
   readonly pinned_add_ons: readonly PinnedAddOnSummary[];
 }
 
-export function summarizeModel(model: ModelState, coverage: "whole-model" | "visible-slice" = "whole-model"): ModelSummary {
+export function summarizeModel(model: ModelState, coverage: ValidationCoverage = "whole-model"): ModelSummary {
   const countsByKind: Record<string, number> = {};
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
@@ -117,7 +123,7 @@ export function summarizeModel(model: ModelState, coverage: "whole-model" | "vis
     liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
     countsByKind[el.kind] = (countsByKind[el.kind] ?? 0) + 1;
-    const p = readPartition(el);
+    const p = readPartition(el, model.elements);
     const key = partitionKey(p);
     const area = areas.get(key) ?? { partition: p, elements: 0 };
     area.elements += 1;
@@ -142,7 +148,7 @@ export function summarizeModel(model: ModelState, coverage: "whole-model" | "vis
       .sort((a, b) => `${a.level}|${a.zone}|${a.discipline}`.localeCompare(`${b.level}|${b.zone}|${b.discipline}`)),
     systems,
     routedSystems,
-    openIssues: validateModel(model).length + orphanedMarkups(model, coverage).length,
+    openIssues: validateModel(model, coverage).length + orphanedMarkups(model, coverage).length,
     pinned_add_ons,
   };
 }
@@ -224,6 +230,14 @@ function runLevelFacts(el: Extract<BimElement, { kind: "run_segment" | "run_fitt
 }
 
 function factsOf(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
+  const facts = kindFacts(el, model);
+  // Only report a key on its own carrier. A marker's target may be outside the requested area.
+  const key = isLiveElement(el) ? keynoteOf(el) : null;
+  if (key !== null) facts.keynote = clipText(key);
+  return facts;
+}
+
+function kindFacts(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
   switch (el.kind) {
     case "part":
       return partFacts(el, model);
@@ -273,7 +287,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...runLevelFacts(el, model),
         from_ft: `${ft(el.start.x)}, ${ft(el.start.y)} at ${ft(el.start.z)} ft`,
         to_ft: `${ft(el.end.x)}, ${ft(el.end.y)} at ${ft(el.end.z)} ft`,
-        length_ft: ft(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)),
+        length_ft: ft(segmentAxisLengthMm(el)),
         flow: unit ? `${el.flow} ${unit}` : el.flow,
         start: el.links.start ? `connected to ${el.links.start.elementId}` : openEnd(model, el.id, "start"),
         end: el.links.end ? `connected to ${el.links.end.elementId}` : openEnd(model, el.id, "end"),
@@ -330,6 +344,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
     case "space": {
       const level = el.levelId ? model.elements[el.levelId] : undefined;
       const basis = spaceBasis(model.elements, el);
+      const occupancy = occupancyOf(model.elements, el.id);
       const use = pinnedUse(el);
       return {
         number: el.number,
@@ -339,6 +354,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(basis.occupants !== null
           ? { occupants: basis.occupants, occupants_from: basis.occupantsBasis === "typed" ? "typed" : "use default" }
           : {}),
+        ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
         ...(use ? { use: use.name, use_id: use.useId } : {}),
       };
     }
@@ -411,6 +427,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(scopeId !== null && { table_scope_id: scopeId }),
         ...(el.fill && { fill_pattern: el.fill.pattern, masking: el.fill.masking === true }),
         ...(el.tag && { tagged_element_id: el.tag.elementId }),
+        ...(el.shape === "tag" && el.tag && isDedicatedKeynoteTag(el.tag) && { keynote_tag: true }),
       };
     }
     case "sheet":
@@ -732,7 +749,7 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
   for (const el of candidates) {
     if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
-    const p = readPartition(el);
+    const p = readPartition(el, model.elements);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;
     if (query.discipline && p.discipline !== query.discipline) continue;
@@ -791,7 +808,7 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   }
   const row = (id: string): ElementRow | null => {
     const found = model.elements[id];
-    return found ? { id: found.id, kind: found.kind, area: partitionKey(readPartition(found)), facts: factsOf(found, model) } : null;
+    return found ? { id: found.id, kind: found.kind, area: partitionKey(readPartition(found, model.elements)), facts: factsOf(found, model) } : null;
   };
   const connectedTo = [...new Set(neighbors.get(elementId) ?? [])].map(row).filter((r): r is ElementRow => r !== null);
 
@@ -843,14 +860,14 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   };
 }
 
-export function validationIssues(model: ModelState, limit = 50, coverage: "whole-model" | "visible-slice" = "whole-model"): {
+export function validationIssues(model: ModelState, limit = 50, coverage: ValidationCoverage = "whole-model"): {
   readonly revision: number;
   readonly scope: "model_invariants";
   readonly note: string;
   readonly total: number;
   readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
 } {
-  const invariantIssues = [...validateModel(model), ...orphanedMarkups(model, coverage)];
+  const invariantIssues = [...validateModel(model, coverage), ...orphanedMarkups(model, coverage)];
   const routingZoneReport = evaluateRoutingZones(model);
   const issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] =
     routingZoneReport.violations.length === 0
@@ -866,7 +883,7 @@ export function validationIssues(model: ModelState, limit = 50, coverage: "whole
   return {
     revision: model.revision,
     scope: "model_invariants",
-    note: (coverage === "visible-slice" ? "Markup owners not checked on a partial model. " : "") + 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
+    note: (coverage === "visible-slice" ? "Markup owners and unloaded service link endpoints, assigned runs, routed connections and imported types are not checked on a partial model. Omit level and zone to check all references. " : "") + 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
     total: issues.length,
     issues: issues.slice(0, Math.max(1, Math.min(limit, 500))),
   };

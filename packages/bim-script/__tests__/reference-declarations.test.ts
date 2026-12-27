@@ -96,6 +96,24 @@ describe("kit reference declarations and examples", () => {
     expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
+  it("declares the view mood a script can save and clear", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/view-mood.ts", `
+        import { rendering, type ScriptContext } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext;
+        rendering.setViewAtmosphere(ctx, "view", {
+          darkness: 0.8, flicker: 0.3, fog: { visibilityMm: 8000, color: "#8899aa" },
+          flashlight: { on: true, reachMm: 15000, beamDeg: 30, brightness: 1, color: "#fff3dd" },
+        });
+        rendering.setViewAtmosphere(ctx, "view", { fog: null, flashlight: null });
+        // @ts-expect-error fog needs a visibility distance
+        rendering.setViewAtmosphere(ctx, "view", { fog: { color: "#8899aa" } });
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
   it("every example passes lintScript", () => {
     const failing = [...KIT_ENTRIES, ...KIT_RECIPES]
       .map((e) => ({ name: e.name, findings: lintScript(e.example) }))
@@ -115,6 +133,16 @@ describe("kit reference declarations and examples", () => {
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
     files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/scenario-annual-source.ts", `
+      import { thermal, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const report = thermal.compareScenarios(ctx, []);
+      type Source = "energyplus_json" | "energyplus_csv" | "analytical_estimate";
+      const baseline: Source = report.baseline.annualEnergy.source;
+      const sources: Source[] = report.scenarios.map(row => row.annualEnergy.source);
+      // @ts-expect-error The baseline can also be an analytical estimate.
+      const simulated: "energyplus_json" | "energyplus_csv" = report.baseline.annualEnergy.source;
+    `);
     files.set("/ex/unit-air-states.ts", `
       import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
       declare const ctx: ScriptContext;

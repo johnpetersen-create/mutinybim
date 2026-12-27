@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { buildSheetScene, canonicalJson, type ModelState, type SheetDefinition } from "@permitzip/bim-kernel";
+import { buildSheetScene, canonicalJson, readModelSnapshot, type ModelState, type SheetDefinition } from "@permitzip/bim-kernel";
 import { modelPrintOptions, renderSheetPdf, type PdfPrintOptions } from "./pdf";
 import { shareableIssueModel } from "./shareable-issue-model";
 
@@ -65,7 +65,7 @@ export async function issueFromSnapshot(
 ): Promise<IssueManifest> {
   const canonical = await readFile(snapshotFile, "utf8");
   const snapshotSha256 = sha256(canonical);
-  const model: ModelState = JSON.parse(canonical);
+  const model = readModelSnapshot(canonical, snapshotFile);
   if (shareableIssueModel(model) !== model) {
     throw new Error("This older snapshot contains internal notes. Capture the saved revision again before issuing the sheet.");
   }

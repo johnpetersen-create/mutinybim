@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.stormHydraulics`](#civilstormhydraulics): Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results from the model's storm network (`civil.storm_hydraulics`).
 - [`civil.hec22Hgl`](#civilhec22hgl): Runs a standalone FHWA HEC-22 HGL/EGL backwater calculation across ordered storm pipe segments (`civil.hec22_hgl`).
 - [`civil.inletCapacity`](#civilinletcapacity): Evaluates FHWA HEC-22 on-grade and sag grate, curb-opening, or combination inlet capture, bypass, gutter spread, and ponding depth (`civil.inlet_capacity`).
+- [`civil.designStorm`](#civildesignstorm): Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`).
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
 - [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
@@ -180,7 +181,7 @@ export default defineScript({
 
 ## civil.buildGradingSurface
 
-Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id. A `role: "existing"` surface is existing ground: it is created in the first phase (Existing), so plans of later phases still draw its contours.
+Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id. A `role: "existing"` surface is existing ground: it is created in the first phase (Existing), so plans of later phases still draw its contours. A slab, walk or pavement whose top is flush with the surface shows over it in 3D views and rendered stills.
 
 ```ts
 buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string
@@ -199,6 +200,8 @@ export default defineScript({
   run(ctx) {
     const pad = civil.featureLine(ctx, { name: "Pad", role: "building_pad", closed: true, level: "L1", vertices: [{ x: units.ft(0), y: units.ft(0), elevation: units.ft(100) }, { x: units.ft(40), y: units.ft(0), elevation: units.ft(100) }, { x: units.ft(40), y: units.ft(30), elevation: units.ft(100) }, { x: units.ft(0), y: units.ft(30), elevation: units.ft(100) }] });
     const fg = civil.buildGradingSurface(ctx, { name: "Proposed Grade", role: "proposed", level: "L1", featureLineIds: [pad] });
+    // A walk with its top at grade shows over the surface.
+    building.floor(ctx, { level: "L1", points: [{ x: units.ft(5), y: units.ft(5) }, { x: units.ft(9), y: units.ft(5) }, { x: units.ft(9), y: units.ft(25) }, { x: units.ft(5), y: units.ft(25) }], thickness: units.in(4), baseOffset: units.ft(100) });
     ctx.report("Proposed TIN", { fg });
   },
 });
@@ -365,6 +368,33 @@ export default defineScript({
   run(ctx) {
     const inlet = civil.inletCapacity(ctx, { placement: "on_grade", inletType: "combo", flowCfs: 2.5, longitudinalSlope: 0.02, crossSlope: 0.02, maxSpread: units.ft(8) });
     ctx.report("Inlet capacity", inlet);
+  },
+});
+```
+
+</details>
+
+## civil.designStorm
+
+Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`). Give `returnPeriodYr` for the pack's synthetic table, or the site's NOAA Atlas 14 `depths`. Returns the total depth, peak intensity and every block. A peak intensity held or tapered over the whole storm rains several times too much.
+
+```ts
+designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult
+```
+
+Topics: civil, design storm, hyetograph, rainfall depth, alternating block, balanced storm, noaa atlas 14, idf, swmm, hydrology
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const storm = civil.designStorm(ctx, { durationMin: 120, depths: [{ durationMin: 5, depth: units.in(0.4) }, { durationMin: 15, depth: units.in(0.8) }, { durationMin: 60, depth: units.in(1.4) }, { durationMin: 120, depth: units.mm(45) }] });
+    ctx.report("Design storm", storm);
   },
 });
 ```
@@ -832,13 +862,13 @@ export default defineScript({
 
 ## civil.siteStatistics
 
-Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
+Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`). Use `parcelId` to select the parcel for its boundary and limits. Omit it for the first parcel. A missing ID gives CHECK. Building and parking totals still cover the model. An option wins over the parcel's own limit. A limit nobody set falls back to a built-in value, which isn't the site's zoning: a warning names it, `status` stays CHECK, and `detail.limits` gives each limit's source (`option`, `parcel` or `built_in`). With no parcel, or one with no area, FAR and the percentages can't be measured, so `status` stays CHECK whatever the limits. See the zoning-limit-sources example.
 
 ```ts
 siteStatistics(ctx: ScriptContext, options?: CivilSiteStatisticsSpec): RunResult
 ```
 
-Topics: civil, site statistics, zoning, far, impervious, open space, ada parking, ite trip generation, metes and bounds
+Topics: civil, site statistics, zoning, far, impervious, open space, ada parking, ite trip generation, metes and bounds, zoning limits, limit not set, built-in limit
 
 <details><summary>Example script</summary>
 
@@ -913,22 +943,22 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass.
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
 ```
 
-Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions
+Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions, curb, obstacles
 
-Search phrases: swept path terrain, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
+Search phrases: swept path terrain, vehicle hits a curb, swept path curb conflict, swept path obstacles, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
 
 <details><summary>Example script</summary>
 
 ```ts
 // Run with npm run example -- civil-swept-terrain --showcase.
-// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance
-// and both overhangs. Each route checks one synthetic limit at sampled points.
+// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance,
+// a trench and both overhangs. Each route checks one synthetic limit at sampled points.
 import { civil, defineScript } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -981,6 +1011,24 @@ export default defineScript({
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
       });
+    }
+
+    // The 880 mm trench lies between the 10 ft and 15 ft stations.
+    const featureLineId = "fl-c108-trench";
+    if (ctx.model.find(featureLineId)) {
+      const terrain = { surfaceId: "gs-c108-trench", maxGradePct: 6 };
+      const compare = (options: { stepFt?: number; terrain?: typeof terrain }) => {
+        const result = civil.sweptPath(ctx, { vehicle: "su_30", featureLineId, ...options });
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+        return { status: value("status"), firstConflictMm: value("terrain_first_conflict_mm") };
+      };
+      ctx.report("C-108 trench · 5 ft request", {
+        ...terrain, planOnly: compare({ stepFt: 5 }), defaultTerrain: compare({ terrain }),
+        coarseTerrain: compare({ terrain, stepFt: 5 }),
+      });
+    } else {
+      ctx.report(featureLineId, "Route missing. Open Showcase C-108 to compare terrain sampling.");
     }
   },
 });
@@ -1074,13 +1122,13 @@ export default defineScript({
 
 ## civil.setSitePlanGraphics
 
-Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off). On grading plans, showSweptPath displays terrain results on configured routes. Grading and site plans use project elevations by default. Choose `elevations: "datum"` for contours and spot grades when the site's vertical datum is tied to a nonzero project elevation with `building.setSiteCrs`. Supply `finishedFloorSlabId` only when that visible flat slab's top is the actual finished floor. Pass null to clear it. Merges current view settings and returns the view id.
+Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off). On grading plans, showSweptPath displays terrain results on configured routes. Grading and site plans use project elevations by default. Choose `elevations: "datum"` for contours and spot grades when the site's vertical datum is tied to a nonzero project elevation with `building.setSiteCrs`. Supply `finishedFloorSlabId` only when that visible flat slab's top is the actual finished floor. Pass null to clear it. Turn zone `showFills`, `showOutlines`, `showHatching` and `showZoneLabels` off per view. Colour and line weight per civil class (`civil.parcel`, `civil.setback`, `civil.easement`, `civil.pavement_area`, …, and `civil.grading_surface` for contours) come from the view's category overrides (`documents.setView` `categoryOverrides`, which replaces the view's whole map: pass the entries you want to keep too); `zoneStyles` overrides one zone. See the civil-site-graphics example. Merges current view settings and returns the view id.
 
 ```ts
 setSitePlanGraphics(ctx: ScriptContext, view: string, spec: CivilSitePlanGraphicsSpec): string
 ```
 
-Topics: civil, site plan, grading plan, plan graphics, view overlay, civilSite, esc plan, landscape plan, utility plan, metes and bounds, parking striping, swept path, contours, ffe, finished floor elevation, vertical datum, navd88, datum elevations, project elevations, spot grades, view settings
+Topics: civil, site controls, site plan, grading plan, plan graphics, view overlay, civilSite, esc plan, landscape plan, utility plan, metes and bounds, parking striping, swept path, contours, ffe, finished floor elevation, vertical datum, navd88, datum elevations, project elevations, spot grades, view settings
 
 <details><summary>Example script</summary>
 

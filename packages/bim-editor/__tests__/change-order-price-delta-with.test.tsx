@@ -74,6 +74,15 @@ describe('PriceDeltaWith headline', () => {
     expect(headline()).toMatch(/^\$850\.00 with GC Acme \(your company\)\. 1 line has no price and isn’t included\./)
   })
 
+  it('says why a change costs nothing when the book prices it by a measure that did not change', async () => {
+    const taller = { ...d('TEST-0100', 10), measure: 'qto.area_net', unit: 'm2', label: '+108 ft² of TEST-0100', alsoMeasured: ['qto.length'] }
+    render(<PriceDeltaWith projectId="p" deltas={[taller]} />)
+    await pick('gc')
+    expect(headline()).toMatch(/^Nothing GC Acme \(your company\) charges for changed\./)
+    expect(headline()).not.toMatch(/\$/)
+    expect(screen.getByText('+108 ft² of TEST-0100: This book prices it by length, which didn’t change')).toBeTruthy()
+  })
+
   it('counts every unpriced line', async () => {
     render(<PriceDeltaWith projectId="p" deltas={[d('TEST-0100', 20), d('NO-RATE', 5), d('NO-RATE-2', -3)]} />)
     await pick('gc')

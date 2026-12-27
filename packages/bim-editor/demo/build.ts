@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build, transform, type Plugin } from 'esbuild'
 import postcss from 'postcss'
 import { optInAddOnNames } from '@permitzip/bim-kernel/packs'
+import { PAGE_BUILD_FILE, pageBuildStamp } from './page-build'
 
 export const DEMO_DIR = path.dirname(fileURLToPath(import.meta.url))
 /** The folder holding every bim-* package (`packages/`). */
@@ -25,6 +26,8 @@ export const PACKAGES_DIR = path.resolve(DEMO_DIR, '../..')
 export const REPO_ROOT = path.resolve(PACKAGES_DIR, '..')
 
 const ENTRY = path.join(DEMO_DIR, 'entry.tsx')
+const VOICE_WORKER = path.join(PACKAGES_DIR, 'bim-meetings/src/voice-worker.ts')
+const PATTERN_WORKER = path.join(PACKAGES_DIR, 'bim-viewer-3d/src/pattern-worker.ts')
 const STYLES = path.join(DEMO_DIR, 'styles.css')
 const OPT_IN_MODULE = path.join(DEMO_DIR, 'opt-in-addons.ts')
 /**
@@ -74,6 +77,9 @@ export interface BuildOptions {
   readonly entry?: string
   /** Bundle the shared file worker for a custom host entry. The local demo always uses it. */
   readonly fileWorker?: boolean
+  /** Bundle the worker that encrypts meeting voice, for a host whose model server has meetings. */
+  readonly voiceWorker?: boolean
+  readonly patternWorker?: boolean
   /** Other host UI sources with Tailwind classes, relative to the build's working directory or absolute. */
   readonly cssSources?: readonly string[]
   /**
@@ -157,6 +163,27 @@ function isBuildReport(value: unknown): value is BuildReport {
   return typeof value === 'object' && value !== null && 'builtAt' in value && typeof value.builtAt === 'string' && 'inputs' in value && Array.isArray(value.inputs)
 }
 
+/**
+ * Name the build by what a browser downloads, so rebuilding the same sources
+ * keeps the name. These files are enough: every other script is named by its
+ * own content hash inside them. The name goes above app.js's source map
+ * comment, after all the mapped code, so the map still lines up.
+ */
+async function stampPageBuild(outDir: string): Promise<void> {
+  const app = path.join(outDir, 'app.js')
+  const digest = createHash('sha384')
+  for (const name of ['app.js', 'styles.css', 'file-worker.js', 'voice-worker.js', 'pattern-worker.js']) {
+    const file = path.join(outDir, name)
+    if ((await mtimeMs(file)) !== null) digest.update(name).update('\0').update(await readFile(file)).update('\0')
+  }
+  const build = digest.digest('base64url').slice(0, 32)
+  const script = await readFile(app, 'utf8')
+  const mapAt = script.lastIndexOf('//# sourceMappingURL=')
+  const end = mapAt < 0 ? script.length : mapAt
+  await writeFile(app, `${script.slice(0, end)}${mapAt < 0 ? '\n' : ''}${pageBuildStamp(build)}${script.slice(end)}`)
+  await writeFile(path.join(outDir, PAGE_BUILD_FILE), JSON.stringify({ build }))
+}
+
 /** The previous build's report when its output is there and no source changed since; null otherwise. */
 export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn: readonly string[] = optInAddOnNames(process.env)): Promise<BuildReport | null> {
   let report: unknown
@@ -170,8 +197,10 @@ export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn
   if (!isBuildReport(report)) return null
   if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
-  for (const out of ['app.js', 'styles.css']) if ((await mtimeMs(path.join(outDir, out))) === null) return null
-  if (report.inputs.includes(path.join(DEMO_DIR, 'file-worker.ts')) && (await mtimeMs(path.join(outDir, 'file-worker.js'))) === null) return null
+  for (const out of ['app.js', 'styles.css', PAGE_BUILD_FILE]) if ((await mtimeMs(path.join(outDir, out))) === null) return null
+  for (const [source, out] of [[path.join(DEMO_DIR, 'file-worker.ts'), 'file-worker.js'], [VOICE_WORKER, 'voice-worker.js'], [PATTERN_WORKER, 'pattern-worker.js']] as const) {
+    if (report.inputs.includes(source) && (await mtimeMs(path.join(outDir, out))) === null) return null
+  }
   // A large editor has thousands of inputs. Check a bounded batch per turn
   // instead of serialising every stat or queuing the entire tree at once.
   const files = [...BUILD_FILES, ...report.inputs]
@@ -196,6 +225,8 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     entryPoints: {
       app: options.entry ?? ENTRY,
       ...(!options.entry || options.fileWorker ? { 'file-worker': path.join(DEMO_DIR, 'file-worker.ts') } : {}),
+      ...(!options.entry || options.voiceWorker ? { 'voice-worker': VOICE_WORKER } : {}),
+      ...(!options.entry || options.patternWorker ? { 'pattern-worker': PATTERN_WORKER } : {}),
     },
     absWorkingDir: REPO_ROOT,
     bundle: true,
@@ -220,6 +251,7 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
   })
   const css = await buildCss(options.entry, options.cssSources)
   await writeFile(path.join(outDir, 'styles.css'), css)
+  await stampPageBuild(outDir)
 
   const outputs = Object.entries(result.metafile.outputs)
   const report: BuildReport = {

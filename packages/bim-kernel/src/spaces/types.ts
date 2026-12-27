@@ -83,10 +83,26 @@ export interface SpaceUseRef {
   readonly useId: string;
   readonly name?: string;
   readonly revision?: number;
+  /** The built-in use this one stands for, when it comes from another library. */
+  readonly builtinUseId?: string;
   /** Default occupants per m² of floor. */
   readonly occupantsPerM2?: number;
   /** Quantity-bag unit per m² or per occupant. */
   readonly rates?: readonly DensityRate[];
+}
+
+/** Why a typed number of people stands in place of the use's table count (occupancy-basis.ts reads and checks it). */
+export interface OccupantsBasis {
+  readonly source: "owner_count" | "statistical_data" | "fixed_seats" | "code_official" | "engineer";
+  readonly justification: string;
+  readonly reference?: string | undefined;
+  readonly approval?: {
+    readonly status: "not_required" | "required" | "requested" | "approved";
+    readonly by?: string | undefined;
+    readonly date?: string | undefined;
+    /** The table count an approval was recorded against. The command that records the approval fills it in; a value sent with one is ignored. */
+    readonly tablePeople?: number | undefined;
+  } | undefined;
 }
 
 export interface Space extends SpatialElementBase, ValuedCore {
@@ -100,6 +116,8 @@ export interface Space extends SpatialElementBase, ValuedCore {
   readonly use?: SpaceUseRef;
   /** Absent: from the use's default density. */
   readonly occupants?: number;
+  /** Why the typed `occupants` differs from the use's table count (`spaces:occupants_basis`). Read through `occupancyOf`; ignored without a typed count. */
+  readonly occupantsBasis?: OccupantsBasis;
   /** mm. */
   readonly ceilingHeightMm?: number;
   readonly slabToSlabMm?: number;

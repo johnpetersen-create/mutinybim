@@ -454,6 +454,11 @@ export function pieceCharX(piece: GlyphPiece): number[] {
   return xs;
 }
 
+/** How far below its anchor a printed text's baseline sits, on paper: nothing, or 0.35 of its height when it is set by its middle. The screen, the PDF and CAD files all place text by this. */
+export function baselineDropMm(text: { readonly size: number; readonly vAlign?: "baseline" | "middle" }): number {
+  return text.vAlign === "middle" ? text.size * 0.35 : 0;
+}
+
 /** Text width on paper (the PDF's Helvetica runs a little wider than the note font's metrics). */
 export function paperTextWidth(text: string, capHeightMm: number, bold = false): number {
   return textWidth(bold ? "bold" : "regular", text, emForCapHeight(capHeightMm)) * 1.08;

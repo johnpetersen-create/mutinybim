@@ -14,7 +14,7 @@ import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPo
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
 import { matchesBranchHeading, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "../routing/hosted-double";
-import { branchFitsTrunk, connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, systemRules, transitionReason } from "../routing/rules";
+import { branchFitsTrunk, connectorDomainOf, fittingLabel, flowUnitLabel, sameSize, sizeFitsDomain, systemFlowUnitCode, systemRules, transitionReason } from "../routing/rules";
 import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
@@ -151,7 +151,7 @@ const wallReads = new WeakMap<object, Map<string, WallRead>>();
 
 function rememberWall(scope: object, sourceId: string, read: WallRead): void {
   let reads = wallReads.get(scope);
-  if (!reads) wallReads.set(scope, (reads = new Map()));
+  if (!reads) wallReads.set(scope, (reads = new Map<string, WallRead>()));
   reads.set(sourceId, read);
 }
 
@@ -290,7 +290,7 @@ const wall: ImportRuleDef = {
     if (result.ok && ctx.depthFills) {
       const host = result.records.at(-1);
       if (host?.kind === "wall") for (const fill of ctx.depthFills) {
-        const measured = measuredFill(fill, host, ctx);
+        const measured = fillOf(fill, host, ctx);
         if (typeof measured === "string") return fail(measured);
         if (!measured && besideWall(host, fill)) return fail(FILL_CUT_CONFLICT);
       }
@@ -575,9 +575,10 @@ function openingSpan(geometry: ImportProduct["geometry"], start: Vec2, ux: numbe
   return { from, to, top: b.max.z };
 }
 
-/** The opening placed in a wall uses the stated width, centred on the drawn body. */
-function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }) {
-  return { offset: (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
+/** The opening placed in a wall uses the stated width, centred on the drawn body, or on its own origin when the file says that is its middle. */
+function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }, start: Vec2, ux: number, uy: number) {
+  const own = p.originAtCentre ? p.placement?.origin : undefined;
+  return { offset: own ? (own.x - start.x) * ux + (own.y - start.y) * uy : (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
 }
 
 /** Why a wall whose foot the file cuts above the bottom of a door or window in it stays linked. */
@@ -600,7 +601,7 @@ function footConflict(axis: PlanAxis, body: CutBody, openings: readonly ImportPr
     const bottom = opening.geometry.bounds?.min.z;
     if (!span || bottom === undefined) return FOOT_CUT_OVER_OPENING;
     // A leaf can be narrower than the opening we will cut. Check both extents.
-    const { offset, width } = openingExtent(opening, span);
+    const { offset, width } = openingExtent(opening, span, axis.start, ux, uy);
     const from = Math.max(0, Math.min(span.from, offset - width / 2));
     const to = Math.min(length, Math.max(span.to, offset + width / 2));
     // A door wholly outside the remaining wall is refused when the opening is placed.
@@ -920,7 +921,7 @@ function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly
   return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
 }
 
-/** Native members are solid. A rolled or hollow profile's outer dimensions cannot stand in for its section (#923). */
+/** An outer box alone cannot stand in for a rolled or hollow section (#923). */
 function incompleteMemberSection(p: ImportProduct): boolean {
   const [only] = p.geometry.extrusions;
   return p.geometry.extrusions.length === 1 && !!(only?.outerBound || only?.holes?.length || only?.topCuts?.length);
@@ -939,9 +940,8 @@ const column: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
-    // Only a verified catalogue column can reproduce a through-opening. An
-    // arbitrary hollow section still stays linked, never a solid rectangle.
-    const hollow = p.catalogueProfile && p.geometry.unread === OUTLINE_WITH_HOLES;
+    // Keep the inner boundary in the same frame as the outer outline.
+    const hollow = (p.catalogueProfile || p.geometry.extrusions[0]?.polygonalVoid) && p.geometry.unread === OUTLINE_WITH_HOLES;
     const prism = hollow ? holedPrism(p.geometry) : verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     if (!hollow && incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
@@ -959,7 +959,7 @@ const column: ImportRuleDef = {
       material: material || "unspecified",
       position,
       size: own ? own.size : turn!.size,
-      ...(own && !p.catalogueProfile ? { sectionOutline: own.outline } : {}),
+      ...(own && !p.catalogueProfile ? { sectionOutline: own.outline, ...(own.holes?.[0] ? { sectionHole: own.holes[0] } : {}) } : {}),
       height: round(prism.top - prism.bottom),
       placement: {
         kind: "point", levelId: level.id, position, offsetMm: pointOffset(prism.bottom, level), rotationDeg: own ? own.rotationDeg : turn!.rotationDeg,
@@ -967,7 +967,8 @@ const column: ImportRuleDef = {
       },
     };
     if (p.catalogueProfile && (!own || !matchesCatalogueOutline(record, own.outline, own.holes))) return fail(CATALOGUE_MISMATCH);
-    if (!p.catalogueProfile && !own && catalogueSectionOf(record)?.holes?.length) return fail(CATALOGUE_MISMATCH);
+    // A polygon proves the shape alone. A named hollow catalogue entry also needs its source marker.
+    if (!p.catalogueProfile && catalogueSectionOf(record)?.holes?.length) return fail(CATALOGUE_MISMATCH);
     return { ok: true, records: [withNamedSectionChecked(record)] };
   },
 };
@@ -1042,13 +1043,17 @@ const beam: ImportRuleDef = {
     // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
-    if (!sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
-    // A section that is one closed outline (an I, L or angle) comes in with it, around the file's own line (#923).
-    const own = sweep || incompleteMemberSection(p) ? null : beamOutline(p);
+    // A four-corner polygon can also be a real section in its own right.
+    // Keep its frame when the file supplies the member axis and class,
+    // even when the class has no catalogue entry for a rectangular bar.
+    const explicit = sweep?.upright && p.statedClassId && p.lineFace && !p.catalogueProfile &&
+      !p.geometry.extrusions[0]?.rectangle && Math.abs(sweep.end.z - sweep.start.z) <= 0.01;
+    const own = !sweep || explicit ? beamOutline(p) : null;
+    if (!own && !sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
     if (own && "reason" in own) return fail(own.reason);
     if (p.catalogueProfile && !own) return fail(CATALOGUE_MISMATCH);
     if (own) {
-      const face = p.catalogueProfile ? p.lineFace ?? "top" : "top";
+      const face = p.catalogueProfile || explicit ? p.lineFace ?? "top" : "top";
       const offset = steady(own.topZ - level.elevationMm - (face === "bottom" ? own.depthMm : face === "center" ? own.depthMm / 2 : 0));
       const record: Beam = {
         ...memberBase(ctx, p, level),
@@ -1058,7 +1063,7 @@ const beam: ImportRuleDef = {
         end: own.end,
         widthMm: own.widthMm,
         depthMm: own.depthMm,
-        ...(p.catalogueProfile ? {} : { sectionOutline: own.outline }),
+        ...(p.catalogueProfile ? {} : { sectionOutline: own.outline, ...(own.hole ? { sectionHole: own.hole } : {}) }),
         placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: offset, endOffsetMm: offset, lateral: "center", vertical: face },
       };
       if (p.catalogueProfile && !matchesCatalogueOutline(record, own.outline)) return fail(CATALOGUE_MISMATCH);
@@ -1167,7 +1172,7 @@ const opening: ImportRuleDef = {
     // Place the opening at the midpoint of the same span that filled the gap.
     const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
     if (!span) return fail("its size couldn't be read");
-    const extent = openingExtent(p, span);
+    const extent = openingExtent(p, span, host.start, dx / length, dy / length);
     const width = extent.width;
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
@@ -1180,8 +1185,17 @@ const opening: ImportRuleDef = {
     const offset = extent.offset + (into?.along ?? 0);
     const bottom = b.min.z + (into?.up ?? 0);
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
+    // One the file turns round in its wall opens toward its own +y, with its left and right as seen from there, and so
+    // does one whose file says it does. The wall can have come in running the other way, so the side is read against the
+    // wall as it is here. One that only stands along its wall says no side, as before.
+    const inFile = p.turnedEnumAttributes ? ctx.product?.(p.hostId)?.placement : null;
+    const turned = inFile ? facesBack(p, inFile.xAxis) : false;
+    const against = turned || (p.turnedEnumAttributes && p.opensTowardY) ? facesBack(p, { x: dx / length, y: dy / length }) : false;
+    const side = against ? -1 : turned ? 1 : null;
+    const own = base(ctx, side === -1 ? { ...p, enumAttributes: p.turnedEnumAttributes } : p, level);
     const plain: Opening = {
-      ...base(ctx, p, level),
+      ...own,
+      ...(side ? { values: { ...own.values, "host.side": side } } : {}),
       kind: "opening",
       openingType,
       mark: importedMark(ctx, p),
@@ -1195,11 +1209,11 @@ const opening: ImportRuleDef = {
     const sill = sillFromFile(p, ctx, bottom, host, level, plain);
     let placed = sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } };
     const depthField = ctx.options.fillDepthField;
-    if (typeof depthField === "string" && product.hostId) {
-      const fill = measuredFill(product, host, ctx);
+    if ((typeof depthField === "string" || product.standsAcross) && product.hostId) {
+      const fill = fillOf(product, host, ctx);
       if (typeof fill === "string") return fail(fill);
       if (fill) {
-        const values = { ...placed.values, [OPENING_FILL_OFFSET_KEY]: fill.across, [depthField]: fill.depth };
+        const values = { ...placed.values, [OPENING_FILL_OFFSET_KEY]: fill.across, ...(typeof depthField === "string" && "depth" in fill ? { [depthField]: fill.depth } : {}) };
         placed = { ...placed, values, position: roundPlan(openingPosition(host, placed.offset, { values })) };
       }
     }
@@ -1213,7 +1227,39 @@ const opening: ImportRuleDef = {
   },
 };
 
+/** Whether an upright product's own x axis runs against this direction in plan, so its own +y points to the direction's right. */
+function facesBack(p: ImportProduct, along: Vec2): boolean {
+  const own = p.placement;
+  return !!own && own.zAxis.z > 0.99 && own.xAxis.x * along.x + own.xAxis.y * along.y < -0.99;
+}
+
 const FILL_CUT_CONFLICT = "the file does not show a matching rectangular through-cut for its frame";
+
+/**
+ * Where a door or window stands across its host. When the file says it has a place of its own there and it fills a
+ * hole the file cuts, that is its origin, measured from the wall as it landed (which can run the other way than the
+ * file's); its depth is then a value of its own. Else as its body measures.
+ */
+function fillOf(p: ImportProduct, host: Wall, ctx: ImportRuleContext) {
+  const own = p.standsAcross && p.filledOpening ? p.placement?.origin : undefined;
+  if (!own) return measuredFill(p, host, ctx);
+  const dx = host.end.x - host.start.x, dy = host.end.y - host.start.y;
+  const length = Math.hypot(dx, dy);
+  const offset = ((own.x - host.start.x) * dx + (own.y - host.start.y) * dy) / length;
+  const { width, height } = p.overall;
+  // Stating the frame's position cannot make a recess a through-cut or authorize moving its hole.
+  const hole = holeInFile(p, ctx, host, offset);
+  if (width === null || height === null || !fitsThroughCut(hole, length, {
+    from: offset - width / 2, to: offset + width / 2, lo: own.z, hi: own.z + height,
+  })) return FILL_CUT_CONFLICT;
+  return { across: round(((own.y - host.start.y) * dx - (own.x - host.start.x) * dy) / length) };
+}
+
+function fitsThroughCut(hole: FileHole | null, length: number, frame: FileHole): boolean {
+  return !!hole && hole.from >= -CUT_MATCH_MM && hole.to <= length + CUT_MATCH_MM &&
+    hole.from <= frame.from + CUT_MATCH_MM && hole.to >= frame.to - CUT_MATCH_MM &&
+    hole.lo <= frame.lo + CUT_MATCH_MM && hole.hi >= frame.hi - CUT_MATCH_MM;
+}
 
 /**
  * Measure a rectangular fill in its host frame only when the source independently
@@ -1234,13 +1280,11 @@ function measuredFill(p: ImportProduct, host: Wall, ctx: ImportRuleContext) {
     q => -(q.x - host.start.x) * uy + (q.y - host.start.y) * ux);
   if (!box) return null;
   const across = round((box.min[1] + box.max[1]) / 2);
-  const { offset, width } = openingExtent(p, { from: box.min[0], to: box.max[0] });
+  const { offset, width } = openingExtent(p, { from: box.min[0], to: box.max[0] }, host.start, ux, uy);
   const hole = holeInFile(p, ctx, host, offset);
   // A frame can have a fitting gap around it. The ordinary cut margins preserve
   // that gap. Enlarging a recess or moving a measured frame to fit is not valid.
-  if (!hole || hole.from < -CUT_MATCH_MM || hole.to > length + CUT_MATCH_MM ||
-      hole.from > box.min[0] + CUT_MATCH_MM || hole.to < box.max[0] - CUT_MATCH_MM ||
-      hole.lo > box.min[2] + CUT_MATCH_MM || hole.hi < box.max[2] - CUT_MATCH_MM) return FILL_CUT_CONFLICT;
+  if (!fitsThroughCut(hole, length, { from: box.min[0], to: box.max[0], lo: box.min[2], hi: box.max[2] })) return FILL_CUT_CONFLICT;
   const matches = (a: number, b: number) => Math.abs(a - b) <= CUT_MATCH_MM;
   if (!matches(box.max[0] - box.min[0], width) ||
       (p.overall.height !== null && !matches(box.max[2] - box.min[2], p.overall.height))) return null;
@@ -2565,7 +2609,7 @@ interface PortsRead {
   readonly left: ReadonlyMap<string, number>;
   /** How many face out of the nearest side of the box, the file not saying which way they face. */
   readonly facedBySide: number;
-  /** Notes about what a connector carries, where the file's word fits several kinds. */
+  /** Notes about what a connector carries, where the file's word fits several kinds or its flow is in a unit its system doesn't count. */
   readonly unsure: readonly string[];
 }
 
@@ -2613,6 +2657,7 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
   const byPort = new Map<string, string>();
   const unsure = new Map<string, { kinds: string[]; labels: string[] }>();
   let facedBySide = 0;
+  const flowsLeft: string[] = [];
   for (const { port, kind, at } of read) {
     if (connectors.length >= PART_CONNECTOR_LIMIT) {
       leave(`a part here takes ${PART_CONNECTOR_LIMIT} at most`);
@@ -2641,7 +2686,12 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
       ...(across && Math.abs(across[0] * direction[0] + across[1] * direction[1] + across[2] * direction[2]) < 0.01 ? { widthAxis: across } : {}),
     };
     // The numbers the file rates it at go on the connector's own fields; where the connector can't take them, it comes in without.
-    const rated = connectorSchema.safeParse({ ...port.rated, ...own });
+    // A volume rate goes on a pipe connector as its flow only where its system counts gallons per minute (or says no unit):
+    // a flow counts in its system's unit, and a non-volumetric load unit can't be read from a volume rate (#1315).
+    const flowUnit = port.flowIsRate && kind.domain === "pipe" && port.rated?.flow !== undefined ? systemFlowUnitCode(kind.systemKind) : "gpm";
+    const ratedHere = flowUnit === "gpm" || flowUnit === null ? port.rated : Object.fromEntries(Object.entries(port.rated ?? {}).filter(([field]) => field !== "flow"));
+    if (ratedHere !== port.rated) flowsLeft.push(`${own.label} gives ${port.rated?.flow} gpm, but ${systemRules(kind.systemKind).label} counts its flow in ${flowUnitLabel(flowUnit)}, so that flow wasn't brought in`);
+    const rated = connectorSchema.safeParse({ ...ratedHere, ...own });
     const made = rated.success ? rated : connectorSchema.safeParse(own);
     if (!made.success) {
       leave("it couldn't be read");
@@ -2663,7 +2713,7 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
     const which = named.length === 1 ? named.join("") : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
     return `the file doesn't say whether ${which} ${one ? "carries" : "carry"} ${kinds.slice(0, -1).join(", ")} or ${kinds[kinds.length - 1]}, so ${one ? "it was" : "they were"} brought in as ${kinds[0]}; change ${one ? "it" : "them"} on the type if that is wrong`;
   });
-  return { connectors, byPort, left, facedBySide, unsure: notes };
+  return { connectors, byPort, left, facedBySide, unsure: [...notes, ...flowsLeft] };
 }
 
 /** Per-plan map of source product id -> (source port id -> imported connector id), keyed on the plan's `joinedTo` closure. */
@@ -2755,7 +2805,7 @@ const typeParameterReads = new WeakMap<readonly ImportProduct[], Map<string, Typ
 function typeParameters(ctx: ImportRuleContext, p: ImportProduct, category: PartCategory, typeName: string): TypeParameters {
   const siblings = ctx.sameType(p);
   let reads = typeParameterReads.get(siblings);
-  if (!reads) typeParameterReads.set(siblings, (reads = new Map()));
+  if (!reads) typeParameterReads.set(siblings, (reads = new Map<string, TypeParameters>()));
   const readKey = `${category}\n${typeName}`;
   const had = reads.get(readKey);
   if (had) return had;

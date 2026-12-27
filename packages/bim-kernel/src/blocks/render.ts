@@ -1,3 +1,5 @@
+import { UNITS } from "@permitzip/bim-units";
+import { displayProfileOf } from "../display-units";
 import { documentIndex } from "../commands/views";
 import type { DrawingItem } from "../documents";
 import { fieldProviderRegistry } from "../fields/providers";
@@ -206,6 +208,13 @@ function renderTokens(model: BlockTableModel, spec: Pick<FieldBlockSpec, "templa
       // Kept when it is gone too: the text changes again if it comes back.
       deps.add(id);
       rest = dot < 0 ? "name" : path.slice(dot + 1);
+    } else if (first === "units" && dot > 0 && !hop) {
+      // An optional comparison such as "10 m²[ (107.6 {units.ft2|})]"
+      // prints only if the display profile actually uses that unit. Explicit
+      // refs and registered hops still take precedence over model fields.
+      const code = path.slice(dot + 1);
+      const choice = Object.values(displayProfileOf(model).kinds).find((entry) => entry?.unit === code);
+      return choice ? UNITS[choice.unit].symbol : "";
     } else if (hop) {
       if (!hopTargets.has(hop.id)) hopTargets.set(hop.id, hop.target(model, spec.subjectId, fieldOpts));
       id = hopTargets.get(hop.id) ?? null;

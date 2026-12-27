@@ -27,6 +27,7 @@ import {
   partBodyMeshes,
   partMesh,
   partModelReady,
+  withModelInForce,
   type BimElement,
   type MeshFileInfo,
   type PartTypeDefinition,
@@ -252,29 +253,30 @@ describe("loading a model's mesh files", () => {
     const record = meshFileRecord(i);
     return { [record.id]: record };
   };
+  const modelOf = (i: MeshFileInfo) => ({ modelId: "m", elements: elements(i) });
 
   it("loads each file the model names from the store, checked against its digest", async () => {
     const { info: i, bytes } = info();
     const store = memoryMeshFileStore();
-    await store.put(i.digest, bytes);
+    await store.put(i.digest, bytes, "m");
     const bodies = new MeshFileBodies();
     expect(meshFileDigestsOf(elements(i))).toEqual([i.digest]);
-    expect(await loadMeshFiles(elements(i), store, bodies)).toEqual({ loaded: 1, missing: [] });
-    expect(bodies.mesh(i.digest)?.triangleCount).toBe(12);
+    expect(await loadMeshFiles(modelOf(i), store, bodies)).toEqual({ loaded: 1, missing: [] });
+    expect(bodies.mesh("m", i.digest)?.triangleCount).toBe(12);
     // Loaded once: a second load asks the store for nothing.
-    expect(await loadMeshFiles(elements(i), { get: async () => { throw new Error("asked again"); } }, bodies)).toEqual({ loaded: 0, missing: [] });
+    expect(await loadMeshFiles(modelOf(i), { get: async () => { throw new Error("asked again"); } }, bodies)).toEqual({ loaded: 0, missing: [] });
     bodies.clear();
   });
 
   it("a file the store hasn't got, can't read, or that doesn't match its digest is reported missing", async () => {
     const { info: i, bytes } = info();
     const bodies = new MeshFileBodies();
-    expect((await loadMeshFiles(elements(i), memoryMeshFileStore(), bodies)).missing).toEqual([{ digest: i.digest, why: "the store has no file with this digest" }]);
-    expect((await loadMeshFiles(elements(i), { get: async () => { throw new Error("offline"); } }, bodies)).missing).toEqual([{ digest: i.digest, why: "it couldn't be read (offline)" }]);
+    expect((await loadMeshFiles(modelOf(i), memoryMeshFileStore(), bodies)).missing).toEqual([{ digest: i.digest, why: "the store has no file with this digest" }]);
+    expect((await loadMeshFiles(modelOf(i), { get: async () => { throw new Error("offline"); } }, bodies)).missing).toEqual([{ digest: i.digest, why: "it couldn't be read (offline)" }]);
     const damaged = Uint8Array.from(bytes);
     damaged[20] = (damaged[20] ?? 0) ^ 1;
-    expect((await loadMeshFiles(elements(i), { get: async () => damaged }, bodies)).missing).toEqual([{ digest: i.digest, why: "the file doesn't match its digest" }]);
-    expect(bodies.has(i.digest)).toBe(false);
+    expect((await loadMeshFiles(modelOf(i), { get: async () => damaged }, bodies)).missing).toEqual([{ digest: i.digest, why: "the file doesn't match its digest" }]);
+    expect(bodies.has("m", i.digest)).toBe(false);
   });
 
   it("a part whose file isn't loaded says so when drawn, never drawing its box; loaded, it draws the file's triangles without the engine", () => {
@@ -283,10 +285,10 @@ describe("loading a model's mesh files", () => {
     expect(partModelReady(def)).toBe(true);
     expect(() => partMesh(def)).toThrow(PartModelError);
     expect(() => partMesh(def)).toThrow(/mesh file \(sha384:.*\) isn't loaded here/);
-    expect(meshFileBodies.add(i.digest, bytes)).toBeNull();
-    const mesh = partMesh(def);
+    expect(meshFileBodies.add("m", i.digest, bytes)).toBeNull();
+    const mesh = withModelInForce("m", () => partMesh(def));
     expect(mesh.triangleCount).toBe(12);
-    expect(partBodyMeshes(def)).toHaveLength(1);
+    expect(withModelInForce("m", () => partBodyMeshes(def))).toHaveLength(1);
   });
 });
 
@@ -319,7 +321,7 @@ describe("size and speed", () => {
     const { bytes, info } = meshFileOf(m);
     const t2 = performance.now();
     const bodies = new MeshFileBodies();
-    expect(bodies.add(info.digest, bytes)).toBeNull();
+    expect(bodies.add("m", info.digest, bytes)).toBeNull();
     const t3 = performance.now();
     expect(info.triangles).toBe(100_000);
     expect(info.vertices).toBe(2 + 100 * 500);

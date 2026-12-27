@@ -1,5 +1,5 @@
 import type { BatchCommand } from "../commands/batch";
-import type { ViewCommand } from "../commands/views";
+import { documentIndex, type ViewCommand } from "../commands/views";
 import { paperLengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { resolveViewElement } from "../documents";
 import { modelToPaper, turnedFrame, viewCropAndWindow, viewScale } from "../drawing/views";
@@ -49,12 +49,28 @@ export interface AutoDimensionOptions {
   readonly side?: AutoDimensionSide;
   /** Chain only: a point (view frame, model mm) the string passes through. */
   readonly at?: Vec2;
-  /** Chain only: also one overall dimension, first element to last, one string further out. */
+  /** Chain only: add a first-to-last string further out. If that crosses the grid bubbles
+   * on a rerun, place it the same distance inward and leave the saved bay string alone. */
   readonly overall?: boolean;
   /** Paper mm between the bay and overall strings (default 3/8"). */
   readonly overallSpacingMm?: number;
   /** Prefix for new item ids (stable per call, so a retry makes the same ids). */
   readonly idPrefix: string;
+  /**
+   * Leave out what this view already dimensions the same way: a saved
+   * dimension of the same kind and direction that follows the same element
+   * ends (in any order). `each`: an element whose start and end already carry
+   * one. `chain`: the same elements already in one string, measured at the
+   * same ends; the overall string likewise. A rerun then adds nothing.
+   */
+  readonly skipExisting?: boolean;
+}
+
+/** The edit that dimensions these elements (null when the view already has every dimension), and the elements left out. */
+export interface AutoDimensionPlan {
+  readonly command: ViewCommand | BatchCommand | null;
+  /** Element ids left out because the view already dimensions them the same way (`skipExisting`). */
+  readonly skipped: readonly string[];
 }
 
 const OUTWARD: Record<AutoDimensionSide, Vec2> = { top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
@@ -65,12 +81,92 @@ const roundMm = (v: number): number => Math.round(v * 1000) / 1000;
 
 /** The one edit that dimensions these elements, or why not, in words. */
 export function autoDimensionCommand(model: ModelState, viewId: string, view: ViewElement, elementIds: readonly string[], opts: AutoDimensionOptions): ViewCommand | BatchCommand | string {
+  const plan = autoDimensionPlan(model, viewId, view, elementIds, { ...opts, skipExisting: false });
+  if (typeof plan === "string") return plan;
+  return plan.command ?? "Nothing to dimension.";
+}
+
+/** One reference as a comparable key: element, anchor and index. */
+const refKey = (r: AnchorRef | null | undefined): string => (r ? `${r.elementId}\u0000${r.anchor}\u0000${r.index ?? 0}` : "");
+
+/** What makes two dimensions the same: kind, direction, chain or not, and the element ends they follow (in any order). */
+function dimensionKey(dim: DimSpec): string | null {
+  if (!dim.refs?.length || dim.refs.some((r) => !r)) return null;
+  const direction = dim.kind === "linear" ? (dim.direction ?? "horizontal") : "";
+  return [dim.kind, direction, dim.chain ?? "", ...dim.refs.map(refKey).sort()].join("\u0001");
+}
+
+/** The live dimensions that follow every witness in this view. A free point changes the measured spans. */
+function dimensionsIn(model: ModelState, viewId: string): Map<string, DimSpec> {
+  const dims = new Map<string, DimSpec>();
+  for (const e of documentIndex(model).itemsByOwner.get(viewId) ?? []) {
+    if (e.shape !== "dimension" || !e.dim || e.dim.textOverride !== undefined || e.dim.refs?.length !== e.points.length) continue;
+    const key = dimensionKey(e.dim);
+    if (key && !dims.has(key)) dims.set(key, e.dim);
+  }
+  return dims;
+}
+
+/**
+ * The edit that dimensions these elements and the elements left out, or why
+ * not, in words. With `skipExisting`, each new dimension the view already
+ * holds the same way (`dimensionKey`) is dropped from the edit.
+ */
+export function autoDimensionPlan(model: ModelState, viewId: string, view: ViewElement, elementIds: readonly string[], opts: AutoDimensionOptions): AutoDimensionPlan | string {
+  if (opts.skipExisting && new Set(elementIds).size !== elementIds.length) return "Select each element just once when checking existing dimensions.";
+  const built = autoDimensionSteps(model, viewId, view, elementIds, opts);
+  if (typeof built === "string") return built;
+  const existing = opts.skipExisting ? dimensionsIn(model, viewId) : undefined;
+  const steps: ViewCommand[] = [];
+  const skipped: string[] = [];
+  let chainShift = 0;
+  for (const { step, covers } of built) {
+    const dim = step.type === "add_drawing_item" ? step.dim : undefined;
+    const key = dim ? dimensionKey(dim) : null;
+    const saved = key ? existing?.get(key) : undefined;
+    if (saved) {
+      skipped.push(...covers);
+      // Follow the saved bay string at the requested spacing.
+      // A reversed selection can put a different grid first. Resolve its end at today's position.
+      if (opts.overall && saved.chain && step.type === "add_drawing_item" && dim) {
+        const first = saved.refs?.[0];
+        const anchor = first && anchorInView(model, view, first);
+        const planned = step.points[0];
+        if (anchor && planned) {
+          const paper = paperOf(model, view);
+          const n = normalOf(saved.direction ?? "horizontal");
+          const retained = dot(n, paper(anchor)) + saved.offsetMm;
+          chainShift = retained - dot(n, paper(planned)) - dim.offsetMm;
+          // A bay string created without an overall may already be the outermost safe line.
+          // If the new line reaches or passes a bubble, put it inward at the same spacing.
+          if (!opts.at && isPlanView(view) && elementIds.every((id) => model.elements[id]?.kind === "grid")) {
+            const out = OUTWARD[opts.side ?? (saved.direction === "vertical" ? "left" : "top")];
+            const sigma = dot(n, out);
+            const edge = bubbleEdge(model, view, dim.refs?.filter((r): r is AnchorRef => r !== null) ?? [], out, paper, true);
+            const spacing = opts.overallSpacingMm ?? AUTO_DIMENSION_STRING_STEP_MM;
+            const bay = sigma * retained;
+            if (edge !== null && bay < edge && bay + spacing >= edge - 0.001) chainShift -= 2 * sigma * spacing;
+          }
+        }
+      }
+    } else if (chainShift && step.type === "add_drawing_item" && dim && !dim.chain) {
+      const offsetMm = roundMm(dim.offsetMm + chainShift);
+      if (Math.abs(offsetMm) > DIMENSION_MAX_OFFSET_MM) return reachWords(offsetMm, unitSystemOf(model));
+      steps.push({ ...step, dim: { ...dim, offsetMm } });
+    } else steps.push(step);
+  }
+  const command = steps.length === 0 ? null : steps.length === 1 && steps[0] ? steps[0] : { type: "batch_documents" as const, label: `Dimension ${steps.length} element${steps.length === 1 ? "" : "s"}`, commands: steps };
+  return { command, skipped };
+}
+
+/** Every dimension the call draws, each with the elements it stands for (the overall string stands for none: the chain answers for them). */
+function autoDimensionSteps(model: ModelState, viewId: string, view: ViewElement, elementIds: readonly string[], opts: AutoDimensionOptions): Array<{ readonly step: ViewCommand; readonly covers: readonly string[] }> | string {
   if (view.viewType === "detail") return "Automatic dimensions measure model elements; give a plan or a section.";
   if (opts.mode === "each" && (opts.side || opts.at || opts.overall)) return 'Side, at and overall place a chain; use mode: "chain".';
   if (opts.side !== undefined && !AUTO_DIMENSION_SIDES.includes(opts.side)) return `Choose a side from ${AUTO_DIMENSION_SIDES.join(", ")}.`;
   if (opts.overallSpacingMm !== undefined && !opts.overall) return "To set the spacing between strings, include the overall dimension.";
-  const steps: ViewCommand[] = [];
   if (opts.mode === "each") {
+    const steps: Array<{ readonly step: ViewCommand; readonly covers: readonly string[] }> = [];
     const offsetMm = opts.offsetMm ?? AUTO_DIMENSION_DEFAULT_OFFSET_MM;
     for (const id of elementIds) {
       const start: AnchorRef = { elementId: id, anchor: "start" };
@@ -78,14 +174,14 @@ export function autoDimensionCommand(model: ModelState, viewId: string, view: Vi
       const a = anchorInView(model, view, start);
       const b = anchorInView(model, view, end);
       if (!a || !b) return `Element ${id} isn't a run, wall or grid line in this view (no start and end).`;
-      steps.push({ type: "add_drawing_item", itemId: derivedId(`${opts.idPrefix}-${id}`), ownerId: viewId, shape: "dimension", points: [a, b], dim: { kind: "aligned", refs: [start, end], offsetMm } });
+      steps.push({ step: { type: "add_drawing_item", itemId: derivedId(`${opts.idPrefix}-${id}`), ownerId: viewId, shape: "dimension", points: [a, b], dim: { kind: "aligned", refs: [start, end], offsetMm } }, covers: [id] });
     }
-  } else {
-    const chain = chainSteps(model, viewId, view, elementIds, opts);
-    if (typeof chain === "string") return chain;
-    steps.push(...chain);
+    return steps;
   }
-  return steps.length === 1 && steps[0] ? steps[0] : { type: "batch_documents", label: `Dimension ${steps.length} element${steps.length === 1 ? "" : "s"}`, commands: steps };
+  const chain = chainSteps(model, viewId, view, elementIds, opts);
+  if (typeof chain === "string") return chain;
+  // chainSteps returns the string first, then the overall dimension when asked for.
+  return chain.map((step, i) => ({ step, covers: i === 0 ? elementIds : [] }));
 }
 
 function chainSteps(model: ModelState, viewId: string, view: ViewElement, elementIds: readonly string[], opts: AutoDimensionOptions): ViewCommand[] | string {
@@ -240,7 +336,7 @@ function viewWindowCentre(model: ModelState, rawView: ViewElement): Vec2 {
  * How far out (along `out`, paper mm) the innermost grid bubble on that side
  * begins, the same bubbles the plan draws; null when no bubble shows.
  */
-function bubbleEdge(model: ModelState, rawView: ViewElement, refs: readonly AnchorRef[], out: Vec2, paper: (p: Vec2) => Vec2): number | null {
+function bubbleEdge(model: ModelState, rawView: ViewElement, refs: readonly AnchorRef[], out: Vec2, paper: (p: Vec2) => Vec2, visibleOnly = false): number | null {
   const view = resolveViewElement(model.elements, rawView);
   const { window } = viewCropAndWindow(model, view);
   const scale = viewScale(view);
@@ -248,10 +344,12 @@ function bubbleEdge(model: ModelState, rawView: ViewElement, refs: readonly Anch
   for (const ref of refs) {
     const el = model.elements[ref.elementId];
     if (el?.kind !== "grid" || ("deleted" in el && el.deleted)) continue;
-    const geo = gridBubbleEndpoints(el.start, el.end, scale, window.min, window.max, paper);
-    if (!geo) continue;
-    const inner = ref.anchor === "end" ? geo.pB : geo.pA;
-    const at = dot(inner, out);
+    const geo = gridBubbleEndpoints(el.start, el.end, scale, window.min, window.max, paper, view.props?.gridHeadOffsetsMm?.[el.id]);
+    const end = ref.anchor === "end";
+    if (!geo || (visibleOnly && end && !geo.hasBubbleB)) continue;
+    // Initial layout reserves the end of every grid. On a rerun check the actual circle,
+    // including its radius projected along the paper normal for a sloped grid.
+    const at = visibleOnly ? dot(end ? geo.bubbleB : geo.bubbleA, out) - geo.radius : dot(end ? geo.pB : geo.pA, out);
     edge = edge === null ? at : Math.min(edge, at);
   }
   return edge;

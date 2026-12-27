@@ -10,7 +10,8 @@
  * import of `bim-pack` here would load this file half-initialised.
  */
 import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS } from "./annotation/electrical-symbols";
-import { TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, BUILTIN_PART_TYPES, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
+import { ELECTRICAL_EFFECTS } from "./connections/effects";
+import { EFFECT_SOURCE_POINT, LAMP_SOURCE_POINT, TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, BUILTIN_PART_TYPES, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
 import { distributionOf, electricalConnectorIds } from "./connections/systems";
 import { ELECTRICAL_CATALOG_ROWS, ELECTRICAL_CONNECTION_FIELDS, demandProfileEntries, electricalLinkDesign, feederTypeScheduleRecords } from "./catalog";
 import { LOAD_CLASS_POINT, loadClassRowProblems } from "./catalog/load-classes";
@@ -34,7 +35,7 @@ import { LINK_TYPE_CATALOG_POINT, type LinkTypeCatalogRow } from "./fields/feede
 import { ELECTRICAL_FIELD_RESOLVER } from "./fields/electrical-resolver";
 import { ELECTRICAL_FIELD_PROVIDER } from "./fields/providers/electrical";
 import { AGENT_TOOL_POINT, PACK_READ_POINT, contribute, definePack, type ErasedContribution, type Pack, ELECTRICAL_MANIFEST } from "@permitzip/bim-kernel/packs";
-import { DISCIPLINE_POINT, FITTING_FAMILY_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, PROPOSER_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, FITTING_FAMILY_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, PLAY_VALUES_POINT, PROPOSER_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIALS } from "./materials";
 import { ELECTRICAL_ELEMENT_ROW_FACTS, ELECTRICAL_PLANNED_ROW_FACTS } from "./planned-row-facts";
 import { FIRE_ALARM_READS, fireAlarmStarterTypes } from "./fire-alarm";
@@ -63,7 +64,7 @@ import { TRANSFORMER_PARAMETERS } from "./diagrams/transformer";
 import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
-import { ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { ELECTRICAL_LAMPS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
 import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAMETER_SET } from "./controls/values";
 
@@ -319,7 +320,12 @@ const SOURCE_SUPPLY: SourceSupplyRow = {
 
 /** The starter part types (switches, 277/480 V distribution, a transformer, a 480 V makeup air unit); earlier versions stay readable. */
 const electricalStarters = electricalStarterTypes(BUILTIN_LIBRARY_VERSION);
+const earlierStarters = supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION);
 const productBases = [...BUILTIN_PART_TYPES, ...electricalStarters];
+// Manufacturer options reference a specific starter revision. Keep the
+// original pair readable when both the mounting and reference id change.
+const priorMounts = earlierStarters.filter(entry => /^builtin:(equipment-connection-|meter-stack-)/.test(entry.id));
+const priorProducts = [...deviceProducts(priorMounts), ...gearProducts(priorMounts)];
 const fireAlarmStarters = fireAlarmStarterTypes(BUILTIN_LIBRARY_VERSION);
 const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...electricalStarters.map((entry) => ({ entry })),
@@ -327,7 +333,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...gearProducts(productBases).map((entry) => ({ entry })),
   ...fireAlarmStarters.map((entry) => ({ entry })),
   ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
-  ...supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry, superseded: true })),
+  ...[...earlierStarters, ...priorProducts].map((entry) => ({ entry, superseded: true })),
 ];
 
 /** This pack's contributions: the wave-1 kernel rows in their order, then the demand rule sets, calcs, part types, lint rules and agent tools. */
@@ -337,6 +343,8 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
+  contribute(EFFECT_SOURCE_POINT, [ELECTRICAL_EFFECTS]),
+  contribute(LAMP_SOURCE_POINT, [ELECTRICAL_LAMPS]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),
   contribute(LINK_TYPE_CATALOG_POINT, [FEEDER_TYPES]),
   contribute(CATALOG_ENTRY_POINT, ELECTRICAL_CATALOG_ROWS),
@@ -371,6 +379,8 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PROPOSER_POINT, [RECEPTACLE_PROPOSER]),
   contribute(LIBRARY_ROWS_POINT, [...ELECTRICAL_SCHEDULE_TEMPLATES, ...ELECTRICAL_KEYNOTE_TABLES]),
   contribute(MATERIAL_POINT, ELECTRICAL_MATERIALS),
+  // What the 3D view colours a raceway by.
+  contribute(PLAY_VALUES_POINT, [{ id: "electrical.raceways", keys: ["conduitType", "racewayType"] }]),
 ];
 
 export const ELECTRICAL_PACK: Pack = definePack(ELECTRICAL_MANIFEST, ELECTRICAL_CONTRIBUTIONS);

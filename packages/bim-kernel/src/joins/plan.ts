@@ -1,7 +1,11 @@
-import { planGapsOf } from "../hosting/voids";
+import { framedLayoutOf } from "../hosting/framed-layout";
+import { outsideWallCut, PLAN_CUT_HEIGHT_MM, planGapsOf, wallOverGaps } from "../hosting/voids";
+import { classFramingOf } from "../kinds/class-solids-point";
 import { resolveElementMaterial } from "../materials";
+import { activeClassRegistry } from "../registry";
 import type { KindPlanGraphicsFace, PlanGraphic } from "../registry/kind-row-faces";
 import type { Vec2 } from "../types";
+import { layerJointPoint, layerJointsOf } from "./layer-joints";
 import { lineJoinsOf, lineMeetingsOf, type LineJoins } from "./solve";
 
 interface Span {
@@ -43,59 +47,57 @@ function greyToHex(grey: number): string {
  * building cut poché fill (split around hosted openings), both faces as
  * cut lines trimmed or mitered at corners and broken cleanly at both hosted
  * voids and tee/cross meetings, jamb caps at openings, and end caps where free.
+ * Fine detail at a large scale adds the joints between its material layers
+ * (`layerJointsOf`), broken at hosted voids.
+ * A ceiling plan adds the wall it sees over each opening, as thin lines along
+ * both faces between the jambs.
  */
 export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
-  const j = lineJoinsOf(ctx.elements, el.id);
+  const standing = ctx.standing ?? null;
+  const j = lineJoinsOf(ctx.elements, el.id, undefined, standing);
   if (!j) return null;
-  const gaps = planGapsOf(ctx.elements, el.id);
+  const cutMm = ctx.cutHeightMmOf?.(el) ?? PLAN_CUT_HEIGHT_MM;
+  const gaps = planGapsOf(ctx.elements, el.id, cutMm, standing);
   const at = (d: number, side: 1 | -1): Vec2 => pointOn(j, d, side);
   const out: PlanGraphic[] = [];
+  // Looking up, the wall over each opening's head. One that reaches the wall's top has none, so its gap stays blank.
+  const overGaps = ctx.lookingUp && el.kind === "wall" ? mergeSpans(wallOverGaps(ctx.elements, el, cutMm, gaps, standing)) : [];
 
   // 1. Cut poché fill polygon(s), split cleanly around hosted door/window openings.
   const mat = resolveElementMaterial({ elements: ctx.elements }, el);
   const isCurtain = mat?.pattern === "glass" || mat?.category === "glazing";
   if (isCurtain) {
-    // Storefront / glazed assembly in plan (AIA / ISO 128):
-    // crisp white backing mask + thin outer frame rails + thin double glazing pane + clean hollow mullions.
+    // Storefront / glazed assembly in plan (AIA / ISO 128): backing mask, thin frame rails, double glazing pane and
+    // hollow mullions from the layout the 3D view draws, broken at hosted openings.
     // Returns early so opaque solid-wall cut lines never draw over the glazing or create blobs at wall joins.
-    const d0 = Math.max(j.faces.startLeft, j.faces.startRight);
-    const d1 = Math.min(j.faces.endLeft, j.faces.endRight);
-    if (d1 > d0 + 10) {
+    const layout = framedLayoutOf(ctx.elements, el, "height" in el && typeof el.height === "number" ? el.height : 0, standing, classFramingOf(el, ctx.elements, activeClassRegistry()));
+    if (layout) {
       const frameHalf = Math.min(j.widthMm * 0.42, 48);
       const glassHalf = Math.min(j.widthMm * 0.14, 14);
       const panePt = (d: number, off: number): Vec2 => ({
         x: j.start.x + j.u.x * d + j.n.x * off,
         y: j.start.y + j.u.y * d + j.n.y * off,
       });
-      // White backing mask across the curtain wall footprint
-      out.push({
+      const box = (s: Span, pen: "none" | "thin"): PlanGraphic => ({
         form: "polyline",
-        points: [panePt(d0, frameHalf), panePt(d1, frameHalf), panePt(d1, -frameHalf), panePt(d0, -frameHalf)],
+        points: [panePt(s.a, frameHalf), panePt(s.b, frameHalf), panePt(s.b, -frameHalf), panePt(s.a, -frameHalf)],
         closed: true,
-        pen: "none",
+        pen,
         fill: "#ffffff",
       });
-      // Thin outer aluminum frame rails & double glazing lines
-      out.push({ form: "line", a: panePt(d0, frameHalf), b: panePt(d1, frameHalf), pen: "thin" });
-      out.push({ form: "line", a: panePt(d0, -frameHalf), b: panePt(d1, -frameHalf), pen: "thin" });
-      out.push({ form: "line", a: panePt(d0, glassHalf), b: panePt(d1, glassHalf), pen: "thin" });
-      out.push({ form: "line", a: panePt(d0, -glassHalf), b: panePt(d1, -glassHalf), pen: "thin" });
-      // Rhythmic 1200 mm anodized mullion boxes (crisp hollow squares with thin ink)
-      const bayMm = 1200;
-      const bays = Math.max(1, Math.round((d1 - d0) / bayMm));
-      const mulHalf = 22;
-      for (let k = 0; k <= bays; k++) {
-        const s = d0 + ((d1 - d0) * k) / bays;
-        const a0 = Math.max(d0, s - mulHalf);
-        const a1 = Math.min(d1, s + mulHalf);
-        out.push({
-          form: "polyline",
-          points: [panePt(a0, frameHalf), panePt(a1, frameHalf), panePt(a1, -frameHalf), panePt(a0, -frameHalf)],
-          closed: true,
-          pen: "thin",
-          fill: "#ffffff",
-        });
+      let from = layout.start;
+      const runs: Span[] = [];
+      for (const g of mergeSpans(gaps)) {
+        if (g.a > from) runs.push({ a: from, b: Math.min(g.a, layout.end) });
+        from = Math.max(from, g.b);
       }
+      if (layout.end > from) runs.push({ a: from, b: layout.end });
+      for (const run of runs) {
+        out.push(box(run, "none"));
+        for (const off of [frameHalf, -frameHalf, glassHalf, -glassHalf]) out.push({ form: "line", a: panePt(run.a, off), b: panePt(run.b, off), pen: "thin" });
+      }
+      for (const u of layout.uprights) if (runs.some((r) => u.a >= r.a - 0.5 && u.b <= r.b + 0.5)) out.push(box(u, "thin"));
+      for (const h of overGaps) for (const off of [frameHalf, -frameHalf]) out.push({ form: "line", a: panePt(h.a, off), b: panePt(h.b, off), pen: "thin" });
     }
     return out;
   }
@@ -146,10 +148,10 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
   };
   const leftBreaks: Span[] = [...gaps];
   const rightBreaks: Span[] = [...gaps];
-  const meetings = lineMeetingsOf(ctx.elements, el.id);
+  const meetings = lineMeetingsOf(ctx.elements, el.id, undefined, standing);
   const addBreakFrom = (otherId: string, otherEnd: "start" | "end" | null): void => {
     if (isGlazedId(otherId)) return;
-    const other = lineJoinsOf(ctx.elements, otherId);
+    const other = lineJoinsOf(ctx.elements, otherId, undefined, standing);
     if (!other) return;
     // Skip collinear continuations (they meet end-to-end, not on left/right faces)
     if (Math.abs(j.u.x * other.u.y - j.u.y * other.u.x) < 0.05) return;
@@ -173,24 +175,34 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
     for (const e of meetings.atEnds) addBreakFrom(e.otherId, e.otherEnd);
   }
 
-  const face = (side: 1 | -1, from: number, to: number, breaks: readonly Span[]): void => {
-    const merged = mergeSpans(breaks);
+  const along = (point: (d: number) => Vec2, from: number, to: number, breaks: readonly Span[], pen: "cut" | "thin"): void => {
     let s = from;
-    for (const g of merged) {
+    for (const g of breaks) {
       if (g.b <= s || g.a >= to) continue;
-      if (g.a > s) out.push({ form: "line", a: at(s, side), b: at(g.a, side), pen: "cut" });
+      if (g.a > s) out.push({ form: "line", a: point(s), b: point(g.a), pen });
       s = Math.max(s, g.b);
     }
-    if (to > s) out.push({ form: "line", a: at(s, side), b: at(to, side), pen: "cut" });
+    if (to > s) out.push({ form: "line", a: point(s), b: point(to), pen });
   };
+  const face = (side: 1 | -1, from: number, to: number, breaks: readonly Span[]): void => along((d) => at(d, side), from, to, mergeSpans(breaks), "cut");
   face(1, j.faces.startLeft, j.faces.endLeft, leftBreaks);
   face(-1, j.faces.startRight, j.faces.endRight, rightBreaks);
+
+  // 2b. Joints between material layers. A teeing wall stops on the face, so its layers never break this wall's.
+  const joints = layerJointsOf(ctx.elements, el, ctx, j);
+  if (joints.length > 0) {
+    const breaks = mergeSpans(el.kind === "wall" ? [...gaps, ...outsideWallCut(el, cutMm)] : gaps);
+    for (const joint of joints) along((d) => layerJointPoint(j, d, joint.offsetMm), joint.from, joint.to, breaks, "thin");
+  }
 
   // 3. Opening jamb cap lines.
   for (const g of gaps) {
     out.push({ form: "line", a: at(g.a, 1), b: at(g.a, -1), pen: "cut" });
     out.push({ form: "line", a: at(g.b, 1), b: at(g.b, -1), pen: "cut" });
   }
+
+  // 3b. The wall seen over each opening.
+  for (const h of overGaps) for (const side of [1, -1] as const) out.push({ form: "line", a: at(h.a, side), b: at(h.b, side), pen: "thin" });
 
   // 4. End caps: at free ends, outer-extending butt/cross caps, or where a solid wall meets only glazed walls (so solid walls close cleanly against storefront mullions).
   const [start, end] = j.cleanups;

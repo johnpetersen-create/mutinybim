@@ -35,13 +35,14 @@ describe("documents.printedSize", () => {
     expect(out.kind).not.toBe("error");
     const vp = showcase.elements["vp-diag-hvac-system"] as Viewport;
     const frame = frameForViewport(showcase, vp, showcase.elements["view-diag-hvac-system"] as ViewElement);
-    expect(placed).toMatchObject({ viewId: "view-diag-hvac-system", scale: null, widthMm: 514.9, heightMm: 494.97 });
+    expect(placed).toMatchObject({ viewId: "view-diag-hvac-system", scale: null, widthMm: 496.9, heightMm: 494.97 });
     expect(placed?.placed).toEqual({
       viewportId: "vp-diag-hvac-system",
       sheetId: "sheet-m202",
-      box: { xMm: Math.round((frame.center.x - frame.size.x / 2) * 100) / 100, yMm: Math.round((frame.center.y - frame.size.y / 2) * 100) / 100, widthMm: 514.9, heightMm: 494.97 },
+      printBoxes: expect.arrayContaining([placed?.placed?.box]),
+      box: { xMm: Math.round((frame.center.x - frame.size.x / 2) * 100) / 100, yMm: Math.round((frame.center.y - frame.size.y / 2) * 100) / 100, widthMm: 496.9, heightMm: 494.97 },
     });
-    expect(at8).toMatchObject({ scale: null, widthMm: 514.9, heightMm: 494.97 });
+    expect(at8).toMatchObject({ scale: null, widthMm: 496.9, heightMm: 494.97 });
     expect(plan48?.scale).toBe(48);
     expect(plan96?.scale).toBe(96);
     expect(plan96!.widthMm).toBeCloseTo(plan48!.widthMm / 2, 0);
@@ -54,6 +55,22 @@ describe("documents.printedSize", () => {
         documents.place(ctx, sheet, "view-m213-unit-a-schematic", { x: units.mm(300), y: units.mm(200) }, 8);
       }),
     ).rejects.toThrow(/live diagram: it isn't drawn to a scale, so it can't print at 1 1\/2" = 1'-0"\. It prints at its own size, 12 7\/8" x 5 9\/16"/);
+  });
+
+  it("distinguishes a missing sheet read from an unplaced view", async () => {
+    const script = defineScript({
+      kind: "layout", reads: { ids: ["view-plan-l1", "vp-plan-l1"] }, parameters: {},
+      run(ctx) { ctx.report("size", documents.printedSize(ctx, "view-plan-l1")); },
+    });
+    const slice = sliceModel(showcase, script.manifest.reads, []);
+    await expect(runScript(script, { slice, values: {}, scriptHash: "partial-printed-size" }))
+      .rejects.toThrow(/vp-plan-l1.*sheet-a101.*reads/);
+
+    await runOn((ctx) => {
+      expect(documents.printedSize(ctx, "view-plan-l1").placed).toMatchObject({ viewportId: "vp-plan-l1", sheetId: "sheet-a101" });
+      expect(documents.printedSize(ctx, "view-overlap-picks").placed).toBeNull();
+      ctx.report("size", documents.printedSize(ctx, "view-plan-l1"));
+    });
   });
 
   it("is found by a search for fitting a schematic to a sheet", () => {

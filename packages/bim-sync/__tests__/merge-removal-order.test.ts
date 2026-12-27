@@ -193,3 +193,14 @@ test("a circuit moved to another connector on the same unit lands with the conne
   expect(held).toMatchObject({ landed: [], revisions: 0 });
   expect(held.head.elements.dual).toMatchObject({ served: { power: "feed-dual" } });
 });
+
+test("a new water system and the pipe that creates it need the same review", async () => {
+  const edits: Command[] = [{ type: "route_run", idPrefix: "return", levelId: "lvl-1", domain: "pipe",
+    system: { id: "loop", kind: "domestic_hot_water_return" }, size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+    elevationMm: 2400, points: [{ x: 0, y: 600 }, { x: 2500, y: 600 }] }];
+  const held = await merge({ edits, unapproved: ["plumbing"] });
+  expect(held.parts.map(p => [p.discipline, [...p.elementIds].sort()])).toEqual([["plumbing", ["loop", "return-s1"]]]);
+  expect(held).toMatchObject({ landed: [], revisions: 0 });
+  const approved = await merge({ edits, unapproved: ["architecture"] });
+  expect(approved).toMatchObject({ landed: ["plumbing"], waiting: [], revisions: 1 });
+});

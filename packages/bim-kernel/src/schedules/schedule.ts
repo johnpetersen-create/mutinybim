@@ -120,7 +120,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
     category: (c) => {
       const table = elementKindTable();
       let lists = listsByTable.get(table);
-      if (!lists) listsByTable.set(table, (lists = new Map()));
+      if (!lists) listsByTable.set(table, (lists = new Map<ScheduleCategory, readonly BimElement[]>()));
       const known = lists.get(c);
       if (known) return known;
       const out = categoryKinds(elements, c, table);

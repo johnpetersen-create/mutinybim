@@ -45,7 +45,19 @@ describe("callers sharing one MCP connection keep their own branch target", () =
     models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
     await models.seed(starterModel(model_id));
     const local = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
-    const server = createBimToolServer({ host: local, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const server = createBimToolServer({
+      host: local, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE,
+      // Simulate a host that silently drops the requested source for one copy.
+      branches: async (extra, project) => {
+        const actions = await local.branches!(extra, project);
+        return {
+          ...actions,
+          start: input => input.name === "Wrong copy"
+            ? actions.start({ session: input.session, name: input.name })
+            : actions.start(input),
+        };
+      },
+    });
     client = new Client({ name: "branch-create-scoped", version: "1.0.0" });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -74,6 +86,27 @@ describe("callers sharing one MCP connection keep their own branch target", () =
     expect(found).toBeDefined();
     return `${model_id}~${found!.id}`;
   };
+
+  it("flags a saved copy from the wrong parent without claiming that nothing changed", async () => {
+    const create = async (name: string, from: string) => {
+      const source = script(`branches.create(ctx, { name: "${name}", from: "${from}" });`);
+      return call("bim_apply_output", (await preview(call, source, { branch: "main" })).args);
+    };
+    const parent = await create("Design source", "main");
+    const id = (parent.branch as { id: string }).id;
+    const copy = await create("Wrong copy", id);
+    expect(copy).toMatchObject({
+      status: "saved", branch_result: "source_mismatch", expected_parent_id: id,
+      branch: { name: "Wrong copy", parent_id: null },
+      landed_on: { model_id: await branchOf("Wrong copy") },
+      message: expect.stringContaining("before editing"),
+    });
+    expect(copy).not.toHaveProperty("nothing_changed");
+    expect(copy).not.toHaveProperty("routing_note");
+    expect(await create("Right copy", "Design source")).toMatchObject({
+      status: "saved", branch_result: "started", branch: { parent_id: id },
+    });
+  }, 240_000);
 
   it("a helper's branches.create doesn't move the lead: the lead's next preview and its apply stay on Main", async () => {
     const leadSource = level("lvl-lead", "Lead level", 3500);

@@ -224,7 +224,7 @@ function stackFinder(model: ModelState) {
   const viaMemo = new Map<PipeLoadWalk, Map<Node, StackView | null>>();
   const via = (walk: PipeLoadWalk, n: Node): StackView | null => {
     let memo = viaMemo.get(walk);
-    if (!memo) viaMemo.set(walk, (memo = new Map()));
+    if (!memo) viaMemo.set(walk, (memo = new Map<Node, StackView | null>()));
     const path: Node[] = [];
     let found: StackView | null = null;
     for (let a: Node | null | undefined = n; a !== null && a !== undefined; a = walk.walk.parent.get(a)) {

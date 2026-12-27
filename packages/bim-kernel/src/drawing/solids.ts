@@ -1,9 +1,10 @@
-import type { ViewCategory } from "../documents";
+import type { DetailLevel, ViewCategory } from "../documents";
 import { statedBeamDimensions } from "../elements/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
-import type { KindSolidShape } from "../registry/kind-row-faces";
+import type { KindSolidContext, KindSolidShape } from "../registry/kind-row-faces";
+import type { PhaseStanding } from "../organization/standing";
 import { activeClassRegistry } from "../registry";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart, type ClassSolidPurpose } from "../kinds/class-solids-point";
 import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
@@ -16,14 +17,15 @@ import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
-import { elementViewCategory } from "../categories/element";
+import { elementDrawsJoints, elementViewCategory } from "../categories/element";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
-import { partMesh, partModelReady, singleLoftPrism } from "../part-model/engine";
+import { partMesh, partModelReady, singleDrawingPrism } from "../part-model/engine";
 import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
+import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import { convexPrismMesh, prismMesh } from "./prism-mesh";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
@@ -32,6 +34,7 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
+import { modelInForce, withModelInForce } from "../packs/scope";
 import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
 /**
@@ -50,6 +53,10 @@ export interface Piece {
   /** Draw the r0 / r1 ring outline (an open end, a joint, a box face). Interior rings of a smooth bend are not drawn. */
   readonly edge0: boolean;
   readonly edge1: boolean;
+  /** Its own material and look, when a body has more than one (a frame beside its glass). Pieces that differ keep the line where they meet flush. */
+  readonly finish?: string;
+  /** This upright piece is the hull of an outline with a notch or a hole, which it fills: the outline itself. Drawings use the piece; what measures the body reads this. */
+  readonly notched?: readonly Vec2[];
 }
 
 const EQUIPMENT_CATEGORY = "equipment" as const;
@@ -67,6 +74,10 @@ export interface ElementSolid {
   readonly sizeMm?: number;
   /** Modeled parts: their triangles in world millimetres (drawn instead of pieces). */
   readonly mesh?: WorldMesh;
+  /** Its pieces are separate things (`ObjectClass.drawsJoints`): keep the lines where two of them meet flush. */
+  readonly joints?: boolean;
+  /** Its pieces are plates split round their openings: `drawnSolid` joins them, and checks read the exact pieces. */
+  readonly divided?: readonly UprightBlock[];
 }
 
 const ROUND_SAMPLES = 16;
@@ -134,14 +145,19 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
 /**
  * The element as a solid, or null when it has no body (annotations,
  * documents, systems). `floorMm` places legacy elements that carry no level
- * elevation (the drawing view's level).
+ * elevation (the drawing view's level). `standing`: the body in that view's
+ * phase, joined and cut only by what stands in it. `detail`: the detail level
+ * that view shows the element at, fine when nothing says (a clash, a route).
  */
-export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display"): ElementSolid | null {
-  const byClass = hasClassSolids() ? classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), purpose) : null;
+export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display", standing?: PhaseStanding, detail?: DetailLevel): ElementSolid | null {
+  // A part may be drawn from a mesh file this host holds for its model.
+  if (el.kind === "part" && model.modelId && model.modelId !== modelInForce()) return withModelInForce(model.modelId, () => elementSolid(model, el, floorMm, purpose, standing, detail));
+  const ctx: KindSolidContext = { elements: model.elements, floorMm, ...(standing ? { standing } : {}), ...(detail ? { detail } : {}) };
+  const byClass = hasClassSolids() ? classSolidsOf(el, ctx, activeClassRegistry(), purpose) : null;
   if (byClass) return solidOfParts(el.id, byClass);
   const face = kindRowOf(el.kind)?.solid;
   if (face) {
-    const shape = face(el, { elements: model.elements, floorMm });
+    const shape = face(el, ctx);
     return shape ? solidOfShape(el.id, shape) : null;
   }
   switch (el.kind) {
@@ -229,8 +245,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         curb.push(prism(outline, z + b.min[2] - el.curbMm, z + b.min[2]));
       }
       const ready = partModelReady(type.definition);
-      const loftRings = ready ? null : singleLoftPrism(type.definition, el.values);
-      const modeled = ready || loftRings !== null;
+      const prismRings = ready ? null : singleDrawingPrism(type.definition, el.values);
+      const modeled = ready || prismRings !== null;
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
       let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
@@ -279,14 +295,15 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
           // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
           const shape: ReturnType<typeof prismMesh> = modeled || mesh || isConvexRing(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
           if (shape) mesh = shape;
-          else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
+          else pieces.push({ ...prism(hull2(outline), z + prim.z, z + prim.z + prim.height), ...(isConvexRing(outline) ? {} : { notched: outline }) });
         }
       }
-      if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
+      const joints = pieces.length > 1 && elementDrawsJoints(model.elements, el) ? { joints: true } : {};
+      if (mesh) return { owner: el.id, category, role, pieces, ...joints, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
-      if (modeled && !loftRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
+      if (modeled && !prismRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
       if (modeled) {
-        const local = loftRings ? convexPrismMesh(loftRings) : partMesh(type.definition, el.values, "fine");
+        const local = prismRings ? convexPrismMesh(prismRings) : partMesh(type.definition, el.values, detail);
         const mounted = mountedPositions(local.positions, el.mount);
         const positions = new Float64Array(mounted.length);
         for (let i = 0; i < mounted.length; i += 3) {
@@ -297,7 +314,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         }
         return { owner: el.id, category, role, pieces, mesh: { positions, indices: local.indices, edges: meshEdges(mounted, local.indices) } };
       }
-      return { owner: el.id, category, role, pieces };
+      return { owner: el.id, category, role, pieces, ...joints };
     }
     case "wall": {
       const d = sub(el.end, el.start);
@@ -313,7 +330,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       ];
       // A wall whose top or base follows a surface (or stands off its level) is drawn from its body profile: sloped under a pitched roof, stepped under two floors.
       const profile = wallBodyProfile(el);
-      const blocks = hostSolidBlocks(model.elements, el, height, profile);
+      const blocks = hostSolidBlocks(model.elements, el, height, profile, standing);
       return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces: blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)] };
     }
     case "column": {
@@ -369,7 +386,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
 /** A row's solid shape as pieces: a run lofted end to end, a prism as one box piece, or an indexed world triangle mesh. */
 export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
   if (shape.form === "prism") return { owner, category: shape.category, role: shape.role, pieces: [prism(shape.outline, shape.z0, shape.z1)] };
-  if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)) };
+  if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)), ...(shape.divided ? { divided: shape.blocks } : {}) };
   if (shape.form === "mesh") {
     const vertexCount = Math.floor(shape.positionsMm.length / 3);
     const triCount = Math.floor(shape.indices.length / 3);
@@ -387,16 +404,43 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
   return { owner, category: shape.category, role: shape.role, pieces: [loft(sizeRing(shape.a, along, shape.size), sizeRing(shape.b, along, shape.size), true, true)], centerline: [[shape.a, shape.b]], sizeMm: shape.sizeMm };
 }
 
+/** A solid as views draw its outside: a body divided round its openings is whole plates, as a floor with openings is. */
+export function drawnSolid(solid: ElementSolid): ElementSolid {
+  if (!solid.divided) return solid;
+  const pieces: Piece[] = [];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const plate of wholePlates(solid.divided)) {
+    const { outline, holes = [], z0, z1, tilt0, tilt1 } = plate;
+    if (!holes.length && isConvexRing(outline)) {
+      pieces.push(prism(outline, z0, z1, tilt0, tilt1));
+      continue;
+    }
+    const body = layerSolid(solid.owner, { outline, holes, z0, z1, ...(tilt0 ? { tilt: tilt0 } : {}) });
+    pieces.push(...(body?.pieces ?? []));
+    if (!body?.mesh) continue;
+    const first = positions.length / 3;
+    for (const v of body.mesh.positions) positions.push(v);
+    for (const i of body.mesh.indices) indices.push(first + i);
+  }
+  const mesh = { positions: Float64Array.from(positions), indices: Uint32Array.from(indices) };
+  return { owner: solid.owner, category: solid.category, role: solid.role, pieces, ...(indices.length ? { mesh: { ...mesh, closed: true, edges: meshEdges(mesh.positions, mesh.indices) } } : {}) };
+}
+
 /** A class body's parts as one solid: every part's pieces, cut alike in sections; category and role from the first part. */
 function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementSolid | null {
   const first = parts[0];
   if (!first) return null;
+  // A closure differs from what is round it in colour alone, which a drawing of lines doesn't show.
+  const finishOf = (part: ClassSolidPart) => `${part.look === "glazing" ? "glazing" : "solid"}:${part.materialId ?? ""}`;
+  const several = parts.some((part) => finishOf(part) !== finishOf(first));
   const pieces: Piece[] = [];
   let mesh: WorldMesh | undefined;
   for (const part of parts) {
     const s = solidOfShape(owner, part.shape);
     if (!s) continue;
-    pieces.push(...s.pieces);
+    const finish = finishOf(part);
+    pieces.push(...(several ? s.pieces.map((p) => ({ ...p, finish })) : s.pieces));
     if (s.mesh && !mesh) mesh = s.mesh;
   }
   if (pieces.length === 0 && !mesh) return null;
@@ -413,9 +457,10 @@ function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementS
  * they keep `elementSolid`; a printed 3D view needs the body to draw the
  * floor and to hide what is behind it.
  */
-export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
+export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number, standing?: PhaseStanding, detail?: DetailLevel): ElementSolid | null {
   if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
-  const solid = elementSolid(model, el, floorMm);
+  const own = elementSolid(model, el, floorMm, "display", standing, detail);
+  const solid = own && drawnSolid(own);
   if (solid && el.kind === "run_segment" && el.branches.length) {
     const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
     if (cut) {
@@ -541,7 +586,7 @@ export function kindHasBody(kind: string): boolean {
 
 const KERNEL_BODY_KINDS: ReadonlySet<string> = new Set(["run_segment", "run_fitting", "part"]);
 
-/** Plan points of an element, for the quick reject before building its solid. */
+/** The points an element was placed by. How far it reaches from them is `reachesPlanBox` (plan-bounds.ts). */
 export function planPointsOf(el: BimElement): Vec2[] {
   if ("start" in el && "end" in el) return [el.start, el.end];
   if (el.kind === "run_fitting") return [el.position, ...el.ports.map((p) => p.position)];

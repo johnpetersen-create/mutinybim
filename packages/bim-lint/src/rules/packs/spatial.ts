@@ -1,4 +1,4 @@
-import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, hostWord, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { openingKeepOutZones, type Opening } from "@permitzip/bim-kernel";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
@@ -486,9 +486,10 @@ export function hostFinding(ctx: RuleContext, el: BimElement): Parameters<RuleCo
   if (state.status === "missing") {
     return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name} has nothing under it: its host ${hostName(ctx.model, el.host)} is gone`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on another slab or roof, or remove_host` } };
   }
-  // The host slab is there; the part is over an opening in it. A curb bearing on the slab round the opening (a fan over a shaft) stands.
+  const word = hostWord(ctx.model, el.host);
+  // The host slab or roof is there; the part is over an opening in it. A curb bearing on the slab round the opening (a fan over a shaft) stands.
   if (state.status === "over_opening") {
-    return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name} has nothing under it: it is over an opening in its host ${hostName(ctx.model, el.host)}, with none of the slab under its footprint`), fix: { tool: "bim_move_elements", hint: clip(`move ${name} so its curb bears on the slab round the opening, or stand it on another slab`, 120) } };
+    return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name} has nothing under it: it is over an opening in its host ${hostName(ctx.model, el.host)}, with none of the ${word} under its footprint`), fix: { tool: "bim_move_elements", hint: clip(`move ${name} so its curb bears on the ${word} round the opening, or stand it on another slab or roof`, 120) } };
   }
   const host = el.host;
   if (host.kind === "linked" && ctx.config.include_linked) {
@@ -536,7 +537,7 @@ export function hostFinding(ctx: RuleContext, el: BimElement): Parameters<RuleCo
   if (state.status === "buried") return undefined;
   // Seated with the opening running out past its footprint: a note to check the bearing, not a defect.
   if (state.opening === "partly") {
-    return { rule: "floating-equipment", severity: "info", elementIds: [el.id], at, message: clip(`${name} stands partly over an opening in its host ${hostName(ctx.model, el.host)}: check its curb bears on the slab round it`), fix: { tool: "bim_move_elements", hint: clip(`move ${name} so the opening is within its curb`, 120) } };
+    return { rule: "floating-equipment", severity: "info", elementIds: [el.id], at, message: clip(`${name} stands partly over an opening in its host ${hostName(ctx.model, el.host)}: check its curb bears on the ${word} round it`), fix: { tool: "bim_move_elements", hint: clip(`move ${name} so the opening is within its curb`, 120) } };
   }
   return null;
 }

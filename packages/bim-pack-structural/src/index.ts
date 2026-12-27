@@ -11,7 +11,7 @@ export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact,
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 export { STRUCT_LIBRARY_ROWS } from "./library-rows";
-export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
+export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES, WOOD_TRUSS_SCHEDULE } from "./schedules";
 export { FLOOR_DECK_PLAN_GRAPHICS, FOOTING_PLAN_GRAPHICS, PAD_FOOTING_PLAN_GRAPHICS, PRECAST_BEAM_PLAN_GRAPHICS, ROOF_DECK_PLAN_GRAPHICS, STEEL_BEAM_PLAN_GRAPHICS, STEEL_COLUMN_PLAN_GRAPHICS, STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 export { FOOTING_BODY, PAD_FOOTING_BODY, PEDESTAL_BODY, PILE_BODY, PILE_CAP_BODY, PRECAST_BEAM_BODY, STEEL_BEAM_BODY, STEEL_COLUMN_BODY, STRUCTURAL_BODIES, beamTopZ, convexSections, extrudeProfile, precastBlockoutsOf, precastSectionOf, sweptConvexPieces } from "./bodies";
 export { BLOCKOUTS_KEY, BLOCKOUT_SIDES, MAX_BLOCKOUTS, blockedOutPlanOutline, blockedOutSweep, blockedOutVolumeMm3, blockoutSegments, blockoutsProblem, encodeBlockouts, parseBlockouts, readBlockouts, type Blockout, type BlockoutSegment, type BlockoutSide } from "./blockouts";
@@ -52,6 +52,9 @@ export { PRECAST_FAMILIES, PRECAST_SECTIONS, doubleTeeOfWidth, doubleTeeWidthRan
 export { LIVE_LOAD_RATES, LIVE_LOAD_RATE_KEY, LIVE_LOAD_RATE_TARGET, ROOF_ORDINARY_USE, STRUCT_RATE_VALUES, STRUCT_SPACE_USES, liveLoadRate, type LiveLoadRate } from "./live-loads";
 export { simpleBeam, simpleBeamCalcInputSchema, SimpleBeamInputError, SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, type PointLoad, type SimpleBeamInput, type SimpleBeamResult, type SimpleBeamCalcInput } from "./simple-beam";
 export { SIMPLE_BEAM_CALC, SIMPLE_BEAM_METHOD, runSimpleBeam } from "./calc";
+export { W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_CALC_ID, W_BEAM_STRENGTH_CALC_VERSION, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_STRENGTH_MODEL_CALC_ID, W_BEAM_STRENGTH_MODEL_CALC_VERSION, runWBeamStrength, runWBeamStrengthOnModel, wBeamStrengthInputSchema, wBeamStrengthModelInputSchema, type WBeamStrengthInput, type WBeamStrengthModelInput, type WBeamStrengthResult, type WBeamStrengthStatus, type WBeamStrengthOutcome, type WBeamFlexureState } from "./w-beam-strength";
+export { W_BEAM_DESIGN_CALC, W_BEAM_DESIGN_CALC_ID, W_BEAM_DESIGN_CALC_VERSION, runWBeamDesign, wBeamDesignInputSchema, type WBeamDesignInput, type WBeamDesignResult, type WBeamCandidateResult, type WBeamCandidateStatus, type WBeamCandidateEvaluation } from "./w-beam-design";
+export { SET_W_BEAM_SECTION_COMMAND, SET_W_BEAM_SECTION_COMMAND_DEF, setWBeamSectionCommandSchema, W_BEAM_SIZING_STATE_KEY, W_BEAM_SIZING_SECTION_KEY, W_BEAM_SIZING_RUN_KEY, W_BEAM_SIZING_CATALOGUE_KEY, W_BEAM_SIZING_REASON_KEY } from "./w-beam-sizing";
 export { GRAVITY_LOAD_PATH_CALC, GRAVITY_LOAD_PATH_CALC_ID, GRAVITY_LOAD_PATH_CALC_VERSION } from "./gravity-load-path-calc";
 export { straightBarMat, type RebarMatSpec } from "./rebar";
 export { REBAR, beta1, developmentLength, oneWayShearVc, requiredFlexuralSteel, slabMinSteelRatio, factoredFromService, LICENSED_REVIEW_NOTICE, type BarSize } from "./aci-concrete";
@@ -96,6 +99,9 @@ export {
 } from "./prestressed";
 export { PRESTRESSED_MEMBER_CALC, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_CITES, PRESTRESSED_REVIEW_NOTICE, runPrestressedMember } from "./prestressed-calc";
 export { PRESTRESSED_MEMBER_SHEET, PRESTRESSED_MEMBER_SHEET_ID, prestressedMemberSheetSpec } from "./prestressed-sheet";
+export { glulamVolumeFactor, woodBeam, woodBeamInputSchema, beamStabilityFactor, effectiveLength, temperatureFactors, WOOD_BEAM_CALC_ID, WOOD_BEAM_CALC_VERSION, type WoodBeamInput, type WoodBeamResult } from "./wood-beam";
+export { WOOD_BEAM_CALC, WOOD_BEAM_EXAMPLE, WOOD_BEAM_NOTICE, runWoodBeam } from "./wood-beam-calc";
+export { WOOD_BEAM_SHEET, woodBeamSheetSpec } from "./wood-beam-sheet";
 export { tributaryStrips, carriesDeck, deckPointShares, type DeckSpan, type SpanSupport, type TributaryStrip, type DeckPointShare } from "./tributary";
 export { TRIBUTARY_RULE, TRIBUTARY_RULE_ID, TRIBUTARY_PURPOSE, beamStrips, deckStrips } from "./tributary-zone";
 export { equipmentWeight, type EquipmentWeightInput, type EquipmentWeightResult } from "./equipment-weight";
@@ -112,6 +118,7 @@ export {
   LOAD_PATH_BASIS,
   LOAD_PATH_DEAD_LOAD_COMPLETE,
   LOAD_PATH_DEAD_LOAD_GAP,
+  foundationsUnder,
   type Bearing,
   type BeamLoadResult,
   type CaseLoads,
@@ -124,6 +131,9 @@ export {
 export { STRUCTURAL_READS, LOAD_PATH_READ_ID } from "./reads";
 export { beamSectionUnresolved, BEAM_SECTION_UNRESOLVED_RULE_ID, footingUnsupported, footingUnsupportedAll, COLUMN_ON_BEAM_RULE_ID, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
 export { STRUCTURAL_MATERIAL, STRUCTURAL_MATERIALS } from "./materials";
+export { dressedLumber, WOOD_TRUSS_CLASS, WOOD_TRUSS_MAX_PLIES, woodTrussDataSchema, woodTrussSeatMm, woodTrussShape, type WoodTrussBearing, type WoodTrussChord, type WoodTrussData, type WoodTrussMember, type WoodTrussPlate, type WoodTrussResult, type WoodTrussRole, type WoodTrussShape, type WoodTrussWeb } from "./wood-truss";
+export { WOOD_TRUSS_CONFIGURATIONS, woodTrussLayout, type WoodTrussConfiguration, type WoodTrussLayout, type WoodTrussShapeInput } from "./wood-truss-shapes";
+export { planWoodTrussRun, readWoodTruss, WOOD_TRUSS_DATA_PARAM, WOOD_TRUSS_IFC_RELATIONS, woodTrussPartType, type WoodTrussRead, type WoodTrussRunInput, type WoodTrussType } from "./wood-truss-part";
 export { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_COMPONENTS, STRUCTURAL_DETAIL_SYMBOLS, BAR_SIZES, barDiameterMm, standardHook, hookCenterline, hatchBox, type StandardHook } from "./detail-components";
 export * from "./annotation-public";
 export { FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, containsPoint, outlineProblem, outlineText, perimeter as footingPerimeter, polygonArea, readFootingOutline, unionPolygons, unionRegion, FOOTING_STEPS_KEY, readFootingSteps, stepsText, stepsProblem, stepsVolumeMm3, stepsDeepestMm, type FootingStep, type StepsRead, type OutlineRead, type UnionResult } from "./footing-outline";
@@ -135,6 +145,20 @@ export * from "./anchorage";
 export { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
 export { ANCHOR_FIELD_PROVIDER, GEOMETRY_OK, ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE, ANCHOR_SCHEDULE_TEMPLATES } from "./anchorage-fields";
 export { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID } from "./anchorage-lint";
+export * from "./wood-framing";
+export * from "./wood-design";
+export * from "./wood-connection";
+export * from "./wood-floor";
+export * from "./wood-roof";
+export * from "./gravity-transfer";
+export * from "./lateral";
+export * from "./connectors";
+export * from "./fire-blocking";
+export * from "./cfs";
+export { otherWallMaterial, type WallMaterial, type WallMaterialConflict } from "./wall-material";
+export * from "./wall-bracing";
+export * from "./framing-cuts";
+export * from "./wood-order";
 export { ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE } from "./pack";
 
 export * from "./plan-symbols";

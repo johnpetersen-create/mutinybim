@@ -7,13 +7,14 @@
  * beam with the precast material (including the ramp), each with its concrete volume in the model's units, and totals them.
  */
 import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
-import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureElement, measureRuleFor, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureElement, measureRuleFor, requirementsOf, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { FindingLedger } from "@permitzip/bim-kernel/findings";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { doubleTeeOfWidth, precastSectionById, structuralLoadPath, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { to } from "@permitzip/bim-units";
 import { SHOWCASE_LOAD_PATH_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel } from "../src/seed";
-import { BEAM_CONCRETE_SCHEDULE, BEAM_CONCRETE_SCHEDULE_VIEW, BEAM_CONCRETE_SHEET, TIE_BEAM_IDS } from "../src/seed/showcase-beam-concrete";
+import { BEAM_CONCRETE_SCHEDULE, BEAM_CONCRETE_SCHEDULE_VIEW, BEAM_CONCRETE_SHEET, TIE_BEAM_IDS, TIE_BEAM_RULE } from "../src/seed/showcase-beam-concrete";
 import { PRECAST_ELEMENT_IDS } from "../src/seed/showcase-precast";
 import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
 import { WALL_HEAD_GAP_IDS } from "../src/seed/showcase-wall-head-gap";
@@ -78,4 +79,17 @@ it("keeps S-503's labels clear and the tie beams in the load path, bearing on th
   const lp = structuralLoadPath(model);
   expect(lp.unsupportedBeamEnds.filter((u) => TIE_BEAM_IDS.includes(u.beamId))).toEqual([]);
   expect([...lp.problems].sort()).toEqual(SHOWCASE_LOAD_PATH_WARNINGS);
+});
+
+it("lists the project rule's check on each tie beam, though the beams stand in no room: TB-2 is not met", () => {
+  const checks = requirementsOf(model).filter((r) => r.ruleId === TIE_BEAM_RULE);
+  expect(checks.map((r) => [r.anchor.id, r.fulfilment.state, r.fulfilment.delivered])).toEqual([["s501-tb1", "met", 0.82], ["s501-tb2", "not_met", 1.14]]);
+  const ledger = new FindingLedger();
+  ledger.open(model);
+  expect(ledger.findings().filter((f) => f.source.id === `local:${TIE_BEAM_RULE}`)).toEqual([
+    expect.objectContaining({ severity: "blocking", subjects: ["s501-tb2"] }),
+  ]);
+  // The page's words, without the markup between them.
+  const page = sceneToSvg(buildSheetSceneFor(model, BEAM_CONCRETE_SHEET, { projectName: "Showcase" })).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  expect(page).toContain("LISTS IT AS NOT MET");
 });

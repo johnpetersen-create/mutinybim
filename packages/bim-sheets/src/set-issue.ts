@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { NOTE_FONT_FACES, NOTE_FONT_FILES, buildSheetSceneFor, canonicalJson, documentIndex, setOrder, sheetReferenceMatches, sheetViewports, type ModelState, type Sheet, type SheetDrawOptions, type SheetRevision, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { NOTE_FONT_FACES, NOTE_FONT_FILES, buildSheetSceneFor, canonicalJson, documentIndex, readModelSnapshot, setOrder, sheetReferenceMatches, sheetViewports, type ModelState, type Sheet, type SheetDrawOptions, type SheetRevision, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import { modelPrintOptions, renderSheetPdf, type DocumentUrlResolver, type NoteFontSource, type SheetImageSource } from "./pdf";
 import { mergeSheetPdfs, stampSheetCode, type RenderedSet } from "./set-pdf";
 import { sheetPrintNotes } from "./print-notes";
@@ -202,7 +202,7 @@ export async function issueDrawingSet(
   { issueId, name, issuedBy, capturedAt, ...drawing }: Omit<RenderSetOptions, "snapshotSha256"> & { readonly issueId: string; readonly name: string; readonly issuedBy: string; readonly capturedAt: string },
   render: (model: ModelState, opts: RenderSetOptions) => Promise<RenderedDrawingSet> = renderDrawingSet,
 ): Promise<IssuedSetFiles> {
-  const captured: ModelState = JSON.parse(snapshotText);
+  const captured = readModelSnapshot(snapshotText, "drawing set snapshot");
   const model = shareableIssueModel(captured);
   // Keep the byte identity of a snapshot already fit to share.
   const sharedText = model === captured ? snapshotText : canonicalJson(model);

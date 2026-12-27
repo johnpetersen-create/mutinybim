@@ -1,6 +1,6 @@
 // Run with npm run example -- civil-swept-terrain --showcase.
-// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance
-// and both overhangs. Each route checks one synthetic limit at sampled points.
+// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance,
+// a trench and both overhangs. Each route checks one synthetic limit at sampled points.
 import { civil, defineScript } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -53,6 +53,24 @@ export default defineScript({
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
       });
+    }
+
+    // The 880 mm trench lies between the 10 ft and 15 ft stations.
+    const featureLineId = "fl-c108-trench";
+    if (ctx.model.find(featureLineId)) {
+      const terrain = { surfaceId: "gs-c108-trench", maxGradePct: 6 };
+      const compare = (options: { stepFt?: number; terrain?: typeof terrain }) => {
+        const result = civil.sweptPath(ctx, { vehicle: "su_30", featureLineId, ...options });
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+        return { status: value("status"), firstConflictMm: value("terrain_first_conflict_mm") };
+      };
+      ctx.report("C-108 trench · 5 ft request", {
+        ...terrain, planOnly: compare({ stepFt: 5 }), defaultTerrain: compare({ terrain }),
+        coarseTerrain: compare({ terrain, stepFt: 5 }),
+      });
+    } else {
+      ctx.report(featureLineId, "Route missing. Open Showcase C-108 to compare terrain sampling.");
     }
   },
 });

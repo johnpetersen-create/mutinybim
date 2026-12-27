@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { toast } from "sonner";
+import { z } from "zod";
 import type { EditorLinkedModelsPort, EditorReferenceInfo, EditorReferencesPort } from "@permitzip/bim-editor-host";
 import { uploadFile } from "./upload";
+
+const referencesSchema: z.ZodType<EditorReferenceInfo[]> = z.array(z.looseObject({
+  id: z.string(),
+  label: z.string(),
+  discipline: z.enum(["architecture", "mep"]),
+  bytes: z.number(),
+  url: z.string(),
+  ifcPlacement: z.array(z.array(z.number()).length(4)).length(4).nullable(),
+  source: z.enum(["fixture", "linked"]).optional(),
+  parametersSource: z.string().optional(),
+  versionIds: z.array(z.string()).optional(),
+}));
 
 export function hostedReferences(model: string, writable: boolean) {
   const base = "/api/models/" + encodeURIComponent(model) + "/uploads/ifc";
@@ -53,9 +66,10 @@ export function hostedReferences(model: string, writable: boolean) {
       try {
         const response = await fetch(base + "?session", { signal, cache: "no-store" });
         if (!response.ok) throw new Error("Missing references");
-        return (await response.json() as EditorReferenceInfo[]).filter(ref => valid(ref.url));
-      } catch {
+        return referencesSchema.parse(await response.json()).filter(ref => valid(ref.url));
+      } catch (err) {
         signal?.throwIfAborted();
+        console.error("[mutinybim-web] linked models couldn't be read", err);
         toast.warning("Linked models are unavailable. Reload before coordinating against them.");
         return [];
       }

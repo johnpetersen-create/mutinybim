@@ -1,6 +1,7 @@
 import type { CalcDomain, RunRequest, RunResult } from "@permitzip/bim-calc";
 import {
   GRAPH_DETERMINATIONS_FEATURE,
+  isReadonlyArray,
   MAX_STORYBOOK_LIMIT,
   STORYBOOK_CHANGE_NOTE_KEY,
   acceptGhostsCommand,
@@ -58,6 +59,7 @@ import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
   MAX_SCRIPT_ANALYSES,
   MAX_SCRIPT_EXPORTS,
+  MAX_SCRIPT_LAYOUT_POINTS,
   pdfExportIssue,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
@@ -564,31 +566,34 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   // share untouched records. Restoring a trial must also restore its authority
   // to amend determinations and discard queued outputs referring to the trial.
   let trial: { restore(): void; committedAt?: number } | undefined;
+  const snapshot = () => {
+    const model = working;
+    const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
+    // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
+    const savedReports = reports.slice();
+    const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
+    const superseded = [...supersededInRun];
+    const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
+    return { restore() {
+      working = model;
+      calcKeys.clear();
+      for (const { items, length } of queues) items.length = length;
+      reports.splice(0, reports.length, ...savedReports);
+      for (const { set, saved } of sets) {
+        set.clear();
+        for (const id of saved) set.add(id);
+      }
+      supersededInRun.clear();
+      for (const [from, to] of superseded) supersededInRun.set(from, to);
+      ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
+    } };
+  };
   const history: ScriptContext["history"] = {
     begin() {
       readsOnly("ctx.history.begin");
       if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
       if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
-      const model = working;
-      const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
-      // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
-      const savedReports = reports.slice();
-      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
-      const superseded = [...supersededInRun];
-      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
-      trial = { restore() {
-        working = model;
-        calcKeys.clear();
-        for (const { items, length } of queues) items.length = length;
-        reports.splice(0, reports.length, ...savedReports);
-        for (const { set, saved } of sets) {
-          set.clear();
-          for (const id of saved) set.add(id);
-        }
-        supersededInRun.clear();
-        for (const [from, to] of superseded) supersededInRun.set(from, to);
-        ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
-      } };
+      trial = snapshot();
     },
     commit() {
       readsOnly("ctx.history.commit");
@@ -893,6 +898,18 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const render = parsed?.data;
       const issue = renderExportIssue({ target, scope: cleanScope, ...(render ? { render } : {}) }, exportsList.filter((r) => r.render).length);
       if (issue) throw new ScriptRunError(issue);
+      if (request.points !== undefined) {
+        const pts = request.points;
+        if (!isReadonlyArray(pts) || pts.length === 0 || pts.length > MAX_SCRIPT_LAYOUT_POINTS) {
+          throw new ScriptRunError(`ctx.export points is a list of 1 to ${MAX_SCRIPT_LAYOUT_POINTS} layout points { name, code, x, y, z } (documents.layoutPoints).`);
+        }
+        if (pts.some((p) => !p || typeof p.name !== "string" || typeof p.code !== "string" || ![p.x, p.y, p.z].every((v) => typeof v === "number" && Number.isFinite(v)))) {
+          throw new ScriptRunError("ctx.export points: each point needs a name, a code and a finite x, y and z in model millimetres.");
+        }
+      }
+      if (request.columns !== undefined && request.columns !== "northing_easting" && request.columns !== "easting_northing") {
+        throw new ScriptRunError('ctx.export columns is "northing_easting" or "easting_northing".');
+      }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       exportsList.push({
         target,
@@ -906,6 +923,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
         ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
+        ...(request.points !== undefined ? { points: request.points.map(({ name, code, x, y, z }) => ({ name, code, x, y, z })) } : {}),
+        ...(request.columns !== undefined ? { columns: request.columns } : {}),
         ...(render ? { render } : {}),
       });
     },
@@ -927,14 +946,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     calcs() {
-      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel }));
+      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true }));
     },
     calc(asked) {
       const request = withCodeEditionNames(asked);
       // A calc that reads the model answers from all of it or not at all: the slice was made for it
       // (reads.calc), or the script reads every kind it declares. Else the run stops, naming what to add.
       const info = withPackSet(input.packs, () => scriptCalcs.get(request.calc))?.info;
-      const readsModel = info?.needsModel === true;
+      const readsModel = info?.needsModel === true || info?.readsGivenModel === true;
       const incomplete = readsModel ? calcReadIssue(input.slice, info) : null;
       if (incomplete) throw new ScriptReadError(incomplete);
       // Derive project adopted code editions & jurisdiction from active model-level
@@ -1095,7 +1114,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       } else if (step.type === "record_determination") {
         recordedInRun.add(step.determinationId);
       }
-      for (const id of directTouchedIdsOf(result) ?? result.changedIds) {
+      for (const id of directTouchedIdsOf(result)) {
         touched.add(id);
         const before = initialModel.elements[id];
         if (before && !GRAPH_RECORD_KINDS.has(before.kind)) {
@@ -1130,7 +1149,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
       // A last-resort fitting (an unvaned mitred elbow) the step made is a warning in the preview, never silent.
-      const lastResort = withPackSet(input.packs, () => lastResortFittingWords(priorElements, result.model.elements, directTouchedIdsOf(result) ?? result.changedIds));
+      const lastResort = withPackSet(input.packs, () => lastResortFittingWords(priorElements, result.model.elements, directTouchedIdsOf(result)));
       if (lastResort.length > 0) ctx.report(`Warning: step ${n} (${step.type}) made a last-resort fitting`, lastResort.join(" "));
     },
     parts: {
@@ -1145,6 +1164,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
   };
   bindWorking(ctx, {
+    // Reuse the trial snapshot without consuming a script's open or committed undo.
+    withEdits(stage) {
+      const before = snapshot();
+      try {
+        return stage();
+      } catch (error) {
+        before.restore();
+        throw error;
+      }
+    },
     model: () => working, uneditedInput: () => steps.length || types.length || without !== null ? undefined : initialModel,
     comparing: () => without !== null,
     withoutElements(ids, words, read) {
@@ -1172,6 +1201,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
     // Removing a named target can leave a finding on the record that referred to it.
     packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
+    queuedRenderCount: () => renders.length,
     queueAutoCrop(request, crop) {
       const index = renders.length;
       ctx.render(request);

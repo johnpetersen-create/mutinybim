@@ -125,8 +125,12 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
   for (const w of input.writes) written.set(w.elementId, w.record);
   const skip = input.alreadyConflicting ?? new Set<ElementId>();
   // Removed by this merge: live on ours, gone in the write.
-  const removing = new Set<ElementId>();
-  for (const [id, record] of written) if (!live(record) && live(input.ours(id))) removing.add(id);
+  const removing = new Map<ElementId, BimElement>();
+  for (const [id, record] of written) {
+    if (live(record)) continue;
+    const current = input.ours(id);
+    if (live(current)) removing.set(id, current);
+  }
   // Removed on ours since the base.
   const goneOnOurs = new Set<ElementId>();
   const oursChanged = [...input.changedOnOurs];
@@ -158,6 +162,14 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
       }
     }
   }
+  // Blocking a removal retains the target record and therefore its own
+  // dependencies. Map iteration visits newly added keys once, even in a
+  // cycle, without rescanning the model or the entire write set per link.
+  for (const removed of usersOf.keys()) {
+    const retained = removing.get(removed);
+    if (!retained) continue;
+    for (const ref of requiredMergeIds(retained)) if (removing.has(ref)) use(ref, removed);
+  }
   const conflicts: MergeConflict[] = [];
   const blocked = new Set<ElementId>();
   const receiving = input.sides ? input.sides.receiving : "the receiving side";
@@ -165,7 +177,7 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
   const again = input.sides ? "then preview the merge again" : "then merge again";
   for (const [removed, users] of usersOf) {
     if (skip.has(removed)) continue;
-    const name = mergeElementName(input.ours(removed) ?? input.base(removed), removed);
+    const name = mergeElementName(removing.get(removed) ?? null, removed);
     conflicts.push({
       elementId: removed,
       kind: "deleted_on_branch",

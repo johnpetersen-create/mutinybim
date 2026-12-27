@@ -37,7 +37,6 @@ import { SPREAD_FOOTING_CALC_ID, spreadFooting, spreadFootingInputSchema } from 
  *   incomplete (the gravity load path's dead load leaves out the deck and
  *   superimposed dead). Passing checks read PRELIM, never OK.
  * - `CHECKED`: established inputs and complete loads. Checks read OK or NG.
- *   A licensed engineer still reviews every check.
  *
  * The status changes only the words on the sheet, never a number the calc
  * gives.
@@ -88,6 +87,7 @@ function footingFromModel(model: ModelState, footingId: string): { readonly labe
   }
   const column = columnId ? model.elements[columnId] : undefined;
   if (!loads || column?.kind !== "column") return { refused: `No column bears on ${footing.label}, so there is no load to check it for.` };
+  if (!loads.loadCounted) return { refused: `The gravity load path counts no load on ${footing.label}, so there is nothing to check it for. Give its column a section, or model the beams, decks and equipment it carries.` };
   if (Math.hypot(column.position.x - footing.position.x, column.position.y - footing.position.y) > 1e-6) {
     return { refused: `The column on ${footing.label} is off centre. Check eccentric bearing before using a uniform soil pressure.` };
   }
@@ -180,7 +180,7 @@ export function spreadFootingSheetSpec(model: ModelState, request: { readonly su
   const clauseOf = (c: (typeof r.checks)[number]) => c.cite.map((x) => x.clause).join(", ");
   const citations: CalcSheetCitation[] = [
     { section: "ACI 318-19 Chapters 13 and 22", edition: "2019", note: `f'c ${fmt(i.fc_psi, 0)} psi, fy ${fmt(i.fy_psi / 1000, 0)} ksi, ${i.bars_x.count} ${i.bars_x.size} x / ${(i.bars_y ?? i.bars_x).count} ${(i.bars_y ?? i.bars_x).size} y bottom bars, ${fmt(i.cover_in, 1)} in. cover (sheet options)` },
-    { section: "Not checked", note: "eccentric load, uplift, top mat, dowels (16.3), hooks, seismic detailing, base plate bending and thickness, anchor rods, pedestals. A licensed engineer must review this check." },
+    { section: "Not checked", note: "eccentric load, uplift, top mat, dowels (16.3), hooks, seismic detailing, base plate bending and thickness, anchor rods, pedestals." },
   ];
   return {
     template: SPREAD_FOOTING_SHEET_ID,

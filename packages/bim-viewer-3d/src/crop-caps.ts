@@ -5,7 +5,8 @@
  * the source mesh, authored extents, picking, shadows or GLB export.
  */
 import * as THREE from "three";
-import { isInstancedMesh, isMesh } from "./scene-objects";
+import { isMesh } from "./scene-objects";
+import { SolidBatch } from "./solid-batch";
 import { MM } from "./coords";
 import type { Solid } from "./native-geometry";
 import { ensureBoxUVs } from "./procedural-textures";
@@ -18,7 +19,7 @@ interface Draw {
 interface Body {
   readonly mesh: THREE.Mesh;
   readonly solid: Solid;
-  readonly instance: number;
+  readonly piece: number;
   readonly first: number;
 }
 
@@ -51,7 +52,8 @@ function indexDraws(draws: readonly Draw[]): Bin[] {
       const radius = Math.hypot(...solid.size) / 2;
       bin.bounds.expandByPoint(corner.set(x - radius, y - radius, z - radius));
       bin.bounds.expandByPoint(corner.set(x + radius, y + radius, z + radius));
-      bin.bodies.push({ mesh: object, solid, instance: i, first });
+      // In a batch every piece has a shape of its own, not a stretch of one long index.
+      bin.bodies.push({ mesh: object, solid, piece: i, first: object instanceof SolidBatch ? 0 : first });
     }
   }
   return [...bins.values()];
@@ -189,19 +191,21 @@ export class CropCaps {
     const matrix = new THREE.Matrix4();
     for (const bin of this.bins) {
       if (!box.intersectsBox(bin.bounds) || !faces.some(face => bin.bounds.intersectsPlane(face.plane))) continue;
-      for (const { mesh, solid, instance, first } of bin.bodies) {
+      for (const { mesh, solid, piece, first } of bin.bodies) {
         const material = mesh.material;
         if (!mesh.visible || Array.isArray(material) || !material.visible || material.transparent || material.opacity < 1) continue;
-        if (isInstancedMesh(mesh)) {
-          mesh.getMatrixAt(instance, matrix);
-          matrix.premultiply(mesh.matrixWorld);
-        } else matrix.copy(mesh.matrixWorld);
+        const batch = mesh instanceof SolidBatch ? mesh : null;
+        if (batch?.getVisibleAt(piece) === false) continue;
+        if (batch) batch.worldOf(piece, matrix);
+        else matrix.copy(mesh.matrixWorld);
+        const geometry = () => batch?.shapeOf(piece) ?? mesh.geometry;
         if (solid.mesh) {
           // Each prism solid has world-axis bounds, even within a wall batch.
           bounds.setFromCenterAndSize(center.set(...solid.center), size.set(...solid.size));
         } else {
-          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-          bounds.copy(mesh.geometry.boundingBox!).applyMatrix4(matrix);
+          const shape = geometry();
+          if (!shape.boundingBox) shape.computeBoundingBox();
+          bounds.copy(shape.boundingBox!).applyMatrix4(matrix);
         }
         if (!box.intersectsBox(bounds)) continue;
         for (const face of faces) {
@@ -212,8 +216,8 @@ export class CropCaps {
             buffers.set(material, out);
           }
           let start = first;
-          for (const end of solid.mesh?.prismEnds ?? [mesh.geometry.index!.count]) {
-            face.append(mesh.geometry, matrix, start, first + end, out);
+          for (const end of solid.mesh?.prismEnds ?? [geometry().index!.count]) {
+            face.append(geometry(), matrix, start, first + end, out);
             start = first + end;
           }
         }

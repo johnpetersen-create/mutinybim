@@ -5,14 +5,18 @@ import {
   HttpThermalSolver,
   planThermalLoadWriteback,
   thermalLoadBasisOf,
+  StagedUnitRefusal,
+  stagedUnitCommands,
   unitAirStatesCommands,
-  findBuiltInWeatherStation,
-  resolveSiteClimate,
+  ventilationCommands,
+  resolveAnnualStarterWeather,
   registerEpJsonExportTarget,
   synthesizeClimateZoneEpw,
   type AnnualRunPeriodOptions,
   type EpJsonCompileOptions,
   type HvacTopologyOptions,
+  type StagedUnitRunOptions,
+  type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
 import type { ScriptAnalysisRequest } from "@permitzip/bim-script";
 import type { ScriptAnalysisResult, ScriptAnalysisRunner } from "../host";
@@ -162,6 +166,15 @@ function readHvacMode(obj: Readonly<Record<string, unknown>> | undefined): EpJso
   return undefined;
 }
 
+/** CO2 and ventilation inputs, checked where the model is compiled: a value missing there is refused in words. */
+function readVentilation(obj: Readonly<Record<string, unknown>> | undefined): VentilationRunOptions | undefined {
+  const raw = obj?.ventilation;
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as VentilationRunOptions) : undefined;
+}
+
+/** The units to run in whole stages, checked where the model is compiled. */
+const readStagedUnits = (obj: Readonly<Record<string, unknown>> | undefined): StagedUnitRunOptions | undefined => obj?.stagedUnits as StagedUnitRunOptions | undefined;
+
 function readHvacOptions(obj: Readonly<Record<string, unknown>> | undefined): HvacTopologyOptions | undefined {
   if (!obj) return undefined;
   const raw = obj.hvacOptions;
@@ -208,6 +221,7 @@ function resolveAnnualAndEpw(
   readonly annualCompileOptions?: AnnualRunPeriodOptions;
   readonly resolvedEpwText?: string;
   readonly syntheticWeatherRef?: string;
+  readonly weatherWarning?: string;
 } {
   const annualRaw = opts?.annual;
   const annualObj =
@@ -220,22 +234,16 @@ function resolveAnnualAndEpw(
   const explicitEpw = epwText !== undefined && epwText.trim().length > 0 ? epwText : nestedEpw;
 
   let synthesizedWeather: WeatherAssetData | undefined;
+  let weatherWarning: string | undefined;
   if (annualRequested && explicitEpw === undefined) {
-    const site = siteOf(model);
-    // The site's own zone, its pinned station, or the nearest reference station to its location;
-    // resolveSiteClimate says when the zone is only assumed.
-    const climate = resolveSiteClimate(model);
-    const weatherRefCandidate =
-      readNonEmptyString(annualObj, "weatherRef") ??
-      weatherId ??
-      site.climate?.weatherAssetRef ??
-      climate.stationRef ??
-      climate.climateZone;
-    const station =
-      findBuiltInWeatherStation(weatherRefCandidate) ??
-      findBuiltInWeatherStation(climate.climateZone);
-    if (station) {
-      synthesizedWeather = synthesizeClimateZoneEpw(station);
+    const ref = readNonEmptyString(annualObj, "weatherRef");
+    const starter = resolveAnnualStarterWeather(model, ref
+      ? { key: "annual.weatherRef", ref }
+      : weatherId ? { key: "weatherId", ref: weatherId } : undefined);
+    if (!starter && ref) throw new Error(`Unknown built-in annual weather station or climate zone "${ref}".`);
+    if (starter) {
+      synthesizedWeather = synthesizeClimateZoneEpw(starter.station);
+      weatherWarning = starter.warning;
     }
   }
 
@@ -274,6 +282,7 @@ function resolveAnnualAndEpw(
     annualCompileOptions,
     ...(resolvedEpwText !== undefined ? { resolvedEpwText } : {}),
     ...(synthesizedWeather ? { syntheticWeatherRef: synthesizedWeather.ref } : {}),
+    ...(weatherWarning ? { weatherWarning } : {}),
   };
 }
 
@@ -314,7 +323,9 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const runPeriod = readRunPeriod(opts);
       const hvacMode = readHvacMode(opts);
       const hvacOptions = readHvacOptions(opts);
-      const { annualRequested, annualCompileOptions, resolvedEpwText, syntheticWeatherRef } = resolveAnnualAndEpw(
+      const ventilation = readVentilation(opts);
+      const stagedUnits = readStagedUnits(opts);
+      const { annualRequested, annualCompileOptions, resolvedEpwText, syntheticWeatherRef, weatherWarning } = resolveAnnualAndEpw(
         model,
         opts,
         weatherId,
@@ -325,6 +336,14 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         typeof opts?.designDayOnly === "boolean"
           ? opts.designDayOnly
           : !annualRequested && runPeriod === undefined && !weatherId && resolvedEpwText === undefined;
+      if (designDayOnly && annualCompileOptions !== undefined) {
+        return {
+          engine: ENERGYPLUS_NATIVE_ENGINE,
+          ...(request.label ? { label: request.label } : {}),
+          status: "failed",
+          error: "An annual run or a calendar period needs weather data. Remove designDayOnly or set it to false.",
+        };
+      }
       const levelIdRaw = readNonEmptyString(opts, "levelId");
       const indoorCoolingTempC = readFiniteNumber(opts, "indoorCoolingTempC");
       const indoorHeatingTempC = readFiniteNumber(opts, "indoorHeatingTempC");
@@ -345,12 +364,14 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
 
       const compileOptions: EpJsonCompileOptions = {
         ...(levelIdRaw ? { levelId: asElementId(levelIdRaw) } : {}),
-        ...(designDayOnly === false || annualCompileOptions !== undefined ? { runWeatherFilePeriod: true } : {}),
+        runWeatherFilePeriod: !designDayOnly,
         ...(indoorCoolingTempC !== undefined ? { coolingSetpointC: indoorCoolingTempC } : {}),
         ...(indoorHeatingTempC !== undefined ? { heatingSetpointC: indoorHeatingTempC } : {}),
         ...(hvacMode !== undefined ? { hvacMode } : {}),
         ...(hvacOptions !== undefined ? { hvacOptions } : {}),
         ...(annualCompileOptions !== undefined ? { annual: annualCompileOptions } : {}),
+        ...(ventilation !== undefined ? { ventilation } : {}),
+        ...(stagedUnits !== undefined ? { stagedUnits } : {}),
       };
 
       const rawNorth = -siteOf(model).trueNorthDeg;
@@ -378,6 +399,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(infiltrationAch !== undefined ? { infiltrationAch } : {}),
       });
 
+      const warnings = weatherWarning ? [weatherWarning, ...solved.warnings] : solved.warnings;
       if (solved.status !== "succeeded") {
         return {
           engine: ENERGYPLUS_NATIVE_ENGINE,
@@ -395,15 +417,26 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
             durationMs: solved.durationMs,
             diagnostics: solved.diagnostics,
           },
-          ...(solved.warnings.length > 0 ? { warnings: solved.warnings } : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
           error: solved.error ?? "EnergyPlus thermal worker run failed.",
         };
       }
 
       const writebackPlan = planThermalLoadWriteback(model, solved);
+      const ranAt = new Date().toISOString();
       // The saved air states go last: they are stamped with the inputs as the batch leaves them.
-      const writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt: new Date().toISOString() })];
       const wantsWriteback = request.writeback === true;
+      let writebackCommands: Command[] = [];
+      let saveProblem: string | undefined;
+      try {
+        writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt }), ...ventilationCommands(model, solved, { ranAt }), ...stagedUnitCommands(model, solved, { ranAt })];
+      } catch (error) {
+        if (!(error instanceof StagedUnitRefusal)) throw error;
+        saveProblem = error.problems.join(" ");
+        if (wantsWriteback) {
+          return { engine: ENERGYPLUS_NATIVE_ENGINE, ...(request.label ? { label: request.label } : {}), status: "failed", error: saveProblem };
+        }
+      }
 
       const summary: Record<string, unknown> = {
         calculationMethod: ENERGYPLUS_NATIVE_ENGINE,
@@ -454,8 +487,21 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
               })),
             }
           : {}),
+        // CO2 by room and outdoor airflow by unit. Hour by hour for units that control it; the writeback saves every hour.
+        ...(solved.ventilation
+          ? {
+              ventilation: {
+                ...solved.ventilation,
+                rooms: solved.ventilation.rooms.map(({ hours: _hours, ...room }) => room),
+                units: solved.ventilation.units.map(({ hours, ...unit }) => (unit.control === "fixed" ? unit : { ...unit, hours })),
+              },
+            }
+          : {}),
+        // How each unit run in whole stages ran. The writeback saves every hour.
+        ...(solved.stagedUnits ? { stagedUnits: { ...solved.stagedUnits, units: solved.stagedUnits.units.map(({ hours: _hours, ...unit }) => unit) } } : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
+        ...(saveProblem ? { writebackError: saveProblem } : {}),
         writebackSkipped: writebackPlan.skipped,
       };
 
@@ -477,7 +523,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
             writebackCommands,
             writtenBackCount: applied.writtenBackCount,
             ...(applied.writtenBackRevision !== undefined ? { writtenBackRevision: applied.writtenBackRevision } : {}),
-            ...(solved.warnings.length > 0 ? { warnings: solved.warnings } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
           };
         }
         return {
@@ -486,7 +532,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
           status: "completed",
           summary,
           writebackCommands,
-          ...(solved.warnings.length > 0 ? { warnings: solved.warnings } : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
         };
       }
 
@@ -495,7 +541,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(request.label ? { label: request.label } : {}),
         status: "completed",
         summary,
-        ...(solved.warnings.length > 0 ? { warnings: solved.warnings } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     },
   };

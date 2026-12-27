@@ -116,6 +116,10 @@ export const spaceUseRowSchema = z
     /** IBC / IPC occupancy group the row usually falls in ("A-2", "B"), for fixture counts. */
     occupancy: z.object({ group: z.string().trim().min(1).max(10), cite: citation }).strict().optional(),
     note: z.string().trim().max(400).optional(),
+    /** The row's names in the code tables it reads, as printed, when they differ from `name`. Not a rate: pinning ignores them. */
+    tableRows: z.array(z.string().trim().min(1).max(120)).max(5).optional(),
+    /** On a firm's or add-on's own row: the built-in use it stands for. Defaults kept by use, such as heat per person, follow it. */
+    builtinUseId: z.string().regex(/^[a-z0-9][a-z0-9_.:-]{0,79}$/).optional(),
     /** Design pressure relative to its neighbours (the pressurization balance's target). Not a rate: pinning ignores it, so adding it changes no revision. */
     pressure: z.object({ target: z.enum(["negative", "positive", "neutral"]), why: z.string().trim().min(1).max(200), cite: citation }).strict().optional(),
     /**
@@ -220,6 +224,7 @@ function imcRows(category: string, group: string, specs: readonly ImcRowSpec[]):
       revision: 1,
       name: r.name,
       category,
+      tableRows: [r.row],
       ...(r.density !== undefined ? { occupantsPer1000Ft2: { value: r.density, cite } } : {}),
       rates: [...outdoor, ...(r.exhaust !== undefined ? [exhaust(r.exhaust, cite)] : [])],
       ...(r.noteG ? { recirculation: NOTE_G } : {}),
@@ -272,7 +277,8 @@ const IMC_TABLE_ROWS: readonly SpaceUseRow[] = [
 ];
 
 /**
- * The built-in rows. Rates are the published 2021 IMC Table 403.3.1.1 values
+ * The built-in rows. `tableRows` are the row names 2021 IMC Table 403.3.1.1
+ * prints. Rates are the published 2021 IMC Table 403.3.1.1 values
  * (which match ASHRAE 62.1-2019 Table 6-1 for these rows, except where a row
  * says it cites the IMC alone), NEC 2020 Table 220.12 unit lighting loads, IBC
  * 2021 Table 1004.5 factors. None is marked verified: no code library record
@@ -287,6 +293,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 1,
     name: "Restaurant dining rooms",
     category: "Food and beverage",
+    tableRows: ["Dining rooms"],
     occupantsPer1000Ft2: { value: 70, cite: imc() },
     rates: [...oa(7.5, 0.18), light(1.5)],
     occupantLoadFactor: { ft2PerOccupant: 15, area: "net", cite: ibc() },
@@ -320,6 +327,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 1,
     name: "Office space",
     category: "Offices",
+    tableRows: ["Office spaces"],
     occupantsPer1000Ft2: { value: 5, cite: imc() },
     rates: [...oa(5, 0.06), light(1.3), { key: "receptacles", value: 1, unit: "VA/ft2", cite: nec("220.14(K)") }],
     occupantLoadFactor: { ft2PerOccupant: 150, area: "gross", cite: ibc() },
@@ -330,6 +338,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 1,
     name: "Conference and meeting rooms",
     category: "Offices",
+    tableRows: ["Conference rooms", "Conference/meeting"],
     occupantsPer1000Ft2: { value: 50, cite: imc() },
     rates: [...oa(5, 0.06), light(1.3)],
     occupantLoadFactor: { ft2PerOccupant: 15, area: "net", cite: ibc() },
@@ -340,6 +349,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 1,
     name: "Retail sales floor",
     category: "Retail",
+    tableRows: ["Sales"],
     occupantsPer1000Ft2: { value: 15, cite: imc() },
     rates: [...oa(7.5, 0.12), light(1.9)],
     occupantLoadFactor: { ft2PerOccupant: 60, area: "gross", cite: ibc() },
@@ -350,6 +360,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 2,
     name: "Classrooms (age 9 and over)",
     category: "Education",
+    tableRows: ["Classrooms (age 9 plus)"],
     occupantsPer1000Ft2: { value: 35, cite: imc() },
     rates: [...oa(10, 0.12), ...SCHOOL_LIGHTING_2020.rates],
     occupantLoadFactor: { ft2PerOccupant: 20, area: "net", cite: ibc() },
@@ -360,6 +371,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 2,
     name: "Classrooms (ages 5 to 8)",
     category: "Education",
+    tableRows: ["Classrooms (ages 5-8)"],
     occupantsPer1000Ft2: { value: 25, cite: imcRow("Education", "Classrooms (ages 5-8)") },
     rates: [...oa(10, 0.12, imcRow("Education", "Classrooms (ages 5-8)")), ...SCHOOL_LIGHTING_2020.rates],
     occupantLoadFactor: { ft2PerOccupant: 20, area: "net", cite: ibc() },
@@ -386,6 +398,7 @@ export const BUILTIN_SPACE_USES: readonly SpaceUseRow[] = [
     revision: 1,
     name: "Toilet rooms (public)",
     category: "Support",
+    tableRows: ["Toilet rooms - public"],
     rates: [],
     note: "Exhaust is per water closet and urinal (IMC Table 403.3.1.1: 50 / 70 cfm per fixture), not per area; add it as a count load on the fixtures.",
     pressure: { target: "negative", why: "toilet rooms are exhausted and kept negative so odours don't leave them.", cite: imc() },
@@ -403,6 +416,39 @@ export const SPACE_USE_POINT = defineExtensionPoint<SpaceUseRow>({
   idOf: (row) => row.id,
   builtins: () => BUILTIN_SPACE_USES,
 });
+
+/** The built-in use a space's use stands for, or why there is none. */
+export type BuiltinUseMatch =
+  | { readonly builtinUseId: string; readonly builtinName: string; readonly matchedBy: "link" | "id" | "name" }
+  | { readonly problem: string };
+
+/** Case, spacing and the kind of dash are how a table was typed, not a different row. */
+const rowNameKey = (name: string): string => name.trim().toLowerCase().replace(/\s*[-\u2010-\u2015]\s*/g, "-").replace(/\s+/g, " ");
+
+const BUILTIN_USE_NAMES: ReadonlyMap<string, string> = new Map(BUILTIN_SPACE_USES.map((row) => [row.id, row.name]));
+/** Built-in ids by row name. A name two rows share stands for neither. */
+const BUILTIN_USE_BY_NAME: ReadonlyMap<string, string | null> = (() => {
+  const byName = new Map<string, string | null>();
+  for (const row of BUILTIN_SPACE_USES) {
+    for (const key of new Set([row.name, ...(row.tableRows ?? [])].map(rowNameKey))) byName.set(key, byName.has(key) ? null : row.id);
+  }
+  return byName;
+})();
+
+/**
+ * Match a space's use, from any library, to a built-in use: its stated link,
+ * else its own id, else the exact name of the built-in row or of the code
+ * table row it reads. Nothing is guessed from a similar name.
+ */
+export function matchBuiltinUse(use: { readonly useId: string; readonly name?: string | undefined; readonly builtinUseId?: string | undefined }): BuiltinUseMatch {
+  const name = use.name ?? use.useId;
+  const found = (id: string | null | undefined, matchedBy: "link" | "id" | "name"): BuiltinUseMatch | null => {
+    const builtinName = id ? BUILTIN_USE_NAMES.get(id) : undefined;
+    return id && builtinName ? { builtinUseId: id, builtinName, matchedBy } : null;
+  };
+  if (use.builtinUseId !== undefined) return found(use.builtinUseId, "link") ?? { problem: `The use "${name}" is linked to "${use.builtinUseId}", which isn't a built-in use.` };
+  return found(use.useId, "id") ?? found(BUILTIN_USE_BY_NAME.get(rowNameKey(name)), "name") ?? { problem: `The use "${name}" doesn't match a built-in use.` };
+}
 
 export interface SpaceUseCatalog {
   readonly libraryId: string;

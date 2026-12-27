@@ -18,6 +18,7 @@ describe('the local demo build cache in one server process', () => {
     'keeps good output and recovers after a failed rebuild',
     'retries a failed first build',
     'keeps the first build when not watching sources',
+    'names a build by its content and serves the name the page carries',
   ])('%s', async (scenario) => {
     try {
       await run(process.execPath, ['--import', 'tsx', FIXTURE, scenario], { cwd: ROOT })

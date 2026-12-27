@@ -89,6 +89,7 @@ describe("civil pack contract", () => {
       "civil.hec22_hgl",
       "civil.inlet_capacity",
       "civil.detention_routing",
+      "civil.design_storm",
       "civil.fire_flow",
       "civil.utility_demand",
       "civil.pressure_hydraulics",

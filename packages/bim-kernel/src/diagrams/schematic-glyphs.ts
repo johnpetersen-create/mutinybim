@@ -238,6 +238,17 @@ function inferPortSide(direction: string | undefined, idx: number, total: number
   return idx < Math.ceil(total / 2) ? "top" : "bottom";
 }
 
+/** The least room between two port stubs on one side, paper mm: a tag's height above its line, and a gap. */
+const PORT_PITCH_MM = 6;
+
+/** The spot nearest `want` on a side `spanMm` long, about its middle, that stands clear of the ports already there. The lower or left spot on a tie. */
+function clearPortSpot(want: number, taken: readonly number[], spanMm: number): number {
+  const clear = (at: number): boolean => taken.every((t) => Math.abs(t - at) >= PORT_PITCH_MM - 0.01);
+  if (clear(want)) return want;
+  const spots = taken.flatMap((t) => [t - PORT_PITCH_MM, t + PORT_PITCH_MM]).filter((at) => Math.abs(at) <= spanMm / 2 && clear(at));
+  return spots.sort((a, b) => Math.abs(a - want) - Math.abs(b - want) || a - b)[0] ?? want;
+}
+
 function buildPortAnchors(
   def: PartTypeDefinition,
   center: Vec2,
@@ -272,16 +283,23 @@ function buildPortAnchors(
   const hh = heightMm / 2;
   for (const side of ["left", "right", "top", "bottom"] as const) {
     const list = bySide[side];
+    const upright = side === "left" || side === "right";
+    const spanMm = upright ? heightMm : widthMm;
+    // The ports the part type places itself keep their spots: the rest stand clear of them.
+    const taken = [...anchors.values()].filter((a) => a.side === side).map((a) => (upright ? a.point.y - center.y : a.point.x - center.x));
+    const placed = taken.length > 0;
     list.forEach((entry, i) => {
-      const frac = (i + 1) / (list.length + 1) - 0.5;
+      const even = ((i + 1) / (list.length + 1) - 0.5) * (spanMm * 0.72);
+      const along = placed ? clearPortSpot(even, taken, spanMm) : even;
+      if (placed) taken.push(along);
       const point =
         side === "left"
-          ? pt(center.x - hw, center.y + frac * (heightMm * 0.72))
+          ? pt(center.x - hw, center.y + along)
           : side === "right"
-            ? pt(center.x + hw, center.y + frac * (heightMm * 0.72))
+            ? pt(center.x + hw, center.y + along)
             : side === "top"
-              ? pt(center.x + frac * (widthMm * 0.72), center.y + hh)
-              : pt(center.x + frac * (widthMm * 0.72), center.y - hh);
+              ? pt(center.x + along, center.y + hh)
+              : pt(center.x + along, center.y - hh);
       anchors.set(entry.id, { connectorId: entry.id, point, side, label: entry.label });
     });
   }

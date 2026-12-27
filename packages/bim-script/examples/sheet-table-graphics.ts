@@ -73,6 +73,8 @@ export default defineScript({
         title: "PLAN REFERENCE NOTES (KEYNOTES)",
         keyBadge: "hex",
         showGroups: true,
+        // Other lists on a shared plan can use their own dictionaries.
+        keyScope: "all_defined",
         showColumnHeaders: true,
         graphics: {
           border: "box",

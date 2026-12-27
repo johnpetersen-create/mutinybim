@@ -15,7 +15,8 @@
  * route would come back "not_checked" with where it failed, never hidden.
  *
  * A search that finds nothing proves nothing: it is reported "not_found", with its
- * grid step. Only an origin inside an outline is "no_route": that is exact.
+ * grid step. Only an origin inside an exact outline is "no_route": that is exact. Inside
+ * one that can be larger than its body, it is "not_checked".
  *
  * What comes back is a route that provably fits, and its length. The length is the
  * length of that route: the shortest one that fits is never longer, so a route under
@@ -121,9 +122,11 @@ export type PathOfTravel =
   | {
     readonly origin: string;
     readonly status: "not_checked";
-    readonly reason: "exact_check_refused" | "outside_search_area";
+    /** inside_larger_outline: the origin is inside the outline of a body read larger than it is, so it may stand clear of the body. */
+    readonly reason: "exact_check_refused" | "outside_search_area" | "inside_larger_outline";
     readonly message: string;
     readonly at?: Vec2;
+    readonly inside?: string;
   };
 
 export interface PathsOfTravel {
@@ -466,8 +469,14 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   const routes: PathOfTravel[] = input.origins.map((o): PathOfTravel => {
     if (cellAt(o.at) < 0) return { origin: o.id, status: "not_checked", reason: "outside_search_area", message: "The origin is outside the area searched.", at: o.at };
     // An origin inside a body is a wrong origin: moving it would carry it through the body.
-    const within = index.near(o.at.x, o.at.y, o.at.x, o.at.y, 0).find((it) => pointOutlineDistance(o.at, it.o.outline) === 0);
-    if (within) return { origin: o.id, status: "no_route", reason: "origin_inside", message: `The origin is inside ${within.o.id}.`, inside: within.o.id };
+    const within = index.near(o.at.x, o.at.y, o.at.x, o.at.y, 0).filter((it) => pointOutlineDistance(o.at, it.o.outline) === 0).map((it) => it.o);
+    const inside = within.find((b) => b.grade === "exact")?.id;
+    if (inside !== undefined) return { origin: o.id, status: "no_route", reason: "origin_inside", message: `The origin is inside ${inside}.`, inside };
+    const larger = within[0]?.id;
+    if (larger !== undefined) {
+      return { origin: o.id, status: "not_checked", reason: "inside_larger_outline", at: o.at, inside: larger,
+        message: `The origin is inside the outline read for ${larger}, which can be larger than ${larger} itself. Move the start, or check there by hand.` };
+    }
     const s = snapTo(o.at, o.snapMm ?? snap);
     if (s < 0) return { origin: o.id, status: "not_found", reason: "no_room_at_origin", message: `At a ${lengthText(cell, input.unitSystem)} grid step, no place within ${lengthText(o.snapMm ?? snap, input.unitSystem)} of the origin, in sight of it, fits the body.` };
     if (dist[s] === Infinity) return { origin: o.id, status: "not_found", reason: "search_exhausted", message: `At a ${lengthText(cell, input.unitSystem)} grid step, no route to a target was found for this width.` };

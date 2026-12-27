@@ -338,6 +338,8 @@ describe('ViewTemplateSection pure helpers', () => {
       circuitGraphics: { style: 'orthogonal' },
     }
     expect(defaultLocksForView(plan, withPackProps)).toContain('pack_props')
+    // A new plan starts with both footprints on; turning one off is a choice worth locking.
+    expect(defaultLocksForView(plan, { ...(plan.props ?? {}), componentFootprints: { furniture: false, casework: true } })).toContain('pack_props')
 
     const detailView: ViewElement = { ...plan, viewType: 'detail' }
     expect(defaultLocksForView(detailView, detailView.props ?? {})).toEqual([

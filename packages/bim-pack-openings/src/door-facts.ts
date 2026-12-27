@@ -127,6 +127,7 @@ export function readHanding(elements: Elements, door: BimElement, read: HandingR
   try {
     v = read(elements, door);
   } catch {
+    // not skipped: the hardware and swing rules report a door whose handing failed
     return { s: "error" };
   }
   if (typeof v !== "string" || v.trim() === "") return { s: "none" };

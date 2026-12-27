@@ -1,3 +1,5 @@
+import { useSettingsProblem } from "../use/settings";
+import { glazingMaterialProblem } from "../materials";
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { gridAxisFamily } from "../datums/rows";
@@ -273,6 +275,8 @@ function drawnAs(kind: string, as: "line" | "polyline" | "area" | "point" | "cha
  */
 function checkValueLengths(kind: string, values: Readonly<Record<string, unknown>> | undefined): void {
   if (!values) return;
+  const useWhy = useSettingsProblem(values);
+  if (useWhy) refuse("invalid_value", useWhy);
   const face = DRAWN[kind] === undefined ? kindRowOf(kind)?.create : undefined;
   for (const [key, value] of Object.entries(values)) {
     if (typeof value !== "string") continue;
@@ -282,6 +286,12 @@ function checkValueLengths(kind: string, values: Readonly<Record<string, unknown
       refuse("invalid_value", `${article(words(kind))}'s ${key} can't take text longer than ${PARAM_TEXT_DEFAULT_MAX} characters yet: the model server this model is open on is an older version. Try again once the server is updated`);
     }
   }
+}
+
+/** Refuses glass this model doesn't have, or a material that isn't glass, where it would otherwise be saved and never drawn. */
+function checkGlazing(d: Draft, values: Readonly<Record<string, unknown>> | undefined): void {
+  const why = glazingMaterialProblem(d.working, values);
+  if (why) refuse("invalid_value", why);
 }
 
 function gate(kind: string): void {
@@ -498,7 +508,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         placement: checkedKindPlacement(placement, eid),
         ...(type ? { typeId: type.id } : {}),
         ...(input.values ? { values: input.values } : {}),
-        ...(input.size ? { size: input.size } : {}),
+        // A kind that takes shared types draws at its type's size unless the command gives its own.
+        ...(kindRowOf(input.kind)?.applyTypeSize && Object.keys(size).length > 0 ? { size } : input.size ? { size: input.size } : {}),
         ...(input.label !== undefined ? { label: input.label } : {}),
       },
       d.working,
@@ -637,6 +648,17 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   return el;
 }
 
+// Preserve Math.round's tie toward +infinity on the section's 0.01 mm grid. At a half step
+// inch conversion can place +66.675 just below the tie, shrinking a 133.35 mm bore on both sides.
+function sectionCoordinate(mm: number): number {
+  const scaled = mm * 100;
+  return Math.round(scaled + 2 * Number.EPSILON * Math.abs(scaled)) / 100;
+}
+
+function sectionPoint(q: SectionPoint): SectionPoint {
+  return { x: sectionCoordinate(q.x), y: sectionCoordinate(q.y) };
+}
+
 /**
  * A beam's or column's own section outline as it will be stored (counterclockwise, rounded to 0.01 mm) with its box,
  * or null when none is given. Refused on any other kind, when it isn't one simple outline, or when a stated width or
@@ -644,17 +666,17 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
  */
 function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm?: number; readonly depthMm?: number }, eid: ElementId): { readonly points: readonly SectionPoint[]; readonly hole?: readonly SectionPoint[]; readonly widthMm: number; readonly depthMm: number } | null {
   if (input.sectionOutline === undefined) return null;
-  const points = counterClockwise(input.sectionOutline.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const points = counterClockwise(input.sectionOutline.map(sectionPoint));
   const problem = sectionOutlineProblem(points);
   if (problem) refuse("invalid_value", `${article(words(input.kind))}'s ${problem.replace(/^a /, "")}`, [eid]);
   const box = sectionOutlineBox(points);
-  const widthMm = Math.round(box.width * 100) / 100;
-  const depthMm = Math.round(box.depth * 100) / 100;
+  const widthMm = sectionCoordinate(box.width);
+  const depthMm = sectionCoordinate(box.depth);
   for (const [stated, own, what] of [[size.widthMm, widthMm, "width"], [size.depthMm, depthMm, "depth"]] as const) {
     if (stated !== undefined && Math.abs(stated - own) > SECTION_BOX_MATCH_MM) refuse("invalid_value", `The section outline is ${lengthText(own, unitSystemOf(d.reader.model))} in ${what}, not the ${lengthText(stated, unitSystemOf(d.reader.model))} given; leave size out and the outline sets it`, [eid]);
   }
   if (input.sectionHole === undefined) return { points, widthMm, depthMm };
-  const hole = counterClockwise(input.sectionHole.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const hole = counterClockwise(input.sectionHole.map(sectionPoint));
   const holeProblem = sectionHoleProblem(points, hole);
   if (holeProblem) refuse("invalid_value", `${article(words(input.kind))}'s section void is not valid: ${holeProblem}`, [eid]);
   return { points, hole, widthMm, depthMm };
@@ -664,6 +686,7 @@ function createOne(d: Draft, c: CreateElement): string {
   drawnAs(c.kind, c.placement.kind);
   gate(c.kind);
   checkValueLengths(c.kind, c.values);
+  checkGlazing(d, c.values);
   const level = levelOf(d, c.levelId, c.kind);
   const el = draw(d, c.elementId, level, c, c.placement);
   return `Drew ${el.kind === "grid" ? `grid line ${el.label}` : `${words(c.kind).toLowerCase()} ${el.id}`} on ${level.name}`;
@@ -689,6 +712,7 @@ function createChain(d: Draft, c: CreateElements): string {
   drawnAs(c.kind, "chain");
   gate(c.kind);
   checkValueLengths(c.kind, c.values);
+  checkGlazing(d, c.values);
   const level = levelOf(d, c.levelId, c.kind);
   const corners = c.points.map(roundVec);
   const n = c.closed ? corners.length : corners.length - 1;
@@ -716,6 +740,7 @@ function createHosted(d: Draft, c: CreateHosted): string {
   if (openingType === undefined) refuse("invalid_value", "Say what the opening is: a door or a window");
   const what = openingType.replace(/_/g, " ");
   gate(c.kind);
+  checkGlazing(d, c.values);
   const host = d.working[asElementId(c.hostId)] ?? d.reader.find(asElementId(c.hostId));
   const line = host ? hostLineOf(host, d.working) : null;
   if (!host || !line) refuse(host ? "wrong_kind" : "element_not_found", `${article(what)} needs a wall to sit in; click a wall`, host ? [host.id] : []);

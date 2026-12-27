@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
+import { BEAM_SCHEDULE } from "@permitzip/bim-pack-structural";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -14,8 +15,9 @@ const at = (x: number, y: number) => ({ x: Math.round(X0 + x * FT), y: Math.roun
 export function showcaseSecondaryGirder(): readonly Command[] {
   const sheetId = "sheet-s605-secondary-girder";
   const viewId = "view-s605-secondary-girder";
+  const scheduleViewId = "view-s605-beam-schedule";
   const columns = [
-    ["C-G1", 0, 0], ["C-G2", 30, 0], ["C-B1", 10, 20], ["C-B2", 20, 20],
+    ["C-G1", 0, 0], ["C-G2", 30, 0], ["C-B1", 10, 20], ["C-B2", 20, 20], ["C-B3W", 0, 27], ["C-B3E", 30, 27],
   ] as const;
   const structuralSupports: Command[] = columns.flatMap(([mark, x, y]): Command[] => [
     {
@@ -34,7 +36,7 @@ export function showcaseSecondaryGirder(): readonly Command[] {
     placement: { kind: "line", start: at(start[0], start[1]), end: at(end[0], end[1]) },
     values: { mark, "struct.section": "W16X26", "struct.grade": "A992", "struct.elastic_modulus": 29_000, ...values },
   });
-  const members = ["s605-beam-g1", "s605-beam-b1", "s605-beam-b2", ...columns.map(([mark]) => `s605-c-${mark}`), ...columns.map(([mark]) => `s605-f-${mark}`), "s605-deck"];
+  const members = ["s605-beam-g1", "s605-beam-b1", "s605-beam-b2", "s605-beam-b3", "s605-deck-no-use", ...columns.map(([mark]) => `s605-c-${mark}`), ...columns.map(([mark]) => `s605-f-${mark}`), "s605-deck"];
   return [
     { type: "create_group", groupId, name: "S-605 Secondary Beam and Girder", defaultVisibility: "hide" },
     ...structuralSupports,
@@ -46,19 +48,31 @@ export function showcaseSecondaryGirder(): readonly Command[] {
       placement: { kind: "area", outline: [at(0, 0), at(30, 0), at(30, 20), at(0, 20)], spanDirectionDeg: 0 },
       size: { thicknessMm: Math.round(6 * IN) }, values: { mark: "D-1", "struct.occupancy": "office_space" },
     },
+    // B3's deck has no use, so its live load is unknown and the schedule says so.
+    beam("s605-beam-b3", "B3", [0, 27], [30, 27]),
+    {
+      type: "create_element", elementId: "s605-deck-no-use", levelId: "L2", kind: "slab", classId: "struct.floor_deck",
+      placement: { kind: "area", outline: [at(0, 23), at(30, 23), at(30, 31), at(0, 31)], spanDirectionDeg: 90 },
+      size: { thicknessMm: Math.round(6 * IN) }, values: { mark: "D-2" },
+    },
     { type: "assign_elements_to_group", groupId, ids: members },
     {
       type: "create_view", viewId, name: "Secondary Beam and Girder Load Path", viewType: "floor_plan",
-      crop: { min: at(-5, -5), max: at(35, 25) },
+      crop: { min: at(-5, -5), max: at(35, 32) },
       props: { level: "Level 2", scale: 32, discipline: "structure", groupDisplay: { [groupId]: "show" } },
     },
     // Identify the members in the note with their live marks, even when all three have the same section.
-    ...([["b1", 10, 15], ["b2", 20, 15], ["g1", 6, 0]] as const).map(([id, x, y]): Command => ({
+    ...([["b1", 10, 15], ["b2", 20, 15], ["b3", 8, 27], ["g1", 6, 0]] as const).map(([id, x, y]): Command => ({
       type: "add_drawing_item", itemId: `tag-s605-${id}`, ownerId: viewId, shape: "tag", points: [at(x, y)],
       tag: { elementId: `s605-beam-${id}`, template: "fields", fields: ["mark", "struct.section"], leader: false, mask: true },
     })),
+    {
+      type: "create_view", viewId: scheduleViewId, name: "Secondary Beam Deflection Inputs", viewType: "schedule",
+      props: { discipline: "structure", scheduleV2: { ...BEAM_SCHEDULE, name: "S-605 BEAM DEFLECTION INPUTS", filters: [{ path: "group_id", op: "equals", value: groupId }] } },
+    },
     { type: "create_sheet", sheetId, number: "S-605", name: "SECONDARY BEAM REACTIONS INTO GIRDERS", discipline: "structure", group: "Structural", sortOrder: 364 },
     { type: "place_viewport", viewportId: "vp-s605-secondary-girder", sheetId, viewId, center: { x: 245, y: 250 } },
+    { type: "place_viewport", viewportId: "vp-s605-beam-schedule", sheetId, viewId: scheduleViewId, center: { x: 300, y: 500 } },
     {
       type: "create_text_note", itemId: "note-s605-secondary-girder", ownerId: sheetId, at: { x: 460, y: 120 }, width: 210, textSize: 2.6,
       paragraphs: [
@@ -66,6 +80,7 @@ export function showcaseSecondaryGirder(): readonly Command[] {
         { runs: [{ text: "B1 AND B2 NAME G1 IN THEIR INSTANCE-LEVEL struct.start_support VALUE. THE CONNECTION IS EXPLICIT; A PLAN CROSSING ALONE DOES NOT MAKE A SUPPORT." }] },
         { runs: [{ text: "THE STRUCTURAL GRAVITY LOAD PATH ANALYZES B1 AND B2 FIRST, THEN ADDS EACH END REACTION TO G1 AS A POINT LOAD AT ITS PROJECTED STATION. G1'S END REACTIONS CONTINUE TO THE SUPPORTING COLUMNS AND FOOTINGS." }] },
         { runs: [{ text: "MEMBER SELF-WEIGHT AND OFFICE LIVE LOAD ONLY. NO DECK OR FOOTING SELF-WEIGHT. SIMPLE SPANS." }] },
+        { runs: [{ text: "B3'S DECK D-2 HAS NO USE. THE SCHEDULE SHOWS LIVE INCOMPLETE: B3'S TOTAL DEFLECTION COVERS ONLY THE KNOWN LOADS." }] },
         { runs: [{ text: "NO LRFD/ASD COMBINATIONS OR FRAME ANALYSIS." }] },
         { runs: [{ text: "RUN THE secondary-beam-girder-load-path SCRIPT FOR THE CALCULATED REACTION VALUES." }] },
       ],

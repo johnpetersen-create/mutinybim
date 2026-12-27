@@ -48,7 +48,7 @@ export function setAirflowBasis(bag: QuantityBag, basis: SavedAirflowBasis): Qua
 
 /**
  * Sources whose airflow comes from the room load rule and is saved with how it
- * was sized: the reference engine and the loads panel. Their airflow could
+ * was sized: the quick estimate and the loads panel. Their airflow could
  * count the outdoor air's load before the rule changed. EnergyPlus zone sizing
  * never did, so its records stay current, and a typed airflow is the author's
  * own.
@@ -62,9 +62,12 @@ const fromRoomLoad = (load: SavedLoad): boolean => {
   return source?.kind === "calc" && ROOM_LOAD_SOURCES.some((prefix) => source.ref.startsWith(prefix));
 };
 
+/** True when the built-in quick estimate worked the saved load, not EnergyPlus or a person. */
+export const savedLoadIsQuickEstimate = (load: SavedLoad): boolean => fromRoomLoad(load);
+
 /**
  * How a saved airflow was sized, or `null` when the record does not say. An
- * edit merges values, so a record EnergyPlus wrote over a reference result
+ * edit merges values, so a record EnergyPlus wrote over a quick estimate
  * still holds the old channels: they are not the basis of its airflow.
  */
 export function savedAirflowBasis(load: SavedLoad): SavedAirflowBasis | null {

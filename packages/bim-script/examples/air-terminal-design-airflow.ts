@@ -3,13 +3,11 @@
  * Air terminal design airflow: bath exhaust grilles on an ERV exhaust run.
  *
  * The grilles are a library part drawn without an `airflow` parameter (a
- * plain 6x6 ceiling grille: a face and a neck). `mechanical.connectDiffusers`
- * gives each one a design airflow (`cfm`) and connects it into the exhaust
- * run in one step. A part whose type has no `airflow` parameter keeps the
- * value as `mechanical.airflow`, the same key the Mechanical add-on's own
- * terminals keep, and its neck carries it up the run: the run upstream of
- * all three grilles carries 150 CFM, and `mechanical.sizeDucts` sizes it
- * from that flow without being told a CFM.
+ * plain 6x6 ceiling grille with a face and a neck). Connect them first,
+ * then set design airflow on the already routed grilles without touching
+ * their branches. Each grille keeps its CFM as mechanical.airflow. A type
+ * with an editable airflow parameter would use that parameter instead.
+ * The upstream run carries 150 CFM and mechanical.sizeDucts reads it directly.
  *
  * 50 CFM per bath is a common intermittent bath exhaust rate; check the code
  * and the project's engineer for the rate that applies.
@@ -27,8 +25,8 @@ const BATH_CFM = 50;
 
 export default defineScript({
   kind: "layout",
-  notes: { publicNote: "Give bath exhaust grilles a design airflow and connect them into the ERV exhaust run." },
-  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  notes: { publicNote: "Set design airflow on bath exhaust grilles already connected to the ERV run." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"] },
   parameters: {},
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -55,14 +53,17 @@ export default defineScript({
       equipment.place(ctx, { level, type: "example.exhaust-grille-6x6", at: at(x, 4), height: ft(9), mark: `EG-${i + 1}` }),
     );
 
-    // 4. Design airflow on each grille and connected into the run, in one step.
-    const connected = mechanical.connectDiffusers(ctx, { from: grilles.map((part) => ({ part, cfm: BATH_CFM })), into: ea.segment(1) });
+    // 4. Connect once. Later airflow changes need only the terminal ids.
+    mechanical.connectDiffusers(ctx, { from: grilles, into: ea.segment(1) });
+    const revised = mechanical.setTerminalAirflow(ctx, {
+      terminals: grilles.map(({ id }) => ({ id, cfm: BATH_CFM })),
+    });
 
     // 5. Size the run from the flow the grilles put on it (no cfm given).
     const sized = mechanical.sizeDucts(ctx, { segments: [ea.segment(1)], shape: "round" });
 
     ctx.report("airflow", {
-      grilles: connected.terminals.map((t) => ({ id: t.elementId, cfm: t.cfm })),
+      grilles: revised.terminals,
       runCfm: sized.segments[0]?.cfm,
       suggested: sized.segments[0]?.suggested,
     });

@@ -5,7 +5,7 @@
  * (hvacMode auto): its system object, zones, terminals, control zone and
  * sizing source, compiled at seed time.
  */
-import { sheetProof } from "@permitzip/bim-kernel";
+import { extractModelAnalyticalBoundaries, sheetProof } from "@permitzip/bim-kernel";
 import { reviewRtu } from "@permitzip/bim-pack-mechanical";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { HVAC_ZONES_NOTE, HVAC_ZONES_SHEET, showcaseHvacZones } from "../src/seed/showcase-hvac-zones";
@@ -36,9 +36,12 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(rtu).toMatchObject({ systemObject: "AirLoopHVAC:UnitarySystem", heating: { type: "gas" }, sizing: { coolingCapacity: { source: "product_data" }, airflow: { source: "product_data" } } });
     expect(rtu?.terminals?.length).toBe(rtu?.zoneNames.length);
     expect(rtu?.terminals).toHaveLength(7);
-    expect(rtu?.controlZone).toBeDefined();
+    // ZTS-1 is wired to DDC-1, which runs RTU-1: the energy model and RTU-1's controls sheets name the same room.
+    expect(rtu).toMatchObject({ controlZoneBasis: "thermostat", controlZoneDetail: "room temperature sensor ZTS-1 is linked to it through DDC-1" });
+    expect(rtu?.controlZone).toMatch(/_sp-104$/);
     expect(reviewRtu(model.elements, "rtu-1")?.spaceId).toBe("sp-104");
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain("Control zone: 104 DESIGN STUDIO, room temperature sensor ZTS-1 is linked to it through DDC-1.");
     expect(note).toContain("RTU-1 (RTU) = AirLoopHVAC:UnitarySystem");
     expect(note).toContain(`Terminals (${rtu!.terminals!.length}, AirTerminal:SingleDuct:ConstantVolume:NoReheat)`);
     expect(note).toContain("Control zone: ");
@@ -112,6 +115,19 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(note).toContain(`ROOMS SPLIT INTO SUB-ROOMS (${splitRooms.length})`);
     expect(note).toContain("219 OPS OFFICE & BREAK: zones of 219A OPS OFFICE & BREAK and 219B OPS OFFICE & BREAK; not a zone of its own.");
     expect(note).toContain(`${zoneCount} zones. Of these, ${roomOfZone.size} represent rooms or sub-rooms`);
+  });
+
+  it("shades the building with its own canopies, whatever else stands on the site", () => {
+    const { shade } = showcaseHvacZones(model);
+    expect(shade.surfaces).toBeGreaterThan(0);
+    expect(shade.wallsLeftOut).toBeGreaterThan(0);
+    // Take the site walls away: the shade is the same.
+    const left = new Set(extractModelAnalyticalBoundaries(model).shadingOmissions.map((o) => o.elementId as string));
+    const cleared = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !left.has(id))) };
+    expect(showcaseHvacZones(cleared).shade).toEqual({ ...shade, wallsLeftOut: 0 });
+    const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain(`SHADE FROM CANOPIES AND EAVES (${shade.surfaces})`);
+    expect(note).toContain(`${shade.wallsLeftOut} walls that bound no room but stand near enough to shade one cast no shade`);
   });
 
   it("states the outdoor air the export carries and what a native run's loads cover", () => {

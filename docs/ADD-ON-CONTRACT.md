@@ -9,7 +9,7 @@ For a runnable, step-by-step example, start with [Your first add-on: a planter](
 The contract lives in `@permitzip/bim-pack`. Its full, versioned reference is
 `packages/bim-pack/PACK-CONTRACT.md`; this page is the short version.
 
-> **Status.** The contract is at version 1.15.0. It is versioned and enforced
+> **Status.** The contract is at version 1.38.0. It is versioned and enforced
 > by tests, and changes within a major version are additive. Until the first
 > tagged public release it may still change; we will say so in the changelog
 > of `PACK-CONTRACT.md` when it does.
@@ -95,6 +95,7 @@ from `@permitzip/bim-pack`. The most used ones:
 | `library.space_use` / `library.space_use_rate_value` | `SPACE_USE_POINT` / `SPACE_USE_RATE_VALUE_POINT` | Space uses and per-use rates (a live load on the office use). |
 | `kernel.library_rows` | `LIBRARY_ROWS_POINT` | Built-in library items as JSON rows (fields, formulas, schedule templates, tag types, lookup tables, design limits). |
 | `kernel.symbol`, `kernel.view_graphics`, `kernel.diagram_layout` | | How things draw on plans and diagrams. |
+| `kernel.chart_source`, `kernel.chart_space` | `CHART_SOURCE_POINT`, `CHART_SPACE_POINT` | Rows a chart can draw, and axis systems to draw them on. See [Charts](CHARTS.md). |
 | `kernel.ifc_import_rule`, `kernel.ifc_relation` | | How your classes come in from, and go out to, IFC. |
 
 There are many more (fitting families, pipe products, connector end types,

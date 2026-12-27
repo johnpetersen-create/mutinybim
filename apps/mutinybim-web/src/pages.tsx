@@ -13,10 +13,11 @@ import type { Usage, Upload } from "./uploads";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
+import { approvalPlanEvidence, outdatedWords, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
+import { savedByNewer } from "./approval-work";
 import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
@@ -26,7 +27,7 @@ import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, t
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
-import { formatWhen, page, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
+import { formatWhen, page, REVIEW_PAGE_WORDS, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
 
 function frameUser(user: UserRow): FrameUser {
   return { displayName: user.display_name, email: user.email, scheme: user.color_scheme, waitingApprovals: waitingApprovalsOf(user.id) };
@@ -568,6 +569,62 @@ function OwnModel({ m }: { m: ModelRow }) {
         </ConfirmForm>
       </div>
     </li>
+  );
+}
+
+/** A model this person can open, and any meetings on it now. */
+export interface MeetRow {
+  readonly id: string;
+  readonly name: string;
+  /** Whose it is, when somebody shared it. */
+  readonly owner: string | null;
+  readonly changed: string;
+  readonly meetings: readonly { readonly modelId: string; readonly people: number }[];
+}
+
+/** Opening one of these puts the person straight into the meeting, or starts it. Access is checked there as for any model link. */
+function meetHref(row: MeetRow, modelId = row.id): string {
+  const branch = modelId === row.id ? "" : `&branch=${encodeURIComponent(modelId.slice(row.id.length + 1))}`;
+  return `/m/${row.id}?view=3d&meet=1${branch}`;
+}
+
+/** Pick a project and go in. Meetings that are on come first. */
+export function meetPage(config: WebConfig, user: UserRow, rows: readonly MeetRow[]): string {
+  return page(
+    <>
+      <PageTitle lede="Walk a project together and talk while you do. Pick one to go straight in.">Meet</PageTitle>
+      {rows.length === 0 ? (
+        <ModelEmpty title="No projects yet">
+          <a href="/models">Make a model</a> or ask someone to share theirs, then meet in it.
+        </ModelEmpty>
+      ) : (
+        <ul className="flex flex-col gap-2" data-testid="meet-projects">
+          {rows.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5" data-meet-model={row.id}>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-semibold">{row.name}</span>
+                <span className="text-xs text-(--mutiny-muted)">
+                  {row.owner && `${row.owner}'s · `}changed {formatWhen(row.changed)}
+                </span>
+              </div>
+              {row.meetings.map((m) => (
+                <Button key={m.modelId} asChild size="sm">
+                  <a href={meetHref(row, m.modelId)}>
+                    {m.people} {m.people === 1 ? "person" : "people"} in{m.modelId === row.id ? "" : " a copy"} now · Join
+                  </a>
+                </Button>
+              ))}
+              {row.meetings.some((m) => m.modelId === row.id) ? null : (
+                <Button asChild size="sm" variant="outline">
+                  <a href={meetHref(row)}>Start</a>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>,
+    { title: "Meet", user: frameUser(user), quote: config.quote, current: "meet" },
   );
 }
 
@@ -1764,7 +1821,11 @@ const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   expired: "Dropped",
 };
 
-function ApprovalBadge({ state, returned = false }: { state: PendingApproval["state"]; returned?: boolean }) {
+function ApprovalBadge({ item, outdated = false }: { item: PendingApproval; outdated?: boolean }) {
+  const { state } = item;
+  const returned = Boolean(returnedPlanReview(item.landing));
+  if (savedByNewer(item.landing)) return <Badge variant="secondary">Already saved</Badge>;
+  if (outdated && state === "waiting") return <Badge variant="secondary">Out of date</Badge>;
   return <Badge variant={state === "waiting" ? "default" : !returned && (state === "failed" || state === "declined") ? "destructive" : "secondary"}>{returned ? "Returned for changes" : APPROVAL_STATE_WORDS[state]}</Badge>;
 }
 
@@ -1772,17 +1833,37 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   if (item.state !== "waiting") return null;
   return (
     <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
-      <Button type="submit" name="decision" value="approve" data-testid="approve" disabled={stale}>
-        Approve
-      </Button>
+      {stale ? null : (
+        <Button type="submit" name="decision" value="approve" data-testid="approve">
+          Approve
+        </Button>
+      )}
       <Button type="submit" name="decision" value="decline" variant="outline">
-        Decline
+        {stale ? "Dismiss" : "Decline"}
       </Button>
     </form>
   );
 }
 
+/** A request with a plan is approved on its own page; one the model has moved past can only be dismissed. */
+function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdated: string | undefined }) {
+  if (item.kind !== "retry" || !approvalPlanEvidence(item.landing)) return <ApprovalButtons item={item} />;
+  const review = <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>{outdated ? "See what changed" : "Review before and after"}</a></Button>;
+  return (
+    <>
+      <CardDescription>{outdated ?? REVIEW_PAGE_WORDS}</CardDescription>
+      {outdated ? (
+        <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
+          <Button type="submit" name="decision" value="decline" size="sm" variant="outline">Dismiss</Button>
+          {review}
+        </form>
+      ) : review}
+    </>
+  );
+}
+
 export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[], hosted: readonly HostedApprovalCard[] = [], unavailable = false): string {
+  const outdated = new Map(waitingApprovalsOf(user.id).map((w) => [w.id, w.outdated]));
   return page(
     <>
       <PageTitle lede="Review a request and its exact scope before choosing what happens next.">Approvals</PageTitle>
@@ -1806,14 +1887,14 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
                       {approvalTitle(item)}
                     </a>{" "}
-                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
+                    <ApprovalBadge item={item} outdated={outdated.get(item.id) !== undefined} />
                   </CardTitle>
                   <CardDescription>
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
                   </CardDescription>
                 </CardHeader>
                 {item.outcome ? <CardDescription>{item.outcome}</CardDescription> : null}
-                {item.kind === "retry" && approvalPlanEvidence(item.landing) ? <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review before and after</a></Button> : <ApprovalButtons item={item} />}
+                <ApprovalListActions item={item} outdated={outdated.get(item.id)} />
               </Card>
             </li>
           ))}
@@ -1870,10 +1951,12 @@ function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; re
   );
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
+  const outdated = item.state === "waiting" && standing ? outdatedWords(standing) : undefined;
+  const saved = savedByNewer(item.landing);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
-  const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
+  const canReturn = !outdated && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
   const [baseId, copyId] = item.modelId.split("~");
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
@@ -1888,12 +1971,14 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-2xl">
-          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
+          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge item={item} outdated={outdated !== undefined} />
         </CardTitle>
         <CardDescription>
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
         </CardDescription>
       </CardHeader>
+      {outdated ? <Alert variant="destructive" role="status" data-testid={standing?.state === "conflict" ? "approval-conflict" : "approval-stale"}>{outdated}</Alert> : null}
+      {saved ? <Alert role="status" data-testid="approval-already-saved">{item.outcome}</Alert> : null}
       {read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
       {read.block ? <ConsequencesCard block={read.block} /> : null}
       {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
@@ -1903,17 +1988,12 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
         </Alert>
       ) : null}
-      {stale && standing?.state === "conflict" ? (
-        <Alert variant="destructive" role="status" data-testid="approval-conflict">
-          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
-        </Alert>
-      ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
-      {item.outcome ? (
+      {item.outcome && !saved ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}
         </CardDescription>
       ) : null}
-      <ApprovalButtons item={item} stale={stale} />
+      <ApprovalButtons item={item} stale={outdated !== undefined} />
       <CardFooter>
         <a href="/approvals">All approvals</a>
       </CardFooter>

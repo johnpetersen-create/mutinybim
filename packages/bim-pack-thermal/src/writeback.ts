@@ -22,7 +22,8 @@ import {
   type ThermalSolveResult,
   type ThermalSpaceLoadResult,
 } from "./solver/types";
-import { setAirflowBasis, setThermalPower, type SavedAirflowBasis } from "./load-record";
+import { savedLoadIsQuickEstimate, setAirflowBasis, setThermalPower, type SavedAirflowBasis } from "./load-record";
+import { isCalculatedRoomLoad, keptLoadReason, roomLoadToKeep, type KeptLoadKind } from "./saved-loads";
 
 /**
  * Deterministic `load_point` writeback for calculated thermal loads
@@ -58,6 +59,8 @@ export interface ThermalWritebackOptions {
   readonly service?: LoadService;
   /** Override the deterministic load_point id prefix (default `"lp:thermal:"`). */
   readonly idPrefix?: string;
+  /** Let a quick estimate replace EnergyPlus and typed loads. Default false: those rooms keep theirs and are listed in `skipped`. */
+  readonly replaceSavedLoads?: boolean;
 }
 
 /** Deterministic `load_point` id for a space's calculated thermal loads. */
@@ -65,34 +68,52 @@ export function thermalLoadPointId(spaceId: ElementId, idPrefix = "lp:thermal:")
   return asElementId(`${idPrefix}${spaceId}`);
 }
 
-/** A calculated gain (lighting, equipment, etc.) can share the room and service without being its design-day record. */
-export function isCalculatedRoomLoad(load: LoadPointElement): boolean {
-  return load.basis === "calc" && load.source?.kind === "calc" &&
-    (load.source.ref.startsWith("thermal:") || load.source.ref.startsWith("thermal-loads:"));
-}
+type ThermalTarget =
+  | { readonly id: ElementId; readonly existing?: LoadPointElement; readonly replaces?: KeptLoadKind }
+  /** `keptLoad`: the room keeps the load it has, because a quick estimate doesn't replace it. */
+  | { readonly reason: string; readonly keptLoad?: KeptLoadKind };
 
-type ThermalTarget = { readonly id: ElementId; readonly existing?: LoadPointElement } | { readonly reason: string };
+export interface ThermalLoadTargetOptions {
+  readonly idPrefix?: string;
+  /** Let a quick estimate replace EnergyPlus and typed loads. Default false: those rooms keep theirs. */
+  readonly replaceSavedLoads?: boolean;
+}
 
 /**
  * Match by calculation source and room, independent of the tool that wrote the
  * record. Never edit a different room just because its ID matches the template.
  * Reserve new IDs throughout a batch, including when a manual record owns one.
+ * `source` is what the caller will save: a quick estimate leaves a room's
+ * EnergyPlus or typed load alone unless `replaceSavedLoads` is set.
  */
-export function thermalLoadTargets(model: ModelState, idPrefix?: string): (spaceId: ElementId) => ThermalTarget {
-  const bySpace = new Map<ElementId, LoadPointElement | null>();
+export function thermalLoadTargets(model: ModelState, opts: ThermalLoadTargetOptions = {}): (spaceId: ElementId, source: LoadSource) => ThermalTarget {
+  const bySpace = new Map<ElementId, LoadPointElement[]>();
   for (const el of Object.values(model.elements)) {
-    if (el.kind !== "load_point" || el.anchor?.kind !== "space" || !isCalculatedRoomLoad(el)) continue;
-    bySpace.set(el.anchor.id, bySpace.has(el.anchor.id) ? null : el);
+    if (el.kind !== "load_point" || el.anchor?.kind !== "space") continue;
+    const loads = bySpace.get(el.anchor.id);
+    if (loads) loads.push(el);
+    else bySpace.set(el.anchor.id, [el]);
   }
   const reserved = new Set<ElementId>();
   const requested = new Set<ElementId>();
-  return (spaceId) => {
+  return (spaceId, source) => {
     if (requested.has(spaceId)) return { reason: `Room ${spaceId} appears more than once in this calculation.` };
     requested.add(spaceId);
-    const existing = bySpace.get(spaceId);
-    if (existing === null) return { reason: `Room ${spaceId} has multiple calculated thermal load records. Reconcile them before saving.` };
+    const loads = bySpace.get(spaceId) ?? [];
+    const calculated = loads.filter(isCalculatedRoomLoad);
+    if (calculated.length > 1) return { reason: `Room ${spaceId} has multiple calculated thermal load records. Reconcile them before saving.` };
+    const kept = savedLoadIsQuickEstimate({ basis: "calc", source }) ? roomLoadToKeep(loads) : null;
+    if (kept) {
+      const reason = keptLoadReason(model.elements, spaceId, kept);
+      const [only] = kept.loads;
+      if (!opts.replaceSavedLoads) return { reason, keptLoad: kept.kind };
+      if (kept.loads.length > 1 || !only) return { reason: `${reason} Combine them or remove them before you replace them with an estimate.`, keptLoad: kept.kind };
+      if (only.rates || only.count !== undefined) return { reason: `${reason} It is a rate, not a load. Remove it before you replace it with an estimate.`, keptLoad: kept.kind };
+      return { id: only.id, existing: only, replaces: kept.kind };
+    }
+    const [existing] = calculated;
     if (existing) return { id: existing.id, existing };
-    const base = thermalLoadPointId(spaceId, idPrefix);
+    const base = thermalLoadPointId(spaceId, opts.idPrefix);
     let id = base;
     for (let n = 2; model.elements[id] || reserved.has(id); n++) id = asElementId(`${base}:${n}`);
     reserved.add(id);
@@ -156,11 +177,13 @@ function buildSpaceNote(space: SolvedThermalSpaceLoadResult): string {
 export interface ThermalWritebackSkip {
   readonly spaceId: ElementId;
   readonly reason: string;
+  /** Set when the room keeps an EnergyPlus or typed load that a quick estimate would have replaced. */
+  readonly keptLoad?: KeptLoadKind;
 }
 
 export interface ThermalWritebackPlan {
   readonly commands: readonly Command[];
-  /** Spaces whose result was not written: room-only loads, or a value the solver did not report. */
+  /** Spaces whose result was not written: room-only loads, a value the solver did not report, or a saved load the room keeps. */
   readonly skipped: readonly ThermalWritebackSkip[];
 }
 
@@ -189,21 +212,24 @@ function isWritable(space: ThermalSpaceLoadResult): space is SolvedThermalSpaceL
   return thermalWritebackRefusal(space) === null;
 }
 
-function sameWritebackState(
-  existing: LoadPointElement,
-  nextValues: QuantityBag,
-  nextSource: LoadSource,
-  nextMark: string,
-  nextNote: string,
-  nextService: LoadService | undefined,
-): boolean {
+/** What a caller is about to save on a room's record. A field left out is one the edit doesn't set. */
+export interface RoomLoadEdit {
+  readonly values: QuantityBag;
+  readonly source: LoadSource;
+  readonly note: string;
+  readonly mark?: string;
+  readonly service?: LoadService | undefined;
+}
+
+/** True when a record already holds this load. An edit that changes nothing is refused, which would stop the rest of a save. */
+export function roomLoadIsSaved(existing: LoadPointElement, next: RoomLoadEdit): boolean {
   if (existing.basis !== "calc") return false;
-  if (existing.mark !== nextMark) return false;
-  if (existing.note !== nextNote) return false;
-  if (nextService !== undefined && existing.service !== nextService) return false;
-  if (existing.source?.kind !== nextSource.kind || existing.source?.ref !== nextSource.ref) return false;
+  if (next.mark !== undefined && existing.mark !== next.mark) return false;
+  if (existing.note !== next.note) return false;
+  if (next.service !== undefined && existing.service !== next.service) return false;
+  if (existing.source?.kind !== next.source.kind || existing.source.ref !== next.source.ref) return false;
   // An edit merges onto the saved values, so channels another tool left there are no difference.
-  return canonicalJson(mergeBags(existing.values, nextValues)) === canonicalJson(existing.values);
+  return canonicalJson(mergeBags(existing.values, next.values)) === canonicalJson(existing.values);
 }
 
 /**
@@ -222,7 +248,7 @@ export function planThermalLoadWriteback(
 ): ThermalWritebackPlan {
   if (result.status !== "succeeded" || result.spaces.length === 0) return { commands: [], skipped: [] };
 
-  const targetFor = thermalLoadTargets(model, opts.idPrefix);
+  const targetFor = thermalLoadTargets(model, opts);
   const service: LoadService | undefined =
     opts.service !== undefined ? opts.service : isKnownLoadService("heat_gain") ? "heat_gain" : undefined;
   const source = buildThermalSource(result);
@@ -252,9 +278,9 @@ export function planThermalLoadWriteback(
       continue;
     }
 
-    const target = targetFor(space.spaceId);
+    const target = targetFor(space.spaceId, source);
     if ("reason" in target) {
-      skipped.push({ spaceId: space.spaceId, reason: target.reason });
+      skipped.push({ spaceId: space.spaceId, ...target });
       continue;
     }
     const { id: loadId, existing } = target;
@@ -263,7 +289,7 @@ export function planThermalLoadWriteback(
     const note = buildSpaceNote(space);
 
     if (existing?.kind === "load_point") {
-      if (sameWritebackState(existing, values, source, mark, note, service)) continue;
+      if (roomLoadIsSaved(existing, { values, source, mark, note, service })) continue;
       edits.push({
         type: "edit_load_point",
         loadId,
@@ -273,6 +299,7 @@ export function planThermalLoadWriteback(
         mark,
         note,
         ...(service !== undefined ? { service } : {}),
+        ...(target.replaces ? { replaceSavedLoads: true } : {}),
       });
     } else if (!existing) {
       toCreate.push({

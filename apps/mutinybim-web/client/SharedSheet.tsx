@@ -29,7 +29,8 @@ function Marks({ marks }: { marks: readonly Mark[] }) {
 
 type Sketch = { shape: Mark['shape']; add: (mark: Mark) => void; start?: Point; setStart: (p?: Point) => void }
 function Drawing({ detail: { sheet, markups }, title, proposed, sketch }: Sheet & { proposed?: readonly Mark[]; sketch?: Sketch }) {
-  const [cursor, setCursor] = useState<Point>({ x: Math.round(sheet.width / 2), y: Math.round(sheet.height / 2) })
+  // A half-placed point can outlive this drawing, so take up from there.
+  const [cursor, setCursor] = useState<Point>(sketch?.start ?? { x: Math.round(sheet.width / 2), y: Math.round(sheet.height / 2) })
   const [hint, setHint] = useState('')
   function point(p: Point) {
     if (!sketch) return
@@ -91,24 +92,37 @@ function Drawing({ detail: { sheet, markups }, title, proposed, sketch }: Sheet 
   )
 }
 
-type SheetActions = { invalidate: () => void; onSubmissionPending?: (pending: boolean) => void }
-export function SharedSheet({ detail, title, access, ...actions }: Sheet & SheetActions & { access?: AlternativeAccess }) {
-  if (!access) return <Drawing detail={detail} title={title} />
-  return <AlternativeSheet detail={detail} title={title} access={access} {...actions} />
+interface AlternativeProps {
+  readonly detail?: ReviewDetail
+  readonly access?: AlternativeAccess
+  readonly invalidate: () => void
+  readonly onSubmissionPending?: (pending: boolean) => void
 }
 
-function AlternativeSheet({ detail, title, access, invalidate, onSubmissionPending }: Sheet & SheetActions & { access: AlternativeAccess }) {
+/** Keep an unfinished response in the owning review dialog, in memory only, while
+ * the person compares in the model and the sheet itself is off the screen. */
+export function useAlternative({ detail, access, invalidate, onSubmissionPending }: AlternativeProps) {
   const [stage, setStage] = useState<Stage>({ mode: 'checking' })
   const [start, setStart] = useState<Point>()
   const [shape, setShape] = useState<Mark['shape']>('line')
   const [busy, setBusy] = useState(false)
-  const running = useRef(false)
-  const { detailKey, revision } = detail
-  const { version, signal } = access
+  const running = useRef<AlternativeAccess>(undefined)
+  // Each authorized read of a sheet gets its own access, and none is left once
+  // the review closes. Drop everything kept as soon as it is not the same one.
+  const [current, setCurrent] = useState(access)
+  if (current !== access) {
+    setCurrent(access)
+    setStage({ mode: 'checking' })
+    setStart(undefined)
+    setShape('line')
+    setBusy(false)
+  }
   const send = useCallback(async (input: ReviewAlternativeRequest, recovery?: ReviewProposal) => {
-    if (signal.aborted || running.current) return
-    running.current = true
+    if (!detail || !access || access.signal.aborted || running.current === access) return
+    const { signal } = access
+    running.current = access
     setBusy(true)
+    if (input.method === 'read' && !recovery) setStage({ mode: 'checking' })
     if (input.method === 'submit') onSubmissionPending?.(true)
     // A healthy watch says nothing about the separate response POST. Retire
     // only this attempt on timeout so the user can read the durable result.
@@ -127,7 +141,7 @@ function AlternativeSheet({ detail, title, access, invalidate, onSubmissionPendi
       if (attempt.signal.aborted) return
       cancel()
       signal.removeEventListener('abort', cancel)
-      running.current = false
+      running.current = undefined
       setBusy(false)
       failed()
     }, 15_000)
@@ -163,15 +177,30 @@ function AlternativeSheet({ detail, title, access, invalidate, onSubmissionPendi
       clearTimeout(deadline)
       signal.removeEventListener('abort', cancel)
       if (!attempt.signal.aborted) {
-        running.current = false
+        running.current = undefined
         setBusy(false)
       }
     }
-  }, [access, detail.sheet, invalidate, onSubmissionPending, signal])
+  }, [access, detail, invalidate, onSubmissionPending])
 
+  return access && { access, stage, setStage, start, setStart, shape, setShape, busy, send }
+}
+type Alternative = NonNullable<ReturnType<typeof useAlternative>>
+
+export function SharedSheet({ alternative, ...sheet }: Sheet & { alternative?: Alternative }) {
+  return alternative ? <AlternativeSheet {...sheet} alternative={alternative} /> : <Drawing {...sheet} />
+}
+
+function AlternativeSheet({ detail, title, alternative }: Sheet & { alternative: Alternative }) {
+  const { access, stage, setStage, start, setStart, shape, setShape, busy, send } = alternative
+  const { detailKey, revision } = detail
+  const { version } = access
+  // Coming back from the model picks up where the person left off. With nothing
+  // to keep, check again for an alternative saved since.
+  const [resuming] = useState(busy || ['editing', 'preview', 'uncertain', 'submitted'].includes(stage.mode))
   useEffect(() => {
-    void send({ detailKey, revision, version, method: 'read' })
-  }, [send, detailKey, revision, version])
+    if (!resuming) void send({ detailKey, revision, version, method: 'read' })
+  }, [resuming, send, detailKey, revision, version])
 
   const draft = stage.mode === 'editing' ? stage.proposal : undefined
   function edit(proposal: ReviewProposal) {

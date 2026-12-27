@@ -1,4 +1,4 @@
-import { applyChangeset, type Changeset, type Command, type CommandError, type CommandRequest, type ModelState } from "@permitzip/bim-kernel";
+import { applyChangeset, readModelSnapshot, type Changeset, type Command, type CommandError, type CommandRequest, type ModelState } from "@permitzip/bim-kernel";
 import type { ScheduleChannel } from "../client";
 import type { CommitOutcome } from "../store";
 import type { ScheduleClientPort } from "./connection";
@@ -87,7 +87,7 @@ export function startScheduleWorker(scope: WorkerScope, evaluator: ScheduleEvalu
     const msg = event.data;
     switch (msg.type) {
       case "load": {
-        const parsed: ModelState = JSON.parse(msg.model);
+        const parsed = readModelSnapshot(msg.model, "schedule worker model");
         model = parsed;
         runner = new LocalScheduleRunner(evaluator, parsed, (out) => scope.postMessage(out));
         for (const q of queued.splice(0)) void runner.handle(q).catch((err) => console.error("[bim-sync] schedule worker request failed", err));

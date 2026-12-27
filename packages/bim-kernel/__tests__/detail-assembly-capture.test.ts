@@ -86,6 +86,15 @@ describe("captureDetailAssembly", () => {
     expect((note?.note?.leader ? 1 : 0) + (note?.note?.leaders?.length ?? 0)).toBe(2);
   });
 
+  it("keeps a tone-only style when saving and placing a reusable detail", () => {
+    const drawn = run(placed({ x: 0, y: 0 }), { type: "update_drawing_item", itemId: "d-wire", lineStyle: { tone: "halftone" } });
+    const cap = captureDetailAssembly(drawn, "v1", { ...OPTS, itemIds: ["d-wire"] });
+    if (!cap.ok) throw new Error(cap.message);
+    expect(detailAssemblyDefProblems(cap.definition)).toEqual([]);
+    const commands = detailAssemblyCommands(cap.definition, { ownerId: "v1", idPrefix: "copy" });
+    expect(commands).toMatchObject([{ type: "add_drawing_item", lineStyle: { tone: "halftone" } }]);
+  });
+
   it("keeps a parametric component's option values", () => {
     const def: DetailAssemblyDef = { ...SOURCE, id: "t.opt", items: [{ id: "c", kind: "component", at: { x: 0, y: 0 }, component: { symbolId: "concrete_anchor", widthMm: 40, heightMm: 100, options: { note: "KEEP" } } }] };
     const cmds = detailAssemblyCommands(def, { ownerId: "v1", idPrefix: "o" });

@@ -1,4 +1,5 @@
-import { tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { parseHexColor, tiltedZ, type ClassSolidPart, type MaterialDef, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { transparencyFromOpacity } from "./material-opacity";
 import { $, bool, en, int, list, real, realExact, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -29,6 +30,8 @@ export interface Block {
   readonly z1: number;
   readonly tilt0?: Tilt;
   readonly tilt1?: Tilt;
+  /** Holes right through a block whose bottom and top slope alike. */
+  readonly holes?: readonly (readonly Vec2[])[];
 }
 
 const EPS = 1e-9;
@@ -284,11 +287,13 @@ export class GeometryWriter {
     return solids.length ? this.shape(...solids) : null;
   }
 
-  /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+  /** Registered rectangular frame and glass parts in the opening's local coordinates. `glassLook`: the glass's own material, when one is named. */
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number, glassLook: MaterialDef | null = null): StepRef | null {
     if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
-    const c = Math.cos(a), s = Math.sin(a);
+    // Along an axis exactly, a half turn's 1e-16 would put noise in every size.
+    const square = (v: number) => (Math.abs(v - Math.round(v)) < 1e-12 ? Math.round(v) : v);
+    const c = square(Math.cos(a)), s = square(Math.sin(a));
     const boxes = [];
     for (const { shape, look } of parts) {
       if (shape.form !== "prism" || shape.outline.length !== 4) return null;
@@ -309,7 +314,10 @@ export class GeometryWriter {
       const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
       return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
     };
-    const glass = glazed ? style([0.55, 0.8, 0.92], 0.72) : null;
+    const named = glassLook && parseHexColor(glassLook.color);
+    const glass = !glazed ? null
+      : glassLook && typeof named === "number" ? style([16, 8, 0].map((shift) => ((named >> shift) & 0xff) / 255), transparencyFromOpacity(glassLook.opacity ?? 1))
+        : style([0.55, 0.8, 0.92], 0.72);
     const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
     const items: StepRef[] = [];
     for (const box of boxes) {
@@ -438,7 +446,7 @@ export class GeometryWriter {
    * Several upright blocks as one body (a roof left in pieces round its openings, a stair's steps), each an extrusion.
    * A level block is its outline pushed up. A block whose bottom and top slope alike (a pitched roof) is its sloped
    * bottom face pushed straight up, so its sides stay upright. A block with fewer than three corners or no height is
-   * left out. Null when none is left.
+   * left out. Null when none is left. A block's holes run through it, as holes in its profile.
    *
    * When a block's bottom and top slope differently (a grading surface's triangle over its flat base), no extrusion
    * is that shape: the body is then a Tessellation instead, each block a closed triangulated face set of its bottom
@@ -460,7 +468,7 @@ export class GeometryWriter {
       const base = tiltedZ(b.z0, b.tilt0, first);
       const depth = tiltedZ(b.z1, b.tilt1, first) - base;
       if (!(depth > EPS)) continue;
-      const solid = this.uprightPrism(ring, first, base, depth, rise);
+      const solid = this.uprightPrism(ring, first, base, depth, rise, b.holes);
       if (solid) solids.push(solid);
     }
     return solids.length > 0 ? this.shape(...solids) : null;

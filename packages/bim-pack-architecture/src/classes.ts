@@ -9,6 +9,13 @@ import type { PackClass } from "@permitzip/bim-pack/runtime";
  * it off the element still classifies, draws and bounds.
  */
 
+/**
+ * The class of a roof's trim or accessory drawn as a part: a rake, flashing, eave closure, gutter, downspout, skylight or
+ * hatch with a shape of its own. A part takes it explicitly (`set_element_class`); nothing is recognised by guessing. It
+ * is not `arch.roof` or `arch.sweep`, whose schedules, areas and IFC entities read a roof's outline or a sweep's path.
+ */
+export const ROOF_PART_CLASS_ID = "arch.roof_part";
+
 export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
   { id: "arch.wall", label: "Walls", discipline: "architecture", ifc: { entity: "IfcWall", typeEntity: "IfcWallType" }, recognize: { elementKinds: ["wall"] } },
   // A prism is a floor by default. Explicit arch.slab and its subclasses
@@ -45,6 +52,14 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
     ifc: { entity: "IfcCovering", predefinedType: "MOLDING", exportOnly: true },
     recognize: { elementKinds: ["architecture.sweep"] },
     description: "A profile swept along a path: cornices, band courses, sills, drips and ridge caps.",
+  },
+  // A child of the generic model, export only, so an imported plate stays the entity it came in as.
+  {
+    id: ROOF_PART_CLASS_ID, label: "Roof trim and accessories", discipline: "architecture", parent: "gen.generic_model",
+    ifc: { entity: "IfcBuildingElementProxy", typeEntity: "IfcBuildingElementProxyType", exportOnly: true },
+    recognize: { elementKinds: ["part"], where: [{ path: "classId", op: "equals", value: ROOF_PART_CLASS_ID }] },
+    hiddenAboveCut: "every_plan",
+    description: "Roof trim or an accessory drawn as a part: a rake, flashing, eave closure, gutter, downspout, skylight or hatch. As with the roof, a plan cut below it leaves it out.",
   },
   { id: "arch.railing", label: "Railings", discipline: "architecture", ifc: { entity: "IfcRailing", predefinedType: "GUARDRAIL", typeEntity: "IfcRailingType", requiresPredefinedType: true, othersUnclassed: true }, recognize: { elementKinds: ["architecture.railing"] }, description: "Guardrails and handrails along balconies, mezzanines, stairwell openings, and ramps (glass, picket, cable, horizontal bar, or solid)." },
 ];

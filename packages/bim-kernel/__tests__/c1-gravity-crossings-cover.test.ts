@@ -7,6 +7,7 @@
  * - Surface cover-depth & trench-depth evaluation along sloped / vertically-offset segments
  * - Cross-service boundary handoffs & quantity propagation
  */
+import { runInNewContext } from "node:vm";
 import { performance } from "node:perf_hooks";
 import { asElementId, surfaceProfileAlong, type BimElement, type Level, type MepSystem, type PartInstance, type RunSegment, type ServiceLink } from "../src";
 import {
@@ -558,6 +559,32 @@ describe("cover read along a surface's own faces", () => {
 });
 
 describe("cross-service boundary handoffs and quantity transfer", () => {
+  it("keeps quantity names as data through extraction, remapping and aggregation", () => {
+    const source = (key: string) => makePart(key, 0, 0, {
+      [HANDOFF_SYSTEM_KEY]: "upstream",
+      [HANDOFF_TARGET_ID_KEY]: "sink",
+      [`${HANDOFF_QUANTITY_PREFIX}__proto__`]: 5,
+      [`${HANDOFF_QUANTITY_PREFIX}flow`]: 7,
+    });
+    const sink = makePart("sink", 100, 0, { [HANDOFF_SYSTEM_KEY]: "downstream" });
+    const handoffs = resolveServiceHandoffs({ get: source("get"), b: source("b"), sink });
+    const record = {
+      get: { flow: 11, constructor: 2, toString: 4, ["__proto__"]: 6 },
+      b: { flow: NaN, constructor: 3, toString: 2 },
+    };
+    const entries = Object.entries(record);
+    const foreign: ReadonlyMap<string, Readonly<Record<string, number>>> = runInNewContext("new Map(entries)", { entries });
+    for (const input of [record, new Map(entries), foreign]) {
+      const result = transferQuantitiesAcrossHandoffs(handoffs, input).get("sink");
+      expect(result).toEqual({ flow: 18, constructor: 5, toString: 6, ["__proto__"]: 11 });
+      const mapped = transferQuantitiesAcrossHandoffs(handoffs, input, {
+        mapQuantities: (_h, q) => ({ ["__proto__"]: q["flow"] ?? 0, get: q["__proto__"] ?? 0 }),
+      });
+      expect(mapped.get("sink")).toEqual({ ["__proto__"]: 18, get: 11 });
+    }
+    expect(record.get.flow).toBe(11);
+  });
+
   it("resolves service_link and values['handoff.target_id'] handoffs across distinct systems and transfers totals", () => {
     const sysBldg = makeSystem("sys-bldg", "test.building_drain", "Building Drain");
     const sysSite = makeSystem("sys-site", "test.site_collector", "Site Collector");
@@ -652,6 +679,11 @@ describe("cross-service boundary handoffs and quantity transfer", () => {
       peak_gpm: 60,
       flow_gpm: 120,
     });
+
+    // A readonly map supplied by another realm has a different Map constructor.
+    const otherRealm: typeof upstreamTotals = runInNewContext("new Map(entries)", { entries: [...upstreamTotals] });
+    expect(transferQuantitiesAcrossHandoffs(handoffs, otherRealm)).toEqual(transferred);
+    expect(transferQuantitiesAcrossHandoffs(handoffs, { ...Object.fromEntries(upstreamTotals), get: {} })).toEqual(transferred);
 
     // Optional mapQuantities converts gpm -> cfs cleanly across the boundary.
     const GPM_PER_CFS = 448.831;

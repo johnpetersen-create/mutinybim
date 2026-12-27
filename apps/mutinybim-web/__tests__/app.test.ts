@@ -310,6 +310,71 @@ test("hosted reviews bind the signed-in session, model and live revision across 
   expect((await reviewsFor(modelId, owner, ownerId)).status).toBe(401);
 }, 60_000);
 
+test("someone who can only view is refused every change to a branch, and their page is told what it may ask for", async () => {
+  await start({}, undefined, { editor: true });
+  const [ownerEmail, viewerEmail] = ["branch-owner@example.test", "branch-viewer@example.test"];
+  const cookies = [await signUp(ownerEmail, "Branch owner"), await signUp(viewerEmail, "Branch viewer")] as const;
+  const modelId = await makeModel(cookies[0], "Branch rights");
+  await shareByInvitation(base, dataDir, { owner: cookies[0], recipient: cookies[1], modelId, email: viewerEmail, role: "view" });
+  const users = [await app!.db.userByEmail(ownerEmail), await app!.db.userByEmail(viewerEmail)] as const;
+  const open: AgentSession[] = [];
+  const connect = async (who: 0 | 1, on: string) => {
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId: on,
+      actor: { id: users[who]!.id, kind: "human", name: users[who]!.display_name }, timeoutMs: 4000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie: cookies[who] } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => handles.onMessage(data.toString()));
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    open.push(session);
+    return session;
+  };
+  const pageFor = async (who: 0 | 1, branch = "") => {
+    const page = await (await fetch(`${base}/m/${modelId}${branch && `?branch=${branch}`}`, { headers: { cookie: cookies[who] } })).text();
+    return JSON.parse(page.match(/id="mutinybim-page">(.*?)<\/script>/)![1]!) as { access: string; mergeReviews: boolean };
+  };
+  try {
+    const owner = await connect(0, modelId);
+    const made = [];
+    for (const name of ["Roof", "Garden"]) {
+      const answer = await owner.request({ type: "branch_create", name });
+      if (answer.type !== "branch_saved") throw new Error(JSON.stringify(answer));
+      made.push(answer.branch);
+    }
+    const [roof, garden] = made as [typeof made[0], typeof made[0]];
+    const before = JSON.stringify(await owner.request({ type: "branch_list" }));
+    const heads = () => Promise.all([modelId, roof.modelId, garden.modelId].map(async (id) => (await connect(0, id)).revision()));
+    const revisions = await heads();
+    for (const on of [modelId, roof.modelId]) {
+      const viewer = await connect(1, on);
+      const merge = { type: "branch_merge_into", source: garden.branchId, target: roof.branchId } as const;
+      for (const ask of [
+        { type: "branch_create", name: "Mine" }, { type: "branch_create", name: "Mine", from: garden.branchId },
+        { type: "branch_close", branchId: roof.branchId }, { type: "branch_close", branchId: garden.branchId },
+        { type: "branch_rebase" }, { type: "branch_rebase", onto: "main" },
+        merge, { ...merge, preview: true }, { ...merge, closeSource: true },
+      ] as const) expect([on === modelId ? "Main" : "branch", ask, (await viewer.request(ask)).type]).toEqual([on === modelId ? "Main" : "branch", ask, "request_refused"]);
+    }
+    const list = JSON.parse(JSON.stringify(await owner.request({ type: "branch_list" }))) as { branches: unknown };
+    expect(list.branches).toEqual((JSON.parse(before) as { branches: unknown }).branches);
+    expect(await heads()).toEqual(revisions);
+
+    // Merge reviews go by access to the model, also on a copy of their own that they may edit.
+    const own = await (await connect(1, modelId)).lineageRequest({ type: "lineage_create", name: "Sketch", role: "private_option" });
+    if (own.type !== "lineage_saved") throw new Error(JSON.stringify(own));
+    expect(await pageFor(1)).toMatchObject({ access: "view", mergeReviews: false });
+    expect(await pageFor(1, own.lineage.id)).toMatchObject({ access: "edit", mergeReviews: false });
+    expect(await pageFor(0)).toMatchObject({ access: "owner", mergeReviews: true });
+  } finally {
+    for (const session of open) session.close();
+  }
+}, 60_000);
+
 test("hosted private options are editable by the creator without granting upward or wider access", async () => {
   await start();
   const designEmail = "base-owner@example.test";
@@ -628,6 +693,19 @@ test("only the verified author can release reviewed determination wording, with 
     })).toMatchObject({ status: "committed" });
     expect(await ownConn.edit(active, { idempotencyKey: "first-verified-note" })).toMatchObject({ status: "saved" });
     expect(await otherConn.edit(foreign, { idempotencyKey: "other-verified-note" })).toMatchObject({ status: "saved" });
+    // The editor can update public text but cannot replace the withheld project-team or firm notes.
+    const change = { type: "set_record_notes", recordId: old.determinationId } as const;
+    const privateNote = { partyId: "firm:gc", text: "Owner's cost review" };
+    expect(await ownConn.edit({ ...change, privateNote }, { idempotencyKey: "owner-firm-note" })).toMatchObject({ status: "saved" });
+    expect(await otherConn.edit({ ...change, publicNote: "Updated public summary" }, { idempotencyKey: "edit-public-note" })).toMatchObject({ status: "saved" });
+    expect(await otherConn.edit({ ...change, privateNote: { partyId: "internal", text: "Replacement" } }, { idempotencyKey: "blind-team-note" }))
+      .toMatchObject({ status: "refused", code: "forbidden" });
+    expect(await otherConn.edit({ ...change, privateNote: { partyId: privateNote.partyId, text: null } }, { idempotencyKey: "blind-firm-clear" }))
+      .toMatchObject({ status: "refused", code: "forbidden" });
+    expect((await main.sequencer.head()).elements[old.determinationId]).toMatchObject({
+      determination: { publicNote: "Updated public summary", privateNote: old.privateNote, privateNotes: [privateNote] },
+    });
+    expect(wire.editor.join("\n")).not.toContain(privateNote.text);
     const kept = await main.sequencer.changesSince(0);
     expect(kept.find((c) => c.idempotencyKey === "note-predates-authorship")?.privateNoteOrigin).toBeUndefined();
     expect(kept.find((c) => c.idempotencyKey === "first-verified-note")?.privateNoteOrigin).toMatchObject({ accountId: author.id, ids: [active.determinationId] });

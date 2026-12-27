@@ -1,4 +1,5 @@
-import type { BimElement, Changeset } from "@permitzip/bim-kernel";
+import { asRevision, type BimElement, type Changeset } from "@permitzip/bim-kernel";
+import { z } from "zod";
 
 /**
  * A changeset stored as patches (MIGRATION-PLAN §6, "Model server
@@ -38,7 +39,8 @@ export interface ChangesetPatch {
 
 function toJson(value: unknown): Json {
   // JSON boundary: our own plain data, round-tripped exactly as the database stores it.
-  return JSON.parse(JSON.stringify(value));
+  const parse: (text: string) => Json = JSON.parse;
+  return parse(JSON.stringify(value));
 }
 
 function isObject(value: Json): value is { [key: string]: Json } {
@@ -128,6 +130,22 @@ export function changesetPatch(cs: Changeset, before: (id: string) => BimElement
   };
 }
 
+// Check the stored envelope without rewriting older commands or dropping newer fields.
+const record = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
+const changesetEnvelope: z.ZodType<Changeset> = z.looseObject({
+  revision: z.number().int().nonnegative().transform(asRevision),
+  baseRevision: z.number().int().nonnegative(),
+  idempotencyKey: z.string(),
+  actor: z.custom<Changeset["actor"]>(record),
+  command: z.custom<Changeset["command"]>(record),
+  elements: z.custom<Changeset["elements"]>(Array.isArray),
+  readSet: z.custom<Changeset["readSet"]>(record),
+  authored: z.custom<Changeset["authored"]>(Array.isArray),
+  intents: z.custom<Changeset["intents"]>(Array.isArray),
+  rebased: z.boolean(),
+  committedAt: z.string(),
+});
+
 /** Rebuild the full changeset from its patch and the records before it. Throws when a base record is missing or at another version. */
 export function replayChangesetPatch(patch: ChangesetPatch, before: (id: string) => BimElement | undefined): Changeset {
   if (patch.v !== CHANGESET_PATCH_VERSION) throw new Error(`[changeset-patch] unknown patch version ${String(patch.v)}`);
@@ -154,7 +172,12 @@ export function replayChangesetPatch(patch: ChangesetPatch, before: (id: string)
     }
   }
   // JSON boundary: the changeset this server stored, rebuilt field for field.
-  return JSON.parse(JSON.stringify({ ...patch.rest, elements, ...(undoRecords ? { before: undoRecords } : {}) }));
+  const result = changesetEnvelope.safeParse(toJson({ ...patch.rest, elements, ...(undoRecords ? { before: undoRecords } : {}) }));
+  if (!result.success) {
+    const field = result.error.issues[0]?.path[0] ?? "body";
+    throw new Error(`[changeset-patch] invalid changeset fields. Check ${String(field)}.`);
+  }
+  return result.data;
 }
 
 /** Bytes of a value as the database receives it (JSON text). */

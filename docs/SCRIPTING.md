@@ -109,7 +109,7 @@ readable.
 ### Read the Structural Code of Record
 
 The model's active `code_of_record.*` determinations hold each adopted code
-edition. Structural keeps IBC, ASCE 7, AISC 360 and ACI 318 in separate slots.
+edition. Structural keeps IBC, ASCE 7, AISC 360, ACI 318 and NDS in separate slots.
 Declare `reads: { kinds: ["determination"] }`, then inspect the relevant
 `code_of_record.structural...` key and its `source_reference` input. Do not
 fill an unresolved slot with a default. See
@@ -434,6 +434,18 @@ b.clearance({
 });
 ctx.parts.define("cabinet", b.build());
 ```
+
+A zone starts at the part's body. When the part models what it hangs on,
+select each wire, rod or bracket and check **Only holds the part up**. In a
+script, give that solid `support: true`. Zones then start at the rest of the
+part, and sections draw them there. Supports still draw and still clash.
+
+```ts
+b.cylinder({ diameter: units.in(0.25), length: { param: "wire" } }, { base: units.in(3), support: true });
+```
+
+`npm run example -- hung-panel-clearance` hangs a panel 10 ft under two purlins
+and checks the 6 in. above it.
 
 Imported bodies store a content reference. A local OBJ, GLB or glTF supplies
 geometry for the current tab. Keep the original file for reopening on a

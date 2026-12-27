@@ -1,7 +1,7 @@
 import { isFaceConnection } from "./topology";
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
-import { add3, dot3, len3, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
+import { add3, dot3, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
 import { straightPiece, transitionSeat, type TransitionFlat } from "./fittings/geometry";
 import { bentFlex } from "./flex";
@@ -980,17 +980,4 @@ export function settledShiftWords(reader: TrackedReader, working: Readonly<Recor
     const how = shift.flat ? `keeps its ${shift.flat} side flat` : "has both ends on one centreline";
     return [`The ${runLabel(working, f)} ${how}: its ${sizeLabel(far.size)} end and what is connected beyond it moved ${lengthText(len3(shift.delta), units)} ${moveWords(shift.delta)}`];
   });
-}
-
-export function linkAt(el: BimElement, port: string): PortRef | undefined {
-  switch (el.kind) {
-    case "run_segment":
-      return port === "start" ? el.links.start : port === "end" ? el.links.end : undefined;
-    case "run_fitting":
-      return el.ports.find((p) => p.id === port)?.link;
-    case "part":
-      return el.links?.[port];
-    default:
-      return undefined;
-  }
 }

@@ -25,6 +25,7 @@ import {
   isPlumbLeg,
   isVertical,
   len3,
+  linkAt,
   linksOf,
   p3,
   partConnector,
@@ -38,7 +39,7 @@ import {
 import { RISER_DEFAULT_WIDTH_AXIS, elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth, transitionShape, transitionShiftVector, widthAxisFor } from "./fittings/geometry";
 import { domainHasFamilies, fittingFamilies, fittingFamily, resolveFitting, slotFor, systemDefault, type FittingFamily } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
-import { RunPropagator, linkAt, settleTransitionShifts, settledShiftWords } from "./propagate";
+import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchFitMessage, branchFitsTrunk, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";
@@ -64,7 +65,7 @@ import { withOppositeBranch } from "./hosted-double-commands";
 import { chooseFitting } from "./follow-core";
 import { activePackSet } from "../packs/scope";
 import { branchLabelOnFace, FITTING_FAMILY_POINT, packFittingFamilyRow, type FittingFamilyRow } from "../registry/fitting-family-point";
-import { anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor, joinedFramesDeg } from "./route-angles";
+import { arbitraryPipeHeadings, anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor, joinedFramesDeg } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
@@ -122,7 +123,7 @@ export const routingCommandSchemas = [
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() })).optional(),
-    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe and every run that isn't pipe. */
+    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe, a pumped run and every run that isn't pipe. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A system graded only when given a slope needs `slopeInPerFt` with it. */
     flow: z.enum(["with_points", "against_points"]).optional(),
@@ -601,7 +602,16 @@ interface LegIssue {
   readonly message: string;
 }
 
-function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, joinedDeg: readonly number[] = []): LegIssue | null {
+/** Keep the advised minimum rounded up. If the measured leg would print the same, show more precision. */
+function shortLegLengths(actualMm: number, minimumMm: number, units: UnitSystem) {
+  const minimum = lengthText(minimumMm, units, { round: "up" });
+  const measured = lengthText(actualMm, units);
+  if (measured !== minimum) return { actual: measured, minimum };
+  const fine = fineLengthText(actualMm, units);
+  return { actual: fine === fineLengthText(minimumMm, units) ? `just under ${minimum}` : fine, minimum };
+}
+
+function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, joinedDeg: readonly number[] = [], arbitraryHeading = false): LegIssue | null {
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= (Math.hypot(v.x, v.y) * MAX_PITCH_IN_PER_FT) / 12 + 0.01);
@@ -612,12 +622,15 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Check the heights of the endpoints and any intermediate points`);
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
-  if (!plumb) {
+  if (!plumb && !arbitraryHeading) {
     const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles, workFrameDeg, units, minStraight, joinedDeg);
     if (planWhy) return geometry(planWhy);
   }
   const length = len3(v);
-  if (length < minStraight - 1e-3) return { code: "min_straight_length", message: `Leg ${i + 1} would be ${lengthText(length, units)}; the shortest straight piece is ${lengthText(minStraight, units, { round: "up" })}` };
+  if (length < minStraight - 1e-3) {
+    const { actual, minimum } = shortLegLengths(length, minStraight, units);
+    return { code: "min_straight_length", message: `Leg ${i + 1} would be ${actual}; the shortest straight piece is ${minimum}` };
+  }
   return null;
 }
 
@@ -694,7 +707,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   };
   start = onShiftedCentre(start, cmd.points[0], cmd.elevationMm);
   end = onShiftedCentre(end, cmd.points[cmd.points.length - 1], lastHeight);
-  let nodes = routeNodes(b, start, end, turnDepth, riseSlopes, given.elevationMm !== undefined);
+  const freeHeading = arbitraryPipeHeadings(cmd.domain, system.systemKind);
+  // Two fixed ports determine the pitch and bearing of a straight reach.
+  let nodes = freeHeading && start && end && cmd.from?.kind === "part" && cmd.to?.kind === "part" && cmd.points.length === 0
+    ? [start.position, end.position]
+    : routeNodes(b, start, end, turnDepth, riseSlopes, given.elevationMm !== undefined);
   if (nodes.length < 2) refuse("invalid_value", "A route needs at least two points far enough apart");
   if (profile && (b.otherLevels.size > 0 || nodes.some((point) => Math.abs(point.z - (nodes[0]?.z ?? point.z)) > 0.001))) {
     refuse("unsupported_geometry", "A profile path stays level. Use separate level runs instead of a riser or slope");
@@ -711,8 +728,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const rule = pipe ? gradeRule(system.systemKind) : "as_drawn";
   const onRequest = rule === "when_given";
   const asked = cmd.slopeInPerFt !== undefined || cmd.flow !== undefined;
-  // Pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope. (A pack's kind the kernel doesn't size is left to its pack.)
-  if (asked && !pumped && rule === "as_drawn") {
+  // A pumped run, pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope.
+  if (asked && pumped && rule !== "as_drawn") {
+    refuse("invalid_value", `${system.name} is pumped here, so it runs as drawn: slope and flow grade pipe that drains by gravity. Leave them out, or route it as not pumped`);
+  }
+  if (asked && rule === "as_drawn") {
     refuse("invalid_value", `${system.name} is ${pipe ? "pressure pipe" : domainWord(cmd.domain)}, which runs as drawn: slope and flow grade gravity pipe. Leave them out, or give each point the height you want`);
   }
   if (onRequest && cmd.flow !== undefined && cmd.slopeInPerFt === undefined) {
@@ -772,7 +792,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (!from || !to) continue;
     const v = sub3(to, from);
     // Small pipe may be shorter than the model's setting (`shortestStraightMm`); its fittings' take-outs are checked once they are chosen.
-    const issue = legIssue(i, v, shortestStraightMm(model.settings, cmd.size), pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg, joinedDeg);
+    const issue = legIssue(i, v, shortestStraightMm(model.settings, cmd.size), pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg, joinedDeg, freeHeading);
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
@@ -1420,6 +1440,7 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   }
   const what = words.length === 2 && words[0] === words[1] ? `two ${words[0]}s` : words.join(" and ");
   const need = piece.cutStart + piece.cutEnd;
+  const { actual, minimum } = shortLegLengths(need + piece.lengthMm, need, units);
   const used = names.length > 0 ? ` (${names.join(" and ")})` : "";
   const swap = shorter?.(elements, seg);
   const lastResort = swap?.find((o) => o.lastResort)?.lastResort?.trim().replace(/[.\s]+$/, "");
@@ -1427,7 +1448,7 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   const hint = swap && swap.length > 0
     ? `: ${routeFittingsWords(swap)} (${swap.map((o) => familyWords(o.family) ?? o.family).join(" and ")}) ${swap.length > 1 ? "leave" : "leaves"} room${lastResort ? `, but only as a last resort: ${lastResort}` : ""}`
     : "";
-  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}${used}. Move the point or pick a shorter fitting${hint}.`;
+  return `Leg ${i + 1} is ${actual} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${minimum}${used}. Move the point or pick a shorter fitting${hint}.`;
 }
 
 /** Null when a segment's straight piece is long enough for the fittings at its ends; else the reason, starting with a verb. */
@@ -1435,7 +1456,8 @@ export function roomForFittings(elements: Readonly<Record<string, BimElement>>, 
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
   const need = piece.cutStart + piece.cutEnd;
-  return `is ${lengthText(need + piece.lengthMm, units)} long, but the fittings at its ends need ${lengthText(need, units, { round: "up" })}; make it longer or choose tighter fittings`;
+  const { actual, minimum } = shortLegLengths(need + piece.lengthMm, need, units);
+  return `is ${actual} long, but the fittings at its ends need ${minimum}; make it longer or choose tighter fittings`;
 }
 
 /** The largest branch of `size`'s shape that `trunk` takes on `face`, to whole inches (null when none does). */

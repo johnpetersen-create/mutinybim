@@ -4,6 +4,7 @@ import { rtuOperation } from "../automation/sequence";
 import { isSetting, SETTINGS } from "./aliases";
 import type { AirBalance } from "./balance";
 import type { Names } from "./checks";
+import { plainNumber } from "./setpoint-number";
 import type { UnitFacts } from "./unit";
 
 /**
@@ -44,7 +45,7 @@ export function simulationCoverage(facts: UnitFacts, names: Names, balance: AirB
     // With no reheat there is no dehumidification step or test, so its setpoints don't matter.
     if (facts.reheat === null && (name === "rhsp" || name === "rhrel")) continue;
     const point = names[name]?.point;
-    const value = Number(point?.setpoint.replace(/,/g, "") || Number.NaN);
+    const value = plainNumber(point?.setpoint ?? "");
     if (value === covers) continue;
     const label = point?.name ?? (isSetting(name) ? SETTINGS[name].name : name);
     const units = point?.units ?? (isSetting(name) ? SETTINGS[name].units : "");

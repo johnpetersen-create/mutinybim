@@ -29,6 +29,33 @@ function makeModel(): ModelState {
 }
 
 describe("bim-script markups kit & ctx.render", () => {
+  it.each(["resolved", "all"] as const)("prints and frames resolved notes when rendering %s markups", async (status) => {
+    const model = runCmd(makeModel(), { type: "update_sheet_markup", itemId: "mk-1", status: "resolved" });
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        markups.renderAllMarkedSheets(ctx, { status, padMm: 5 });
+        markups.renderSheet(ctx, "M-101", { focusStatus: status, padMm: 5 });
+        markups.renderSheet(ctx, "M-101", { focusStatus: status, includeResolvedMarkups: false, padMm: 5 });
+        markups.renderSheet(ctx, "M-101");
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "resolved-review" });
+    if (output.kind !== "edits") throw new Error("Expected rendered sheets");
+    const renders = output.renders ?? [];
+    expect(renders).toHaveLength(5);
+    const printed = renders.map(({ includeMarkups, includeResolvedMarkups }) =>
+      buildSheetSceneFor(model, "sheet-m101", { projectName: "Test", includeMarkups, includeResolvedMarkups })
+        .primitives.some(p => p.kind === "stroke" && p.markupLabel?.markupIds?.includes("mk-1")),
+    );
+    expect(printed).toEqual([true, true, true, false, false]);
+    expect(renders[0]?.regionMm).toBeUndefined();
+    expect(renders[1]?.regionMm).toEqual(renders[2]?.regionMm);
+    expect(renders[1]?.regionMm?.max.x).toBeGreaterThan(renders[3]!.regionMm!.max.x);
+  });
+
   it("lists marked sheets, reads markups, and queues renders in a read-only script", async () => {
     const model = makeModel();
     const script = defineScript({
@@ -140,6 +167,28 @@ describe("bim-script markups kit & ctx.render", () => {
     expect(list.find((i) => i.id === "mk-1")?.markup?.addressedNote).toBe("Moved branch duct 18 inches north");
   });
 
+  it("saves the documented highlightColor and gives addressedColor precedence", async () => {
+    const model = makeModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        const pin = markups.comment(ctx, "M-101", { at: { x: 120, y: 120 }, text: "Check clearance" });
+        markups.markAddressed(ctx, ["mk-1", pin], { note: "Checked", highlightColor: "#ffeb3b" });
+        markups.markAddressed(ctx, pin, { highlightColor: "#ffeb3b", addressedColor: "#ffe066" });
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "backcheck-color" });
+    if (output.kind !== "edits") throw new Error("Expected markup edits");
+    const applied = runCmd(model, output.batches[0]!);
+    const items = documentIndex(applied).markupsBySheet.get("sheet-m101") ?? [];
+    expect(items.find(i => i.id === "mk-1")?.markup).toMatchObject({
+      status: "addressed", note: "Shift branch duct", addressedNote: "Checked", addressedColor: "#ffeb3b",
+    });
+    expect(items.find(i => i.markup?.markupKind === "comment")?.markup?.addressedColor).toBe("#ffe066");
+  });
+
   it("writes and removes a markup note with markups.setNote, and finds it by search", async () => {
     let model = makeModel();
     // A second stroke of the same hand-drawn mark, drawn with no words.
@@ -177,6 +226,37 @@ describe("bim-script markups kit & ctx.render", () => {
     for (const query of ["markup note", "print note beside markup", "check set markup words"]) {
       expect(searchReference(query).slice(0, 3).map((hit) => hit.name)).toContain("markups.setNote");
     }
+  });
+
+  it("fits marked sheets into the slots left by earlier renders and still lists every sheet", async () => {
+    let model = makeModel();
+    for (const number of ["A-101", "P-101"]) {
+      model = runCmd(model, { type: "create_sheet", sheetId: number, number, name: "PLAN" });
+      model = runCmd(model, { type: "add_sheet_markup", itemId: `mark-${number}`, sheetId: number, points: [{ x: 120, y: 100 }] });
+    }
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "view", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        ctx.render({ kind: "view", targetId: "view-mech", label: "Original plan" });
+        // Five slots cannot fit three pairs. First give each sheet a full image.
+        const first = markups.renderAllMarkedSheets(ctx);
+        expect(first.queuedRenders.map(r => r.targetId)).toEqual(first.sheets.map(s => s.sheetId));
+        expect(first.queuedRenders).toHaveLength(3);
+        const crop = markups.renderAllMarkedSheets(ctx, { mode: "crop", maxImages: 1 });
+        expect(crop.queuedRenders).toHaveLength(1);
+        const last = markups.renderAllMarkedSheets(ctx, { mode: "full" });
+        expect(last.queuedRenders).toHaveLength(1);
+        const exhausted = markups.renderAllMarkedSheets(ctx);
+        expect(exhausted.queuedRenders).toHaveLength(0);
+        expect(exhausted.sheets).toEqual(first.sheets);
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "remaining-renders" });
+    if (output.kind !== "edits") throw new Error("Expected a render preview");
+    expect(output.renders?.[0]?.label).toBe("Original plan");
+    expect(output.renders?.map(r => !!r.regionMm)).toEqual([false, false, false, false, true, false]);
   });
 
   it("caps render requests per script run at MAX_SCRIPT_RENDERS", async () => {

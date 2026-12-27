@@ -84,8 +84,8 @@ export default defineScript({
     });
     drafting.rect(ctx, { view: rtuDetail, at: pt(0, 15.5), width: inch(64), height: inch(34), lineStyle: "wide" });
     // Internal equipment panel division lines
-    drafting.line(ctx, { view: rtuDetail, from: pt(24, 15.5), to: pt(24, 49.5), lineStyle: "thin" });
-    drafting.line(ctx, { view: rtuDetail, from: pt(48, 15.5), to: pt(48, 49.5), lineStyle: "thin" });
+    drafting.line(ctx, { view: rtuDetail, from: pt(24, 15.5), to: pt(24, 49.5), lineStyle: "thin", tone: "halftone" });
+    drafting.line(ctx, { view: rtuDetail, from: pt(48, 15.5), to: pt(48, 49.5), lineStyle: "thin", tone: "halftone" });
     // Top condenser fan discharge collar
     drafting.rect(ctx, { view: rtuDetail, at: pt(8, 49.5), width: inch(22), height: inch(4), lineStyle: "medium" });
     // Right outdoor-air rain hood with bird screen

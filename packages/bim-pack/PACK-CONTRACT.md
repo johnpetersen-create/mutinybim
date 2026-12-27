@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.17.0
+# MutinyBIM pack contract, version 1.38.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -49,7 +49,7 @@ so a newer server writing a pack id never breaks an older browser.
 
 Agent tool names can't hold dots: they are `<pack>_<verb>` (`struct_size_beam`).
 
-## Extension points (all version 1)
+## Extension points (version 1 unless a row says otherwise)
 
 | Point id | Import | Item | Notes |
 | --- | --- | --- | --- |
@@ -65,6 +65,8 @@ Agent tool names can't hold dots: they are `<pack>_<verb>` (`struct_size_beam`).
 | `kernel.facet` | `FACET_POINT` | `FacetDef` | Its words may not repeat a built-in facet's. |
 | `kernel.symbol` | `SYMBOL_POINT` | `SymbolDef` | |
 | `kernel.component_form` | `COMPONENT_FORM_POINT` | `ComponentFormDef` (`id` of a symbol row, `options: ComponentOptionDef[]`, `size?(options, given)`, `draw(options, size)` → `{ prims, labels? }`) | 1.14.0: a parametric detail component. A placement stores only the options set (`ComponentPlacement.options`, at most 16; a length in mm), checked by `add_drawing_item` / `update_drawing_item` with a refusal in words. The symbol row stays its default form: a reader without the pack, or a form that throws, draws that row. Storing options needs the `drafting:component_options` protocol feature. |
+| `kernel.walk_word` | `WALK_WORD_POINT` | `WalkWordRow` (`id` as `<pack>.<name>`, `use` and one function: `when` → `happens(word, event, now)`, `if` → `holds(word, now, event)`, `do` → `does(word, now, event)` returning the kernel's own `WalkDo` actions, eight at most) | 1.29.0: a word for the rules of a walk game. A row reads what the play knows and answers with yes, no or actions a rule already has, so it can't reach the model or the scene. A function that throws counts as no. A reader without the pack keeps the word and never fires it. |
+| `kernel.play_values` | `PLAY_VALUES_POINT` | `PlayValuesRow` (`id` as `<pack>.<name>`, `keys`, `read?(key, value)`, `forClass?`, `unseenKinds?`) | 1.33.0: which of an add-on's `values` someone with a guest link gets, because what they walk in reads them. Name whole keys. `material.*` and `use.*` always go, and nothing else goes unless a row names it. `read` cuts down a value that says more than a walk needs. Optional `forClass` names a `classId` and separate `keys`. Its `read(el, elements)` returns only drawing values, validating references against the tracked records. These keys do not expose fields on unrelated instances or part types. |
 | `kernel.agent_tool` | `AGENT_TOOL_POINT` | `AgentToolDescriptor` | Data only: name, title, description, JSON Schema input, `read` or `write`, and the kernel command or read it maps to. The host may expose it within its tool budget. |
 | `lint.rule` | `LINT_RULE_POINT` | `RuleDef` | `pack` must be the pack's id; pack rules run in the default and issue checks. An element rule's `reads` (element kinds) re-runs it on every element it lints when an edit changes one of those kinds. |
 | `calc.calc` | `CALC_POINT` | `RegisteredCalc` (build with `defineCalc`) | `domain` is open (use the pack id). A value's `unit` is a calc unit or any bim-units code (`lbf`, `cfs`); a unit neither knows fails the run in words. |
@@ -98,18 +100,24 @@ are gone: what they installed is a contribution read per model.
 | `kernel.field_provider` | `FIELD_PROVIDER_POINT` | `FieldProviderRow` (`id`, `provider`, `rank?`) | Lower `rank` first; a pack's default `FIELD_PROVIDER_DEFAULT_RANK` (after every built-in and first-party provider). `fieldProviderRegistry()` is built once per set. |
 | `kernel.demand_rule_set` | `DEMAND_RULE_SET_POINT` | `ElectricalRules` | No `idOf` (stored ids like `nec-2023`); the first row with an id wins, in set order. |
 | `kernel.outdoor_air_reader` | `OUTDOOR_AIR_READER_POINT` | `VentilationReader` | The last row in set order is in force (a model's pack overrides the first-party engine). |
+| `kernel.occupant_density_source` | `OCCUPANT_DENSITY_SOURCE_POINT` | `OccupantDensitySource` (`id`, `libraryId`, `row(useId)` → density and its citation or null, `minimum`, `exception`) | 1.24.0. The table a space-use library's occupant densities come from, and the clauses `occupancyOf` prints beside a count that departs from it. The last row for a library is in force. |
+| `kernel.usable_source` | `USABLE_SOURCE_POINT` | `UsableSourceRow` (`kinds`, `classes?`, `ofType?(type)`, `ofElement?(el, elements)` → `Usable[]`, `carries?(carrier, part, elements)`) | 1.27.0. What people can use in a walk: a door, a dial, an add-on's own kind. A usable has `states` to go round or a `level` to turn, how it is aimed at, and the `mover` that draws it. A part type's own `interactions` stand in place of any row. `ofElement` reads the records it depends on by id, and is asked again only when one of them changes. `carries` (1.27.1) says whether a placed part is put on this, so it goes along when this moves. |
+| `kernel.effect_source` | `EFFECT_SOURCE_POINT` | `EffectSourceRow` (`kinds`, `along?: "links"`, `read(record, elements)` → `EffectRead` or null, `readGroup?(group, records, elements)`) | 1.31.0. What is on or off in a model and what follows it, asked about one record at a time. An answer has `nodes` (each on or off, following others by `all`, `any` or `each`), `uses` (elements that work only while a node is on, as a `supply` or a `control`), `handles` (what a person turns on an element, by numbered position) and `unstated` (links the model leaves open, in words). `groups` puts a record in groups by name, and `readGroup` says what the records of one state together. Several answers may state one node: what each says it follows is taken together. Every record an answer looks up in `elements` is noted, so after an edit only the answers that read what changed are asked for again. A handle becomes one of the things people use on its element. A walk asks a little in each frame, nearest first. With `along: "links"` a row promises that what it says of a record hangs only on the links that lead to it, so what is near is known without asking about everything; without it, a walk asks the row about every record before it says anything. State only links the records give: an element no row names works as before. |
+| `kernel.lamp_source` | `LAMP_SOURCE_POINT` | `LampSourceRow` (`kinds`, `read(record, elements)` → `Lamp[]` or null) | 1.38.0. The lamps a 3D view is lit by, asked about one record at a time: where each is, which way and how it shines, and what it does when the power is out. A lamp's `elementId` is what a switch or a breaker turns off. What an answer looks up is noted, and it is asked for again only after one of those records changes, so look up what a record names and never go through the model. A row that throws gives no light for that record. `shapeFromFile` says the shape of the light is from a file kept in the project: a guest then gets a plain beam and the host is told. `lampReads(row, elements)` gives what a row reads, for an add-on's own tests. |
+| `viewer.walk_mover` | `WALK_MOVER_POINT` from `@permitzip/bim-viewer-3d/walk-mover-point` | `WalkMover` (`start?(job)` → `WalkMoverMotion`, `readout?(scene)` → `WalkReadout`) | **Version 2** since 1.28.0. Draws what a usable's `mover` names: where it stands now (`step`), and what a hand holds while it is used (`hold`, or `press` for a readout's keys). |
 | `kernel.pressure_target` | `PRESSURE_TARGET_POINT` | `PressureTargetRow` (`id`, `target`) | The last row in set order is in force. |
 | `kernel.drawn_source` | `DRAWN_SOURCE_POINT` | `DrawnSourceRow` (`id`, `check(elements, hostId, sourceId)` → true, false or null) | Whether the network drawn to a piped load comes from the source it names (`load-status-mismatch`). The first row that can tell answers; with none, a piped load is never a mismatch for that reason. |
 | `kernel.network_coupling` | `NETWORK_COUPLING_POINT` | `NetworkCouplingDef` (`id`, `couples(elements, part)`, `isOutlet(elements, part, connector)`, `carry?(input)`) | A part that is the source of one system and a load on another (a water heater; a heat exchanger, a pump skid). The run walks root a system at a coupler's outlet, walk on through a coupler's other connectors, and add what `carry` puts into a walked tree's own loads; `serves` treats a coupler as a source. No built-ins. |
 | `kernel.link_type_catalog` | `LINK_TYPE_CATALOG_POINT` | `LinkTypeCatalogRow` (`id`, `read`) | What a link-type mark means, from model data. The last row in set order is in force. |
 | `kernel.diagram_graph` | `DIAGRAM_GRAPH_POINT` | `DiagramGraphDef` (`kind`, `build`, `roots?`) | By stored diagram kind. The layouts (`layout/one-line.ts` and the piping layouts) stay generic kernel code. |
 | `kernel.block_hop` | `BLOCK_HOP_POINT` | `BlockHopDef` (`id`, `target`) | A token path's first word (`{service.name}`). |
-| `kernel.block_dependency` | `BLOCK_DEPENDENCY_POINT` | `BlockDependencyDef` (`id`, `collect`) | What else a block that read an element depends on. |
+| `kernel.block_dependency` | `BLOCK_DEPENDENCY_POINT` | `BlockDependencyDef` (`id`, `collect`, `couldRead?`) | What else a block that read an element depends on, and (1.34.0) which new elements it would read. |
 | `kernel.form_schedule` | `FORM_SCHEDULE_POINT` | `FormScheduleDef` (`kind`, `evaluate`) | By stored form kind. |
 | `kernel.system_label` | `SYSTEM_LABEL_POINT` | `SystemLabelDef` (`id`, `label(system)` → words or null) | What a system is, in words, beyond its kind's word (a gas system's fuel). `systemKindLabel` takes the first row that answers, else the kind's word. |
 | `kernel.pipe_run_check` | `PIPE_RUN_CHECK_POINT` | `PipeRunCheckDef` (`id`, `segment?`, `fitting?` → `RunIssue[]`) | A trade's checks on pipe runs (drainage slope and flow direction). Run with the shared pipe checks: segment issues before hosted-item spacing, fitting issues after the accessory check and before joints. |
 | `kernel.serves_rule` | `SERVES_RULE_POINT` | `ServesRuleDef` (`id`, `rank`, `served`, `systemKinds?`, `sources?`, `servers?`, `sourceOf?`) | A trade's own `serves` / `source` walk (gas zones). `rank` below 50 lists before the shared piped walk; the piped walk skips the row's `systemKinds`. |
 | `kernel.connection_quantity_check` | `CONNECTION_QUANTITY_CHECK_POINT` | `ConnectionQuantityCheckDef` (`id`, `trade`, `systemKinds`, `warning(name, bag)`) | A value almost certainly in the wrong unit (a gas minimum inlet pressure in psi no outlet takes). Run when a connection type of `trade` is saved (`connectionTypeQuantityWarnings`) and when a load point is placed on a pipe of `systemKinds` (`loadPointSystemFit`). |
+| `kernel.load_save_check` | `LOAD_SAVE_CHECK_POINT` | `LoadSaveCheckDef` (`id`, `refusal({ elements, load, roomLoads })` → words or null) | 1.19.0. What a saved load may replace. Runs in `create_load`, and in an `edit_load_point` that sets `source` or `basis`. Words refuse the command. `edit_load_point` with `replaceSavedLoads: true` skips the check. Mechanical keeps a room's EnergyPlus or typed load when a quick estimate would replace it. |
 | `kernel.starter_connection_type` | `STARTER_CONNECTION_TYPE_POINT` | `ConnectionTypeEntry` | By catalog key of the designator (no `idOf`: designators aren't registry ids; the first row wins). Added to a project's catalog the first time a load point names one (`starterConnectionType`). |
 | `kernel.part_type` | `PART_TYPE_POINT` | `BuiltinPartTypeRow` (`entry: LibraryEntry`, `superseded?`) | Built-in part types an add-on ships. No `idOf`: stored type ids (`builtin:panelboard-225@1`) aren't registry ids; the first row with an id wins, so a pack never replaces a built-in. `builtinPartTypes()` offers the kernel's rows, then the first-party add-ons' in first-party order, then the model's packs; `superseded` rows stay readable through `builtinPartType(id)` and are never offered. |
 | `calc.provision_set` | `PROVISION_SET_POINT` | `ProvisionSetRow` (`vocabulary`, `set`) | A code's provisions as data, or a place's amendments to one (`base` and `changes`, each with a `reason`): parameters, tables, exceptions and formulas with units, and no code of its own. `vocabulary` names what its formulas may read (`mechanical.cooling_unit`, the Mechanical add-on's). The trade's check picks the set for the project's code of record. A name or unit a formula can't use is refused in words when the set is loaded. |
@@ -628,7 +636,12 @@ Round 13 wave 0. Every point is trade-neutral: the kernel names no building kind
 - `kernel.gravity_outfall` v1: a node a gravity walk ends at (invert, rim, backwater).
   `outfallOf`, `walkToOutfall` (lane P13).
 - Element kind rows' `planGraphics` face: model-space lines, polylines, arcs, texts and tag places
-  (`PlanGraphic`), or null to fall back to today's drawing.
+  (`PlanGraphic`), or null to fall back to today's drawing. `hiddenAboveCut` (additive, no version
+  bump: a row without it behaves as before) marks a cover, such as a roof or the trim along it: a floor plan leaves a
+  record out when its whole `solid` is above the cut plane, and a ceiling plan when it is overhead.
+  A class's `hiddenAboveCut` (additive too, inherited by subclasses) marks framing: a floor plan of
+  another discipline leaves out a member that is wholly above its cut. The value `"every_plan"` marks a
+  cover instead, for parts that go with the roof: every plan leaves it out, as it does such a kind.
 - Spaces: `bounds.kind = "bounded"` (seed, derived outline and boundary, stored so bare readers
   show the area; `spaces:bounded`); `space_separator` records (`spaces:separators`); `parentId` on
   spaces and zones, read through `parentOf`, `childrenOf`, `ancestorsOf`, `nestingRefusal` and
@@ -776,7 +789,7 @@ Round 15 wave 0. Shapes first; the lanes named build them, and until then each r
 own words. Every name is trade-neutral.
 
 - `kernel.class_solids` (lane A15): an add-on gives elements of its classes a 3D body (the
-  `KindSolidShape` forms, plus a see-through `glazing` look), beside `kernel.class_plan_graphics`.
+  `KindSolidShape` forms, plus a see-through `glazing` look and `closure` for a leaf, a garage door's section or a curtain), beside `kernel.class_plan_graphics`.
 - `connect_into` (kernel command; lane K15 builds it, `routing/connect-into.ts`): `{ from:
   { elementId, port }[] (1–200; a part's connector id, or a run's start / end, as `connect_runs`
   names one), into: <run id> | "nearest", idPrefix }`. `planConnectInto(model, request)` answers
@@ -1178,6 +1191,117 @@ own words. Every name is trade-neutral.
   use this path. No stored model shape or protocol change.
 - 1.17.0 (Dec 22 2026), additive: `calc.provision_set` (code provisions as data; see the point's row).
   A pack using it declares `kernel: "^1.17.0"`. No model record or protocol feature changes.
+- 1.18.0 (Dec 22 2026), additive: parts made of separate pieces. A class's `drawsJoints`
+  keeps the lines where a part's own solids meet flush, which drawings otherwise merge
+  into one body; a subclass inherits it. `IfcSyntheticObject.ownerSolids` lists the
+  solids of a part type's `geometry` an aggregated IFC piece is made of: when a row's
+  pieces share out every solid once, each is written with its own body and the part with
+  none. Both optional; without them nothing changes. No model record changes.
+- 1.19.0 (Dec 22 2026), additive: `kernel.load_save_check` (`LOAD_SAVE_CHECK_POINT`).
+  An add-on can refuse a load that would silently replace a saved one.
+  `edit_load_point` gains the optional `replaceSavedLoads`. No model record changes.
+- 1.20.0 (Dec 23 2026), additive: `ClassSolidPart.materialId` gives one part of a class body its own
+  material (a storefront's bars beside its glass) in 3D, stills and GLB files.
+  `KindSolidContext.detail` is the detail level a printed view shows the record at, so a body can
+  stay simple at coarse detail. Both optional; without them nothing changes. No model record changes.
+- 1.21.0 (Dec 23 2026), additive: `matchBuiltinUse(use)` gives the built-in space use that a use
+  from any library stands for: its stated `builtinUseId`, its own id, or the exact name of a code
+  table row (`SpaceUseRow.tableRows`). A space's pinned use stores `builtinUseId` (written only to
+  peers advertising `spaces:builtin_use`). Mechanical takes its people, lights and equipment
+  defaults by it.
+- 1.22.0 (Dec 23 2026), additive: `ClassSolidsRow.framing` says how a framed host of the class (a
+  storefront) is framed: bay, face width, exact uprights and rails (`FramedSettings`). Its plan
+  then matches its body. Optional; without it the usual frame stands. No model record changes.
+- 1.23.0 (Dec 23 2026), additive: `MaterialLayer.studSpace` says a layer is studs with open or
+  insulated space between them (`isStudSpaceLayer`), so the clash checks let what fits stand there.
+  Optional; without it a layer reads as before. A project layer set stores it when a script gives it.
+- 1.24.0 (Dec 23 2026), additive: `occupancyOf(elements, spaceId)` reads a space's people beside
+  its use's table count: the density, both counts, whether the design count is above or below, the
+  recorded reason and whether approval is still needed. `kernel.occupant_density_source`
+  (`OCCUPANT_DENSITY_SOURCE_POINT`) supplies the density's citation and the exception's clause.
+  `Space.occupantsBasis` stores why a typed count stands, and the table count an approval was
+  recorded against, so a higher one needs approval again (written only to peers advertising
+  `spaces:occupants_basis`); a record without it reads as before. `SpaceStandardVentilation.ezCases`
+  gives the cooling and heating supply cases when a space stores an Ez. The `occupancy.*` field
+  paths read on spaces in schedules, tags and templates.
+- 1.25.0 (Dec 23 2026), additive: `PackParameter.yieldsTo` names the parameter used in place of this
+  one while the same record has a value for it. `set_element_values` then refuses to set this one
+  until the other is cleared, since it would change nothing. Optional; no model record changes.
+- 1.26.0 (Dec 23 2026), additive: `kernel.part_behavior` (`PART_BEHAVIOR_POINT`) says what a part
+  type does while people walk through the model: one row per kind, with a schema that reads it and
+  checks on what the part can do. Being driven and being worn are the built-in kinds. A part type
+  stores its own in `behaviors`, written only to peers advertising `parts:behaviors_1`; a new kind
+  needs no new feature, and a reader keeps a kind whose add-on isn't on. `behaviorReader` reads
+  one kind back. A script writes one with `PartBuilder.behavior`.
+- 1.27.0 (Dec 23 2026), additive: `kernel.usable_source` (`USABLE_SOURCE_POINT`), so an add-on says
+  what people can use in a walk: doors, a dial on a wall, its own kinds. A part type's own
+  `interactions` come first, and may now have a `level`, `delaySeconds`, `clearMm`, a `mover` and
+  what that mover needs (`how`), written only to peers advertising `parts:interactions_2`.
+  `viewer.walk_mover` (`WALK_MOVER_POINT` from `@permitzip/bim-viewer-3d/walk-mover-point`) draws a mover. The `use.*` values on an
+  element or its type change how it is used, and `use` is no longer free as an add-on id.
+- 1.27.1 (Dec 24 2026), additive: parts that go along when something else moves in a walk. The built-in
+  part behaviour `rides` says how each body or drawn feature of a part type goes along; the values
+  `use.rides_on`, `use.rides_piece` and `use.rides` change one placed part. `UsableSourceRow.carries`
+  says which parts are put on an element, and a mover may call the optional `riders` in place of `take`
+  to get what goes along piece by piece (`WalkRider`: `mesh`, `ride`). A readout's optional `key` says where the
+  use key shows so it doesn't cover the value. `viewer.walk_mover` and `kernel.usable_source` stay v1.
+- 1.38.0 (Dec 26 2026), additive: `kernel.lamp_source` (`LAMP_SOURCE_POINT`), so any add-on's lamps
+  light a 3D view and a walk. `LampIndex` keeps them across edits. The first-party row reads lighting
+  fixtures. A guest gets the answers of `kernel.lamp_source` and `kernel.effect_source` that the
+  server worked out, not the values they were read from. Names in those answers stay behind, except a
+  handle's `name` and a supply's `without`, which a person reads when they use it. Node ids go under
+  another name (`sentNode`). A handle no use of its element works is now used by its place there
+  (`way:3`, `way:main`) and no longer by its node's id, so walks, games and scripts never name a record.
+- 1.37.0 (Dec 24 2026), additive: what a `kernel.walk_word` reads of the play (`now`) also says how far
+  apart two roles are and whether one can see the other.
+  `kernel.walk_word` stays v1.
+- 1.36.0 (Dec 26 2026), additive: a third look for a part of a class body, `closure`, for what moves to
+  close an opening: a door's leaf, a garage door's section, a shutter's curtain. With no finish of its own it is
+  drawn in a plain light gray paint, so it stands out from the frame round it. Printed lines don't change.
+- 1.35.0 (Dec 24 2026), additive: a part model feature may be a `skin` (`PartFeature2`), one smooth
+  surface through rings of points that follows several bodies of the part at once. It is written only
+  to peers advertising `geometry:part_skin_1`. Code that goes through a part's features by kind meets
+  one more kind. The built-in part behaviour `avatar` may say which points stay planted (`plants`),
+  small movements on top of the others (`layers`), a parameter that turns the head first (`turn`),
+  what its hands hold (`holds`) and a `sit` motion. A reader that doesn't know them keeps them.
+- 1.34.0 (Dec 24 2026), additive: the structural edition catalogue on `@permitzip/bim-pack/runtime`.
+  `resolveStructuralEdition(family, record)` turns a confirmed Code of Record into one edition, or a
+  reason (no confirmed record, another instrument, an edition outside the catalogue, no source).
+  `requireStructuralRule(resolved, rule, implemented)` lets a calc run a rule only for an edition it
+  lists as implemented, and refuses every other. Exported with `STRUCTURAL_CODE_EDITIONS` and
+  `STRUCTURAL_CODE_IDENTITIES`. No model record changes.
+  Also additive: a `kernel.block_dependency` row may say `couldRead`, which elements not in the model
+  yet its block would read (a second Code of Record), so adding one redraws a sheet that holds the
+  block. A row without it behaves as before. Anything new hosted on an element the block lists (an
+  opening in a framed wall) redraws it too.
+- 1.33.0 (Dec 24 2026), additive: what someone with a guest link gets of an add-on. They walk in a copy
+  of the building that holds only what a walk reads. `ElementKindItem.play` says it for a kind: the
+  `fields` that go as they are, `blank` for fields a reader expects, and `shape` for the rest. `false`
+  says nobody sees the kind in a walk. A kind that says nothing stays out, and the host is told how many
+  there are. `kernel.play_values` (`PLAY_VALUES_POINT`) names the `values` that go. An element ID, a
+  type ID and a level always go, so don't put anything private in an ID.
+- 1.31.0 (Dec 24 2026), additive: `kernel.effect_source` (`EFFECT_SOURCE_POINT`), so an add-on says
+  what its links turn on and off in a walk. An interaction or a usable may say `needsSupply` and
+  `turns`, and `run` and `follow` are triggers; a reader that doesn't know them keeps them.
+  `effectLinksOf(elements)` gives every add-on's links joined, and what people can use with them;
+  `EffectRun` follows what changes and never edits the model. The value `use.follows` makes one
+  element follow another without an add-on. The first-party rows read circuits, switch legs and
+  thermostats. `effectReads(row, elements)` gives what a row states, for an add-on's own tests.
+  A rule in a walk game may name any use by its id, up to 200 characters, so a breaker counts. A
+  `UseEvent` says in `without` what stopped a use a person tried.
+- 1.29.0 (Dec 24 2026), additive: `kernel.walk_word` (`WALK_WORD_POINT`) adds words to the rules of
+  a walk game: something to wait for, something that must hold, or something to do. A model that
+  uses one opens anywhere; without the add-on the rule stays quiet.
+- 1.28.0 (Dec 24 2026), **breaking for `viewer.walk_mover` only**, now version 2, because a mover says what
+  a hand holds and not only where it goes. Gone: `WalkMover.reach`, `WalkMoverMotion.handle` and
+  `WalkReadout.button`. In their place, `WalkMoverMotion.hold(eye, seconds)` gives the grip and the object
+  it moves with, and `WalkReadout.press(delta, seconds)` gives the key a finger is on; `press` is required.
+  Added: `step` also gets `lead`, how far the use is through its wait; a readout may have its own `step`; a
+  `WalkRider` has `putOn`, whether anything says it is put on this one or it only sits near; and `show` may
+  say that it was drawn again. A set mixing add-ons written for v1 and v2 of this point is refused, naming
+  both. In a release that reads v2, what a v1 mover draws stays still and the walker is told both versions.
+  Every other point is unchanged. Additive: an interaction may carry a `grip`, written only to peers
+  advertising `parts:interaction_grips_1`, and a drive may say what each hand holds.
 
 ## Version plan
 
@@ -1190,6 +1314,25 @@ own words. Every name is trade-neutral.
 - 1.12.0: round 14.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
+- 1.18.0: joints and IFC pieces of an assembled part.
+- 1.38.0: the lamps a 3D view is lit by.
+- 1.37.0: how far apart two people in a game are, and who can see whom.
+- 1.36.0: what moves to close an opening has a look of its own.
+- 1.35.0: surfaces that follow several bodies of a part, and what an avatar does with them.
+- 1.33.0: what a guest's copy of the building holds.
+- 1.31.0: what is on and off in a model, and what follows it.
+- 1.29.0: an add-on's own words for the rules of a walk game.
+- 1.28.0: what a hand holds while people walk.
+- 1.27.1: parts that go along when something else moves.
+- 1.27.0: things people use in a walk, from any add-on.
+- 1.26.0: what a part does while people walk.
+- 1.25.0: a parameter that another one is used in place of.
+- 1.24.0: a space's people beside its use's table count, with the reason for a difference.
+- 1.22.0: how a class of framed host sets out its uprights and rails.
+- 1.23.0: which material layer is stud space.
+- 1.20.0: a material for each part of a class body, and the view's detail level.
+- 1.19.0: a check on what a saved load may replace.
+- 1.21.0: the built-in use a library use stands for.
 - 1.17.0: code provision sets.
 - 1.16.0: section detail parameters and profiles supplied by members.
 - 1.15.0: travel evidence and supplemental geometry (this file).

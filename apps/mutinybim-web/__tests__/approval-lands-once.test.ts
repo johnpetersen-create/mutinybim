@@ -5,6 +5,7 @@
  * across a network, so the assistant's wait can end, the person can press again and the app can stop while one of
  * its answers is on the way. These tests hold that answer back.
  */
+import type { ApprovalStanding } from "../src/approval-plan";
 import { ApprovalBook, type PendingApproval } from "../src/assistant-approvals";
 import { openDb, type Db } from "../src/db";
 
@@ -97,6 +98,20 @@ test("pressing Approve twice applies the change once", async () => {
   expect(landed).toHaveLength(1);
 });
 
+test("whoever else listens hears a no at once, and a yes only when it was applied from here", async () => {
+  const heard: unknown[] = [];
+  for (const applied of [true, false]) {
+    const book = open(async () => ({ applied, words: "" }));
+    book.setAnswered((item, saved) => heard.push([item.id, saved]));
+    const no = await book.create(script);
+    await book.answer(person, no.id, false);
+    await book.answer(person, no.id, false);
+    const yes = await book.create(edit);
+    await book.answer(person, yes.id, true);
+    expect(heard.splice(0)).toEqual([[no.id, false], ...(applied ? [[yes.id, true]] : [])]);
+  }
+});
+
 test("a decline recorded as the call stops waiting applies nothing", async () => {
   const book = open();
   const item = await book.create(edit);
@@ -110,6 +125,16 @@ test("a decline recorded as the call stops waiting applies nothing", async () =>
   await answer;
   expect(await book.answer(person, item.id, true)).toMatchObject({ state: "declined" });
   expect(landed).toEqual([]);
+});
+
+test("the first of two answers counts, and the second is told which one that was", async () => {
+  const book = open();
+  for (const [first, state] of [[true, "approved"], [false, "declined"]] as const) {
+    const { id } = await book.create(script);
+    expect(await book.answer(person, id, first)).toMatchObject({ state });
+    expect(await book.answer(person, id, !first)).toMatchObject({ state });
+    expect(await book.get(person, id)).toMatchObject({ state });
+  }
 });
 
 test("a change the model refuses is shown as not applied", async () => {
@@ -293,4 +318,91 @@ test("an unconfirmed change cannot reuse its approval after a restart", async ()
   expect(await book.takeApprovedRetry(person, script.key, true)).toMatchObject({ id: item.id });
   await book.settle(person, item.id, false, "Check whether the host saved it.", true);
   expect(await open().takeApprovedRetry(person, script.key, true)).toBeNull();
+});
+
+test("a waiting call stops when its request can never be approved again, and not on one unproven look", async () => {
+  const later = { state: "rebased", onto: 3, later: 1 } as const;
+  const looks: (ApprovalStanding | Error)[] = [{ state: "current" }, { state: "stale" }, new Error("The model couldn't be read."), later, { state: "stale" }, later];
+  let last: ApprovalStanding = { state: "current" };
+  const book = new ApprovalBook(db, async () => true, async () => {
+    const next = looks.shift() ?? last;
+    if (next instanceof Error) throw next;
+    return next;
+  });
+  const panel = { level: "Level 1", before: "", after: "M1.00 1.00L2.00 2.00", unchanged: "" };
+  const item = await book.create({ ...script, landing: { format: "script-plan/v1", baseRevision: 1, plan: { omitted: 0, panels: [panel] }, touchedIds: ["finish"] } });
+  let answer: string | undefined;
+  void book.wait(item, 30 * 60_000, () => {}).then((said) => { answer = said; });
+  while (looks.length > 0) await jest.advanceTimersByTimeAsync(10_000);
+  expect(answer).toBeUndefined();
+  last = { state: "conflict", onto: 4, ids: ["finish"] };
+  await jest.advanceTimersByTimeAsync(10_000);
+  expect(answer).toBe("outdated");
+  // The person still sees it, with the reason, until they dismiss it.
+  expect(await book.waiting(person)).toMatchObject([{ id: item.id, hasPlan: true, outdated: expect.stringContaining("Nothing was saved") }]);
+  expect(await book.answer(person, item.id, false)).toMatchObject({ state: "declined" });
+});
+
+const planPanel = { level: "Level 1", before: "", after: "M1.00 1.00L2.00 2.00", unchanged: "" };
+const planOf = (over: Readonly<Record<string, unknown>> = {}) => ({ format: "script-plan/v1", baseRevision: 5, plan: { omitted: 0, panels: [planPanel] }, touchedIds: ["finish"], recipientGrant: "connection", work: "same-script", ...over });
+
+test("saving a script closes its older previews with the revision, and nothing else", async () => {
+  const book = open();
+  const request = async (key: string, landing: unknown, modelId = ask.modelId) => {
+    jest.advanceTimersByTime(1);
+    return book.create({ ...script, key, modelId, landing });
+  };
+  const older = await request("older", planOf());
+  const kept = [
+    await request("another script", planOf({ work: "another-script" })),
+    await request("another connection", planOf({ recipientGrant: "another-connection" })),
+    await request("another branch", planOf(), "example~branch"),
+    await request("kept by an older version", planOf({ work: undefined })),
+  ];
+  let answer: string | undefined;
+  void book.wait(older, 30 * 60_000, () => {}).then((said) => { answer = said; });
+  const newer = await request("newer", planOf({ baseRevision: 6 }));
+  kept.push(await request("newest", planOf({ baseRevision: 7 })));
+
+  void book.wait(newer, WAIT_MS, () => {});
+  expect(await book.answer(person, newer.id, true)).toMatchObject({ state: "approved" });
+  // Approved is not saved: the older one still waits.
+  expect(await book.get(person, older.id)).toMatchObject({ state: "waiting" });
+  await book.settle(person, newer.id, true, "Approved and applied by your assistant.", undefined, 8);
+
+  expect(await book.get(person, older.id)).toMatchObject({ state: "expired", outcome: "Already saved as Rev 8, from a newer preview of the same script. There is nothing left to approve here." });
+  await Promise.resolve();
+  expect(answer).toBe("saved");
+  for (const item of kept) expect(await book.get(person, item.id)).toMatchObject({ state: "waiting", outcome: null });
+  // It can't be answered any more.
+  expect(await book.answer(person, older.id, true)).toMatchObject({ state: "expired" });
+  expect(await book.takeApprovedRetry(person, "older")).toBeNull();
+});
+
+test.each([
+  ["refused", false, undefined, 8],
+  ["unconfirmed", false, true, 8],
+  ["applied without a revision", true, undefined, undefined],
+  ["applied as a revision before its preview", true, undefined, 6],
+] as const)("an older preview is never called saved when the newer one was %s", async (_, applied, unconfirmed, revision) => {
+  const book = open();
+  const older = await book.create({ ...script, key: "older", landing: planOf() });
+  const newer = await book.create({ ...script, key: "newer", landing: planOf({ baseRevision: 6 }) });
+  void book.wait(newer, WAIT_MS, () => {});
+  await book.answer(person, newer.id, true);
+  await book.settle(person, newer.id, applied, "How it ended.", unconfirmed, revision);
+  expect(await book.get(person, older.id)).toMatchObject({ state: "waiting", outcome: null });
+});
+
+test("a closed older preview stays hidden from a person who can no longer change the model", async () => {
+  let allowed = true;
+  const book = new ApprovalBook(db, async () => allowed);
+  const older = await book.create({ ...script, key: "older", landing: planOf() });
+  const newer = await book.create({ ...script, key: "newer", landing: planOf({ baseRevision: 6 }) });
+  void book.wait(newer, WAIT_MS, () => {});
+  await book.answer(person, newer.id, true);
+  await book.settle(person, newer.id, true, "Approved and applied by your assistant.", undefined, 7);
+  expect((await book.of(person)).map((item) => item.id)).toContain(older.id);
+  allowed = false;
+  expect((await book.of(person)).map((item) => item.id)).not.toContain(older.id);
 });

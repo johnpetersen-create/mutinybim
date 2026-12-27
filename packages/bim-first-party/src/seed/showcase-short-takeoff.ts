@@ -64,6 +64,6 @@ export function showcaseShortTakeoffSheet(model: ModelState): readonly Command[]
       crop: { min: pt(X0 - 300, Y - 1700), max: pt(X0 + 3300, Y + 500) },
       props: { level: "Level 1", discipline: "plumbing", scale: 25, showLineCodes: false, groupDisplay: { [groupId]: "show" } },
     },
-    { type: "place_viewport", viewportId: SHORT_TAKEOFF_VIEWPORT, sheetId: "sheet-p001", viewId: SHORT_TAKEOFF_VIEW, center: { x: 595, y: 527 }, scale: 25 },
+    { type: "place_viewport", viewportId: SHORT_TAKEOFF_VIEWPORT, sheetId: "sheet-p001", viewId: SHORT_TAKEOFF_VIEW, center: { x: 595, y: 522 }, scale: 25 },
   ];
 }

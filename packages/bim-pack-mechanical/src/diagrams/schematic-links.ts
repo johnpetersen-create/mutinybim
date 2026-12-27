@@ -21,6 +21,44 @@ export function visibleSchematicLinks(elements: Readonly<Record<string, BimEleme
   return links;
 }
 
+interface PathEnd {
+  readonly id: string;
+  readonly port?: string;
+}
+
+const endKey = (id: string, port: string | undefined): string => `${id}#${port ?? ""}`;
+
+/** Whether the routed runs join two ports on one service, straight or through the parts in line between them. */
+function pathsThroughParts(edges: readonly DiagramLinkEdge[]): (from: PathEnd, to: PathEnd, service: string) => boolean {
+  const next = new Map<string, DiagramLinkEdge[]>();
+  for (const edge of edges) {
+    const list = next.get(edge.fromNodeId);
+    if (list) list.push(edge);
+    else next.set(edge.fromNodeId, [edge]);
+  }
+  // One link can name many members, so each port's reach is walked once.
+  const reach = new Map<string, ReadonlySet<string>>();
+  function reachOf(from: PathEnd, service: string): ReadonlySet<string> {
+    const found = new Set<string>();
+    const seen = new Set([from.id]);
+    const queue = (next.get(from.id) ?? []).filter((e) => endKey("", e.fromPortId) === endKey("", from.port));
+    for (const edge of queue) {
+      if (edge.service !== service) continue;
+      found.add(endKey(edge.toNodeId, edge.toPortId));
+      if (seen.has(edge.toNodeId)) continue;
+      seen.add(edge.toNodeId);
+      queue.push(...(next.get(edge.toNodeId) ?? []));
+    }
+    return found;
+  }
+  return (from, to, service) => {
+    const key = `${service}:${endKey(from.id, from.port)}`;
+    const found = reach.get(key) ?? reachOf(from, service);
+    reach.set(key, found);
+    return found.has(endKey(to.id, to.port));
+  };
+}
+
 /** Grow the diagram from routed and logical equipment, then draw each reachable control link once. */
 export function appendSchematicLinks(links: readonly SchematicLink[], options: {
   readonly elements: Readonly<Record<string, BimElement>>;
@@ -73,6 +111,7 @@ export function appendSchematicLinks(links: readonly SchematicLink[], options: {
       }
     }
   }
+  const runsThrough = pathsThroughParts(edges);
   for (const { entry, index, control } of included) {
     if (control && (!partIds.has(entry.sourceId) || !partIds.has(entry.targetId))) continue;
     reads.add(entry.link.id);
@@ -80,6 +119,8 @@ export function appendSchematicLinks(links: readonly SchematicLink[], options: {
     const { from, to } = entry.flow;
     const dupKey = `${from.id}#${from.port ?? ""}->${to.id}#${to.port ?? ""}:${entry.service}`;
     if (!control && routedKeySet.has(dupKey)) continue;
+    // The runs already reach it through a damper, box or pump: a second line would read as a second duct. A bypass is one.
+    if (!control && entry.kind !== "bypass" && runsThrough(from, to, entry.service)) continue;
     const code = control ? "CTL" : serviceCode(entry.service);
     const label = entry.label ? (control ? entry.label : `${code} ${entry.label}`) : code;
     edges.push({

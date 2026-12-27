@@ -37,7 +37,7 @@ export default defineScript({
 
 ## workcells.checkSavedSlide
 
-Check the named motion of an aligned saved slider using its child ID only. An unresolved or misaligned relation produces no path. Unknown obstacle inventory still prevents a Clear result. No edits or physical motion are performed.
+Check the named motion of an aligned saved slider using its child ID only. An unresolved or misaligned relation produces no path. Clear means what it does in `checks.move`. No edits or physical motion are performed.
 
 ```ts
 checkSavedSlide(ctx: ScriptContext, childId: string): Promise<SavedSliderRead>

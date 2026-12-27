@@ -16,9 +16,12 @@ import { orientedExtrusionFrame, primitivePlanSymbol, type Command, type ModelSt
  *   50 mm rail on the slope and five balusters.
  * - BR-1: a balcony railing that turns a corner, placed at 30 degrees: three
  *   posts, a level top rail on each run and a glass panel on each run.
+ * - RR-1: a ramp railing 40 ft long, climbing 1 in 12 north of the others.
  *
- * Sheet G-910 holds a plan, a section along SR-1 (its rail on the slope)
- * and a section along BR-1's first run (its posts, rail and glass). Synthetic, in its own group, shown only on G-910.
+ * Sheet G-910 holds a plan, a section along SR-1 (its rail on the slope),
+ * a section along BR-1's first run (its posts, rail and glass) and a section
+ * across RR-1 at 31 ft: a part is cut wherever its body is, however far that
+ * is from the point it was placed by. Synthetic, in its own group, shown only on G-910.
  */
 
 const FT = 304.8;
@@ -30,11 +33,15 @@ const X0 = RAILING_PIECES_X0;
 const Y0 = RAILING_PIECES_Y0;
 const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
 
+/** RR-1 runs east along this line, north of the other two. */
+const RAMP_Y = 7000;
+
 export const RAILING_PIECES_GROUP = "group-g910-railing-pieces";
 export const RAILING_PIECES_SHEET = "sheet-g910";
 export const RAILING_PIECES_PLAN_VIEW = "view-g910-plan";
 export const RAILING_PIECES_STAIR_SECTION_VIEW = "view-g910-stair-section";
 export const RAILING_PIECES_BALCONY_SECTION_VIEW = "view-g910-balcony-section";
+export const RAILING_PIECES_RAMP_SECTION_VIEW = "view-g910-ramp-section";
 
 type V3 = readonly [number, number, number];
 const round = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
@@ -85,6 +92,14 @@ const BALCONY: PartPrimitive[] = [
   piece([2400, 50, 100], [2400, 1550, 100], GLASS, "architecture.curtain_wall_glass"),
 ];
 
+const RAMP_LENGTH = 40 * FT;
+const RAMP_POST_SPACING = 8 * FT;
+/** Two 40 mm rails at 1 in 12 on posts 8 ft apart, 40 ft from the first post to the last. */
+const RAMP: PartPrimitive[] = [
+  ...[0, 1, 2, 3, 4, 5].map((i) => post(i * RAMP_POST_SPACING, 0, (i * RAMP_POST_SPACING) / 12, 40, 900)),
+  ...[500, 900].map((z) => piece([0, 0, z], [RAMP_LENGTH, 0, z + RAMP_LENGTH / 12], section(40))),
+];
+
 function railingType(typeName: string, geometry: PartPrimitive[]): PartTypeDefinition {
   return {
     familyName: "Steel railing", typeName, category: "generic",
@@ -100,12 +115,14 @@ function railingType(typeName: string, geometry: PartPrimitive[]): PartTypeDefin
 
 export const RAILING_PIECES_STAIR_TYPE = railingType("Stair railing, 30 degrees", STAIR);
 export const RAILING_PIECES_BALCONY_TYPE = railingType("Balcony railing, glass", BALCONY);
+export const RAILING_PIECES_RAMP_TYPE = railingType("Ramp railing, 40 ft at 1 in 12", RAMP);
 
-/** SR-1 and BR-1. */
+/** SR-1, BR-1 and RR-1. */
 export function showcaseRailingPieces(): readonly Command[] {
   return [
     { type: "place_part", partId: "g910-stair-railing", typeId: "g910-stair-type", partType: RAILING_PIECES_STAIR_TYPE, levelId: "L1", position: at(0, 0), mark: "SR-1" },
     { type: "place_part", partId: "g910-balcony-railing", typeId: "g910-balcony-type", partType: RAILING_PIECES_BALCONY_TYPE, levelId: "L1", position: at(500, 1500), rotationDeg: 30, mark: "BR-1" },
+    { type: "place_part", partId: "g910-ramp-railing", typeId: "g910-ramp-type", partType: RAILING_PIECES_RAMP_TYPE, levelId: "L1", position: at(0, RAMP_Y), mark: "RR-1" },
   ];
 }
 
@@ -153,10 +170,25 @@ export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[
         section: { start: at(267, 904), end: at(3298, 2654), depthMm: 800, direction: 1, referencingViewId: RAILING_PIECES_PLAN_VIEW },
       },
     },
+    {
+      type: "create_view",
+      viewId: RAILING_PIECES_RAMP_SECTION_VIEW,
+      name: "Section across the ramp railing at 31 ft",
+      viewType: "section",
+      crop: { min: { x: 0, y: -0.5 * FT }, max: { x: 1500, y: 7.5 * FT } },
+      props: {
+        scale: 24,
+        discipline: "architecture",
+        groupDisplay: show,
+        // Square across RR-1 a foot short of its post at 32 ft, looking on up the ramp: both rails cut, the post beyond.
+        section: { start: at(31 * FT, RAMP_Y + 750), end: at(31 * FT, RAMP_Y - 750), depthMm: 2 * FT, direction: 1 },
+      },
+    },
     { type: "create_sheet", sheetId: RAILING_PIECES_SHEET, number: "G-910", name: "RAILINGS OF MANY PIECES", discipline: "general", group: "Coordination", sortOrder: 910 },
     { type: "place_viewport", viewportId: "vp-g910-plan", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_PLAN_VIEW, center: { x: 220, y: 330 } },
     { type: "place_viewport", viewportId: "vp-g910-stair-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_STAIR_SECTION_VIEW, center: { x: 220, y: 110 } },
     { type: "place_viewport", viewportId: "vp-g910-balcony-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_BALCONY_SECTION_VIEW, center: { x: 580, y: 330 } },
+    { type: "place_viewport", viewportId: "vp-g910-ramp-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_RAMP_SECTION_VIEW, center: { x: 700, y: 330 }, titleOffsetMm: { x: -20, y: 0 } },
     {
       type: "create_text_note",
       itemId: "note-g910-basis",
@@ -169,7 +201,8 @@ export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[
         { runs: [{ text: "1. EACH RAILING IS ONE PART OF ITS SEPARATE PIECES, MADE BY A SCRIPT (PARTS.PIECEALONG): UPRIGHT PRISMS, AND OUTLINES PUSHED ALONG THEIR OWN DIRECTION (A LEVEL OR SLOPED RAIL). AN IFC RAILING DRAWN AS SEPARATE SOLIDS COMES IN THE SAME WAY, EVERY FACE CHECKED, AND EVERY SUCH RAILING IS WRITTEN TO IFC PIECE BY PIECE." }] },
         { runs: [{ text: "2. SR-1: THE RAIL KEEPS ITS 30 DEGREE SLOPE. BR-1: BOTH RUNS OF A RAILING THAT TURNS A CORNER, PLACED AT 30 DEGREES." }] },
         { runs: [{ text: "3. IF ONE PIECE ISN'T EXACT (A BENT RAIL DRAWN AS ONE SOLID, A SWEPT TUBE), THE WHOLE RAILING STAYS LINKED AND SAYS WHICH. A GUARDRAIL STAYS LINKED AS BEFORE." }] },
-        { runs: [{ text: "4. SYNTHETIC DEMONSTRATION RAILINGS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "4. RR-1: ONE RAILING 40 FT LONG, CUT 31 FT FROM THE POINT IT WAS PLACED BY. A SECTION OR PLAN SHOWS A PART WHEREVER ITS BODY IS." }] },
+        { runs: [{ text: "5. SYNTHETIC DEMONSTRATION RAILINGS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

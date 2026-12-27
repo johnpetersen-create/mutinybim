@@ -17,9 +17,6 @@ type Elements = Readonly<Record<string, BimElement>>;
 /** The element kind, as the store's kind index keys it. */
 export const QUESTION_KIND = "question";
 
-/** `elementsOfKind` takes a member of the element union; "question" is one once registered, a plain kind key until then. */
-const QUESTION_KIND_KEY = QUESTION_KIND as string as BimElement["kind"];
-
 export function isQuestion(el: { readonly kind: string } | undefined): el is Question {
   return el !== undefined && el.kind === QUESTION_KIND;
 }
@@ -27,7 +24,7 @@ export function isQuestion(el: { readonly kind: string } | undefined): el is Que
 /** Every question in the model, from the store's kind index (the matches, not a pass over the model). */
 export function questionsIn(elements: Elements): Question[] {
   const out: Question[] = [];
-  for (const el of elementsOfKind(elements, QUESTION_KIND_KEY)) if (isQuestion(el)) out.push(el);
+  for (const el of elementsOfKind(elements, QUESTION_KIND)) if (isQuestion(el)) out.push(el);
   return out;
 }
 

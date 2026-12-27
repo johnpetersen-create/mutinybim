@@ -340,7 +340,7 @@ function PadResults({ run, existing }: { readonly run: PadRun; readonly existing
       <PadList title="Unverified" items={[...d.unverified.map((u) => `${u.method} (${u.reference}): ${u.toConfirm}`), ...d.unverifiedInputs]} testId="pad-unverified" />
       <PadList title="Read from the model" items={run.read} testId="pad-read" />
       <PadList title="Notes" items={[...run.notes, ...d.notes]} testId="pad-notes" />
-      <p className="text-xs text-muted-foreground" data-testid="pad-methodology">{methodologyOf(d)} Calc version {CALC_VERSION}. Not a licensed engineer’s seal: the engineer of record reviews and stamps the issued calculation.</p>
+      <p className="text-xs text-muted-foreground" data-testid="pad-methodology">{methodologyOf(d)} Calc version {CALC_VERSION}. A design aid, not a sealed calculation.</p>
     </div>
   )
 }

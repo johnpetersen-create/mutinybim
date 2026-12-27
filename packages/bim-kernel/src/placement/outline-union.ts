@@ -9,6 +9,16 @@ export const SNAP_MM = 0.01;
 /** Area under this, mm², is no area at all. */
 export const MIN_AREA_MM2 = 1;
 
+/** Stored [x, y] corners. Bound work before reading entries, including missing ones.
+ * Call outlineProblem on the points for the polygon's geometric checks. */
+export function isPlanOutlineCorners(value: unknown): value is readonly (readonly [number, number])[] {
+  if (!Array.isArray(value) || value.length < OUTLINE_MIN_VERTICES || value.length > OUTLINE_MAX_VERTICES) return false;
+  for (const pair of value) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1])) return false;
+  }
+  return true;
+}
+
 /** Indexed neighbors must exist in the validated ring. A sparse or
  * incomplete outline must never produce a partial union. */
 function corner(points: readonly Pt[], index: number): Pt {

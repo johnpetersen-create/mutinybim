@@ -11,7 +11,7 @@
  * not certify the capacity of any installed unit.
  *
  * Method: ASHRAE Handbook—Fundamentals, nonresidential cooling and heating
- * load calculations (block load). Needs licensed review.
+ * load calculations (block load).
  */
 
 /** One room at one design day and hour. */

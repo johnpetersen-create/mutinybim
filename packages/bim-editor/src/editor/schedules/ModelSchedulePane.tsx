@@ -172,7 +172,8 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
   const gridUnits = useMemo(() => scheduleGridUnits(definition, unitSystem), [definition, unitSystem])
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [retryNonce, setRetryNonce] = useState(0)
-  const columnFields = useMemo(() => (definition?.source.kind === 'classes' ? catalog.fieldsFor(definition.source.classes) : []), [catalog, definition])
+  // Only while the panel is open: the list reads the values of every element the schedule covers.
+  const columnFields = useMemo(() => (columnsOpen && definition?.source.kind === 'classes' ? catalog.fieldsFor(definition.source.classes) : []), [columnsOpen, catalog, definition])
   // Every column change is the kernel's edit_schedule: the same step the agent and scripts send, one undo each.
   const sendSteps = (steps: readonly ScheduleColumnStep[], label: string): string | null => submit(editScheduleCommand(view.id, steps), label)
 

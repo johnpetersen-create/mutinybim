@@ -95,6 +95,11 @@ export const scriptReadsSchema = z
     linkedRevisions: z.array(z.string().refine((v) => /^[a-f0-9]{64}$/.test(v) || CONTENT_DIGEST_RE.test(v), "isn't a linked model revision (copy it from ctx.model.linkedModels() or a preview's linked_revisions)")).min(1).max(8).optional(),
     /** Hosted model pull requests. true lists visible summaries. A UUID requests one full discussion. */
     pullRequests: z.union([z.literal(true), z.string().uuid()]).optional(),
+    /**
+     * Questions and replies on the model's other branches (`branches.questions`): true for Main and the
+     * newest open branches, or the branches to read by id or name ("main" for Main).
+     */
+    branchQuestions: z.union([z.literal(true), z.array(text(80)).min(1).max(20)]).optional(),
     /** Vertical mesh samples at explicit world XY points in mm. The host samples before the script runs. */
     linkedPoints: z.array(z.object({ xMm: z.number().finite(), yMm: z.number().finite() }).strict()).min(1).max(32).optional(),
     /**

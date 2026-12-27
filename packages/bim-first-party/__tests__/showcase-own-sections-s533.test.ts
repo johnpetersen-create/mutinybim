@@ -7,11 +7,11 @@
  * plan, the tags, the schedule and the steel weight read the one record.
  */
 import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, tagLines, type TagSpec, type Beam, type Column } from "@permitzip/bim-kernel";
-import { buildRowSet } from "@permitzip/bim-kernel/schedules";
+import { buildRowSet, storedScheduleFields } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { OWN_SECTION_IDS, OWN_SECTION_SCHEDULE, OWN_SECTION_SHEET } from "../src/seed/showcase-own-sections";
+import { OWN_SECTION_DELIVERY_SCHEDULE, OWN_SECTION_IDS, OWN_SECTION_SCHEDULE, OWN_SECTION_SHEET } from "../src/seed/showcase-own-sections";
 
 const model = createShowcaseDemoModel("showcase-s533");
 const [c1, c2, b1] = [OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"], OWN_SECTION_IDS["OS-B1"]];
@@ -32,9 +32,25 @@ describe("Showcase S-533: steel sections given with their own dimensions", () =>
     expect(evaluateScheduleV2(rows, OWN_SECTION_SCHEDULE).elementIds.flat().sort()).toEqual([b1, c1, c2].sort());
   });
 
-  it("prints the plan, the section, the schedule and the note on S-533", () => {
+  it("schedules the values stored on the members under names no add-on declares, longest lead first", () => {
+    const { rowKeys, values } = withModelStatePacks(model, () => buildRowSet(model, OWN_SECTION_DELIVERY_SCHEDULE, { viewId: "s533-delivery", revision: model.revision, registry: fieldProviderRegistry() }));
+    expect(rowKeys).toEqual([c1, b1, c2]);
+    expect(values.get("demo.source")?.values).toEqual(["Shop B", "Shop A", "Shop B"]);
+    expect(Array.from<unknown>(values.get("demo.lead_weeks")?.values ?? [])).toEqual([12, 9.5, 4]);
+  });
+
+  it("offers only a script's own values in the field list, not what the product keeps for itself on any class", () => {
+    const offered = withModelStatePacks(model, () => {
+      const registry = fieldProviderRegistry();
+      const list = storedScheduleFields(model, registry);
+      return new Set(registry.listClasses().flatMap((c) => list([c.id]).map((f) => f.path)));
+    });
+    expect([...offered].sort()).toEqual(["demo.lead_weeks", "demo.released", "demo.source"]);
+  });
+
+  it("prints the plan, the section, the schedules and the note on S-533", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, OWN_SECTION_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    for (const words of ["STEEL WITH ITS OWN SECTIONS", "MEMBERS WITH THEIR OWN SECTIONS", "DW13×58", "DW15×39", "BUILDING.SETSECTION", "UNVERIFIED EXAMPLE"]) expect(svg).toContain(words);
+    for (const words of ["STEEL WITH ITS OWN SECTIONS", "MEMBERS WITH THEIR OWN SECTIONS", "DELIVERY OF THE SAME MEMBERS", "LEAD (WEEKS)", "RELEASED", "DW13×58", "DW15×39", "BUILDING.SETSECTION", "UNVERIFIED EXAMPLE"]) expect(svg).toContain(words);
     expect(sheetProof(model, OWN_SECTION_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0 });
     const tag = (id: string): TagSpec => {
       const item = model.elements[id];

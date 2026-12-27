@@ -119,6 +119,11 @@ describe("one-line layout", () => {
     expect(checkOneLineSpec(oneLineSpecSchema.parse(SERVICE_480))).toBeNull();
   });
 
+  it.each([undefined, "   ", 42])("identifies an invalid equipment name (%p) before measuring labels", (name) => {
+    const invalid = { roots: [{ id: "src", name: "Source", kind: "utility", children: [{ id: "p1", name, kind: "panelboard" }] }] } as OneLineSpec;
+    expect(() => layoutOneLine(invalid)).toThrow(/p1.*name/i);
+  });
+
   it("is deterministic", () => {
     expect(layoutOneLine(SERVICE_480)).toEqual(layoutOneLine(SERVICE_480));
   });

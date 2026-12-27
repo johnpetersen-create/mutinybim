@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { isUint8Array } from "node:util/types";
 import { z } from "zod";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { MAX_SCRIPT_SOURCE_CHARS, SCRIPT_PARAMETER_NAME_PATTERN, scriptSourceIssues, scriptValueSchema } from "@permitzip/bim-library";
@@ -17,12 +18,27 @@ export async function previewPart(req: IncomingMessage, userId: string, runner: 
   const fail = (status: number, error: string) => ({ status, body: { error } });
   if (req.method !== "POST") return fail(405, "Use POST to preview a script.");
   if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return fail(415, "Send a JSON request.");
-  const chunks: Buffer[] = [];
+  const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > 6 * MAX_SCRIPT_SOURCE_CHARS + 65536) return fail(413, "This request exceeds the script size limit.");
+  let rejected: ReturnType<typeof fail> | undefined;
+  const stream: AsyncIterable<unknown> = req.iterator({ destroyOnReturn: false });
+  for await (const value of stream) {
+    const chunk = typeof value === "string" ? Buffer.from(value) : value;
+    if (!isUint8Array(chunk)) {
+      rejected = fail(400, "Check the request JSON.");
+      break;
+    }
+    size += chunk.byteLength;
+    if (size > 6 * MAX_SCRIPT_SOURCE_CHARS + 65536) {
+      rejected = fail(413, "This request exceeds the script size limit.");
+      break;
+    }
     chunks.push(chunk);
+  }
+  if (rejected) {
+    // Resume only after the iterator has detached its readable listener.
+    req.resume();
+    return rejected;
   }
   let raw: unknown;
   try {

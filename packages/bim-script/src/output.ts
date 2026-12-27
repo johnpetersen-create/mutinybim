@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 
@@ -57,6 +57,18 @@ export interface ScriptRenderRequest {
   readonly maxPx?: number;
 }
 
+/** One point of a layout point file: a name, a code (`grid`, `wall`, `sleeve`, `anchor`...) and its model position in millimetres. */
+export interface ScriptLayoutPoint {
+  readonly name: string;
+  readonly code: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/** At most this many points in one layout point file. */
+export const MAX_SCRIPT_LAYOUT_POINTS = 5000;
+
 /** One 3D, CAD, or file export a script asks the host to run through `EXPORT_TARGET_POINT` (`ctx.export` / `documents.exportModel`). */
 export interface ScriptExportRequest {
   /** Registered export target id (for example `"glb"`, `"obj"`, `"stl"`, `"ifc"`, `"dwg"`, `"dxf"`, or `"<pack>.<name>"`). */
@@ -84,6 +96,10 @@ export interface ScriptExportRequest {
   readonly mode?: "3d" | "2d";
   /** Fraction used for ideal-loads dehumidification in an epJSON export. */
   readonly indoorRelativeHumidity?: number;
+  /** The points of a `layout-points-csv` file, model millimetres (`documents.layoutPoints`). */
+  readonly points?: readonly ScriptLayoutPoint[];
+  /** Coordinate column order of a `layout-points-csv` file (default `"northing_easting"`). */
+  readonly columns?: "northing_easting" | "easting_northing";
   /**
    * A presentation render instead of a model file (`target` `"still"` or `"flythrough"`):
    * the host path traces the saved revision in a render job (`rendering.renderStill`,
@@ -173,6 +189,8 @@ export interface ScriptBranchRebaseResolution {
   readonly value?: unknown;
 }
 
+export type ScriptBranchMergeIntoResolution = ScriptBranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] };
+
 /** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`, `branches.close`). */
 export type ScriptBranchAction =
   | ScriptPullComment
@@ -194,7 +212,7 @@ export type ScriptBranchAction =
       readonly source?: string;
       readonly target: string;
       readonly summary?: string;
-      readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+      readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
       readonly closeSource?: boolean;
     };
 
@@ -279,6 +297,14 @@ const exportRequestSchema = z
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
     indoorRelativeHumidity: z.number().gt(0).lt(1).optional(),
+    points: z.array(z.object({
+      name: z.string().min(1).max(40),
+      code: z.string().min(1).max(16),
+      x: z.number().finite(),
+      y: z.number().finite(),
+      z: z.number().finite(),
+    }).strict()).min(1).max(MAX_SCRIPT_LAYOUT_POINTS).optional(),
+    columns: z.enum(["northing_easting", "easting_northing"]).optional(),
     render: presentationRenderSchema.optional(),
   })
   .strict();
@@ -364,7 +390,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("rebase_from_main"),
       summary: branchSummaryText,
-      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      resolutions: mergeResolutionsInputSchema.optional(),
     })
     .strict(),
   z
@@ -372,7 +398,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       action: z.literal("rebase"),
       onto: z.enum(["parent", "main"]).optional(),
       summary: branchSummaryText,
-      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      resolutions: mergeResolutionsInputSchema.optional(),
     })
     .strict(),
   z
@@ -381,7 +407,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       source: branchLabelText.optional(),
       target: branchLabelText.refine((v) => v.toLowerCase() !== "main", "Main only changes through branches.proposeMerge; name a branch"),
       summary: branchSummaryText,
-      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      resolutions: mergeIntoResolutionsInputSchema.optional(),
       closeSource: z.boolean().optional(),
     })
     .strict(),

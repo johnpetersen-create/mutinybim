@@ -407,7 +407,7 @@ export const CIVIL_FIELD_PROVIDER: FieldProvider = {
       const row = stats.easements.find((e) => e.id === el.id);
       if (!row) return "Clear";
       return row.buildingConflictIds.length === 0 ? "CLEAR" : `CONFLICT (${row.buildingConflictIds.length})`;
-    }, { elementKinds: ["zone", "slab", "room", "space", "level"] }),
+    }, { elementKinds: ["zone", "slab", "wall", "room", "space", "level"] }),
     derivedQuantity("civil.parking_bay_area", "Bay area", [SITE_LAYOUT_CLASS.parkingBay], "area", "mm2", "Site Layout", (el) => {
       if (el.kind !== "zone") return null;
       const out = zoneOutlineOf(el as Zone);

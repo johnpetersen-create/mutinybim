@@ -76,7 +76,7 @@ export function withBimToolAnnotations(server: McpServer): McpServer {
     return register(name, { ...config, annotations: { ...derived, ...own } }, ...rest);
   };
   return new Proxy(server, {
-    get: (target, prop) => {
+    get: (target, prop): unknown => {
       if (prop === "registerTool") return registerTool;
       const value: unknown = Reflect.get(target, prop, target);
       return typeof value === "function" ? value.bind(target) : value;

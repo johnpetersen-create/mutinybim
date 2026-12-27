@@ -223,6 +223,24 @@ describe("r257 refusals in display units", () => {
     expect(metric.code).toBe("min_straight_length");
   });
 
+  it("shows a close miss when drawing a duct or replacing an elbow", () => {
+    const m = new K15Model();
+    const jog = (y: number): Extract<Command, { type: "route_run" }> => ({
+      type: "route_run", idPrefix: "jog", levelId: "lvl-1", domain: "duct", system: SA,
+      size: { shape: "round", diameter: 10 * IN }, elevationMm: 10 * FT,
+      points: [{ x: 0, y: 0 }, { x: 6 * FT, y: 0 }, { x: 6 * FT, y }, { x: 12 * FT, y }],
+    });
+    expect(refusedOn(withSettings(m, METRIC), jog(149.8))).toContain("149.8 mm; the shortest straight piece is 150 mm");
+    expect(refusedOn(withSettings(m, METRIC), jog(149.99))).toContain("just under 150 mm");
+    // Two 15" radii need 30". Fit one smaller elbow, then try restoring the original.
+    const close = jog(29.975 * IN);
+    expect(refusedOn(m.head, close)).toContain(`29.975" long, but the two elbows there need 2'-6"`);
+    m.ok({ ...close, fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } } });
+    const restore = { type: "swap_fitting", family: "duct.elbow.gored", params: { gores: "5", r_over_w: 1.5 } } as const;
+    m.ok({ ...restore, fittingId: "jog-f1" });
+    expect(refusedOn(m.head, { ...restore, fittingId: "jog-f2" })).toContain(`29.975" long, but the fittings at its ends need 2'-6"`);
+  });
+
   it("two fittings that overlap on a pipe: the overlap reads in the model's units, the pipe keeps its nominal size", () => {
     const m = new K15Model();
     m.ok({ type: "route_run", idPrefix: "drain", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: -1 * FT, slopeInPerFt: 0.25, flow: "with_points", system: SAN, points: [{ x: 30 * FT, y: 6 * FT }, { x: 2 * FT, y: 6 * FT }] });

@@ -16,6 +16,13 @@ describe('routeSlope', () => {
   it('a vent with no slope sends nothing: it stays level', () => {
     expect(routeSlope(choices({ slopeDirection: 'down' }), 'vent')).toEqual({})
   })
+  it('a site storm or sewer pipe sends its slope as a vent does', () => {
+    for (const kind of ['civil.storm', 'civil.sanitary'] as const) {
+      expect(routeSlope(choices({ slopeInPerFt: '0.06', slopeDirection: 'down' }), kind)).toEqual({ slopeInPerFt: 0.06, flow: 'with_points' })
+      expect(routeSlope(choices({ slopeDirection: 'down' }), kind)).toEqual({})
+    }
+    expect(routeSlope(choices({ slopeInPerFt: '0.06' }), 'civil.water')).toEqual({})
+  })
   it('a drain with no slope still sends its fall direction (control)', () => {
     expect(routeSlope(choices({ slopeDirection: 'up' }), 'sanitary')).toEqual({ flow: 'against_points' })
   })

@@ -213,20 +213,55 @@ export function elementSymbolId(elements: Elements, el: BimElement, categories: 
   return null;
 }
 
+/** Whether drawings keep the lines where an element's own solids meet flush (`drawsJoints`), by its class or the nearest one up the line that says. */
+export function elementDrawsJoints(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): boolean {
+  if (!categories.classesPlaceElements) return false;
+  const cls = elementClass(elements, el, categories);
+  if (cls === null) return false;
+  for (const id of categories.classes.ancestors(cls)) {
+    const joints = categories.classes.getClass(id)?.drawsJoints;
+    if (joints !== undefined) return joints;
+  }
+  return false;
+}
+
+/** The classes whose members a plan leaves out above its cut: framing, with the discipline whose plans keep it, and covers, which no plan keeps. */
+export interface OverheadClasses {
+  readonly framing: ReadonlyMap<ClassId, string>;
+  readonly covers: ReadonlySet<ClassId>;
+}
+const overheadClasses = new WeakMap<CategoryRegistry, OverheadClasses>();
+
+/** Every class that says `hiddenAboveCut`, itself or by the nearest class up the line that says. */
+export function classesHiddenAboveCut(categories: CategoryRegistry = activeCategoryRegistry()): OverheadClasses {
+  const held = overheadClasses.get(categories);
+  if (held) return held;
+  const framing = new Map<ClassId, string>();
+  const covers = new Set<ClassId>();
+  for (const cls of categories.classes.listClasses({ includeAbstract: true })) {
+    const says = categories.classes.ancestors(cls.id).map((id) => categories.classes.getClass(id)?.hiddenAboveCut).find((flag) => flag !== undefined);
+    if (says === "every_plan") covers.add(cls.id);
+    else if (says) framing.set(cls.id, cls.discipline);
+  }
+  const out: OverheadClasses = { framing, covers };
+  overheadClasses.set(categories, out);
+  return out;
+}
+
 const NO_CHAIN: readonly CategoryId[] = [];
 const NO_PROPS: ViewProps = Object.freeze({});
 const HIDDEN_ELEMENT_LOOK: CategoryLook = Object.freeze({ ...DEFAULT_LOOK, visible: false });
 const hiddenElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
 
-function hiddenElementSet(props: ViewProps): ReadonlySet<string> | null {
-  const list = props.hiddenElementIds;
-  if (!list || list.length === 0) return null;
+/** Both model elements and placed annotations can be hidden individually in a view. */
+export function hiddenById(props: ViewProps | undefined, id: string): boolean {
+  if (!props?.hiddenElementIds?.length) return false;
   let set = hiddenElementSets.get(props);
   if (!set) {
-    set = new Set(list);
+    set = new Set(props.hiddenElementIds);
     hiddenElementSets.set(props, set);
   }
-  return set;
+  return set.has(id);
 }
 
 type Nested<T> = Map<string, Map<string, Map<string, T>>>;
@@ -244,7 +279,7 @@ const viewLooks = new WeakMap<ViewProps, Map<string, CategoryLook>>();
  */
 export function elementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
   const props = view.props ?? NO_PROPS;
-  if (hiddenElementSet(props)?.has(el.id)) return HIDDEN_ELEMENT_LOOK;
+  if (hiddenById(props, el.id)) return HIDDEN_ELEMENT_LOOK;
   const view0 = elementViewCategory(model.elements, el);
   if (!hasCategoryOverrides(view) && !categories.classesPlaceElements) {
     let byView = viewLooks.get(props);

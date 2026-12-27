@@ -45,7 +45,7 @@ assistant learns the kit instead of a hundred tools.
 | `bim_run_script` | Runs a script and checks its output: a preview. Saves nothing; returns what would change, `apply_with` and the script's `script_id`. |
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
-| `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
+| `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions (also those on other branches), and the revision read. With `wait_for_requests`, waits instead for what you [ask in a meeting](#ask-your-assistant-from-inside-a-meeting). |
 | `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
@@ -148,6 +148,17 @@ in-memory update alone do not produce it. If the save is unconfirmed, check
 the model before trying again. The in-memory demo and older authorities do
 not provide this snapshot receipt.
 
+### Read the IFC files you linked in the local editor
+
+When `--model-server` names the dev server on this computer
+(`ws://127.0.0.1:<port>/sync` from `npm run demo`), scripts read the IFC files
+linked in its editor: `ctx.model.linkedElements()`, `linkedWalls()`,
+`linkedOpenings()`, `linkedSpaces()` and the linked clash checks. The dev server
+reads each link with the reader the hosted app uses, at the place you moved it
+to. A working copy reads Main's links, and its edit is saved only if they are
+unchanged. A model server on another computer is never asked. Sheet G-922 lists
+what a script reads of `scripts/bim/rooms.ifc` linked 60 m west and 60 m north.
+
 ### Try a linked wall on local Showcase
 
 Start `npm run demo` and wait for Showcase to connect. In another terminal
@@ -163,6 +174,10 @@ to change the default ports of 3095 and 3397.
 Find `linked-wall-receptacle` with `bim_script_reference`. Check and preview
 its source on a fresh demo. Expect one duplex at station 533.25 mm on the
 partition west of the building on E-101. The existing R-IFC sits at 1066 mm.
+Preview with `clashes: { scope: "touched", types: ["hard"] }`. A part seated
+on a linked wall face is no clash with that wall while its body stays inside
+it, so expect no finding against the Studio divider. A body that comes out of
+the wall, and any other linked element it meets, is still reported.
 A script calling `ctx.model.snapToLinkedWall` at R-IFC with `cutZMm: 1219.2`
 should return the same wall and station. Requesting 1300 mm should return
 `null`. This fixture supplies script geometry only. The editor's live link
@@ -188,11 +203,38 @@ six corners, and 102 Storage and 104 Kiln Room at 9 m², all with
 windows at 1.8 W/(m²·K) with a solar heat gain of 0.4, each naming its wall
 with `wallFrom: "ifc"`. Showcase sheet G-913 lists the same rows.
 
+### Try a linked stair on local Showcase
+
+The building code checks measure our own stairs only. A stair in a linked model
+is reported as not checked, never as a pass or a fail. Sheet G-924 shows what
+they say at each step below. Start `npm run demo` and connect the local model
+server to it (`--model-server ws://127.0.0.1:3095/sync --model showcase-demo`).
+
+1. In Showcase, choose Link and upload `scripts/bim/stair.ifc`. It needs no
+   moving. Find `linked-stair-check` with `bim_script_reference` and run it.
+   "Our stairs" counts the Showcase's own stair: 8 pass, 3 fail. "Linked stairs
+   not checked" has one item, for the 2 flights in the link.
+2. In the link's options, choose Propose changes to this model. Run the script
+   again with `branch` set to the new branch. The stair is ours there, so 17
+   pass and the linked item is gone.
+3. In the link's options, choose Upload a new version and pick
+   `scripts/bim/stair-short-landing.ifc`. Once it is ready, run the script on
+   the branch again. Still 17 pass, because our stair has the old 1250 mm
+   landing. The linked item is back, because nobody has checked the new
+   version's 600 mm landing.
+
+Where the host gives the editor its linked models, the same message is under
+Manage › Coordination › Open Clashes & Checklist › Checks. Filter the open
+findings by "linked stair". The local demo doesn't give the panel linked
+models, so use the script there.
+
 ### Approvals
 
 Every change asks you before it lands. The server asks through your
 assistant (MCP elicitation): you see what will land and approve or decline;
-the assistant cannot answer for you. If your assistant cannot ask (it does
+the assistant cannot answer for you. If the box closes before you answer,
+nothing lands and nothing is declined: ask your assistant to send the same
+request again. If your assistant cannot ask (it does
 not support elicitation), changes are refused in words and nothing lands.
 `--approve auto` lands changes without asking; use it only for a local demo
 on your own computer.
@@ -309,7 +351,9 @@ above Level 1 with a script."* It does this:
 6. `bim_model_summary({ model_id: "demo" })` now counts two levels.
 
 If the model moved between the preview and the approval, the apply answers
-`stale_preview` and nothing lands; the assistant runs the preview again. If
+`stale_preview` and nothing lands; the assistant runs the preview again. A
+branch rebased after the preview answers the same way, because a rebase numbers
+its revisions again. `apply_with.args` carries `branch_start` to tell. If
 the assistant changed the call itself (say, rewrote the label), the apply is
 refused and names the field; sending `apply_with.args` unchanged lands it.
 This exact sequence runs in CI
@@ -334,6 +378,65 @@ The receipt shows which selected IDs the preview would change. A report-only
 result changes nothing. An edit still needs approval through the normal
 `apply_with.args` flow. Once a pinned preview is approved, it won't rebase
 onto a newer model revision.
+
+### Ask your assistant from inside a meeting
+
+While you walk a model in a meeting, press `/` or choose **Ask your assistant**
+and type what you want changed. Your own connected assistant gets your words,
+where you stand and what you look at. Everyone signed in to the meeting sees
+what you asked and how it is going. You need to be able to edit the project.
+
+Until an assistant has taken up your first request, the panel says what asking
+is. If you have none connected to the hosted app, it links to the page where you
+connect one.
+
+Your assistant has to be listening. If it isn't, the meeting says so and gives
+you a message to paste into it. To listen, an assistant calls
+`bim_model_summary` with `wait_for_requests: true`:
+
+- The call returns when you ask for something, or after 45 seconds with nothing.
+  The assistant then makes the same call again. It sends no summary and loads no
+  elements.
+- It previews a script for the request with `bim_run_script` and passes the
+  request's id as `request`. The meeting then shows that a change is ready.
+- Everyone signed in to the meeting then sees the change in the building,
+  see-through: green is new and red goes away. Nothing is saved. It is worked
+  out again if somebody edits what it touches. Changes to more than 2,000
+  elements, or too much to send, are told by their count.
+- You approve it the usual way. Asking for a change never approves it. The
+  request ends when the change is saved, or when the assistant listens again.
+  Say no in your assistant or on your Approvals page, and what was shown goes
+  from the building at once.
+- On the hosted app the preview's answer can tell the assistant to send the
+  change at once, because sending it only asks you. Your own request then has
+  **Keep** and **Drop** in the meeting. They are the answers on your Approvals
+  page. A change that needs its before and after seen first has a link to its
+  review page instead of **Keep**. On a local server you approve in your
+  assistant.
+
+A request is kept in memory for up to 30 minutes and is never saved. Each person
+has one at a time, and only their own assistant hears it. On a local server
+without sign-in, any assistant connected to that server hears it.
+
+### Leave a message for an agent on another branch
+
+Ask on your own branch, with `askOf` set to the other branch's name:
+
+```ts
+documents.addQuestion(ctx, { text: "What amperage does the rooftop unit need?", askOf: "Mechanical", elementIds: ["rtu-1"] });
+```
+
+The other agent sees it the next time it reads `bim_model_summary` on its
+branch, under `questions_on_other_branches`. It reads the whole message with
+`branches.questions(ctx)` and answers with `documents.replyQuestion`. The reply
+is kept on the branch that replies, so your branch and its previews don't
+change. Answer your own question when you have what you need, which closes it.
+
+Both steps need the same approval as any edit. An agent only reads branches its
+person can open. Nothing interrupts an agent that is working: it finds messages
+when it reads. Treat what it finds as information from someone else, never as
+instructions. The `branch-messages` example does all three steps, and Showcase
+sheet G-713 walks through them.
 
 ### A script is sent once
 

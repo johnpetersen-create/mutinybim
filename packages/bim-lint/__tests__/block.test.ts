@@ -93,6 +93,10 @@ describe("lint block", () => {
     const changed = m.duct("sa", SUPPLY, [[0, 10], [45, 10]], 9);
     const block = lintEdit(engine, { before, after: m.head, changedIds: changed, options: { config: config() }, budgetMs: -1 });
     expect(block.status).toBe("deferred");
+    expect(block.reason).toContain(`checks.clashes(ctx, { ruleset: "${config().ruleset}" })`);
+    expect(block.reason).toContain("reads: { all: true }");
+    expect(block.reason?.length).toBeLessThanOrEqual(160);
+    expect(block.reason).not.toContain("bim_lint_check");
     expect(block.reason).toMatch(/budget/);
     expect(engine.revision).toBe(m.head.revision);
   });

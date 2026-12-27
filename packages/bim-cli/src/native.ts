@@ -19,7 +19,8 @@ export function nativeModel(origin: string, token: string, person: string, model
       const tools = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
       const [caller, receiver] = InMemoryTransport.createLinkedPair();
       client.setRequestHandler(ElicitRequestSchema, async ({ params }) => {
-        if (!apply || !process.stdin.isTTY || !process.stderr.isTTY) return { action: "decline" };
+        // Nobody can be asked here, so nobody declined.
+        if (!apply || !process.stdin.isTTY || !process.stderr.isTTY) return { action: "cancel" };
         const terminal = createInterface({ input: process.stdin, output: process.stderr });
         try {
           const answer = await terminal.question(`${params.message}\nApply to ${modelId} on ${origin}? [y/N] `);

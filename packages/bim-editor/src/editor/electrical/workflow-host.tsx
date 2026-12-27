@@ -22,7 +22,6 @@ function inputFrom(s: WorkflowServices) {
     openDiagram: s.openDiagram,
     previewParts: s.previewParts,
     ...(s.setScalarHeatmap ? { setScalarHeatmap: s.setScalarHeatmap } : {}),
-    ...(s.setLightEmitters ? { setLightEmitters: s.setLightEmitters } : {}),
     ...(s.setLightingPreset ? { setLightingPreset: s.setLightingPreset } : {}),
     ...(s.lightingPreset ? { lightingPreset: s.lightingPreset } : {}),
     ...(s.subscribeHover ? { subscribeHover: s.subscribeHover } : {}),

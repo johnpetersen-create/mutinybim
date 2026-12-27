@@ -1,5 +1,6 @@
 import { STARTER_WALL_BOX_GEOMETRY, STARTER_WALL_BOX_PARAMS } from "@permitzip/bim-kernel";
 import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import { DISCONNECT_STOCK } from "./disconnect-stock";
 import { ELECTRICAL_MATERIAL } from "../materials";
 import { dedicatedSpaceZone } from "../calc/working-space";
 
@@ -156,6 +157,33 @@ function switchSymbol(letter?: string, position: "subscript" | "superscript" = "
 const CONTROL_PROTOCOLS = ["line_voltage", "0-10v", "dali", "low_voltage"];
 const controlTypeParam = (def?: string): ParamDef => ({ name: "control_type", label: "Control wiring", kind: "choice", choices: CONTROL_PROTOCOLS, ...(def ? { default: def } : {}) });
 
+/** Version 1 centred the connection box on the wall. Version 2 seats its
+ * back against the wall while preserving the connector at the insertion plane. */
+function equipmentConnections(version: string, revision: 1 | 2): LibraryEntry[] {
+  const equipmentConnection = (poles: 1 | 2 | 3, voltage: number, va: number): LibraryEntry => ({
+    id: `builtin:equipment-connection-${poles}p@${revision}`,
+    definition: {
+      familyName: "Equipment connection, hardwired",
+      typeName: poles === 1 ? `${voltage} V, 1 pole` : poles === 2 ? `${voltage} V, 2 poles` : `${voltage} V 3-phase`,
+      category: "electrical_device",
+      hosting: "wall_face",
+      description: "A hardwired connection to equipment: set its voltage, load and breaker size to the equipment's nameplate.",
+      typeParams: [length("size", "Size")],
+      typeValues: { size: 4 * IN },
+      instanceParams: [num("voltage", "Voltage", "v", voltage), num("load", "Load", "va", va), num("mocp", "Maximum overcurrent protection", "a"), text("serves", "Serves"), text("circuit", "Circuit")],
+      connectors: [power("power", p("size"), p("voltage"), poles, p("load"))],
+      geometry: [{ kind: "box", center: [0, revision === 1 ? 0 : half("size"), half("size")], size: [p("size"), p("size"), p("size")] }],
+      symbol: [
+        { kind: "circle", center: [0, 0], radius: 1.6, fill: "mask", pen: "medium", units: "paper" },
+        { kind: "polyline", points: [[-1.6, 0], [1.6, 0], [1.38, 0.8], [0.8, 1.38], [0, 1.6], [-0.8, 1.38], [-1.38, 0.8]], closed: true, fill: "solid", pen: "thin", units: "paper" },
+      ],
+      tagFields: ["mark", "circuit"],
+      source: source(version),
+    },
+  });
+  return [equipmentConnection(1, 120, 1000), equipmentConnection(2, 208, 3000), equipmentConnection(3, 208, 5000)];
+}
+
 export function electricalStarterTypes(version: string): LibraryEntry[] {
   const SWITCH: LibraryEntry = {
     id: "builtin:switch-single-pole@1",
@@ -271,28 +299,6 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
     },
   };
 
-  const equipmentConnection = (poles: 1 | 2 | 3, voltage: number, va: number): LibraryEntry => ({
-    id: `builtin:equipment-connection-${poles}p@1`,
-    definition: {
-      familyName: "Equipment connection, hardwired",
-      typeName: poles === 1 ? `${voltage} V, 1 pole` : poles === 2 ? `${voltage} V, 2 poles` : `${voltage} V 3-phase`,
-      category: "electrical_device",
-      hosting: "wall_face",
-      description: "A hardwired connection to equipment: set its voltage, load and breaker size to the equipment's nameplate.",
-      typeParams: [length("size", "Size")],
-      typeValues: { size: 4 * IN },
-      instanceParams: [num("voltage", "Voltage", "v", voltage), num("load", "Load", "va", va), num("mocp", "Maximum overcurrent protection", "a"), text("serves", "Serves"), text("circuit", "Circuit")],
-      connectors: [power("power", p("size"), p("voltage"), poles, p("load"))],
-      geometry: [{ kind: "box", center: [0, 0, half("size")], size: [p("size"), p("size"), p("size")] }],
-      symbol: [
-        { kind: "circle", center: [0, 0], radius: 1.6, fill: "mask", pen: "medium", units: "paper" },
-        { kind: "polyline", points: [[-1.6, 0], [1.6, 0], [1.38, 0.8], [0.8, 1.38], [0, 1.6], [-0.8, 1.38], [-1.38, 0.8]], closed: true, fill: "solid", pen: "thin", units: "paper" },
-      ],
-      tagFields: ["mark", "circuit"],
-      source: source(version),
-    },
-  });
-
   const [PANEL_480, SWITCHBOARD] = v1StarterCabinets(version);
 
   const TRANSFORMER: LibraryEntry = {
@@ -312,7 +318,7 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
     },
   };
 
-  return [SWITCH, SWITCH_3WAY, SWITCH_4WAY, SWITCH_DIMMER, OCC_SENSOR, DAYLIGHT_SENSOR, equipmentConnection(1, 120, 1000), equipmentConnection(2, 208, 3000), equipmentConnection(3, 208, 5000), mountedCabinet(PANEL_480, 3), mountedCabinet(SWITCHBOARD, 3), TRANSFORMER, makeupAirUnit(version), ...distributionTypes(version).map((t) => (CABINET_V1_IDS.has(t.id) ? mountedCabinet(t, 3) : t)), ...deviceTypes(version)];
+  return [SWITCH, SWITCH_3WAY, SWITCH_4WAY, SWITCH_DIMMER, OCC_SENSOR, DAYLIGHT_SENSOR, ...equipmentConnections(version, 2), mountedCabinet(PANEL_480, 3), mountedCabinet(SWITCHBOARD, 3), TRANSFORMER, makeupAirUnit(version), ...distributionTypes(version).map((t) => (CABINET_V1_IDS.has(t.id) ? mountedCabinet(t, 3) : t)), ...deviceTypes(version)];
 }
 
 /** The 480 V panelboard and the 800 A switchboard at version 1 (the wall cabinet 300 mm above its insertion height). */
@@ -413,7 +419,8 @@ function makeupAirUnit(version: string): LibraryEntry {
 /** Earlier versions a model may have placed (see SUPERSEDED_BUILTIN_PART_TYPES). */
 export function supersededElectricalStarterTypes(version: string): LibraryEntry[] {
   const original = cabinetV1Types(version);
-  return [makeupAirUnitV1(version), ...original, ...original.map((t) => mountedCabinet(t, 2))];
+  const stacks = distributionTypes(version, 1).filter(t => t.id.startsWith("builtin:meter-stack-"));
+  return [makeupAirUnitV1(version), ...original, ...original.map((t) => mountedCabinet(t, 2)), ...equipmentConnections(version, 1), ...stacks];
 }
 
 const choice = (name: string, label: string, choices: string[]): ParamDef => ({ name, label, kind: "choice", choices });
@@ -436,7 +443,7 @@ function floorBox(label: string, size = 160): Pick<PartTypeDefinition, "geometry
  * system, ratings and connectors the way the served-from adapter reads them
  * (CONNECTIONS.md, "How a part describes itself").
  */
-function distributionTypes(version: string): LibraryEntry[] {
+function distributionTypes(version: string, stackRevision: 1 | 2 = 2): LibraryEntry[] {
   const panel = (id: string, familyName: string, typeName: string, voltage: number, phases: "1" | "3", circuits: number, bus: number, mains: string, size: readonly [number, number, number]): LibraryEntry => ({
     id,
     definition: {
@@ -622,14 +629,14 @@ function distributionTypes(version: string): LibraryEntry[] {
     { kind: "text", at: [0, 2.35], text: fused ? "DF" : "DS", heightMm: 1.75, units: "paper" },
   ];
 
-  const disconnect = (fused: boolean, amps: number, fuseA: number | null, enclosure: string): LibraryEntry => ({
-    id: `builtin:disconnect-${fused ? "fused" : "nf"}-${amps}-480@1`,
+  const disconnect = ({ id, voltage, fused, amps, fuseA, enclosure }: typeof DISCONNECT_STOCK[number]): LibraryEntry => ({
+    id,
     definition: {
       familyName: fused ? "Disconnect switch, fused" : "Disconnect switch, non-fused",
-      typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}`,
+      typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}${voltage === 208 ? ", 208Y/120V system" : ""}`,
       category: "electrical_equipment",
       typeParams: [length("width", "Width"), length("height", "Height"), length("depth", "Depth"), num("bus_rating", "Switch rating", "a"), num("voltage", "System voltage", "v"), choice("phases", "Phases", ["1", "3"]), choice("enclosure", "Enclosure", ["NEMA 1", "NEMA 3R", "NEMA 4X"]), ...(fused ? [num("fuse_rating", "Fuses", "a")] : [])],
-      typeValues: { width: 8 * IN, height: 14 * IN, depth: 5 * IN, bus_rating: amps, voltage: 480, phases: "3", enclosure, ...(fused && fuseA !== null ? { fuse_rating: fuseA } : {}) },
+      typeValues: { width: 8 * IN, height: 14 * IN, depth: 5 * IN, bus_rating: amps, voltage, phases: "3", enclosure, ...(fused && fuseA !== null ? { fuse_rating: fuseA } : {}) },
       instanceParams: [text("panel_name", "Name"), text("serves", "Serves")],
       connectors: [{ ...power("line", { param: "height", add: 300 }, p("voltage"), 3, 0), label: "Line", position: [0, half("depth"), { param: "height", add: 300 }] }],
       hosting: "wall_face",
@@ -641,31 +648,36 @@ function distributionTypes(version: string): LibraryEntry[] {
   });
 
   const meterStack = (gangs: 4 | 6, busA: number, size: readonly [number, number, number]): LibraryEntry => {
+    // The symbol and working space face +Y. On version 2 the tub starts
+    // at the wall, with 8 mm of trim and 36 mm of sockets inside the rated depth.
+    const surface = stackRevision === 2;
+    const front = (inset: number): Dim => ({ param: "depth", add: -inset });
     const gangPrimitives: PartPrimitive[] = [];
     const doorHeightScale = Number((0.72 / gangs).toFixed(4));
     for (let i = 0; i < gangs; i++) {
       const zScale = Number((0.08 + ((i + 0.5) / gangs) * 0.8).toFixed(4));
-      // Cylindrical ringless utility meter socket on the left half of the front face (y = 0).
+      // Cylindrical ringless utility meter socket on the left half of the front face.
       gangPrimitives.push({
         kind: "cylinder",
-        center: [{ param: "width", scale: -0.22 }, -16, { param: "height", scale: zScale, add: 300 }],
+        center: [{ param: "width", scale: -0.22 }, surface ? front(18) : -16, { param: "height", scale: zScale, add: 300 }],
         radius: 68,
         height: 36,
         axis: "y",
         material: ELECTRICAL_MATERIAL.emtConduit,
       });
-      // Tenant main breaker door on the right half of the front face (y = 0..4).
+      // Tenant main breaker door on the right half of the front face.
       gangPrimitives.push({
         kind: "box",
-        center: [{ param: "width", scale: 0.24 }, 2, { param: "height", scale: zScale, add: 300 }],
+        center: [{ param: "width", scale: 0.24 }, surface ? front(34) : 2, { param: "height", scale: zScale, add: 300 }],
         size: [{ param: "width", scale: 0.36 }, 4, { param: "height", scale: doorHeightScale }],
         material: ELECTRICAL_MATERIAL.switchgearAnsi61,
       });
     }
     return {
-      id: `builtin:meter-stack-${gangs}gang-208@1`,
+      id: `builtin:meter-stack-${gangs}gang-208@${stackRevision}`,
       definition: {
         familyName: "Meter stack",
+        ...(surface ? { hosting: "wall_face" as const } : {}),
         typeName: `${gangs}-gang ${busA}A 208Y/120V, 125A tenant breakers`,
         category: "electrical_equipment",
         description: `Multi-metering ${gangs}-gang stack with cylindrical utility meter sockets and integral tenant main breaker compartments.`,
@@ -696,9 +708,9 @@ function distributionTypes(version: string): LibraryEntry[] {
         instanceParams: [text("panel_name", "Panel name"), num("aic", "Short-circuit rating", "a", 22000), text("mounting", "Mounting")],
         connectors: [power("feeder", p("height"), p("voltage"), 3, 0)],
         geometry: [
-          { kind: "box", center: [0, { param: "depth", scale: 0.5, add: 6 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), { param: "depth", add: -12 }, p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
-          { kind: "box", center: [0, 8, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), 8, p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
-          { kind: "box", center: [0, -1.5, { param: "height", scale: 0.94, add: 300 }], size: [{ param: "width", scale: 0.55 }, 3, 28] },
+          { kind: "box", center: [0, { param: "depth", scale: 0.5, add: surface ? -22 : 6 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), { param: "depth", add: surface ? -44 : -12 }, p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+          { kind: "box", center: [0, surface ? front(40) : 8, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), 8, p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 },
+          { kind: "box", center: [0, surface ? front(34.5) : -1.5, { param: "height", scale: 0.94, add: 300 }], size: [{ param: "width", scale: 0.55 }, 3, 28] },
           { kind: "cylinder", center: [0, half("depth"), { param: "height", add: 304 }], radius: 28, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
           { kind: "cylinder", center: [0, half("depth"), 296], radius: 28, height: 8, axis: "z", material: ELECTRICAL_MATERIAL.emtConduit },
           ...gangPrimitives,
@@ -726,10 +738,7 @@ function distributionTypes(version: string): LibraryEntry[] {
     TAP_BOX,
     wireTrough(208),
     wireTrough(480),
-    disconnect(false, 30, null, "NEMA 3R"),
-    disconnect(false, 60, null, "NEMA 1"),
-    disconnect(true, 60, 40, "NEMA 1"),
-    disconnect(true, 100, 80, "NEMA 3R"),
+    ...DISCONNECT_STOCK.map(disconnect),
   ];
 }
 

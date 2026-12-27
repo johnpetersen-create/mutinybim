@@ -26,13 +26,13 @@ Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `sel
 
 Preview a script on this thread's sealed machine (no network, 1 GB memory, 30 s, 2 MB output) without saving edits. Review changes, requested clashes and planned exports. Keep script_id and apply_with for later calls. Read-only scripts can export the saved revision. If a limit stops the run, change the script or values before retrying.
 
-Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`, `values`?, `selection`?, `selection_context`?, `clashes`?
+Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`, `values`?, `selection`?, `selection_context`?, `clashes`?, `request`?
 
 ### bim_apply_output
 
 After the person approves, pass apply_with.args unchanged. The server reruns the script to verify the preview, saves one undo step and exports that revision. Success returns the revision and a fresh readback comparison. On revision_requested, revise and preview again. On pending, retry identical args to read the result. After a server restart, check the model first. Outside clients must pass output and provenance and set approval to ask_every_time.
 
-Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`, `script`?, `output`?, `provenance`?, `values`?, `selection`?, `selection_context`?, `output_hash`, `action_receipt_id`?, `branch_creation_id`?, `linked_revisions`?, `label`, `steps`, `changes`, `approval`
+Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`, `script`?, `output`?, `provenance`?, `values`?, `selection`?, `selection_context`?, `output_hash`, `action_receipt_id`?, `ask_first`?, `branch_creation_id`?, `linked_revisions`?, `branch_start`?, `label`, `steps`, `changes`, `approval`
 
 ### bim_save_part_type
 
@@ -44,7 +44,7 @@ Input: `project_id`?, `model_id`?, `branch`?, `base_revision`?, `script`, `value
 
 Start here to choose one area to read. Get the revision, counts by kind, areas, systems, issues and unplaced items (notPlacedYet). When available, see serviceLinks, linked_models, decisions, questions and branches. If model_id already names a branch, a different branch argument is refused.
 
-Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `questions`?
+Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `questions`?, `wait_for_requests`?
 
 ### bim_query_elements
 
@@ -1008,7 +1008,7 @@ Input: `project_id`, `model_id`, `base_revision`?, `element_id`, `scope`, `zones
 
 ### bim_set_part_host
 
-Say what parts stand on: one of our slabs (slab_id) or a linked model's slab/roof (linked: model id, name, top elevation, GlobalId if known; the lint block's near.host names the surface and its top), and the curb or rail height. By default each part moves onto it (base = top + curb) and connected runs follow as in a move (refused, naming the run, if one can't). remove_host takes it off. Lint's floating-equipment checks parts against their host; deleting our slab leaves them flagged 'nothing under it'.
+Say what parts stand on: one of our slabs or roofs (slab_id) or a linked model's slab/roof (linked: model id, name, top elevation, GlobalId if known; the lint block's near.host names the surface and its top), and the curb or rail height. By default each part moves onto it (base = top + curb) and connected runs follow as in a move (refused, naming the run, if one can't). remove_host takes it off. Lint's floating-equipment checks parts against their host; deleting our slab or roof leaves them flagged 'nothing under it'.
 
 Input: `project_id`, `model_id`, `base_revision`?, `part_ids`, `slab_id`?, `linked`?, `remove_host`?, `curb_in`?, `seat`?
 

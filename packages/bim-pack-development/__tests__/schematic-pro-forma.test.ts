@@ -9,7 +9,7 @@
  */
 import { asElementId, DEFAULT_SETTINGS, executeCommand, isFloorAreaSlab, MEASURE_RULE_POINT, measuredValue, quantityDeltasBetween, slabClassMeasureRule, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { contribute, definePack, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { ProFormaInputError, schematicProForma, type ProFormaInput } from "../src";
+import { ProFormaInputError, schematicProForma, type ProFormaInput, type ProFormaReport } from "../src";
 
 const FT = 304.8;
 const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
@@ -178,6 +178,20 @@ describe("schematic pro forma: model areas, units and stalls to development cost
     const quiet = schematicProForma(model, { ...INPUT, ignore: ["struct.roof_ordinary"] });
     expect(quiet.warnings.filter((w) => w.code === "unmapped_occupancy")).toHaveLength(0);
     expect(quiet.warnings.filter((w) => w.code === "missing_occupancy")).toHaveLength(1);
+  });
+
+  it("names a cost nobody gave, and takes a given 0 as an answer", () => {
+    const codes = (r: ProFormaReport) => r.warnings.map((w) => w.code).filter((c) => c.startsWith("no_"));
+    expect(codes(report)).toEqual([]);
+    const { opex: _opex, vacancy: _vacancy, softCostShare: _soft, ...bare } = INPUT;
+    const r = schematicProForma(model, bare);
+    expect(codes(r)).toEqual(["no_opex", "no_vacancy", "no_soft_cost"]);
+    expect(r.warnings.find((w) => w.code === "no_opex")?.message).toContain("Parking, Residential");
+    // Residential gives its own vacancy, so only parking lacks one.
+    expect(r.warnings.find((w) => w.code === "no_vacancy")?.message).toContain("for Parking,");
+    expect(codes(schematicProForma(model, { ...INPUT, opex: { shareOfIncome: 0 }, vacancy: 0, softCostShare: 0 }))).toEqual([]);
+    // No rent and no hard cost: nothing to take opex, vacancy or soft cost from.
+    expect(codes(schematicProForma(model, { ...bare, uses: { residential: {} } }))).toEqual([]);
   });
 
   it("splits by building, by construction stage or not at all, and spreads a total count by floor area", () => {

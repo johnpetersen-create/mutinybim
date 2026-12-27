@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { canonicalize, reviewSourceIntake, sha256HexOf, sourceAliasKey, type SourceIntakeReview } from "@permitzip/bim-kernel";
-import { drawings } from "@permitzip/bim-mcp-packs";
+import { canonicalize, reviewSourceIntake, sha256HexOf, sourceAliasKey, type SourceIntakeReview } from "@permitzip/bim-kernel/received-files";
 import { hashBytes, osCode, probeCandidate, readBounded, readManifest, readPin, SourceIntakeError,
   SourceReadBudget, SourceReadBudgetError, withinOrSame, type Manifest, type Mount, type SourceReadLimits } from "./source-intake-probe";
 
@@ -220,7 +219,8 @@ async function prepareAliasFiles(review: SourceIntakeReview, verified: ReadonlyM
 async function saveCopies(store: string, projectId: string, copies: ReadonlyMap<string, Buffer>) {
   if (!copies.size) return;
   const directory = (await subdirectory(store, "objects", true))!;
-  const localStore = drawings.localStoreProjectFile(directory);
+  const { localStoreProjectFile } = await import("@permitzip/bim-mcp-packs/drawings/local-files");
+  const localStore = localStoreProjectFile(directory);
   for (const [sha, bytes] of copies) {
     const file = path.join(directory, sha);
     const info = await optionalInfo(file);

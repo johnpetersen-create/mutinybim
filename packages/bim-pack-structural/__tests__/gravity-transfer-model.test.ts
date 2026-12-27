@@ -1,0 +1,516 @@
+/**
+ * @jest-environment node
+ *
+ * Gravity load transfer read against a model: the two-story house of the
+ * residential-gravity-transfer example (24 ft x 24 ft, a framed second floor
+ * with a girder on posts and a stair hole, a gable roof on a ridge beam on
+ * posts, a door below, a window above, strip and pad footings).
+ *
+ * Totals are checked against hand arithmetic: the floor is 24 x 24 = 576 ft²
+ * less the 4 ft x 7 ft stair hole = 548 ft², the roof's plan 24 ft x 26 ft
+ * (12 in. eaves) = 624 ft². Then a missing footing, a discontinuous wall, a
+ * framing set carried twice, a changed load and moved geometry.
+ */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { buildSheetBaseScene, DEFAULT_SETTINGS, levelOf, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
+import house from "../../bim-script/examples/residential-gravity-transfer";
+import { forceSum, GRAVITY_TRANSFER_PLAN_GRAPHICS, GRAVITY_TRANSFER_SHEET_ID, gravityTransferOf, gravityTransferSets, gravityTransferSheetSpec, TRANSFER_KEYS, type GravityTransferRead } from "../src";
+
+import { skylightCommand, withSkylights } from "./fixtures/roof-skylight-pack";
+
+installFirstPartyAddOns();
+
+const FEATURES: string[] = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, "kinds:addon_shapes", "parts:unit_codes", "parts:long_text_values"];
+const LB = 4.4482216152605;
+const lb = (n: number) => n / LB;
+const empty = (): ModelState => ({ modelId: "gravity-transfer", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+
+function apply(model: ModelState, cmds: readonly Command[]): ModelState {
+  let cur = model;
+  withUpgradePolicy(() => true, () => {
+    for (const cmd of cmds) {
+      const res = executeCommand(cur, cmd);
+      if (!res.ok) throw new Error(`Command ${cmd.type} failed: ${res.error.message}`);
+      cur = { ...res.model, revision: (cur.revision + 1) as Revision };
+    }
+  });
+  return cur;
+}
+async function runOn(model: ModelState, script: ReturnType<typeof defineScript>): Promise<{ readonly output: ScriptOutput; readonly model: ModelState }> {
+  const slice = sliceModel(model, script.manifest.reads, [], FEATURES);
+  const output = await withUpgradePolicy(() => true, () => runScript(script, { slice, values: {}, scriptHash: "sha256:gravity-transfer" }));
+  if (output.kind !== "edits") throw new Error(`script refused: ${JSON.stringify(output).slice(0, 400)}`);
+  return { output, model: apply(model, output.batches) };
+}
+const run = (model: ModelState, body: (ctx: ScriptContext) => void) => runOn(model, defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run: body }));
+const edit = (model: ModelState, cmd: Command) => apply(model, [cmd]);
+
+let built: ModelState;
+beforeAll(async () => {
+  built = (await runOn(empty(), house)).model;
+}, 60_000);
+
+const transferOf = (m: ModelState): BimElement => gravityTransferSets(m.elements)[0]!;
+const readOf = (m: ModelState): GravityTransferRead => gravityTransferOf(m.elements, transferOf(m), "imperial")!;
+const elementBy = (m: ModelState, pred: (el: BimElement) => boolean) => Object.values(m.elements).find(pred)!;
+
+const IN = 25.4;
+const { ft, in: inch } = units;
+/**
+ * A shed roof 16 ft x 13 ft on plan (eave edge y = -12 in., high edge 144 in.), 2x10 rafters at 16 in. on a low wall
+ * (centreline y = 1.75 in.) and a high wall (142.25 in.), as roof-framing-model.test.ts frames it; 10 psf dead.
+ * `hole`: a drawn 32 in. x 48 in. skylight hole, x 64-96 in., y 48-96 in.
+ */
+async function shed(hole: boolean): Promise<ModelState> {
+  return (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    building.wall(ctx, { id: "wLo", level: "L1", from: { x: ft(0), y: inch(1.75) }, to: { x: ft(16), y: inch(1.75) }, thickness: inch(3.5), height: inch(96) });
+    const dv = 9.25 * Math.sqrt(1 + 0.25 ** 2);
+    const base = 96 + dv - 1.5 - 0.25 * 12;
+    building.wall(ctx, { id: "wHi", level: "L1", from: { x: ft(0), y: inch(144 - 1.75) }, to: { x: ft(16), y: inch(144 - 1.75) }, thickness: inch(3.5), height: inch(base + 0.25 * (144 - 3.5 + 12) - dv + 1.5) });
+    building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(-1) }, { x: ft(16), y: ft(-1) }, { x: ft(16), y: ft(12) }, { x: ft(0), y: ft(12) }], form: "shed", slopeRise: 0.25, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(base),
+      ...(hole ? { holes: [[{ x: inch(64), y: inch(48) }, { x: inch(96), y: inch(48) }, { x: inch(96), y: inch(96) }, { x: inch(64), y: inch(96) }]] } : {}) });
+    structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x10", spacing: inch(16), supports: ["wLo-1", "wHi-1"], headerPlies: 2, trimmerPlies: 2, id: "RFF" });
+    structural.gravityTransfer(ctx, { id: "GT", framing: ["RFF"], roofLoads: { dead: { psf: 10, source: "test: stated dead load" } } });
+  })).model;
+}
+
+describe("gravity load transfer from the model", () => {
+  it("carries every stated load of the house to its footings: totals worked by hand", () => {
+    const r = readOf(built);
+    const eq = r.result.equilibrium;
+    // The example ends on its revised floor dead load, 12 psf: floor 548 ft² x 12 psf + roof 624 ft² x 15 psf =
+    // 6,576 + 9,360 = 15,936 lb dead; floor live 548 x 40 = 21,920 lb; roof live 624 x 20 = 12,480 lb; snow 624 x 25 = 15,600 lb.
+    expect(lb(eq.applied.dead)).toBeCloseTo(15_936, -1);
+    expect(lb(eq.applied.floor_live)).toBeCloseTo(21_920, -1);
+    expect(lb(eq.applied.roof_live)).toBeCloseTo(12_480, -1);
+    expect(lb(eq.applied.snow)).toBeCloseTo(15_600, -1);
+    for (const c of ["dead", "floor_live", "roof_live", "snow"] as const) {
+      expect(Math.abs(lb(eq.residual[c]))).toBeLessThan(0.01);
+      expect(lb(eq.atFoundations[c])).toBeCloseTo(lb(eq.applied[c]), 2);
+    }
+    expect(r.result.missing).toEqual([]);
+    expect(r.complete).toBe(true);
+    // The footings' reactions add up to the applied load, case by case.
+    const sum = r.result.foundations.reduce((s, f) => s + forceSum(f.load), 0);
+    expect(lb(sum)).toBeCloseTo(15_936 + 21_920 + 12_480 + 15_600, -1);
+  });
+
+  it("the roof's ridge beam: posts at the gables equal by symmetry, the middle post near twice an end, all by hand within the rafters' spacing", () => {
+    const r = readOf(built);
+    const post = (k: string) => r.result.posts.find((p) => p.label === k)!;
+    const [p1, p2, p3] = ["RB1-post-1", "RB1-post-2", "RB1-post-3"].map((k) => lb(post(k).load.roof_live));
+    // Each side's rafters carry plan from the eave edge (y = -12 in.) to the ridge (144 in.): 156 in., centroid at 66 in.,
+    // bearing on the wall's centreline at 2.75 in.: the ridge takes (66 - 2.75) / (144 - 2.75) = 0.4478 of 13 ft per foot,
+    // both sides 11.64 ft² per foot of ridge, 24 ft: 279.4 ft², x 20 psf = 5,589 lb.
+    expect(p1! + p2! + p3!).toBeGreaterThan(5_589 * 0.97);
+    expect(p1! + p2! + p3!).toBeLessThan(5_589 * 1.03);
+    expect(p1!).toBeCloseTo(p3!, 0);
+    // A 12 ft piece each side of the middle post, the posts at the ends 2.75 in. in: the middle post takes 2 x 0.4903 of a piece.
+    expect(p2! / (p1! + p2! + p3!)).toBeGreaterThan(0.45);
+    expect(p2! / (p1! + p2! + p3!)).toBeLessThan(0.52);
+    // The middle ridge post stands on the girder over its own post: its load goes straight down to the pad footing.
+    expect(r.edges.some((e) => e.from === post("RB1-post-2").id && e.via === "through_floor")).toBe(true);
+    const pad = r.result.foundations.find((f) => f.from.includes(r.result.posts.find((p) => p.label === "G1-post-2")!.id))!;
+    expect(lb(pad.load.roof_live)).toBeCloseTo(p2!, 0);
+  });
+
+  it("the door's header carries the joists over it to the jambs, and the window's header the rafters over it", () => {
+    const r = readOf(built);
+    const headers = r.result.walls.flatMap((w) => w.headers);
+    expect(headers).toHaveLength(2);
+    for (const h of headers) {
+      const inside = h.pointLoads.reduce((s, p) => s + forceSum(p.load), 0);
+      expect(forceSum(h.reactions[0]) + forceSum(h.reactions[1])).toBeCloseTo(inside, 3);
+      // By the lever rule, from each load's distance from the first jamb.
+      const atJamb2 = h.pointLoads.reduce((s, p) => s + (forceSum(p.load) * p.station) / h.spanMm, 0);
+      expect(forceSum(h.reactions[1])).toBeCloseTo(atJamb2, 3);
+    }
+    // The door is 36 in.: over it, two or three joist reactions at 16 in. and two or three rafter reactions at 16 in.
+    // coming down through the upper wall.
+    const door = headers.find((h) => Math.abs(h.spanMm - 36 * 25.4) < 1)!;
+    expect(door.pointLoads.filter((p) => p.via === "bearing" || p.via === "hung").length).toBeGreaterThanOrEqual(2);
+    expect(door.pointLoads.filter((p) => p.via === "through_floor").length).toBeGreaterThanOrEqual(2);
+    expect(door.pointLoads.length).toBeLessThanOrEqual(6);
+  });
+
+  it("the ridge posts at the gables put point loads on the lower gable walls: warnings with a post proposed, nothing added", () => {
+    const r = readOf(built);
+    const conc = r.findings.filter((f) => f.code === "concentrated-on-wall");
+    expect(conc).toHaveLength(2);
+    expect(r.result.proposals.filter((p) => p.kind === "post")).toHaveLength(2);
+    // Nothing was added to the model for them: the only posts are the framing's own.
+    expect(r.result.posts).toHaveLength(6);
+  });
+
+  it("bearing is geometric until reviewed, verified while the review is current, and stale once a load or the geometry changes", async () => {
+    // The example records a SAMPLE review then changes the floor dead load: stale on loads.
+    let r = readOf(built);
+    expect(r.review.state).toBe("stale");
+    expect(r.review.changed).toEqual(["loads"]);
+    expect(r.edges.every((e) => e.basis === "geometric")).toBe(true);
+    expect(r.findings.some((f) => f.code === "review-stale")).toBe(true);
+    // Review again: the foundations verified.
+    const id = transferOf(built).id;
+    const reviewed = (await run(built, (ctx) => {
+      const now = structural.gravityTransferOf(ctx, id);
+      structural.reviewGravityTransfer(ctx, id, { by: "Test Engineer", date: "2026-12-23", source: "test package", verified: now.foundations.map((f) => f.id) });
+    })).model;
+    r = readOf(reviewed);
+    expect(r.review.state).toBe("current");
+    const verified = r.edges.filter((e) => e.basis === "verified");
+    expect(verified.length).toBeGreaterThan(0);
+    expect(verified.every((e) => e.toKind === "foundation")).toBe(true);
+    // A change that leaves the path as it is leaves the review current.
+    const lower = elementBy(reviewed, (l) => l.kind === "level" && l.name === "GT Level 1").id;
+    const n1 = Object.values(reviewed.elements).find((el) => el.kind === "wall" && levelOf(reviewed.elements, el)?.id === lower && Math.abs(el.start.y - el.end.y) < 1 && r.result.walls.some((w) => w.id === el.id && forceSum(w.received) > 0))!;
+    const t = transferOf(reviewed);
+    const same = (t.kind === "component" ? t.values?.[TRANSFER_KEYS.framing] : undefined) as string;
+    expect(readOf(edit(reviewed, { type: "set_element_values", elementIds: [transferOf(reviewed).id], values: { [TRANSFER_KEYS.framing]: same } } as Command)).review.state).toBe("current");
+    // Move a lower bearing wall 6 in.: stale on geometry.
+    const opened = (await run(reviewed, (ctx) => {
+      ctx.edit({ type: "move_elements", ids: [n1.id], delta: { x: 0, y: -6 * 25.4 } } as Parameters<ScriptContext["edit"]>[0]);
+    })).model;
+    const after = readOf(opened);
+    expect(after.review.state).toBe("stale");
+    expect(after.review.changed).toContain("geometry");
+  });
+
+  it("a missing footing: the girder's middle post carries its load to nothing, reported as an error and counted", () => {
+    const r0 = readOf(built);
+    const g2 = r0.result.posts.find((p) => p.label === "G1-post-2")!;
+    const pad = r0.result.foundations.find((f) => f.from.includes(g2.id))!;
+    const m = edit(built, { type: "delete_elements", ids: [pad.id] } as Command);
+    const r = readOf(m);
+    expect(r.complete).toBe(false);
+    expect(r.result.missing.map((x) => x.from)).toEqual([g2.id]);
+    expect(r.findings.some((f) => f.code === "missing-support" && f.severity === "error")).toBe(true);
+    expect(lb(forceSum(r.result.equilibrium.missing))).toBeCloseTo(lb(forceSum(pad.load)), 0);
+    expect(Math.abs(lb(forceSum(r.result.equilibrium.residual)))).toBeLessThan(0.01);
+    expect(r.result.proposals.some((p) => p.kind === "support" && p.in === g2.id)).toBe(true);
+  });
+
+  it("a sheet holding only the path's calculation redraws when the missing footing is added", async () => {
+    const pad = readOf(built).result.foundations.find((f) => f.from.some((id) => id.includes("G1-post-2")))!;
+    const block = { template: "Gravity load path schedule", subjectId: transferOf(built).id, calc: { template: GRAVITY_TRANSFER_SHEET_ID, options: {} } };
+    const missing = apply(edit(built, { type: "delete_elements", ids: [pad.id] } as Command), [
+      { type: "create_sheet", sheetId: "S1", number: "S-1", name: "LOADS", discipline: "structure" },
+      { type: "add_field_block", itemId: "calc-1", sheetId: "S1", at: { x: 40, y: 24 }, textSize: 1.6, block } as unknown as Command,
+    ]);
+    const text = (m: ModelState) => JSON.stringify(buildSheetBaseScene(m, "S1", { projectName: "P" }).primitives);
+    const drawn = text(missing);
+    // The drawn sheet can't list a footing that wasn't there.
+    const at = readOf(missing).result.missing[0]!.at;
+    const { model } = await run(missing, (ctx) => {
+      const l1 = ctx.model.levels().find((l) => l.name === "GT Level 1")!;
+      building.footing(ctx, { level: l1.id, at: { x: units.mm(at.x), y: units.mm(at.y) }, width: inch(30), thickness: inch(12), mark: "P2" });
+    });
+    expect(readOf(model).complete).toBe(true);
+    expect(text(model)).not.toBe(drawn);
+  });
+
+  // The girder's middle post stands at (8 ft, 6 ft), its base 1 in. below the top of a 119 in. column.
+  const COLUMN_AT = { x: ft(8), y: ft(6) };
+  /** A post over nothing on a printed sheet, then a native column put under it, moved off, and moved back. */
+  const postOverNothing = async () => (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L0", name: "Level 0", elevation: ft(-10) });
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(10) });
+    building.wall(ctx, { id: "wW", level: "L1", from: { x: inch(2.75), y: ft(0) }, to: { x: inch(2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+    building.wall(ctx, { id: "wE", level: "L1", from: { x: inch(192 - 2.75), y: ft(0) }, to: { x: inch(192 - 2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+    building.floor(ctx, { id: "FL2", level: "L2", points: [{ x: ft(0), y: ft(0) }, { x: ft(16), y: ft(0) }, { x: ft(16), y: ft(12) }, { x: ft(0), y: ft(12) }], thickness: inch(0.75) });
+    structural.frameFloor(ctx, { floor: "FL2", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "wE-1"], id: "FF1",
+      girders: [{ id: "G1", through: { x: ft(8), y: ft(6) }, size: "3-2x10", posts: [ft(0), ft(6), ft(12)], postSize: "4x4", postBaseBelowJoists: inch(119.25) }] });
+    structural.gravityTransfer(ctx, { id: "GT", framing: ["FF1"], floorLoads: { dead: { psf: 10, source: "test" }, live: { psf: 40, source: "test" } } });
+  })).model;
+  const withColumn = async (m: ModelState) => (await run(m, (ctx) => { building.column(ctx, { id: "C1", level: "L0", at: COLUMN_AT, width: inch(8), depth: inch(8), height: ft(10) } as never); })).model;
+  const moved = (m: ModelState, dxMm: number) => edit(m, { type: "move_elements", ids: ["C1"], delta: { x: dxMm, y: 0 } } as Command);
+  const handedTo = (m: ModelState) => readOf(m).result.handoffs.map((h) => h.id);
+
+  const reviewedOn = async (model: ModelState, support: string) => (await run(model, (ctx) => {
+    structural.reviewGravityTransfer(ctx, transferOf(model).id, { by: "Test fixture", date: "2026-12-23", source: "sample", verified: [support] });
+  })).model;
+
+  it("a column can move under the same post and still invalidate its reviewed bearing", async () => {
+    const reviewed = await reviewedOn(await withColumn(await postOverNothing()), "C1");
+    expect(readOf(reviewed).edges.some((edge) => edge.to === "C1" && edge.basis === "verified")).toBe(true);
+    const other = (await run(reviewed, (ctx) => {
+      building.column(ctx, { id: "C2", level: "L0", at: { x: ft(40), y: ft(40) }, width: inch(8), depth: inch(8), height: ft(10) });
+    })).model;
+    expect(readOf(other).review.state).toBe("current");
+
+    // The 8-inch column still carries the post, now 75 mm off centre.
+    const shifted = moved(other, 75);
+    expect(handedTo(shifted)).toEqual(["C1"]);
+    const read = readOf(shifted);
+    expect(read.review).toMatchObject({ state: "stale", changed: ["geometry"] });
+    expect(read.edges.every((edge) => edge.basis === "geometric")).toBe(true);
+    const sheet = gravityTransferSheetSpec(shifted, { subjectId: "GT" } as never);
+    if ("refused" in sheet) throw new Error(sheet.refused);
+    expect(sheet.sections?.find((s) => s.title === "Review")?.rows[0]?.[0]).toContain("STALE");
+    expect(readOf(moved(shifted, -75)).review.state).toBe("current");
+  });
+
+  it("a shifted pad still receiving the same post needs a fresh review", async () => {
+    const pad = readOf(built).result.foundations.find((f) => f.from.some((id) => id.includes("G1-post-2")))!;
+    const reviewed = await reviewedOn(built, pad.id);
+    expect(readOf(reviewed).review.state).toBe("current");
+    const shifted = edit(reviewed, { type: "move_elements", ids: [pad.id], delta: { x: 75, y: 0 } } as Command);
+    expect(readOf(shifted).review).toMatchObject({ state: "stale", changed: ["geometry"] });
+  });
+
+  it("a sheet holding only the path's calculation follows a native column put under a post, moved off it and moved back", async () => {
+    const block = { template: "Gravity load path schedule", subjectId: "GT", calc: { template: GRAVITY_TRANSFER_SHEET_ID, options: {} } };
+    const bare = apply(await postOverNothing(), [
+      { type: "create_sheet", sheetId: "S1", number: "S-1", name: "LOADS", discipline: "structure" },
+      { type: "add_field_block", itemId: "calc-1", sheetId: "S1", at: { x: 40, y: 24 }, textSize: 1.6, block } as unknown as Command,
+    ]);
+    const drawn = (m: ModelState) => JSON.stringify(buildSheetBaseScene(m, "S1", { projectName: "P" }).primitives);
+    // A copy shares no element with the drawn models, so nothing kept from them can be used for it.
+    const fresh = (m: ModelState) => drawn({ ...m, elements: Object.fromEntries(Object.entries(m.elements).map(([id, e]) => [id, { ...e }])) } as ModelState);
+    const missing = drawn(bare);
+    expect(handedTo(bare)).toEqual([]);
+    const under = await withColumn(bare);
+    expect(handedTo(under)).toEqual(["C1"]);
+    expect(drawn(under)).not.toBe(missing);
+    expect(drawn(under)).toBe(fresh(under));
+    // 3 ft away: past the bearing tolerance, so the post stands on nothing again.
+    const off = moved(under, 914);
+    expect(handedTo(off)).toEqual([]);
+    expect(drawn(off)).toBe(fresh(off));
+    // Back again: the path found nothing there, so it lists no column to watch.
+    const back = moved(off, -914);
+    expect(handedTo(back)).toEqual(["C1"]);
+    expect(drawn(back)).toBe(fresh(back));
+  });
+
+  it("keeps girder seats and missing ends distinct from beams named post or none", async () => {
+    const base = await postOverNothing();
+    const model = async (id: string, listed: boolean) => (await run(base, (ctx) => {
+      building.beam(ctx, { id, level: "L1", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(110), endOffset: inch(110) });
+      structural.frameFloor(ctx, { floor: "FL2", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "wE-1", ...(listed ? [id] : [])], id: "FF1",
+        girders: [{ id: "G1", through: { x: ft(8), y: ft(6) }, size: "3-2x10", posts: [ft(6), ft(12)], postSize: "4x4", postBaseBelowJoists: inch(119.25) }] });
+    })).model;
+    for (const id of ["post", "none"]) {
+      const unsupported = readOf(await model(id, false));
+      expect(unsupported.result.handoffs).toEqual([]);
+      expect(unsupported.edges.some((e) => /G1-p[0-9]+-1$/.test(e.from) && e.toKind === "missing")).toBe(true);
+      const carried = readOf(await model(id, true));
+      const reactions = carried.edges.filter((e) => /G1-p[0-9]+-1$/.test(e.from));
+      expect(reactions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ to: id, via: "bearing" }),
+        expect.objectContaining({ to: expect.stringContaining("G1-post-1"), via: "post" }),
+      ]));
+    }
+  });
+
+  it("a girder's end on a wall bears on it, though the framing gives no seat length", async () => {
+    const m = (await run(await postOverNothing(), (ctx) => {
+      building.wall(ctx, { id: "S", level: "L1", from: { x: ft(1), y: inch(2.75) }, to: { x: ft(15), y: inch(2.75) }, thickness: inch(5.5), height: inch(110) });
+      structural.frameFloor(ctx, { floor: "FL2", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "wE-1", "S-1"], id: "FF1",
+        girders: [{ id: "G1", through: { x: ft(8), y: ft(6) }, size: "3-2x10", posts: [ft(6), ft(12)], postSize: "4x4", postBaseBelowJoists: inch(119.25) }] });
+    })).model;
+    const onWall = readOf(m).edges.filter((e) => e.to === "S-1");
+    expect(onWall.length).toBeGreaterThan(0);
+    expect(onWall.map((e) => e.via)).toEqual(onWall.map(() => "bearing"));
+  });
+
+  it("a lower bearing wall with no footing under it is a discontinuous wall", () => {
+    const r0 = readOf(built);
+    // The north lower wall's strip: the foundation reached from the most walls' loads on the north side.
+    const north = r0.result.foundations.filter((f) => f.from.some((id) => built.elements[id]?.kind === "wall")).sort((a, b) => forceSum(b.load) - forceSum(a.load));
+    const strip = north[0]!;
+    const m = edit(built, { type: "delete_elements", ids: [strip.id] } as Command);
+    const r = readOf(m);
+    expect(r.findings.some((f) => f.code === "discontinuous-wall" && f.severity === "error")).toBe(true);
+    expect(lb(forceSum(r.result.equilibrium.missing))).toBeGreaterThan(1000);
+    expect(Math.abs(lb(forceSum(r.result.equilibrium.residual)))).toBeLessThan(0.01);
+  });
+
+  it("a framing set carried by two transfers is a duplicate load: refused by the kit, reported by the reader", async () => {
+    const r0 = readOf(built);
+    const floorSet = r0.framing.find((f) => f.kind === "floor")!.id;
+    await expect(run(built, (ctx) => { structural.gravityTransfer(ctx, { framing: [floorSet], floorLoads: { dead: { psf: 10, source: "test dead load" } } }); })).rejects.toThrow(/already carried by gravity transfer/);
+    // Stored anyway (an older client, a merge): both transfers say so.
+    const t = transferOf(built);
+    const copy = edit(built, { type: "create_element", elementId: "gt-copy", levelId: t.kind === "component" && t.placement?.kind === "point" ? t.placement.levelId : "", kind: "component", category: "gravity_transfer", classId: "struct.gravity_transfer", placement: { kind: "point", position: { x: 0, y: 0 }, rotationDeg: 0 }, size: { widthMm: 300, depthMm: 300 }, values: { [TRANSFER_KEYS.framing]: JSON.stringify([floorSet]), [TRANSFER_KEYS.floorLoads]: JSON.stringify({ dead: { psf: 10, source: "test dead load" } }) } } as Command);
+    for (const el of gravityTransferSets(copy.elements)) {
+      const r = gravityTransferOf(copy.elements, el, "imperial")!;
+      expect(r.findings.some((f) => f.code === "duplicate-load" && f.severity === "error")).toBe(true);
+      expect(r.complete).toBe(false);
+    }
+    // Listed twice in one set: counted once.
+    const twice = edit(built, { type: "set_element_values", elementIds: [t.id], values: { [TRANSFER_KEYS.framing]: JSON.stringify([floorSet, floorSet, r0.framing.find((f) => f.kind === "roof")!.id]) } } as Command);
+    const r2 = readOf(twice);
+    expect(r2.findings.some((f) => f.code === "listed-twice")).toBe(true);
+    expect(lb(r2.result.equilibrium.applied.floor_live)).toBeCloseTo(21_920, -1);
+  });
+
+  it("no load is invented: a load left out is carried as nothing and said so; none stated is an error", async () => {
+    const t = transferOf(built);
+    const m = edit(built, { type: "set_element_values", elementIds: [t.id], values: { [TRANSFER_KEYS.floorLoads]: JSON.stringify({ dead: { psf: 10, source: "test dead load" } }), [TRANSFER_KEYS.roofLoads]: null } } as Command);
+    const r = readOf(m);
+    expect(lb(r.result.equilibrium.applied.floor_live)).toBe(0);
+    expect(lb(r.result.equilibrium.applied.snow)).toBe(0);
+    expect(r.findings.find((f) => f.code === "load-unset")?.message).toMatch(/floor live/);
+    expect(r.findings.some((f) => f.code === "no-loads" && /roof/.test(f.message))).toBe(true);
+  });
+
+  it("draws reactions and the path on each storey's plan, and schedules them in the model's units", () => {
+    const t = transferOf(built);
+    const levels = Object.values(built.elements).filter((el) => el.kind === "level");
+    for (const unitSystem of ["imperial", "metric"] as const) {
+      const texts = levels.flatMap((l) => GRAVITY_TRANSFER_PLAN_GRAPHICS.planGraphics(t, { elements: built.elements, unitSystem, scale: 48, levelId: l.id, detail: "medium" } as never)).flatMap((g) => (g?.form === "text" ? [g.text] : []));
+      expect(texts.some((s) => s.startsWith("R "))).toBe(true);
+      if (unitSystem === "metric") expect(texts.join(" ")).not.toMatch(/\blb\b|kip|plf|\bft\b|'|"/);
+      else expect(texts.join(" ")).toMatch(/lb|kip/);
+    }
+    const metric = { ...built, settings: { ...built.settings, unitSystem: "metric" } } as ModelState;
+    const sheet = gravityTransferSheetSpec(metric, { subjectId: t.id } as never);
+    if ("refused" in sheet) throw new Error(sheet.refused);
+    const sections = sheet.sections ?? [];
+    const text = sections.flatMap((s) => [s.title, ...s.headers, ...s.rows.flat()]).join(" | ");
+    expect(text).not.toMatch(/\blb\b|kip|plf|psf| ft\b|\d"|\d'/);
+    expect(text).toMatch(/kPa/);
+    expect(text).toMatch(/kN|N\b/);
+    expect(sections.map((s) => s.title)).toEqual(expect.arrayContaining(["Stated loads (horizontal projection)", "Foundation reactions", "Equilibrium (applied = foundations + other analyses + no support)"]));
+  });
+
+  it("preserves what a person drew: reading and reviewing the path changes no other element", async () => {
+    const before = Object.keys(built.elements).sort();
+    const id = transferOf(built).id;
+    const out = await run(built, (ctx) => {
+      structural.gravityTransferOf(ctx, id);
+      structural.reviewGravityTransfer(ctx, id, { by: "Test Engineer", date: "2026-12-23", source: "test package", verified: [] });
+    });
+    const commands = out.output.kind === "edits" ? out.output.batches.flatMap((b) => ("commands" in b ? (b.commands as readonly Command[]) : [b as Command])) : [];
+    const touched = commands.flatMap((c) => ("elementIds" in c ? (c as { elementIds: string[] }).elementIds : ["elementId" in c ? String((c as { elementId: string }).elementId) : c.type]));
+    expect([...new Set(touched)]).toEqual([id]);
+    expect(Object.keys(out.model.elements).sort()).toEqual(before);
+  });
+
+  it("an upper bearing wall offset from the wall below stands on the joists' overhang: reported, and still in equilibrium", async () => {
+    const r0 = readOf(built);
+    const lower = elementBy(built, (l) => l.kind === "level" && l.name === "GT Level 1").id;
+    const south = r0.result.foundations.find((f) => f.label === "F1")!;
+    const s1 = Object.values(built.elements).find((el) => el.kind === "wall" && levelOf(built.elements, el)?.id === lower && Math.abs(el.start.y - el.end.y) < 1 && r0.result.foundations.find((f) => f.id === south.id)!.from.includes(el.id))!;
+    // The lower south wall and its footing 4 ft in: the upper south wall now stands 4 ft out on the joists.
+    const m = edit(built, { type: "move_elements", ids: [s1.id, south.id], delta: { x: 0, y: 4 * 304.8 } } as Command);
+    const r = readOf(m);
+    expect(r.findings.some((f) => f.code === "wall-on-span")).toBe(true);
+    for (const c of ["dead", "floor_live", "roof_live", "snow"] as const) expect(Math.abs(lb(r.result.equilibrium.residual[c]))).toBeLessThan(0.01);
+    // Its load reaches the joists as point loads past their bearing: the joists lever it onto the lower wall.
+    const joist = r.result.spans.find((x) => x.role === "joist" && x.pointLoads.some((p) => p.via === "through_floor" || p.via === "deck_spread"));
+    expect(joist).toBeDefined();
+  });
+
+  it("the model checks: the path's errors, its warnings, and a duct through a post on the path", async () => {
+    type Found = { readonly rule?: string; readonly severity: string; readonly message: string };
+    const found = async (mm: ModelState, rule: string) => {
+      const out = await run(mm, (ctx) => ctx.report("f", checks.clashes(ctx, { onlyRules: [rule] })));
+      return (out.output.report?.find((x) => x.label === "f")?.value ?? []) as readonly Found[];
+    };
+    expect(await found(built, "struct.gravity_transfer_path")).toEqual([]);
+    const warnings = await found(built, "struct.gravity_transfer_review");
+    expect(warnings.filter((w) => /concentrated load on wall/.test(w.message))).toHaveLength(2);
+    expect(warnings.some((w) => /review .*is stale/.test(w.message))).toBe(true);
+    const r0 = readOf(built);
+    const pad = r0.result.foundations.find((f) => f.label === "P1")!;
+    const errors = await found(edit(built, { type: "delete_elements", ids: [pad.id] } as Command), "struct.gravity_transfer_path");
+    expect(errors.some((e) => e.severity === "error" && /to no support/.test(e.message))).toBe(true);
+    // A 6 in. duct along the house's middle at 4 ft, through the girder's middle post.
+    const { ft, in: inch } = units;
+    const lower = elementBy(built, (l) => l.kind === "level" && l.name === "GT Level 1").id;
+    const X0 = 1100 * 12;
+    const Y0 = -420 * 12;
+    const ducted = (await run(built, (ctx) => {
+      routes.along(ctx, { id: "duct", level: lower, domain: "duct", size: routes.round(inch(6)), height: ft(4), system: { id: "sa", kind: "supply_air", name: "Supply" }, points: [{ x: inch(X0 + 100), y: inch(Y0 + 144) }, { x: inch(X0 + 190), y: inch(Y0 + 144) }] });
+    })).model;
+    const clash = await found(ducted, "struct.gravity_transfer_coordination");
+    expect(clash.some((c) => /passes through post G1-post-2 on the load path/.test(c.message))).toBe(true);
+    expect(await found(built, "struct.gravity_transfer_coordination")).toEqual([]);
+  });
+
+  it("places the set on the lowest storey its framing bears on, whatever else the model holds", () => {
+    expect(levelOf(built.elements, transferOf(built))?.name).toBe("GT Level 1");
+  });
+
+  it("takes a roof's skylight out of its tributary area, drawn or hosted: net area and wall reactions by hand", async () => {
+    // Plan 16 ft x 13 ft = 208 ft², less the 32 x 48 in. = 10.667 ft² skylight: 197.333 ft² x 10 psf = 1,973.3 lb.
+    // Without it, the uniform load's centroid (y = 66 in.) puts (66 - 1.75) / 140.5 = 0.45730 of 2,080 lb on the high wall:
+    // 951.17 lb, and 1,128.83 lb on the low. The skylight's 106.67 lb centres at y = 72 in., half way between the walls'
+    // centrelines, so each loses 53.33 lb: 897.84 lb high, 1,075.50 lb low. Statics hold whatever the headers, trimmers
+    // and tail rafters do between them.
+    const wallLoads = (r: GravityTransferRead) => Object.fromEntries(r.result.walls.map((w) => [w.id, Math.round(lb(w.received.dead) * 10) / 10]));
+    const solid = readOf(await shed(false));
+    expect(lb(solid.result.equilibrium.applied.dead)).toBeCloseTo(2_080, 1);
+    expect(wallLoads(solid)).toEqual({ "wHi-1": expect.closeTo(951.2, 0), "wLo-1": expect.closeTo(1_128.8, 0) });
+    const drawn = readOf(await shed(true));
+    expect(lb(drawn.result.equilibrium.applied.dead)).toBeCloseTo(1_973.33, 1);
+    expect(wallLoads(drawn)).toEqual({ "wHi-1": expect.closeTo(897.8, 0), "wLo-1": expect.closeTo(1_075.5, 0) });
+    expect(Math.abs(lb(drawn.result.equilibrium.residual.dead))).toBeLessThan(0.01);
+    // The skylight's headers carry the tail rafters to the trimmers: some load reaches the walls through them.
+    expect(drawn.result.spans.some((sp) => sp.role === "header" && sp.pointLoads.length > 0)).toBe(true);
+    // The same skylight from an add-on that hosts it in the roof: the same numbers, and the review goes stale on the geometry.
+    const plain = await shed(false);
+    const reviewed = (await run(plain, (ctx) => structural.reviewGravityTransfer(ctx, "GT", { by: "Test Engineer", date: "2026-12-23", source: "test package", verified: ["wLo-1", "wHi-1"] }))).model;
+    withSkylights(() => {
+      expect(readOf(reviewed).review.state).toBe("current");
+      const hosted = apply(reviewed, [skylightCommand("SK1", "RF", "L1", { x: 80 * IN, y: 72 * IN }, 32 * IN, 48 * IN) as unknown as Command]);
+      const r = readOf(hosted);
+      expect(lb(r.result.equilibrium.applied.dead)).toBeCloseTo(1_973.33, 1);
+      expect(wallLoads(r)).toEqual(wallLoads(drawn));
+      expect(r.review.state).toBe("stale");
+      expect(r.review.changed).toContain("geometry");
+      // A second skylight over the first: no net area can be found, so the roof is refused, not guessed.
+      const twice = readOf(apply(hosted, [skylightCommand("SK2", "RF", "L1", { x: 84 * IN, y: 72 * IN }, 32 * IN, 48 * IN) as unknown as Command]));
+      expect(twice.findings.find((f) => f.code === "roof-openings")?.message).toMatch(/^Roof RF's openings can't give a net area \(holes 1 and 2 overlap.*so roof framing RFF carries no load here/);
+      expect(twice.complete).toBe(false);
+      expect(lb(twice.result.equilibrium.applied.dead)).toBe(0);
+    });
+  });
+
+  it("hands a post to a steel beam only on the beam's top: by its section's width, its height at the post, and its slope", async () => {
+    // A 16 ft x 12 ft floor on two walls, girder G1 (3-2x10 at y = 6 ft) on three 4x4 posts whose bases are at Level 1
+    // (z = 0). Under the middle post (8 ft, 6 ft), a W-shape stand-in: a 4 in. x 8 in. beam along x, its top at z = 0.
+    const floorOn = async (beam: Record<string, unknown>) => (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(10) });
+      building.wall(ctx, { id: "wW", level: "L1", from: { x: inch(2.75), y: ft(0) }, to: { x: inch(2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+      building.wall(ctx, { id: "wE", level: "L1", from: { x: inch(192 - 2.75), y: ft(0) }, to: { x: inch(192 - 2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+      building.floor(ctx, { id: "FL2", level: "L2", points: [{ x: ft(0), y: ft(0) }, { x: ft(16), y: ft(0) }, { x: ft(16), y: ft(12) }, { x: ft(0), y: ft(12) }], thickness: inch(0.75) });
+      building.beam(ctx, { id: "SB1", level: "L1", from: { x: ft(4), y: ft(6) }, to: { x: ft(12), y: ft(6) }, width: inch(4), depth: inch(8), startOffset: units.mm(0), endOffset: units.mm(0), ...beam });
+      structural.frameFloor(ctx, { floor: "FL2", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "wE-1"], id: "FF1",
+        girders: [{ id: "G1", through: { x: ft(8), y: ft(6) }, size: "3-2x10", posts: [ft(0), ft(6), ft(12)], postSize: "4x4", postBaseBelowJoists: inch(119.25) }] });
+      structural.gravityTransfer(ctx, { id: "GT", framing: ["FF1"], floorLoads: { dead: { psf: 10, source: "test" }, live: { psf: 40, source: "test" } } });
+    })).model;
+    const middle = (m: ModelState) => {
+      const r = readOf(m);
+      const post = r.result.posts.find((p) => p.label === "G1-post-2")!;
+      return { to: r.edges.filter((e) => e.from === post.id).map((e) => e.to), missing: r.result.missing.filter((x) => x.from === post.id).map((x) => x.why), handedOff: r.result.handoffs.map((h) => h.id) };
+    };
+    // Level, centred under the post: handed off to SB1.
+    expect(middle(await floorOn({}))).toEqual({ to: ["SB1"], missing: [], handedOff: ["SB1"] });
+    // 6 in. off the post's centre: past the 4 in. beam's top (2 in. each side, plus 1 in. slack), so on nothing.
+    const off = middle(await floorOn({ from: { x: ft(4), y: inch(78) }, to: { x: ft(12), y: inch(78) } }));
+    expect(off.handedOff).toEqual([]);
+    expect(off.missing).toEqual(["nothing is under it"]);
+    // Sloped, its top 0 at the post (start 400 mm below, end 400 mm above): it bears there.
+    expect(middle(await floorOn({ startOffset: units.mm(-400), endOffset: units.mm(400) })).to).toEqual(["SB1"]);
+    // Sloped the other way from a level start: its top is 200 mm above the post's base there, through the post, not under it.
+    expect(middle(await floorOn({ startOffset: units.mm(0), endOffset: units.mm(400) })).handedOff).toEqual([]);
+    const level = await floorOn({});
+    const reviewed = await reviewedOn(level, "SB1");
+    expect(readOf(reviewed).review.state).toBe("current");
+    const shifted = edit(reviewed, { type: "move_elements", ids: ["SB1"], delta: { x: 0, y: 25 } } as Command);
+    expect(middle(shifted).handedOff).toEqual(["SB1"]);
+    expect(readOf(shifted).review).toMatchObject({ state: "stale", changed: ["geometry"] });
+    // Rolled: its top is not level across, so what bears on it is refused, with the reason.
+    const sb1 = level.elements.SB1!;
+    if (sb1.kind !== "beam" || sb1.placement?.kind !== "line") throw new Error("SB1 is not a line beam");
+    const rolled = middle({ ...level, elements: { ...level.elements, SB1: { ...sb1, placement: { ...sb1.placement, rollDeg: 15 } } } });
+    expect(rolled.handedOff).toEqual([]);
+    expect(rolled.missing).toEqual(["beam SB1 is rolled 15°, so its top is not level across: what bears on it is not checked here"]);
+  });
+});

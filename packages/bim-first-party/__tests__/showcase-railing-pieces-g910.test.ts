@@ -5,10 +5,10 @@
  * keeps its 30 degree slope; BR-1's pieces turn with it; the sheet holds a
  * plan and two sections, with no lint finding and no overlap with the rest.
  */
-import { buildSheetSceneFor, elementsAabb, placedGeometry, sheetProof, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, elementsAabb, placedGeometry, sheetProof, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
-import { RAILING_PIECES_SHEET, RAILING_PIECES_X0, RAILING_PIECES_Y0 } from "../src/seed/showcase-railing-pieces";
+import { RAILING_PIECES_RAMP_SECTION_VIEW, RAILING_PIECES_SHEET, RAILING_PIECES_X0, RAILING_PIECES_Y0 } from "../src/seed/showcase-railing-pieces";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g910");
 const solidsOf = (id: string) => {
@@ -49,7 +49,15 @@ it("keeps BR-1's two runs square in the part, and turns them all with it: 30 deg
   expect(box.max.y - box.min.y).toBeCloseTo(span(1), 0);
 });
 
-it("holds the plan, the two sections and the note on G-910, its labels clear", () => {
+it("cuts RR-1's two rails 31 ft from the point it was placed by, with its next post beyond", () => {
+  const { "g910-ramp-railing": railing, ...rest } = model.elements;
+  expect(elementsAabb(model, [railing!.id])!.max.x - (railing as PartInstance).position.x).toBeCloseTo(40 * 304.8 + 20, 0);
+  const lines = (elements: ModelState["elements"]) => buildViewScene({ ...model, elements }, RAILING_PIECES_RAMP_SECTION_VIEW).scene.primitives.filter((p) => p.kind === "line").length;
+  // Two rails cut (four sides each) and the post's edges.
+  expect(lines(model.elements) - lines(rest)).toBeGreaterThanOrEqual(10);
+});
+
+it("holds the plan, the sections and the note on G-910, its labels clear", () => {
   const scene = JSON.stringify(buildSheetSceneFor(model, RAILING_PIECES_SHEET, { projectName: "Showcase" }));
   for (const text of ["G-910", "RAILINGS OF MANY PIECES"]) expect(scene).toContain(text);
   expect(sheetProof(model, RAILING_PIECES_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);

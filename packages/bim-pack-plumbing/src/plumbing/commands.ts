@@ -14,7 +14,13 @@ import { VERTICAL_RUN_SETTINGS_ID, type NamedVerticalRun, type VerticalRunElemen
 
 const id = z.string().trim().min(1).max(200);
 const number = z.string().trim().min(1).max(12);
-const code = z.string().trim().min(1).max(24);
+const code = z.string().trim().min(1).max(24, "the code is at most 24 characters; shorten it");
+/**
+ * The rooms code a stack's tag prints ("K/L"). A stack can serve many rooms ("K/L/B1/B2/MBR/PWD/LAUND"), so it
+ * takes as many characters as a name does; a longer one is refused with the limit, not a bare zod reason (#1297).
+ */
+const SERVES_MAX = 60;
+const servesCode = z.string().trim().min(1).max(SERVES_MAX, `the rooms code is at most ${SERVES_MAX} characters; shorten it`);
 
 const stackInput = z
   .object({
@@ -26,7 +32,7 @@ const stackInput = z
     number: number.optional(),
     name: z.string().trim().min(1).max(60).optional(),
     systemCode: code.optional(),
-    serves: code.optional(),
+    serves: servesCode.optional(),
   })
   .strict();
 
@@ -42,7 +48,7 @@ export const verticalRunCommandSchemas = [
       /** `null`: back to the letter from the pipe system. */
       systemCode: code.nullable().optional(),
       /** `null`: back to the rooms its branches reach. */
-      serves: code.nullable().optional(),
+      serves: servesCode.nullable().optional(),
       /** Point the name at the run through this pipe (the old pipe was redrawn). */
       pipeId: id.optional(),
     })

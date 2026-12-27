@@ -2,7 +2,7 @@
  * Print Proof: a printed sheet checked against the model that printed it.
  *
  * MutinyBIM draws its own sheets, so the answer key is free. `sheetProof`
- * redraws each viewport of a sheet exactly as the sheet prints it, works out
+ * reads each viewport of a sheet exactly as the sheet prints it, works out
  * which model element or drawing item printed each piece of text, and reports
  * where the paper says something the model does not:
  *
@@ -14,6 +14,8 @@
  *   estimated from the kernel's glyph widths, not measured from a font, so a
  *   near miss can read as a hit and the other way round. A view where so
  *   many labels collide that its scale can't hold them is `dense`.
+ * - `part_mark_omitted`: every candidate for an automatic part mark fell
+ *   outside the annotation crop. Deliberately hidden marks are excluded.
  * - `label_off_host`: a space's or room's label prints outside its own
  *   outline (#746), unless a leadered tag points back to it.
  * - `value_mismatch`: a printed value disagrees with the model: an authored
@@ -45,26 +47,27 @@ import { drawTag, tagHasLeader } from "../annotation/annotations";
 import { textWidth } from "../annotation/text-layout";
 import { OVERHANG_TOLERANCE_MM, sheetDrawingBounds } from "../layout/sheet-layout";
 import { boxToPaper, type TextBlock } from "../annotation/text-note";
-import { elementLook } from "../categories/element";
+import { elementLook, hiddenById } from "../categories/element";
 import { documentIndex } from "../commands/views";
-import { resolveViewElement } from "../documents";
+import { resolveViewElement, type Viewport } from "../documents";
 import { fineLengthText, unitSystemOf } from "../display-units";
 import { convexIntersectionArea, signedPolygonArea } from "../placement/area-pieces";
 import { viewModelLevel } from "../levels";
 import { elementsOfKind } from "../store";
 import { formatScheduleCell } from "../schedules/cell-links";
 import { scheduleV2Paper } from "../schedules/paper";
-import { scheduleTable, type EvaluatedSchedule } from "../schedules/schedule";
+import { scheduleTable, type ScheduleTable } from "../schedules/schedule";
 import { spaceOutlines } from "../spaces/space-geometry";
 import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
+import { proofViewports, ProofViewports, type ProofViewport } from "./proof-viewports";
 import type { Primitive } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
 export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, sheetViewportOverhangs, sheetViewportOverlaps, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelAnchorInView, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "note_overhang";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "note_overhang";
 
 /** Where an imperial string on a metric sheet came from. */
 export type UnitLeakSource = "generated" | "typed" | "nominal";
@@ -78,7 +81,7 @@ export interface SheetProofFinding {
   readonly message: string;
   /** Unit leaks: who wrote the imperial text. */
   readonly source?: UnitLeakSource;
-  /** Collisions and tight pairs: the view both labels print in (absent: across views or sheet notes). */
+  /** The view containing an omitted mark or both colliding labels. */
   readonly viewId?: string;
   /** Collisions and tight pairs inside a dense view (see `SheetProofView.dense`). */
   readonly dense?: boolean;
@@ -333,19 +336,33 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   const index = documentIndex(model);
   const hasSheetNotes = index.itemsByOwner.get(sheet.id)?.some((item) => item.shape === "text");
 
-  // Grid labels are the same for every view on the sheet: read them once, on the first view that needs them.
-  let grids: ReadonlyMap<string, string> | undefined;
-  const viewIds: string[] = [];
-  let vpIndex = 0;
-  for (const { viewport, view: rawView } of sheetViewports(model, sheet)) {
-    const vp = vpIndex++;
-    const view = resolveViewElement(model.elements, rawView);
+  const collected = new ProofViewports();
+  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected };
+  const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
+
+  // A cached sheet has no per-viewport boundaries or original text blocks.
+  function drawForProof(viewport: Viewport, rawView: ViewElement): ProofViewport {
     const frame = frameForViewport(model, viewport, rawView);
     const prims: Primitive[] = [];
     const tags: Parameters<typeof drawView>[1] = [];
     const blocks: NonNullable<Parameters<typeof drawView>[6]> = [];
-    drawView(prims, tags, model, rawView, frame, opts.backgrounds?.[rawView.id] ?? [], blocks);
+    drawView(prims, tags, model, rawView, frame, drawOpts.backgrounds?.[rawView.id] ?? [], blocks);
     const texts = prims.filter((p): p is TextPrim => p.kind === "text");
+    return { frame, texts, tags, blocks };
+  }
+
+  // Grid labels are the same for every view on the sheet: read them once, on the first view that needs them.
+  let grids: ReadonlyMap<string, string> | undefined;
+  const viewIds: string[] = [];
+  // Keep frames only when the real print omitted a mark. Reuse its decisions
+  // for cached and freshly drawn sheets without replaying mark placement.
+  const markFrames = !opts.labelsOnly && scene.unresolvedPartMarks?.length ? new Map<string, ViewFrame>() : undefined;
+  let vpIndex = 0;
+  for (const { viewport, view: rawView } of sheetViewports(model, sheet)) {
+    const vp = vpIndex++;
+    const view = resolveViewElement(model.elements, rawView);
+    const { frame, texts, tags, blocks } = collected.get(viewport) ?? drawForProof(viewport, rawView);
+    markFrames?.set(view.id, frame);
     for (const t of texts) viewTextKeys.add(key(t.text, t.at));
 
     if (view.viewType === "schedule") {
@@ -381,7 +398,6 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   }
 
   // The whole printed sheet (titles, title block, sheet tables) for units; sheet notes join the overlap check as boxes.
-  const scene = buildSheetSceneFor(model, sheetId, { ...drawOpts, includeMarkups: true });
   for (const p of scene.primitives) {
     if (p.kind !== "stroke" || !p.markupLabel?.coversText) continue;
     const label = p.markupLabel;
@@ -431,6 +447,17 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   }
 
   if (!opts.labelsOnly) {
+    for (const mark of scene.unresolvedPartMarks ?? []) {
+      if (!mark.viewId) continue;
+      const frame = markFrames?.get(mark.viewId);
+      const part = model.elements[mark.partId];
+      if (!frame || part?.kind !== "part") continue;
+      findings.push({
+        kind: "part_mark_omitted", ids: [mark.partId], viewId: mark.viewId,
+        at: round(modelToPaper(frame, part.position)),
+        message: `Part mark "${mark.text}" did not print on sheet ${sheet.number}. None of the ${mark.candidatesTried} positions fit. Widen the annotation crop or place a tag.`,
+      });
+    }
     // Text heights and available slot widths can be smaller than the paper ruler step.
     const units = unitSystemOf(model);
     // The title block's own values: one finding per value that cannot fit its slot even at the legible minimum.
@@ -445,7 +472,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     }
     for (const o of sheetViewportOverhangs(model, sheetId)) {
       const vp = model.elements[o.viewportId];
-      const at = vp?.kind === "viewport" ? round(vp.center) : { x: 0, y: 0 };
+      const at = round(o.at ?? (vp?.kind === "viewport" ? vp.center : { x: 0, y: 0 }));
       findings.push({ kind: "viewport_overhang", ids: [o.viewportId, o.viewId], at, viewId: o.viewId, message: o.message });
     }
     for (const o of sheetViewportOverlaps(model, sheetId)) {
@@ -463,7 +490,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     }
   }
 
-  const counts: Record<SheetProofKind, number> = { collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, unit_leak: 0, title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, note_overhang: 0 };
+  const counts: Record<SheetProofKind, number> = { collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0, title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, note_overhang: 0 };
   for (const f of findings) counts[f.kind] += 1;
   return { sheetId, sheetNumber: sheet.number, findings, counts, crowdedLabels: crowded.size, views };
 }
@@ -497,7 +524,7 @@ function attribute(
   };
   // Drawing-item tags: replay each one alone and remember every occurrence in order so coincident tags keep distinct owners.
   for (const item of items) {
-    if (item.kind !== "drawing_item" || item.shape !== "tag" || !item.tag) continue;
+    if (item.kind !== "drawing_item" || item.shape !== "tag" || !item.tag || hiddenById(view.props, item.id)) continue;
     const prims: Primitive[] = [];
     try {
       drawTag({ model, view, toPaper, scale: frame.scale, prims }, item);
@@ -683,13 +710,16 @@ function containsIdentifierToken(text: string, mark: string): boolean {
   return new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`, "i").test(text);
 }
 
-/** Authored tag text against its host, and tags that print "?" for a value the host lacks. */
+/** Authored tag text against its host, and tags that print "?" for a missing host or value. */
 function tagValueProof(model: ModelState, view: ViewElement, labels: readonly PrintedText[], tags: readonly { readonly elementId: string; readonly text: string; readonly at: Vec2 }[], findings: SheetProofFinding[]): void {
   for (const l of labels) {
     if (l.ownerKind !== "tag" || l.text.trim() !== "?") continue;
     const item = elementOf(model, l.owner);
     const hostId = item?.kind === "drawing_item" ? item.tag?.elementId : undefined;
-    findings.push({ kind: "value_mismatch", ids: [l.owner!, ...(hostId ? [hostId] : [])], at: round(l.center), message: `tag prints "?" in view ${view.id}: its host has no value for the field the tag names` });
+    const reason = hostId && !elementOf(model, hostId)
+      ? `its host ${hostId} is missing. Check the tag's target`
+      : "its host has no value for the field the tag names";
+    findings.push({ kind: "value_mismatch", ids: [l.owner!, ...(hostId ? [hostId] : [])], at: round(l.center), message: `tag prints "?" in view ${view.id}: ${reason}` });
   }
   const tagEls = elementsOfKind(model.elements, "tag");
   if (tagEls.length === 0) return;
@@ -704,13 +734,13 @@ function tagValueProof(model: ModelState, view: ViewElement, labels: readonly Pr
   }
 }
 
-/** A list schedule's rows as evaluated from the model (v1 or v2); null for form schedules. */
-function evaluatedRows(model: ModelState, view: ViewElement): EvaluatedSchedule | null {
+/** A list schedule as laid out on paper (v1 or v2): its evaluated rows and the cells' places; null for form schedules. */
+function scheduleLayout(model: ModelState, view: ViewElement): ScheduleTable | null {
   try {
-    if (view.props?.schedule) return scheduleTable(model, view.props.schedule).evaluated;
+    if (view.props?.schedule) return scheduleTable(model, view.props.schedule);
     if (view.props?.scheduleV2) {
       const paper = scheduleV2Paper(model, view.props.scheduleV2);
-      return paper.kind === "list" ? paper.table.evaluated : null;
+      return paper.kind === "list" ? paper.table : null;
     }
   } catch {
     return null;
@@ -718,43 +748,80 @@ function evaluatedRows(model: ModelState, view: ViewElement): EvaluatedSchedule 
   return null;
 }
 
+/** How far a printed line's anchor may sit outside its cell and still be read as in it, paper mm. */
+const CELL_SLACK_MM = 0.01;
+
 /**
- * Every value a list schedule holds prints on the paper (word for word, any
- * case), and each printed cell is traced to its row's elements. Cells print
- * row by row in order, so the walk only moves forward.
+ * The first span that holds `v` (within `slack`), or -1. The spans run end to end in order, as a table's rows or
+ * columns do, so a binary search finds it: a long schedule reads each printed line in O(log rows), not O(rows).
  */
-function scheduleProof(model: ModelState, view: ViewElement, frame: ViewFrame, texts: readonly TextPrim[], findings: SheetProofFinding[]): Array<readonly string[] | null> {
+export function spanIndex(v: number, spans: ReadonlyArray<readonly [number, number]>, slack = 0): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((spans[mid]?.[1] ?? Infinity) + slack < v) lo = mid + 1;
+    else hi = mid;
+  }
+  const span = spans[lo];
+  return span && span[0] - slack <= v ? lo : -1;
+}
+
+/**
+ * Every value a list schedule holds prints in its own cell on the paper (word for word, any case, across the lines a
+ * wrapped cell prints on), and each printed cell is traced to its row's elements. A value printed in another row's cell
+ * is a mismatch in both rows: two doors with each other's ratings print every number, but neither in its own row
+ * (#1585). The table is laid out as `drawScheduleTable` lays it out, with its top-left corner at the frame's.
+ */
+export function scheduleTextProof(model: ModelState, view: ViewElement, frame: ViewFrame, texts: readonly TextPrim[]): { readonly owners: Array<readonly string[] | null>; readonly findings: SheetProofFinding[] } {
   const owners: Array<readonly string[] | null> = texts.map(() => null);
-  const ev = evaluatedRows(model, view);
-  if (!ev) return owners;
-  const cells: Array<{ r: number; c: number; up: string }> = [];
+  const findings: SheetProofFinding[] = [];
+  const table = scheduleLayout(model, view);
+  if (!table) return { owners, findings };
+  const ev = table.evaluated;
+  const x0 = frame.center.x - frame.size.x / 2;
+  const y0 = frame.center.y - frame.size.y / 2;
+  // Each column's and each row's [start, end] on paper, as drawScheduleTable lays them out.
+  const spans = (start: number, sizes: readonly number[]): Array<readonly [number, number]> => {
+    let at = start;
+    return sizes.map((size) => [at, (at += size)] as const);
+  };
+  const columns = spans(x0, table.columnWidths);
+  const rows = spans(y0 + table.titleHeight + table.headingHeight, ev.rows.map((_, r) => table.rowHeights[r] ?? table.rowHeight));
+  const band = (v: number, at: ReadonlyArray<readonly [number, number]>): number => spanIndex(v, at, CELL_SLACK_MM);
+  // The words printed in each cell, by "row:column"; a group row prints across the table, as column 0.
+  const printed = new Map<string, Set<string>>();
+  texts.forEach((t, i) => {
+    const r = band(t.at.y, rows);
+    if (r < 0) return;
+    const group = ev.rowStyles?.[r] === "group";
+    const c = group ? 0 : band(t.at.x, columns);
+    if (c < 0) return;
+    owners[i] = ev.elementIds[r] ?? [];
+    const words = printed.get(`${r}:${c}`) ?? new Set<string>();
+    printed.set(`${r}:${c}`, words);
+    for (const w of t.text.toUpperCase().split(/\s+/)) if (w) words.add(w);
+  });
+  const at = round({ x: x0, y: y0 });
   ev.rows.forEach((row, r) => {
-    // A group row prints as written; every other cell prints what the schedule's own formatter makes of it (a link prints its label).
-    const groupRow = ev.rowStyles?.[r] === "group";
+    // A group row prints as written, in one line across; every other cell prints what the schedule's own formatter makes of it (a link prints its label).
+    const group = ev.rowStyles?.[r] === "group";
     row.forEach((cell, c) => {
-      const shown = (groupRow ? cell : formatScheduleCell(cell, { columnKey: ev.columnKeys?.[c], heading: ev.headings[c] }).text).trim();
-      if (shown) cells.push({ r, c, up: shown.toUpperCase() });
+      const shown = (group ? cell : formatScheduleCell(cell, { columnKey: ev.columnKeys?.[c], heading: ev.headings[c] }).text).trim().toUpperCase();
+      if (!shown) return;
+      const words = printed.get(`${r}:${group ? 0 : c}`);
+      const missing = shown.split(/\s+/).filter((w) => w && !words?.has(w));
+      if (missing.length === 0) return;
+      const ids = (ev.elementIds[r] ?? []).slice(0, 3);
+      const there = words && words.size > 0 ? `prints "${[...words].join(" ")}" there` : "prints nothing there";
+      findings.push({ kind: "value_mismatch", ids: [view.id, ...ids], at, message: `schedule ${ev.title} column ${ev.headings[c] ?? c}, row ${r + 1}${ids.length > 0 ? ` (${ids.join(", ")})` : ""}: model value "${row[c] ?? ""}" doesn't print in its cell (missing ${missing.slice(0, 3).join(" ")}; the sheet ${there})` });
     });
   });
-  let next = 0;
-  texts.forEach((t, i) => {
-    const up = t.text.trim().toUpperCase();
-    if (!up) return;
-    for (let k = next; k < Math.min(cells.length, next + 40); k++) {
-      if (!cells[k]!.up.includes(up)) continue;
-      owners[i] = ev.elementIds[cells[k]!.r] ?? [];
-      next = k;
-      return;
-    }
-  });
-  const words = new Set<string>();
-  for (const t of texts) for (const w of t.text.toUpperCase().split(/\s+/)) if (w) words.add(w);
-  const at = round({ x: frame.center.x - frame.size.x / 2, y: frame.center.y - frame.size.y / 2 });
-  for (const { r, c, up } of cells) {
-    const missing = up.split(/\s+/).filter((w) => w && !words.has(w));
-    if (missing.length === 0) continue;
-    const ids = (ev.elementIds[r] ?? []).slice(0, 3);
-    findings.push({ kind: "value_mismatch", ids: [view.id, ...ids], at, message: `schedule ${ev.title} column ${ev.headings[c] ?? c}: model value "${ev.rows[r]?.[c] ?? ""}" doesn't print (missing ${missing.slice(0, 3).join(" ")})` });
-  }
-  return owners;
+  return { owners, findings };
+}
+
+function scheduleProof(model: ModelState, view: ViewElement, frame: ViewFrame, texts: readonly TextPrim[], findings: SheetProofFinding[]): Array<readonly string[] | null> {
+  const proof = scheduleTextProof(model, view, frame, texts);
+  findings.push(...proof.findings);
+  return proof.owners;
 }

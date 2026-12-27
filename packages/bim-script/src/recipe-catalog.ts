@@ -14,6 +14,7 @@ export interface RecipePlanning {
 
 // Keep classifications keyed by the exact worked recipe title, not a heuristic on search words.
 const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
+  "Make something people can play with": { stage: "model" },
   "Part definition": { stage: "model" },
   "Rooftop unit": { stage: "model", packs: ["mechanical"] },
   "Water heater": { stage: "model", packs: ["plumbing_gas"] },
@@ -37,6 +38,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Swap a terminal for a different neck size": { stage: "model", packs: ["mechanical"] },
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
+  "Dimension a grid and its envelope, safe to rerun": { stage: "document" },
   "Checks and lint": { stage: "check" },
   "Open ends and connector dispositions": { stage: "check" },
   "Imports": { stage: "exchange" },
@@ -48,6 +50,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Schematic development pro forma from the model": { stage: "check" },
   "Concrete footings and columns (ACI 318-19)": { stage: "check", packs: ["struct"] },
   "Prestressed precast member check": { stage: "check", packs: ["struct"] },
+  "Wood beam, header or joist check (NDS 2018)": { stage: "check", packs: ["struct"] },
   "Receptacles by code spacing": { stage: "model", packs: ["electrical"] },
   "Room and space schedules": { stage: "document" },
   "Stack DFU schedule": { stage: "document", packs: ["plumbing_gas"] },
@@ -89,6 +92,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "A railing of many pieces": { stage: "model" },
   "Line-of-sight study": { stage: "check" },
   "Path of travel past furniture": { stage: "check" },
+  "A chart on a sheet": { stage: "document" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
 /** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */

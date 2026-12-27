@@ -13,6 +13,7 @@ import {
   type PathOfTravel,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { SWEEP_KIND, encodeSweepPoints } from "@permitzip/bim-pack-architecture";
 
 /**
  * A-1099: path of travel on the main building's Level 1. From the most open spot
@@ -23,13 +24,35 @@ import {
  * the plan draws it; the note gives its length, the doors it goes through and the
  * narrowest place outside a doorway with what bounds it. The same kernel check
  * runs from a script as `building.pathOfTravel`. A layout check, not a code
- * determination: needs licensed review.
+ * determination.
+ *
+ * The studio's wall base (`showcaseStudioBase`) runs round the room from door to door.
+ * It blocks the 12 mm strip it stands on, never the floor it goes round.
  */
 export const PATH_OF_TRAVEL_SHEET = "sheet-a1099-path-of-travel";
 export const PATH_OF_TRAVEL_PLAN = "view-a1099-path-of-travel";
 const EXITS = ["d-101", "d-105", "d-107"] as const;
 const WIDTH = 915;
 const DOOR_WIDTH = 813;
+
+export const STUDIO_BASE_IDS = ["base-studio-north", "base-studio-south"] as const;
+
+/** A 100 mm wall base round the design studio from door to door, following its walls, storefront sills and columns, on the room's side (right of the path). */
+export function showcaseStudioBase(model: ModelState): Command[] {
+  if (!["w-l1-studio-div", "w-l1-n-east", "w-l1-print-w", "w-l1-print-s", "w-l1-s-east-solid", "w-l1-s-east-glass", "w-l1-e-glass", "w-l1-e-solid"].every((id) => model.elements[id]?.kind === "wall")) return [];
+  const section = encodeSweepPoints([{ x: 0, y: 0 }, { x: 0, y: 100 }, { x: -12, y: 100 }, { x: -12, y: 0 }]);
+  const paths: readonly (readonly [string, string, readonly Vec2[]])[] = [
+    [STUDIO_BASE_IDS[0], "WB-1", [{ x: 10427, y: 4400 }, { x: 10427, y: 8407 }, { x: 14263, y: 8407 }, { x: 14263, y: 6185 }, { x: 15180, y: 6185 }]],
+    [STUDIO_BASE_IDS[1], "WB-2", [
+      { x: 16216, y: 6185 }, { x: 16942, y: 6185 }, { x: 16942, y: 4572 }, { x: 17006, y: 4572 }, { x: 17006, y: 4369 }, { x: 16967, y: 4369 }, { x: 16967, y: 4165 },
+      { x: 17006, y: 4165 }, { x: 17006, y: 102 }, { x: 16967, y: 102 }, { x: 16967, y: 64 }, { x: 12192, y: 64 }, { x: 12192, y: 127 }, { x: 10427, y: 127 }, { x: 10427, y: 2606 },
+    ]],
+  ];
+  return paths.map(([elementId, mark, points]) => ({
+    type: "create_element", elementId, kind: SWEEP_KIND, levelId: "L1", placement: { kind: "polyline", points: [...points] },
+    values: { "architecture.sweep_section": section, "architecture.base_offset_mm": 0, "material.id": "architecture.wood_oak", mark },
+  }));
+}
 
 /** The routes, or null when the main building isn't in the model. */
 export function showcasePathsOfTravel(model: ModelState, unitSystem: UnitSystem = unitSystemOf(model)): {
@@ -128,7 +151,8 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
         ...(study.unread.length ? [{ runs: [{ text: `Incomplete check. Review ${study.unread.slice(0, 3).join(", ")}${study.unread.length > 3 ? " and " + (study.unread.length - 3) + " more" : ""} before relying on these routes.`, bold: true }] }] : []),
         ...lines.map((text) => ({ runs: [{ text }] })),
         ...study.obstructed.map((d) => ({ runs: [{ text: `In doorway ${study.exits[d.opening] ?? d.opening}: ${d.by.map((id) => nameOf(model, id)).join(", ")}.`, bold: true }] })),
-        { runs: [{ text: "Layout check only, not a code determination: needs licensed review. Recheck after the layout changes.", italic: true }] },
+        ...(STUDIO_BASE_IDS.every((id) => model.elements[id]) ? [{ runs: [{ text: "Wall bases WB-1 and WB-2 run round the design studio. Each blocks the strip it stands on, not the floor inside it." }] }] : []),
+        { runs: [{ text: "Layout check only, not a code determination. Recheck after the layout changes.", italic: true }] },
       ],
     },
   );

@@ -65,7 +65,9 @@ export function modelFiles(origin: string, model: string, token: string) {
   const base = origin + "/api/models/" + model + "/uploads";
   async function request(path: string, signal?: AbortSignal, body?: object) {
     const response = await fetch(base + path, {
-      headers: { authorization: "Bearer " + token, ...(body && { "content-type": "application/json" }) },
+      // Close the connection after the answer. The caller may parse a large drawing next, which stops Node from
+      // noticing how long the connection has been idle, and a later request could fail on it. Browsers ignore this.
+      headers: { connection: "close", authorization: "Bearer " + token, ...(body && { "content-type": "application/json" }) },
       ...(body && { method: "POST", body: JSON.stringify(body) }),
       redirect: "error", credentials: "omit", signal: signal ?? AbortSignal.timeout(120_000),
     });

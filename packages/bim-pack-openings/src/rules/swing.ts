@@ -13,8 +13,8 @@
  * one mirrors), and a wall is the clash rules'.
  */
 import { componentPlanOutline, hostLineOf, type BimElement, type Component, type Vec2 } from "@permitzip/bim-kernel";
-import type { RuleDef } from "@permitzip/bim-pack/runtime";
-import { doorHanding, doorName, doorOf, doorOperation, type Door } from "../door-facts";
+import { emitNotChecked, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { doorName, doorOf, doorOperation, readHanding, type Door } from "../door-facts";
 import { doorSwing } from "../exit";
 import { LAYOUT_RULE_IDS, PACK_ID } from "../ids";
 import { clip, quoted } from "../text";
@@ -39,8 +39,8 @@ const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
 const mul = (a: Vec2, k: number): Vec2 => ({ x: a.x * k, y: a.y * k });
 const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
 
-/** The leaves' sweeps the plan draws for the door, or null when the door doesn't swing or its swing can't be read. */
-export function doorSweeps(elements: Readonly<Record<string, BimElement>>, door: Door, only?: Component): readonly Sweep[] | null {
+/** The leaves' sweeps the plan draws for the door, null when the door doesn't swing or its swing can't be read, or "unread" when the handing that picks its hinge fails. */
+export function doorSweeps(elements: Readonly<Record<string, BimElement>>, door: Door, only?: Component): readonly Sweep[] | "unread" | null {
   const host = elements[door.hostId];
   const line = host ? hostLineOf(host, elements) : null;
   if (!line) return null;
@@ -64,7 +64,10 @@ export function doorSweeps(elements: Readonly<Record<string, BimElement>>, door:
   const innerA = add(door.position, mul(u, -door.width / 2 + jamb));
   const innerB = add(door.position, mul(u, door.width / 2 - jamb));
   const negU = mul(u, -1);
-  const right = op !== null ? op.endsWith("RIGHT") : (doorHanding(elements, door) ?? "").startsWith("R");
+  // With no operation the handing says which jamb it hangs on. Unread, either jamb would be a guess.
+  const handing = op === null ? readHanding(elements, door) : null;
+  if (handing?.s === "error") return "unread";
+  const right = op !== null ? op.endsWith("RIGHT") : handing?.s === "ok" && handing.handing.startsWith("R");
   const pair = op !== null && op.startsWith("DOUBLE_DOOR");
   const active = op === "SWING_FIXED_LEFT" || op === "SWING_FIXED_RIGHT" ? clear * 0.6 : clear;
   const out: Sweep[] = [];
@@ -136,6 +139,9 @@ const doorSwingPlanOverlap: RuleDef = {
     }
     const sweeps = doorSweeps(ctx.model.elements, door, candidate);
     if (!sweeps || sweeps.length === 0) return;
+    if (sweeps === "unread") {
+      return emitNotChecked(ctx, LAYOUT_RULE_IDS.swingPlanOverlap, door.id, `${doorName(ctx, door)}'s leaf swing not checked`, "its handing couldn't be read");
+    }
     const level = ctx.levelNameOf(door);
     const reach = Math.max(...sweeps.map((sw) => Math.hypot(sw.hinge.x - door.position.x, sw.hinge.y - door.position.y) + sw.r));
     const hits = new Map<string, Component>();

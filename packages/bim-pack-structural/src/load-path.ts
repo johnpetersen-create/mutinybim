@@ -5,7 +5,7 @@ import { len3, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-
 import type { ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, to, type Quantity } from "@permitzip/bim-units";
 import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID } from "./catalog";
-import { frameOf, frameSupportsOf, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
+import { beamDepthMm, frameOf, frameSupportsOf, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
 import { liveLoadRate } from "./live-loads";
 import { sectionKey } from "./sections-precast";
 import type { StatedWideFlangeSection } from "./sections-stated";
@@ -62,12 +62,32 @@ function loads(v: Vector): CaseLoads {
   };
 }
 
+/**
+ * How far a beam's deflections can be read. "Live incomplete": part of its live
+ * load is unknown, so no live deflection is given and the total covers only the
+ * known loads.
+ */
+export const DEFLECTION_INPUT_STATUSES = ["Modeled", "Live incomplete", "Live unavailable", "Total unavailable", "Unavailable"] as const;
+export type DeflectionInputStatus = (typeof DEFLECTION_INPUT_STATUSES)[number];
+
+function deflectionInputStatus(total: boolean, live: boolean, liveIncomplete: boolean): DeflectionInputStatus {
+  if (!total) return live ? "Total unavailable" : "Unavailable";
+  if (liveIncomplete) return "Live incomplete";
+  return live ? "Modeled" : "Live unavailable";
+}
+
 export interface BeamLoadResult {
   readonly id: string;
   readonly label: string;
   readonly span: Quantity<"length">;
   readonly uniformDead: Quantity<"line_load">;
   readonly uniformLive: Quantity<"line_load">;
+  /**
+   * Whether the path counted any load on this beam: its section's weight, a deck's live load, equipment, or a beam
+   * framing into it that was counted. False: its zero moment, shear and reactions were never calculated.
+   */
+  readonly loadCounted: boolean;
+  readonly deflectionInputStatus: DeflectionInputStatus;
   /** Applied point actions, including the end, case and station of incoming beam reactions. */
   readonly pointLoads: readonly {
     readonly from: string;
@@ -104,6 +124,8 @@ export interface ColumnLoadResult {
   readonly bearsOn: Bearing;
   /** Everything it carries down, its own weight included. */
   readonly load: CaseLoads;
+  /** False when nothing it carries was counted (no section weight, no counted beam or column above): its zeros were never calculated. */
+  readonly loadCounted: boolean;
 }
 
 export interface FootingLoadResult {
@@ -111,12 +133,14 @@ export interface FootingLoadResult {
   readonly label: string;
   readonly columnIds: readonly string[];
   readonly load: CaseLoads;
+  /** False when no column on it carries a counted load. */
+  readonly loadCounted: boolean;
 }
 
-/** An empty network sum gives zero even when no bearing was established.
+/** An empty network sum gives zero even when no bearing was established or nothing on it was counted.
  * Keep zero components of an actual reaction and withhold a missing reaction. */
 export function hasFootingReaction(footing: FootingLoadResult): boolean {
-  return footing.columnIds.length > 0;
+  return footing.columnIds.length > 0 && footing.loadCounted;
 }
 
 export interface LoadPathResult {
@@ -143,7 +167,7 @@ export const LOAD_PATH_DEAD_LOAD_COMPLETE: boolean = false;
 /** What a preliminary check says about the load path's dead load. */
 export const LOAD_PATH_DEAD_LOAD_GAP = "Dead load from the gravity load path is incomplete: it counts only beam and column self-weight and fixed equipment, not deck self-weight or superimposed dead.";
 
-export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes self-weight only for beams and columns with catalogue sections or sections given with their own weight. Deck and footing self-weight are excluded. Pedestal self-weight is also excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A licensed structural engineer must check the loads and supports before design use.";
+export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes self-weight only for beams and columns with catalogue sections or sections given with their own weight. Deck and footing self-weight are excluded. Pedestal self-weight is also excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. Check the loads and supports before using them in a design.";
 
 /** A supported beam end and the exact receiving station when it frames into a girder. */
 export type MemberSupport =
@@ -161,6 +185,14 @@ export type MemberSupport =
 export const BEARING_SLACK_MM = 50;
 /** Heights this close are the same bearing elevation (a beam's depth below its top, a base plate). */
 const BEARING_HEIGHT_MM = 600;
+/**
+ * A column carries a beam end only when its base is at least this far below the end's reference height, mm: 100 itself
+ * counts. A modelling guard that tells a column under the beam from a post standing on or beside it. No code sets it,
+ * and it says nothing of the connection.
+ */
+const COLUMN_BASE_BELOW_MM = 100;
+/** Adding a level's height and an offset leaves an error far below this, mm. */
+const HEIGHT_ROUNDOFF_MM = 1e-6;
 
 const sub = (a: Vec2, b: Vec2) => ({ x: a.x - b.x, y: a.y - b.y });
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -244,20 +276,35 @@ function footingBuckets(footings: readonly FrameFooting[]): FootingIndex {
   return index;
 }
 
-/** The geometric bearing test is shared by the lint and the gravity analysis.
- * Only the analysis requires a unique receiving column to transfer a reaction. */
-function columnBearingDistanceMm(c: FrameSupportColumn, beam: Pick<FrameBeam, "levelId">, at: Vec2, z: number): number | null {
-  const reaches = c.topLevelId === beam.levelId || Math.abs(c.topZMm - z) <= BEARING_HEIGHT_MM || (c.baseZMm < z - 100 && z <= c.topZMm + BEARING_HEIGHT_MM);
-  if (!reaches) return null;
+/** Plan distance to a column that is close enough to this beam end, else null. Says nothing about height. */
+function planDistanceMm(c: FrameSupportColumn, at: Vec2): number | null {
   const distance = dist(c.position, at);
   return distance <= c.radiusMm + BEARING_SLACK_MM ? distance : null;
 }
 
-function bearingColumn<C extends FrameSupportColumn>(columns: Buckets<C>, beam: Pick<FrameBeam, "levelId">, at: Vec2, z: number): C | null {
+/** Whether a column starts too high to carry a beam end at `z`, however close its top is. */
+const startsTooHigh = (c: FrameSupportColumn, z: number): boolean => z - c.baseZMm < COLUMN_BASE_BELOW_MM - HEIGHT_ROUNDOFF_MM;
+
+/**
+ * The physical bearing test the gravity analysis transfers a reaction by: the
+ * column's base is low enough (`COLUMN_BASE_BELOW_MM`), and its resolved top
+ * (offsets included) reaches up to the beam end or runs on past it. A shared
+ * level alone is not contact. A column may stop a bearing height below the
+ * beam's reference line, or the beam's own depth where that is more, so a deep
+ * girder can sit on its cap.
+ */
+function columnBearingDistanceMm(c: FrameSupportColumn, beamDepthMm: number | null, at: Vec2, z: number): number | null {
+  if (startsTooHigh(c, z)) return null;
+  const below = Math.max(BEARING_HEIGHT_MM, (beamDepthMm ?? 0) + BEARING_SLACK_MM);
+  const reaches = c.topZMm >= z - below;
+  return reaches ? planDistanceMm(c, at) : null;
+}
+
+function nearestColumn<C extends FrameSupportColumn>(columns: Buckets<C>, at: Vec2, distanceOf: (c: C) => number | null): C | null {
   let best: C | null = null;
   let bestD = Infinity;
   for (const c of columns.near(at)) {
-    const d = columnBearingDistanceMm(c, beam, at, z);
+    const d = distanceOf(c);
     if (d !== null && d < bestD) {
       best = c;
       bestD = d;
@@ -271,12 +318,23 @@ export type Bearing = { readonly kind: "footing" | "pedestal" | "column"; readon
 const supportBucketCache = new WeakMap<FrameSupports, Buckets<FrameSupportColumn>>();
 
 /**
- * The closest geometric column candidate for checking the physical gap at
- * a beam end. When several columns qualify, gravity analysis flags the
- * ambiguity and withholds the transfer until the support is resolved.
- * Null for an end no column carries, or an element that is not a placed beam.
+ * The column a check measures the physical gap to at a beam end: the closest one
+ * that bears it, else the closest one whose top is tied to the beam's level. The
+ * second kind may stop below the end or start too high, and the gravity analysis
+ * gives it no load: `beamEndColumnFit` says which. When several columns bear, the
+ * analysis flags the ambiguity and withholds the transfer until the support is
+ * resolved. Null for an end with no such column, or
+ * an element that is not a placed beam.
  */
 export function beamEndColumn(model: Pick<ModelState, "elements">, beamId: string, end: "start" | "end"): FrameSupportColumn | null {
+  return beamEndColumnFit(model, beamId, end)?.column ?? null;
+}
+
+/** How a column meets a beam end: it bears it, its top is too far below it, or its base is too high to be under it. */
+export type ColumnFit = "bears" | "too_low" | "too_high";
+
+/** `beamEndColumn`'s column, and how it meets the end. */
+export function beamEndColumnFit(model: Pick<ModelState, "elements">, beamId: string, end: "start" | "end"): { readonly column: FrameSupportColumn; readonly fit: ColumnFit } | null {
   const el = model.elements[beamId];
   if (el?.kind !== "beam") return null;
   const view = elementPlacementOf(model.elements, el);
@@ -291,7 +349,11 @@ export function beamEndColumn(model: Pick<ModelState, "elements">, beamId: strin
   }
   const at = end === "start" ? el.start : el.end;
   const z = level.elevationMm + (end === "start" ? p.startOffsetMm : p.endOffsetMm);
-  return bearingColumn(buckets, { levelId: p.levelId }, at, z);
+  const depthMm = beamDepthMm(model.elements, el);
+  const bearing = nearestColumn(buckets, at, (c) => columnBearingDistanceMm(c, depthMm, at, z));
+  if (bearing) return { column: bearing, fit: "bears" };
+  const tied = nearestColumn(buckets, at, (c) => (c.topLevelId === p.levelId ? planDistanceMm(c, at) : null));
+  return tied && { column: tied, fit: startsTooHigh(tied, z) ? "too_high" : "too_low" };
 }
 
 const columnBucketCache = new WeakMap<Frame, Buckets<FrameColumn>>();
@@ -357,6 +419,21 @@ export function foundationCandidates(footings: readonly FrameFooting[], column: 
   return pads;
 }
 
+/**
+ * The foundations a point load bearing at `z` lands on, with the load path's footprint and elevation rules (the
+ * column rule, for a post or a wall's station): a pad or strip footing, or, through a pedestal, the pad under it.
+ * Equal matches are all returned, never one picked by element order.
+ */
+export function foundationsUnder(footings: readonly FrameFooting[], point: Vec2, z: number): readonly FrameFooting[] {
+  const matches: FrameFooting[] = [];
+  const index = footingBuckets(footings);
+  const only = bearingAt(index.near(point), point, z, matches);
+  if (!only?.pedestal) return matches.filter((f) => !f.pedestal);
+  const pads: FrameFooting[] = [];
+  bearingAt(index.near(only.position).filter((f) => !f.pedestal), only.position, only.pedestal.baseZMm, pads);
+  return pads;
+}
+
 /** A named pad is not interchangeable with a column or its intermediate pedestal. */
 export function foundationPad(footings: readonly FrameFooting[], id: string): FrameFooting | undefined {
   const entry = footingBuckets(footings).byId.get(id);
@@ -408,6 +485,8 @@ interface BeamWork {
   readonly deadNPerM: number;
   liveNPerM: number;
   liveIncomplete: boolean;
+  /** Set by the first load counted, even one that comes to zero. */
+  loadCounted: boolean;
   readonly points: BeamPoint[];
 }
 
@@ -429,7 +508,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       continue;
     }
     if (!beam.section) problems.push(`${beam.label}'s section "${beam.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
-    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, liveIncomplete: false, points: [] });
+    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, liveIncomplete: false, loadCounted: beam.section !== null, points: [] });
   }
 
   const tributaryOn = derivedZoneRule(TRIBUTARY_RULE_ID) !== null;
@@ -456,6 +535,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
         const widthM = dist(o0, o1) / 1000;
         const coveredM = dist(o1, o2) / 1000;
         w.liveNPerM += (rate.value * widthM * coveredM) / w.lengthM;
+        w.loadCounted = true;
       }
     }
   } else if (frame.decks.length > 0) {
@@ -477,6 +557,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       const lengthMm = w.lengthM * 1000;
       if (host.stationMm > lengthMm + 1) problems.push(`${eq.label} stands ${lengthText(host.stationMm, units)} along ${w.beam.label}, past its end; it is taken at the end`);
       w.points.push({ from: eq.label, newtons: eq.weight, atM: Math.min(host.stationMm, lengthMm) / 1000, loadCase: "equipment" });
+      w.loadCounted = true;
       continue;
     }
     const deck = host?.kind === "slab" ? decksById.get(host.elementId) : undefined;
@@ -492,6 +573,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       if (!w) continue;
       const o = onBeam(w.beam, eq.position);
       w.points.push({ from: eq.label, newtons: eq.weight * sh.fraction, atM: Math.min(Math.max(o.station, 0), o.length) / 1000, loadCase: "equipment" });
+      w.loadCounted = true;
     }
   }
   return work;
@@ -544,7 +626,7 @@ class BeamBuckets {
 }
 
 function columnSupportCandidates(columns: Buckets<FrameColumn>, beam: FrameBeam, at: Vec2, z: number): FrameColumn[] {
-  return columns.near(at).filter((c) => columnBearingDistanceMm(c, beam, at, z) !== null);
+  return columns.near(at).filter((c) => columnBearingDistanceMm(c, beam.depthMm, at, z) !== null);
 }
 
 /** Keep gravity's plan station. Measure the single 3D gap to its actual
@@ -652,6 +734,8 @@ interface Built {
   readonly beams: readonly BeamLoadResult[];
   readonly network: NetworkAdapter<string, NetworkQuantities>;
   readonly bearsOn: ReadonlyMap<string, Bearing>;
+  /** Columns, pedestals and footings that a counted load reaches. */
+  readonly counted: ReadonlySet<string>;
   readonly unsupportedEnds: readonly { readonly beamId: string; readonly end: "start" | "end"; readonly load: Vector }[];
   readonly problems: readonly string[];
   /** The units the problems print lengths in. */
@@ -748,6 +832,13 @@ function build(model: ModelState): Built {
   };
   const roots: string[] = [];
   const beams: BeamLoadResult[] = [];
+  const bearsOn = columnBearings(frame);
+  const pedestalOn = pedestalFootings(frame.footings);
+  const counted = new Set<string>();
+  // Follow each support down once: a column, what it bears on, and the footing under a pedestal.
+  const countFrom = (id: string) => {
+    for (let at: string | undefined = id; at !== undefined && !counted.has(at); at = bearsOn.get(at)?.id ?? pedestalOn.get(at)) counted.add(at);
+  };
   const unsupportedEnds: { beamId: string; end: "start" | "end"; load: Vector }[] = [];
 
   for (const beam of dependencies.order) {
@@ -782,6 +873,11 @@ function build(model: ModelState): Built {
         } else {
           stiffness = { elasticModulus: E, momentOfInertia: I };
         }
+      } else if (w.beam.deflectionRequested && w.beam.elasticModulus === null && !w.beam.invalidElasticModulus) {
+        // The beam states a deflection limit, so omitting its deflection is a loss, not a choice. E is never defaulted: 29,000 ksi
+        // for A992 is the engineer's choice, not a catalogue fact. A bad E is reported above; a missing section or Ix, where that
+        // is read. A beam that states no limit and no E stays quiet: deflection is opt-in.
+        problems.push(`${w.beam.label}: deflection omitted: no modulus of elasticity (E) is set, and the beam states a deflection limit. Give the beam or its type struct.elastic_modulus (ksi); none is assumed`);
       }
       for (const c of LOAD_CASES) {
         let r: ReturnType<typeof simpleBeam>;
@@ -848,6 +944,9 @@ function build(model: ModelState): Built {
       span,
       uniformDead: fromCanonical("line_load", w.deadNPerM),
       uniformLive: fromCanonical("line_load", w.liveNPerM),
+      loadCounted: w.loadCounted,
+      // A beam with no counted load gives no deflection to anyone (`loadCounted`).
+      deflectionInputStatus: w.loadCounted ? deflectionInputStatus(all.maxDeflection !== undefined, !w.liveIncomplete && live?.maxDeflection !== undefined, w.liveIncomplete) : "Unavailable",
       pointLoads: w.points.map((p) => ({ from: p.from, load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM), loadCase: p.loadCase, ...(p.sourceMemberId ? { sourceMemberId: p.sourceMemberId } : {}), ...(p.sourceEnd ? { sourceEnd: p.sourceEnd } : {}) })),
       startSupport,
       endSupport,
@@ -868,9 +967,13 @@ function build(model: ModelState): Built {
     // A receiving girder is processed after its supported beams. Keep every end
     // reaction as a separate point action with its case and source provenance.
     for (const [endName, support, reaction] of [["start", startSupport, start], ["end", endSupport, end]] as const) {
+      if (support?.kind === "column" && w.loadCounted) countFrom(support.id);
       if (support?.kind !== "girder") continue;
       const target = work.get(support.id);
       if (!target) continue;
+      if (w.loadCounted) target.loadCounted = true;
+      // A girder's live load is only as complete as the beams that frame into it.
+      if (w.liveIncomplete) target.liveIncomplete = true;
       for (const loadCase of LOAD_CASES) {
         const newtons = reaction[loadCase];
         if (newtons === 0) continue;
@@ -886,17 +989,16 @@ function build(model: ModelState): Built {
     }
   }
 
-  const bearsOn = columnBearings(frame);
   for (const c of frame.columns) {
     const heightM = Math.max(0, c.topZMm - c.baseZMm) / 1000;
     if (!c.section) problems.push(`${c.label}'s section "${c.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
+    else countFrom(c.id);
     own.set(c.id, toQuantities({ ...ZERO, dead: (c.section?.weight ?? 0) * heightM }));
     const on = bearsOn.get(c.id) ?? null;
     if (on) addChild(on.id, c.id);
     else roots.push(c.id);
   }
   // Each loaded pedestal passes its column reactions to its own foundation.
-  const pedestalOn = pedestalFootings(frame.footings);
   for (const [pedestalId, footingId] of pedestalOn) if (children.has(pedestalId)) addChild(footingId, pedestalId);
   roots.unshift(...frame.footings.filter((f) => children.has(f.id) && !pedestalOn.has(f.id)).map((f) => f.id));
 
@@ -918,7 +1020,7 @@ function build(model: ModelState): Built {
       return out;
     },
   };
-  const built: Built = { beams, network, bearsOn, unsupportedEnds, problems, units, connectorToleranceMm };
+  const built: Built = { beams, network, bearsOn, counted, unsupportedEnds, problems, units, connectorToleranceMm };
   perSet.set(set, built);
   return built;
 }
@@ -950,6 +1052,8 @@ export function structuralLoadPath(model: ModelState): LoadPathResult {
   const walked = serviceNetworkTotals(model, GRAVITY_LOAD_SERVICE_ID);
   if (!walked.ok) problems.push(`The gravity load path wasn't totalled: ${walked.reason}`);
   const total = (n: string) => loads(fromQuantities(walked.ok ? walked.totals.get(n) : undefined));
+  // Without the walk there are no totals to report, only its zeros.
+  const loadCounted = (n: string) => walked.ok && built.counted.has(n);
   const frame = frameOf(model);
   const onFooting = new Map<string, string[]>();
   const pedestalOn = pedestalFootings(frame.footings);
@@ -961,10 +1065,10 @@ export function structuralLoadPath(model: ModelState): LoadPathResult {
     const under = pedestalOn.get(on.id);
     if (under) onFooting.set(under, [...(onFooting.get(under) ?? []), c.id]);
   }
-  const reaction = (f: FrameFooting): FootingLoadResult => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id) });
+  const reaction = (f: FrameFooting): FootingLoadResult => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id), loadCounted: loadCounted(f.id) });
   return {
     beams: built.beams,
-    columns: frame.columns.map((c) => ({ id: c.id, label: c.label, bearsOn: built.bearsOn.get(c.id) ?? null, load: total(c.id) })),
+    columns: frame.columns.map((c) => ({ id: c.id, label: c.label, bearsOn: built.bearsOn.get(c.id) ?? null, load: total(c.id), loadCounted: loadCounted(c.id) })),
     footings: frame.footings.filter(f => !f.pedestal).map(reaction),
     pedestals: frame.footings.filter(f => f.pedestal).map(reaction),
     unsupportedBeamEnds: built.unsupportedEnds.map((u) => ({ beamId: u.beamId, end: u.end, load: loads(walked.ok ? u.load : ZERO) })),

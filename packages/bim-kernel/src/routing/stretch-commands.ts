@@ -10,7 +10,8 @@ import { partTypeFor, retypeParts } from "../part-retype";
 import { chooseFitting, roomForFittings } from "./commands";
 import { refitForSize } from "./fitting-follow";
 import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fittings/library";
-import { straightPiece } from "./fittings/geometry";
+import { fittingBody, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
+import { isBranchTakeoff } from "./topology";
 import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
@@ -59,6 +60,8 @@ export const stretchCommandSchemas = [
     fromMm: z.number().finite().min(0).optional(),
     toMm: z.number().finite().positive().optional(),
     size: runSizeSchema,
+    /** Pipe: change only the nominal size. Every piece keeps its own material and spec, whatever `size` names. */
+    keepMaterial: z.boolean().optional(),
     /** The transition to place where a neighbour keeps its size; absent: each system's default. */
     transition: z.object({ family: z.string().min(1).max(80), params: paramsSchema.optional() }).optional(),
     /**
@@ -290,7 +293,8 @@ function splitRun(model: ModelState, cmd: Extract<StretchCommand, { type: "split
 
 const ELBOW_FITTING_TYPE = "elbow" as const;
 const BODY_FITTINGS: ReadonlySet<RunFitting["fittingType"]> = new Set([ELBOW_FITTING_TYPE, "offset", "cap"]);
-const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set(["tap", "tee", "wye"]);
+const TAP_FITTING_TYPE = "tap" as const;
+const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set([TAP_FITTING_TYPE, "tee", "wye"]);
 
 /** The branch rule: delegated to the shared kernel face-fit contract. */
 function branchTooBig(system: MepSystem, branch: RunSize, trunk: RunSize, face?: string, offsetMm?: number): string | null {
@@ -394,8 +398,10 @@ function noWorseThanBefore(before: HostedSlidePlan, plan: HostedSlidePlan): bool
 
 function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "resize_stretch" }>): ExecuteResult {
   const ctx = newCtx(model, cmd.idPrefix);
-  const size = cmd.size;
-  if (size.shape === "oval" && size.width < size.height) refuse("invalid_value", "A flat oval is wider than it is tall; swap the width and height");
+  const asked = cmd.size;
+  /** What a piece or a fitting's port of size `had` becomes. */
+  const sizeFor = (had: RunSize): RunSize => (cmd.keepMaterial && asked.shape === "pipe" && had.shape === "pipe" ? { ...had, nominalMm: asked.nominalMm } : asked);
+  if (asked.shape === "oval" && asked.width < asked.height) refuse("invalid_value", "A flat oval is wider than it is tall; swap the width and height");
   const ids = [...new Set(cmd.segmentIds)];
   const removed: ElementId[] = [];
   const summary: string[] = [];
@@ -410,7 +416,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     const askedTo = cmd.toMm ?? total;
     if (askedTo <= askedFrom) refuse("invalid_value", `The stretch has to end after it starts (${lengthText(askedFrom, unitSystemOf(model))} to ${lengthText(askedTo, unitSystemOf(model))})`, [seg.id]);
     const tol = model.settings.connectorToleranceMm;
-    const snapped = clearOfTakeoffs(ctx, seg, askedFrom, askedTo, size, total, tol);
+    const snapped = clearOfTakeoffs(ctx, seg, askedFrom, askedTo, sizeFor(seg.size), total, tol);
     const { from, to } = snapped;
     summary.push(...snapped.notes);
     let stretch = seg;
@@ -423,7 +429,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   const stretch = new Set<ElementId>();
   for (const id of ids) {
     const seg = segment(ctx, id);
-    if (!sizeFitsDomain(size, seg.domain)) refuse("invalid_value", `${sizeLabel(size)} isn't a ${domainWord(seg.domain)} size; the ${runLabel(ctx.working, seg)} is ${domainWord(seg.domain)}`, [seg.id]);
+    if (!sizeFitsDomain(asked, seg.domain)) refuse("invalid_value", `${sizeLabel(asked)} isn't a ${domainWord(seg.domain)} size; the ${runLabel(ctx.working, seg)} is ${domainWord(seg.domain)}`, [seg.id]);
     stretch.add(seg.id);
   }
   const before = new Map<ElementId, RunSize>();
@@ -431,16 +437,19 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     const seg = segment(ctx, id);
     before.set(seg.id, seg.size);
   }
-  if ([...before.values()].every((s) => sameSize(s, size))) {
+  /** "3\" PVC", or "3\" PVC and 3\" cast iron" where the pieces keep different materials. */
+  const newSizes = [...new Set([...before.values()].map((s) => sizeLabel(sizeFor(s))))].join(" and ");
+  if ([...before.values()].every((s) => sameSize(s, sizeFor(s)))) {
     const first = [...stretch][0];
     const el = first ? ctx.working[first] : undefined;
-    refuse("invalid_value", stretch.size === 1 && el?.kind === "run_segment" ? `The ${runLabel(ctx.working, el)} is already ${sizeLabel(size)}` : `Every selected piece is already ${sizeLabel(size)}`, [...stretch]);
+    refuse("invalid_value", stretch.size === 1 && el?.kind === "run_segment" ? `The ${runLabel(ctx.working, el)} is already ${newSizes}` : `Every selected piece is already ${newSizes}`, [...stretch]);
   }
 
   // New size on every piece first, so fittings between two resized pieces see both sides changed.
   const authored: AuthoredWrite[] = [];
   for (const id of stretch) {
     const seg = segment(ctx, id);
+    const size = sizeFor(seg.size);
     if (sameSize(seg.size, size)) continue;
     put(ctx, { ...seg, size });
     authored.push({ elementId: seg.id, field: "size", value: size });
@@ -465,6 +474,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   for (const id of stretch) {
     for (const end of ["start", "end"] as const) {
       const seg = segment(ctx, id);
+      const size = sizeFor(seg.size);
       const link = seg.links[end];
       const old = before.get(seg.id) ?? seg.size;
       if (!link) continue;
@@ -503,7 +513,8 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         continue;
       }
       if (other.fittingType === "transition") {
-        const ports = other.ports.map((p) => (p.id === link.port ? { ...p, size } : p));
+        // Both sides at once when both are resized: a coupling between two materials never sees a size on one side only.
+        const ports = other.ports.map((p) => (p.id === link.port || inStretch(p.link?.elementId) ? { ...p, size: sizeFor(p.size) } : p));
         const [pa, pb] = ports;
         const bothSegments = pa?.link && pb?.link && ctx.working[pa.link.elementId]?.kind === "run_segment" && ctx.working[pb.link.elementId]?.kind === "run_segment";
         if (pa && pb && sameSize(pa.size, pb.size) && bothSegments && pa.link && pb.link) {
@@ -533,15 +544,15 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         // and update that transition's port rather than sandwiching a reducer between them.
         const outsidePorts = other.ports.filter((p) => p.link && p.link.elementId !== seg.id && !inStretch(p.link.elementId));
         if (outsidePorts.length === 0) {
-          put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size })) }));
+          put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size: sizeFor(p.size) })) }));
           continue;
         }
         if (outsidePorts.length === 1) {
           const op = outsidePorts[0]!;
           const far = op.link ? current(ctx, op.link.elementId) : null;
           if (far?.kind === "run_fitting" && far.fittingType === "transition" && op.link) {
-            put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size })) }));
-            const tPorts = far.ports.map((p) => (p.id === op.link!.port ? { ...p, size } : p));
+            put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size: sizeFor(p.size) })) }));
+            const tPorts = far.ports.map((p) => (p.id === op.link!.port || inStretch(p.link?.elementId) ? { ...p, size: sizeFor(p.size) } : p));
             const [ta, tb] = tPorts;
             if (ta && tb && sameSize(ta.size, tb.size) && ta.link && tb.link) {
               put(ctx, { ...far, ports: tPorts });
@@ -567,6 +578,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       }
     }
     const seg = segment(ctx, id);
+    const size = sizeFor(seg.size);
     if (seg.branches.length > 0) {
       for (const bid of seg.branches) {
         const b = current(ctx, bid);
@@ -601,6 +613,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   for (const host of hosts) {
     const fresh = ctx.working[host.id];
     if (fresh?.kind !== "run_segment" || fresh.domain !== "pipe") continue;
+    const size = sizeFor(fresh.size);
     const hostName = runLabel(ctx.working, fresh);
     // Refusals name the pipe as the person still sees it, at its old size.
     const was = model.elements[host.id];
@@ -670,7 +683,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   }
 
   const resized = authored.filter((a) => a.field === "size").length;
-  summary.push(`${resized === 1 ? "One piece is" : `${resized} pieces are`} now ${sizeLabel(size)}`);
+  summary.push(`${resized === 1 ? "One piece is" : `${resized} pieces are`} now ${newSizes}`);
   if (added > 0) {
     const names = [...transitionFamilies].map((f) => fittingFamily(f)?.name.toLowerCase() ?? f);
     summary.push(`Added ${plural(added, "transition")}${names.length > 0 ? ` (${names.join(", ")})` : ""}`);
@@ -811,8 +824,9 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
   const sys = systemOf(ctx, seg);
   const rules = systemRules(sys.systemKind);
   const uJog = scale3(d, 1 / dist);
-  const movedStart = round3(add3(seg.start, d));
-  const movedEnd = round3(add3(seg.end, d));
+  let movedStart = round3(add3(seg.start, d));
+  let movedEnd = round3(add3(seg.end, d));
+  let startTrim = 0;
   const prop = new RunPropagator(ctx.reader, ctx.working, ctx.touched, new Set([seg.id]));
 
   const nextLinks: { start?: PortRef; end?: PortRef } = {
@@ -827,8 +841,8 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       prop.translateInto(link, d);
       continue;
     }
-    const pOld = end === "start" ? seg.start : seg.end;
-    const pNew = end === "start" ? movedStart : movedEnd;
+    let pOld = seg[end];
+    let pNew = end === "start" ? movedStart : movedEnd;
     const uOut = end === "start" ? scale3(u, -1) : u;
     const jogSegId = newId(ctx, "s");
     const elbow1Id = newId(ctx, "f");
@@ -837,7 +851,7 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     const choice = chooseFitting(sys, ELBOW_FITTING_TYPE, seg.domain, [seg.size, seg.size], 90, undefined);
     const label = fittingLabel(ELBOW_FITTING_TYPE, rules, null, 90);
     const inheritedPartition = seg.partition ? { partition: seg.partition } : {};
-    const elbow1: RunFitting = {
+    let elbow1: RunFitting = {
       id: elbow1Id,
       kind: "run_fitting",
       domain: seg.domain,
@@ -856,6 +870,32 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       ],
       ...choice.fields,
     };
+    const neighbor = current(ctx, link.elementId);
+    let neighborLink: PortRef = { elementId: elbow1Id, port: "a" };
+    if (neighbor.kind === "run_fitting" && isBranchTakeoff(neighbor) && segmentCutback(ctx.working, seg, end) > 0) {
+      // A takeoff port sits on or near the host face. Leave the takeoff and
+      // elbow their actual cutbacks plus a straight piece before turning away.
+      const bend = fittingBody(ctx.working, elbow1).takeoffs.a ?? 0;
+      const reach = segmentCutback(ctx.working, seg, end) + bend + Math.max(model.settings.minStraightMm, shortestStraightMm(model.settings, seg.size));
+      const corner = round3(sub3(pOld, scale3(uOut, reach)));
+      const leadId = newId(ctx, "s");
+      const inner = end === "start" ? "end" : "start";
+      put(ctx, {
+        ...withoutOpenEndMark(seg, inner), id: leadId, version: 0, authoredRev: {}, branches: [],
+        [inner]: corner, links: { [end]: link, [inner]: neighborLink },
+      });
+      neighborLink = { elementId: leadId, port: end };
+      pOld = corner;
+      pNew = round3(add3(corner, d));
+      if (end === "start") {
+        movedStart = pNew;
+        startTrim = reach;
+      } else movedEnd = pNew;
+      elbow1 = {
+        ...elbow1, position: corner,
+        ports: elbow1.ports.map(p => ({ ...p, position: corner, ...(p.id === "a" ? { link: { elementId: leadId, port: inner } } : {}) })),
+      };
+    }
     const elbow2: RunFitting = {
       id: elbow2Id,
       kind: "run_fitting",
@@ -895,7 +935,6 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       branches: [],
       ...(seg.insulation ? { insulation: seg.insulation } : {}),
     };
-    const neighbor = current(ctx, link.elementId);
     // When the blocked neighbor is an unhosted 2-port 90° elbow whose other port is perpendicular to `uJog`
     // (e.g. a horizontal branch meeting a vertical riser elbow down to an anchored unit), re-aim that existing
     // elbow directly into `jogSeg` instead of stacking two 90° elbows at the exact same point `pOld`!
@@ -923,7 +962,7 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       nextLinks[end] = { elementId: elbow2Id, port: "b" };
       continue;
     }
-    const updatedNeighbor = withLink(neighbor, link.port, { elementId: elbow1Id, port: "a" });
+    const updatedNeighbor = withLink(neighbor, link.port, neighborLink);
     if (!updatedNeighbor) return null;
     put(ctx, updatedNeighbor);
     put(ctx, elbow1);
@@ -932,19 +971,34 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     nextLinks[end] = { elementId: elbow2Id, port: "b" };
   }
 
+  const remaining = dot3(sub3(movedEnd, movedStart), u);
+  if (remaining <= 0) refuse("min_straight_length", "Leave more room between the takeoff and the next fitting before adding an offset", [seg.id]);
+  const moved = { ...seg, start: movedStart, end: movedEnd, links: nextLinks };
+  // Measure the new straight limits in the original station frame.
+  const first = seg.branches.length && blockedEnds.includes("start") ? startTrim + segmentCutback(ctx.working, moved, "start") : -Infinity;
+  const last = seg.branches.length && blockedEnds.includes("end") ? startTrim + remaining - segmentCutback(ctx.working, moved, "end") : Infinity;
   // Move hosted branches along with `seg` and push `d` into their downstream legs.
   for (const bid of seg.branches) {
     const b = current(ctx, bid);
     if (b.kind !== "run_fitting") continue;
+    const station = b.host ? Math.round((b.host.s - startTrim) * 1000) / 1000 : 0;
+    const rim = takeoffRimSpan(model.elements, seg, b);
+    const overlapsBend = rim
+      ? rim.start < first - 0.001 || rim.end > last + 0.001
+      : b.host !== undefined && (b.host.s < first - 0.001 || b.host.s > last + 0.001);
+    if (b.host && (station <= 0 || station >= remaining || overlapsBend)) {
+      refuse("outside_host", "Slide the branch clear of the offset first", [b.id, seg.id]);
+    }
     put(ctx, {
       ...b,
+      ...(b.host && startTrim ? { host: { ...b.host, s: station } } : {}),
       position: round3(add3(b.position, d)),
       ports: b.ports.map((p) => ({ ...p, position: round3(add3(p.position, d)) })),
     });
     for (const p of b.ports) if (p.link) prop.translateInto(p.link, d);
   }
 
-  put(ctx, { ...seg, start: movedStart, end: movedEnd, links: nextLinks });
+  put(ctx, moved);
 
   for (const id of ctx.touched) {
     const piece = ctx.working[id];

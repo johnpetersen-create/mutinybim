@@ -7,7 +7,7 @@
  * as Other (its row's look and discipline were never read), every run stored
  * one of six disciplines, and a pack material printed as its fallback ("PE").
  */
-import { asElementId, PARTITION_DISCIPLINES_FEATURE, sizeLabel, systemKindLook, systemRules, SYSTEM_KINDS, type MepSystem, type ModelState, type SystemKind } from "../src";
+import { asElementId, coveringResponsibilities, modelCoverageContext, PARTITION_DISCIPLINES_FEATURE, reviewPartition, reviewRouteSelection, sizeLabel, systemKindLook, systemRules, SYSTEM_KINDS, type MepSystem, type ModelState, type Responsibility, type SystemKind } from "../src";
 import { bindModelPacks, unbindModelPacks, withModelPacks, withPackSet } from "../src/packs";
 import { CIVTEST_SET, commit, site, tryCommit } from "./c5e-r3-fixtures";
 
@@ -47,11 +47,35 @@ describe("class disciplines in the stored partition", () => {
   it("a pack's storm run is stored as civil when the peers read class disciplines", () => {
     const m = commit(site(MODEL), storm);
     expect(segment(m).partition?.discipline).toBe("civil");
+    const review = withModelPacks(MODEL, () => reviewRouteSelection(m, { system: "sys-storm", members: [segment(m).id] }));
+    expect(review.system).toMatchObject({ discipline: "mechanical", reviewDiscipline: "civil" });
   });
 
   it("an older peer gets one of the six (the routing rules' discipline)", () => {
     const m = commit(site(MODEL), storm, (f) => f !== PARTITION_DISCIPLINES_FEATURE);
     expect(segment(m).partition?.discipline).toBe("mechanical");
+  });
+
+  it("does not transfer a legacy member’s review to its system’s trade", () => {
+    const m = commit(site(MODEL), storm, (f) => f !== PARTITION_DISCIPLINES_FEATURE);
+    const system = m.elements["sys-storm"];
+    if (system?.kind !== "mep_system") throw new Error("missing storm system");
+    const run = segment(m);
+    withModelPacks(MODEL, () => {
+      // An older peer's fallback is indistinguishable from an assigned trade.
+      // Inferring civil for the member would silently change who can approve it.
+      expect(reviewPartition(system).discipline).toBe("civil");
+      expect(reviewPartition(run).discipline).toBe("mechanical");
+      const reviewer = (discipline: string): Responsibility => ({
+        id: discipline, discipline, scope: { systems: [system.id] },
+        party: { kind: "person", ref: discipline, label: discipline }, acceptedAt: "2026-10-20T00:00:00Z",
+      });
+      const civil = reviewer("civil");
+      const mechanical = reviewer("mechanical");
+      const ctx = modelCoverageContext(m);
+      expect(coveringResponsibilities([system, run], [civil, mechanical], ctx).map(c => c.covering)).toEqual([[civil], [mechanical]]);
+      expect(coveringResponsibilities([run], [civil], ctx)[0]?.fallback).toBe("project_lead");
+    });
   });
 
   it("built-in runs keep their six under every policy", () => {

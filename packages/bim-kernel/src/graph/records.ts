@@ -6,7 +6,6 @@ import {
   GRAPH_DETERMINATIONS_FEATURE,
   GRAPH_REQUIREMENT_STATES_FEATURE,
   GRAPH_RULES_FEATURE,
-  type Applicability,
   type DeterminationBody,
   type DeterminationElement,
   type InputRef,
@@ -14,13 +13,13 @@ import {
   type ObservationElement,
   type RequirementStateBody,
   type RequirementStateElement,
-  type RequirementTemplate,
   type RuleElement,
   type RuleRecord,
   KNOWN_REQUIREMENT_ANCHORS,
   KNOWN_REQUIREMENT_COMPARES,
   KNOWN_RULE_VERIFICATIONS,
 } from "./types";
+import { isRecord, readStored, type MayLack, type ReadResult } from "../stored-record";
 
 /**
  * Graph records as this release reads and gates them (contract 1.4.0).
@@ -71,13 +70,9 @@ export function requirementStatesWritable(): boolean {
 
 // ── tolerant readers ───────────────────────────────────────────────────────
 
-export type ReadResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
+export type { ReadResult };
 
 type Raw = Readonly<Record<string, unknown>>;
-
-function isRecord(v: unknown): v is Raw {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
 
 const isText = (v: unknown): v is string => typeof v === "string";
 const isScalar = (v: unknown): v is number | string | boolean => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
@@ -149,20 +144,26 @@ export function isRequirementStateRecord(el: { readonly kind: string } | undefin
   return el !== undefined && el.kind === "requirement_state" && readRequirementStateBody((el as Raw).state).ok;
 }
 
+/** Why a stored value isn't an observation body, or null. */
+function observationProblem(raw: unknown): string | null {
+  if (!isRecord(raw)) return "an observation must be an object";
+  const subject = raw.subject;
+  if (!isRecord(subject) || !isText(subject.kind)) return "an observation needs a subject with a kind";
+  if (!isText(raw.observedBy) || !isText(raw.at)) return "an observation needs who observed it and when";
+  if (!isText(raw.result)) return "an observation needs a result";
+  if (raw.note !== undefined && !isText(raw.note)) return "an observation's note must be text";
+  if (raw.attachments !== undefined && !Array.isArray(raw.attachments)) return "an observation's attachments must be a list";
+  return null;
+}
+
 /**
  * A stored observation body (reserved, `graph:observations`), checked; unknown
  * fields kept. Reader only: no peer of this release advertises the feature, so
  * no command of this release writes one; a newer peer's observations survive.
  */
 export function readObservationBody(raw: unknown): ReadResult<ObservationBody> {
-  if (!isRecord(raw)) return bad("an observation must be an object");
-  const subject = raw.subject;
-  if (!isRecord(subject) || !isText(subject.kind)) return bad("an observation needs a subject with a kind");
-  if (!isText(raw.observedBy) || !isText(raw.at)) return bad("an observation needs who observed it and when");
-  if (!isText(raw.result)) return bad("an observation needs a result");
-  if (raw.note !== undefined && !isText(raw.note)) return bad("an observation's note must be text");
-  if (raw.attachments !== undefined && !Array.isArray(raw.attachments)) return bad("an observation's attachments must be a list");
-  return { ok: true, value: { note: "", attachments: [], ...raw } as unknown as ObservationBody };
+  const read = readStored<MayLack<ObservationBody, "note" | "attachments">>(raw, observationProblem);
+  return read.ok ? { ok: true, value: { note: "", attachments: [], ...read.value } } : read;
 }
 
 export function isObservationRecord(el: { readonly kind: string } | undefined): el is ObservationElement {
@@ -178,16 +179,21 @@ export function isRuleRecordElement(el: { readonly kind: string } | undefined): 
   return el !== undefined && el.kind === "rule" && readRuleRecord((el as Raw).rule).ok;
 }
 
+/** Why a stored value isn't a requirement state, or null. */
+function requirementStateProblem(raw: unknown): string | null {
+  if (!isRecord(raw)) return "a requirement state must be an object";
+  if (!isText(raw.requirementId) || raw.requirementId.length === 0) return "a requirement state names its requirement";
+  if (!isText(raw.status)) return `the state of ${raw.requirementId} needs a status`;
+  if (raw.value !== undefined && !isScalar(raw.value)) return `the state of ${raw.requirementId} has a value that isn't a number, text or yes/no`;
+  if (!isText(raw.reason) || !isText(raw.by)) return `the state of ${raw.requirementId} needs a reason and who set it`;
+  if (raw.publicNote !== undefined && !isText(raw.publicNote)) return `the state of ${raw.requirementId}'s publicNote must be text`;
+  if (raw.privateNote !== undefined && !isText(raw.privateNote)) return `the state of ${raw.requirementId}'s privateNote must be text`;
+  return null;
+}
+
 /** A stored requirement state, checked; unknown fields kept. */
 export function readRequirementStateBody(raw: unknown): ReadResult<RequirementStateBody> {
-  if (!isRecord(raw)) return bad("a requirement state must be an object");
-  if (!isText(raw.requirementId) || raw.requirementId.length === 0) return bad("a requirement state names its requirement");
-  if (!isText(raw.status)) return bad(`the state of ${raw.requirementId} needs a status`);
-  if (raw.value !== undefined && !isScalar(raw.value)) return bad(`the state of ${raw.requirementId} has a value that isn't a number, text or yes/no`);
-  if (!isText(raw.reason) || !isText(raw.by)) return bad(`the state of ${raw.requirementId} needs a reason and who set it`);
-  if (raw.publicNote !== undefined && !isText(raw.publicNote)) return bad(`the state of ${raw.requirementId}'s publicNote must be text`);
-  if (raw.privateNote !== undefined && !isText(raw.privateNote)) return bad(`the state of ${raw.requirementId}'s privateNote must be text`);
-  return { ok: true, value: raw as unknown as RequirementStateBody };
+  return readStored(raw, requirementStateProblem);
 }
 
 /**
@@ -346,12 +352,10 @@ export function ruleRecordProblems(raw: unknown): readonly RuleProblem[] {
  * (`ruleRecordProblems` lists them all).
  */
 export function readRuleRecord(raw: unknown): ReadResult<RuleRecord> {
-  const first = ruleRecordProblems(raw)[0];
-  if (first) return bad(first.message);
-  const r = raw as Raw;
-  const applies = (r.applies ?? {}) as Applicability;
-  const produces = [...(r.produces as readonly RequirementTemplate[])];
-  return { ok: true, value: { ...r, applies, produces } as unknown as RuleRecord };
+  const read = readStored<MayLack<RuleRecord, "applies">>(raw, (v) => ruleRecordProblems(v)[0]?.message ?? null);
+  if (!read.ok) return read;
+  const rule = read.value;
+  return { ok: true, value: { ...rule, applies: rule.applies ?? {}, produces: [...rule.produces] } };
 }
 
 /** The body a graph record carries, by kind, or null for any other element. */

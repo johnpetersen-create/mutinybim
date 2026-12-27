@@ -57,8 +57,18 @@ export default defineScript({
     // the insertion point, so at 450 mm the box and connector sit at 510 mm.
     const duplex = equipment.place(ctx, { type: "builtin:duplex-receptacle@1", level, onWall: { wall, along: mm(2000), side: 1 }, height: mm(450), mark: "R2" });
     const gfci = equipment.place(ctx, { type: "builtin:gfci-receptacle@1", level, onWall: { wall, along: mm(3000), side: -1 }, height: mm(450), mark: "G1" });
+    // This 208 V connection mounts on the surface. Its back touches the
+    // wall and needs no pocket. Earlier @1 instances keep their saved shape.
+    const box = equipment.place(ctx, { type: "builtin:equipment-connection-2p@2", level, onWall: { wall, along: mm(3500), side: 1 }, height: mm(450), mark: "J1" });
     // Reducing the custom box's declared depth to 40 mm leaves a hard clash.
-    ctx.report("Hard clashes", checks.clashes(ctx, { ids: [outlet.id, duplex.id, gfci.id], involving: true, types: ["hard"] }));
+    ctx.report("Hard clashes", checks.clashes(ctx, { ids: [outlet.id, duplex.id, gfci.id, box.id], involving: true, types: ["hard"] }));
+    // Set 5 mm in from the face, the same outlet stands 5 mm past its pocket, and the finding says so.
+    // Up to 1/16 in. is let through: positions and wall thicknesses are saved rounded.
+    const deep = equipment.place(ctx, { type, level, onWall: { ...onWall, along: mm(1500), offset: mm(-5) }, height: mm(450), mark: "R3" });
+    const check = () => checks.clashReport(ctx, { ids: [deep.id], involving: true, types: ["hard"], detail: "full" });
+    ctx.report("Set too far in", check());
+    equipment.hostOnWall(ctx, deep.id, { ...onWall, along: mm(1500) });
+    ctx.report("Seated on the face", check());
     ctx.label("Check recessed outlet fit");
   },
 });

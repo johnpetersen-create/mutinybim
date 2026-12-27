@@ -4,7 +4,7 @@
  * each, parse and check; a merge into Main is refused before anything is sent;
  * parentId reads through the slice; `rebaseFromMain` keeps working.
  */
-import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, mergeResolutionsInputSchema, type ModelState } from "@permitzip/bim-kernel";
 import {
   MERGE_INTO_MAIN_SCRIPT_ERROR,
   branches,
@@ -47,6 +47,27 @@ describe("branches kit: branch to branch (#1339)", () => {
     ]);
   });
 
+  it("refuses unsupported merge options before a limited request can become a full merge", async () => {
+    // A variable passes TypeScript's structural check, so the kit itself must check the keys.
+    const scoped = { target: "Unified set", onlyIds: ["item-1"] };
+    await expect(run(ctx => branches.mergeInto(ctx, scoped))).rejects.toThrow(/Unknown branches\.mergeInto option "onlyIds".*target/);
+    const typo = { target: "Unified set", resolutons: [{ elementId: "item-1", choose: "ours" }] };
+    await expect(run(ctx => branches.mergeInto(ctx, typo))).rejects.toThrow(/resolutons.*did you mean "resolutions"/);
+    expect(() => parseScriptOutput({ kind: "branch_action", label: "Review", branchAction: { action: "merge_into", ...scoped } })).toThrow();
+  });
+
+  it("rejects unsupported proposal filters before requesting review of the whole branch", async () => {
+    const scoped = { summary: "Review the selected wall", onlyIds: ["wall-1"] };
+    await expect(run(ctx => branches.proposeMerge(ctx, scoped))).rejects.toThrow(
+      /Unknown branches\.proposeMerge option "onlyIds".*summary/,
+    );
+    expect(() => parseScriptOutput({ kind: "branch_action", label: "Review", branchAction: { action: "propose_merge", ...scoped } })).toThrow();
+    const valid = { summary: "Review the whole branch", onlyIds: undefined };
+    expect(await run(ctx => branches.proposeMerge(ctx, valid))).toMatchObject({
+      branchAction: { action: "propose_merge", summary: valid.summary },
+    });
+  });
+
   it("emits merge_into with resolutions and closeSource; it parses and checks", async () => {
     const out = await run((ctx) =>
       branches.mergeInto(ctx, { target: " Unified set ", summary: "Condensate interface", resolutions: [{ elementId: "lvl-1", field: "name", choose: "theirs" }], closeSource: true }),
@@ -58,6 +79,26 @@ describe("branches kit: branch to branch (#1339)", () => {
     });
     expect(parseScriptOutput(JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", branchAction: { action: "merge_into" } });
     expect(checkScriptOutput(baseModel(), JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", ok: true });
+  });
+
+  it("keeps one bounded explicit target group compact through script output, and older resolution schemas refuse it", async () => {
+    const elementIds = Array.from({ length: 3200 }, (_, i) => `copy-${i}`);
+    const resolutions = [{ choose: "ours" as const, elementIds }, { choose: "theirs" as const, elementId: "other" }];
+    const out = await run(ctx => branches.mergeInto(ctx, { target: "Unified set", resolutions }));
+    const json = JSON.parse(JSON.stringify(out));
+    expect(parseScriptOutput(json)).toMatchObject({ branchAction: { resolutions } });
+    expect(checkScriptOutput(baseModel(), json)).toMatchObject({ ok: true });
+    expect(mergeResolutionsInputSchema.safeParse(resolutions).success).toBe(false);
+    const group = { choose: "ours", elementIds: ["a", "b"] };
+    for (const entries of [
+      [group, { ...group, elementIds: ["c"] }], [group, { elementId: "b", choose: "theirs" }],
+      [{ ...group, field: "name" }], [{ ...group, elementId: "c" }], [{ ...group, choose: "theirs" }],
+      ...[[], ["a", "a"], [" a "], ["x".repeat(201)], Array.from({ length: 4096 }, (_, i) => `id-${i}`)]
+        .map(ids => [{ ...group, elementIds: ids }, { choose: "ours", elementId: "extra" }]),
+    ]) {
+      await expect(run(ctx => branches.mergeInto(ctx, { target: "Unified set", resolutions: entries as never }))).rejects.toThrow();
+      expect(() => parseScriptOutput({ ...json, branchAction: { ...json.branchAction, resolutions: entries } })).toThrow();
+    }
   });
 
   it("normalizes and rejects resolutions the same way for both rebase calls", async () => {
@@ -104,6 +145,21 @@ describe("branches kit: branch to branch (#1339)", () => {
     expect(await run((ctx) => branches.rebase(ctx, { onto: "main", summary: "Pick up Main" }))).toMatchObject({ branchAction: { action: "rebase", onto: "main", summary: "Pick up Main" } });
     await expect(run((ctx) => branches.rebase(ctx, { onto: "sideways" as never }))).rejects.toThrow(/onto must be/);
     expect(await run((ctx) => branches.rebaseFromMain(ctx))).toMatchObject({ branchAction: { action: "rebase_from_main" } });
+  });
+
+  it("keeps reviewed choices together across rebase, its alias and merge up to 2000", async () => {
+    const resolutions = Array.from({ length: 2000 }, (_, i) => ({ elementId: `item-${i}`, choose: "ours" as const }));
+    for (const send of [branches.rebase, branches.rebaseFromMain, branches.mergeInto]) {
+      const batch = resolutions.slice(0, 1250);
+      const sample = await run((ctx) => send(ctx, { target: "Unified set", resolutions: batch }));
+      expect(parseScriptOutput(sample)).toMatchObject({ branchAction: { resolutions: batch } });
+      const out = await run((ctx) => send(ctx, { target: "Unified set", resolutions }));
+      if (out.kind !== "branch_action") throw new Error("Expected one branch action");
+      expect(parseScriptOutput(out)).toMatchObject({ branchAction: { resolutions } });
+      const extra = [...resolutions, { elementId: "extra", choose: "theirs" as const }];
+      await expect(run((ctx) => send(ctx, { target: "Unified set", resolutions: extra }))).rejects.toThrow(/2000/);
+      expect(() => parseScriptOutput({ ...out, branchAction: { ...out.branchAction, resolutions: extra } })).toThrow();
+    }
   });
 
   it("emits ours on a whole element (a pinned element, or any change without a conflict) unchanged", async () => {

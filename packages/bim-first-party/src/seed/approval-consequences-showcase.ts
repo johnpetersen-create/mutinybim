@@ -38,9 +38,11 @@ export function approvalConsequencesShowcaseCommands(): readonly Command[] {
         paragraph("2. The preview's consequences list DELETES first: wall w-l1-n-main and its door D105 (A-101)."),
         paragraph("3. The move of wall w-l1-print-w shows under Moves, reshapes or resizes, along x in the model’s units."),
         paragraph("4. The approval shows the label as the agent's description and these consequences under it, flagged Deletes."),
-        paragraph("5. Decline it. Nothing changes: Level 1 keeps both walls and door D105."),
+        paragraph("5. Close the approval box without answering. Nothing changes, nothing is declined, and you can still approve."),
+        paragraph("6. Decline it. Nothing changes: Level 1 keeps both walls and door D105."),
         paragraph(""),
         paragraph("The consequences come from the staged steps and the model diff. A script reads the same with ctx.consequences()."),
+        paragraph("Once a newer preview of the same script is saved, its older approval page says so, with the revision, and offers no Approve."),
       ],
     },
   ];

@@ -1,9 +1,32 @@
 import {
   isPartModel3, mountedGeometry, PART_MOUNTS, partBaseMm, resolveDim, resolvePartModel, type ModelState,
-  type PartInstance, type PartTypeDefinition, type ResolvedPrimitive, type Vec3,
+  type PartInstance, type PartModel3, type PartTypeDefinition, type ResolvedPrimitive, type Vec3,
 } from "@permitzip/bim-kernel";
 import type { Convex } from "@permitzip/bim-lint";
 import { partPieces } from "@permitzip/bim-lint";
+
+/** The model of a part with bodies and joints, when nothing about how it is placed or what hangs on it goes unread. */
+export function savedMechanism(m: ModelState, part: PartInstance, def: PartTypeDefinition): PartModel3 | null {
+  const model=def.model;
+  if (!model || !isPartModel3(model) || !model.features.length || !model.bodies.length ||
+    def.geometry.length || part.host!==undefined || part.planned!==undefined || part.planeId!==undefined ||
+    part.mount!==undefined && !PART_MOUNTS.includes(part.mount) ||
+    part.intakes || def.connectors.some(c=>c.intake) || part.curbMm!==undefined && part.curbMm!==0) return null;
+  return [part.position.x,part.position.y,part.rotationDeg,partBaseMm(m,part)].every(Number.isFinite) ? model : null;
+}
+
+/** Four corners that all turn the same way. A collapsed or crossed outline isn't the solid that gets drawn. */
+export function isConvexQuad(loop: readonly (readonly [number, number])[]): boolean {
+  let winding = 0;
+  return loop.length===4 && loop.every((a, i) => {
+    const b = loop[(i+1)%4], c = loop[(i+2)%4];
+    if (!b || !c) return false;
+    const turn = (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
+    if (!Number.isFinite(turn) || Math.abs(turn)<=1e-6 || (winding && Math.sign(turn)!==winding)) return false;
+    winding = Math.sign(turn);
+    return true;
+  });
+}
 
 /**
  * The complete, saved pose of a native rectangular assembly (FD-1's track
@@ -18,14 +41,9 @@ import { partPieces } from "@permitzip/bim-lint";
  * boxes are used by the viewer before the native geometry provider loads.
  */
 export function moveParkedModeledPart(m: ModelState, part: PartInstance, def: PartTypeDefinition): readonly Convex[] | null {
-  const model=def.model;
-  if (!model || !isPartModel3(model) || !model.features.length || !model.bodies.length ||
-    def.geometry.length || part.host!==undefined || part.planned!==undefined || part.planeId!==undefined ||
-    part.mount!==undefined && !PART_MOUNTS.includes(part.mount) ||
-    part.intakes || def.connectors.some(c=>c.intake) || part.curbMm!==undefined && part.curbMm!==0) return null;
-
+  const model=savedMechanism(m,part,def);
+  if (!model) return null;
   const base=partBaseMm(m,part);
-  if (![part.position.x,part.position.y,part.rotationDeg,base].every(Number.isFinite)) return null;
   const featureIds=new Set<string>();
   for(const feature of model.features){
     if(feature.kind!=="extrude" || feature.operation!=="join" || feature.visibility || featureIds.has(feature.id)) return null;
@@ -51,16 +69,7 @@ export function moveParkedModeledPart(m: ModelState, part: PartInstance, def: Pa
         op.kind!=="extrude" || !(op.end-op.start>1e-6) || op.loops.length!==1 || op.loops[0]?.length!==4) return null;
       include([...op.frame.origin,op.start,op.end]);
       const loop=op.loops[0];
-      // Reject a collapsed or crossed legacy rectangle even if it managed to
-      // resolve. The mesh backend cannot turn it into the authored extrusion.
-      let winding = 0;
-      for (const [i, a] of loop.entries()) {
-        const b = loop[(i+1)%4], c = loop[(i+2)%4];
-        if (!a || !b || !c) return null;
-        const turn = (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
-        if (!Number.isFinite(turn) || Math.abs(turn)<=1e-6 || (winding && Math.sign(turn)!==winding)) return null;
-        winding = Math.sign(turn);
-      }
+      if (!isConvexQuad(loop)) return null;
       for(const p of loop) include(p);
       covered.add(step.id);
     }

@@ -21,3 +21,12 @@ it('keeps the location of every bundled server file that reads import.meta.url',
   expect(reading).toEqual(expect.arrayContaining(['linked-models.ts', 'local-proposals.ts']));
   expect(reading.filter((f) => !keeps.test(path.join(SRC, f)))).toEqual([]);
 });
+
+it("keeps the location of the shared linked IFC reader, whose Fragments worker runs beside it", () => {
+  const start = readFileSync(path.resolve(__dirname, '../scripts/start.mjs'), 'utf8');
+  const keeps = new RegExp(start.match(/onLoad\(\{ filter: (\/.+\/)\s*\}/)![1]!.slice(1, -1));
+  const reader = path.resolve(__dirname, '../../bim-mcp/src/linked-ifc/surfaces.ts');
+  expect(readFileSync(reader, 'utf8')).toContain('import.meta.url');
+  expect(keeps.test(reader)).toBe(true);
+  expect(keeps.test(path.resolve(__dirname, '../../bim-mcp/src/linked-ifc/stated.ts'))).toBe(false);
+});

@@ -30,6 +30,12 @@ import type { Ceiling } from "./ceilings/types";
 import type { ClassificationAssignment, ConstructionStageElement } from "./qto/types";
 import type { ValueBasis } from "./basis/types";
 import type { ReferencePlane } from "./datums/reference-plane";
+import type { FindingDispositionElement } from "./findings/record";
+import type { IfcSetRecord } from "./import/kept-sets";
+import type { GateElement, StagePlanElement } from "./lifecycle/records";
+import type { MeshFileRecord } from "./part-model/mesh-file";
+import type { QuestionAnswerElement, QuestionReplyElement } from "./questions/records";
+import type { DivergenceElement, SubmittalElement } from "./submittals/types";
 
 export type * from "./routing/types";
 
@@ -163,6 +169,11 @@ export interface MaterialLayer {
   readonly materialId: string;
   readonly thicknessMm: number;
   readonly function?: MaterialLayerFunction;
+  /**
+   * Contract 1.23.0. True: framing members with open or insulated space between them, so a post, a pipe or a box can
+   * stand in this layer. False: solid, whatever its material. Absent: see `isStudSpaceLayer`.
+   */
+  readonly studSpace?: boolean;
 }
 
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */
@@ -717,7 +728,13 @@ export type OrganizationElement = OrganizationElementRecord;
 /** The engineers' spaces, zones and the PDF / CAD pages they trace over (spaces/types.ts). */
 export type SpatialDesignElement = Space | Zone | DrawingUnderlay | SpaceSeparator;
 
-export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane;
+/**
+ * Records the kernel keeps through a kind row (`registerKernelKindRows`): never drawn, no shape, no ends. A saved
+ * analysis result is one too, but its `values` is a list, not an element's parameter values, so it stays out of the union.
+ */
+export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord;
+
+export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane | KernelRecordElement;
 export type ElementKind = BimElement["kind"];
 
 /** The connector end names stored models have used since round 1. */
@@ -757,6 +774,13 @@ export interface ModelState {
   readonly elements: Readonly<Record<string, BimElement>>;
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
+  /**
+   * Run segments whose saved flow an edit must keep, because this copy was not
+   * given everything on their systems (a script's partial read): a flow worked
+   * out from what is here would be too low. Set on a working copy only, never
+   * saved or sent. Absent: the copy holds the whole model.
+   */
+  readonly storedFlows?: ReadonlySet<string>;
 }
 
 export interface ModelSettings {

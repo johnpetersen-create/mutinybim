@@ -240,3 +240,72 @@ describe("structural load-path elastic deflection integration", () => {
     expect(to(b.maxDeflection!, "in")).toBeGreaterThan(to(a.maxDeflection!, "in"));
   });
 });
+
+describe("a deflection limit with no modulus of elasticity (#19)", () => {
+  const LIMIT = { "struct.serviceability.relative_deflection_limit": 360 } as const;
+  const modulusProblems = (m: ModelState) => structuralLoadPath(m).problems.filter((p) => p.includes("modulus of elasticity"));
+  const deflectionProblems = (m: ModelState, beam: string) => structuralLoadPath(m).problems.filter((p) => p.startsWith(`${beam}:`) && p.includes("deflection omitted"));
+
+  it("keeps a beam with a known E exactly as it was, and says nothing", () => {
+    const withE = frameWithBeamValues({ "struct.elastic_modulus": 29_000 });
+    const withELimit = frameWithBeamValues({ "struct.elastic_modulus": 29_000, ...LIMIT });
+    expect(structuralLoadPath(withELimit)).toEqual(structuralLoadPath(withE));
+    expect(modulusProblems(withELimit)).toEqual([]);
+    expect(structuralLoadPath(withELimit).beams.find((b) => b.id === "B2")?.maxDeflection).toBeDefined();
+  });
+
+  it("says which beam and which input when a limit is stated and E is absent, once", () => {
+    const m = frameWithBeamValues(LIMIT);
+    const result = structuralLoadPath(m);
+    const beam = result.beams.find((b) => b.id === "B2");
+    expect(beam?.maxDeflection).toBeUndefined();
+    expect(beam?.maxLiveDeflection).toBeUndefined();
+    const found = deflectionProblems(m, "B2");
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("no modulus of elasticity (E) is set");
+    expect(found[0]).toContain("struct.elastic_modulus");
+    expect(found[0]).toContain("none is assumed");
+    // The same answer on a second read: no duplicate from re-reading or from the field readers.
+    readStructuralField(m, "B2", "max_deflection");
+    expect(structuralLoadPath(m).problems).toEqual(result.problems);
+  });
+
+  it("does not change a single number, and never reports an unavailable deflection as zero", () => {
+    const quiet = structuralLoadPath(twoBayFrame());
+    const asked = structuralLoadPath(frameWithBeamValues(LIMIT));
+    expect({ ...asked, problems: [] }).toEqual({ ...quiet, problems: [] });
+    expect(asked.beams.every((b) => b.maxDeflection === undefined && b.maxLiveDeflection === undefined)).toBe(true);
+    expect(readStructuralField(frameWithBeamValues(LIMIT), "B2", "max_deflection")).toBeNull();
+  });
+
+  it("asks for it on either limit, and not for a limit that is not a positive number", () => {
+    expect(deflectionProblems(frameWithBeamValues({ "struct.serviceability.absolute_deflection_limit": 25 }), "B2")).toHaveLength(1);
+    expect(modulusProblems(frameWithBeamValues({ "struct.serviceability.relative_deflection_limit": 0 }))).toEqual([]);
+    expect(modulusProblems(frameWithBeamValues({ "struct.serviceability.relative_deflection_limit": -360 }))).toEqual([]);
+    expect(modulusProblems(frameWithBeamValues({ "struct.serviceability.relative_deflection_limit": "L/360" }))).toEqual([]);
+  });
+
+  it("stays quiet when no deflection was asked for: no E and no limit is the opt-out", () => {
+    expect(modulusProblems(twoBayFrame())).toEqual([]);
+  });
+
+  it("leaves an invalid E to its own diagnostic, with no second one", () => {
+    for (const invalidE of [-1, "bad"] as const) {
+      const found = deflectionProblems(frameWithBeamValues({ "struct.elastic_modulus": invalidE, ...LIMIT }), "B2");
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("explicitly supplied modulus of elasticity (E) must be a finite number greater than zero");
+    }
+  });
+
+  it("keeps the other diagnostics when the section is unknown, and adds only one about E per beam", () => {
+    const quiet = structuralLoadPath(frameWithBeamValues({}, "CUSTOM-BOX-12x6"));
+    const asked = structuralLoadPath(frameWithBeamValues(LIMIT, "CUSTOM-BOX-12x6"));
+    expect(asked.problems.filter((p) => !p.includes("modulus of elasticity"))).toEqual(quiet.problems);
+    // Three beams share the type: one diagnostic each, never two for one beam.
+    const about = asked.problems.filter((p) => p.includes("modulus of elasticity"));
+    expect(about.map((p) => p.split(":")[0]).sort()).toEqual(["B1", "B2", "B3"]);
+    // With E given and the section unknown, the limit adds nothing: E is not what is missing.
+    const withE = structuralLoadPath(frameWithBeamValues({ "struct.elastic_modulus": 29_000, ...LIMIT }, "CUSTOM-BOX-12x6"));
+    expect(withE.problems.filter((p) => p.includes("modulus of elasticity"))).toEqual([]);
+  });
+});

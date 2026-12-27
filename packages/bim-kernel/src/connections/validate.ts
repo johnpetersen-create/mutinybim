@@ -1,4 +1,4 @@
-import type { ValidationIssue } from "../validate";
+import type { ValidationCoverage, ValidationIssue } from "../validate";
 import type { BimElement, ElementId } from "../types";
 import { serviceHasMember, linksFedFrom, serviceLinkName, tradeAdapter } from "./model";
 import { SERVICE_ROLES, linkAdapterId } from "./types";
@@ -13,9 +13,9 @@ type Elements = Readonly<Record<string, BimElement>>;
  * later type edit can't be checked incrementally, so it must never block
  * unrelated commands.
  */
-export function serviceIssues(elements: Elements, el: BimElement, issues: ValidationIssue[]): void {
+export function serviceIssues(elements: Elements, el: BimElement, issues: ValidationIssue[], coverage: ValidationCoverage = "whole-model"): void {
   if (el.kind === "service_link") {
-    linkIssues(elements, el, issues);
+    linkIssues(elements, el, issues, coverage);
     return;
   }
   if (el.kind !== "part") return;
@@ -33,7 +33,10 @@ export function serviceIssues(elements: Elements, el: BimElement, issues: Valida
   }
 }
 
-function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "service_link" }>, issues: ValidationIssue[]): void {
+function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "service_link" }>, issues: ValidationIssue[], coverage: ValidationCoverage): void {
+  // Links are global, but their source, members and assigned runs can be on other floors.
+  // Only an omitted record is inconclusive. Still check the link and every visible record.
+  const partial = coverage === "visible-slice";
   const name = serviceLinkName(elements, link);
   // A pack's link (adapter "fa", role "slc_loop") is kept as stored; only a registered adapter judges its roles.
   const adapter = tradeAdapter(linkAdapterId(link));
@@ -43,7 +46,7 @@ function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "servi
   }
   const source = elements[link.source.elementId];
   if (source?.kind !== "part") {
-    issues.push({ code: "element_not_found", message: `${name} is fed from ${link.source.elementId}, which is not a placed part`, elementIds: [link.id] });
+    if (!partial || source !== undefined) issues.push({ code: "element_not_found", message: `${name} is fed from ${link.source.elementId}, which is not a placed part`, elementIds: [link.id] });
   } else if (!(source.feeds ?? []).includes(link.id)) {
     issues.push({ code: "disconnected", message: `${name} is fed from ${source.mark || source.id}, which doesn't list it`, elementIds: [link.id, source.id] });
   }
@@ -66,7 +69,7 @@ function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "servi
   const assigned = new Set<ElementId>();
   for (const id of link.realizedBy ?? []) {
     const target = elements[id];
-    if (target?.kind !== "run_segment") {
+    if (target?.kind !== "run_segment" && (!partial || target !== undefined)) {
       issues.push({ code: target ? "wrong_kind" : "element_not_found", message: `${name} needs run segment ${id}. Clear or replace the assignment on ${link.id} first.`, elementIds: [link.id, id] });
     } else if (assigned.has(id)) {
       issues.push({ code: "invalid_value", message: `${name} lists run segment ${id} twice`, elementIds: [link.id, id] });
@@ -79,6 +82,7 @@ function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "servi
     if (seen.has(key)) issues.push({ code: "invalid_value", message: `${name} lists ${m.elementId} twice`, elementIds: [link.id] });
     seen.add(key);
     const part = elements[m.elementId];
+    if (partial && part === undefined) continue;
     if (part?.kind !== "part") {
       issues.push({ code: "element_not_found", message: `${name} serves ${m.elementId}, which is not a placed part`, elementIds: [link.id] });
     } else if (part.served?.[m.connector] !== link.id) {

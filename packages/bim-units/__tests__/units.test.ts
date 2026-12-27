@@ -42,6 +42,12 @@ function refusal(fn: () => unknown): UnitError {
 const ft = (v: number) => qty("length", v, "ft");
 
 describe("registry", () => {
+  it("converts linear stiffness separately from force and distributed load", () => {
+    expect(convert(1, "lbf/in", "N/mm")).toBeCloseTo(4.4482216152605 / 25.4, 10);
+    expect(refusal(() => convert(1, "lbf/in", "lbf")).code).toBe("dimension_mismatch");
+    expect(refusal(() => convert(1, "lbf/in", "plf")).code).toBe("kind_mismatch");
+  });
+
   it("defines every kind and unit code", () => {
     for (const k of KIND_IDS) expect(KINDS[k]?.id).toBe(k);
     for (const u of UNIT_CODES) expect(UNITS[u]?.code).toBe(u);

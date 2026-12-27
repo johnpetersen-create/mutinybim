@@ -193,7 +193,7 @@ describe("equipment.setClass", () => {
     expect(tight.join(" ")).not.toContain("Candidate part");
   });
 
-  it("a part classed as structure starts no clash and is not read by struct.member_clash; native members and unclassed parts are checked as before", async () => {
+  it("a part classed as structure starts no clash with a beam and is not read by struct.member_clash; native members and unclassed parts are checked as before", async () => {
     const script = defineScript({
       kind: "layout", parameters: {}, reads: READS,
       run(ctx) {

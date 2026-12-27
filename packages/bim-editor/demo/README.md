@@ -60,4 +60,5 @@ client) to the model through the tool server: see
 | `entry.tsx` | Mounts the editor with the standalone host (`createLocalEditorHost`). |
 | `styles.css`, `tokens.css` | The Tailwind stylesheet and the design tokens the UI primitives read. |
 | `build.ts` | Bundles the editor with esbuild and builds the stylesheet. |
+| `page-build.ts` | Names each build, so a tab left open across a rebuild or deploy offers to reload. |
 | `server.ts` | The editor routes `packages/bim-devserver` serves next to the model. |

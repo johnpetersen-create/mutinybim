@@ -65,6 +65,8 @@ export interface FlowTree {
   readonly peaks?: ReadonlyMap<Node, number>;
   /** A coupling or multiple sources require more than a single path refold. */
   readonly coupled: boolean;
+  /** The walk could not prove a complete, unambiguous path for a read. */
+  readonly incomplete: boolean;
 }
 
 /** The trees of one model snapshot, by node. */
@@ -97,7 +99,7 @@ export function forestWith(base: FlowForest | undefined, keep: (tree: FlowTree) 
 }
 
 /** A captured walk: order, parents, own loads and the totals the full walk summed. */
-export function captureTree(order: readonly Node[], parent: ReadonlyMap<Node, Node | null>, own: ReadonlyMap<Node, number>, total: ReadonlyMap<Node, number>, coupled: boolean): FlowTree {
+export function captureTree(order: readonly Node[], parent: ReadonlyMap<Node, Node | null>, own: ReadonlyMap<Node, number>, total: ReadonlyMap<Node, number>, coupled: boolean, incomplete: boolean): FlowTree {
   const index = new Map<Node, number>();
   order.forEach((n, i) => index.set(n, i));
   const children = new Map<Node, Node[]>();
@@ -110,7 +112,7 @@ export function captureTree(order: readonly Node[], parent: ReadonlyMap<Node, No
     else children.set(up, [n]);
   }
   for (const list of children.values()) list.reverse();
-  return { order, index, parent, children, own: NodeValues.of(own), total: NodeValues.of(total), coupled };
+  return { order, index, parent, children, own: NodeValues.of(own), total: NodeValues.of(total), coupled, incomplete };
 }
 
 /** A node's total as the full walk computes it, from its children's totals and its own load. */

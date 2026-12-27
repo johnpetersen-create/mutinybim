@@ -29,6 +29,9 @@ export interface EditorFileAnswer {
   readonly ok: boolean
   readonly status: number
   arrayBuffer(): Promise<ArrayBuffer>
+  /** With `body`, lets the editor turn a file away for its size before it has all come. A host that gives neither has the whole file read first. */
+  readonly headers?: { get(name: string): string | null }
+  readonly body?: ReadableStream<Uint8Array> | null
 }
 
 /** A JSON object the editor sends as a request body. */
@@ -105,6 +108,14 @@ export interface EditorFirmLibraryPort {
    * publish. HTTP 409 reports a stale base and 422 a reused ID with different input. These hosts also
    * serve Place part and Review update from partTypes(). */
   publishPartTypeAtRevision?(input: EditorPartPublishRequest): Promise<EditorDataAnswer>
+  /**
+   * Keep the library's own copy of a picture that a part type is painted with. The library names it by its
+   * SHA-384 digest and counts it against its size limit. Sending one it has already changes nothing. Body: `{ contentHash }`
+   * (`sha384:<96 hex>`) or `{ error }`; 413 when there is no room. Absent: pictures stay in their project.
+   */
+  keepPicture?(input: { readonly bytes: Uint8Array }): Promise<EditorDataAnswer>
+  /** The library's copy of a picture, for whoever may read the library, decided every time; 404 when it keeps none by that digest. */
+  picture?(input: { readonly contentHash: string; readonly signal?: AbortSignal | undefined }): Promise<EditorFileAnswer>
   /** Save a part type imported from a Revit parameter export. Body on refusal: `{ error }`. */
   importPartType(input: { readonly definition: unknown }): Promise<EditorDataAnswer>
   /** The firm part library Place part offers. Body: `{ canWrite, parts: [{ definition }] }`; 401/403 when the person has no firm library. The part editor saves to it with `importPartType`. */
@@ -203,9 +214,9 @@ export interface EditorDrawingSetsPort {
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */
 export interface EditorSheetImagesPort {
   /** Body: `{ download_url, download_error?, error? }`; 404 when the file is gone. */
-  link(input: { readonly projectId: string; readonly fileId: string }): Promise<EditorDataAnswer>
-  /** The bytes behind a link `link` gave. */
-  bytes(input: { readonly url: string }): Promise<EditorFileAnswer>
+  link(input: { readonly projectId: string; readonly fileId: string; readonly signal?: AbortSignal }): Promise<EditorDataAnswer>
+  /** The bytes behind a link `link` gave. A host that passes `signal` to its request stops a download nobody waits for any more. */
+  bytes(input: { readonly url: string; readonly signal?: AbortSignal }): Promise<EditorFileAnswer>
   /** Body: `{ results: [{ ok, id?, error? }], error? }`; 403 when the person can't add files. */
   upload(input: { readonly projectId: string; readonly file: Blob }): Promise<EditorDataAnswer>
 }
@@ -309,6 +320,8 @@ export interface EditorCostSourcePort {
 
 /** Who is responsible for what on a model, and the merges they approve. Bodies carry `{ error }` on refusal. */
 export interface EditorResponsibilitiesPort {
+  /** Why this person gets none of it, in words to show them. Set: the editor asks this port for nothing. */
+  readonly unavailable?: string
   list(input: { readonly projectId: string }, options: EditorRequestOptions): Promise<EditorDataAnswer>
   name(input: { readonly projectId: string; readonly input: unknown }): Promise<EditorDataAnswer>
   take(input: { readonly projectId: string; readonly input: unknown }): Promise<EditorDataAnswer>
@@ -469,6 +482,65 @@ export interface EditorSiteContextPort {
   ): Promise<EditorDataAnswer>
 }
 
+/**
+ * Which build of its page the host serves, for a tab left open across a
+ * deploy. Leave it out when another part of the app already tells the person.
+ */
+export interface EditorPageBuildPort {
+  /** The build this tab is running, or null when the page doesn't know. Opaque: only ever compared. */
+  running(): string | null
+  /** The build a reload would load now. Body: `{ build }`; 404 from a server that doesn't say. */
+  read(options: EditorRequestOptions): Promise<EditorDataAnswer>
+}
+
+/** The owner's link that lets people without an account walk, play and talk in one model or branch. */
+export interface EditorGuestLink {
+  /** When it ends, in ms. */
+  readonly expires: number
+  /** False: it lets nobody else in. Whoever is in stays. */
+  readonly open: boolean
+  readonly guests: number
+  /** What guests can't see of the building: how many of each kind nobody has said how to share, the parts and pictures that come from a file, the game's sounds that come from an address, and the lamps they see as plain ones. */
+  readonly leftOut: { readonly kinds: Readonly<Record<string, number>>; readonly fileParts: number; readonly pictures: number; readonly sounds: number; readonly lamps: number }
+  readonly linkedModels?: number
+  /** This server has no relay, so people who talk can see each other's internet address. */
+  readonly direct?: boolean
+}
+
+export interface EditorGuestLinkPort {
+  /** Null: no link is on. */
+  status(branch: string | null): Promise<EditorGuestLink | null>
+  /** The link that is on, or a new one. Guests start in this view. */
+  copy(branch: string | null, startViewId: string | null): Promise<EditorGuestLink & { readonly url: string }>
+  /** The same link and everyone on it, for two more hours. */
+  keep(branch: string | null): Promise<EditorGuestLink | null>
+  end(branch: string | null): Promise<void>
+}
+
+/** A change that waits for the signed-in person. */
+export interface EditorWaitingApproval {
+  readonly id: string
+  /** What it approves, in the app's own words. */
+  readonly title: string
+  /** Its own page, with all of it. */
+  readonly href: string
+  /** Whether they may approve it from the editor. If not, only on its own page. */
+  readonly here: boolean
+  /** Why it can't be approved any more, in words. */
+  readonly outdated?: string | undefined
+}
+
+/** The person's own waiting approvals. An answer goes to the app, which checks who gives it as it does on its own page. */
+export interface EditorApprovalsPort {
+  subscribe(listener: () => void): () => void
+  /** Those known now. The same list until one changes. */
+  waiting(): readonly EditorWaitingApproval[]
+  /** Look again now. */
+  refresh(): void
+  /** What happened, in words. `ok` false: it wasn't taken, and they can try again. */
+  answer(id: string, answer: 'approve' | 'decline'): Promise<{ readonly ok: boolean; readonly words: string }>
+}
+
 /** Everything the editor asks of a host's server. Every port is optional. */
 export interface EditorDataHost {
   /** Explicit showcase fixture switch. Absent on real projects, including external models. */
@@ -488,6 +560,16 @@ export interface EditorDataHost {
   readonly drawingSets?: EditorDrawingSetsPort
   /** Save an explicitly selected render to the current model's shared files. */
   readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
+  /** Short-lived relay access for voice in a meeting on this model. Absent: browsers connect directly where they can. */
+  readonly meetingRelay?: (signal: AbortSignal) => Promise<{ readonly iceServers: RTCIceServer[]; readonly expiresAt: number }>
+  /** Whether this person has connected any assistant of their own. Absent: the app can't tell. */
+  readonly assistantConnected?: (signal: AbortSignal) => Promise<boolean>
+  /** What this person's assistants wait for them to approve, where the app itself asks. Absent: they approve in their assistant. */
+  readonly approvals?: EditorApprovalsPort
+  /** A fresh worker running `@permitzip/bim-meetings/voice-worker`, which encrypts meeting voice. Absent: meetings here have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
+  /** Only for someone who may let guests into this project. */
+  readonly guestLink?: EditorGuestLinkPort
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort
@@ -512,4 +594,5 @@ export interface EditorDataHost {
   readonly viewBackgrounds?: EditorViewBackgroundsPort
   readonly references?: EditorReferencesPort
   readonly copies?: EditorCopiesPort
+  readonly pageBuild?: EditorPageBuildPort
 }

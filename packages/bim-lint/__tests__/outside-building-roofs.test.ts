@@ -68,12 +68,13 @@ describe("routed services at a native roof", () => {
       if (unit?.kind !== "part") throw new Error("Missing rooftop unit");
       if (moved) m.put({ ...unit, position: { ...unit.position, x: unit.position.x + 2 * FT } });
       return engineFor(m.head).check({ config: config(), onlyRules: ["clash-hard", "clash-soft"] })
-        .filter(f => f.elementIds.includes("roof-wing")).map(f => f.rule);
+        .filter(f => f.elementIds.includes("roof-wing")).map(f => `${f.rule} ${f.elementIds.find(id => id !== "roof-wing")}`);
     };
     expect(atUnit(0)).toEqual([]);
-    expect(atUnit(0, true)).toEqual(["clash-soft"]);
-    expect(atUnit(-IN)).toEqual(["clash-soft"]);
-    expect(atUnit(4 * IN)).toEqual(["clash-hard"]);
+    expect(atUnit(0, true)).toEqual(["clash-soft sa-s1"]);
+    // The unit itself, an inch below the roof's underside, isn't standing on the roof: it goes through it.
+    expect(atUnit(-IN)).toEqual(["clash-hard rtu", "clash-soft sa-s1"]);
+    expect(atUnit(4 * IN)).toEqual(["clash-hard sa-s1"]);
   });
 
   it("checks the sloping material, not the whole box under the ridge", () => {

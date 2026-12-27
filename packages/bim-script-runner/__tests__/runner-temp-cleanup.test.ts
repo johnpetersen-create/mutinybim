@@ -80,10 +80,19 @@ interface Host {
   readonly closed: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 
+/**
+ * The environment that makes a host's `os.tmpdir()` return `root`. Node reads
+ * TMPDIR on Linux and macOS, but TEMP (then TMP) on Windows, where TMPDIR
+ * alone left the host's folder in the real temporary folder.
+ */
+function tempEnv(root: string): Record<string, string> {
+  return { TMPDIR: root, TEMP: root, TMP: root };
+}
+
 function startHost(root: string, mode: "exit" | "throw" | "wait"): Host {
   // Load as a module so the bundled supervisor does not run its CLI entry point.
   const child = spawn(process.execPath, ["-e", "require(process.argv[1])", hostFile, mode], {
-    cwd: REPO_ROOT, env: { ...process.env, TMPDIR: root }, stdio: ["pipe", "pipe", "pipe"],
+    cwd: REPO_ROOT, env: { ...process.env, ...tempEnv(root) }, stdio: ["pipe", "pipe", "pipe"],
   });
   const lines: Record<string, unknown>[] = [];
   const waiting: ((line: Record<string, unknown>) => void)[] = [];
@@ -135,7 +144,9 @@ describe("runner temporary folders", () => {
       return [ending, { ended: ended.signal ?? ended.code, left: runnerDirs(root) }] as const;
     }));
     // Each host ended the way it was told to (the runner swallows no signal), and left nothing.
-    expect(Object.fromEntries(outcomes)).toEqual(Object.fromEntries(endings.map((e) => [e, { ended: e === "exit" ? 0 : e === "throw" ? 1 : e, left: [] }])));
+    // Node on Windows maps SIGHUP to SIGKILL and preserves the other signals in this test.
+    const bySignal = (e: string) => (process.platform === "win32" && e === "SIGHUP" ? "SIGKILL" : e);
+    expect(Object.fromEntries(outcomes)).toEqual(Object.fromEntries(endings.map((e) => [e, { ended: e === "exit" ? 0 : e === "throw" ? 1 : bySignal(e), left: [] }])));
   }, 60_000);
 
   it("runs that succeed, throw, time out or have their script process killed add no folder; dispose() removes the one", async () => {
@@ -157,9 +168,8 @@ describe("runner temporary folders", () => {
       expect(runnerDirs(root)).toHaveLength(1);
 
       // The script's own process killed from outside, mid-run.
-      const before = spawned.mock.results.length;
       const killedRun = run(FOREVER, "cleanup-killed");
-      const scriptChild = () => spawned.mock.results.slice(before).map((r) => r.value as childProcess.ChildProcess).find((c) => c.spawnargs.some((a) => a.endsWith("script-child.cjs")));
+      const scriptChild = () => spawned.mock.results.map((r) => r.value as childProcess.ChildProcess).find((c) => !c.killed && c.stdin?.writableEnded && c.spawnargs.some((a) => a.endsWith("script-child.cjs")));
       expect(await eventually(() => scriptChild() !== undefined)).toBe(true);
       scriptChild()!.kill("SIGKILL");
       expect(await killedRun).toMatchObject({ ok: false, code: "runner_error" });
@@ -170,7 +180,7 @@ describe("runner temporary folders", () => {
 
       runner.dispose();
       expect(runnerDirs(root)).toHaveLength(0);
-      // Nothing started from the folder outlives dispose(): script processes, the discovery standby, anything watching the folder.
+      // Nothing started from the folder outlives dispose(): script processes, either standby, anything watching the folder.
       const fromFolder = spawned.mock.results.map((r) => r.value as childProcess.ChildProcess).filter((c) => c.spawnargs.some((a) => a.includes(root)));
       expect(fromFolder.length).toBeGreaterThanOrEqual(6);
       expect(await eventually(() => fromFolder.every((c) => c.exitCode !== null || c.signalCode !== null))).toBe(true);
@@ -216,5 +226,16 @@ describe("runner temporary folders", () => {
     live.child.kill("SIGKILL");
     await live.closed;
     expect(await eventually(() => !existsSync(join(root, liveDir!)))).toBe(true);
+  }, 120_000);
+
+  it("never removes a folder the caller gave as outDir", async () => {
+    const outDir = join(freshRoot(), "lib");
+    const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT, outDir, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
+    try {
+      expect(await runner.run({ source: PART, scriptHash: "sha256:cleanup-outdir", values: {}, slice: EMPTY })).toMatchObject({ ok: true });
+    } finally {
+      runner.dispose();
+    }
+    expect(readdirSync(outDir)).toEqual(expect.arrayContaining(["script-child.cjs", "script-runner.cjs"]));
   }, 120_000);
 });

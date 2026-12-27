@@ -268,6 +268,6 @@ describe("the drill, through the per-edit lint block", () => {
     expect(moved.new.find((f) => f.rule === "clearance-intrusion")?.msg).toMatch(/RTU-2 is .* into RTU-1's service access/);
 
     const removed = edit(engine, m, () => m.ok({ type: "delete_elements", ids: ["deck-1"], policy: "refuse" }));
-    expect(removed.new.find((f) => f.rule === "floating-equipment" && f.ids.includes("rtu-1"))?.msg).toBe("RTU-1 has nothing under it: its host slab deck-1 (deleted) is gone");
+    expect(removed.new.find((f) => f.rule === "floating-equipment" && f.ids.includes("rtu-1"))?.msg).toBe("RTU-1 has nothing under it: its host slab or roof deck-1 (deleted) is gone");
   });
 });

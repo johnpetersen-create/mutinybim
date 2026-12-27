@@ -145,7 +145,7 @@ function pageCacheState(): "cold" | "warm" | null {
 export function sessionLabelFromPage(): string | null {
   const location: unknown = Reflect.get(globalThis, "location");
   if (typeof location !== "object" || location === null) return null;
-  const search = Reflect.get(location, "search");
+  const search: unknown = Reflect.get(location, "search");
   if (typeof search !== "string") return null;
   const label = new URLSearchParams(search).get("bimSession");
   return label ? label.slice(0, 80) : null;

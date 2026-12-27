@@ -18,7 +18,7 @@ import { solveNetwork } from "../src/connections/solve";
 import { SERVICE_POINT, firstPartyServiceRegistry } from "../src/services/registry";
 import type { ServiceRow } from "../src/services/builtin";
 import { BUILTIN_CLASSES, CLASS_POINT, buildClassIndex, builtinRegistry, carryClassIndexes, packClassRegistry } from "../src/registry";
-import { SPACES_PARAMETER_RATES_FEATURE, densityFingerprint, evaluateParameterRates, pinnedUse } from "../src/spaces/space-use";
+import { SPACES_BUILTIN_USE_FEATURE, SPACES_PARAMETER_RATES_FEATURE, densityFingerprint, evaluateParameterRates, pinnedUse } from "../src/spaces/space-use";
 import { executeSpaceDesignCommand } from "../src/spaces/space-commands";
 import { asElementId, withUpgradePolicy } from "../src";
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
@@ -150,6 +150,20 @@ describe("c5p3 pinned add-on rates on a space", () => {
     const { parameterRates: _rates, ...plainUse } = use;
     const without = executeSpaceDesignCommand(m, { ...command, spaces: [{ spaceId: "s-1", number: "101", name: "Office", use: plainUse }] });
     expect(without.ok).toBe(true);
+  });
+});
+
+describe("the built-in use a library use stands for", () => {
+  it("is stored, and written only for a peer advertising spaces:builtin_use", () => {
+    const m = createFullBimModel({ ...FULL_BIM_TIERS.XS, modelId: "builtin-use" });
+    const use = { libraryId: "example-code-table", useId: "example.gym", name: "Gym floor", builtinUseId: "gym_play_area" };
+    const command = { type: "create_space" as const, spaces: [{ spaceId: "s-1", number: "101", name: "Gym", use }] };
+    const refused = withUpgradePolicy((f) => f !== SPACES_BUILTIN_USE_FEATURE, () => executeSpaceDesignCommand(m, command));
+    expect(!refused.ok && refused.error.message).toMatch(/can't store yet/);
+    const ok = withUpgradePolicy((f) => f === SPACES_BUILTIN_USE_FEATURE, () => executeSpaceDesignCommand(m, command));
+    if (!ok.ok) throw new Error(ok.error.message);
+    const space = ok.model.elements["s-1"];
+    expect(space?.kind === "space" && pinnedUse(space)).toEqual(use);
   });
 });
 

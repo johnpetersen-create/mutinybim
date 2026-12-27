@@ -1,5 +1,6 @@
 import {
   ForkHistoryError,
+  changedSettingsKeys,
   elementsOfKind,
   lastMergeInto,
   mergeIntoBase,
@@ -13,11 +14,12 @@ import {
   type Changeset,
   type ElementId,
   type MergeIntoBase,
-  type MergeResolution,
+  type MergeIntoResolutionInput,
   type ModelSettings,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { netConnectionChanges } from "@permitzip/bim-kernel/lineages";
+import type { LineageRow } from "../lineages/rights";
 import type { HistoryReader } from "./history";
 
 /**
@@ -37,6 +39,10 @@ export interface BranchLine {
 export interface BranchMergeIntoHost {
   /** The line of a branch, by id. */
   line(branchId: string): Promise<BranchLine>;
+  /** Wait for any rebase already running on a branch, so its record and its line agree. */
+  decided(branchId: string): Promise<void>;
+  /** After landing, close only the previewed source, in its own queue. Null leaves the target merge intact. */
+  closeSource?(source: BranchRef, revision: number, mayClose: (rows: readonly LineageRow[]) => boolean): Promise<BranchRef | null>;
   /** Land a plan on the target as one revision attributed to `actor`, recording the source and its head. */
   land(input: {
     readonly target: BranchRef;
@@ -46,6 +52,8 @@ export interface BranchMergeIntoHost {
     readonly sourceRevision: number;
     readonly targetHead: number;
     readonly label: string;
+    /** Ask this in the target's commit queue, just before the write. A reason means nothing is written. */
+    readonly recheck: () => Promise<string | null>;
   }): Promise<{ readonly ok: true; readonly revision: number } | { readonly ok: false; readonly message: string }>;
 }
 
@@ -56,7 +64,7 @@ export interface ComputeBranchMergeIntoInput {
   readonly ancestorRevision: number;
   readonly sourceLine: BranchLine;
   readonly targetLine: BranchLine;
-  readonly resolutions?: readonly MergeResolution[];
+  readonly resolutions?: readonly MergeIntoResolutionInput[];
 }
 
 export interface ComputedBranchMergeInto {
@@ -101,7 +109,8 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
   const targetHead = targetModel.revision;
   const ancestor = Math.min(input.ancestorRevision, sourceHead, targetHead);
   const targetSince = await input.targetLine.history.changesBetween(ancestor, targetHead);
-  const base = mergeIntoBase(ancestor, lastMergeInto(targetSince, input.source.modelId));
+  const last = lastMergeInto(targetSince, input.source.modelId);
+  const base = mergeIntoBase(ancestor, last, { head: sourceHead, fork: input.source });
   const sourceChanges = await input.sourceLine.history.changesBetween(base.sourceRevision, sourceHead);
   const targetChanges = targetSince.filter((cs) => cs.revision > base.targetFrom);
   const onSource = touched(sourceChanges);
@@ -109,12 +118,17 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
   const all = [...new Set<ElementId>([...onSource, ...onTarget])];
   const atBase = await readAt(sourceModel, input.sourceLine.history, base.sourceRevision, sourceChanges, all);
   const baseSettings = await settingsOn(sourceModel, input.sourceLine.history, base.sourceRevision, sourceChanges);
+  const reviewReverts = last !== null && base.kind === "fork";
   const plan = planBranchMergeInto({
     base: (id) => atBase[id] ?? null,
     target: (id) => targetModel.elements[id] ?? null,
     source: (id) => sourceModel.elements[id] ?? null,
     changedOnSource: onSource,
     changedOnTarget: onTarget,
+    reviewReverts,
+    ...(reviewReverts ? { targetSettingsTouched: new Set(targetChanges.flatMap(cs =>
+      cs.settings ? changedSettingsKeys(baseSettings, cs.settings) : [],
+    )) } : {}),
     connections: {
       source: netConnectionChanges(sourceChanges, base.sourceRevision, sourceHead),
       target: netConnectionChanges(targetChanges, base.targetFrom, targetHead),

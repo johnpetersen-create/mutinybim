@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { BookOpen, CheckCircle2, ChevronRight, CircleHelp, RefreshCw, ShieldCheck, SlidersHorizontal, TriangleAlert, X } from 'lucide-react'
-import type { Command, ModelState, SampledCameraPose } from '@permitzip/bim-kernel'
+import { unitSystemOf, type Command, type ModelState, type SampledCameraPose } from '@permitzip/bim-kernel'
 import { requireAddOns } from '../../contracts/building-model/add-ons'
 import { InspectDecisionPanel } from './InspectDecisionPanel'
 import { Button as SharedButton, Input as SharedInput } from '@permitzip/bim-ui'
@@ -60,6 +60,7 @@ interface Props {
   readonly acceptBlocked: string | null
   /** Why the check rule settings are read-only for this person (not a model manager); null or absent when they may change them. */
   readonly manageBlocked?: string | null
+  readonly privateNotesVisible?: boolean
   readonly onSelect: (ids: readonly string[]) => void
   readonly onClose: () => void
   /** Questions and assumptions pinned to the model, listed above the findings. */
@@ -287,10 +288,14 @@ function UnmatchedRow({ acceptance, blocked, onRetract }: { acceptance: Acceptan
 /** Estimated height of one finding cluster in the list, px. */
 const FINDING_ROW_PX = 96
 
-export function CoordinationPane({ actorName, onWitness, onPreviewDecision, projectId, modelId, model, acceptBlocked, manageBlocked = null, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
+export function CoordinationPane({ actorName, onWitness, onPreviewDecision, projectId, modelId, model, acceptBlocked, manageBlocked = null, privateNotesVisible = true, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
   const { state, config, currentIndex, localOnly, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(useEditorHost().data.coordination, projectId, modelId, model)
   const serviceBlocked = localOnly ? 'Accepting a finding requires a coordination service' : acceptBlocked
-  const [view, setView] = useState<PaneView>('needs')
+  // A link or pin click supplies a fresh request, even when the same pin is clicked again.
+  // A manual choice stays in effect until the next request.
+  const focus = questions?.focusRequest ?? null
+  const [choice, setChoice] = useState<{ view: PaneView; focus: QuestionsListProps['focusRequest'] } | null>(null)
+  const view = choice && choice.focus === focus ? choice.view : focus ? 'questions' : 'needs'
   const [rulesExpanded, setRulesExpanded] = useState(false)
   const [storybookExpanded, setStorybookExpanded] = useState(false)
   const showChecks = needs === undefined || view === 'checks'
@@ -346,7 +351,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
   const inspect: Inspect = inspectDecision && ((finding) => void inspectDecision(finding))
 
   if (review && onPreviewDecision) {
-    return <InspectDecisionPanel onWitness={onWitness} review={review.shot} onPreview={onPreviewDecision} onBack={() => setReview(null)}
+    return <InspectDecisionPanel onWitness={onWitness} review={review.shot} units={unitSystemOf(review.snapshot)} onPreview={onPreviewDecision} onBack={() => setReview(null)}
       submit={submit} blocked={acceptBlocked} stale={review.snapshot !== model || review.settings !== config} />
   }
 
@@ -382,7 +387,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
       {/* A short window (a phone, 488 x 640): the controls scroll away with the content and the list keeps room to show and scroll its findings. */}
       <CardContent className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-contain px-4" data-testid="coordination-body">
         {needs && (
-          <ToggleGroup type="single" variant="outline" size="sm" value={view} onValueChange={(v) => v && setView(v as PaneView)} aria-label="Show" className="max-w-full flex-wrap justify-start" data-testid="checklist-filters">
+          <ToggleGroup type="single" variant="outline" size="sm" value={view} onValueChange={(v) => v && setChoice({ view: v as PaneView, focus })} aria-label="Show" className="max-w-full flex-wrap justify-start" data-testid="checklist-filters">
             <ToggleGroupItem value="needs" data-testid="checklist-filter-needs">
               Needs {needs.count}
             </ToggleGroupItem>
@@ -419,7 +424,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
             manageBlocked={manageBlocked}
           />
         ) : null}
-        {needs && view === 'storybook' ? <ProvenanceStorybook model={model} onSelect={onSelect} /> : null}
+        {needs && view === 'storybook' ? <ProvenanceStorybook model={model} privateNotesVisible={privateNotesVisible} onSelect={onSelect} /> : null}
         {showChecks && (
         <div className="flex flex-wrap items-end gap-2">
           <Field className="min-w-40 flex-1">
@@ -508,7 +513,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
           />
         ) : null}
 
-        {needs === undefined && showStorybook ? <ProvenanceStorybook model={model} onSelect={onSelect} /> : null}
+        {needs === undefined && showStorybook ? <ProvenanceStorybook model={model} privateNotesVisible={privateNotesVisible} onSelect={onSelect} /> : null}
 
         {showQuestions && questions ? <QuestionsList {...questions} /> : null}
 

@@ -210,4 +210,34 @@ describe("q7 kernel measure rules", () => {
     expect(schedule.values.get("qto.area_net")?.values[0]).toBeCloseTo(13, 6);
     expect(measuredValue(stepped.elements, "w1", "qto.volume")).toBeCloseTo(2.6, 6);
   });
+
+  it("measures a curved flex run segment's length and linear mass along its stored path", () => {
+    // Two 500 mm legs (3-4-5 triangles) give 1.0 m along the path vs 0.8 m straight between ends.
+    const rigid = record({
+      id: asElementId("r-straight"),
+      kind: "run_segment",
+      classId: "mep.run",
+      domain: "duct",
+      systemId: asElementId("sys"),
+      levelId: asElementId("lvl-1"),
+      values: { "qto.mass_per_length": 2.5 },
+      start: { x: 0, y: 0, z: 2000 },
+      end: { x: 800, y: 0, z: 2000 },
+      size: { shape: "round", diameter: 200 },
+      links: {},
+      branches: [],
+      flow: 0,
+    });
+    const curved = record({
+      ...rigid,
+      id: asElementId("r-flex"),
+      flex: { path: [{ x: 400, y: 0, z: 1700 }] },
+    });
+    const m = modelOf([rigid, curved]);
+    expect(measureRuleFor(m.elements, curved)?.id).toBe("kernel.run_segment");
+    expect(measuredValue(m.elements, "r-straight", "qto.length")).toBeCloseTo(0.8, 6);
+    expect(measuredValue(m.elements, "r-straight", "qto.mass")).toBeCloseTo(2.0, 6);
+    expect(measuredValue(m.elements, "r-flex", "qto.length")).toBeCloseTo(1.0, 6);
+    expect(measuredValue(m.elements, "r-flex", "qto.mass")).toBeCloseTo(2.5, 6);
+  });
 });

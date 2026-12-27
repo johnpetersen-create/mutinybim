@@ -1,7 +1,7 @@
-import { canonicalJson, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, isLiveElement, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import type { Finding, Severity } from "@permitzip/bim-lint";
-import { clashChecksRead, evaluateClashes, type RawClashReportOptions } from "./kit-checks";
+import { clashComparisonKey, finish, inTurns, LintDeadline, stepsWithin, type Finding, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashChecksRead, clashSteps, type RawClashReportOptions } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 
 /**
@@ -14,8 +14,8 @@ import { touchedScopeWarning } from "./touched-scope";
  *   sides, and the ids on one side only;
  * - findings: model checks and touched-scope clash findings on the landed
  *   records (and the placed parts of a landed part type), before and after;
- *   only the ones this change introduced (by
- *   stable finding id) are listed, the ones already there are only counted;
+ *   only the ones this change introduced (by stable finding id and linked
+ *   source) are listed, the ones already there are only counted;
  * - preservation: records outside the previewed set that changed (should be
  *   none);
  * - one verdict: "verified", "verified with new findings" or "mismatch".
@@ -28,7 +28,7 @@ import { touchedScopeWarning } from "./touched-scope";
  * an edit no clash rule reads (a sheet title, a text note).
  *
  * A server that answers other people uses `verifyLandedInTurns`: the same
- * check in steps, with a pause after each and a time limit. A step that is
+ * check in small steps, with pauses for others and a time limit. A step that is
  * left out always says so in `findings.note`.
  */
 
@@ -36,7 +36,7 @@ export const LANDED_MAX_IDS = 10;
 export const LANDED_MAX_FINDINGS = 8;
 /** Past this many records the findings part is skipped (it reads the whole model twice, about 25 ms per 1,000 records); the landed-against-preview part always runs. Linked elements count toward it for the clash part. */
 export const LANDED_FINDINGS_MAX_RECORDS = 25_000;
-/** `verifyLandedInTurns`: how long the findings part may take in all, and how long the clash rules may run in one step (indexing the model comes on top). */
+/** `verifyLandedInTurns`: how long the findings part may take in all, and how long the clash check of one side may run. */
 export const LANDED_FINDINGS_MS = 10_000;
 export const LANDED_CLASH_STEP_MS = 2_000;
 
@@ -48,11 +48,13 @@ export interface LandedCounts {
   readonly deleted: number;
 }
 
-/** Records two models differ by. A record counts as changed when anything in it differs, its version included: a save writes the version of every record it writes. */
+/** Records two models differ by. A record counts as changed when anything in it differs, its version included: a save writes the version of every record it writes. Views, sheets and drawing items stay in the model marked deleted: marking one is a deletion, and putting it back creates it again. */
 export interface LandedDiff {
   readonly created: readonly string[];
   readonly changed: readonly string[];
   readonly deleted: readonly string[];
+  /** Records that differ and are deleted on both sides, such as an item made and deleted in one edit. Not in the counts, but still checked against the preview. */
+  readonly stillDeleted: readonly string[];
 }
 
 export interface LandedIdList {
@@ -139,32 +141,33 @@ const DEFAULT_CLASHES: RawClashReportOptions = {
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
 
+/** How a record that differs between two models reads, by the same rule as the preview's own counts. */
+function changeOf(was: BimElement | undefined, now: BimElement | undefined): keyof LandedDiff {
+  if (isLiveElement(now)) return isLiveElement(was) ? "changed" : "created";
+  return isLiveElement(was) ? "deleted" : "stillDeleted";
+}
+
 /** The records `after` creates, changes and deletes against `before`, each list sorted. */
 export function landedDiff(before: ModelState, after: ModelState): LandedDiff {
-  const created: string[] = [];
-  const changed: string[] = [];
-  const deleted: string[] = [];
+  const diff: Record<keyof LandedDiff, string[]> = { created: [], changed: [], deleted: [], stillDeleted: [] };
   for (const [id, now] of Object.entries(after.elements)) {
     const was = before.elements[id];
-    if (!was) created.push(id);
-    else if (was !== now && canonicalJson(was) !== canonicalJson(now)) changed.push(id);
+    if (!was || (was !== now && canonicalJson(was) !== canonicalJson(now))) diff[changeOf(was, now)].push(id);
   }
-  for (const id of Object.keys(before.elements)) if (!(id in after.elements)) deleted.push(id);
-  return { created: created.sort(), changed: changed.sort(), deleted: deleted.sort() };
+  for (const id of Object.keys(before.elements)) if (!(id in after.elements)) diff[changeOf(before.elements[id], undefined)].push(id);
+  for (const ids of Object.values(diff)) ids.sort();
+  return diff;
+}
+
+/** Every record that differs, the ones deleted on both sides included. */
+function differingIds(diff: LandedDiff): string[] {
+  return [...diff.created, ...diff.changed, ...diff.deleted, ...diff.stillDeleted];
 }
 
 function previewCounts(base: ModelState, after: ModelState, ids: readonly string[]): LandedCounts {
-  let created = 0;
-  let changed = 0;
-  let deleted = 0;
-  for (const id of ids) {
-    const was = base.elements[id];
-    const now = after.elements[id];
-    if (!was && now) created++;
-    else if (was && !now) deleted++;
-    else if (was && now) changed++;
-  }
-  return { created, changed, deleted };
+  const counts = { created: 0, changed: 0, deleted: 0, stillDeleted: 0 };
+  for (const id of ids) counts[changeOf(base.elements[id], after.elements[id])]++;
+  return { created: counts.created, changed: counts.changed, deleted: counts.deleted };
 }
 
 function idList(ids: readonly string[]): LandedIdList {
@@ -203,16 +206,34 @@ function modelFindingsOn(model: ModelState, touched: ReadonlySet<string>): Map<s
 }
 
 /** What the touched-scope clash check reports for `ids`. */
-function clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, deadline: number | undefined): Map<string, LandedFinding> {
+function* clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, limit: Required<LandedTurnOptions> | undefined): Steps<Map<string, LandedFinding>> {
   const present = ids.filter((id) => id in model.elements);
   if (present.length === 0) return new Map();
-  return new Map(withModelStatePacks(model, () => evaluateClashes(model, clashes, present, undefined, linked, deadline)).map((f) => [f.id, clashFinding(f)]));
+  const steps = stepsWithin((run) => withModelStatePacks(model, run), clashSteps(model, clashes, present, undefined, linked));
+  return new Map((yield* limit ? withinTime(steps, limit) : steps).map((f) => [clashComparisonKey(f), clashFinding(f)]));
+}
+
+/** The steps, stopped with an error past `endsAt` or once they have run for `clashStepMs` themselves. Time others take in the pauses is not theirs. */
+function* withinTime<T>(steps: Steps<T>, limit: Required<LandedTurnOptions>): Steps<T> {
+  let ran = 0;
+  try {
+    for (;;) {
+      const since = performance.now();
+      if (ran > limit.clashStepMs || since > limit.endsAt) throw new LintDeadline();
+      const step = steps.next();
+      if (step.done) return step.value;
+      ran += performance.now() - since;
+      yield;
+    }
+  } finally {
+    steps.return(undefined as T);
+  }
 }
 
 /** Whether the clash check could answer differently after this save. When not, a host need not read the linked models. */
 export function landedNeedsClashCheck(before: ModelState, after: ModelState, diff: LandedDiff = landedDiff(before, after), clashes: RawClashReportOptions = DEFAULT_CLASHES): boolean {
   const kinds = new Set<string>();
-  for (const id of [...diff.created, ...diff.changed, ...diff.deleted]) {
+  for (const id of differingIds(diff)) {
     for (const model of [before, after]) {
       const kind = model.elements[id]?.kind;
       if (kind !== undefined) kinds.add(kind);
@@ -266,11 +287,7 @@ function byWorst(a: LandedFinding, b: LandedFinding): number {
 
 /** Compares what a save landed with what its preview said, and checks the landed records for findings the save introduced. */
 export function verifyLanded(input: VerifyLandedInput): LandedVerification {
-  const steps = landedSteps(input);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
+  return finish(landedSteps(input));
 }
 
 export interface LandedTurnOptions {
@@ -285,21 +302,16 @@ export interface LandedTurnOptions {
  * comparison with the preview always runs in full.
  */
 export async function verifyLandedInTurns(input: VerifyLandedInput, options: LandedTurnOptions = {}): Promise<LandedVerification> {
-  const steps = landedSteps(input, {
+  return inTurns(landedSteps(input, {
     endsAt: options.endsAt ?? performance.now() + LANDED_FINDINGS_MS,
     clashStepMs: options.clashStepMs ?? LANDED_CLASH_STEP_MS,
-  });
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-    await new Promise<void>((resume) => setTimeout(resume, 0));
-  }
+  }));
 }
 
-function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Generator<void, LandedVerification> {
+function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Steps<LandedVerification> {
   const diff = input.diff ?? landedDiff(input.before, input.after);
   yield;
-  const landedIds = [...diff.created, ...diff.changed, ...diff.deleted];
+  const landedIds = differingIds(diff);
   const landedSet = new Set(landedIds);
   const previewSet = new Set(input.preview.changedIds);
   const landed: LandedCounts = { created: diff.created.length, changed: diff.changed.length, deleted: diff.deleted.length };
@@ -347,7 +359,7 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
   const had = new Map<string, LandedFinding>();
   const has = new Map<string, LandedFinding>();
   // Both sides or neither: findings from one side alone would read as introduced, or as fixed.
-  function* bothSides(what: string, find: (model: ModelState) => Map<string, LandedFinding>): Generator<void, void> {
+  function* bothSides(what: string, find: (model: ModelState) => Map<string, LandedFinding> | Steps<Map<string, LandedFinding>>): Steps<void> {
     const found: Map<string, LandedFinding>[] = [];
     for (const model of [input.before, input.after]) {
       if (limit && performance.now() >= limit.endsAt) {
@@ -355,7 +367,8 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
         return;
       }
       try {
-        found.push(find(model));
+        const read = find(model);
+        found.push(read instanceof Map ? read : yield* read);
       } catch (err) {
         notes.push(`${what} did not finish: ${err instanceof Error ? err.message : String(err)}`);
         return;
@@ -382,12 +395,14 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
       if (records + linkedCount > LANDED_FINDINGS_MAX_RECORDS) {
         notes.push(`Clashes were not checked: the model has ${records} records and its linked models ${linkedCount} elements, together over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script.`);
       } else {
-        yield* bothSides("The clash check", (model) => clashFindingsOn(model, landedIds, clashes, input.linked, limit && Math.min(limit.endsAt, performance.now() + limit.clashStepMs)));
+        yield* bothSides("The clash check", (model) => clashFindingsOn(model, landedIds, clashes, input.linked, limit));
       }
     }
   }
-  const introduced = [...has.values()].filter((f) => !had.has(f.id)).sort(byWorst);
-  const alreadyPresent = [...has.keys()].filter((id) => had.has(id)).length;
+  const introduced: LandedFinding[] = [];
+  for (const [key, finding] of has) if (!had.has(key)) introduced.push(finding);
+  introduced.sort(byWorst);
+  const alreadyPresent = has.size - introduced.length;
   const resolved = [...had.keys()].filter((id) => !has.has(id)).length;
   const findings: LandedFindings = {
     introduced: introduced.slice(0, LANDED_MAX_FINDINGS),

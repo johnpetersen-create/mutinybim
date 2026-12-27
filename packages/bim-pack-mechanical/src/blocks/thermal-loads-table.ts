@@ -46,6 +46,7 @@ import {
   isCalculatedRoomLoad,
   outOfDateAirflowMessage,
   savedAirflowBasis,
+  savedLoadIsQuickEstimate,
   savedAirflowIsOutOfDate,
   type SavedAirflowBasis,
 } from "@permitzip/bim-pack-thermal";
@@ -433,7 +434,10 @@ export function renderHvacLoadsTable(
     deps.add(b.spaceId);
     for (const s of b.surfaces) {
       if (s.sourceElementId) deps.add(s.sourceElementId);
-      for (const sub of s.subSurfaces) deps.add(sub.elementId);
+      for (const sub of s.subSurfaces) {
+        deps.add(sub.elementId);
+        if (sub.inOpeningId) deps.add(sub.inOpeningId);
+      }
     }
 
     const loads = readSpaceThermalLoads(allLoads.get(b.spaceId) ?? []);
@@ -523,6 +527,8 @@ export function renderHvacLoadsTable(
     ].join(" | "),
   );
 
+  const estimated = spaces.filter((b) => (allLoads.get(b.spaceId) ?? []).some(savedLoadIsQuickEstimate)).length;
+  if (estimated > 0) lines.push(`Loads are a quick estimate, not an EnergyPlus heat balance, in ${estimated} of ${spaces.length} rooms.`);
   if (duplicateRooms) lines.push(`CAN'T CHECK: reconcile duplicate room load records. Omitted rooms: ${duplicateRooms}.`);
   if (cooledRooms > 0 && cooledRooms < spaces.length) {
     lines.push(`Cooling totals and intensity cover ${cooledRooms} of ${spaces.length} rooms with saved loads (${area.text(coolingFloorFt2)} ${area.symbol}).`);
@@ -622,7 +628,7 @@ function formatPsychStateRow(metric: boolean, pointLabel: string, basisLabel: st
 }
 
 /**
- * Each zone's Vpz at the room-sum scenario. Missing or overlapping zones
+ * Each zone's Vpz at the room-sum scenario, and each room's. Missing or overlapping zones
  * invalidate that scenario. A fallback to terminal or unit flow would mix
  * different operating points in the same intake calculation.
  */
@@ -637,6 +643,8 @@ function buildZoneAirflowsFromSpaceLoads(
   for (const z of zones) {
     const ids = new Set(spacesOfZone(elements, z.id).flatMap((space) => leaves(space.id)));
     let zoneCfm = 0;
+    // Each room's own supply too: rooms with different uses are ventilation zones of their own.
+    for (const space of spacesOfZone(elements, z.id)) out[space.id] = leaves(space.id).reduce((a, id) => a + (loads.get(id)?.supplyCfm ?? 0), 0);
     for (const id of ids) {
       const room = loads.get(id);
       if (counted.has(id) || !room || room.supplyOutOfDate || room.supplyCfm === null || room.supplyCfm <= 0) return null;
@@ -988,7 +996,7 @@ export function renderPsychrometricCoilTable(
   }
   if (anyCoilLoad) {
     lines.push(
-      `Unit load: every room on the unit at the same hour from the design-day reference calculation, 8 AM to 5 PM solar time on each cooling design day (all 24 hours with scheduled room gains), plus the unit's outdoor air and supply fan heat${fanAssumed ? ` (${fmtInt(DEFAULT_SUPPLY_FAN.pressureRisePa)} Pa at ${fmtFixed(DEFAULT_SUPPLY_FAN.totalEfficiency * 100, 0)}% efficiency where the unit gives none)` : ""}. Loads someone entered count in full at every hour. A rating holds at its own test conditions: check the unit's total and sensible capacity at these conditions in its product data.`,
+      `Unit load: every room on the unit at the same hour from the quick estimate (not an EnergyPlus heat balance), 8 AM to 5 PM solar time on each cooling design day (all 24 hours with scheduled room gains), plus the unit's outdoor air and supply fan heat${fanAssumed ? ` (${fmtInt(DEFAULT_SUPPLY_FAN.pressureRisePa)} Pa at ${fmtFixed(DEFAULT_SUPPLY_FAN.totalEfficiency * 100, 0)}% efficiency where the unit gives none)` : ""}. Loads someone entered count in full at every hour. A rating holds at its own test conditions: check the unit's total and sensible capacity at these conditions in its product data.`,
     );
   }
   lines.push(formatSiteLine(model));

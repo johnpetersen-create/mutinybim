@@ -172,3 +172,20 @@ it("captures a shareable single-sheet snapshot and will not issue an older raw o
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("refuses a damaged snapshot before rendering either a set or a single sheet", async () => {
+  const raw = JSON.stringify({ ...fixture(), connections: {} });
+  const render = jest.fn();
+  await expect(issueDrawingSet(raw, issueOptions, render)).rejects.toThrow(/drawing set snapshot/i);
+  expect(render).not.toHaveBeenCalled();
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-bad-snapshot-"));
+  try {
+    const file = path.join(dir, "damaged.json");
+    await writeFile(file, raw);
+    await expect(issueFromSnapshot(dir, file, demoSheetDefinition(), "test", issueOptions.capturedAt)).rejects.toThrow(/damaged\.json/);
+    expect(await readdir(dir)).toEqual(["damaged.json"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

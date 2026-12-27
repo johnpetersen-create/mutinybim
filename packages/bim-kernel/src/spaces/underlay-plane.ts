@@ -1,6 +1,7 @@
 import { referencePlaneLabel } from "../datums/reference-plane";
 import { lengthText } from "../display-units";
 import type { RunPoint } from "../routing/types";
+import { seenCut } from "../section-cut";
 import type { BimElement, ElementId, Vec2, ViewElement } from "../types";
 import { isCalibrated, underlayHostLevelId } from "./space-geometry";
 import type { DrawingUnderlay, UnderlayCalibration, UnderlayPlacement, UnderlayVectorData } from "./types";
@@ -145,16 +146,16 @@ export function resolveUnderlayHostFrame(elements: Elements, underlay: DrawingUn
     case "view_plane": {
       const view = elements[placement.viewId];
       if (!view || view.kind !== "view" || view.deleted) return null;
-      const cut = view.props?.section;
-      if (!cut) return null;
+      if (!view.props?.section) return null;
+      const cut = seenCut(view.props.section);
       const dx = cut.end.x - cut.start.x;
       const dy = cut.end.y - cut.start.y;
       const len = Math.hypot(dx, dy);
       if (!(len > 1e-6)) return null;
       const uAxis: RunPoint = { x: dx / len, y: dy / len, z: 0 };
       const vAxis: RunPoint = { x: 0, y: 0, z: 1 };
-      // Same convention as sectionProjector: look = perp(axis) * direction; normal points toward viewer (-look).
-      const look: RunPoint = { x: -uAxis.y * cut.direction, y: uAxis.x * cut.direction, z: 0 };
+      // Same convention as sectionProjector: look = perp(axis); normal points toward viewer (-look).
+      const look: RunPoint = { x: -uAxis.y, y: uAxis.x, z: 0 };
       const normal: RunPoint = { x: -look.x, y: -look.y, z: 0 };
       const origin = addScaled({ x: cut.start.x, y: cut.start.y, z: 0 }, look, placement.offsetMm ?? 0);
       return {

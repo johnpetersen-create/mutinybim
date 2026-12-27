@@ -9,8 +9,8 @@
  */
 import { builtinPartType, catalogElementId, connectionTypes, executeCommand, partTypeIssues, resolveField, withUpgradePolicy, type Command, type ConnectionTypeEntry, type ModelState, type PartTypeDefinition, type Room } from "@permitzip/bim-kernel";
 import { feederTypeText, feederTypes, linkConstruction, type CircuitTemplateEntry, type FeederTypeEntry } from "../src/catalog";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeByMark, feederTypeField, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
-import { Building, referenceBuilding, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, disconnectStarter, disconnectStarterProblem, planDisconnect, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeByMark, feederTypeField, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
+import { Building, referenceBuilding, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const positionsOf = (b: Building, id: string) => {
   const l = b.el(id);
@@ -527,6 +527,43 @@ describe("built-in electrical parts", () => {
       const entry = builtinPartType(id);
       expect(entry).toBeDefined();
       expect(partTypeIssues(entry?.definition as PartTypeDefinition)).toEqual([]);
+    }
+  });
+
+  it("matches local switches to the outgoing voltage and refuses unsupported sources or ratings", () => {
+    const b = referenceDistribution();
+    placeBuiltin(b, "single", "builtin:panelboard-125-208-1ph@3");
+    const els = b.head.elements;
+    expect(disconnectStarter(els, "l1", 30)).toEqual({ typeId: "builtin:disconnect-nf-30-208@1" });
+    expect(disconnectStarter(els, "t1", 40, true)).toEqual({ typeId: "builtin:disconnect-fused-60-208@1" });
+    expect(disconnectStarter(els, "mdp", 40)).toEqual({ typeId: "builtin:disconnect-nf-60-480@1" });
+    expect(disconnectStarter(els, "single", 30)).toEqual({ refused: expect.stringContaining("1-phase") });
+    expect(disconnectStarter(els, "missing", 30)).toEqual({ refused: expect.stringContaining("missing") });
+    expect(disconnectStarter(els, "l1", 80)).toEqual({ refused: expect.stringContaining("80 A") });
+  });
+
+  it("only offers a compatible starter when the equipment has no feed", () => {
+    const b = referenceDistribution();
+    b.place("rtu", "mech3", { voltage: 460, load_va: 5100 });
+    b.place("motor", "mech3", { voltage: 208, load_va: 5100 });
+    b.place("wrong", "mech3", { voltage: 230, load_va: 5100 });
+    const noRating = {
+      ...TYPES.mech3,
+      instanceParams: TYPES.mech3.instanceParams.filter(p => p.name !== "voltage"),
+      connectors: TYPES.mech3.connectors?.map(({ voltage: _voltage, ...rest }) => rest) ?? [],
+    };
+    b.ok({ type: "place_part", partId: "unknown", typeId: "unrated", partType: noRating,
+      levelId: "lvl-1", position: { x: 3400, y: 0 }, mark: "M2", values: { load_va: 5100 } });
+    const els = b.head.elements;
+    expect(disconnectStarter(els, null, 30, false, "motor")).toEqual({ typeId: "builtin:disconnect-nf-30-208@1" });
+    expect(disconnectStarter(els, null, 30, true, "rtu")).toEqual({ typeId: "builtin:disconnect-fused-60-480@1" });
+    expect(disconnectStarter(els, null, 30)).toHaveProperty("refused");
+    for (const id of ["wrong", "unknown"]) {
+      const part = b.el(id);
+      if (part.kind !== "part") throw Error("missing load");
+      const problem = disconnectStarterProblem(b.head, part);
+      expect(problem).toMatch(/voltage|230 V/);
+      expect(planDisconnect(b.head, { action: "insert", equipment: id })).toEqual({ refused: problem });
     }
   });
 

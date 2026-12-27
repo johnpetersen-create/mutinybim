@@ -18,6 +18,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./model-files": "./src/model-files.ts",
+    "./examples": "./src/examples.ts",
     "./cli": "./src/cli.ts"
   },
   "scripts": {

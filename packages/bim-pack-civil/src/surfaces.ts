@@ -1,5 +1,6 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceProfilePiece, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
+import { categoryLook } from "@permitzip/bim-kernel";
+import type { ViewProps, BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceProfilePiece, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
@@ -632,10 +633,13 @@ function gradingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): readonly
   if (!decoded.ok) return null;
   // Choose contour levels in the same frame used for the view's spot elevations.
   const frame = civilViewElevationFrame(ctx.elements, ctx.viewHints?.civilSite);
-  return extractGradingContours(decoded.surface, {
+  const graphics = extractGradingContours(decoded.surface, {
     ...(ctx.unitSystem !== undefined ? { units: ctx.unitSystem } : {}),
     ...(frame.offsetMm !== 0 ? { elevationOffsetMm: frame.offsetMm } : {}),
   });
+  // The view's category colour for grading surfaces inks the contour lines. Visibility and pens are the kernel's.
+  const colour = categoryLook({ props: ctx.viewHints as ViewProps | undefined }, CIVIL_CLASS.gradingSurface).colour;
+  return colour ? graphics.map((g) => (g.form === "line" || g.form === "polyline" ? { ...g, colour } : g)) : graphics;
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {
@@ -671,6 +675,35 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
   kind: GRADING_SURFACE_KIND,
   label: "Grading surface",
   nature: "physical",
+  play: {
+    fields: [],
+    blank: { name: "Ground" },
+    // Keep the original point order and send only the coordinates and face indices that draw the mesh.
+    shape(surface) {
+      const stored: unknown = Reflect.get(surface, "points");
+      const triangles: unknown = Reflect.get(surface, "faces");
+      const role: unknown = Reflect.get(surface, "role");
+      const linearUnit: unknown = Reflect.get(surface, "linearUnit");
+      const levelId: unknown = Reflect.get(surface, "levelId");
+      const name: unknown = Reflect.get(surface, "name");
+      if (typeof name !== "string" || !name.trim() || !isRole(role) || !isLengthUnit(linearUnit)) return null;
+      if (!Array.isArray(stored) || stored.length < 3 || !Array.isArray(triangles) || !triangles.length) return null;
+      const points: StoredTinPoint[] = [];
+      for (const [i, value] of stored.entries()) {
+        const point = decodePoint(value, i);
+        if (typeof point === "string") return null;
+        // Its id can be the surveyor's own note.
+        points.push({ ...point, id: String(i + 1) });
+      }
+      const faces: StoredTinFace[] = [];
+      for (const [i, value] of triangles.entries()) {
+        const face = decodeFace(value, i, points.length);
+        if (typeof face === "string") return null;
+        faces.push(face);
+      }
+      return { ...(typeof levelId === "string" ? { levelId } : {}), role, linearUnit, points, faces };
+    },
+  },
   classId: CIVIL_CLASS.gradingSurface,
   upgrade: { newForOlderPeers: true },
   shape: {

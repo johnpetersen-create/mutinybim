@@ -128,6 +128,15 @@ export interface ObjectClass {
   readonly drawsUnder?: string;
   /** The symbol registry row its instances draw in plans, in place of their type's own symbol lines. */
   readonly symbolId?: string;
+  /** Contract 1.18.0. Its parts are assemblies of separate pieces: sections, elevations and 3D views draw the line where two of a part's solids meet flush. Absent: flush solids read as one body. */
+  readonly drawsJoints?: boolean;
+  /**
+   * What a plan does with a member whose lowest point is above its cut (`planCutLeavesOut`). Subclasses inherit it.
+   * - `true`: it carries the building over the floor (beams, posts, trusses), and a floor plan of another discipline leaves it out.
+   * - `"every_plan"`: it covers the floor, as a kind whose row says `hiddenAboveCut` does, and every plan leaves it out.
+   * - Absent: only the view range decides.
+   */
+  readonly hiddenAboveCut?: boolean | "every_plan";
 }
 
 export type FieldValueType = "quantity" | "text" | "boolean" | "choice" | "element";

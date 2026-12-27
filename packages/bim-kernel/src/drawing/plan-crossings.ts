@@ -216,6 +216,7 @@ export interface PlanLinePrimitiveLike {
   readonly pen?: string;
   readonly dash?: readonly number[];
   readonly color?: string;
+  readonly authoredInk?: boolean;
   readonly tone?: string;
   /** Optional routed-run connectivity group id (e.g. system id) so solid or dashed single-line runs break cleanly even in monochrome ink. */
   readonly runGroup?: string;
@@ -283,7 +284,8 @@ export function breakPlanLineCrossings<T extends PlanLinePrimitiveLike>(
     if (!p || p.kind !== "line" || !p.a || !p.b) continue;
     // Never break halftone/screened backgrounds, black background outlines, borders, or gridlines.
     if (p.tone === "halftone" || p.tone === "screened") continue;
-    if (p.runGroup === undefined && !p.color) continue;
+    // Choosing a colour for a drafting line must never cut a gap in it or in a crossing run.
+    if (p.runGroup === undefined && (!p.color || p.authoredInk)) continue;
     const len = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y);
     if (len < 0.4) continue;
     candidates.push({

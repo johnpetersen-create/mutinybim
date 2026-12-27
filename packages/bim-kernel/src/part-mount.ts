@@ -48,7 +48,7 @@ function mountAxis(mount: PartMount | undefined, axis: "x" | "y" | "z"): "x" | "
 export function mountedGeometry(prims: readonly ResolvedPrimitive[], mount: PartMount | undefined): ResolvedPrimitive[] {
   if (!mount) return [...prims];
   return prims.map((p): ResolvedPrimitive => {
-    const mat = p.material !== undefined ? { material: p.material } : {};
+    const mat = { ...(p.material !== undefined ? { material: p.material } : {}), ...(p.support ? { support: true as const } : {}) };
     switch (p.kind) {
       case "box":
         return { kind: "box", center: mountPoint(mount, p.center), size: mountExtent(mount, p.size), ...mat };

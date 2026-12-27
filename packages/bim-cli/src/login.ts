@@ -10,6 +10,20 @@ export function failure(kind: "usage" | "login" | "keychain" | "denied" | "respo
   return { kind, message };
 }
 
+/**
+ * For a request with slow local work after it, such as loading the model code
+ * or reading a drawing. That work stops Node from noticing how long the
+ * connection has been idle, so the next request could go out just as the
+ * server closes it, and fail. Closing it now makes the next request open its own.
+ */
+export const lastOnConnection = { connection: "close" } as const;
+
+class SignInRequestError extends Error {
+  constructor(readonly status: number) {
+    super(`Sign-in request failed (${status}). Check the server and sign in again.`);
+  }
+}
+
 export function serverOrigin(value: string) {
   const url = URL.parse(value);
   if (!url) return failure("usage", "Give a valid server origin.");
@@ -33,9 +47,9 @@ async function post(origin: string, path: string, body: URLSearchParams | string
     body,
     redirect: "error",
     signal: AbortSignal.timeout(15000),
-    headers: typeof body === "string" ? { "content-type": "application/json", ...headers } : {},
+    headers: { ...lastOnConnection, ...(typeof body === "string" ? { "content-type": "application/json", ...headers } : {}) },
   });
-  if (!response.ok) throw new Error(`Sign-in request failed (${response.status}). Check the server and sign in again.`);
+  if (!response.ok) throw new SignInRequestError(response.status);
   return response.status === 204 ? null : response.json();
 }
 
@@ -142,8 +156,8 @@ async function osKeychain(account: string, operation: "get" | "delete" | "set", 
   let result: string | null | undefined;
   child.once("message", reply => { result = z.string().nullable().safeParse(reply).data; });
   child.send({ account, operation, value });
-  const [code] = await once(child, "close");
-  return code === 0 ? result : undefined;
+  const closed: unknown[] = await once(child, "close");
+  return closed[0] === 0 ? result : undefined;
 }
 
 export async function credential(origin: string, action: string, scope: string, show: (url: string) => void, keychain = osKeychain) {

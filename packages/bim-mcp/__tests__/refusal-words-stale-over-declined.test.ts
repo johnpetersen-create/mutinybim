@@ -175,6 +175,21 @@ describe("refusal words: clashes options, and a stale apply that was declined", 
       expect((await models.head("demo"))!.elements["level-909"]).toBeUndefined();
     });
 
+    it.each([true, false])("a host that stops waiting because its request went stale answers stale_preview (model readable: %s)", async (readable) => {
+      let revoked = false;
+      const call = await connect(false, () => { if (revoked) throw new Error("No access."); });
+      const preview = await call("bim_run_script", { model_id: "demo", script: { source: SOURCE } });
+      const message = "Not applied: this preview can't be approved any more. Nothing changed.";
+      approval.mockImplementationOnce(async () => {
+        await peerEdit("level-909");
+        revoked = !readable;
+        return { approved: false, outdated: true, message };
+      });
+      const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+      if (readable) expect(applied).toMatchObject({ status: "stale_preview", code: "stale_base", conflicting_element_ids: ["level-909"], nothing_changed: true });
+      else expect(applied).toEqual({ status: "stale_preview", message, nothing_changed: true });
+    });
+
     it("keeps a revoked grant refusal without reading the model again or disclosing changes", async () => {
       const checkAccess = jest.fn();
       const call = await connect(false, checkAccess);

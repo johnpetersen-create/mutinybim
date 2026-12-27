@@ -127,13 +127,13 @@ describe("struct.prestressed_member on the calc point", () => {
     expect([val(out, "transfer_ok"), val(out, "service_ok"), val(out, "flexure_ok"), val(out, "shear_ok"), val(out, "deflection_ok"), val(out, "checks_failed"), val(out, "checks_warned")]).toEqual([true, true, true, true, true, 0, 1]);
   });
 
-  it("every value cites its basis; the steps cite ACI 318-19 clauses; it says it needs licensed review", () => {
+  it("every value cites its basis; the steps cite ACI 318-19 clauses; it says it is a design aid", () => {
     const out = run(DT);
     for (const v of out.values) expect([v.key, v.cite.length > 0]).toEqual([v.key, true]);
     expect(out.citations.some((c) => c.code === "ACI 318" && c.edition === "2019" && c.clause === "20.3.2.3.1")).toBe(true);
     expect(out.citations.some((c) => c.code === "PCI Design Handbook" && c.edition === "8th")).toBe(true);
     expect(out.steps.map((s) => s.label)).toEqual(["Section and loads", "Prestress", "Stresses at transfer", "Stresses at service", "Flexural strength", "Minimum flexural strength", "Shear at h/2", "Camber and deflection", "Checks"]);
-    expect(out.issues.some((i) => i.severity === "info" && i.message.includes("licensed structural engineer has not reviewed"))).toBe(true);
+    expect(out.issues.some((i) => i.severity === "info" && i.message.includes("A design aid, not a finding"))).toBe(true);
     const checks = direct(DT).checks.map((c) => [c.key, c.status, c.clause]);
     expect(checks).toContainEqual(["transfer_interior_tension", "pass", "24.5.3.2, Table 24.5.3.2"]);
     expect(checks).toContainEqual(["service_class", "pass", "24.5.2.1, Table 24.5.2.1"]);
@@ -212,7 +212,7 @@ describe("struct.prestressed_member as a live sheet block", () => {
     expect(v.flexure_ratio).toBeCloseTo((r.strength?.muKipFt ?? 0) / (r.strength?.phiMnKipFt ?? 1), 4);
     expect(v.passes).toBe(r.checks.some((c) => c.status === "fail") ? 0 : 1);
     expect(placed.spec.sections?.[0]?.rows.map((row) => row[0])).toContain("Strength: Mu ≤ phi Mn");
-    expect(placed.spec.citations.some((c) => c.note?.includes("licensed structural engineer"))).toBe(true);
+    expect(placed.spec.citations.some((c) => c.note?.includes("A design aid, not a finding"))).toBe(true);
   });
 
   it("a typed live_plf wins over the load path; a beam with a point load says the point load isn't in the check", () => {

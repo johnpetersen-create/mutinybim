@@ -205,6 +205,20 @@ describe("connector capacity across type changes and import", () => {
     expect(m.head.elements.wide).toBeUndefined();
   });
 
+  it("accepts 256 solids, refuses a 257th and keeps older connections at 64", () => {
+    const solids = (n: number) => ({ type: "set_part_type", partIds: ["p2"], typeId: "many", partType: {
+      ...PANEL.definition, geometry: Array.from({ length: n }, (_, i) => ({ kind: "box", center: [0, 0, i * 10 + 5], size: [10, 10, 10] })),
+    } });
+    const m = connectedPanel();
+    const edit = (n: number, extended: boolean) => withUpgradePolicy((feature) => extended || feature !== "parts:extended_geometry",
+      () => planCommit(m.head, [], request(m.head.revision, commandSchema.parse(solids(n))), NOW));
+    expect(edit(256, true).ok).toBe(true);
+    expect(commandSchema.safeParse(solids(257)).success).toBe(false);
+    expect(edit(64, false).ok).toBe(true);
+    const refused = edit(65, false);
+    expect(refused.ok ? "" : refused.error.message).toContain("64 simple solids");
+  });
+
   it("retains a dense pipe manifold on Revit import and reports overflow", () => {
     const converted = convertRevitType({ id: 1, family: "Manifold", category: "Pipe Accessories", typeName: "Test", parameters: [] }, {
       point: [0, 0, 0], connectors: Array.from({ length: 97 }, (_, i) => ({

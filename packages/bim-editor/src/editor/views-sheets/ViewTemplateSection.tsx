@@ -159,7 +159,10 @@ export function defaultLocksForView(view: ViewElement, resolvedProps: ViewProps)
   if (isPlan) {
     out.push('view_range', 'annotations')
   }
-  if (viewHasGroupSettings(resolvedProps, 'pack_props')) {
+  // A new building plan starts with both footprints on. Nobody chose that, so it alone doesn't lock every add-on setting.
+  const { componentFootprints, ...asked } = resolvedProps
+  const untouched = componentFootprints?.furniture === true && componentFootprints.casework === true
+  if (viewHasGroupSettings(untouched ? asked : resolvedProps, 'pack_props')) {
     out.push('pack_props')
   }
   return out
@@ -278,7 +281,6 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
 }
 
 function viewTypeLabel(viewType: ViewType): string {
-  if (viewType === 'profile') return 'Profile'
   return VIEW_TYPE_LABEL[viewType]
 }
 
@@ -1094,7 +1096,7 @@ function ManageViewTemplatesDialog({
                 value={draftProps.browserGroup ?? ''}
                 disabled={!canEdit}
                 maxLength={80}
-                placeholder="Optional folder label (e.g. Mechanical)"
+                placeholder="e.g. Mechanical / Supply"
                 onChange={(e) => {
                   const val = e.target.value
                   patchDraft({ browserGroup: val.trim() ? val : null })

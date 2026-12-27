@@ -26,6 +26,8 @@ import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
 import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
 import { textBlockFor, type TextBlock } from "../annotation/text-note";
+import { evaluateChart } from "../charts/evaluate";
+import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { documentIndex } from "../commands/views";
 import { disciplineCovers } from "../disciplines/registry";
 import type { DrawingItem } from "../documents";
@@ -41,6 +43,7 @@ import { renderKeynotesBlockPrimitives } from "./keynote-block";
 import { renderLegendBlockPrimitives } from "./legend-block";
 import type { Primitive } from "./sheet";
 import { buildSheetSceneFor, buildViewScene, frameForViewport, modelToPaper, sheetViewports, visiblePlanParts, type ViewFrame } from "./views";
+import { storedField, storedFields } from "../stored-record";
 
 export interface SheetPaperRect {
   readonly min: Vec2;
@@ -921,9 +924,8 @@ export function diffSheetScenes(beforeModel: ModelState, afterModel: ModelState,
 function elementDiscipline(el: BimElement): string | null {
   const part = (el as { partition?: { discipline?: string } }).partition ?? DEFAULT_PARTITION;
   if (typeof part.discipline === "string" && part.discipline.trim()) return part.discipline.trim();
-  const rec = el as unknown as Record<string, unknown>;
-  if (typeof rec.discipline === "string" && rec.discipline.trim()) return rec.discipline.trim();
-  return null;
+  const own = storedField(el, "discipline");
+  return typeof own === "string" && own.trim() ? own.trim() : null;
 }
 
 function elementLevelName(model: ModelState, el: BimElement): string | null {
@@ -978,7 +980,7 @@ function expandLinkedIds(
   for (const id of directChangedIds) {
     for (const el of [beforeModel.elements[id], afterModel.elements[id]]) {
       if (!isLive(el)) continue;
-      const rec = el as unknown as Record<string, unknown>;
+      const rec = storedFields(el);
       if (el.kind === "part_type" && typeof rec.typeId === "string") {
         changedPartTypeIds.add(rec.typeId);
       }
@@ -990,7 +992,7 @@ function expandLinkedIds(
     for (const model of [beforeModel, afterModel]) {
       for (const el of elementsOfKind(model.elements, "part")) {
         if (!isLive(el)) continue;
-        const typeId = (el as unknown as { typeId?: string }).typeId;
+        const typeId = el.typeId;
         if (typeId && changedPartTypeIds.has(typeId) && !expanded.has(el.id)) {
           expanded.add(el.id);
           linkSourceById.set(el.id, typeId);
@@ -1091,6 +1093,24 @@ function scheduleViewportDiff(
   }
 }
 
+/** Whether one chart, as it is defined now, draws differently on the two models. */
+function chartViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement, box: SheetPaperRect): boolean {
+  const size = { x: box.max.x - box.min.x, y: box.max.y - box.min.y };
+  const drawn = (model: ModelState) => chartViewPrimitives(model, view, box.min, size);
+  return diffPrimitiveLists(drawn(beforeModel), drawn(afterModel)).changed;
+}
+
+/** Which of `ids` a chart reads, before or after. */
+function chartChangedIds(beforeModel: ModelState, afterModel: ModelState, view: ViewElement, ids: readonly string[]): readonly string[] {
+  const def = view.props?.chart;
+  if (!def) return [];
+  const reaches = [beforeModel, afterModel].map((model) => ({ model, reads: chartReadsChange(evaluateChart(model, def).reads) }));
+  return ids.filter((id) => reaches.some(({ model, reads }) => {
+    const el = model.elements[id];
+    return el !== undefined && reads(id, el);
+  }));
+}
+
 /** Checks computed diagram viewports (one-line, risers, schematics, lighting controls) via `buildViewScene`. */
 function computedViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement): boolean {
   const props = view.props as { diagram?: unknown } | undefined;
@@ -1110,7 +1130,7 @@ function dynamicBlockDiff(
   afterModel: ModelState,
   item: DrawingItem,
 ): { readonly changed: boolean; readonly box: SheetPaperRect | null } {
-  const block = (item as unknown as { block?: { kind?: string; table?: unknown } }).block;
+  const block = (item as { block?: { kind?: string; table?: unknown } }).block;
   if (!block || (block.kind !== "legend" && block.kind !== "keynotes")) return { changed: false, box: null };
   try {
     const render = (model: ModelState): readonly Primitive[] =>
@@ -1141,7 +1161,7 @@ export interface FindImpactedSheetsOptions {
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
 function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number | null } {
-  const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
+  const legacy = sheet as { name?: string; discipline?: string; sortOrder?: number };
   const discipline =
     (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
     (typeof legacy.discipline === "string" && legacy.discipline.trim()) ||
@@ -1180,7 +1200,7 @@ export function findImpactedSheets(
   for (const id of expandedIds) {
     if (!statusById.has(id)) {
       const el = afterModel.elements[id] ?? beforeModel.elements[id];
-      const rec = el as unknown as { mark?: string; name?: string; number?: string } | undefined;
+      const rec = el as { mark?: string; name?: string; number?: string } | undefined;
       const label = rec?.mark || rec?.number || rec?.name || id;
       statusById.set(id, { status: "modified", label });
     }
@@ -1204,6 +1224,8 @@ export function findImpactedSheets(
   const impacted: (ImpactedSheet & { readonly sortOrder: number | null })[] = [];
   const matchedSheetIds = new Set<string>();
   const matchedDirectIds = new Set<string>();
+  /** Sheets with a chart figure, whose kind can read any record and doesn't say which: a match elsewhere rules nothing out. */
+  const figureSheetIds = new Set<string>();
 
   for (const sheetId of sheetIds) {
     const afterSheet =
@@ -1246,6 +1268,7 @@ export function findImpactedSheets(
     for (const idx of [beforeIdx, afterIdx]) {
       const ownItems = [...(idx.itemsByOwner.get(sheetId) ?? []), ...(idx.markupsBySheet.get(sheetId) ?? [])];
       for (const item of ownItems) {
+        if (item.shape === "figure" && item.figure?.kind === "chart") figureSheetIds.add(sheetId);
         if (changedSet.has(item.id)) {
           const info = statusById.get(item.id);
           if (info) {
@@ -1280,7 +1303,7 @@ export function findImpactedSheets(
           const bd = dynamicBlockDiff(beforeModel, afterModel, item);
           if (bd.changed) {
             recordHit(item.id);
-            const blockKind = (item as unknown as { block?: { kind?: string } }).block?.kind ?? "block";
+            const blockKind = (item as { block?: { kind?: string } }).block?.kind ?? "block";
             addReason(`Dynamic ${blockKind} block updated`);
             if (bd.box) {
               highlights.push({
@@ -1344,6 +1367,18 @@ export function findImpactedSheets(
               viewportId: viewport.id,
             });
           }
+        }
+        continue;
+      }
+
+      if (view.viewType === "chart") {
+        if (beforeSheet && afterSheet && chartViewportDiff(beforeModel, afterModel, view, vpBox)) {
+          recordHit(view.id);
+          // Only what this chart reads: any other change may still show on a sheet not looked at yet.
+          const read = chartChangedIds(beforeModel, afterModel, view, baseChangedIds);
+          for (const id of read) matchedDirectIds.add(id);
+          addReason(`Chart "${view.name}" updated`);
+          highlights.push({ elementId: read[0] ?? view.id, status: "modified", label: view.name, min: vpBox.min, max: vpBox.max, viewportId: viewport.id });
         }
         continue;
       }
@@ -1414,8 +1449,9 @@ export function findImpactedSheets(
   // sheets so NO visual sheet change can ever be missed.
   const hasUnmappedChanges = baseChangedIds.some((id) => !matchedDirectIds.has(id));
   const shouldRunSceneFallback = options?.verifyWithSceneDiff ?? (settingsChanged || connectionsChanged || hasUnmappedChanges);
-  if (shouldRunSceneFallback) {
-    for (const sheetId of sheetIds) {
+  const figuresToCheck = options?.verifyWithSceneDiff === false ? new Set<string>() : figureSheetIds;
+  if (shouldRunSceneFallback || figuresToCheck.size > 0) {
+    for (const sheetId of shouldRunSceneFallback ? sheetIds : figuresToCheck) {
       if (matchedSheetIds.has(sheetId)) continue;
       const afterSheet =
         isLive(afterModel.elements[sheetId]) && afterModel.elements[sheetId]?.kind === "sheet"

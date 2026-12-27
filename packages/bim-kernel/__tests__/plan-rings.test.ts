@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { areaPlacementMatchesOutline, measuredPlanRings, measuredValue, planRings, segmentInsidePlanRings, type BimElement } from "../src";
+import { areaPlacementMatchesOutline, inspectPlanRings, measuredPlanRings, measuredValue, planRings, segmentInsidePlanRings, type BimElement } from "../src";
 
 const sq = (x0: number, y0: number, s: number) => [{ x: x0, y: y0 }, { x: x0 + s, y: y0 }, { x: x0 + s, y: y0 + s }, { x: x0, y: y0 + s }];
 const el = (record: Record<string, unknown>) => record as unknown as BimElement;
@@ -28,6 +28,18 @@ describe("planRings", () => {
       expect(measuredValue({ s }, "s", "qto.area")).toBeNull();
       expect(measuredValue({ s }, "s", "qto.volume")).toBeNull();
       expect(measuredValue({ s }, "s", "qto.count")).toBe(1);
+    }
+  });
+
+  it("preserves readable neighbors only for inspection and never reports a partial takeoff", () => {
+    const outline = sq(0, 0, 1000);
+    const opening = sq(200, 200, 100);
+    for (const malformed of [null, [{ x: Infinity, y: 0 }, ...opening], new Array(3)]) {
+      const slab = el({ id: "s", kind: "slab", outline, placement: { kind: "area", outline, holes: [malformed, opening] } });
+      expect(inspectPlanRings(slab)).toMatchObject({ outline, holes: [opening], problem: expect.stringContaining("hole 1") });
+      expect(planRings(slab)).toBeNull();
+      expect(measuredValue({ s: slab }, "s", "qto.area")).toBeNull();
+      expect(measuredValue({ s: slab }, "s", "qto.volume")).toBeNull();
     }
   });
 

@@ -26,7 +26,7 @@ function sectionalBody(el: BimElement, ctx: KindSolidContext): readonly ClassSol
   for (let index = 0; index < sectionCount; index += 1) {
     const low = h.lo + index * panelHeight + PANEL_GAP_MM / 2;
     const high = h.lo + (index + 1) * panelHeight - PANEL_GAP_MM / 2;
-    if (high > low) panels.push(box(h, h.a, h.b, -wallHalf, wallHalf, low, high));
+    if (high > low) panels.push(box(h, h.a, h.b, -wallHalf, wallHalf, low, high, "closure"));
   }
   const headroom = positive(elementTypeValue(ctx.elements, el, "architecture.keep_out_headroom_mm"), 450);
   const trackTop = h.hi + Math.max(0, headroom - 270);

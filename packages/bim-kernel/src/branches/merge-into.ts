@@ -1,11 +1,12 @@
 import type { Changeset } from "../changeset";
-import type { BimElement, ElementId, ModelSettings, ModelState } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
 import { resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
 import { mergeTargetLocks } from "./merge-locks";
-import { mergeElementName, requiredMergeIds, resolvedJointConflicts } from "./merge-refs";
+import { danglingReferenceConflicts, mergeElementName, requiredMergeIds, resolvedJointConflicts } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
-import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
+import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeIntoResolutionInput, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
 import type { Connection } from "../types";
+import type { BranchRef } from "./types";
 
 /**
  * Branch-to-branch merges (#1339): one hosted branch's changes land on
@@ -32,14 +33,18 @@ export interface MergeIntoRecord {
   readonly sourceModelId: string;
   readonly sourceRevision: number;
   readonly targetRevision: number;
+  readonly sourceFork?: Pick<BranchRef, "baseRevision" | "parentBranchId">;
 }
 
 /** The merge record a landing changeset carries, or null when it isn't a branch-to-branch landing. */
 export function mergeIntoRecordOf(cs: Changeset): MergeIntoRecord | null {
-  const cmd = cs.command as { readonly type?: unknown; readonly branchModelId?: unknown; readonly sourceRevision?: unknown };
+  const cmd = cs.command;
   if (cmd.type !== "merge_branch_part" || typeof cmd.branchModelId !== "string") return null;
   if (typeof cmd.sourceRevision !== "number" || !Number.isInteger(cmd.sourceRevision) || cmd.sourceRevision < 0) return null;
-  return { sourceModelId: cmd.branchModelId, sourceRevision: cmd.sourceRevision, targetRevision: Number(cs.revision) };
+  return {
+    sourceModelId: cmd.branchModelId, sourceRevision: cmd.sourceRevision, targetRevision: Number(cs.revision),
+    ...(cmd.sourceFork ? { sourceFork: cmd.sourceFork } : {}),
+  };
 }
 
 /** The newest merge from `sourceModelId` recorded in `targetChanges` (any order), or null. */
@@ -65,11 +70,18 @@ export interface MergeIntoBase {
 /**
  * The base of a merge from source into target. `ancestorRevision` is their
  * common ancestor's revision (the same revision names the same state on both
- * lines). A recorded merge older than that ancestor (the source was rebased
- * since) no longer names a state on the source's line, so the fork is used.
+ * lines). A rebase can shorten the source or reuse a revision on a new
+ * line. When planning against a live source, only trust a recorded head
+ * on that same fork. Older receipts without a pin get a full comparison.
  */
-export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | null): MergeIntoBase {
-  if (last && last.targetRevision > ancestorRevision && last.sourceRevision >= ancestorRevision) {
+export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | null, source?: {
+  readonly head: number;
+  readonly fork: Pick<BranchRef, "baseRevision" | "parentBranchId">;
+}): MergeIntoBase {
+  const sameLine = !source || (last?.sourceFork && last.sourceRevision <= source.head
+    && last.sourceFork.baseRevision === source.fork.baseRevision
+    && last.sourceFork.parentBranchId === source.fork.parentBranchId);
+  if (last && sameLine && last.targetRevision > ancestorRevision && last.sourceRevision >= ancestorRevision) {
     return { kind: "last_merge", sourceRevision: last.sourceRevision, targetFrom: last.targetRevision };
   }
   return { kind: "fork", sourceRevision: ancestorRevision, targetFrom: ancestorRevision };
@@ -86,6 +98,10 @@ export interface BranchMergeIntoInput {
   readonly changedOnSource: readonly ElementId[];
   /** Ids the target changed since the base (or since the last merge). */
   readonly changedOnTarget: readonly ElementId[];
+  /** A prior merge exists but its source line is no longer known. Do not restore reverted target work silently. */
+  readonly reviewReverts?: boolean;
+  /** Settings that differed from the fork at least once on the target. */
+  readonly targetSettingsTouched?: ReadonlySet<string>;
   readonly connections?: { readonly source: ConnectionChanges; readonly target: ConnectionChanges };
   /** The target's schedules, viewports and tables, so a new source document can't duplicate one. */
   readonly targetDocuments?: Iterable<BimElement>;
@@ -93,8 +109,10 @@ export interface BranchMergeIntoInput {
    * `ours` = target, `theirs` = source, `custom` = `value`. Each settles a conflict on its element (or field). `ours` on
    * the whole element also applies to an element without a conflict (created, changed, auto-merged or removed by the
    * source): it keeps the target's copy and leaves that element's incoming change, and its connections, out.
+   * A grouped `{ choose: "ours", elementIds }` entry expands into whole-element `"ours"` choices and refuses the plan
+   * if any listed target is not applied or still has a residual connection change.
    */
-  readonly resolutions?: readonly MergeResolution[];
+  readonly resolutions?: readonly MergeIntoResolutionInput[];
   readonly settings?: { readonly base: ModelSettings; readonly target: ModelSettings; readonly source: ModelSettings };
   /**
    * The target's model now. The landing is refused when it changes an element a lock there holds (pinned or locked
@@ -111,6 +129,59 @@ export interface BranchMergeIntoInput {
 
 /** Conflict words' names when a caller gives none. */
 const UNNAMED_SIDES: MergeSideNames = { receiving: "the target branch", incoming: "the source branch" };
+
+/** Result of expanding branch-to-branch resolution entries (including an optional grouped `{ choose: "ours", elementIds }` entry). */
+export interface ExpandedMergeIntoResolutions {
+  /** Individual element/field resolutions in the order supplied, with grouped target ids expanded into whole-element `"ours"` entries. */
+  readonly resolutions: readonly MergeResolution[];
+  /** Deduplicated element ids from the grouped `{ choose: "ours", elementIds }` entry (empty when none was supplied). */
+  readonly groupedKeepIds: ReadonlySet<ElementId>;
+}
+
+/**
+ * Expands branch-to-branch resolution entries (single-element choices plus an optional
+ * `{ choose: "ours", elementIds }` group) into flat kernel `MergeResolution`s and the set
+ * of grouped target ids that must be kept intact.
+ */
+export function expandMergeIntoResolutions(entries?: readonly MergeIntoResolutionInput[]): ExpandedMergeIntoResolutions {
+  if (!entries || entries.length === 0) return { resolutions: [], groupedKeepIds: new Set() };
+  const resolutions: MergeResolution[] = [];
+  const groupedKeepIds = new Set<ElementId>();
+  for (const entry of entries) {
+    if ("elementIds" in entry) {
+      for (const rawId of entry.elementIds) {
+        const elementId = asElementId(rawId);
+        groupedKeepIds.add(elementId);
+        resolutions.push({ elementId, choose: "ours" });
+      }
+    } else {
+      resolutions.push({ ...entry, elementId: asElementId(entry.elementId) });
+    }
+  }
+  return { resolutions, groupedKeepIds };
+}
+
+/**
+ * Validates the grouped-target-keep invariant on a planned branch-to-branch merge:
+ * every grouped target id must have `outcome === "applied"`, and no residual
+ * `addConnections` or `removeConnections` may touch a kept grouped id.
+ * Returns a plain-English refusal message when violated, or `null` when satisfied.
+ */
+export function groupedKeepRefusal(
+  plan: Pick<BranchMergeIntoPlan, "resolutions" | "addConnections" | "removeConnections">,
+  groupedKeepIds: ReadonlySet<ElementId>,
+): string | null {
+  if (groupedKeepIds.size === 0) return null;
+  const missed = plan.resolutions.find((r) => groupedKeepIds.has(r.elementId) && r.outcome !== "applied");
+  if (missed) return `Could not keep "${missed.elementId}". ${missed.words}`;
+  // An element conflict can be settled while a separate connection still changes.
+  for (const c of [...plan.addConnections, ...plan.removeConnections]) {
+    if (groupedKeepIds.has(c.a.elementId) || groupedKeepIds.has(c.b.elementId)) {
+      return `Keeping the listed targets would still change the connection between "${c.a.elementId}" and "${c.b.elementId}". Nothing was changed.`;
+    }
+  }
+  return null;
+}
 
 /** What a merge from source into target would land, and what stops it. */
 export interface BranchMergeIntoPlan {
@@ -129,6 +200,8 @@ export interface BranchMergeIntoPlan {
   readonly conflicts: readonly MergeConflict[];
   /** What became of each supplied resolution, in the order given (empty when none were supplied). */
   readonly resolutions: readonly MergeResolutionOutcome[];
+  /** Present when a grouped `{ choose: "ours", elementIds }` entry could not keep every listed target intact. */
+  readonly groupedKeepRefusal?: string;
 }
 
 function isLive(el: BimElement | null): el is BimElement {
@@ -160,11 +233,11 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     if (!onTarget.has(id) && !sameMergeContent(input.target(id), input.base(id))) onTarget.add(id);
   }
   const connections = input.connections ? { branch: input.connections.source, main: input.connections.target } : undefined;
-  const resolutions = input.resolutions ?? [];
+  const { resolutions, groupedKeepIds } = expandMergeIntoResolutions(input.resolutions);
   // Read twice when resolutions settle duplicates: never a one-shot iterator.
   const documents = input.targetDocuments && resolutions.length > 0 && !Array.isArray(input.targetDocuments) ? [...input.targetDocuments] : input.targetDocuments;
   const sides = input.sides ?? UNNAMED_SIDES;
-  const initial = threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, documents, sides);
+  const initial = threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, documents, sides, input.reviewReverts);
   const resolved = resolutions.length > 0
     ? resolveMergeConflicts(initial, { base: input.base, main: input.target, branch: input.source, changedOnMain: onTarget, resolutions, sides, ...(documents ? { mainElements: documents } : {}) })
     : initial;
@@ -212,6 +285,16 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
         });
       }
     }
+    // A target record kept by "ours" can still need a host the source
+    // moved it off or deleted with it. The original plan checked the
+    // incoming record. A blocked move also retains its target copy, so
+    // check those records alongside the explicit keeps.
+    const removals = writes.filter(w => !isLive(w.record));
+    if (removals.length) {
+      const refs = danglingReferenceConflicts({ base: input.base, ours: input.target, changedOnOurs: [...kept, ...stranded], writes: removals, sides });
+      conflicts.push(...refs.conflicts);
+      for (const id of refs.blocked) stranded.add(id);
+    }
     if (stranded.size > 0) {
       writes = writes.filter((w) => !stranded.has(w.elementId));
       autoMerged = autoMerged.filter((id) => !stranded.has(id));
@@ -228,10 +311,11 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
   }
 
   // Settings: `ours` on the whole of them keeps the target's when they don't conflict.
-  const settingsInitial = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, [], sides) : null;
+  const reviewRestoredKeys = input.reviewReverts ? input.targetSettingsTouched : undefined;
+  const settingsInitial = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, [], sides, reviewRestoredKeys) : null;
   const keepSettings = settingsInitial !== null && settingsInitial.conflict === null && settingsInitial.nextSettings !== null &&
     resolutions.some((r) => r.elementId === MODEL_SETTINGS_MERGE_ID && r.choose === "ours" && r.field === undefined);
-  const settings = input.settings && !keepSettings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides) : null;
+  const settings = input.settings && !keepSettings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides, reviewRestoredKeys) : null;
 
   // Locks on the target refuse the landing: say so now, never at apply.
   if (input.targetModel) {
@@ -263,6 +347,8 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     } else if (!isLive(before)) creates.push(w.elementId);
     else edits.push(w.elementId);
   }
+  const outcomes = resolutionOutcomes(resolutions, { conflicted, open: new Map(resolved.conflicts.map((c) => [c.elementId, c] as const)), changed, kept, settingsInitial, keepSettings });
+  const keepRefusal = groupedKeepRefusal({ resolutions: outcomes, addConnections, removeConnections }, groupedKeepIds);
   return {
     writes,
     addConnections,
@@ -273,7 +359,8 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     deletes,
     autoMergedIds: [...autoMerged, ...(settings && settings.autoMergedKeys.length > 0 ? [MODEL_SETTINGS_MERGE_ID] : [])],
     conflicts: identifyMergeConflicts([...conflicts, ...(settings?.conflict ? [settings.conflict] : [])].map(boundedConflict), (id) => input.source(id) ?? input.target(id) ?? input.base(id)),
-    resolutions: resolutionOutcomes(resolutions, { conflicted, open: new Map(resolved.conflicts.map((c) => [c.elementId, c] as const)), changed, kept, settingsInitial, keepSettings }),
+    resolutions: outcomes,
+    ...(keepRefusal ? { groupedKeepRefusal: keepRefusal } : {}),
   };
 }
 

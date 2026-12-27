@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { writeFileSync } from "node:fs";
 import { setPriority } from "node:os";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { ensureFirstPartyAddOns } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { buildCategoryRegistry, builtinCategoryRegistry, builtinRegistry, elementsFromRows, meshFileBodies, type BimElement, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ObjectClass, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
@@ -95,7 +94,6 @@ try {
 }
 
 ensureFirstPartyAddOns();
-ensureBimChartKinds();
 await installLocalOptInAddOns();
 
 let job: Extract<ViewRenderInput, { job: unknown }>["job"] | undefined;
@@ -190,7 +188,7 @@ process.on("message", (message: ViewRenderInput) => {
     for (const el of message.linkedElements) linked[message.source]?.push(el);
   } else if ("meshFile" in message) {
     // One it can't read is drawn as any other that isn't loaded: the part says so.
-    const why = meshFileBodies.add(message.digest, message.meshFile);
+    const why = job ? meshFileBodies.add(job.model.modelId, message.digest, message.meshFile) : "no drawing was asked for";
     if (why) console.error(`[bim-mcp] the view renderer can't read mesh file ${message.digest}: ${why}`);
   } else if ("picture" in message) {
     const waiting = pictures.get(message.picture);

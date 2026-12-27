@@ -98,7 +98,14 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     // authored R-5.71, so the layers alone are the construction (no residual).
     expect(constructions["Const_LayerSet_architecture.roof_standing_seam_r30"]).toBeDefined();
     expect(constructions["Const_NoMass_R5_71"]).toBeUndefined();
-    expect(constructions["Const_NoMass_R5_38"]).toBeDefined();
+    // The east roof type now supplies the 203 mm deck. Keep its concrete
+    // thermal mass and add the residual insulation to reach the authored R.
+    const eastRoof = constructions["Const_Composite_architecture.concrete_slab_t203_R5_38"];
+    expect(eastRoof).toMatchObject({ outside_layer: "architecture.concrete_slab_t203", layer_2: "Mat_NoMass_Insul_R5_261" });
+    // R = 5.38 - 0.203 m / (1.7 W/m·K), rounded to three decimal places.
+    expect(doc["Material:NoMass"]?.["Mat_NoMass_Insul_R5_261"]?.thermal_resistance).toBeCloseTo(5.261, 3);
+    expect(doc.Material?.["architecture.concrete_slab_t203"]?.thickness).toBeCloseTo(0.203, 6);
+    expect(constructions["Const_NoMass_R5_38"]).toBeUndefined();
     // The terrazzo ground slab declares architecture.floor_terrazzo_on_concrete: its layers plus the authored R-1.76 residual.
     expect(constructions["Const_LayerSet_architecture.floor_terrazzo_on_concrete_R1_76"]).toBeDefined();
     expect(constructions["Const_Window_U1_98_S0_34"]).toBeDefined();
@@ -115,6 +122,21 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(report.simulationBasis.epJsonDigest).toBe(compiled.digest);
     expect(report.simulationBasis.epJsonShortDigest).toHaveLength(12);
     expect(report.simulationBasis.climateZone).toBe("4A");
+  });
+
+  it("uses the roof instance thickness before its type and after detaching the type", () => {
+    const roof = model.elements["roof-east-flat"];
+    if (!roof) throw new Error("Missing east roof");
+    expect(roof.kind).toBe("architecture.roof");
+    for (const [thicknessMm, detached] of [[250, false], [203, true]] as const) {
+      const edited = { ...roof, thicknessMm };
+      if (detached) Reflect.deleteProperty(edited, "typeId");
+      const next = { ...model, elements: { ...model.elements, [roof.id]: edited } };
+      const doc = compileModelToEpJson(next).epJson as Record<string, Record<string, Record<string, unknown>>>;
+      const material = `architecture.concrete_slab_t${thicknessMm}`;
+      expect(doc.Construction?.[`Const_Composite_${material}_R5_38`]?.outside_layer).toBe(material);
+      expect(doc.Material?.[material]?.thickness).toBeCloseTo(thicknessMm / 1000, 6);
+    }
   });
 
   it("evaluates Climate Zone 4A prescriptive compliance, orientation WWR, and authored assembly rows accurately", () => {
@@ -269,7 +291,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(resolveBlockTableScheduleView(model, "ventilation")?.viewId).toBe("view-sched-space-thermal");
   });
 
-  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one heat-balance engine", async () => {
+  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one quick estimate", async () => {
     const solver = new AnalyticalDesignDaySolver();
     const solved = await solver.solve({ model });
     expect(solved.status).toBe("succeeded");
@@ -355,7 +377,21 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.text).toContain("REVIEW");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
+    expect(asmBlock.text).toMatch(/^104 .*\| 06:00–21:00 \(20–100%\) \[Unit\] \|/m);
+    expect(asmBlock.text).toMatch(/^218 .*\| All day \[Room\] \|/m);
+    expect(asmBlock.text).toMatch(/^101 .*\| All day \[None\] \|/m);
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);
+
+    // Every Showcase use is a built-in one, so there is nothing to say about matching.
+    expect(asmBlock.text).not.toMatch(/another library|not recognized/);
+    const withUse = (id: string, name: string) => {
+      const space = model.elements[id];
+      if (space?.kind !== "space") throw new Error(`no space ${id}`);
+      return { [id]: { ...space, use: { libraryId: "example-code-table", useId: "example.use", name } } };
+    };
+    const own = renderLoadAssumptionsTable({ ...model, elements: { ...model.elements, ...withUse("sp-103", "Office spaces"), ...withUse("sp-104", "Maker space"), ...withUse("sp-105", "Maker space") } }, { kind: "model" }).text;
+    expect(own).toContain('Uses from another library take the defaults of a built-in use: "Office spaces" as "Office space" (103).');
+    expect(own).toContain(`Use not recognized: The use "Maker space" doesn't match a built-in use. (104, 105) General defaults stand in`);
 
     const calcRes = builtinCalcRegistry().run({ calc: "mech.building_envelope_summary", inputs: {}, model });
     expect(calcRes.ok).toBe(true);

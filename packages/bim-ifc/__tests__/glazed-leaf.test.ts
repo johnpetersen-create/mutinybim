@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { activeClassRegistry, classSolidsOf, landImport, withUpgradePolicy } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classSolidsOf, landImport, MATERIAL_GLAZING_ID_KEY, withUpgradePolicy, type ClassSolidPart } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { importIfc, type StepFile } from "../src";
 import { exported, num, ofType, ref, refs, text } from "./a13a-ifc-support";
@@ -117,7 +117,8 @@ it("keeps divided glazing and its opaque bars on one hosted swing door through n
   const { file, text: output } = exported(m.head);
   expect(ofType(file, "IFCRELFILLSELEMENT")).toHaveLength(1);
   // The clear opening is 780 × 1870 mm. The 30 mm bars meet at 273 × 748 mm.
-  const body = doorBody(file, "SINGLE_SWING_RIGHT");
+  // Opening to the wall's right, the door is turned to face that way, so its right hinge is on the file's left.
+  const body = doorBody(file, "SINGLE_SWING_LEFT");
   expect(body).toHaveLength(7 + 3 + 4); // frame and rails, bars, panes
   expect(body).toEqual(expect.arrayContaining([
     [30, 45, 1870, 0], [258, 45, 30, 0], [492, 45, 30, 0],
@@ -162,6 +163,82 @@ it.each(["SINGLE_SWING_RIGHT", "   "])("exports inherited glazing with operation
   }
 });
 
+it("exports a storefront's double door as two framed panes, and a solid pair as one box", () => {
+  const m = twoLevels("storefront-pair");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 127, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    values: { "architecture.wall_function": "CURTAIN", "material.id": "architecture.curtain_wall_glass" } });
+  const door = (values: Record<string, unknown>) => {
+    m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", s: 3000, side: 1,
+      size: { widthMm: 1800, heightMm: 2100 }, values: { "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING", ...values } });
+    return exported(m.head).file;
+  };
+  const before = m.head;
+  const transparencies = doorBody(door({}), "DOUBLE_DOOR_SINGLE_SWING").map(([, , , t]) => t);
+  expect(transparencies.filter((t) => t === 0.72)).toHaveLength(2);
+  expect(transparencies.filter((t) => t === 0)).toHaveLength(3 + 2 * 4);
+  m.head = before;
+  expect(ofType(door({ [KEY]: false }), "IFCSTYLEDITEM")).toHaveLength(0);
+});
+
+describe("a door drawn with glass, whatever its operation", () => {
+  const hosted = (operation: string, storefront: boolean, values: Record<string, unknown> = {}) => {
+    const m = twoLevels("drawn-glass");
+    // A slanted wall, so each part must also be turned back into the door's own axes.
+    m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 127, heightMm: 3000 },
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4800, y: 3600 } },
+      ...(storefront ? { values: { "architecture.wall_function": "CURTAIN", "material.id": "architecture.curtain_wall_glass" } } : {}) });
+    m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", s: 1900, side: 1,
+      size: { widthMm: 1000, heightMm: 2100 }, values: { "architecture.door_operation": operation, ...values } });
+    const { elements } = m.head;
+    const parts = classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry())!;
+    return { parts, ...exported(m.head) };
+  };
+  const heights = (parts: readonly ClassSolidPart[]) =>
+    parts.map(({ shape, look }) => [shape.form === "prism" ? Math.round(shape.z1 - shape.z0) : null, look === "glazing" ? 0.72 : 0]);
+
+  // [operation, parts drawn in a storefront, panes among them]
+  it.each([
+    ["SWING_FIXED_LEFT", 11, 2], ["SWING_FIXED_RIGHT", 11, 2],
+    ["SLIDING_TO_LEFT", 13, 2], ["DOUBLE_DOOR_SLIDING", 13, 2],
+    ["REVOLVING", 6, 2], ["ROLLINGUP", 11, 1], ["USERDEFINED", 8, 1],
+  ] as const)("exports a storefront's %s door as the parts drawn and reads the file back the same", (operation, count, panes) => {
+    const { parts, file, text: output } = hosted(operation, true);
+    expect([parts.length, parts.filter((p) => p.look === "glazing").length]).toEqual([count, panes]);
+    const body = doorBody(file, operation);
+    expect(body.map(([, , height, clear]) => [Math.round(height ?? NaN), clear])).toEqual(heights(parts));
+    const back = convert(output);
+    expect(back.door.values?.["architecture.door_operation"]).toBe(operation);
+    expect(heights(back.parts)).toEqual(heights(parts));
+    // The storefront is what glazes this leaf, so the file must not turn it into the door's own setting.
+    expect(back.door.values?.[KEY]).toBeUndefined();
+  });
+
+  it("keeps the glass beside a solid leaf in an ordinary wall, and doesn't read the leaf back as glazed", () => {
+    const { parts, file, text: output } = hosted("SWING_FIXED_LEFT", false);
+    expect(doorBody(file, "SWING_FIXED_LEFT").filter(([, , , clear]) => clear === 0.72)).toHaveLength(1);
+    const back = convert(output);
+    expect(back.door.values?.[KEY]).toBeUndefined();
+    expect(heights(back.parts)).toEqual(heights(parts));
+  });
+});
+
+it("sends a door type's bottom rail height out in the body and as a property, and reads it back", () => {
+  const RAIL = "architecture.door_bottom_rail_mm";
+  const m = twoLevels("bottom-rail");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_element_type", typeId: "type", name: "Tall rail", forKinds: ["opening"], values: { [KEY]: true, [RAIL]: 255, "architecture.door_operation": "SINGLE_SWING_LEFT" } });
+  m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", typeId: "type", s: 1900, side: 1, size: { widthMm: 1000, heightMm: 2100 } });
+  const { file, text: output } = exported(m.head);
+  // The 780 mm clear width: the bottom rail, the 60 mm top rail, and the pane between them.
+  expect(doorBody(file, "SINGLE_SWING_LEFT").filter(([width]) => width === 780)).toEqual([[780, 45, 255, 0], [780, 45, 60, 0], [780, 6, 1735, 0.72]]);
+  expect(output).toMatch(/'BottomRailHeight',\$,IFC\w+\(255\.?\)/);
+  const again = convert(output);
+  const { elements } = m.head;
+  expect(again.parts).toEqual(classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry()));
+});
+
 it("leaves other operations to their own geometry", () => {
   const input = source(0.72).replace(".SINGLE_SWING_LEFT.", ".DOUBLE_DOOR_SINGLE_SWING.");
   expect(convert(input).door.values?.[KEY]).toBeUndefined();
@@ -171,4 +248,29 @@ it.each(["covered", "sidelight", "detached", "duplicate", "unrelated", "override
   const { door, parts } = convert(source(0.72, variant));
   expect(door.values?.[KEY]).toBe(variant === "override" ? false : undefined);
   expect(parts.some((p) => p.look === "glazing")).toBe(false);
+});
+
+it("a door's glass goes out in the colour and transparency of the material it names, its frame unchanged", () => {
+  const m = twoLevels("glass-material");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", s: 1900, side: 1,
+    size: { widthMm: 1000, heightMm: 2100 }, values: { [KEY]: true, "architecture.door_operation": "SINGLE_SWING_LEFT" } });
+  const colours = (file: StepFile) => ofType(file, "IFCSURFACESTYLE").flatMap((style) => refs(style, 2).map((id) => {
+    const shade = file.entities.get(id)!;
+    const rgb = file.entities.get(ref(shade, 0))!;
+    return [num(rgb, 1), num(rgb, 2), num(rgb, 3), num(shade, 1)].map((v) => Math.round((v ?? NaN) * 1000) / 1000);
+  }));
+  const frame = [0.12, 0.12, 0.12, 0];
+  // Control: glass with no material keeps the look it always had.
+  expect(colours(exported(m.head).file)).toEqual(expect.arrayContaining([[0.55, 0.8, 0.92, 0.72], frame]));
+  m.ok({ type: "set_element_values", elementIds: ["door"], values: { [MATERIAL_GLAZING_ID_KEY]: "architecture.clear_glazing" } });
+  const { file, text: output } = exported(m.head);
+  const named = colours(file);
+  // #c8e0ee at 0.32 opacity.
+  expect(named).toEqual(expect.arrayContaining([[0.784, 0.878, 0.933, 0.68], frame]));
+  expect(named).not.toContainEqual([0.55, 0.8, 0.92, 0.72]);
+  // The file names the material, and the door still reads back as glazed.
+  expect(output).toContain("'material.glazing_id'");
+  expect(convert(output).parts.filter((p) => p.look === "glazing")).toHaveLength(1);
 });

@@ -1,28 +1,34 @@
-import { slideContactInterval } from "./slide-contact";
-import type { MoveLink } from "./linked-bounds";
+import { slideContactInterval, slideRoundoff } from "./slide-contact";
+import { linkedMoveBounds, type MoveLink } from "./linked-bounds";
+import { modelNamesLink } from "./model-names-link";
 import {
-  copyPoint, copyVector, typicalOf, virtualCopyId, PART_MOUNTS, resolvedColumnSpan, resolvedModelBoxes, type TypicalCopy, type TypicalSpec,
-  memberSectionOutline, statedBeamDimensions, activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
-  partBaseMm, partToWorld, runOuterSize, sha256HexOf, wallBodyProfile, type BimElement, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
+  copyPoint, copyVector, typicalOf, virtualCopyId, PART_MOUNTS, resolvedColumnSpan, resolvedModelPrisms, type TypicalCopy, type TypicalSpec,
+  memberSectionOutline, readSlabEdgeThickenings, statedBeamDimensions, activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
+  partBaseMm, partToWorld, runOuterSize, sha256HexOf, slabEdgeBodies, wallBodyProfile, type BimElement, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
 } from "@permitzip/bim-kernel";
-import { aabbOfPoints, aabbOverlap, boxConvex, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
-import { moveCeilingEnvelope, moveClassEnvelope, moveStairOuter, moveWallBinding, moveWallEnvelope } from "./move-building-envelope";
+import { aabbOfPoints, aabbOverlap, boxConvex, growAabb, loftConvex, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
+import { moveCeilingEnvelope, moveClassEnvelope, movePassageLining, moveStairOuter, moveWallAroundOpenings, moveWallBinding, moveWallEnvelope } from "./move-building-envelope";
+import { moveHeldPieces } from "./move-held-part";
 import { moveParkedModeledPart } from "./move-parked-part";
 import { moveFittingEnvelope, moveRouteGeometry, moveRunEnvelope, moveSlopedDuctOuter } from "./move-run-envelope";
 import { classSolidConvexes, elementShape, partPieces, partPrimitives, placedFloor } from "@permitzip/bim-lint";
+import { bodilessRecord } from "./bodiless-record";
 
 /** Complete native model, one placed body; displacements from its parked pose in its own frame. */
 export interface StraightMove {
   partId: string; kind: "slide" | "unsupported"; localAxis: Vec3; fromMm: number; toMm: number;
+  /** Ids of what the part stands on. One is excused from a level slide only when all of it lies at or below the part's
+   * lowest point, so touching it is standing on it. Any other stays in the way. This doesn't check that it holds the part up. */
+  restsOn?: readonly string[];
 }
 /** Host-independent order: the basis hash must not depend on the runtime's locale collation. */
-const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export interface MoveUncertainty {
   readonly obstacleId: string;
   readonly reason: string;
   /** The earliest the obstacle could matter. 0 if no spatial enclosure is known. */
   readonly earliestPossibleMm: number;
-  /** The first intersecting span of the enclosure, not a contact interval. */
+  /** One unbroken span of possible contact, not a contact interval. An obstacle has a row for each of its spans. */
   readonly possibleSpanMm: readonly [number, number] | null;
 }
 export interface MovePrefix {
@@ -45,13 +51,17 @@ export interface MoveAnswer {
   coverage: { id: string; grade: "exact" | "outer" | "unknown" | "reference"; reason: string }[];
   basis: { modelId: string; revision: number; moveKey: string; geometryKey: string; contact: "closed"; toleranceMm: 0 };
 }
-export function isMoveAnswerCurrent(a: MoveAnswer, b: MoveAnswer): boolean {
+export function isMoveAnswerCurrent(a: Pick<MoveAnswer, "basis">, b: Pick<MoveAnswer, "basis">): boolean {
   return a.basis.modelId === b.basis.modelId && a.basis.revision === b.basis.revision &&
     a.basis.moveKey === b.basis.moveKey && a.basis.geometryKey === b.basis.geometryKey;
 }
-type Body = { pieces: readonly Convex[]; grade: "exact" | "outer" | "unknown" | "reference"; reason: string; residency?: unknown };
+type Body = { pieces: readonly Convex[]; grade: "exact" | "outer" | "unknown" | "reference"; reason: string; residency?: unknown;
+  /** Which pieces of an "outer" body are the solid itself, in the order of `pieces`. The others only rule contact out. */
+  exactPieces?: readonly boolean[];
+  /** The lowest point of the solid itself, when an outer bound of a round piece may dip below it. */
+  lowestMm?: number };
 const unknown = (reason: string, residency?: unknown): Body => ({pieces: [], grade: "unknown", reason, residency});
-const finite = (v: P3) => [v.x,v.y,v.z].every(Number.isFinite);
+export const finite = (v: P3) => [v.x,v.y,v.z].every(Number.isFinite);
 const valid = (c: Convex) => c.points.length >= 4 && c.normals.length >= 3 && c.edges.length >= 3 && [...c.points,...c.normals,...c.edges].every(finite);
 function parts(pieces: readonly Convex[], grade: "exact" | "outer", reason: string): Body {
   return pieces.length && pieces.every(valid) ? {pieces, grade, reason} : unknown("invalid-or-empty-solid");
@@ -59,20 +69,35 @@ function parts(pieces: readonly Convex[], grade: "exact" | "outer", reason: stri
 function translate(c: Convex, direction: P3, s: number): Convex {
   return {...c, points:c.points.map(p => p3(p.x + s*direction.x, p.y + s*direction.y, p.z + s*direction.z))};
 }
-function axisOf(part: PartInstance, local: Vec3): P3 | null {
+export function axisOf(part: PartInstance, local: Vec3): P3 | null {
   const [a,b,c] = mountPoint(part.mount,local), n = Math.hypot(a,b,c);
   if (!Number.isFinite(n) || n === 0) return null;
   const xy = partToWorld({position:{x:0,y:0}, rotationDeg:part.rotationDeg},{x:a/n,y:b/n});
   return p3(xy.x,xy.y,c/n);
 }
 // Explicitly nonphysical records; unknown/new kinds are NOT silently omitted.
-const nonphysical = new Set(["level","part_type","element_type","view","view_template","sheet","tag","dimension","viewport",
+export const nonphysical: ReadonlySet<string> = new Set(["level","part_type","element_type","view","view_template","sheet","tag","dimension","viewport",
   "drawing_item","grid","room","space","zone","space_separator","reference_plane","mounting_plane","mep_system","service_link",
   // Typed model metadata: service sizing records/demand anchors, project coordinate datums,
   // records of decisions/lifecycle, and an underlay drawn as a 2-D reference only. No
   // inference from an id, missing body, or class prefix (an electrical panel is a Part).
   "service_catalog","load_point","site","organization","determination","rule","divergence",
   "construction_stage","issued_artifact","submittal","question","drawing_underlay"]);
+function ringCenter(ring: readonly P3[]): P3 {
+  // Summed from the first point, so a large site coordinate doesn't add up its rounding.
+  const o = ring[0] ?? p3(0,0,0);
+  const sum = ring.reduce((s,q) => p3(s.x+q.x-o.x,s.y+q.y-o.y,s.z+q.z-o.z),p3(0,0,0));
+  return p3(o.x+sum.x/ring.length,o.y+sum.y/ring.length,o.z+sum.z/ring.length);
+}
+const bottomOf = (c: Convex) => aabbOfPoints(c.points).min.z;
+/** The lowest point of the true round drawn as `p`: its drawn corners may straddle it, and its outer bound may dip below. */
+function roundBottom(p: Convex): number {
+  const n = p.points.length/2;
+  const a = ringCenter(p.points.slice(0,n)), b = ringCenter(p.points.slice(n));
+  const radius = Math.max(...p.points.slice(0,n).map(q => Math.hypot(q.x-a.x,q.y-a.y,q.z-a.z)));
+  const level = Math.hypot(b.x-a.x,b.y-a.y);
+  return Math.min(a.z,b.z)-radius*level/Math.hypot(level,b.z-a.z);
+}
 /** A regular INSCRIBED ring from the analytic drawing is not an outer bound. Move its vertices
  * to the circumscribed ring in the same plane (any circle at this radius is then contained). */
 function outerCylinder(p: Convex): Convex {
@@ -80,12 +105,15 @@ function outerCylinder(p: Convex): Convex {
   const points: P3[] = [];
   for (let k=0; k<2; k++) {
     const ring = p.points.slice(n*k,n*(k+1));
-    const center = p3(0,0,0);
-    const sum = ring.reduce((s,q) => p3(s.x+q.x,s.y+q.y,s.z+q.z),center);
-    const c = p3(sum.x/n,sum.y/n,sum.z/n), f = (1 + 1e-12)/Math.cos(Math.PI/n);
+    const c = ringCenter(ring), f = (1 + 1e-12)/Math.cos(Math.PI/n);
     for (const q of ring) points.push(p3(c.x+(q.x-c.x)*f,c.y+(q.y-c.y)*f,c.z+(q.z-c.z)*f));
   }
   return {...p,points};
+}
+/** A prism with every side's direction kept: two nearly parallel sides of a taper or a slab can each be the one that clears. */
+function everySide(p: Convex): Convex {
+  const n = p.points.length/2;
+  return loftConvex(p.points.slice(0,n),p.points.slice(n),{preserveDirections:true});
 }
 /** A beam or column the kernel draws itself. A plain rectangle of a stated size is exactly the drawn solid, so it may
  * witness contact. An outlined section, a hosted cut or a top the viewer trims under a slab only rules contact out. */
@@ -96,6 +124,13 @@ function kernelDrawnMember(els: ModelState["elements"], e: Extract<BimElement, {
   if(!s || s.layer !== undefined) return unknown("world-geometry-not-resolved");
   const exact=!trimmed && !memberSectionOutline(e) && hostedIds(els,e.id).length===0;
   return parts(s.pieces(),exact?"exact":"outer",exact?"plain-rectangular-"+e.kind:"own-section-or-trimmed-"+e.kind);
+}
+/** A flat slab's turned-down edges as the mesh export draws them: one convex band per slab edge, rectangular or tapered.
+ * Keep near-parallel sides: a long shallow taper's inner face may be all that separates it from the moving part. */
+function slabEdgePieces(slab: Extract<BimElement, {kind:"slab"}>, floorMm: number): Convex[] {
+  const ring = (points: readonly { x: number; y: number }[], z: number) => points.map(q => p3(q.x,q.y,z));
+  return slabEdgeBodies(slab,floorMm).flatMap(b => b.segments.map(s => loftConvex(
+    ring([s.outerA,s.outerB,s.innerBotB,s.innerBotA],b.bottomZ), ring([s.outerA,s.outerB,s.innerTopB,s.innerTopA],b.underZ), { preserveDirections: true })));
 }
 function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, obstacle:boolean, levels: readonly Extract<BimElement, {kind:"level"}>[]): Body {
   const els=m.elements;
@@ -109,6 +144,8 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
       // explicit reference is not a silent skip of a bodiless physical kind.
       return {pieces:[],grade:"reference",reason:evidence.reason,residency:e};
     }
+    const bodiless=bodilessRecord(e,els);
+    if (bodiless) return {pieces:[],grade:"reference",reason:bodiless};
   }
   if (e.kind === "part") {
     const t=els[e.typeId];
@@ -117,8 +154,8 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     if (e.curbMm !== undefined && e.curbMm !== 0) return unknown("part-curb-not-bounded");
     if (e.mount !== undefined && !PART_MOUNTS.includes(e.mount)) return unknown("unknown-part-mount");
     const intake = e.intakes || def.connectors?.some(c=>c.intake);
-    const boxes = def.model && !intake ? resolvedModelBoxes(def, e.values) : null;
-    if ((def.model && !boxes) || intake) {
+    const prisms = def.model && !intake ? resolvedModelPrisms(def, e.values) : null;
+    if ((def.model && !prisms) || intake) {
       const imports = def.model?.features.filter(f=>f.kind==="imported").map(f=>{
         return [f.body.contentHash, importedBodyGeometryKey(f.body,"fine")];
       });
@@ -126,21 +163,28 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
         const envelope=moveParkedModeledPart(m,e,def);
         if (envelope) return parts(envelope,"outer","saved-modeled-rectangular-extrusion-envelope");
       }
+      const held = obstacle || intake ? null : moveHeldPieces(m,e,def);
+      if (held) return {...parts(held.map(p=>p.round ? outerCylinder(p.solid) : p.solid),held.some(p=>p.round) ? "outer" : "exact","bodies-held-at-saved-joints"),
+        exactPieces:held.map(p=>!p.round),lowestMm:Math.min(...held.map(p=>p.round ? roundBottom(p.solid) : bottomOf(p.solid)))};
       return unknown(imports?.some(x=>!x[1]) ? "unloaded-imported-body" : "unsupported-modeled-or-intake-body", imports);
     }
-    const r=boxes ? { prims: mountedGeometry(boxes,e.mount) } : partPrimitives(t,e);
+    const r=prisms ? { prims: mountedGeometry(prisms,e.mount) } : partPrimitives(t,e);
     if ("error" in r || !r.prims.length) return unknown("unresolved-primitives");
-    let exact=true;
+    let exact=true, lowestMm=Infinity;
     const pieces:Convex[]=[];
     const base=partBaseMm(m,e);
     for(const prim of r.prims) {
       // The clash resolver splits notched extrusions. Every piece can limit the slide.
       const resolved=partPieces(e,[prim],base);
       if(!resolved.length) return unknown("invalid-native-primitive");
-      if(prim.kind!=="box") exact=false;
-      for(const piece of resolved) pieces.push(prim.kind==="cylinder" ? outerCylinder(piece) : piece);
+      const upright=prisms!==null && prim.kind==="extrusion";
+      if(prim.kind!=="box" && !upright) exact=false;
+      for(const piece of resolved) {
+        pieces.push(prim.kind==="cylinder" ? outerCylinder(piece) : upright ? everySide(piece) : piece);
+        lowestMm=Math.min(lowestMm,prim.kind==="cylinder" ? roundBottom(piece) : bottomOf(piece));
+      }
     }
-    return parts(pieces,exact?"exact":"outer",exact?"placed-boxes":"circumscribed-or-hulled-primitive");
+    return {...parts(pieces,exact?"exact":"outer",!exact?"circumscribed-or-hulled-primitive":r.prims.every(p=>p.kind==="box")?"placed-boxes":"placed-convex-prisms"),lowestMm};
   }
   if (e.kind==="beam") {
     const z=placedFloor(els,e,byName); if(z.layer!==null) return unknown("beam-level-missing");
@@ -203,8 +247,11 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     const profiled=wallBodyProfile(e) || e.endAttachments;
     const curtain=elementTypeValue(els,e,"architecture.wall_function")==="CURTAIN";
     const hosted=hostedIds(els, e.id).length > 0;
-    if(binding==="resolved" || e.height<300 || profiled || curtain || hosted || joins && !joinsChangeNothing(joins))
-      return outerBox(moveWallEnvelope(m,e),binding==="resolved"?"verified-bound-wall-envelope":"joined-or-profiled-wall-envelope","wall-body-not-bounded");
+    if(binding==="resolved" || e.height<300 || profiled || curtain || hosted || joins && !joinsChangeNothing(joins)) {
+      const uncut=moveWallEnvelope(m,e), open=uncut && hosted ? moveWallAroundOpenings(m,e) : null;
+      if(open) return parts(open,"outer","wall-in-pieces-around-its-openings");
+      return outerBox(uncut,binding==="resolved"?"verified-bound-wall-envelope":"joined-or-profiled-wall-envelope","wall-body-not-bounded");
+    }
     if(e.placement && (e.placement.kind!=="line" || e.placement.lateral!=="center") ||
       !(e.height>0 && e.thickness>0)) return unknown("unsupported-wall-placement");
   }
@@ -219,12 +266,26 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
       : e.material==="concrete";
     if (drawn) return kernelDrawnMember(els,e,byName,Boolean(span.topLevelId));
   }
+  if (e.kind === "opening") {
+    const lining = movePassageLining(m, e);
+    if (lining) return lining.length ? parts(lining, "outer", "passage-lining") :
+      {pieces: [], grade: "reference", reason: "opening-with-nothing-in-it", residency: e};
+  }
   if (e.kind!=="wall" && e.kind!=="slab")
     return outerBox(moveClassEnvelope(m,e),"registered-whole-solid-envelope","unsupported-physical-record:"+e.kind);
   const s=elementShape(els,e,byName);
   if(!s || s.layer !== undefined) return unknown("world-geometry-not-resolved");
   const cut=hostedIds(els, e.id).length > 0;
-  return parts(s.pieces(),cut?"outer":"exact",cut?"uncut-host-envelope":e.kind==="slab"?"flat-slab-with-authored-holes":"plain-wall");
+  const pieces=e.kind==="slab" ? s.pieces().map(everySide) : s.pieces();
+  // The shared clash shape is the slab's own prism. Its turned-down edges hang below that, so add them here.
+  if (e.kind === "slab" && e.edgeThickenings?.length) {
+    // An edge the kernel keeps but cannot place is concrete at an unknown spot, never proof of a clear path.
+    if (readSlabEdgeThickenings(e).dormant.length) return unknown("slab-edge-not-resolved");
+    const edges = slabEdgePieces(e, placedFloor(els, e, byName).floorMm);
+    if (edges.length) return parts([...pieces, ...edges], cut ? "outer" : "exact",
+      cut ? "uncut-host-envelope" : "flat-slab-with-holes-and-turned-down-edges");
+  }
+  return parts(pieces,cut?"outer":"exact",cut?"uncut-host-envelope":e.kind==="slab"?"flat-slab-with-authored-holes":"plain-wall");
 }
 
 /** Transform the resolved body, including off-centre features and reflected
@@ -239,6 +300,16 @@ function copiedBody(source: Body, spec: TypicalSpec, copy: TypicalCopy): Body {
   return pieces.every(valid) ? { ...source, pieces } : unknown("invalid-typical-transform");
 }
 
+/** Sorted, with spans that meet joined. */
+function unbroken(spans: readonly (readonly [number, number])[]): [number, number][] {
+  const merged:[number,number][]=[];
+  for(const [lo,hi] of [...spans].sort((a,b)=>a[0]-b[0])){
+    const last=merged.at(-1);
+    if(last && lo<=last[1]) last[1]=Math.max(last[1],hi); else merged.push([lo,hi]);
+  }
+  return merged;
+}
+
 /** Recompute from the current snapshot. Candidate discovery deliberately starts with the record
  * set, not the lint index: that index drops bodiless records, slabs, and some linked kinds. */
 /** `links` is required: pass `linkedMoveBounds(sources, complete)`. `[]` attests a complete
@@ -247,17 +318,24 @@ export function checkStraightMove(model: ModelState, spec: StraightMove, links: 
   return checkTravel(model, spec, links, model.elements[spec.partId]);
 }
 
-/** Only the moving instance is projected. All stationary copies and indexes
- * continue to use the saved model, including when parked at the other end. */
-function checkTravel(model: ModelState, spec: StraightMove, links: readonly MoveLink[], movers: BimElement | undefined): MoveAnswer {
-  const obstacleBodies: [string, Body][]=[];
-  const native = elementValues(model.elements).sort((a,b)=>byCodePoint(a.id,b.id));
+/** How one record of this model reads as a solid, as the mover or as something in its way. */
+export function bodyReader(model: ModelState, native: readonly BimElement[]): (e: BimElement, obstacle: boolean) => Body {
   // Multiple levels can share a display name. Never choose one by insertion order.
   const levels = native.filter(e => e.kind === "level");
   const elevations = new Map<string, number | null>();
   for (const level of levels) elevations.set(level.name, elevations.has(level.name) ? null : level.elevationMm);
   const byName = (name: string) => elevations.get(name) ?? null;
-  const read = (e:BimElement, obstacle:boolean):Body => { try { return body(model,e,byName,obstacle,levels); } catch { return unknown("geometry-unavailable"); } };
+  return (e, obstacle) => { try { return body(model,e,byName,obstacle,levels); } catch { return unknown("geometry-unavailable"); } };
+}
+
+/** Only the moving instance is projected. All stationary copies and indexes
+ * continue to use the saved model, including when parked at the other end. */
+export function moveScene(model: ModelState, spec: { readonly partId: string }, links: readonly MoveLink[], movers: BimElement | undefined) {
+  const obstacleBodies: [string, Body][]=[];
+  const native = elementValues(model.elements).sort((a,b)=>byCodePoint(a.id,b.id));
+  // Check the same snapshot as the geometry, including changes made since the host read its registry.
+  if (!links.length && modelNamesLink(model, native)) links = linkedMoveBounds([]);
+  const read = bodyReader(model, native);
   const moving = movers?.kind==="part" ? read(movers,false) : unknown("missing-moving-part");
   for (const e of native) {
     if (nonphysical.has(e.kind)) continue;
@@ -286,9 +364,16 @@ function checkTravel(model: ModelState, spec: StraightMove, links: readonly Move
     const e=model.elements[id], t=e?.kind==="part" ? model.elements[e.typeId] : undefined;
     return t?.kind==="part_type" && t.definition.visualAsset ? reason+"; render-asset-not-swept" : reason;
   };
-  const massing=native.filter(e=>e.kind==="site" && e.visualContext?.surroundingMassing?.length)
-    .map(e=>({id:e.id+"/context-massing",grade:"reference" as const,reason:"site-context-massing-not-swept"}));
+  const context=native.flatMap(e=>e.kind!=="site" ? [] : [
+    ...(e.visualContext?.surroundingMassing?.length ? [{id:e.id+"/context-massing",grade:"reference" as const,reason:"site-context-massing-not-swept"}] : []),
+    ...(e.visualContext?.scatterGroups?.some(g=>g.instances.length) ? [{id:e.id+"/context-scatter",grade:"reference" as const,reason:"site-context-scatter-not-swept"}] : []),
+  ]);
   const coverage:MoveAnswer["coverage"]=[{id:spec.partId,grade:moving.grade,reason:note(spec.partId,moving.reason)}];
+  return { moving, obstacleBodies, basis, note, context, coverage };
+}
+
+function checkTravel(model: ModelState, spec: StraightMove, links: readonly MoveLink[], movers: BimElement | undefined): MoveAnswer {
+  const { moving, obstacleBodies, basis, note, context, coverage } = moveScene(model, spec, links, movers);
   const fail=(reason:string):MoveAnswer=>({state:"not-proven",contacts:[],unresolved:[spec.partId],
     unresolvedEvidence:[{obstacleId:spec.partId,reason,earliestPossibleMm:0,possibleSpanMm:null}],
     prefix:{distanceMm:0,includesLimit:false,limits:[{kind:"uncertainty",obstacleId:spec.partId}]},firstContactMm:null,clearBeforeMm:0,
@@ -298,58 +383,66 @@ function checkTravel(model: ModelState, spec: StraightMove, links: readonly Move
   const length=Math.abs(spec.toMm-spec.fromMm);
   if(!dir || !finite(dir) || !Number.isFinite(length) || moving.grade==="unknown") return fail("invalid-or-unresolved-move");
   const delta=spec.toMm>=spec.fromMm?dir:p3(-dir.x,-dir.y,-dir.z);
-  const start=moving.pieces.map(c=>translate(c,dir,spec.fromMm));
+  const start=moving.pieces.map((c,i)=>({solid:translate(c,dir,spec.fromMm),exact:moving.grade==="exact" || moving.exactPieces?.[i]===true}));
   // A swept AABB only excludes distant convex pairs. It cannot suppress
   // unknown records or turn an enclosing box into a contact.
-  const swept = aabbOfPoints(start.flatMap(c => [...c.points, ...translate(c, delta, length).points]));
+  const swept = aabbOfPoints(start.flatMap(({solid}) => [...solid.points, ...translate(solid, delta, length).points]));
+  const slack = slideRoundoff(start.map(({solid}) => solid), length);
+  // Two pieces with faces in one plane can reach an obstacle this far apart, by rounding alone.
+  let rounding = slack;
+  // A script can pass a single id. Treating it as an iterable would excuse each character as a floor.
+  if (spec.restsOn !== undefined && (!Array.isArray(spec.restsOn) ||
+    Array.from(spec.restsOn).some(id => typeof id !== "string" || !id.trim()))) return fail("invalid-rests-on");
+  const standsOn = new Set(spec.restsOn);
+  const isLevel = Math.abs(delta.z)*length <= slack;
+  const lowestMm = (moving.lowestMm ?? Math.min(...moving.pieces.map(bottomOf))) + spec.fromMm*dir.z;
+  const isUnderfoot = (o: Body) => isLevel && o.pieces.length>0 &&
+    o.pieces.every(b => aabbOfPoints(b.points).max.z <= lowestMm + Math.max(slack, slideRoundoff([b], length)));
   const contacts:MoveAnswer["contacts"]=[], unresolved:string[]=[];
   const unresolvedEvidence:MoveUncertainty[]=[];
   for(const [id,o] of obstacleBodies) {
-    coverage.push({id,grade:o.grade,reason:note(id,o.reason)});
-    if (o.grade === "reference") continue;
+    const named = standsOn.has(id), excused = named && isUnderfoot(o);
+    coverage.push({id,grade:o.grade,reason:note(id,o.reason)+(excused ? "; stood-on-and-excused" : named ? "; named-as-stood-on-but-not-excused" : "")});
+    if (o.grade === "reference" || excused) continue;
     if (o.grade === "unknown") {
       unresolved.push(id);
       unresolvedEvidence.push({obstacleId:id,reason:o.reason,earliestPossibleMm:0,possibleSpanMm:null});
       continue;
     }
-    const spans:[number,number][]=[];
+    // Only an exact piece meeting an exact obstacle is a contact. Any other meeting is a doubt.
+    const spans:[number,number][]=[], doubts:[number,number][]=[];
     for (const b of o.pieces) {
       const box = aabbOfPoints(b.points);
-      if (!aabbOverlap(box, swept)) continue;
+      const near = Math.max(slack, slideRoundoff([b], length));
+      if (!aabbOverlap(growAabb(box, near), swept)) continue;
+      rounding = Math.max(rounding, near);
       for (const a of start) {
-        const span = slideContactInterval(a, b, delta, length);
-        if (span) spans.push(span);
+        const span = slideContactInterval(a.solid, b, delta, length);
+        if (span) (o.grade==="exact" && a.exact ? spans : doubts).push(span);
       }
     }
-    const span=spans.sort((a,b)=>a[0]-b[0])[0];
-    if(!span) continue;
-    if(o.grade!=="exact" || moving.grade!=="exact"){
-      unresolved.push(id);
-      unresolvedEvidence.push({obstacleId:id,reason:o.grade!=="exact"?o.reason:"moving-body-is-outer",
-        earliestPossibleMm:span[0],possibleSpanMm:span});
-      continue;
-    }
-    const merged:[number,number][]=[];
-    for(const [lo,hi] of spans){
-      const last=merged.at(-1);
-      if(last && lo<=last[1]) last[1]=Math.max(last[1],hi); else merged.push([lo,hi]);
-    }
-    for(const [enterMm,exitMm] of merged) contacts.push({obstacleId:id,enterMm,exitMm});
+    const touching=unbroken(spans);
+    for(const [enterMm,exitMm] of touching) contacts.push({obstacleId:id,enterMm,exitMm});
+    // A doubt inside a contact changes nothing. Any other is reported, even after a contact.
+    const open=unbroken(doubts.filter(([lo,hi])=>!touching.some(([enter,exit])=>enter-rounding<=lo && hi<=exit+rounding)));
+    if(open.length) unresolved.push(id);
+    for(const span of open) unresolvedEvidence.push({obstacleId:id,reason:o.grade!=="exact"?o.reason:"moving-body-is-outer",
+      earliestPossibleMm:span[0],possibleSpanMm:span});
   }
   contacts.sort((a,b)=>a.enterMm-b.enterMm || byCodePoint(a.obstacleId,b.obstacleId));
   const first=contacts[0]?.enterMm;
   unresolvedEvidence.sort((a,b)=>a.earliestPossibleMm-b.earliestPossibleMm || byCodePoint(a.obstacleId,b.obstacleId));
   const uncertainty=unresolvedEvidence[0]?.earliestPossibleMm ?? Infinity;
   const distanceMm=Math.min(first??length,uncertainty);
-  const witnessIds=[...new Set(contacts.filter(c=>c.enterMm===distanceMm).map(c=>c.obstacleId))];
-  const uncertaintyIds=[...new Set(unresolvedEvidence.filter(o=>o.earliestPossibleMm===distanceMm).map(o=>o.obstacleId))];
+  const witnessIds=[...new Set(contacts.filter(c=>c.enterMm-distanceMm<=rounding).map(c=>c.obstacleId))];
+  const uncertaintyIds=[...new Set(unresolvedEvidence.filter(o=>o.earliestPossibleMm-distanceMm<=rounding).map(o=>o.obstacleId))];
   const limits:MovePrefix["limits"]=[
     ...witnessIds.map(obstacleId=>({kind:"witness" as const,obstacleId})),
     ...uncertaintyIds.map(obstacleId=>({kind:"uncertainty" as const,obstacleId})),
   ];
   return {state:first!==undefined?"blocked":unresolved.length?"not-proven":"clear",contacts,unresolved,unresolvedEvidence,
     prefix:{distanceMm,includesLimit:limits.length===0,limits},
-    firstContactMm:first!==undefined && first<=uncertainty?first:null,clearBeforeMm:distanceMm,coverage:[...coverage,...massing],basis};
+    firstContactMm:first!==undefined && first-uncertainty<=rounding?first:null,clearBeforeMm:distanceMm,coverage:[...coverage,...context],basis};
 }
 
 

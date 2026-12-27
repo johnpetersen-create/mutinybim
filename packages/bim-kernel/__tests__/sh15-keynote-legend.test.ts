@@ -86,6 +86,35 @@ describe("sh15-keynote-legend", () => {
     expect(sheetKeynoteKeys(m, sheetOf(m))).toEqual([]);
   });
 
+  it("copies the keynote dictionary and reads the destination sheet's views for text and print", () => {
+    let m = run(model(), { type: "add_field_block", itemId: "kn1", sheetId: "s1", at: { x: 700, y: 40 },
+      block: { template: "Keynotes", table: { kind: "keynotes", sheetId: "s1", keyBadge: "hex", table } } });
+    m = run(m, { type: "create_sheet", sheetId: "s2", number: "M-102", name: "Detail" });
+    m = run(m, { type: "copy_drawing_items", itemIds: ["kn1"], toOwnerId: "s2", idPrefix: "cp" });
+    const texts = (sheetId: string, itemId: string) => buildSheetSceneFor(m, sheetId, { projectName: "Test" })
+      .primitives.flatMap(p => p.kind === "text" && p.noteId === itemId ? [p.text] : []);
+    expect(texts("s2", "cp-kn1")).toContain("No keynotes on this sheet yet");
+    const copy = m.elements["cp-kn1"];
+    if (copy?.kind !== "drawing_item" || copy.block?.table?.kind !== "keynotes") throw new Error("missing copied list");
+    expect(copy.block.table).toEqual({ kind: "keynotes", sheetId: "s2", keyBadge: "hex", table });
+    const carrier = Object.values(m.elements).find(e => keynoteOf(e) === "10");
+    if (!carrier) throw new Error("missing keynote carrier");
+    m = run(m, { type: "create_view", viewId: "v2", name: "Detail", viewType: "floor_plan", props: { level: "L1" } });
+    m = withUpgradePolicy(() => true, () => run(m, { type: "set_view_properties", viewId: "v2", props: { hiddenElementIds: [carrier.id] } }));
+    m = run(m, { type: "place_viewport", viewportId: "vp2", sheetId: "s2", viewId: "v2", center: { x: 300, y: 300 } });
+    expect(renderKeynotesTable(m, copy.block.table).text).toEqual("DUCTWORK\n3  Provide fire damper at rated wall.");
+    expect(texts("s2", "cp-kn1")).toContain("3");
+    expect(texts("s2", "cp-kn1")).not.toContain("10");
+    expect(texts("s1", "kn1")).toEqual(expect.arrayContaining(["3", "10"]));
+  });
+
+  it("refuses to copy a live keynote list to a view with no sheet of its own", () => {
+    const m = run(model(), { type: "add_field_block", itemId: "kn1", sheetId: "s1", at: { x: 700, y: 40 },
+      block: { template: "Keynotes", table: { kind: "keynotes", sheetId: "s1", table } } });
+    const result = executeCommand(m, commandSchema.parse({ type: "copy_drawing_items", itemIds: ["kn1"], toOwnerId: "v1", idPrefix: "cp" }));
+    expect(result).toMatchObject({ ok: false, error: { code: "wrong_kind", elementIds: ["kn1"] } });
+  });
+
   it("a key the table lacks is named, not dropped; a sheet with no plan lists nothing", () => {
     let m = model();
     const duct = Object.values(m.elements).find((e) => e.kind === "duct_segment");
@@ -100,6 +129,41 @@ describe("sh15-keynote-legend", () => {
     const bare = run(m, { type: "create_sheet", sheetId: "s2", number: "M-001", name: "Notes" });
     const s2 = bare.elements["s2"];
     expect(s2?.kind === "sheet" ? sheetKeynoteKeys(bare, s2) : null).toEqual([]);
+  });
+
+  it("can restrict one list to its own visible keys without hiding other carriers", () => {
+    const base = model();
+    // 3 is visible and defined, 7 is cropped out, 10 belongs to another list.
+    const spec = { kind: "keynotes", sheetId: sheetOf(base).id, table: { ...table, keynotes: table.keynotes.slice(0, 2) } } as const;
+    const scoped = { ...spec, keyScope: "visible_defined" } as const;
+    const m = run(base, { type: "add_field_block", itemId: "scoped", sheetId: "s1", at: { x: 700, y: 40 },
+      block: { template: "Keynotes", table: scoped } });
+    expect(sheetKeynoteKeys(m, sheetOf(m))).toEqual(["3", "10"]);
+    expect(renderKeynotesTable(m, spec).unresolved).toEqual(["10"]);
+    expect(renderKeynotesTable(m, scoped)).toMatchObject({
+      text: "DUCTWORK\n3  Provide fire damper at rated wall.", unresolved: [],
+    });
+    const scene = buildSheetSceneFor(m, "s1", { projectName: "Test" });
+    const printed = scene.primitives.flatMap(p => p.noteId === "scoped" && p.kind === "text" ? [p.text] : []);
+    expect(printed).toContain("3");
+    expect(printed).not.toContain("7");
+    expect(printed).not.toContain("10");
+    expect(printed.join(" ")).not.toContain("not in");
+    expect(renderKeynotesTable(m, { ...scoped, table: { ...table, keynotes: [] } }).text).toBe("No keynotes on this sheet yet");
+  });
+
+  it("prints the full eight-row dictionary in authored order even on a sheet with unrelated keys", () => {
+    const m = model();
+    const keynotes = Array.from({ length: 8 }, (_, i) => ({ key: String(i + 1), text: `Note ${i + 1}` }));
+    const spec = { kind: "keynotes", sheetId: sheetOf(m).id, table: { ...table, keynotes }, keyScope: "all_defined" } as const;
+    const placed = run(m, { type: "add_field_block", itemId: "full", sheetId: "s1", at: { x: 700, y: 40 },
+      block: { template: "Keynotes", table: spec } });
+    expect(renderKeynotesTable(placed, spec).text.split("\n")).toEqual(keynotes.map(row => `${row.key}  ${row.text}`));
+    const scene = buildSheetSceneFor(placed, "s1", { projectName: "Test" });
+    const printed = scene.primitives.flatMap(p => p.noteId === "full" && p.kind === "text" && /^\d+$/.test(p.text) ? [p.text] : []);
+    expect(printed).toEqual(keynotes.map(row => row.key));
+    const reversed = { ...spec, table: { ...spec.table, keynotes: [...keynotes].reverse() } };
+    expect(renderKeynotesTable(placed, reversed).text).toMatch(/^8  Note 8/);
   });
 
   it("a keynote tag prints the element's key", () => {

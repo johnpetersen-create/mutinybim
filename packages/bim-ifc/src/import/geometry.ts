@@ -1,5 +1,6 @@
 import { MESH_FILE_LIMITS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, symmetricISectionOutline, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
+import { IndexedFaces } from "./indexed-faces";
 import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
@@ -360,18 +361,22 @@ export class GeometryReader {
   private meshItem(t: StepToken | undefined, frame: Frame, depth: number): ImportMesh | null {
     const e = this.entity(t);
     if (!e || depth > 8) return null;
-    let faces: MeshFace[] | string;
+    if (e.type === "IFCMAPPEDITEM") {
+      const map = this.entity(e.args[0]);
+      const rep = this.entity(map?.args[1]);
+      const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
+      if (!map || items.length !== 1) return null;
+      return this.meshItem(items[0], compose(compose(frame, this.operator(e.args[1])), this.axis2(map.args[0])), depth + 1);
+    }
+    // The same faces placed the same way (a type's map, placed by many products) are read once and shared.
+    const key = `${e.id}|${[frame.o, frame.x, frame.y, frame.z].map((v) => `${v.x},${v.y},${v.z}`).join(";")}`;
+    const had = this.meshes.get(key);
+    if (had) return had;
+    let faces: MeshFace[] | IndexedFaces | string;
     switch (e.type) {
-      case "IFCMAPPEDITEM": {
-        const map = this.entity(e.args[0]);
-        const rep = this.entity(map?.args[1]);
-        const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
-        if (!map || items.length !== 1) return null;
-        return this.meshItem(items[0], compose(compose(frame, this.operator(e.args[1])), this.axis2(map.args[0])), depth + 1);
-      }
       case "IFCTRIANGULATEDFACESET":
       case "IFCPOLYGONALFACESET":
-        faces = this.faceSetFaces(e, frame, MESH_FILE_LIMITS.triangles, MESH_FILE_LIMITS.triangles * 3);
+        faces = this.indexedFaces(e, MESH_FILE_LIMITS.triangles, MESH_FILE_LIMITS.triangles * 3);
         break;
       case "IFCFACETEDBREP":
         faces = this.shellFaces(e.args[0], frame, true, MESH_FILE_LIMITS.triangles);
@@ -386,11 +391,7 @@ export class GeometryReader {
       default:
         return null;
     }
-    // The same faces placed the same way (a type's map, placed by many products) are read once and shared.
-    const key = `${e.id}|${[frame.o, frame.x, frame.y, frame.z].map((v) => `${v.x},${v.y},${v.z}`).join(";")}`;
-    const had = this.meshes.get(key);
-    if (had) return had;
-    const read = this.facesToMesh(faces);
+    const read = this.facesToMesh(faces, frame);
     this.meshes.set(key, read);
     return read;
   }
@@ -399,14 +400,14 @@ export class GeometryReader {
   private readonly meshes = new Map<string, ImportMesh>();
   private meshTriangles = 0;
 
-  private facesToMesh(faces: MeshFace[] | string): ImportMesh {
+  private facesToMesh(faces: MeshFace[] | IndexedFaces | string, frame: Frame): ImportMesh {
     if (typeof faces === "string") return { unread: `its faces couldn't be read (${faces})` };
     if (this.meshTriangles > MESH_IMPORT_TRIANGLES) return { unread: `the file has more mesh than one import reads (${MESH_IMPORT_TRIANGLES.toLocaleString("en-US")} triangles)` };
-    for (const face of faces) {
-      let corners = 0;
-      for (const loop of face.loops) corners += loop.length;
-      if (corners > MESH_FACE_CORNERS) return { unread: `a face of it has more than ${MESH_FACE_CORNERS.toLocaleString("en-US")} corners` };
-    }
+    // Check the file limit before allocating any placed corners for indexed faces.
+    const tooLarge = faces instanceof IndexedFaces ? faces.largestFace > MESH_FACE_CORNERS
+      : faces.some(face => face.loops.reduce((size, loop) => size + loop.length, 0) > MESH_FACE_CORNERS);
+    if (tooLarge) return { unread: `a face of it has more than ${MESH_FACE_CORNERS.toLocaleString("en-US")} corners` };
+    if (faces instanceof IndexedFaces) faces = this.placedFaces(faces, frame);
     const triangles: number[] = [];
     for (const face of faces) {
       const tris = faceTriangles(face.loops);
@@ -603,9 +604,13 @@ export class GeometryReader {
     return { points: outline.map(({ x, y }) => apply(frame, { x, y, z: 0 })) };
   }
 
-  /** Validate the straight-edged extrusions the writer emits, including triangular facets. */
+  /** Validate the straight-edged extrusions the writer emits, including triangular facets and plates with holes through them. */
   readsPolygonalExtrusion(t: StepToken | undefined): boolean {
-    return this.readsStraightProfile(t, "polygon");
+    const profile = this.extrusionProfile(t);
+    if (profile?.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return this.readsStraightProfile(t, "polygon");
+    const voids = profile.args[3];
+    return profile.args.length === 4 && profile.args[0]?.kind === "enum" && profile.args[0].value === "AREA" && voids?.kind === "list" && voids.items.length > 0 &&
+      [profile.args[2], ...voids.items].every((curve) => this.readsStraightCurve(this.entity(curve), "polygon"));
   }
 
   /** A plain rectangle or a complete straight loop. Never a profile represented only by its envelope. */
@@ -618,7 +623,10 @@ export class GeometryReader {
     if (profile?.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return false;
     if (profile.type === "IFCRECTANGLEPROFILEDEF") return this.rectangularProfile(profile);
     if (profile.type !== "IFCARBITRARYCLOSEDPROFILEDEF" || profile.args.length !== 3) return false;
-    const curve = this.entity(profile.args[2]);
+    return this.readsStraightCurve(this.entity(profile.args[2]), shape);
+  }
+
+  private readsStraightCurve(curve: ReturnType<GeometryReader["entity"]>, shape: "polygon" | "box"): boolean {
     if (curve?.type === "IFCPOLYLINE") {
       const refs = curve.args[0];
       if (refs?.kind !== "list" || refs.items.length < 4 || (shape === "box" && refs.items.length !== 5)) return false;
@@ -895,7 +903,11 @@ export class GeometryReader {
           along,
           ...(circle ? { circle } : {}),
           ...(rectangle ? { rectangle } : {}),
+          // Re-read only hollow members without curve sampling. A chorded
+          // representation of an arc cannot prove the wall thickness.
+          ...(member && profile.holes?.length === 1 && this.profile(e.args[0])?.holes?.length === 1 ? { polygonalVoid: true as const } : {}),
           ...(profile.holes ? { holes: profile.holes.map((hole) => hole.map((p) => apply(local, { x: p.x, y: p.y, z: 0 }))) } : {}),
+          ...(profile.unread === OUTLINE_WITH_HOLES ? { holesUnread: true as const } : {}),
           ...(profile.outerBound ? { outerBound: true as const } : {}),
           // A beam's or column's line: where its solid is placed, which its section is drawn around (maybe off-centre).
           ...(opts.memberSections === true ? { origin: apply(local, { x: 0, y: 0, z: 0 }) } : {}),
@@ -968,12 +980,13 @@ export class GeometryReader {
       case "IFCTRIANGULATEDFACESET":
       case "IFCPOLYGONALFACESET": {
         // Revit's IFC4 Reference View writes every body so: a closed set that is one prism reads as one, as a brep does.
-        const prism = opts.meshPrisms || opts.meshPrismsAlong ? this.fitFaces(this.faceSetFaces(e, frame), opts) : null;
+        const faces = opts.meshPrisms || opts.meshPrismsAlong || opts.explainFaces ? this.faceSetFaces(e, frame) : null;
+        const prism = faces !== null ? this.fitFaces(faces, opts) : null;
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
         }
-        if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(this.faceSetFaces(e, frame), prism ?? "");
+        if (opts.explainFaces && faces !== null) out.facesWhy ??= roomFacesWhy(faces, prism ?? "");
         const list = this.entity(e.args[0]);
         const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
         for (const c of coords) {
@@ -988,20 +1001,24 @@ export class GeometryReader {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
         const shell = e.args[0];
         if (opts.meshRuns && shell && this.entity(shell)?.type === "IFCCLOSEDSHELL" && this.pushRunPrism([shell], frame, out)) return;
-        let prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
+        const faces = opts.meshPrisms || opts.meshPrismsAlong ? this.shellFaces(e.args[0], frame) : null;
+        let prism = faces === null || typeof faces === "string" ? faces
+          : opts.meshPrisms ? GeometryReader.meshPrismOf(faces) : meshPrismAlongOf(faces);
+        // Only the room check needs oriented bounds. Reuse that reading for its explanation.
+        const room = opts.explainFaces ? this.shellFaces(e.args[0], frame, true) : null;
         if (typeof prism === "string" && opts.meshPrisms) prism = this.shellCuts(e.args[0], frame, opts) ?? prism;
         // Failing those, the shared path: its faces, triangles put back together (`fitFaces`).
-        if (typeof prism === "string") {
-          const again = this.fitFaces(this.shellFaces(e.args[0], frame, opts.explainFaces), opts);
+        if (typeof prism === "string" && faces !== null) {
+          const again = this.fitFaces(room ?? faces, opts);
           if (again && typeof again !== "string") prism = again;
-        } else if (prism && opts.memberSections) prism = roundMemberPrism(prism);
+        } else if (prism && typeof prism !== "string" && opts.memberSections) prism = roundMemberPrism(prism);
         // A brep says its shell is closed; a room's faces must show it, and enclose the prism's volume (`roomPrismProblem`).
-        if (prism && typeof prism !== "string" && opts.explainFaces) prism = roomPrismProblem(this.shellFaces(e.args[0], frame, true), prism) ?? prism;
+        if (prism && typeof prism !== "string" && room !== null) prism = roomPrismProblem(room, prism) ?? prism;
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
         }
-        if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(this.shellFaces(e.args[0], frame, true), prism ?? "");
+        if (room !== null) out.facesWhy ??= roomFacesWhy(room, prism ?? "");
         this.brepPoints(e.args[0], frame, out);
         out.unread ??= "a mesh";
         return;
@@ -1013,14 +1030,15 @@ export class GeometryReader {
         // Revit can split one straight run across surface sets. Only the run reader may join their faces.
         if (opts.meshRuns && this.pushRunPrism(sets, frame, out)) return;
         // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings so): a prism reads as one.
-        const prism = sets.length === 1 && (opts.meshPrisms || opts.meshPrismsAlong)
-          ? this.fitFaces(this.shellFaces(sets[0], frame, opts.explainFaces), opts, () => this.shellCuts(sets[0], frame, opts))
-          : null;
+        const faces = sets.length === 1 && (opts.meshPrisms || opts.meshPrismsAlong || opts.explainFaces)
+          ? this.shellFaces(sets[0], frame, opts.explainFaces) : null;
+        const prism = faces !== null && (opts.meshPrisms || opts.meshPrismsAlong)
+          ? this.fitFaces(faces, opts, () => this.shellCuts(sets[0], frame, opts)) : null;
         if (prism && typeof prism !== "string") {
           this.pushPrism(prism, out);
           return;
         }
-        if (opts.explainFaces) out.facesWhy ??= sets.length === 1 ? roomFacesWhy(this.shellFaces(sets[0], frame, true), prism ?? "") : ROOM_SEPARATE_SOLIDS;
+        if (opts.explainFaces) out.facesWhy ??= faces !== null ? roomFacesWhy(faces, prism ?? "") : ROOM_SEPARATE_SOLIDS;
         for (const set of sets) this.brepPoints(set, frame, out);
         // Several sets: several solids (a joist's chords and webs), none of them the whole member.
         out.unread ??= sets.length > 1 ? SEPARATE_SOLIDS : "a mesh";
@@ -1252,7 +1270,10 @@ export class GeometryReader {
         loops.push(room && flag?.kind === "enum" && flag.value === "F" ? pts.reverse() : pts);
       }
       if (room && loops.length > 1 && !sorted.some((b) => this.entity(b)?.type === "IFCFACEOUTERBOUND")) {
-        const size = (loop: readonly ImportPoint[]): number => Math.hypot(...Object.values(areaVector(loop)));
+        const size = (loop: readonly ImportPoint[]): number => {
+          const { x, y, z } = areaVector(loop);
+          return Math.hypot(x, y, z);
+        };
         const largest = loops.reduce((best, loop) => (size(loop) > size(best) ? loop : best));
         loops.splice(loops.indexOf(largest), 1);
         loops.unshift(largest);
@@ -1267,6 +1288,14 @@ export class GeometryReader {
    * each its loops with the outer bound first. Else, in words, why not.
    */
   faceSetFaces(e: ReadEntity, frame: Frame, maxFaces = MESH_MAX_PIECES, maxCorners = MESH_MAX_CORNERS): MeshFace[] | string {
+    const indexed = this.indexedFaces(e, maxFaces, maxCorners);
+    return typeof indexed === "string" ? indexed : this.placedFaces(indexed, frame);
+  }
+
+  // Keep only the current item, never a second file-sized cache of source loops.
+  private lastFaces?: IndexedFaces;
+
+  private indexedFaces(e: ReadEntity, maxFaces: number, maxCorners: number): IndexedFaces | string {
     const triangles = e.type === "IFCTRIANGULATEDFACESET";
     // Closed is optional. A missing flag still needs the topology check in fitFaces.
     // An explicitly open surface cannot become a solid just because its edges coincide.
@@ -1275,59 +1304,26 @@ export class GeometryReader {
     const faceRefs = triangles ? (e.args[3]?.kind === "list" ? e.args[3].items : []) : e.args[2]?.kind === "list" ? e.args[2].items : [];
     if (faceRefs.length === 0) return "no faces";
     if (faceRefs.length > maxFaces) return overLimit(faceRefs.length, "faces", maxFaces, "read as faces");
-    const list = this.entity(e.args[0]);
-    const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
-    const points = coords.map((c) => {
-      if (c.kind !== "list" || c.items.length < 3) return null;
-      const [x, y, z] = c.items.map((i) => this.num(i));
-      return x === null || y === null || z === null || x === undefined || y === undefined || z === undefined ? null : apply(frame, { x: x * this.scale, y: y * this.scale, z: z * this.scale });
+    if (this.lastFaces?.source !== e) this.lastFaces = new IndexedFaces(this, this.scale, e, faceRefs, triangles);
+    return this.lastFaces.read(maxCorners);
+  }
+
+  private placedFaces(indexed: IndexedFaces, frame: Frame): MeshFace[] {
+    const p = indexed.positionsMm;
+    const points: ImportPoint[] = [];
+    const corner = (id: number) => {
+      const offset = 3 * id;
+      const placed = points[id];
+      if (placed) return placed;
+      const x = p[offset], y = p[offset + 1], z = p[offset + 2];
+      if (x === undefined || y === undefined || z === undefined) throw new RangeError("Missing indexed face vertex");
+      return points[id] = apply(frame, { x, y, z });
+    };
+    return indexed.faces.map(({ outer, holes }) => {
+      const loops = [outer.map(corner)];
+      if (holes) for (const hole of holes) loops.push(hole.map(corner));
+      return { loops };
     });
-    const pnRef = triangles ? e.args[4] : e.args[3];
-    const pn = pnRef?.kind === "list" ? pnRef.items.map((i) => this.num(i)) : null;
-    const corner = (t: StepToken): ImportPoint | null => {
-      const k = this.num(t);
-      if (k === null || !Number.isInteger(k)) return null;
-      const at = pn ? pn[k - 1] : k;
-      return typeof at === "number" && Number.isInteger(at) ? (points[at - 1] ?? null) : null;
-    };
-    let corners = 0;
-    // Stop reading at the configured budget. We only know a lower bound
-    // because later faces and holes have not been visited.
-    const loopProblem = () => corners > maxCorners
-      ? overLimit(corners, "face corners", maxCorners, "read as faces", "minimum")
-      : "a face that couldn't be read";
-    const loopOf = (t: StepToken | undefined): ImportPoint[] | null => {
-      const items = t?.kind === "list" ? t.items : [];
-      corners += items.length;
-      if (corners > maxCorners) return null;
-      const pts = items.map(corner);
-      return pts.length >= 3 && pts.every((p): p is ImportPoint => p !== null) ? pts : null;
-    };
-    const faces: MeshFace[] = [];
-    for (const f of faceRefs) {
-      if (triangles) {
-        const loop = loopOf(f);
-        if (!loop || loop.length !== 3) return loopProblem();
-        faces.push({ loops: [loop] });
-        continue;
-      }
-      const face = this.entity(f);
-      if (face?.type !== "IFCINDEXEDPOLYGONALFACE" && face?.type !== "IFCINDEXEDPOLYGONALFACEWITHVOIDS") return "a face that couldn't be read";
-      const outer = loopOf(face.args[0]);
-      if (!outer) return loopProblem();
-      const loops = [outer];
-      if (face.type === "IFCINDEXEDPOLYGONALFACEWITHVOIDS") {
-        const inner = face.args[1];
-        if (inner?.kind !== "list" || inner.items.length === 0) return "a face that couldn't be read";
-        for (const hole of inner.items) {
-          const loop = loopOf(hole);
-          if (!loop) return loopProblem();
-          loops.push(loop);
-        }
-      }
-      faces.push({ loops });
-    }
-    return faces;
   }
 
   /**

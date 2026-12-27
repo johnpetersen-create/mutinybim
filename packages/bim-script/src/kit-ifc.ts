@@ -132,7 +132,7 @@ export const ifc = {
       return {
         elementId, typeId: type.id, fileId: body.fileId, digest: info.digest, format: info.format, bytes: info.bytes,
         vertices: info.vertices, triangles: info.triangles, unit: info.unit, bounds: info.bounds,
-        volumeMm3: info.volumeMm3, areaMm2: info.areaMm2, loaded: meshFileBodies.has(info.digest), shapeEditable: false,
+        volumeMm3: info.volumeMm3, areaMm2: info.areaMm2, loaded: meshFileBodies.has(model.modelId, info.digest), shapeEditable: false,
       };
     });
   },

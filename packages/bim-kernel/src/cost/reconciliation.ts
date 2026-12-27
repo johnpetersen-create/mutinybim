@@ -235,7 +235,7 @@ export function pricedTakeoffToCostReport(priced: PricedTakeoff, input: PricedTa
     const mapped = input.lineMap?.[`${row.system}:${row.code}`] ?? input.lineMap?.[row.code];
     const objectIds = input.objectIdsByTakeoffKey?.[row.takeoffKey] ?? input.objectIdsByTakeoffKey?.[row.code];
     const cleanKey = row.takeoffKey.replace(/[\u0000-\u001f]+/g, "|");
-    const qualifier = [row.measure, row.stageId, row.typeId ?? row.quantityFrom.from].filter(Boolean).join(", ");
+    const qualifier = [row.work, row.measure, row.stageId, row.typeId ?? row.quantityFrom.from].filter(Boolean).join(", ");
     const category = mapped?.category ?? `${row.system} ${row.code}`;
     const baseLine = mapped?.line ?? `${row.code} (${qualifier})`;
     const pairKey = `${category}\u0000${baseLine}`;

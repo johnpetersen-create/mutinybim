@@ -38,6 +38,22 @@ describe("served-from links: distribution", () => {
     expect(linksFedFrom(b.head.elements, "mdp").map((l) => l.id)).toEqual(["f-h1", "f-t1"]);
   });
 
+  it("changes an empty link's role only on request and keeps the adapter compatibility checks", () => {
+    const b = referenceDistribution();
+    b.place("motor", "mech3", { voltage: 460, load_va: 1800 });
+    b.place("wrong", "mech1", { voltage: 120, load_va: 180 });
+    const original = link(b, "f-h1");
+    const add = { type: "add_link_members" as const, linkId: "f-h1", members: [{ elementId: "motor" }] };
+    expect(b.refused({ ...add, inferRoleWhenEmpty: true })).toMatch(/own feeder/);
+    b.ok({ type: "remove_link_members", linkId: "f-h1", elementIds: ["h1"] });
+    expect(b.refused(add)).toMatch(/feeder/);
+    expect(b.refused({ ...add, inferRoleWhenEmpty: true, members: [{ elementId: "wrong" }] })).toMatch(/120|pole/);
+    b.ok({ ...add, inferRoleWhenEmpty: true });
+    expect(link(b, "f-h1")).toMatchObject({ role: "branch", source: original.source, electrical: original.electrical });
+    expect(part(b, "motor").served).toEqual({ power: "f-h1" });
+    b.valid();
+  });
+
   it("accepts a 277/480 V single-phase panel off the three-phase board with a two-pole breaker, and refuses three poles", () => {
     const b = referenceDistribution();
     b.place("p1", "panel480single", { panel_name: "P1" });

@@ -4,11 +4,12 @@ import { asElementId, type CropBox3d } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { firstKeptHit } from "../src/crop-box";
-import { batchMeshSolids, type MeshBatch } from "../src/mesh-batches";
+import { KeptDraws } from "../src/kept-draws";
 import { DEFAULT_ELEVATIONS, type Solid } from "../src/native-geometry";
 import { prismsSolid } from "../src/prism-mesh";
 import { IdlePace } from "../src/idle-pace";
 import { ModelViewer3D } from "../src/viewer";
+import { drawSolids } from "./draw-solids";
 import { PlanarReflectionController } from "../src/planar-reflections";
 
 installFirstPartyAddOns();
@@ -30,18 +31,14 @@ function fixture() {
     scene, nativeRoot, renderer, mode: "3d", visualStyle: "shaded", cutPlane: null, sectionPlanes: [], cropBoxPlanes: [],
     planarReflectionController: new PlanarReflectionController(),
     cropOutline: { set: noop }, cameraListeners: [], fragments: { update: noop }, invalidateShadows: noop,
-    nativeEntries: [], nativeEntriesByElement: new Map(), instanceSlotsByElement: new Map(), instanceLookup: new Map(),
+    keptDraws: new KeptDraws(), solidsById: new Map(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
     batchedIds: new Set(), material: () => material, palette: { edge: new THREE.LineBasicMaterial() },
     elevations: DEFAULT_ELEVATIONS, authoredLevels: null, hiddenGroups: new Set(), hiddenElements: new Set(),
     displayContext: null, categoryView: null, travelGhostRoot: new THREE.Group(), groupRoot: new THREE.Group(),
     markPlanFootprintsStale: noop, drawHighlight: noop, drawOverlay: noop, drawPlanSymbols: noop,
     drawCadUnderlays: noop, refreshOrbitFallback: noop,
   });
-  const draw = view as unknown as {
-    drawSolid(s: Solid, material: THREE.Material, outline: boolean): void;
-    drawBatch(b: MeshBatch): void;
-    drawInstanced(solids: Solid[], tone: () => string, material: () => THREE.Material): void;
-  };
+  const draw = drawSolids(view);
   function hit(origin: THREE.Vector3, direction: THREE.Vector3) {
     scene.updateMatrixWorld(true);
     const hits = new THREE.Raycaster(origin, direction).intersectObject(scene, true);
@@ -55,7 +52,7 @@ it("closes the cut of #980 with the beam's own material and releases only the tr
   const { view, draw, nativeRoot, material, front, hit } = fixture();
   const s = prismsSolid(beam.elementId, 1, "structure", [{ outline, z0: 0, z1: 160 }])!;
   const original = s.mesh!.positions.slice();
-  draw.drawSolid(s, material, true);
+  draw.solid(s, material, true);
   expect(front()?.point.x).toBeCloseTo(-0.6);
   view.setCropBox(crop, { crop: true, show: false });
   const face = front()!;
@@ -91,7 +88,7 @@ it("refreshes all replaced fallback cuts just once before rendering the next fra
     toneNewReferenceMaterials: noop, fpsWindow: [], frameCount: 0, pace: new IdlePace(),
   });
   for (const id of ["first", "second"]) {
-    draw.drawSolid({ ...beam, elementId: asElementId(id), visualAsset: { format: "glb", uri: "/asset.glb" },
+    draw.solid({ ...beam, elementId: asElementId(id), visualAsset: { format: "glb", uri: "/asset.glb" },
       visualAnchor: { position: beam.center, yaw: 0 } }, material, false);
   }
   view.setCropBox(crop);
@@ -140,7 +137,7 @@ it("tracks a crop set before loading, native edits, hidden groups and model repl
 it("sections a pitched roof at its actual height and follows a moved plane", () => {
   const { view, draw, material, front } = fixture();
   const tilt = { at: { x: -600, y: 0 }, rise: { x: 0.5, y: 0 } };
-  draw.drawSolid(prismsSolid(beam.elementId, 1, "structure", [{ outline, z0: 0, z1: 160, tilt0: tilt, tilt1: tilt }])!, material, false);
+  draw.solid(prismsSolid(beam.elementId, 1, "structure", [{ outline, z0: 0, z1: 160, tilt0: tilt, tilt1: tilt }])!, material, false);
   view.setCropBox(crop);
   expect(front(0.38)?.point.x).toBeCloseTo(0, 2);
   expect(front(0.08)).toBeNull();
@@ -150,7 +147,7 @@ it("sections a pitched roof at its actual height and follows a moved plane", () 
 
 it("fills all six outward faces of a rotated crop inside a solid, with no overhang", () => {
   const { view, draw, material, renderer, scene, hit } = fixture();
-  draw.drawSolid({ ...beam, center: [0, 0, 0], size: [3, 3, 3] }, material, false);
+  draw.solid({ ...beam, center: [0, 0, 0], size: [3, 3, 3] }, material, false);
   view.setCropBox({ center: { x: 0, y: 0, z: 0 }, halfSize: { x: 400, y: 300, z: 200 }, rotationDeg: 35 });
   expect(renderer.clippingPlanes).toHaveLength(6);
   for (const plane of renderer.clippingPlanes) {
@@ -171,7 +168,7 @@ it("keeps a through-hole open and includes the second wall in a shared draw", ()
   const square = (r: number) => [{ x: -r, y: -r }, { x: r, y: -r }, { x: r, y: r }, { x: -r, y: r }];
   const a = prismsSolid(asElementId("a"), 1, "wall", [{ outline: square(600).map(p => ({ ...p, x: p.x + 2000 })), z0: 0, z1: 160 }])!;
   const b = prismsSolid(asElementId("b"), 1, "wall", [{ outline: square(600), holes: [square(200)], z0: 0, z1: 160 }])!;
-  draw.drawBatch(batchMeshSolids([a, b], () => "wall").batches[0]!);
+  draw.joined([a, b]);
   view.setCropBox({ center: { x: 1000, y: 0, z: -120 }, halfSize: { x: 2000, y: 800, z: 200 }, rotationDeg: 0 });
   const above = (x: number) => hit(new THREE.Vector3(x, 1, 0), new THREE.Vector3(0, -1, 0));
   expect(above(2)?.point.y).toBeCloseTo(0.08, 2);
@@ -180,13 +177,13 @@ it("keeps a through-hole open and includes the second wall in a shared draw", ()
   expect(above(1)).toBeNull();
 });
 
-it("uses the transformed instance, and repeated crop edits skip distant bins", () => {
+it("uses the piece where it stands in its batch, and repeated crop edits skip distant bins", () => {
   const { view, draw, nativeRoot, material, hit } = fixture();
   const remote: Solid = { ...beam, elementId: asElementId("remote"), center: [100, 0, 0] };
   const here: Solid = { ...beam, center: [20, 2, 0], pitch: Math.PI / 6 };
-  draw.drawInstanced([remote, here], () => "normal", () => material);
-  const instance = nativeRoot.children[0] as THREE.InstancedMesh;
-  const read = jest.spyOn(instance, "getMatrixAt");
+  draw.grouped([remote, here], material);
+  const batch = nativeRoot.children[0] as THREE.BatchedMesh;
+  const read = jest.spyOn(batch, "getMatrixAt");
   view.setCropBox({ ...crop, center: { x: 20500, y: 0, z: 2000 } });
   view.setCropBox({ ...crop, center: { x: 20700, y: 0, z: 2000 } });
   expect(read.mock.calls.map(([slot]) => slot)).toEqual([1, 1]);
@@ -196,7 +193,7 @@ it("uses the transformed instance, and repeated crop edits skip distant bins", (
 
 it("follows a cylinder's sides instead of closing the corners of its bounding box", () => {
   const { view, draw, material, front } = fixture();
-  draw.drawSolid({ ...beam, shape: "cylinder", size: [1.2, 0.16, 0.16] }, material, false);
+  draw.solid({ ...beam, shape: "cylinder", size: [1.2, 0.16, 0.16] }, material, false);
   view.setCropBox(crop);
   expect(front(0.10, 0.04)?.point.x).toBeCloseTo(0, 2);
   expect(front(0.15, 0.07)).toBeNull();
@@ -204,7 +201,7 @@ it("follows a cylinder's sides instead of closing the corners of its bounding bo
 
 it("keeps overlapping closed prisms in the same mesh solid at the cut", () => {
   const { view, draw, material, front } = fixture();
-  draw.drawSolid(prismsSolid(beam.elementId, 1, "structure", [
+  draw.solid(prismsSolid(beam.elementId, 1, "structure", [
     { outline, z0: 0, z1: 120 },
     { outline, z0: 40, z1: 160 },
   ])!, material, false);
@@ -214,10 +211,10 @@ it("keeps overlapping closed prisms in the same mesh solid at the cut", () => {
 
 it("leaves transparent materials, arbitrary open meshes and uncut solids alone", () => {
   const { view, draw, scene, material } = fixture();
-  draw.drawSolid(beam, new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 }), false);
-  draw.drawSolid({ ...beam, center: [0.5, 0.08, 0], size: [0.5, 0.16, 0.08] }, material, false);
+  draw.solid(beam, new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 }), false);
+  draw.solid({ ...beam, center: [0.5, 0.08, 0], size: [0.5, 0.16, 0.08] }, material, false);
   const open = prismsSolid(beam.elementId, 1, "structure", [{ outline, z0: 0, z1: 160 }])!;
-  draw.drawSolid({ ...open, mesh: { positions: open.mesh!.positions, indices: open.mesh!.indices.slice(6) } }, material, false);
+  draw.solid({ ...open, mesh: { positions: open.mesh!.positions, indices: open.mesh!.indices.slice(6) } }, material, false);
   view.setCropBox(crop);
   expect(scene.children.find(child => child.userData.nonPickable)?.children).toHaveLength(0);
   view.setCropBox(null);
@@ -253,4 +250,18 @@ it("shares repeated mesh buffers per draw while keeping both placements pickable
   expect(fromAbove(0)).toBeUndefined();
   view.setAuthored(log.head);
   expect(body("a").geometry).not.toBe(prior);
+});
+
+test("the crop box's outline and grips are put away while someone walks, and come back after", () => {
+  const view = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  camera.position.set(4, 4, 4);
+  camera.lookAt(0.5, 0, 0);
+  camera.updateMatrixWorld();
+  Object.assign(view, { cropBox: crop, cropOutline: { object: { visible: true } }, mode: "3d", gameWalkOn: false, camera: () => camera, size: () => ({ width: 800, height: 800 }) });
+  expect(view.cropGrips()?.length).toBeGreaterThan(0);
+  Object.assign(view, { gameWalkOn: true });
+  expect(view.cropGrips()).toBeNull();
+  Object.assign(view, { gameWalkOn: false });
+  expect(view.cropGrips()?.length).toBeGreaterThan(0);
 });

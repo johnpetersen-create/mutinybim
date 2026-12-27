@@ -96,6 +96,8 @@ const featureBase = {
   /** Detail levels it shows at; absent: all. */
   visibility: z.array(z.enum(DETAIL_LEVELS)).min(1).max(3).optional(),
   material: z.string().trim().min(1).max(80).optional(),
+  /** Holds the part up (a hanger wire, rod or bracket): clearance zones are measured from the solids that don't say this. Solids (`join`) only. */
+  support: z.boolean().optional(),
 };
 
 export const featureSchema = z.discriminatedUnion("kind", [

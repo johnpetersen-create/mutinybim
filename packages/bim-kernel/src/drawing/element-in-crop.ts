@@ -1,24 +1,24 @@
 import { clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
-import { planProjector, projectSolidFaces, projectSolid, sectionProjector, type ProjPoint } from "./projection";
+import { planProjector, projectSolidFaces, projectSolid, sectionProjector, type ProjectedSolid, type ProjPoint } from "./projection";
 import { elementSolid, planPointsOf } from "./solids";
 import { ownFloor, viewFloor } from "./view-visibility";
-import { ceilingSectionCuts, slabSectionCuts } from "./section-cuts";
-import { perp, scale, sub, unit } from "../geometry";
+import { ceilingInSection, slabSectionCuts } from "./section-cuts";
 import { planRings } from "../placement/plan-rings";
 import { effectiveCrop } from "../crop";
 import { clipSegment } from "../reference";
+import { seenCut } from "../section-cut";
 import { viewContentItems } from "../commands/views";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 
 /** Clip model geometry to the view window. A short visible stretch can be far from a run's midpoint. */
 export function elementInCrop(model: ModelState, view: ViewElement): (el: BimElement) => boolean | null {
   const vertical = view.viewType === "section" || view.viewType === "elevation";
-  const cut = vertical ? view.props?.section : undefined;
-  if (vertical && !cut) return () => false;
+  const stored = vertical ? view.props?.section : undefined;
+  if (vertical && !stored) return () => false;
+  const cut = stored && seenCut(stored);
   const projector = cut && sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
   const floor = viewFloor(model, view);
   const plan = planProjector(view.viewType === "ceiling_plan");
-  const look = cut ? scale(perp(unit(sub(cut.end, cut.start))), cut.direction) : null;
   const { min, max } = effectiveCrop(model, view, viewContentItems(model, view));
   const polygon = view.props?.cropView !== false ? view.props?.cropPolygon : undefined;
   const segment = (a: Vec2, b: Vec2) => {
@@ -29,6 +29,11 @@ export function elementInCrop(model: ModelState, view: ViewElement): (el: BimEle
   const corner = polygon?.[0] ?? min;
   const outline = (points: readonly Vec2[]) => edges(points) || pointInPolygon(corner, points);
   const xy = (p: ProjPoint) => ({ x: p.u, y: p.v });
+  const shows = (projected: ProjectedSolid) => projected.edges.some(e => segment(xy(e.a), xy(e.b)))
+    || projected.centerline.some(e => segment(xy(e.a), xy(e.b)))
+    || projected.cuts.some(poly => outline(poly.map(xy)))
+    || projected.cutFills.some(poly => outline(poly.map(xy)))
+    || projected.faces.some(face => outline(face.poly.map(xy)));
   return (el) => {
     const z = ownFloor(model, el, floor);
     if (!projector || !cut) {
@@ -46,15 +51,13 @@ export function elementInCrop(model: ModelState, view: ViewElement): (el: BimEle
       return projectSolidFaces(body, plan).some(face => outline(face.poly.map(xy)));
     }
     if (el.kind === "slab") return slabSectionCuts(el, cut, z).some(outline);
-    if (el.kind === "ceiling") return ceilingSectionCuts(model, view, el, look).some(({ a, b }) => segment(a, b));
+    if (el.kind === "ceiling") {
+      const seen = ceilingInSection(model, view, el, z);
+      return seen.lines.some(({ a, b }) => segment(a, b)) || seen.bodies.some(shows);
+    }
     const solid = elementSolid(model, el, z);
     if (!solid) return false;
     // Projection clips at the actual cut and far plane before the paper window.
-    const projected = projectSolid(solid, projector);
-    return projected.edges.some(e => segment(xy(e.a), xy(e.b)))
-      || projected.centerline.some(e => segment(xy(e.a), xy(e.b)))
-      || projected.cuts.some(poly => outline(poly.map(xy)))
-      || projected.cutFills.some(poly => outline(poly.map(xy)))
-      || projected.faces.some(face => outline(face.poly.map(xy)));
+    return shows(projectSolid(solid, projector));
   };
 }

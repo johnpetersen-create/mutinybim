@@ -4,6 +4,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { dimSchema, PARAM_NAME, type Dim } from "../part-dim";
+import { CLEARANCE_FACES, type ClearanceFace } from "./faces";
 
 /**
  * Clearance volumes: the space a part needs kept free around it (service
@@ -17,7 +18,9 @@ import { dimSchema, PARAM_NAME, type Dim } from "../part-dim";
  * frame (x along its facing, y to its left, z up from its insertion point;
  * millimetres), so "front" is the side the part faces. A zone is centred on
  * its face unless `offset` slides it (positive: toward the part's left for
- * front/back, toward its front for left/right and top/bottom).
+ * front/back, toward its front for left/right and top/bottom). The box leaves
+ * out solids marked `support` (hanger wires, rods; parts.ts `clearanceBounds`),
+ * so a zone over a hung part starts at its housing.
  *
  * Most zones keep out anything solid. A dedicated zone (`excludes:
  * "foreign_systems"`) keeps out only systems foreign to the part's own
@@ -108,7 +111,7 @@ export function clearancePurposeRowProblems(items: readonly ClearancePurposeDef[
  * doesn't have"), so a screen that indexes it shows an add-on's purpose too.
  */
 export const CLEARANCE_PURPOSE_LABELS: Readonly<Record<ClearancePurpose, string>> & Readonly<Record<string, string | undefined>> = new Proxy(BUILT_IN_PURPOSE_LABELS, {
-  get: (target, key) => (typeof key !== "string" ? undefined : Object.hasOwn(target, key) ? Reflect.get(target, key) : clearancePurposeLabel(key)),
+  get: (target, key): unknown => (typeof key !== "string" ? undefined : Object.hasOwn(target, key) ? Reflect.get(target, key) : clearancePurposeLabel(key)),
 });
 
 const purposeIdSchema = z.string().refine(isRegistryIdShape, "a clearance purpose such as service_access or working_space, or an add-on's (<pack>.<name>)");
@@ -117,8 +120,7 @@ const purposeIdSchema = z.string().refine(isRegistryIdShape, "a clearance purpos
 export const CLEARANCE_EXCLUDES = ["solid", "foreign_systems"] as const;
 export type ClearanceExcludes = (typeof CLEARANCE_EXCLUDES)[number];
 
-export const CLEARANCE_FACES = ["front", "back", "left", "right", "top", "bottom"] as const;
-export type ClearanceFace = (typeof CLEARANCE_FACES)[number];
+export { CLEARANCE_FACES, type ClearanceFace };
 
 const ZONE_ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const zoneIdSchema = z.string().regex(ZONE_ID, "lower case letters, digits, - and _, starting with a letter (40 at most)");

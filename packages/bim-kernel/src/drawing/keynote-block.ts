@@ -1,4 +1,4 @@
-import { sheetKeynoteKeys, type KeynotesTableSpec } from "../annotation/keynotes";
+import { keynoteListRows, type KeynotesTableSpec } from "../annotation/keynotes";
 import type { DrawingItem } from "../documents";
 import type { ModelState } from "../types";
 import type { Primitive } from "./sheet";
@@ -114,11 +114,10 @@ function collectKeynoteEntries(
   if (sheet?.kind !== "sheet" || sheet.deleted) {
     return { entries: [], emptyMessage: "This keynote list's sheet no longer exists" };
   }
-  const keys = sheetKeynoteKeys(model, sheet);
+  const { keys, byKey } = keynoteListRows(model, sheet, spec);
   if (keys.length === 0) {
     return { entries: [], emptyMessage: "No keynotes on this sheet yet" };
   }
-  const byKey = new Map(spec.table.keynotes.map((k) => [k.key, k] as const));
   const entries: KeynoteDisplayEntry[] = [];
   let activeGroup: string | undefined;
   for (const key of keys) {

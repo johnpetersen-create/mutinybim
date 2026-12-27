@@ -18,6 +18,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { runPackConformance } from "@permitzip/bim-pack";
+import { THERMAL_POINTS } from "@permitzip/bim-pack-thermal";
 import { MECHANICAL_DETAIL_ASSEMBLIES, MECHANICAL_PACK } from "../src";
 
 const EXPECTED_IDS = [
@@ -50,7 +51,7 @@ describe("Wave 9 #835.2 — Mechanical SMACNA detail assemblies", () => {
 
   it("contributes all 6 required SMACNA/ASHRAE assemblies and passes pack conformance", () => {
     expect(MECHANICAL_DETAIL_ASSEMBLIES.map((a) => a.id)).toEqual([...EXPECTED_IDS]);
-    const conformance = runPackConformance(MECHANICAL_PACK);
+    const conformance = runPackConformance(MECHANICAL_PACK, { points: THERMAL_POINTS });
     expect(conformance.problems).toEqual([]);
     expect(conformance.ok).toBe(true);
 

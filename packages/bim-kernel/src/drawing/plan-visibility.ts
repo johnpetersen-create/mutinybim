@@ -1,15 +1,16 @@
 import { cropIsOn } from "../crop";
 import { elementInCrop } from "./element-in-crop";
-import { keynoteTagFilter } from "../annotation/keynotes";
-import { elementLook } from "../categories/element";
+import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
 import { elementMarkText } from "../annotation/annotations";
 import { documentIndex } from "../commands/views";
 import { disciplineCovers } from "../disciplines/registry";
 import { lengthText, unitSystemOf } from "../display-units";
 import { resolveViewElement } from "../documents";
 import { viewLevelNames } from "../levels";
+import { PART_CATEGORY_CLASSES } from "../registry/builtin";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type ViewElement } from "../types";
-import { planTagAnnotationFilter, planTagDrawn, planToneResolver, planAutoTopDescription, planElements, planHeightRange, planReachRange, planViewRangeExcludes, leftOutOfDisciplineView, visibleViewLevelElements } from "./views";
+import { organizationDisplay, planCutHeightMm, planHeightRangeExcludes, standsAboveCut } from "./view-visibility";
+import { planTagAnnotationFilter, planTagDrawn, planToneResolver, planAutoTopDescription, planCutLeavesOut, planElements, planHeightRange, planReachRange, leftOutOfDisciplineView, visibleViewLevelElements } from "./views";
 
 /**
  * Why a plan draws what it draws: a read-only report for a person asking "why is roof bracing, or an MEP tag, on my
@@ -23,6 +24,7 @@ export type PlanVisibilityReason =
   | "another discipline's run, left out of this discipline's plan"
   | "its category is hidden in this view"
   | "outside the view range"
+  | "above the cut plane"
   | "outside the view crop"
   | "hidden by a group, phase or hidden-element setting";
 
@@ -48,7 +50,7 @@ export interface PlanVisibilityTag {
 }
 
 export interface PlanVisibilityFinding {
-  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "tags_on_hidden_elements";
+  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "overhead_parts_drawn" | "tags_on_hidden_elements";
   readonly severity: "setting" | "info";
   readonly message: string;
   /** The view setting that changes it. */
@@ -75,7 +77,8 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
   const eligible = new Set<string>(visibleViewLevelElements(model, view).map((e) => e.id));
   const inCrop = cropIsOn(view) ? elementInCrop(model, view) : null;
   const drawn = new Set<string>();
-  const outside = planViewRangeExcludes(model, view);
+  const outside = planHeightRangeExcludes(model, view);
+  const aboveCut = planCutLeavesOut(model, view);
   const reach = planReachRange(model, view);
   const candidates = planElements(model, view);
   const names = viewLevelNames(model, props.level, props.levelElevationMm);
@@ -98,11 +101,10 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       drawn: isDrawn,
       tone: isDrawn ? tone(el) : null,
       fromOtherLevel,
-      reason: isDrawn ? "drawn" : passesFilters ? "outside the view crop" : hiddenReason(model, view, el, outside, fromOtherLevel),
+      reason: isDrawn ? "drawn" : passesFilters ? "outside the view crop" : hiddenReason(model, view, el, outside, aboveCut, fromOtherLevel),
     });
   }
 
-  const showKeynote = keynoteTagFilter(model, view);
   const tags: PlanVisibilityTag[] = [];
   let annotationShown: ReturnType<typeof planTagAnnotationFilter> | undefined;
   let suppressed = 0;
@@ -110,10 +112,10 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
     if (!item.tag || item.deleted) continue;
     const host = model.elements[item.tag.elementId];
     const hostDrawn = drawn.has(item.tag.elementId);
-    const hostAllowsTag = planTagDrawn(host, eligible);
+    const hostAllowsTag = planTagDrawn(host, eligible, aboveCut);
     if (!hostAllowsTag) suppressed++;
     annotationShown ??= planTagAnnotationFilter(model, view);
-    tags.push({ itemId: item.id, hostId: item.tag.elementId, hostDrawn, drawn: hostAllowsTag && showKeynote(item.tag) && annotationShown(item) });
+    tags.push({ itemId: item.id, hostId: item.tag.elementId, hostDrawn, drawn: hostAllowsTag && annotationShown(item) });
   }
 
   const range = planHeightRange(view, 0, model);
@@ -148,6 +150,41 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       fix: "Hide those categories in the view (hiddenCategories) or hide single elements (hiddenElementIds).",
     });
   }
+  // Only what the setting would bring back: not framing off the crop, or hidden by a group or phase as well.
+  const shownAs = organizationDisplay(model, view);
+  const overhead = elements.flatMap((e) => {
+    const found = e.reason === "above the cut plane" ? model.elements[e.id] : undefined;
+    const el = found && inCrop?.(found) !== false && shownAs(found).visible ? found : undefined;
+    const own = el && classesHiddenAboveCut().framing.get(elementClass(model.elements, el) ?? "");
+    return own ? [own] : [];
+  });
+  if (overhead.length > 0) {
+    const n = overhead.length;
+    // A list already there also limits the marks, so it only grows by what is missing.
+    const listed = props.showReferenceDisciplines;
+    const list = listed ? [...new Set([...listed, ...overhead])] : ["all"];
+    findings.push({
+      code: "overhead_framing_left_out",
+      severity: "setting",
+      message: `${n} framing member${n === 1 ? " stands" : "s stand"} wholly above this plan's ${length(planCutHeightMm(view))} cut, so the plan leaves ${n === 1 ? "it" : "them"} out. Plans of the framing's own discipline keep it.`,
+      fix: `To show it here, set showReferenceDisciplines to ${JSON.stringify(list)}. ${listed ? "That also prints the framing's sizes, and shows its discipline's section and elevation marks." : "The plan keeps its section and elevation marks, and also prints the labels of other disciplines' beams, columns, walls, slabs and footings."}`,
+    });
+  }
+  const covers = [...classesHiddenAboveCut().covers];
+  const above = view.viewType === "floor_plan" && props.level && covers.length > 0 ? standsAboveCut(model, view) : null;
+  // Only a generic model nobody classed: a part of any other category overhead belongs on the plan.
+  const unclassed = above ? elements.filter((e) => {
+    const el = e.drawn && e.kind === "part" ? model.elements[e.id] : undefined;
+    return el !== undefined && elementClass(model.elements, el) === PART_CATEGORY_CLASSES.generic && above(el);
+  }).length : 0;
+  if (unclassed > 0) {
+    findings.push({
+      code: "overhead_parts_drawn",
+      severity: "info",
+      message: `${unclassed} generic part${unclassed === 1 ? " stands" : "s stand"} wholly above this plan's ${length(planCutHeightMm(view))} cut and still draw${unclassed === 1 ? "s" : ""}: nothing says what ${unclassed === 1 ? "it is" : "they are"}.`,
+      fix: `If ${unclassed === 1 ? "it goes" : "they go"} with what covers the building, give ${unclassed === 1 ? "it" : "them"} the class ${covers.join(" or ")} (equipment.setClass), and every plan cut below leaves ${unclassed === 1 ? "it" : "them"} out.`,
+    });
+  }
   if (suppressed > 0) {
     findings.push({ code: "tags_on_hidden_elements", severity: "info", message: `${suppressed} placed tag${suppressed === 1 ? "" : "s"} point at elements this plan doesn't draw, and stay off it.`, fix: "Delete them, or bring the elements into the plan's range." });
   }
@@ -168,9 +205,11 @@ function markOf(el: BimElement): string | null {
   return m ? m : null;
 }
 
-function hiddenReason(model: ModelState, view: ViewElement, el: BimElement, outside: ((el: BimElement) => boolean) | null, fromOtherLevel: boolean): PlanVisibilityReason {
+function hiddenReason(model: ModelState, view: ViewElement, el: BimElement, outside: ((el: BimElement) => boolean) | null, aboveCut: ((el: BimElement) => boolean) | null, fromOtherLevel: boolean): PlanVisibilityReason {
   if (leftOutOfDisciplineView(view, el)) return "another discipline's run, left out of this discipline's plan";
   if (!elementLook(model, view, el).visible) return "its category is hidden in this view";
+  // Asking for another discipline's framing cannot bring back a member outside the view range.
   if (!fromOtherLevel && outside?.(el)) return "outside the view range";
+  if (aboveCut?.(el)) return "above the cut plane";
   return "hidden by a group, phase or hidden-element setting";
 }

@@ -16,7 +16,7 @@ import {
   evaluateNormalPhotometrics,
   type PhotometricGridPoint,
 } from "./calc";
-import { evaluateExteriorSitePhotometrics } from "./exterior";
+import { evaluateExteriorSitePhotometrics, spillFcText } from "./exterior";
 
 /**
  * 2D plan-graphics overlay (`VIEW_GRAPHICS_POINT`) for footcandle point grids,
@@ -235,6 +235,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   let legendMetrics = "";
   let overallPass = false;
   let overallChecked = true;
+  let perimeter: GridZoneInput | undefined;
   let siteResult: ReturnType<typeof evaluateExteriorSitePhotometrics> | null = null;
 
   if (mode === "site") {
@@ -242,7 +243,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     siteResult = res;
     for (const z of res.zones) zones.push(z);
     if (res.propertyLinePoints.length > 0) {
-      zones.push({
+      perimeter = {
         gridCols: 1,
         gridRows: 1,
         gridPoints: res.propertyLinePoints.map((pl, idx) => ({
@@ -255,12 +256,13 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
           directFc: pl.fc,
           fail: pl.fail,
         })),
-      });
+      };
+      zones.push(perimeter);
     }
     overallPass = res.pass;
     overallChecked = res.status !== "not_checked";
     legendTitle = !overallChecked ? "EXTERIOR SITE PHOTOMETRICS - NOT CHECKED" : `EXTERIOR SITE PHOTOMETRICS — ${res.pass ? "PASS" : "CHECK"} (${gridSpacingFt}'×${gridSpacingFt}' GRID)`;
-    legendMetrics = !overallChecked ? "Check zone grids and the property line for missing samples." : `AVG ${res.overallAvgFc.toFixed(1)} | MIN ${res.overallMinFc.toFixed(1)} FC | MAX:MIN ${res.overallMaxMinRatio}:1 | PL MAX ${res.maxSpillFc.toFixed(2)} FC (<=${res.maxPropertyLineFc.toFixed(1)})`;
+    legendMetrics = !overallChecked ? "Check zone grids and the property line for missing samples." : `AVG ${res.overallAvgFc.toFixed(1)} | MIN ${res.overallMinFc.toFixed(1)} FC | MAX:MIN ${res.overallMaxMinRatio}:1 | PL MAX ${spillFcText(res.maxSpillFc, res.maxPropertyLineFc)} FC (<=${res.maxPropertyLineFc.toFixed(1)})`;
   } else if (mode === "egress") {
     const res = evaluateEgressPhotometrics(ctx.model, {
       ...(levelFilter ? { level: levelFilter } : {}),
@@ -424,7 +426,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
         const label = {
           kind: "text",
           at: { x: p.x, y: p.y + textCapMm * 0.35 },
-          text: formatFcValue(pt.fc, mode),
+          text: zone === perimeter && siteResult && pt.fail ? spillFcText(pt.fc, siteResult.maxPropertyLineFc) : formatFcValue(pt.fc, mode),
           size: textCapMm,
           anchor: "middle",
           bold: failing,

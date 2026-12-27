@@ -7,6 +7,16 @@ export const STRUCTURAL_CODE_EDITIONS = {
   asce7: ["2016", "2022"],
   aisc360: ["2016", "2022"],
   aci318: ["2014", "2019", "2025"],
+  /** ANSI/AWC NDS, National Design Specification for Wood Construction. */
+  nds: ["2018", "2024"],
+  /** ANSI/AWC SDPWS, Special Design Provisions for Wind and Seismic. */
+  sdpws: ["2015", "2021"],
+  /** The International Residential Code for One- and Two-Family Dwellings. */
+  irc: ["2018", "2021", "2024"],
+  /** AISI S100, the design of cold-formed steel members. 2016 includes its 2020 reaffirmation and Supplement 2. */
+  aisi_s100: ["2012", "2016", "2024"],
+  /** AISI S240, cold-formed steel structural framing. */
+  aisi_s240: ["2015", "2020"],
 } as const;
 
 export type StructuralCodeFamily = keyof typeof STRUCTURAL_CODE_EDITIONS;
@@ -16,6 +26,11 @@ export const STRUCTURAL_CODE_IDENTITIES: Readonly<Record<StructuralCodeFamily, {
   asce7: { instrument: "ASCE 7", discipline: "structural.asce7", label: "ASCE/SEI 7" },
   aisc360: { instrument: "AISC 360", discipline: "structural.aisc360", label: "AISC 360" },
   aci318: { instrument: "ACI 318", discipline: "structural.aci318", label: "ACI 318" },
+  nds: { instrument: "NDS", discipline: "structural.nds", label: "NDS" },
+  sdpws: { instrument: "SDPWS", discipline: "structural.sdpws", label: "SDPWS" },
+  irc: { instrument: "IRC", discipline: "structural.irc", label: "IRC" },
+  aisi_s100: { instrument: "AISI S100", discipline: "structural.aisi_s100", label: "AISI S100" },
+  aisi_s240: { instrument: "AISI S240", discipline: "structural.aisi_s240", label: "AISI S240" },
 };
 
 export type StructuralEditionResolution =

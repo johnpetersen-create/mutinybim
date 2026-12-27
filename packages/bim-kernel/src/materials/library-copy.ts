@@ -1,6 +1,7 @@
 import type { Command } from "../commands";
 import type { BimElement } from "../types";
 import type { MaterialDef } from "./contract";
+import { materialPaintSchema, texturesWithoutPictures } from "./painting";
 import {
   PROJECT_ASSET_ID_MAX_LENGTH,
   PROJECT_ASSET_SOURCE_SCOPES,
@@ -13,6 +14,7 @@ import {
   type ProjectAssetSourceScope,
 } from "./project";
 import { registeredMaterialById } from "./registry";
+import { isRecord } from "../stored-record";
 
 /**
  * Moving materials between a model and a material library (the person's,
@@ -35,7 +37,6 @@ import { registeredMaterialById } from "./registry";
 type Elements = Readonly<Record<string, BimElement>>;
 type Raw = Readonly<Record<string, unknown>>;
 
-const isRecord = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 const SCOPES: ReadonlySet<string> = new Set(PROJECT_ASSET_SOURCE_SCOPES);
 
 /** The project material id a library item is copied to: `project.` and the item id in lower case words. The same item always lands on the same id. */
@@ -74,7 +75,7 @@ const COPIED_FIELDS = [
   "clearcoatRoughness",
 ] as const;
 
-const TEXTURE_FIELDS = ["tileWidthMm", "tileHeightMm", "rotationDeg", "normalScale"] as const;
+const TEXTURE_FIELDS = ["tileWidthMm", "tileHeightMm", "rotationDeg", "normalScale", "paint", "fit", "faces"] as const;
 
 /** A field a library row keeps on itself (a `MaterialDef`) or in its `metadata` (the hosted store's rows). */
 function fieldOf(raw: Raw, key: string): unknown {
@@ -158,8 +159,28 @@ export function applyLibraryMaterialCommand(
     type: "batch_edits",
     label: opts?.label ?? `Apply material ${typeof raw.name === "string" ? raw.name : copy.id}`,
     commands: [{ type: "save_catalog_entry", entry: copy.entry }, assign(copy.id)],
-  } as unknown as Command;
+  } as Command;
   return { command, materialId: copy.id, copied: true };
+}
+
+/**
+ * A material or asset row as a library may keep it, whoever sent it: a
+ * picture file stays with the project that keeps it, and what was drawn goes.
+ * Reads the row's own `textures` and its `metadata`'s. A paint that can't be
+ * read could name anything, so it goes too. Everything that writes such a row
+ * into a library passes it through here first.
+ */
+export function libraryRowWithoutPictures<T extends object>(row: T): T {
+  const clean = (holder: Raw): Raw => {
+    if (!isRecord(holder.textures) || holder.textures.paint === undefined) return holder;
+    const read = materialPaintSchema.safeParse(holder.textures.paint);
+    if (read.success) return { ...holder, textures: texturesWithoutPictures({ ...holder.textures, paint: read.data }) };
+    const { paint: _paint, fit: _fit, faces: _faces, ...rest } = holder.textures;
+    return { ...holder, textures: rest };
+  };
+  if (!isRecord(row)) return row;
+  const own = clean(row);
+  return (isRecord(own.metadata) ? { ...own, metadata: clean(own.metadata) } : own) as T;
 }
 
 /** Library scopes a body can name. `community` is a proposal for the open library: the host decides whether it is accepted. */
@@ -189,12 +210,13 @@ export function libraryMaterialBody(
   const metadata: Record<string, unknown> = {};
   for (const key of COPIED_FIELDS) {
     if (key === "category" || key === "roughness" || key === "metalness" || key === "pattern") continue;
-    const value = (def as unknown as Raw)[key];
+    const value = def[key];
     if (value !== undefined) metadata[key] = value;
   }
   if (def.textures) {
     const kept: Record<string, unknown> = {};
-    for (const key of TEXTURE_FIELDS) if (def.textures[key] !== undefined) kept[key] = def.textures[key];
+    const textures = texturesWithoutPictures(def.textures);
+    for (const key of TEXTURE_FIELDS) if (textures[key] !== undefined) kept[key] = textures[key];
     if (Object.keys(kept).length > 0) metadata.textures = kept;
   }
   const source = opts.scope !== "community" ? opts.provenance?.source : undefined;

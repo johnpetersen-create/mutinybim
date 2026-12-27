@@ -3,6 +3,7 @@ import { readonlyElementValues, recordsOfKinds } from "../store";
 import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { elementTypeValue } from "../elements/types";
 import type { ClassId, ClassIndex, ObjectClass, RecognitionCondition, Registry } from "./types";
+import { storedField } from "../stored-record";
 
 /**
  * Class recognition compiled into one pass over the model. Each class's
@@ -346,14 +347,17 @@ function asScalar(v: unknown): Scalar | undefined {
 function typeValue(type: PartTypeElement | undefined, name: string): ParamValue | undefined {
   if (!type) return undefined;
   const def = type.definition;
-  return def.typeValues[name] ?? def.typeParams.find((p) => p.name === name)?.default;
+  const value = def.typeValues?.[name];
+  if (value != null) return value;
+  // Older or partially loaded definitions may omit parameter collections.
+  return Array.isArray(def.typeParams) ? def.typeParams.find((p) => p?.name === name)?.default : undefined;
 }
 
 function compileRead(path: string): (el: BimElement, type: PartTypeElement | undefined, system: BimElement | undefined, coreType: BimElement | undefined) => Scalar | undefined {
   if (path.startsWith(SYSTEM_PATH)) {
     const key = path.slice(SYSTEM_PATH.length);
     if (!(key in Object.prototype)) {
-      return (_el, _type, system) => (system ? asScalar((system as unknown as Readonly<Record<string, unknown>>)[key]) : undefined);
+      return (_el, _type, system) => (system ? asScalar(storedField(system, key)) : undefined);
     }
     return (_el, _type, system) => (system ? asScalar(property(system, key)) : undefined);
   }
@@ -372,20 +376,20 @@ function compileRead(path: string): (el: BimElement, type: PartTypeElement | und
   if (path.startsWith("param.")) {
     const name = path.slice("param.".length);
     return (el, type, _system, coreType) => {
-      if (el.kind === "part") return asScalar(el.values[name] ?? typeValue(type, name));
+      if (el.kind === "part") return asScalar(el.values?.[name] ?? typeValue(type, name));
       // Instance over type, as every reader of a building element's values does (`elementTypeValue`).
       const typeRecord: Readonly<Record<string, BimElement>> = coreType ? { [coreType.id]: coreType } : NO_RECORD;
       return asScalar(elementTypeValue(typeRecord, el, name));
     };
   }
   if (!(path in Object.prototype)) {
-    return (el) => asScalar((el as unknown as Readonly<Record<string, unknown>>)[path]);
+    return (el) => asScalar(storedField(el, path));
   }
   return (el) => asScalar(property(el, path));
 }
 
 function property(el: BimElement, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(el, key) ? (el as unknown as Readonly<Record<string, unknown>>)[key] : undefined;
+  return Object.prototype.hasOwnProperty.call(el, key) ? storedField(el, key) : undefined;
 }
 
 /** One cold pass: per class, the positions in `all` of the elements it recognizes directly, ascending. */

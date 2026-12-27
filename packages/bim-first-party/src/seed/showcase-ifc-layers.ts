@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { landImport, layerSetOf, materialIn, planIfcImport, type Command, type ImportMaterialLayer, type ImportProduct, type ImportSource, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { commandSchema, landImport, layerSetOf, materialIn, planIfcImport, type Command, type ImportMaterialLayer, type ImportProduct, type ImportSource, type MaterialPattern, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
  * G-917: walls and a slab keep the material layers their IFC file gives them.
@@ -16,7 +16,8 @@ import { landImport, layerSetOf, materialIn, planIfcImport, type Command, type I
  * - W-3: a wall whose file gives layers 40 mm thinner than its body. It converts as before, without them, and the
  *   import says why.
  *
- * Sheet G-917 holds a plan, a 3D view (in the file's colours when opened; grey on paper) and a table of each
+ * Sheet G-917 holds a plan and a section at fine detail, where each cut wall draws the joints between its layers (W-3,
+ * which has none, stays plain), two 1:8 details that fill W-1 and S-1 by material (`cutFill: "material"`), a 3D view (in the file's colours when opened; grey on paper) and a table of each
  * element's layers, read from the landed model with the same functions `building.layers` uses. Synthetic, in its own group, shown only on G-917.
  */
 
@@ -30,7 +31,10 @@ const Y0 = IFC_LAYERS_Y0;
 export const IFC_LAYERS_GROUP = "group-g917-ifc-layers";
 export const IFC_LAYERS_SHEET = "sheet-g917";
 export const IFC_LAYERS_PLAN_VIEW = "view-g917-plan";
+export const IFC_LAYERS_SECTION_VIEW = "view-g917-section";
 export const IFC_LAYERS_3D_VIEW = "view-g917-3d";
+export const IFC_LAYERS_WALL_FILL_VIEW = "view-g917-wall-fill";
+export const IFC_LAYERS_SLAB_FILL_VIEW = "view-g917-slab-fill";
 /** The import's key: every element it lands is `imp.g917.<GlobalId>`. */
 export const IFC_LAYERS_SOURCE_KEY = "g917";
 
@@ -121,11 +125,32 @@ function layerLines(model: ModelState): string[] {
   });
 }
 
+/** An IFC layer states a colour and no pattern, so the model says what each is made of: a section filled by material hatches it by that. */
+const MADE_OF: Readonly<Record<string, MaterialPattern>> = { facing_brick: "brick", mineral_wool_batt: "insulation", concrete_block: "concrete", concrete_c30_37: "concrete" };
+
+function madeOf(model: ModelState): Command[] {
+  return Object.entries(MADE_OF).map(([key, pattern]) => {
+    const material = materialIn(model.elements, `project.${key}`);
+    if (!material) throw new Error(`G-917: no material ${key}`);
+    const { id, name, category = "imported", color } = material;
+    return commandSchema.parse({ type: "save_catalog_entry", entry: { type: "material", id, name, category, color, pattern } });
+  });
+}
+
+/** A cut at 1:8 with each layer filled by its own material. Its discipline is the element's own, so that prints in ink. */
+function fillView(viewId: string, name: string, discipline: string, from: { readonly x: number; readonly y: number }, to: { readonly x: number; readonly y: number }, crop: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } }): Command {
+  return {
+    type: "create_view", viewId, name, viewType: "section", crop,
+    props: { level: "Level 1", scale: 8, discipline, detailLevel: "fine", cutFill: "material", groupDisplay: { [IFC_LAYERS_GROUP]: "show" }, section: { start: from, end: to, direction: 1, depthMm: 500 } },
+  };
+}
+
 /** The plan and sheet G-917. Run after `landIfcLayers`. */
 export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string[]): readonly Command[] {
   const show = { [IFC_LAYERS_GROUP]: "show" as const };
   const leftOff = notes.filter((n) => n.startsWith("Material layers left off"));
   return [
+    ...madeOf(model),
     { type: "create_group", groupId: IFC_LAYERS_GROUP, name: "G-917 IFC material layers", description: "Walls and a slab from a synthetic IFC file, with the material layers they kept; shown only on G-917.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids: ids(model).filter((id) => model.elements[id]?.kind === "wall" || model.elements[id]?.kind === "slab"), groupId: IFC_LAYERS_GROUP },
     {
@@ -134,7 +159,19 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       name: "IFC material layers plan",
       viewType: "floor_plan",
       crop: { min: { x: X0 - 1000, y: Y0 - 1000 }, max: { x: X0 + 12_000, y: Y0 + 7000 } },
-      props: { level: "Level 1", scale: 48, discipline: "architecture", groupDisplay: show },
+      props: { level: "Level 1", scale: 48, discipline: "architecture", detailLevel: "fine", groupDisplay: show },
+    },
+    {
+      // Looking west across W-1, W-2 and W-3, south to north: W-1's brick on its left, W-2's on its right.
+      type: "create_view",
+      viewId: IFC_LAYERS_SECTION_VIEW,
+      name: "IFC material layers section",
+      viewType: "section",
+      crop: { min: { x: -100, y: -400 }, max: { x: 8400, y: HEIGHT + 300 } },
+      props: {
+        level: "Level 1", scale: 48, discipline: "architecture", detailLevel: "fine", groupDisplay: show,
+        section: { start: { x: X0 + 3000, y: Y0 - 400 }, end: { x: X0 + 3000, y: Y0 + 6600 }, direction: 1, depthMm: 2000 },
+      },
     },
     {
       // From the south west: W-1's brick on its near face, and W-2's block on its own.
@@ -143,8 +180,13 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
     },
     { type: "set_view_properties", viewId: IFC_LAYERS_3D_VIEW, // No discipline: one would fade the structural slab to its group's colour, hiding the screed's.
       props: { visualStyle: "shaded_edges", detailLevel: "fine", groupDisplay: show } },
+    fillView(IFC_LAYERS_WALL_FILL_VIEW, "W-1 filled by material", "architecture", { x: X0 + 1500, y: Y0 - 400 }, { x: X0 + 1500, y: Y0 + 400 }, { min: { x: 100, y: 600 }, max: { x: 700, y: 1050 } }),
+    fillView(IFC_LAYERS_SLAB_FILL_VIEW, "S-1 filled by material", "structure", { x: X0 + 6500, y: Y0 + 2000 }, { x: X0 + 8000, y: Y0 + 2000 }, { min: { x: 350, y: -350 }, max: { x: 1150, y: 100 } }),
     { type: "create_sheet", sheetId: IFC_LAYERS_SHEET, number: "G-917", name: "IFC MATERIAL LAYERS", discipline: "general", group: "Coordination", sortOrder: 917 },
     { type: "place_viewport", viewportId: "vp-g917-plan", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_PLAN_VIEW, center: { x: 300, y: 330 } },
+    { type: "place_viewport", viewportId: "vp-g917-section", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_SECTION_VIEW, center: { x: 253, y: 495 } },
+    { type: "place_viewport", viewportId: "vp-g917-wall-fill", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_WALL_FILL_VIEW, center: { x: 440, y: 495 } },
+    { type: "place_viewport", viewportId: "vp-g917-slab-fill", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_SLAB_FILL_VIEW, center: { x: 610, y: 495 } },
     { type: "place_viewport", viewportId: "vp-g917-3d", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_3D_VIEW, center: { x: 600, y: 330 }, scale: 60 },
     {
       type: "create_text_note",
@@ -171,7 +213,9 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
         { runs: [{ text: "2. A NATIVE IFC EXPORT WRITES THEM BACK, SO EXPORT, IMPORT AND EXPORT AGAIN KEEPS THEM. A SCRIPT READS THEM WITH BUILDING.LAYERS." }] },
         { runs: [{ text: "3. EACH MATERIAL HAS THE SURFACE COLOUR THE FILE STATES (OPEN THE VIEW IFC MATERIAL COLOURS 3D; ON THIS SHEET IT PRINTS GREY, AS PAPER DOES): BRICK RED-BROWN, WOOL YELLOW. ONE WITH NO COLOUR IN THE FILE, LIKE THE CAVITY, IS NEUTRAL GREY." }] },
         { runs: [{ text: `4. LAYERS THAT DON'T FIT THEIR ELEMENT ARE LEFT OFF, AND THE ELEMENT COMES IN AS BEFORE. THIS IMPORT SAID: ${leftOff.map((n) => n.toUpperCase()).join(" ") || "NOTHING LEFT OFF."}` }] },
-        { runs: [{ text: "5. SYNTHETIC DEMONSTRATION ELEMENTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "5. THE PLAN AND SECTION ARE AT FINE DETAIL, WHERE A CUT WALL DRAWS A THIN LINE AT EACH JOINT BETWEEN ITS LAYERS (1:50, 1/4 IN = 1 FT, OR LARGER). MEDIUM DETAIL DRAWS THE WALL PLAIN." }] },
+        { runs: [{ text: "6. THE TWO 1:8 DETAILS FILL EACH LAYER BY ITS OWN MATERIAL (CUT FILL: BY MATERIAL): A SHADE AND THE DRAFTING HATCH OF WHAT IT IS MADE OF. THE CAVITY PRINTS WHITE. THE MODEL SAYS WHAT EACH IS MADE OF: AN IFC LAYER GIVES A COLOUR ONLY." }] },
+        { runs: [{ text: "7. SYNTHETIC DEMONSTRATION ELEMENTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

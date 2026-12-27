@@ -9,6 +9,7 @@ import {
   type Primitive,
   type Vec2,
   type Zone,
+  partLabelOf,
 } from "@permitzip/bim-kernel";
 import { defineCalc, type CalcOutput, type CalcValue, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { civilStationText } from "./stationing";
@@ -20,6 +21,7 @@ import {
 import { decodeFeatureLineRecord, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
 import { CIVIL_PACK_ID } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
+import { planBounds, solidsUnderVehicle, SWEPT_PATH_FLUSH_MM, SWEPT_PATH_OVERHEAD_MM, type ModelSolid, type SolidsModel, type SweptSolidCounts, type VehicleRect } from "./swept-path-solids";
 import {
   discoverBuildingGeometry,
   isZoneOfCivilClass,
@@ -28,6 +30,7 @@ import {
   segmentsIntersectStrict,
   zoneOutlineOf,
 } from "./site-zoning";
+import { siteDistanceText } from "./units-text";
 
 import { type CivilCitation as Citation } from "./citations";
 type CalcStep = NonNullable<CalcOutput<unknown>["steps"]>[number];
@@ -47,7 +50,8 @@ const round = (n: number, d = 2): number => {
  *
  * Outputs body swept envelope polygons, outer/inner tire tracks, clearance
  * buffer polygon, minimum achieved turning radius, and obstacle conflicts
- * checked against model curbs, islands, parking stalls, and building footprints.
+ * checked against model curbs, islands, parking stalls, building footprints and
+ * solids that stand above the pavement.
  */
 
 const MM_PER_FT = 304.8;
@@ -58,7 +62,7 @@ const CITE_AASHTO_GDHS: Citation = {
   code: "AASHTO Green Book (GDHS) / NFPA 1901 / IFC App. D",
   edition: "7th Ed. (2018)",
   clause: "Ch. 2 Design Vehicles & IFC Appendix D Fire Apparatus Access",
-  text: "AASHTO Policy on Geometric Design of Highways and Streets (7th Ed.) Ch. 2 & IFC Appendix D — kinematic turning templates and minimum fire apparatus access radii (needs licensed civil review)",
+  text: "AASHTO Policy on Geometric Design of Highways and Streets (7th Ed.) Ch. 2 & IFC Appendix D — kinematic turning templates and minimum fire apparatus access radii (check against the adopted fire code)",
 };
 
 export const DESIGN_VEHICLE_IDS = ["fire_apparatus", "su_30", "refuse_truck", "wb_50", "wb_67"] as const;
@@ -193,9 +197,26 @@ export interface SweptPathPose {
 export interface SweptPathObstacleConflict {
   readonly obstacleId: string;
   readonly obstacleName: string;
-  readonly obstacleKind: "building" | "curb" | "island" | "parking_stall";
+  /** `solid`: any modelled body or slab edge that stands above the pavement, such as a curb drawn as a sweep. */
+  readonly obstacleKind: "building" | "curb" | "island" | "parking_stall" | "solid";
   readonly contactPointMm: Vec2;
+  /** How far a `solid` stands above the pavement. */
+  readonly raisedMm?: number;
   readonly message: string;
+}
+
+/** Only obstacles drawn this close to the path are counted: a curb across the site says nothing about the curbs here. */
+const COUNTED_WITHIN_MM = 9144;
+
+/** How many of each kind stand near the path, so a result can't claim what it didn't look at. */
+export interface SweptPathChecked {
+  /** `curb_top` feature lines. */
+  readonly curbLines: number;
+  readonly plantingBeds: number;
+  readonly parkingBays: number;
+  readonly buildingFootprints: number;
+  /** Modelled solids the vehicle passes over, under or through. */
+  readonly solids: SweptSolidCounts;
 }
 
 export interface SweptPathResult {
@@ -221,6 +242,8 @@ export interface SweptPathResult {
   readonly leftTireTrackMm: readonly Vec2[];
   readonly rightTireTrackMm: readonly Vec2[];
   readonly conflicts: readonly SweptPathObstacleConflict[];
+  /** Null when no model obstacles were checked. */
+  readonly checked: SweptPathChecked | null;
   readonly pass: boolean;
 }
 
@@ -230,6 +253,8 @@ function wrapAngle(a: number): number {
   while (r < -Math.PI) r += 2 * Math.PI;
   return r;
 }
+
+const DEFAULT_STATION_MM = 300;
 
 /** Resample an open polyline at uniform arc-length steps (mm). */
 function resamplePolyline(pts: readonly Vec2[], stepMm: number): (Vec2 & { stationMm: number })[] {
@@ -308,11 +333,17 @@ export function solveVehicleSweptPath(
   options: {
     readonly stepMm?: number;
     readonly clearanceBufferFt?: number;
-    readonly model?: Pick<ModelState, "elements">;
+    readonly model?: SolidsModel;
     readonly ignoreElementIds?: ReadonlySet<string>;
+    /** The feature line being driven, for its level and phases. */
+    readonly pathId?: string | undefined;
+    /** The surface to measure solids from. Without one: the slab under the vehicle, then a grading surface, then the level. */
+    readonly surfaceId?: string | undefined;
+    /** An index of the model's solids, when the caller has one. */
+    readonly solidsNear?: (box: ModelSolid["box"]) => Iterable<ModelSolid>;
   } = {},
 ): SweptPathResult {
-  const stepMm = Math.max(150, options.stepMm ?? 300);
+  const stepMm = Math.max(150, options.stepMm ?? DEFAULT_STATION_MM);
   const clearanceBufferFt = Math.max(0, options.clearanceBufferFt ?? 1.0);
   const clearanceMm = clearanceBufferFt * MM_PER_FT;
 
@@ -344,6 +375,7 @@ export function solveVehicleSweptPath(
       leftTireTrackMm: [],
       rightTireTrackMm: [],
       conflicts: [],
+      checked: null,
       pass: false,
     };
   }
@@ -528,29 +560,39 @@ export function solveVehicleSweptPath(
 
   // Check obstacles if model is supplied
   const conflicts: SweptPathObstacleConflict[] = [];
+  let checked: SweptPathChecked | null = null;
   if (options.model) {
     const seenObstacles = new Set<string>();
     const ignore = options.ignoreElementIds ?? new Set<string>();
 
+    // A curb can lie between two coarse stations. Check a fine solve, and return the stations asked for.
+    const checkPoses = stepMm > DEFAULT_STATION_MM ? solveVehicleSweptPath(centerlineMm, vehicle).poses : poses;
     // Sample poses every ~1 m for fast O(N) conflict detection
-    const poseStride = Math.max(1, Math.round(1000 / stepMm));
-    const checkRects: (readonly Vec2[])[] = [];
-    for (let i = 0; i < poses.length; i += poseStride) {
-      checkRects.push(poses[i]!.tractorCorners);
-      if (poses[i]!.trailerCorners) checkRects.push(poses[i]!.trailerCorners!);
-    }
-    if (poses.length > 0) {
-      checkRects.push(poses[poses.length - 1]!.tractorCorners);
-      if (poses[poses.length - 1]!.trailerCorners) checkRects.push(poses[poses.length - 1]!.trailerCorners!);
-    }
+    const poseStride = Math.max(1, Math.round(1000 / Math.min(stepMm, DEFAULT_STATION_MM)));
+    const checkRects: VehicleRect[] = [];
+    const reported: (readonly Vec2[])[] = [];
+    let curbLines = 0, plantingBeds = 0, parkingBays = 0, buildingFootprints = 0;
+    const last = checkPoses.length - 1;
+    checkPoses.forEach((pose, i) => {
+      if (i % poseStride !== 0 && i !== last) return;
+      checkRects.push(pose.tractorCorners);
+      if (pose.trailerCorners) checkRects.push(pose.trailerCorners);
+    });
+    const route = planBounds(checkRects.flat());
+    const nearPath = (points: readonly Vec2[]) => {
+      const b = planBounds(points);
+      return b.x0 <= route.x1 + COUNTED_WITHIN_MM && b.x1 >= route.x0 - COUNTED_WITHIN_MM && b.y0 <= route.y1 + COUNTED_WITHIN_MM && b.y1 >= route.y0 - COUNTED_WITHIN_MM;
+    };
 
     // 1. Building footprints
     const bldg = discoverBuildingGeometry(options.model);
     for (const fp of bldg.groundFootprints) {
-      if (ignore.has(fp.elementId) || seenObstacles.has(fp.elementId)) continue;
+      if (ignore.has(fp.elementId) || seenObstacles.has(fp.elementId) || !nearPath(fp.outline)) continue;
+      buildingFootprints++;
       for (const rect of checkRects) {
         if (polygonsOverlap(rect, fp.outline)) {
           seenObstacles.add(fp.elementId);
+          reported.push(fp.outline);
           conflicts.push({
             obstacleId: fp.elementId,
             obstacleName: fp.name,
@@ -569,6 +611,7 @@ export function solveVehicleSweptPath(
       if (fl.role !== "curb_top" || ignore.has(fl.id) || seenObstacles.has(fl.id)) continue;
       const pts = resolveFeatureLinePoints(fl, options.model.elements).map((p) => ({ x: p.xMm, y: p.yMm }));
       if (pts.length < 2) continue;
+      if (nearPath(pts)) curbLines++;
       const linePts = fl.closed ? [...pts, pts[0]!] : pts;
       for (const rect of checkRects) {
         const hit = rectIntersectsPolyline(rect, linePts);
@@ -595,6 +638,9 @@ export function solveVehicleSweptPath(
       if (!isIsland && !isParking) continue;
       const out = zoneOutlineOf(z);
       if (!out) continue;
+      if (!nearPath(out)) continue;
+      if (isIsland) plantingBeds++;
+      else parkingBays++;
       for (const rect of checkRects) {
         if (polygonsOverlap(rect, out)) {
           seenObstacles.add(z.id);
@@ -609,6 +655,31 @@ export function solveVehicleSweptPath(
         }
       }
     }
+
+    // 4. Anything modelled that stands above the pavement: a curb drawn as a
+    // sweep, a site wall, a bollard, a walk's edge.
+    const units = unitSystemOf(options.model);
+    const footprints = new Set(bldg.groundFootprints.map((fp) => fp.elementId));
+    const solids = solidsUnderVehicle(options.model, checkRects, {
+      surfaceId: options.surfaceId,
+      pathId: options.pathId,
+      skip: (id) => ignore.has(id) || footprints.has(id),
+      reported,
+      solidsNear: options.solidsNear,
+    });
+    for (const hit of solids.hits) {
+      const el = options.model.elements[hit.id];
+      const name = el ? solidName(options.model, el) : hit.id;
+      conflicts.push({
+        obstacleId: hit.id,
+        obstacleName: name,
+        obstacleKind: "solid",
+        contactPointMm: hit.at,
+        raisedMm: round(hit.raisedMm, 1),
+        message: `${vehicle.name} swept envelope meets "${name}", which stands ${fineLengthText(hit.raisedMm, units)} above the pavement.`,
+      });
+    }
+    checked = { curbLines, plantingBeds, parkingBays, buildingFootprints, solids: solids.counts };
   }
 
   return {
@@ -629,8 +700,31 @@ export function solveVehicleSweptPath(
     leftTireTrackMm: leftTire,
     rightTireTrackMm: rightTire,
     conflicts,
+    checked,
     pass: conflicts.length === 0 && !steerSaturated,
   };
+}
+
+/** A part's label, else the element's mark, else its id. */
+function solidName(model: SolidsModel, el: BimElement): string {
+  if (el.kind === "part") return partLabelOf(model.elements, el);
+  const mark = "mark" in el ? el.mark : "values" in el && el.values && typeof el.values === "object" && "mark" in el.values ? el.values.mark : undefined;
+  return typeof mark === "string" && mark.trim() ? mark.trim() : el.id;
+}
+
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** What the path was compared with, by kind and count. A kind with none is named as none, never as clear. */
+export function sweptPathCheckedText(checked: SweptPathChecked, units: UnitSystem): string {
+  const { solids } = checked;
+  const from = { slab: "the slab under the vehicle", surface: "a grading surface", level: "the level, because no pavement or surface is modelled there" };
+  return [
+    `Within ${siteDistanceText(COUNTED_WITHIN_MM / MM_PER_FT, units)} of the path: ${many(checked.curbLines, "curb line")}, ${many(checked.plantingBeds, "planting bed")}, ${many(checked.parkingBays, "parking bay")}, ${many(checked.buildingFootprints, "building footprint")}.`,
+    `Solids on the path: ${solids.raised} more than ${fineLengthText(SWEPT_PATH_FLUSH_MM, units)} above the pavement, ${solids.flushOrBelow} flush or below it.`,
+    ...(solids.overhead ? [`Not checked: ${solids.overhead} overhead, ${siteDistanceText(SWEPT_PATH_OVERHEAD_MM / MM_PER_FT, units)} or more up. Compare them with the vehicle's height.`] : []),
+    ...(solids.unread ? [`Not checked: ${solids.unread} whose shape could not be read.`] : []),
+    ...(solids.heightsFrom.length ? [`Heights are from ${solids.heightsFrom.map((h) => from[h]).join(" and ")}.`] : []),
+  ].join(" ");
 }
 
 /** Match the drawn feature line, including its closing leg. Its elevations
@@ -642,20 +736,26 @@ function sweptCenterline(line: FeatureLine): Vec2[] {
   return points;
 }
 
+interface SelectedRoute {
+  readonly centerlineMm: Vec2[];
+  /** Set when a saved feature line is the route. */
+  readonly pathId?: string;
+}
+
 /** Use the first swept path only when the caller left the route unspecified. */
-function selectedCenterline(
+function selectedRoute(
   model: Pick<ModelState, "elements"> | null,
   input: { readonly featureLineId?: string | undefined; readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[] | undefined },
-): Vec2[] {
+): SelectedRoute {
   // A caller who supplied two routes did not identify which one to check.
   // Never substitute a curb or other drawing geometry for a vehicle path.
-  if (input.featureLineId !== undefined && input.centerlineFt !== undefined) return [];
-  if (input.centerlineFt !== undefined) return input.centerlineFt.map(p => ({ x: p.xFt * MM_PER_FT, y: p.yFt * MM_PER_FT }));
+  if (input.featureLineId !== undefined && input.centerlineFt !== undefined) return { centerlineMm: [] };
+  if (input.centerlineFt !== undefined) return { centerlineMm: input.centerlineFt.map(p => ({ x: p.xFt * MM_PER_FT, y: p.yFt * MM_PER_FT })) };
   const lines = model ? readFeatureLines(model.elements).featureLines : [];
   const line = input.featureLineId === undefined
     ? lines.find(f => f.role === "swept_path")
     : lines.find(f => f.id === input.featureLineId && f.role === "swept_path");
-  return line ? sweptCenterline(line) : [];
+  return line ? { centerlineMm: sweptCenterline(line), pathId: line.id } : { centerlineMm: [] };
 }
 
 /**
@@ -665,7 +765,7 @@ function selectedCenterline(
  * in `model`, and checks obstacles against `model`.
  */
 export function evaluateSweptPath(
-  model: Pick<ModelState, "elements">,
+  model: SolidsModel,
   options: {
     readonly vehicle?: DesignVehicleId | DesignVehicleSpec;
     readonly featureLineId?: string;
@@ -676,10 +776,10 @@ export function evaluateSweptPath(
 ): SweptPathResult {
   const vehicle = sweptPathVehicleInput.parse(options.vehicle === undefined ? "fire_apparatus" : options.vehicle);
   const spec = typeof vehicle === "string" ? DESIGN_VEHICLES[vehicle] : vehicle;
-  const centerlineMm = selectedCenterline(model, options);
+  const { centerlineMm, pathId } = selectedRoute(model, options);
   const result = solveVehicleSweptPath(centerlineMm, spec, {
     clearanceBufferFt: options.clearanceBufferFt ?? 1.0,
-    ...(options.checkModelObstacles !== false ? { model } : {}),
+    ...(options.checkModelObstacles !== false ? { model, pathId } : {}),
   });
   return typeof vehicle === "string" ? result : { ...result, vehicleSource: "custom" };
 }
@@ -744,7 +844,7 @@ export function sweptPathPrimitives(
 
 const TERRAIN_CRITERIA: Citation = {
   source: "design_criteria", code: "Project vehicle limits", edition: null, clause: "civil.swept_path terrain",
-  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Project limits need licensed civil review.",
+  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Check the limits against the project's vehicle.",
 };
 
 function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string {
@@ -776,21 +876,22 @@ export const sweptPathInput = z
     featureLineId: z.string().min(1).max(120).optional().describe("Optional civil.feature_line id (role 'swept_path') to trace; if omitted, uses `centerlineFt` or the first swept_path feature line in the model."),
     centerlineFt: z.array(ptFtSchema).min(2).max(500).optional().describe("Optional explicit centerline polyline points in feet [{ xFt, yFt }]."),
     clearanceBufferFt: z.number().finite().min(0).max(10).default(1.0).describe("Lateral/longitudinal clearance buffer outside vehicle body in feet (default 1.0 ft)."),
-    stepFt: z.number().finite().positive().optional().describe("Station spacing in feet (default 300 mm, minimum 150 mm)."),
+    stepFt: z.number().finite().positive().optional().describe("Station spacing in feet (default 300 mm, minimum 150 mm, capped at 300 mm when checking terrain). Model obstacles are always checked at 300 mm or closer."),
     terrain: sweptPathTerrainSchema.optional().describe("Sample one model surface. Only supplied limits are checked."),
-    checkModelObstacles: z.boolean().default(true).describe("Check swept envelope against model curbs, landscape islands, parking bays, and building footprints (default true)."),
+    checkModelObstacles: z.boolean().default(true).describe("Check the swept envelope against curb_top lines, planting beds, parking bays, building footprints and any solid standing above the pavement (default true)."),
   })
   .strict();
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.2.1",
+  version: "1.3.0",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
-    "Runs a pure-TS kinematic Ackerman / bicycle & articulated-trailer swept-path simulation for fire apparatus, SU-30, refuse truck, WB-50, WB-67, or a project-supplied custom vehicle along a centerline, outputting body envelope, tire tracks, clearance buffer, min turning radius, and obstacle conflicts. Optional terrain checks screen grade, cross slope, break-over and overhangs on a named surface. Needs licensed civil review.",
+    "Runs a pure-TS kinematic Ackerman / bicycle & articulated-trailer swept-path simulation for fire apparatus, SU-30, refuse truck, WB-50, WB-67, or a project-supplied custom vehicle along a centerline, outputting body envelope, tire tracks, clearance buffer, min turning radius, and obstacle conflicts with curb lines, planting beds, parking bays, building footprints and solids standing above the pavement. The result counts what it compared. Optional terrain checks screen grade, cross slope, break-over and overhangs on a named surface. Preliminary: check it against the project's vehicle and the adopted fire code.",
   codeFamily: null,
   needsModel: false,
+  readsGivenModel: true,
   input: sweptPathInput,
   example: {
     vehicle: "fire_apparatus",
@@ -811,16 +912,19 @@ export const SWEPT_PATH_CALC = defineCalc({
     const custom = typeof vehicle !== "string";
     const spec = custom ? vehicle : DESIGN_VEHICLES[vehicle];
     const vehicleLabel = custom ? `Custom vehicle: ${spec.name}` : spec.name;
-    const centerlineMm = selectedCenterline(ctx.model, input);
+    const { centerlineMm, pathId } = selectedRoute(ctx.model, input);
     if (centerlineMm.length < 2) {
       throw new Error("civil.swept_path requires one route, either `centerlineFt` (at least 2 points) or a model feature line with role 'swept_path'.");
     }
 
     const obstacleModel = input.checkModelObstacles ? ctx.model : undefined;
+    // Keep plan and terrain on the same poses. A coarse plan step can skip
+    // an entire trench that the normal terrain screen would detect.
+    const requestedMm = input.stepFt === undefined ? DEFAULT_STATION_MM : input.stepFt * MM_PER_FT;
     const res = solveVehicleSweptPath(centerlineMm, spec, {
-      ...(input.stepFt !== undefined ? { stepMm: input.stepFt * MM_PER_FT } : {}),
+      stepMm: input.terrain ? Math.min(requestedMm, DEFAULT_STATION_MM) : requestedMm,
       clearanceBufferFt: input.clearanceBufferFt,
-      ...(obstacleModel ? { model: obstacleModel } : {}),
+      ...(obstacleModel ? { model: obstacleModel, pathId, surfaceId: input.terrain?.surfaceId } : {}),
     });
 
     if (!res.poses.length) throw new Error("The swept path needs two distinct points.");
@@ -846,8 +950,24 @@ export const SWEPT_PATH_CALC = defineCalc({
       issues.push({
         severity: "error",
         message: c.message,
+        ...(c.obstacleKind === "solid" ? { elementIds: [c.obstacleId] } : {}),
         cite: [CITE_AASHTO_GDHS],
       });
+    }
+    const { checked } = res;
+    const checkedText = checked ? sweptPathCheckedText(checked, unitSystemOf(ctx.model)) : null;
+    // Values print without their steps. Never let a pass stand for a curb, a shape or a height nobody looked at.
+    if (checked) {
+      if (checked.curbLines === 0) {
+        issues.push({
+          severity: "warning",
+          message: `No curb line was found near the path (a feature line with role "curb_top"), so curbs count only where a modelled solid stands on the path: ${checked.solids.raised} found. A PASS doesn't show that unmodelled curbs are clear.`,
+          cite: [CITE_AASHTO_GDHS],
+        });
+      }
+      issues.push({ severity: checked.solids.unread ? "warning" : "info", message: checkedText ?? "", cite: [CITE_AASHTO_GDHS] });
+    } else {
+      issues.push({ severity: "warning", message: "Model obstacles were not checked. The status covers the vehicle's turning only.", cite: [CITE_AASHTO_GDHS] });
     }
 
     const steps: CalcStep[] = [
@@ -858,18 +978,16 @@ export const SWEPT_PATH_CALC = defineCalc({
       },
       {
         label: "Obstacle & curb clearance check",
-        detail: !obstacleModel
+        detail: checkedText === null
           ? "Model obstacles were not checked."
-          : res.conflicts.length === 0
-            ? `Zero conflicts across curbs, landscape islands, parking bays, and building footprints (${res.clearanceBufferFt} ft clearance buffer).`
-            : `${res.conflicts.length} conflict(s): ${res.conflicts.map((c) => c.obstacleName).join(", ")}.`,
+          : `${res.conflicts.length === 0 ? "No conflict found with the vehicle body." : `${res.conflicts.length} conflict(s): ${res.conflicts.map((c) => c.obstacleName).join(", ")}.`} ${checkedText}`,
         cite: [CITE_AASHTO_GDHS],
       },
     ];
 
     issues.push({
       severity: "info",
-      message: "Needs licensed review: kinematic swept-path templates must be verified by a licensed civil engineer and local fire marshal (IFC Appendix D).",
+      message: "Preliminary: check the swept path against the project's vehicle, and fire access with the local fire marshal (IFC Appendix D).",
       cite: [CITE_AASHTO_GDHS],
     });
 
@@ -886,6 +1004,14 @@ export const SWEPT_PATH_CALC = defineCalc({
       { key: "status", label: "Swept-path clearance status", value: res.pass ? terrain?.status ?? "PASS" : "CONFLICT",
         unit: null, cite: terrain ? [CITE_AASHTO_GDHS, TERRAIN_CRITERIA] : [CITE_AASHTO_GDHS] },
     ];
+
+    if (checked) values.push(
+      { key: "checked_curb_lines", label: "Curb lines near the path", value: checked.curbLines, unit: "ea", cite: [CITE_AASHTO_GDHS] },
+      { key: "checked_planting_beds", label: "Planting beds near the path", value: checked.plantingBeds, unit: "ea", cite: [CITE_AASHTO_GDHS] },
+      { key: "checked_parking_bays", label: "Parking bays near the path", value: checked.parkingBays, unit: "ea", cite: [CITE_AASHTO_GDHS] },
+      { key: "checked_building_footprints", label: "Building footprints near the path", value: checked.buildingFootprints, unit: "ea", cite: [CITE_AASHTO_GDHS] },
+      { key: "raised_solids", label: "Solids above the pavement on the path", value: checked.solids.raised, unit: "ea", cite: [CITE_AASHTO_GDHS] },
+    );
 
     if (terrain) values.push(
       { key: "terrain_peak_grade_pct", label: "Peak absolute sampled grade", value: terrain.peakGradePct, unit: "%", cite: [TERRAIN_CRITERIA] },
@@ -911,6 +1037,7 @@ export const SWEPT_PATH_CALC = defineCalc({
         leftTireTrackMm: res.leftTireTrackMm,
         rightTireTrackMm: res.rightTireTrackMm,
         conflicts: res.conflicts,
+        checked,
         ...(terrain ? { terrain } : {}),
         pass,
       },
@@ -946,13 +1073,13 @@ export function evaluateTerrainLine(model: Pick<ModelState, "elements">, fl: Fea
 export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
   {
     id: "civil.swept_path_conflict",
-    version: 1,
+    version: 2,
     pack: CIVIL_PACK_ID,
     severity: "error",
-    title: "Vehicle swept-path envelope clips curb, island, parking bay, or building footprint",
+    title: "Vehicle swept-path envelope clips a curb, island, parking bay, building footprint or a solid above the pavement",
     scope: "element",
     kinds: ["civil.feature_line"],
-    reads: ["civil.feature_line", "zone", "slab", "room", "space", "level"],
+    reads: ["civil.feature_line", "zone", "slab", "room", "space", "level", GRADING_SURFACE_KIND, "architecture.roof", "architecture.sweep", "wall", "column", "beam", "component", "part"],
     run(ctx: RuleContext, el: BimElement) {
       const decoded = decodeFeatureLineRecord(el);
       if (!decoded.ok || decoded.featureLine.role !== "swept_path") return;
@@ -963,6 +1090,9 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
       const res = solveVehicleSweptPath(pts, DESIGN_VEHICLES[vid], {
         model: ctx.model,
         ignoreElementIds: new Set([el.id]),
+        pathId: el.id,
+        surfaceId: fl.sweptPathTerrain?.surfaceId,
+        solidsNear: (box) => ctx.bodiesNear(box).flatMap((b) => (b.elementId === null ? [] : [{ id: b.elementId, box: b.box, pieces: () => b.pieces() }])),
       });
       if (res.pass) return;
       const firstConflict = res.conflicts[0];
@@ -976,7 +1106,7 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
         elementIds: firstConflict ? [el.id, firstConflict.obstacleId] : [el.id],
         at: { level: ctx.levelNameOf(el), x_ft: round(atPt.x / MM_PER_FT, 1), y_ft: round(atPt.y / MM_PER_FT, 1), z_ft: 0 },
         message: detailMsg.slice(0, 160),
-        fix: { tool: "bim_run_script", hint: "Widen the drive-aisle curb radius, shift the landscape island/parking bay, or adjust the swept-path centerline." },
+        fix: { tool: "bim_run_script", hint: "Widen the drive-aisle curb radius, move the island, parking bay or solid, or adjust the swept-path centerline." },
       });
     },
   },
