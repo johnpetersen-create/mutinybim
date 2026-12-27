@@ -4,8 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { timedWork } from "@permitzip/bim-kernel";
 import { RUNNER_CONTRACT, type DiscoveryRequest, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "@permitzip/bim-script-runner/result";
+import { stage } from "../scripts/stages";
 import { MAX_MACHINE_CLOCK_SKEW_MS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "./signing";
 
 /**
@@ -660,7 +662,8 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
     const forget = () => {
       void call("DELETE", path, null, 5_000).catch(() => {});
     };
-    const body = await gzipAsync(Buffer.from(JSON.stringify(wireOf(request)), "utf8"));
+    const wire = timedWork("write a script's model", undefined, () => Buffer.from(JSON.stringify(wireOf(request)), "utf8"));
+    const body = await stage("pack the model for the script machine", () => gzipAsync(wire));
     if (body.length > SCRIPT_MACHINE_LIMITS.maxBodyBytes) {
       return refused(`The model slice is too large to send to the script machine: ${sizeWords(body.length)} packed, and it takes at most ${sizeWords(SCRIPT_MACHINE_LIMITS.maxBodyBytes)}. Nothing was run. Read less of the model in one script (a level, a zone or a selection).`, startedAt);
     }
@@ -671,7 +674,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
     let attempt = 0;
     let heard: Heard;
     for (;;) {
-      heard = await call("PUT", path, body, 30_000);
+      heard = await stage("hand the script to the script machine", () => call("PUT", path, body, 30_000));
       if (heard.kind === "answer") {
         if (heard.status === 200 || heard.status === 202) break;
         const message = jsonOf(heard.body).message;
@@ -700,7 +703,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
         return refused(unreachableWords(lastReason), startedAt);
       }
       attempt += 1;
-      await sleep(Math.min(2_000, 200 * attempt, Math.max(0, wakeMs - (Date.now() - startedAt))));
+      await stage("wait to reach the script machine again", () => sleep(Math.min(2_000, 200 * attempt, Math.max(0, wakeMs - (Date.now() - startedAt)))));
     }
 
     // Wait for its answer. The machine refuses a run that can't get a turn and the box ends a run by its
@@ -734,7 +737,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
         return refused(`The script machine (${where}) gave no answer in time. Nothing was saved. Run the script again in a minute.`, startedAt);
       }
       const wait = Math.max(0, Math.min(pollWaitMs, giveUpAt - Date.now()));
-      heard = await call("GET", `${path}?wait=${wait}`, null, wait + 10_000);
+      heard = await stage("wait for the script machine's answer", () => call("GET", `${path}?wait=${wait}`, null, wait + 10_000));
     }
   }
 

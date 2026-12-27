@@ -2,7 +2,7 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { nominalSizeText, sizeLabel } from "../routing/rules";
 import { systemLineCode } from "../routing/system-graphics";
 import type { BimElement, ModelState, RunFitting, RunSegment, Vec2, Wall } from "../types";
-import { isSingleLineRun } from "./runs";
+import { fittingPlanStyle, isSingleLineRun } from "./runs";
 import type { DetailLevel } from "../part-model/schema";
 
 /** One single-line horizontal run segment participating in a vertically stacked plan group. */
@@ -417,10 +417,13 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
       calloutAnchor = { x: midPt.x + r0.n.x * anchorDelta, y: midPt.y + r0.n.y * anchorDelta };
       calloutNormal = { x: r0.n.x * sideSign, y: r0.n.y * sideSign };
     } else {
-      // Open-space fan-out: preserve slot 0 on the primary (highest) run and fan away from
-      // nearby parallel runs (or toward each run's existing lateral side) so runs never cross
-      // over each other or collide with adjacent parallel corridors.
-      const bandExpand = offsetStepMm * Math.ceil(group.length / 2) + stackTolMm;
+      // The highest run stays put. Its axis can differ from the run that
+      // started the group, so measure both slots and clearance from it.
+      const primary = group[0]!;
+      const fromPrimary = (run: SingleRunInfo) =>
+        (run.a.x - primary.a.x) * r0.n.x + (run.a.y - primary.a.y) * r0.n.y;
+      // Allow all other runs on one side, plus a step beyond the outermost slot.
+      const bandExpand = offsetStepMm * group.length + stackTolMm;
       const nearby = queryGrid(
         runGrid,
         r0.minX - bandExpand,
@@ -432,6 +435,8 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
       const groupSet = new Set(group.map((g) => g.el.id));
       let plusNeighbors = 0;
       let minusNeighbors = 0;
+      let plusLimit = Infinity;
+      let minusLimit = Infinity;
       for (const idx of nearby) {
         const s = singleRuns[idx]!;
         if (groupSet.has(s.el.id)) continue;
@@ -439,13 +444,16 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
         const ta = (s.a.x - r0.a.x) * r0.u.x + (s.a.y - r0.a.y) * r0.u.y;
         const tb = (s.b.x - r0.a.x) * r0.u.x + (s.b.y - r0.a.y) * r0.u.y;
         if (Math.min(r0.len, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)) < MIN_OVERLAP_MM) continue;
-        const pd = (s.a.x - r0.a.x) * r0.n.x + (s.a.y - r0.a.y) * r0.n.y;
-        if (pd > 1 && pd <= bandExpand) plusNeighbors++;
-        else if (pd < -1 && pd >= -bandExpand) minusNeighbors++;
+        const pd = fromPrimary(s);
+        if (pd > 1 && pd <= bandExpand) {
+          plusNeighbors++;
+          plusLimit = Math.min(plusLimit, pd);
+        } else if (pd < -1 && pd >= -bandExpand) {
+          minusNeighbors++;
+          minusLimit = Math.min(minusLimit, -pd);
+        }
       }
-      const primary = group[0]!;
-      const second = group[1]!;
-      const secondPerp = (second.a.x - primary.a.x) * r0.n.x + (second.a.y - primary.a.y) * r0.n.y;
+      const secondPerp = fromPrimary(group[1]!);
       const firstSign =
         plusNeighbors !== minusNeighbors
           ? plusNeighbors < minusNeighbors
@@ -456,20 +464,33 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
             : 1;
 
       let outerSigned = 0;
+      let plusSlots = 0;
+      let minusSlots = 0;
       for (let idx = 0; idx < group.length; idx++) {
         const item = group[idx]!;
-        const slot =
-          idx === 0
-            ? 0
-            : idx % 2 === 1
-              ? firstSign * Math.ceil(idx / 2)
-              : -firstSign * Math.ceil(idx / 2);
+        let slot = 0;
+        if (idx > 0) {
+          // Alternate while both sides have room. Leave one paper step to the
+          // nearest parallel stroke when only one side can take the next run.
+          const fitsPlus = (plusSlots + 2) * offsetStepMm <= plusLimit + 0.5;
+          const fitsMinus = (minusSlots + 2) * offsetStepMm <= minusLimit + 0.5;
+          const preferPlus = plusSlots === minusSlots ? firstSign > 0 : plusSlots < minusSlots;
+          if (fitsPlus === fitsMinus ? preferPlus : fitsPlus) {
+            plusSlots++;
+            slot = plusSlots;
+          } else {
+            minusSlots++;
+            slot = -minusSlots;
+          }
+        }
         if (Math.abs(slot) > Math.abs(outerSigned)) outerSigned = slot;
-        const off: Vec2 = slot === 0 ? { x: 0, y: 0 } : { x: r0.n.x * slot * offsetStepMm, y: r0.n.y * slot * offsetStepMm };
+        const delta = slot * offsetStepMm - fromPrimary(item);
+        const off: Vec2 = { x: r0.n.x * delta, y: r0.n.y * delta };
         if (slot !== 0) offsets.set(item.el.id, off);
         members.push({ el: item.el, z: item.z, zRel: item.zRel, offset: off });
       }
-      calloutAnchor = { x: midPt.x + r0.n.x * outerSigned * offsetStepMm, y: midPt.y + r0.n.y * outerSigned * offsetStepMm };
+      const anchorDelta = outerSigned * offsetStepMm - fromPrimary(r0);
+      calloutAnchor = { x: midPt.x + r0.n.x * anchorDelta, y: midPt.y + r0.n.y * anchorDelta };
       calloutNormal = { x: r0.n.x * firstSign, y: r0.n.y * firstSign };
     }
 
@@ -523,7 +544,11 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
   for (const el of candidates) {
     if (el.kind !== "run_fitting") continue;
     const o = combineFittingOffset(el);
-    if (o) fittingOffsets.set(el.id, o);
+    if (!o) continue;
+    const look = lookOf(el);
+    if (fittingPlanStyle(input.model, el, look.detailLevel ?? detail, look.singleLineBelowMm ?? null) === "single") {
+      fittingOffsets.set(el.id, o);
+    }
   }
 
   // Propagate display offsets onto vertical riser/drop segments connected to offset runs/fittings.

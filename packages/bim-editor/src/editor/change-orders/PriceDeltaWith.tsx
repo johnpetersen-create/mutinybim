@@ -20,6 +20,9 @@ const NOTHING = '__none__'
 const NO_SET = PackSet.create([])
 type PriceBooksApi = ReturnType<typeof priceBooksApiFrom>
 
+/** A measure key in words ("qto.area_net" reads "area net"). */
+const measureWords = (key: string): string => key.replace(/^qto\./, '').replace(/_/g, ' ')
+
 /**
  * The line above the priced rows, read from the result's coverage. With no
  * line priced it shows no amount, so a change the book can't price never
@@ -31,6 +34,7 @@ function headline(priced: PricedDelta, deltas: number, book: string, show: (m: {
   if (deltas === 0) return 'This change has no quantity lines to price.'
   const { status, unpricedCount } = priced.coverage
   if (status === 'unpriced') return `Nothing in this change has a price in ${book}.`
+  if (priced.lines.length === 0 && priced.unchanged.length > 0 && status === 'complete') return `Nothing ${book} charges for changed.`
   if (status === 'complete') return `${show(priced.total)} with ${book}.`
   const left = unpricedCount === 1 ? '1 line has no price and isn’t included.' : `${unpricedCount} lines have no price and aren’t included.`
   return `${show(priced.total)} with ${book}. ${left}`
@@ -170,6 +174,11 @@ function PickAndPrice({ projectId, deltas, priceBooksApi }: { readonly projectId
             ))}
             {priced.priced.noRate.map((l, i) => (
               <li key={`no:${i}|${l.group}`}>{l.label}: No price in this book</li>
+            ))}
+            {priced.priced.unchanged.map((l, i) => (
+              <li key={`same:${i}|${l.group}`}>
+                {l.label}: This book prices it by {l.ratedBy.map(measureWords).join(' or ')}, which didn’t change
+              </li>
             ))}
           </ul>
         </div>

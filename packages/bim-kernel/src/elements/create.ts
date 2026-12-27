@@ -1,3 +1,5 @@
+import { useSettingsProblem } from "../use/settings";
+import { glazingMaterialProblem } from "../materials";
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { gridAxisFamily } from "../datums/rows";
@@ -46,6 +48,7 @@ const paramKey = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTER
 const valuesSchema = z
   .record(paramKey, z.union([z.number().finite(), z.string().max(PARAM_TEXT_DEFAULT_MAX), z.boolean()]))
   .refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" });
+const MAX_DRAW_VALUES = 80;
 /**
  * A drawn element's values. Each text holds 400 characters unless the add-on kind's create face declares a longer
  * `maxLength` for it (`elements:create_long_values`), up to the ceiling here; `checkValueLengths` holds each value to
@@ -53,7 +56,7 @@ const valuesSchema = z
  */
 const drawValuesSchema = z
   .record(paramKey, z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]))
-  .refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" });
+  .refine((v) => Object.keys(v).length <= MAX_DRAW_VALUES, { message: `at most ${MAX_DRAW_VALUES} values` });
 const MAX_POINTS = 500;
 /** Most points a `polyline` placement carries. The kind may take fewer (a sweep: `SWEEP_PATH_MAX_POINTS`). */
 export const POLYLINE_MAX_POINTS = 2000;
@@ -127,7 +130,7 @@ const common = {
   /** Text holds 400 characters, or the longer `maxLength` an add-on kind's create face declares for that value. */
   values: drawValuesSchema.optional(),
   size: sizeSchema.optional(),
-  /** A name or label (a grid's "A", a beam's section name, a component's type name). Absent: a grid takes the next label. */
+  /** A name or label (a grid's "A", a wall's mark, a beam's section name, a component's type name). Absent: a grid takes the next label. */
   label: z.string().trim().min(1).max(120).optional(),
   /** Component category when `kind: "component"`. */
   category: z.string().trim().min(1).max(60).optional(),
@@ -273,6 +276,8 @@ function drawnAs(kind: string, as: "line" | "polyline" | "area" | "point" | "cha
  */
 function checkValueLengths(kind: string, values: Readonly<Record<string, unknown>> | undefined): void {
   if (!values) return;
+  const useWhy = useSettingsProblem(values);
+  if (useWhy) refuse("invalid_value", useWhy);
   const face = DRAWN[kind] === undefined ? kindRowOf(kind)?.create : undefined;
   for (const [key, value] of Object.entries(values)) {
     if (typeof value !== "string") continue;
@@ -282,6 +287,12 @@ function checkValueLengths(kind: string, values: Readonly<Record<string, unknown
       refuse("invalid_value", `${article(words(kind))}'s ${key} can't take text longer than ${PARAM_TEXT_DEFAULT_MAX} characters yet: the model server this model is open on is an older version. Try again once the server is updated`);
     }
   }
+}
+
+/** Refuses glass this model doesn't have, or a material that isn't glass, where it would otherwise be saved and never drawn. */
+function checkGlazing(d: Draft, values: Readonly<Record<string, unknown>> | undefined): void {
+  const why = glazingMaterialProblem(d.working, values);
+  if (why) refuse("invalid_value", why);
 }
 
 function gate(kind: string): void {
@@ -498,7 +509,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         placement: checkedKindPlacement(placement, eid),
         ...(type ? { typeId: type.id } : {}),
         ...(input.values ? { values: input.values } : {}),
-        ...(input.size ? { size: input.size } : {}),
+        // A kind that takes shared types draws at its type's size unless the command gives its own.
+        ...(kindRowOf(input.kind)?.applyTypeSize && Object.keys(size).length > 0 ? { size } : input.size ? { size: input.size } : {}),
         ...(input.label !== undefined ? { label: input.label } : {}),
       },
       d.working,
@@ -671,12 +683,27 @@ function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm
   return { points, hole, widthMm, depthMm };
 }
 
+/** Tags and schedules read a wall's mark. Keep its type name separate and resolve the mark once per run. */
+function withWallMark(input: Common): Common {
+  if (input.kind !== "wall" || input.label === undefined) return input;
+  const value = input.values?.["mark"];
+  const mark = typeof value === "string" ? value.trim() : value;
+  if (mark !== undefined && mark !== "" && mark !== input.label) {
+    refuse("invalid_value", `The wall's label is "${input.label}" and its mark is "${String(mark)}". Give just one or use the same text for both`);
+  }
+  if (mark === undefined && input.values && Object.keys(input.values).length >= MAX_DRAW_VALUES) {
+    refuse("invalid_value", `A wall holds at most ${MAX_DRAW_VALUES} values including its mark. Leave room for the label or set the mark in values`);
+  }
+  return { ...input, values: { ...input.values, mark: input.label } };
+}
+
 function createOne(d: Draft, c: CreateElement): string {
   drawnAs(c.kind, c.placement.kind);
   gate(c.kind);
   checkValueLengths(c.kind, c.values);
+  checkGlazing(d, c.values);
   const level = levelOf(d, c.levelId, c.kind);
-  const el = draw(d, c.elementId, level, c, c.placement);
+  const el = draw(d, c.elementId, level, withWallMark(c), c.placement);
   return `Drew ${el.kind === "grid" ? `grid line ${el.label}` : `${words(c.kind).toLowerCase()} ${el.id}`} on ${level.name}`;
 }
 
@@ -700,6 +727,7 @@ function createChain(d: Draft, c: CreateElements): string {
   drawnAs(c.kind, "chain");
   gate(c.kind);
   checkValueLengths(c.kind, c.values);
+  checkGlazing(d, c.values);
   const level = levelOf(d, c.levelId, c.kind);
   const corners = c.points.map(roundVec);
   const n = c.closed ? corners.length : corners.length - 1;
@@ -708,11 +736,12 @@ function createChain(d: Draft, c: CreateElements): string {
   if (c.closed && corners.length > 0 && sameVec(corners[0] as Vec2, corners[corners.length - 1] as Vec2)) refuse("invalid_value", "The last corner is the first one again; leave it out and close the chain instead");
   if (c.endOffsetMm !== undefined) refuse("invalid_value", "Beams in a chain share their ends, so one end offset can't slope them all; draw each sloped beam on its own");
   if (c.kind === "grid" && c.label !== undefined) refuse("invalid_value", "Grid lines in a chain take the next labels by themselves; leave the label out, or draw the grid line on its own");
+  const input = withWallMark(c);
   for (let i = 0; i < n; i++) {
     const start = corners[i] as Vec2;
     const end = corners[(i + 1) % corners.length] as Vec2;
     if (sameVec(start, end)) refuse("invalid_value", `Corners ${i + 1} and ${(i + 1) % corners.length + 1} are the same point; each ${words(c.kind).toLowerCase()} needs two different points`);
-    draw(d, `${c.idPrefix}-${i + 1}`, level, c, { kind: "line", start, end });
+    draw(d, `${c.idPrefix}-${i + 1}`, level, input, { kind: "line", start, end });
   }
   return `Drew ${plural(n, words(c.kind))} on ${level.name}${c.closed ? ", closed" : ""}`;
 }
@@ -727,6 +756,7 @@ function createHosted(d: Draft, c: CreateHosted): string {
   if (openingType === undefined) refuse("invalid_value", "Say what the opening is: a door or a window");
   const what = openingType.replace(/_/g, " ");
   gate(c.kind);
+  checkGlazing(d, c.values);
   const host = d.working[asElementId(c.hostId)] ?? d.reader.find(asElementId(c.hostId));
   const line = host ? hostLineOf(host, d.working) : null;
   if (!host || !line) refuse(host ? "wrong_kind" : "element_not_found", `${article(what)} needs a wall to sit in; click a wall`, host ? [host.id] : []);

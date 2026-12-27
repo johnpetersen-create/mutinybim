@@ -430,6 +430,28 @@ describe("scoreIfcRoundTrip: mesh files", () => {
     expect(s.exported.warnings).toEqual([]);
   });
 
+  it("isolates temporary files and releases them even when the export fails", () => {
+    const before = meshFileBodies.counts;
+    const options = { fileName: "shape.ifc" };
+    const first = scoreIfcRoundTrip(pyramid(), options);
+    expect(meshFileBodies.counts).toEqual(before);
+    expect(scoreIfcRoundTrip(pyramid(), options).exportedText).toBe(first.exportedText);
+    let key = "";
+    expect(() => run(pyramid(), {
+      loadMeshFile: (digest, bytes, modelId) => {
+        key = digest;
+        return meshFileBodies.add(modelId, digest, bytes);
+      },
+      exportModel: (model) => {
+        expect(meshFileBodies.has(model.modelId, key)).toBe(true);
+        expect(meshFileBodies.has("import-score", key)).toBe(false);
+        expect(meshFileBodies.has(null, key)).toBe(false);
+        throw new Error("cancelled export");
+      },
+    })).toThrow("cancelled export");
+    expect(meshFileBodies.counts).toEqual(before);
+  });
+
   it("says so when one isn't loaded, and that its object has no body", () => {
     const log = jest.spyOn(console, "error").mockImplementation(() => undefined);
     const s = run(pyramid(), { loadMeshFile: () => "the disk is full" });

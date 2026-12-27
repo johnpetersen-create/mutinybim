@@ -91,3 +91,17 @@ it('keeps refusals visible and discards unattended consent when Main changes', (
   expect(screen.getByRole('combobox')).toHaveValue('each_step')
   expect(screen.queryByRole('button', { name: 'Allow unattended work' })).toBeNull()
 })
+
+it('uses the live owner grant for note visibility independently of a copy’s write permission', () => {
+  const { session } = connection()
+  const store = new SessionChromeStore()
+  store.setSource(session)
+  for (const [copyCanManage, copyCanWrite, visible] of [
+    [true, false, true], [false, true, false], [false, false, false], [null, undefined, false],
+    [undefined, undefined, true], [true, true, true],
+  ] as const) {
+    Object.assign(session, { copyCanManage, copyCanWrite })
+    store.notify()
+    expect(store.getSnapshot().privateNotesVisible).toBe(visible)
+  }
+})

@@ -1,6 +1,7 @@
 import { type BimElement, type ElementId, type Command, elementsOfKind, catalogElementId, devicePartOf, isAreaEstimate, loadAnchorOf, allocate, allocationClassOf, loadValueOf, loadIndexOf, allocationPolicyOf, LOAD_POLICY_NAME, modelSpaceLocator, combineNode, type LoadPointElement } from "@permitzip/bim-kernel";
 import { EMPTY_INVENTORY, inventoryMonoid, memberInventory, type Inventory } from "./inventory";
 import { isDemolished } from "./loads";
+import { circuitThroughHost } from "./host-supply";
 import { loadClassLabel, parseLoadClass, type LoadClassId } from "../catalog/load-classes";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -53,7 +54,7 @@ function circuited(elements: Elements, partId: string | null): boolean {
   if (!partId) return false;
   const part = elements[partId];
   if (part?.kind !== "part") return false;
-  return Object.values(part.served ?? {}).some((linkId) => {
+  return circuitThroughHost(elements, part) !== null || Object.values(part.served ?? {}).some((linkId) => {
     const link = elements[linkId];
     return link?.kind === "service_link" && link.trade === "electrical";
   });
@@ -82,6 +83,18 @@ export function estimatesAt(elements: Elements, nodeId: string, phaseCount: numb
     const part = devicePartOf(lp);
     const device = part ? elements[part] : undefined;
     if (part) deps.push([part, device]);
+    // An estimate can name a different panel from the branch feeding the carrier.
+    // Track its circuit and both port definitions, including an absent carrier restored by undo.
+    if (device?.kind === "part" && device.host?.kind === "part") {
+      const hostId = device.host.elementId;
+      const host = elements[hostId];
+      deps.push([device.typeId, elements[device.typeId]], [hostId, host]);
+      if (host?.kind === "part") {
+        deps.push([host.typeId, elements[host.typeId]]);
+        if (device.levelId !== host.levelId) deps.push([device.levelId, elements[device.levelId]], [host.levelId, elements[host.levelId]]);
+        for (const id of Object.values(host.served ?? {})) deps.push([id, elements[id]]);
+      }
+    }
     // Demolished: gone once the work is done, so it neither counts nor covers an estimate.
     if (device && isDemolished(elements, device)) continue;
     loads.push(lp);

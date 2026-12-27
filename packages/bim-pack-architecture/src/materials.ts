@@ -3,6 +3,7 @@ import type { MaterialDef } from "@permitzip/bim-pack/runtime";
 /**
  * Starter architectural & building materials contributed to `kernel.material`.
  * Each material defines both 2D plan/section poché and 3D surface appearance.
+ * One that states no `planCutHatch` is hatched by its `pattern` where a section fills cuts by material.
  */
 export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
   {
@@ -14,7 +15,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "gypsum",
     planCutFill: "#d6d3cc",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 0.16,
     densityKgPerM3: 800,
     specificHeatJPerKgK: 1090,
@@ -60,7 +60,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "concrete",
     planCutFill: "#b5b3ac",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 1.7,
     densityKgPerM3: 2400,
     specificHeatJPerKgK: 880,
@@ -77,7 +76,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     clearcoatRoughness: 0.32,
     pattern: "wood",
     planCutFill: "#c8b9a6",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, timber 700 kg/m³.
     thermalConductivityWPerMK: 0.18,
     densityKgPerM3: 700,
@@ -95,7 +93,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     clearcoatRoughness: 0.3,
     pattern: "wood",
     planCutFill: "#c4b4a2",
-    planCutHatch: "solid",
     reflectance: 0.19,
   },
   {
@@ -107,7 +104,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.78,
     pattern: "metal",
     planCutFill: "#757c82",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, aluminium alloys.
     thermalConductivityWPerMK: 160,
     densityKgPerM3: 2800,
@@ -170,7 +166,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.86,
     pattern: "metal",
     planCutFill: "#9aa2aa",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, steel.
     thermalConductivityWPerMK: 50,
     densityKgPerM3: 7800,
@@ -185,7 +180,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.42,
     pattern: "metal",
     planCutFill: "#88929b",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, steel.
     thermalConductivityWPerMK: 50,
     densityKgPerM3: 7800,
@@ -200,7 +194,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "concrete",
     planCutFill: "#a2a09a",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, reinforced concrete (1 % steel).
     thermalConductivityWPerMK: 2.3,
     densityKgPerM3: 2300,
@@ -215,7 +208,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.75,
     pattern: "metal",
     planCutFill: "#707a84",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, steel.
     thermalConductivityWPerMK: 50,
     densityKgPerM3: 7800,
@@ -230,7 +222,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.72,
     pattern: "metal",
     planCutFill: "#68737d",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, steel.
     thermalConductivityWPerMK: 50,
     densityKgPerM3: 7800,
@@ -262,7 +253,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.78,
     pattern: "metal",
     planCutFill: "#4a4039",
-    planCutHatch: "solid",
   },
   {
     id: "architecture.cedar_siding",
@@ -273,7 +263,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "wood",
     planCutFill: "#b5967a",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 0.12,
     densityKgPerM3: 480,
     specificHeatJPerKgK: 1630,
@@ -287,7 +276,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "concrete",
     planCutFill: "#aba496",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, limestone, hard.
     thermalConductivityWPerMK: 1.7,
     densityKgPerM3: 2200,
@@ -367,7 +355,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "gypsum",
     planCutFill: "#b8b6b0",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 0.72,
     densityKgPerM3: 1850,
     specificHeatJPerKgK: 840,
@@ -382,7 +369,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.02,
     pattern: "concrete",
     planCutFill: "#9e9c96",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 1.7,
     densityKgPerM3: 2400,
     specificHeatJPerKgK: 880,
@@ -397,7 +383,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.25,
     pattern: "metal",
     planCutFill: "#5c6268",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 50,
     densityKgPerM3: 7850,
     specificHeatJPerKgK: 490,
@@ -434,7 +419,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.92,
     pattern: "metal",
     planCutFill: "#b8c0c8",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, stainless steel.
     thermalConductivityWPerMK: 17,
     densityKgPerM3: 7900,
@@ -493,7 +477,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.48,
     pattern: "metal",
     planCutFill: "#8b4527",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 45,
     densityKgPerM3: 7850,
     specificHeatJPerKgK: 490,
@@ -508,7 +491,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.02,
     pattern: "concrete",
     planCutFill: "#b5afa4",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 1.65,
     densityKgPerM3: 2350,
     specificHeatJPerKgK: 880,
@@ -523,7 +505,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.72,
     pattern: "metal",
     planCutFill: "#59473a",
-    planCutHatch: "solid",
     reflectance: 0.18,
   },
   {
@@ -537,7 +518,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     clearcoatRoughness: 0.28,
     pattern: "wood",
     planCutFill: "#7a5d48",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, timber 700 kg/m³.
     thermalConductivityWPerMK: 0.18,
     densityKgPerM3: 700,
@@ -555,7 +535,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     clearcoatRoughness: 0.16,
     pattern: "stone",
     planCutFill: "#dddad2",
-    planCutHatch: "solid",
     // Thermal properties: ISO 10456:2007 Table 3, marble.
     thermalConductivityWPerMK: 3.5,
     densityKgPerM3: 2800,
@@ -571,7 +550,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     pattern: "gypsum",
     planCutFill: "#d4cdc1",
-    planCutHatch: "solid",
     thermalConductivityWPerMK: 0.5,
     densityKgPerM3: 1550,
     specificHeatJPerKgK: 1000,
@@ -616,7 +594,6 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     metalness: 0.92,
     pattern: "metal",
     planCutFill: "#b59656",
-    planCutHatch: "solid",
     reflectance: 0.48,
   },
 ];

@@ -332,6 +332,29 @@ describe('computeThermalPanelSnapshot', () => {
     expect(snap.envelope.legacyThermalValues.some((f) => f.elementId === 'win-1')).toBe(true)
   })
 
+  it('counts a storefront in a wall opening like the same window, and lists an opening with nothing in it', () => {
+    const glass = { u_value: 1.5, shgc: 0.25 }
+    const walls = makePerimeterWalls('w', 0, 0, 6096, 6096)
+    const opening = (openingType: Opening['openingType'], values: Record<string, number>): Opening => ({
+      ...rec('hole'), kind: 'opening', openingType, mark: '', hostId: asElementId('w-s'), offset: 3048, width: 3000, height: 2400,
+      position: { x: 3048, y: 0 }, values: { 'opening.sill_mm': 0, ...values },
+    })
+    const storefront: Wall = { ...walls[0]!, ...rec('front'), start: { x: 1548, y: 0 }, end: { x: 4548, y: 0 }, height: 2400, thickness: 115, values: { wall_function: 'CURTAIN', ...glass } }
+    const snap = (...els: BimElement[]) =>
+      computeThermalPanelSnapshot(modelWith(LEVEL_1, RICHMOND_SITE, makeRectangularSpace('sp-1', '1', 'SHOP', 0, 0, 6096, 6096), ...walls, ...els), 'summer-0.4-rtu')
+    const front = snap(opening('opening', {}), storefront)
+    const window = snap(opening('window', glass))
+    const empty = snap(opening('opening', {}))
+
+    expect(front.envelope.windowAreaM2).toBeCloseTo(7.2, 9)
+    expect(front.spaces[0]!.preview).toEqual(window.spaces[0]!.preview)
+    expect(front.envelope.unfilledOpenings).toEqual([])
+    expect(empty.envelope.windowAreaM2).toBe(0)
+    expect(empty.envelope.unfilledOpenings).toEqual([expect.objectContaining({ elementId: 'hole', areaM2: expect.closeTo(7.2, 9) })])
+    expect(empty.envelope.ready).toBe(false)
+    expect(empty.spaces[0]!.preview).toEqual(snap().spaces[0]!.preview)
+  })
+
   it('handles an empty model cleanly without NaN or throwing', () => {
     const empty = modelWith(LEVEL_1)
     const snap = computeThermalPanelSnapshot(empty)

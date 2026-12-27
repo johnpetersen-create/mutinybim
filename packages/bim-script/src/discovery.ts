@@ -1,4 +1,5 @@
-import { referenceTopic, scriptAddOnReadTopic, searchReference, type ReferenceHit } from "./reference";
+import type { CarriedTypes } from "./kit-types";
+import { commandNamed, kitTypes, referenceTopic, scriptAddOnReadTopic, searchReference, type ReferenceHit } from "./reference";
 
 export const DISCOVERY_LIMIT = 6000;
 export const KEPT_SCRIPT_HOURS = 36;
@@ -59,16 +60,35 @@ export function kitTopic(key: string) {
   return referenceTopic(key);
 }
 
+/** Most characters of types an answer carries: one topic, or a search, which has several functions to show. */
+export const TOPIC_TYPES_LIMIT = 5000;
+export const SEARCH_TYPES_LIMIT = 2500;
+
+/** The fields of the shared types a search's whole hits name, each type once. */
+export function hitTypes(hits: readonly object[]): CarriedTypes {
+  return kitTypes().carried(hits.flatMap((h) => ("signature" in h && typeof h.signature === "string" ? [h.signature] : [])), SEARCH_TYPES_LIMIT);
+}
+
 /**
- * A kit topic, else an add-on read of the model in scope, by its exact name.
+ * A kit topic, else an add-on read of the model in scope, by its exact name,
+ * else a type the kit's signatures name. A function comes with the types its
+ * signature names, one level deep: a type is a topic too, for going deeper.
  * A read's id is its add-on's choice (pack reads aren't namespaced), so it can
  * share a kit topic's name: the kit keeps the name and the answer names the
  * read too, so neither is hidden.
  */
 export function discoveryTopic(name: string) {
   const key = name.trim().toLowerCase();
-  const kit = kitTopic(key);
+  const topic = kitTopic(key);
   const read = scriptAddOnReadTopic(key);
+  // Follow a type link such as "Length" even when "length" is a topic tag.
+  // Exact kit names, recipe tasks, reads and commands keep their meaning.
+  const exact = topic?.name.toLowerCase() === key || (topic?.kind === "recipe" && topic.task.toLowerCase() === key);
+  if (!exact && !read) {
+    const type = kitTypes().topic(key, TOPIC_TYPES_LIMIT);
+    if (type && (!topic || type.name === name.trim())) return commandNamed(key) === null ? type : null;
+  }
+  const kit = topic?.kind === "function" ? { ...topic, ...kitTypes().carried([topic.signature], TOPIC_TYPES_LIMIT) } : topic;
   if (kit && read) return { ...kit, addon_read: read, note: `The ${read.addOn} add-on also has a read named "${read.name}". This topic is the kit's ${kit.name}; call the read with ${read.signature}.` };
   return kit ?? read ?? null;
 }

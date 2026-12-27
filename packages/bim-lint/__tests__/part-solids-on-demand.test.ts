@@ -9,6 +9,7 @@ import { MeshCache, type SolidEngine } from "@permitzip/bim-geometry";
 import { exampleRooftopUnit, setPartMeshProvider, withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { LintEngine } from "../src";
+import { elementShape, measuredFinding } from "../src/shapes";
 import { config, FT, IN, Model, SUPPLY } from "./fixtures";
 
 let engine: SolidEngine;
@@ -24,9 +25,17 @@ afterAll(() => setPartMeshProvider(null));
 
 const small = { shape: "rect", width: 6 * IN, height: 4 * IN } as const;
 
-/** Two units of different types on a floor, the first with a duct `heightFt` above it. */
-function onFloor(heightFt: number, partType: PartTypeDefinition = exampleRooftopUnit()): Model {
+/** The rooftop unit trimmed to its footprint by an intersection: a shape only the solid engine can give. */
+function trimmedUnit(): PartTypeDefinition {
   const unit = exampleRooftopUnit();
+  const { model } = unit;
+  if (!model || "schema" in model) throw new Error("expected the sketch example");
+  return { ...unit, model: { ...model, features: [...model.features, { kind: "extrude", id: "trim", name: "Trim", operation: "intersect", sketch: "footprint", start: 0, end: 5000 }] } };
+}
+
+/** Two units of different types on a floor, the first with a duct `heightFt` above it. */
+function onFloor(heightFt: number, partType: PartTypeDefinition = trimmedUnit()): Model {
+  const unit = trimmedUnit();
   // A model of its own: parts of one model and size share a solid.
   const other = { ...unit, typeName: "Other unit", ...(unit.model ? { model: { ...unit.model, id: "other" } } : {}) } as PartTypeDefinition;
   return withUpgradePolicy(() => true, () => {
@@ -39,10 +48,10 @@ function onFloor(heightFt: number, partType: PartTypeDefinition = exampleRooftop
   });
 }
 
-function hard(m: Model): string[] {
+function hard(m: Model, rule = "clash-hard"): string[] {
   const lint = new LintEngine();
   lint.build(m.head);
-  return lint.check({ config: config() }).filter((f) => f.rule === "clash-hard").map((f) => `${[...f.elementIds].sort().join(" ")}: ${f.message}`);
+  return lint.check({ config: config() }).filter((f) => f.rule === rule).map((f) => `${[...f.elementIds].sort().join(" ")}: ${f.message}`);
 }
 
 it("a part standing on a floor clear of everything else needs no solid", () => {
@@ -53,6 +62,11 @@ it("a part standing on a floor clear of everything else needs no solid", () => {
 it("only the part a duct reaches is built", () => {
   expect(hard(onFloor((34 * IN) / FT))).toEqual([expect.stringMatching(/^near .*Approximate \(mesh hulls\)/)]);
   expect(built).toBe(1);
+});
+
+it("a part that splits into exact pieces needs no solid at all", () => {
+  expect(hard(onFloor((34 * IN) / FT, exampleRooftopUnit()))).toEqual([expect.stringMatching(/^near (?!.*(?:Approximate|outline box))/)]);
+  expect(built).toBe(0);
 });
 
 it("a part with an imported body that isn't loaded here is read as its boxes, and says so", () => {
@@ -71,5 +85,37 @@ it("a part with an imported body that isn't loaded here is read as its boxes, an
       ],
     },
   };
-  expect(hard(onFloor((34 * IN) / FT, mixed))).toEqual([expect.stringMatching(/^near .*Approximate \(feature boxes\)/)]);
+  const model = onFloor((34 * IN) / FT, mixed);
+  expect(hard(model, "clash-outline")).toEqual([expect.stringMatching(/^near .*Measured on an outline box \(feature boxes\)/)]);
+  expect(hard(model)).toEqual([]);
+
+  const { elements } = model.head;
+  const pieces = (id: string) => elementShape(elements, elements[id]!, () => 0)!.pieces();
+  const mesh = pieces("far"), boxes = pieces("near");
+  for (const bodies of [[mesh, boxes], [boxes, mesh]]) {
+    expect(measuredFinding("error", "Check clearance", bodies)).toEqual({
+      severity: "warning",
+      message: "Measured on an outline box (feature boxes, mesh hulls): Check clearance",
+    });
+  }
+});
+
+it("accepting a clash measured on an outline box doesn't hide the same clash once the real shape is read", () => {
+  const model = onFloor((34 * IN) / FT).head;
+  const check = (options: Partial<Parameters<LintEngine["check"]>[0]> = {}) => {
+    const lint = new LintEngine();
+    lint.build(model);
+    return lint.check({ config: config(), ...options }).filter((f) => f.rule === "clash-hard" || f.rule === "clash-outline");
+  };
+  setPartMeshProvider(null);
+  const boxed = check();
+  expect(boxed.map((f) => [f.rule, f.severity])).toEqual([["clash-outline", "warning"]]);
+  // Asking for hard clashes alone never reads as clear because the shape couldn't be measured. Turning them off turns both off.
+  expect(check({ onlyRules: ["clash-hard"] })).toEqual(boxed);
+  expect(check({ onlyRules: ["clash-soft"] })).toEqual([]);
+  expect(check({ config: config({ disabled_rules: ["clash-hard"] }) })).toEqual([]);
+
+  setPartMeshProvider(new MeshCache(engine));
+  const accepted = new Set(boxed.map((f) => f.id));
+  expect(check({ accepted }).map((f) => [f.rule, f.severity])).toEqual([["clash-hard", "error"]]);
 });

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, explainPlanVisibility, commandSchema, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { sheetKeynoteKeys, buildSheetSceneFor, explainPlanVisibility, commandSchema, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
 
@@ -40,4 +40,19 @@ it("keeps printed M-101 keynotes in step with terminal visibility", () => {
     props: { hiddenCategories: ["air_terminal"] },
   });
   expect(set({ viewTemplateId: "no-terminals" })).toEqual([]);
+});
+
+it("leaves the air devices behind the walls off A-301's elevation keynotes, and prints what the elevations show", () => {
+  installFirstPartyAddOns();
+  const model = createShowcaseDemoModel();
+  const sheet = (id: string) => {
+    const el = model.elements[id];
+    if (el?.kind !== "sheet") throw new Error(`no sheet ${id}`);
+    return el;
+  };
+  expect(sheetKeynoteKeys(model, sheet("sheet-a301"))).toEqual(["A1", "A2", "A3"]);
+  const printed = buildSheetSceneFor(model, "sheet-a301", { projectName: "Showcase" }).primitives
+    .flatMap(p => p.kind === "text" && p.noteId === "keynotes-a301" ? [p.text] : []);
+  expect(printed).toEqual(expect.arrayContaining(["A1", "A2", "A3"]));
+  expect(printed.join(" ")).not.toMatch(/M\d|not in/);
 });

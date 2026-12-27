@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ModelState } from '@permitzip/bim-kernel'
-import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding, type LintConfig, type LinkedModelIndex } from '@permitzip/bim-lint'
-import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
+import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, lintConfigSchema, type Finding, type LintConfig, type LinkedModelIndex } from '@permitzip/bim-lint'
+import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
+import { z } from 'zod'
 import { requireAddOns } from '../../contracts/building-model/add-ons'
+import { readAnswer } from '../../contracts/read-answer'
 
 /**
  * Manage › Coordination's data: the person's lint settings, accepted
@@ -45,6 +47,8 @@ export type CoordinationState =
       readonly linkedNote: string | null
       readonly notAvailable: ReadonlyArray<{ readonly rule: string; readonly reason: string | null }>
       readonly availableRuleCount: number
+      /** What rules ran on but couldn't judge, in words. */
+      readonly partlyChecked: ReadonlyArray<{ readonly rule: string; readonly count: number; readonly message: string }>
       readonly modelId: string
       readonly revision: number
     }
@@ -54,17 +58,33 @@ export function ruleTitle(rule: string): string {
   return activeLintRules().find((r) => r.id === rule)?.title ?? rule
 }
 
-async function readJson<T>(res: EditorDataAnswer, what: string): Promise<T> {
-  const body: unknown = await res.json().catch((err: unknown) => {
-    console.error(`[coordination] ${what}: the answer wasn't JSON`, err)
-    return null
-  })
-  if (!res.ok) {
-    const message = typeof body === 'object' && body !== null && 'error' in body && typeof (body as { error: unknown }).error === 'string' ? (body as { error: string }).error : `${what} failed (${res.status})`
-    throw new Error(message)
-  }
-  return body as T
-}
+const acceptancesSchema: z.ZodType<Acceptance[]> = z.array(z.looseObject({
+  findingId: z.string(),
+  rule: z.string(),
+  reason: z.string(),
+  acceptedBy: z.string(),
+  acceptedAt: z.string(),
+}))
+
+const settingsSchema: z.ZodType<LintConfig> = lintConfigSchema.loose()
+
+/** A linked model's index is large, so only its envelope is checked, as for a whole model. */
+const isLinkedIndex = (v: unknown): v is LinkedModelIndex =>
+  typeof v === 'object' && v !== null && 'modelId' in v && typeof v.modelId === 'string' && 'label' in v && typeof v.label === 'string' &&
+  'storeys' in v && Array.isArray(v.storeys) && 'elements' in v && Array.isArray(v.elements)
+
+const serverStateSchema: z.ZodType<ServerState> = z.looseObject({
+  settings: settingsSchema,
+  acceptances: acceptancesSchema,
+  linked: z.array(z.custom<LinkedModelIndex>(isLinkedIndex, 'not a linked model')),
+  linkedNote: z.string().nullable(),
+  projectName: z.string().nullable(),
+})
+
+const savedSchema: z.ZodType<{ acceptances?: Acceptance[] | undefined; settings?: LintConfig | undefined }> = z.looseObject({
+  acceptances: acceptancesSchema.optional(),
+  settings: settingsSchema.optional(),
+})
 
 const COORDINATION = 'Coordination (lint settings, accepted findings and linked models)'
 
@@ -89,9 +109,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
   useEffect(() => {
     if (!port) return
     let cancelled = false
-    port
-      .read({ projectId, modelId })
-      .then((res) => readJson<ServerState>(res, 'Loading coordination'))
+    readAnswer(port.read({ projectId, modelId }), serverStateSchema, 'load coordination')
       .then((s) => {
         if (cancelled) return
         setServer(s)
@@ -144,6 +162,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
           linkedNote: server.linkedNote,
           notAvailable: availability.filter((r) => !r.available).map(({ rule, reason }) => ({ rule, reason })),
           availableRuleCount: availability.filter((r) => r.available).length,
+          partlyChecked: availability.flatMap(({ notChecked }) => (notChecked ? [{ rule: notChecked.rule, count: notChecked.count, message: notChecked.message }] : [])),
           modelId: model.modelId,
           revision: model.revision,
         })
@@ -161,8 +180,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
   const post = useCallback(
     async (body: Record<string, unknown>) => {
       if (!port) throw new EditorServiceUnavailableError(COORDINATION, capabilities)
-      const res = await port.save({ projectId, modelId, body })
-      return readJson<{ acceptances?: Acceptance[]; settings?: LintConfig }>(res, 'Saving')
+      return readAnswer(port.save({ projectId, modelId, body }), savedSchema, 'save this to coordination')
     },
     [port, capabilities, projectId, modelId],
   )

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+import {
+  describeLayoutBasis, elementsOfKind, formScheduleSupport, layoutBasisOf, layoutCoordinateText,
+  layoutPointProblems, layoutPointToSite, readLayoutPoints, type FormScheduleDef, type FormTemplate,
+} from "@permitzip/bim-kernel";
+
+const template: FormTemplate = {
+  name: "Layout points", title: "Layout points", header: { columns: 1, fields: [] }, notes: [],
+  body: { layout: "rows", columns: [
+    { heading: "POINT", value: "{name}", widthMm: 40 },
+    { heading: "CODE", value: "{code}", widthMm: 14 },
+    { heading: "NORTHING", value: "{northing}", widthMm: 33 },
+    { heading: "EASTING", value: "{easting}", widthMm: 33 },
+    { heading: "ELEV.", value: "{elevation}", widthMm: 30 },
+  ] },
+};
+
+/** Re-evaluate against each revision, including the current survey basis.
+ * Store only a level binding and the column template on the schedule. */
+export const LAYOUT_POINTS_FORM: FormScheduleDef = {
+  kind: "architecture.layout_points", label: template.name, template, boundTo: "level",
+  subjects: model => elementsOfKind(model.elements, "level").map(({ id, name }) => ({ id, name })),
+  readOnlyHint: "Edit the grid, wall opening or survey basis to change its coordinates.",
+  evaluate(model, def) {
+    const level = def.elementId ? model.elements[def.elementId] : undefined;
+    const problem = (reason: string) => formScheduleSupport.empty(def, "LAYOUT POINTS", reason);
+    if (level?.kind !== "level") return problem("Select a level for the points.");
+    const found = layoutBasisOf(model);
+    if ("problem" in found) return problem(found.problem);
+    const { points } = readLayoutPoints(model, { levelId: level.id, gridIntersections: true, sleeves: true });
+    const error = layoutPointProblems(points)[0];
+    if (error) return problem(error);
+    const rows = points.map(p => {
+      const site = layoutPointToSite(found.basis, p);
+      const cells: Readonly<Record<string, string>> = {
+        name: p.name.trim(), code: p.code,
+        northing: layoutCoordinateText(site.northing), easting: layoutCoordinateText(site.easting),
+        elevation: layoutCoordinateText(site.elevation),
+      };
+      return { ids: p.sourceIds, value: (key: string) => cells[key] ?? "" };
+    });
+    const form = formScheduleSupport.listForm(model, def, rows);
+    return {
+      ...form, title: `${form.title} — ${level.name} (${found.basis.linearUnit})`,
+      footer: describeLayoutBasis(found.basis), grid: formScheduleSupport.twoColumnList(form.grid),
+    };
+  },
+};

@@ -87,15 +87,13 @@ function projectedFace(owner: string, piece: number, poly: ProjPoint[], light: n
   let minV = Infinity;
   let maxU = -Infinity;
   let maxV = -Infinity;
-  let sum = 0;
   for (const q of poly) {
     minU = Math.min(minU, q.u);
     maxU = Math.max(maxU, q.u);
     minV = Math.min(minV, q.v);
     maxV = Math.max(maxV, q.v);
-    sum += q.near;
   }
-  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light, meanNear: sum / poly.length };
+  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light };
 }
 
 /**
@@ -134,10 +132,10 @@ function projectMeshInBox(
   for (const e of mesh.edges) {
     const silhouette = e.t1 >= 0 && facing[e.t0] !== facing[e.t1];
     if (!e.sharp && !silhouette) continue;
-    // A front edge of a concave mesh can be hidden by another face of
-    // the same mesh. Reserve the convex-piece shortcut for other bodies.
+    // A mesh is rarely convex (a part can be several bodies), so another of its
+    // faces can hide a front edge: only a convex piece's own never do.
     const front = facing[e.t0] || (e.t1 >= 0 && facing[e.t1]);
-    keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, mesh.closed ? undefined : front ? "front" : "back");
+    keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, front ? undefined : "back");
   }
   if (!mesh.closed) return;
   for (const pl of active) {

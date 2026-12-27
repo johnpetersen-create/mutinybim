@@ -13,15 +13,16 @@ import type { Usage, Upload } from "./uploads";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
+import { approvalPlanEvidence, outdatedWords, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
+import { savedByNewer } from "./approval-work";
 import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
 import type { LinkedProvider, LinkedView } from "./linked-hosts";
-import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
+import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, TEMPLATE_START, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, type ModelFileDetail } from "./model-files";
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
@@ -525,10 +526,116 @@ function ModelEmpty({ title, children }: { title: string; children: ReactNode })
   );
 }
 
+/** Anchor the form to the full row so wrapped buttons cannot push the input off screen. */
+function NamePopover({ label, action, submit, field, variant = "ghost", children }: {
+  label: string; action: string; submit: string; field: ComponentProps<typeof Input>; variant?: "ghost" | "default"; children?: ReactNode;
+}) {
+  return (
+    <details name="model-name" className="group">
+      <summary data-slot="button" className={cn(buttonVariants({ variant, size: "sm" }), "cursor-pointer list-none")}>
+        {label}
+      </summary>
+      <form method="post" action={action} className="absolute right-0 top-full z-10 mt-1 flex w-72 max-w-full gap-1.5 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-panel) p-2 shadow-md">
+        {children}
+        <Input name="name" required maxLength={120} className="h-8" {...field} />
+        <Button type="submit" size="sm">
+          {submit}
+        </Button>
+      </form>
+    </details>
+  );
+}
+
+function OwnTemplate({ m, canStart }: { m: ModelRow; canStart: boolean }) {
+  return (
+    <li className="relative flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
+      <div className="flex min-w-0 basis-36 grow flex-col">
+        <a href={`/m/${m.id}?view=plan`} className="truncate font-semibold">
+          {m.name}
+        </a>
+        <span className="text-xs text-(--mutiny-muted)">Changed {formatWhen(m.updated_at)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {canStart && (
+          <NamePopover label="Start a model" action="/models" submit="Make" variant="default" field={{ placeholder: "Sample Warehouse", "aria-label": "Name of the new model" }}>
+            <input type="hidden" name="creation_key" value={randomUUID()} />
+            <input type="hidden" name="start" value={`${TEMPLATE_START}${m.id}`} />
+          </NamePopover>
+        )}
+        <Button asChild size="sm" variant="outline">
+          <a href={`/m/${m.id}?view=plan`}>Edit</a>
+        </Button>
+        <NamePopover label="Rename" action={`/models/${m.id}/rename`} submit="Save" field={{ defaultValue: m.name, "aria-label": "New name" }} />
+        <ConfirmForm action={`/models/${m.id}/delete`} question={`Delete the template “${m.name}”? Models already made from it stay as they are. This can't be undone from here.`}>
+          <Button type="submit" size="sm" variant="ghost" className="text-(--mutiny-danger)">
+            Delete
+          </Button>
+        </ConfirmForm>
+      </div>
+    </li>
+  );
+}
+
+function TemplatesCard({ templates, models, canMake }: { templates: readonly ModelRow[]; models: readonly ModelRow[]; canMake: boolean }) {
+  return (
+    <Card id="templates">
+      <CardHeader>
+        <CardTitle>Templates</CardTitle>
+        <CardDescription>
+          Set up title blocks, text styles, view templates and levels once, then start models with them in place.
+          Changing a template never changes models already made from it. Each template uses one of your model slots.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {templates.length > 0 && (
+          <ul className="flex flex-col gap-2" data-testid="own-templates">
+            {templates.map((m) => <OwnTemplate key={m.id} m={m} canStart={canMake} />)}
+          </ul>
+        )}
+        {canMake && (
+          <details>
+            <summary data-slot="button" className={cn(buttonVariants({ variant: "outline" }), "cursor-pointer list-none")}>New template</summary>
+            <form method="post" action="/models/templates" className="mt-4 flex flex-col gap-4">
+              <input type="hidden" name="creation_key" value={randomUUID()} />
+              <Field>
+                <Label htmlFor="template-name">Template name</Label>
+                <Input id="template-name" name="name" required maxLength={120} placeholder="Office standard" />
+              </Field>
+              <Field>
+                <Label htmlFor="template-from">Make it from</Label>
+                <NativeSelect id="template-from" name="from" defaultValue="">
+                  <option value="">A blank model</option>
+                  {[...models, ...templates].map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </NativeSelect>
+              </Field>
+              {models.length + templates.length > 0 && (
+                <Field>
+                  <Label htmlFor="template-keeps">Copy from that model</Label>
+                  <NativeSelect id="template-keeps" name="keeps" aria-describedby="template-keeps-hint" defaultValue="setup">
+                    <option value="setup">Its drawing setup, without the building</option>
+                    <option value="everything">Everything in it</option>
+                  </NativeSelect>
+                  <FieldHint id="template-keeps-hint">
+                    The drawing setup is its title blocks, sheets, views, details, levels, types and styles. The project&apos;s
+                    number, address, client, engineer, dates, revisions, and placed pictures and PDFs are left out. The original model is not changed.
+                  </FieldHint>
+                </Field>
+              )}
+              <div>
+                <Button type="submit">Make the template</Button>
+              </div>
+            </form>
+          </details>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function OwnModel({ m }: { m: ModelRow }) {
   return (
-    <li className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
-      <div className="flex min-w-0 flex-1 flex-col">
+    <li className="relative flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
+      <div className="flex min-w-0 basis-36 grow flex-col">
         <a href={`/m/${m.id}?view=plan`} className="truncate font-semibold">
           {m.name}
         </a>
@@ -550,17 +657,7 @@ function OwnModel({ m }: { m: ModelRow }) {
         <Button asChild size="sm" variant="ghost">
           <a href={`/models/${m.id}/fork`}>Fork</a>
         </Button>
-        <details className="group relative">
-          <summary data-slot="button" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "cursor-pointer list-none")}>
-            Rename
-          </summary>
-          <form method="post" action={`/models/${m.id}/rename`} className="absolute right-0 z-10 mt-1 flex w-72 gap-1.5 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-panel) p-2 shadow-md">
-            <Input name="name" required maxLength={120} defaultValue={m.name} aria-label="New name" className="h-8" />
-            <Button type="submit" size="sm">
-              Save
-            </Button>
-          </form>
-        </details>
+        <NamePopover label="Rename" action={`/models/${m.id}/rename`} submit="Save" field={{ defaultValue: m.name, "aria-label": "New name" }} />
         <ConfirmForm action={`/models/${m.id}/delete`} question={`Delete “${m.name}”? People editing it are disconnected and lose access, and its printed and issued sets are deleted. This can't be undone from here.`}>
           <Button type="submit" size="sm" variant="ghost" className="text-(--mutiny-danger)">
             Delete
@@ -568,6 +665,62 @@ function OwnModel({ m }: { m: ModelRow }) {
         </ConfirmForm>
       </div>
     </li>
+  );
+}
+
+/** A model this person can open, and any meetings on it now. */
+export interface MeetRow {
+  readonly id: string;
+  readonly name: string;
+  /** Whose it is, when somebody shared it. */
+  readonly owner: string | null;
+  readonly changed: string;
+  readonly meetings: readonly { readonly modelId: string; readonly people: number }[];
+}
+
+/** Opening one of these puts the person straight into the meeting, or starts it. Access is checked there as for any model link. */
+function meetHref(row: MeetRow, modelId = row.id): string {
+  const branch = modelId === row.id ? "" : `&branch=${encodeURIComponent(modelId.slice(row.id.length + 1))}`;
+  return `/m/${row.id}?view=3d&meet=1${branch}`;
+}
+
+/** Pick a project and go in. Meetings that are on come first. */
+export function meetPage(config: WebConfig, user: UserRow, rows: readonly MeetRow[]): string {
+  return page(
+    <>
+      <PageTitle lede="Walk a project together and talk while you do. Pick one to go straight in.">Meet</PageTitle>
+      {rows.length === 0 ? (
+        <ModelEmpty title="No projects yet">
+          <a href="/models">Make a model</a> or ask someone to share theirs, then meet in it.
+        </ModelEmpty>
+      ) : (
+        <ul className="flex flex-col gap-2" data-testid="meet-projects">
+          {rows.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5" data-meet-model={row.id}>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-semibold">{row.name}</span>
+                <span className="text-xs text-(--mutiny-muted)">
+                  {row.owner && `${row.owner}'s · `}changed {formatWhen(row.changed)}
+                </span>
+              </div>
+              {row.meetings.map((m) => (
+                <Button key={m.modelId} asChild size="sm">
+                  <a href={meetHref(row, m.modelId)}>
+                    {m.people} {m.people === 1 ? "person" : "people"} in{m.modelId === row.id ? "" : " a copy"} now · Join
+                  </a>
+                </Button>
+              ))}
+              {row.meetings.some((m) => m.modelId === row.id) ? null : (
+                <Button asChild size="sm" variant="outline">
+                  <a href={meetHref(row)}>Start</a>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>,
+    { title: "Meet", user: frameUser(user), quote: config.quote, current: "meet" },
   );
 }
 
@@ -710,6 +863,8 @@ function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) 
 export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage, offer?: EarlyAccessProvider["offer"]): string {
   const atLimit = models.length + pending.length >= config.modelLimit;
   const starters = atLimit ? [] : previewsOfStarters();
+  const templates = models.filter((m) => m.is_template);
+  const projects = models.filter((m) => !m.is_template);
   return page(
     <>
       <PageTitle>My models</PageTitle>
@@ -781,15 +936,15 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
         <CardHeader>
           <CardTitle>Yours</CardTitle>
           <CardDescription>
-            {models.length} of {config.modelLimit} on a free account.{usage && <StorageLink usage={usage} />}
+            {models.length} of {config.modelLimit} on a free account{templates.length > 0 && ", templates included"}.{usage && <StorageLink usage={usage} />}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {models.length === 0 ? (
+          {projects.length === 0 ? (
             <ModelEmpty title="No models yet">Preview the available starters below before making your first model.</ModelEmpty>
           ) : (
             <ul className="flex flex-col gap-2" data-testid="own-models">
-              {models.map((m) => (
+              {projects.map((m) => (
                 <OwnModel key={m.id} m={m} />
               ))}
             </ul>
@@ -871,9 +1026,17 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
                 <Label htmlFor="model-starter">Start from</Label>
                 <NativeSelect id="model-starter" name="start" aria-describedby="model-starter-hint"
                   defaultValue={starters.some(({ kind }) => kind === DEFAULT_STARTER) ? DEFAULT_STARTER : starters[0]?.kind}>
+                  {templates.length > 0 && (
+                    <optgroup label="Your templates">
+                      {templates.map(({ id, name }) => <option key={id} value={`${TEMPLATE_START}${id}`}>{name}</option>)}
+                    </optgroup>
+                  )}
                   {starters.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
                 </NativeSelect>
-                <FieldHint id="model-starter-hint">Preview the starter contents below. Nothing is created until you press Make the model.</FieldHint>
+                <FieldHint id="model-starter-hint">
+                  Preview the starter contents below. Nothing is created until you press Make the model.{" "}
+                  {templates.length === 0 && <>To start with your own title block and styles, <a href="#templates">make a template</a>.</>}
+                </FieldHint>
               </Field>
               <section className="grid gap-3 sm:grid-cols-2" aria-label="Starter previews">
                 {starters.map((starter) => <ModelStarterPreview key={starter.kind} starter={starter} />)}
@@ -889,6 +1052,7 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
           )}
         </Card>
       )}
+      <TemplatesCard templates={templates} models={projects} canMake={!atLimit} />
     </>,
     { title: "My models", user: frameUser(user), quote: config.quote, current: "models", flash: flash ?? null, scripts: ["/static/confirm.js"] },
   );
@@ -1764,7 +1928,10 @@ const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   expired: "Dropped",
 };
 
-function ApprovalBadge({ state, returned = false, outdated = false }: { state: PendingApproval["state"]; returned?: boolean; outdated?: boolean }) {
+function ApprovalBadge({ item, outdated = false }: { item: PendingApproval; outdated?: boolean }) {
+  const { state } = item;
+  const returned = Boolean(returnedPlanReview(item.landing));
+  if (savedByNewer(item.landing)) return <Badge variant="secondary">Already saved</Badge>;
   if (outdated && state === "waiting") return <Badge variant="secondary">Out of date</Badge>;
   return <Badge variant={state === "waiting" ? "default" : !returned && (state === "failed" || state === "declined") ? "destructive" : "secondary"}>{returned ? "Returned for changes" : APPROVAL_STATE_WORDS[state]}</Badge>;
 }
@@ -1773,9 +1940,11 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   if (item.state !== "waiting") return null;
   return (
     <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
-      <Button type="submit" name="decision" value="approve" data-testid="approve" disabled={stale}>
-        Approve
-      </Button>
+      {stale ? null : (
+        <Button type="submit" name="decision" value="approve" data-testid="approve">
+          Approve
+        </Button>
+      )}
       <Button type="submit" name="decision" value="decline" variant="outline">
         {stale ? "Dismiss" : "Decline"}
       </Button>
@@ -1825,7 +1994,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
                       {approvalTitle(item)}
                     </a>{" "}
-                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={outdated.get(item.id) !== undefined} />
+                    <ApprovalBadge item={item} outdated={outdated.get(item.id) !== undefined} />
                   </CardTitle>
                   <CardDescription>
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
@@ -1889,10 +2058,12 @@ function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; re
   );
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
+  const outdated = item.state === "waiting" && standing ? outdatedWords(standing) : undefined;
+  const saved = savedByNewer(item.landing);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
-  const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
+  const canReturn = !outdated && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
   const [baseId, copyId] = item.modelId.split("~");
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
@@ -1907,12 +2078,14 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-2xl">
-          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={stale} />
+          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge item={item} outdated={outdated !== undefined} />
         </CardTitle>
         <CardDescription>
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
         </CardDescription>
       </CardHeader>
+      {outdated ? <Alert variant="destructive" role="status" data-testid={standing?.state === "conflict" ? "approval-conflict" : "approval-stale"}>{outdated}</Alert> : null}
+      {saved ? <Alert role="status" data-testid="approval-already-saved">{item.outcome}</Alert> : null}
       {read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
       {read.block ? <ConsequencesCard block={read.block} /> : null}
       {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
@@ -1922,17 +2095,12 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
         </Alert>
       ) : null}
-      {stale && standing?.state === "conflict" ? (
-        <Alert variant="destructive" role="status" data-testid="approval-conflict">
-          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
-        </Alert>
-      ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
-      {item.outcome ? (
+      {item.outcome && !saved ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}
         </CardDescription>
       ) : null}
-      <ApprovalButtons item={item} stale={stale} />
+      <ApprovalButtons item={item} stale={outdated !== undefined} />
       <CardFooter>
         <a href="/approvals">All approvals</a>
       </CardFooter>

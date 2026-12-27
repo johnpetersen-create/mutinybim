@@ -9,7 +9,7 @@
 import { IMPORTED_MATERIAL_COLOR, buildSheetSceneFor, buildViewScene, layerSetOf, materialIn, paperToModel, resolveElementFaceMaterials, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SECTION_VIEW, IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
+import { IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SECTION_VIEW, IFC_LAYERS_SHEET, IFC_LAYERS_SLAB_FILL_VIEW, IFC_LAYERS_WALL_FILL_VIEW, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g917");
 const el = (id: string): BimElement => {
@@ -57,8 +57,8 @@ it("holds the plan and the layers read from the model on G-917, its labels clear
   const notes = drawn.textBlocks?.filter((b) => b.itemId.startsWith("note-g917-")) ?? [];
   expect(notes).toHaveLength(2);
   for (const note of notes) expect(note.origin.x + note.layout.width).toBeLessThanOrEqual(sheetDrawingArea(sheet).max.x);
-  // The plan, the section, and the 3D view that shows the colours: elsewhere these elements are hidden.
-  expect(Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === IFC_LAYERS_SHEET).map((e) => Reflect.get(e, "viewId")).sort()).toEqual([IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SECTION_VIEW]);
+  // The plan, the section, the two details filled by material, and the 3D view that shows the colours: elsewhere these elements are hidden.
+  expect(Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === IFC_LAYERS_SHEET).map((e) => Reflect.get(e, "viewId")).sort()).toEqual([IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SECTION_VIEW, IFC_LAYERS_SLAB_FILL_VIEW, IFC_LAYERS_WALL_FILL_VIEW]);
   // Every element in ink, with edges: a discipline would fade the slab, and a plain shade merges the four on paper.
   const view = model.elements[IFC_LAYERS_3D_VIEW];
   expect(view && Reflect.get(view, "props")).toMatchObject({ visualStyle: "shaded_edges" });
@@ -83,6 +83,28 @@ it("draws the joints between W-1's and W-2's layers in the plan and the section,
   const expected = [-47.5, 2.5, 102.5, 2897.5, 2997.5, 3047.5];
   expect(joints(IFC_LAYERS_PLAN_VIEW, "x", "y", IFC_LAYERS_Y0, 6000)).toEqual(expected);
   expect(joints(IFC_LAYERS_SECTION_VIEW, "y", "x", 400, 3000)).toEqual(expected);
+});
+
+it("fills W-1's and S-1's layers by material in their details, and nothing in the section left at one grey", () => {
+  /** Fills inside the body's `lo` to `hi` along `axis` in the section's frame, by shade: a level's own label is not one. */
+  const fills = (viewId: string, axis: "x" | "y", lo: number, hi: number) => {
+    const { scene, frame } = buildViewScene(model, viewId);
+    return scene.primitives.flatMap((p) => {
+      if (p.kind !== "fill" || p.grey <= 0.3) return [];
+      const at = p.points.map((q) => paperToModel(frame, q)[axis]);
+      if (Math.min(...at) < lo - 1 || Math.max(...at) > hi + 1) return [];
+      // Its own discipline's detail prints it in ink, not faded.
+      if (viewId !== IFC_LAYERS_SECTION_VIEW) expect(p.tone).toBeUndefined();
+      return [{ grey: Math.round(p.grey * 100) / 100, from: Math.round(Math.min(...at) * 10) / 10, to: Math.round(Math.max(...at) * 10) / 10 }];
+    });
+  };
+  const wall = fills(IFC_LAYERS_WALL_FILL_VIEW, "x", 250, 550);
+  // The plain cut, then brick, the white cavity, wool and block from the south face (250) to the north (550).
+  expect(wall.map((f) => [f.from, f.to])).toEqual([[250, 550], [250, 352.5], [352.5, 402.5], [402.5, 502.5], [502.5, 550]]);
+  expect(wall[2]?.grey).toBe(1);
+  expect(new Set(wall.map((f) => f.grey)).size).toBe(5);
+  expect(fills(IFC_LAYERS_SLAB_FILL_VIEW, "y", -250, 0).map((f) => [f.from, f.to])).toEqual([[-250, 0], [-50, 0], [-250, -50]]);
+  expect(new Set(fills(IFC_LAYERS_SECTION_VIEW, "x", 250, 550).map((f) => f.grey)).size).toBe(1);
 });
 
 it("adds no model problems: no lint finding on any G-917 element or the sheet, and nothing invalid", () => {

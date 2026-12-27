@@ -74,6 +74,8 @@ export interface PriceBookRate {
   readonly typeKey: string | null
   /** Only objects of this class ("mep.mechanical_equipment"). Absent: every object with the code. */
   readonly classId?: string
+  /** "demolition": the price of taking it out, used only for demolished work. Absent: new work. */
+  readonly work?: "demolition"
   /** The model quantity it prices (`qto.length`). */
   readonly measure: string
   /** One unit of that quantity (`ft`). */

@@ -284,7 +284,7 @@ describe("utility-calcs: fire flow, water/sanitary demand, pressure hydraulics, 
     expect(unsprinklered.requiredFireFlowGpm).toBe(3000);
     expect(unsprinklered.requiredDurationHr).toBe(3);
     expect(unsprinklered.storageVolumeGal).toBe(540000);
-    expect(unsprinklered.disclaimer.toLowerCase()).toContain("needs licensed review");
+    expect(unsprinklered.disclaimer.toLowerCase()).toContain("not for permit, bid or construction");
 
     // 50% sprinkler reduction on 3000 gpm -> 1500 gpm, 2 hr, 180,000 gal.
     const sprinklered = computeIsoFireFlow({
@@ -319,7 +319,7 @@ describe("utility-calcs: fire flow, water/sanitary demand, pressure hydraulics, 
     for (const v of calcRun.output.values) {
       if (v.unit !== null) expect(isCalcUnit(v.unit)).toBe(true);
     }
-    expect(calcRun.output.issues.some((i) => i.message.toLowerCase().includes("needs licensed review"))).toBe(true);
+    expect(calcRun.output.issues.some((i) => i.message.toLowerCase().includes("not for permit, bid or construction"))).toBe(true);
   });
 
   it("computes water & sanitary demand from explicit uses and auto-reads model space elements", () => {
@@ -446,7 +446,7 @@ describe("utility-calcs: fire flow, water/sanitary demand, pressure hydraulics, 
     for (const v of calcRun.output.values) {
       if (v.unit !== null) expect(isCalcUnit(v.unit)).toBe(true);
     }
-    expect(calcRun.output.issues.some((i) => i.message.toLowerCase().includes("needs licensed review"))).toBe(true);
+    expect(calcRun.output.issues.some((i) => i.message.toLowerCase().includes("not for permit, bid or construction"))).toBe(true);
   });
 
   it("computes Ten States sanitary minimum slopes, partial-flow depth ratio, and self-cleansing velocity", () => {

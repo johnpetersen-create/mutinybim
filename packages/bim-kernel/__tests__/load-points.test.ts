@@ -8,7 +8,7 @@
  * reads electrical records saved before trades. Golden numbers are the
  * issued 7492 sheet (fixtures/sample-market.ts).
  */
-import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement } from "../src";
+import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement, withUpgradePolicy } from "../src";
 import { PipeHydraulicsEngine, pipeCarriesLine, PlumbingNetworkEngine, gasNetwork, type DrainageReport, type WaterReport } from "@permitzip/bim-pack-plumbing";
 import { STACK_TOTALS, stackLoadPointCommand, threeStoreyStack } from "./fixtures/three-storey-stack";
 import { buildGasLine, GAS_LINE_SYSTEM } from "./fixtures/gas-pe-line";
@@ -572,5 +572,43 @@ describe("quantities written with a unit", () => {
     ]);
     expect(connectionTypeQuantityWarnings({ trade: "gas", designator: "WH-GT", quantities: { mbh: 199, min_inlet_pressure: 0.25 } })).toEqual([]);
     expect(connectionTypeQuantityWarnings({ trade: "plumbing", designator: "WC-FV", quantities: { min_inlet_pressure: 25 } })).toEqual([]);
+  });
+});
+
+describe("a load counts on every service whose row names a quantity", () => {
+  const lineWith = (kind: string, domain: "pipe" | "duct", values: Record<string, number>) => withUpgradePolicy(() => true, () => {
+    const m = new Model();
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m.ok({
+      type: "route_run", idPrefix: "p", levelId: "lvl-1", domain, elevationMm: 9 * FT, system: { id: "sys", kind },
+      size: domain === "pipe" ? { shape: "pipe", nominalMm: 2 * IN, material: "copper" } : { shape: "round", diameter: 10 * IN },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }],
+    });
+    m.ok({ type: "create_load_point", points: [{ hostId: "p-s1", port: "end", values, mark: "EQ-1" }] });
+    return m;
+  });
+
+  it.each(["process_water", "plumbing_gas.force_main", "plumbing_gas.sump_discharge"])("20 gpm at the end of a %s run is 20 gpm in the run", (kind) => {
+    const m = lineWith(kind, "pipe", { gpm_fixed: 20 });
+    expect(m.seg("p-s1").flow).toBe(20);
+    expect(loadPointPlacementRows(m.head.elements, [loadPointId("p-s1", "end")])[0]).toMatchObject({ adds: "20 gpm", warnings: [] });
+  });
+
+  it.each(["mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air"])("150 cfm at the end of a %s run is 150 cfm in the run, with no warning that it doesn't count", (kind) => {
+    const m = lineWith(kind, "duct", { cfm: 150 });
+    expect(m.seg("p-s1").flow).toBe(150);
+    expect(loadPointPlacementRows(m.head.elements, [loadPointId("p-s1", "end")])[0]?.warnings).toEqual([]);
+  });
+
+  it.each(["process_water", "chilled_water_supply"])("the pressure report reads %s loads as gpm, not as fixture units", (kind) => {
+    const m = lineWith(kind, "pipe", { gpm_fixed: 20 });
+    const report = new PipeHydraulicsEngine().report(m.head, "sys");
+    expect(report).toMatchObject({ kind: "water", peakGpm: 20, method: { demand: "flow_is_gpm" } });
+    expect(pipeCarriesLine(new PipeHydraulicsEngine(), m.head, "p-s1")).toContain("20 gpm");
+  });
+
+  it("a vent, and a quantity the service doesn't count, still add nothing", () => {
+    expect(lineWith("vent", "pipe", { dfu: 4 }).seg("p-s1").flow).toBe(0);
+    expect(lineWith("process_water", "pipe", { dfu: 4 }).seg("p-s1").flow).toBe(0);
   });
 });

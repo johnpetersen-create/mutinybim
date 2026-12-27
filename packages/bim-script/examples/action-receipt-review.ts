@@ -2,6 +2,7 @@
  * Preview a synthetic review sheet under an exact action receipt.
  * The legacy export path is not invoked: this script's export is excluded.
  * Pass preview_sample_sheet: false for a no-edit report with no apply step.
+ * The sample sheet is G-714, a number the Showcase leaves free, so it previews there too.
  */
 import { defineScript, documents, drafting, units } from "@permitzip/bim-script";
 
@@ -16,7 +17,7 @@ export default defineScript({
     if (!values.preview_sample_sheet) return;
     ctx.label("Add synthetic action receipt notes");
     ctx.note({ publicNote: "Document a synthetic model action review. The IFC export is excluded." });
-    const sheet = documents.sheet(ctx, { number: "G-707", name: "Synthetic action receipt", discipline: "general" });
+    const sheet = documents.sheet(ctx, { number: "G-714", name: "Synthetic action receipt", discipline: "general" });
     drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(102) }, width: units.mm(430), textHeight: units.mm(4),
       text: ["SYNTHETIC ACTION REVIEW", "The preview lists model changes and an excluded IFC export.", "Saving requires the matching receipt, the same reviewed inputs and normal approval."].join("\n") });
   },

@@ -1550,7 +1550,9 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
     }
   } else {
     for (const line of readFeatureLines(model.elements).featureLines) {
-      if (!NON_GRADING_FEATURE_LINE_ROLES.has(line.role)) selectedLines.push(line);
+      if (NON_GRADING_FEATURE_LINE_ROLES.has(line.role)) continue;
+      reader.get(asElementId(line.id));
+      selectedLines.push(line);
     }
   }
 

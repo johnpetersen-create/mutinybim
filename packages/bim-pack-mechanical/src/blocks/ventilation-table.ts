@@ -22,13 +22,16 @@ import {
   type VentilationStandardId,
   type VentilationTableSpec,
   type Zone,
+  type ZoneServingUnit,
   type ZoneVentilation,
 } from "@permitzip/bim-kernel";
+import { systemZoneReads } from "../calc/ventilation/system-zones";
 
 /**
  * The live ventilation table (ROADMAP M1, KERNEL-REQUIREMENTS-MODEL §3.6): one
  * row per space (use, people, area, Rp, Ra, Vbz, Ez, Voz, exhaust, both
- * standards), then each zone's total against its serving unit. The same rows
+ * standards), then each zone's total and its serving unit's outdoor air
+ * against what that unit's whole system needs. The same rows
  * feed the Ventilation panel, the sheet block and the agent.
  *
  * `renderVentilationTable` returns a `RenderedBlock` (text, unresolved,
@@ -58,7 +61,7 @@ export interface VentilationTable {
   readonly governing: GoverningStandard | null;
   readonly spaces: readonly SpaceVentilation[];
   readonly zones: readonly ZoneVentilation[];
-  /** Σ over the spaces. `voz` null when any space is missing (never a partial total). */
+  /** Sum over the spaces. `voz` null when any space is missing (never a partial total). */
   readonly totals: Readonly<Record<VentilationStandardId, VentilationTotals>>;
   /**
    * The rooms whose typed count departs from (or can't be compared with) their use's table count, by space id. Each
@@ -207,7 +210,7 @@ function footnotes(table: VentilationTable, spaces: readonly SpaceVentilation[])
   return { lines, of: (r) => bySpace.get(r.spaceId) ?? {} };
 }
 
-/** One printed line per space: "101 Dining | Restaurant dining rooms | 1,000 ft² | 70 | Rp 7.5 | Ra 0.18 | Vbz 705 | Ez 1 | Voz 705 | Exh — | IMC 705 / 62.1 705". */
+/** One printed line per space: "101 Dining | Restaurant dining rooms | 1,000 ft² | 70 | 7.5 | 0.18 | 705 | 1 | 705 | — | IMC 705 / 62.1 705". */
 export function ventilationRowText(r: SpaceVentilation, u: VentilationUnits = US, notes: VentilationRowNotes = {}): string {
   const g = r.standards[r.governing.standard];
   const area = r.areaM2 === null ? null : convert(r.areaM2, "m2", u.area);
@@ -216,15 +219,51 @@ export function ventilationRowText(r: SpaceVentilation, u: VentilationUnits = US
   const rp = g.rp ? n(to(g.rp.value, u.perPerson), 2) : "—";
   const ra = g.ra ? n(to(g.ra.value, u.perArea), 2) : "—";
   const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${air(r.standards[id].voz, u)}`).join(" / ");
-  return `${head} | Rp ${rp} | Ra ${ra} | Vbz ${air(g.vbz, u)} | Ez ${n(to(g.ez.value, "1"), 2)}${notes.ez ?? ""} | Voz ${air(g.voz, u)} | Exh ${air(g.exhaust, u)} | ${both}`;
+  return `${head} | ${rp} | ${ra} | ${air(g.vbz, u)} | ${n(to(g.ez.value, "1"), 2)}${notes.ez ?? ""} | ${air(g.voz, u)} | ${air(g.exhaust, u)} | ${both}`;
 }
+
+const VERDICT = { meets: "enough", short: "SHORT", unknown: "not compared" } as const;
+
+/** What a unit's outdoor air is compared with: "840", "at least 840", or "840 (946 with warm supply air)". */
+function unitNeedText(unit: ZoneServingUnit, u: VentilationUnits): string {
+  if (unit.required === undefined || unit.required === null) return "—";
+  // Two numbers that print the same but aren't need one more decimal to show why the unit is short.
+  const same = (oa: Quantity<"flow_air"> | null | undefined, need: Quantity<"flow_air">): boolean => oa != null && air(oa, u) === air(need, u);
+  const close = unit.comparison === "short" && (same(unit.outdoorAir, unit.required) || same(unit.outdoorAirWarm, unit.requiredWarm ?? unit.required));
+  const one = (v: Quantity<"flow_air">): string => (close ? n(to(v, u.flow), 1) : air(v, u));
+  return `${unit.requiredAtLeast ? "at least " : ""}${one(unit.required)}${unit.requiredWarm ? ` (${one(unit.requiredWarm)} with warm supply air)` : ""}`;
+}
+
+/** "900", or "900 (700 with warm supply air)" for a unit that states another for heating. */
+const unitOutdoorAirText = (unit: ZoneServingUnit, u: VentilationUnits): string => `${air(unit.outdoorAir, u)}${unit.outdoorAirWarm !== undefined ? ` (${air(unit.outdoorAirWarm, u)} with warm supply air)` : ""}`;
 
 export function ventilationZoneText(z: ZoneVentilation, u: VentilationUnits = US): string {
   const g = z.standards[z.governing.standard];
   const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${air(z.standards[id].voz, u)}`).join(" / ");
-  const unit = z.servedBy ? `; ${z.servedBy.mark} outdoor air ${air(z.servedBy.outdoorAir, u)} ${u.word}${z.servedBy.comparison === "meets" ? ", enough" : z.servedBy.comparison === "short" ? ", SHORT" : ""}` : "; no serving unit";
+  const s = z.servedBy;
+  const needs = s ? unitNeedText(s, u) : "—";
+  const unit = s ? `; ${s.mark} outdoor air ${unitOutdoorAirText(s, u)} ${u.word}${s.outdoorAir === null && s.outdoorAirWarm === undefined ? "" : `, ${VERDICT[s.comparison]}`}${needs === "—" ? "" : `, needs ${needs} ${u.word}`}` : "; no serving unit";
   const missing = g.missing.length > 0 ? ` (${g.missing.length} space${g.missing.length === 1 ? "" : "s"} can't be calculated)` : "";
-  return `${z.name}: Σ Voz ${air(g.voz, u)} ${u.word}${missing} (${both})${unit}. ${z.systemNote}`;
+  return `${z.name}: total Voz ${air(g.voz, u)} ${u.word}${missing} (${both})${unit}. ${z.systemNote}`;
+}
+
+/** The zones and their units as a second table under the rooms', then one line for each unit on how its need was found. */
+function zoneLines(zones: readonly ZoneVentilation[], u: VentilationUnits): { readonly rows: readonly string[]; readonly notes: readonly string[] } {
+  if (zones.length === 0) return { rows: [], notes: [] };
+  const rows = zones.map((z) => {
+    const s = z.servedBy;
+    const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${air(z.standards[id].voz, u)}`).join(" / ");
+    const result = !s ? "no serving unit" : s.outdoorAir === null && s.outdoorAirWarm === undefined ? "outdoor air not stated" : VERDICT[s.comparison];
+    return `${z.name} | ${air(z.standards[z.governing.standard].voz, u)} | ${both} | ${s?.mark ?? "—"} | ${s ? unitOutdoorAirText(s, u) : "—"} | ${s ? unitNeedText(s, u) : "—"} | ${result}`;
+  });
+  const missing = zones.flatMap((z) => {
+    const count = z.standards[z.governing.standard].missing.length;
+    return count > 0 ? [`${z.name}: ${count} space${count === 1 ? "" : "s"} can't be calculated, so the zone has no total.`] : [];
+  });
+  return {
+    rows: ["Section: Zones and their units", `Zone | Total Voz ${u.word} | Voz by standard | Unit | Unit outdoor air ${u.word} | Unit needs ${u.word} | Result`, ...rows],
+    notes: [...missing, ...new Set(zones.map((z) => z.systemNote))],
+  };
 }
 
 /** The table as printed lines (deterministic for the same elements), in `u` (US units by default). */
@@ -234,8 +273,10 @@ export function ventilationTableLines(table: VentilationTable, u: VentilationUni
   const shown = table.spaces.slice(0, VENTILATION_TABLE_MAX_ROWS);
   const notes = footnotes(table, shown);
   for (const r of shown) lines.push(ventilationRowText(r, u, notes.of(r)));
+  const zones = zoneLines(table.zones, u);
+  lines.push(...zones.rows);
   if (table.spaces.length > shown.length) lines.push(`… and ${table.spaces.length - shown.length} more spaces. Use a schedule of spaces for the whole list.`);
-  for (const z of table.zones) lines.push(ventilationZoneText(z, u));
+  lines.push(...zones.notes);
   const g = table.governing?.standard ?? "imc";
   const t = table.totals[g];
   lines.push(t.voz === null ? `Total: ${t.missing} space${t.missing === 1 ? "" : "s"} can't be calculated yet, so there is no total.` : `Total outdoor air ${air(t.voz, u)} ${u.word}; exhaust ${air(t.exhaust, u)} ${u.word} (${table.spaces[0]?.standards[g].label ?? ""}).`);
@@ -253,12 +294,18 @@ function dependencies(elements: Elements, table: VentilationTable, scope: Ventil
     const space = elements[s.spaceId];
     if (space?.kind === "space" && space.bounds.kind === "rooms") for (const r of space.bounds.roomIds) out.add(r);
   }
+  const units = new Set<ElementId>();
   for (const z of table.zones) {
     out.add(z.zoneId);
     if (z.servedBy) {
       out.add(z.servedBy.id);
       const unit = elements[z.servedBy.id];
       if (unit?.kind === "part") out.add(unit.typeId);
+      if (unit && !units.has(unit.id)) {
+        units.add(unit.id);
+        // Its verdict covers its whole system: every room it serves, and what else supplies them.
+        for (const id of systemZoneReads(elements, unit.id)) out.add(id);
+      }
     }
   }
   return [...out].sort();

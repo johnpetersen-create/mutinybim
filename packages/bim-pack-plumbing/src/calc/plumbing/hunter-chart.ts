@@ -91,6 +91,6 @@ export const HUNTER_CHART_KIND: ChartKind = {
  * Every plumbing sheet chart kind. The add-on contributes them at
  * `kernel.chart_kind`, so a chart figure draws its axes, curves and design
  * points in every host that installs the add-on (the editor, print, the model
- * server, scripts), not only where a host remembered `registerChartKind`.
+ * server, scripts).
  */
 export const BIM_CALC_CHART_KINDS: readonly ChartKind[] = [HUNTER_CHART_KIND, FRICTION_LOSS_CHART_KIND];

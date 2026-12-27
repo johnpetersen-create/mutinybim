@@ -1,7 +1,9 @@
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
 import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchorInView, spaceLabelLines, view3dShownElements, viewCropAndWindow, visibleViewLevelElements } from "../drawing/views";
+import { viewRotationDeg } from "../drawing/north";
 import { viewModelLevel } from "../levels";
+import { siteOf } from "../site";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
 import { elementSolid, meshAabbCorners, type ElementSolid } from "../drawing/solids";
@@ -12,7 +14,7 @@ import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinew
 import type { DrawingItem } from "../documents";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import type { Primitive } from "../drawing/sheet";
-import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, drawDimension, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
+import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, drawDimension, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTarget, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
 import { derivedId } from "../derived-id";
 import { bodyInView, bodyOutlineInView, bodySeenAt, noteIn3dView, seenBodyPoints, solidIn3d, tagTargetInView3d, view3dAnnotationProblem } from "./view3d-anchors";
 
@@ -565,7 +567,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     for (const space of labelLevel ? spacesOnLevel(model.elements, labelLevel.id) : []) {
       if (tagged.has(space.id) || taggedNow.has(space.id)) continue;
       const anchor = spaceLabelAnchorInView(model, view, space);
-      if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale) });
+      if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale, viewRotationDeg(siteOf(model), view)) });
     }
     for (const el of levelEls) {
       if (el.kind !== "room" || tagged.has(el.id) || taggedNow.has(el.id) || el.outline.length < 3) continue;
@@ -1258,7 +1260,7 @@ export function tagSituation(model: ModelState, viewId: string, item: DrawingIte
     if (Math.min(a.x, b.x) > centre.x + reach || Math.max(a.x, b.x) < centre.x - reach || Math.min(a.y, b.y) > centre.y + reach || Math.max(a.y, b.y) < centre.y - reach) continue;
     if (segmentHitsBox(toPaper(a), toPaper(b), box)) crossesLines += 1;
   }
-  const target = anchorInView(model, view, { elementId: item.tag.elementId, anchor: "mid" });
+  const target = tagTarget(model, view, item.tag, item.points[0]);
   const head = toPaper(item.points[0]);
   const distanceToElementMm = target ? Math.round(Math.hypot(toPaper(target).x - head.x, toPaper(target).y - head.y) * 10) / 10 : null;
   const r = (p: Vec2) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });

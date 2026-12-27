@@ -105,7 +105,7 @@ export const EXIT_TABLE_ROW: CatalogEntryTypeRow = {
   label: "Exit table",
   schema: EXIT_TABLE_SCHEMA,
   nameOf: (entry) => {
-    const v = Reflect.get(entry, "id");
+    const v: unknown = Reflect.get(entry, "id");
     return typeof v === "string" ? v : "";
   },
 };

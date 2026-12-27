@@ -4,6 +4,7 @@
  * In order, the first way that works:
  * 1. The assistant's own approval box (MCP elicitation, form mode), when
  *    the assistant has one and the request has no plan review. The person answers there.
+ *    A box closed without an answer is no decision: the page (2) still asks.
  * 2. An approval page in this app (/approvals/<id>). An assistant that can
  *    open links (MCP elicitation, URL mode) is asked to show it; the tool
  *    call waits a little under a minute for the answer, sending progress.
@@ -24,6 +25,7 @@ import { requestedPlanReview, returnedPlanReview, type ReturnedPlanReview } from
 import { approvalPlanEvidence, outdatedWords, standingAllowsApproval, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { AssistantApprovalRow, AssistantApprovalState, Db } from "./db";
 import { keyedQueue } from "./keyed-queue";
+import { approvalWork, savedByNewer, savedByNewerWords, supersedes, type ApprovalWork, type SavedByNewer } from "./approval-work";
 
 export const APPROVAL_WAIT_MS = 50_000;
 export const APPROVAL_KEEP_MS = 30 * 60_000;
@@ -98,6 +100,8 @@ export interface LandingOutcome {
   readonly words: string;
   /** Not known yet: the page must not say it failed. */
   readonly unconfirmed?: true;
+  /** The revision the model server said it saved. Only this closes older previews of the same work. */
+  readonly revision?: number;
 }
 
 /** Lands an approved edit whose call already returned. */
@@ -139,10 +143,15 @@ function toRow(item: PendingApproval): AssistantApprovalRow {
   };
 }
 
+/** A request about a model's plan shows only to someone who can still change that model, also once it closed. */
+export function needsReviewAccess(item: Pick<PendingApproval, "kind" | "landing">): boolean {
+  return item.kind === "retry" && Boolean(approvalPlanEvidence(item.landing) ?? returnedPlanReview(item.landing) ?? savedByNewer(item.landing));
+}
+
 export class ApprovalBook {
   private readonly listeners = new Set<(userId: string) => void>();
   /** Tool calls still waiting for an answer (in this process only). */
-  private readonly waiters = new Map<string, (answer: "approved" | "declined") => void>();
+  private readonly waiters = new Map<string, (answer: "approved" | "declined" | "saved") => void>();
   /** How waiting plans last compared with their model, and when. */
   private readonly standings = new Map<string, { readonly at: number; readonly standing: Promise<ApprovalStanding | undefined> }>();
   /** Requests being approved, or approved and being applied, by this app now: no retry may take one, or it lands twice. */
@@ -154,6 +163,7 @@ export class ApprovalBook {
   /** Last loaded waiting approvals per person, for synchronous header rendering. */
   private readonly waitingCache = new Map<string, readonly WaitingApproval[]>();
   private lander: Lander | null = null;
+  private answered: ((item: PendingApproval, saved: boolean) => void) | null = null;
 
   constructor(
     private readonly db: Db,
@@ -187,6 +197,11 @@ export class ApprovalBook {
   /** How an approved edit lands after its call returned (the tool server sets it). */
   setLander(lander: Lander): void {
     this.lander = lander;
+  }
+
+  /** Who else hears that a request was declined, or approved and saved from here. It changes nothing about the answer. */
+  setAnswered(answered: (item: PendingApproval, saved: boolean) => void): void {
+    this.answered = answered;
   }
 
   /** A request as stored, except one left "applying" that this app isn't applying (it stopped, or lost the database, partway). */
@@ -223,7 +238,7 @@ export class ApprovalBook {
     await this.prune();
     const all = (await this.db.assistantApprovalsOf(userId)).map((row) => this.read(row));
     const canReview = this.canReviewPlan;
-    const allowed = await Promise.all(all.map((item) => item.kind !== "retry" || (!approvalPlanEvidence(item.landing) && !returnedPlanReview(item.landing)) || (canReview ? canReview(userId, item.modelId) : false)));
+    const allowed = await Promise.all(all.map((item) => !needsReviewAccess(item) || (canReview ? canReview(userId, item.modelId) : false)));
     return all.filter((_, i) => allowed[i]);
   }
 
@@ -252,9 +267,10 @@ export class ApprovalBook {
   /**
    * Waits for the person's answer. "timeout" leaves the request on the page,
    * and so does "outdated": the model changed so the request can't be
-   * approved any more, and only a new preview can move it on.
+   * approved any more, and only a new preview can move it on. "saved": a
+   * newer preview of the same work was saved, so this one closed.
    */
-  wait(item: PendingApproval, ms: number, tick: (waitedMs: number) => void): Promise<"approved" | "declined" | "timeout" | "outdated"> {
+  wait(item: PendingApproval, ms: number, tick: (waitedMs: number) => void): Promise<"approved" | "declined" | "timeout" | "outdated" | "saved"> {
     return new Promise((resolve) => {
       const started = Date.now();
       let staleLooks = 0;
@@ -269,7 +285,7 @@ export class ApprovalBook {
         void look();
       }, PROGRESS_EVERY_MS);
       const timer = setTimeout(() => finish("timeout"), ms);
-      const finish = (answer: "approved" | "declined" | "timeout" | "outdated") => {
+      const finish = (answer: "approved" | "declined" | "timeout" | "outdated" | "saved") => {
         clearInterval(ticker);
         clearTimeout(timer);
         // A later call may be the one waiting now.
@@ -294,9 +310,10 @@ export class ApprovalBook {
       next = { ...item, state: "declined", outcome: "You declined it. Nothing changed.", landing: null };
       if (!await this.db.updateAssistantApproval(toRow(next), "waiting")) return this.get(userId, id);
       this.waiters.get(id)?.("declined");
+      this.answered?.(item, false);
     } else {
       const lands = item.kind === "edit" && item.landing !== null && this.lander !== null;
-      next = { ...item, state: "approved", outcome: APPLYING_WORDS, landing: null };
+      next = { ...item, state: "approved", outcome: APPLYING_WORDS, landing: approvalWork(item.landing) ?? null };
       this.applying.add(id);
       let recorded = false;
       try {
@@ -331,6 +348,7 @@ export class ApprovalBook {
       return { applied: false, words: `Approved, but it couldn't be applied: ${err instanceof Error ? err.message : String(err)}. Nothing changed; ask your assistant again.` };
     });
     await this.recordEnd(item.userId, item.id, ended);
+    if (ended.applied) this.answered?.(item, true);
     return ApprovalBook.ended(item, ended);
   }
 
@@ -340,9 +358,14 @@ export class ApprovalBook {
 
   /** Records how an approved request ended, trying for a minute. After that its page says it is unconfirmed (`read`). */
   private async recordEnd(userId: string, id: string, ended: LandingOutcome, tries = TRIES): Promise<void> {
+    let work: ApprovalWork | undefined;
+    let item: PendingApproval | null;
     try {
-      const item = await this.get(userId, id);
-      if (item?.state === "approved") await this.save(ApprovalBook.ended(item, ended));
+      item = await this.get(userId, id);
+      if (item?.state === "approved") {
+        work = approvalWork(item.landing);
+        await this.save(ApprovalBook.ended(item, ended));
+      }
     } catch (err) {
       console.error("[mutinybim-web] saving how an approved change ended failed", { id, tries: tries - 1, err });
       if (tries > 1) {
@@ -355,8 +378,23 @@ export class ApprovalBook {
     }
     // Not before it is saved: a retry that reads "approved" would land it again.
     this.applying.delete(id);
+    if (item && work && ended.applied && ended.revision !== undefined) {
+      await this.closeOlder(item, work, ended.revision).catch((err: unknown) => console.error("[mutinybim-web] closing older previews of a saved change failed", { id, err }));
+    }
     await this.waiting(userId).catch((err: unknown) => console.error("[mutinybim-web] reading what waits for a person failed", { err }));
     this.changed(userId);
+  }
+
+  /** Closes this person's older waiting previews of work that is now saved. Nothing is approved: each still has to be waiting. */
+  private async closeOlder(saved: PendingApproval, work: ApprovalWork, revision: number): Promise<void> {
+    for (const row of await this.db.assistantApprovalsOf(saved.userId)) {
+      const older = toItem(row);
+      if (older.id === saved.id || older.kind !== "retry" || older.state !== "waiting" || older.modelId !== saved.modelId ||
+          older.createdAt > saved.createdAt || !supersedes(work, revision, approvalWork(older.landing))) continue;
+      const landing: SavedByNewer = { format: "script-saved-by-newer/v1", revision };
+      const closed: PendingApproval = { ...older, state: "expired", outcome: savedByNewerWords(revision), landing };
+      if (await this.db.updateAssistantApproval(toRow(closed), "waiting")) this.waiters.get(older.id)?.("saved");
+    }
   }
 
   /** A human closes a waiting preview rather than applying it. The receipt is returned only through its checked retry. */
@@ -392,8 +430,8 @@ export class ApprovalBook {
    * was still waiting: applied, or not (with why). Without this the page would
    * say "applying it now" for good.
    */
-  async settle(userId: string, id: string, applied: boolean, outcome: string, unconfirmed?: true): Promise<void> {
-    if (this.applying.has(id)) await this.recordEnd(userId, id, { applied, words: outcome, ...(unconfirmed ? { unconfirmed } : {}) });
+  async settle(userId: string, id: string, applied: boolean, outcome: string, unconfirmed?: true, revision?: number): Promise<void> {
+    if (this.applying.has(id)) await this.recordEnd(userId, id, { applied, words: outcome, ...(unconfirmed ? { unconfirmed } : {}), ...(revision !== undefined ? { revision } : {}) });
   }
 
   /** A retry of a request the person already approved on the page: used once. */

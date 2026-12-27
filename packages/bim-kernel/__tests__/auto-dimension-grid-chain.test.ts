@@ -8,7 +8,7 @@
  * first-to-last dimension further out. Before this, the chain ran through the
  * middle of the building and its offset could not reach the bubbles.
  */
-import { autoDimensionCommand, buildViewScene, dimensionValues, documentIndex, modelToPaper, type DrawingItem, type ModelState, type Primitive, type ViewElement } from "../src";
+import { autoDimensionCommand, autoDimensionPlan, buildViewScene, dimensionValues, documentIndex, modelToPaper, type DrawingItem, type ModelState, type Primitive, type ViewElement } from "../src";
 import { twoLevels } from "./a13a-fixtures";
 
 const FT = 304.8;
@@ -83,6 +83,66 @@ describe("grid-line chains sit inside the bubbles", () => {
     expect(total).toBeDefined();
     expect(bays).toHaveLength(11);
     for (const b of bays) expect(b.at.y - (total?.at.y ?? 0)).toBeCloseTo(9.525, 3);
+  });
+
+  it("spaces the new overall from the retained chain on a rerun", () => {
+    const m = garage();
+    place(m, NUMBERS);
+    const plan = autoDimensionPlan(m.head, "plan", viewOf(m.head), [...NUMBERS].reverse(), {
+      mode: "chain", idPrefix: "more", skipExisting: true, overall: true, overallSpacingMm: 5,
+    });
+    if (typeof plan === "string" || plan.command?.type !== "add_drawing_item") throw new Error("Expected just the overall");
+    m.ok(plan.command);
+    expect(items(m.head).map((d) => d.id).sort()).toEqual(["adim-chain", "more-overall"]);
+    const { scene } = buildViewScene(m.head, "plan");
+    const [total] = texts(scene.primitives, `330'-0"`);
+    if (!total) throw new Error("Missing the overall");
+    const bays = texts(scene.primitives, `30'-0"`);
+    expect(bays).toHaveLength(11);
+    for (const bay of bays) expect(bay.at.y - total.at.y).toBeCloseTo(5, 3);
+  });
+
+  it("keeps a rerun overall inside visible bubbles without moving the saved bays", () => {
+    const m = garage();
+    place(m, NUMBERS);
+    const [saved] = items(m.head);
+    const plan = autoDimensionPlan(m.head, "plan", viewOf(m.head), [...NUMBERS].reverse(), {
+      mode: "chain", idPrefix: "more", skipExisting: true, overall: true,
+    });
+    if (typeof plan === "string" || plan.command?.type !== "add_drawing_item") throw new Error("Expected just the overall");
+    m.ok(plan.command);
+    expect(items(m.head).find((d) => d.id === "adim-chain")).toEqual(saved);
+    const { scene, frame } = buildViewScene(m.head, "plan");
+    const endY = modelToPaper(frame, { x: 0, y: TOP + 20 * FT }).y;
+    const bubbles = scene.primitives.flatMap((p) => p.kind === "circle" && Math.abs(p.r - 4.2) < 0.01 && p.at.y < endY ? [p.at.y + p.r] : []);
+    expect(bubbles).toHaveLength(12);
+    const overall = scene.primitives.find((p) => p.kind === "line" && p.noteId === "more-overall" && Math.abs(p.a.x - p.b.x) > 100);
+    if (overall?.kind !== "line") throw new Error("Missing the overall line");
+    expect(overall.a.y).toBeCloseTo(endY + 8.875, 3);
+    expect(overall.a.y - Math.max(...bubbles)).toBeCloseTo(6.35 + 9.525, 3);
+    const [total] = texts(scene.primitives, `330'-0"`);
+    if (!total) throw new Error("Missing the overall text");
+    expect(total.at.y - total.size).toBeGreaterThan(Math.max(...bubbles));
+    expect(autoDimensionPlan(m.head, "plan", viewOf(m.head), NUMBERS, {
+      mode: "chain", idPrefix: "again", skipExisting: true, overall: true,
+    })).toMatchObject({ command: null });
+  });
+
+  it("does not skip a chain when a saved dimension has a trailing free witness", () => {
+    const m = garage();
+    m.ok({
+      type: "add_drawing_item", itemId: "free", ownerId: "plan", shape: "dimension",
+      points: [0, 2 * BAY, BAY].map(x => ({ x, y: TOP + 20 * FT })),
+      dim: { kind: "linear", direction: "horizontal", chain: "continuous", offsetMm: 5,
+        refs: [{ elementId: "g-1", anchor: "end" }, { elementId: "g-3", anchor: "end" }] },
+    });
+    const [saved] = items(m.head);
+    if (!saved) throw new Error("Missing the free witness chain");
+    expect(dimensionValues(m.head, viewOf(m.head), saved)).toEqual([BAY, BAY]);
+    const plan = autoDimensionPlan(m.head, "plan", viewOf(m.head), ["g-1", "g-3"], {
+      mode: "chain", idPrefix: "full", skipExisting: true,
+    });
+    expect(plan).toMatchObject({ skipped: [], command: { type: "add_drawing_item" } });
   });
 
   it("the letters chain down the left side; bottom and right put the string on the other side", () => {

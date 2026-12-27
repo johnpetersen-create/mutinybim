@@ -108,6 +108,17 @@ it.each(["energyplus", "typed"] as const)("refuses a script's own command that w
   expect(edits(asked.output)).toHaveLength(1);
 });
 
+it("protects the typed load even when the room also holds a quick estimate", async () => {
+  const edit = (loadId: string, replaceSavedLoads = false) => calculate("room", true, {}, undefined, (ctx) => {
+    ctx.edit({ type: "create_load", loads: [{ id: "lp-typed", anchor: { kind: "space", id: "room" }, values: SAVED_VALUES, ...SAVED.typed }] });
+    ctx.edit({ type: "edit_load_point", loadId, ...ESTIMATE, replaceSavedLoads });
+  });
+
+  await expect(edit("lp-typed")).rejects.toThrow("1 Room keeps its typed load.");
+  await expect(edit("lp:thermal:room")).resolves.toMatchObject({ ok: true });
+  await expect(edit("lp-typed", true)).resolves.toMatchObject({ ok: true });
+});
+
 it("lets EnergyPlus replace an estimate, and a person change an EnergyPlus load", async () => {
   const native = await calculate("room", true, {}, undefined, (ctx) => ctx.edit({ type: "edit_load_point", loadId: "lp:thermal:room", ...SAVED.energyplus, values: SAVED_VALUES }));
   expect(edits(native.output)).toHaveLength(2);

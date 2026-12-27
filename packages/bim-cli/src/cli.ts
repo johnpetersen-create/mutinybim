@@ -1,26 +1,16 @@
-import { parseFlags, positiveInt, queryOptions, targetsServer, UsageError, type Parsed } from "./options";
-import { z } from "zod";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, canonicalJson, compareSheetNumbers, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
-import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
-import { extractErrorLineNumber, loadSolidEngine, renderScriptRequests } from "@permitzip/bim-mcp";
-import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
-import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
-import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
-import { renderSheetPdf } from "@permitzip/bim-sheets";
-import { elementKindRefusal, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
-import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
-import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
-import { runLocalSourceIntake } from "./source-intake";
+import type { ModelState } from "@permitzip/bim-kernel";
+import { RULESETS, type Ruleset } from "@permitzip/bim-lint/rulesets";
+import type { CoreToolRun } from "@permitzip/bim-mcp/examples";
+import type { LocalPacksFactory } from "@permitzip/bim-mcp/local";
+import { parseFlags, PlainError, positiveInt, queryOptions, targetsServer, UsageError, type Parsed } from "./options";
+import { moduleLoadFailure, remoteFailure } from "./remote-failure";
 import { SourceIntakeError } from "./source-intake-probe";
-import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
-import { makeQuantityPackage, makeQuantityPackageSet, QuantityPackageError, readQuantityPackageSelection } from "./quantity-package";
-import { runProjectTemplate } from "./project-template";
-import { runIssueVariantsCommand } from "./issue-variants";
-import { runProjectIntake } from "./project-intake";
+
+// Import only types and small modules here. A command loads the kernel, the
+// add-ons, the script kit or the tool server itself, when it uses them, so
+// `mutiny help` doesn't wait for them. __tests__/light-commands.test.ts checks it.
 
 /**
  * `mutiny`: work with a model file without the editor, for scripting, CI and
@@ -129,10 +119,12 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 the environment variable the endpoint file names; ask: you approve each edit
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
+  conformance --profile pack|kit|interchange [--target <path>] [--only <name,name>]
+                                                the conformance suite: one result per check, exit 1 on any failure
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
 /** The command was understood and can't be done as asked: the message says why and what to do. */
-class Refusal extends Error {}
+class Refusal extends PlainError {}
 
 export { runMutiny } from "./entry";
 export type { Parsed } from "./options";
@@ -143,6 +135,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 async function readModel(io: MutinyIo, path: string | undefined): Promise<ModelState> {
   if (!path) throw new UsageError("Name the model file.");
+  const { ModelFileError, parseModelFile } = await import("./model-file");
   const bytes = await io.readFileIfExists(path);
   if (!bytes) throw new ModelFileError(`There is no file ${path}. Make one with \`mutiny new ${path}\`.`);
   return parseModelFile(decode(bytes), path);
@@ -150,6 +143,7 @@ async function readModel(io: MutinyIo, path: string | undefined): Promise<ModelS
 
 /** Writes the model, keeping the file it replaces as `<file>.bak` (one step back: copy it over the file). */
 async function saveModel(io: MutinyIo, path: string, model: ModelState): Promise<string> {
+  const { modelFileText } = await import("./model-file");
   const before = await io.readFileIfExists(path);
   const backup = `${path}.bak`;
   if (before) await io.writeFile(backup, before);
@@ -157,31 +151,8 @@ async function saveModel(io: MutinyIo, path: string, model: ModelState): Promise
   return backup;
 }
 
-function kindCounts(model: ModelState): Record<string, number> {
-  const kinds: Record<string, number> = {};
-  for (const el of elementValues(model.elements)) if (!("deleted" in el && el.deleted)) kinds[el.kind] = (kinds[el.kind] ?? 0) + 1;
-  return kinds;
-}
-
-const countsText = (kinds: Readonly<Record<string, number>>) =>
-  Object.entries(kinds)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([k, n]) => `${n} ${k}`)
-    .join(", ") || "nothing yet";
-
-function levelsOf(model: ModelState) {
-  return elementValues(model.elements)
-    .flatMap((el) => (el.kind === "level" ? [{ id: el.id, name: el.name, elevationMm: el.elevationMm }] : []))
-    .sort((a, b) => a.elevationMm - b.elevationMm);
-}
-
-function sheetsOf(model: ModelState) {
-  return elementValues(model.elements)
-    .flatMap((el) => (el.kind === "sheet" && !el.deleted ? [{ id: el.id, number: el.number, title: el.title }] : []))
-    .sort(compareSheetNumbers);
-}
-
-function exampleNames(): string {
+async function exampleNames(): Promise<string> {
+  const { KIT_EXAMPLES } = await import("@permitzip/bim-script/examples");
   return KIT_EXAMPLES.map((e) => e.name).join(", ");
 }
 
@@ -193,18 +164,22 @@ async function cmdNew(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const file = p.positional[0];
   if (!file) throw new UsageError("mutiny new <file> [--example <name>]");
   if (!p.on.has("force") && (await io.readFileIfExists(file))) throw new Refusal(`${file} is already there. Give --force to replace it, or another name.`);
+  const { modelFileText, modelIdForPath } = await import("./model-file");
+  const { countsText, kindCounts } = await import("./model-facts");
   const modelId = modelIdForPath(file);
   const exampleName = p.named.get("example");
   let model: ModelState;
   let made: string;
   if (exampleName) {
+    const { kitExample } = await import("@permitzip/bim-script/examples");
     const example = kitExample(exampleName);
-    if (!example) throw new Refusal(`There is no example "${exampleName}". Examples: ${exampleNames()}.`);
+    if (!example) throw new Refusal(`There is no example "${exampleName}". Examples: ${await exampleNames()}.`);
+    const { runExample } = await import("@permitzip/bim-mcp/examples");
     const run = await runExample(example.source, { repoRoot: io.repoRoot, modelId });
     model = run.model;
     made = `${run.label || example.title} (${plural(run.steps, "edit")})`;
   } else {
-    model = starterModel(modelId);
+    model = (await import("@permitzip/bim-mcp/local")).starterModel(modelId);
     made = "one level, Level 1, to start from";
   }
   await io.writeFile(file, encode(modelFileText(model)));
@@ -216,6 +191,8 @@ async function cmdNew(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 async function cmdInfo(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const file = p.positional[0];
   const model = await readModel(io, file);
+  const { summarizeModel } = await import("@permitzip/bim-sync");
+  const { countsText, kindCounts, levelsOf, sheetsOf } = await import("./model-facts");
   const summary = summarizeModel(model);
   const levels = levelsOf(model);
   const sheets = sheetsOf(model);
@@ -234,6 +211,7 @@ async function cmdInfo(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 async function cmdQuery(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const options = queryOptions(p.named);
   const model = await readModel(io, p.positional[0]);
+  const { elementKindRefusal, queryElements } = await import("@permitzip/bim-sync");
   const unknownKinds = options.kinds ? elementKindRefusal(model, options.kinds) : null;
   if (unknownKinds) throw new Refusal(unknownKinds);
   const result = queryElements(model, options);
@@ -246,9 +224,10 @@ async function readScript(io: MutinyIo, p: Parsed) {
   const target = p.positional[0];
   if (!target || !p.named.has("model")) throw new UsageError("mutiny run <script.ts | example> --model <file or id> [--values <json>] [--apply]");
   const bytes = await io.readFileIfExists(target);
-  const source = bytes ? decode(bytes) : kitExample(target)?.source;
-  if (!source) throw new Refusal(`There is no script file ${target}, and no example by that name. Examples: ${exampleNames()}.`);
+  const source = bytes ? decode(bytes) : (await import("@permitzip/bim-script/examples")).kitExample(target)?.source;
+  if (!source) throw new Refusal(`There is no script file ${target}, and no example by that name. Examples: ${await exampleNames()}.`);
   const raw = p.named.get("values");
+  const { z } = await import("zod");
   try {
     const values = raw === undefined ? undefined : z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).parse(JSON.parse(raw));
     return { source, values, apply: p.on.has("apply") };
@@ -259,10 +238,11 @@ async function readScript(io: MutinyIo, p: Parsed) {
 
 /** The local host and its script store close before this output is read.
  * Keep kit advice, but point session-specific lookups at the user's source. */
-function localStage(body: CoreToolRun["checked"], target: string): CoreToolRun["checked"] {
+async function localStage(body: CoreToolRun["checked"], target: string): Promise<CoreToolRun["checked"]> {
   const { script_id: id, fix_hint: _hint, fix_with: _fix, retry_with: _retry, next, ...rest } = body;
   if (body.status === "ok" || body.status === "previewed" || body.status === "reported" || typeof next !== "string") return rest;
   if (typeof id !== "string" || !next.includes(JSON.stringify(id))) return { ...rest, next };
+  const { extractErrorLineNumber } = await import("@permitzip/bim-mcp");
   const line = typeof body.message === "string" ? extractErrorLineNumber(body.message) : null;
   return { ...rest, next: `Inspect ${JSON.stringify(target)}${line ? ` at line ${line}` : ""}.` };
 }
@@ -302,13 +282,14 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const { source, values, apply } = await readScript(io, p);
   const file = p.named.get("model") ?? "";
   const model = await readModel(io, file);
+  const { runScriptThroughCoreTools } = await import("@permitzip/bim-mcp/examples");
   const result = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values, acceptReports: true });
   const target = p.positional[0] ?? "the local script";
   const run = {
     ...result,
-    checked: localStage(result.checked, target),
-    preview: result.preview && localStage(result.preview, target),
-    applied: result.applied && localStage(result.applied, target),
+    checked: await localStage(result.checked, target),
+    preview: result.preview && await localStage(result.preview, target),
+    applied: result.applied && await localStage(result.applied, target),
   };
   // apply_with tells an MCP caller which tool to call. Locally --apply is that step.
   const { apply_with: _applyWith, ...preview } = run.preview ?? {};
@@ -337,6 +318,7 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     return 0;
   }
   const backup = await saveModel(io, file, run.model);
+  const { countsText, kindCounts } = await import("./model-facts");
   out(
     { ...preview, status: "saved", file, backup, revision: run.model.revision },
     `${head}\nSaved ${file} (revision ${model.revision} → ${run.model.revision}). To undo, copy ${backup} back over it.\n  it holds: ${countsText(kindCounts(run.model))}`,
@@ -345,6 +327,7 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 }
 
 async function cmdFederation(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
+  const { prepareNativeFederation, reviewNativeFederation } = await import("./federation-review");
   const [action, oldPath, nextPath] = p.positional;
   if ([...p.on].some((flag) => flag !== "json")) throw new UsageError("Federation never edits the input models.");
   if (action === "prepare" && oldPath && p.positional.length === 2) {
@@ -382,6 +365,9 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   if (!(RULESETS as readonly string[]).includes(ruleset)) throw new UsageError(`--ruleset is ${RULESETS.join(", ")}; not ${ruleset}.`);
   const max = positiveInt(p.named.get("max"), "max", 50);
   const strict = p.on.has("strict");
+  const { loadSolidEngine } = await import("@permitzip/bim-mcp");
+  const { evaluateClashReport, MAX_CLASH_FINDINGS } = await import("@permitzip/bim-script");
+  const { validationIssues } = await import("@permitzip/bim-sync");
   // The checks read modeled parts from the solid engine, as the script tools do; without it the findings on them say they are approximate.
   await loadSolidEngine().catch((err: unknown) => {
     io.stderr(`The part geometry engine didn't load (${err instanceof Error ? err.message : String(err)}), so findings on modeled parts are approximate.`);
@@ -395,7 +381,11 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     ...model_checks.issues.map((i) => `  [${i.code}] ${i.message}`),
     `Coordination (${ruleset}): ${plural(coordination.by_severity.error, "error")}, ${plural(coordination.by_severity.warning, "warning")}, ${coordination.by_severity.info} info`,
     ...(coordination.findings ?? []).map((f) => ("rule" in f ? `  ${f.severity} [${f.rule}] ${f.message}` : "")),
-    ...(coordination.next_offset !== undefined ? [`  ${coordination.total - coordination.next_offset} more. List more with --max.`] : []),
+    ...(coordination.next_offset === undefined ? [] : [
+      max < MAX_CLASH_FINDINGS
+        ? `  ${coordination.total - coordination.next_offset} more. List more with --max.`
+        : `  ${coordination.total - coordination.next_offset} more. For the next page, use checks.clashReport(ctx, { ruleset: "${ruleset}", offset: ${coordination.next_offset} }) on the same revision.`,
+    ]),
     ok
       ? `PASS: ${file} has no open issues and no coordination errors${strict ? " or warnings" : ""}.`
       : `FAIL: ${plural(failing, "problem")} to fix in ${file}${strict ? " (--strict counts warnings)" : ""}.`,
@@ -411,6 +401,9 @@ async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number
     [...p.named.keys()].some((key) => !flags.includes(key) && key !== "section-z-mm") || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny site-clashes with two saved models, their source hashes, both sets of element IDs, and a search distance in millimetres.");
   }
+  const { payloadDigest } = await import("@permitzip/bim-kernel");
+  const { compareSharedSiteClashes } = await import("@permitzip/bim-lint");
+  const { parseModelFile } = await import("./model-file");
   async function reopen(path: string, label: "first" | "second") {
     const bytes = await io.readFileIfExists(path);
     if (!bytes) throw new Refusal(`The selected ${label} model is unavailable.`);
@@ -455,6 +448,7 @@ async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     };
   }
   const [before, after] = await Promise.all([openPair(retained, "retained"), openPair(current, "current")]);
+  const { reviewArchivedDrawingPairs } = await import("./drawing-archive");
   const receipt = await reviewArchivedDrawingPairs(before, after);
   out(receipt, `Verified four original files and both pinned PDF pages for ${receipt.modelId} revisions ${receipt.retained.modelRevision} and ${receipt.current.modelRevision}. Receipt ${receipt.digest}.`);
   return 0;
@@ -486,6 +480,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
     const model = await readModel(io, file);
     const snapshot = { revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) };
+    const { makeQuantityPackage, makeQuantityPackageSet, readQuantityPackageSelection } = await import("./quantity-package");
     const picked = selection ? readQuantityPackageSelection(await io.readFile(selection)) : undefined;
     const packed = picked ? await makeQuantityPackageSet(model, { ...snapshot, selections: picked }) :
       await makeQuantityPackage(model, { ...snapshot, sheet: sheet!, viewId: viewId! });
@@ -499,6 +494,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (!remote) checkLocalExport(p, ["schema", "name", "time"]);
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
+  const { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
   if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded walls and hosted openings).");
   const model = remote ?? await readModel(io, file);
@@ -507,7 +503,14 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   }
   const fileName = target.split(/[\\/]/).pop() ?? target;
   const writeIfc = schema === IFC4_ARCHITECTURE_SCHEMA ? exportIfc4Architecture : exportIfc;
-  const result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
+  // Use the exporter we already loaded. An import failure must never retry it in the error path.
+  let result: ReturnType<typeof writeIfc>;
+  try {
+    result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
+  } catch (error) {
+    if (!(error instanceof Ifc4ArchitectureRefusal)) throw error;
+    throw new Refusal(remote ? "The snapshot does not fit the bounded IFC4 profile. No file was written. Use IFC4X3_ADD2 for the full model." : error.message);
+  }
   await io.writeFile(target, result.bytes);
   const c = result.report.counts;
   const warnings = result.report.warnings;
@@ -523,6 +526,8 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const file = p.named.get("model");
   const target = p.named.get("out");
   if (what !== "sheet" || !file || !target) throw new UsageError("mutiny render sheet <number | id> --model <file> --out <file.svg | .png | .pdf>");
+  const { buildSheetSceneFor, canonicalJson, sceneToSvg } = await import("@permitzip/bim-kernel");
+  const { sheetsOf } = await import("./model-facts");
   const model = remote ?? await readModel(io, file);
   const sheets = sheetsOf(model);
   const want = (which ?? "").toLowerCase();
@@ -534,10 +539,12 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (ext === "svg") bytes = encode(sceneToSvg(scene()));
   else if (ext === "png") {
     const dpi = positiveInt(p.named.get("dpi"), "dpi", 150);
+    const { renderScriptRequests } = await import("@permitzip/bim-mcp");
     const [image] = await renderScriptRequests(model, [{ kind: "sheet", targetId: sheet.id, label: sheet.number, dpi, maxPx: 8000 }]);
     if (!image) throw new Error(`Sheet ${sheet.number} didn't render.`);
     bytes = image.png;
   } else if (ext === "pdf") {
+    const { renderSheetPdf } = await import("@permitzip/bim-sheets");
     const snapshotSha256 = createHash("sha256").update(canonicalJson(model)).digest("hex");
     bytes = (await renderSheetPdf(scene(), { title: `${sheet.number} ${sheet.title}`, modelRevision: model.revision, snapshotSha256, renderer: "mutiny" })).bytes;
   } else throw new UsageError(`--out ends in .svg, .png or .pdf; not ${target}.`);
@@ -550,6 +557,8 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   const [file, ...flags] = rest;
   if (!file || file.startsWith("--")) throw new UsageError("mutiny mcp <file> [--http [--port 3333]] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container] [--packs <family,…>]");
   if (flags.includes("--model") || flags.includes("--model-server")) throw new UsageError("mutiny mcp serves the one model in its file; --model and --model-server are mutinybim-mcp's.");
+  const { parseArgs: parseMcpArgs, startCli, startInMemoryModelServer } = await import("@permitzip/bim-mcp/local");
+  const { modelFileText } = await import("./model-file");
   const options = parseMcpArgs(flags);
   if ("error" in options) throw new UsageError(options.error.replace(/usage: mutinybim-mcp.*/s, "").trim());
   const model = await readModel(io, file);
@@ -585,12 +594,22 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   return 0;
 }
 
-function cmdExamples(out: Out): number {
+async function cmdExamples(out: Out): Promise<number> {
+  const { KIT_EXAMPLES } = await import("@permitzip/bim-script/examples");
   out(
     KIT_EXAMPLES.map(({ name, title, builds, topics }) => ({ name, title, builds, topics })),
     [...KIT_EXAMPLES.map((e) => `  ${e.name.padEnd(36)} ${e.builds}`), "", "Make a model from one: mutiny new office.model.json --example small-office"].join("\n"),
   );
   return 0;
+}
+
+/** Local commands that read or make a model after parsing flags. The two
+ * servers install before starting. Remote commands first check the grant. */
+const MODEL_COMMANDS: ReadonlySet<string> = new Set(["check", "conformance", "export", "federation", "info", "new", "query", "render", "review", "run", "score", "site-clashes"]);
+
+// The kernel carries no trade: install the add-ons before reading any model.
+async function prepareModel(): Promise<void> {
+  (await import("@permitzip/bim-first-party")).installFirstPartyAddOns();
 }
 
 /** Runs one `mutiny` command; resolves with the exit code (0 done, 1 failed or found problems, 2 not understood). */
@@ -605,8 +624,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       if (rest[0] !== "gantt") throw new UsageError("Use mutiny schedule gantt.");
       return await (await import("./styled-gantt")).runStyledGanttCommand(rest.slice(1), io);
     }
-    // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is read.
-    installFirstPartyAddOns();
+    if (command === "mcp" || command === "agent") await prepareModel();
     if (command === "mcp") return await cmdMcp(io, rest);
     if (command === "agent") {
       const { AgentRefusal, AgentUsageError, runAgentCommand } = await import("./agent-command");
@@ -618,9 +636,9 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         throw err;
       }
     }
-    if (command === "template") return await runProjectTemplate(rest, io);
-    if (command === "variants") return await runIssueVariantsCommand(rest, io);
-    if (command === "intake") return await runProjectIntake(rest, io);
+    if (command === "template") return await (await import("./project-template")).runProjectTemplate(rest, io);
+    if (command === "variants") return await (await import("./issue-variants")).runIssueVariantsCommand(rest, io);
+    if (command === "intake") return await (await import("./project-intake")).runProjectIntake(rest, io);
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json || text === undefined ? JSON.stringify(body, null, 2) : text);
@@ -629,7 +647,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         targetsServer(parsed)) {
       if (!["auth", "files", "model", "info", "query", "check", "run", "render", "export"].includes(command)) throw new UsageError("Unsupported remote command.");
       try {
-        const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed));
+        const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed), prepareModel);
         if (typeof result === "object" && "modelId" in result) {
           return command === "export" ? await cmdExport(io, parsed, out, result) : await cmdRender(io, parsed, out, result);
         }
@@ -641,14 +659,14 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         // Never print raw network or validation errors. They may include credentials.
         const { name, code } = (error ?? {}) as NodeJS.ErrnoException;
         if (name === "TimeoutError") io.stderr("The server request timed out. Check the connection and try again.");
-        else if (error instanceof Ifc4ArchitectureRefusal) io.stderr("The snapshot does not fit the bounded IFC4 profile. No file was written. Use IFC4X3_ADD2 for the full model.");
-        else if (error instanceof z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
-        else if (name === "SyntaxError") io.stderr("Could not parse the input or server response.");
+        else if (moduleLoadFailure(error)) io.stderr(remoteFailure(error));
+        else if (error instanceof (await import("zod")).z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
         else if (code && ["ENOSPC", "EACCES", "ENOENT", "EROFS", "EISDIR"].includes(code)) io.stderr(`File operation failed (${code}). Check the path, permissions and free space.`);
-        else io.stderr("Remote command failed. Check the server, your login and the output path.");
+        else io.stderr(remoteFailure(error));
         return 1;
       }
     }
+    if (MODEL_COMMANDS.has(command)) await prepareModel();
     switch (command) {
       case "source": {
         const [action, manifest, ...extra] = parsed.positional;
@@ -660,6 +678,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         if ([...parsed.named.keys()].some((flag) => !allowed.includes(flag)) || [...parsed.on].some((flag) => flag !== "json")) {
           throw new UsageError("This source command has an unknown option. Use --approve-digest for apply or undo, --receipt for undo actions, or --alias for verify.");
         }
+        const { runLocalSourceIntake } = await import("./source-intake");
         const result = await runLocalSourceIntake(action, manifest, parsed.named);
         out(result, JSON.stringify(result, null, 2));
         return "status" in result && (result.status === "stale" || result.status === "not-checked") ? 1 : 0;
@@ -668,6 +687,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         try {
           return await cmdFederation(io, parsed, out);
         } catch (error) {
+          const { FederationError } = await import("@permitzip/bim-kernel");
           if (error instanceof FederationError) throw new Refusal(error.message);
           throw error;
         }
@@ -689,19 +709,6 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         return await cmdRender(io, parsed, out);
       case "review":
         return await cmdReview(io, parsed, out);
-      case "plot-receipt": {
-        const [file] = parsed.positional, expectation = parsed.named.get("expect");
-        const dest = parsed.named.get("out");
-        if (!file || parsed.positional.length !== 1 || !expectation) throw new UsageError("Use mutiny plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>].");
-        if (dest && !dest.toLowerCase().endsWith(".json")) throw new UsageError("Write the receipt to a new .json file, separate from the author PDF.");
-        if (dest && await io.readFileIfExists(dest) !== null) throw new Refusal("Choose a new receipt filename. Existing files are not overwritten.");
-        const { drawings } = await import("@permitzip/bim-mcp-packs");
-        const receipt = await drawings.inspectReceivedPlot(await io.readFile(file), JSON.parse(decode(await io.readFile(expectation))));
-        const result = JSON.stringify(receipt, null, 2) + "\n";
-        if (dest) await io.writeFile(dest, encode(result));
-        out(receipt, result);
-        return receipt.assessment.status === "matches_selected_controls" ? 0 : 1;
-      }
       case "title-block-review": {
         const [original] = parsed.positional, selection = parsed.named.get("expect");
         if (!original || parsed.positional.length !== 1 || !selection) throw new UsageError("Use mutiny title-block-review <original.pdf> --expect <review.json>.");
@@ -712,8 +719,10 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       }
       case "score":
         return await (await import("./import-score")).runScoreCommand(io, parsed, out);
+      case "conformance":
+        return await (await import("./conformance")).runConformanceCommand(io, parsed, out);
       case "examples":
-        return cmdExamples(out);
+        return await cmdExamples(out);
       default:
         throw new UsageError(`There is no command "${command}".`);
     }
@@ -726,7 +735,12 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       io.stderr("The private source intake store could not be read or written. Check the local directory and preview again.");
       return 1;
     }
-    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof QuantityPackageError) && !(err instanceof DrawingArchiveError) && !(err instanceof SourceIntakeError) && !(err instanceof Ifc4ArchitectureRefusal)) console.error("[mutiny] command failed", { command, err });
+    const loadFailure = moduleLoadFailure(err);
+    if (loadFailure) {
+      io.stderr(`Command failed: ${loadFailure}`);
+      return 1;
+    }
+    if (!(err instanceof PlainError)) console.error("[mutiny] command failed", { command, err });
     io.stderr(err instanceof Error ? err.message : String(err));
     return 1;
   }

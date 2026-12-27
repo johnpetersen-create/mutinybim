@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { VIEW_HASH_MARKS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_TYP_LABELS_FEATURE, peerReads, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { VIEW_HASH_MARKS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_TYP_LABELS_FEATURE, peerReads, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * A plan's circuit settings (moved from the kernel's `documents.ts` in round
@@ -62,9 +62,11 @@ export interface CircuitGraphicsProps {
   readonly style?: CircuitGraphicStyle;
   /** Radius in paper mm for chamfered wire corners. Omit for automatic fillets. */
   readonly chamferRadiusMm?: number;
-  /** Draw branch circuit lines & home runs. Set `false` with `switchLegs: true` for a dedicated lighting controls schematic plan. Absent: on. */
+  /** Draw solid branch lines or circuit numbers. Set `false` with `homeRuns: true` to keep the arrows only. Absent: on. */
   readonly showCircuits?: boolean;
-  /** The arrow and `<panel>-<circuit>` tag on the device nearest the panel. Absent: on. */
+  /** Also draw solid power lines to lights reached by a visible wall control on the same branch. Absent: off. */
+  readonly showSwitchedFixturePower?: boolean;
+  /** The arrow and `<panel>-<circuit>` tag at the nearest switch on switched lighting branches or nearest device otherwise. Defaults to showCircuits for older plans. */
   readonly homeRuns?: boolean;
   /** Dashed switch legs and control wiring from switches/dimmers/sensors to controlled fixtures & receptacles. Absent: on. */
   readonly switchLegs?: boolean;
@@ -112,6 +114,7 @@ export const circuitGraphicsSchema = z
     style: z.enum(CIRCUIT_GRAPHIC_STYLES).optional(),
     chamferRadiusMm: paperRadius.optional(),
     showCircuits: z.boolean().optional(),
+    showSwitchedFixturePower: z.boolean().optional(),
     homeRuns: z.boolean().optional(),
     switchLegs: z.boolean().optional(),
     switchLegLabels: z.boolean().optional(),
@@ -162,6 +165,7 @@ export function circuitGraphicsRefusal(hints: object, viewType: ViewElement["vie
   if (viewType !== "floor_plan" && viewType !== "ceiling_plan") return "Circuit lines and home runs draw on plans. Set them on a floor or ceiling plan.";
   const p: CircuitGraphicsProps = hints;
   // Mixed versions: an older peer's strict view schema would refuse these switches, so they are saved only when every peer reads them.
+  if (p.showSwitchedFixturePower !== undefined && !peerReads(VIEW_LINK_LOAD_LINES_FEATURE)) return `Power lines to switched lights can't be saved yet: ${OLDER_SERVER}`;
   if (p.hashMarks !== undefined && !peerReads(VIEW_HASH_MARKS_FEATURE)) return `Wire hash marks can't be saved yet: ${OLDER_SERVER}`;
   if (p.typLabelsOnce !== undefined && !peerReads(VIEW_TYP_LABELS_FEATURE)) return `"Label repeated typicals once" can't be saved yet: ${OLDER_SERVER}`;
   if (!peerReads(VIEW_LINK_CORNER_RADIUS_FEATURE) && (p.chamferRadiusMm !== undefined || Object.values(p.hints ?? {}).some(h => h.chamferRadiiMm !== undefined))) return `Wire corner radius can't be saved yet: ${OLDER_SERVER}`;

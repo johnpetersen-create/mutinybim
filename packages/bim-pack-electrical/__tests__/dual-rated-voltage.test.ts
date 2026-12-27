@@ -9,7 +9,7 @@
  * air handler was refused by its 120/208 V unit panel.
  */
 import { PARTS_CONNECTOR_VALUES_FEATURE, resolveField, withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, RATED_VOLTAGES_KEY, electricalConnectorOf, equipmentConnectionOf, loadRefusal, parseRatedVoltages, ratedVoltageOn, ratedVoltageText, voltageSystemFrom } from "@permitzip/bim-pack-electrical";
+import { CONNECTED_LOAD_ONLY, ELECTRICAL_SCRIPT_READS, ElectricalLoadEngine, RATED_VOLTAGES_KEY, SUPPLY_FROM_HOST_KEY, electricalConnections, electricalConnectorOf, equipmentConnectionOf, loadRefusal, parseRatedVoltages, ratedVoltageOn, ratedVoltageText, voltageSystemFrom } from "@permitzip/bim-pack-electrical";
 import { Building, distributionType } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const builtin = { kind: "builtin", libraryVersion: "test" } as const;
@@ -130,6 +130,39 @@ describe("dual-rated (208/230 V) equipment", () => {
     expect(resolveField(b.head.elements, "ah1", "voltage_phase").text).toBe("208/230 V 1PH");
     expect(resolveField(b.head.elements, "ah2", "voltage_phase").text).toBe("230 V 1PH");
     b.valid();
+  });
+
+  it("uses the mounted device's actual panel voltage in tags, Properties and BIMScript", () => {
+    const b = building();
+    place(b, "host", "1A", airHandler(230, "208/230"));
+    b.ok({ type: "create_service_link", linkId: "c-host", sourceId: "lp208", members: [{ elementId: "host" }] });
+    withUpgradePolicy(() => true, () => b.ok({
+      type: "place_part", partId: "unit", typeId: "type-host", levelId: "lvl-1", position: { x: 0, y: 0 },
+      mark: "AH", values: { [SUPPLY_FROM_HOST_KEY]: true },
+      host: { kind: "part", elementId: "host", at: { x: 0, y: 0 }, heightMm: 600 },
+    }));
+    expect(resolveField(b.head.elements, "unit", "load_va").value).toBe(4160);
+    expect(electricalConnections(b.head.elements, "unit")[0]?.loadVa).toBe(4160);
+    const read = ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.device_load")!;
+    const scope = { complete: false, holdsAll: (kind: string) => kind !== "part" };
+    expect(read.run(b.head, { partId: "unit" }, scope)).toEqual({ kind: "power_apparent", value: 4160 });
+    const elements = { ...b.head.elements };
+    delete elements.lp208;
+    expect(read.run({ ...b.head, elements }, { partId: "unit" }, scope)).toEqual({ refused: expect.stringContaining("supplying panel") });
+    delete elements.host;
+    expect(read.run({ ...b.head, elements }, { partId: "unit" }, scope)).toEqual({ refused: expect.stringContaining("host") });
+  });
+
+  it("refuses a device read missing the supply instead of guessing 230 V", () => {
+    const b = building();
+    place(b, "ah1", "1A-AH", airHandler(230, "208/230"));
+    b.ok({ type: "create_service_link", linkId: "c-ah1", sourceId: "lp208", members: [{ elementId: "ah1" }] });
+    const read = ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.device_load")!;
+    const scope = { complete: false, holdsAll: (kind: string) => kind !== "part" };
+    const elements = { ...b.head.elements };
+    delete elements.lp208;
+    expect(read.run({ ...b.head, elements }, { partId: "ah1" }, scope)).toEqual({ refused: expect.stringContaining("supplying panel") });
+    expect(read.run(b.head, { partId: "ah1" }, scope)).toEqual({ kind: "power_apparent", value: 4160 });
   });
 
   it("on a 120/240 V panel the same unit runs at 230 V", () => {

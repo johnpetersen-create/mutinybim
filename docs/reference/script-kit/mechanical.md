@@ -26,6 +26,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.setAirDistribution`](#mechanicalsetairdistribution): Stores a space's zone air distribution effectiveness Ez for cooling supply, heating supply or both, 0.5 to 1.2, each with its reason.
 - [`mechanical.indoorAirQuality`](#mechanicalindoorairquality): Engineered ventilation: tests a lower outdoor airflow by a steady contaminant balance over a unit's zones, with recirculated air, exhaust, Ez and air cleaners.
 - [`mechanical.saveIndoorAirQualityDesign`](#mechanicalsaveindoorairqualitydesign): Keeps an indoor air quality design (the `mechanical.indoorAirQuality` input, sources included) in the project under `name`, and returns the name.
+- [`mechanical.ductCutList`](#mechanicalductcutlist): Lays modeled rectangular duct flat for a sheet metal shop: straight duct split into joints of `jointLength`, each one wrap with the seam at a corner, and flat-sided transitions as four sides.
+- [`mechanical.saveDuctCutList`](#mechanicalsaveductcutlist): Keeps a duct cut list's settings in the project under `name` (up to 40 characters) and returns its `id` and the `report`.
+- [`mechanical.exportDuctBlanks`](#mechanicalexportductblanks): Queues a saved duct cut list as one ZIP: a true-size DXF for each mark, `cut-list.csv`, `settings.txt`, and `no-blank.csv` when something couldn't be laid flat.
+- [`mechanical.fabricDuct`](#mechanicalfabricduct): Fabric (textile) duct airflow: the CFM and velocity of every outlet (orifices, nozzles, micro-perforation, porous cloth) and the static pressure along the duct, with friction and static regain, so the outlets add up to the inlet airflow.
+- [`mechanical.fabricDuctOutlets`](#mechanicalfabricductoutlets): The reverse of `mechanical.fabricDuct`: how many equal outlets of `outletDiameter`, or what size for `outletsPerRow`, pass the airflow at the static pressure available, with one row at each clock position in `clocks` (6 is straight down).
 - [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
 - [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
 - [`mechanical.outdoorAirDelivery`](#mechanicaloutdoorairdelivery): One modeled room on one site summer day, 08–17 solar time.
@@ -67,7 +72,7 @@ export default defineScript({
 
 ## mechanical.sizeDucts
 
-Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`.
+Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`. Sizing from the airflow a drawn duct carries needs its whole system: put `run_segment`, `run_fitting` and `part` in reads.kinds, and leave out the run's level and zone. A partial read is refused, unless you give `cfm`. When no width at the held depth meets the criteria, a proposal has `heightHeld: false` and a `note`, and `suggested` is the least sheet metal at any depth. An apply can be partial: a segment the model refuses to resize (for example a short leg between two elbows) stays as it is and is listed in `skipped` and in the run's report; `strict: true` stops the run instead.
 
 ```ts
 sizeDucts(ctx: ScriptContext, spec: SizeDuctsSpec): SizeDuctsResult
@@ -84,6 +89,7 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
+    // Omit segments for a CFM lookup or whole-system sizing. An empty list is refused.
     const sized = mechanical.sizeDucts(ctx, { cfm: 1600, shape: "rect", holdHeight: units.in(12), frictionInPer100Ft: 0.08 });
     const pick = sized.segments[0]?.suggested;
     if (pick) routes.along(ctx, { level: "L1", domain: "duct", size: pick, system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });
@@ -425,7 +431,7 @@ export default defineScript({
 
 ## mechanical.setTerminalAirflow
 
-Set or change design airflow on already connected air terminals without reconnecting. Give each id and nonnegative cfm once (port defaults to neck). Uses the editable airflow instance parameter or mechanical.airflow, as connectDiffusers does. Refuses fixed connector flow, non-load routed connectors, overriding connection types or attached load points, and incomplete runs before staging edits. Returns each id, cfm and upstream { segmentId, cfm } nearest the run root after all edits, or null when unrouted. Read part, part_type, run_segment, run_fitting, mep_system, load_point and service_catalog. For Mechanical terminal trees use reads.all on a complete model.
+Set or change design airflow on already connected air terminals without reconnecting. Give each id and nonnegative cfm once (port defaults to neck). Uses the editable airflow instance parameter or mechanical.airflow, as connectDiffusers does. Refuses fixed connector flow, non-load routed connectors, overriding connection types or attached load points, and incomplete runs before staging edits. Returns each id, cfm and upstream { segmentId, cfm } nearest the run root after all edits, or null when unrouted. Read part, part_type, run_segment, run_fitting, mep_system, load_point and service_catalog. For Mechanical terminal trees use reads.all on a complete model. Run it on the whole model, not one level or zone: a connected terminal is refused there, because the rest of its system may be on another level.
 
 ```ts
 setTerminalAirflow(ctx: ScriptContext, spec: SetTerminalAirflowSpec): SetTerminalAirflowResult
@@ -613,7 +619,7 @@ export default defineScript({
 
 ## mechanical.selectUnit
 
-Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. `saveToUnit: true` also keeps the cooling conditions and loads on the placed unit (`design_*` values), so an `hvac_system_schematic` draws its numbered air states and airflows, solved again each time it is drawn. `fan.stageWatts` and `tablePressure` are not kept there. Needs licensed review.
+Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. `saveToUnit: true` also keeps the cooling conditions and loads on the placed unit (`design_*` values), so an `hvac_system_schematic` draws its numbered air states and airflows, solved again each time it is drawn. `fan.stageWatts` and `tablePressure` are not kept there. A screening check to compare with the manufacturer's selection.
 
 ```ts
 selectUnit(ctx: ScriptContext, spec: UnitSelectionSpec): UnitSelectionReport
@@ -651,7 +657,7 @@ Topics: equipment selection, unit selection, RTU, capacity check, undersized uni
  * The humidity targets are parameters: change them and run again.
  *
  * Every number for the unit is synthetic. Use the submitted unit's own tables,
- * at its own altitude and airflow. Needs licensed review.
+ * at its own altitude and airflow.
  *
  * Run it: `npm run example -- rtu-real-performance`.
  */
@@ -812,7 +818,7 @@ export default defineScript({
 
 ## mechanical.energyCodeCheck
 
-Checks each fan cooling unit's published data against the project's energy code of record (`code_of_record.energy`), or the one named in `code`, such as `iecc_2021`. There is no default edition: with neither, `ok` is false and `issues` says what to record. IECC 2021 C403 is supplied; `mechanical.saveEnergyCode` adds another edition or a place's amendments. It covers air economizer and exceptions, high limit, relief, fault detection, demand control ventilation, energy recovery, minimum efficiency, damper leakage, fan power and speed control, setback, automatic (optimum) start and electric heat. Each of `units[].checks` has `requirement` (`required`, `not_required`, `unknown`), `provided` (`yes`, `no`, `unknown`), `section`, `input`, `reason` and the local `amendments` it rests on. A missing input is `unknown`, never a pass; nominal tons and an estimated climate zone don't count. `openItems` lists what still needs an answer, `overall` the provisions over all units together (cooling without economizers), `notChecked` what the code data leaves out. `given` tries values the model doesn't hold (one size up, an added option). `tables.requirements`, `tables.openItems` and `tables.comcheck` go straight to `documents.staticTable` (view names are unique: give a second check `{ ...table, name }`); the last holds the values to type into COMcheck by hand, and nothing is sent there. Put product data on the type with `PartBuilder.hvacRatings` and `PartBuilder.energyCodeData`. Under a recorded code, a placed unit past a threshold without its option also gets a warning: `checks.clashes(ctx, { onlyRules: ['energy-code-option-missing'] })`. For review by a licensed professional against the locally adopted, amended code.
+Checks each fan cooling unit's published data against the project's energy code of record (`code_of_record.energy`), or the one named in `code`, such as `iecc_2021`. There is no default edition: with neither, `ok` is false and `issues` says what to record. IECC 2021 C403 is supplied; `mechanical.saveEnergyCode` adds another edition or a place's amendments. It covers air economizer and exceptions, high limit, relief, fault detection, demand control ventilation, energy recovery, minimum efficiency, damper leakage, fan power and speed control, setback, automatic (optimum) start and electric heat. Each of `units[].checks` has `requirement` (`required`, `not_required`, `unknown`), `provided` (`yes`, `no`, `unknown`), `section`, `input`, `reason` and the local `amendments` it rests on. A missing input is `unknown`, never a pass; nominal tons and an estimated climate zone don't count. `openItems` lists what still needs an answer, `overall` the provisions over all units together (cooling without economizers), `notChecked` what the code data leaves out. `given` tries values the model doesn't hold (one size up, an added option). `tables.requirements`, `tables.openItems` and `tables.comcheck` go straight to `documents.staticTable` (view names are unique: give a second check `{ ...table, name }`); the last holds the values to type into COMcheck by hand, and nothing is sent there. Put product data on the type with `PartBuilder.hvacRatings` and `PartBuilder.energyCodeData`. Under a recorded code, a placed unit past a threshold without its option also gets a warning: `checks.clashes(ctx, { onlyRules: ['energy-code-option-missing'] })`. Check the result against the locally adopted, amended code.
 
 ```ts
 energyCodeCheck(ctx: ScriptContext, spec?: EnergyCodeCheckSpec): EnergyCodeReport
@@ -848,8 +854,8 @@ Search phrases: does this rooftop unit need an economizer, hvac energy code chec
  * `energy-code-option-missing` warns about it too, once the project records its
  * energy code and the site states its climate zone.
  *
- * Every number is synthetic. For review by a licensed professional against the
- * locally adopted, amended code.
+ * Every number is synthetic. Check a real result against the locally adopted,
+ * amended code.
  *
  * Run it: `npm run example -- hvac-energy-code-check`.
  */
@@ -994,8 +1000,7 @@ Search phrases: add a state energy code amendment, different energy code edition
  * rule `energy-code-option-missing` follows the same record.
  *
  * The city, its amendments and the unit are made up. Transcribe real ones from
- * the adopted text, say where you read them in `source`, and have a licensed
- * professional review the result.
+ * the adopted text, and say where you read them in `source`.
  *
  * Run it: `npm run example -- energy-code-local-amendment`.
  */
@@ -1074,25 +1079,39 @@ export default defineScript({
 
 ## mechanical.ventilationMultiZone
 
-Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts. With `unitId` it uses the occupant diversity D and the Ez values stored with their reasons, and `supplyCases` says whether cooling or heating supply governs. Its warnings name rooms whose entered people still need approval, and rooms where D below 1 may credit the same absent people twice. With `unitId`, `recirculation` also checks rooms whose space use requires exhaust (art rooms, science labs, locker rooms, shops): the air they can return to the unit, after the exhaust modeled in zones that hold only such rooms (each zone's credit capped at its own supply; required exhaust alone is not credited, and a zone shared with other rooms counts its whole supply), against the use's limit on a shared supply airstream (IMC Table 403.3.1.1 note g: 10%). `over` adds a warning to `issues`. Example `school-ventilation`.
+Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts. With `unitId` it uses the occupant diversity D and the Ez values stored with their reasons, and `supplyCases` says whether cooling or heating supply governs. Rooms of one model zone count together only when their use, occupant density, Ez and airflow per floor area match. Otherwise each room is a ventilation zone of its own, and `zoningNotes` says so. A room other units bring outdoor air to counts by this unit's share of the supply air there, or whole when a share isn't known; `zoningNotes` then names the diffuser with no airflow. A return grille on a unit's supply link isn't counted as supply. Once a unit there states its own outdoor airflow for heating, heating has its own shares, from the units that bring outdoor air then. `unitComparison` is the verdict the ventilation table prints (enough, SHORT, not compared): the unit's outdoor air against the need, and `unknown` with a reason in `issues` when the model can't settle it. `outdoor_cfm` is compared with the need with cool supply air. A unit that states another outdoor airflow for heating (`heating_outdoor_cfm`, `hvacRatings`' `heatingOutdoorAirCfm`) also has that compared with the need with warm supply air, in `heatingOutdoorAir`, and short in either is `short`. Its warnings name rooms whose entered people still need approval, and rooms where D below 1 may credit the same absent people twice. With `unitId`, `recirculation` also checks rooms whose space use requires exhaust (art rooms, science labs, locker rooms, shops): the air they can return to the unit, against the use's limit on a shared supply airstream (IMC Table 403.3.1.1 note g: 10%). It uses the same ventilation zones, so such a room counts its own supply air less its own exhaust: grilles in the room whose ducts reach a fan and the fan's discharge, or a fan drawn for its zone. Required exhaust alone is never credited. Rooms that can't be told apart count their whole zone's supply. The words say what was credited or why not, and whether a stated lower fan speed isn't covered. `over` adds a warning to `issues`. Example `school-ventilation`. If missing people and area airflow splits can change the verdict at reduced occupant diversity, unitComparison is insufficient_data and votCfm is null; example `zone-airflow-splits`.
 
 ```ts
 ventilationMultiZone(ctx: ScriptContext, spec: VentilationMultiZoneSpec): VentilationMultiZoneResult
 ```
 
-Topics: mechanical, hvac, ventilation, ashrae 62.1, multi-zone, ev, vot, outdoor air, critical zone, recirculation, exhaust required, note g, art room, science lab, locker room
+Topics: mechanical, hvac, ventilation, ashrae 62.1, multi-zone, ev, vot, outdoor air, critical zone, ventilation zone, ventilation table SHORT, room served by two units, recirculation, exhaust required, note g, art room, science lab, locker room, zone splits, occupant diversity, insufficient data, people area airflow, appendix a
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+// Run with npm run example -- zone-airflow-splits. All flows are in cfm.
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
 export default defineScript({
-  kind: "route",
-  reads: { levels: true, calc: ["mech.ventilation_multi_zone"] },
+  kind: "layout",
+  reads: { calc: ["mech.ventilation_multi_zone"] },
   parameters: {},
   run(ctx) {
-    const mz = mechanical.ventilationMultiZone(ctx, { systemLabel: "AHU-1", zones: [{ zoneId: "z1", name: "Office", voz: 200, primaryAirflow: 1000 }, { zoneId: "z2", name: "Conference", voz: 150, primaryAirflow: 300 }] });
-    ctx.report("Multi-zone Ev/Vot", { ev: mz.ev, votCfm: mz.votCfm, critical: mz.criticalZoneName });
+    const zones = [
+      { zoneId: "west", name: "West", voz: 200, primaryAirflow: 500 },
+      { zoneId: "east", name: "East", voz: 300, primaryAirflow: 1000 },
+    ];
+    const split = zones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 }));
+    for (const complete of [true, false]) {
+      const result = mechanical.ventilationMultiZone(ctx, {
+        method: "appendix_a", occupantDiversityD: 0.8, systemPrimaryAirflow: 1400,
+        unitOutdoorAir: 470, zones: complete ? split : zones,
+      });
+      ctx.report(complete ? "With splits" : "Missing splits", {
+        unitComparison: result.unitComparison, votCfm: result.votCfm, issues: result.issues,
+      });
+    }
   },
 });
 ```
@@ -1101,7 +1120,7 @@ export default defineScript({
 
 ## mechanical.setOccupantDiversity
 
-Stores a serving unit's occupant diversity D with the reason: the most people the system serves at once over the sum of its zones' people, above 0 and at most 1. `mechanical.ventilationMultiZone` then uses it whenever a run gives no `occupantDiversityD`. It is refused without a reason; a stored value with a blank reason is not used. `null` clears it. The unit must be mechanical equipment.
+Stores a serving unit's occupant diversity D with the reason: the most people the system serves at once over the sum of its zones' people, above 0 and at most 1. `mechanical.ventilationMultiZone` then uses it whenever a run gives no `occupantDiversityD`. An EnergyPlus run with `ventilation` counts everyone it puts in the rooms and doesn't use D, and its result says so. It is refused without a reason; a stored value with a blank reason is not used. `null` clears it. The unit must be mechanical equipment.
 
 ```ts
 setOccupantDiversity(ctx: ScriptContext, unitId: string, diversity: JustifiedValue | null): void
@@ -1223,7 +1242,7 @@ export default defineScript({
 
 ## mechanical.setAirDistribution
 
-Stores a space's zone air distribution effectiveness Ez for cooling supply, heating supply or both, 0.5 to 1.2, each with its reason. The case that needs more outdoor air sets the room's outdoor air, and `mechanical.ventilationMultiZone` solves the system for both and reports the governing one. One left out keeps what is stored; nothing stored counts as 1.0. `null` clears one.
+Stores a space's zone air distribution effectiveness Ez for cooling supply, heating supply or both, 0.5 to 1.2, each with its reason. The case that needs more outdoor air sets the room's outdoor air, and `mechanical.ventilationMultiZone` solves the system for both and reports the governing one. An EnergyPlus run with `ventilation` uses the one for the air supplied at each step. One left out keeps what is stored; nothing stored counts as 1.0. `null` clears one.
 
 ```ts
 setAirDistribution(ctx: ScriptContext, spaceId: string, spec: AirDistributionSpec): void
@@ -1345,7 +1364,7 @@ export default defineScript({
 
 ## mechanical.indoorAirQuality
 
-Engineered ventilation: tests a lower outdoor airflow by a steady contaminant balance over a unit's zones, with recirculated air, exhaust, Ez and air cleaners. Two results, never merged. `equivalence` is IMC 403.2's exception: each contaminant's highest zone at the proposed outdoor air against the 403.3 rate with the same sources and no cleaning, with `lowestOutdoorAirCfm` and what sets it (`leastText`). `iaqProcedure` compares with ASHRAE 62.1's design limits and mixtures for the `edition` you name; there is no default. `outcome` is `passes`, `fails` or `cannot_show`, and `text` says why. Nothing here is an approval: the code official has to accept an engineered design. Give `unitId` to read zones, people, areas, airflows and the 403.3 rate from the model, or `zones`. Outdoor levels, emission rates and cleaner removal are inputs with a `source`; MutinyBIM has no defaults for them, and a missing one is named in `missing`, never taken as zero. A cleaner with no `test` for a contaminant gets no credit, and unknown `ozone` can't pass. CO2 is an indicator, reported and not counted, unless `role: "test"`: only outdoor air or a tested CO2 removal device lowers it. `tables` go to `documents.staticTable`. Run a saved design with `{ saved: name }`. Limits aren't verified against the standard. Needs licensed review.
+Engineered ventilation: tests a lower outdoor airflow by a steady contaminant balance over a unit's zones, with recirculated air, exhaust, Ez and air cleaners. Two results, never merged. `equivalence` is IMC 403.2's exception: each contaminant's highest zone at the proposed outdoor air against the 403.3 rate with the same sources and no cleaning, with `lowestOutdoorAirCfm` and what sets it (`leastText`). `iaqProcedure` compares with ASHRAE 62.1's design limits and mixtures for the `edition` you name; there is no default. `outcome` is `passes`, `fails` or `cannot_show`, and `text` says why. Nothing here is an approval: the code official has to accept an engineered design. Give `unitId` to read zones, people, areas, airflows and the 403.3 rate from the model, or `zones`. Outdoor levels, emission rates and cleaner removal are inputs with a `source`; MutinyBIM has no defaults for them, and a missing one is named in `missing`, never taken as zero. A cleaner with no `test` for a contaminant gets no credit, and unknown `ozone` can't pass. CO2 is an indicator, reported and not counted, unless `role: "test"`: only outdoor air or a tested CO2 removal device lowers it. `tables` go to `documents.staticTable`. Run a saved design with `{ saved: name }`. Limits aren't verified against the standard: check them before use.
 
 ```ts
 indoorAirQuality(ctx: ScriptContext, spec: IndoorAirQualitySpec | { readonly saved: string }): IndoorAirQualityReport
@@ -1625,6 +1644,514 @@ export default defineScript({
     print("M-Q2", "INDOOR AIR QUALITY BALANCE", [t.balance, second]);
     print("M-Q3", "INDOOR AIR QUALITY TESTS", [t.equivalence, t.iaqProcedure]);
     ctx.label(`${outdoor_air} cfm of outdoor air: ${tested.equivalence?.outcome} with the tested bed, ${untested.equivalence?.outcome} with the untested ionizer`);
+  },
+});
+```
+
+</details>
+
+## mechanical.ductCutList
+
+Lays modeled rectangular duct flat for a sheet metal shop: straight duct split into joints of `jointLength`, each one wrap with the seam at a corner, and flat-sided transitions as four sides. Each row is a mark with its quantity, size, finished length, gauge, blank size, area and weight. Identical pieces share a mark. Gauge, thickness, density, joint length, seam pocket and flange, connector allowance and corner notch are the shop's own: give each one, since none has a default, and check them against the shop's standard. Round, flat oval and flexible duct, elbows, taps, and any joint with a tap's opening in it aren't laid out: each is in `notLaidOut` with the reason, so read that before calling a list complete. Measured at the modeled metal size with no bend deduction. Pass settings to try them, or `{ saved: name }`. In a script that doesn't read everything, include `run_segment`, `run_fitting`, `mep_system` and `service_catalog` in reads.kinds.
+
+```ts
+ductCutList(ctx: ScriptContext, list: DuctCutListSettings | { readonly saved: string }): DuctCutListReport
+```
+
+Topics: mechanical, hvac, fabrication, sheet metal, flat pattern, unfold, blank, cut list, duct joint, transition, Pittsburgh seam, TDC, gauge, weight, spool, shop drawing, LOD 400
+
+Search phrases: duct fabrication cut list, unfold rectangular duct into flat blanks, sheet metal shop drawing for duct, how much sheet metal is in this duct
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Duct flat patterns for a sheet metal shop: a 24x12 supply duct that drops to
+ * 16x12, split into joints and laid flat, with the cut list on a sheet and a
+ * ZIP holding a true-size DXF for each piece mark.
+ *
+ * The gauge, joint length, seam and connector sizes below are made up. Use your
+ * shop's own. Nothing is assumed when one is left out: the list is refused.
+ *
+ * The DXFs are flat shapes, with layers CUT, BEND and MARK. The shop's own
+ * machine software nests them and makes the cutting code. MAJ files (Autodesk
+ * Fabrication) are a proprietary format and aren't written.
+ *
+ * Run it: `npm run example -- duct-flat-patterns`.
+ */
+import { building, defineScript, documents, mechanical, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "service_catalog", "sheet", "view", "title_block"] },
+  parameters: {
+    joint_length: { type: "quantity", kind: "length", unit: "in", label: "Finished joint length", default: units.in(56), min: units.in(12), max: units.in(120) },
+  },
+  run(ctx, { joint_length }) {
+    const { ft, in: inch } = units;
+    ctx.note({ publicNote: "Synthetic duct. The gauge, seam and connector sizes are for illustration. Use the shop's own standard." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The duct: 20 ft of 24x12, 12 ft of 16x12, and a tap near the start.
+    const run = { level, domain: "duct", system: { id: "flat-sa", kind: "supply_air", name: "Supply to be laid flat" }, insulation: null } as const;
+    const at = (x: number, y = 0) => ({ x: ft(1500 + x), y: ft(700 + y) });
+    const big = routes.along(ctx, { ...run, id: "flat-a", size: routes.rect(inch(24), inch(12)), height: ft(10), points: [at(0), at(20)] });
+    routes.along(ctx, { ...run, id: "flat-b", size: routes.rect(inch(16), inch(12)), from: routes.atRunEnd(big.segment(1), "end"), points: [at(20), at(32)] });
+    routes.branch(ctx, { ...run, id: "flat-t", trunk: big.segment(1), size: routes.rect(inch(10), inch(6)), points: [at(7), at(7, 6)] });
+
+    // 2. Everything on the system goes on the list, so anything without a blank is named.
+    const elements = [...ctx.model.ofKind("run_segment"), ...ctx.model.ofKind("run_fitting")].filter((e) => e.systemId === "flat-sa").map((e) => e.id);
+    const { id, report } = mechanical.saveDuctCutList(ctx, "Supply SA-1", {
+      elements,
+      marks: "SA1",
+      sheet: { gauge: "24 ga G90", thickness: inch(0.0276), density: units.of("density", 490, "lb/ft3") },
+      jointLength: joint_length,
+      seam: { name: "Pittsburgh", pocket: inch(1), flange: inch(0.25) },
+      connector: { name: "Shop-formed flange", allowance: inch(1.375), cornerNotch: inch(0.5) },
+    });
+    ctx.report("Cut list", report.rows.map((r) => ({
+      mark: r.mark, qty: r.qty, piece: r.piece, size: r.size, gauge: r.gauge,
+      lengthIn: Number(units.in_(r.length, "in").toFixed(3)),
+      blankIn: `${units.in_(r.blankWidth, "in").toFixed(3)} x ${units.in_(r.blankLength, "in").toFixed(3)}`,
+      areaFt2: Number(units.in_(r.area, "ft2").toFixed(2)),
+      weightLb: Number(units.in_(r.weight, "lb").toFixed(2)),
+    })));
+    ctx.report("Totals", { blanks: report.totals.blanks, sheetFt2: Number(units.in_(report.totals.area, "ft2").toFixed(1)), weightLb: Number(units.in_(report.totals.weight, "lb").toFixed(1)) });
+    ctx.report("No blank", report.notLaidOut);
+    ctx.report("How it is measured", report.basis);
+
+    // 3. The same list on a sheet. It is worked out from the duct each time it is drawn.
+    const viewId = ctx.id("view");
+    ctx.edit({ type: "create_view", viewId, name: "Supply SA-1 duct cut list", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "mechanical.duct_cut_list", hints: { roots: [id] } } } });
+    const sheet = documents.sheet(ctx, { number: "M-791", name: "DUCT CUT LIST AND FLAT PATTERNS", discipline: "mechanical" });
+    documents.place(ctx, sheet, viewId, { x: units.mm(407), y: units.mm(305) });
+
+    // 4. The files for the shop.
+    mechanical.exportDuctBlanks(ctx, { saved: "Supply SA-1", unit: "in" });
+    ctx.label(`Supply SA-1: ${report.totals.blanks} blanks under ${report.rows.length} marks, ${report.notLaidOut.length} without a blank`);
+  },
+});
+```
+
+</details>
+
+## mechanical.saveDuctCutList
+
+Keeps a duct cut list's settings in the project under `name` (up to 40 characters) and returns its `id` and the `report`. The blanks aren't stored: the list, its sheet and its export are worked out from the duct each time, so they follow a resize. For a live sheet, make a view with `diagram: { kind: "mechanical.duct_cut_list", hints: { roots: [id] } }`; eight blanks fit a page, and `sheetIndex` picks the page. Saving the same name again replaces it. Refuses a list with nothing to cut. Only a model manager can apply it.
+
+```ts
+saveDuctCutList(ctx: ScriptContext, name: string, list: DuctCutListSettings): SavedDuctCutList
+```
+
+Topics: mechanical, fabrication, sheet metal, cut list, flat pattern, save, mechanical.duct_cut_list, live view, shop drawing
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Duct flat patterns for a sheet metal shop: a 24x12 supply duct that drops to
+ * 16x12, split into joints and laid flat, with the cut list on a sheet and a
+ * ZIP holding a true-size DXF for each piece mark.
+ *
+ * The gauge, joint length, seam and connector sizes below are made up. Use your
+ * shop's own. Nothing is assumed when one is left out: the list is refused.
+ *
+ * The DXFs are flat shapes, with layers CUT, BEND and MARK. The shop's own
+ * machine software nests them and makes the cutting code. MAJ files (Autodesk
+ * Fabrication) are a proprietary format and aren't written.
+ *
+ * Run it: `npm run example -- duct-flat-patterns`.
+ */
+import { building, defineScript, documents, mechanical, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "service_catalog", "sheet", "view", "title_block"] },
+  parameters: {
+    joint_length: { type: "quantity", kind: "length", unit: "in", label: "Finished joint length", default: units.in(56), min: units.in(12), max: units.in(120) },
+  },
+  run(ctx, { joint_length }) {
+    const { ft, in: inch } = units;
+    ctx.note({ publicNote: "Synthetic duct. The gauge, seam and connector sizes are for illustration. Use the shop's own standard." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The duct: 20 ft of 24x12, 12 ft of 16x12, and a tap near the start.
+    const run = { level, domain: "duct", system: { id: "flat-sa", kind: "supply_air", name: "Supply to be laid flat" }, insulation: null } as const;
+    const at = (x: number, y = 0) => ({ x: ft(1500 + x), y: ft(700 + y) });
+    const big = routes.along(ctx, { ...run, id: "flat-a", size: routes.rect(inch(24), inch(12)), height: ft(10), points: [at(0), at(20)] });
+    routes.along(ctx, { ...run, id: "flat-b", size: routes.rect(inch(16), inch(12)), from: routes.atRunEnd(big.segment(1), "end"), points: [at(20), at(32)] });
+    routes.branch(ctx, { ...run, id: "flat-t", trunk: big.segment(1), size: routes.rect(inch(10), inch(6)), points: [at(7), at(7, 6)] });
+
+    // 2. Everything on the system goes on the list, so anything without a blank is named.
+    const elements = [...ctx.model.ofKind("run_segment"), ...ctx.model.ofKind("run_fitting")].filter((e) => e.systemId === "flat-sa").map((e) => e.id);
+    const { id, report } = mechanical.saveDuctCutList(ctx, "Supply SA-1", {
+      elements,
+      marks: "SA1",
+      sheet: { gauge: "24 ga G90", thickness: inch(0.0276), density: units.of("density", 490, "lb/ft3") },
+      jointLength: joint_length,
+      seam: { name: "Pittsburgh", pocket: inch(1), flange: inch(0.25) },
+      connector: { name: "Shop-formed flange", allowance: inch(1.375), cornerNotch: inch(0.5) },
+    });
+    ctx.report("Cut list", report.rows.map((r) => ({
+      mark: r.mark, qty: r.qty, piece: r.piece, size: r.size, gauge: r.gauge,
+      lengthIn: Number(units.in_(r.length, "in").toFixed(3)),
+      blankIn: `${units.in_(r.blankWidth, "in").toFixed(3)} x ${units.in_(r.blankLength, "in").toFixed(3)}`,
+      areaFt2: Number(units.in_(r.area, "ft2").toFixed(2)),
+      weightLb: Number(units.in_(r.weight, "lb").toFixed(2)),
+    })));
+    ctx.report("Totals", { blanks: report.totals.blanks, sheetFt2: Number(units.in_(report.totals.area, "ft2").toFixed(1)), weightLb: Number(units.in_(report.totals.weight, "lb").toFixed(1)) });
+    ctx.report("No blank", report.notLaidOut);
+    ctx.report("How it is measured", report.basis);
+
+    // 3. The same list on a sheet. It is worked out from the duct each time it is drawn.
+    const viewId = ctx.id("view");
+    ctx.edit({ type: "create_view", viewId, name: "Supply SA-1 duct cut list", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "mechanical.duct_cut_list", hints: { roots: [id] } } } });
+    const sheet = documents.sheet(ctx, { number: "M-791", name: "DUCT CUT LIST AND FLAT PATTERNS", discipline: "mechanical" });
+    documents.place(ctx, sheet, viewId, { x: units.mm(407), y: units.mm(305) });
+
+    // 4. The files for the shop.
+    mechanical.exportDuctBlanks(ctx, { saved: "Supply SA-1", unit: "in" });
+    ctx.label(`Supply SA-1: ${report.totals.blanks} blanks under ${report.rows.length} marks, ${report.notLaidOut.length} without a blank`);
+  },
+});
+```
+
+</details>
+
+## mechanical.exportDuctBlanks
+
+Queues a saved duct cut list as one ZIP: a true-size DXF for each mark, `cut-list.csv`, `settings.txt`, and `no-blank.csv` when something couldn't be laid flat. Each DXF is AutoCAD R12 with layers `CUT` (closed outline and slits), `BEND` and `MARK` (the piece mark as text), in inches or millimeters. These are flat shapes, not machine code: the shop's own machine software nests them and makes the cutting code. MAJ files (Autodesk Fabrication) are a proprietary format and aren't written.
+
+```ts
+exportDuctBlanks(ctx: ScriptContext, spec: ExportDuctBlanksSpec): ScriptExportRequest
+```
+
+Topics: mechanical, fabrication, sheet metal, export, DXF, plasma, laser, coil line, CNC, nesting, MAJ, CAMduct, Autodesk Fabrication, flat pattern, ZIP, cut list
+
+Search phrases: export duct for plasma cutter, DXF for duct fabrication machine, MAJ file for CAMduct, send ductwork to the sheet metal shop
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Duct flat patterns for a sheet metal shop: a 24x12 supply duct that drops to
+ * 16x12, split into joints and laid flat, with the cut list on a sheet and a
+ * ZIP holding a true-size DXF for each piece mark.
+ *
+ * The gauge, joint length, seam and connector sizes below are made up. Use your
+ * shop's own. Nothing is assumed when one is left out: the list is refused.
+ *
+ * The DXFs are flat shapes, with layers CUT, BEND and MARK. The shop's own
+ * machine software nests them and makes the cutting code. MAJ files (Autodesk
+ * Fabrication) are a proprietary format and aren't written.
+ *
+ * Run it: `npm run example -- duct-flat-patterns`.
+ */
+import { building, defineScript, documents, mechanical, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "service_catalog", "sheet", "view", "title_block"] },
+  parameters: {
+    joint_length: { type: "quantity", kind: "length", unit: "in", label: "Finished joint length", default: units.in(56), min: units.in(12), max: units.in(120) },
+  },
+  run(ctx, { joint_length }) {
+    const { ft, in: inch } = units;
+    ctx.note({ publicNote: "Synthetic duct. The gauge, seam and connector sizes are for illustration. Use the shop's own standard." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The duct: 20 ft of 24x12, 12 ft of 16x12, and a tap near the start.
+    const run = { level, domain: "duct", system: { id: "flat-sa", kind: "supply_air", name: "Supply to be laid flat" }, insulation: null } as const;
+    const at = (x: number, y = 0) => ({ x: ft(1500 + x), y: ft(700 + y) });
+    const big = routes.along(ctx, { ...run, id: "flat-a", size: routes.rect(inch(24), inch(12)), height: ft(10), points: [at(0), at(20)] });
+    routes.along(ctx, { ...run, id: "flat-b", size: routes.rect(inch(16), inch(12)), from: routes.atRunEnd(big.segment(1), "end"), points: [at(20), at(32)] });
+    routes.branch(ctx, { ...run, id: "flat-t", trunk: big.segment(1), size: routes.rect(inch(10), inch(6)), points: [at(7), at(7, 6)] });
+
+    // 2. Everything on the system goes on the list, so anything without a blank is named.
+    const elements = [...ctx.model.ofKind("run_segment"), ...ctx.model.ofKind("run_fitting")].filter((e) => e.systemId === "flat-sa").map((e) => e.id);
+    const { id, report } = mechanical.saveDuctCutList(ctx, "Supply SA-1", {
+      elements,
+      marks: "SA1",
+      sheet: { gauge: "24 ga G90", thickness: inch(0.0276), density: units.of("density", 490, "lb/ft3") },
+      jointLength: joint_length,
+      seam: { name: "Pittsburgh", pocket: inch(1), flange: inch(0.25) },
+      connector: { name: "Shop-formed flange", allowance: inch(1.375), cornerNotch: inch(0.5) },
+    });
+    ctx.report("Cut list", report.rows.map((r) => ({
+      mark: r.mark, qty: r.qty, piece: r.piece, size: r.size, gauge: r.gauge,
+      lengthIn: Number(units.in_(r.length, "in").toFixed(3)),
+      blankIn: `${units.in_(r.blankWidth, "in").toFixed(3)} x ${units.in_(r.blankLength, "in").toFixed(3)}`,
+      areaFt2: Number(units.in_(r.area, "ft2").toFixed(2)),
+      weightLb: Number(units.in_(r.weight, "lb").toFixed(2)),
+    })));
+    ctx.report("Totals", { blanks: report.totals.blanks, sheetFt2: Number(units.in_(report.totals.area, "ft2").toFixed(1)), weightLb: Number(units.in_(report.totals.weight, "lb").toFixed(1)) });
+    ctx.report("No blank", report.notLaidOut);
+    ctx.report("How it is measured", report.basis);
+
+    // 3. The same list on a sheet. It is worked out from the duct each time it is drawn.
+    const viewId = ctx.id("view");
+    ctx.edit({ type: "create_view", viewId, name: "Supply SA-1 duct cut list", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "mechanical.duct_cut_list", hints: { roots: [id] } } } });
+    const sheet = documents.sheet(ctx, { number: "M-791", name: "DUCT CUT LIST AND FLAT PATTERNS", discipline: "mechanical" });
+    documents.place(ctx, sheet, viewId, { x: units.mm(407), y: units.mm(305) });
+
+    // 4. The files for the shop.
+    mechanical.exportDuctBlanks(ctx, { saved: "Supply SA-1", unit: "in" });
+    ctx.label(`Supply SA-1: ${report.totals.blanks} blanks under ${report.rows.length} marks, ${report.notLaidOut.length} without a blank`);
+  },
+});
+```
+
+</details>
+
+## mechanical.fabricDuct
+
+Fabric (textile) duct airflow: the CFM and velocity of every outlet (orifices, nozzles, micro-perforation, porous cloth) and the static pressure along the duct, with friction and static regain, so the outlets add up to the inlet airflow. Works for any round duct with outlets along it. Gives the static pressure needed at the inlet, how uneven the outlets are, throw to `terminalVelocity` and the air speed at `speedAtHeight`; `conditions` adds cool and warm air for outlets pointing straight down or up, one outlet on its own. With `part`, a placed air terminal takes the airflow (so its duct run, `sizeDucts` and the unit carry it), the inlet static pressure (so the fan's external static counts it) and the results its schedule prints: `mechanical:schedule_template:fabric_duct_schedule`. No coefficient is built in: each is `{ value, source }` or `{ value, assumed: true }`, and the result and schedule name the assumed ones. Refuses in words what can't work. An estimate from ASHRAE Handbook methods: check it against the manufacturer's data. Not covered: throw from micro-perforation or cloth, angled or merged warm and cool jets, noise.
+
+```ts
+fabricDuct(ctx: ScriptContext, spec: FabricDuctSpec): FabricDuctResult
+```
+
+Topics: mechanical, hvac, fabric duct, textile duct, duct sock, air sock, sock duct, cloth duct, air dispersion, perforated duct, perforated, nozzle, orifice, permeable, porous cloth, static regain, throw, terminal velocity, outlet velocity, draft, cfm, air distribution, fabric duct schedule
+
+Search phrases: fabric duct cfm calculation, airflow out of each nozzle, static pressure along a perforated duct
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A fabric (textile) duct: how many outlets it needs, what each one delivers,
+ * and its airflow and static pressure on the unit that feeds it.
+ *
+ * A fabric duct is a long air terminal. Air leaves along its length through
+ * orifices, nozzles, micro-perforation or the cloth itself. As it leaves, the
+ * duct slows down and some velocity pressure returns as static pressure, so
+ * the outlets don't all deliver the same airflow. This script:
+ *   1. draws one 20 in. x 40 ft duct as an air terminal and runs a unit to it;
+ *   2. finds how many 2 in. orifices pass 1,600 CFM at 0.5 in. w.g.
+ *      (`mechanical.fabricDuctOutlets`);
+ *   3. solves every outlet and puts the result on the placed duct
+ *      (`mechanical.fabricDuct`): its airflow goes up the duct run, the static
+ *      pressure it needs goes into the unit's external static pressure;
+ *   4. lists it on a fabric duct schedule.
+ *
+ * Nothing is built in for a product. Each coefficient has a source, or says
+ * `assumed: true`, and then the result and the schedule name it. The two
+ * assumed here are placeholders: get the discharge coefficient and the jet
+ * constant from the manufacturer's test report.
+ *
+ * Run it: `npm run example -- fabric-duct-airflow`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+const CFM = 1600;
+const DIAMETER = inch(20);
+const LENGTH = ft(40);
+/** Static pressure the unit can spare at the fabric duct's inlet, in. w.g. */
+const STATIC = 0.5;
+/** The bottom of the fabric duct above the floor, and its centerline. */
+const BOTTOM_FT = 14;
+const CENTER_FT = BOTTOM_FT + 10 / 12;
+
+const roughness = { value: ft(0.0004), source: "ASHRAE Handbook—HVAC Applications (2023), ch. 58: coated polyester, no internal frame" } as const;
+const dischargeCoefficient = { value: 0.65, assumed: true } as const;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Lay out a fabric duct's outlets and put its airflow and static pressure on the unit that feeds it." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"], calc: ["mech.fabric_duct_airflow", "mech.fabric_duct_outlets", "mech.pressurization", "mech.duct_system_pressure"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The fabric duct as an air terminal, with a round inlet at one end.
+    const sock = parts.part("Fabric duct", { type: "20 in. x 40 ft", category: "air_terminal" });
+    sock.cylinder({ diameter: DIAMETER, length: LENGTH, axis: "x" });
+    sock.connector("back", { id: "inlet", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "round", diameter: DIAMETER, flowDirection: "in" });
+    ctx.edit({ type: "save_part_types", label: "Fabric duct, 20 in. x 40 ft", types: [{ typeId: "example.fabric-duct-20x40", definition: sock.build() }] });
+
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(18), mark: "RTU-1" });
+    const duct = equipment.place(ctx, { level, type: "example.fabric-duct-20x40", at: at(40, 0), height: ft(BOTTOM_FT), mark: "FD-1" });
+    const run = routes.along(ctx, {
+      id: "sa-fabric",
+      level,
+      domain: "duct",
+      size: routes.round(DIAMETER),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(CENTER_FT),
+      from: rtu.connector("supply"),
+      to: duct.connector("inlet"),
+      points: [],
+    });
+
+    // 2. The fewest 2 in. orifices, in rows at 5 and 7 o'clock, that pass the airflow at that static pressure.
+    const outlets = mechanical.fabricDuctOutlets(ctx, { diameter: DIAMETER, length: LENGTH, cfm: CFM, roughness, staticPressure: STATIC, clocks: [5, 7], outletDiameter: inch(2), dischargeCoefficient });
+
+    // 3. Every outlet, the pressure along the duct, throw, and the air speed at head height. `part` puts it on FD-1.
+    const jet = { constant: { value: 6, assumed: true }, area: "free" } as const;
+    const solved = mechanical.fabricDuct(ctx, {
+      part: duct,
+      diameter: DIAMETER,
+      length: LENGTH,
+      cfm: CFM,
+      staticPressure: STATIC,
+      roughness,
+      rows: [5, 7].map((clock) => ({ clock, outlet: "orifice" as const, diameter: inch(2), count: outlets.outletsPerRow, dischargeCoefficient, jet })),
+      terminalVelocity: units.of("velocity", 50, "ft/min"),
+      bottomHeight: ft(BOTTOM_FT),
+      speedAtHeight: ft(6),
+    });
+
+    // The unit's external static pressure now counts the duct run and what the fabric duct needs.
+    const pressure = mechanical.airBalance(ctx, { system: "sa-1" }).pressure;
+
+    // 4. The schedule: airflow, outlets, static pressure, spread, throw, and what is assumed.
+    documents.schedule(ctx, { template: "mechanical:schedule_template:fabric_duct_schedule", name: "Fabric duct schedule" });
+
+    ctx.report("fabricDuct", {
+      outletsPerRow: outlets.outletsPerRow,
+      inletStaticInWc: solved.inletStaticInWc,
+      endStaticInWc: solved.endStaticInWc,
+      airflow: solved.rows.map((r) => ({ row: r.name, first: r.outlets[0]?.cfm, last: r.outlets[r.outlets.length - 1]?.cfm, spreadPct: r.unevennessPct, throwFt: r.rowThrowFt, headHeightFpm: r.rowSpeedAtHeightFpm })),
+      ductRunCfm: solved.placed?.upstream?.cfm,
+      unitExternalStaticInWc: pressure?.requiredEspInWc,
+      assumed: solved.assumed,
+      issues: solved.issues.map((i) => i.message),
+      placed: { duct: duct.id, firstSegment: run.segment(1) },
+    });
+    ctx.label(`FD-1: ${outlets.outletCount} outlets deliver ${CFM} CFM and need ${solved.inletStaticInWc.toFixed(2)} in. w.g. at the inlet`);
+  },
+});
+```
+
+</details>
+
+## mechanical.fabricDuctOutlets
+
+The reverse of `mechanical.fabricDuct`: how many equal outlets of `outletDiameter`, or what size for `outletsPerRow`, pass the airflow at the static pressure available, with one row at each clock position in `clocks` (6 is straight down). A count is rounded up, so the duct needs no more than that pressure. Says when no layout fits, or when the cloth alone passes the airflow. Give the result to `mechanical.fabricDuct`.
+
+```ts
+fabricDuctOutlets(ctx: ScriptContext, spec: FabricDuctOutletsSpec): FabricDuctOutletsResult
+```
+
+Topics: mechanical, hvac, fabric duct, textile duct, duct sock, outlet size, number of nozzles, number of orifices, perforated duct, nozzle, static pressure, size outlets
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A fabric (textile) duct: how many outlets it needs, what each one delivers,
+ * and its airflow and static pressure on the unit that feeds it.
+ *
+ * A fabric duct is a long air terminal. Air leaves along its length through
+ * orifices, nozzles, micro-perforation or the cloth itself. As it leaves, the
+ * duct slows down and some velocity pressure returns as static pressure, so
+ * the outlets don't all deliver the same airflow. This script:
+ *   1. draws one 20 in. x 40 ft duct as an air terminal and runs a unit to it;
+ *   2. finds how many 2 in. orifices pass 1,600 CFM at 0.5 in. w.g.
+ *      (`mechanical.fabricDuctOutlets`);
+ *   3. solves every outlet and puts the result on the placed duct
+ *      (`mechanical.fabricDuct`): its airflow goes up the duct run, the static
+ *      pressure it needs goes into the unit's external static pressure;
+ *   4. lists it on a fabric duct schedule.
+ *
+ * Nothing is built in for a product. Each coefficient has a source, or says
+ * `assumed: true`, and then the result and the schedule name it. The two
+ * assumed here are placeholders: get the discharge coefficient and the jet
+ * constant from the manufacturer's test report.
+ *
+ * Run it: `npm run example -- fabric-duct-airflow`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+const CFM = 1600;
+const DIAMETER = inch(20);
+const LENGTH = ft(40);
+/** Static pressure the unit can spare at the fabric duct's inlet, in. w.g. */
+const STATIC = 0.5;
+/** The bottom of the fabric duct above the floor, and its centerline. */
+const BOTTOM_FT = 14;
+const CENTER_FT = BOTTOM_FT + 10 / 12;
+
+const roughness = { value: ft(0.0004), source: "ASHRAE Handbook—HVAC Applications (2023), ch. 58: coated polyester, no internal frame" } as const;
+const dischargeCoefficient = { value: 0.65, assumed: true } as const;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Lay out a fabric duct's outlets and put its airflow and static pressure on the unit that feeds it." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"], calc: ["mech.fabric_duct_airflow", "mech.fabric_duct_outlets", "mech.pressurization", "mech.duct_system_pressure"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The fabric duct as an air terminal, with a round inlet at one end.
+    const sock = parts.part("Fabric duct", { type: "20 in. x 40 ft", category: "air_terminal" });
+    sock.cylinder({ diameter: DIAMETER, length: LENGTH, axis: "x" });
+    sock.connector("back", { id: "inlet", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "round", diameter: DIAMETER, flowDirection: "in" });
+    ctx.edit({ type: "save_part_types", label: "Fabric duct, 20 in. x 40 ft", types: [{ typeId: "example.fabric-duct-20x40", definition: sock.build() }] });
+
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(18), mark: "RTU-1" });
+    const duct = equipment.place(ctx, { level, type: "example.fabric-duct-20x40", at: at(40, 0), height: ft(BOTTOM_FT), mark: "FD-1" });
+    const run = routes.along(ctx, {
+      id: "sa-fabric",
+      level,
+      domain: "duct",
+      size: routes.round(DIAMETER),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(CENTER_FT),
+      from: rtu.connector("supply"),
+      to: duct.connector("inlet"),
+      points: [],
+    });
+
+    // 2. The fewest 2 in. orifices, in rows at 5 and 7 o'clock, that pass the airflow at that static pressure.
+    const outlets = mechanical.fabricDuctOutlets(ctx, { diameter: DIAMETER, length: LENGTH, cfm: CFM, roughness, staticPressure: STATIC, clocks: [5, 7], outletDiameter: inch(2), dischargeCoefficient });
+
+    // 3. Every outlet, the pressure along the duct, throw, and the air speed at head height. `part` puts it on FD-1.
+    const jet = { constant: { value: 6, assumed: true }, area: "free" } as const;
+    const solved = mechanical.fabricDuct(ctx, {
+      part: duct,
+      diameter: DIAMETER,
+      length: LENGTH,
+      cfm: CFM,
+      staticPressure: STATIC,
+      roughness,
+      rows: [5, 7].map((clock) => ({ clock, outlet: "orifice" as const, diameter: inch(2), count: outlets.outletsPerRow, dischargeCoefficient, jet })),
+      terminalVelocity: units.of("velocity", 50, "ft/min"),
+      bottomHeight: ft(BOTTOM_FT),
+      speedAtHeight: ft(6),
+    });
+
+    // The unit's external static pressure now counts the duct run and what the fabric duct needs.
+    const pressure = mechanical.airBalance(ctx, { system: "sa-1" }).pressure;
+
+    // 4. The schedule: airflow, outlets, static pressure, spread, throw, and what is assumed.
+    documents.schedule(ctx, { template: "mechanical:schedule_template:fabric_duct_schedule", name: "Fabric duct schedule" });
+
+    ctx.report("fabricDuct", {
+      outletsPerRow: outlets.outletsPerRow,
+      inletStaticInWc: solved.inletStaticInWc,
+      endStaticInWc: solved.endStaticInWc,
+      airflow: solved.rows.map((r) => ({ row: r.name, first: r.outlets[0]?.cfm, last: r.outlets[r.outlets.length - 1]?.cfm, spreadPct: r.unevennessPct, throwFt: r.rowThrowFt, headHeightFpm: r.rowSpeedAtHeightFpm })),
+      ductRunCfm: solved.placed?.upstream?.cfm,
+      unitExternalStaticInWc: pressure?.requiredEspInWc,
+      assumed: solved.assumed,
+      issues: solved.issues.map((i) => i.message),
+      placed: { duct: duct.id, firstSegment: run.segment(1) },
+    });
+    ctx.label(`FD-1: ${outlets.outletCount} outlets deliver ${CFM} CFM and need ${solved.inletStaticInWc.toFixed(2)} in. w.g. at the inlet`);
   },
 });
 ```
@@ -2143,7 +2670,7 @@ export default defineScript({
 
 ## mechanical.setSpaceThermalLoads
 
-Sets or clears per-space thermal internal-load parameters (`mechanical.lighting_w_per_m2`, `mechanical.plug_load_w_per_m2`, `mechanical.infiltration_ach`, cooling/heating setpoints) via typed `bim-units` measures so EnergyPlus 26.1, design-day loads, Sheet M-303, and the editable Space Thermal Loads Schedule stay synchronized. Pass `null` on any field to revert to its default. `people`, `lights` and `equipment` set the heat they give off and how it splits: activity or watts per person, light mounting, and the return air, radiant, visible, latent and vented shares. EnergyPlus and the built-in quick estimate read the same values.
+Sets or clears per-space thermal internal-load parameters (`mechanical.lighting_w_per_m2`, `mechanical.plug_load_w_per_m2`, `mechanical.infiltration_ach`, cooling/heating setpoints) via typed `bim-units` measures so EnergyPlus 26.1, design-day loads, Sheet M-303, and the editable Space Thermal Loads Schedule stay synchronized. Pass `null` on any field to revert to its default. `people`, `lights` and `equipment` set the heat they give off and how it splits: activity or watts per person, light mounting, and the return air, radiant, visible, latent and vented shares. EnergyPlus and the built-in quick estimate read the same values. For partial edits, include the spaces in reads. Each room’s lighting and equipment shares are checked separately against 100%, including saved shares and earlier edits in this script. If one room fails, the call changes none of them.
 
 ```ts
 setSpaceThermalLoads(ctx: ScriptContext, spec: SpaceThermalLoadsSpec): SpaceThermalLoadsResult

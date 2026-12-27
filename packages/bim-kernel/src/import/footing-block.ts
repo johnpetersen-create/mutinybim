@@ -1,5 +1,5 @@
 import { signedPolygonArea } from "../placement/area-pieces";
-import { outlineProblem, OUTLINE_MAX_VERTICES, samePlanBoundary } from "../placement/outline-union";
+import { isPlanOutlineCorners, outlineProblem, OUTLINE_MIN_VERTICES, OUTLINE_MAX_VERTICES, samePlanBoundary } from "../placement/outline-union";
 import { boxFromEvidence, matchesPartBox, type EvidenceBox } from "./box-evidence";
 import type { ImportPoint, ImportProduct } from "./types";
 
@@ -67,10 +67,10 @@ export function statedOutlineBlock(p: ImportProduct, stated: unknown, upright: (
   } catch {
     return { reason: "the outline it states is not valid JSON" };
   }
-  if (!Array.isArray(parsed) || parsed.length < 3 || parsed.length > OUTLINE_MAX_VERTICES || !parsed.every((c) => Array.isArray(c) && c.length === 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))) {
-    return { reason: "the outline it states is not a list of 3 to 200 [x, y] corners" };
+  if (!isPlanOutlineCorners(parsed)) {
+    return { reason: `the outline it states is not a list of ${OUTLINE_MIN_VERTICES} to ${OUTLINE_MAX_VERTICES} [x, y] corners` };
   }
-  const want = (parsed as [number, number][]).map(([x, y]) => ({ x, y }));
+  const want = parsed.map(([x, y]) => ({ x, y }));
   const problem = outlineProblem(want);
   if (problem) return { reason: `the outline it states is invalid: ${problem}` };
   if (p.features?.length) return { reason: "its separate cuts or projections cannot be kept as one plain polygon" };

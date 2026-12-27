@@ -55,7 +55,7 @@ export const DOUBLE_TEE_TROUGH_IDS = {
 } as const;
 /** PC-6's place along the tees (ft), its size and the clear space round it inside each blockout (in.). */
 export const DOUBLE_TEE_JOINT_COLUMN = { alongFt: 30, sizeIn: 18, clearIn: 1 } as const;
-/** What the coordination check reports on the bay: JF-3 against DT-A, nothing else. */
+/** Hard clashes only. JF-3 also lacks service space. */
 export const DOUBLE_TEE_TROUGH_CLASHES: readonly (readonly [string, string])[] = [["DT-A", "JF-3"]];
 
 const FLANGE = 4;
@@ -161,7 +161,7 @@ export function showcaseDoubleTeeTroughs(): readonly Command[] {
         { runs: [{ text: "CLASH CHECK (checks.clashes, HARD): THE TEES ARE TESTED BY THEIR SECTION, FLANGE AND STEMS, NOT A 12'-0\" x 34\" BOX.", bold: true }] },
         { runs: [{ text: "JF-1, IN DT-A'S TROUGH 3\" UNDER THE FLANGE: CLEAR." }] },
         { runs: [{ text: "JF-2, IN THE JOINT TROUGH BETWEEN DT-A AND DT-B 3\" UNDER THE FLANGES: CLEAR." }] },
-        { runs: [{ text: "JF-3, ACROSS DT-A'S EAST STEM: HARD CLASH." }] },
+        { runs: [{ text: "JF-3, ACROSS DT-A'S EAST STEM: HARD CLASH AND NO CLEAR SERVICE SPACE." }] },
         { runs: [{ text: "JF-4, UNDER DT-A'S EAST STEM 3\" BELOW IT: CLEAR." }] },
         { runs: [{ text: "FRAMING PLAN 2 SHOWS THE TEES FROM LEVEL 2 WITH THEIR STEMS DASHED; THE FANS HANG BELOW AND ARE SHOWN IN SECTION 1." }] },
         { runs: [{ text: "PC-6: A CONTINUOUS 18\" PRECAST COLUMN THROUGH THE JOINT BETWEEN DT-A AND DT-B, 30'-0\" ALONG, TO THE ROOF. EACH TEE'S FLANGE IS BLOCKED OUT 20\" x 10\" ROUND IT (1\" CLEAR), SEE FRAMING PLAN 2 AND ENLARGED PLAN 3.", bold: true }] },

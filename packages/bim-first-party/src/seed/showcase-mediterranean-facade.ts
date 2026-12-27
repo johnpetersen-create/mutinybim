@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { OPENING_SILL_KEY, type Command, type ScheduleDefinitionV2, type Vec2 } from "@permitzip/bim-kernel";
-import { RAILING_KIND, SWEEP_KIND, encodeSweepPoints, trimProfileSection } from "@permitzip/bim-pack-architecture";
+import { OPENING_SILL_KEY, type Command, type PartTypeDefinition, type ScheduleDefinitionV2, type Vec2 } from "@permitzip/bim-kernel";
+import { RAILING_KIND, ROOF_PART_CLASS_ID, SWEEP_KIND, encodeSweepPoints, trimProfileSection } from "@permitzip/bim-pack-architecture";
+import { SHOWCASE_CEILING_LEVEL } from "./branch-merge-into-showcase";
 
 /**
  * A-1110: a Mediterranean facade from one primitive, a profile swept along a path (`architecture.sweep`).
@@ -19,7 +20,12 @@ import { RAILING_KIND, SWEEP_KIND, encodeSweepPoints, trimProfileSection } from 
  *   (the sweep declares its section long enough, `elements:create_long_values`).
  *
  * Its roof, cornice and ridge cap are filed on Level 1, above the floor plan's 4 ft cut, so that plan leaves them out and
- * keeps the sill course and the basin. The roof plan beside it is the same level cut above the ridge (`planCutLeavesOut`).
+ * keeps the sill course and the basin. So are the skylight on its south slope (SK-1) and the conductor head at its south-west
+ * corner (CH-1): placed parts with shapes of their own, classed `arch.roof_part`, which go with the roof. The downspout under
+ * that head (DS-1) has the same class and stays, because the cut passes through it. The roof plan beside it is the same level cut above the ridge (`planCutLeavesOut`).
+ *
+ * The eave section cuts the north wall, across the pavilion from the west side where the cornice's loop starts and ends.
+ * The cornice is cut and filled there with the wall and the roof, as it is on every side (`reachesPlanBox`).
  *
  * The same pavilion is the `mediterranean-facade` script example. Synthetic, far from the campus, in its own group
  * shown only on A-1110.
@@ -40,6 +46,7 @@ export const MEDITERRANEAN_VIEWS = {
   south: "view-a1110-south-elevation",
   axon: "view-a1110-axon",
   realistic: "view-a1110-realistic",
+  eave: "view-a1110-north-eave",
   trim: "view-a1110-trim-schedule",
 } as const;
 export const MEDITERRANEAN_IDS = {
@@ -53,6 +60,9 @@ export const MEDITERRANEAN_IDS = {
   basin: "a1110-basin-curb",
   basinRail: "a1110-basin-rail",
   basinBead: "a1110-basin-bead",
+  skylight: "a1110-skylight",
+  conductorHead: "a1110-conductor-head",
+  downspout: "a1110-downspout",
 } as const;
 const WALL_PREFIX = "a1110-wall";
 
@@ -126,7 +136,21 @@ export const MEDITERRANEAN_TRIM_SCHEDULE: ScheduleDefinitionV2 = {
   display: { textSizeMm: 2.3, emptyText: "NONE" },
 };
 
-/** The pavilion: roof, walls, openings, its three sweeps and the fountain basin's curb, rail and bead. */
+/** A roof accessory drawn as a part: a plain box, category generic, standing on its insertion point. */
+const accessory = (familyName: string, typeName: string, xIn: number, yIn: number, zIn: number): PartTypeDefinition => ({
+  familyName, typeName, category: "generic",
+  typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+  geometry: [{ kind: "box", center: [0, 0, (zIn * IN) / 2], size: [xIn * IN, yIn * IN, zIn * IN] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [xIn * IN, yIn * IN] }],
+  source: { kind: "builtin", libraryVersion: "showcase" },
+});
+/** The conductor head's bottom, where the downspout ends: 8 ft up, a foot under the cornice. */
+const HEAD_IN = 96;
+/** The skylight's curb: its middle, 3 ft north of the south wall, and its height, from inside the roof to 6 in. over its upper edge. */
+const SKYLIGHT_Y = 3;
+const SKYLIGHT_IN = 36;
+
+/** The pavilion: roof, walls, openings, its three sweeps, its skylight and downspout, and the fountain basin's curb, rail and bead. */
 export function showcaseMediterraneanFacade(): readonly Command[] {
   const loop = rect(-FACE, -FACE, W + FACE, D + FACE);
   const ids = [...Object.values(MEDITERRANEAN_IDS), ...[1, 2, 3, 4].map((n) => `${WALL_PREFIX}-${n}`)];
@@ -173,6 +197,11 @@ export function showcaseMediterraneanFacade(): readonly Command[] {
     },
     // A round bead along the curb's inside foot (left of the counter-clockwise ring: inside it), its section 128 corners.
     sweep(MEDITERRANEAN_IDS.basinBead, [...basinRing(), basinRing()[0]!], beadSection(), 0, "architecture.plaster_warm", "BF-2"),
+    // Parts with shapes of their own, on the roof and down the west wall's outside face.
+    { type: "place_part", partId: MEDITERRANEAN_IDS.skylight, typeId: "a1110-type-skylight", levelId: "L1", position: at(20, SKYLIGHT_Y), offsetMm: Math.round((ROOF_BASE_IN + (SKYLIGHT_Y + EAVE) * 12 * RISE) * IN), mark: "SK-1", partType: accessory("Skylight", "36 x 36 in. curb", SKYLIGHT_IN, SKYLIGHT_IN, ROOF_IN + 6 + (SKYLIGHT_IN / 2) * RISE) },
+    { type: "place_part", partId: MEDITERRANEAN_IDS.conductorHead, typeId: "a1110-type-conductor-head", levelId: "L1", position: at(-FACE - 4 / 12, 2), offsetMm: Math.round(HEAD_IN * IN), mark: "CH-1", partType: accessory("Conductor head", "8 x 12 x 10 in.", 8, 12, 10) },
+    { type: "place_part", partId: MEDITERRANEAN_IDS.downspout, typeId: "a1110-type-downspout", levelId: "L1", position: at(-FACE - 2 / 12, 2), offsetMm: 0, mark: "DS-1", partType: accessory("Downspout", "4 x 4 in.", 4, 4, HEAD_IN) },
+    { type: "set_element_class", elementIds: [MEDITERRANEAN_IDS.skylight, MEDITERRANEAN_IDS.conductorHead, MEDITERRANEAN_IDS.downspout], classId: ROOF_PART_CLASS_ID },
     { type: "assign_elements_to_group", groupId: MEDITERRANEAN_GROUP, ids },
   ];
 }
@@ -195,7 +224,7 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
     {
       type: "create_view", viewId: MEDITERRANEAN_VIEWS.roofPlan, name: "Pavilion roof plan", viewType: "floor_plan",
       crop: { min: at(-4, -5), max: at(W + 4, D + 4) },
-      props: { level: "Level 1", discipline: "architecture", scale: 192, cutHeightMm: mm(20), hiddenCategories: ["walls", "doors_windows", "opening_tags"], groupDisplay: show },
+      props: { level: "Level 1", discipline: "architecture", scale: 192, cutHeightMm: mm(20), hiddenCategories: ["walls", "doors_windows", "opening_tags"], showReferenceDisciplines: [], groupDisplay: show },
     },
     {
       type: "create_view", viewId: MEDITERRANEAN_VIEWS.south, name: "Mediterranean pavilion south elevation", viewType: "elevation",
@@ -204,6 +233,15 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
         scale: 64, discipline: "architecture", groupDisplay: show,
         // West to east, 6 ft south of the pavilion, looking north.
         section: { start: at(-4, -6), end: at(W + 4, -6), depthMm: mm(D + 10), direction: 1, referencingViewId: MEDITERRANEAN_VIEWS.plan, showInDisciplines: ["architecture"] },
+      },
+    },
+    {
+      type: "create_view", viewId: MEDITERRANEAN_VIEWS.eave, name: "North eave", viewType: "section",
+      crop: { min: { x: 0, y: mm(8.4) }, max: { x: mm(4), y: mm(11.6) } },
+      props: {
+        scale: 32, discipline: "architecture", detailLevel: "fine", groupDisplay: show, hiddenElementIds: ["L1_CLG", SHOWCASE_CEILING_LEVEL],
+        // South to north through the north wall, east of the door, looking west. Ceiling datums would print across the cornice.
+        section: { start: at(18, D - 1.5), end: at(18, D + 2.5), depthMm: mm(1), direction: 1, referencingViewId: MEDITERRANEAN_VIEWS.plan, showInDisciplines: ["architecture"] },
       },
     },
     { type: "create_3d_view", viewId: MEDITERRANEAN_VIEWS.axon, name: "Mediterranean pavilion from the south-west", cropBox: crop, lookFrom: "south_west", projection: "orthographic", showCropBox: false },
@@ -228,18 +266,19 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
       group: "Architectural", sortOrder: 1110, titleBlock: "ansi_b_mutinybim",
     },
     { type: "place_viewport", viewportId: "vp-a1110-south", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.south, center: { x: 255, y: 64 }, scale: 64 },
-    { type: "place_viewport", viewportId: "vp-a1110-axon", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.axon, center: { x: 262, y: 178 }, scale: 96 },
+    { type: "place_viewport", viewportId: "vp-a1110-axon", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.axon, center: { x: 218, y: 200 }, scale: 128 },
     { type: "place_viewport", viewportId: "vp-a1110-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.plan, center: { x: 95, y: 196 }, scale: 96 },
     { type: "place_viewport", viewportId: "vp-a1110-trim", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.trim, center: { x: 65, y: 118 } },
-    { type: "place_viewport", viewportId: "vp-a1110-roof-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.roofPlan, center: { x: 142, y: 112 }, scale: 192 },
+    { type: "place_viewport", viewportId: "vp-a1110-roof-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.roofPlan, center: { x: 142, y: 112 }, northArrowOffsetMm: { x: -20, y: 0 }, scale: 192 },
+    { type: "place_viewport", viewportId: "vp-a1110-eave", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.eave, center: { x: 290, y: 140 }, scale: 32 },
     {
       type: "create_text_note", itemId: "note-a1110-mediterranean", ownerId: MEDITERRANEAN_SHEET, at: { x: 19, y: 20 },
       width: 150, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: FACADE TRIM AND A BARREL TILE ROOF", bold: true }] },
-        { runs: [{ text: "CR-1 is one cornice swept all the way round the outside faces, mitred at each corner. SC-1 is a sloped sill course under the south windows. RC-1 is a half-round ridge cap. BF-1 is a fountain basin's curb, one sweep round all 40 corners of its ring; BR-1, the rail on it, is one closed railing round the same 40 corners. BF-2 is a round bead along the curb's inside foot, its section a circle of 128 corners." }] },
+        { runs: [{ text: "CR-1 is one cornice swept all the way round the outside faces, mitred at each corner. SC-1 is a sloped sill course under the south windows. RC-1 is a half-round ridge cap. BF-1 is a fountain basin's curb, one sweep round all 40 corners of its ring; BR-1, the rail on it, is one closed railing round the same 40 corners. BF-2 is a round bead along the curb's inside foot, its section a circle of 128 corners. The north eave section cuts CR-1 and the roof." }] },
         { runs: [{ text: "The roof is clay barrel tile, drawn in 3D as half-round courses. The trim schedule reads each sweep's length and section." }] },
-        { runs: [{ text: "The roof, CR-1 and RC-1 are above the pavilion plan's cut, so that plan leaves them out. It keeps SC-1 and the basin. The roof plan is the same level, cut above the ridge." }] },
+        { runs: [{ text: "The roof, CR-1 and RC-1 are above the pavilion plan's cut, so that plan leaves them out, with SK-1 (a skylight) and CH-1 (a conductor head): parts classed arch.roof_part with equipment.setClass. It keeps SC-1, the basin and DS-1, the downspout it cuts through. The roof plan is the same level, cut above the ridge." }] },
         { runs: [{ text: "In BIMScript, use building.sweep, building.sweepAlongWall and building.trimProfile (examples mediterranean-facade, rotunda-cornice and column-cap-torus), and building.railing with closed: true (curved-balcony-railing). Demonstration only. Do not use for construction." }] },
       ],
     },

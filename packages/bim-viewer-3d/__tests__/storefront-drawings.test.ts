@@ -32,6 +32,8 @@ const VIEWS = {
   elevation: { viewType: "elevation", section: { start: { x: -500, y: -2000 }, end: { x: 7700, y: -2000 }, direction: 1, depthMm: 4000 } },
   // Across the wall, through the glass beside the door.
   section: { viewType: "section", section: { start: { x: 700, y: -1500 }, end: { x: 700, y: 1500 }, direction: 1, depthMm: 500 } },
+  // Through the door's first leaf.
+  door: { viewType: "section", section: { start: { x: 2850, y: -1500 }, end: { x: 2850, y: 1500 }, direction: 1, depthMm: 500 } },
 } as const;
 
 /** The view's linework at 1:1, in the view's own coordinates (mm). */
@@ -62,6 +64,15 @@ describe("a storefront in elevation and section", () => {
     expect(level.some((l) => l.z === 70 && l.b <= DOOR_A)).toBe(true);
     expect(level.some((l) => l.z === 70 && l.a < DOOR_B - 60 && l.b > DOOR_A + 60)).toBe(false);
     expect(level.some((l) => l.z === HEAD + 55 && l.a < 3000 && l.b > 3600)).toBe(true);
+  });
+
+  it("draws the door's bottom rail at its set height in both", () => {
+    const m = storefront();
+    const railTop = (kind: "elevation" | "door", mm: number) =>
+      linesOf(drawn(m, kind)).some((l) => Math.abs(l.a.y - l.b.y) < 0.5 && Math.abs(-l.a.y - mm) < 0.5 && Math.abs(l.a.x - l.b.x) > 15);
+    for (const kind of ["elevation", "door"] as const) expect([railTop(kind, 120), railTop(kind, 255)]).toEqual([true, false]);
+    m.ok({ type: "set_element_values", elementIds: ["d"], values: { "architecture.door_bottom_rail_mm": 255 } });
+    for (const kind of ["elevation", "door"] as const) expect([railTop(kind, 120), railTop(kind, 255)]).toEqual([false, true]);
   });
 
   it("stays the plain block at coarse detail", () => {

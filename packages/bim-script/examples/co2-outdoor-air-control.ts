@@ -23,7 +23,6 @@
  * EnergyPlus carries CO2 and one other contaminant in a run. Give the other one
  * its source rate, outdoor level and limit from a test report or a named
  * standard. There is no built-in rate. Every number for the unit is synthetic.
- * Needs licensed review.
  *
  * Run it: `npm run example -- co2-outdoor-air-control`.
  */

@@ -33,6 +33,10 @@ it("exports each mat bar as a round solid centered at its actual elevation and o
     const bar = bars.find(b => text(b, 2) === name);
     if (!bar) throw new Error("Missing " + name);
     expect(num(bar, 9)).toBe(16);
+    // The native sweep uses millimetres for length but square metres for area.
+    expect(num(bar, 10)).toBeCloseTo(Math.PI * 0.008 ** 2, 12);
+    expect(bar?.args[8]?.kind).toBe("null");
+    expect(bar?.args[13]?.kind).toBe("null");
     expect(num(bar, 11)).toBe(depth);
     const axis = entity(ref(entity(ref(bar, 5)), 1));
     expect(coords(entity(ref(axis, 0)))).toEqual([100, 200, z]);

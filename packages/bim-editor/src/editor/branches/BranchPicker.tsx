@@ -45,7 +45,10 @@ export interface BranchPickerProps {
   /** Open a branch, or Main (null). */
   readonly onOpen: (branch: BranchRef | null) => void
   readonly onNewBranch: () => void
+  /** Opens the owner's choice between asking and not asking on branches; on a branch it goes to Main first. Absent: this person can't change it. */
   readonly onApprovals?: () => void
+  /** Whether this person manages the model (null: the host doesn't say, or not yet). */
+  readonly manager?: boolean | null
   readonly onRetry: () => void
   /** Null when the person can start branches; otherwise why they can't (shown on the disabled item). */
   readonly cantStartReason: string | null
@@ -55,6 +58,15 @@ export interface BranchPickerProps {
   readonly onReviewProposal?: (branch: BranchRef, proposal: BranchProposal) => void
   /** The menu opened or closed (the header asks the server for a fresh list as it opens). */
   readonly onOpenChange?: (open: boolean) => void
+}
+
+/** Whether agents ask before their edits land. Main always asks; unknown is said as unknown. */
+export function approvalRuleWords(state: BranchListState, onBranch: boolean): string | null {
+  if (state.status === 'loading' || state.status === 'unavailable' || (state.status === 'ready' && state.refreshing)) return null
+  const rule = state.status === 'ready' ? state.approvals : undefined
+  if (!rule) return `Couldn't check whether assistants ask before each change ${onBranch ? 'here' : 'on branches'}.`
+  if (onBranch) return rule === 'none' ? "Assistants' changes land here without asking." : 'Assistants ask before each change here.'
+  return rule === 'none' ? "Main always asks. On branches, assistants' changes land without asking." : 'Main always asks. On branches, assistants ask before each change.'
 }
 
 /** What a branch's row says beside its name: null for an open branch with nothing waiting. */
@@ -82,13 +94,14 @@ function BranchStatusBadge({ words }: { readonly words: string | null }) {
  * "No branches yet" are shown in the menu. A server without branches shows
  * nothing (`unavailable`).
  */
-export function BranchPicker({ current, currentActions, state, onOpen, onNewBranch, onApprovals, onRetry, cantStartReason, proposals, onReviewProposal, onOpenChange }: BranchPickerProps) {
+export function BranchPicker({ current, currentActions, state, onOpen, onNewBranch, onApprovals, manager = null, onRetry, cantStartReason, proposals, onReviewProposal, onOpenChange }: BranchPickerProps) {
   if (state.status === 'unavailable') return null
   const others = state.status === 'ready' ? state.branches.filter((b) => !currentActions || b.modelId !== current?.modelId) : []
   const open = others.filter(isOpenBranch)
   const ended = others.filter((b) => !isOpenBranch(b))
   const currentProposal = current && isOpenBranch(current) ? proposals?.get(current.branchId) : undefined
   const progress = current && isOpenBranch(current) ? branchStatusWords(current, currentProposal) : null
+  const rule = current === null || isOpenBranch(current) ? approvalRuleWords(state, current !== null) : null
   const row = (b: BranchRef) => {
     const proposal = isOpenBranch(b) ? proposals?.get(b.branchId) : undefined
     return (
@@ -137,7 +150,20 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
             {current === null ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4 shrink-0" />}
             {currentActions ? 'Back to Main' : 'Main'}
           </DropdownMenuItem>
-          {current === null && onApprovals && <DropdownMenuItem onSelect={onApprovals}>Branch approvals…</DropdownMenuItem>}
+          {rule && (
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground" data-testid="branch-approval-rule">
+              {rule}{' '}
+              {manager === false && <span className="block">Only the model&apos;s owner can change this{current ? ', on Main' : ''}.</span>}
+            </DropdownMenuLabel>
+          )}
+          {onApprovals && (
+            <DropdownMenuItem onSelect={onApprovals}>
+              <span className="flex min-w-0 flex-col">
+                {current ? 'Branch approvals, on Main…' : 'Branch approvals…'}
+                <span className="text-xs text-muted-foreground">For every ordinary branch of this model, new ones too.</span>
+              </span>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="flex items-center gap-2">

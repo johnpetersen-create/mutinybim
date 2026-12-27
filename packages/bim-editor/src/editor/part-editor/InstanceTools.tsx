@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-react'
 import {
   allMaterials, checkParamValue, formatParam, formulaNames, PARAM_UNITS, paramDefSchema, paramValue, parseFormula,
-  PART_HOSTING_MODES, partTypeIssues, type ParamDef, type PartTypeDefinition, type ParamValue,
+  knownHostingMode, PART_HOSTING_MODES, partTypeIssues, type ParamDef, type PartTypeDefinition, type ParamValue,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
@@ -78,6 +78,8 @@ export function InstanceTools({ definition, change, canEdit = true, unit = 'in' 
             <SelectContent>
               <SelectGroup>
                 <SelectItem value={NONE}>Default</SelectItem>
+                {definition.hosting && !knownHostingMode(definition.hosting) &&
+                  <SelectItem value={definition.hosting}>{`${definition.hosting} (from a newer version)`}</SelectItem>}
                 {PART_HOSTING_MODES.map(mode => <SelectItem key={mode} value={mode}>{hosts[mode]}</SelectItem>)}
               </SelectGroup>
             </SelectContent>

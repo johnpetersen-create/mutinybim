@@ -3,7 +3,7 @@ import { CLASS_POINT, ELEMENT_KIND_POINT, IFC_RELATION_POINT, type BimElement, t
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { runPackConformance } from "@permitzip/bim-pack";
 import type { IfcRelationEndpoint } from "@permitzip/bim-pack/runtime";
-import { GeometryReader, danglingReferences, exportIfc, readStep, scoreIfcExport } from "../src";
+import { GeometryReader, danglingReferences, exportIfc, readIfcSource, readStep, scoreIfcExport } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { ofType, ref, refs, text } from "./a13a-ifc-support";
 
@@ -77,6 +77,24 @@ describe("optional IFC kind and synthetic-object faces", () => {
         values.items.forEach((v, i) => expect(v.kind === "number" ? v.value : NaN).toBeCloseTo(direction[i]!, 6));
       }
     }
+  });
+
+  it("exports kind-derived occurrence parameters through the usual property set without editing the record", () => {
+    const addon = pack({
+      ...row,
+      solid: () => ({ form: "prism", outline: [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 0, y: 500 }], z0: 0, z1: 300, category: "structure", role: "equipment" }),
+      ifcParameters: (el) => ({ "sample.variant": el.id, "sample.enabled": true }),
+    });
+    expect(runPackConformance(addon)).toEqual({ ok: true, problems: [] });
+    const m = twoLevels("derived-fields").head;
+    const values = Object.freeze({ "sample.variant": "stale", "sample.batch": "A" });
+    const assembly = { id: "assembly", kind: row.kind, levelId: "L1", position: { x: 0, y: 0, z: 0 }, values, version: 0, authoredRev: {} } as unknown as BimElement;
+    const out = withPackSet(PackSet.create([addon]), () => exportIfc({ model: { ...m, elements: { ...m.elements, assembly } }, project: { id: "sample", name: "Sample" }, timeStamp: "2026-01-01T00:00:00Z" }));
+    const source = readIfcSource(out.text, { sourceId: "sample", label: "Sample", disciplines: ["architecture"] });
+    expect(source.products.map((p) => p.properties.MutinyBIM_Parameters)).toContainEqual(expect.objectContaining({
+      "sample.variant": "assembly", "sample.batch": "A", "sample.enabled": true,
+    }));
+    expect(values["sample.variant"]).toBe("stale");
   });
 
   it("exports line-only kinds in the storey frame and reports unresolved paths", () => {
@@ -187,8 +205,10 @@ describe("optional IFC kind and synthetic-object faces", () => {
   });
 
   it("conformance names a malformed IFC subtype face", () => {
-    const bad = { ...row, ifcPredefinedType: "USERDEFINED" } as unknown as ElementKindItem;
-    expect(runPackConformance(pack(bad)).problems).toContain("element kind sample.assembly: ifcPredefinedType must be a function");
+    const bad = { ...row, ifcPredefinedType: "USERDEFINED", ifcParameters: {} } as unknown as ElementKindItem;
+    const problems = runPackConformance(pack(bad)).problems;
+    expect(problems).toContain("element kind sample.assembly: ifcPredefinedType must be a function");
+    expect(problems).toContain("element kind sample.assembly: ifcParameters must be a function");
   });
 
   it("a missing tagged synthetic endpoint never falls back to an existing real record", () => {

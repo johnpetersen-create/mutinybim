@@ -1,6 +1,7 @@
 import { branchAcceptsEdits, branchModelId, isQuestionRecordKind, MAIN_LINE_ID, parseBranchModelId, questionIdsRepliedTo, questionRecordsOf, questionsFromOtherLines, type BimElement, type BranchRef, type QuestionLine } from "@permitzip/bim-kernel";
 import type { SliceBranchQuestions } from "@permitzip/bim-script";
 import { STATE_AT_MAX_IDS, type AgentSession } from "@permitzip/bim-sync";
+import { NO_AREA } from "./area";
 import { resolveBranchTarget } from "./branches";
 import type { ModelAccess } from "./host";
 
@@ -40,8 +41,6 @@ const AT_ONCE = 4;
 const NAMED_UNREAD = 10;
 /** Most changed records one branch is asked for this way; a branch that changed more is opened instead. */
 const CHANGED_AT_ONCE = 2_000;
-/** An area no level can be named, so only what belongs to the whole model loads: questions do, the geometry stays on the server. */
-const NO_AREA = "(no level)";
 
 interface Line {
   readonly id: string;

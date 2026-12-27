@@ -47,6 +47,20 @@ describe("civil sheets print in the model's units", () => {
   const imperial = createShowcaseDemoModel("metric-civil-units");
   const si = metric(imperial);
 
+  it("C-104 keeps every bed name, plant key and legend clear in both unit systems", () => {
+    for (const model of [imperial, si]) {
+      const sheet = "sheet-c104";
+      const opts = { projectName: "Showcase" };
+      const labels = buildSheetSceneFor(model, sheet, opts).primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+      expect(labels).toEqual(expect.arrayContaining([
+        "NORTH STREET PERIMETER BUFFER", "SOUTH PARKING LANDSCAPE ISLAND", "EAST PARKING LANDSCAPE ISLAND",
+        "PROPOSED BUILDING", "COMMERCIAL BUILDING", "AR-1", "AR-2", "TO-2", "TO-11", "D6", "LANDSCAPE LEGEND",
+      ]));
+      const proof = sheetProof(model, sheet, { ...opts, labelsOnly: true });
+      expect(proof.findings.filter((f) => f.kind === "collision" || f.kind === "tight")).toEqual([]);
+    }
+  });
+
   it("the same failing truck station on C-107 follows the project's station units", () => {
     const station = (model: ModelState) => buildSheetSceneFor(model, "sheet-c107", { projectName: "Showcase" })
       .primitives.flatMap(p => p.kind === "text" && p.text.startsWith("STA ") ? [p.text] : []);

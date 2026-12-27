@@ -1,3 +1,4 @@
+import { facesInSight, paintOrder } from "../drawing/paint-order";
 import { FaceIndex, planProjector, projectSolid, splitHidden, type Projector } from "../drawing/projection";
 import { meshEdges } from "../drawing/mesh-projection";
 import type { ElementSolid } from "../drawing/solids";
@@ -91,7 +92,7 @@ export function partViewLinework(def: PartTypeDefinition, view: PartView, values
     for (const [a, b] of split.visible) visible.push({ a: { u: a.u, v: a.v }, b: { u: b.u, v: b.v } });
     for (const [a, b] of split.hidden) hidden.push({ a: { u: a.u, v: a.v }, b: { u: b.u, v: b.v } });
   }
-  const faces = [...projected.faces].sort((x, y) => x.meanNear - y.meanNear).map((f) => ({ poly: f.poly.map((q) => ({ u: q.u, v: q.v })), light: f.light }));
+  const faces = paintOrder(facesInSight(projected.faces), 1).painted.map(({ face, outline }) => ({ poly: outline.map((q) => ({ u: q.x, v: q.y })), light: face.light }));
   return { view, faces, visible, hidden, connectors, min: { u: minU, v: minV }, max: { u: maxU, v: maxV } };
 }
 

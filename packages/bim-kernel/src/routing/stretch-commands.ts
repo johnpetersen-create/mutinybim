@@ -60,6 +60,8 @@ export const stretchCommandSchemas = [
     fromMm: z.number().finite().min(0).optional(),
     toMm: z.number().finite().positive().optional(),
     size: runSizeSchema,
+    /** Pipe: change only the nominal size. Every piece keeps its own material and spec, whatever `size` names. */
+    keepMaterial: z.boolean().optional(),
     /** The transition to place where a neighbour keeps its size; absent: each system's default. */
     transition: z.object({ family: z.string().min(1).max(80), params: paramsSchema.optional() }).optional(),
     /**
@@ -396,8 +398,10 @@ function noWorseThanBefore(before: HostedSlidePlan, plan: HostedSlidePlan): bool
 
 function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "resize_stretch" }>): ExecuteResult {
   const ctx = newCtx(model, cmd.idPrefix);
-  const size = cmd.size;
-  if (size.shape === "oval" && size.width < size.height) refuse("invalid_value", "A flat oval is wider than it is tall; swap the width and height");
+  const asked = cmd.size;
+  /** What a piece or a fitting's port of size `had` becomes. */
+  const sizeFor = (had: RunSize): RunSize => (cmd.keepMaterial && asked.shape === "pipe" && had.shape === "pipe" ? { ...had, nominalMm: asked.nominalMm } : asked);
+  if (asked.shape === "oval" && asked.width < asked.height) refuse("invalid_value", "A flat oval is wider than it is tall; swap the width and height");
   const ids = [...new Set(cmd.segmentIds)];
   const removed: ElementId[] = [];
   const summary: string[] = [];
@@ -412,7 +416,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     const askedTo = cmd.toMm ?? total;
     if (askedTo <= askedFrom) refuse("invalid_value", `The stretch has to end after it starts (${lengthText(askedFrom, unitSystemOf(model))} to ${lengthText(askedTo, unitSystemOf(model))})`, [seg.id]);
     const tol = model.settings.connectorToleranceMm;
-    const snapped = clearOfTakeoffs(ctx, seg, askedFrom, askedTo, size, total, tol);
+    const snapped = clearOfTakeoffs(ctx, seg, askedFrom, askedTo, sizeFor(seg.size), total, tol);
     const { from, to } = snapped;
     summary.push(...snapped.notes);
     let stretch = seg;
@@ -425,7 +429,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   const stretch = new Set<ElementId>();
   for (const id of ids) {
     const seg = segment(ctx, id);
-    if (!sizeFitsDomain(size, seg.domain)) refuse("invalid_value", `${sizeLabel(size)} isn't a ${domainWord(seg.domain)} size; the ${runLabel(ctx.working, seg)} is ${domainWord(seg.domain)}`, [seg.id]);
+    if (!sizeFitsDomain(asked, seg.domain)) refuse("invalid_value", `${sizeLabel(asked)} isn't a ${domainWord(seg.domain)} size; the ${runLabel(ctx.working, seg)} is ${domainWord(seg.domain)}`, [seg.id]);
     stretch.add(seg.id);
   }
   const before = new Map<ElementId, RunSize>();
@@ -433,16 +437,19 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     const seg = segment(ctx, id);
     before.set(seg.id, seg.size);
   }
-  if ([...before.values()].every((s) => sameSize(s, size))) {
+  /** "3\" PVC", or "3\" PVC and 3\" cast iron" where the pieces keep different materials. */
+  const newSizes = [...new Set([...before.values()].map((s) => sizeLabel(sizeFor(s))))].join(" and ");
+  if ([...before.values()].every((s) => sameSize(s, sizeFor(s)))) {
     const first = [...stretch][0];
     const el = first ? ctx.working[first] : undefined;
-    refuse("invalid_value", stretch.size === 1 && el?.kind === "run_segment" ? `The ${runLabel(ctx.working, el)} is already ${sizeLabel(size)}` : `Every selected piece is already ${sizeLabel(size)}`, [...stretch]);
+    refuse("invalid_value", stretch.size === 1 && el?.kind === "run_segment" ? `The ${runLabel(ctx.working, el)} is already ${newSizes}` : `Every selected piece is already ${newSizes}`, [...stretch]);
   }
 
   // New size on every piece first, so fittings between two resized pieces see both sides changed.
   const authored: AuthoredWrite[] = [];
   for (const id of stretch) {
     const seg = segment(ctx, id);
+    const size = sizeFor(seg.size);
     if (sameSize(seg.size, size)) continue;
     put(ctx, { ...seg, size });
     authored.push({ elementId: seg.id, field: "size", value: size });
@@ -467,6 +474,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   for (const id of stretch) {
     for (const end of ["start", "end"] as const) {
       const seg = segment(ctx, id);
+      const size = sizeFor(seg.size);
       const link = seg.links[end];
       const old = before.get(seg.id) ?? seg.size;
       if (!link) continue;
@@ -505,7 +513,8 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         continue;
       }
       if (other.fittingType === "transition") {
-        const ports = other.ports.map((p) => (p.id === link.port ? { ...p, size } : p));
+        // Both sides at once when both are resized: a coupling between two materials never sees a size on one side only.
+        const ports = other.ports.map((p) => (p.id === link.port || inStretch(p.link?.elementId) ? { ...p, size: sizeFor(p.size) } : p));
         const [pa, pb] = ports;
         const bothSegments = pa?.link && pb?.link && ctx.working[pa.link.elementId]?.kind === "run_segment" && ctx.working[pb.link.elementId]?.kind === "run_segment";
         if (pa && pb && sameSize(pa.size, pb.size) && bothSegments && pa.link && pb.link) {
@@ -535,15 +544,15 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         // and update that transition's port rather than sandwiching a reducer between them.
         const outsidePorts = other.ports.filter((p) => p.link && p.link.elementId !== seg.id && !inStretch(p.link.elementId));
         if (outsidePorts.length === 0) {
-          put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size })) }));
+          put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size: sizeFor(p.size) })) }));
           continue;
         }
         if (outsidePorts.length === 1) {
           const op = outsidePorts[0]!;
           const far = op.link ? current(ctx, op.link.elementId) : null;
           if (far?.kind === "run_fitting" && far.fittingType === "transition" && op.link) {
-            put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size })) }));
-            const tPorts = far.ports.map((p) => (p.id === op.link!.port ? { ...p, size } : p));
+            put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size: sizeFor(p.size) })) }));
+            const tPorts = far.ports.map((p) => (p.id === op.link!.port || inStretch(p.link?.elementId) ? { ...p, size: sizeFor(p.size) } : p));
             const [ta, tb] = tPorts;
             if (ta && tb && sameSize(ta.size, tb.size) && ta.link && tb.link) {
               put(ctx, { ...far, ports: tPorts });
@@ -569,6 +578,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       }
     }
     const seg = segment(ctx, id);
+    const size = sizeFor(seg.size);
     if (seg.branches.length > 0) {
       for (const bid of seg.branches) {
         const b = current(ctx, bid);
@@ -603,6 +613,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   for (const host of hosts) {
     const fresh = ctx.working[host.id];
     if (fresh?.kind !== "run_segment" || fresh.domain !== "pipe") continue;
+    const size = sizeFor(fresh.size);
     const hostName = runLabel(ctx.working, fresh);
     // Refusals name the pipe as the person still sees it, at its old size.
     const was = model.elements[host.id];
@@ -672,7 +683,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
   }
 
   const resized = authored.filter((a) => a.field === "size").length;
-  summary.push(`${resized === 1 ? "One piece is" : `${resized} pieces are`} now ${sizeLabel(size)}`);
+  summary.push(`${resized === 1 ? "One piece is" : `${resized} pieces are`} now ${newSizes}`);
   if (added > 0) {
     const names = [...transitionFamilies].map((f) => fittingFamily(f)?.name.toLowerCase() ?? f);
     summary.push(`Added ${plural(added, "transition")}${names.length > 0 ? ` (${names.join(", ")})` : ""}`);

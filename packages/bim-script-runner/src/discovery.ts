@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm";
-import { DISCOVERY_LIMIT, KIT_ENTRIES, KIT_EXAMPLES, allKitRecipes, discoveryTopic, kitDeclarations, kitFunctionIndex, searchHits, searchReference } from "@permitzip/bim-script";
+import { DISCOVERY_LIMIT, KIT_ENTRIES, KIT_EXAMPLES, allKitRecipes, discoveryTopic, kitDeclarationBlocks, kitFunctionIndex, searchHits, searchReference } from "@permitzip/bim-script";
 
 function isList(value: unknown): value is unknown[] {
   return Array.isArray(value);
@@ -126,8 +126,21 @@ export function discover(source: string, offset: number): string {
     check(term);
     const needle = term.trim().toLowerCase();
     if (!needle) refuse("Supply a nonempty keyword, e.g. kit.lines('WallSpec'). For nearby lines use { grep: 'WallSpec', context: 3 } without discover.");
-    declarations ??= kitDeclarations().split("\n");
-    return declarations.filter(line => line.toLowerCase().includes(needle));
+    // Keep only hits. Splitting the whole kit retains every line and the
+    // backing string through every subsequent lookup in this request.
+    declarations ??= kitDeclarationBlocks();
+    const hits: string[] = [];
+    for (const block of declarations) {
+      let start = 0;
+      while (start < block.length) {
+        const end = block.indexOf("\n", start);
+        const line = block.slice(start, end < 0 ? block.length : end);
+        if (line.toLowerCase().includes(needle)) hits.push(line);
+        if (end < 0) break;
+        start = end + 1;
+      }
+    }
+    return hits;
   }
   const kit = {
     list(prefix = "", start = 0) {

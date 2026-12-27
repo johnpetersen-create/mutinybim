@@ -334,6 +334,24 @@ describe("importIfc: the box is the last resort", () => {
     expect(onlyBox(plan).part.mark).toBe("Layer");
   });
 
+  it.each<[string, (t: IfcText) => number]>([
+    ["AdvancedSweptSolid", (t) => {
+      const path = t.add("IFCPOLYLINE", `(#${t.pt(100, 50, 0)},#${t.pt(100, 50, 3000)})`);
+      return t.add("IFCSWEPTDISKSOLID", `#${path},50.,$,$,$`);
+    }],
+    ["Tessellation", (t) => faceSet(t, true, ".T.")],
+  ])("a Reference representation of %s on the whole keeps the earlier layer linked", (kind, make) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const layer = t.product("Level 1", "IFCBUILDINGELEMENTPART", "Core", [100, 50, 0], t.body([t.extrude(t.rect(40, 40), 3000)]), ".NOTDEFINED.");
+    const shape = t.body([make(t)], "Reference", kind);
+    const whole = t.product("Level 1", "IFCCOLUMN", "Post", [0, 0, 0], shape, ".COLUMN.");
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${whole},(#${layer})`);
+    const { records } = importIfc(t.text(), opts);
+    expect(ofKind(records, "part")).toHaveLength(0);
+    expect(ofKind(records, "part_type")).toHaveLength(0);
+  });
+
   it("a part its whole already draws isn't drawn again as a box", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);

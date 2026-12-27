@@ -28,6 +28,9 @@ export function scriptExportManifest(
         ...(r.centerAtOrigin === undefined ? {} : { center_at_origin: r.centerAtOrigin }),
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
+        // A point file names how many points it writes, never the list itself.
+        ...(r.points === undefined ? {} : { points: r.points.length }),
+        ...(r.columns === undefined ? {} : { columns: r.columns }),
       },
       ...(r.render ? { render: renderSettings(r.render) } : {}),
     })),
@@ -63,7 +66,7 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "sheets" ? `sheets in order: ${r.scope.sheetIds.join(", ")}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
+    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"), r.points && `${r.points.length} points`, r.columns?.replace("_", ", ")].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }

@@ -10,7 +10,6 @@ import {
   Line,
   LwPolyline,
   LwPolylineVertex,
-  TextEntity,
   UnitsType,
   XY,
   XYZ,
@@ -34,6 +33,7 @@ import {
   type ExportTargetOutput,
   type ExportUnit,
 } from "@permitzip/bim-kernel/formats";
+import { cadText } from "./cad-text";
 
 export type CadDwgVersion = "AC1015" | "AC1018" | "AC1024" | "AC1032";
 
@@ -350,13 +350,7 @@ function populateFromPrimitives(
       addEntity(doc, poly, layerAnno);
       lines += 1;
     } else if (prim.kind === "text" && prim.text.trim().length > 0) {
-      const at = mapPt(prim.at);
-      const txt = new TextEntity();
-      txt.value = prim.text;
-      txt.insertPoint = new XYZ(at.x, at.y, 0);
-      txt.height = Math.max(1e-3, prim.size * sizeScale);
-      if (prim.rotate) txt.rotation = (-prim.rotate * Math.PI) / 180;
-      addEntity(doc, txt, prim.tone === "halftone" || prim.tone === "screened" ? layerHalftone : layerAnno);
+      addEntity(doc, cadText(prim, mapPt, sizeScale), prim.tone === "halftone" || prim.tone === "screened" ? layerHalftone : layerAnno);
       texts += 1;
     }
   }

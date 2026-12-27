@@ -15,7 +15,8 @@ import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
 import type { RenderJobData } from "../src/render/worker";
-import { encodePng, readPngHeader, storedZip } from "../src/render/encode";
+import { storedZip } from "@permitzip/bim-kernel/stored-zip";
+import { encodePng, readPngHeader } from "../src/render/encode";
 import { buildTraceScene, toneMap, traceFrame, type TraceCamera, type TraceLighting, type TraceMesh } from "../src/render/path-tracer";
 import { decodePng, readZip } from "../testing/render-files";
 

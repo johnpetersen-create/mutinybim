@@ -161,7 +161,7 @@ export function approvalPlanEvidence(value: unknown): ApprovalPlanEvidence | und
 export type ApprovalStanding =
   | { readonly state: "current" }
   | { readonly state: "rebased"; readonly onto: number; readonly later: number }
-  | { readonly state: "conflict"; readonly onto: number; readonly ids: readonly string[] }
+  | { readonly state: "conflict"; readonly onto: number; readonly ids: readonly string[]; readonly names?: readonly string[] }
   | { readonly state: "stale" };
 
 /** Whether a standing still lets the person approve. */
@@ -169,18 +169,43 @@ export function standingAllowsApproval(standing: ApprovalStanding): boolean {
   return standing.state === "current" || standing.state === "rebased";
 }
 
+const NAMES_SHOWN = 3;
+const NAME_MAX = 60;
+
+/** What people call an element: its name and number ("Office 101"), else its mark or label, or its catalog entry's name; undefined when it only has an id. */
+function plainName(el: BimElement | undefined): string | undefined {
+  if (!el) return undefined;
+  for (const fields of [el, el.kind === "service_catalog" ? el.entry : {}] as readonly Readonly<Record<string, unknown>>[]) {
+    const read = (key: string) => typeof fields[key] === "string" ? fields[key].trim() : "";
+    const named = [read("name"), read("number")].filter(Boolean).join(" ") || read("mark") || read("label");
+    if (named) return named.slice(0, NAME_MAX);
+  }
+  return undefined;
+}
+
+/** "the same item (Office 101)", "the same 5 items (Office 101, W-12 and 3 more)", "the same 5 items". Never an id. */
+function sameItems(total: number, names: readonly string[]): string {
+  const items = total === 1 ? "the same item" : `the same ${total} items`;
+  if (names.length === 0) return items;
+  const more = total - names.length;
+  const listed = more > 0 ? `${names.join(", ")} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return `${items} (${listed})`;
+}
+
 /** What a person reads once a waiting plan can't be approved any more; undefined while it still can. */
 export function outdatedWords(standing: ApprovalStanding): string | undefined {
-  if (standingAllowsApproval(standing)) return undefined;
-  const why = standing.state === "conflict" ? "A later change to the model touched the same items" : "The model changed after this request was made";
-  return `${why}, so this request can't be approved any more. Nothing was saved. Your assistant must send a new preview.`;
+  if (standing.state === "current" || standing.state === "rebased") return undefined;
+  const why = standing.state === "conflict"
+    ? `Another change saved after this preview touched ${sameItems(standing.ids.length, standing.names ?? [])}`
+    : "The model changed after this preview";
+  return `${why}, so this request can't be approved any more. Nothing was saved from it. If you still need the change, ask your assistant for a new preview.`;
 }
 
 /** Compare a waiting plan with what landed since its base revision. `changesSince` reads only the changesets after that revision. */
 export async function approvalStanding(
   review: ApprovalPlanEvidence,
   modelId: string,
-  head: { readonly modelId: string; readonly revision: number } | null,
+  head: { readonly modelId: string; readonly revision: number; readonly elements?: ModelState["elements"] } | null,
   changesSince: (revision: number) => Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>,
 ): Promise<ApprovalStanding> {
   if (!head || head.modelId !== modelId || head.revision < review.baseRevision) return { state: "stale" };
@@ -196,5 +221,6 @@ export async function approvalStanding(
     for (const el of cs.elements) if (touched.has(el.id)) hit.add(el.id);
     for (const id of cs.removedIds ?? []) if (touched.has(id)) hit.add(id);
   }
-  return hit.size > 0 ? { state: "conflict", onto: head.revision, ids: [...hit] } : { state: "rebased", onto: head.revision, later: later.length };
+  const names = [...hit].flatMap((id) => plainName(head.elements?.[id]) ?? []).slice(0, NAMES_SHOWN);
+  return hit.size > 0 ? { state: "conflict", onto: head.revision, ids: [...hit], ...(names.length > 0 ? { names } : {}) } : { state: "rebased", onto: head.revision, later: later.length };
 }

@@ -5,7 +5,7 @@ import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
 import type { HostFromShape } from "./host-from-shape";
 import { KERNEL_IMPORT_RULES } from "./rules";
-import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult } from "./types";
+import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult, ImportSource } from "./types";
 
 /**
  * How a class's instances come in from a linked model (contract 1.7.0,
@@ -154,6 +154,10 @@ export interface ImportRuleDef {
   readonly forKinds?: readonly string[];
   /** Lower runs first (hosts before what they host). Absent: 10. */
   readonly order?: number;
+  /** Optional IFC entity names this rule may convert as a fallback when a primary rule declines (e.g. sloped/mesh bridge beams). */
+  readonly fallbackForEntities?: readonly string[];
+  /** Gate determining whether this fallback rule applies for a declined product in the given source. */
+  canFallback?(product: ImportProduct, reason: string, source: ImportSource): boolean;
   convert(product: ImportProduct, ctx: ImportRuleContext): ImportRuleResult;
   /**
    * Set on a rule that converts a group of the file: the records the group becomes, or why it wasn't brought in

@@ -4,7 +4,7 @@ import { to, type Quantity } from "@permitzip/bim-units";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
-import { STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
+import { beamDepthMm, STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { SLAB_TYPE_FIELDS } from "./slab-types";
 import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
@@ -202,13 +202,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       "depth",
       "Depth",
       ["struct.beam"],
-      (el, els) => {
-        if (el.kind !== "beam") return null;
-        if (memberSectionOutline(el)) return el.depthMm ?? null;
-        const sec = memberSectionOf(els, el);
-        if (sec) return to(sec.depth, "mm");
-        return el.classId === "struct.beam_steel" ? null : beamSizeComponents(els, el).depthMm ?? null;
-      },
+      (el, els) => (el.kind === "beam" ? beamDepthMm(els, el) : null),
       locked("Its section or its own stated size sets the depth. Change it in the model."),
       READS_TYPE,
     ),
@@ -263,6 +257,16 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
         if (b?.maxDeflection === undefined) return null;
         return deflectionRatio(b.span, b.maxDeflection);
       },
+    },
+    {
+      path: "deflection_input_status",
+      label: "Deflection input status",
+      classes: ["struct.beam"],
+      valueType: "text",
+      writer: locked("Computed by the gravity load path from the inputs it could read."),
+      group: "Loads",
+      deps: READS_FRAME,
+      read: (el, ctx) => loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id)?.deflectionInputStatus ?? "Unavailable",
     },
     {
       path: "max_live_deflection",

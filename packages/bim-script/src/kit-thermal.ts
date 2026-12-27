@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   SPACE_ROLE_KEY,
   spaceRoleOf,
@@ -9,7 +10,6 @@ import {
   asElementId,
   elementsOfKind,
   organizationOf,
-  siteOf,
   type AnalysisPart,
   type AnalysisResultStatus,
   type AnalysisValue,
@@ -29,17 +29,20 @@ import {
   SPACE_GAIN_PARAM,
   SPACE_THERMAL_PARAM,
   UNIT_AIR_ANALYSIS,
+  unitOperatingModel,
+  STAGED_UNIT_CHART_ID,
+  RunInputRefusal,
   UNIT_VENTILATION_CHART_ID,
-  VentilationControlRefusal,
   buildApplyScenarioCommands,
   compareScenarios,
   compileModelToEpJson,
-  findBuiltInWeatherStation,
+  resolveAnnualStarterWeather,
   iecc2021EnvelopeLimits,
   ashrae901LimitSet,
   ashrae901LimitsForClimateZone,
   resolveRoomGainInputs,
   resolveSiteClimate,
+  savedStagedRun,
   savedVentilation,
   synthesizeClimateZoneEpw,
   validateEpJsonDocument,
@@ -70,26 +73,55 @@ import {
   type ScenarioEvaluationEntry,
   type ThermalLoadBasis,
   type ThermalMassMode,
+  type CompiledRoomCapacitance,
+  type CompiledStagedUnits,
   type CompiledVentilation,
+  type RoomCapacitanceRunOptions,
+  type SavedStagedRun,
   type SavedVentilation,
+  type StagedUnitChartShows,
+  type StagedUnitRunOptions,
+  type UnitOperatingModel,
   type VentilationChartShows,
   type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measureIn, qty, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { units } from "./define";
 import { building, type PlanPoint } from "./kit-building";
 import { documents } from "./kit-documents";
 import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
-import { onCompleteWorking, onWorking, onWorkingIfAny } from "./working";
+import { onCompleteWorking, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 export type {
+  CompiledRoomCapacitance,
+  CompiledStagedRoom,
+  CompiledStagedUnit,
+  CompiledStagedUnits,
   CompiledUnitVentilation,
   CompiledVentilation,
   ContaminantRunInput,
+  RoomCapacitanceMultiples,
+  RoomCapacitanceRunOptions,
+  RoomCapacitanceValue,
   RoomContaminantInput,
+  SavedStagedDay,
+  SavedStagedRun,
   SavedVentilation,
   SavedVentilationDay,
+  StagedControlUsed,
+  StagedUnitChartShows,
+  StagedUnitRunOptions,
+  UnitControlId,
+  UnitControlValue,
+  UnitModeCapacity,
+  UnitModeKind,
+  UnitOperatingConflict,
+  UnitOperatingGap,
+  UnitOperatingMode,
+  UnitOperatingModel,
+  UnitValue,
+  UnitValueSource,
   UnitVentilationControlInput,
   VentilationChartShows,
   VentilationControl,
@@ -178,6 +210,19 @@ export interface CompileEpJsonSpec {
    * (`PartBuilder.ventilationControl`) or its sequence of operation, unless `units` gives a trial for this run.
    */
   readonly ventilation?: VentilationRunOptions;
+  /**
+   * Units to run the way their controls do, by mark or id, with `hvacMode: "auto"`: whole compressor stages in one-minute
+   * steps, at each stage's airflow, from `unitOperatingModel` and the published tables. A unit with a control setting
+   * missing is refused, and the message names it. Design-day runs only.
+   */
+  readonly stagedUnits?: StagedUnitRunOptions;
+  /**
+   * How much heat and moisture a room holds at once, as multiples of what its air alone holds, for every room and by room
+   * in `rooms`. Furniture, books and finishes store both. An ordinary run uses bare air unless this is given. A run with
+   * `stagedUnits` assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and says so: state your
+   * own with its `source`, and compare two values, because compressor starts depend on it.
+   */
+  readonly roomCapacitance?: RoomCapacitanceRunOptions;
   /** Include the full epJSON document object in the result (default `true`; pass `false` for compact `ctx.report` payloads). */
   readonly includeEpJson?: boolean;
   /** Maximum number of `surfaceThermalAssemblies` entries returned (default `50`, max `500`). */
@@ -237,6 +282,10 @@ export interface CompileEpJsonSummary {
   readonly hvacTopology?: HvacTopologySummary;
   /** Each unit's outdoor airflow control as compiled, and where it was read, when `ventilation` asked for it. */
   readonly ventilation?: CompiledVentilation;
+  /** Each unit run in whole stages: the settings used, the optional ones nobody states (`gaps`), and what the simulation leaves out (`limits`). */
+  readonly stagedUnits?: CompiledStagedUnits;
+  /** What each room holds against bare air, and where each number is from (`stated`, `assumed`, or `air_alone`). Absent: an ordinary run that states none, so bare air. */
+  readonly roomCapacitance?: CompiledRoomCapacitance;
   readonly annualRunPeriod?: EpJsonCompileResult["annualRunPeriod"];
   /** The site's climate zone and where it came from; `warning` is set unless it was authored. */
   readonly climate: ResolvedSiteClimate;
@@ -355,6 +404,20 @@ export interface RunEnergyPlusSpec {
    * (`summary.ventilation`). With `writeback`, `ventilationResult` reads them from the model. Design-day runs only.
    */
   readonly ventilation?: VentilationRunOptions;
+  /**
+   * Units to run the way their controls do, by mark or id, with `hvacMode: "auto"`: whole compressor stages, minimum run and
+   * off times, free cooling first, and subcooling or hot gas reheat called by the room's humidity. `summary.stagedUnits` has
+   * the hours in each mode, starts per hour, room temperatures and humidity, unmet hours, outdoor air against the need, and
+   * the hours a table was held at its edge. With `writeback`, `stagedRunResult` reads them from the model. Design-day runs only.
+   */
+  readonly stagedUnits?: StagedUnitRunOptions;
+  /**
+   * How much heat and moisture a room holds at once, as multiples of what its air alone holds, for every room and by room
+   * in `rooms`. Furniture, books and finishes store both. An ordinary run uses bare air unless this is given. A run with
+   * `stagedUnits` assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and says so: state your
+   * own with its `source`, and compare two values, because compressor starts depend on it.
+   */
+  readonly roomCapacitance?: RoomCapacitanceRunOptions;
   /** Worker request timeout in milliseconds. */
   readonly timeoutMs?: number;
   /**
@@ -376,12 +439,25 @@ export interface VentilationChartSpec {
   readonly title?: string;
 }
 
-/** The model compiled, with missing CO2 or ventilation inputs refused in the kit's own words. */
+/** What `placeStagedRunChart` draws. */
+const STAGED_CHART_OPTIONS = knownOptionKeys<StagedRunChartSpec>({ unit: true, show: true, designDay: true, id: true, title: true });
+
+export interface StagedRunChartSpec {
+  readonly unit: string | { readonly id: string };
+  /** `modes`: the minutes of each hour in each mode. `temperature` or `humidity`: its control room's. */
+  readonly show: StagedUnitChartShows;
+  /** A design day from `stagedRunResult`. Absent: the one with the most compressor hours. */
+  readonly designDay?: string;
+  readonly id?: string;
+  readonly title?: string;
+}
+
+/** The model compiled, with missing or unusable run inputs refused in the kit's own words. */
 function compileOrRefuse(where: string, model: ModelState, options: EpJsonCompileOptions): EpJsonCompileResult {
   try {
     return compileModelToEpJson(model, options);
   } catch (error) {
-    if (error instanceof VentilationControlRefusal) throw new ScriptRunError(`${where}: ${error.message}`);
+    if (error instanceof RunInputRefusal) throw new ScriptRunError(`${where}: ${error.message}`);
     throw error;
   }
 }
@@ -509,38 +585,21 @@ function validateOptionalMonthDay(value: number | undefined, name: string, min: 
 interface ResolvedAnnualCompile {
   readonly options: AnnualRunPeriodOptions;
   readonly weather: { readonly ref: string; readonly climateZone: string; readonly chosenBy: "weatherRef" | "site" };
-  readonly warning?: string;
+  readonly warning: string;
 }
 
 function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpec["annual"]): ResolvedAnnualCompile | undefined {
   if (!annual) return undefined;
   const spec: CompileEpJsonAnnualSpec = annual === true ? {} : annual;
-  const site = siteOf(model);
-  let warning: string | undefined;
-
-  let station = spec.weatherRef !== undefined ? findBuiltInWeatherStation(spec.weatherRef) : null;
-  if (spec.weatherRef !== undefined && !station) {
-    throw new ScriptRunError(
-      `thermal.compileEpJson: unknown built-in weather station or climate zone "${spec.weatherRef}". Call thermal.listWeatherStations() for available starter stations.`,
-    );
+  const explicit = spec.weatherRef !== undefined;
+  const selection = resolveAnnualStarterWeather(model, spec.weatherRef !== undefined ? { key: "annual.weatherRef", ref: spec.weatherRef } : undefined);
+  if (!selection) {
+    throw new ScriptRunError(explicit
+      ? `thermal.compileEpJson: unknown built-in weather station or climate zone "${spec.weatherRef}". Call thermal.listWeatherStations() for available starter stations.`
+      : "thermal.compileEpJson: failed to resolve a built-in starter weather station.");
   }
-  const chosenBy: "weatherRef" | "site" = station ? "weatherRef" : "site";
-  if (!station) {
-    // The site's own zone, its pinned station, or the nearest reference station; never a silent 4A.
-    const climate = resolveSiteClimate(model);
-    station =
-      (climate.stationRef ? findBuiltInWeatherStation(climate.stationRef) : null) ??
-      (site.climate?.weatherAssetRef ? findBuiltInWeatherStation(site.climate.weatherAssetRef) : null) ??
-      findBuiltInWeatherStation(climate.climateZone);
-    if (climate.warning) warning = `Annual weather: ${station?.ref ?? "none"}. ${climate.warning}`;
-    if (station && station.climateZone !== climate.climateZone) {
-      warning = `${warning ? `${warning} ` : ""}No built-in station for climate zone ${climate.climateZone}; the annual run uses ${station.ref} (zone ${station.climateZone}). Pass annual.weatherRef or attach a weather file.`;
-    }
-  }
-  if (!station) {
-    throw new ScriptRunError("thermal.compileEpJson: failed to resolve a built-in starter weather station.");
-  }
-
+  const { station, warning } = selection;
+  const chosenBy = explicit ? "weatherRef" : "site";
   const weather = synthesizeClimateZoneEpw(station);
   const beginMonth = validateOptionalMonthDay(spec.beginMonth, "beginMonth", 1, 12);
   const beginDay = validateOptionalMonthDay(spec.beginDay, "beginDay", 1, 31);
@@ -556,7 +615,7 @@ function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpe
       ...(endDay !== undefined ? { endDay } : {}),
     },
     weather: { ref: station.ref, climateZone: station.climateZone, chosenBy },
-    ...(warning ? { warning } : {}),
+    warning,
   };
 }
 
@@ -669,6 +728,8 @@ export const thermal = {
         ...(annualOpts !== undefined ? { annual: annualOpts } : {}),
         ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
         ...(opts.ventilation !== undefined ? { ventilation: opts.ventilation } : {}),
+        ...(opts.stagedUnits !== undefined ? { stagedUnits: opts.stagedUnits } : {}),
+        ...(opts.roomCapacitance !== undefined ? { roomCapacitance: opts.roomCapacitance } : {}),
       };
       const compiled = compileOrRefuse("thermal.compileEpJson", model, compileOpts);
       const validation = validateEpJsonDocument(compiled.epJson);
@@ -706,15 +767,30 @@ export const thermal = {
         assemblyCount += 1;
       }
 
-      const allWarnings = [
-        ...(annualResolved?.warning ? [annualResolved.warning] : []),
+      // Validation only sees the exported objects. A missing window can leave a valid opaque wall.
+      const slice = sliceOf(ctx);
+      const coverage = slice?.areaOnly
+        ? "This epJSON covers a partial model limited to one level or zone. Open the whole model to check building totals."
+        : slice && !slice.complete
+          ? "This epJSON may cover only a partial model. Check for missing openings or equipment. Set reads: { all: true } to check the whole model."
+          : undefined;
+      // Neither a limited model nor synthesized weather can be hidden by
+      // truncation. Share the last slot when the caller requests a short list.
+      const priority = [
+        ...(coverage ? [coverage] : []),
+        ...(annualResolved ? [annualResolved.warning] : []),
+      ];
+      const warnings = [
+        ...priority,
         ...compiled.warnings,
         ...validation.warnings.map((w) => `${w.path}: ${w.message}`),
       ];
-      const warnings =
-        allWarnings.length <= maxWarnings
-          ? allWarnings
-          : [...allWarnings.slice(0, maxWarnings - 1), `${allWarnings.length - (maxWarnings - 1)} additional warning(s) omitted.`];
+      if (warnings.length > maxWarnings) {
+        const last = priority.slice(maxWarnings - 1);
+        const omitted = warnings.length - (maxWarnings - 1) - last.length;
+        if (omitted > 0) last.push(`${omitted} additional warning(s) omitted.`);
+        warnings.splice(maxWarnings - 1, warnings.length, last.join(" "));
+      }
 
       const summary: CompileEpJsonSummary = {
         version: opts.version?.trim() || EPJSON_VERSION,
@@ -733,6 +809,8 @@ export const thermal = {
         splitRooms: compiled.splitRooms.slice(0, MAX_REPORTED_SPLIT_ROOMS),
         ...(compiled.hvacTopology !== undefined ? { hvacTopology: compiled.hvacTopology } : {}),
         ...(compiled.ventilation !== undefined ? { ventilation: compiled.ventilation } : {}),
+        ...(compiled.stagedUnits !== undefined ? { stagedUnits: compiled.stagedUnits } : {}),
+        ...(compiled.roomCapacitance !== undefined ? { roomCapacitance: compiled.roomCapacitance } : {}),
         ...(compiled.annualRunPeriod !== undefined ? { annualRunPeriod: compiled.annualRunPeriod } : {}),
         climate: compiled.climate,
         defaultDesignDays: compiled.defaultDesignDays,
@@ -850,6 +928,8 @@ export const thermal = {
       ...(opts.supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC: opts.supplyAirHeatingDeltaTC } : {}),
       ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
       ...(opts.ventilation !== undefined ? { ventilation: opts.ventilation } : {}),
+      ...(opts.stagedUnits !== undefined ? { stagedUnits: opts.stagedUnits } : {}),
+      ...(opts.roomCapacitance !== undefined ? { roomCapacitance: opts.roomCapacitance } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: Math.round(opts.timeoutMs) } : {}),
     };
 
@@ -865,6 +945,28 @@ export const thermal = {
     };
     ctx.analyze(req);
     return req;
+  },
+
+  /**
+   * How a packaged unit runs: each mode with its supply airflow, outdoor
+   * airflow and capacity, and the settings that move it between them, each
+   * with where it came from (`unit`, `sequence`, `run` or `assumed`). A value
+   * nobody states is null and listed in `gaps` with how to set it. `conflicts`
+   * lists settings the unit's data and its sequence of operation disagree on;
+   * the unit's data is used. `compileEpJson` and `runEnergyPlus` read the same
+   * model, and add the heating a unit gets only through its connections, such
+   * as an outdoor unit or hot water piping. Read all elements (`reads: { all: true }`).
+   */
+  unitOperatingModel(ctx: ScriptContext, unit: string | { readonly id: string }, run: { readonly indoorRelativeHumidity?: number } = {}): UnitOperatingModel {
+    const what = "thermal.unitOperatingModel";
+    const { indoorRelativeHumidity: rh } = run;
+    if (rh !== undefined && !(Number.isFinite(rh) && rh > 0 && rh < 1)) throw new ScriptRunError(`${what}: indoorRelativeHumidity is a fraction between 0 and 1, such as 0.55.`);
+    return onCompleteWorking(ctx, what, (model): UnitOperatingModel => {
+      const id = (typeof unit === "string" ? unit : unit.id).trim();
+      const found = unitOperatingModel(model.elements, id, rh === undefined ? {} : { indoorRelativeHumidity: qty("ratio", rh, "1") });
+      if (!found) throw new ScriptRunError(`${what}: there is no placed unit ${id} in the model.`);
+      return found;
+    });
   },
 
   /**
@@ -898,6 +1000,28 @@ export const thermal = {
   /** Places a live chart of a unit's saved CO2 or outdoor airflow over a design day. It says so when the model changed after the run. */
   placeVentilationChart(ctx: ScriptContext, sheet: string, box: { readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure }, spec: VentilationChartSpec): string {
     return documents.placeChart(ctx, sheet, UNIT_VENTILATION_CHART_ID, box, {
+      ...(spec.id !== undefined ? { id: spec.id } : {}),
+      ...(spec.title !== undefined ? { title: spec.title } : {}),
+      params: { unit: typeof spec.unit === "string" ? spec.unit : spec.unit.id, show: spec.show, ...(spec.designDay !== undefined ? { designDay: spec.designDay } : {}) },
+    });
+  },
+
+  /**
+   * The saved result of a staged EnergyPlus run of a unit, by design day and
+   * hour. `runEnergyPlus({ stagedUnits, writeback: true })` saves it.
+   */
+  stagedRunResult(ctx: ScriptContext, unit: string | { readonly id: string }): SavedStagedRun {
+    return onCompleteWorking(ctx, "thermal.stagedRunResult", (model): SavedStagedRun => {
+      const id = asElementId((typeof unit === "string" ? unit : unit.id).trim());
+      if (model.elements[id]?.kind !== "part") throw new ScriptRunError(`thermal.stagedRunResult: ${id} isn't a placed unit in the model.`);
+      return savedStagedRun(model, id);
+    });
+  },
+
+  /** Places a live chart of a unit's saved staged run over a design day. It says so when the model changed after the run. */
+  placeStagedRunChart(ctx: ScriptContext, sheet: string, box: { readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure }, spec: StagedRunChartSpec): string {
+    if (spec) assertKnownOptions(spec, STAGED_CHART_OPTIONS, "thermal.placeStagedRunChart");
+    return documents.placeChart(ctx, sheet, STAGED_UNIT_CHART_ID, box, {
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       ...(spec.title !== undefined ? { title: spec.title } : {}),
       params: { unit: typeof spec.unit === "string" ? spec.unit : spec.unit.id, show: spec.show, ...(spec.designDay !== undefined ? { designDay: spec.designDay } : {}) },

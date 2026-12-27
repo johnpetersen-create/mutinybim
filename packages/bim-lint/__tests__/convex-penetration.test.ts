@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { boxConvex, p3, penetration } from "../src/geometry/convex";
+import { boxConvex, loftConvex, measurePair, p3, penetration, type Convex } from "../src/geometry/convex";
 
 test("a thin plate projecting into a partition must move to the nearest separating face", () => {
   const wall = boxConvex({ min: p3(0, 0, 0), max: p3(3000, 100, 3000) });
@@ -44,4 +44,35 @@ test.each([1, -1])("a nearly parallel edge still supplies a separating axis (%i)
   const b = { points: [p3(0, 0, 3), p3(sign, tilt, 3)], normals: [], edges: [p3(sign, tilt, 0)] };
   expect(penetration(a, b)).toBeCloseTo(-3, 12);
   expect(penetration(b, a)).toBeCloseTo(-3, 12);
+});
+
+describe("two bodies in many pieces", () => {
+  /** Barrels leaning a little differently, so no two share a face or an edge direction. */
+  const barrels = (x: number, turn: number): Convex[] => Array.from({ length: 6 }, (_, k) => {
+    const ring = (z: number, lean: number) => Array.from({ length: 24 }, (_, i) => {
+      const a = turn + (i * Math.PI) / 12;
+      return p3(x + lean + 40 * Math.cos(a), 45 * k + 40 * Math.sin(a), z);
+    });
+    return loftConvex(ring(0, 0), ring(300, 5 + k));
+  });
+
+  it.each(["intersection", "separation"] as const)("answers with the deepest overlap of any two, in %s", (mode) => {
+    const [a, b] = [barrels(0, 0), barrels(31, 0.05)];
+    const deepest = Math.max(...a.flatMap((p) => b.map((q) => penetration(p, q, mode))));
+    expect(deepest).toBeGreaterThan(10);
+    expect(measurePair(a, b, 100, mode)).toEqual({ kind: "overlap", depthMm: deepest });
+    expect(measurePair([...a].reverse(), b, 100, mode)).toEqual({ kind: "overlap", depthMm: deepest });
+  });
+
+  it("leaves a pair as soon as it can't be the deepest", () => {
+    const [a, b] = [barrels(0, 0), barrels(31, 0.05)];
+    const lengths = jest.spyOn(Math, "hypot");
+    const calls = (work: () => unknown) => { lengths.mockClear(); work(); return lengths.mock.calls.length; };
+    try {
+      const every = calls(() => a.forEach((p) => b.forEach((q) => penetration(p, q))));
+      expect(calls(() => measurePair(a, b, 100))).toBeLessThan(every / 3);
+    } finally {
+      lengths.mockRestore();
+    }
+  });
 });

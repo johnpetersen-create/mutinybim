@@ -1,8 +1,9 @@
 import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, hostedIds, hostIdOf, hostVoidRow, isCeiling, isOpenToStructure, linksOf, modelLevels, normalizeLevelName, recordsOfKinds, spaceLabel, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
-import { convexHull2, elementName, elementShape, hasFlatSides, levelElevation, placedFloor, type BodyRole } from "./shapes";
+import { convexHull2, elementName, elementShape, hasFlatSides, isSweptElbow, levelElevation, placedFloor, type BodyRole } from "./shapes";
 import { UniformGrid } from "./spatial/grid";
+import { finish, type Steps } from "./turns";
 import type { LinkedElement, LinkedKind, LinkedModelIndex, LinkedRef } from "./types";
 
 /**
@@ -225,6 +226,8 @@ export class IndexState {
   private elementKindOf = new Uint16Array(1024);
   private readonly kindNames: string[] = [""];
   private readonly kindCodes = new Map<string, number>();
+  /** Elements whose body couldn't be read, and why. They hold no slot, so no pair check can speak for them. */
+  readonly unread = new Map<string, unknown>();
   private readonly slotOf = new Map<string, number>();
   private readonly free: number[] = [];
   private linkedModels: readonly LinkedModelIndex[] = [];
@@ -524,12 +527,11 @@ export class IndexState {
 
   /** Index every element of the model. */
   buildAll(): void {
-    const steps = this.buildSteps();
-    while (!steps.next().done);
+    finish(this.buildSteps());
   }
 
-  /** `buildAll` in small steps, for a caller that must let other work in between. Nothing may read the index before the last one. */
-  *buildSteps(): Generator<void, void> {
+  /** `buildAll`, then the linked models, in small steps. Nothing may read the index before the last one. */
+  *buildSteps(linked: readonly LinkedModelIndex[] = []): Steps<void> {
     this.beginBulk();
     try {
       this.levelElevations = this.elevationsIn(this.elements);
@@ -539,6 +541,10 @@ export class IndexState {
         this.indexEndAttachments(el, true);
         this.put(el);
       }
+      if (linked.length > 0) {
+        yield;
+        this.setLinked(linked);
+      }
     } finally {
       this.endBulk();
     }
@@ -546,13 +552,19 @@ export class IndexState {
 
   /** Include both directions in edit scope and cache invalidation. Wall
    * openings depend on their host. A faceted roof's solid depends on each
-   * hosted cut, including the old host when a hatch moves or is deleted. */
-  withHostedOpenings(ids: readonly string[], prev: Elements, next: Elements): readonly string[] {
+   * hosted cut, including the old host when a hatch moves or is deleted.
+   * A bend radius change moves both tangent points without editing the runs. */
+  withBodyDependents(ids: readonly string[], prev: Elements, next: Elements): readonly string[] {
     let out: Set<string> | undefined;
     for (const data of [prev, next]) {
       for (const id of ids) {
         const el = data[id];
         if (!el) continue;
+        if (el.kind === "run_fitting" && isSweptElbow(el)) {
+          for (const leg of joinedRunIds(el)) {
+            if (data[leg]?.kind === "run_segment") (out ??= new Set(ids)).add(leg);
+          }
+        }
         if (el.kind === "wall") {
           for (const child of hostedIds(data, id)) {
             if (data[child]?.kind === "opening") (out ??= new Set(ids)).add(child);
@@ -564,13 +576,20 @@ export class IndexState {
         if (host && surfaceFaceRow(host.kind)?.role === "roof") (out ??= new Set(ids)).add(hostId);
       }
     }
+    // A bend whose section turns with the riser on it moves its tangent points too.
+    for (const id of this.turnDependents(prev, next, out ? [...out] : ids)) {
+      const el = next[id];
+      if (el?.kind !== "run_fitting" || !isSweptElbow(el)) continue;
+      (out ??= new Set(ids)).add(id);
+      for (const leg of joinedRunIds(el)) if (next[leg]?.kind === "run_segment") out.add(leg);
+    }
     return out ? [...out] : ids;
   }
 
   /** The model moved to `next` with only `changedIds` changed or removed. */
   apply(next: Elements, changedIds: Iterable<string>): void {
     const prev = this.elements;
-    const ids = this.withHostedOpenings([...changedIds], prev, next);
+    const ids = this.withBodyDependents([...changedIds], prev, next);
     const kindChanged = (kind: BimElement["kind"]) => ids.some((id) => prev[id]?.kind === kind || next[id]?.kind === kind);
     this.elements = next;
     if (kindChanged("level")) {
@@ -730,7 +749,8 @@ export class IndexState {
     else this.ceilings.delete(id);
     if (isCeiling(el) && !isOpenToStructure(el)) this.ceilingPanels.add(id);
     else this.ceilingPanels.delete(id);
-    const shape = elementShape(this.elements, el, (n) => this.elevationOfLevel(n));
+    this.unread.delete(id);
+    const shape = elementShape(this.elements, el, (n) => this.elevationOfLevel(n), (err) => this.unread.set(id, err));
     if (!shape) {
       this.dropBody(id);
       return;
@@ -753,6 +773,7 @@ export class IndexState {
 
   private drop(id: string): void {
     this.dropReach(id);
+    this.unread.delete(id);
     this.dropBody(id);
     this.dropSurface(id);
     this.ceilings.delete(id);

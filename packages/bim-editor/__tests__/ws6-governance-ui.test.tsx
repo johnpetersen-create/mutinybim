@@ -309,7 +309,7 @@ describe('WS-6 Governance UI', () => {
     expect(screen.getByTestId('storybook-superseded-by-det-gas-v1')).toHaveTextContent('det-gas-v2')
     expect(screen.getByTestId('storybook-public-note-det-gas-v2')).toHaveTextContent('Public')
     expect(screen.getByTestId('storybook-public-note-det-gas-v2')).toHaveTextContent('IFGC 402.4')
-    expect(screen.getByTestId('storybook-private-note-det-gas-v2')).toHaveTextContent('Private (internal)')
+    expect(screen.getByTestId('storybook-private-note-det-gas-v2')).toHaveTextContent('Private (Project team)')
     expect(screen.getByTestId('storybook-private-note-det-gas-v2')).toHaveTextContent('25 psig street main')
 
     // Target element link triggers selection

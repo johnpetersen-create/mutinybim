@@ -1,7 +1,7 @@
 import { elementViewCategory } from "../categories/element";
 import { ceilingForm, storedCeilingThicknessMm } from "../ceilings/read";
 import type { Ceiling } from "../ceilings/types";
-import type { SectionCut } from "../documents";
+import { seenCut, type CutLine } from "../section-cut";
 import { add, perp, scale, segmentSpansInOutline, sub, tiltedZ, unit } from "../geometry";
 import { modelLevels } from "../levels";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
@@ -23,7 +23,7 @@ function isFinishPlane(el: Ceiling): boolean {
 }
 
 /** Where a section crosses the inside of a finish with no thickness: its lines, in the cut's distance/elevation frame. None once its room is gone or on another level. */
-function finishCuts(model: ModelState, view: ViewElement, el: Ceiling, cut: SectionCut): { a: Vec2; b: Vec2 }[] {
+function finishCuts(model: ModelState, view: ViewElement, el: Ceiling, cut: CutLine): { a: Vec2; b: Vec2 }[] {
   const level = model.elements[el.levelId];
   const host = el.spaceId ? model.elements[el.spaceId] : undefined;
   if (view.viewType !== "section" || level?.kind !== "level" || host?.kind !== "space" || host.levelId !== el.levelId) return [];
@@ -49,8 +49,9 @@ export interface CeilingInSection {
  * storey; with neither, it has none.
  */
 export function ceilingInSection(model: ModelState, view: ViewElement, el: Ceiling, floorMm: number): CeilingInSection {
-  const cut = view.props?.section;
-  if (!cut) return { lines: [], bodies: [] };
+  const stored = view.props?.section;
+  if (!stored) return { lines: [], bodies: [] };
+  const cut = seenCut(stored);
   const projector = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
   // Wholly in front of the cut or past the view depth: skipped before its body is built (a skirt stands half its thickness outside the outline).
   const nears = el.outline.map((q) => projector.project({ ...q, z: 0 }).near);
@@ -79,7 +80,8 @@ function soffitSkirt(model: ModelState, el: Ceiling, body: LayerBody): LayerBody
 }
 
 /** Section fills of the floor and its thickened edges, in the cut's distance/elevation frame. */
-export function slabSectionCuts(el: Extract<BimElement, { kind: "slab" }>, cut: SectionCut, slabFloor: number): Vec2[][] {
+export function slabSectionCuts(el: Extract<BimElement, { kind: "slab" }>, stored: CutLine, slabFloor: number): Vec2[][] {
+  const cut = seenCut(stored);
   const axis = unit(sub(cut.end, cut.start));
   const polygons: Vec2[][] = [];
   // A sloped floor (a ramp) cuts as a sloped band: its top is read from the one plane at each end of the cut.

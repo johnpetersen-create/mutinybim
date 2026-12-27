@@ -50,8 +50,10 @@ const backTo = (p: LyingExtrusion) => (a: number, b: number, t: number): Vec3 =>
 /** Its box: what readers drew before, and the fallback. Turned by a `frame`, the box around it in the part's axes. */
 export function lyingBox(p: LyingExtrusion): Extract<ResolvedPrimitive, { kind: "box" }> {
   const corners = lyingCorners(p);
-  const min: Vec3 = [0, 1, 2].map((i) => Math.min(...corners.map((q) => q[i]!))) as unknown as Vec3;
-  const max: Vec3 = [0, 1, 2].map((i) => Math.max(...corners.map((q) => q[i]!))) as unknown as Vec3;
+  const low = (i: 0 | 1 | 2) => Math.min(...corners.map((q) => q[i]));
+  const high = (i: 0 | 1 | 2) => Math.max(...corners.map((q) => q[i]));
+  const min: Vec3 = [low(0), low(1), low(2)];
+  const max: Vec3 = [high(0), high(1), high(2)];
   return {
     kind: "box",
     center: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2],

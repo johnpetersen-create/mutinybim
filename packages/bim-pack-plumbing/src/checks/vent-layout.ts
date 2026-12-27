@@ -1919,7 +1919,7 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
   for (let i = 0; i < findings.length; i++) findings[i] = { ...(findings[i] as VentLayoutFinding), message: keepClause((findings[i] as VentLayoutFinding).message) };
   for (const f of findings) {
     let bySystem = byRule.get(f.rule);
-    if (!bySystem) byRule.set(f.rule, (bySystem = new Map()));
+    if (!bySystem) byRule.set(f.rule, (bySystem = new Map<string, VentLayoutFinding[]>()));
     const key = f.systemId ?? "";
     const list = bySystem.get(key);
     if (list) list.push(f);

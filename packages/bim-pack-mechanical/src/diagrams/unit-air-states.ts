@@ -78,7 +78,7 @@ export function unitAirStates(elements: Readonly<Record<string, BimElement>>, pa
     if (!dry.holdsBoth && dry.roomDrift) notes.push(`With humidity held first, the room drifts ${u.drift(dry.roomDrift.driftF)}.`);
   }
   notes.push("The outdoor air is taken to enter the return mix at the unit.");
-  notes.push("Needs licensed review.");
+  notes.push("Screening check. Compare it with the manufacturer's selection.");
 
   const outdoor = at("outdoor")?.airflowCfm;
   const ret = at("return")?.airflowCfm;
@@ -189,7 +189,8 @@ export function airStateMarkItems(states: UnitAirStates, composed: ComposedPartS
       const tip = pt(inlet.min.x, y);
       const value = `OA ${states.airflow.outdoor}`;
       items.unshift({ shape: "line", points: [pt(left - 3.2, y), tip], weight: "medium", nodeId });
-      label(left - 4 - value.length * CHAR_MM, y + 1.4, value);
+      // Under the line, as the other openings' airflows: the port's own tag prints over it.
+      label(left - 4 - value.length * CHAR_MM, y - 1, value);
     }
     for (const p of composed.ports.values()) {
       const value = p.side === "left" && opts.labelReturn && returnInlet && Math.abs(p.point.y - returnInlet.center.y) < 0.5 ? `RA ${states.airflow.return}` : p.side === "right" && opts.labelSupply ? `SA ${states.airflow.supply}` : null;

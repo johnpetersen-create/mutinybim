@@ -15,8 +15,9 @@ export function unavailableWords(service: string, host?: EditorHostCapabilities 
 export class EditorServiceUnavailableError extends Error {
   readonly service: string
 
-  constructor(service: string, host?: EditorHostCapabilities | null) {
-    super(unavailableWords(service, host))
+  /** `words`: the host's own, when it has the service but not for this person. */
+  constructor(service: string, host?: EditorHostCapabilities | null, words?: string) {
+    super(words ?? unavailableWords(service, host))
     this.name = 'EditorServiceUnavailableError'
     this.service = service
   }

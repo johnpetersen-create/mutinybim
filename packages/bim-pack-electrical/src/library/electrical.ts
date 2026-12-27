@@ -788,7 +788,8 @@ function deviceTypes(version: string): LibraryEntry[] {
       familyName,
       typeName,
       category: "lighting_fixture",
-      ...(id.includes("wall-pack") ? { hosting: "wall_face" as const } : {}),
+      // A light that can go up more than one way says nothing: an exit sign, a pendant.
+      ...(id.includes("wall-pack") ? { hosting: "wall_face" as const } : /^builtin:(troffer|downlight)-/.test(id) ? { hosting: "ceiling" as const } : {}),
       typeParams: [length("length", "Length"), length("width", "Width"), num("watts", "Input power", "w"), num("voltage", "Voltage", "v")],
       typeValues: { length: size[0], width: size[1], watts, voltage },
       instanceParams: [

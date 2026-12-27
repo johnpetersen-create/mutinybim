@@ -8,14 +8,16 @@ export function showcaseBeamInventory(originals: readonly Beam[]) {
   if (!edge) throw new Error("Missing S-601 edge beam");
   const level = originals.filter((beam) => beam !== edge);
   const secondaryBay = level.filter((b) => b.groupId === "group-s605-secondary-girder");
-  expect(secondaryBay.map((b) => b.id).sort()).toEqual(["s605-beam-b1", "s605-beam-b2", "s605-beam-g1"]);
+  expect(secondaryBay.map((b) => b.id).sort()).toEqual(["s605-beam-b1", "s605-beam-b2", "s605-beam-b3", "s605-beam-g1"]);
   const annotationBay = level.filter((b) => b.groupId === "group-s509-annotation");
   expect(annotationBay.map((b) => b.id).sort()).toEqual(["s509-g1", "s509-g2", "s509-g3", "s509-g4"]);
   const statedBay = level.filter((b) => b.groupId === "group-s533-own-sections");
   expect(statedBay.map((b) => b.id)).toEqual(["s533-beam-1"]);
   const tubes = level.filter(b => b.groupId === "group-s510-hss-tubes");
   expect(tubes.map(b => b.id).sort()).toEqual(["s510-bar", "s510-tube-beam"]);
-  const studyBeams = [...secondaryBay, ...annotationBay, ...statedBay, ...tubes];
+  const purlins = level.filter((b) => b.groupId === "group-m318-panels");
+  expect(purlins.map((b) => b.id).sort()).toEqual(["m318-purlin-1a", "m318-purlin-1b", "m318-purlin-2a", "m318-purlin-2b"]);
+  const studyBeams = [...secondaryBay, ...annotationBay, ...statedBay, ...tubes, ...purlins];
   for (const beam of studyBeams) expect(beam.classId).toBe("struct.beam_steel");
   // S-602 uses material-tagged rectangular beams without catalogue sections.
   // They must keep their geometry without inflating the classified steel count.

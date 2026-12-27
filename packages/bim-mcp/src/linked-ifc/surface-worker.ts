@@ -9,9 +9,9 @@ import type { LinkedSurfaceElement } from "@permitzip/bim-kernel";
 import { MESH_OUTLINE_MAX_TRIANGLES, meshPlanOutline } from "@permitzip/bim-kernel/mesh-outline";
 import { OccurrenceFaces } from "./faces";
 import { Elevations, type Probe } from "./elevations";
-import { readStated, type StatedFacts } from "./stated";
+import { readPartClasses, readSlabs, readStated, type ReadItems, type StatedFacts } from "./stated";
 
-type Indexed = Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "trianglesMm" | "footprint" | "footprintHoles" | "footprintSource"> & StatedFacts;
+type Indexed = Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "trianglesMm" | "footprint" | "footprintHoles" | "footprintSource"> & StatedFacts & { roof?: 1 };
 
 const [input, dx, dy, dz, degrees, probes] = process.argv.slice(2);
 if (!input) throw new Error("Expected a hosted reference.");
@@ -91,6 +91,23 @@ try {
   } catch {
     for (const element of elements) for (const key of ["name", "number", "typeName", "storey", "isExternal", "uValueWPerM2K", "shgc", "hostGlobalId", "occupancyType", "occupants"] as const) delete element[key];
   }
+  // An IfcRoof with no geometry here is drawn by its parts: each slab is read as a roof, and the roof
+  // itself lacks nothing once every part is a surface measured here. One with a body is read
+  // from that, so being part of it says nothing more of a slab than the slab's own type does.
+  try {
+    const drawn = new Set(ids), readBodies = new Set(kept.map(({ id }) => id)), roofsOfSlabs = new Set<number>();
+    const read: ReadItems = (list, config) => model.getItemsData(list, config);
+    const slabs = readSlabs(read, kept);
+    elements.forEach((element, i) => {
+      const { predefinedType, whole } = slabs.get(kept[i]?.id ?? -1) ?? {};
+      const inRoof = whole?.ifcClass === "IFCROOF" && !readBodies.has(whole.id);
+      // A roof whose own body was left out above stays unmeasured, whatever its slabs give.
+      if (inRoof && !drawn.has(whole.id)) roofsOfSlabs.add(whole.id);
+      // One short flag, and only on a roof: a large file must not outgrow the reader's output limit.
+      if (predefinedType === "ROOF" || inRoof) element.roof = 1;
+    });
+    if (samples) for (const parts of readPartClasses(read, [...roofsOfSlabs]).values()) if (parts.length && parts.every((part) => surfaceClass.test(part))) unmeasured--;
+  } catch { /* Unread, a slab keeps the kind its class gives and a roof with no body stays unmeasured. */ }
   // A listed surface with no geometry never enters getItemsWithGeometry.
   // Without its extent no column can positively exclude an intersection.
   if (unmeasured > 0) samples?.incomplete();

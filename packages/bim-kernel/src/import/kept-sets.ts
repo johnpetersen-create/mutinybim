@@ -226,10 +226,8 @@ export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKept
 }
 
 /** The `ifc_set` record holding one shared set of an import. */
-export function ifcSetRecord(id: ElementId, set: IfcKeptSet, provenance: ImportProvenance, partition: ModelElementBase["partition"]): BimElement {
-  const record: IfcSetRecord = { id, kind: IFC_SET_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), set, provenance };
-  // A record kind outside the element union (`kinds/records/rows.ts`), stored like the others there.
-  return record as unknown as BimElement;
+export function ifcSetRecord(id: ElementId, set: IfcKeptSet, provenance: ImportProvenance, partition: ModelElementBase["partition"]): IfcSetRecord {
+  return { id, kind: IFC_SET_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), set, provenance };
 }
 
 /** The kept property (or quantity) of a set by name, or null. */

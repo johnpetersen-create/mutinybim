@@ -251,6 +251,20 @@ describe("explicit column head contact (#984)", () => {
     expect(to(measure(rotated.head).high!.distance, "mm")).toBeCloseTo(31.6);
   });
 
+  it.each(["flat", "gable"])("still measures a head under a %s roof with an opening, and finds the head an opening leaves bare", (form) => {
+    const at = (x: number) => {
+      const m = post();
+      const hole = [{ x, y: -300 }, { x: x + 600, y: -300 }, { x: x + 600, y: 300 }, { x, y: 300 }];
+      m.ok({ type: "create_element", elementId: "rafter", kind: "architecture.roof", levelId: "L1",
+        placement: { kind: "area", outline: [{ x: -2000, y: -1000 }, { x: 2000, y: -1000 }, { x: 2000, y: 1000 }, { x: -2000, y: 1000 }], holes: [hole] },
+        size: { thicknessMm: 160 }, values: { "architecture.base_offset_mm": 1000, "architecture.roof_form": form, "architecture.slope_direction_deg": 0 } });
+      return measure(m.head)?.coverage;
+    };
+    expect(at(1000)).toBe("full");
+    expect(at(-300)).toBe("none");
+    expect(at(0)).toBe("partial");
+  });
+
   it.each([[-10, "partial"], [40, "none"], [200, "none"]] as const)("checks coverage at x=%s without extending an underside", (x, coverage) => {
     const m = roof(0, 1000, x, "flat");
     m.ok(mark);

@@ -119,7 +119,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   if (plan.meshFiles && deps.meshFiles) {
     for (const [digest, bytes] of plan.meshFiles) {
       try {
-        await deps.meshFiles.put(digest, bytes);
+        await deps.meshFiles.put(digest, bytes, input.main.modelId);
       } catch (err) {
         await closeQuietly(deps, branch.modelId);
         throw new ImportRefusal(`A mesh file couldn't be stored (${err instanceof Error ? err.message : String(err)}), so nothing was imported`);

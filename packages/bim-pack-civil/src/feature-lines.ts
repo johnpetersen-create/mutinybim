@@ -4,6 +4,8 @@ import {
   draftElements,
   finish,
   guard,
+  isLiveElement,
+  recordsOfKinds,
   refuse,
   TrackedReader,
   type BimElement,
@@ -358,8 +360,8 @@ export function featureLineRecord(
 export function readFeatureLines(elements: Readonly<Record<string, BimElement>>): FeatureLineModel {
   const featureLines: FeatureLine[] = [];
   const problems: string[] = [];
-  for (const el of Object.values(elements)) {
-    if (String(el.kind) !== FEATURE_LINE_KIND) continue;
+  for (const el of recordsOfKinds(elements, [FEATURE_LINE_KIND])) {
+    if (!isLiveElement(el)) continue;
     const decoded = decodeFeatureLineRecord(el);
     if (decoded.ok) featureLines.push(decoded.featureLine);
     else problems.push(decoded.reason);
@@ -918,6 +920,7 @@ export const FEATURE_LINE_KIND_ROW: ElementKindItem = {
   kind: FEATURE_LINE_KIND,
   label: "Feature line",
   nature: "physical",
+  play: false,
   classId: FEATURE_LINE_KIND,
   upgrade: { newForOlderPeers: true },
   shape: {

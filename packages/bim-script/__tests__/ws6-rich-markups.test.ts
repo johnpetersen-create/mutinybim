@@ -40,6 +40,36 @@ function makeSheetModel(): ModelState {
 }
 
 describe("bim-script WS-6 rich review markups & executable revisions", () => {
+  it.each(["comment", "callout"] as const)("rejects missing or blank %s text before adding ink", async (kind) => {
+    const model = makeSheetModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        const at = { x: 120, y: 150 };
+        const message = `markups.${kind} requires non-empty text`;
+        expect(() => markups[kind](ctx, "P-101", { at, text: "" })).toThrow(message);
+        expect(() => markups[kind](ctx, "P-101", { at, text: " \t " })).toThrow(message);
+        // @ts-expect-error A JavaScript caller can omit the required text.
+        expect(() => markups[kind](ctx, "P-101", { at })).toThrow(message);
+
+        // A reviewer can still draw these marks without words.
+        const end = { x: 180, y: 180 };
+        markups.add(ctx, "P-101", { points: [at, end] });
+        markups.arrow(ctx, "P-101", { from: at, to: end });
+        markups.cloud(ctx, "P-101", { min: at, max: end });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "required-text" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const applied = runCmd(model, out.batches[0]!);
+    const marks = documentIndex(applied).markupsBySheet.get("sheet-1") ?? [];
+    expect(marks).toHaveLength(3);
+    expect(marks.every((item) => item.markup?.note === undefined)).toBe(true);
+  });
+
   it("creates callout, arrow, cloud, highlight, comment markups and attaches/updates executable revisions", async () => {
     const model = makeSheetModel();
     const script = defineScript({

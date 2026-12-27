@@ -14,8 +14,7 @@ import { slabTop } from "./placement/slab-top";
 import type { RunPoint } from "./routing/types";
 import { materialVisibleTransmittance, rayIntersectsAabb, spatialOcclusionOf } from "./spatial-occlusion";
 import { readonlyElementValues } from "./store";
-import type { DrawingItem } from "./documents";
-import type { BimElement, ModelState, Vec2 } from "./types";
+import { asElementId, type BimElement, type ModelState, type Vec2 } from "./types";
 import { boxFromAabb, elementsAabb, type Aabb3, type Point3 } from "./view3d";
 import { derivedId } from "./derived-id";
 
@@ -769,7 +768,9 @@ export interface SightlineSectionSpec {
  * ground and the eye, the line to the target's top, the line over the
  * grazing occluder's top carried to the target, the clearance dimension
  * between them at the target, and a note with the verdict. Section frame:
- * u along the cut from its start, v elevation above project zero.
+ * u along the cut from the end at the viewer's left (`seenCut`), v elevation
+ * above project zero. A target bulking to the right of the sightline is seen
+ * from the other side, so the eye stands at the right of the drawing.
  */
 export function sightlineSectionCommands(report: SightlineReport, target: SightlineTargetResult, spec: SightlineSectionSpec): Command[] {
   const c = target.critical;
@@ -801,9 +802,11 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   const rightReach = Math.max(0, ...across.map((a) => -a));
   const direction: 1 | -1 = leftReach >= rightReach ? 1 : -1;
   const depthMm = Math.max(leftReach, rightReach) + 2 * FT_MM;
-  const u = (s: number) => round1(back + s);
-  const totalU = back + reach + beyond;
-  const crop = { min: { x: 0, y: round1(ground - below) }, max: { x: round1(totalU), y: round1(top + over(scale)) } };
+  const cutLength = back + reach + cutBeyond;
+  /** Which way the sightline runs across the drawing: 1 left to right, -1 right to left. */
+  const run = direction;
+  const u = (s: number) => round1(run === 1 ? back + s : cutLength - back - s);
+  const crop = { min: { x: 0, y: round1(ground - below) }, max: { x: round1(back + reach + beyond), y: round1(top + over(scale)) } };
   const units = spec.units ?? "imperial";
   const id = spec.itemPrefix ?? spec.viewId;
   const owner = spec.viewId;
@@ -831,12 +834,12 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   const eyeU = u(0);
   const targetU = u(reach);
   // Ground and the eye: a stick from the ground to the eye, a small diamond at the eye.
-  line("ground", { x: u(-back / 2), y: ground }, { x: eyeU + back / 2, y: ground }, "medium", "solid");
+  line("ground", { x: u(-back / 2), y: ground }, { x: u(back / 2), y: ground }, "medium", "solid");
   line("eye-stick", { x: eyeU, y: ground }, { x: eyeU, y: eye.z }, "thin", "solid");
   const d = 0.75 * scale;
   items.push({ type: "add_drawing_item", itemId: derivedId(`${id}-eye`), ownerId: owner, shape: "polyline", closed: true, points: [{ x: eyeU, y: eye.z + d }, { x: eyeU + d, y: eye.z }, { x: eyeU, y: eye.z - d }, { x: eyeU - d, y: eye.z }], lineStyle: { weight: "medium", pattern: "solid" } });
   // On the side of the eye the sightline leaves free: under it when the line climbs, over it when it falls.
-  text("eye-label", { x: eyeU + 1.5 * scale, y: c.target.z >= eye.z ? eye.z - 3.5 * scale : eye.z + 2 * scale }, { kind: "length", mm: eye.z - ground, prefix: `${spec.label ? `${spec.label} ` : ""}EYE `, suffix: " ABOVE GRADE", units }, "left");
+  text("eye-label", { x: eyeU + run * 1.5 * scale, y: c.target.z >= eye.z ? eye.z - 3.5 * scale : eye.z + 2 * scale }, { kind: "length", mm: eye.z - ground, prefix: `${spec.label ? `${spec.label} ` : ""}EYE `, suffix: " ABOVE GRADE", units }, run === 1 ? "left" : "right");
   // The sightline to the target's near top.
   line("sightline", { x: eyeU, y: eye.z }, { x: targetU, y: c.target.z }, "medium", "dashed");
   if (c.grazing && c.lineAtTargetMm !== null && c.grazingDistanceMm !== null && c.clearanceMm !== null) {
@@ -846,7 +849,9 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
     line("grazing", { x: eyeU, y: eye.z }, { x: u(carried), y: round1(eye.z + slope * carried) }, "thin", "center");
     const screen = (c.occluderLabel ?? "screen").toUpperCase();
     // Ends just short of the screen, on the eye's side, and 45 mm of paper short of the target, clear of the dimension's words.
-    text("grazing-label", { x: Math.min(u(c.grazingDistanceMm) - scale, targetU - 45 * scale), y: c.grazing.z + 1.5 * scale }, { kind: "length", mm: c.grazing.z - ground, prefix: `TOP OF ${screen} `, suffix: " ABOVE GRADE", units }, "right");
+    const short = u(c.grazingDistanceMm) - run * scale;
+    const clear = targetU - run * 45 * scale;
+    text("grazing-label", { x: run === 1 ? Math.min(short, clear) : Math.max(short, clear), y: c.grazing.z + 1.5 * scale }, { kind: "length", mm: c.grazing.z - ground, prefix: `TOP OF ${screen} `, suffix: " ABOVE GRADE", units }, run === 1 ? "right" : "left");
     if (Math.abs(c.clearanceMm) >= 1) {
       items.push({
         type: "add_drawing_item",
@@ -854,7 +859,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
         ownerId: owner,
         shape: "dimension",
         points: [{ x: targetU, y: c.target.z }, { x: targetU, y: c.lineAtTargetMm }],
-        dim: { kind: "linear", direction: "vertical", offsetMm: 8, style: { units: "ft_in", roundTo: 1 / 16 }, prefix: c.clearanceMm >= 0 ? "SCREENED " : "EXPOSED " },
+        dim: { kind: "linear", direction: "vertical", offsetMm: run * 8, style: { units: "ft_in", roundTo: 1 / 16 }, prefix: c.clearanceMm >= 0 ? "SCREENED " : "EXPOSED " },
       });
     }
   }
@@ -890,7 +895,7 @@ const SECTION_TEXT_MM = 2.2;
 
 /** A plain note's box on paper, mm: its width, its height, and how far its top sits above the anchor's baseline. */
 function noteBoxMm(words: string, size: number): { width: number; height: number; lift: number } {
-  const resolved = resolveNote({ id: "measure", version: 0, authoredRev: {}, kind: "drawing_item", ownerId: "measure", shape: "text", points: [{ x: 0, y: 0 }], text: words, textSize: size } as unknown as DrawingItem);
+  const resolved = resolveNote({ id: asElementId("measure"), version: 0, authoredRev: {}, kind: "drawing_item", ownerId: asElementId("measure"), shape: "text", points: [{ x: 0, y: 0 }], text: words, textSize: size });
   if (!resolved) return { width: 0, height: 0, lift: 0 };
   const layout = layoutResolved(resolved);
   return { width: resolved.note.box.width, height: layout.height, lift: resolved.liftMm };

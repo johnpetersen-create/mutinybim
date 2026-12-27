@@ -6,6 +6,7 @@
  */
 export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, exportIfc4Architecture, skippedKinds, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcSkippedKind, type IfcZoneHome } from "./export";
 export { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
+export { type IfcFacilityExportSpec, type IfcFacilityKind, type IfcFacilityPartSpec, type IfcFacilityUsageType } from "./facility-tree";
 export { IFC_GUID_PATTERN, MUTINYBIM_IFC_NAMESPACE, derivedIfcGuid, ifcGuidToUuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, sha1, uuidToIfcGuid, uuidV5 } from "./guid";
 export { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 export { ParameterHomes, UNMAPPED_PARAMETER_SET, baselineParameterHomes, registryParameterHomes, type ParameterHome } from "./properties";

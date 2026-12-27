@@ -1,0 +1,20 @@
+{
+  "name": "mutinybim",
+  "interface": {
+    "displayName": "MutinyBIM"
+  },
+  "plugins": [
+    {
+      "name": "mutinybim",
+      "source": {
+        "source": "local",
+        "path": "./packages/bim-plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

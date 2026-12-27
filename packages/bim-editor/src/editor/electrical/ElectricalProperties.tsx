@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Cable, CircleDot, Power, ToggleLeft, Unplug, Waypoints } from 'lucide-react'
-import { disconnectStarterProblem, faultCurrentAt, faultCurrentSummary, electricalConnections, hasPositions, isLocalDisconnectPart, planDisconnect, panelSchedule, upstreamLinkOfPart } from '@permitzip/bim-pack-electrical'
+import { circuitThroughHost, disconnectStarterProblem, faultCurrentAt, faultCurrentSummary, electricalConnections, hasPositions, isLocalDisconnectPart, planDisconnect, panelSchedule, upstreamLinkOfPart } from '@permitzip/bim-pack-electrical'
 import { serviceLinkName, type ModelState } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
@@ -174,6 +174,8 @@ export function ElectricalProperties({
       const part = els[id]
       const conn = electricalConnections(els, id)[0]
       const circuit = conn?.circuit ?? null
+      const inherited = !circuit && part?.kind === 'part' ? circuitThroughHost(els, part) : null
+      const host = inherited && part?.kind === 'part' && part.host?.kind === 'part' ? els[part.host.elementId] : null
       const sourceEl = circuit ? els[circuit.sourceId] : undefined
       const localDisc = sourceEl?.kind === 'part' && isLocalDisconnectPart(model, sourceEl) ? sourceEl : null
       const upstreamLink = localDisc ? upstreamLinkOfPart(model, localDisc.id) : null
@@ -232,16 +234,18 @@ export function ElectricalProperties({
                       : `Via ${localDisc.mark || localDisc.id}`
                     : circuit
                       ? `${circuit.name} (panel ${circuit.sourceName})`
-                      : 'Not on a circuit'}
+                      : inherited && host?.kind === 'part'
+                        ? `${serviceLinkName(els, inherited)} (via ${host.mark || host.id})`
+                        : 'Not on a circuit'}
                 </ItemTitle>
               </ItemContent>
             </Item>
             <Item size="sm">
               <ItemContent>
                 <ItemDescription className="text-xs">Needs</ItemDescription>
-                <ItemTitle className="text-xs font-normal">
+                <ItemTitle className="text-xs font-normal" data-testid="electrical-props-needs">
                   {conn?.voltage ? `${conn.voltage} V, ${conn.poles ?? 1} pole${(conn.poles ?? 1) === 1 ? '' : 's'}` : 'No voltage set: set it above before circuiting'}
-                  {conn?.loadVa ? `, ${Math.round(conn.loadVa)} VA` : ''}
+                  {conn && conn.loadVa !== null ? `, ${Math.round(conn.loadVa)} VA` : ''}
                 </ItemTitle>
               </ItemContent>
             </Item>
@@ -296,7 +300,7 @@ export function ElectricalProperties({
           <div className="flex flex-wrap gap-2">
             <Button variant={circuit ? 'outline' : 'default'} size="sm" onClick={onAdd} disabled={addBlocked !== null} title={addBlocked ?? undefined} data-testid="electrical-props-add">
               <Cable data-icon="inline-start" />
-              {circuit ? 'Change circuit' : 'Add to circuit'}
+              {circuit ? 'Change circuit' : inherited ? 'Add to a direct circuit' : 'Add to circuit'}
             </Button>
             {circuit && (
               <>

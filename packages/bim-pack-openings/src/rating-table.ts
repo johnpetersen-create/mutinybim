@@ -45,7 +45,7 @@ export const RATING_TABLE_ROW: CatalogEntryTypeRow = {
   label: "Rating table",
   schema: RATING_TABLE_SCHEMA,
   nameOf: (entry) => {
-    const v = Reflect.get(entry, "id");
+    const v: unknown = Reflect.get(entry, "id");
     return typeof v === "string" ? v : "";
   },
 };

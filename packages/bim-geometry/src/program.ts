@@ -40,6 +40,8 @@ export interface RevolveOp {
   /** Degrees about the axis (right-handed); `end` > `start`, at most 360 apart. */
   readonly startDeg: number;
   readonly endDeg: number;
+  /** Sides for a full turn. Absent: the program's own. */
+  readonly segments?: number;
 }
 
 /** One cross-section of a loft: a single closed loop (no holes) in its frame. */
@@ -120,6 +122,15 @@ export interface ConvexPieceOptions {
   /** Target cell edge; the grid never has more than `maxCellsPerAxis` cells along an axis. */
   readonly cellMm?: number;
   readonly maxCellsPerAxis?: number;
+  /**
+   * About the most corners a piece keeps. The clash test compares every edge
+   * of two pieces, so two smooth shapes with a thousand edges each take
+   * seconds. A piece with more keeps its farthest corners along this many
+   * directions after scaling each axis to the same span. The piece stays
+   * inside the original hull with the same axis bounds. Shallow clashes can
+   * still be missed, especially on tilted thin shapes. Omit for full coverage.
+   */
+  readonly mostCorners?: number;
 }
 
 export interface SolidProgram {
@@ -182,4 +193,48 @@ export function meshBounds(positions: Float32Array): TriangleMesh["bounds"] {
     if (z > z1) z1 = z;
   }
   return { min: [x0, y0, z0], max: [x1, y1, z1] };
+}
+
+// What a surface that bends is made of (`import-rig.ts` reads one). The kernel keeps it, and may take only types from here.
+
+export interface RigBone {
+  readonly name: string;
+  /** The bone it hangs from, by its place in the list. -1: none. Always before it. */
+  readonly parent: number;
+  /** Where it turns, millimetres. */
+  readonly at: Vec3Tuple;
+}
+
+export interface RigPicture {
+  readonly type: "image/png" | "image/jpeg";
+  readonly bytes: Uint8Array;
+}
+
+export interface RigMaterial {
+  readonly name: string;
+  /** `#rrggbb`, over any picture. */
+  readonly color: string;
+  readonly metalness: number;
+  readonly roughness: number;
+  readonly bothSides: boolean;
+  /** The picture its colors are in, by its place in the list. */
+  readonly picture?: number;
+}
+
+export interface RiggedBody {
+  readonly bones: readonly RigBone[];
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  /** Two for a point: across, and up from the picture's lower edge. */
+  readonly uvs: Float32Array;
+  /** `BONES_EACH` for a point, strongest first; the weights of a point add up to 1. */
+  readonly boneIndex: Uint16Array;
+  readonly boneWeight: Float32Array;
+  readonly indices: Uint32Array;
+  /** Which triangles wear which material: `from` and `count` are indices. */
+  readonly pieces: readonly { readonly material: number; readonly from: number; readonly count: number }[];
+  readonly materials: readonly RigMaterial[];
+  readonly pictures: readonly RigPicture[];
+  /** What the file held that didn't come in, in words. */
+  readonly notes: readonly string[];
 }

@@ -1,5 +1,6 @@
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
+import { seenCut } from "../section-cut";
 import type { Vec2 } from "../types";
 import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
@@ -45,12 +46,13 @@ export function planProjector(ceiling: boolean, cutZMm?: number): Projector {
   return { toViewer: p3(0, 0, k), nearMin: -Infinity, nearMax: cutZMm === undefined ? Infinity : k * cutZMm, project: (p) => ({ u: p.x, v: p.y, near: k * p.z }) };
 }
 
-/** Section frame: u along the cut from its start, v elevation, near = minus the distance beyond the cut plane. */
-export function sectionProjector(start: Vec2, end: Vec2, direction: 1 | -1, depthMm: number): Projector {
+/** Section frame: u along the cut from the end at the viewer's left (`seenCut`), v elevation, near = minus the distance beyond the cut plane. */
+export function sectionProjector(from: Vec2, to: Vec2, direction: 1 | -1, depthMm: number): Projector {
+  const { start, end } = seenCut({ start: from, end: to, direction, depthMm });
   const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
   const ax = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
-  // perp(axis) = (-y, x); the section looks along direction * perp.
-  const look = { x: -ax.y * direction, y: ax.x * direction };
+  // The section looks along perp(axis) = (-y, x).
+  const look = { x: -ax.y, y: ax.x };
   return {
     toViewer: p3(-look.x, -look.y, 0),
     nearMin: -depthMm,
@@ -87,7 +89,6 @@ export interface Face {
   readonly maxV: number;
   /** Lambert term toward the viewer-side light, 0..1 (shaded styles). */
   readonly light: number;
-  readonly meanNear: number;
 }
 
 export interface ProjEdge {
@@ -97,8 +98,9 @@ export interface ProjEdge {
   readonly piece: number;
   /**
    * Set by projectors that know each edge's faces (3D views). "back": both
-   * faces turn away, so its own closed convex piece hides it entirely.
-   * "front": at least one faces the viewer, so its own piece never hides it.
+   * faces turn away, so its own piece or mesh hides it entirely. "front": at
+   * least one faces the viewer, so its own convex piece never hides it. A
+   * mesh's front edge has neither: its other faces can hide it.
    */
   readonly facing?: "front" | "back";
 }
@@ -277,15 +279,13 @@ function faceOf(owner: string, piece: number, points: readonly ProjPoint[], ligh
   let minV = Infinity;
   let maxU = -Infinity;
   let maxV = -Infinity;
-  let sumNear = 0;
   for (const q of poly) {
     if (q.u < minU) minU = q.u;
     if (q.u > maxU) maxU = q.u;
     if (q.v < minV) minV = q.v;
     if (q.v > maxV) maxV = q.v;
-    sumNear += q.near;
   }
-  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light, meanNear: sumNear / poly.length };
+  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light };
 }
 
 /** A body must reach this far to both sides of the near plane to be cut by it (one that only touches it is not). */
@@ -364,15 +364,13 @@ export function projectSolidFaces(solid: ElementSolid, proj: Projector): Face[] 
       let minV = Infinity;
       let maxU = -Infinity;
       let maxV = -Infinity;
-      let sumNear = 0;
       for (const q of poly) {
         if (q.u < minU) minU = q.u;
         if (q.u > maxU) maxU = q.u;
         if (q.v < minV) minV = q.v;
         if (q.v > maxV) maxV = q.v;
-        sumNear += q.near;
       }
-      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward });
     }
     if (cut) {
       const cap = pieceCutFace(solid.owner, pi, p0, p1, hi);
@@ -414,15 +412,13 @@ function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces
     let minV = Infinity;
     let maxU = -Infinity;
     let maxV = -Infinity;
-    let sumNear = 0;
     for (const q of poly) {
       if (q.u < minU) minU = q.u;
       if (q.u > maxU) maxU = q.u;
       if (q.v < minV) minV = q.v;
       if (q.v > maxV) maxV = q.v;
-      sumNear += q.near;
     }
-    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward });
   }
   // The section of a cut body at the near plane, as convex strips. An open sheet has no inside to fill.
   if (!Number.isFinite(hi) || !watertight(mesh)) return;
@@ -474,15 +470,13 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
       let minV = Infinity;
       let maxU = -Infinity;
       let maxV = -Infinity;
-      let sumNear = 0;
       for (const q of poly) {
         minU = Math.min(minU, q.u);
         maxU = Math.max(maxU, q.u);
         minV = Math.min(minV, q.v);
         maxV = Math.max(maxV, q.v);
-        sumNear += q.near;
       }
-      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward });
     });
     const keep = (slot: number, a: ProjPoint, b: ProjPoint) => {
       for (const [t0, t1] of stretches(pi, slot)) {
@@ -564,15 +558,13 @@ function projectMesh(owner: string, mesh: WorldMesh, proj: Projector, faces: Fac
     let minV = Infinity;
     let maxU = -Infinity;
     let maxV = -Infinity;
-    let sumNear = 0;
     for (const q of poly) {
       minU = Math.min(minU, q.u);
       maxU = Math.max(maxU, q.u);
       minV = Math.min(minV, q.v);
       maxV = Math.max(maxV, q.v);
-      sumNear += q.near;
     }
-    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward });
   }
   for (const e of mesh.edges) {
     const silhouette = e.t1 >= 0 && facing[e.t0] !== facing[e.t1];
@@ -597,6 +589,9 @@ const LEAF_FACES = 6;
 /** Numbers per node: its box (u and v), the nearest any of its faces comes, and its first child (inner) or minus its first face slot minus 1 (leaf). */
 const NODE = 7;
 
+/** What the tree reads of a face: its box, its plane and its corners. */
+export type IndexedFace = Pick<Face, "minU" | "minV" | "maxU" | "maxV" | "a" | "b" | "c"> & { readonly poly: readonly { readonly u: number; readonly v: number }[] };
+
 /**
  * Faces in a tree of boxes over (u, v), for the per-edge occluder lookup.
  * Each node also knows how near its faces come, so an edge skips everything
@@ -608,12 +603,12 @@ const NODE = 7;
  * Faces are added first and looked up after; one added between lookups
  * rebuilds the tree at the next one.
  */
-export class FaceIndex {
-  private readonly faces: Face[] = [];
+export class FaceIndex<F extends IndexedFace = Face> {
+  private readonly faces: F[] = [];
   private nodes: Float64Array | null = null;
   private slots = new Uint32Array(0);
 
-  add(face: Face): void {
+  add(face: F): void {
     // A face with no real extent covers nothing.
     if (!(Number.isFinite(face.minU) && Number.isFinite(face.maxU) && Number.isFinite(face.minV) && Number.isFinite(face.maxV))) return;
     this.faces.push(face);
@@ -651,7 +646,7 @@ export class FaceIndex {
       let hiV = -Infinity;
       for (let k = from; k < to; k++) {
         const id = slots[k] as number;
-        const f = this.faces[id] as Face;
+        const f = this.faces[id] as F;
         if (f.minU < minU) minU = f.minU;
         if (f.minV < minV) minV = f.minV;
         if (f.maxU > maxU) maxU = f.maxU;
@@ -693,7 +688,7 @@ export class FaceIndex {
    * plane comes nearer than `behind` somewhere on its outline, nearer groups
    * first. Stops when `visit` returns true.
    */
-  along(a: { readonly u: number; readonly v: number }, b: { readonly u: number; readonly v: number }, behind: number, visit: (f: Face) => boolean): void {
+  along(a: { readonly u: number; readonly v: number }, b: { readonly u: number; readonly v: number }, behind: number, visit: (f: F) => boolean): void {
     if (this.faces.length === 0) return;
     const nodes = this.nodes ?? this.build();
     const minU = Math.min(a.u, b.u);
@@ -723,8 +718,30 @@ export class FaceIndex {
       }
       const from = -child - 1;
       for (let k = from; k < from + (nodes[at + 6] as number); k++) {
-        const f = this.faces[this.slots[k] as number] as Face;
+        const f = this.faces[this.slots[k] as number] as F;
         if (f.maxU < minU || f.minU > maxU || f.maxV < minV || f.minV > maxV || passes(f.minU, f.minV, f.maxU, f.maxV)) continue;
+        if (visit(f)) return;
+      }
+    }
+  }
+
+  /** Calls `visit` with each face whose box overlaps `box` and that comes nearer than `behind`. Stops when `visit` returns true. */
+  over(box: Pick<Face, "minU" | "minV" | "maxU" | "maxV">, behind: number, visit: (f: F) => boolean): void {
+    if (this.faces.length === 0) return;
+    const nodes = this.nodes ?? this.build();
+    const stack = [0];
+    while (stack.length > 0) {
+      const at = (stack.pop() as number) * NODE;
+      if ((nodes[at + 4] as number) <= behind || (nodes[at + 2] as number) <= box.minU || (nodes[at] as number) >= box.maxU || (nodes[at + 3] as number) <= box.minV || (nodes[at + 1] as number) >= box.maxV) continue;
+      const child = nodes[at + 5] as number;
+      if (child >= 0) {
+        stack.push(child, child + 1);
+        continue;
+      }
+      const from = -child - 1;
+      for (let k = from; k < from + (nodes[at + 6] as number); k++) {
+        const f = this.faces[this.slots[k] as number] as F;
+        if (f.maxU <= box.minU || f.minU >= box.maxU || f.maxV <= box.minV || f.minV >= box.maxV) continue;
         if (visit(f)) return;
       }
     }
@@ -732,7 +749,7 @@ export class FaceIndex {
 }
 
 /** Reorder ids[lo..hi] so ids[n] is the one a full sort by `key` puts there, with none greater before it and none less after (Hoare's selection). */
-function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, n: number): void {
+export function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, n: number): void {
   while (lo < hi) {
     const pivot = key[ids[(lo + hi) >> 1] as number] as number;
     let i = lo;
@@ -755,7 +772,7 @@ function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, 
 }
 
 /** Edges strictly inside a face by this much (drawing frame mm) count as covered; edges on its outline do not. */
-const INSET_MM = 0.5;
+export const INSET_MM = 0.5;
 /** A face must be this much nearer than the edge to hide it. */
 const DEPTH_EPS_MM = 1;
 

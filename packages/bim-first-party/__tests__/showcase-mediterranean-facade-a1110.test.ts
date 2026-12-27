@@ -47,6 +47,19 @@ it("leaves the roof out of the floor plan cut under it, and draws it in the roof
   expect(roofIn(MEDITERRANEAN_VIEWS.roofPlan)).toBe(true);
 });
 
+it("leaves the skylight and the conductor head out with the roof, and keeps the downspout the cut passes through", () => {
+  const shown = (id: string) => {
+    const viewId = asElementId(id);
+    const listed = visibleViewLevelElements(model, model.elements[viewId] as ViewElement).map((e) => e.id);
+    const printed = buildViewScene(model, viewId).scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    const parts = [["SK-1", MEDITERRANEAN_IDS.skylight], ["CH-1", MEDITERRANEAN_IDS.conductorHead], ["DS-1", MEDITERRANEAN_IDS.downspout]] as const;
+    for (const [mark, partId] of parts) expect(printed.includes(mark)).toBe(listed.includes(asElementId(partId)));
+    return parts.filter(([, partId]) => listed.includes(asElementId(partId))).map(([mark]) => mark);
+  };
+  expect(shown(MEDITERRANEAN_VIEWS.plan)).toEqual(["DS-1"]);
+  expect(shown(MEDITERRANEAN_VIEWS.roofPlan)).toEqual(["SK-1", "CH-1", "DS-1"]);
+});
+
 it("runs the cornice round all four outside faces as one closed sweep, and the sill course and ridge cap straight", () => {
   const cornice = asSweep(model.elements[MEDITERRANEAN_IDS.cornice]!)!;
   // 24 x 16 ft centrelines, 8 in. walls: the outside faces are 24'-8" x 16'-8".
@@ -120,8 +133,9 @@ it("gives each sweep a closed 3D body that projects out of the faces, with conve
     // The cornice reaches 10 in. past the south face (y = -4 in.) and hangs 12 in. below its 10 ft top.
     const cornice = elementSolid(model.elements[MEDITERRANEAN_IDS.cornice]!, { elements: model.elements, floorMm: 0 });
     if (cornice?.form !== "mesh") throw new Error("no cornice body");
-    const ys = cornice.positionsMm.filter((_, i) => i % 3 === 1);
-    const zs = cornice.positionsMm.filter((_, i) => i % 3 === 2);
+    const positions = Array.from(cornice.positionsMm);
+    const ys = positions.filter((_, i) => i % 3 === 1);
+    const zs = positions.filter((_, i) => i % 3 === 2);
     const southFace = -440_000 - (4 * 25.4);
     expect(Math.min(...ys)).toBeCloseTo(southFace - 10 * 25.4, 0);
     expect(Math.max(...zs)).toBeCloseTo(120 * 25.4, 0);
@@ -135,9 +149,18 @@ it("schedules each sweep's length and section, in both unit systems", () => {
   const result = evaluateScheduleV2(buildRowSet(model, MEDITERRANEAN_TRIM_SCHEDULE, ctx), MEDITERRANEAN_TRIM_SCHEDULE);
   expect(result.elementIds.flat().sort()).toEqual([MEDITERRANEAN_IDS.basin, MEDITERRANEAN_IDS.basinBead, MEDITERRANEAN_IDS.cornice, MEDITERRANEAN_IDS.ridgeCap, MEDITERRANEAN_IDS.sillCourse].sort());
   for (const m of [model, showcaseInUnits(model, "metric")]) {
-    expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
+    expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, viewport_overlap: 0, viewport_overhang: 0 });
     const page = sceneToSvg(buildSheetSceneFor(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     for (const text of ["A-1110 FACADE TRIM", "CR-1", "SC-1", "RC-1", "BF-1", "BF-2"]) expect(page).toContain(text);
     for (const length of m === model ? ["82'-8", "24'-8", "27'-0", "9'-5"] : ["25 197 mm", "8 230 mm", "2 870 mm"]) expect(page).toContain(length);
   }
+});
+
+it("cuts and fills the cornice in the north eave section, across from where its loop starts and ends", () => {
+  const fills = (elements: typeof model.elements) => buildViewScene({ ...model, elements }, MEDITERRANEAN_VIEWS.eave).scene.primitives.filter((p) => p.kind === "fill").length;
+  const without = (id: string) => Object.fromEntries(Object.entries(model.elements).filter(([key]) => key !== id));
+  const all = fills(model.elements);
+  // The controls: the wall and the roof are cut in the same view.
+  for (const id of ["a1110-wall-3", MEDITERRANEAN_IDS.roof, MEDITERRANEAN_IDS.cornice]) expect(all).toBeGreaterThan(fills(without(id)));
+  expect(storedViewportOverhangs(model, ["vp-a1110-eave"])).toEqual([]);
 });

@@ -115,7 +115,7 @@ export function overFooting(outline: readonly Vec2[], p: Vec2, toleranceMm = ON_
 
 /** Test the whole bearing strip, including concave cuts between the ends. Use
  * local coordinates so the area comparison stays precise on a large site. */
-function supported(outline: readonly Vec2[], start: Vec2, end: Vec2, thickness: number): boolean {
+export function supportsStrip(outline: readonly Vec2[], start: Vec2, end: Vec2, thickness: number): boolean {
   const dx = end.x - start.x, dy = end.y - start.y;
   const length = Math.hypot(dx, dy);
   if (!(length > EPS && thickness > 0)) return false;
@@ -247,7 +247,7 @@ function wallCommand(elements: Elements, footing: BimElement, input: StemWallInp
   const level = elements[place.levelId];
   if (level?.kind !== "level") return { ok: false, reason: `Footing ${footing.id}'s level isn't in this model` };
   const outline = footingPlanOutline(footing);
-  if (!outline || !supported(outline, start, end, input.thicknessMm)) {
+  if (!outline || !supportsStrip(outline, start, end, input.thicknessMm)) {
     return { ok: false, reason: `The full wall width must be over footing ${footing.id} along its length. Check its ends, alignment and the footing outline.` };
   }
   const h = heightOver(input, topMm, units);
@@ -445,7 +445,7 @@ export function wallSupportStatus(elements: Elements, wall: BimElement, units: U
       ? `${label} is fixed with its base ${gap} ${by > 0 ? "above" : "below"} the top of footing ${id}. Re-seat it on the footing, or leave it if that is intended.`
       : `${label}'s base is ${gap} ${by > 0 ? "above" : "below"} the top of footing ${id}; it should follow the footing. Re-associate it.`);
   }
-  if (!supported(outline, wall.placement.start, wall.placement.end, wall.thickness)) {
+  if (!supportsStrip(outline, wall.placement.start, wall.placement.end, wall.thickness)) {
     return result("off_footing", `${label} runs past footing ${id}. Check both ends and the full width of the wall.`);
   }
   return result("ok", "");
@@ -474,7 +474,7 @@ export function planWallSupport(elements: Elements, wallId: string, footingId: s
   const outline = footingPlanOutline(footing);
   const top = footingTopMm(elements, footing);
   if (!outline || top === null) return { ok: false, reason: `Footing ${footingId} has no outline or level to stand on` };
-  if (!supported(outline, wall.placement.start, wall.placement.end, wall.thickness)) {
+  if (!supportsStrip(outline, wall.placement.start, wall.placement.end, wall.thickness)) {
     return { ok: false, reason: `The full wall width isn't over footing ${footingId}. Check both ends and alignment.` };
   }
   const { baseSurface: _old, ...rest } = wall.placement;
@@ -525,7 +525,7 @@ export function planWallAlignment(elements: Elements, wallId: string, to: { read
   const alignedStart = across(start), alignedEnd = across(end);
   const delta = Math.hypot((alignedStart.x - start.x) - (alignedEnd.x - end.x), (alignedStart.y - start.y) - (alignedEnd.y - end.y));
   if (delta > ON_FOOTING_TOLERANCE_MM) return { ok: false, reason: "A skewed wall cannot be shifted across a footing without changing its length. Set its ends explicitly." };
-  if (!outline || !supported(outline, alignedStart, alignedEnd, wall.thickness)) return { ok: false, reason: "The full wall width must stay over the footing along its length." };
+  if (!outline || !supportsStrip(outline, alignedStart, alignedEnd, wall.thickness)) return { ok: false, reason: "The full wall width must stay over the footing along its length." };
   const label: WallAlignment | "offset" = to.offsetMm !== undefined ? "offset" : (to.alignment ?? "center");
   return { ok: true, commands: [
     { type: "set_element_placement", elementId: wallId, placement: { ...rest, start: alignedStart, end: alignedEnd } },

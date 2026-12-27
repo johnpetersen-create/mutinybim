@@ -107,6 +107,33 @@ describe("a fitting without a finish of its own", () => {
     expect(fittingsShowingFinishOf(m.head.elements, asElementId("D-s1"))).toEqual(expect.arrayContaining([tap.id]));
   });
 
+  it("counts only the fittings in a joint, from either painted end", () => {
+    const m = ells();
+    paint(m, ["P-s1", "P-s2"], WHITE);
+    const e = element(m.head, elbow(m, "P"));
+    const right = element(m.head, "P-s2");
+    if (e.kind !== "run_fitting" || right.kind !== "run_segment") throw new Error("expected an elbow and a straight");
+    const a = e.ports.find(p => p.link?.elementId === "P-s1");
+    const b = e.ports.find(p => p.link?.elementId === right.id);
+    if (!a || !b) throw new Error("expected both elbow ports");
+    const joint = (count: number): ModelState => {
+      const elements: Record<string, BimElement> = { ...m.head.elements };
+      const id = (i: number) => i === 0 ? e.id : asElementId(`joint-${i}`);
+      for (let i = 0; i < count; i++) {
+        elements[id(i)] = { ...e, id: id(i), ports: [
+          i === 0 ? a : { ...a, link: { elementId: id(i - 1), port: b.id } },
+          i === count - 1 ? b : { ...b, link: { elementId: id(i + 1), port: a.id } },
+        ] };
+      }
+      elements[right.id] = { ...right, links: { ...right.links, start: { elementId: id(count - 1), port: b.id } } };
+      return { ...m.head, elements };
+    };
+    const atLimit = joint(32);
+    expect(shown(atLimit, e.id)).toBe(WHITE);
+    expect(shown(atLimit, "joint-31")).toBe(WHITE);
+    expect(shown(joint(33), e.id)).toBeNull();
+  });
+
   it("sees through a fitting joined straight to it, and stops at one with its own finish", () => {
     const m = ells();
     const id = elbow(m, "P");

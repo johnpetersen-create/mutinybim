@@ -1,6 +1,7 @@
 import { elementIntegrityIssues, type BimElement, type ElementKind, type ConnectorIntegrityCheck, type ConnectorIntegrityIssue, type RunPoint } from "@permitzip/bim-kernel";
 import { p3 } from "../geometry/convex";
 import { clip, feet } from "./format";
+import { emitNotChecked } from "./not-checked";
 import type { RuleContext, RuleDef } from "./registry";
 
 /**
@@ -15,16 +16,20 @@ import type { RuleContext, RuleDef } from "./registry";
  * an open end looks for others through the lint grid within a few millimetres.
  */
 
+type Read = readonly ConnectorIntegrityIssue[] | { readonly failed: unknown };
+
 /** One computation per element per model state, shared by the four rules. */
 const perModel = new WeakMap<object, Map<string, readonly ConnectorIntegrityIssue[]>>();
 
-function issuesOf(ctx: RuleContext, el: BimElement): readonly ConnectorIntegrityIssue[] {
+function issuesOf(ctx: RuleContext, el: BimElement): Read {
   let byId = perModel.get(ctx.model.elements);
   if (!byId) {
     byId = new Map();
     perModel.set(ctx.model.elements, byId);
   }
-  const known = byId.get(el.id);
+  // A failure is kept for this run only, so the next check of the same model tries again.
+  const failures = ctx.once("connector-integrity.failed", () => new Map<string, Read>());
+  const known = byId.get(el.id) ?? failures.get(el.id);
   if (known) return known;
   const near = (at: RunPoint, radius: number): string[] => {
     const r = radius + 1;
@@ -32,15 +37,17 @@ function issuesOf(ctx: RuleContext, el: BimElement): readonly ConnectorIntegrity
     for (const b of ctx.bodiesNear({ min: p3(at.x - r, at.y - r, at.z - r), max: p3(at.x + r, at.y + r, at.z + r) })) if (b.elementId !== null) ids.push(b.elementId);
     return ids;
   };
-  let found: readonly ConnectorIntegrityIssue[];
   try {
-    found = elementIntegrityIssues(ctx.model.elements, el, near);
+    const found = elementIntegrityIssues(ctx.model.elements, el, near);
+    byId.set(el.id, found);
+    return found;
   } catch (err) {
+    // not skipped: each rule that reads this reports the failure (emitAll)
     console.error("[bim-lint] connector integrity could not be checked for an element", { elementId: el.id, err });
-    found = [];
+    const failed = { failed: err };
+    failures.set(el.id, failed);
+    return failed;
   }
-  byId.set(el.id, found);
-  return found;
 }
 
 /** On an edit, only ends the edit can have moved or retyped: the changed elements, parts of a changed type, and what links to a changed element. A full check reads every end. */
@@ -54,7 +61,9 @@ function inEdit(ctx: RuleContext, el: BimElement): boolean {
 
 function emitAll(ctx: RuleContext, el: BimElement, rule: string, checks: readonly ConnectorIntegrityCheck[]): void {
   if (!inEdit(ctx, el)) return;
-  for (const issue of issuesOf(ctx, el)) {
+  const read = issuesOf(ctx, el);
+  if ("failed" in read) return emitNotChecked(ctx, rule, el.id, `${clip(ctx.name(el.id), 60)}'s connections not checked`, read.failed);
+  for (const issue of read) {
     if (!checks.includes(issue.check)) continue;
     const ids = issue.elementIds.filter((id) => ctx.model.elements[id] !== undefined);
     ctx.emit({

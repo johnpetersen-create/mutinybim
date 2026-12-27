@@ -155,7 +155,18 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "tag-3", ownerId: "v-plan", shape: "tag", points: [{ x: 25 * FT, y: 14 * FT }], tag: { elementId: "fd-3", template: "mark", leader: false } });
     const bad = kinds(m, "value_mismatch");
     expect(bad.map((f) => f.ids)).toEqual([["tag-3", "fd-3"]]);
-    expect(bad[0]!.message).toMatch(/tag prints "\?"/);
+    expect(bad[0]!.message).toMatch(/tag prints "\?".*host has no value/);
+  });
+
+  it("distinguishes a printed tag whose host is gone from a live host with no mark", () => {
+    const m = run(withDrains(sheetWithPlan()), { type: "add_drawing_item", itemId: "tag-1", ownerId: "v-plan", shape: "tag",
+      points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId: "fd-1", template: "mark", leader: false } });
+    // An older saved drawing can still contain a tag after its target was removed.
+    const elements = { ...m.elements };
+    delete elements["fd-1"];
+    const bad = kinds({ ...m, elements }, "value_mismatch");
+    expect(bad.map((f) => f.ids)).toEqual([["tag-1", "fd-1"]]);
+    expect(bad[0]!.message).toContain('tag prints "?" in view v-plan: its host fd-1 is missing');
   });
 
   it("on a metric model, a dimension prints millimetres whether its style names no units or feet and inches; the imperial model is clean", () => {
@@ -344,6 +355,17 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "tag-b", ownerId: "v-plan", shape: "tag", points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId: "fd-1", template: "mark", leader: false } });
     const hits = kinds(m, "collision").filter((f) => f.ids.includes("tag-a") && f.ids.includes("tag-b"));
     expect(hits).toHaveLength(1);
+  });
+
+  it("attributes a collision to the visible tag when a hidden twin occupies the same spot", () => {
+    let m = withDrains(sheetWithPlan());
+    for (const [itemId, elementId] of [["tag-a", "fd-1"], ["tag-b", "fd-1"], ["tag-c", "fd-2"]] as const) {
+      m = run(m, { type: "add_drawing_item", itemId, ownerId: "v-plan", shape: "tag", points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId, template: "mark", leader: false } });
+    }
+    const hidden = withUpgradePolicy(() => true, () => run(m, {
+      type: "set_view_properties", viewId: "v-plan", props: { hiddenElementIds: ["tag-a"] },
+    }));
+    expect(kinds(hidden, "collision").map(f => [...f.ids].sort())).toEqual([["tag-b", "tag-c"]]);
   });
 
   it("catches imperial units split across a soft-wrapped paragraph in a rich note", () => {

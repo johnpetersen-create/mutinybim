@@ -1,7 +1,7 @@
 import { roundVec } from "./geometry";
 import { viewLevelNames } from "./levels";
 import { elementValues } from "./store";
-import { DEFAULT_PARTITION, type ModelState, type Vec2 } from "./types";
+import { DEFAULT_PARTITION, type ModelState, type Vec2, type ViewElement } from "./types";
 
 /**
  * View extents: the rectangle type and a level's content extent, which both
@@ -14,7 +14,19 @@ export interface Rect {
   readonly max: Vec2;
 }
 
+/** How far past a cropped view a grid line may still run to its bubble, paper mm. A point further out is not on the drawing. */
+export const GRID_MARGIN_MM = 22;
+
 const FT = 304.8;
+
+export function viewCrop(view: Pick<ViewElement, "cropMin" | "cropMax">): Rect {
+  return { min: view.cropMin, max: view.cropMax };
+}
+
+export function cropIsOn(view: Pick<ViewElement, "viewType" | "props">): boolean {
+  // A schedule is always as big as its rows; a profile view follows its station/elevation bounds; a live diagram as big as what it draws (a stored crop never clips it).
+  return view.viewType !== "schedule" && view.viewType !== "profile" && view.viewType !== "chart" && !view.props?.diagram && view.props?.cropView !== false;
+}
 
 /** Plan extent of everything on a level (all levels when none; same-floor model levels count), with a margin; null when there is nothing. */
 export function levelContentExtent(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>, level: string | undefined, marginMm = 10 * FT, levelElevationMm?: number): Rect | null {

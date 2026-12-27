@@ -1,5 +1,5 @@
 import { QUERY_READ, storyReadOn, type StoryRead } from "../story-reads";
-import { refuse, type AuthoredWrite, type CommandError, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
+import { directEdits, directTouchedIdsOf, refuse, type AuthoredWrite, type CommandError, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
 import type { KernelErrorCode } from "../model";
 import type { Connection, ElementId, ModelState } from "../types";
 import type { Command } from "../commands";
@@ -16,6 +16,7 @@ const intentKey = (i: IntentPredicate) => (i.kind === "tap_at" ? `tap_at:${i.tap
 export class Chain {
   current: ModelState;
   private readonly changed = new Set<ElementId>();
+  private readonly direct = new Set<ElementId>();
   private readonly removed = new Set<ElementId>();
   private readonly removedConnections = new Map<string, Connection>();
   private readonly addedConnections = new Map<string, Connection>();
@@ -58,6 +59,7 @@ export class Chain {
     this.current = r.model;
     this.openIssues = r.openIssues;
     for (const id of r.changedIds) this.changed.add(id);
+    for (const id of directTouchedIdsOf(r)) this.direct.add(id);
     for (const id of r.removedIds) this.removed.add(id);
     for (const c of r.removedConnections) this.removedConnections.set(connectionKey(c), c);
     for (const c of r.addedConnections) this.addedConnections.set(connectionKey(c), c);
@@ -84,6 +86,7 @@ export class Chain {
       ...(this.resolvedStoreys.length ? { resolvedStoreys: this.resolvedStoreys } : {}),
       authored: [...this.authored.values()],
       intents: [...this.intents.values()],
+      [directEdits]: [...this.direct].filter((id) => elements[id] !== undefined || this.start.elements[id] !== undefined),
       summary: [summary],
       ...(this.openIssues && this.openIssues.length > 0 ? { openIssues: this.openIssues } : {}),
     };

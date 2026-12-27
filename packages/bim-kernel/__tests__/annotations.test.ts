@@ -10,10 +10,14 @@ import {
   buildViewScene,
   commandSchema,
   dimensionLabels,
+  dimensionPoints,
   dimensionValues,
+  flexCurve,
   documentIndex,
   executeCommand,
   formatLength,
+  modelAnchor,
+  asElementId,
   modelToPaper,
   planAutoTags,
   tagHeadBox,
@@ -50,8 +54,30 @@ describe("formatting", () => {
   it("prints feet and inches with reduced fractions, and metric", () => {
     expect(formatLength(3048, DEFAULT_DIMENSION_STYLE)).toBe(`10'-0"`);
     expect(formatLength(3048 + 25.4 * 6.5, DEFAULT_DIMENSION_STYLE)).toBe(`10'-6 1/2"`);
-    expect(formatLength(25.4 * 0.375, DEFAULT_DIMENSION_STYLE)).toBe(`0'-3/8"`);
+    expect(formatLength(25.4 * 0.375, DEFAULT_DIMENSION_STYLE)).toBe(`0'-0 3/8"`);
     expect(formatLength(1234.4, { ...DEFAULT_DIMENSION_STYLE, units: "mm", roundTo: 5 })).toBe("1235");
+  });
+
+  it("keeps the zero inch between feet and a fraction", () => {
+    const ftIn = (inches: number, roundTo = 0.125) => formatLength(inches * 25.4, { ...DEFAULT_DIMENSION_STYLE, roundTo });
+    // 5'-3/8" is easily misread as 5'-3".
+    expect(ftIn(60.375)).toBe(`5'-0 3/8"`);
+    expect(ftIn(-60.375)).toBe(`5'-0 3/8"`);
+    expect(ftIn(60.0625, 1 / 16)).toBe(`5'-0 1/16"`);
+    // Whole inches have no fraction to separate.
+    expect(ftIn(60)).toBe(`5'-0"`);
+    expect(ftIn(63)).toBe(`5'-3"`);
+    expect(ftIn(63.375)).toBe(`5'-3 3/8"`);
+    // Rounding to zero, up to the next inch and up to the next foot.
+    expect([0, 0.01, -0.01].map((v) => ftIn(v))).toEqual([`0'-0"`, `0'-0"`, `0'-0"`]);
+    expect(ftIn(60.97)).toBe(`5'-1"`);
+    expect(ftIn(11 + 31 / 32, 1 / 16)).toBe(`1'-0"`);
+    expect(ftIn(71.97)).toBe(`6'-0"`);
+  });
+
+  it("prints a fraction alone when the style is inches", () => {
+    const style = { ...DEFAULT_DIMENSION_STYLE, units: "in" as const };
+    expect([0.375, 60.375, 0].map((v) => formatLength(v * 25.4, style))).toEqual([`3/8"`, `60 3/8"`, `0"`]);
   });
 });
 
@@ -158,6 +184,74 @@ describe("associative dimensions", () => {
     m = run(m, { type: "create_view", viewId: "det", name: "Detail", viewType: "detail" });
     m = run(m, { type: "add_drawing_item", itemId: "o", ownerId: "det", shape: "dimension", points: [{ x: 0, y: 0 }, { x: 609.6, y: 0 }], dim: { kind: "aligned", offsetMm: 6, prefix: "MIN. ", suffix: " CLR" } });
     expect(texts(m, "det")).toContain(`MIN. 2'-0" CLR`);
+  });
+
+  it.each([[14, 22], [0, 8], [-12, -4]])("uses project zero for duct, pipe, fitting and part labels on a %i ft level", (levelFt, projectFt) => {
+    const ft = 304.8;
+    const base = planModel();
+    const levelId = asElementId("spot-level");
+    const record = (id: string) => ({ id: asElementId(id), version: 1, authoredRev: {}, levelId });
+    const segment = { kind: "run_segment", domain: "duct", systemId: asElementId("sys"), size: { shape: "round", diameter: 200 },
+      start: { x: 0, y: 0, z: 8 * ft }, end: { x: 1000, y: 0, z: 8 * ft }, flow: 0, branches: [], links: {} } as const;
+    let m: ModelState = { ...base, elements: { ...base.elements,
+      [levelId]: { ...record(levelId), kind: "level", elevationMm: levelFt * ft, name: "Spot level" },
+      duct: { ...record("duct"), ...segment },
+      pipe: { ...record("pipe"), ...segment, domain: "pipe", size: { shape: "pipe", nominalMm: 25, material: "copper" } },
+      part: { ...record("part"), kind: "part", position: { x: 0, y: 0 }, offsetMm: 8 * ft, mark: "", typeId: asElementId("sample"), rotationDeg: 0, values: {} },
+      fitting: { ...record("fitting"), kind: "run_fitting", domain: "duct", systemId: segment.systemId, position: segment.end, fittingType: "cap", label: "Cap", ports: [] },
+    } };
+    for (const id of ["duct", "pipe", "fitting", "part"]) {
+      const anchor = id === "part" || id === "fitting" ? "insertion" : "mid";
+      const itemId = "spot-" + id;
+      m = run(m, { type: "add_drawing_item", itemId, ownerId: "plan", shape: "dimension",
+        points: [{ x: 0, y: 0 }, { x: 500, y: 500 }], dim: { kind: "spot_elevation", refs: [{ elementId: id, anchor }], offsetMm: 0 } });
+      const item = m.elements[itemId];
+      if (item?.kind !== "drawing_item") throw new Error("Missing spot");
+      expect(dimensionValues(m, null, item)[0]).toBeCloseTo(projectFt * ft);
+      expect(dimensionLabels(m, null, item)).toEqual(["EL. " + (projectFt < 0 ? "-" : "+") + Math.abs(projectFt) + "'-0\""]);
+    }
+    const part = m.elements.part;
+    if (part?.kind !== "part") throw new Error("Missing part");
+    const planned = { ...part, planned: {}, offsetMm: 0 };
+    expect(modelAnchor({ elements: { ...m.elements, part: planned } }, { elementId: part.id, anchor: "insertion" })).toBeNull();
+    const sloped: ModelState = { ...m, elements: { ...m.elements, duct: { ...record("duct"), ...segment, end: { ...segment.end, z: 10 * ft } } } };
+    for (const [i, anchor] of (["start", "mid", "end"] as const).entries()) {
+      expect(modelAnchor(sloped, { elementId: "duct", anchor })?.z).toBeCloseTo((projectFt + i) * ft);
+    }
+    expect(segment.start.z).toBe(8 * ft);
+  });
+
+  it("anchors a flex spot halfway along the 3D path and adds the level once", () => {
+    const base = planModel();
+    const levelId = asElementId("flex-level");
+    const start = { x: 0, y: 0, z: 2000 }, end = { x: 1200, y: 0, z: 2000 };
+    const path = flexCurve(start, { x: 0.6, y: 0.48, z: 0.64 }, end, { x: -0.6, y: 0.48, z: 0.64 }, 200);
+    const duct = {
+      id: asElementId("flex-duct"), kind: "run_segment", domain: "duct", levelId, version: 1, authoredRev: {},
+      systemId: asElementId("sys"), size: { shape: "round", diameter: 200 }, start, end, flex: { path }, flow: 0, branches: [], links: {},
+    } as const;
+    const m: ModelState = { ...base, elements: { ...base.elements,
+      [levelId]: { id: levelId, kind: "level", name: "Flex level", version: 1, authoredRev: {}, elevationMm: 3000 },
+      [duct.id]: duct,
+    } };
+    const ref = { elementId: duct.id, anchor: "mid" } as const;
+    const labeled = run(m, { type: "add_drawing_item", itemId: "flex-spot", ownerId: "plan", shape: "dimension",
+      points: [{ x: 0, y: 0 }, { x: 900, y: 500 }], dim: { kind: "spot_elevation", refs: [ref], offsetMm: 0 } });
+    const item = labeled.elements["flex-spot"];
+    const view = labeled.elements.plan;
+    if (item?.kind !== "drawing_item" || view?.kind !== "view") throw new Error("Missing flex spot or plan");
+    // Symmetry puts half the length at t=1/2. Both controls reach 420 mm and carry a combined weight of 3/4.
+    const tip = dimensionPoints(labeled, view, item).points[0];
+    expect(tip?.x).toBeCloseTo(600);
+    expect(tip?.y).toBeCloseTo(151.2);
+    expect(dimensionValues(labeled, view, item)[0]).toBeCloseTo(5201.6);
+    expect(modelAnchor(m, { ...ref, anchor: "start" })).toEqual({ ...start, z: 5000 });
+    expect(modelAnchor(m, { ...ref, anchor: "end" })).toEqual({ ...end, z: 5000 });
+
+    // Uneven chords of 500 and 900 mm put the midpoint 200 mm into the final chord.
+    const uneven = { ...duct, end: { ...end, z: 2400 }, flex: { path: [{ x: 300, y: 0, z: 2400 }] } };
+    const bent = { elements: { ...m.elements, [duct.id]: uneven } };
+    expect(modelAnchor(bent, ref)).toEqual({ x: 500, y: 0, z: 5400 });
   });
 
   it("spot elevation of a duct in a plan reads its height", () => {

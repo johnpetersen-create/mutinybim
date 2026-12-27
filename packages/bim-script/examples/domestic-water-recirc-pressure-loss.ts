@@ -137,30 +137,34 @@ export default defineScript({
       into: dhwMain.segment(1),
     });
 
-    // Domestic Hot Water Return (DHWR) loop at 9'-0" AFF along y=16 ft back to
-    // WH-1, past its west-facing return inlet (x=4.6 ft), which joins it.
-    const dhwrMain = routes.along(ctx, {
+    // Tee the dedicated return off the hot supply near the last fixture.
+    // Drop from the underside to 9 ft, then turn west toward the heater.
+    const recirc = routes.branch(ctx, {
+      trunk: dhwMain.segment(1),
+      face: "bottom",
       level: L1,
       domain: "pipe",
       size: routes.pipe(inch(0.75), "copper"),
       system: { id: "dhwr-1", kind: "domestic_hot_water_return", name: "Domestic Hot Water Return" },
       height: ft(9.0),
       points: [
-        { x: ft(42), y: ft(16) },
+        { x: ft(41), y: ft(14) },
+        { x: ft(41), y: ft(16) },
         { x: ft(2), y: ft(16) },
       ],
     });
-    routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hwr" }], into: dhwrMain.segment(1) });
+    const returnHeader = recirc.segment(3);
+    routes.connectInto(ctx, { from: [{ elementId: wh.id, port: "hwr" }], into: returnHeader });
 
     // Balancing valve and check valve on the DHWR loop near the water heater.
     plumbing.placeAccessory(ctx, {
-      segment: dhwrMain.segment(1),
+      segment: returnHeader,
       at: ft(24),
       kind: "balancing_valve",
       mark: "CBV-1",
     });
     plumbing.placeAccessory(ctx, {
-      segment: dhwrMain.segment(1),
+      segment: returnHeader,
       at: ft(28),
       kind: "check_valve",
       mark: "CV-1",
@@ -271,7 +275,7 @@ export default defineScript({
       viewTopRef: "level_above",
       viewBottom: ft(0),
       viewDepth: ft(0),
-      browserGroup: "Plumbing",
+      browserGroup: "Plumbing / Domestic Water",
       sortOrder: 201,
       detailLevel: "medium",
     });
@@ -281,6 +285,7 @@ export default defineScript({
       // Keep fixture marks and pipe sizes. The pressure report still uses every fixture load.
       hints: { detail: "schematic", pipeLabels: ["size"] },
     });
+    documents.setDiagram(ctx, waterRiser, { discipline: "plumbing", browserGroup: "Plumbing / Domestic Water" });
     const fixtureSchedule = documents.schedule(ctx, {
       name: uniqueViewName("Plumbing Fixture Schedule"),
       category: "plumbing_fixture",

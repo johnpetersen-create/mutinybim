@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   anchorInView,
   elbowLeaderPath,
   paperMapping,
+  planTagRunOffset,
   snapPointToPartRim,
   tagElbowLeader,
   tagHasLeader,
@@ -64,14 +65,16 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
     return () => window.removeEventListener('keydown', onKey, true)
   }, [drag])
 
+  const hostId = item.tag?.elementId
+  const offset = useMemo(() => hostId ? planTagRunOffset(model, view, hostId) : null, [model, view, hostId])
   if (!item.tag || !tagHasLeader(model, item.tag)) return null
   const spec = item.tag
-  const leader = tagElbowLeader(model, view, item)
+  const leader = tagElbowLeader(model, view, item, offset)
   const { toModel } = paperMapping(view)
   const bend = leader?.elbow ? toPaper(toModel(leader.elbow)) : null
   const start = leader?.points[0] ? toPaper(toModel(leader.points[0])) : null
   const elbowAt = drag?.kind === 'elbow' ? drag.to : bend
-  const targetModel = tagLeaderTarget(model, view, spec, drag?.kind === 'elbow' ? toStored(drag.to) : spec.elbow !== undefined && spec.elbow !== 'auto' ? spec.elbow : item.points[0])
+  const targetModel = tagLeaderTarget(model, view, spec, drag?.kind === 'elbow' ? toStored(drag.to) : spec.elbow !== undefined && spec.elbow !== 'auto' ? spec.elbow : item.points[0], offset)
   const target = targetModel ? toPaper(targetModel) : null
   const dotAt = drag?.kind === 'dot' ? drag.to : target
   const size = GRIP_PX * paperMmPerPx
@@ -101,8 +104,9 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
       const aM = anchorInView(model, view, { elementId: hostEl.id, anchor: 'start' })
       const bM = anchorInView(model, view, { elementId: hostEl.id, anchor: 'end' })
       if (!aM || !bM) return null
-      const aP = toPaper(aM)
-      const bP = toPaper(bM)
+      const displayed = (q: Vec2) => toPaper(offset ? { x: q.x + offset.x, y: q.y + offset.y } : q)
+      const aP = displayed(aM)
+      const bP = displayed(bM)
       const dx = bP.x - aP.x
       const dy = bP.y - aP.y
       const len2 = dx * dx + dy * dy

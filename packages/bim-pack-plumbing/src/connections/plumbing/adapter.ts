@@ -119,7 +119,7 @@ const drawnCache = new WeakMap<object, Map<string, ReadonlySet<ElementId>>>();
  */
 export function drawnPlumbingSources(elements: Elements, runId: ElementId): ReadonlySet<ElementId> {
   let byRun = drawnCache.get(elements);
-  if (!byRun) drawnCache.set(elements, (byRun = new Map()));
+  if (!byRun) drawnCache.set(elements, (byRun = new Map<string, ReadonlySet<ElementId>>()));
   const known = byRun.get(runId);
   if (known) return known;
   const seen = new Set<string>([runId]);
@@ -173,7 +173,7 @@ function isInletConnector(elements: Elements, part: PartInstance, connector: str
 
 export function drainOutletSides(elements: Elements, startId: ElementId): DrainOutletSides {
   let byRun = sidesCache.get(elements);
-  if (!byRun) sidesCache.set(elements, (byRun = new Map()));
+  if (!byRun) sidesCache.set(elements, (byRun = new Map<string, DrainOutletSides>()));
   const known = byRun.get(startId);
   if (known) return known;
   const seen = new Set<string>([startId]);

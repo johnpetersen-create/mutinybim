@@ -60,6 +60,7 @@ interface Props {
   readonly acceptBlocked: string | null
   /** Why the check rule settings are read-only for this person (not a model manager); null or absent when they may change them. */
   readonly manageBlocked?: string | null
+  readonly privateNotesVisible?: boolean
   readonly onSelect: (ids: readonly string[]) => void
   readonly onClose: () => void
   /** Questions and assumptions pinned to the model, listed above the findings. */
@@ -287,7 +288,7 @@ function UnmatchedRow({ acceptance, blocked, onRetract }: { acceptance: Acceptan
 /** Estimated height of one finding cluster in the list, px. */
 const FINDING_ROW_PX = 96
 
-export function CoordinationPane({ actorName, onWitness, onPreviewDecision, projectId, modelId, model, acceptBlocked, manageBlocked = null, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
+export function CoordinationPane({ actorName, onWitness, onPreviewDecision, projectId, modelId, model, acceptBlocked, manageBlocked = null, privateNotesVisible = true, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
   const { state, config, currentIndex, localOnly, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(useEditorHost().data.coordination, projectId, modelId, model)
   const serviceBlocked = localOnly ? 'Accepting a finding requires a coordination service' : acceptBlocked
   // A link or pin click supplies a fresh request, even when the same pin is clicked again.
@@ -423,7 +424,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
             manageBlocked={manageBlocked}
           />
         ) : null}
-        {needs && view === 'storybook' ? <ProvenanceStorybook model={model} onSelect={onSelect} /> : null}
+        {needs && view === 'storybook' ? <ProvenanceStorybook model={model} privateNotesVisible={privateNotesVisible} onSelect={onSelect} /> : null}
         {showChecks && (
         <div className="flex flex-wrap items-end gap-2">
           <Field className="min-w-40 flex-1">
@@ -512,7 +513,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
           />
         ) : null}
 
-        {needs === undefined && showStorybook ? <ProvenanceStorybook model={model} onSelect={onSelect} /> : null}
+        {needs === undefined && showStorybook ? <ProvenanceStorybook model={model} privateNotesVisible={privateNotesVisible} onSelect={onSelect} /> : null}
 
         {showQuestions && questions ? <QuestionsList {...questions} /> : null}
 

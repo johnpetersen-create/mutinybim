@@ -91,10 +91,12 @@ function interiorWitness(a: readonly Vec3Tuple[], b: readonly Vec3Tuple[], guard
   const pa = planes(a), pb = planes(b);
   const common = (p: Vec3Tuple) => [...pa, ...pb].every(({ n, lo, hi }) => dot(n, p) > lo && dot(n, p) < hi);
   function clip(v: readonly Vec3Tuple[], other: typeof pa): boolean {
-    const center = v[0]!.map((x, k) => (x + v[6]![k]!) / 2) as unknown as Vec3Tuple;
+    const near = v[0]!, far = v[6]!;
+    const center: Vec3Tuple = [(near[0] + far[0]) / 2, (near[1] + far[1]) / 2, (near[2] + far[2]) / 2];
     if (common(center)) return true;
     const shrink = 4 * guard / Math.min(...edgeAxes(v).map(norm));
-    const inside = v.map(q => q.map((x, k) => x + (center[k]! - x) * shrink) as unknown as Vec3Tuple);
+    const toward = (q: Vec3Tuple, k: 0 | 1 | 2) => q[k] + (center[k] - q[k]) * shrink;
+    const inside = v.map((q): Vec3Tuple => [toward(q, 0), toward(q, 1), toward(q, 2)]);
     for (const p of inside) if (common(p)) return true;
     for (const [i, j] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]] as const) {
       const p = inside[i]!, d = sub(inside[j]!, p);

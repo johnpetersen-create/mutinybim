@@ -1,11 +1,15 @@
 import * as THREE from "three";
+import type { PartGrip } from "@permitzip/bim-kernel";
+import { CONTACT_SECONDS } from "./walk-hands";
+import type { HandHold } from "./walk-grip";
+import { handGrip } from "./walk-hold";
 
 const WIDTH = 800;
 const HEIGHT = 336;
 const BUTTON_OFFSET = 274;
 
 /** One cached LCD face. The readout belongs to Walk, never to a building control. */
-function drawFace(ctx: CanvasRenderingContext2D, mark: string, degreesF: number) {
+function drawFace(ctx: CanvasRenderingContext2D, mark: string, degreesF: number, pressed: number) {
   const panel = (x: number, y: number, w: number, h: number, radius: number, fill: string | CanvasGradient) => {
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, radius);
@@ -37,10 +41,12 @@ function drawFace(ctx: CanvasRenderingContext2D, mark: string, degreesF: number)
     const x = WIDTH / 2 + sign * BUTTON_OFFSET;
     panel(x - 83, 90, 166, 170, 52, "#698893");
     panel(x - 83, 82, 166, 166, 52, "#1b3447");
-    panel(x - 78, 87, 156, 151, 47, sign > 0 ? "#daf652" : "#26485b");
+    // A key under a finger sits lower in its well, and darker.
+    const down = sign === pressed ? 7 : 0;
+    panel(x - 78 + down / 2, 87 + down, 156 - down, 151 - down / 2, 47, sign > 0 ? (down ? "#b4cf33" : "#daf652") : down ? "#1c3849" : "#26485b");
     const ink = sign > 0 ? "#182e39" : "#f0fafb";
-    panel(x - 44, 158, 88, 18, 9, ink);
-    if (sign > 0) panel(x - 9, 123, 18, 88, 9, ink);
+    panel(x - 44, 158 + down, 88, 18, 9, ink);
+    if (sign > 0) panel(x - 9, 123 + down, 18, 88, 9, ink);
   }
 }
 
@@ -53,6 +59,11 @@ export class WalkThermostat {
   private context?: CanvasRenderingContext2D | null;
   private lastMark?: string;
   private lastDegrees?: number;
+  private lastPressed = 0;
+  /** Which key a finger is on: -1, 1 or 0 for neither, and how long until it goes down and comes up. */
+  private finger = 0;
+  private downIn = 0;
+  private upIn = 0;
 
   constructor(scene: THREE.Scene) {
     this.group.name = "Walk thermostat";
@@ -64,7 +75,8 @@ export class WalkThermostat {
     scene.add(this.group);
   }
 
-  show(camera: THREE.PerspectiveCamera, target: THREE.Vector3, mark: string, degreesF: number) {
+  /** Stand it in front of the walker. True when its face was drawn again. */
+  show(camera: THREE.PerspectiveCamera, target: THREE.Vector3, mark: string, degreesF: number): boolean {
     if (this.context === undefined && typeof document !== "undefined") {
       const canvas = document.createElement("canvas");
       canvas.width = WIDTH;
@@ -77,8 +89,12 @@ export class WalkThermostat {
         this.material.needsUpdate = true;
       }
     }
-    if (this.context && this.material.map && (mark !== this.lastMark || degreesF !== this.lastDegrees)) {
-      drawFace(this.context, mark, degreesF);
+    const stale = mark !== this.lastMark || degreesF !== this.lastDegrees || this.pressed() !== this.lastPressed;
+    let redrawn = false;
+    if (this.context && this.material.map && stale) {
+      redrawn = true;
+      this.lastPressed = this.pressed();
+      drawFace(this.context, mark, degreesF, this.lastPressed);
       this.material.map.needsUpdate = true;
       this.lastMark = mark;
       this.lastDegrees = degreesF;
@@ -90,14 +106,34 @@ export class WalkThermostat {
     const forward = this.offset.set(0, 0, -1).applyQuaternion(camera.quaternion);
     const depth = this.group.position.dot(forward) - camera.position.dot(forward);
     this.group.visible = depth > camera.near && this.context !== null;
-    if (!this.group.visible) return;
+    if (!this.group.visible) return redrawn;
     const span = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2);
     this.group.scale.setScalar(Math.min(.65, span * Math.min(.43, camera.aspect * .68)));
+    return redrawn;
   }
 
-  /** World-space centre of the drawn key, for the reaching hand. */
-  button(delta: number): THREE.Vector3 {
-    return this.group.localToWorld(new THREE.Vector3((delta < 0 ? -1 : 1) * BUTTON_OFFSET / WIDTH, 0, 0));
+  /** Press a key: where the finger goes, and the key goes down under it. */
+  press(delta: number, seconds: number): HandHold {
+    this.finger = delta < 0 ? -1 : 1;
+    this.downIn = CONTACT_SECONDS;
+    this.upIn = seconds;
+    // The panel is a metre wide in its own frame and faces along Z.
+    const grip = { kind: "press", at: [this.finger * BUTTON_OFFSET / WIDTH, 0, 0], out: [0, 0, 1], along: [1, 0, 0], free: [this.finger, 0, 0] } satisfies PartGrip;
+    return { grip: handGrip(grip, new THREE.Matrix4()), frame: this.group, seconds };
+  }
+
+  private pressed(): number {
+    return this.downIn <= 0 && this.upIn > 0 ? this.finger : 0;
+  }
+
+  step(seconds: number) {
+    this.downIn -= seconds;
+    this.upIn -= seconds;
+  }
+
+  /** World-space spot just over the panel, for the ring that marks it. */
+  key(): THREE.Vector3 {
+    return this.group.localToWorld(new THREE.Vector3(0, HEIGHT / WIDTH / 2 + .07, 0));
   }
 
   aim(camera: THREE.PerspectiveCamera): number {

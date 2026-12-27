@@ -164,7 +164,7 @@ describe("spread footing sheet design status", () => {
   });
 
   it("names the unchecked base plate, rods and pedestals in the references", () => {
-    expect(render(stated()).text).toMatch(/Reference: Not checked, .*base plate bending and thickness, anchor rods, pedestals\. A licensed engineer must review this check\./);
+    expect(render(stated()).text).toMatch(/Reference: Not checked, .*base plate bending and thickness, anchor rods, pedestals\./);
   });
 });
 

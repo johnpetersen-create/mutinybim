@@ -23,11 +23,11 @@ import { curveById, DEMAND_CURVE_IDS } from "./settings";
  * project's own data (a typical-unit load template, its connection types) or
  * the starter connection types; the code's private-use fixture unit table
  * (IPC Table E103.3(2)) is not in the code library, so nothing here invents
- * one. Preliminary, for coordination: a licensed engineer reviews the result
- * before it goes to a utility.
+ * one. Preliminary, for coordination: check the values before the result
+ * goes to a utility.
  */
 
-export const SERVICE_DEMAND_PRELIMINARY_NOTE = "PRELIMINARY, FOR COORDINATION ONLY. Not for permit or construction; a licensed engineer reviews these values before they are sent to a utility.";
+export const SERVICE_DEMAND_PRELIMINARY_NOTE = "PRELIMINARY, FOR COORDINATION ONLY. Not for permit or construction. Check these values before they are sent to a utility.";
 export const SERVICE_DEMAND_UTILITY_NOTE = "The utility's own design flow rates, meter schedule and peaking method govern. Replace the defaults with the utility's published values where they differ.";
 
 export const SERVICE_AMENITY_KINDS = ["pool", "clubhouse", "fitness", "retail", "other"] as const;

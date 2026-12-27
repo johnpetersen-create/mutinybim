@@ -131,10 +131,12 @@ export interface ObjectClass {
   /** Contract 1.18.0. Its parts are assemblies of separate pieces: sections, elevations and 3D views draw the line where two of a part's solids meet flush. Absent: flush solids read as one body. */
   readonly drawsJoints?: boolean;
   /**
-   * Its members carry the building over the floor (beams, posts, trusses): a floor plan of another discipline leaves out
-   * one whose lowest point is above the cut (`planCutLeavesOut`). Subclasses inherit it. Absent: only the view range decides.
+   * What a plan does with a member whose lowest point is above its cut (`planCutLeavesOut`). Subclasses inherit it.
+   * - `true`: it carries the building over the floor (beams, posts, trusses), and a floor plan of another discipline leaves it out.
+   * - `"every_plan"`: it covers the floor, as a kind whose row says `hiddenAboveCut` does, and every plan leaves it out.
+   * - Absent: only the view range decides.
    */
-  readonly hiddenAboveCut?: boolean;
+  readonly hiddenAboveCut?: boolean | "every_plan";
 }
 
 export type FieldValueType = "quantity" | "text" | "boolean" | "choice" | "element";

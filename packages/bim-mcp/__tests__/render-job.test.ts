@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DEFAULT_SETTINGS, VIEW_LIGHT_ENVIRONMENTS as RENDER_LIGHT_PRESETS, partGeometryReady, setPartMeshProvider, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
+import { extractExportScene } from "@permitzip/bim-kernel/formats";
 import { KIT_EXAMPLE_SOURCES, PRESENTATION_RENDER_LIMITS, RENDER_QUALITY_TIER, type ScriptExportRequest } from "@permitzip/bim-script";
 import { PRESENTATION_RENDER_DUSK_IMAGE, PRESENTATION_RENDER_IMAGE, showcasePresentationRenderSheet } from "../../bim-first-party/src/seed/showcase-presentation-render";
 import { SCENE_LIGHTING_PRESETS } from "../../bim-viewer-3d/src/scene-lighting";
@@ -278,6 +279,49 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(Number((dark.metadata.render as Record<string, unknown>).mean_luma)).toBeLessThan(12);
     expect(dark.warnings).toContainEqual(expect.stringMatching(/^The picture is nearly black/));
   }, 60_000);
+});
+
+describe("a slab built to finished grade", () => {
+  // A flat 10 x 10 ft proposed surface at 0 (turf) and a 4 x 4 ft slab (red brick) with its top `above` it.
+  const site = (above: string) => `import { building, civil, defineScript, rendering, units } from "@permitzip/bim-script";
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+  const level = building.level(ctx, { name: "Site", elevation: ft(0) });
+  const ground = civil.buildGradingSurface(ctx, { id: "gs", name: "Finished grade", role: "proposed", level, featureLineIds: [], spotPoints: [at(0, 0), at(10, 0), at(10, 10), at(0, 10)].map((p) => ({ ...p, elevation: ft(0) })) });
+  const slab = building.floor(ctx, { id: "slab", level, points: [at(3, 3), at(7, 3), at(7, 7), at(3, 7)], thickness: inch(4), baseOffset: ${above} });
+  rendering.setMaterial(ctx, ground, "civil.turf_lawn");
+  rendering.setMaterial(ctx, slab, "architecture.brick_red");
+  ctx.label("A slab at grade");
+} });`;
+  const W = 60;
+  const lookDown: ScriptExportRequest = {
+    target: "still", scope: { kind: "model" }, label: "Grade",
+    render: { kind: "still", width: W, height: W, samples: 8, bounces: 1, camera: { eyeMm: { x: 1524, y: 1520, z: 4000 }, targetMm: { x: 1524, y: 1524, z: 0 }, fovDeg: 50 }, atmosphere: { lightingPreset: "noon", useSolarTime: false } },
+  };
+  /** How many pixels show brick (redder than green) and how many show turf. */
+  const shown = async (site: ModelState) => {
+    const { rgb } = decodePng((await renderPresentation(site, lookDown, { threads: 1 })).bytes);
+    let brick = 0;
+    let turf = 0;
+    for (let i = 0; i < rgb.length; i += 3) {
+      if (rgb[i]! > rgb[i + 1]! * 1.15) brick += 1;
+      else if (rgb[i + 1]! > rgb[i + 2]! * 1.15) turf += 1;
+    }
+    return { brick, turf };
+  };
+
+  it("shows as much of the slab flush with the ground as 6 in. above it, and leaves an export's heights alone", async () => {
+    const flush = (await runExample(site("inch(0)"), { repoRoot: REPO_ROOT, modelId: "flush-slab", runner })).model;
+    const raised = (await runExample(site("inch(6)"), { repoRoot: REPO_ROOT, modelId: "raised-slab", runner })).model;
+    const [f, r] = [await shown(flush), await shown(raised)];
+    // Raised 6 in. toward an eye 4 m up, the slab covers 8% more pixels.
+    expect(r.brick).toBeGreaterThan(300);
+    expect(f.brick).toBeGreaterThan(r.brick * 0.8);
+    expect(f.turf).toBeGreaterThan(1000);
+    const ground = extractExportScene(flush, { kind: "model" }).nodes.find((n) => n.id === "gs");
+    expect([...ground!.positions].filter((_, i) => i % 3 === 2).every((z) => Math.abs(z) < 0.001)).toBe(true);
+  }, 120_000);
 });
 
 describe("render light", () => {

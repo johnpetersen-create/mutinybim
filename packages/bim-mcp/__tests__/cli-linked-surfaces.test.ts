@@ -9,11 +9,20 @@ import { cliLinkedSurfaces, parseArgs, startInMemoryModelServer, type CliOptions
 
 const options = (...argv: string[]) => parseArgs(argv) as CliOptions;
 
-test("a model server on this computer is asked for its linked models; another, or none, is not", () => {
+test("a model server on this computer is asked for its linked models; another is not", () => {
   expect(typeof cliLinkedSurfaces(options("--model-server", "ws://127.0.0.1:3197/sync"))).toBe("function");
   expect(typeof cliLinkedSurfaces(options("--model-server", "ws://localhost:3197/sync"))).toBe("function");
   expect(cliLinkedSurfaces(options("--model-server", "wss://app.mutinybim.com/sync"))).toBeUndefined();
-  expect(cliLinkedSurfaces(options())).toBeUndefined();
+});
+
+test("the in-memory server says it has no links; a launcher that gave no links says nothing", async () => {
+  expect(await cliLinkedSurfaces(options())?.(undefined, "demo", "demo")).toEqual({ sources: [], note: null, registrationEmpty: true });
+  const server = startInMemoryModelServer();
+  try {
+    expect(cliLinkedSurfaces(options(), { server, where: "a model file" })).toBeUndefined();
+  } finally {
+    await server.close();
+  }
 });
 
 test("a launcher's own links win, and a launcher with none gets none from elsewhere", async () => {

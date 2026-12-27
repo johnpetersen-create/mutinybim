@@ -1,7 +1,7 @@
 import { elementsOfKind, findLevelByName, type BimElement, type ElementKind, type ModelState, type Room, type Space } from "@permitzip/bim-kernel";
 import type { RuleContext, RuleDef } from "@permitzip/bim-lint";
-import { egressGridUse, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "../photometrics/calc";
-import { evaluateExteriorSitePhotometrics } from "../photometrics/exterior";
+import { egressGridUse, evaluateEgressPhotometrics, evaluateNormalPhotometrics, photometricOccupancyHint } from "../photometrics/calc";
+import { evaluateExteriorSitePhotometrics, spillFcText } from "../photometrics/exterior";
 import { isEgressSpace } from "../photometrics/standards";
 
 /**
@@ -97,7 +97,7 @@ function stairLevelIds(model: ModelState, el: BimElement): { readonly baseId: st
 export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
   {
     id: "photometrics-normal-illuminance",
-    version: 1,
+    version: 2,
     pack: "electrical",
     severity: "warning",
     title: "Space normal illuminance or LPD fails IES / ASHRAE 90.1 target",
@@ -144,7 +144,7 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
   },
   {
     id: "photometrics-egress-compliance",
-    version: 1,
+    version: 2,
     pack: "electrical",
     severity: "error",
     title: "Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria",
@@ -192,8 +192,8 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
       const lvlId = levelIdOfSpatial(ctx.model, el);
       if (!lvlId || !litLevels.has(lvlId)) return;
       if (el.kind === "room" && coveredRoomIds(ctx.model).has(el.id)) return;
-      const occHint = el.kind === "space" ? (el.use?.useId ?? el.use?.name) : undefined;
-      if (!isEgressSpace(occHint, el.name)) return;
+      const occHint = el.kind === "space" ? photometricOccupancyHint(el) : undefined;
+      if (!isEgressSpace(occHint, el.name || el.number || el.id)) return;
 
       const res = evaluateEgressPhotometrics(ctx.model, { level: lvlId, gridSpacingFt: 2, workplaneHeightIn: 0 });
       const path = res.paths.find((p) => p.pathId === el.id);
@@ -250,7 +250,7 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
           y_ft: Math.round((worst.yMm / 304.8) * 10) / 10,
           z_ft: Math.round((worst.zMm / 304.8) * 10) / 10,
         },
-        message: `Property-line spill light reaches ${res.maxSpillFc.toFixed(2)} fc (limit ${res.maxPropertyLineFc.toFixed(2)} fc) at ${res.spillViolations} perimeter point(s).`.slice(0, 160),
+        message: `Property-line spill light reaches ${spillFcText(res.maxSpillFc, res.maxPropertyLineFc)} fc (limit ${res.maxPropertyLineFc.toFixed(2)} fc) at ${res.spillViolations} perimeter point(s).`.slice(0, 160),
         fix: {
           tool: "bim_run_script",
           hint: "Use full-cutoff Type III pole luminaires with house-side shielding, aim inward, or pull poles back from the property line.",

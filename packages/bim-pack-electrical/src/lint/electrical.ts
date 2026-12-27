@@ -5,7 +5,7 @@ import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFI
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
 import { containsPoint, elementsOfKind, evaluateDiagram, hasPartPlanSymbol, lengthText, paramValue, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
-import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { clip, emitNotChecked, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
  * Electrical distribution: equipment nothing feeds, a one-line drawing a
@@ -119,6 +119,7 @@ const distributionRules: readonly RuleDef[] = [
         }
       } catch (err) {
         console.error("[bim-lint] a one-line could not be evaluated", { viewId: el.id, err });
+        emitNotChecked(ctx, "phantom-utility", el.id, `One-line ${clip(el.name || el.id, 60)} not checked for utilities`, err);
         return;
       }
       if (drawn <= expected || unfed.length === 0) return;
@@ -366,7 +367,7 @@ const loadEvidenceReview: RuleDef = {
 };
 
 /** A schedule can choose a method even if the panel itself has no override.
- * Report each scope once and leave the area policy to the licensed reviewer. */
+ * Report each scope once and leave the area policy to the person using it. */
 const demandAreaReview: RuleDef = {
   id: "electrical.demand_area_review",
   version: 1,

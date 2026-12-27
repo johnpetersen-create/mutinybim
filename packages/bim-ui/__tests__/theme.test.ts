@@ -56,6 +56,12 @@ describe("MutinyBIM theme", () => {
     expect(themeProblems(bad)).toEqual(['Viewer color "background" must be a #rrggbb color, got "hsl(1 2% 3%)".']);
   });
 
+  it("names a blank color and leaves the theme it checks alone", () => {
+    const blank = mergeTheme(mutinyDefaultTheme, { colors: { danger: " " } });
+    expect(themeProblems(blank)).toEqual(['Color "danger" is empty.']);
+    expect(blank.colors.danger).toBe(" ");
+  });
+
   it("ships a vector wordmark file identical to the built-in geometry", () => {
     const file = readFileSync(path.join(__dirname, "../assets/mutiny-wordmark.svg"), "utf8");
     expect(file).toBe(wordmarkSvg());

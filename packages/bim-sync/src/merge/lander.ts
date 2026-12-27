@@ -1,4 +1,4 @@
-import type { Actor } from "@permitzip/bim-kernel";
+import type { Actor, BranchRef } from "@permitzip/bim-kernel";
 import type { Sequencer } from "../sequencer";
 import type { MainLander } from "./engine";
 
@@ -14,8 +14,13 @@ export function sequencerLander(input: {
   readonly sequencer: Pick<Sequencer, "head" | "submit">;
   readonly actor: Actor;
   readonly branchModelId: string;
+  /** Asked in the target's commit queue, just before the write. A reason refuses it. */
+  readonly recheck?: () => Promise<string | null>;
+  /** For branch-to-branch landings only. */
+  readonly sourceFork?: Pick<BranchRef, "baseRevision" | "parentBranchId">;
 }): MainLander {
   const session = `merge-${globalThis.crypto.randomUUID()}`;
+  const sourceFork = input.sourceFork;
   return {
     async land({ writes, add, remove, label, discipline, disciplines, settings, mainHead, sourceRevision }) {
       const base = mainHead ?? (await input.sequencer.head()).revision;
@@ -32,9 +37,13 @@ export function sequencerLander(input: {
             ...(disciplines && disciplines.length > 1 ? { disciplines: [...disciplines] } : {}),
             label: label.slice(0, 160),
             ...(sourceRevision !== undefined ? { sourceRevision } : {}),
+            ...(sourceFork ? { sourceFork: {
+              baseRevision: sourceFork.baseRevision,
+              ...(sourceFork.parentBranchId ? { parentBranchId: sourceFork.parentBranchId } : {}),
+            } } : {}),
           },
         },
-        { mergeLanding: { writes, add, remove, ...(settings ? { settings } : {}) } },
+        { mergeLanding: { writes, add, remove, ...(settings ? { settings } : {}) }, ...(input.recheck ? { recheck: input.recheck } : {}) },
       );
       return outcome.status === "committed" ? { ok: true, revision: outcome.revision } : { ok: false, message: outcome.error.message };
     },

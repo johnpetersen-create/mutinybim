@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { z } from "zod";
 import { canonicalJson, sheetViewports, type ModelState, type Sheet, type SheetRevision, type ViewElement } from "@permitzip/bim-kernel";
 import {
@@ -75,8 +74,6 @@ export type OpenSession = <T>(work: (session: AgentSession) => Promise<T>) => Pr
 /** A preflight needs only the committed model. In-process hosts can supply their own head. */
 type ReadSession = <T>(work: (session: { model(): ModelState | Promise<ModelState> } & Partial<Pick<AgentSession, "requireOpen">>) => Promise<T>) => Promise<T>;
 
-ensureBimChartKinds();
-
 const printRecordSchema = z.object({
   kind: z.literal("set_print"),
   modelId: z.string(),
@@ -102,6 +99,14 @@ function paths(ctx: Pick<DrawingSetContext, "projectId" | "modelId">) {
   const base = `projects/${ctx.projectId}/building-model`;
   const model = `${base}/sets/${safeSegment(ctx.modelId)}`;
   return { base, prints: `${model}/prints`, issues: `${model}/issues` };
+}
+
+/** The issue must use the exact revision we just serialized. Check only its envelope. */
+function isCapturedModel(value: unknown, source: ModelState): value is ModelState {
+  const record = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  return record(value) && value.modelId === source.modelId && value.revision === source.revision
+    && record(value.elements) && Array.isArray(value.connections) && record(value.settings);
 }
 
 function viewsOn(model: ModelState, sheets: readonly Sheet[]): ViewElement[] {
@@ -305,7 +310,8 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     const issueId = issueIdFor(ctx, input, sheets.map((sh) => sh.id), model.revision);
     const issueDir = `${paths(ctx).base}/issues/${issueId}`;
     const snapshotText = canonicalJson(model);
-    const captured: ModelState = JSON.parse(snapshotText);
+    const captured: unknown = JSON.parse(snapshotText);
+    if (!isCapturedModel(captured, model)) throw new RenderJobError("The captured model can't be read. Reopen the model and try again.");
     const issuedSheets = resolveSetSheets(captured, sheets.map((sh) => sh.id)).sheets;
     const { opts: issueOpts } = await drawOptions(ctx, captured, issuedSheets);
     s.requireOpen();

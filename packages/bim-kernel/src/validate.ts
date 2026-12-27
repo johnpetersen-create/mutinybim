@@ -15,7 +15,9 @@ import { elementKindTable } from "./registry/element-kind-point";
 import { connectorEndsTable, type ConnectorEndsTable } from "./kinds/ends";
 import { hostedAt, type HostedAt } from "./kinds/hosted";
 import { storedField } from "./kinds";
-import { elementSlots, elementsOfKind } from "./store";
+import { finishSteps, type Steps } from "./steps";
+import { timedWork } from "./work-clock";
+import { elementCount, elementSlots, elementsOfKind } from "./store";
 import { instancesOfChangedPartTypes } from "./elements/types";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState, type PartInstance, type Profile } from "./types";
 import type { KernelErrorCode } from "./model";
@@ -26,6 +28,9 @@ import { routingIssues, routingNeighbours } from "./routing/validate";
 import { serviceIssues } from "./connections/validate";
 import { serviceNeighbours } from "./connections/model";
 import { serviceLinksByRun } from "./connections/realized";
+
+/** Area reads can omit records that a model-wide service link still names. */
+export type ValidationCoverage = "whole-model" | "visible-slice";
 
 export interface ValidationIssue {
   readonly code: KernelErrorCode;
@@ -83,7 +88,7 @@ function missing(issues: ValidationIssue[], el: BimElement, ref: ElementId, what
 type ElementLookup = (id: ElementId) => BimElement | undefined;
 
 /** Building and document checks: walls long enough, openings inside their wall, references resolve. */
-function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup, units: UnitSystem): void {
+function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup, units: UnitSystem, coverage: ValidationCoverage): void {
   switch (el.kind) {
     case "wall": {
       const len = wallLength(el);
@@ -138,7 +143,9 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
     }
     case "part": {
       const type = get(el.typeId);
-      if (!type || type.kind !== "part_type") {
+      // Imported types can be stored outside the instance's partition.
+      const unloadedType = coverage === "visible-slice" && el.provenance && type === undefined;
+      if (!unloadedType && type?.kind !== "part_type") {
         missing(issues, el, el.typeId, "is a");
         return;
       }
@@ -147,10 +154,11 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
         missing(issues, el, el.levelId, "is hosted on level");
         return;
       }
-      const first = instanceValueIssues(type.definition, el.values)[0];
-      if (first) issues.push({ code: "invalid_value", message: `${el.mark || type.definition.typeName}: ${first.message}`, elementIds: [el.id] });
+      const definition = type?.kind === "part_type" ? type.definition : undefined;
+      const name = el.mark || definition?.typeName || el.id;
+      const first = definition && instanceValueIssues(definition, el.values)[0];
+      if (first) issues.push({ code: "invalid_value", message: `${name}: ${first.message}`, elementIds: [el.id] });
       if (el.planned !== undefined) {
-        const name = el.mark || type.definition.typeName;
         if (el.planned.levelHint !== undefined && get(el.planned.levelHint)?.kind !== "level") missing(issues, el, el.planned.levelHint, "is planned for level");
         if (el.planned.spaceHint !== undefined && get(el.planned.spaceHint)?.kind !== "space") missing(issues, el, el.planned.spaceHint, "is planned for space");
         // A run end sits on a connector in the drawing; a part that isn't drawn has nowhere for it to sit.
@@ -200,12 +208,12 @@ interface PassRules {
 }
 
 /** Per-element checks. For a placed hosted record with a valid host, returns the host id (its spacing group). */
-function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssue[], lookup?: ElementLookup, rules?: PassRules, ends?: ConnectorEndsTable): ElementId | null {
+function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssue[], lookup?: ElementLookup, rules?: PassRules, ends?: ConnectorEndsTable, coverage: ValidationCoverage = "whole-model"): ElementId | null {
   const { settings } = model;
   const get = lookup ?? ((id: ElementId) => model.elements[id]);
-  buildingIssues(el, issues, get, unitSystemOf(settings));
-  routingIssues(model.elements, el, settings, issues);
-  serviceIssues(model.elements, el, issues);
+  buildingIssues(el, issues, get, unitSystemOf(settings), coverage);
+  routingIssues(model.elements, el, settings, issues, coverage);
+  serviceIssues(model.elements, el, issues, coverage);
   // A kind an add-on owns brings its own checks (its row on `ELEMENT_KIND_POINT`).
   (rules?.kinds ?? elementKindTable()).row(el.kind)?.check?.(el, settings, issues);
   const at = placedOf(el, ends);
@@ -257,16 +265,22 @@ function spacingIssues(model: ModelState, hostId: ElementId, taps: readonly { id
  * Deterministic network validation. Runs identically in the browser
  * (prediction), on the sequencer (commit) and in workers.
  */
-export function validateModel(model: ModelState): ValidationIssue[] {
+export function validateModel(model: ModelState, coverage: ValidationCoverage = "whole-model"): ValidationIssue[] {
+  return timedWork("model checks", elementCount(model.elements), () => finishSteps(validateModelSteps(model, coverage)));
+}
+
+/** `validateModel`, one connection or element a step. */
+export function* validateModelSteps(model: ModelState, coverage: ValidationCoverage = "whole-model"): Steps<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   // The index already resolved every connection end to a slot: read the ends by slot, not by id.
   const net = networkOf(model);
   const read = net.readerFor(model.elements);
-  model.connections.forEach((c, pos) => {
+  for (const [pos, c] of model.connections.entries()) {
     const a = net.endSlot(pos, "a");
     const b = net.endSlot(pos, "b");
     connectionIssues(model, c, issues, a < 0 ? undefined : read(a), b < 0 ? undefined : read(b));
-  });
+    yield;
+  }
 
   const tapsByHost = new Map<ElementId, { id: ElementId; s: number }[]>();
   const slots = elementSlots(model.elements);
@@ -275,7 +289,8 @@ export function validateModel(model: ModelState): ValidationIssue[] {
   for (let slot = 0; slot < slots.size; slot++) {
     const el = slots.at(slot);
     if (!el) continue;
-    const hostId = elementIssues(model, el, issues, get, undefined, ends);
+    const hostId = elementIssues(model, el, issues, get, undefined, ends, coverage);
+    yield;
     const at = hostId === null ? null : placedOf(el, ends);
     if (hostId === null || at === null) continue;
     const list = tapsByHost.get(hostId) ?? [];

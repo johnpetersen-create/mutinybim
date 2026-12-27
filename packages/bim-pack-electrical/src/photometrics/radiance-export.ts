@@ -1,6 +1,7 @@
 import {
   elementsOfKind,
   findLevelByName,
+  isReadonlyArray,
   openingSillMm,
   parseHexColor,
   pointInPolygon2D,
@@ -317,7 +318,7 @@ export function exportRadianceScene(
       outline?: readonly Vec2[];
       baseOffsetMm?: number;
     };
-    if (raw.kind !== "architecture.roof" || !Array.isArray(raw.outline) || raw.outline.length < 3) continue;
+    if (raw.kind !== "architecture.roof" || !isReadonlyArray(raw.outline) || raw.outline.length < 3) continue;
     slabCount++;
     const baseZ = (raw.levelId ? levels.get(raw.levelId) : undefined) ?? resolveBaseZ(el, levels, sortedLevels);
     const zTop = baseZ + (typeof raw.baseOffsetMm === "number" ? raw.baseOffsetMm : 0);

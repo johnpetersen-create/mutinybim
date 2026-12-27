@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isReadonlyArray } from "../is-readonly-array";
-import { measure, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { areaRingsProblem } from "./area-holes";
-import { ringEdges, xAt, type Edge } from "./area-pieces";
+import { ringEdges, signedPolygonArea, xAt, type Edge } from "./area-pieces";
 import type { AreaPlacement } from "./geometric";
 
 type Footprint = Pick<AreaPlacement, "outline" | "holes">;
@@ -288,4 +288,41 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   const expected = covered + uncovered;
   if (!Number.isFinite(expected) || expected <= 0) return "Supply a target with positive area after exclusions.";
   return { expectedArea: area(expected), coveredArea: area(covered), uncoveredArea: area(uncovered), regions };
+}
+
+/**
+ * Union of plan footprints. Count only the area each footprint adds to the
+ * preceding ones. Restrict the coverage sweep to locally overlapping boxes
+ * so its complexity limits do not apply to the total number of footprints.
+ */
+export function planUnionAreaMm2(shapes: readonly Footprint[]): number | string {
+  const boxes = shapes.map(shape => {
+    let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+    for (const { x, y } of shape.outline) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y);
+    }
+    return { shape, left, bottom, right, top };
+  }).sort((a, b) => a.left - b.left);
+  let active: typeof boxes = [];
+  let total = 0;
+  for (const box of boxes) {
+    active = active.filter(other => other.right > box.left);
+    const nearby = active.filter(other => other.top > box.bottom && other.bottom < box.top);
+    if (nearby.length) {
+      const added = planAreaCoverage(box.shape, [], nearby.map(other => other.shape));
+      if (typeof added === "string") return added;
+      total += measureIn(added.uncoveredArea, "mm2");
+    } else {
+      const { outline, holes } = box.shape;
+      const problem = areaRingsProblem(outline, holes);
+      if (problem) return problem;
+      total += Math.abs(signedPolygonArea(outline));
+      for (const hole of holes ?? []) total -= Math.abs(signedPolygonArea(hole));
+    }
+    active.push(box);
+  }
+  return total;
 }

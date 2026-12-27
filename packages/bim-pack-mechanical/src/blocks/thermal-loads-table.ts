@@ -434,7 +434,11 @@ export function renderHvacLoadsTable(
     deps.add(b.spaceId);
     for (const s of b.surfaces) {
       if (s.sourceElementId) deps.add(s.sourceElementId);
-      for (const sub of s.subSurfaces) deps.add(sub.elementId);
+      for (const sub of s.subSurfaces) {
+        deps.add(sub.elementId);
+        if (sub.inOpeningId) deps.add(sub.inOpeningId);
+      }
+      for (const o of s.roofedOpenings ?? []) deps.add(o.elementId);
     }
 
     const loads = readSpaceThermalLoads(allLoads.get(b.spaceId) ?? []);
@@ -625,7 +629,7 @@ function formatPsychStateRow(metric: boolean, pointLabel: string, basisLabel: st
 }
 
 /**
- * Each zone's Vpz at the room-sum scenario. Missing or overlapping zones
+ * Each zone's Vpz at the room-sum scenario, and each room's. Missing or overlapping zones
  * invalidate that scenario. A fallback to terminal or unit flow would mix
  * different operating points in the same intake calculation.
  */
@@ -640,6 +644,8 @@ function buildZoneAirflowsFromSpaceLoads(
   for (const z of zones) {
     const ids = new Set(spacesOfZone(elements, z.id).flatMap((space) => leaves(space.id)));
     let zoneCfm = 0;
+    // Each room's own supply too: rooms with different uses are ventilation zones of their own.
+    for (const space of spacesOfZone(elements, z.id)) out[space.id] = leaves(space.id).reduce((a, id) => a + (loads.get(id)?.supplyCfm ?? 0), 0);
     for (const id of ids) {
       const room = loads.get(id);
       if (counted.has(id) || !room || room.supplyOutOfDate || room.supplyCfm === null || room.supplyCfm <= 0) return null;

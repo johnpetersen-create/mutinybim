@@ -71,6 +71,8 @@ function opaqueSchema(dialect: LlmProfile["tools"]["schemaDialect"], why: string
   return dialect === "gemini-openapi" ? { type: "object", description: `any JSON object (${why})` } : { description: `any JSON value (${why})` };
 }
 
+const requiredOf = (schema: Json): unknown[] => (Array.isArray(schema.required) ? schema.required : []);
+
 function toGemini(input: Json): Json {
   const out: Json = {};
   let node: Json = { ...input };
@@ -87,7 +89,7 @@ function toGemini(input: Json): Json {
   let type = node.type;
   // type: ["string", "null"] -> string + nullable; several types -> anyOf.
   if (Array.isArray(type)) {
-    const real = type.filter((t) => t !== "null");
+    const real: unknown[] = type.filter((t) => t !== "null");
     if (real.length !== type.length) out.nullable = true;
     if (real.length === 1) type = real[0];
     else { type = undefined; out.anyOf = real.filter((t) => GEMINI_TYPES.has(String(t))).map((t) => ({ type: t })); }
@@ -97,8 +99,7 @@ function toGemini(input: Json): Json {
     if (parts.length && parts.every((p) => p.type === "object" || isObject(p.properties))) {
       type ??= "object";
       node.properties = Object.assign({}, ...parts.map((p) => p.properties ?? {}), node.properties ?? {});
-      node.required = [...new Set([...parts.flatMap((p) => (Array.isArray(p.required) ? p.required : [])),
-        ...(Array.isArray(node.required) ? node.required : [])])];
+      node.required = [...new Set([...parts.flatMap((p) => requiredOf(p)), ...requiredOf(node)])];
     } else if (parts[0]) Object.assign(node, { ...parts[0], ...node });
   }
   if (node.const !== undefined && typeof node.const === "string") { node.enum = [node.const]; type ??= "string"; }

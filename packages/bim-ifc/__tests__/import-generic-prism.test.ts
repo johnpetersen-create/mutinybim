@@ -116,6 +116,49 @@ function triangulatedPrism(t: IfcText, outline: readonly P[], z0: number, z1: nu
   return t.body([set], "Body", "Tessellation");
 }
 
+describe("importIfc: separate rigid bodies of one generic part", () => {
+  // Two tessellations. One is a rail. The other is a panel with a rectangular pull fused to its front.
+  function body(t: IfcText, change?: (tris: number[][]) => void): number {
+    const ring = (y: number, x0 = 0, x1 = 100, a = 0, b = 200): V[] => [[x0, y, -a], [x1, y, -a], [x1, y, -b], [x0, y, -b]];
+    function item(rings: V[][]): number {
+      const list = t.add("IFCCARTESIANPOINTLIST3D", `(${rings.flat().map((p) => `(${p.join(",")})`).join(",")}),$`);
+      const k = 4 * (rings.length - 1);
+      const tris = [[1, 3, 2], [1, 4, 3], [k + 1, k + 2, k + 3], [k + 1, k + 3, k + 4]];
+      for (let i = 0; i < k; i += 4) for (let j = 0; j < 4; j++) {
+        const a = i + j + 1, b = i + (j + 1) % 4 + 1;
+        tris.push([a, b, b + 4], [a, b + 4, a + 4]);
+      }
+      if (rings.length === 4) change?.(tris);
+      return t.add("IFCTRIANGULATEDFACESET", `#${list},$,.T.,(${tris.map((tri) => `(${tri.join(",")})`).join(",")}),$`);
+    }
+    const rail = item([ring(150), ring(200)]);
+    const panel = item([ring(0), ring(100), ring(100, 25, 60, 50, 150), ring(130, 25, 60, 50, 150)]);
+    return t.body([rail, panel], "Body", "Tessellation");
+  }
+
+  it("preserves the projection and the space above it through a second exchange", () => {
+    const t = start();
+    proxy(t, [1000, 2000, 200], body(t));
+    const plan = importIfc(t.text(), opts);
+    const { part, type } = onlyPart(plan);
+    expect(part.position).toMatchObject({ x: 1050, y: 2100 });
+    expect(part.offsetMm).toBeCloseTo(0);
+    expect(type.definition.geometry).toHaveLength(3);
+    expect(type.definition.geometry[2]).toEqual({ kind: "extrusion", z: 50, height: 100, profile: [[-25, 0], [10, 0], [10, 30], [-25, 30]] });
+    const model = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
+    const again = onlyPart(importIfc(exportIfc({ model, project, timeStamp }).text, opts));
+    expect(again.type.definition.geometry).toHaveLength(3);
+  });
+
+  it("leaves the whole part linked if the rim is open, doubled over or wound inconsistently", () => {
+    for (const change of [(a: number[][]) => a.splice(12, 1), (a: number[][]) => a.splice(12, 1, a[13]!), (a: number[][]) => a[12]!.reverse()]) {
+      const t = start();
+      proxy(t, [0, 0, 200], body(t, change));
+      expect(ofKind(importIfc(t.text(), opts).records, "part")).toHaveLength(0);
+    }
+  });
+});
+
 describe("importIfc: an upright prism or cylinder that isn't a box comes in as that solid", () => {
   it("an L-shaped extrusion comes in with its outline, bottom and top", () => {
     const t = start();

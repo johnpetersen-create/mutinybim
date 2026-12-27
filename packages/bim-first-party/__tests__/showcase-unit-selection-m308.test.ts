@@ -38,7 +38,7 @@ describe("Showcase M-308 unit selection from published capacity", () => {
   });
 
   it("prints the states, the checks and each setpoint's result", () => {
-    for (const text of ["COIL ENTERING", "Reference only: 60,000 Btu/h", "61,829 Btu/h", "Latent at 55% RH", "Design moisture shortfall", "SUBCOOLING RUNS", "HOT GAS REHEAT RUNS", "SYNTHETIC TABLE SYN-RTU-5R", "NEEDS LICENSED REVIEW", "mechanical.selectUnit"]) expect(sheet.toLowerCase()).toContain(text.toLowerCase());
+    for (const text of ["COIL ENTERING", "Reference only: 60,000 Btu/h", "61,829 Btu/h", "Latent at 55% RH", "Design moisture shortfall", "SUBCOOLING RUNS", "HOT GAS REHEAT RUNS", "SYNTHETIC TABLE SYN-RTU-5R", "A SCREENING CHECK", "mechanical.selectUnit"]) expect(sheet.toLowerCase()).toContain(text.toLowerCase());
   });
 
   it("fits the sheet", () => {

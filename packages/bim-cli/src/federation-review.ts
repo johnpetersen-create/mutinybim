@@ -35,7 +35,7 @@ async function milestone(io: MutinyIo, path: string): Promise<FederationMileston
 
 export async function prepareNativeFederation(io: MutinyIo, planPath: string, previousPath?: string): Promise<FederationMilestone> {
   try {
-    const plan = JSON.parse(new TextDecoder().decode(await bytes(io, planPath)));
+    const plan: unknown = JSON.parse(new TextDecoder().decode(await bytes(io, planPath)));
     return prepareFederationMilestone(plan, previousPath ? await milestone(io, previousPath) : undefined);
   } catch (error) {
     throw new FederationError(`Could not prepare milestone. ${error instanceof Error ? error.message : String(error)}`);

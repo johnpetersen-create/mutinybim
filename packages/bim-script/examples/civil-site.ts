@@ -4,7 +4,7 @@
  * existing LandXML 1.2 TIN, authors building pad / curb / ADA walk feature
  * lines, builds a composited proposed Constrained Delaunay TIN, computes
  * shrink/swell earthwork balance, runs Kirpich Tc + HEC-22 HGL/EGL + inlet
- * capacity + TR-55 detention routing, and lays out C-101 (Site Grading Plan)
+ * capacity + a 24-hour design storm + TR-55 detention routing, and lays out C-101 (Site Grading Plan)
  * and C-301 (10x vertically exaggerated Storm Profile + live HEC-22 Inlet
  * Capacity Curve chart).
  *
@@ -141,9 +141,13 @@ export default defineScript({
       crossSlope: 0.02,
       maxSpread: ft(8),
     });
+    // Rain for the pond: the 10-year, 24-hour depth. Use the site's NOAA Atlas 14 `depths` for permit work.
+    const storm = civil.designStorm(ctx, { durationMin: 24 * 60, stepMin: 15, returnPeriodYr: 10 });
+    const rainfallIn = storm.ok ? storm.run.values.find((v) => v.key === "total_depth_in")?.value : undefined;
+    if (typeof rainfallIn !== "number") throw new Error("The design storm has no depth.");
     const detention = civil.detentionRouting(ctx, {
       area: 1.8,
-      rainfallIn: 4.2,
+      rainfallIn,
       curveNumber: 84,
       tcMin: 12,
       basin: {
@@ -263,6 +267,7 @@ export default defineScript({
       tc,
       hgl,
       inlet,
+      stormDepthIn: rainfallIn,
       detention,
       fireFlow,
       utilityDemand,

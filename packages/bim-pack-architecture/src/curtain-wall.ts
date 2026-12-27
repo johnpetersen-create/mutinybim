@@ -1,4 +1,4 @@
-import { MATERIAL_ID_KEY, framedBlocksOf, type BimElement, type ClassSolidPart, type ClassSolidsRow } from "@permitzip/bim-kernel";
+import { MATERIAL_ID_KEY, framedBlocksOf, glazingMaterialOf, type BimElement, type ClassSolidPart, type ClassSolidsRow } from "@permitzip/bim-kernel";
 import { mullionFraming } from "./mullions";
 import { valueOf } from "./values";
 
@@ -25,12 +25,16 @@ export function storefrontOf(el: BimElement, elements: Elements): BimElement | n
   return host && isCurtainWall(host, elements) ? host : null;
 }
 
-/** A door or window in a storefront takes the mullions' finish, unless it or its type names its own. */
+/** A door or window in a storefront takes the mullions' finish and any glass the storefront names, unless it or its type names its own. */
 export function inStorefrontFinish(el: BimElement, elements: Elements, parts: readonly ClassSolidPart[]): readonly ClassSolidPart[] {
   const host = storefrontOf(el, elements);
-  if (!host || valueOf(el, elements, MATERIAL_ID_KEY) !== undefined) return parts;
-  const materialId = mullionMaterialOf(host, elements);
-  return parts.map((p) => (p.look === "glazing" ? p : { ...p, materialId }));
+  if (!host) return parts;
+  const frame = valueOf(el, elements, MATERIAL_ID_KEY) === undefined ? mullionMaterialOf(host, elements) : undefined;
+  const glass = glazingMaterialOf(elements, host)?.id;
+  return parts.map((p) => {
+    const materialId = p.look === "glazing" ? glass : frame;
+    return materialId === undefined ? p : { ...p, materialId };
+  });
 }
 
 /**

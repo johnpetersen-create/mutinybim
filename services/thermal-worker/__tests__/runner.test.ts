@@ -399,6 +399,17 @@ describe("runEnergyPlusEpJson (#306)", () => {
     expect(existsSync(capturedDir)).toBe(false);
   });
 
+  it.each([
+    [{ epJson: {}, epw: "weather", options: { designDayOnly: "false" } }, "Optional `options.designDayOnly` field must be true or false."],
+    [{ epJson: {}, options: { timeoutMs: "5000" } }, "Optional `options.timeoutMs` field must be a number."],
+    [{ epJson: {}, options: "fast" }, "Optional `options` field must be an object."],
+  ])("refuses options it would otherwise misread: %j", async (body, error) => {
+    const handler = createLambdaHandler({ execFileFn: makeFakeEnergyPlusExec({ unavailable: true }) });
+    const res = await handler({ requestContext: { http: { method: "POST", path: "/v1/run" } }, rawPath: "/v1/run", body: JSON.stringify(body) } as never);
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.body)).toMatchObject({ code: "invalid_request", error });
+  });
+
   it("rejects malformed requests without spawning EnergyPlus", async () => {
     const res = await runEnergyPlusEpJson(
       { epJson: null as unknown as Record<string, unknown> },

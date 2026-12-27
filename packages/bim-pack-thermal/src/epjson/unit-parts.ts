@@ -99,7 +99,9 @@ function loopObjects(objects: EpJsonObjects, airLoopName: string) {
   if (alternatives.length > 0) {
     for (const [name, body] of Object.entries(objects["ZoneControl:Humidistat"] ?? {})) if (text(body.zone_name) === zone) take("ZoneControl:Humidistat", name);
   }
-  for (const m of rows(objects.AvailabilityManagerAssignmentList?.[text(loop?.availability_manager_list_name)]?.availability_managers)) {
+  const availability = objects.AvailabilityManagerAssignmentList?.[text(loop?.availability_manager_list_name)];
+  // Earlier exports used a non-schema field. Preserve their component maps on read.
+  for (const m of rows(availability?.managers ?? availability?.availability_managers)) {
     take(text(m.availability_manager_object_type), text(m.availability_manager_name));
   }
   return { found, loop, unitary, cooling, heating, supplemental, oaController, mixedNode, supplyNode, alternatives };

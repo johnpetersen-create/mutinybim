@@ -12,6 +12,8 @@ import {
   type Changeset,
   type ModelState,
   type PullRules,
+  elementCount,
+  timedWork,
 } from "@permitzip/bim-kernel";
 import {
   assertLineageAncestry,
@@ -228,10 +230,22 @@ export class InMemoryBranchHost {
     };
     return {
       line: (branchId) => hostOf().line(branchId),
-      land: async ({ target, source, actor, plan, sourceRevision, targetHead, label }) => {
+      decided: async (branchId) => (await hostOf().servedLineage(branchId)).sequencer.decided(),
+      closeSource: async (source, revision, mayClose) => {
+        const host = hostOf();
+        const opened = await host.open(source.modelId);
+        if (!opened) return null;
+        return opened.sequencer.serialize(async () => {
+          if ((await opened.sequencer.head()).revision !== revision) return null;
+          // No await between checking the current fork and changing its state and pin.
+          if (!mayClose(host.registry.rowsNow(source.baseModelId))) return null;
+          return host.registry.close(source.modelId);
+        });
+      },
+      land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
         const opened = await hostOf().open(target.modelId);
         if (!opened) return { ok: false, message: `Branch "${target.name}" can't be opened right now. Try again.` };
-        return sequencerLander({ sequencer: opened.sequencer, actor, branchModelId: source.modelId }).land({
+        return sequencerLander({ sequencer: opened.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
           writes: plan.writes,
           add: plan.addConnections,
           remove: plan.removeConnections,
@@ -330,6 +344,11 @@ export class InMemoryBranchHost {
     return { head: () => served.store.head(), history: lineageHistory(chain, (id) => readers.get(id)) };
   }
 
+  /** Main, or a copy that is already open here. It opens nothing. */
+  async ifOpen(modelId: string): Promise<ServedModel | null> {
+    return modelId === (await this.baseModelId()) ? this.main : (await this.branches.get(modelId)) ?? null;
+  }
+
   /** The hub for a model id: Main, an existing copy at any depth, or null ("No such model"). */
   async open(modelId: string): Promise<ServedModel | null> {
     const mainId = await this.baseModelId();
@@ -424,7 +443,7 @@ export class InMemoryBranchHost {
     const fork = asBranchState(forkState(parentHead, pin, pin < parentHead.revision ? await parent.store.changesSince(pin) : []), modelId);
     const own = this.ownLog.get(modelId) ?? [];
     const checkpoint = this.lineageOptions.checkpoints && own.length > 0 ? await this.lineageOptions.checkpoints.latest(modelId, Math.max(...own.map((c) => c.revision))) : null;
-    const opened = openLineageHead({ fork, checkpoint, own });
+    const opened = timedWork("rebuild a branch", elementCount(fork.elements), () => openLineageHead({ fork, checkpoint, own }));
     // The copy's own changesets stay in its log, so a later reopen, undo or save still has them.
     const store = InMemoryBranchHost.storeFor(opened.model, own, this.persistence);
     const sequencer = await Sequencer.start(store);
@@ -461,6 +480,7 @@ export class InMemoryBranchHost {
       },
       branch: ref,
       head: () => sequencer.head(),
+      mainHead: () => this.main.sequencer.head(),
       mergeInto: InMemoryBranchHost.mergeIntoVia({ host: this }),
       rebaseReparents: true,
       rebase: (who, resolutions) =>

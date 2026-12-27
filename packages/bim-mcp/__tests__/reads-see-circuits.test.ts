@@ -65,6 +65,25 @@ describe("core reads see circuits (#302)", () => {
     expect(JSON.stringify(listed)).not.toMatch(/ghost-/);
   }, 60_000);
 
+  it("uses the loaded area for validation and the summary, including a zone without a level", async () => {
+    const board = panel();
+    const [branch] = links();
+    if (board?.kind !== "part" || branch?.kind !== "service_link") throw new Error("Missing circuit fixture");
+    const elements = { ...model.elements };
+    delete elements[branch.members[0]!.elementId];
+    const model_id = "incomplete-circuit";
+    await models.seed({ ...model, modelId: model_id, elements });
+
+    // A zone alone opens the whole model. An actual area loads the global links but omits these devices.
+    for (const args of [{ model_id }, { model_id, zone: "Spare" }]) {
+      expect(await call("bim_validation_issues", args)).toMatchObject({ total: 1, issues: [{ code: "element_not_found" }] });
+      expect((await call("bim_model_summary", args)).openIssues).toBe(1);
+    }
+    const area = { model_id, level: board.levelId, zone: "Spare" };
+    expect(await call("bim_validation_issues", area)).toMatchObject({ total: 0, note: expect.stringContaining("service link") });
+    expect((await call("bim_model_summary", area)).openIssues).toBe(0);
+  }, 60_000);
+
   it("a receptacle's read names the circuit it is on, panel and slot, instead of free", async () => {
     const [first] = links();
     if (first?.kind !== "service_link") throw new Error("no circuit");

@@ -16,6 +16,7 @@ import {
   MARKUP_LABEL_FRAME_MM,
   markupBounds,
   markupLabel,
+  markupToPrimitives,
   markupViewportContext,
   sceneToSvg,
   withUpgradePolicy,
@@ -264,6 +265,29 @@ describe("sheet review markups", () => {
     expect(gated.ok).toBe(false);
     expect(SHEET_MARKUPS_FEATURE).toBe("documents:sheet_markups");
     expect(gatedRecordFeatures()).toContain(SHEET_MARKUPS_FEATURE);
+  });
+
+  it.each([
+    { widthMm: 1.6, radius: 3.25 },
+    { widthMm: 2.4, radius: 3.36 },
+    { widthMm: 30, radius: 18 },
+  ])("bounds a $widthMm mm addressed mark by its painted highlight at a viewport edge", ({ widthMm, radius }) => {
+    const m = modelWithSheet();
+    const viewport = m.elements["vp-1"];
+    if (viewport?.kind !== "viewport") throw new Error("Missing test viewport");
+    const edge = viewport.center.x + viewport.size.x / 2;
+    const drawn = run(m, {
+      type: "add_sheet_markup", itemId: "pin", sheetId: "sheet-m101",
+      points: [{ x: edge + radius - 0.1, y: viewport.center.y }],
+      markup: { tool: "marker", color: "#dc2626", widthMm, status: "addressed", markupKind: "comment" },
+    });
+    const pin = documentIndex(drawn).markupsBySheet.get("sheet-m101")![0]!;
+    const { x, y } = pin.points[0]!;
+    expect(markupToPrimitives(pin)[0]).toMatchObject({ kind: "stroke", widthMm: radius * 2 });
+    expect(markupBounds(pin)).toEqual({ min: { x: x - radius, y: y - radius }, max: { x: x + radius, y: y + radius } });
+    expect(markupViewportContext(drawn, "sheet-m101", pin)).toHaveLength(1);
+    const outside = { ...pin, points: [{ x: edge + radius + 0.1, y }] };
+    expect(markupViewportContext(drawn, "sheet-m101", outside)).toHaveLength(0);
   });
 
   it("maps sheet paper markups to overlapping viewport model coordinates", () => {

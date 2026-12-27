@@ -56,7 +56,7 @@ function pick(col: ColumnValues, order: readonly number[]): ColumnValues {
     for (let i = 0; i < n; i++) v[i] = order[i]! < 0 ? -1 : (col.values[order[i]!] ?? -1);
     return { type: "boolean", values: v };
   }
-  const v: (string | null)[] = new Array(n);
+  const v = new Array<string | null>(n);
   for (let i = 0; i < n; i++) v[i] = order[i]! < 0 ? null : (col.values[order[i]!] ?? null);
   return { type: "text", values: v };
 }

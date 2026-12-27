@@ -31,7 +31,7 @@ import {
   type Vec2,
 } from "../src";
 import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "../src/packs";
-import { slabsUnder, partFloorMm } from "../src/spatial";
+import { surfacesUnder, partFloorMm } from "../src/spatial";
 import { surfacesAt } from "../src/surfaces/surfaces-at";
 import { CLEARANCE_DASH, drawPartClearances } from "../src/drawing/runs";
 import { elementSolid } from "../src/drawing/solids";
@@ -210,8 +210,8 @@ describe("hosts", () => {
     expect(part.offsetMm).toBeCloseTo(atPart + 150, 5);
     expect(hostState(m.head, part).status).toBe("seated");
     expect(partFloorMm(m.head, part)).toBeCloseTo(top, 5);
-    expect(slabsUnder(m.head, part.position)[0]?.topMm).toBeCloseTo(top, 5);
-    expect(slabsUnder(m.head, { x: 300, y: 300 })).toHaveLength(0);
+    expect(surfacesUnder(m.head, part.position)[0]?.topMm).toBeCloseTo(top, 5);
+    expect(surfacesUnder(m.head, { x: 300, y: 300 })).toHaveLength(0);
     const surfaces = surfacesAt(m.head, { elementId: part.id });
     expect(surfaces.ok && surfaces.floor?.elevationMm).toBeCloseTo(top, 5);
   });
@@ -234,11 +234,11 @@ describe("hosts", () => {
         m.ok({ type: "set_part_host", ids: ["rtu-1"], host });
         const part = m.part("rtu-1");
         expect(hostState(m.head, part).status).toBe("seated");
-        expect(slabsUnder(m.head, part)).toHaveLength(1);
+        expect(surfacesUnder(m.head, part)).toHaveLength(1);
         assign("material.id");
         expect(hostState(m.head, part).status).toBe("unsupported");
-        expect(slabsUnder(m.head, part)).toHaveLength(0);
-        expect(slabsUnder(m.head, part.position)).toHaveLength(0);
+        expect(surfacesUnder(m.head, part)).toHaveLength(0);
+        expect(surfacesUnder(m.head, part.position)).toHaveLength(0);
         const at = surfacesAt(m.head, { elementId: part.id });
         expect(at.ok && at.floor?.source.kind).toBe("level");
         const before = m.head;
@@ -271,7 +271,7 @@ describe("hosts", () => {
     expect(predicted.ok ? predicted.summary?.join(" ") : "").toMatch(/1 part stood on it and now has nothing under it/);
     const cs = m.ok({ type: "delete_elements", ids: ["deck-1"], policy: "refuse" });
     expect(m.part("rtu-1").host).toEqual({ kind: "slab", elementId: "deck-1" });
-    expect(hostState(m.head, m.part("rtu-1"))).toMatchObject({ status: "missing", label: "Its host slab deck-1 (deleted) is gone" });
+    expect(hostState(m.head, m.part("rtu-1"))).toMatchObject({ status: "missing", label: "Its host slab or roof deck-1 (deleted) is gone" });
     m.ok({ type: "undo", revision: cs.revision });
     expect(hostState(m.head, m.part("rtu-1")).status).toBe("seated");
   });
@@ -282,7 +282,7 @@ describe("hosts", () => {
     m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "linked", referenceId: "ref-arch", globalId: "2Fq0roof", name: "Roof deck", surface: "roof", topMm: roofTop }, curbMm: 18 * IN });
     expect(m.part("rtu-1").offsetMm).toBeCloseTo(6 * IN + 18 * IN, 3);
     expect(hostState(m.head, m.part("rtu-1")).label).toBe(`Stands on Roof deck (linked) on a 1'-6" curb`);
-    expect(m.refused({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "slab", elementId: "nope" } })).toMatch(/no slab nope/);
+    expect(m.refused({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "slab", elementId: "nope" } })).toMatch(/no slab or roof nope/);
     m.ok({ type: "set_part_host", ids: ["rtu-1"], host: null, curbMm: null });
     expect(m.part("rtu-1")).not.toHaveProperty("host");
     expect(m.part("rtu-1")).not.toHaveProperty("curbMm");

@@ -3,6 +3,7 @@ import type { BasisId } from "../basis/types";
 import { registerKernelKindRows, type ElementKindItem } from "../registry/element-kind-point";
 import { registerSchemaStep, schemaSteps, stepAllowed, type SchemaStep } from "../schema-version/registry";
 import type { BimElement, ModelElementBase } from "../types";
+import { isRecord, readStored, type MayLack, type ReadResult } from "../stored-record";
 
 /**
  * The two lifecycle record kinds (round 11 D3), registered through the
@@ -150,8 +151,7 @@ registerKernelKindRows("kernel.lifecycle", LIFECYCLE_KIND_ROWS);
 
 // ── gated writes ───────────────────────────────────────────────────────────
 
-// The kinds sit outside the element union until K11's `UnknownRecord` lands (the cast `kinds/index.ts` uses for add-on kinds).
-const step = (kind: string): SchemaStep => ({ kind: kind as BimElement["kind"], from: 1, to: 2, name: `lifecycle-${kind}`, feature: GATES_RECORDS_FEATURE, detect: () => false });
+const step = (kind: typeof GATE_KIND | typeof STAGE_PLAN_KIND): SchemaStep => ({ kind, from: 1, to: 2, name: `lifecycle-${kind}`, feature: GATES_RECORDS_FEATURE, detect: () => false });
 
 export const GATE_RECORD_STEP = step(GATE_KIND);
 export const STAGE_PLAN_RECORD_STEP = step(STAGE_PLAN_KIND);
@@ -168,32 +168,40 @@ export function gatesWritable(): boolean {
 // ── tolerant readers ───────────────────────────────────────────────────────
 
 type Raw = Readonly<Record<string, unknown>>;
-const isRecord = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const texts = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 const wholes = (v: unknown): v is readonly number[] => Array.isArray(v) && v.every((x) => Number.isSafeInteger(x));
 
+/** Why a stored value isn't a gate body, or null. */
+function gateProblem(raw: unknown): string | null {
+  if (!isRecord(raw)) return "a gate must be an object";
+  if (!isText(raw.stageId)) return "a gate names its stage";
+  if (!isRecord(raw.stageSet) || !isText(raw.stageSet.id) || typeof raw.stageSet.version !== "string") return `gate ${raw.stageId} names no stage list`;
+  if (!isText(raw.lineageId) || !Number.isSafeInteger(raw.revision) || !isText(raw.stateDigest)) return `gate ${raw.stageId} needs its copy, revision and state digest`;
+  if (!texts(raw.issuedSetRefs) || !wholes(raw.signoffSeqs) || !texts(raw.dispositionIds)) return `gate ${raw.stageId}'s issued sets, sign-offs and dispositions must be lists`;
+  if (!isRecord(raw.totals) || !isRecord(raw.totals.quantities) || !Array.isArray(raw.totals.quantities.lines)) return `gate ${raw.stageId} has no quantity totals`;
+  if (!isRecord(raw.frozenBy) || !isText(raw.frozenBy.subject) || !isText(raw.frozenAt)) return `gate ${raw.stageId} needs who froze it and when`;
+  return null;
+}
+
 /** A stored gate body, checked; unknown fields kept. The reason in words when it isn't one. */
-export function readGateBody(raw: unknown): { readonly ok: true; readonly value: GateBody } | { readonly ok: false; readonly reason: string } {
-  if (!isRecord(raw)) return { ok: false, reason: "a gate must be an object" };
-  if (!isText(raw.stageId)) return { ok: false, reason: "a gate names its stage" };
-  if (!isRecord(raw.stageSet) || !isText(raw.stageSet.id) || typeof raw.stageSet.version !== "string") return { ok: false, reason: `gate ${raw.stageId} names no stage list` };
-  if (!isText(raw.lineageId) || !Number.isSafeInteger(raw.revision) || !isText(raw.stateDigest)) return { ok: false, reason: `gate ${raw.stageId} needs its copy, revision and state digest` };
-  if (!texts(raw.issuedSetRefs) || !wholes(raw.signoffSeqs) || !texts(raw.dispositionIds)) return { ok: false, reason: `gate ${raw.stageId}'s issued sets, sign-offs and dispositions must be lists` };
-  if (!isRecord(raw.totals) || !isRecord(raw.totals.quantities) || !Array.isArray(raw.totals.quantities.lines)) return { ok: false, reason: `gate ${raw.stageId} has no quantity totals` };
-  if (!isRecord(raw.frozenBy) || !isText(raw.frozenBy.subject) || !isText(raw.frozenAt)) return { ok: false, reason: `gate ${raw.stageId} needs who froze it and when` };
-  return { ok: true, value: { purpose: "stage", label: raw.stageId, ...raw } as unknown as GateBody };
+export function readGateBody(raw: unknown): ReadResult<GateBody> {
+  const read = readStored<MayLack<GateBody, "purpose" | "label">>(raw, gateProblem);
+  return read.ok ? { ok: true, value: { purpose: "stage", label: read.value.stageId, ...read.value } } : read;
 }
 
 export function isGateRecord(el: { readonly kind: string } | undefined): el is GateElement {
   return el !== undefined && el.kind === GATE_KIND && readGateBody((el as Raw).gate).ok && isText((el as Raw).digest);
 }
 
+function isStagePlan(raw: unknown): raw is StagePlanBody {
+  if (!isRecord(raw) || !isRecord(raw.stageSet) || !isText(raw.stageSet.id) || typeof raw.stageSet.version !== "string") return false;
+  return raw.currentStageId === undefined || isText(raw.currentStageId);
+}
+
 /** A stored stage plan, checked; null when it isn't one. */
 export function readStagePlan(raw: unknown): StagePlanBody | null {
-  if (!isRecord(raw) || !isRecord(raw.stageSet) || !isText(raw.stageSet.id) || typeof raw.stageSet.version !== "string") return null;
-  if (raw.currentStageId !== undefined && !isText(raw.currentStageId)) return null;
-  return raw as unknown as StagePlanBody;
+  return isStagePlan(raw) ? raw : null;
 }
 
 /** The model's stage plan, or null when none is recorded (the default stages, first stage). */

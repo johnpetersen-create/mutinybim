@@ -8,6 +8,7 @@ export * from "./occlusion";
 export * from "./radiosity";
 export * from "./daylight";
 export * from "./calc";
+export { ELECTRICAL_LAMPS } from "./lamps";
 export * from "./exterior";
 export * from "./calcs";
 export * from "./radiance-export";

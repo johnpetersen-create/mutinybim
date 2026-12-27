@@ -10,9 +10,10 @@ import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
+import { partOwnMaterial } from "../materials/part-materials";
 import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
 import type { PhaseStanding } from "../organization/standing";
-import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
+import { fileShapesLoaded } from "../part-model/bodies";
 import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -27,6 +28,7 @@ import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
+import { tessellateSweptDisk } from "../math/swept-disk";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
@@ -39,6 +41,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import { levelOf } from "../fields/providers/level-room";
+import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
@@ -67,6 +70,16 @@ export interface ExportMeshOptions {
   readonly centerAtOrigin?: boolean;
   /** Dihedral crease threshold in degrees for smoothing triangulated meshes (default 38°). */
   readonly creaseAngleDeg?: number;
+  /**
+   * Explicit floating-origin shift `[ox, oy, oz]` in mm subtracted in float64 before writing
+   * `Float32Array` vertex buffers, preventing 32-bit float jitter at km-scale OSGB36/UTM coordinates.
+   */
+  readonly originShiftMm?: readonly [number, number, number];
+  /**
+   * When set and neither `centerAtOrigin` nor `originShiftMm` is given, automatically rebase
+   * to the scene horizontal center (in float64) whenever `hypot(cx, cy) > autoRebaseThresholdMm`.
+   */
+  readonly autoRebaseThresholdMm?: number;
 }
 
 export interface ExportMaterial {
@@ -214,25 +227,28 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
   return `${el.kind}_${el.id}`;
 }
 
-// Grouped and ungrouped positions must retain world precision until the
-// scene origin is known. The target decides whether to narrow them.
-type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
+// A class look has no project material ID. Use a separate key that cannot collide with an authored finish.
+const TRANSLUCENT = Symbol("translucent");
+type Surface = string | typeof TRANSLUCENT;
 
 /** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
+// Keep grouped and ungrouped vertices in the same world-space precision
+// until the scene origin is known. Shift once, then cast each vertex once.
+type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
+
 class MeshBuilder {
   readonly pos: number[] = [];
   readonly nrm: number[] = [];
   readonly idx: number[] = [];
 
   /** Keep triangles together by finish, even for non-adjacent features. */
-  private readonly surfaces?: Map<string, MeshBuilder>;
+  private surfaces?: Map<Surface, MeshBuilder>;
 
-  constructor(readonly splitMaterials = false) {
-    if (splitMaterials) this.surfaces = new Map();
-  }
+  constructor(readonly splitMaterials = false) {}
 
-  surface(material?: string): MeshBuilder {
-    if (!material || !this.surfaces) return this;
+  surface(material?: Surface): MeshBuilder {
+    if (!material || (material !== TRANSLUCENT && !this.splitMaterials)) return this;
+    this.surfaces ??= new Map();
     let surface = this.surfaces.get(material);
     if (!surface) {
       surface = new MeshBuilder();
@@ -300,7 +316,7 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(material: (ref?: string) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
+  build(material: (ref?: Surface) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
     if (!this.surfaces?.size) {
       if (this.idx.length < 3 || this.pos.length < 9) return null;
       return {
@@ -655,8 +671,10 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
     return;
   }
   if (shape.form === "prisms") {
-    for (const block of shape.blocks) {
-      appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
+    // A body divided round its openings (a roof) exports as its whole plates, with no walls inside it.
+    const plates: readonly (UprightBlock & { readonly holes?: readonly (readonly Vec2[])[] })[] = shape.divided ? wholePlates(shape.blocks) : shape.blocks;
+    for (const block of plates) {
+      appendPrism(builder, block.outline, block.holes ?? [], block.z0, block.z1, block.tilt0, block.tilt1);
     }
     return;
   }
@@ -666,6 +684,14 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
     appendTriMeshWithCreaseNormals(builder, pos, idx, creaseAngleDeg);
     return;
   }
+  if (shape.form === "swept_disk") {
+    const segs = shape.radialSegments ?? Math.max(8, Math.min(radialSegments, 16));
+    const built = tessellateSweptDisk(shape.paths, { radialSegments: segs });
+    if (built.positionsMm.length >= 9 && built.indices.length >= 3) {
+      appendTriMeshWithCreaseNormals(builder, built.positionsMm, built.indices, creaseAngleDeg);
+    }
+    return;
+  }
   const along = sub3(shape.b, shape.a);
   if (len3(along) < 1e-6) return;
   appendLoft(builder, sizeRing(shape.a, along, shape.size), sizeRing(shape.b, along, shape.size), radialSegments, true, true);
@@ -673,7 +699,7 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
 
 function appendClassSolidParts(builder: MeshBuilder, parts: readonly ClassSolidPart[], radialSegments: number, creaseAngleDeg: number): void {
   for (const part of parts) {
-    const surface = part.materialId ?? (part.look === "glazing" ? GLAZING_SURFACE : undefined);
+    const surface = part.look === "translucent" ? TRANSLUCENT : part.materialId ?? (part.look === "glazing" ? GLAZING_SURFACE : undefined);
     appendKindSolidShape(builder.surface(surface), part.shape, radialSegments, creaseAngleDeg);
   }
 }
@@ -710,9 +736,9 @@ function appendPartInstance(
     appendPrism(builder, outline, [], z + b.min[2] - el.curbMm, z + b.min[2]);
   }
 
-  // A part shaped by a mesh file this host hasn't loaded is left out, never written as a box in its place.
-  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) {
-    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+  // A part that takes a shape from a file this host hasn't loaded is left out, never written as a box in its place.
+  if (partModelReady(type.definition) && !fileShapesLoaded(type.definition.model?.features)) {
+    warn(`${el.id}: the file of its shape isn't loaded here, so it is left out`);
     return;
   }
   const hasModeled = type.definition.model !== undefined;
@@ -750,8 +776,8 @@ function appendPartTypeDefinition(
   warn: (msg: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
-  if (meshFileBodyOf(el.definition) && !meshFileLoaded(el.definition)) {
-    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+  if (partModelReady(el.definition) && !fileShapesLoaded(el.definition.model?.features)) {
+    warn(`${el.id}: the file of its shape isn't loaded here, so it is left out`);
     return;
   }
   if (el.definition.model !== undefined && partModelReady(el.definition)) {
@@ -801,6 +827,12 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
     default:
       return { hex: "#cfd5dc", name: "Default surface", roughness: 0.78, metallic: 0 };
   }
+}
+
+/** A material the element's part type brings with it (`part.<word>`). */
+function partBodyMaterial(model: ModelState, el: BimElement, ref: string): MaterialDef | null {
+  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+  return type?.kind === "part_type" ? partOwnMaterial(type.definition, ref) : null;
 }
 
 function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null {
@@ -882,6 +914,7 @@ function appendElementGeometry(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  explicitlySelected: boolean,
   standing?: PhaseStanding,
 ): AppendOutcome {
   // Scope selection and geometry use the same placement, including the wall
@@ -908,7 +941,9 @@ function appendElementGeometry(
   const kindRow = kindRowOf(el.kind);
   const kindSolidFace = kindRow?.solid;
   if (kindSolidFace) {
-    const shape = kindSolidFace(el, { elements: model.elements, floorMm });
+    // A coarse overview may omit small details. An explicitly requested
+    // object must still be present, even at a lower tessellation density.
+    const shape = kindSolidFace(el, { elements: model.elements, floorMm, detail, ...(explicitlySelected ? { whole: true } : {}) });
     if (shape) appendKindSolidShape(builder, shape, radialSegments, creaseAngleDeg);
     return "handled";
   }
@@ -1173,29 +1208,34 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
-  const getMaterialIndex = (el: BimElement, ref?: string): number => {
-    const own = (ref ? materialIn(model.elements, ref) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
+  const getMaterialIndex = (el: BimElement, ref?: Surface): number => {
+    const translucent = ref === TRANSLUCENT;
+    const own = (typeof ref === "string" && ref ? partBodyMaterial(model, el, ref) ?? materialIn(model.elements, ref) : null)
+      ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
     const pane = ref === GLAZING_SURFACE && clamp01(own?.opacity ?? 1, 1) >= 0.99;
-    const mat = pane ? null : own;
-    const fallback = mat ? undefined : pane ? GLAZING_MATERIAL : fallbackMaterial(model, el);
-    const id = mat ? `mat:${mat.id}` : fallback!.id;
+    const mat = pane ? GLAZING_MATERIAL : own ?? fallbackMaterial(model, el);
+    const baseId = "baseColorFactor" in mat ? mat.id : `mat:${mat.id}`;
+    const id = translucent ? `translucent:${baseId}` : baseId;
     const existing = materialMap.get(id);
     if (existing !== undefined) return existing;
     const idx = materials.length;
     materialMap.set(id, idx);
-    if (mat) {
-      const alpha = clamp01(mat.opacity ?? 1, 1);
+    if (!("baseColorFactor" in mat)) {
+      const alpha = Math.min(translucent ? 0.32 : 1, clamp01(mat.opacity ?? 1, 1));
       materials.push({
         id, name: mat.name, hexColor: mat.color,
         baseColorFactor: [...hexToLinearRgb(mat.color), alpha],
         metallicFactor: clamp01(mat.metalness ?? 0, 0),
         roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
-        doubleSided: false,
+        doubleSided: translucent,
         alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
         ...emissionOf(mat),
       });
+    } else if (translucent) {
+      const [r, g, b] = mat.baseColorFactor;
+      materials.push({ ...mat, id, baseColorFactor: [r, g, b, 0.32], doubleSided: true, alphaMode: "BLEND" });
     } else {
-      materials.push(fallback!);
+      materials.push(mat);
     }
     return idx;
   };
@@ -1220,7 +1260,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     const oneFinish = (el.kind === "part" || el.kind === "part_type") && instanceMaterial(model, el) !== null;
     const split = options.separatePartMaterials === true && !oneFinish;
     const builder = new MeshBuilder(split);
-    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, standing);
+    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, scope.kind === "elements", standing);
     const built = builder.build(ref => getMaterialIndex(el, ref));
     if (!built) {
       if (outcome === "planned") {
@@ -1287,29 +1327,43 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       : null;
 
   let originMm: MeshSceneFacts["originMm"] = boundsMm ? [0, 0, 0] : null;
-  if (shouldCenter && boundsMm) {
-    const cx = (boundsMm.min[0] + boundsMm.max[0]) / 2;
-    const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
-    const cz = boundsMm.min[2];
-    originMm = [cx, cy, cz];
-    boundsMm = {
-      min: [boundsMm.min[0] - cx, boundsMm.min[1] - cy, 0],
-      max: [boundsMm.max[0] - cx, boundsMm.max[1] - cy, boundsMm.max[2] - cz],
-    };
+  let rebased = false;
+  if (boundsMm) {
+    let shift: readonly [number, number, number] | null = null;
+    if (options.originShiftMm) {
+      shift = options.originShiftMm;
+    } else if (shouldCenter) {
+      shift = [(boundsMm.min[0] + boundsMm.max[0]) / 2, (boundsMm.min[1] + boundsMm.max[1]) / 2, boundsMm.min[2]];
+    } else if (options.centerAtOrigin === undefined && options.autoRebaseThresholdMm !== undefined && options.autoRebaseThresholdMm > 0) {
+      const cx = (boundsMm.min[0] + boundsMm.max[0]) / 2;
+      const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
+      if (Math.hypot(cx, cy) > options.autoRebaseThresholdMm) {
+        shift = [cx, cy, boundsMm.min[2]];
+      }
+    }
+    if (shift) {
+      const [ox, oy, oz] = shift;
+      originMm = [ox, oy, oz];
+      rebased = true;
+      boundsMm = {
+        min: [boundsMm.min[0] - ox, boundsMm.min[1] - oy, boundsMm.min[2] - oz],
+        max: [boundsMm.max[0] - ox, boundsMm.max[1] - oy, boundsMm.max[2] - oz],
+      };
+    }
   }
-
+  const [ox, oy, oz] = originMm ?? [0, 0, 0];
   // Float32 has 23 fraction bits. The first spacing greater than a millimetre
   // occurs at 2^24 mm in the scene, but already at 2^14 m in a GLB.
   const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];
   const limitMm = Math.min(2 ** 24, 2 ** (24 + Math.floor(Math.log2(scale))) / scale);
   if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= limitMm)) {
-    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set centerAtOrigin and retain the mesh origin for placement.");
+    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set originShiftMm or centerAtOrigin and retain the mesh origin for placement.");
   }
-  const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  // Keep georeferenced coordinates in doubles for writers that can encode them (OBJ, CAD).
   const Positions = options.doublePrecision ? Float64Array : Float32Array;
   const finalNodes: ExportMeshNode[] = nodes.map(node => {
     const src = node.positions;
-    if (!shouldCenter) return { ...node, positions: new Positions(src) };
+    if (!rebased) return { ...node, positions: new Positions(src) };
     const positions = new Positions(src.length);
     for (let i = 0; i < src.length; i += 3) {
       positions[i] = src[i]! - ox;
@@ -1334,10 +1388,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     boundsMm,
     triangleCount,
     vertexCount,
-    centered: shouldCenter && boundsMm !== null,
+    centered: rebased,
     facts: {
       detail,
-      centered: shouldCenter && boundsMm !== null,
+      centered: rebased,
       originMm,
       sourceFrame: nodes.length === 0 ? "empty" : typeDefinitions === 0 ? "model" : typeDefinitions === nodes.length ? "part-type-local" : "mixed",
       included: included.read(),

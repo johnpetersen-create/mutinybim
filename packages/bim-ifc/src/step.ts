@@ -19,6 +19,8 @@ export type StepValue =
   | { readonly bool: boolean }
   | { readonly typed: string; readonly value: StepValue }
   | { readonly list: readonly StepValue[] }
+  /** Pre-formatted STEP fragment (e.g. dense vertex/index lists) to avoid millions of wrapper objects. */
+  | { readonly raw: string }
   /** `*`: a value derived by the schema in a subtype. */
   | { readonly derived: true };
 
@@ -69,6 +71,7 @@ export const int = (n: number): StepValue => {
 };
 export const bool = (b: boolean): StepValue => ({ bool: b });
 export const list = (items: readonly StepValue[]): StepValue => ({ list: items });
+export const raw = (text: string): StepValue => ({ raw: text });
 export const typed = (type: string, value: StepValue): StepValue => ({ typed: type, value });
 export const opt = (s: string | null | undefined): StepValue => (s === null || s === undefined || s === "" ? null : str(s));
 
@@ -220,6 +223,7 @@ export function stepValue(v: StepValue): string {
   if ("bool" in v) return v.bool ? ".T." : ".F.";
   if ("typed" in v) return `${v.typed}(${stepValue(v.value)})`;
   if ("list" in v) return `(${v.list.map(stepValue).join(",")})`;
+  if ("raw" in v) return v.raw;
   return "*";
 }
 

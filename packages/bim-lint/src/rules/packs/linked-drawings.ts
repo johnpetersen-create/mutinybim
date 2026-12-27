@@ -1,5 +1,6 @@
-import { canonicalBytes, elementLevel, payloadDigest, elementsOfKind, prepareUnderlayAlignment, underlayHostLevelId, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay } from "@permitzip/bim-kernel";
+import { canonicalBytes, elementLevel, payloadDigest, elementsOfKind, prepareUnderlayAlignment, resolveUnderlayFrame, underlayHostLevelId, visibleUnderlayLayerSet, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay } from "@permitzip/bim-kernel";
 import { clip, feet } from "../format";
+import { emitNotChecked } from "../not-checked";
 import type { RuleContext, RuleDef } from "../registry";
 
 /**
@@ -25,6 +26,15 @@ const KINDS = ["wall", "column"] as const;
 /** Underlays the check can read: calibrated, visible, with linework. */
 function checkable(elements: RuleContext["model"]["elements"]): DrawingUnderlay[] {
   return elementsOfKind(elements, "drawing_underlay").filter((u) => isCalibrated(u) && u.vectors !== undefined && u.hidden !== true);
+}
+
+/** Whether there is anything to compare against: its host plane is there, and a layer that is on holds linework (or a damaged line). Reads every line, so it is asked only after a comparison failed. */
+function drawsLines(elements: RuleContext["model"]["elements"], underlay: DrawingUnderlay): boolean {
+  const { vectors } = underlay;
+  if (!vectors || !resolveUnderlayFrame(elements, underlay)) return false;
+  if (vectors.layers.length === 0) return true;
+  const visible = visibleUnderlayLayerSet(underlay);
+  return vectors.segments.some((s) => !s || visible.has(s[4])) || (vectors.segments3d ?? []).some((s) => !s || visible.has(s[6]));
 }
 
 const fingerprints = new WeakMap<object, string>();
@@ -66,8 +76,11 @@ function drawingChecks(ctx: RuleContext) {
     let query: ReturnType<typeof prepareUnderlayAlignment>;
     try {
       query = prepareUnderlayAlignment(ctx.model, underlay.id);
-    } catch {
-      // Its host plane is gone or no layer is visible: nothing to compare against.
+    } catch (err) {
+      // not skipped: with no plane or no visible line there is nothing to compare, and anything else is reported
+      if (!drawsLines(ctx.model.elements, underlay)) continue;
+      console.error("[bim-lint] a linked drawing could not be compared", { underlayId: underlay.id, err });
+      emitNotChecked(ctx, "off-linked-drawing", underlay.id, `Walls and columns not checked against ${clip(underlay.source.name, 60)}`, err);
       continue;
     }
     const { frame, measure } = query;

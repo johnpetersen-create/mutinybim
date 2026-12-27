@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { renameSync, writeFileSync } from "node:fs";
-import { encodeMeshFile, isFrozenElements, meshFileBodies, meshFileDigestsOf } from "@permitzip/bim-kernel";
+import { isFrozenElements, meshFileBodies, meshFileDigestsOf } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../../packages/bim-first-party/src/seed/showcase";
 import { pack } from "./exact-copy.js";
 
@@ -20,9 +20,9 @@ if (isFrozenElements(built.elements)) throw new Error("The Showcase build now re
 
 // The build also loads the mesh files its parts are drawn from into this process, so they go with the model.
 const meshFiles = meshFileDigestsOf(built.elements).map((digest) => {
-  const mesh = meshFileBodies.exactMesh(digest);
-  if (!mesh) throw new Error(`The Showcase names a mesh file its build didn't load: ${digest}`);
-  return [digest, Buffer.from(encodeMeshFile(mesh.positions, mesh.indices)).toString("base64")];
+  const bytes = meshFileBodies.file(null, digest);
+  if (!bytes) throw new Error(`The Showcase names a mesh file its build didn't load: ${digest}`);
+  return [digest, Buffer.from(bytes).toString("base64")];
 });
 
 // Renamed into place, so a reader never sees half a file, even when two workers build at once.

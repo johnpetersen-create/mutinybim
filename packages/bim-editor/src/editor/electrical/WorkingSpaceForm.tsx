@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { noTablesForCode } from '@permitzip/bim-calc'
 import { useEditorHost } from '@permitzip/bim-editor/host'
-import { clearanceFaceWidth, localBounds, resolveGeometry, type Command, type ModelState, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { clearanceBounds, clearanceFaceWidth, mountFace, resolveGeometry, type Command, type ModelState, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { modelElectricalCodeContext, workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
@@ -30,6 +30,7 @@ export function WorkingSpaceForm({ projectId, model, part, type, disabledReason,
   const current = part.clearances?.working_space
   const saved = current?.basis ?? inherited?.basis
   const face = current?.face ?? inherited?.face ?? 'front'
+  const placedFace = mountFace(part.mount, face)
   const [volts, setVolts] = useState(String(saved?.voltageToGround ?? 120))
   const [condition, setCondition] = useState<'1' | '2' | '3'>(saved ? (String(saved.condition) as '1' | '2' | '3') : '1')
   const [multiplier, setMultiplier] = useState(String(saved?.depthMultiplier ?? 1))
@@ -42,7 +43,7 @@ export function WorkingSpaceForm({ projectId, model, part, type, disabledReason,
       setError(nec.outsideNec ? `Choose an NEC edition first. ${noTablesForCode(nec.outsideNec)}` : 'Choose the NEC edition first: the Code Study has none.')
       return
     }
-    const b = localBounds(resolveGeometry(type, part.values))
+    const b = clearanceBounds(resolveGeometry(type, part.values))
     const depthMultiplier = Number(multiplier)
     const made = workingSpaceZone(nec.necEdition, {
       voltageToGround: v, condition: Number(condition) as 1 | 2 | 3,
@@ -112,7 +113,7 @@ export function WorkingSpaceForm({ projectId, model, part, type, disabledReason,
         <FieldLabel htmlFor="bm-ws-depth">Depth multiplier</FieldLabel>
         <Input id="bm-ws-depth" type="number" step="any" required inputMode="decimal" value={multiplier}
           onChange={(e) => setMultiplier(e.target.value)} disabled={!canEdit} />
-        <FieldDescription>Use 1 for the table depth or 2 for double depth. Working face is {face}.</FieldDescription>
+        <FieldDescription>Use 1 for the table depth or 2 for double depth. Working face is {face}{placedFace !== face && `, the ${placedFace} side as this part is placed`}.</FieldDescription>
       </Field>
       <Tooltip>
         <TooltipTrigger asChild>

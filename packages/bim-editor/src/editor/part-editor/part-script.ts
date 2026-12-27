@@ -1,5 +1,5 @@
 import { MAX_SCRIPT_SOURCE_CHARS } from '@permitzip/bim-library'
-import { isSolidProgramModel, partTypeDefinitionSchema, partTypeIssues, partConnectorServiceProblems, sizeNameCollision, type PartTypeDefinition as Definition } from '@permitzip/bim-kernel'
+import { PART_EDITOR_VERSION, isSolidProgramModel, partTypeDefinitionSchema, partTypeIssues, partConnectorServiceProblems, sizeNameCollision, type PartTypeDefinition as Definition } from '@permitzip/bim-kernel'
 import { editableInPartEditor } from './draft'
 
 // The wrapper is deliberately constant. The browser reads only the JSON
@@ -103,7 +103,7 @@ function decode(text: string, index: number) {
 export function reviewPartScript(text: string, current: Definition, convert?: Convert, index = 0) {
   if (current.source.kind === 'script') throw new Error('Open an editable copy to change this script-owned part.')
   let next = decode(text, index)
-  const blank = current.source.kind === 'builtin' && current.source.libraryVersion === 'part-editor' &&
+  const blank = current.source.kind === 'builtin' && current.source.libraryVersion === PART_EDITOR_VERSION &&
     !!current.model && !current.model.features.length && !current.model.sketches.length && !current.geometry.length
   const copy = next.source.kind === 'script' || !!(blank && next.model && isSolidProgramModel(next.model) && !editableInPartEditor(next))
   if (!blank && JSON.stringify(partTypeDefinitionSchema.shape.source.parse(current.source)) !== JSON.stringify(next.source)) {

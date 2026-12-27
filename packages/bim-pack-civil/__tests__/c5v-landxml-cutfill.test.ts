@@ -298,7 +298,7 @@ describe("grading surfaces in the model", () => {
     expect(value("cut_yd3")).toBeCloseTo(0, 6);
     expect(value("net_yd3")).toBeCloseTo(5000 / 27, 5);
     expect(value("overlap_area_ft2")).toBeCloseTo(4000, 3);
-    expect(run.run.issues.some((issue) => /licensed civil engineer/.test(issue.message))).toBe(true);
+    expect(run.run.issues.some((issue) => /Not for permit or bid/.test(issue.message))).toBe(true);
     expect(run.run.citations.map((c) => c.text).join(" ")).toMatch(/Prismoidal volume/);
   });
 

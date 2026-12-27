@@ -10,6 +10,10 @@
  *
  * Outside any scope the built-in set is in force, which is exactly the
  * behaviour before packs existed.
+ *
+ * The same scope says which model is being read (`modelInForce`), for what a
+ * host holds per model and code far below the entry point needs: the mesh
+ * files loaded for it (`part-model/mesh-file.ts`).
  */
 import { BUILTIN_PACK_SET, packScopeEpoch, type PackSet } from "./set";
 import type { ModelState } from "../types";
@@ -18,6 +22,8 @@ let current: PackSet | null = null;
 // Non-null only while a model-aware reader chose its default scope.
 let defaultModel: ModelPackState | null = null;
 const byModel = new Map<string, PackSet>();
+let modelRead: string | null = null;
+let openModel: { readonly modelId: string } | null = null;
 
 function isThenable(value: unknown): boolean {
   return typeof value === "object" && value !== null && "then" in value && typeof (value as { then: unknown }).then === "function";
@@ -44,6 +50,37 @@ function inScope<R>(set: PackSet | null | undefined, model: ModelPackState | nul
     defaultModel = previousModel;
     if (changedSet) packScopeEpoch.value++;
   }
+}
+
+/**
+ * The model being read: the innermost scope's, else the one this process says it has open (`setOpenModel`), else null.
+ * Null means nothing kept for one model may be used.
+ */
+export function modelInForce(): string | null {
+  return modelRead ?? openModel?.modelId ?? null;
+}
+
+/**
+ * Run `fn` reading this model. The readers that take a model enter it themselves. A made-up state with an empty id (a
+ * legend's, a table's) is a piece of the model already being read, so it keeps that one.
+ */
+export function withModelInForce<R>(modelId: string, fn: () => R): R {
+  if (!modelId || modelId === modelRead) return fn();
+  const previous = modelRead;
+  modelRead = modelId;
+  try {
+    return fn();
+  } finally {
+    modelRead = previous;
+  }
+}
+
+/** For a process with one person's one open model (an editor tab): the model that code outside any scope reads. A server never calls it. Returns the undo, which leaves a model opened since alone. */
+export function setOpenModel(modelId: string): () => void {
+  const mine = (openModel = { modelId });
+  return () => {
+    if (openModel === mine) openModel = null;
+  };
 }
 
 /** Run `fn` with `set` in force; `null` keeps whatever is in force now. */
@@ -73,7 +110,7 @@ export function modelPackSet(modelId: string): PackSet | null {
 
 /** Run `fn` with the model's bound set in force (built-ins when none is bound). */
 export function withModelPacks<R>(modelId: string, fn: () => R): R {
-  return withPackSet(byModel.get(modelId) ?? null, fn);
+  return withModelInForce(modelId, () => withPackSet(byModel.get(modelId) ?? null, fn));
 }
 
 /** What a model-state binder reads: the model's id, settings and records (its setup entries live there). */
@@ -112,7 +149,7 @@ export function modelStatePackSet(model: ModelPackState): PackSet | null {
  * hosts rebind on commit (`bindModelPacks`).
  */
 export function withModelStatePacks<R>(model: ModelPackState, fn: () => R): R {
-  return withPackSet(modelStatePackSet(model), fn);
+  return withModelInForce(model.modelId, () => withPackSet(modelStatePackSet(model), fn));
 }
 
 /**
@@ -122,7 +159,7 @@ export function withModelStatePacks<R>(model: ModelPackState, fn: () => R): R {
  * own set, so implicit reads do not inherit each other's add-ons.
  */
 export function withDefaultModelStatePacks<R>(model: ModelPackState, fn: () => R): R {
-  if ((current && !defaultModel) || model === defaultModel) return fn();
+  if ((current && !defaultModel) || model === defaultModel) return withModelInForce(model.modelId, fn);
   const set = modelStatePackSet(model);
-  return inScope(set ?? (current ? BUILTIN_PACK_SET : null), model, fn);
+  return withModelInForce(model.modelId, () => inScope(set ?? (current ? BUILTIN_PACK_SET : null), model, fn));
 }

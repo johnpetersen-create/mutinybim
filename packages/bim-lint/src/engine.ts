@@ -1,12 +1,13 @@
-import { isMemberPort, documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { partMountState, isPartMount, sizeWidth, segmentOuterDiameterMm, END_INVERT_KEY, START_INVERT_KEY, isMemberPort, documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
-import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
+import { verticalSpan, aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surface } from "./index-state";
-import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
+import { clashComparisonKey, findingId, ruleNotChecked, rulesFor, type RuleContext, type RuleDef, type RuleNotChecked } from "./rules/registry";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
-import { elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
+import { clashSize, elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
+import { finish, inPacksOf, type Steps } from "./turns";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
 
 /** Keep the common no-demolition fast path shared by clash pairs and placement queries.
@@ -31,6 +32,52 @@ const NO_PARAMS: RuleContext["params"] = Object.freeze({});
  */
 
 type Elements = ModelState["elements"];
+
+/** Gravity reach stationing runs to the junction centre, so adjacent
+ * barrels can overlap there. Never exempt parallel or returning pipes. */
+function meetsInsideJunction(a: BimElement | undefined, b: BimElement | undefined, part: BimElement, elements: Elements, body?: BodyRecord): boolean {
+  if (part.kind !== "part" || a?.kind !== "run_segment" || b?.kind !== "run_segment" || !body ||
+      a.domain !== "pipe" || b.domain !== "pipe" || a.systemId !== b.systemId ||
+      a.levelId !== b.levelId || a.levelId !== part.levelId) return false;
+  const level = elements[part.levelId];
+  if (level?.kind !== "level") return false;
+  const away = (run: typeof a) => {
+    if (run.flex || (run.size.shape !== "pipe" && run.size.shape !== "round")) return;
+    const port = run.links.start?.elementId === part.id ? "start" : "end";
+    const link = run.links[port];
+    if (!link || link.elementId !== part.id || part.links?.[link.port]?.elementId !== run.id || part.links[link.port]?.port !== port) return;
+    if (!Number.isFinite(run.values?.[port === "start" ? START_INVERT_KEY : END_INVERT_KEY])) return;
+    const here = run[port];
+    const offset = Math.hypot(here.x - part.position.x, here.y - part.position.y);
+    if (offset > 0.01) return;
+    const far = port === "start" ? run.end : run.start;
+    const length = Math.hypot(far.x - here.x, far.y - here.y);
+    if (!(length > 0)) return;
+    const radius = Math.max(segmentOuterDiameterMm(run), sizeWidth(clashSize(run.size, run.insulation))) / 2;
+    return { x: (far.x - here.x) / length, y: (far.y - here.y) / length,
+      z: level.elevationMm + here.z, slope: (far.z - here.z) / length, radius, offset };
+  };
+  const u = away(a), v = away(b);
+  if (!u || !v) return false;
+  // Beyond this disk, at least one ray is farther than its pipe radius.
+  const sine = Math.sqrt(Math.max(0, (1 - u.x * v.x - u.y * v.y) / 2));
+  if (!(sine > 0)) return false;
+  const radius = Math.max(u.radius + u.offset, v.radius + v.offset) / sine;
+  // A sloping barrel can extend past the disk by its radius. Bound both
+  // vertical envelopes, then test their common band in ONE real solid.
+  const band = (p: typeof u) => {
+    const end = p.z + (radius + p.radius + p.offset) * p.slope;
+    return { low: Math.min(p.z, end) - p.radius, high: Math.max(p.z, end) + p.radius };
+  };
+  const first = band(u), second = band(v);
+  const low = Math.max(first.low, second.low), high = Math.min(first.high, second.high);
+  if (!(high > low)) return false;
+  // A junction with a chamber or pipe holes is split round them. The pipes meet inside its whole block, as if uncut.
+  return body.pieces().some(piece => {
+    const span = verticalSpan(piece.uncut ?? piece, part.position.x, part.position.y, 1e-6, radius);
+    return span !== null && span.lo <= low && span.hi >= high;
+  });
+}
 
 const MM_PER_FT = 304.8;
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 } as const;
@@ -98,6 +145,8 @@ export interface RuleAvailability {
   readonly title: string;
   readonly available: boolean;
   readonly reason: string | null;
+  /** What it runs but can't judge, because the model doesn't say enough. Absent: nothing. */
+  readonly notChecked?: RuleNotChecked;
 }
 
 const DOC_KINDS = new Set(["view", "sheet", "viewport", "drawing_item"]);
@@ -196,25 +245,16 @@ export class LintEngine {
 
   /** Index every element (cold). */
   build(model: ModelState, linked: readonly LinkedModelIndex[] = this.linkedModels): void {
-    this.current = model;
-    const state = new IndexState(model.elements);
-    this.state = state;
-    this.linkedModels = linked;
-    withDefaultModelStatePacks(model, () => state.bulkLoad(() => {
-      state.buildAll();
-      state.setLinked(linked);
-    }));
+    finish(this.buildSteps(model, linked));
   }
 
-  /** `build` without linked models, in small steps. The engine keeps what it had read until the last one. */
-  *buildSteps(model: ModelState): Generator<void, void> {
+  /** `build` in small steps. The engine keeps what it had read until the last one. */
+  *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = []): Steps<void> {
     const state = new IndexState(model.elements);
-    const steps = state.buildSteps();
-    // Each step enters the model's own add-on set: other models are read in the pauses.
-    while (!withDefaultModelStatePacks(model, () => steps.next()).done) yield;
+    yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked)));
     this.current = model;
     this.state = state;
-    this.linkedModels = [];
+    this.linkedModels = linked;
   }
 
   /** Replace the linked models' read-only elements. */
@@ -249,7 +289,7 @@ export class LintEngine {
     });
     const levelChange = ids.some(id => before.elements[id]?.kind === "level" || after.elements[id]?.kind === "level");
     if (!this.state) return ids;
-    if (!types.length && !levelChange) return this.state.withHostedOpenings(ids, before.elements, after.elements);
+    if (!types.length && !levelChange) return this.state.withBodyDependents(ids, before.elements, after.elements);
     const out = new Set(ids);
     if (levelChange) {
       for (const el of this.state.levelDependents(before.elements, after.elements, ids)) out.add(el.id);
@@ -257,7 +297,7 @@ export class LintEngine {
     for (const typeId of types) {
       for (const instId of this.state.instancesOfType(typeId)) out.add(instId);
     }
-    return this.state.withHostedOpenings([...out], before.elements, after.elements);
+    return this.state.withBodyDependents([...out], before.elements, after.elements);
   }
 
   /**
@@ -352,13 +392,18 @@ export class LintEngine {
 
   /** Findings for one scope, at the revision the engine holds. Sorted: errors first, then by id. */
   run(scope: LintScope, given: LintRunOptions): Finding[] {
+    return finish(this.runSteps(scope, given));
+  }
+
+  /** `run` in small steps, for a caller that must let other work in between. Don't move the engine to another model before the last one. */
+  *runSteps(scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
     const state = this.state;
     const model = this.current;
     if (!state || !model) throw new Error("The lint engine has not read a model yet");
-    return withDefaultModelStatePacks(model, () => this.runModel(model, state, scope, given));
+    return yield* inPacksOf(model, this.runModel(model, state, scope, given));
   }
 
-  private runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Finding[] {
+  private *runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
     // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
     const config = effectiveLintConfig(model, given.config);
     const opts = config === given.config ? given : { ...given, config };
@@ -369,13 +414,29 @@ export class LintEngine {
       const unknown = [...only].filter((id) => !known.has(id)).sort();
       if (unknown.length > 0) throw new Error(`No lint rule is named ${unknown.map((id) => `"${id}"`).join(", ")}. Check the rule id.`);
     }
-    const rules = rulesFor(this.rules, opts.config).filter((r) => (!only || only.has(r.id)) && (!r.available || r.available(avail) === null));
+    const on = rulesFor(this.rules, opts.config);
+    const softened = new Set(on.map((r) => r.id).filter((id) => !only || only.has(id)));
+    const rules = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)) && (!r.available || r.available(avail) === null));
     const found = new Map<string, Finding>();
     const ctx = this.context(model, state, opts, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
 
+    if (scope.all) {
+      for (const r of rules) r.runOnModel?.(ctx);
+      tick();
+    }
+    // An unread body has no box, so it can't be shown to be outside an edit's scope: every run reports it.
+    if (state.unread.size) {
+      const readers = rules.filter((r) => r.onUnreadBody);
+      for (const [id, err] of state.unread) {
+        const el = model.elements[id];
+        if (el) for (const r of readers) r.onUnreadBody?.(ctx, el, err);
+        tick();
+        yield;
+      }
+    }
     const elementRules = rules.filter((r) => r.scope === "element");
     const systemRules = rules.filter((r) => r.scope === "system");
     const pairsFrom = ctx.pairsFrom;
@@ -425,8 +486,12 @@ export class LintEngine {
     for (const id of ids) {
       const el = inScope.get(id);
       if (!el) continue;
-      for (const r of rulesHere(id, el.kind)) r.run(ctx, el);
+      for (const r of rulesHere(id, el.kind)) {
+        if (r.prepare) yield* r.prepare(ctx, el);
+        timedWork(`rule ${r.id}`, undefined, () => r.run(ctx, el));
+      }
       tick();
+      yield;
     }
     if (inScope.size > 0) tick();
 
@@ -443,6 +508,7 @@ export class LintEngine {
         const owner = model.elements[id];
         if (owner) for (const r of zoneRules) if (r.kinds?.some(kind => kind === owner.kind)) r.run(ctx, owner);
         tick();
+        yield;
       }
     }
 
@@ -461,6 +527,7 @@ export class LintEngine {
         for (const el of targets) {
           if (ran.has(el.id) || !rulesHere(el.id, el.kind).includes(r)) continue;
           r.run(ctx, el);
+          yield;
         }
         tick();
       }
@@ -477,7 +544,10 @@ export class LintEngine {
       for (const id of [...systems].sort()) {
         const sys = model.elements[id];
         if (!sys) continue;
-        for (const r of systemRules) r.run(ctx, sys);
+        for (const r of systemRules) {
+          r.run(ctx, sys);
+          yield;
+        }
         tick();
       }
     }
@@ -492,6 +562,7 @@ export class LintEngine {
           if (r.kinds && !r.kinds.includes(el.kind)) continue;
           if (r.documentTarget && !r.documentTarget(model, el)) continue;
           r.run(ctx, el);
+          yield;
         }
         tick();
       }
@@ -502,7 +573,11 @@ export class LintEngine {
       for (const id of scope.changed) {
         const el = model.elements[id];
         if (!el) continue;
-        for (const r of editRules) if (!r.kinds || r.kinds.includes(el.kind)) r.run(ctx, el);
+        for (const r of editRules) {
+          if (r.kinds && !r.kinds.includes(el.kind)) continue;
+          r.run(ctx, el);
+          yield;
+        }
       }
     }
 
@@ -512,7 +587,12 @@ export class LintEngine {
       const sources = ruleSettingSources(model, given.config);
       out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config)) }));
     }
-    out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    out.sort((a, b) => {
+      const order = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      if (order) return order;
+      const left = clashComparisonKey(a), right = clashComparisonKey(b);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
     return out;
   }
 
@@ -522,21 +602,26 @@ export class LintEngine {
    * readers that depend on them), never the span between scattered ids.
    */
   check(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
-    const model = this.current;
-    if (!model) throw new Error("The lint engine has not read a model yet");
-    return withDefaultModelStatePacks(model, () => this.checkModel(model, opts));
+    return finish(this.checkSteps(opts));
   }
 
-  private checkModel(model: ModelState, opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
+  /** `check` in small steps, on the same terms as `runSteps`. */
+  *checkSteps(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Steps<Finding[]> {
+    const model = this.current;
+    if (!model) throw new Error("The lint engine has not read a model yet");
+    return yield* inPacksOf(model, this.checkModel(model, opts));
+  }
+
+  private *checkModel(model: ModelState, opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Steps<Finding[]> {
     if (opts.ids && opts.ids.length > 0) {
       // Each element's own neighbourhood: one box around scattered ids would scope the span between them.
       const radiusMm = opts.config.scope_radius_ft * MM_PER_FT;
       const ids = [...new Set(opts.ids)];
       const boxes = this.boxesIn(model, ids);
       const regions = boxes.map((b) => growAabb(b, radiusMm));
-      return this.run({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
+      return yield* this.runSteps({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
     }
-    const all = this.run({ box: null, documents: [], changed: [], all: true }, opts);
+    const all = yield* this.runSteps({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
     const level = opts.level;
     return all.filter((f) => findingOnLevel(f, model, level));
@@ -549,7 +634,8 @@ export class LintEngine {
       const config = model ? effectiveLintConfig(model, given) : given;
       return rulesFor(this.rules, config).map((r) => {
         const reason = model && r.available ? r.available({ model, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
-        return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason };
+        const skipped = model && reason === null ? ruleNotChecked(r, model) : null;
+        return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason, ...(skipped ? { notChecked: skipped } : {}) };
       });
     });
   }
@@ -692,6 +778,8 @@ export class LintEngine {
           const ev = evaluateDiagram(model.elements, el, unitSystemOf(model));
           if (ev?.reads.some((r) => changed.has(r))) targets.add(el.id);
         } catch (err) {
+          // not skipped: what it reads isn't known, so its own rules check it again and say what failed
+          targets.add(el.id);
           console.error("[bim-lint] a diagram could not be evaluated for scope", { viewId: el.id, err });
         }
       }
@@ -700,6 +788,8 @@ export class LintEngine {
   }
 
   private context(model: ModelState, state: IndexState, opts: LintRunOptions, found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
+    const seatedOn = (el: BimElement | undefined, id: string): boolean =>
+      el?.kind === "part" && isPartMount(el.host) && el.host.elementId === id && partMountState(model, el)?.status === "seated";
     const elements: Elements = model.elements;
     const neighbourCache = new Map<string, Set<string>>();
     const near = (id: string): Set<string> => {
@@ -779,12 +869,17 @@ export class LintEngine {
       joined: (a, b) => {
         const na = near(a);
         if (na.has(b) || near(b).has(a)) return true;
+        // A mount may be assigned without seating the part. Keep reporting
+        // contact until the part is actually at the requested mount.
+        if (seatedOn(elements[a], b) || seatedOn(elements[b], a)) return true;
         // Both joined to the same run segment or fitting, or across a fitting-to-fitting pair
         // (e.g. an elbow immediately followed by a reducer/transition between two resized legs):
         // they meet by design.
         const nb = near(b);
         for (const m of na) {
-          const k = elements[m]?.kind;
+          const shared = elements[m];
+          const k = shared?.kind;
+          if (shared?.kind === "part" && nb.has(m) && meetsInsideJunction(elements[a], elements[b], shared, elements, state.body(m))) return true;
           if ((k === "run_fitting" || k === "run_segment") && (near(m).has(b) || nb.has(m))) return true;
           if (k === "run_fitting") {
             for (const m2 of near(m)) {
@@ -813,8 +908,9 @@ export class LintEngine {
         const { subject: said, ...rest } = f;
         const subject = said?.trim();
         const id = findingId(f.rule, elementIds, linked ?? [], subject);
-        if (found.has(id)) return;
-        found.set(id, { ...rest, id, elementIds, ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
+        const key = linked?.length ? clashComparisonKey({ id, linked, ruleVersion: f.ruleVersion }) : id;
+        if (found.has(key)) return;
+        found.set(key, { ...rest, id, elementIds, ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
       },
     };
   }

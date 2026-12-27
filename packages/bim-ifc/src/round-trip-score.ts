@@ -140,7 +140,7 @@ export interface ScoreIfcRoundTripOptions {
   /** False: import with nowhere to keep mesh files, as the hosted app does. Default true. */
   readonly meshFiles?: boolean;
   /** Load a mesh file for the export; answers why not, or null. Default: this process's `meshFileBodies`. */
-  readonly loadMeshFile?: (digest: string, bytes: Uint8Array) => string | null;
+  readonly loadMeshFile?: (digest: string, bytes: Uint8Array, modelId: string) => string | null;
   /** Write the landed model as IFC, given the original file's text too. Default: `exportIfc`. */
   readonly exportModel?: (model: ModelState, originalText: string) => RoundTripExport;
 }
@@ -149,7 +149,7 @@ const WARNINGS_KEPT = 50;
 
 /** Fixed names and time, so the same file and code give the same export. */
 function exportAsApp(model: ModelState): RoundTripExport {
-  const { text, report } = exportIfc({ model, project: { id: "round-trip-score", name: "Round trip" }, timeStamp: "2026-01-01T00:00:00Z" });
+  const { text, report } = exportIfc({ model, fileName: "import-score.ifc", project: { id: "round-trip-score", name: "Round trip" }, timeStamp: "2026-01-01T00:00:00Z" });
   return { text, globalIds: report.globalIds, warnings: report.warnings };
 }
 
@@ -190,17 +190,25 @@ export function scoreIfcRoundTrip(text: string, opts: ScoreIfcRoundTripOptions):
   });
   const setAside = new Map<string, string>([...landed.dropped, ...landed.dependents].map((x) => [x.id, x.reason]));
 
-  // The export reads a mesh-shaped part's triangles from the files the import kept, so they are loaded first.
-  const load = opts.loadMeshFile ?? ((digest, bytes) => meshFileBodies.add(digest, bytes));
+  // A score must neither borrow another model's loaded triangles nor leave a
+  // copy in an open editor. Give temporary files their own model for this export.
+  const model = plan.meshFiles?.size ? { ...landed.model, modelId: globalThis.crypto.randomUUID() } : landed.model;
+  const close = plan.meshFiles?.size ? meshFileBodies.open(model.modelId) : undefined;
   let loaded = 0;
   const notLoaded: string[] = [];
-  for (const [digest, bytes] of plan.meshFiles ?? []) {
-    const why = load(digest, bytes);
-    if (why === null) loaded++;
-    else notLoaded.push(`${digest.slice(0, 19)}…: ${why}`);
+  let out: RoundTripExport;
+  try {
+    for (const [digest, bytes] of plan.meshFiles ?? []) {
+      const why = opts.loadMeshFile
+        ? opts.loadMeshFile(digest, bytes, model.modelId)
+        : meshFileBodies.add(model.modelId, digest, bytes);
+      if (why === null) loaded++;
+      else notLoaded.push(`${digest.slice(0, 19)}…: ${why}`);
+    }
+    out = withUpgradePolicy(() => true, () => (opts.exportModel ?? exportAsApp)(model, text));
+  } finally {
+    close?.();
   }
-
-  const out = withUpgradePolicy(() => true, () => (opts.exportModel ?? exportAsApp)(landed.model, text));
   const exported = ifcCensus(out.text);
 
   const inExport = new Map<string, IfcCensusObject[]>();

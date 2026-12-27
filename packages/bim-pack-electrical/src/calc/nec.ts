@@ -253,7 +253,7 @@ export function conduitFill(nec: NecEdition, type: ConduitType, conductors: read
 }
 
 /** Ordinary individual conductors only. Check the specified Table 4 row, never
- * the minimum selected by sizing. Built-in table values need licensed review. */
+ * the minimum selected by sizing. Check built-in table values against the adopted edition. */
 export function installedConduitFill(nec: NecEdition, type: ConduitType, metricDesignator: number, conductors: readonly FillConductor[]) {
   const unknown = (reason: string) => ({ status: "unverified" as const, reason });
   const conduit = nec.tables.CONDUIT_AREAS[type].find((s) => s.metric === metricDesignator);

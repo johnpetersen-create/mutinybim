@@ -186,6 +186,35 @@ function DimensionFields({ dim, prints, units, canEdit, onDim }: { dim: DimSpec;
         </ToggleGroup>
         <FieldDescription>Text is {(style.textSizeMm / 25.4).toFixed(3)}&quot; tall on paper at any view scale.</FieldDescription>
       </Field>
+      <Field orientation="horizontal">
+        <Switch
+          id="dim-mask"
+          checked={dim.mask === true}
+          disabled={!canEdit}
+          onCheckedChange={(checked) => {
+            const { mask: _was, ...rest } = dim
+            onDim(checked ? { ...rest, mask: true } : rest)
+          }}
+          data-testid="dim-mask"
+        />
+        <FieldLabel htmlFor="dim-mask">Opaque background</FieldLabel>
+      </Field>
+      <FieldDescription>Hides the lines behind the dimension&apos;s text, on screen and in print.</FieldDescription>
+      {dim.textMoves && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          disabled={!canEdit}
+          onClick={() => {
+            const { textMoves: _moved, ...rest } = dim
+            onDim(rest)
+          }}
+          data-testid="dim-text-reset"
+        >
+          Put the text back
+        </Button>
+      )}
     </>
   )
 }

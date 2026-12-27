@@ -10,6 +10,7 @@
  */
 import { withoutPrivateNote } from "./records";
 import type { BimElement, ModelState } from "../types";
+import { storedFields } from "../stored-record";
 
 export type ElementDiffStatus = "added" | "modified" | "removed";
 
@@ -72,7 +73,7 @@ function isLiveElement(el: BimElement | null | undefined): el is BimElement {
 }
 
 function recordLabel(el: BimElement): string {
-  const rec = el as unknown as Record<string, unknown>;
+  const rec = storedFields(el);
   const mark = typeof rec.mark === "string" && rec.mark.trim() ? rec.mark.trim() : "";
   const number = typeof rec.number === "string" && rec.number.trim() ? rec.number.trim() : "";
   const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : "";

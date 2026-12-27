@@ -15,6 +15,8 @@ import {
   DEFAULT_SETTINGS,
   planCommit,
   resolveConnectors,
+  runNeighbours,
+  validateModel,
   type Command,
   type ElementId,
   type ModelState,
@@ -689,6 +691,38 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
       { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", dhwrBySystem: { "sys-dhwr": dhwrDesign } } },
     ]);
   }
+
+  it("hosts a return tee on the hot supply without mixing their flow walks or opening other connections", () => {
+    const hot = { id: "hw", kind: "domestic_hot_water", name: "Hot supply" } as const;
+    const recirc = { id: "hwr", kind: "domestic_hot_water_return", name: "Return" } as const;
+    const cold = { id: "cw", kind: "domestic_cold_water", name: "Cold supply" } as const;
+    const pipe = { type: "route_run", levelId: "L1", domain: "pipe", elevationMm: 9 * FT, size: COPPER_3_4 } as const;
+    const main = (system: typeof hot | typeof recirc | typeof cold) => apply(emptyModel(), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { ...pipe, idPrefix: "main", system, points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }] },
+    ]);
+    const branch = {
+      ...pipe, idPrefix: "leg", system: recirc, size: COPPER_1_2, from: { kind: "run_branch", segmentId: "main-s1" },
+      points: [{ x: 16 * FT, y: 0 }, { x: 16 * FT, y: 8 * FT }],
+    } satisfies Command;
+    const supply = main(hot);
+    expect(() => apply(main(cold), [branch])).toThrow(/branch it on that system/);
+    expect(() => apply(main(recirc), [{ ...branch, system: hot }])).toThrow(/branch it on that system/);
+    expect(() => apply(supply, [{
+      ...branch, from: { kind: "run_end", elementId: "main-s1", port: "end" }, turnAtStart: true, points: [{ x: 20 * FT, y: 8 * FT }],
+    }])).toThrow(/continue it on that system/);
+
+    const connected = apply(supply, [branch]);
+    const e = connected.elements;
+    expect(validateModel(connected)).toEqual([]);
+    expect(e["main-s1"]).toMatchObject({ systemId: hot.id, branches: ["leg-f1"] });
+    expect(e["leg-f1"]).toMatchObject({ systemId: recirc.id, host: { segmentId: "main-s1", s: 16 * FT } });
+    expect(e["leg-s1"]).toMatchObject({ systemId: recirc.id });
+    expect(runNeighbours(e, "main-s1")).toEqual([]);
+    expect(runNeighbours(e, "leg-f1")).toEqual(["leg-s1"]);
+    expect(runNeighbours(e, "main-s1", { acrossSystems: true })).toEqual(["leg-f1"]);
+    expect(runNeighbours(e, "leg-f1", { acrossSystems: true })).toContain("main-s1");
+  });
 
   it("registers solver 'dhwr_loop' on domestic_hot_water_return service", () => {
     const row = PLUMBING_SERVICE_ROWS.find((r) => r.id === "domestic_hot_water_return");

@@ -554,8 +554,9 @@ export interface ProfileResult {
  * chord tolerance as few as keep every chord within it (at least 8). Small
  * holes and fillets then cost a few triangles, not a full circle's worth.
  */
-function segmentsFor(r: number, circularSegments: number, chordToleranceMm: number | undefined): number {
-  if (chordToleranceMm === undefined || !(r > chordToleranceMm)) return circularSegments;
+export function segmentsFor(r: number, circularSegments: number, chordToleranceMm: number | undefined): number {
+  if (chordToleranceMm === undefined) return circularSegments;
+  if (!(r > chordToleranceMm)) return Math.min(8, circularSegments);
   return Math.max(8, Math.min(circularSegments, Math.ceil((2 * Math.PI) / (2 * Math.acos(1 - chordToleranceMm / r)))));
 }
 

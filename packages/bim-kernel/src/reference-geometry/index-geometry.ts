@@ -20,6 +20,8 @@ export interface LinkedReferenceElement {
   readonly globalId: string;
   readonly name: string;
   readonly ifcClass: string;
+  /** What the host read it as (`ifcOccurrenceKind`): "roof" for a slab that is a roof. Absent: its class says. */
+  readonly kind?: string;
   /** [minX, minY, minZ, maxX, maxY, maxZ], model mm. */
   readonly box: readonly [number, number, number, number, number, number];
   /** Plan convex hull, model mm, flat [x0, y0, x1, y1, …]. Absent: the box's footprint. */
@@ -215,7 +217,8 @@ export function buildLinkedReferenceIndex(models: readonly LinkedReferenceModel[
   for (const model of models) {
     let count = 0;
     for (const el of model.elements) {
-      const rule = rules.rules[el.ifcClass.toUpperCase()];
+      // A slab that is a roof follows the rule for roofs. With none in force, its own class's.
+      const rule = (el.kind === "roof" ? rules.rules.IFCROOF : undefined) ?? rules.rules[el.ifcClass.toUpperCase()];
       if (!rule || !finiteBox(el.box)) continue;
       const outline = outlineOf(el);
       const item: ReferenceItem = {

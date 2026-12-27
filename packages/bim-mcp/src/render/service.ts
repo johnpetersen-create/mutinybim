@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { availableParallelism } from "node:os";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { z } from "zod";
+import { modelEnvelopeSchema, type ModelState } from "@permitzip/bim-kernel";
 import { PRESENTATION_RENDER_LIMITS, type ScriptExportRequest } from "@permitzip/bim-script";
 import { renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./job";
 import { MAX_MACHINE_CLOCK_SKEW_MS, MIN_MACHINE_SECRET_CHARS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "../machine/signing";
@@ -143,16 +144,30 @@ function decodeResult(body: Buffer): PresentationRenderArtifact | null {
   };
 }
 
-function jobRequestIssue(body: unknown): string | null {
-  if (!isRecord(body)) return "The render request isn't a JSON object.";
-  if (body.protocol !== RENDER_SERVICE_PROTOCOL) return `This render machine speaks protocol ${RENDER_SERVICE_PROTOCOL}, and the request is protocol ${JSON.stringify(body.protocol)}. Deploy the app and its render machine from the same commit.`;
-  const model = body.model;
-  if (!isRecord(model) || typeof model.modelId !== "string" || !Number.isInteger(model.revision) || !isRecord(model.elements) || !Array.isArray(model.connections) || !isRecord(model.settings)) return "The render request carries no saved model.";
-  const request = body.request;
-  if (!isRecord(request) || !isRecord(request.render) || !isRecord(request.scope) || (request.scope.kind !== "model" && request.scope.kind !== "view")) return "The render request names no render of the whole model or a saved view.";
-  if (typeof body.timeout_ms !== "number" || !(body.timeout_ms > 0)) return "The render request gives no time limit.";
-  if (body.max_triangles !== undefined && !(typeof body.max_triangles === "number" && body.max_triangles > 0)) return "The render request's triangle limit isn't a positive number.";
-  return null;
+const jobRequestSchema: z.ZodType<JobRequest> = z.looseObject({
+  protocol: z.number(),
+  // Only what picks the render is checked: `renderPresentation` reads the rest and refuses it in words.
+  request: z.custom<ScriptExportRequest>((v) => isRecord(v) && isRecord(v.render) && isRecord(v.scope) && (v.scope.kind === "model" || v.scope.kind === "view")),
+  model: modelEnvelopeSchema,
+  timeout_ms: z.number().positive(),
+  max_triangles: z.number().positive().optional(),
+});
+
+const REQUEST_PROBLEMS: Readonly<Record<string, string>> = {
+  model: "The render request carries no saved model.",
+  request: "The render request names no render of the whole model or a saved view.",
+  timeout_ms: "The render request gives no time limit.",
+  max_triangles: "The render request's triangle limit isn't a positive number.",
+};
+
+/** The job a request asks for, or what is wrong with it in words. */
+function readJobRequest(body: unknown): { readonly input: JobRequest } | { readonly issue: string } {
+  if (!isRecord(body)) return { issue: "The render request isn't a JSON object." };
+  if (body.protocol !== RENDER_SERVICE_PROTOCOL) return { issue: `This render machine speaks protocol ${RENDER_SERVICE_PROTOCOL}, and the request is protocol ${JSON.stringify(body.protocol)}. Deploy the app and its render machine from the same commit.` };
+  const read = jobRequestSchema.safeParse(body);
+  if (read.success) return { input: read.data };
+  const wrong = new Set(read.error.issues.map((i) => String(i.path[0])));
+  return { issue: Object.entries(REQUEST_PROBLEMS).find(([field]) => wrong.has(field))?.[1] ?? "The render request can't be read." };
 }
 
 // ---------------------------------------------------------------- the render machine
@@ -361,12 +376,12 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
         drop();
         return reply.refuse(400, "bad_request", "The request's body isn't gzipped JSON. Nothing was rendered.");
       }
-      const issue = jobRequestIssue(parsed);
-      if (issue) {
+      const read = readJobRequest(parsed);
+      if ("issue" in read) {
         drop();
-        return reply.refuse(400, "bad_request", `${issue} Nothing was rendered.`);
+        return reply.refuse(400, "bad_request", `${read.issue} Nothing was rendered.`);
       }
-      const input = parsed as JobRequest;
+      const { input } = read;
       if (jobs.get(id) !== job) return reply.refuse(409, "stopped", "The render was stopped before it started. Nothing was saved.");
       job.input = input;
       job.inBytes = body.length;

@@ -1,3 +1,4 @@
+import { MASONRY_LINTEL_SCHEDULE } from "./masonry/masonry-lintels";
 import type { LibraryRow, ScheduleColumnDef, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { slabQuantitySchedule } from "./slab-types";
 import { CONCRETE_QUANTITY_SUMMARY, CONTINUOUS_FOOTING_SCHEDULE, FOUNDATION_PEDESTAL_TYPE_SCHEDULE, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE } from "./foundation-types";
@@ -56,6 +57,7 @@ export const BEAM_SCHEDULE = list(
     { id: "live_deflection_ratio", kind: "field", path: "live_deflection_ratio", heading: "LIVE L/Δ", widthMm: 27 },
     { id: "max_deflection", kind: "field", path: "max_deflection", heading: "TOTAL DEFL.", unit: "in", precision: { kind: "decimals", digits: 2 } },
     { id: "deflection_ratio", kind: "field", path: "deflection_ratio", heading: "TOTAL L/Δ", widthMm: 31 },
+    { id: "deflection_input_status", kind: "field", path: "deflection_input_status", heading: "INPUT STATUS", widthMm: 30 },
   ],
   "mark",
 );
@@ -158,7 +160,7 @@ const template = (key: string, definition: ScheduleDefinitionV2, description: st
 
 export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("column_schedule", COLUMN_SCHEDULE, "Every structural column with its mark, AISC section, grade, base/top levels, height, and live gravity load."),
-  template("beam_schedule", BEAM_SCHEDULE, "Every structural beam with its mark, AISC section, grade, level, span, depth, maximum moment, end reaction, live-load and total-load elastic deflection, and their calculated L/Δ ratios."),
+  template("beam_schedule", BEAM_SCHEDULE, "Every structural beam with its mark, AISC section, grade, level, span, depth, maximum moment, end reaction, live-load and total-load elastic deflection, their calculated L/Δ ratios, and whether the deflection inputs are complete.", 2),
   template("precast_schedule", PRECAST_SCHEDULE, "Every precast concrete beam, tee, spandrel and column with its mark, catalogue section, level, depth, length, concrete volume and weight from the true section."),
   template("footing_schedule", FOOTING_SCHEDULE, "Legacy: use the Pad and Continuous Footing Schedules. Every footing, including pile caps, with its mark, kind, plan dimensions, thickness, and service-level dead, live, equipment, and total gravity loads. A polygonal footing shows its shape, with width and length as its bounding box and its exact footprint area.", 4, true),
   template("pedestal_schedule", PEDESTAL_SCHEDULE, "Legacy: use the Pedestal and Pier Schedules. Every foundation pedestal or pier with its mark, shape, plan size, height, bottom and top elevation, the footing under it, the columns it carries, concrete volume and total gravity load. Pedestals are kept out of the footing and column schedules.", 2, true),
@@ -169,4 +171,5 @@ export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("slab_quantity_schedule", slabQuantitySchedule(), "Solid concrete slabs by type mark, including a NO TYPE row for unmarked slabs. Total volume includes the edge concrete shown separately."),
   template("wood_truss_schedule", WOOD_TRUSS_SCHEDULE, "One row per prefabricated wood truss mark: how many are placed, configuration, span, pitch, heel, height, plies and spacing, and the first two bearings' reactions and uplift as the truss supplier states them."),
   template("concrete_quantity_summary", CONCRETE_QUANTITY_SUMMARY, "Concrete by type: footprint area and gross volume summed over every placed pad footing, continuous footing, pedestal, pier and flagged slab on grade. No deductions."),
+  MASONRY_LINTEL_SCHEDULE,
 ];

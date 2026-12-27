@@ -1,12 +1,16 @@
 export * from "./types";
 export * from "./space-geometry";
 export * from "./underlay-plane";
+export * from "./read-plan";
 export * from "./underlay-alignment";
 export * from "./underlay-revision";
 export * from "./analytical-boundaries";
+export { planPiecesOutside } from "./uncovered-plan";
+export { OverheadReader, type SlabOverhead } from "./overhead";
 export * from "./reference-measurement";
 export * from "./space-use";
 export * from "./space-index";
+export * from "./walk-start";
 export * from "./space-density";
 export * from "./occupancy-basis";
 export * from "./occupancy";

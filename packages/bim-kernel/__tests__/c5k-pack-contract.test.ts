@@ -6,7 +6,7 @@
  * `readModelSettings` dropped every key it didn't know.
  */
 import { BUILTIN_PACK_SET, PACK_CONTRACT_VERSION, PackDefinitionError, PackSet, PackSetError, activePackSet, bindModelPacks, contribute, defineExtensionPoint, definePack, resolvePackPins, satisfies, unbindModelPacks, withModelPacks, withPackSet, type Pack } from "@permitzip/bim-kernel/packs";
-import { DEFAULT_SETTINGS, readModelSettings } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, readModelSettings, writeModelSettings } from "@permitzip/bim-kernel";
 
 interface Widget {
   readonly id: string;
@@ -182,6 +182,49 @@ describe("pack scope", () => {
     expect(withModelPacks("m-struct", ids)).toEqual(["plain", "struct.beam"]);
     expect(withModelPacks("m-civil", ids)).toEqual(["plain", "civil.inlet"]);
     expect(withModelPacks("m-unbound", ids)).toEqual(["plain"]);
+  });
+});
+
+describe("model settings round trip", () => {
+  const acme = { id: "acme", version: "1.2.0", digest: `sha256:${"a".repeat(64)}`, tier: "data", catalogue: "https://packages.example.com" };
+  const odd = { id: "odd", version: "2.0.0", digest: "blake3:abcdef0123456789", tier: "isolate" };
+  const stored = { ...DEFAULT_SETTINGS, packs: [acme, odd], futureSetting: { keep: true } };
+
+  it("comes back as stored after any number of saves", () => {
+    let settings: unknown = stored;
+    for (let i = 0; i < 3; i++) {
+      settings = JSON.parse(JSON.stringify(writeModelSettings(readModelSettings(settings))));
+      expect(settings).toEqual(stored);
+    }
+  });
+
+  it("does not nest kept pin fields when read settings are stored without the writer", () => {
+    const first = readModelSettings(stored);
+    let settings = first;
+    for (let i = 0; i < 3; i++) settings = readModelSettings(JSON.parse(JSON.stringify(settings)));
+    expect(settings).toEqual(first);
+  });
+
+  it("preserves a nested non-string digest without coercing it while opening the model", () => {
+    const digest = { toString: "opaque", algorithm: "future" };
+    const pin = { id: "acme", version: "1.2.0" };
+    const nested = { ...pin, extensions: { extensions: { digest } } };
+    const first = readModelSettings({ ...DEFAULT_SETTINGS, packs: [nested] });
+    expect(first.packs).toEqual([{ ...pin, extensions: { digest } }]);
+    const saved = writeModelSettings(first);
+    expect(saved.packs).toEqual([{ ...pin, digest }]);
+    expect(writeModelSettings(readModelSettings(saved))).toEqual(saved);
+  });
+
+  it("reads pins that older saves nested", () => {
+    const { catalogue, ...pin } = acme;
+    const nested = { ...pin, extensions: { extensions: { catalogue } } };
+    expect(writeModelSettings(readModelSettings({ ...DEFAULT_SETTINGS, packs: [nested] })).packs).toEqual([acme]);
+  });
+
+  it("saves a pin that has a digest and no tier", () => {
+    const { tier: _tier, ...pin } = acme;
+    expect(writeModelSettings(readModelSettings({ ...DEFAULT_SETTINGS, packs: [pin] })).packs).toEqual([pin]);
   });
 });
 

@@ -1,8 +1,8 @@
-import { withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { segmentsKeepingStoredFlow, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptContext } from "./context";
 import type { ScriptBranchAction, ScriptRenderRequest } from "./output";
-import { ScriptReadError, type ModelSlice } from "./slice";
+import { runFlowReadIssue, ScriptReadError, type ModelSlice } from "./slice";
 
 /**
  * The working copy behind a running script's context, for the kit's own
@@ -20,6 +20,7 @@ interface Working {
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
   readonly slice?: ModelSlice;
+  readonly queuedRenderCount?: () => number;
   readonly queueAutoCrop?: (request: ScriptRenderRequest, crop: () => ScriptRenderRequest["regionMm"]) => void;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
   /**
@@ -72,6 +73,11 @@ export class ScriptBuildError extends Error {
 function runInWorkingScope<T>(w: Working, fn: () => T): T {
   const run = w.features ? () => withUpgradePolicy((f) => w.features!.has(f), fn) : fn;
   return withPackSet(w.packs, run);
+}
+
+/** Include direct ctx.render calls and earlier batches in the same run. */
+export function queuedRenderCount(ctx: ScriptContext): number {
+  return WORKING.get(ctx)?.queuedRenderCount?.() ?? 0;
 }
 
 /** Keep the framing rule inside the kit. Pass only data to the render host, never the crop callback. */
@@ -139,6 +145,24 @@ export function onUneditedInput<T>(ctx: ScriptContext, helper: string, read: (mo
   const w = WORKING.get(ctx);
   if (!w) throw new KitContextError(helper);
   return runInWorkingScope(w, () => read(w.uneditedInput?.(), w.slice));
+}
+
+/**
+ * Refuses (`ScriptReadError`, naming what to read) when `segmentIds` are on a system the script was only
+ * partly given: a size picked from their flow would be saved as if the rest of the system weren't there.
+ * Every helper that turns a run's flow into something it saves or reports calls this first; `doing` says what.
+ */
+export function requireWholeRuns(ctx: ScriptContext, helper: string, segmentIds: readonly string[], doing?: string): void {
+  const slice = sliceOf(ctx);
+  if (!slice) return;
+  onWorking(ctx, helper, (model) => {
+    const [first] = segmentsKeepingStoredFlow(model, segmentIds);
+    if (first === undefined) return;
+    const run = model.elements[first];
+    const system = run && "systemId" in run && typeof run.systemId === "string" ? model.elements[run.systemId] : undefined;
+    const issue = runFlowReadIssue(slice, helper, system?.kind === "mep_system" ? system.name : first, doing);
+    if (issue) throw new ScriptReadError(issue);
+  });
 }
 
 /** Whether the server/slice backing this script advertises a protocol feature. */

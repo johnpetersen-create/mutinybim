@@ -1,4 +1,11 @@
 {
+  "packages/bim-first-party/__tests__/fire-blocking-services.test.ts": [
+    "struct.fire_blocking_inputs",
+    "struct.fire_blocking_review",
+    "struct.fire_blocking_services",
+    "struct.wood_connector_check",
+    "struct.wood_connector_review"
+  ],
   "packages/bim-first-party/__tests__/showcase-anchorage-s521.test.ts": [
     "struct.anchor_assembly_geometry",
     "struct.anchor_assembly_review"
@@ -6,8 +13,41 @@
   "packages/bim-first-party/__tests__/showcase-building-code.test.ts": [
     "architecture.guard_height"
   ],
+  "packages/bim-first-party/__tests__/showcase-floor-framing-s609.test.ts": [
+    "struct.floor_framing_clash",
+    "struct.floor_framing_inputs",
+    "struct.floor_framing_review"
+  ],
   "packages/bim-first-party/__tests__/showcase-post-on-beam-s508.test.ts": [
     "struct.column_on_beam"
+  ],
+  "packages/bim-first-party/__tests__/showcase-residential-house-s615.test.ts": [
+    "struct.wall_bracing_inputs",
+    "struct.wall_bracing_length"
+  ],
+  "packages/bim-first-party/__tests__/showcase-roof-framing-s610.test.ts": [
+    "struct.roof_framing_clash",
+    "struct.roof_framing_inputs",
+    "struct.roof_framing_review"
+  ],
+  "packages/bim-first-party/__tests__/showcase-steel-framing-s631.test.ts": [
+    "struct.cfs_wall_inputs",
+    "struct.cfs_wall_review"
+  ],
+  "packages/bim-first-party/__tests__/showcase-masonry-s632.test.ts": [
+    "struct.masonry_wall_inputs",
+    "struct.masonry_wall_review"
+  ],
+  "packages/bim-first-party/__tests__/showcase-wall-framing-s607.test.ts": [
+    "struct.wall_framing_inputs",
+    "struct.wall_framing_review"
+  ],
+  "packages/bim-first-party/__tests__/showcase-wood-design-s608.test.ts": [
+    "struct.wood_design_review"
+  ],
+  "packages/bim-first-party/__tests__/wood-framing-cuts.test.ts": [
+    "struct.framing_cut_limits",
+    "struct.framing_cut_review"
   ],
   "packages/bim-lint/__tests__/annotation-lost-anchor.test.ts": [
     "annotation-lost-anchor"
@@ -17,6 +57,16 @@
     "floating-equipment",
     "open-run-end",
     "outside-building"
+  ],
+  "packages/bim-lint/__tests__/ceiling-crossings.test.ts": [
+    "ceiling-no-opening",
+    "ceiling-riser-opening"
+  ],
+  "packages/bim-lint/__tests__/ceiling-devices.test.ts": [
+    "no-host"
+  ],
+  "packages/bim-lint/__tests__/client-layout.test.ts": [
+    "client-layout-drift"
   ],
   "packages/bim-lint/__tests__/duplicate-footprint.test.ts": [
     "duplicate-footprint"
@@ -59,6 +109,9 @@
   "packages/bim-lint/__tests__/part-sweep-clearance.test.ts": [
     "dedicated-space-intrusion"
   ],
+  "packages/bim-lint/__tests__/part-solids-on-demand.test.ts": [
+    "clash-outline"
+  ],
   "packages/bim-lint/__tests__/penetrations-847.test.ts": [
     "penetration"
   ],
@@ -82,7 +135,6 @@
     "fed-from-text-mismatch",
     "labels-collide-on-sheet",
     "level-name-mismatch",
-    "no-host",
     "not-fed",
     "open-validation-issue",
     "part-draws-nothing",
@@ -116,6 +168,9 @@
     "wall-junction-coverage",
     "wall-junction-target"
   ],
+  "packages/bim-lint/__tests__/wall-thickness-type.test.ts": [
+    "wall-thickness-differs-from-type"
+  ],
   "packages/bim-lint/__tests__/wall-top-structure-gap.test.ts": [
     "wall-top-structure-gap"
   ],
@@ -143,6 +198,9 @@
     "civil.paved_slope_too_flat",
     "civil.slope_too_steep",
     "civil.turf_slope_too_flat"
+  ],
+  "packages/bim-pack-civil/__tests__/ponding-model.test.ts": [
+    "civil.water_trapped"
   ],
   "packages/bim-pack-civil/__tests__/c5v-pack.test.ts": [
     "civil.hgl_surcharge",
@@ -210,6 +268,9 @@
   "packages/bim-pack-mechanical/__tests__/energy-code.test.ts": [
     "energy-code-option-missing"
   ],
+  "packages/bim-pack-mechanical/__tests__/equipment-air-clearance-lint.test.ts": [
+    "equipment-air-clearance-missing"
+  ],
   "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
     "building-pressure-off-target",
     "makeup-air-tempering-unknown",
@@ -233,6 +294,9 @@
     "sequence-exhaust-over-outdoor",
     "sequence-step-no-value",
     "sequence-step-reference-gone"
+  ],
+  "packages/bim-pack-mechanical/__tests__/service-space.test.ts": [
+    "equipment-service-space"
   ],
   "packages/bim-pack-mechanical/__tests__/tap-rim.test.ts": [
     "duct-tap-overhang"
@@ -301,6 +365,19 @@
   ],
   "packages/bim-pack-structural/__tests__/c5x-two-bay-frame.test.ts": [
     "struct.footing_unsupported"
+  ],
+  "packages/bim-pack-structural/__tests__/cfs-wall-model.test.ts": [
+    "struct.cfs_wall_clash"
+  ],
+  "packages/bim-pack-structural/__tests__/gravity-transfer-model.test.ts": [
+    "struct.gravity_transfer_coordination",
+    "struct.gravity_transfer_path",
+    "struct.gravity_transfer_review"
+  ],
+  "packages/bim-pack-structural/__tests__/lateral-model.test.ts": [
+    "struct.lateral_coordination",
+    "struct.lateral_load_path",
+    "struct.lateral_review"
   ],
   "packages/bim-pack-structural/__tests__/piles-and-pile-caps.test.ts": [
     "struct.pile_length_required"

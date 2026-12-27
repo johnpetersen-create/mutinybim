@@ -112,6 +112,22 @@ function svgTextRuns(scene: SheetScene, paperHeightMm: number): Array<{ x: numbe
 }
 
 describe("rich note PDF output", () => {
+  it("prints masked dimension text after the last rich note without lifting ordinary text", async () => {
+    const base = sceneWithNote();
+    const scene: SheetScene = {
+      ...base,
+      primitives: [
+        { kind: "text", at: { x: 64, y: 84 }, text: "12", size: 2.5, anchor: "start", mask: true, aboveNotes: true },
+        { kind: "text", at: { x: 32, y: 40 }, text: "34", size: 2.5, anchor: "start" },
+      ],
+    };
+    const pdf = await renderSheetPdfWith(scene, { title: "M-001", modelRevision: scene.revision, snapshotSha256: "t", renderer: "test" }, null, nodeNoteFonts());
+    const runs = await pdfTextRuns(pdf.bytes);
+    expect(runs[0]?.x).toBeCloseTo(32 * MM_TO_PT, 2);
+    expect(runs[1]?.font).toContain("MutinyBIMNotes");
+    expect(runs[runs.length - 1]?.x).toBeCloseTo(64 * MM_TO_PT, 2);
+  });
+
   it("keeps multiline notes literal beside a field table with identical pipe separators in SVG and PDF", async () => {
     const lines = ["North | Verify opening", "South | Check finish"];
     let m = commit(createDemoModel(), { type: "create_sheet", sheetId: "s-1", number: "A-101", name: "Notes" });

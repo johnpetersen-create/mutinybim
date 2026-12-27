@@ -6,10 +6,13 @@ import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type Draft
 import type { SheetFigureSpec } from "./annotation/figures";
 import type { SheetMarkupSpec } from "./annotation/markups";
 import type { RichTextNote } from "./annotation/rich-text";
+import type { ChartDefinition } from "./charts/definition";
 import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
-import type { CropBox3d, View3dCamera, WalkCourse, WalkProfile } from "./view3d";
+import type { CropBox3d, View3dCamera, WalkCourse } from "./view3d";
+import type { WalkProfile } from "./walk/body";
+import type { WalkGame } from "./walk/game";
 import type { ViewAtmosphere } from "./view-atmosphere";
 import type { Flythrough } from "./flythrough";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
@@ -29,7 +32,28 @@ import type { TitleBlockRow } from "./drawing/title-block-definition";
  * is in paper millimetres, origin top-left, y down.
  */
 
-export type ViewType = "floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "schedule" | "detail" | "profile";
+export type ViewType = "floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "schedule" | "detail" | "profile" | "chart";
+
+/**
+ * Whether a view of each type may be on several sheets at once. A drawing that
+ * callouts and section marks refer to may not: its number and sheet would no
+ * longer be one answer. Before a type is turned on, check what reads
+ * `viewPlacement` for it.
+ */
+export const MAY_BE_ON_SEVERAL_SHEETS: Readonly<Record<ViewType, boolean>> = {
+  floor_plan: false,
+  ceiling_plan: false,
+  section: false,
+  elevation: false,
+  three_d: false,
+  detail: false,
+  profile: false,
+  schedule: false,
+  chart: true,
+};
+
+/** Peers that keep a view's placement on each of several sheets. */
+export const VIEW_PLACEMENTS_FEATURE = "views:placements";
 
 /** Peers that store and render station-elevation profile views with differential horizontal/vertical scales. */
 export const VIEW_PROFILE_FEATURE = "views:profile";
@@ -201,6 +225,10 @@ export type VisualStyle = (typeof VISUAL_STYLES)[number];
 export const CUT_PATTERNS = ["cross", "solid", "hatch"] as const;
 export type CutPattern = (typeof CUT_PATTERNS)[number];
 
+/** Sections and elevations: how cut walls, slabs and roofs are filled. `material`: each layer by its own material. */
+export const CUT_FILLS = ["solid", "material"] as const;
+export type CutFill = (typeof CUT_FILLS)[number];
+
 /** Pen names, thinnest first (the sheet scene's pens). */
 export const LINE_WEIGHTS = ["thin", "medium", "wide", "heavy"] as const;
 export type LineWeight = (typeof LINE_WEIGHTS)[number];
@@ -239,7 +267,10 @@ export interface ReferenceDisplay {
 export interface SectionCut {
   readonly start: Vec2;
   readonly end: Vec2;
-  /** +1 looks to the left of start→end, -1 to the right. */
+  /**
+   * +1 looks to the left of start→end, so `start` is at the drawing's left. -1 looks to the right, so `end` is.
+   * The crop and the view's own notes measure from that left end (`seenCut`).
+   */
   readonly direction: 1 | -1;
   /** How far beyond the cut line the section sees, in model mm. */
   readonly depthMm: number;
@@ -271,6 +302,9 @@ export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 /** Peers that store and draw a plan's grid head settings (`ViewProps.gridHeads`: automatic jogs and hand-placed heads). */
 export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 
+/** Peers that store and draw cut walls, slabs and roofs by material (`ViewProps.cutFill`). */
+export const VIEW_CUT_FILL_FEATURE = "views:cut_fill";
+
 /** Peers whose plans store and draw furniture and casework footprints (`ViewProps.componentFootprints`, an add-on's record). */
 export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
 
@@ -299,7 +333,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * Property groups a `view_template` can control and lock across all bound views.
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
- * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
+ * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`
  * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
@@ -320,7 +354,7 @@ export type ViewTemplateLockKey = (typeof VIEW_TEMPLATE_LOCK_KEYS)[number];
 export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey, readonly (keyof ViewProps)[]>> = {
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
-  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
+  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill"],
   visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
   annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
@@ -330,7 +364,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -398,8 +432,10 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lineWeights",
   "categoryOverrides",
   "cutPattern",
+  "cutFill",
   "section",
   "profile",
+  "chart",
   "cropView",
   "cropPolygon",
   "showCropBox",
@@ -421,6 +457,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "camera3d",
   "cropBox3d",
   "walkCourse",
+  "walkGame",
   "atmosphere",
   "flythrough",
   "workingFor",
@@ -680,9 +717,13 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly categoryOverrides?: CategoryOverrides;
   /** Sections: how cut duct and pipe are filled. Absent: cross. */
   readonly cutPattern?: CutPattern;
+  /** Sections and elevations: how cut walls, slabs and roofs are filled, at fine detail and 1:50 or larger (`drawing/cut-materials.ts`). Absent: solid. */
+  readonly cutFill?: CutFill;
   readonly section?: SectionCut;
   /** Profile views only: station-elevation plot definition and differential H:V scales. */
   readonly profile?: ProfileViewSpec;
+  /** Chart views only: where the numbers come from and how they are drawn (`charts/definition.ts`). */
+  readonly chart?: ChartDefinition;
   /** Crop view: only what is inside the crop box (or `cropPolygon` when set) draws and prints. Absent: on. Off: the view shows all its content. */
   readonly cropView?: boolean;
   /** Optional closed polygonal crop boundary (model mm, >= 3 vertices) for custom L-shape / P-line enlarged plan crops; falls back to rectangular `cropMin`/`cropMax` when absent. */
@@ -725,6 +766,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly walkProfile?: WalkProfile;
   /** 3D views only. Checkpoint locations and optional guide for a first-person walk. */
   readonly walkCourse?: WalkCourse;
+  /** 3D views only: a game to play while walking (`walk/game.ts`). Stored only when peers advertise `views:walk-game_2`. */
+  readonly walkGame?: WalkGame;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
   /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
@@ -851,7 +894,7 @@ export interface SheetProps {
   readonly sortOrder?: number;
 }
 
-/** A view placed on a sheet at a scale. One view sits on at most one sheet. */
+/** A view placed on a sheet at a scale: at most once on a sheet, and on one sheet unless its type says otherwise (`MAY_BE_ON_SEVERAL_SHEETS`). */
 export interface Viewport {
   readonly id: ElementId;
   readonly version: number;
@@ -976,6 +1019,37 @@ export function sheetTitleBlock(sheet: { readonly props?: Pick<SheetProps, "titl
   if (row) return { source: "library", name: row.name, rowId: row.id, revision: row.revision, paperMm: row.definition.paperMm };
   const name = sheet.props?.titleBlock ?? "arch_d_mutinybim";
   return { source: "built_in", name, paperMm: PAPER_SIZES[name] };
+}
+
+/** One title block and the sheets that print with it, as `create_sheet` takes it. */
+export interface TitleBlockUse {
+  readonly titleBlock: TitleBlockType;
+  /** Absent: the built-in `titleBlock`. */
+  readonly titleBlockRow?: TitleBlockRow;
+  readonly sheetNumbers: readonly string[];
+}
+
+/**
+ * The title blocks these sheets print with, most used first, then in sheet
+ * order. The first is what the next sheet of the set should start with. A
+ * library title block saved at two revisions is one entry, at the newer.
+ */
+export function titleBlocksInUse(sheets: Iterable<{ readonly number: string; readonly props?: Pick<SheetProps, "titleBlock" | "titleBlockRow">; readonly deleted?: boolean }>): readonly TitleBlockUse[] {
+  const uses = new Map<string, { titleBlock: TitleBlockType; titleBlockRow?: TitleBlockRow; sheetNumbers: string[] }>();
+  for (const { number, props, deleted } of sheets) {
+    if (deleted) continue;
+    const row = props?.titleBlockRow;
+    const titleBlock = props?.titleBlock ?? "arch_d_mutinybim";
+    const key = row ? `row:${row.id}` : `built_in:${titleBlock}`;
+    const use = uses.get(key);
+    if (!use) {
+      uses.set(key, { titleBlock, ...(row ? { titleBlockRow: row } : {}), sheetNumbers: [number] });
+      continue;
+    }
+    use.sheetNumbers.push(number);
+    if (row && use.titleBlockRow && row.revision > use.titleBlockRow.revision) use.titleBlockRow = row;
+  }
+  return [...uses.values()].sort((a, b) => b.sheetNumbers.length - a.sheetNumbers.length);
 }
 
 export const DEFAULT_PLAN_SCALE = 48;

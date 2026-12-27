@@ -60,17 +60,29 @@ const requiredBase = {
   preview_token: z.string().min(16).max(64).describe("The preview_token the preview returned for this exact change."),
 };
 
-function findViewport(model: ModelState, ref: string, sheet: string | undefined): string | null {
-  const index = documentIndex(model);
-  if (model.elements[ref]?.kind === "viewport") return ref;
-  const viewId = findView(model, ref);
-  const vp = viewId ? index.viewportByView.get(viewId) : undefined;
-  if (!vp) return null;
-  if (sheet) {
-    const sheetId = findSheet(model, sheet);
-    if (sheetId !== vp.sheetId) return null;
+const listed = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+
+/** The one viewport a name, view id or viewport id means, or why it doesn't mean one: a view on several sheets needs its sheet named. */
+function findViewport(model: ModelState, ref: string, sheet: string | undefined): { readonly id: string } | { readonly problem: string } {
+  const none = { problem: `No placed view "${ref}"${sheet ? ` on sheet ${sheet}` : ""}. List views and sheets first.` };
+  const sheetId = sheet ? findSheet(model, sheet) : null;
+  if (sheet && !sheetId) return { problem: `No sheet "${sheet}". List views and sheets first.` };
+  const numberOf = (id: string) => {
+    const el = model.elements[id];
+    return el?.kind === "sheet" ? el.number : id;
+  };
+  const named = model.elements[ref];
+  if (named?.kind === "viewport") {
+    if (named.deleted) return none;
+    if (sheetId && named.sheetId !== sheetId) return { problem: `Viewport "${ref}" is on sheet ${numberOf(named.sheetId)}, not ${numberOf(sheetId)}. Leave the sheet out, or name the view to change it there.` };
+    return { id: named.id };
   }
-  return vp.id;
+  const viewId = findView(model, ref);
+  const placements = viewId ? (documentIndex(model).placementsByView.get(viewId) ?? []) : [];
+  const [first, ...more] = sheetId ? placements.filter((vp) => vp.sheetId === sheetId) : placements;
+  if (!first) return none;
+  if (more.length > 0) return { problem: `"${ref}" is on sheets ${listed([first, ...more].map((vp) => numberOf(vp.sheetId)))}. Give the sheet too, so the right one changes.` };
+  return { id: first.id };
 }
 
 const layoutInput = {
@@ -86,7 +98,10 @@ const layoutInput = {
 type LayoutArgs = { sheet: string; mode: "pack" | "grid"; columns?: number; gap_in?: number; fit_scales?: boolean; smallest_scale?: number; order?: string[] };
 
 function layoutOptions(model: ModelState, args: LayoutArgs) {
-  const order = args.order?.map((ref) => findViewport(model, ref, args.sheet) ?? ref);
+  const order = args.order?.map((ref) => {
+    const found = findViewport(model, ref, args.sheet);
+    return "id" in found ? found.id : ref;
+  });
   return {
     mode: args.mode,
     ...(args.columns !== undefined ? { columns: args.columns } : {}),
@@ -247,7 +262,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
     {
       title: "Move, resize, rescale or remove a viewport",
       description:
-        "Change a placed view on its sheet. action move: centre_in on paper (inches from the sheet's top-left). resize: the frame's size_in (the view's crop box follows at the viewport's scale; optional centre_in). scale: a new drawing scale (the frame grows or shrinks; the crop box stays). A live diagram or schedule is its own size: move only. A frame past the drawing area saves with a warning. north_arrow: show or hide. title: which title prints under the view (with_line, no_scale, no_line, number_only, or none). remove: take it off the sheet (the view is kept). Name the viewport by its view's name or id (optionally the sheet), or the viewport id. To place many at once, use bim_auto_layout_sheet.",
+        "Change a placed view on its sheet. action move: centre_in on paper (inches from the sheet's top-left). resize: the frame's size_in (the view's crop box follows at the viewport's scale; optional centre_in). scale: a new drawing scale (the frame grows or shrinks; the crop box stays). A live diagram or schedule is its own size: move only. A frame past the drawing area saves with a warning. north_arrow: show or hide. title: which title prints under the view (with_line, no_scale, no_line, number_only, or none). remove: take it off the sheet (the view is kept). Name the viewport by its view's name or id, with the sheet when the view is on several, or by the viewport id. To place many at once, use bim_auto_layout_sheet.",
       inputSchema: {
         ...target,
         ...baseRevision,
@@ -263,8 +278,9 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
     },
     async (args, extra) =>
       editWithModel(caller, "bim_edit_viewport", extra, args, (model) => {
-        const viewportId = findViewport(model, args.viewport, args.sheet);
-        if (!viewportId) return `No placed view "${args.viewport}"${args.sheet ? ` on sheet ${args.sheet}` : ""}. List views and sheets first.`;
+        const found = findViewport(model, args.viewport, args.sheet);
+        if ("problem" in found) return found.problem;
+        const viewportId = found.id;
         const center = args.center_in ? { x: args.center_in.x * IN, y: args.center_in.y * IN } : undefined;
         switch (args.action) {
           case "move":

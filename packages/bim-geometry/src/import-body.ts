@@ -1,4 +1,8 @@
+import { det3, finite, openGltf, placedNodes } from "./gltf-file";
+import { IMPORT_LIMITS, ImportBodyError } from "./import-limits";
 import { meshBounds, type TriangleMesh } from "./program";
+
+export { IMPORT_LIMITS, ImportBodyError };
 
 /**
  * Bodies from other programs: glTF 2.0 (`.gltf` with embedded buffers, or
@@ -10,42 +14,11 @@ import { meshBounds, type TriangleMesh } from "./program";
  * Readers written here (no dependency); STEP is a later round (answer 7).
  */
 
-export const IMPORT_LIMITS = {
-  /** File size. */
-  bytes: 25 * 1024 * 1024,
-  vertices: 500_000,
-  triangles: 300_000,
-  /** Largest extent after scaling (a 300 m body is a wrong unit, not a part). */
-  extentMm: 300_000,
-} as const;
-
-export class ImportBodyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ImportBodyError";
-  }
-}
-
 export interface ImportOptions {
   /** Millimetres per file unit. glTF is metres by its spec, so 1000 unless the vendor says otherwise. */
   readonly mmPerUnit: number;
   /** The file's up axis. glTF is y-up by its spec; OBJ files vary. */
   readonly upAxis: "y" | "z";
-}
-
-type Mat = number[];
-
-const IDENTITY: Mat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-
-function mul(a: Mat, b: Mat): Mat {
-  const out = new Array<number>(16).fill(0);
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] = (out[c * 4 + r] ?? 0) + (a[k * 4 + r] ?? 0) * (b[c * 4 + k] ?? 0);
-  return out;
-}
-
-function finite(n: unknown, what: string): number {
-  if (typeof n !== "number" || !Number.isFinite(n)) throw new ImportBodyError(`${what} isn't a number`);
-  return n;
 }
 
 /** Positions (file units, file axes) and triangles into the part frame, checked against the limits. */
@@ -110,167 +83,25 @@ export function readObj(text: string, options: ImportOptions): TriangleMesh {
   return finish({ positions, indices }, options);
 }
 
-interface GltfAccessor {
-  bufferView?: number;
-  byteOffset?: number;
-  componentType: number;
-  count: number;
-  type: string;
-  sparse?: unknown;
-}
-interface GltfBufferView {
-  buffer: number;
-  byteOffset?: number;
-  byteLength: number;
-  byteStride?: number;
-}
-interface GltfPrimitive {
-  attributes: { POSITION?: number };
-  indices?: number;
-  mode?: number;
-}
-interface GltfNode {
-  mesh?: number;
-  children?: number[];
-  matrix?: number[];
-  translation?: number[];
-  rotation?: number[];
-  scale?: number[];
-}
-interface GltfDoc {
-  asset?: { version?: string };
-  extensionsRequired?: string[];
-  buffers?: Array<{ uri?: string; byteLength: number }>;
-  bufferViews?: GltfBufferView[];
-  accessors?: GltfAccessor[];
-  meshes?: Array<{ primitives: GltfPrimitive[] }>;
-  nodes?: GltfNode[];
-  scenes?: Array<{ nodes?: number[] }>;
-  scene?: number;
-}
-
-function isDoc(v: unknown): v is GltfDoc {
-  return typeof v === "object" && v !== null && "asset" in v;
-}
-
-function decodeDataUri(uri: string): Uint8Array {
-  const m = /^data:[^;,]*;base64,([\s\S]*)$/.exec(uri);
-  if (!m) throw new ImportBodyError("The glTF names a separate buffer file; export it as .glb or with embedded buffers");
-  const b64 = m[1] ?? "";
-  if ((b64.length * 3) / 4 > IMPORT_LIMITS.bytes) throw new ImportBodyError(`The file's data is more than ${IMPORT_LIMITS.bytes / 1048576} MB`);
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-function nodeMatrix(node: GltfNode): Mat {
-  if (node.matrix) {
-    if (node.matrix.length !== 16) throw new ImportBodyError("A glTF node's matrix doesn't have 16 numbers");
-    return node.matrix.map((n) => finite(n, "A glTF node's matrix"));
-  }
-  const [tx, ty, tz] = (node.translation ?? [0, 0, 0]).map((n) => finite(n, "A glTF node's position"));
-  const [qx, qy, qz, qw] = (node.rotation ?? [0, 0, 0, 1]).map((n) => finite(n, "A glTF node's rotation"));
-  const [sx, sy, sz] = (node.scale ?? [1, 1, 1]).map((n) => finite(n, "A glTF node's scale"));
-  const [x, y, z, w] = [qx ?? 0, qy ?? 0, qz ?? 0, qw ?? 1];
-  const r = [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)];
-  const s = [sx ?? 1, sy ?? 1, sz ?? 1];
-  return [
-    (r[0] ?? 0) * (s[0] ?? 1), (r[1] ?? 0) * (s[0] ?? 1), (r[2] ?? 0) * (s[0] ?? 1), 0,
-    (r[3] ?? 0) * (s[1] ?? 1), (r[4] ?? 0) * (s[1] ?? 1), (r[5] ?? 0) * (s[1] ?? 1), 0,
-    (r[6] ?? 0) * (s[2] ?? 1), (r[7] ?? 0) * (s[2] ?? 1), (r[8] ?? 0) * (s[2] ?? 1), 0,
-    tx ?? 0, ty ?? 0, tz ?? 0, 1,
-  ];
-}
-
-const COMPONENT_BYTES: Readonly<Record<number, number>> = { 5121: 1, 5123: 2, 5125: 4, 5126: 4 };
-
 /** glTF 2.0, JSON with embedded (data:) buffers or binary GLB: every triangle primitive of the default scene, with node transforms. */
 export function readGltf(file: Uint8Array, options: ImportOptions): TriangleMesh {
-  if (file.byteLength > IMPORT_LIMITS.bytes) throw new ImportBodyError(`The file is ${Math.round(file.byteLength / 1048576)} MB; at most ${IMPORT_LIMITS.bytes / 1048576} MB`);
-  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  let docText: string;
-  let glbBin: Uint8Array | null = null;
-  if (file.byteLength >= 12 && view.getUint32(0, true) === 0x46546c67) {
-    if (view.getUint32(4, true) !== 2) throw new ImportBodyError("The .glb isn't glTF version 2");
-    let off = 12;
-    docText = "";
-    while (off + 8 <= file.byteLength) {
-      const len = view.getUint32(off, true);
-      const type = view.getUint32(off + 4, true);
-      if (off + 8 + len > file.byteLength) throw new ImportBodyError("The .glb is cut short");
-      const chunk = file.subarray(off + 8, off + 8 + len);
-      if (type === 0x4e4f534a) docText = new TextDecoder().decode(chunk);
-      else if (type === 0x004e4942) glbBin = chunk;
-      off += 8 + len;
-    }
-  } else docText = new TextDecoder().decode(file);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(docText);
-  } catch (err) {
-    throw new ImportBodyError(`The file isn't glTF: ${err instanceof Error ? err.message : String(err)}`);
-  }
-  if (!isDoc(parsed)) throw new ImportBodyError("The file isn't glTF (no asset block)");
-  const doc = parsed;
-  if (!doc.asset?.version?.startsWith("2")) throw new ImportBodyError("Only glTF version 2 is read");
-  if (doc.extensionsRequired && doc.extensionsRequired.length > 0) throw new ImportBodyError(`The file needs ${doc.extensionsRequired.join(", ")} to read; export it without compression`);
-  const buffers = (doc.buffers ?? []).map((b, i) => {
-    if (b.uri === undefined) {
-      if (i !== 0 || !glbBin) throw new ImportBodyError("A glTF buffer has no data");
-      return glbBin;
-    }
-    return decodeDataUri(b.uri);
-  });
-  const read = (index: number, want: "VEC3" | "SCALAR"): number[] => {
-    const acc = doc.accessors?.[index];
-    if (!acc) throw new ImportBodyError(`The file names accessor ${index}, which isn't there`);
-    if (acc.sparse) throw new ImportBodyError("Sparse glTF data isn't read; export without it");
-    if (acc.type !== want) throw new ImportBodyError(`A glTF accessor is ${acc.type}, expected ${want}`);
-    const size = COMPONENT_BYTES[acc.componentType];
-    if (!size) throw new ImportBodyError(`A glTF accessor's number type ${acc.componentType} isn't read`);
-    if (want === "VEC3" && acc.componentType !== 5126) throw new ImportBodyError("glTF positions must be 32-bit floats");
-    const per = want === "VEC3" ? 3 : 1;
-    if (!Number.isInteger(acc.count) || acc.count < 0 || acc.count * per > IMPORT_LIMITS.vertices * 3) throw new ImportBodyError("A glTF accessor is larger than a part body may be");
-    if (acc.bufferView === undefined) return new Array<number>(acc.count * per).fill(0);
-    const bv = doc.bufferViews?.[acc.bufferView];
-    const buf = bv ? buffers[bv.buffer] : undefined;
-    if (!bv || !buf) throw new ImportBodyError("A glTF accessor points at data that isn't there");
-    const stride = bv.byteStride ?? size * per;
-    const base = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
-    const last = base + stride * Math.max(0, acc.count - 1) + size * per;
-    if (acc.count > 0 && (last > (bv.byteOffset ?? 0) + bv.byteLength || last > buf.byteLength)) throw new ImportBodyError("A glTF accessor runs past the end of its data");
-    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    const out = new Array<number>(acc.count * per);
-    for (let i = 0; i < acc.count; i++) {
-      for (let c = 0; c < per; c++) {
-        const at = base + i * stride + c * size;
-        const v = acc.componentType === 5126 ? dv.getFloat32(at, true) : acc.componentType === 5125 ? dv.getUint32(at, true) : acc.componentType === 5123 ? dv.getUint16(at, true) : dv.getUint8(at);
-        out[i * per + c] = finite(v, "A glTF value");
-      }
-    }
-    return out;
-  };
+  const { doc, read } = openGltf(file);
   const positions: number[] = [];
   const indices: number[] = [];
-  const visit = (nodeIndex: number, parent: Mat, depth: number) => {
-    if (depth > 64) throw new ImportBodyError("The glTF's nodes nest more than 64 deep");
-    const node = doc.nodes?.[nodeIndex];
-    if (!node) throw new ImportBodyError(`The file names node ${nodeIndex}, which isn't there`);
-    const m = mul(parent, nodeMatrix(node));
+  for (const { node, at: m } of placedNodes(doc)) {
     const mesh = node.mesh === undefined ? undefined : doc.meshes?.[node.mesh];
     for (const prim of mesh?.primitives ?? []) {
       if ((prim.mode ?? 4) !== 4) continue;
       if (prim.attributes.POSITION === undefined) continue;
-      const p = read(prim.attributes.POSITION, "VEC3");
+      const p = read(prim.attributes.POSITION, "VEC3", "positions");
       const start = positions.length / 3;
       for (let i = 0; i < p.length; i += 3) {
         const [x, y, z] = [p[i] ?? 0, p[i + 1] ?? 0, p[i + 2] ?? 0];
         positions.push((m[0] ?? 0) * x + (m[4] ?? 0) * y + (m[8] ?? 0) * z + (m[12] ?? 0), (m[1] ?? 0) * x + (m[5] ?? 0) * y + (m[9] ?? 0) * z + (m[13] ?? 0), (m[2] ?? 0) * x + (m[6] ?? 0) * y + (m[10] ?? 0) * z + (m[14] ?? 0));
       }
       if (positions.length / 3 > IMPORT_LIMITS.vertices) throw new ImportBodyError(`The body has more than ${IMPORT_LIMITS.vertices} corners. Simplify it in the program it came from`);
-      const idx = prim.indices === undefined ? Array.from({ length: p.length / 3 }, (_, i) => i) : read(prim.indices, "SCALAR");
-      const det = (m[0] ?? 0) * ((m[5] ?? 0) * (m[10] ?? 0) - (m[9] ?? 0) * (m[6] ?? 0)) - (m[4] ?? 0) * ((m[1] ?? 0) * (m[10] ?? 0) - (m[9] ?? 0) * (m[2] ?? 0)) + (m[8] ?? 0) * ((m[1] ?? 0) * (m[6] ?? 0) - (m[5] ?? 0) * (m[2] ?? 0));
+      const idx = prim.indices === undefined ? Array.from({ length: p.length / 3 }, (_, i) => i) : read(prim.indices, "SCALAR", "indices");
+      const det = det3(m);
       for (let t = 0; t + 2 < idx.length; t += 3) {
         const a = start + (idx[t] ?? 0);
         const b = start + (idx[t + 1] ?? 0);
@@ -280,11 +111,7 @@ export function readGltf(file: Uint8Array, options: ImportOptions): TriangleMesh
       }
       if (indices.length / 3 > IMPORT_LIMITS.triangles) throw new ImportBodyError(`The body has more than ${IMPORT_LIMITS.triangles} triangles. Simplify it in the program it came from`);
     }
-    for (const child of node.children ?? []) visit(child, m, depth + 1);
-  };
-  const scene = doc.scenes?.[doc.scene ?? 0];
-  const roots = scene?.nodes ?? (doc.nodes ?? []).map((_, i) => i);
-  for (const r of roots) visit(r, IDENTITY, 0);
+  }
   return finish({ positions, indices }, options);
 }
 

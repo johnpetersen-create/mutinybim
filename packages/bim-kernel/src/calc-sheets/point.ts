@@ -30,6 +30,12 @@ export interface CalcSheetTemplateRow {
   /** The subject kinds it can be placed for; absent: project-wide. */
   readonly subjectKinds?: readonly string[];
   build(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | PackRefusal;
+  /**
+   * Whether the sheet reads the whole model rather than its bound inputs and
+   * subject (a comparison of design options over every space and window).
+   * A sheet placing it then redraws on any change, as one with a live chart does.
+   */
+  readonly readsWholeModel?: boolean;
   /** Optional fallback table source used only when the request opts in (`options.useBuiltinFallback === true`) and the host provides no table for a slot. */
   fallbackTables?(model: ModelState, request: CalcSheetBuildRequest): CalcTableSource | undefined;
 }

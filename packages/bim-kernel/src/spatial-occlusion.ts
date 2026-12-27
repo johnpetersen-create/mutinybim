@@ -728,7 +728,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     });
   }
   for (const el of Object.values(elements)) {
-    const raw = el as unknown as {
+    const raw = el as {
       kind?: string;
       id?: string;
       levelId?: string;

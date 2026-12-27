@@ -1,0 +1,547 @@
+/**
+ * @jest-environment node
+ *
+ * Wood floor framing read against a model, built with the script kit: a
+ * 16 ft x 12 ft floor on Level 2 (10 ft), 3/4 in. deck, bearing on two 2x6
+ * walls on Level 1, a 3-2x10 girder on posts at 8 ft, and one 4 ft x 3 ft
+ * hole. Checks live regeneration, stable ids, refusals, saving (and saving
+ * again), stale saved framing, clashes, and the NDS-gated member design.
+ */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ClashReport, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
+import { FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, readFloorSettings, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
+
+installFirstPartyAddOns();
+
+const FEATURES: string[] = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE];
+const { ft, in: inch } = units;
+const empty = (): ModelState => ({ modelId: "floor-framing", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+
+function apply(model: ModelState, cmds: readonly Command[]): ModelState {
+  let cur = model;
+  withUpgradePolicy(() => true, () => {
+    for (const cmd of cmds) {
+      const res = executeCommand(cur, cmd);
+      if (!res.ok) throw new Error(`Command ${cmd.type} failed: ${res.error.message}`);
+      cur = { ...res.model, revision: (cur.revision + 1) as Revision };
+    }
+  });
+  return cur;
+}
+
+async function run(model: ModelState, body: (ctx: ScriptContext) => void): Promise<{ readonly output: ScriptOutput; readonly model: ModelState }> {
+  const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run: body });
+  const slice = sliceModel(model, script.manifest.reads, [], FEATURES);
+  const output = await withUpgradePolicy(() => true, () => runScript(script, { slice, values: {}, scriptHash: "sha256:floor-framing" }));
+  return { output, model: output.kind === "edits" ? apply(model, output.batches) : model };
+}
+const report = <T,>(output: ScriptOutput, label: string): T => {
+  const row = output.report?.find((r) => r.label === label);
+  if (!row) throw new Error(`Missing report row '${label}'`);
+  return row.value as T;
+};
+
+const hole = (x0: number, y0: number, x1: number, y1: number) => [{ x: ft(x0), y: ft(y0) }, { x: ft(x0), y: ft(y1) }, { x: ft(x1), y: ft(y1) }, { x: ft(x1), y: ft(y0) }];
+const FLOOR_SPEC = (holes = [hole(10, 4, 14, 7)]) => ({ id: "FL2", level: "L2", points: [{ x: ft(0), y: ft(0) }, { x: ft(16), y: ft(0) }, { x: ft(16), y: ft(12) }, { x: ft(0), y: ft(12) }], thickness: inch(0.75), holes });
+const FRAME = {
+  floor: "FL2", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "wE-1"], headerPlies: 2, trimmerPlies: 2, id: "FF1",
+  // Posts stand on Level 1: 10 ft less the 3/4 in. deck below the top of the joists.
+  girders: [{ id: "G1", through: { x: ft(8), y: ft(6) }, size: "3-2x10", posts: [ft(0), ft(6), ft(12)], postSize: "4x4", postBaseBelowJoists: inch(119.25) }],
+} as const;
+
+/** The two levels, the bearing walls (their tops at 110 in.: the underside of the 2x10s) and the framed floor. */
+async function framed(over: Record<string, unknown> = {}): Promise<ModelState> {
+  return (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(10) });
+    building.wall(ctx, { id: "wW", level: "L1", from: { x: inch(2.75), y: ft(0) }, to: { x: inch(2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+    building.wall(ctx, { id: "wE", level: "L1", from: { x: inch(192 - 2.75), y: ft(0) }, to: { x: inch(192 - 2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+    building.floor(ctx, FLOOR_SPEC());
+    structural.frameFloor(ctx, { ...FRAME, ...over });
+  })).model;
+}
+const read = (m: ModelState) => floorFramingOf(m.elements, m.elements.FF1!)!;
+const keys = (m: ModelState) => read(m).members.map((x) => x.key).sort();
+const errors = (m: ModelState) => read(m).findings.filter((f) => f.severity === "error" || f.incomplete).map((f) => f.message);
+
+describe("floor framing from the model", () => {
+  it("frames the floor from the slab, its hole and the listed supports, under the deck", async () => {
+    const m = await framed();
+    expect(errors(m)).toEqual([]);
+    const r = read(m);
+    expect(r.complete).toBe(true);
+    expect(r.openings).toEqual([{ id: "hole1", headerPlies: 2, trimmerPlies: 2 }]);
+    // The joists' top is the deck's underside: 120 - 0.75 = 119.25 in. above project zero, 0.75 in. below Level 2.
+    expect(r.joistTopMm).toBeCloseTo(119.25 * 25.4, 6);
+    const j1 = r.members.find((x) => x.key === "J1:wW-1>G1");
+    expect(j1?.zTop).toBeCloseTo(-0.75 * 25.4, 6);
+    expect(j1?.id).toBe(floorMemberId("FF1", "J1:wW-1>G1"));
+    // Bearing on the west wall: from the rim's inside face (1.5 in.) to the wall's far face (5.5 in.): 4 in.
+    expect(j1?.bearingMm?.[0]).toBeCloseTo(101.6, 1);
+    expect(keys(m)).toEqual(expect.arrayContaining(["hole1-header-a1", "hole1-trimmer-b2:G1>wE-1", "J4:G1>H-hole1", "G1-post-2"]));
+  });
+
+  it("follows the floor: a moved hole moves its framing and keeps every other member's id", async () => {
+    const m = await framed();
+    const before = new Set(keys(m));
+    const moved = (await run(m, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
+      building.floor(ctx, FLOOR_SPEC([hole(10, 7, 14, 10)]));
+    })).model;
+    expect(errors(moved)).toEqual([]);
+    const after = new Set(keys(moved));
+    // The hole now crosses J6 and J7 (96 and 112 in.), not J4 and J5.
+    expect(after.has("J6:G1>H-hole1")).toBe(true);
+    expect(after.has("J4:G1>wE-1")).toBe(true);
+    for (const k of ["J1:wW-1>G1", "J2:G1>wE-1", "G1-p1-1", "G1-post-3", "rim1", "band2"]) expect(before.has(k) && after.has(k)).toBe(true);
+  });
+
+  it("bears the joists on a beam by its section and its top: a plain narrow beam carries them, a high, sloped or rolled one is refused", async () => {
+    // The east wall replaced by a 3.5 in. x 11.25 in. dropped beam on Level 1, its top at the joists' underside (110 in.).
+    // A beam drawn as a plain rectangle has no section outline: its stated width and depth are its section.
+    const onBeam = async (beam: Record<string, unknown>) => (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(10) });
+      building.wall(ctx, { id: "wW", level: "L1", from: { x: inch(2.75), y: ft(0) }, to: { x: inch(2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+      building.beam(ctx, { id: "B1", level: "L1", from: { x: inch(192 - 1.75), y: ft(0) }, to: { x: inch(192 - 1.75), y: ft(12) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(110), endOffset: inch(110), ...beam });
+      building.floor(ctx, FLOOR_SPEC([]));
+      structural.frameFloor(ctx, { floor: "FL2", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "B1"], id: "FF1" });
+    })).model;
+    // A 3.5 in. beam starting a quarter inch outside the slab is close to the
+    // floor edge, but not under either the rim or joist. A stated seat cannot bridge air.
+    const offEdge = recordNds(await onBeam({
+      from: { x: inch(194), y: ft(0) }, to: { x: inch(194), y: ft(12) },
+    }), "2018");
+    const free = read(offEdge).members.find((j) => j.key.startsWith("J1:"))!;
+    expect(free.ends?.[1]).toBe("none");
+    expect(read(offEdge).findings.some((f) => f.code === "missing-support")).toBe(true);
+    await expect(design(offEdge, free.key, { bearing_length_in: 3 })).rejects.toThrow(/nothing under its end/);
+    const level = await onBeam({});
+    expect(errors(level)).toEqual([]);
+    const joists = read(level).members.filter((x) => x.role === "joist");
+    expect(joists.length).toBeGreaterThan(0);
+    expect(joists.every((j) => j.bearsOn?.[1] === "B1")).toBe(true);
+    expect(joists.every((j) => j.ends?.[1] === "seat" && (j.bearingMm?.[1] ?? 0) > 0)).toBe(true);
+    // A flush beam, its top at the joists' top: they hang off its side, so it gives them no seat to design with.
+    const flush = recordNds(await onBeam({ startOffset: inch(119.25), endOffset: inch(119.25) }), "2018");
+    expect(read(flush).members.filter((x) => x.role === "joist").every((j) => j.bearsOn?.[1] === "B1" && j.ends?.[1] === "hung" && j.bearingMm?.[1] === 0)).toBe(true);
+    expect((await design(flush, "J1:wW-1>B1")).missing).toEqual(["bearing_length_in: state the bearing length at the end, hung from B1. The framing gives none there."]);
+    const all = (m: ModelState) => read(m).findings.map((f) => `${f.severity}: ${f.message}`);
+    // 2 in. too high, sloped 2 in. end to end, rolled 10°: each refused with its reason, leaving the joists' east ends on nothing.
+    const b1 = level.elements.B1!;
+    if (b1.kind !== "beam" || b1.placement?.kind !== "line") throw new Error("B1 is not a line beam");
+    const rolled: ModelState = { ...level, elements: { ...level.elements, B1: { ...b1, placement: { ...b1.placement, rollDeg: 10 } } } };
+    const cases: [ModelState, RegExp][] = [
+      [await onBeam({ startOffset: inch(112), endOffset: inch(112) }), /^warning: the top of beam B1 is 0'-2" above the underside of the joists, and not at their top: it carries no joists/],
+      [await onBeam({ endOffset: inch(112) }), /^warning: beam B1 slopes: it carries no joists/],
+      [rolled, /^warning: beam B1 is rolled, so its top is not level across: it carries no joists/],
+    ];
+    for (const [m, why] of cases) {
+      expect(all(m).some((f) => why.test(f))).toBe(true);
+      expect(all(m).some((f) => /^error: No support under the joist ends at 16'-0"/.test(f))).toBe(true);
+      expect(read(m).members.some((x) => x.bearsOn?.includes("B1"))).toBe(false);
+    }
+    // Moved 1 ft east of the joists' ends: the narrow beam is not under them, so they are over nothing at that end.
+    const off = await onBeam({ from: { x: inch(192 + 12), y: ft(0) }, to: { x: inch(192 + 12), y: ft(12) } });
+    expect(all(off).some((f) => /^error: No support under the joist ends at 16'-0"/.test(f))).toBe(true);
+    expect(read(off).complete).toBe(false);
+  });
+
+  it("reports a missing support and refuses to save the incomplete framing", async () => {
+    const m = await framed({ supports: ["wW-1"] });
+    expect(errors(m).join(" ")).toMatch(/No support under the joist ends at 16'-0"/);
+    await expect(run(m, (ctx) => { structural.saveFloorFraming(ctx, "FF1"); })).rejects.toThrow(/incomplete, and is not saved as if it were complete/);
+  });
+
+  it("a wall whose top is not at the joists carries nothing, and says by how much", async () => {
+    const m = await framed();
+    const low = (await run(m, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["wE-1"], policy: "disconnect" } as Command);
+      building.wall(ctx, { id: "wE", level: "L1", from: { x: inch(192 - 2.75), y: ft(0) }, to: { x: inch(192 - 2.75), y: ft(12) }, thickness: inch(5.5), height: inch(108) });
+    })).model;
+    expect(low.elements["wE-1"]).toBeDefined();
+    const r = read(low);
+    expect(r.findings.find((f) => f.code === "support-not-bearing")?.message).toMatch(/the top of wall wE-1 is 0'-2" below the underside of the joists/);
+    expect(r.complete).toBe(false);
+  });
+
+  it("refuses a hole that is not square to the joists, and an angled floor edge", async () => {
+    const m = await framed();
+    const skew = (await run(m, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
+      building.floor(ctx, FLOOR_SPEC([[{ x: ft(10), y: ft(4) }, { x: ft(11), y: ft(7) }, { x: ft(14), y: ft(6) }, { x: ft(13), y: ft(3) }]]));
+    })).model;
+    expect(read(skew).findings.find((f) => f.code === "invalid-opening")?.message).toMatch(/hole1 is not framed: it is not a rectangle square to the joists/);
+    expect(read(skew).complete).toBe(false);
+    const turned = (await run(m, (ctx) => { structural.frameFloor(ctx, { ...FRAME, direction: 30 }); })).model;
+    expect(read(turned).findings.some((f) => f.code === "angled-edge")).toBe(true);
+    expect(read(turned).members).toEqual([]);
+  });
+
+  it("states nothing it was not given: a missing spacing or plies at a hole is an input error", async () => {
+    const m = await framed();
+    const cleared = apply(m, [{ type: "set_element_values", elementIds: ["FF1"], values: { [FLOOR_KEYS.spacing]: null, [FLOOR_KEYS.headerPlies]: null } } as Command]);
+    expect(errors(cleared).join(" ")).toMatch(/State joist spacing .*header plies at the floor's openings/);
+  });
+
+  it("reads a damaged stored value as a problem, never as empty", async () => {
+    const m = await framed();
+    const bad = apply(m, [{ type: "set_element_values", elementIds: ["FF1"], values: { [FLOOR_KEYS.girders]: "{not json" } } as Command]);
+    expect(readFloorSettings(bad.elements.FF1!).problems).toEqual(["the girders is not valid JSON"]);
+    expect(read(bad).complete).toBe(false);
+  });
+
+  it("a second framing set on the same floor frames nothing", async () => {
+    const m = await framed();
+    const twin = (await run(m, (ctx) => {
+      ctx.edit({ type: "create_element", elementId: "FF0", levelId: "L2", kind: "component", category: "floor_framing", classId: "struct.floor_framing", placement: { kind: "point", position: { x: 0, y: 0 }, rotationDeg: 0 }, size: { widthMm: 10, depthMm: 10 }, values: { [FLOOR_KEYS.floor]: "FL2" } } as Command);
+    })).model;
+    // FF0 sorts first, so it frames the floor (and asks for its settings); FF1 is the duplicate.
+    expect(read(twin).duplicateOf).toBe("FF0");
+    expect(read(twin).members).toEqual([]);
+  });
+});
+
+describe("drawing floor framing", () => {
+  it("draws one outline per member at medium and fine detail, nothing at coarse, and one prism per member under the deck", async () => {
+    const m = await framed();
+    const el = m.elements.FF1!;
+    const n = read(m).members.length;
+    const plan = (detail: string) => FLOOR_FRAMING_PLAN_GRAPHICS.planGraphics(el, { elements: m.elements, detail } as never) ?? [];
+    expect(plan("coarse")).toEqual([]);
+    expect(plan("fine")).toHaveLength(n);
+    expect(plan("medium").every((g) => g.form === "polyline" && g.closed && g.pen === "thin")).toBe(true);
+    const solids = FLOOR_FRAMING_BODY.solids(el, { elements: m.elements, floorMm: 3048 } as never) ?? [];
+    expect(solids).toHaveLength(n);
+    // Every member is under the deck: the joists' top is 3/4 in. below the level.
+    for (const s of solids) expect(s.shape.form === "prism" && s.shape.z1 <= 3048 - 19.05 + 1e-6).toBe(true);
+  });
+});
+
+describe("saving floor framing as parts", () => {
+  it("saves every member once, saves again to the same parts, and leaves a person's elements alone", async () => {
+    const m = await framed();
+    const n = read(m).members.length;
+    const withMine = (await run(m, (ctx) => {
+      building.wall(ctx, { id: "mine", level: "L1", from: { x: ft(20), y: ft(0) }, to: { x: ft(24), y: ft(0) }, thickness: inch(5.5), height: ft(8) });
+    })).model;
+    const s1 = (await run(withMine, (ctx) => { ctx.report("s", structural.saveFloorFraming(ctx, "FF1")); }));
+    const once = s1.model;
+    expect(report<{ parts: string[]; replaced: number }>(s1.output, "s").replaced).toBe(0);
+    const parts = savedFloorPartIds(once.elements, "FF1");
+    expect(parts).toHaveLength(n);
+    expect(parts).toContain(floorMemberId("FF1", "J1:wW-1>G1"));
+    // Saved: the set draws nothing, so nothing is drawn or checked twice.
+    expect(FLOOR_FRAMING_BODY.solids(once.elements.FF1!, { elements: once.elements, floorMm: 3048 } as never)).toEqual([]);
+    expect(read(once).stale).toBe(false);
+    const s2 = await run(once, (ctx) => { ctx.report("s", structural.saveFloorFraming(ctx, "FF1")); });
+    expect(report<{ replaced: number }>(s2.output, "s").replaced).toBe(n);
+    const twice = s2.model;
+    expect(savedFloorPartIds(twice.elements, "FF1")).toEqual(parts);
+    expect(Object.keys(twice.elements).sort()).toEqual(Object.keys(once.elements).sort());
+    expect(twice.elements.mine).toEqual(once.elements.mine);
+    expect((twice.elements.FF1 as { values: Record<string, unknown> }).values[FLOOR_KEYS.saved]).toBe((once.elements.FF1 as { values: Record<string, unknown> }).values[FLOOR_KEYS.saved]);
+  });
+
+  it("is stale when the settings or the floor change after saving, and unsaves back to derived framing", async () => {
+    const saved = (await run(await framed(), (ctx) => { structural.saveFloorFraming(ctx, "FF1"); })).model;
+    const respaced = (await run(saved, (ctx) => { structural.frameFloor(ctx, { ...FRAME, spacing: inch(12) }); })).model;
+    expect(read(respaced).stale).toBe(true);
+    expect(read(respaced).findings.some((f) => f.code === "saved-stale")).toBe(true);
+    const back = (await run(respaced, (ctx) => { ctx.report("u", structural.unsaveFloorFraming(ctx, "FF1")); }));
+    expect(savedFloorPartIds(back.model.elements, "FF1")).toEqual([]);
+    expect(read(back.model).saved).toBe(false);
+  });
+});
+
+describe("floor framing clashes", () => {
+  const clashes = async (m: ModelState, add: (ctx: ScriptContext) => void) => {
+    const { output } = await run(m, (ctx) => {
+      ctx.report("before", checks.clashReport(ctx, { scope: "all", types: ["hard", "structure"], detail: "full", maxFindings: 200 }));
+      add(ctx);
+      ctx.report("after", checks.clashReport(ctx, { scope: "all", types: ["hard", "structure"], detail: "full", maxFindings: 200 }));
+    });
+    const of = (label: string) => (report<ClashReport>(output, label).findings ?? []).filter((f) => f.elementIds.includes("FF1"));
+    return { before: of("before"), after: of("after") };
+  };
+
+  it("does not clash with its own floor, its bearing walls or its own girder posts", async () => {
+    const { before } = await clashes(await framed(), () => {});
+    expect(before).toEqual([]);
+  });
+
+  it("reports a beam through the joists, naming the member, and cuts nothing", async () => {
+    const m = await framed();
+    const { after } = await clashes(m, (ctx) => {
+      building.beam(ctx, { id: "B9", level: "L1", from: { x: ft(4), y: ft(1) }, to: { x: ft(4), y: ft(11) }, width: inch(3.5), depth: inch(12), startOffset: inch(116), endOffset: inch(116) });
+    });
+    const f = after.find((x) => x.elementIds.includes("B9"));
+    expect(f?.message).toMatch(/^Floor framing member J\d+:wW-1>G1 \(joist, 2x10\) overlaps .* by /);
+    expect(read(m).members.length).toBeGreaterThan(0);
+  });
+
+  it("reports a duct through the joists from the duct's side", async () => {
+    const { after } = await clashes(await framed(), (ctx) => {
+      routes.along(ctx, { id: "duct", level: "L1", domain: "duct", size: routes.round(inch(6)), height: inch(114), system: { id: "sa", kind: "supply_air", name: "Supply" }, points: [{ x: ft(4), y: ft(1) }, { x: ft(4), y: ft(11) }] });
+    });
+    expect(after.some((x) => x.elementIds.some((id) => id.startsWith("duct")))).toBe(true);
+  });
+});
+
+const ndsDecision = (edition: string) => ({
+  title: `Structural Code of Record — NDS ${edition}`, value: `NDS ${edition}`,
+  inputs: [{ key: "instrument", value: "NDS" }, { key: "edition", value: edition }, { key: "source_reference", value: "Test project NDS adoption record" }],
+  reasoning: "Test record.", decidedBy: "Test Engineer", decidedAt: "2026-12-01T12:00:00Z", edition, confidence: "high" as const,
+});
+const recordNds = (m: ModelState, edition: string): ModelState => apply(m, [{ type: "record_determination", determinationId: "det-nds", subject: { kind: "model" }, key: "code_of_record.structural.nds", ...ndsDecision(edition) } as Command]);
+const supersedeNds = (m: ModelState, edition: string): ModelState => apply(m, [{ type: "supersede_determination", determinationId: "det-nds", newDeterminationId: "det-nds-2", ...ndsDecision(edition) } as Command]);
+
+// 10 psf dead and 40 psf live on a joist at 16 in.: 13.33 and 53.33 plf. Sample design values, not a real grade.
+const JOIST_LOADS = {
+  load_source: "Test: 10 psf dead, 40 psf live, 16 in. tributary width",
+  material: "sawn_lumber", dead_plf: 13.33, live_plf: 53.33,
+  fb_psi: SAMPLE_SAWN_VALUES.fb_psi, fv_psi: SAMPLE_SAWN_VALUES.fv_psi, fc_perp_psi: SAMPLE_SAWN_VALUES.fc_perp_psi, e_psi: SAMPLE_SAWN_VALUES.e_psi, emin_psi: SAMPLE_SAWN_VALUES.emin_psi,
+  design_value_source: "SAMPLE values for the test", size_factor: 1.1, repetitive_member: true, compression_edge: "continuously_braced", live_deflection_limit: 360, total_deflection_limit: 240,
+};
+type Design = { status: string; missing: string[]; input: Record<string, unknown>; maxUtilisation: number | null; values: Record<string, unknown> };
+const design = async (m: ModelState, member: string, extra: Record<string, unknown> = {}) =>
+  report<Design>((await run(m, (ctx) => { ctx.report("d", structural.designFloorMember(ctx, { framing: "FF1", member, ...JOIST_LOADS, ...extra })); })).output, "d");
+
+describe("floor member design under the NDS Code of Record", () => {
+  it("is incomplete with no Code of Record, and refuses NDS 2024 rather than running 2018", async () => {
+    const m = await framed();
+    expect((await design(m, "J1:wW-1>G1")).missing.join(" ")).toMatch(/The project has no NDS Code of Record/);
+    const d24 = await design(recordNds(m, "2024"), "J1:wW-1>G1");
+    expect(d24.status).toBe("incomplete");
+    expect(d24.missing.join(" ")).toMatch(/NDS 2024: struct\.wood_floor_member has no verified calculation implementation/);
+  });
+
+  it("checks a joist under NDS 2018 with the framing's span and bearing, worked by hand", async () => {
+    const m = recordNds(await framed(), "2018");
+    const d = await design(m, "J1:wW-1>G1");
+    expect(d.status).toBe("passes");
+    // From the framing: 69.85 mm (wall's bearing centre) to 2438.4 mm (girder centre) = 2368.55 mm = 7.771 ft; 4 in. bearing.
+    // Bearing is the shorter of the two ends: 4 in. on the wall, half the 4.5 in. girder where the joist is cut over it.
+    expect(d.input).toMatchObject({ span_ft: 7.771, plies: 1, thickness_in: 1.5, depth_in: 9.25, nds: { edition: "2018" } });
+    expect(Number(d.input.bearing_length_in)).toBeCloseTo(2.25, 2);
+    // M = wL²/8 = 66.66 x 7.771² / 8 = 503.2 lb-ft; S = 1.5 x 9.25² / 6 = 21.39 in³; fb = 503.2 x 12 / 21.39 = 282 psi.
+    expect(Number(d.values.max_moment)).toBeCloseTo(503.2, 0);
+  });
+
+  it("refuses to take geometry from the caller, and needs the hanger's bearing for a member hung at both ends", async () => {
+    const m = recordNds(await framed(), "2018");
+    await expect(design(m, "J1:wW-1>G1", { span_ft: 20 })).rejects.toThrow(/leave out span_ft: the framing gives it/);
+    const header = await design(m, "hole1-header-a1", { dead_plf: 40, live_plf: 160 });
+    expect(header.missing.join(" ")).toMatch(/bearing_length_in/);
+    const hb = await design(m, "hole1-header-a1", { dead_plf: 40, live_plf: 160, bearing_length_in: 1.5 });
+    expect(hb.status).not.toBe("incomplete");
+  });
+
+  it("designs a doubled joist as the same two-ply member from either ply, on both sides of the girder", async () => {
+    const m = recordNds(await framed({ joists: { 1: { double: true } } }), "2018");
+    const plies = read(m).members.filter((x) => x.key.startsWith("J1"));
+    expect(plies.map((x) => [x.key, x.assembly, x.ply])).toEqual([["J1:wW-1>G1", "2-2x10", 1], ["J1:G1>wE-1", "2-2x10", 1], ["J1b:wW-1>G1", "2-2x10", 2], ["J1b:G1>wE-1", "2-2x10", 2]]);
+    expect(read(m).members.find((x) => x.key === "J2:wW-1>G1")).not.toHaveProperty("assembly");
+    for (const piece of ["wW-1>G1", "G1>wE-1"]) {
+      const [a, b] = [await design(m, `J1:${piece}`), await design(m, `J1b:${piece}`)];
+      expect(a.input).toMatchObject({ plies: 2, thickness_in: 1.5, depth_in: 9.25 });
+      expect({ ...a.input, member_key: "" }).toEqual({ ...b.input, member_key: "" });
+      expect([a.status, a.maxUtilisation]).toEqual([b.status, b.maxUtilisation]);
+    }
+    // One 2x10 under the same load is worked harder than the pair.
+    const single = await design(recordNds(await framed(), "2018"), "J1:wW-1>G1");
+    expect(Number(single.maxUtilisation)).toBeGreaterThan(1.9 * Number((await design(m, "J1:wW-1>G1")).maxUtilisation));
+  });
+
+  it("refuses a member with an end on nothing, whatever bearing is stated", async () => {
+    const joists = recordNds(await framed({ supports: ["wW-1"] }), "2018");
+    await expect(design(joists, "J1:G1>none")).rejects.toThrow(/J1:G1>none has nothing under its end, so it is not designed/);
+    const girder = recordNds(await framed({ girders: [{ ...FRAME.girders[0], posts: [ft(6), ft(12)] }] }), "2018");
+    for (const extra of [{}, { bearing_length_in: 3.5 }]) await expect(design(girder, "G1-p1-1", extra)).rejects.toThrow(/G1-p1-1 has nothing under its start/);
+    // Its other piece stands on two posts, and is designed on the shorter seat: half a 3.5 in. post where the girder is cut.
+    expect((await design(girder, "G1-p1-2")).input).toMatchObject({ bearing_length_in: expect.closeTo(1.75, 2) });
+  });
+
+  it("does not cut or credit seats at posts that were never placed", async () => {
+    const memberKey = "G1-p1-1";
+    const valid = recordNds(await framed(), "2018");
+    const { input } = await design(valid, memberKey);
+    const save = saveWoodDesignCommand({ framingId: "FF1", openingId: null, memberKey, input, savedAt: "2026-12-25", revision: "A" }) as unknown as Command;
+    const saved = apply(valid, [save]);
+    const { postSize: _postSize, ...unsized } = FRAME.girders[0];
+    for (const [code, girder] of [["post-base", { ...FRAME.girders[0], postBaseBelowJoists: inch(1) }], ["post-size", unsized]] as const) {
+      const m = (await run(saved, (ctx) => {
+        structural.frameFloor(ctx, { ...FRAME, girders: [girder] });
+      })).model;
+      const r = read(m);
+      expect(r.findings.some((f) => f.code === code)).toBe(true);
+      expect(r.members.some((x) => x.role === "post")).toBe(false);
+      expect(r.members.find((x) => x.key === memberKey)).toMatchObject({ spanMm: 3657.6, ends: ["none", "none"], bearingMm: [0, 0] });
+      const refusal = /G1-p1-1 has nothing under its start or its end/;
+      for (const extra of [{}, { bearing_length_in: 3.5 }]) await expect(design(m, memberKey, extra)).rejects.toThrow(refusal);
+      expect(() => apply(m, [save])).toThrow(refusal);
+      const list = await run(m, (ctx) => { ctx.report("l", structural.woodDesigns(ctx, "FF1")); });
+      expect(report<{ staleReasons: string[] }[]>(list.output, "l")[0]?.staleReasons.join(" ")).toMatch(refusal);
+    }
+  });
+
+  it("needs a stated bearing where a girder ends on a wall or a beam, and never lengthens the post's own seat with it", async () => {
+    const south = {
+      wall: (ctx: ScriptContext) => building.wall(ctx, { id: "S", level: "L1", from: { x: ft(1), y: inch(2.75) }, to: { x: ft(15), y: inch(2.75) }, thickness: inch(5.5), height: inch(110) }),
+      beam: (ctx: ScriptContext, id: string) => building.beam(ctx, { id, level: "L1", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(110), endOffset: inch(110) }),
+    };
+    for (const [id, put] of [["S-1", south.wall], ["S", south.beam], ["post", south.beam]] as const) {
+      const m = recordNds((await run(await framed(), (ctx) => {
+        put(ctx, id);
+        structural.frameFloor(ctx, { ...FRAME, supports: [...FRAME.supports, id], girders: [{ ...FRAME.girders[0], posts: [ft(6), ft(12)] }] });
+      })).model, "2018");
+      expect(read(m).members.find((x) => x.key === "G1-p1-1")).toMatchObject({ bearsOn: [id, "post"], ends: ["unstated", "seat"] });
+      const open = await design(m, "G1-p1-1");
+      expect([open.status, open.missing]).toEqual(["incomplete", [`bearing_length_in: state the bearing length at the start, on ${id}. The framing gives none there.`]]);
+      // 3 in. on the wall: the 1.75 in. post seat still governs. 1 in. on the wall: that governs.
+      expect((await design(m, "G1-p1-1", { bearing_length_in: 3 })).input).toMatchObject({ bearing_length_in: expect.closeTo(1.75, 2), stated_bearing_at: `the start, on ${id}` });
+      const short = await design(m, "G1-p1-1", { bearing_length_in: 1 });
+      expect(short.status).not.toBe("incomplete");
+      expect(short.input.bearing_length_in).toBe(1);
+      expect(runFloorMember(short.input).values.find((v) => v.key === "stated_bearing_at")?.value).toBe(`the start, on ${id}`);
+      await expect(design(m, "G1-p1-1", { bearing_length_in: 1, stated_bearing_at: "nowhere" })).rejects.toThrow(/leave out stated_bearing_at/);
+    }
+  });
+
+  it("tells a hanger from a seat: a tail joist needs its hanger's seat, and its wall end's own seat stays a limit", async () => {
+    const m = recordNds(await framed(), "2018");
+    expect(read(m).members.find((x) => x.key === "J4:G1>H-hole1")).toMatchObject({ ends: ["seat", "hung"] });
+    expect((await design(m, "J4:G1>H-hole1")).missing).toEqual(["bearing_length_in: state the bearing length at the end, hung from H-hole1. The framing gives none there."]);
+    expect((await design(m, "J4:G1>H-hole1", { bearing_length_in: 1.5 })).input.bearing_length_in).toBe(1.5);
+    expect((await design(m, "J4:G1>H-hole1", { bearing_length_in: 6 })).input.bearing_length_in).toBeCloseTo(2.25, 2);
+  });
+
+  it("does not save a design that hides an end with no bearing, and marks one stale when a post becomes a wall", async () => {
+    const m = recordNds(await framed(), "2018");
+    const d = await design(m, "J4:G1>H-hole1", { bearing_length_in: 1.5 });
+    const save = (input: Record<string, unknown>) => apply(m, [saveWoodDesignCommand({ framingId: "FF1", openingId: null, memberKey: "J4:G1>H-hole1", input, savedAt: "2026-12-25", revision: "A" }) as unknown as Command]);
+    expect(() => save(d.input)).not.toThrow();
+    const { stated_bearing_at: _at, ...silent } = d.input;
+    expect(() => save(silent)).toThrow(/stated_bearing_at differ from the framing/);
+    const { bearing_length_in: _b, ...none } = d.input;
+    expect(() => save(none)).toThrow(/state the bearing length at the end, hung from H-hole1/);
+    expect(() => save({ ...d.input, bearing_length_in: 6 })).toThrow(/bearing_length_in differ from the framing/);
+    // G1's first piece on two posts, designed; then its first post is replaced by a wall.
+    const girder = (await run(m, (ctx) => { structural.saveWoodDesign(ctx, structural.designFloorMember(ctx, { framing: "FF1", member: "G1-p1-1", ...JOIST_LOADS }), { revision: "A" }); })).model;
+    const walled = (await run(girder, (ctx) => {
+      building.wall(ctx, { id: "S", level: "L1", from: { x: ft(1), y: inch(2.75) }, to: { x: ft(15), y: inch(2.75) }, thickness: inch(5.5), height: inch(110) });
+      structural.frameFloor(ctx, { ...FRAME, supports: [...FRAME.supports, "S-1"], girders: [{ ...FRAME.girders[0], posts: [ft(6), ft(12)] }] });
+    })).model;
+    const reasons = report<{ staleReasons: string[] }[]>((await run(walled, (ctx) => { ctx.report("l", structural.woodDesigns(ctx, "FF1")); })).output, "l")[0]?.staleReasons.join(" ");
+    expect(reasons).toMatch(/stated_bearing_at was not stated, now "the start, on S-1"/);
+  });
+
+  it("saves a design, and it goes stale when the Code of Record or the member's span changes", async () => {
+    const m = recordNds(await framed(), "2018");
+    const saved = (await run(m, (ctx) => {
+      const d = structural.designFloorMember(ctx, { framing: "FF1", member: "J1:wW-1>G1", ...JOIST_LOADS });
+      structural.saveWoodDesign(ctx, d, { revision: "A", savedAt: "2026-12-23" });
+    })).model;
+    const list = async (mm: ModelState) => report<{ member: string; memberKey: string; stale: boolean; staleReasons: string[]; codeOfRecord: string }[]>((await run(mm, (ctx) => { ctx.report("l", structural.woodDesigns(ctx, "FF1")); })).output, "l");
+    const [r] = await list(saved);
+    expect(r).toMatchObject({ member: "floor_member", memberKey: "J1:wW-1>G1", stale: false, codeOfRecord: "NDS 2018" });
+    expect((await list(supersedeNds(saved, "2024")))[0]?.staleReasons).toEqual(["The NDS Code of Record changed since the design: NDS 2018, now NDS 2024."]);
+    const moved = (await run(saved, (ctx) => { structural.frameFloor(ctx, { ...FRAME, girders: [{ ...FRAME.girders[0], through: { x: ft(9), y: ft(6) } }] }); })).model;
+    const [s] = await list(moved);
+    expect(s?.stale).toBe(true);
+    expect(s?.staleReasons.join(" ")).toMatch(/has no member J1:wW-1>G1 now|span_ft was 7\.771/);
+  });
+
+  it("keeps every finding on one framing set visible: two bad holes, and two designs stale at once, one also failing", async () => {
+    type Found = { readonly id: string; readonly severity: string; readonly message: string };
+    const found = async (mm: ModelState, rule: string) => report<readonly Found[]>((await run(mm, (ctx) => ctx.report("f", checks.clashes(ctx, { onlyRules: [rule] })))).output, "f");
+    const skew = (x: number) => [{ x: ft(x), y: ft(4) }, { x: ft(x + 1), y: ft(7) }, { x: ft(x + 3), y: ft(6) }, { x: ft(x + 2), y: ft(3) }];
+    const holes = (await run(await framed(), (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
+      building.floor(ctx, FLOOR_SPEC([skew(2), skew(10)]));
+    })).model;
+    expect((await found(holes, "struct.floor_framing_inputs")).filter((f) => /is not framed: it is not a rectangle/.test(f.message)).map((f) => f.message.slice(0, 19)).sort())
+      .toEqual(["Floor opening hole1", "Floor opening hole2"]);
+    const m = recordNds(await framed(), "2018");
+    const saved = (await run(m, (ctx) => {
+      structural.saveWoodDesign(ctx, structural.designFloorMember(ctx, { framing: "FF1", member: "J1:wW-1>G1", ...JOIST_LOADS }), { revision: "A" });
+      structural.saveWoodDesign(ctx, structural.designFloorMember(ctx, { framing: "FF1", member: "J2:wW-1>G1", ...JOIST_LOADS, live_plf: 900 }), { revision: "A" });
+    })).model;
+    expect((await found(saved, "struct.wood_design_review")).map((f) => f.message.slice(0, 32))).toEqual(["The J2:wW-1>G1 design: 1-1.5x9.2"]);
+    const moved = (await run(saved, (ctx) => { structural.frameFloor(ctx, { ...FRAME, girders: [{ ...FRAME.girders[0], through: { x: ft(9), y: ft(6) } }] }); })).model;
+    const review = await found(moved, "struct.wood_design_review");
+    expect(review.map((f) => `${f.severity} ${f.message.slice(0, 15).trim()}${/is stale/.test(f.message) ? " stale" : ""}`).sort())
+      .toEqual(["error The J2:wW-1>G1", "warning The J1:wW-1>G1 stale", "warning The J2:wW-1>G1 stale"]);
+    expect(new Set(review.map((f) => f.id)).size).toBe(3);
+  });
+
+  const I_JOIST = { joistSize: undefined, joistProduct: { kind: "i_joist" as const, label: "TEST I-joist 9-1/2", manufacturer: "Test maker", width: inch(1.75), depth: inch(9.5) } };
+  /** Round numbers for the test, not a maker's. */
+  const MAKER = {
+    load_source: JOIST_LOADS.load_source, dead_plf: 13.33, live_plf: 53.33, moment_resistance_ftlb: 2500, shear_resistance_lb: 1100, reaction_resistance_lb: 900, reaction_bearing_length_in: 1.75, web_stiffeners: false,
+    ei_lb_in2: 1.6e8, shear_stiffness_lb: 4.9e6, design_value_source: "TEST numbers standing in for a maker's report", compression_edge: "continuously_braced", service: "dry", live_deflection_limit: 360, total_deflection_limit: 240,
+  };
+  const only = (m: ModelState, spec: Record<string, unknown>) => run(m, (ctx) => { ctx.report("d", structural.designFloorMember(ctx, { framing: "FF1", member: "J1:wW-1>G1", ...spec })); });
+  it("designs an I-joist from its maker's stated capacities, and asks for them where they are missing", async () => {
+    const m = recordNds(await framed(I_JOIST), "2018");
+    const lumber = await design(m, "J1:wW-1>G1");
+    expect(lumber).toMatchObject({ status: "incomplete", maxUtilisation: null });
+    expect(lumber.missing.join(" ")).toMatch(/maker's/);
+    const d = report<Design>((await only(m, MAKER)).output, "d");
+    expect(d).toMatchObject({ status: "passes", missing: [] });
+    expect(d.input).toMatchObject({ product: "TEST I-joist 9-1/2 by Test maker", product_kind: "i_joist", depth_in: 9.5 });
+  });
+  it("a saved engineered design goes stale when its product changes", async () => {
+    const m = recordNds(await framed(I_JOIST), "2018");
+    const saved = (await run(m, (ctx) => { structural.saveWoodDesign(ctx, structural.designFloorMember(ctx, { framing: "FF1", member: "J1:wW-1>G1", ...MAKER }), { revision: "A" }); })).model;
+    const review = async (mm: ModelState) => report<readonly { message: string }[]>((await run(mm, (ctx) => ctx.report("f", checks.clashes(ctx, { onlyRules: ["struct.wood_design_review"] })))).output, "f").map((f) => f.message).join("\n");
+    expect(await review(saved)).not.toMatch(/stale/);
+    const other = (await run(saved, (ctx) => { structural.frameFloor(ctx, { ...FRAME, ...I_JOIST, joistProduct: { ...I_JOIST.joistProduct, label: "TEST I-joist 11-7/8", depth: inch(11.875) } }); })).model;
+    expect(await review(other)).toMatch(/The J1:wW-1>G1 design.*stale/);
+  });
+});
+
+describe("floor framing in a guest's copy", () => {
+  const SECRET = "Private note";
+  const K = FLOOR_KEYS;
+  const product = JSON.stringify({ kind: "i_joist", label: SECRET, manufacturer: SECRET, series: SECRET, width_mm: 44.5, depth_mm: 235 });
+  const girder = (size: string, post: string) => JSON.stringify({ Private: { x: 2438.4, y: 1828.8, size, posts_mm: [0, 1828.8, 3657.6], post_size: post, post_base_mm: -3028.9 } });
+  // Drawn: whether the model itself draws framing from these settings.
+  const CASES: readonly (readonly [string, Record<string, string | number | null>, boolean])[] = [
+    ["as stated", {}, true],
+    ["an engineered joist", { [K.joistSize]: null, [K.joistProduct]: product, [K.rimSize]: "2x8" }, true],
+    ["overrides and rows", { [K.joists]: '{"3":{"double":true},"5":{"skip":true}}', [K.openings]: '{"hole1":{"header_plies":3}}', [K.blockingRows]: "[1200]", [K.bridgingRows]: "[1800]", [K.blockingAtSupports]: "yes", [K.layoutFrom]: "max" }, true],
+    ["a named girder", { [K.girders]: girder("3-2x10", "4x4") }, true],
+    ["a girder size it can't read", { [K.girders]: girder(SECRET, "4x4") }, true],
+    ["a post size it can't read", { [K.girders]: girder("3-2x10", SECRET) }, true],
+    ["a support that isn't there", { [K.supports]: JSON.stringify(["wW-1", SECRET]) }, true],
+    ["no support that is there", { [K.supports]: JSON.stringify([SECRET]), [K.girders]: null }, true],
+    ["a joist it can't read", { [K.joistSize]: SECRET }, false],
+    ["overrides it can't read", { [K.joists]: SECRET }, false],
+    ["no spacing", { [K.spacing]: null }, false],
+    ["saved as parts", { [K.saved]: SECRET }, false],
+    ["a floor that isn't there", { [K.floor]: SECRET }, false],
+  ];
+
+  it.each(CASES)("draws the same members and sends no stored text: %s", async (_, over, draws) => {
+    const m = await framed();
+    const el = m.elements.FF1!;
+    if (el.kind !== "component") throw new Error("no framing set");
+    const values = Object.fromEntries(Object.entries({ ...el.values, ...over, "struct.floor_future": SECRET }).filter(([, v]) => v !== null));
+    const own = { ...m, elements: { ...m.elements, FF1: { ...el, values } } } as ModelState;
+    const guest = playCopy(own).model;
+    const shapes = (of: ModelState) => { const r = read(of); return r.saved ? [] : r.members.map((x) => [x.outline, x.zBottom, x.zTop]); };
+    expect(shapes(own).length > 0).toBe(draws);
+    expect(shapes(guest)).toEqual(shapes(own));
+    expect(JSON.stringify(guest.elements.FF1)).not.toMatch(/Private/);
+  });
+
+  it("frames a floor once when two sets name it", async () => {
+    const m = await framed();
+    const own = { ...m, elements: { ...m.elements, FF2: { ...m.elements.FF1!, id: "FF2" } } } as unknown as ModelState;
+    const guest = playCopy(own).model;
+    expect(floorFramingOf(guest.elements, guest.elements.FF2!)?.duplicateOf).toBe("FF1");
+    expect(read(guest).members.length).toBe(read(own).members.length);
+  });
+});

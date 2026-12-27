@@ -114,4 +114,17 @@ export function listForm(model: Pick<ModelState, "elements">, def: FormScheduleD
   };
 }
 
-/** Part-type facts the connection-type and equipment schedules print that no single field path names. */
+/** Flow a long list down two equal-width halves, retaining the source IDs
+ * for selection and the original field widths. An odd last row ends blank. */
+export function twoColumnList(grid: FormGrid): FormGrid {
+  const half = Math.ceil(grid.rows.length / 2);
+  const blank = grid.headings.map(() => "");
+  return {
+    headings: [...grid.headings, ...grid.headings],
+    widths: [...grid.widths, ...grid.widths],
+    aligns: [...grid.aligns, ...grid.aligns],
+    rows: grid.rows.slice(0, half).map((row, i) => [...row, ...(grid.rows[i + half] ?? blank)]),
+    rowIds: grid.rowIds.slice(0, half).map((ids, i) => [...ids, ...(grid.rowIds[i + half] ?? [])]),
+    splitAt: grid.headings.length,
+  };
+}

@@ -93,14 +93,14 @@ jobs:
           fi
           what="pull request"; [ "$EVENT" = "merge_group" ] && what="merge group"
           changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
-          scope='^(packages/bim-kernel/|packages/bim-sync/|packages/bim-viewer[^/]*/|packages/bim-editor/|services/bim-authority/|scripts/perf/mutinybim/|docs/perf/mutinybim-budgets\.json$|tools/perf/|\.github/workflows/perf-gate\.yml$|\.github/scripts/report\.sh$)'
+          scope='^(packages/bim-(calc|editor|first-party|formula|geometry|grid|ifc|kernel|library|lint|pack[^/]*|script|sheets|sync|units|viewer[^/]*)/|package(-lock)?\.json$|services/bim-authority/|scripts/perf/mutinybim/|docs/perf/mutinybim-budgets\.json$|tools/perf/|jest\.config\.cjs$|tools/jest/|\.github/workflows/perf-gate\.yml$|\.github/scripts/(report\.sh|ci-report\.cjs)$)'
           hits="$(printf '%s\n' "$changed" | grep -E "$scope" || true)"
           if [ -n "$hits" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Measuring: this $what changes $(printf '%s\n' "$hits" | wc -l | tr -d ' ') gated file(s), e.g. $(printf '%s\n' "$hits" | head -1)."
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Not measured: no file under the kernel, sync, viewers, editor, model server or the gate itself changed." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Not measured: no performance gate inputs changed." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Say how this run is judged
@@ -121,6 +121,7 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
 
       - name: Install
         if: steps.scope.outputs.run == 'true'

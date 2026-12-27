@@ -27,7 +27,7 @@ import {
   type ParamDef,
 } from "./parts";
 import { GLOBAL_PARTITION, disciplineSchema } from "./partition";
-import { authoredFieldValue, directTouchedIdsOf, finish, recordDirectTouched, refuse, withReportingSettings, type AuthoredWrite, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "./command-core";
+import { authoredFieldValue, finish, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "./command-core";
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
 import { describedRecordList, descriptionIndex, descriptionsOf, recordsDescribing } from "./kinds/describes";
@@ -67,10 +67,11 @@ import { serviceLinkName, translateThroughNetworks } from "./connections/model";
 import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
-import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
+import { isPartMount, mountCarrier, MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partOnPartFrame, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { elementCoreWritable, peerReads } from "./elements/feature";
 import { sheetsWithoutViews } from "./commands/sheet-placements";
-import { documentIndex, documentRestoreRefusal } from "./commands/views";
+import { standingHost } from "./commands/standing-host";
+import { documentIndex, documentRestoreRefusal, placementRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
 import { boundScheduleViewRenames } from "./schedules/bound-view-name";
@@ -471,7 +472,18 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
     position = frame.position;
     rotationDeg = frame.rotationDeg;
   }
-  const offsetMm = placedHeight(reader, level, position, command.offsetMm, command.planeId);
+  let mountedOffsetMm: number | undefined;
+  if (isPartMount(command.host)) {
+    // Mounted on another part: where it stands comes from that part and the host's offset in its frame.
+    const carrier = mountCarrier(reader.find(asElementId(command.host.elementId)), command.host.kind);
+    if (!carrier) refuse("element_not_found", `There is no ${command.host.kind === "part" ? "placed part" : "point component"} ${command.host.elementId} to mount ${command.mark || "the part"} on`, [partId]);
+    if (command.planeId !== undefined) refuse("invalid_value", `${command.mark || "The part"} can be on a mounting plane or on another part, not both`, [partId]);
+    const frame = partOnPartFrame(reader.model, carrier, command.host, level.id);
+    position = frame.position;
+    rotationDeg = frame.rotationDeg;
+    mountedOffsetMm = frame.offsetMm;
+  }
+  const offsetMm = mountedOffsetMm ?? placedHeight(reader, level, position, command.offsetMm, command.planeId);
   const intakes = intakeChoices(type, command.intakes ?? {}, partId);
   const connectorDispositions = connectorDispositionChoices(type, command.connectorDispositions ?? {}, partId);
   const part: PartInstance = {
@@ -494,7 +506,7 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
     ...(Object.keys(connectorDispositions).length > 0 ? { connectorDispositions } : {}),
     ...(command.planeId !== undefined ? { planeId: asElementId(command.planeId) } : {}),
   };
-  if (command.host?.kind === "slab" && reader.find(asElementId(command.host.elementId))?.kind !== "slab") refuse("element_not_found", `There is no slab ${command.host.elementId} to stand ${command.mark || "the part"} on`, [partId]);
+  if (command.host?.kind === "slab") standingHost(reader, command.host, command.mark || "the part", [partId]);
   working[partId] = part;
   const authored: AuthoredWrite[] = [{ elementId: partId, field: "position", value: part.position }];
   const adopted = adoptPartStarterConnectionType(reader, working, touched, authored, type.definition.typeValues, values);
@@ -561,7 +573,11 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   }
   const workingModel: ModelState = { ...model, elements: p.working };
   const wallFaceAllowed = peerReads(PARTS_WALL_FACE_HOST_FEATURE);
-  for (const id of ids) {
+  // A part and opening can slide together. Test the destination against
+  // the moved hole regardless of the order in which they were selected.
+  const openings = ids.filter(id => model.elements[id]?.kind === "opening");
+  const order = openings.length ? [...openings, ...ids.filter(id => model.elements[id]?.kind !== "opening")] : ids;
+  for (const id of order) {
     const el = p.current(id);
     if (el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "wall") continue;
     if (dz !== 0 && el.kind !== "part") refuse("unsupported_geometry", `${label(el)} has no height of its own to change; only parts move up and down`, [id]);
@@ -572,12 +588,14 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const offsetMm = round(el.offsetMm + dz);
         const movingWithHostWall = el.host?.kind === "wall_face" && movingWallIds.has(el.host.elementId);
         const snapped = movingWithHostWall
-          ? { position: rawPos, rotationDeg: el.rotationDeg, host: el.host, changed: false }
+          ? { position: rawPos, rotationDeg: el.rotationDeg, host: el.host, changed: false, refusal: undefined }
           : resolveMovedWallFacePart(workingModel, el, rawPos, {
               wallFaceAllowed,
+              heightMm: offsetMm,
               baseElements: model.elements,
               overlayWallIds: movingWallIds,
             });
+        if (snapped.refusal) refuse("outside_host", snapped.refusal, [el.id]);
         const position = snapped.position;
         const rotationDeg = snapped.rotationDeg;
         const { host: _prevHost, ...partBase } = el;
@@ -841,8 +859,12 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts, beams, columns and components`, [id]);
     const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
+    // A copied assembly keeps its local mount. A guest copied alone stays on the original carrier.
+    const host = src.host;
+    const mount = isPartMount(host) ? { ...host, elementId: idMap.get(host.elementId) ?? host.elementId } : undefined;
     working[newId] = {
       ...unconnected,
+      ...(mount ? { host: mount } : {}),
       values,
       id: newId,
       version: 0,
@@ -886,8 +908,7 @@ function planDelete(reader: TrackedReader, requested: readonly ElementId[], poli
         for (const vp of docs.viewportsBySheet.get(id) ?? []) out.push(vp.id);
         for (const item of docs.markupsBySheet.get(id) ?? []) out.push(item.id);
       } else {
-        const vp = docs.viewportByView.get(id);
-        if (vp) out.push(vp.id);
+        for (const vp of docs.placementsByView.get(id) ?? []) out.push(vp.id);
       }
       for (const item of docs.itemsByOwner.get(id) ?? []) out.push(item.id);
     }
@@ -1060,14 +1081,41 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     if (el?.kind === "view") unplaced.add(id);
     if (el?.kind === "viewport" && !el.deleted) unplaced.add(el.viewId);
   }
+  // A view that stays on other sheets stays on their lists.
+  const stillOn = new Map<ElementId, Set<ElementId>>();
+  if (unplaced.size > 0) {
+    const { placementsByView } = documentIndex(model);
+    for (const viewId of unplaced) for (const vp of placementsByView.get(viewId) ?? []) {
+      if (plan.removed.has(viewId) || plan.removed.has(vp.id)) continue;
+      const views = stillOn.get(vp.sheetId) ?? new Set<ElementId>();
+      stillOn.set(vp.sheetId, views.add(viewId));
+    }
+  }
+  const goneFrom = (sheetId: ElementId): ReadonlySet<ElementId> => {
+    const kept = stillOn.get(sheetId);
+    return kept ? new Set([...unplaced].filter((viewId) => !kept.has(viewId))) : unplaced;
+  };
   const sheetsTouched: ElementId[] = [];
   if (unplaced.size > 0) {
-    for (const sheet of sheetsWithoutViews(documentIndex(model).sheets, unplaced)) {
+    for (const sheet of sheetsWithoutViews(documentIndex(model).sheets, goneFrom)) {
       if (plan.removed.has(sheet.id)) continue;
       reader.get(sheet.id);
       working[sheet.id] = sheet;
       sheetsTouched.push(sheet.id);
     }
+  }
+  // A view that stays no longer hides a deleted element, so a new element given the same id is drawn there.
+  const viewsUnhidden: ElementId[] = [];
+  for (const view of elementsOfKind(model.elements, "view")) {
+    const hidden = view.props?.hiddenElementIds;
+    if (plan.removed.has(view.id) || !hidden?.some((id) => plan.removed.has(id as ElementId))) continue;
+    const current = working[view.id];
+    if (current?.kind !== "view") continue;
+    reader.get(view.id);
+    const { hiddenElementIds: _old, ...props } = current.props ?? {};
+    const kept = hidden.filter((id) => !plan.removed.has(id as ElementId));
+    working[view.id] = { ...current, props: kept.length === 0 ? props : { ...props, hiddenElementIds: kept } };
+    viewsUnhidden.push(view.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.
   const runs = applyRunDelete(working, runPlan, command.policy === "cascade");
@@ -1090,7 +1138,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     working[zone.id] = next;
     unservedZones.push(zone.id);
   }
-  // Parts that stood on a deleted slab stay where they are; their host now names a slab that is gone.
+  // Parts that stood on a deleted slab or roof stay where they are; their host now names one that is gone.
   const stranded = partsHostedOn(model, plan.removed);
   const recordsGone = described.filter((el) => plan.removed.has(el.id));
   const summary = [
@@ -1101,11 +1149,9 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     ...(recordsGone.length > 0 ? [`Deleted ${plural(recordsGone.length, "record")} that described it (${describedRecordList(recordsGone)})`] : []),
     ...(stranded.length > 0 ? [`${plural(stranded.length, "part")} stood on it and now ${stranded.length === 1 ? "has" : "have"} nothing under ${stranded.length === 1 ? "it" : "them"}`] : []),
   ];
-  const done = finish(reader, working, [...runs.touched, ...served, ...sheetsTouched, ...unservedZones], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
+  const done = finish(reader, working, [...runs.touched, ...served, ...sheetsTouched, ...viewsUnhidden, ...unservedZones], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
   if (!done.ok || runs.leftOpen.length === 0) return done;
-  const withOpen: ExecuteOk = { ...done, leftOpenEnds: runs.leftOpen };
-  const direct = directTouchedIdsOf(done);
-  return direct ? recordDirectTouched(withOpen, direct) : withOpen;
+  return { ...done, leftOpenEnds: runs.leftOpen };
 }
 
 function mergeValues(
@@ -1398,8 +1444,18 @@ function placePlannedPart(model: ModelState, command: Extract<PartCommand, { typ
     position = frame.position;
     rotationDeg = frame.rotationDeg;
   }
-  const offsetMm = placedHeight(reader, level, position, command.offsetMm, command.planeId);
-  if (command.host?.kind === "slab" && reader.find(asElementId(command.host.elementId))?.kind !== "slab") refuse("element_not_found", `There is no slab ${command.host.elementId} to stand ${part.mark || "the part"} on`, [part.id]);
+  let mountedOffsetMm: number | undefined;
+  if (isPartMount(command.host)) {
+    const carrier = mountCarrier(reader.find(asElementId(command.host.elementId)), command.host.kind);
+    if (!carrier) refuse("element_not_found", `There is no ${command.host.kind === "part" ? "placed part" : "point component"} ${command.host.elementId} to mount ${part.mark || "the part"} on`, [part.id]);
+    if (command.planeId !== undefined) refuse("invalid_value", `${part.mark || "The part"} can be on a mounting plane or on another part, not both`, [part.id]);
+    const frame = partOnPartFrame(reader.model, carrier, command.host, level.id);
+    position = frame.position;
+    rotationDeg = frame.rotationDeg;
+    mountedOffsetMm = frame.offsetMm;
+  }
+  const offsetMm = mountedOffsetMm ?? placedHeight(reader, level, position, command.offsetMm, command.planeId);
+  if (command.host?.kind === "slab") standingHost(reader, command.host, part.mark || "the part", [part.id]);
   // Everything that points at it (circuits, served-from links, schedules) keeps working: same id, same links.
   const { planned: _planned, host: _host, planeId: _plane, curbMm: _curb, ...kept } = part;
   const curbMm = command.curbMm ?? part.curbMm;
@@ -1560,6 +1616,8 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     working[id] = prior;
     restored.push(id);
   }
+  const placement = placementRefusal(model, { elements: working }, restored);
+  if (placement) refuse("undo_refused", placement.message, placement.ids);
   // A type or level this change created may since be used by someone else's part.
   const holders = new Set(removed.filter((id) => {
     const k = model.elements[id]?.kind;

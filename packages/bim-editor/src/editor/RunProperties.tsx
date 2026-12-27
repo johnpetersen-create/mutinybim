@@ -154,7 +154,7 @@ function RunResizeForm({ segment, canEdit, onResize, compact = false }: { segmen
         : size.shape === 'round'
           ? { shape: 'round', diameter: mm(x) }
           : size.shape === 'pipe'
-            ? { shape: 'pipe', nominalMm: mm(x), material: size.material, ...(size.spec ? { spec: size.spec } : {}) }
+            ? { ...size, nominalMm: mm(x) }
             : { shape: 'conduit', tradeSizeMm: mm(x), conduitType: size.conduitType }
     setError(onResize(segment.id, next))
   }
