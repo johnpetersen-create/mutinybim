@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+import { measuredTapDepth, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+
+/** One fitting on a pipe or duct run, as `ifc.fittings` reads it. */
+export interface IfcRunFitting {
+  readonly elementId: string;
+  /** elbow, transition, tap, tee, wye, cap, offset or accessory. */
+  readonly fittingType: string;
+  /** Measured distance from the trunk face to the straight branch, mm. Null when unknown or superseded by a family. */
+  readonly tapDepthMm: number | null;
+  readonly label: string;
+  /** Its GlobalId in the file it was imported from; null when it was drawn here. */
+  readonly ifcGlobalId: string | null;
+  /** Fitting position in mm, with z relative to the level. A measured cap reports its closing face. The run end stays at the joint. */
+  readonly at: { readonly x: number; readonly y: number; readonly z: number };
+  /** On the run's `start` or `end` (an elbow, transition or cap), or `branch` (a tap, tee or wye on the run). */
+  readonly on: "start" | "end" | "branch";
+  /**
+   * A branch's place on the run: `s` along it from its start, mm; `face` it leaves through (`left`, `right`, `top`,
+   * `bottom`, or a riser's level direction as `dir`); `t` across that face from its centre line, mm (0: on it).
+   */
+  readonly branch?: { readonly s: number; readonly face: string; readonly t: number; readonly dir?: { readonly x: number; readonly y: number } };
+}
+
+/** The fittings on a pipe or duct run, as `ifc.fittings` reads them. */
+export interface IfcRunFittingsRead {
+  readonly runId: string;
+  /** The run's GlobalId in the file it was imported from; null when it was drawn here. */
+  readonly ifcGlobalId: string | null;
+  /** At its start, then its branches along it, then at its end. */
+  readonly fittings: readonly IfcRunFitting[];
+}
+
+export const globalIdOf = (el: object): string | null => {
+  const id = "provenance" in el ? (el.provenance as { ifcGlobalId?: unknown } | undefined)?.ifcGlobalId : undefined;
+  return typeof id === "string" ? id : null;
+};
+
+/** Project the authorized run and its fittings into detached script values. */
+export function readRunFittings(model: ModelState, run: RunSegment): IfcRunFittingsRead {
+  const r = (n: number) => Math.round(n * 10) / 10;
+  const read = (id: string | undefined, on: IfcRunFitting["on"]): IfcRunFitting[] => {
+    const f = id ? model.elements[id] : undefined;
+    if (!f || f.kind !== "run_fitting" || ("deleted" in f && f.deleted)) return [];
+    const base = { elementId: f.id, fittingType: f.fittingType, tapDepthMm: measuredTapDepth(f), label: f.label, ifcGlobalId: globalIdOf(f), at: { x: r(f.position.x), y: r(f.position.y), z: r(f.position.z) }, on };
+    const h = on === "branch" ? f.host : undefined;
+    if (!h || h.segmentId !== run.id) return on === "branch" ? [] : [base];
+    const face = h.dir ? "level" : h.face ?? (h.side > 0 ? "left" : "right");
+    return [{ ...base, branch: { s: r(h.s), face, t: r(h.t ?? 0), ...(h.dir ? { dir: { x: h.dir.x, y: h.dir.y } } : {}) } }];
+  };
+  const branches = run.branches.flatMap((id) => read(id, "branch")).sort((a, b) => (a.branch?.s ?? 0) - (b.branch?.s ?? 0));
+  return { runId: run.id, ifcGlobalId: globalIdOf(run), fittings: [...read(run.links.start?.elementId, "start"), ...branches, ...read(run.links.end?.elementId, "end")] };
+}
