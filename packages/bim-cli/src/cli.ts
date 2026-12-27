@@ -537,7 +537,7 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const sheet = sheets.find((s) => s.id.toLowerCase() === want) ?? sheets.find((s) => s.number.toLowerCase() === want);
   if (!sheet) throw new Refusal(sheets.length > 0 ? `${file} has no sheet ${which ?? "(none named)"}. Its sheets: ${sheets.map((s) => `${s.number} (${s.title})`).join(", ")}.` : `${file} has no sheets yet.`);
   const ext = (target.match(/\.([a-z]+)$/i)?.[1] ?? "").toLowerCase();
-  const scene = () => buildSheetSceneFor(model, sheet.id, { projectName: model.modelId, projectNumber: "", firmName: "" });
+  const scene = () => buildSheetSceneFor(model, sheet.id, { projectName: "" });
   let bytes: Uint8Array;
   if (ext === "svg") bytes = encode(sceneToSvg(scene()));
   else if (ext === "png") {

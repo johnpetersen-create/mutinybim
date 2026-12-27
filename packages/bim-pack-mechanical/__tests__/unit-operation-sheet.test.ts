@@ -86,7 +86,7 @@ describe("RTU-81 on Showcase", () => {
       return { model, printed: p.items.flatMap((i) => (i.shape === "text" ? i.lines.map((l) => l.text) : [])).join("\n") };
     });
     expect(model.modes.map((x) => x.label)).toEqual([
-      "Fan only", "Cooling, stage 1", "Cooling, stage 2", "Subcooling reheat, stage 1", "Subcooling reheat, stage 2", "Hot gas reheat, stage 1", "Hot gas reheat, stage 2", "Heating, stage 1", "Heating, stage 2",
+      "Fan only", "Cooling, stage 1", "Cooling, stage 2", "Subcooling reheat, stage 2", "Hot gas reheat, stage 2", "Heating, stage 1", "Heating, stage 2",
     ]);
     for (const text of ["Hot gas reheat, stage 2", "1,100", "1,600", "ASSUMED", "60% RH", "65 °F"]) expect(printed).toContain(text);
     for (const g of model.gaps) expect(printed.replace(/\n/g, " ")).toContain(g.message.split(" ").slice(0, 6).join(" "));

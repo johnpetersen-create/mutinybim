@@ -43,6 +43,7 @@ import {
   HANDOFF_TARGET_ID_KEY,
   HANDOFF_TO_SYSTEM_KEY,
   autoDimensionCommand,
+  perpendicularTagMove,
   planAutoTags,
   querySurfaceElevation,
   START_INVERT_KEY,
@@ -213,6 +214,7 @@ import { showcasePlaceLookSheet } from "./showcase-place-look";
 import { EXCLUDE_PLAYABLE_PARTS, showcasePlayablePartsSheet } from "./showcase-playable-parts";
 import { showcaseAvatarsSheet } from "./showcase-avatars";
 import { showcaseChaseGameSheet } from "./showcase-chase-game";
+import { showcaseFindingGameSheet } from "./showcase-finding-game";
 import { showcasePaintedPartsSheet } from "./showcase-painted-trampoline";
 import { showcasePlugCheckParts, showcasePlugCheckSheet } from "./showcase-plug-check";
 import { showcaseWinterSheet, showcaseWinterViews } from "./showcase-winter-site";
@@ -373,6 +375,7 @@ import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } f
 import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
 import { showcaseTypeEditReach, showcaseTypeEditReachSheet } from "./showcase-type-edit-reach";
 import { landIfcLayers, showcaseIfcLayersSheet } from "./showcase-ifc-layers";
+import { showcaseDefaultCropFrame, showcaseDefaultCropSheet, showcaseDefaultCropViews } from "./showcase-default-crops";
 import { showcaseSunkenBasin, showcaseSunkenBasinSheet } from "./showcase-sunken-basin";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet, showcaseRiserDamper } from "./showcase-duct-riser-takeoffs";
 import { showcaseTurnedPlan } from "./showcase-turned-plan";
@@ -394,7 +397,7 @@ import { showcaseUtilityDemandSheet, showcaseUtilityDemandTemplates } from "./sh
 import { showcaseFixtureTagsSheet } from "./showcase-fixture-tags";
 import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
-import { showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
+import { ROOFTOP_FOOTPRINT_IDS, showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
 import { ROOF_OPENINGS_SYSTEMS, showcaseRoofEdgesNote, showcaseRoofOpenings, showcaseRoofOpeningsSheet } from "./showcase-roof-openings";
 import { RISK_REPORT_SYSTEMS, showcaseRiskReport, showcaseRiskReportSheet } from "./showcase-risk-report";
 import { showcaseDesignOptionsSheet } from "./showcase-design-options";
@@ -4071,6 +4074,7 @@ function buildShowcase(modelId: string): ModelState {
         scheduleV2: {
           ...DOOR_SCHEDULE,
           name: "ROOM SCHEDULE",
+          grandTotals: true,
           source: { kind: "classes", classes: ["gen.space"], includeSubclasses: true },
           filters: [],
           columns: [
@@ -4078,7 +4082,7 @@ function buildShowcase(modelId: string): ModelState {
             { kind: "field", id: "name", heading: "ROOM NAME", path: "name" },
             { kind: "field", id: "level", heading: "LEVEL", path: "level" },
             { kind: "field", id: "space_use", heading: "USE", path: "space_use" },
-            { kind: "field", id: "area", heading: "AREA", path: "area" },
+            { kind: "field", id: "area", heading: "AREA", path: "area", total: true },
             { kind: "field", id: "occupants", heading: "OCCUPANTS", path: "occupants" },
           ],
           sort: [{ path: "number", direction: "asc" }],
@@ -9233,12 +9237,21 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePipeIsoSheet(m));
   m = runCmds(m, showcaseDoorClearance(m));
   m = runCmds(m, showcaseDoorClearanceSheet(m));
+  // G-458: a walk game made from what the checks find on P-109.
+  m = runCmds(m, showcaseFindingGameSheet());
   // A-1108: a wall drawn at its own thickness beside one that takes its type's; the coordination check warns on the first.
   m = runCmds(m, showcaseWallTypeThickness());
   m = runCmds(m, showcaseWallTypeThicknessSheet());
   // M-212: rooftop condensers against the modeled footprint; the coordination check reads the wing's roof, not only slabs.
   m = runCmds(m, showcaseRooftopFootprint());
   m = runCmds(m, showcaseRooftopFootprintSheet());
+  // M-212: Shift-drag the first tag to the right, a little above the centre of the unit.
+  const condenserTag = m.elements["tag-" + ROOFTOP_FOOTPRINT_IDS.onRoof];
+  const condenser = m.elements[ROOFTOP_FOOTPRINT_IDS.onRoof];
+  if (condenserTag?.kind !== "drawing_item" || condenser?.kind !== "part") throw new Error("Missing M-212 condenser tag.");
+  const square = perpendicularTagMove(m, condenserTag, { x: condenser.position.x + 6 * FT, y: condenser.position.y + 6 });
+  if (!square) throw new Error("The M-212 tag needs a rectangular condenser face.");
+  m = runCmds(m, [{ type: "update_drawing_item", itemId: condenserTag.id, ...square }]);
   m = runCmds(m, showcaseSweptTerrain());
   // C-109: bucket bites cut into a pad's terrain surface, with the truck loads they fill.
   m = runCmds(m, showcaseBucketGround());
@@ -9902,6 +9915,11 @@ function buildShowcase(modelId: string): ModelState {
   // model's default 3D box (a foot past its deepest body) printed from the model as it stands here.
   m = runCmds(m, showcaseSunkenBasin());
   m = runCmds(m, showcaseSunkenBasinSheet(m));
+
+  // A-1117: new views measure the height of the decks and the reach of the passing grids.
+  m = runCmds(m, showcaseDefaultCropFrame());
+  m = runCmds(m, showcaseDefaultCropViews(m));
+  m = runCmds(m, showcaseDefaultCropSheet(m));
 
   // M-404: a supply fan's external static pressure with the sound attenuator, balancing damper and diffuser on
   // the path counted from the pressure drop entered for each, and the diffuser with nothing entered named instead.

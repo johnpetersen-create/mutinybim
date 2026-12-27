@@ -9,7 +9,7 @@
  * and a model shared view-only staying view-only.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -488,6 +488,53 @@ test("a direct edit rechecks the assistant grant when the page answers a waiting
     expect(Object.values((await app!.models.head(modelId)).elements).filter(e => e.kind === "level")).toHaveLength(1);
   } finally { await client.close(); }
 }, 30_000);
+
+test("an approved direct edit without a saved revision never reads Applied after restart", async () => {
+  const cookie = await signUp("save-failure@example.test", "Sam Example");
+  const owner = await app!.db.userByEmail("save-failure@example.test");
+  if (!owner) throw new Error("Missing test owner");
+  const modelId = "snapshot-fault";
+  await app!.models.create(modelId, "blank");
+  await app!.db.createModel({ id: modelId, ownerId: owner.id, name: "Snapshot fault" });
+  await app!.models.host(modelId);
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  const target = path.join(dataDir, "models", modelId + ".json");
+  const before = await app!.models.head(modelId);
+  const parked = target + ".before";
+  const logs = jest.spyOn(console, "error").mockImplementation(() => {});
+  let id: string | undefined;
+  try {
+    await rename(target, parked);
+    await mkdir(target);
+    const call = client.callTool({ name: "bim_create_level", arguments: {
+      project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Unsaved floor", elevation_ft: 12,
+    } });
+    for (let i = 0; i < 40 && !id; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const page = await fetch(base + "/api/hosted/approvals/waiting", { headers: { cookie } });
+      id = ((await page.json()) as { waiting: { id: string }[] }).waiting[0]?.id;
+    }
+    expect(id).toBeTruthy();
+    expect((await post("/approvals/" + id, { decision: "approve" }, cookie)).status).toBe(200);
+    expect(textOf(await call)).toContain("not_saved_yet");
+    const page = await (await fetch(base + "/approvals/" + id, { headers: { cookie } })).text();
+    expect(page).not.toContain(">Applied<");
+    expect(page).toContain("confirmed it yet");
+    await client.close();
+    await app!.close();
+    await rename(target, target + ".blocked");
+    await rename(parked, target);
+    await start();
+    expect((await app!.models.head(modelId)).revision).toBe(before.revision);
+    const reopened = await (await fetch(base + "/approvals/" + id, { headers: { cookie } })).text();
+    expect(reopened).toContain("confirmed it yet");
+    expect(reopened).not.toContain(">Applied<");
+  } finally {
+    logs.mockRestore();
+    await client.close();
+  }
+}, 55_000);
 
 test("the editor can tell whether a person has an assistant at all, and only about themselves", async () => {
   const [sam, pat] = [await signUp("sam@example.com", "Sam Example"), await signUp("pat@example.com", "Pat Example")];

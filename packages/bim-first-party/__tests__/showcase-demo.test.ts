@@ -48,6 +48,7 @@ import { LOAD_PATH_IDS } from "../src/seed/showcase-load-path";
 import { MASONRY_IDS } from "../src/seed/showcase-masonry";
 import { PAD_DESIGN_COLUMN, PAD_DESIGN_FOOTING, PAD_DESIGN_GROUP, PAD_HSS_COLUMN, PAD_HSS_FOOTING, PAD_HSS_GROUP } from "../src/seed/showcase-pad-footing";
 import { RING_GRID_GROUP, RING_GRID_IDS } from "../src/seed/showcase-ring-grid";
+import { DEFAULT_CROP_GRIDS } from "../src/seed/showcase-default-crops";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { HSS_TUBE_IDS } from "../src/seed/showcase-hss-tubes";
 import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
@@ -934,7 +935,7 @@ describe("createShowcaseDemoModel", () => {
     for (const axis of hallAxes) {
       expect(model.elements[`propagation-hall-axis-${axis}`]).toMatchObject({ kind: "grid", label: `H-${axis.slice(2).toUpperCase()}` });
     }
-    expect(count("grid")).toBe(30 + hallAxes.length + RING_GRID_IDS.rings.length + RING_GRID_IDS.radials.length);
+    expect(count("grid")).toBe(30 + hallAxes.length + DEFAULT_CROP_GRIDS.length + RING_GRID_IDS.rings.length + RING_GRID_IDS.radials.length);
     // Three building roofs plus the P-001 vent detail, M-212 wing, A-202 partition,
     // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable, the M-307 stand-in roof, A-203's five bays, the one A-204's
     // sloped wall follows, A-205's three, the A-1109 gable roof with openings
@@ -1427,6 +1428,7 @@ describe("createShowcaseDemoModel", () => {
       "G-454",
       "G-456",
       "G-457",
+      "G-458",
       "G-459",
       "G-463",
       "G-700",
@@ -1606,6 +1608,7 @@ describe("createShowcaseDemoModel", () => {
       mullionSheet,
       glassSheet,
       storefrontInWallSheet,
+      "A-1117",
       wallOpeningSheet,
       regionSheet,
       connectorSheet,

@@ -2313,7 +2313,7 @@ test.each([
       expect(landed?.revision).toBe(branchBefore.revision + 1);
       expect(landed?.elements["approved-level"]).toMatchObject({ kind: "level", name: "Approved Level", elevationMm: 4200 });
       const finished = await fetch(base + approvalUrl, { headers: { cookie: sam } });
-      expect(await finished.text()).toContain("Approved and sent again by your assistant.");
+      expect(await finished.text()).toContain("Approved and applied by your assistant.");
     }
   } finally {
     await retry.close();

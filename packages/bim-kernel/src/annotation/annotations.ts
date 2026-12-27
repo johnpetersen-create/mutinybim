@@ -40,7 +40,7 @@ import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geom
 import { designOccupants } from "../spaces/space-use";
 import { ceilingHeightAtPoint, ceilingHeightText } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
+import { partTagOutline, type PlanOutline } from "../drawing/part-outline";
 import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { linkedAnchorInSection, linkedAnchorItem, linkedAnchorPoint, missingLinkedAnchorWords } from "../reference-geometry/linked-anchors";
@@ -1818,20 +1818,30 @@ export function tagHeadBox(itemId: string, lines: readonly string[], at: Vec2, t
   return tagBoxForSize(itemId, w, h, at, rotationDeg, shape);
 }
 
+/** Measure the same words for placement, leader clearance and printing. */
+function tagHeadLayout(model: Pick<ModelState, "elements">, spec: TagSpec) {
+  const tagStyle = styleOfTag(model, spec);
+  const host = model.elements[spec.elementId];
+  const isSpaceTag = host?.kind === "room" || host?.kind === "space";
+  const textLook = resolveTextStyle(model, isSpaceTag ? "space_label" : "tag", tagStyle?.textStyleId);
+  const size = tagTextSizeMm(model, spec);
+  const words = (values: string[]) => textLook?.uppercase || isSpaceTag ? values.map((s) => s.toUpperCase()) : values;
+  const rawColumns = tagColumns(model, spec);
+  const columns = rawColumns ? words(rawColumns) : null;
+  const lines = columns ? [] : words(tagLines(model, spec) ?? ["?"]);
+  const colLayout = columns ? tagColumnLayout(columns, size) : null;
+  const { w, h } = colLayout ?? tagHeadSize(lines, size);
+  return { tagStyle, isSpaceTag, textLook, size, columns, lines, colLayout, w, h };
+}
+
 /** A tag's paper box as drawn in a view: its words, style, shape and turn. Null without a head. */
 export function tagItemBox(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem, toPaper: (p: Vec2) => Vec2): AnnotationBox | null {
   const spec = item.tag;
   const head = item.points[0];
   if (!spec || !head) return null;
-  const size = tagTextSizeMm(model, spec);
+  const { w, h } = tagHeadLayout(model, spec);
   const rotation = tagRotationDeg(model, view, spec, toPaper);
-  const shape = tagShape(model, spec);
-  const cols = tagColumns(model, spec);
-  if (cols && cols.length > 0) {
-    const { w, h } = tagColumnLayout(cols, size);
-    return tagBoxForSize(item.id, w, h, toPaper(head), rotation, shape);
-  }
-  return tagHeadBox(item.id, tagLines(model, spec) ?? ["?"], toPaper(head), size, rotation, shape);
+  return tagBoxForSize(item.id, w, h, toPaper(head), rotation, tagShape(model, spec));
 }
 
 /** Outermost crossing of ray `from -> to` with a part's rendered plan symbol outline (model mm); null when none. */
@@ -1956,11 +1966,7 @@ function partDrawnOutline(model: Pick<ModelState, "elements">, view: ViewElement
 
 /** Nearest point on a part's plan outline (used when dragging a leader dot around a part rim). */
 export function snapPointToPartRim(model: Pick<ModelState, "elements">, view: ViewElement, part: Extract<BimElement, { kind: "part" }>, targetModel: Vec2): Vec2 | null {
-  const { outline, bounds } = partPlanOutline(model as ModelState, part, {
-    scale: view.props?.scale ?? 48,
-    symbolScale: view.props?.symbolScale ?? 1,
-    detail: view.props?.detailLevel ?? "medium",
-  });
+  const { outline, bounds } = partTagOutline(model, view, part);
   if (!bounds || outline.length === 0) return null;
   const center = { x: (bounds.min.x + bounds.max.x) / 2, y: (bounds.min.y + bounds.max.y) / 2 };
   const dx = targetModel.x - center.x;
@@ -2092,11 +2098,7 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
     return snapPointToPartRim(model, view, el, spec.anchorPoint) ?? base;
   }
   if (!towardModel) return base;
-  const { outline, bounds } = partPlanOutline(model as ModelState, el, {
-    scale: view.props?.scale ?? 48,
-    symbolScale: view.props?.symbolScale ?? 1,
-    detail: view.props?.detailLevel ?? "medium",
-  });
+  const { outline, bounds } = partTagOutline(model, view, el);
   if (!bounds || outline.length === 0) return base;
   const center = { x: (bounds.min.x + bounds.max.x) / 2, y: (bounds.min.y + bounds.max.y) / 2 };
   return symbolRimPoint(outline, center, towardModel) ?? center;
@@ -2106,21 +2108,11 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
   const spec = item.tag;
   const head = item.points[0];
   if (!spec || !head) return [];
-  const tagStyle = styleOfTag(ctx.model, spec);
-  const hostEl = ctx.model.elements[spec.elementId];
-  const isSpaceTag = hostEl !== undefined && (hostEl.kind === "room" || hostEl.kind === "space");
-  const textLook = resolveTextStyle(ctx.model, isSpaceTag ? "space_label" : "tag", tagStyle?.textStyleId);
-  const size = tagTextSizeMm(ctx.model, spec);
+  const { tagStyle, isSpaceTag, textLook, size, columns, lines, colLayout, w, h } = tagHeadLayout(ctx.model, spec);
   const leader = tagHasLeader(ctx.model, spec);
-  const rawColumns = tagColumns(ctx.model, spec);
-  const columns = rawColumns ? (textLook?.uppercase || isSpaceTag ? rawColumns.map((c) => c.toUpperCase()) : rawColumns) : null;
-  const rawLines = columns ? null : (tagLines(ctx.model, spec) ?? ["?"]);
-  const lines = rawLines ? (textLook?.uppercase || isSpaceTag ? rawLines.map((l) => l.toUpperCase()) : rawLines) : [];
   const at = ctx.toPaper(head);
   const rotation = tagRotationDeg(ctx.model, ctx.view, spec, ctx.toPaper);
   const shape = tagShape(ctx.model, spec);
-  const colLayout = columns ? tagColumnLayout(columns, size) : null;
-  const { w, h } = colLayout ? { w: colLayout.w, h: colLayout.h } : tagHeadSize(lines, size);
   const box = tagBoxForSize(item.id, w, h, at, rotation, shape);
   const masked = spec.mask ?? tagStyle?.mask ?? (textLook ? textLook.mask : isSpaceTag);
   // The mask goes down first so the outline and words print over it and the linework drawn before it is hidden.
@@ -2194,8 +2186,8 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
           if (end !== "none") terminator(ctx.prims, tip, sub(tip, last), end);
         }
       } else {
-        const from = edgePoint(box, to);
-        if (len(sub(to, from)) > 1.5) {
+        const from = straightLeaderStart(box, to);
+        if (from) {
           ctx.prims.push({ kind: "line", a: from, b: to, pen: "thin" });
           const end = leaderEndOf(ctx.model, spec);
           if (end !== "none") terminator(ctx.prims, to, sub(to, from), end);
@@ -2245,6 +2237,12 @@ export function tagArrowSegments(at: Vec2, dir: Vec2, lengthMm: number): Array<[
     [tip, add(back, mul(n, head * 0.45))],
     [tip, sub(back, mul(n, head * 0.45))],
   ];
+}
+
+/** A straight leader starts at the box edge and needs more than 1.5 paper mm to print. */
+export function straightLeaderStart(box: AnnotationBox, to: Vec2): Vec2 | null {
+  const from = edgePoint(box, to);
+  return len(sub(to, from)) > 1.5 ? from : null;
 }
 
 /** Where a line from a box's centre to `to` leaves the box. */

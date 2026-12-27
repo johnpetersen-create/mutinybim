@@ -300,7 +300,6 @@ interface WrittenFile {
 interface Open {
   readonly host: InMemoryBranchHost;
   readonly saver: Saver;
-  readonly stopSaving: () => void;
   copyShares: readonly CopyShare[];
   records: MergeRecords;
   readonly merges: HostedMerges | null;
@@ -440,10 +439,7 @@ export class ModelStore {
     const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
     }, saved.host ?? undefined, { save: () => saver.save() });
-    const stopSaving = host.onChange((what) => {
-      if (what === "records") void saver.save().catch(() => {});
-    });
-    const opened: Open = { host, saver, stopSaving, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
+    const opened: Open = { host, saver, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
     started.opened = opened;
     if (this.stopping) saver.stop("stopping");
     return opened;
@@ -615,7 +611,6 @@ export class ModelStore {
       this.open.delete(modelId);
       if (pending) {
         const opened = await pending;
-        opened.stopSaving();
         // A page still connected can no longer save: its edits are refused as not saved, and the file is not written again.
         opened.saver.stop("deleted");
         await opened.saver.idle();

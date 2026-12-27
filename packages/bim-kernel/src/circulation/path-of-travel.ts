@@ -207,8 +207,14 @@ function rayOutline(o: Vec2, dir: Vec2, poly: readonly Vec2[]): number {
 }
 
 // ---- a bucket index over outline boxes ----
-interface Indexed { readonly o: PlanObstacle; readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }
-class Buckets {
+export interface Indexed { readonly o: PlanObstacle; readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }
+export function indexed(o: PlanObstacle): Indexed {
+  const xs = o.outline.map((p) => p.x), ys = o.outline.map((p) => p.y);
+  return { o, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/** Outlines by where they are, so asking what is near a point never reads them all. */
+export class Buckets {
   private readonly cells = new Map<number, Indexed[]>();
   constructor(items: readonly Indexed[], private readonly size: number) {
     for (const it of items) for (const k of this.keys(it.x0, it.y0, it.x1, it.y1)) {
@@ -289,10 +295,7 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   let x0 = area0 ? area0.min.x : Math.min(...pts.map((p) => p.x)) - margin, y0 = area0 ? area0.min.y : Math.min(...pts.map((p) => p.y)) - margin;
   let x1 = area0 ? area0.max.x : Math.max(...pts.map((p) => p.x)) + margin, y1 = area0 ? area0.max.y : Math.max(...pts.map((p) => p.y)) + margin;
   // The search never reaches past the outlines' own box: past them is open ground nobody drew.
-  const items: Indexed[] = input.obstacles.filter((o) => o.outline.length >= 3).map((o) => {
-    const xs = o.outline.map((p) => p.x), ys = o.outline.map((p) => p.y);
-    return { o, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-  });
+  const items = input.obstacles.filter((o) => o.outline.length >= 3).map(indexed);
   if (items.length && !area0) {
     x0 = Math.max(x0, Math.min(...items.map((i) => i.x0), ...pts.map((p) => p.x)));
     y0 = Math.max(y0, Math.min(...items.map((i) => i.y0), ...pts.map((p) => p.y)));

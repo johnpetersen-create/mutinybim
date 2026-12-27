@@ -1002,7 +1002,7 @@ function CropFields({
   const props = view.props ?? {}
   const cropOn = props.cropView !== false
   const crop: Rect = { min: view.cropMin, max: view.cropMax }
-  const section = view.viewType === 'section'
+  const section = view.viewType === 'section' || view.viewType === 'elevation'
   const edge = (key: 'minX' | 'maxX' | 'minY' | 'maxY', ft: number) => {
     const mm = Math.round(ft * FT)
     const next: Rect = {
@@ -1077,7 +1077,7 @@ function CropFields({
               </Button>
             </span>
           </TooltipTrigger>
-          <TooltipContent>{disabledHint ?? (view.viewType === 'detail' ? 'Size the crop box around the lines, text and dimensions drawn here' : 'Size the crop box around everything on this level')}</TooltipContent>
+          <TooltipContent>{disabledHint ?? (view.viewType === 'detail' ? 'Size the crop box around the lines, text and dimensions drawn here' : 'Fit the crop box around the visible work in this view')}</TooltipContent>
         </Tooltip>
       </FieldGroup>
     </FieldSet>

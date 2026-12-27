@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { openQuestionsOf } from "../src/risk-report";
 import type { Finding } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, checks, defineScript, documents, evaluateClashes, evaluateRiskReport, routes, runScript, sliceModel, units, type RiskReport, type ScriptDefinition } from "../src";
@@ -98,6 +99,16 @@ it("keeps only the levels or rooms asked for and counts the rest as outside", as
   const inRooms = await report(model, { clashes: HARD, rooms: ["room-102"], sources: ["questions:open"] });
   expect(inRooms).toMatchObject({ sources: ["questions:open"], totals: { "questions:open": 1 }, outside: 1 });
   expect(inRooms.buckets.map((b) => b.key)).toEqual(["room:room-102"]);
+});
+
+it("uses the selected footprint for level density, including rooms without findings", async () => {
+  const spec = { bucket: "level", units: "imperial", sources: ["questions:open"] } as const;
+  const single = await report(model, { ...spec, rooms: ["room-102", "room-102"] });
+  expect(single.buckets).toMatchObject([{ key: "level:L1", total: 1, area: 400, density: { total: 2.5 } }]);
+  expect(single.outside).toBe(1);
+  const pin = openQuestionsOf(model).filter((q) => q.id === "q-wall");
+  const both = evaluateRiskReport(model, [], pin, { bucket: "level", units: "imperial", rooms: ["room-101", "room-102"] });
+  expect(both.buckets).toMatchObject([{ key: "level:L1", total: 1, area: 800, density: { total: 1.25 } }]);
 });
 
 it("refuses a source, bucket or option it does not know, in words", async () => {

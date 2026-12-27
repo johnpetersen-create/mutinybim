@@ -10,6 +10,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`games.simulate`](#gamessimulate): Plays a saved game through without a viewer, on the model's real parts and what they are wired to, so a door that can't open or has no power, or a rule that never fires is found first.
 - [`games.data`](#gamesdata): A saved game as data: its rules by name, and one table, `bindings`, that says which level, part or place each name stands for.
 - [`games.reuse`](#gamesreuse): Saves a game made somewhere else, with its names filled in for this model: a level, a part or a place for each.
+- [`games.fromFindings`](#gamesfromfindings): Makes a walk game from what the model's own checks find on a level.
+- [`games.finds`](#gamesfinds): What each number of a game made by `games.fromFindings` stands for now: `wrong` is false once the checks no longer find it, or what one of your own is about is gone.
 - [`games.list`](#gameslist): The games saved in the model, with their roles, objectives, rules and any name with nothing behind it.
 
 ## games.save
@@ -150,6 +152,62 @@ export default defineScript({
     const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
     games.save(ctx, { name: "Lap", level: "L1", places: { end: at(5, 0) }, roles: [{ id: "runner", name: "Runner", start: at(0, 0) }], objectives: [{ id: "end", label: "Reach the end", role: "runner", kind: "reach", at: "end" }] });
     games.reuse(ctx, { name: "Long lap", game: games.data(ctx, "Lap"), places: { end: { ...at(50, 0), level: "L1" } } });
+  },
+});
+```
+
+</details>
+
+## games.fromFindings
+
+Makes a walk game from what the model's own checks find on a level. It puts a stand by each finding a walking person can see and get to, one to a place and different disciplines in turn, and by a few things no finding names. Calling a right one scores and says what is wrong; a wrong call costs points. Run it again with the same name to bring the game up to date: what was fixed drops out, new findings come in, and the rest keep their numbers. It moves and removes only the stands it made for this game: anything else the game names stays where it is, listed in `leftAlone`, and a view with a game made another way is refused. Stands keep out of doors, clearance zones and the only way past, and `leftOut` counts the findings that got none, by why. `own` adds mistakes you saw that no check looks for: what it is `about` (an id or a mark), where it is seen from (`at`), and `why` in one sentence; `ownLeftOut` lists any that got no stand. Findings that are easy to see without looking up come first, the worst of them first. Runs one check, whatever the number of stands. `types`, `disciplines` or `pick` choose the findings, `say` the words, and `stand` another part to call them with. Bodies in linked models are not read, so look at the stands near them.
+
+```ts
+fromFindings(ctx: ScriptContext, spec: FindingGameSpec): FindingGame
+```
+
+Topics: game, clash, clearance, findings, mistakes, coordination, design review, hunt, training, refresh, walk, play
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, games, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const game = games.fromFindings(ctx, { name: "Find the mistakes", level: "L1", finds: 8, decoys: 4,
+      own: [{ about: "WH-1", at: { x: units.ft(20), y: units.ft(-6) }, why: "The water heater shows through the storefront window." }] });
+    ctx.report("To find", game.finds.map((f) => [f.number, f.says]));
+    ctx.report("Fixed since last time", game.gone);
+  },
+});
+```
+
+</details>
+
+## games.finds
+
+What each number of a game made by `games.fromFindings` stands for now: `wrong` is false once the checks no longer find it, or what one of your own is about is gone. A round isn't saved, so give a script the numbers people called and it can ask about each: `key` comes from the finding, so an id made with it asks only once. The find-the-mistakes-questions example does that.
+
+```ts
+finds(ctx: ScriptContext, view: string, check?: GameCheckSpec): readonly GameFindStatus[]
+```
+
+Topics: game, findings, question, rfi, called, fixed, clash, status
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, games, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { view } = games.fromFindings(ctx, { name: "Find the mistakes", level: "L1" });
+    if (view) ctx.report("Still wrong", games.finds(ctx, view).filter((f) => f.wrong).map((f) => [f.number, f.says]));
   },
 });
 ```

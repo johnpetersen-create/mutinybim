@@ -11,7 +11,9 @@ import { roofEdgeTakeoff } from "@permitzip/bim-pack-architecture";
  * crosses the ridge. Each duct and
  * each curb comes up through its opening from below the roof with at least
  * 1 in clear, so the clash check is quiet; close an opening and it reports what stood in
- * it. The roof takes its thickness from its roof type, and the roof schedule
+ * it. A bent flashing, RF-1, runs up the south slope's west rake inside the
+ * roof's thickness: nothing of it is below the underside, so it is no clash
+ * either. The roof takes its thickness from its roof type, and the roof schedule
  * gives the type and the areas less the openings. The skylight's type states
  * an SHGC and the hatch's a U-value, so the energy model reads one as glass and
  * the other as opaque; the note gives the result for a room under the roof.
@@ -34,7 +36,7 @@ export const ROOF_OPENINGS_VIEWS = {
   body: "view-a1109-3d",
   area: "view-a1109-roof-area",
 } as const;
-export const ROOF_OPENINGS_IDS = { type: "a1109-roof-type", roof: "a1109-roof", hatch: "a1109-hatch-curb", skylight: "a1109-skylight-curb" } as const;
+export const ROOF_OPENINGS_IDS = { type: "a1109-roof-type", roof: "a1109-roof", hatch: "a1109-hatch-curb", skylight: "a1109-skylight-curb", flashing: "a1109-rake-flashing" } as const;
 export const ROOF_OPENINGS_DUCTS = { rect: "a1109-supply", round: "a1109-exhaust", chaseEast: "a1109-chase-east", chaseNorth: "a1109-chase-north" } as const;
 const GROUP = "group-a1109-roof-openings";
 const SYSTEMS = { rect: "sys-a1109-supply", round: "sys-a1109-exhaust", chaseEast: "sys-a1109-chase-east", chaseNorth: "sys-a1109-chase-north" } as const;
@@ -108,6 +110,25 @@ function curbType(typeName: string, opening: { readonly widthIn: number; readonl
   };
 }
 
+/** How far below the roof's top the rake flashing lies, under the finish, and how far in it reaches, in. */
+const FLASHING = { downIn: 1, inIn: 8, legIn: 14, gaugeMm: 1 } as const;
+/** A sheet bent over the rake: one leg up the slope in the roof's finish, one down past the roof's edge. From the eave to just short of the ridge. */
+function rakeFlashingType(): PartTypeDefinition {
+  const plumb = 1 / Math.hypot(1, RISE);
+  const run = mm(D / 2) - 100, gauge = FLASHING.gaugeMm;
+  // Drawn along the slope, u to the left of it (out past the west rake) and v square to it.
+  const piece = (profile: [number, number][]) => ({ kind: "oriented_extrusion" as const, axis: [0, plumb, RISE * plumb] as [number, number, number], z: 0, height: Math.round(run / plumb), profile, material: "architecture.charcoal_metal" });
+  return {
+    familyName: "Rake flashing", typeName: "Bent metal sheet", category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+    geometry: [
+      piece([[-FLASHING.inIn * IN, -gauge], [gauge + 1, -gauge], [gauge + 1, 0], [-FLASHING.inIn * IN, 0]]),
+      piece([[1, -FLASHING.legIn * IN], [gauge + 1, -FLASHING.legIn * IN], [gauge + 1, 0], [1, 0]]),
+    ],
+    symbol: [{ kind: "line", from: [FLASHING.inIn * IN, 0], to: [FLASHING.inIn * IN, run] }],
+    tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase" },
+  };
+}
+
 /** The roof with its five openings, and the ducts and curbs that pass through them. */
 export function showcaseRoofOpenings(): readonly Command[] {
   const { rect: supply, round, hatch, skylight } = ROOF_OPENINGS;
@@ -133,6 +154,11 @@ export function showcaseRoofOpenings(): readonly Command[] {
     riser(ROOF_OPENINGS_DUCTS.chaseNorth, { id: SYSTEMS.chaseNorth, kind: "exhaust_air", name: "A-1109 chase, north" }, { shape: "round", diameter: Math.round(12 * IN) }, ROOF_OPENINGS_CHASE.north),
     curb(ROOF_OPENINGS_IDS.hatch, "showcase:a1109-hatch-curb@1", curbType("Hatch, 36 x 30 in", hatch, 3, ROOF_OPENINGS_THERMAL.hatch), hatch, underside(hatch.y) - 1, "RH-1"),
     curb(ROOF_OPENINGS_IDS.skylight, "showcase:a1109-skylight-curb@1", curbType("Skylight, 48 x 48 in", skylight, 3.5, ROOF_OPENINGS_THERMAL.skylight), skylight, underside(skylight.y) - 1.5, "SK-1"),
+    {
+      type: "place_part", partId: ROOF_OPENINGS_IDS.flashing, typeId: "showcase:a1109-rake-flashing@1", partType: rakeFlashingType(), levelId: "ROOF",
+      position: at(0, 0), offsetMm: Math.round((10 - FLASHING.downIn) * IN), mark: "RF-1", values: {},
+    },
+    { type: "set_element_class", elementIds: [ROOF_OPENINGS_IDS.flashing], classId: "arch.roof_part" },
   ];
 }
 
@@ -220,7 +246,8 @@ export function showcaseRoofOpeningsSheet(model: ModelState, run: SeedRunner, id
         { runs: [{ text: "2. Sections: each duct and curb comes up through its opening with at least 1 in clear, so the clash check has no finding for it." }] },
         { runs: [{ text: "3. Schedule: areas less the openings. The roof's type, R-1, gives the 10 in thickness." }] },
         { runs: [{ text: energyWords(model, run) }] },
-        { runs: [{ text: "Script: building.roofOpening, building.removeOpening. Editor: Architecture, Roof opening. Examples: roof-opening, skylight-energy." }] },
+        { runs: [{ text: "5. 3D: flashing RF-1, up the west rake, stays in the roof's thickness: no clash." }] },
+        { runs: [{ text: "Script: building.roofOpening, building.removeOpening. Editor: Architecture, Roof opening. Examples: roof-opening, skylight-energy, valley-flashing." }] },
       ],
     },
   ];

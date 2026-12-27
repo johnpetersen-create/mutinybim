@@ -1114,7 +1114,7 @@ export class HostedMerges {
                   const event = pull ? changedPull(pull, { author: { id: person.id, name: person.display_name } }, preview,
                     receipt.allLanded ? "merged" : "landed", `Landed revision ${change.revision} on ${scope.targetName}.`) : undefined;
                   this.stage(this.updated({ ...r, preview, receipts: [...r.receipts, receipt], ...(event ? { pull: event } : {}) }));
-                  if (receipt.allLanded) host.registry.markMerged(session.branchModelId);
+                  if (receipt.allLanded) host.registry.markMergedWithCommit(session.branchModelId);
                 });
                 try {
                   return await parent.submit(request, {

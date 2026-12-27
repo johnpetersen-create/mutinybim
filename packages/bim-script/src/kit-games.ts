@@ -28,6 +28,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
+import { findsOfGame, gameFromFindings, type FindingGame, type FindingGameSpec, type GameCheckSpec, type GameFindStatus } from "./kit-finding-games";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
@@ -733,6 +734,19 @@ export const games = {
       reader.names(spec.parts, spec.places, game.bindings);
       return checked(caller, { ...game, bindings: { ...game.bindings, ...reader.tables } });
     });
+  },
+
+  /**
+   * Make a game from what the model's own checks find on a level: a stand by each finding a walking person can see and get to, and by a few things no finding names. Calling the right ones scores.
+   * Run it again with the same name to bring the game up to date: what has been fixed drops out, new findings come in, and the rest keep their numbers.
+   */
+  fromFindings(ctx: ScriptContext, spec: FindingGameSpec): FindingGame {
+    return gameFromFindings(ctx, spec, games.save);
+  },
+
+  /** What each number of a game made by `games.fromFindings` stands for now: its finding, or none once it is fixed. Pass the `check` the game was made with, if it had one. */
+  finds(ctx: ScriptContext, view: string, check?: GameCheckSpec): readonly GameFindStatus[] {
+    return findsOfGame(ctx, view, check);
   },
 
   /** The games saved in the model. */

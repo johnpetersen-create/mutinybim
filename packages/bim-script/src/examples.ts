@@ -322,6 +322,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "railing-pieces", title: "A railing of many pieces keeps each piece's shape",
     builds: "Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.",
     topics: ["railing", "stair railing", "handrail", "guardrail", "balustrade", "baluster", "post", "rail", "sloped rail", "raked", "pieces", "several solids", "many solids", "oriented_extrusion", "parts.pieceAlong", "pushed along", "part type", "equipment.place", "clash", "checks.clashes", "bounding box", "IfcRailing", "IFC railing"] },
+  { name: "room-area-totals", title: "Room area totals", builds: "Schedules two 20 square metre rooms and reads their combined area using string columns.",
+    topics: ["schedule", "area", "totals", "room", "quantity"] },
   { name: "effective-device-load", title: "Effective device load", fixture: "showcase",
     builds: "Report R-01 on Showcase E-001 beside the connected load its circuit counts, including any connection type override.",
     topics: ["device load", "circuit load", "connection type", "receptacle"] },
@@ -455,6 +457,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "walk-game", title: "A game to play in the building", builds: "A small kitchen and dining room with a dinner service to play in it: a chef roasts and plates a turkey, a server takes it to the table, and both race a clock. Also plays it through with NPCs and reports how far each one walked.", topics: ["game", "play", "npc", "role", "score", "timer", "kitchen", "restaurant", "chef", "server", "training", "simulation", "walk", "soft opening"] },
   { name: "haunted-gym", title: "Haunted gym: chasers, hiding places and a floor that gives way", builds: "An old trampoline hall and a spooky game in it: find a key, get the power back on and get out before the mascots tag you. The chasers see you, chase you and lose you; two trampolines creak and let go; wardrobes hide you; a music box makes them stop. Never gory, with a gentle setting. Name another gym's parts and places to play it there, and other avatars to change who chases you. Plays itself through to prove it can be won.", topics: ["game", "haunted", "spooky", "scary", "horror", "jump scare", "chase", "hide", "npc", "monster", "mascot", "ghost", "trampoline", "gym", "falling", "key", "locked door", "lights", "dark", "flashlight", "escape", "walk", "avatar"] },
   { name: "hide-and-seek", title: "Hide and seek", builds: "A small garden of hedges and a seeker that counts to ten, walks round and runs after whoever it sees. Get back to the tree unseen to win. Made of the same words as the haunted gym, with nothing scary in it.", topics: ["game", "hide and seek", "tag", "chase", "npc", "guard", "patrol", "sight", "line of sight", "garden", "hedge", "maze", "walk", "play"] },
+  { name: "find-the-mistakes", title: "Find the mistakes: a game from the model's own findings", builds: "Stands beside things the clash and clearance check finds, and beside a few it doesn't. Walk round, call the ones that are wrong, and a right call says what the matter is. Name a level to play it in your own building, or start with a small plant room full of mistakes. Run it again when the design has changed: what was fixed drops out and new findings come in.", topics: ["game", "clash", "clearance", "coordination", "findings", "mistakes", "design review", "walk", "training", "qc", "hunt", "play"] },
+  { name: "find-the-mistakes-questions", title: "Ask about what people found on a walk", builds: "Takes the numbers called in Find the mistakes and asks one question for each, pinned to the elements. It asks nothing twice, and says which have been fixed since.", topics: ["game", "question", "rfi", "findings", "clash", "coordination", "walk", "field walk", "punch list"] },
   { name: "wired-room", title: "A room that works as it is wired", builds: "A panel with a circuit for two switched lights and one for a power door. In a walk the switch works the lights and the door needs its circuit, and effects reports the same without a viewer.", topics: ["effects", "power", "breaker", "circuit", "switch", "switch leg", "lights", "power door", "walk", "interactive parts"] },
   { name: "saved-straight-slider", title: "Saved straight slider and travel",
     builds: "A synthetic shuttle saves its named Rail and Shoe alignment, Home and Transfer poses, and checks a post that blocks only mid-travel.",
@@ -612,6 +616,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["documents.siteSummarySheet", "site summary", "go no-go", "zoning fit", "site yield", "pro forma", "embodied carbon", "print proof", "G-011"],
   },
   {
+    name: "view-default-crops",
+    title: "A plan and a section framed to what they draw",
+    builds: "A plan of an empty Level 6 fits the grid lines and columns passing through it. The section reaches the roof of the six-storey frame. After adding a penthouse, the script fits the section again with documents.setCrop(ctx, view, { fit: true }).",
+    topics: ["crop", "default crop", "fit crop to content", "blank plan", "grid lines cut off", "tall building section", "section cut off at the top", "building section", "column plan", "setCrop"],
+  },
+  {
     name: "print-proof",
     title: "Proof a printed sheet against the model",
     builds: "Print Proof locates two overlapping room labels and a sheet note printed across the left border (note_overhang).",
@@ -683,6 +693,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Undo a local trial and place a custom wall device",
     builds: "Mount a synthetic pull station with an inline definition on a new wall. Discard a trial placement before preview and put the box back face at the insertion origin.",
     topics: ["local trial", "discard trial", "local history", "wall face", "inline definition", "pull station", "equipment.place"],
+  },
+  {
+    name: "one-short-elbow",
+    title: "Point elbows",
+    builds: "Report both elbows on a 400 mm duct where only the 300 mm drop needs a compact elbow.",
+    topics: ["point fitting", "short elbow", "diffuser drop", "per point elbow"],
   },
   {
     name: "reviewed-title-block",
@@ -2066,6 +2082,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pedestal", "pier", "foundation pedestal", "concrete pier", "footing", "foundation", "round pier", "structure", "concrete volume"],
   },
   {
+    name: "perpendicular-tag",
+    title: "Snap a straight tag leader perpendicular to a cabinet face",
+    builds: "Move a cabinet tag onto the normal through the middle of its right face, removing a 6 mm offset without drawing a guide.",
+    topics: ["perpendicular tag", "straight leader", "equipment tag", "face normal", "documents.moveTag"],
+  },
+  {
     name: "structural-tag-styles",
     title: "Structural tag styles: beam section and camber",
     builds: "Draws two steel beams, one with a 3/4 in. camber, starts a tag style from the structural preset \"Beam size and camber\", and tags both beams with it. The cambered beam reads W14X22 C=3/4\"; the other reads W16X26, with no gap or dash where the camber would be. Only these two tags take the style.",
@@ -2546,6 +2568,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",
     topics: ["roof opening", "roof holes", "roof penetration", "duct through roof", "pipe through roof", "curb through roof", "skylight", "roof hatch", "gable roof", "sloped roof", "cut roof", "roof type", "assembly", "courtyard", "retype a roof", "architecture", "building.roofOpening", "building.removeOpening", "building.roofType", "building.setType", "close opening", "L-shaped opening"],
+  },
+  {
+    name: "valley-flashing",
+    title: "Valley flashing in a roof's thickness",
+    builds: "Two sloped roofs that meet in a valley, a bent flashing that runs up it inside their thickness, and a square tube whose low end comes out of their underside. The clash check clears the flashing and reports the tube with both roofs.",
+    topics: ["valley flashing", "roof flashing", "flashing clash", "roof finish", "rake flashing", "ridge cap", "drip edge", "sloped part", "part along a slope", "through the roof", "cut a roof opening", "arch.roof_part", "roof trim", "checks.clashes", "parts.pieceAlong"],
   },
   {
     name: "skylight-energy",

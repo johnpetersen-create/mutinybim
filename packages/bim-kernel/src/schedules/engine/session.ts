@@ -193,6 +193,12 @@ function formulaTypeOf(t: FieldType): FormulaType | undefined {
   return { type: "text" };
 }
 
+/** Default offered by the schedule builder, scripts and the row engine.
+ * A field can veto a total even when its quantity kind normally adds. */
+export function scheduleAggregation(valueType: string, kind?: Kind, fieldRule?: AggregationRule): AggregationRule {
+  return valueType === "quantity" && kind ? fieldRule ?? KINDS[kind].aggregation.default : "none";
+}
+
 function storageOf(t: FieldType): StorageType {
   return t.valueType === "quantity" ? "quantity" : t.valueType === "boolean" ? "boolean" : "text";
 }
@@ -407,7 +413,7 @@ class Planner {
       this.problem("total_refused", `"${col.heading ?? col.id}" values aren't added together, so it can't have a total.`, col.id);
       return null;
     }
-    const rule = fieldRule ?? KINDS[kind].aggregation.default;
+    const rule = scheduleAggregation(storage, kind, fieldRule);
     if (rule === "none") {
       this.problem("total_refused", `${KINDS[kind].label} values don't add up, so "${col.heading ?? col.id}" can't have a total.`, col.id);
       return null;

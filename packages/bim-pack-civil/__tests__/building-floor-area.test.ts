@@ -195,4 +195,18 @@ describe("the building area of a site plan", () => {
     expect(areas(build(FLOOR, PAD, slab("wing", [12000, 0], [15000, 5000]))).floor).toBe(66);
     expect(areas(build(slab("raised", [0, 0], [10000, 5000], { offsetMm: 1300 }))).floor).toBe(50);
   });
+
+  it("sorts a model's slabs once for every sheet and vehicle path that asks, and again after an edit", () => {
+    const m = build(FLOOR, DECK, PAD, ...SHELL);
+    const sort = (model: ModelState) => withPackSet(SET, () => buildingSlabs(model));
+    const first = sort(m);
+    expect(first.floors.map((s) => s.id)).toEqual(["floor"]);
+    expect(first.pads.map((s) => s.id)).toEqual(["pad"]);
+    expect(sort(m)).toBe(first); // each slab traces the walls around it, so a second sort is the cost
+
+    const edited = withPackSet(SET, () => withUpgradePolicy(() => true, () => executeCommand(m, slab("wing", [12000, 0], [15000, 5000]))));
+    if (!edited.ok) throw new Error(edited.error.message);
+    expect(sort(edited.model).floors.map((s) => s.id)).toEqual(["floor", "wing"]);
+    expect(sort(m)).toBe(first);
+  });
 });

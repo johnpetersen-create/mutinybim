@@ -1,7 +1,7 @@
 import { keepDrawnFaces } from "./section-covered";
 import { placedTagFilter } from "../annotation/keynotes";
 import { annotationWindow, inAnnotationWindow, type AnnotationWindow } from "./annotation-window";
-import { ceilingInSection, slabSectionCuts } from "./section-cuts";
+import { ceilingInSection, sectionFrame, slabSectionCuts } from "./section-cuts";
 import { organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planHeightRangeExcludes, planCutLeavesOut, planCutHeightMm, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 export { leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 import { elevationText, lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
@@ -19,7 +19,7 @@ import { drawTitleBlock } from "./title-block";
 import { columnSectionHolePlan, columnSectionPlan } from "../elements/member-section";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
-import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } from "../commands/views";
+import { documentIndex, viewContentItems, viewportAnchorSize } from "../commands/views";
 import { TEXT_WIDTH_PER_CHAR, effectiveCrop, rectCenter, viewWindow, windowPaperSize, type Rect } from "../crop";
 import {
   DEFAULT_RCP_CUT_HEIGHT_MM,
@@ -49,7 +49,7 @@ import { evaluateChart } from "../charts/evaluate";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { figureFrame, figurePrimitives, type SheetImage } from "../annotation/figures";
 import { layoutMarkupLabels, markupBounds, markupToPrimitives, type MarkupLabel } from "../annotation/markups";
-import { partitionMembers } from "../partition";
+import { DOCUMENT_ZONE, partitionMembers } from "../partition";
 import { resolveTextStyle, type DisplayResolver } from "../organization/model";
 import type { PhaseStanding } from "../organization/standing";
 import { clipSegment } from "../reference";
@@ -58,14 +58,12 @@ import { elementsOfKind } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { facesInSight, paintOrder } from "./paint-order";
 import { joinConvexPieces } from "../placement/join-pieces";
-import { FaceIndex, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
+import { FaceIndex, isoProjector, planProjector, projectSolid, projectSolidFaces, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
 import { isProjectAssetRecord, resolveElementFaceMaterials, resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
-import { activeClassRegistry } from "../registry";
-import { classSectionGraphicsFace } from "../registry/class-plan-graphics-point";
 import { isKernelElementKind } from "../registry/element-kinds";
-import type { PlanGraphic, PlanGraphicsContext, SectionGraphic, SectionGraphicsContext } from "../registry/kind-row-faces";
+import type { PlanGraphic, PlanGraphicsContext, SectionGraphic } from "../registry/kind-row-faces";
 import {
   drawReferenceLayers,
   feetInches,
@@ -143,7 +141,6 @@ import type { PartInstance } from "../types";
 import type { Ceiling } from "../ceilings/types";
 import { ceilingForm, ceilingGrid, ceilingHeightText, ceilingSlope, isOpenToStructure, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
 import { openingDirection, openingSillMm } from "../hosting/rows";
-import { seenCut } from "../section-cut";
 
 /**
  * Drawing views and sheets from the model's view, sheet, viewport and drawing
@@ -2621,19 +2618,8 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 function drawSection(model: ModelState, view: ViewElement, p: Painter, display: Display): void {
   const stored = view.props?.section;
   if (!stored) return;
-  const cut = seenCut(stored);
-  const projector = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
+  const { cut, axis, reach, projector, overlay, context, graphics, cutLen } = sectionFrame(stored, REJECT_MARGIN_MM, model, p.scale, display.detail);
   const floor = viewFloor(model, view);
-  const axis = unit(sub(cut.end, cut.start));
-  const look = scale(perp(axis), cut.direction);
-  const strip = [cut.start, cut.end, add(cut.end, scale(look, cut.depthMm)), add(cut.start, scale(look, cut.depthMm))];
-  const reach = withRejectMargin({
-    minX: Math.min(...strip.map((q) => q.x)),
-    minY: Math.min(...strip.map((q) => q.y)),
-    maxX: Math.max(...strip.map((q) => q.x)),
-    maxY: Math.max(...strip.map((q) => q.y)),
-  });
-  const cutLen = length(sub(cut.end, cut.start));
 
   const shownAs = organizationDisplay(model, view);
   const levelHeads = drawLevelLines(model, view, p, floor);
@@ -2700,10 +2686,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
       }
       continue;
     }
-    const secCtx = (): SectionGraphicsContext => ({
-      elements: model.elements, scale: p.scale, detail: display.detail, floorMm: ownFloor(model, el, floor), cutStart: cut.start, axis, look, depthMm: cut.depthMm, unitSystem: unitSystemOf(model),
-    });
-    const added = classSectionGraphicsFace(el, model.elements, activeClassRegistry())?.(el, secCtx());
+    const added = overlay(el)?.(el, context(ownFloor(model, el, floor)));
     if (added?.length) {
       customSections.push({ el, items: added, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
       display.note(el);
@@ -2716,17 +2699,14 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
       }
     }
     if (!reachesPlanBox(model, el, reach)) continue;
-    // Pack-extensible section/elevation graphics face (`KindRow.sectionGraphics`) — e.g. stepped-flight profiles, custom structural/MEP elevation details.
-    const row = kindRowOf(el.kind);
-    if (row?.sectionGraphics) {
-      const items = row.sectionGraphics(el, secCtx());
-      if (items !== null) {
-        customSections.push({ el, items, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
-        display.note(el);
-        continue;
-      }
+    const floorMm = ownFloor(model, el, floor);
+    const items = graphics(el, floorMm);
+    if (items) {
+      customSections.push({ el, items, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
+      display.note(el);
+      continue;
     }
-    const solid = elementSolid(model, el, ownFloor(model, el, floor), "display", standing, detailFor(model, view, el, display));
+    const solid = elementSolid(model, el, floorMm, "display", standing, detailFor(model, view, el, display));
     if (!solid) continue;
     const cutBody = projectSolid(solid, projector);
     // A body divided round its openings is cut as its pieces, joined where they meet, and seen beyond the cut as whole plates.

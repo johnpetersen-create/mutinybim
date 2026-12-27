@@ -47,8 +47,8 @@ export interface ExportScriptRequestsOptions {
   readonly pdfPrinter?: PdfPrinter;
   /** Aborts when nobody waits for the files any more. A host leaves it out once a person approved the export. */
   readonly signal?: AbortSignal;
-  /** Project metadata passed to `EXPORT_TARGET_POINT` writers. */
-  readonly project?: { readonly id: string; readonly name: string; readonly number?: string };
+  /** Project metadata passed to `EXPORT_TARGET_POINT` writers. Omit the name when only an ID is known. */
+  readonly project?: { readonly id: string; readonly name?: string; readonly number?: string };
   /** ISO 8601 timestamp passed to deterministic export writers (defaults to current time). */
   readonly timeStamp?: string;
   /** Threads and time limit for render requests (`rendering.renderStill` / `renderFlythrough`). */
@@ -214,7 +214,7 @@ export async function exportScriptRequests(
   if (issue) throw new Error(issue + " Nothing was written.");
   preflightRenders(requests);
   const timeStamp = opts.timeStamp ?? new Date().toISOString();
-  const project = opts.project ?? { id: model.modelId || "model", name: model.modelId || "Building Model" };
+  const project = opts.project ?? { id: model.modelId || "model" };
   const out: ScriptExportedFile[] = [];
   // Exported files leave the model's audience: export the outside-reader projection (no private notes).
   const shared = projectModelForAudience(model);
@@ -223,7 +223,8 @@ export async function exportScriptRequests(
   let rendered = 0;
   const inputOf = (req: ScriptExportRequest): ExportTargetInput => ({
     model: shared,
-    project,
+    // Interchange writers use the model ID as a default name. Never print that fallback on a sheet.
+    project: { ...project, name: opts.project?.name ?? (isPdfRequest(req) ? "" : model.modelId || "Building Model") },
     timeStamp,
     scope: toKernelScope(req.scope),
     ...(req.fileName !== undefined ? { fileName: req.fileName } : {}),

@@ -3970,7 +3970,7 @@ export class ModelViewer3D {
 
   /** A view's own exposure counts where the picture is meant to look real. A plain 3D view keeps its even light. */
   private ownExposure(): number {
-    return this.gameWalkOn || this.visualStyle === "realistic" ? this.litBy().exposureOffset : 0;
+    return this.walkOn || this.gameWalkOn || this.visualStyle === "realistic" ? this.litBy().exposureOffset : 0;
   }
 
   /** After a change of what `ownExposure` goes by. */
@@ -4175,6 +4175,7 @@ export class ModelViewer3D {
   private finishWalk(): void {
     if (!this.walkOn) return;
     this.walkOn = false;
+    this.syncExposure();
     this.releaseWalkMode = null;
     this.controls.walking = false;
     this.walk.releaseAll();
@@ -4197,6 +4198,7 @@ export class ModelViewer3D {
       if (this.projection !== "perspective") return;
       this.releaseWalkMode = this.claimCameraMode("walk", () => this.finishWalk());
       this.walkOn = true;
+      this.syncExposure();
       this.controls.walking = true;
       for (const listener of this.walkListeners) listener(true);
       return;

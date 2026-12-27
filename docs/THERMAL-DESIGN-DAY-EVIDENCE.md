@@ -132,6 +132,10 @@ thermal.runEnergyPlus(ctx, { hvacMode: "auto", stagedUnits: ["RTU-1"], writeback
   off times. Free cooling comes before compressors. A humid room gets
   subcooling on a cooling call and hot gas reheat without one. Outdoor air stays
   at its stated minimum.
+- Give the subcooling table for the stages the unit dries with. When it starts at
+  stage 2, a cooling call in a humid room runs both compressors at stage 2
+  airflow, and stays in subcooling however warm the room is. When stage 1 has
+  one too, stage 1 dries, and a call for stage 2 cooling ends the drying.
 - Everything comes from `thermal.unitOperatingModel`, and capacity from the
   unit's published tables. A missing differential, minimum time, stage delay,
   humidity setpoint or release, or economizer limit stops the run, and the

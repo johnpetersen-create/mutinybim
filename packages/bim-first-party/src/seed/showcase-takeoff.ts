@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { PONDING_GROUP } from "./showcase-ponding";
+import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
 import { WALL_FRAMING_GROUP } from "./showcase-wall-framing";
 import { WOOD_DESIGN_GROUP } from "./showcase-wood-design";
@@ -29,6 +30,7 @@ import { YARD_GROUP } from "./showcase-yard";
 import { DIGGER_GROUP } from "./showcase-digger";
 import { EXCLUDE_PLAYABLE_PARTS } from "./showcase-playable-parts";
 import { EXCLUDE_CHASE_GAME } from "./showcase-chase-game";
+import { EXCLUDE_FINDING_GAME } from "./showcase-finding-game";
 import { EXCLUDE_WALK_GAME } from "./showcase-walk-game";
 import { POWERED_ROOM_GROUP } from "./showcase-powered-room";
 import { PLUG_CHECK_GROUP } from "./showcase-plug-check";
@@ -72,6 +74,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
   value: [
     WALL_DEVICE_TRIAL_GROUP,
     PONDING_GROUP,
+    DEFAULT_CROP_GROUP,
     FURNITURE_PLANS_GROUP,
     CEILING_PLAN_HEADERS_GROUP,
     CEILING_CLEARANCE_GROUP,
@@ -97,6 +100,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     EXCLUDE_AVATARS.value,
     EXCLUDE_WALK_GAME.value,
     EXCLUDE_CHASE_GAME.value,
+    EXCLUDE_FINDING_GAME.value,
     EXCLUDE_DRIVABLE_PARTS.value,
     BIG_MOVERS_GROUP,
     MOVES_GROUP,

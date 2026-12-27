@@ -3120,10 +3120,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         if (!refusal) openItem({ kind: 'view', id })
         return refusal
       }
-      // A level that already has a plan: the same crop, so a ceiling plan lines up with its floor plan on sheets.
-      // Otherwise the new work and a few metres around it, so the view fits a sheet at its scale.
+      // Let create_view match an existing plan or fit the new plan to its visible floor.
+      // Only the viewer knows the extent of linked models.
       const shown = currentModel()
-      const crop = viewType === 'detail' ? undefined : ((shown ? matchingPlanCrop(shown, viewType, input.level) : null) ?? (await viewer?.workRectMm(3)) ?? undefined)
+      const linkedPlan = currentReferences.length > 0 && (viewType === 'floor_plan' || viewType === 'ceiling_plan')
+      const crop = linkedPlan ? ((shown ? matchingPlanCrop(shown, viewType, input.level) : null) ?? (await viewer?.workRectMm(3)) ?? undefined) : undefined
       const levelElevationMm = input.level ? await elevationOf(input.level) : undefined
       const id = newId('view')
       const refusal = submitWithUndo(
@@ -3151,7 +3152,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       openItem({ kind: 'view', id }, display)
       return null
     },
-    [elevationOf, submitWithUndo, openItem, projection, currentModel, viewDisplayPrefs],
+    [elevationOf, submitWithUndo, openItem, projection, currentModel, currentReferences.length, viewDisplayPrefs],
   )
 
   const createSection = useCallback(
@@ -3169,7 +3170,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           props: {
             section: cut,
             scale: props.scale ?? 48,
-            ...(props.level ? { level: props.level } : {}),
+            // The plan supplies a height datum. Its level filter would hide every other storey.
             ...(props.levelElevationMm !== undefined ? { levelElevationMm: props.levelElevationMm } : levelElevations[props.level ?? ''] !== undefined ? { levelElevationMm: levelElevations[props.level ?? ''] } : {}),
           },
         },

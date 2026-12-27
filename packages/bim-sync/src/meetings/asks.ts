@@ -105,7 +105,7 @@ export class AskBook {
   }
 
   /** An assistant asks what its person wants, or says how it is going. `run` stays the same over its connections. */
-  handle(connectionId: string, run: string, hearer: string | null, msg: AskClientMessage, send: (message: AskServerMessage) => void): void {
+  handle(connectionId: string, run: string, hearer: string | null, msg: AskClientMessage, send: (message: AskServerMessage) => void, editor?: Actor): void {
     this.forgetOld();
     const { requestId } = msg;
     if (msg.type === "ask_approval") {
@@ -117,7 +117,9 @@ export class AskBook {
       return send({ type: "ask_reported", requestId, open: ask !== undefined });
     }
     if (msg.type === "ask_report") {
-      const ask = this.asksOf(hearer).find((a) => (msg.id === undefined ? this.brought(a, run, msg.result) : a.id === msg.id));
+      const ask = this.asksOf(hearer).find((a) => msg.id === undefined
+        ? this.brought(a, run, msg.result)
+        : a.id === msg.id && (a.taker === undefined || a.taker === run));
       if (ask) {
         ask.state = msg.state;
         ask.taker = run;
@@ -129,6 +131,7 @@ export class AskBook {
         delete ask.proposal;
         ask.drawnFor.clear();
         this.show();
+        if (editor && msg.id && msg.command && msg.state === "ready") this.propose(ask.id, msg.command, editor);
       }
       return send({ type: "ask_reported", requestId, open: ask !== undefined });
     }
@@ -211,6 +214,10 @@ export class AskBook {
   show(): void {
     this.forgetOld();
     const people = [...this.port.people()].filter((p) => !p.guest);
+    // When the asker leaves, everyone drops the drawing along with the request.
+    for (const [actorId, ask] of this.open) {
+      if (ask.drawnFor.size && !people.some((p) => p.actorId === actorId)) ask.drawnFor.clear();
+    }
     const asks = people.flatMap((p) => {
       const ask = this.open.get(p.actorId);
       return ask ? [{ ask, from: p.id, actorId: p.actorId }] : [];
@@ -225,9 +232,21 @@ export class AskBook {
       for (const { id } of people) {
         if (ask.drawnFor.has(id)) continue;
         ask.drawnFor.add(id);
-        this.port.send(id, { kind: "ask_change", id: ask.id, ...drawnOf(changeset && this.port.asSeenBy(id, changeset)) });
+        this.sendChange(id, ask.id, changeset);
       }
     }
+  }
+
+  /** This connection changed which part of the building it sees. Only refresh drawings it already received. */
+  refreshDrawings(id: string): void {
+    for (const ask of this.open.values()) {
+      const changeset = ask.proposal?.changeset;
+      if (changeset && ask.drawnFor.has(id)) this.sendChange(id, ask.id, changeset);
+    }
+  }
+
+  private sendChange(id: string, request: string, changeset: Changeset | null): void {
+    this.port.send(id, { kind: "ask_change", id: request, ...drawnOf(changeset && this.port.asSeenBy(id, changeset)) });
   }
 
   /** What an assistant hasn't brought a change for yet, handed out once more. */

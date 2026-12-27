@@ -212,6 +212,12 @@ interface Plan {
   readonly limits: readonly string[];
 }
 
+/** The lowest stage with a subcooling table, or 0 when it has none. */
+function subcoolingStage(grids: Plan["grids"]): number {
+  const stages = grids.filter((g) => g.mode === "subcooling").map((g) => g.stage);
+  return stages.length > 0 ? Math.min(...stages) : 0;
+}
+
 function planUnit(doc: Doc, input: StagedUnitExportInput, equipment: HvacTopologyEquipmentSummary, loop: HvacTopologyAirLoopSummary): Plan | readonly string[] {
   const { elements } = input.model;
   const part = elements[equipment.equipmentId];
@@ -341,6 +347,8 @@ function planUnit(doc: Doc, input: StagedUnitExportInput, equipment: HvacTopolog
     if (!has("hot_gas_reheat")) limits.push("It has no hot gas reheat table, so a humid room with no cooling call isn't dried.");
     else if (coolingModes.length > 1) limits.push(`With no cooling call it dries in hot gas reheat at the highest stage with a table for it, stage ${Math.max(...grids.filter((g) => g.mode === "hot_gas_reheat").map((g) => g.stage))}. Its sequence doesn't say which stage.`);
     if (!has("subcooling")) limits.push("It has no subcooling table, so a cooling call is met in normal cooling however humid the room is.");
+    const subcools = subcoolingStage(grids);
+    if (subcools > 1) limits.push(`Its subcooling table starts at stage ${subcools}, so a cooling call in a humid room runs that stage at its airflow, and stays in subcooling however warm the room is.`);
   }
   if (coolingModes.length > 1) limits.push("A stage above the first stops, after its minimum run time, once the room is back within that stage's differential of setpoint. The control settings give it no release of its own.");
   if (economizer) limits.push("Free cooling opens the outdoor air damper fully, only while outdoor air is cooler than the return. Nothing holds the supply air above a low limit: read the coldest supply air.");
@@ -592,15 +600,19 @@ function writeUnit(doc: Doc, input: StagedUnitExportInput, plan: Plan, index: nu
   if (plan.humidity) {
     const humid = sensor("Humidity", zone, "Zone Air Relative Humidity");
     const reheats = plan.grids.filter((g) => g.mode === "hot_gas_reheat").map((g) => g.stage);
-    // Released on a heating call, in stage 2 cooling and in free cooling, as well as at its release humidity.
-    const allowed = [`${occupied} == 1`, `${heat} == 0`, `${want} < 2`, `${open} == 0`];
-    if (stageCount > 1) allowed.push(any(`${stages[1]?.on} == 0`, `${mode} > 0`));
+    // A unit that publishes subcooling only above stage 1 dries with every stage up to it, whichever stage the temperature calls for.
+    const subcools = subcoolingStage(plan.grids);
+    const together = subcools > 1;
+    // Released on a heating call and in free cooling, and in stage 2 cooling unless the stages dry together, as well as at its release humidity.
+    const allowed = [`${occupied} == 1`, `${heat} == 0`, `${open} == 0`, ...(together ? [] : [`${want} < 2`])];
+    if (stageCount > 1 && !together) allowed.push(any(`${stages[1]?.on} == 0`, `${mode} > 0`));
     if (reheats.length === 0) allowed.push(`${cool} == 1`);
     if (!plan.grids.some((g) => g.mode === "subcooling")) allowed.push(`${cool} == 0`);
     const limit = local("DryAt");
     lines.push(`SET ${limit} = ${plan.humidity.on}`, ...when(`${dry} == 1`, `SET ${limit} = ${plan.humidity.off} + 0.000001`));
     lines.push(`IF ${all(`${humid} >= ${limit}`, ...allowed)}`, `SET ${dry} = 1`, "ELSE", `SET ${dry} = 0`, "ENDIF");
     if (reheats.length > 0) lines.push(...when(all(`${dry} == 1`, `${cool} == 0`), `SET ${want} = ${Math.max(...reheats)}`));
+    if (together) lines.push(...when(all(`${dry} == 1`, `${cool} == 1`, `${want} < ${subcools}`), `SET ${want} = ${subcools}`));
   }
 
   // Compressors: stop from the top down, start from the bottom up, each no sooner than its own minimum time allows.

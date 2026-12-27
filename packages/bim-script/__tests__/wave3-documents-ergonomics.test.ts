@@ -21,7 +21,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { layoutWaterRiser } from "../../bim-pack-plumbing/src/diagrams/water-riser-layout";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { defineScript, documents, routes, runScript, sliceModel, units } from "../src";
+import { building, defineScript, documents, routes, runScript, sliceModel, units } from "../src";
 
 function baseModel(): ModelState {
   return {
@@ -68,6 +68,24 @@ async function execReport<T>(model: ModelState, body: (ctx: Parameters<Parameter
 }
 
 describe("Wave 3 documents ergonomics: sheets, tagStyles, live diagram hints, and schedule units/fields", () => {
+  it("inherits area totals in shorthand and field discovery but respects a column opt-out", async () => {
+    const result = await execReport(baseModel(), ctx => {
+      for (const x of [0, 6000]) {
+        const point = (dx: number, y: number) => ({ x: units.mm(x + dx), y: units.mm(y) });
+        building.room(ctx, { level: "L1", name: "Office", number: String(x + 1),
+          outline: [point(0, 0), point(5000, 0), point(5000, 4000), point(0, 4000)] });
+      }
+      const fields = documents.scheduleFields(ctx, "arch.room")[0]!.fields;
+      const base = { classes: ["arch.room"], totals: true };
+      const sum = documents.schedule(ctx, { ...base, name: "Areas", columns: ["name", "area"] });
+      const none = documents.schedule(ctx, { ...base, name: "No total", columns: ["name", { id: "area", kind: "field", path: "area", total: false }] });
+      return { areaRule: fields.find(f => f.path === "area")?.totals ?? null,
+        nameRule: fields.find(f => f.path === "name")?.totals ?? null,
+        totals: documents.scheduleRows(ctx, sum).totals, omitted: documents.scheduleRows(ctx, none).totals };
+    });
+    expect(result).toEqual({ areaRule: "sum", nameRule: null, totals: { area: 40 }, omitted: {} });
+  });
+
   it("inspectSheet and sheets normalize sheet.props and viewportCount", async () => {
     const res = await execReport(baseModel(), (ctx) => {
       const plan = documents.planView(ctx, { name: "L1 Plan", level: "Level 1", scale: 48 });

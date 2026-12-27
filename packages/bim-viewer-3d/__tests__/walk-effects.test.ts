@@ -13,6 +13,7 @@ import { Building, loadType } from "../../bim-kernel/__tests__/fixtures/electric
 import { SceneLightingController, type SceneLightEmitter } from "../src/scene-lighting";
 import { WalkEffects } from "../src/walk-effects";
 import { FLICKER_GROUPS } from "../src/walk-light";
+import { WalkLighting } from "../src/walk-lighting";
 import { WalkUse, walkTargets, type WalkTarget } from "../src/walk-use";
 import type { Solid } from "../src/native-geometry";
 
@@ -302,6 +303,41 @@ describe("lights that follow", () => {
   const emitter = (id: string, x: number, more: Partial<SceneLightEmitter> = {}): SceneLightEmitter => ({
     id, elementId: id, positionMm: [x, 0, 2700], direction: [0, 0, -1], intensityCandela: 1200, lumens: 4000, colorHex: 0xffffff, beamAngleDeg: 100, rangeMm: 6000, apertureMm: [600, 1200],
     mountKind: "ceiling", penumbra: 0.5, emitterRole: "standard", activeInNormal: true, ...more,
+  });
+
+  it.each([false, true])("keeps a queued switch off screen through an emitter rebuild (steady %s)", (steady) => {
+    const scene = new THREE.Scene();
+    const root = new THREE.Group();
+    const lights = new SceneLightingController({ toneMappingExposure: 1 } as unknown as THREE.WebGLRenderer, scene, new THREE.HemisphereLight(), new THREE.DirectionalLight(), new THREE.DirectionalLight(), root, null, new THREE.Color());
+    const rebuild = () => lights.setEmitters([emitter("plain", 0)], true, "standard");
+    const lit = () => {
+      let shining = false;
+      root.traverse((o) => { if (o instanceof THREE.SpotLight && o.intensity > 0) shining = true; });
+      return shining;
+    };
+    let on = false;
+    const walk = new WalkLighting(scene, {
+      mood: () => ({ flicker: 0, flashlight: null }),
+      relight: () => {},
+      lamps: (levels) => lights.setLampLevels(levels),
+      switched: (ids) => lights.setEmitterStates(() => on ? "on" : "off", ids, true, "standard"),
+    });
+    rebuild();
+    expect(lit()).toBe(true);
+    walk.setSteady(steady);
+    walk.start();
+    const ids = new Set(["plain"]);
+    walk.switch(ids);
+    walk.step(0.01);
+    expect(lit()).toBe(false);
+    on = true;
+    walk.switch(ids);
+    walk.step(steady ? 0.9 : 0.1);
+    rebuild();
+    expect(lit()).toBe(false);
+    walk.step(0.11);
+    expect(lit()).toBe(true);
+    walk.dispose();
   });
 
   it("goes dark without changing how many lights there are, and a battery takes over when power is lost", () => {

@@ -3,7 +3,7 @@
  *
  * Room names on the Showcase plans stay readable: no fixture symbol or duct prints over them.
  */
-import { buildSheetSceneFor, sheetProof, buildViewScene, executeCommand, withUpgradePolicy, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, sheetProof, buildViewScene, executeCommand, withUpgradePolicy, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, visiblePlanParts, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { showcaseCooling } from "./fixtures/showcase-cooling";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 
@@ -76,7 +76,6 @@ describe("room names on the Showcase plans", () => {
       return shown?.kind === "view" && shown.viewType === "floor_plan" ? [e.viewId] : [];
     });
     expect(plans.length).toBeGreaterThan(0);
-    const marks = new Set(Object.values(model.elements).flatMap((e) => (e.kind === "part" && e.mark ? [e.mark] : [])));
     const grids = new Set(Object.values(model.elements).flatMap((e) => e.kind === "grid" ? [e.label] : []));
     const words = new Set(spaces.flatMap((s) => [s.name.trim().toUpperCase(), String(s.number)]));
     const box = (p: Of<"text">) => {
@@ -86,6 +85,8 @@ describe("room names on the Showcase plans", () => {
     };
     const clashes = [...new Set(plans)].flatMap((id) => {
       const texts = buildViewScene(model, id).scene.primitives.filter((p): p is Of<"text"> => p.kind === "text" && !p.rotate);
+      // Only this plan's own parts: a sample elsewhere marked "2" doesn't make a section's number 2 a part mark.
+      const marks = new Set([...visiblePlanParts(model, view(id)).values()].flatMap((part) => (part.mark ? [part.mark] : [])));
       const printedMarks = texts.filter((t) => marks.has(t.text));
       expect(printedMarks.length).toBeGreaterThan(0);
       return printedMarks.flatMap((m) => {

@@ -76,7 +76,7 @@ export function showcaseStagedUnitSheet(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "HOW IT IS SIMULATED", bold: true }] },
         { runs: [{ text: `EnergyPlus ${RECORDED_STAGED_UNIT.engineVersion} design days in one-minute steps. A stage is on or off, at its own airflow and at the capacity of the unit's published table (M-308). Times and differentials are from its sequence of operation (BA-201).` }] },
-        { runs: [{ text: "Free cooling comes first. A cooling call in a humid room runs subcooling. With no cooling call, hot gas reheat dries the room." }] },
+        { runs: [{ text: "Free cooling comes first. A cooling call in a humid room runs subcooling. The unit's subcooling table is for stage 2, so both compressors run for it, at stage 2 airflow, even when stage 1 could cool the room. With no cooling call, hot gas reheat dries the room." }] },
         { runs: [{ text: `Furniture and finishes store heat and moisture. The room holds ${held.heat.multiple} times the heat of its air and ${held.moisture.multiple} times the moisture, ${held.heat.source === "stated" ? held.heat.from : "the least published for furnished rooms (LBNL 2017; EPA 2001 in NREL/TP-5500-57441)"}. Compressor starts depend on it. Set your own with roomCapacitance.` }] },
         { runs: [{ text: "A room is counted above its cooling setpoint from 0.4 °F past it. Stage 2 waits for 2 °F, so many of these hours are the sequence's own." }] },
         { runs: [{ text: "Not in the run: start-up loss, water drying off the coil into the room, and a supply air low limit in free cooling. The unit states no heating output, so EnergyPlus sized its heating coil." }] },

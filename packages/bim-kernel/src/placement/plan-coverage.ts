@@ -61,11 +61,12 @@ function localMm(value: number, origin: number): number {
 // the two model coordinates can be metres apart from the sweep origin
 // while their difference at a cut is less than a micrometre.
 function gridLine(e: Edge) {
-  const coordinates = [e.x0, e.y0, e.x1, e.y1];
-  const scaled = coordinates.map(v => Math.round(v * 1000));
-  if (!scaled.every((v, i) => Number.isSafeInteger(v) && v / 1000 === coordinates[i])) return null;
-  const x = BigInt(scaled[0]!), y = BigInt(scaled[1]!);
-  const dx = BigInt(scaled[2]!) - x, dy = BigInt(scaled[3]!) - y;
+  const x0 = Math.round(e.x0 * 1000), y0 = Math.round(e.y0 * 1000);
+  const x1 = Math.round(e.x1 * 1000), y1 = Math.round(e.y1 * 1000);
+  if (!Number.isSafeInteger(x0) || !Number.isSafeInteger(y0) || !Number.isSafeInteger(x1) || !Number.isSafeInteger(y1)) return null;
+  if (x0 / 1000 !== e.x0 || y0 / 1000 !== e.y0 || x1 / 1000 !== e.x1 || y1 / 1000 !== e.y1) return null;
+  const x = BigInt(x0), y = BigInt(y0);
+  const dx = BigInt(x1) - x, dy = BigInt(y1) - y;
   return { dx, dy, intercept: x * dy - y * dx };
 }
 
@@ -171,10 +172,9 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   }
 
   const lines = new Set(edges.flatMap(e => [e.y0, e.y1]));
-  for (let i = 0; i < edges.length; i++) {
-    const a = edges[i]!;
-    for (let j = 0; j < i; j++) {
-      const b = edges[j]!;
+  const earlier: Edge[] = [];
+  for (const a of edges) {
+    for (const b of earlier) {
       if (a.ring === b.ring) continue;
       const low = Math.max(a.y0, b.y0), high = Math.min(a.y1, b.y1);
       if (low >= high) continue;
@@ -182,6 +182,7 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
       if (d0 * d1 < 0) lines.add(low + (high - low) * (d0 / (d0 - d1)));
       if (lines.size > 2048) return tooComplex;
     }
+    earlier.push(a);
   }
 
   const ys = [...lines].sort((a, b) => a - b);
@@ -190,7 +191,8 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   let covered = 0;
   const inside = new Set<number>();
   for (let i = 1; i < ys.length; i++) {
-    const low = ys[i - 1]!, high = ys[i]!;
+    const low = ys[i - 1], high = ys[i];
+    if (low === undefined || high === undefined) throw new Error("This area check is missing a sweep line.");
     const current = new Map<number, Gap>();
     const active = edges.filter(e => e.y0 <= low && high <= e.y1);
     for (const e of active) e.mid = (xAt(e, low) + xAt(e, high)) / 2;

@@ -593,6 +593,9 @@ export function clashRulesTurnedOff(model: ModelState, options: RawClashReportOp
   return rulesTurnedOff(model, config, activeLintRules().filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id))));
 }
 
+/** The rules behind some clash types: what a finding's `rule` can say. */
+export const clashRuleIds = (types: readonly ClashType[]): ReadonlySet<string> => allowedRules(types) ?? new Set();
+
 function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<string> | null {
   if (!types || types.length === 0) return null;
   const out = new Set<string>();

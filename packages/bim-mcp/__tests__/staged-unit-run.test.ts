@@ -17,7 +17,7 @@ import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { runExample } from "../src/examples";
 import { createEnergyPlusAnalysisHandler } from "../src/scripts/analysis-runner";
-import { change, dayOf, STAGED_UNIT, withRoomSensor, withSettings, withType } from "./staged-unit-models";
+import { change, dayOf, driesAtStage2, STAGED_UNIT, withRoomSensor, withSettings, withType } from "./staged-unit-models";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 type Doc = Record<string, Record<string, Record<string, unknown>>>;
@@ -93,6 +93,12 @@ describe("A unit run in whole stages", () => {
     const uneven = staged(withSettings(model, { "cooling.minimum_on": "100" }));
     expect(uneven.minimumOnMinutes).toBe(2);
     expect(uneven.limits).toContainEqual("The run keeps times in whole minutes, so compressor minimum run (100 s) is rounded up.");
+  });
+
+  it("says a unit with no stage 1 subcooling table dries with both stages", () => {
+    const says = /^Its subcooling table starts at stage 2, so a cooling call in a humid room runs that stage/;
+    expect(staged(driesAtStage2(model)).limits).toContainEqual(expect.stringMatching(says));
+    expect(staged().limits.filter((l) => says.test(l))).toEqual([]);
   });
 
   // S103 has no supply, but its contents still store heat and moisture.

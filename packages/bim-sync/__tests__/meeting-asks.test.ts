@@ -197,6 +197,39 @@ describe("what a ready change would do", () => {
     }
   });
 
+  it("restores the drawing for everyone when the person who asked returns", async () => {
+    const { a, b, id } = await ready(batch(level("L9", 30_000)));
+    await a.say({ kind: "leave" });
+    expect(b.sees()).toEqual([]);
+    await a.say({ kind: "join", start: false });
+    for (const p of [a, b]) {
+      expect(p.sees()).toMatchObject([{ id, state: "ready" }]);
+      expect(p.changes()).toHaveLength(2);
+      expect(p.changes()[1]).toEqual(p.changes()[0]);
+    }
+  });
+
+  it("lets the first report claim a waiting request and keeps its drawing with that run", async () => {
+    const { hub, a, b } = await meeting();
+    const mine = connect(hub, assistantOf(avery), "agent-a");
+    const other = connect(hub, assistantOf(avery, "run-2"), "agent-2");
+    await settle();
+    await a.say({ kind: "ask", text: "a level" });
+    const id = a.sees()[0]?.id ?? "";
+    expect(await mine.client.reportAsk(id, { state: "ready", change: "One", command: batch(level("L9", 30_000)) })).toBe(true);
+    await settle();
+    expect(b.changes()).toMatchObject([{ id, drawn: { elements: [{ id: "L9" }] } }]);
+    const plan = jest.spyOn(Sequencer.prototype, "propose");
+    expect(await other.client.reportAsk(id, { state: "ready", change: "Two", command: batch(level("L10", 33_000)) })).toBe(false);
+    await settle();
+    expect(plan).not.toHaveBeenCalled();
+    expect((await other.client.listenForAsks(0)).asks).toEqual([]);
+    expect(b.sees()).toMatchObject([{ id, state: "ready", change: "One" }]);
+    expect(b.changes()).toHaveLength(1);
+    await mine.client.listenForAsks(0);
+    expect(b.sees()).toEqual([]);
+  });
+
   it("is worked out again when somebody edits what it touches, and left alone otherwise", async () => {
     const { a, b, id } = await ready(batch({ type: "update_level", levelId: "L1", name: "Lobby" } as Command));
     expect(a.changes()).toMatchObject([{ id, count: 1, drawn: { elements: [{ id: "L1", name: "Lobby" }] } }]);
@@ -219,6 +252,13 @@ describe("what a ready change would do", () => {
     expect(ids).toContain("down");
     expect(ids).not.toContain("up");
     expect(seen?.count).toBe(ids.length);
+    b.client.setInterest({ areas: [{ level: "L1" }, { level: "L9" }] });
+    await settle();
+    expect(b.changes().at(-1)?.drawn?.elements.map((el) => el.id)).toContain("up");
+    b.client.setInterest({ areas: [{ level: "L1" }] });
+    await settle();
+    expect(b.changes().at(-1)).toEqual(seen);
+    expect(a.changes()).toHaveLength(1);
   });
 
   /** Every plan waits until the test finishes it. The first one made is `plans[0]`. */
@@ -317,6 +357,7 @@ it("leaves a request with the assistant that took it, when the person has two", 
   await settle();
   await a.say({ kind: "ask", text: "a slide" });
   expect((await first.client.listenForAsks(0)).asks).toHaveLength(1);
+  expect(await second.client.reportAsk(a.sees()[0]?.id ?? "", { state: "working" })).toBe(false);
   for (let i = 0; i < 3; i++) expect((await second.client.listenForAsks(0)).asks).toEqual([]);
   expect(a.sees()).toMatchObject([{ state: "working" }]);
 });

@@ -74,12 +74,12 @@ export interface CapacityOnType {
   readonly values: Readonly<Record<string, string | number>>;
 }
 
-/** Made-up capacity for every stage, in cooling, subcooling and hot gas reheat. */
-export const syntheticCapacity = (source: string, stages: readonly SyntheticStage[]): CapacityOnType =>
+/** Made-up capacity for every stage in cooling, and in subcooling and hot gas reheat from stage `driesFrom` up. */
+export const syntheticCapacity = (source: string, stages: readonly SyntheticStage[], driesFrom = 1): CapacityOnType =>
   capacityOnType({
     basis: "gross",
     source,
-    stages: stages.map((stage) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } })),
+    stages: stages.map((stage, i) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), ...(i + 1 >= driesFrom ? { subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } } : {}) })),
   });
 
 export function capacityOnType(spec: CoolingCapacityTableSpec): CapacityOnType {

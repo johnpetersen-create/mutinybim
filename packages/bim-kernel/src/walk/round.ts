@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { sha384Digest } from "../authorship/sha384";
 import { isRegistryIdShape } from "../ids";
+import { playSky } from "../play/sky";
 import type { WalkGame } from "./game";
 import { WALK_RULES_MAX_WAITING, walkRuleAsksWhat } from "./rules";
 import type { ViewAtmosphere } from "../view-atmosphere";
@@ -114,6 +115,11 @@ export function readWalkStateKey(key: string): { readonly kind: WalkStateKind; r
 
 const stateSchema = z.record(z.string().min(1).max(WALK_STATE_MAX_KEY_CHARS), z.unknown());
 
+/** Round updates reach guests too. Keep a member's own sky in the local play only. */
+function sharedEntry(key: string, value: WalkStateValue): WalkStateValue {
+  return key.startsWith("look:") ? playSky(value as ViewAtmosphere) : value;
+}
+
 /** A state someone else sent, checked. Null when any entry this reader knows isn't what it should be; one it doesn't know is left out. */
 export function readWalkState(raw: unknown): WalkGameState | null {
   const read = stateSchema.safeParse(raw);
@@ -124,7 +130,7 @@ export function readWalkState(raw: unknown): WalkGameState | null {
     if (!kind) continue;
     const entry = readWalkEntry(kind, value);
     if (entry === null) return null;
-    out[key] = entry as WalkStateValue;
+    out[key] = sharedEntry(key, entry as WalkStateValue);
   }
   return out;
 }
@@ -136,7 +142,8 @@ export class WalkStateSent {
   /** What changed since the last call. */
   changes(state: WalkGameState): WalkStateChange {
     const set: Record<string, WalkStateValue> = {};
-    for (const [key, value] of Object.entries(state)) {
+    for (const [key, local] of Object.entries(state)) {
+      const value = sharedEntry(key, local);
       const text = JSON.stringify(value);
       if (this.told.get(key) === text) continue;
       this.told.set(key, text);

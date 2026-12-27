@@ -17,6 +17,7 @@ import {
   type Slab,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-pack/runtime";
 
 type Elements = ModelState["elements"];
 
@@ -151,6 +152,10 @@ export interface BuildingSlabs {
  */
 export function buildingSlabs(model: Pick<ModelState, "elements">): BuildingSlabs {
   const { elements } = model;
+  // Once per element record: a site plan and every vehicle path ask for the same sort, and each slab in it traces the walls around it.
+  const sorted = activePackSet().memo("civil.buildingSlabs", () => new WeakMap<Elements, BuildingSlabs>());
+  const held = sorted.get(elements);
+  if (held) return held;
   const slabs: Floor[] = [];
   for (const slab of elementsOfKind(elements, "slab")) {
     if (!isBuildingSlab(elements, slab)) continue;
@@ -198,5 +203,7 @@ export function buildingSlabs(model: Pick<ModelState, "elements">): BuildingSlab
     if ([...used].some((o) => near(o.topMm, s.topMm) && s.areaMm2 <= o.areaMm2 * PAD_SHARE && beside(s.outline, o.outline))) pads.push(s.slab);
     else floors.push(s.slab);
   }
-  return { floors, pads };
+  const result: BuildingSlabs = { floors, pads };
+  sorted.set(elements, result);
+  return result;
 }

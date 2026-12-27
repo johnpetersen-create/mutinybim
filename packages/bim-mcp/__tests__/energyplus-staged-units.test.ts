@@ -12,6 +12,7 @@
  * - water balances in the control room and across the mixing box;
  * - no compressor runs or rests for less than its minimum time;
  * - each mode starts and stops on the settings of the sequence of operation;
+ * - a unit that publishes drying only at stage 2 dries with both compressors on a cooling call;
  * - a room that holds more heat and moisture swings less, and the coil takes out about the same;
  * - an ordinary run of the same rooms carries about the same load, and dries less;
  * - a schedule, a blow-through unit and a cooling-only unit each run as they should.
@@ -31,7 +32,7 @@ import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { runExample } from "../src/examples";
 import { createEnergyPlusAnalysisHandler } from "../src/scripts/analysis-runner";
-import { dayOf, STAGED_UNIT, withRoomSensor, withSettings, withType } from "./staged-unit-models";
+import { dayOf, driesAtStage2, STAGED_UNIT, withRoomSensor, withSettings, withType } from "./staged-unit-models";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const REQUIRED = process.env.MUTINYBIM_ENERGYPLUS === "required";
@@ -422,6 +423,32 @@ describe("energyplus-staged-units", () => {
       expect(day.limits).toContainEqual(expect.stringMatching(/no warm-up or cool-down before occupancy/));
       // Outdoor air is counted while the fan runs, so a night call with the damper closed is short of the need.
       expect(day.outdoorAir?.leastM3PerS).toBe(0);
+    });
+
+    it("dries with both compressors on a cooling call when only stage 2 has a subcooling table", () => {
+      const ran = simulate(driesAtStage2(model), {}, watchAll);
+      const { zone } = controlRoom(ran.doc);
+      const humidity = (i: number): number => ran.at(zone, "Zone Air Relative Humidity", i);
+      const steps = ["HUMID", "SUMMER"].flatMap((d) => ran.steps(d).slice(1));
+      const modes = new Set(steps.map((i) => ran.mode(i)));
+      expect([...modes].filter((m) => /^(subcooling|hot_gas).*_1$/.test(m))).toEqual([]);
+      expect(modes).toContain("subcooling_stage_2");
+      // Once the room reaches the humidity setpoint on a cooling call it dries, and doesn't cool normally until the release.
+      let [humid, missed, dried] = [false, 0, 0];
+      for (const i of steps) {
+        const [before, mode] = [humidity(i - 1), ran.mode(i)];
+        humid = before >= 55 || (humid && before > 50);
+        if (!humid) continue;
+        if (mode.startsWith("subcooling")) dried += 1;
+        if (mode.startsWith("cooling")) missed += 1;
+      }
+      expect(dried).toBeGreaterThan(20);
+      expect(missed / dried).toBeLessThan(0.1);
+      // It holds the room about as dry as the unit that can also dry at stage 1.
+      const most = (r: Ran): number | undefined => dayOf(r.units, "HUMID").rooms[0]?.relativeHumidityPct.most;
+      expect(most(ran)).toBeLessThan((most(main) ?? 0) + 3);
+      const seen = againstTheTable(ran, driesAtStage2(model), ["HUMID", "SUMMER"]);
+      for (const [mode, x] of Object.entries(seen)) expect([mode, x.totalOff < 1, x.sensibleOff < 2]).toEqual([mode, true, true]);
     });
 
     it("runs a blow-through unit in its own order, with the fan's heat in the air entering the coil", async () => {

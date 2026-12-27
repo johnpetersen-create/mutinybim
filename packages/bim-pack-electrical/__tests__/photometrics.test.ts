@@ -42,6 +42,7 @@ import {
   sampleCandela,
   sampleCandelaDirection,
   sampleTiltFactor,
+  tryParseIesFile,
 } from "@permitzip/bim-pack-electrical";
 
 const FT = 304.8;
@@ -125,6 +126,26 @@ TILT=NONE
 
     // Above 90° on direct-only luminaire returns 0
     expect(sampleCandela(web, 100, 0)).toBe(0);
+  });
+
+  it("says what to put on a blank TILT= line", () => {
+    const text = (tilt: string) => `IESNA:LM-63-2002
+${tilt}
+1 1000 1.0 3 1 1 2 0.2 0.2 0.0
+1.0 1.0 10.0
+0 45 90
+0
+500 300 0
+`;
+    expect(tryParseIesFile(text("TILT="))).toEqual({
+      ok: false,
+      error: "The TILT= line in this IES file is blank. Set it to NONE, INCLUDE or the name of a tilt file.",
+    });
+    // Spaces after the "=" still read as a tilt file with no name, which the calculation reports as a missing tilt file.
+    // Refusing the file would swap the fixture's own candela for an inferred profile.
+    expect(parseIesFile(text("TILT=  "))).toMatchObject({ tiltMode: "FILE", tiltFile: "" });
+    expect(parseIesFile(text("TILT=NONE")).tiltMode).toBe("NONE");
+    expect(parseIesFile(text("TILT=lamp.tlt"))).toMatchObject({ tiltMode: "FILE", tiltFile: "lamp.tlt" });
   });
 
   it("handles axial (0°), bilateral (0°–180°), and full asymmetric (0°–360°) Type C symmetries", () => {

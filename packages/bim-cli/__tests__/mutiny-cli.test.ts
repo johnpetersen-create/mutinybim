@@ -697,8 +697,12 @@ END-ISO-10303-21;`;
   });
 
   it("renders a sheet, by number or id, to SVG, PNG and PDF", async () => {
-    expect((await mutiny("render", "sheet", "A-101", "--model", at("office.model.json"), "--out", at("a101.svg"))).code).toBe(0);
-    expect(readFileSync(at("a101.svg"), "utf8")).toMatch(/^<svg[\s\S]*A-101[\s\S]*<\/svg>\s*$/);
+    const unnamed = at("unnamed.model.json");
+    writeFileSync(unnamed, JSON.stringify({ ...modelAt(at("office.model.json")), modelId: "internal-412" }));
+    expect((await mutiny("render", "sheet", "A-101", "--model", unnamed, "--out", at("a101.svg"))).code).toBe(0);
+    const svg = readFileSync(at("a101.svg"), "utf8");
+    expect(svg).toMatch(/^<svg[\s\S]*A-101[\s\S]*<\/svg>\s*$/);
+    expect(svg).not.toMatch(/internal-412|Building Model/i);
     expect((await mutiny("render", "sheet", "a-101", "--model", at("office.model.json"), "--out", at("a101.png"), "--dpi", "40")).code).toBe(0);
     expect([...readFileSync(at("a101.png")).subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
     const id = Object.values(modelAt(at("office.model.json")).elements).find((e) => e.kind === "sheet" && "number" in e && e.number === "A-102")?.id ?? "";

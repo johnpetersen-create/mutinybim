@@ -152,6 +152,10 @@ describe("room trim lengths", () => {
       rooms: [],
       notMeasured: [{ spaceId: "nope", reason: "not_found" }, { spaceId: "s-2", reason: "no_wall_edges" }],
     });
+    // A drawn room is named, as the wall finishes name it, whether asked for or not.
+    const sketch = { id: "r-1", kind: "room", number: "9", name: "Sketch" } as unknown as BimElement;
+    expect(roomTrimTakeoff({ ...model.elements, "r-1": sketch }, BOTH).notMeasured).toEqual([{ spaceId: "r-1", reason: "no_wall_edges" }]);
+    expect(roomTrimTakeoff({ ...model.elements, "r-1": sketch }, { ...BOTH, spaceIds: ["r-1"] })).toEqual({ rooms: [], notMeasured: [{ spaceId: "r-1", reason: "no_wall_edges" }] });
     expect(() => roomTrimTakeoff(elements, {})).toThrow("baseboard height, a crown, or both");
     expect(() => roomTrimTakeoff(elements, { baseboardHeightMm: 0 })).toThrow("more than 0");
     expect(() => roomTrimTakeoff(elements, { crown: { topMm: 50, heightMm: 90 } })).toThrow("above the floor");

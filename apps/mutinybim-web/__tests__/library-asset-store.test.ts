@@ -8,7 +8,7 @@
  */
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -340,6 +340,30 @@ describe("createLibraryAssetStore", () => {
         pattern: "solid",
       }),
     ).rejects.toThrow(LibraryValidationError);
+  });
+
+  test("a failed index rename cannot poison a deduplicated GLB retry after restart", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "mutiny-index-retry-"));
+    const index = path.join(dir, "catalog.json");
+    const store = memoryObjectStore();
+    const repo = createJsonFileLibraryAssetRepository(index);
+    const library = createLibraryAssetStore({ store, repo });
+    const blob = { bytes: makeGlbBytes("retry"), contentType: "model/gltf-binary", uploadedBy: "owner" };
+    const hash = sha256Hex(blob.bytes);
+    try {
+      expect(await repo.getBlob(hash)).toBeNull();
+      await mkdir(index);
+      await expect(library.uploadBlob(blob)).rejects.toThrow();
+      expect(await repo.getBlob(hash)).toBeNull();
+      await rename(index, path.join(dir, "parked"));
+      expect((await library.uploadBlob(blob)).deduplicated).toBe(true);
+      const fresh = createLibraryAssetStore({ store, repo: createJsonFileLibraryAssetRepository(index) });
+      const asset = await fresh.saveVisualAsset({ id: "bench", scope: "community", name: "Bench", domain: "site",
+        category: "furniture", tags: [], blobSha256: hash, author: "Owner" });
+      expect(asset.blobSha256).toBe(hash);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("increments download counts and persists across JSON-file repository restarts", async () => {
