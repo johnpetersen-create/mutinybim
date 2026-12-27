@@ -137,7 +137,8 @@ import {
   sheetLayoutCommand,
   sheetViewports,
   sheetDrawingArea,
-  OVERHANG_TOLERANCE_MM,
+  printedSheetItems,
+  sidePast,
   sheetsShowingElements,
   boundSnapshots,
   perpendicularTagMove,
@@ -3163,8 +3164,8 @@ export const documents = {
    * a finding) and `viewport_overhang` (a viewport whose printed frame runs past the drawing area, inside the border
    * and left of the title block: the same rule and words as the warning an edit gets, and as
    * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
-   * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet
-   * notes printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
+   * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags a sheet's
+   * own notes, keynote lists, tables and blocks printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
    * surfaces passing through each other to put in order, so some may print over nearer ones. `labelsOnly` skips these
    * layout checks.
    * `printHash` names the sheet's native drawing as it prints now (not the model revision, nor linked backgrounds).
@@ -6543,7 +6544,6 @@ export const documents = {
       const scene = buildSheetSceneFor(model, sheet.id, { projectName: "" });
       const r2 = (n: number) => Math.round(n * 100) / 100;
       const items: SheetLayoutItemBox[] = [];
-      const seenIds = new Set<string>();
 
       const footprints = new Map<string, ReturnType<typeof viewportPrintBoxes>>();
       for (const { viewport, view, number } of sheetViewports(model, sheet)) {
@@ -6551,55 +6551,18 @@ export const documents = {
         const boxes = viewportPrintBoxes(model, viewport, view, number, frame);
         footprints.set(viewport.id, boxes);
         items.push({ id: viewport.id, kind: "viewport", label: view.name, box: paperBox(boxes[0]) });
-        seenIds.add(viewport.id);
       }
 
-      for (const [itemId, b] of Object.entries(scene.itemBounds ?? {})) {
-        const el = model.elements[itemId];
-        const blockSpec = el && el.kind === "drawing_item" ? el.block : undefined;
-        const kind: SheetLayoutItemBox["kind"] =
-          blockSpec?.table?.kind === "legend"
-            ? "legend"
-            : blockSpec?.calc
-              ? "calc"
-              : blockSpec !== undefined
-                ? "block"
-                : "note";
-        const label = blockSpec?.title ?? blockSpec?.template ?? itemId;
+      for (const { item, box, text } of printedSheetItems(model, sheet, scene)) {
+        const spec = item.block;
+        const kind: SheetLayoutItemBox["kind"] = !spec ? "note" : spec.table?.kind === "legend" ? "legend" : spec.calc ? "calc" : "block";
+        const words = text?.layout.lines[0]?.pieces.map((p) => p.text).join("").trim();
         items.push({
-          id: itemId,
+          id: item.id,
           kind,
-          label,
-          box: { xMm: r2(b.x), yMm: r2(b.y), widthMm: r2(b.w), heightMm: r2(b.h) },
+          label: spec ? spec.title ?? spec.template ?? item.id : words ?? item.id,
+          box: { xMm: r2(box.min.x), yMm: r2(box.min.y), widthMm: r2(box.max.x - box.min.x), heightMm: r2(box.max.y - box.min.y) },
         });
-        seenIds.add(itemId);
-      }
-
-      for (const tb of scene.textBlocks ?? []) {
-        const id = tb.itemId ?? "";
-        if (!id || seenIds.has(id)) continue;
-        // Only treat top-level sheet drawing items as sheet layout boxes; skip text blocks inside viewports (e.g. riser diagram labels).
-        const ownerEl = model.elements[id];
-        if (!ownerEl || ownerEl.kind !== "drawing_item" || ownerEl.ownerId !== sheet.id) continue;
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        for (const line of tb.layout.lines) {
-          minX = Math.min(minX, tb.origin.x + line.left);
-          minY = Math.min(minY, tb.origin.y + line.top);
-          maxX = Math.max(maxX, tb.origin.x + line.right);
-          maxY = Math.max(maxY, tb.origin.y + line.top + line.height);
-        }
-        if (!Number.isFinite(minX)) continue;
-        const firstText = tb.layout.lines[0]?.pieces.map((p) => p.text).join("").trim() ?? id;
-        items.push({
-          id,
-          kind: "note",
-          label: firstText,
-          box: { xMm: r2(minX), yMm: r2(minY), widthMm: r2(maxX - minX), heightMm: r2(maxY - minY) },
-        });
-        seenIds.add(id);
       }
 
       const overlaps: { readonly a: string; readonly b: string; readonly overlapAreaMm2: number }[] = [];
@@ -6621,35 +6584,26 @@ export const documents = {
       const tbRow = sheet.props?.titleBlockRow;
       // The same drawing area and tolerance as the warning an edit gets and Print Proof's viewport_overhang (`frameOverhang`).
       const drawingArea = sheetDrawingArea(sheet);
-      const t = OVERHANG_TOLERANCE_MM;
       const orientation = tbRow ? titleBlockOrientationOf(tbRow.definition) : "right";
       const paper = (mmVal: number): string => paperLengthText(mmVal, unitSystemOf(model));
       const outOfBounds: { readonly id: string; readonly reason: string }[] = [];
       for (const item of occupied) {
-        const right = Math.max(...item.boxes.map(b => b.max.x));
-        const bottom = Math.max(...item.boxes.map(b => b.max.y));
-        const left = Math.min(...item.boxes.map(b => b.min.x));
-        const top = Math.min(...item.boxes.map(b => b.min.y));
-        if (left < drawingArea.min.x - t)
-          outOfBounds.push({ id: item.id, reason: `left edge ${paper(left)} < ${paper(drawingArea.min.x)} margin` });
-        else if (top < drawingArea.min.y - t)
-          outOfBounds.push({ id: item.id, reason: `top edge ${paper(top)} < ${paper(drawingArea.min.y)} margin` });
-        else if (right > drawingArea.max.x + t)
-          outOfBounds.push({
-            id: item.id,
-            reason:
-              orientation === "right"
-                ? `right edge ${paper(right)} encroaches on title block (${paper(drawingArea.max.x)})`
-                : `right edge ${paper(right)} exceeds drawing area (${paper(drawingArea.max.x)})`,
-          });
-        else if (bottom > drawingArea.max.y + t)
-          outOfBounds.push({
-            id: item.id,
-            reason:
-              orientation === "bottom"
-                ? `bottom edge ${paper(bottom)} encroaches on title block (${paper(drawingArea.max.y)})`
-                : `bottom edge ${paper(bottom)} exceeds drawing area (${paper(drawingArea.max.y)})`,
-          });
+        const box = {
+          min: { x: Math.min(...item.boxes.map((b) => b.min.x)), y: Math.min(...item.boxes.map((b) => b.min.y)) },
+          max: { x: Math.max(...item.boxes.map((b) => b.max.x)), y: Math.max(...item.boxes.map((b) => b.max.y)) },
+        };
+        const side = sidePast(box, drawingArea);
+        if (!side) continue;
+        const near = side === "left" || side === "top";
+        const axis = side === "left" || side === "right" ? "x" : "y";
+        const edge = paper((near ? box.min : box.max)[axis]);
+        const limit = paper((near ? drawingArea.min : drawingArea.max)[axis]);
+        const reason = near
+          ? `${side} edge ${edge} < ${limit} margin`
+          : side === orientation
+            ? `${side} edge ${edge} encroaches on title block (${limit})`
+            : `${side} edge ${edge} exceeds drawing area (${limit})`;
+        outOfBounds.push({ id: item.id, reason });
       }
 
       return {
@@ -6764,6 +6718,7 @@ export const documents = {
    * Queues a 3D mesh, BIM, CAD or sheet export (`glb`, `obj`, `stl`, `ifc`, `dwg`,
    * `dxf`, `pdf`, or an add-on export target) to be written by the host and returned
    * with a download URL or file path in `bim_run_script`'s answer.
+   * IFC writes the whole model, or only chosen slabs and run segments with `scope: { elements }`.
    */
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     const target = (spec.format ?? "glb").trim().toLowerCase();

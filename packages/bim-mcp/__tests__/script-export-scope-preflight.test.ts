@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * A file request its format can't write is refused before any work is done
- * (#1958). IFC writes the whole model only, so IFC of one level can never
+ * (#1958). IFC writes the whole model or chosen elements, so IFC of one level can never
  * succeed.
  *
  * Fails on main: a script that edits the model and asks for that file is
@@ -42,6 +42,20 @@ const script = (edit: boolean, requests: readonly ScriptExportRequest[]) => ({
   ].join("\n"),
 });
 
+const chosenIfc = (id: string) => ({
+  reads: { levels: true },
+  source: [
+    'import { defineScript } from "@permitzip/bim-script";',
+    'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {',
+    '  ctx.edit({ type: "create_element", kind: "slab", elementId: "new-slab", levelId: "level-1",',
+    '    placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }] }, size: { thicknessMm: 200 } });',
+    '  ctx.edit({ type: "create_element", kind: "wall", elementId: "new-wall", levelId: "level-1",',
+    '    placement: { kind: "line", start: { x: 0, y: 6000 }, end: { x: 5000, y: 6000 } }, size: { thicknessMm: 200, heightMm: 3000 } });',
+    `  ctx.export({ target: "ifc", scope: { kind: "elements", ids: [${JSON.stringify(id)}] }, label: "One piece" });`,
+    "} });",
+  ].join("\n"),
+});
+
 describe("file requests a format can't write", () => {
   let models: LocalModelServer;
   let client: Client;
@@ -75,10 +89,35 @@ describe("file requests a format can't write", () => {
     const before = (await models.head("demo"))!.revision;
     const preview = await call("bim_run_script", { model_id: "demo", script: script(true, [LEVEL_IFC]) });
     expect(preview).toMatchObject({ status: "has_issues", export_manifest: { status: "not_ready" } });
-    expect(preview.message).toBe('File request "Level 1 only" can\'t be written: IFC writes the whole model, not one level.');
+    expect(preview.message).toBe('File request "Level 1 only" can\'t be written: IFC writes the whole model or chosen elements, not one level.');
     expect(preview.apply_with).toBeUndefined();
     expect((await models.head("demo"))!.revision).toBe(before);
     expect(exporterCalls).toBe(0);
+  }, 120_000);
+
+  it("refuses a proposed wall selection before approval or saving", async () => {
+    const before = (await models.head("demo"))!.revision;
+    const calls = exporterCalls;
+    const preview = await call("bim_run_script", { model_id: "demo", script: chosenIfc("new-wall") });
+    expect(preview).toMatchObject({ status: "has_issues", export_manifest: { status: "not_ready" } });
+    expect(preview.message).toMatch(/One piece.*slabs and run segments only.*new-wall/);
+    expect(preview.apply_with).toBeUndefined();
+    expect((await models.head("demo"))!.revision).toBe(before);
+    expect(exporterCalls).toBe(calls);
+  }, 120_000);
+
+  it("checks a chosen slab on the proposed model and exports it only after approval", async () => {
+    const calls = exporterCalls;
+    const preview = await call("bim_run_script", { model_id: "demo", script: chosenIfc("new-slab") });
+    expect(preview).toMatchObject({ status: "previewed", export_manifest: { status: "pending_approval" } });
+    expect((await models.head("demo"))!.elements["new-slab"]).toBeUndefined();
+    expect(exporterCalls).toBe(calls);
+    const saved = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(saved).toMatchObject({ status: "saved" });
+    expect(saved.export_note).toBeUndefined();
+    expect(saved.exported_files).toHaveLength(1);
+    expect((await models.head("demo"))!.elements["new-slab"]?.kind).toBe("slab");
+    expect(exporterCalls).toBe(calls + 1);
   }, 120_000);
 
   it("still offers an edit whose files can be written, and writes them after approval", async () => {
@@ -93,7 +132,7 @@ describe("file requests a format can't write", () => {
   it("names the bad request of a read-only batch", async () => {
     const answer = await call("bim_run_script", { model_id: "demo", script: script(false, [MODEL_IFC, LEVEL_IFC]) });
     expect(answer.exported_files).toBeUndefined();
-    expect(answer.export_note).toContain('File request "Level 1 only" can\'t be written: IFC writes the whole model, not one level. Nothing was written.');
+    expect(answer.export_note).toContain('File request "Level 1 only" can\'t be written: IFC writes the whole model or chosen elements, not one level. Nothing was written.');
   }, 120_000);
 
   it("refuses before the first file of the batch is built", async () => {

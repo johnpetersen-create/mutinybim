@@ -86,6 +86,13 @@ describe("a door's own hardware drawn as a part", () => {
     expect(check(m)).toEqual([]);
   });
 
+  it("may include the closed leaf, which is let through only between the wall's faces", () => {
+    const d = doorway({ exterior: true });
+    const withLeaf = (y: number) => [...FRAME, ...LEVERS, [[0, y, 1070], [900, 44, 2120]] as Box];
+    expect(check(run(d.model, [d.mounted("p", withLeaf(HALF - 22))]))).toEqual([]);
+    expect(on(check(run(d.model, [d.mounted("p", withLeaf(HALF - 12))])), "p")).toHaveLength(1);
+  });
+
   it("is reported until the model says it is the door's, and the fix says how", () => {
     const d = doorway();
     const cases: Record<string, Command> = {

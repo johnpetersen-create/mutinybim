@@ -267,7 +267,7 @@ export default defineScript({
 
     // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
     const wallSet = rendering.defineLayerSet(ctx, {
-      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      id: "project.stucco_cmu_ci", name: "White stucco, 38.1 mm XPS ci, 194 mm CMU",
       layers: [
         { material: stucco, thickness: mm(22), function: "finish" },
         { material: xps, thickness: inch(1.5), function: "insulation" },
@@ -278,7 +278,7 @@ export default defineScript({
       provenance: CREDIT,
     });
     const roofSet = rendering.defineLayerSet(ctx, {
-      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      id: "project.cool_roof_polyiso", name: "Cool roof, 101.6 mm polyiso, concrete deck",
       layers: [
         { material: membrane, thickness: mm(1.5), function: "membrane" },
         { material: polyiso, thickness: inch(4), function: "insulation" },
@@ -417,7 +417,7 @@ export default defineScript({
 
     // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
     const wallSet = rendering.defineLayerSet(ctx, {
-      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      id: "project.stucco_cmu_ci", name: "White stucco, 38.1 mm XPS ci, 194 mm CMU",
       layers: [
         { material: stucco, thickness: mm(22), function: "finish" },
         { material: xps, thickness: inch(1.5), function: "insulation" },
@@ -428,7 +428,7 @@ export default defineScript({
       provenance: CREDIT,
     });
     const roofSet = rendering.defineLayerSet(ctx, {
-      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      id: "project.cool_roof_polyiso", name: "Cool roof, 101.6 mm polyiso, concrete deck",
       layers: [
         { material: membrane, thickness: mm(1.5), function: "membrane" },
         { material: polyiso, thickness: inch(4), function: "insulation" },

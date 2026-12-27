@@ -639,6 +639,20 @@ function applyCandidateToBounce(spot: THREE.SpotLight, cand: PrecomputedSpotCand
   spot.target.updateMatrixWorld();
 }
 
+/** The first `most` lamps with a floor bounce, leaving out any whose bounce would land on one already chosen. */
+function chooseBounces(candidates: readonly PrecomputedSpotCandidate[], most: number): PrecomputedSpotCandidate[] {
+  const chosen: PrecomputedSpotCandidate[] = [];
+  for (const c of candidates) {
+    if (chosen.length >= most) break;
+    const bp = c.bouncePos;
+    if (!bp) continue;
+    const tooClose = chosen.some(({ bouncePos: ob }) =>
+      ob !== undefined && Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75);
+    if (!tooClose) chosen.push(c);
+  }
+  return chosen;
+}
+
 /**
  * Populate `root` with physically-sized luminous diffusers for every active
  * luminaire plus a bounded `SpotLight` set calibrated to IES candela & beam cone
@@ -678,18 +692,7 @@ export function buildSceneLightEmitterGroup(
 
   const maxBounce = bouncePoolBudget(quality, config.mood);
   if (maxBounce > 0) {
-    const bounceCands = spotCandidates.filter((c) => c.bouncePos !== undefined);
-    const chosen: PrecomputedSpotCandidate[] = [];
-    for (const c of bounceCands) {
-      if (chosen.length >= maxBounce) break;
-      const bp = c.bouncePos!;
-      const tooClose = chosen.some((o) => {
-        const ob = o.bouncePos!;
-        return Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75;
-      });
-      if (!tooClose) chosen.push(c);
-    }
-    for (const cand of chosen) {
+    for (const cand of chooseBounces(spotCandidates, maxBounce)) {
       const bounce = new THREE.SpotLight(
         cand.colorHex,
         cand.bounceIntensity ?? 0,
@@ -798,11 +801,12 @@ export class SceneLightingController {
    */
   private readonly standInLight = new THREE.HemisphereLight();
   private standInWanted = false;
-  private scoredIndices: Array<{ idx: number; score: number }> = [];
+  /** The lamps chosen from, best first once a camera has moved. */
+  private scored: { cand: PrecomputedSpotCandidate; score: number }[] = [];
   /** Used over and over, so choosing lamps makes nothing to clean up. */
-  private readonly rankSlots: Array<{ idx: number; score: number }> = [];
+  private readonly rankSlots: { cand: PrecomputedSpotCandidate; score: number }[] = [];
   /** `spotCandidates` by where they are on plan. */
-  private nearLamps: LampGrid<number> | null = null;
+  private nearLamps: LampGrid<PrecomputedSpotCandidate> | null = null;
   private bounceChosen: PrecomputedSpotCandidate[] = [];
   private readonly frustum = new THREE.Frustum();
   private readonly projScreenMatrix = new THREE.Matrix4();
@@ -1141,8 +1145,7 @@ export class SceneLightingController {
     if (this.scene.fog && lit.fog) this.scene.fog.color.setHex(lit.fog.colorHex);
   }
 
-  private showSpot(i: number, cand: PrecomputedSpotCandidate): boolean {
-    const spot = this.spotPool[i]!;
+  private showSpot(spot: THREE.SpotLight, i: number, cand: PrecomputedSpotCandidate): boolean {
     const changed = this.spotShown[i] !== cand;
     this.spotShown[i] = cand;
     applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
@@ -1151,8 +1154,7 @@ export class SceneLightingController {
     return changed && spot.castShadow;
   }
 
-  private showBounce(i: number, cand: PrecomputedSpotCandidate | null): void {
-    const bounce = this.bouncePool[i]!;
+  private showBounce(bounce: THREE.SpotLight, i: number, cand: PrecomputedSpotCandidate | null): void {
     this.bounceShown[i] = cand;
     applyCandidateToBounce(bounce, cand);
     if (cand) bounce.intensity *= this.lampLevel(cand.group);
@@ -1213,8 +1215,7 @@ export class SceneLightingController {
     this.maxSpotShadows = nextShadows;
     this.maxIesSpotMaps = nextIesMaps;
     this.iesProjection = nextIes;
-    for (let i = 0; i < this.spotPool.length; i++) {
-      const spot = this.spotPool[i]!;
+    for (const [i, spot] of this.spotPool.entries()) {
       const enableShadow = i < this.maxSpotShadows;
       spot.castShadow = enableShadow;
       if (enableShadow) {
@@ -1225,8 +1226,8 @@ export class SceneLightingController {
         spot.shadow.autoUpdate = false;
         spot.shadow.needsUpdate = true;
       }
-      const cand = this.spotCandidates[this.scoredIndices[i]?.idx ?? i];
-      if (cand) this.showSpot(i, cand);
+      const cand = this.scored[i]?.cand;
+      if (cand) this.showSpot(spot, i, cand);
       else spot.map = null;
     }
   }
@@ -1236,7 +1237,7 @@ export class SceneLightingController {
     this.spotPool = [];
     this.bouncePool = [];
     this.spotCandidates = [];
-    this.scoredIndices = [];
+    this.scored = [];
     this.nearLamps = null;
     this.bounceChosen = [];
     this.spotShown = [];
@@ -1254,10 +1255,9 @@ export class SceneLightingController {
 
     const cfg: ScenePresetConfig =
       effectiveFactor === baseCfg.emitterFactor ? baseCfg : { ...baseCfg, emitterFactor: effectiveFactor };
+    const colorHex = this.emitterColorHexOverride;
     const effectiveEmitters =
-      this.emitterColorHexOverride === null
-        ? this.emitters
-        : this.emitters.map((e) => (e.emitterRole === "sign" ? e : { ...e, colorHex: this.emitterColorHexOverride! }));
+      colorHex === null ? this.emitters : this.emitters.map((e) => (e.emitterRole === "sign" ? e : { ...e, colorHex }));
 
     const all = prepareActiveEmitters(effectiveEmitters, cfg);
     if (all.active.length === 0) return;
@@ -1280,9 +1280,9 @@ export class SceneLightingController {
       this.roomLamps = new LampGrid<RoomLamp>(ROOM_CELL_M);
       for (const lamp of spotCandidates) if (!lamp.isExterior) this.roomLamps.add(lamp.pos[0], lamp.pos[2], lamp);
     }
-    this.scoredIndices = spotCandidates.map((_, idx) => ({ idx, score: 0 }));
-    this.nearLamps = new LampGrid<number>(ROOM_CELL_M);
-    spotCandidates.forEach((c, idx) => this.nearLamps?.add(c.pos[0], c.pos[2], idx));
+    this.scored = spotCandidates.map((cand) => ({ cand, score: 0 }));
+    this.nearLamps = new LampGrid<PrecomputedSpotCandidate>(ROOM_CELL_M);
+    for (const cand of spotCandidates) this.nearLamps.add(cand.pos[0], cand.pos[2], cand);
 
     // Initial spatial selection until first camera tick focuses the pool on the live frustum
     const initial = selectDynamicSpotlights(
@@ -1290,9 +1290,9 @@ export class SceneLightingController {
       poolSize,
     );
     const byId = new Map(spotCandidates.map((c) => [c.id, c]));
-    for (let i = 0; i < poolSize; i++) {
+    for (const [i, spare] of all.spotCandidates.slice(0, poolSize).entries()) {
       const lit = byId.get(initial[i]?.emitter.id ?? "") ?? spotCandidates[i];
-      const cand = lit ?? all.spotCandidates[i]!;
+      const cand = lit ?? spare;
       const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, LAMP_DECAY);
       const enableShadow = i < this.maxSpotShadows && renderQuality !== "draft";
       spot.castShadow = enableShadow;
@@ -1307,7 +1307,7 @@ export class SceneLightingController {
       group.add(spot);
       group.add(spot.target);
       this.spotPool.push(spot);
-      if (lit) this.showSpot(i, lit);
+      if (lit) this.showSpot(spot, i, lit);
       else {
         // It stands for no lamp, so a flicker leaves it dark.
         applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
@@ -1317,18 +1317,8 @@ export class SceneLightingController {
     }
 
     // Bounded floor-to-ceiling diffuse bounce pool (evening/night/blackout interior rooms only)
-    const bounceCands = spotCandidates.filter((c) => c.bouncePos !== undefined);
     const bounceSize = Math.min(all.spotCandidates.filter((c) => c.bouncePos !== undefined).length, bouncePoolBudget(renderQuality, poolMood));
-    const initialBounce: PrecomputedSpotCandidate[] = [];
-    for (const c of bounceCands) {
-      if (initialBounce.length >= bounceSize) break;
-      const bp = c.bouncePos!;
-      const tooClose = initialBounce.some((o) => {
-        const ob = o.bouncePos!;
-        return Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75;
-      });
-      if (!tooClose) initialBounce.push(c);
-    }
+    const initialBounce = chooseBounces(spotCandidates, bounceSize);
     for (let i = 0; i < bounceSize; i++) {
       const cand = initialBounce[i] ?? null;
       const bounce = new THREE.SpotLight(
@@ -1344,7 +1334,7 @@ export class SceneLightingController {
       group.add(bounce);
       group.add(bounce.target);
       this.bouncePool.push(bounce);
-      this.showBounce(i, cand);
+      this.showBounce(bounce, i, cand);
     }
 
     this.setLampLevels(this.lampLevels);
@@ -1432,8 +1422,7 @@ export class SceneLightingController {
 
     let ranked = 0;
     let inView = 0;
-    const rank = (idx: number): void => {
-      const c = this.spotCandidates[idx]!;
+    const rank = (c: PrecomputedSpotCandidate): void => {
       this.boundSphere.center.set(c.boundCenter[0], c.boundCenter[1], c.boundCenter[2]);
       this.boundSphere.radius = c.boundRadius;
       const inFrustum = this.frustum.intersectsSphere(this.boundSphere);
@@ -1444,10 +1433,10 @@ export class SceneLightingController {
       // Off-screen lights get pushed behind all visible lights; exterior poles, bollards & sconces keep priority when zoomed out on site
       let score = dist + (inFrustum ? 0 : 1000);
       if (zoomedOut && c.isExterior && inFrustum) score *= 0.35;
-      const slot = (this.rankSlots[ranked] ??= { idx: 0, score: 0 });
-      slot.idx = idx;
+      const slot = (this.rankSlots[ranked] ??= { cand: c, score: 0 });
+      slot.cand = c;
       slot.score = score;
-      this.scoredIndices[ranked++] = slot;
+      this.scored[ranked++] = slot;
       if (inFrustum && dist <= within) inView++;
     };
     let within = Infinity;
@@ -1459,41 +1448,44 @@ export class SceneLightingController {
         if (inView >= Math.max(poolLen, bounceLen) || within >= WALK_LAMPS_TO_M) break;
       }
     } else {
-      for (let i = 0; i < candLen; i++) rank(i);
+      for (const c of this.spotCandidates) rank(c);
     }
-    this.scoredIndices.length = ranked;
-    this.scoredIndices.sort((a, b) => a.score - b.score);
+    this.scored.length = ranked;
+    this.scored.sort((a, b) => a.score - b.score);
 
     let shadowsMoved = false;
-    const activeSpots = Math.min(poolLen, ranked);
-    for (let i = 0; i < activeSpots; i++) {
-      const cand = this.spotCandidates[this.scoredIndices[i]!.idx]!;
-      if (this.showSpot(i, cand)) shadowsMoved = true;
-    }
-    // Fewer lamps near than there are lights: the rest would show a lamp twice, or one left behind.
-    for (let i = activeSpots; i < poolLen; i++) {
-      this.spotShown[i] = null;
-      this.spotPool[i]!.intensity = 0;
+    let shownSpots = 0;
+    for (const spot of this.spotPool) {
+      const slot = this.scored[shownSpots];
+      if (slot) {
+        if (this.showSpot(spot, shownSpots, slot.cand)) shadowsMoved = true;
+      } else {
+        // Fewer lamps near than there are lights: the rest would show a lamp twice, or one left behind.
+        this.spotShown[shownSpots] = null;
+        spot.intensity = 0;
+      }
+      shownSpots++;
     }
 
     if (bounceLen > 0) {
       this.bounceChosen.length = 0;
-      for (let i = 0; i < ranked && this.bounceChosen.length < bounceLen; i++) {
-        const cand = this.spotCandidates[this.scoredIndices[i]!.idx]!;
+      for (const { cand } of this.scored) {
+        if (this.bounceChosen.length >= bounceLen) break;
         if (!cand.bouncePos) continue;
         const bp = cand.bouncePos;
         let tooClose = false;
-        for (let j = 0; j < this.bounceChosen.length; j++) {
-          const ob = this.bounceChosen[j]!.bouncePos!;
-          if (Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75) {
+        for (const { bouncePos: ob } of this.bounceChosen) {
+          if (ob && Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75) {
             tooClose = true;
             break;
           }
         }
         if (!tooClose) this.bounceChosen.push(cand);
       }
-      for (let i = 0; i < bounceLen; i++) {
-        this.showBounce(i, this.bounceChosen[i] ?? null);
+      let shown = 0;
+      for (const bounce of this.bouncePool) {
+        this.showBounce(bounce, shown, this.bounceChosen[shown] ?? null);
+        shown++;
       }
     }
     return shadowsMoved;
@@ -1508,7 +1500,7 @@ export class SceneLightingController {
     this.spotPool = [];
     this.bouncePool = [];
     this.spotCandidates = [];
-    this.scoredIndices = [];
+    this.scored = [];
     this.nearLamps = null;
     this.bounceChosen = [];
     for (const [mood, tex] of this.envCache) {

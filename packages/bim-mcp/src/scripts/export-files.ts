@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { asElementId, projectModelForAudience, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import {
+  ExportTargetError,
   exportTargets,
   exportTo,
   type ExportScopeKind,
@@ -8,7 +9,7 @@ import {
   type ExportedArtifact,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
-import { withModelStatePacks, type ModelPackState } from "@permitzip/bim-kernel/packs";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { pdfExportIssue, type ScriptExportRequest } from "@permitzip/bim-script";
 import type { ScriptExportedFile } from "../host";
 import { preflightRenders, renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "../render/job";
@@ -161,6 +162,16 @@ const SCOPE_WORDS: Readonly<Record<ExportScopeKind, { readonly writes: string; r
   sheet: { writes: "a sheet", asked: "one sheet" },
 };
 
+async function loadExportTargets(requests: readonly ScriptExportRequest[]): Promise<void> {
+  for (const req of requests) if (!req.render && !isPdfRequest(req)) await ensureTargetLoaded(req.target);
+}
+
+/** A selection check sees the same outside-reader projection as the file, at most once per batch. */
+function sharedProjection(model: ModelState): () => ModelState {
+  let projected: ModelState | undefined;
+  return () => (projected ??= projectModelForAudience(model));
+}
+
 /**
  * The first request its format can never write (IFC of one level), in words
  * that name it; null when every one can be tried. Reads each format's own
@@ -170,20 +181,31 @@ const SCOPE_WORDS: Readonly<Record<ExportScopeKind, { readonly writes: string; r
  * A format this server doesn't know is not judged here: the host that writes
  * the files may know it, and `exportTo` refuses it by name otherwise.
  */
-export async function exportScopeIssue(model: ModelPackState, requests: readonly ScriptExportRequest[]): Promise<string | null> {
-  for (const req of requests) if (!req.render && !isPdfRequest(req)) await ensureTargetLoaded(req.target);
-  return loadedScopeIssue(model, requests);
+export async function exportScopeIssue(model: ModelState, requests: readonly ScriptExportRequest[]): Promise<string | null> {
+  await loadExportTargets(requests);
+  return loadedScopeIssue(model, requests, sharedProjection(model));
 }
 
 /** `exportScopeIssue` once every format the requests name is loaded. */
-function loadedScopeIssue(model: ModelPackState, requests: readonly ScriptExportRequest[]): string | null {
+function loadedScopeIssue(model: ModelState, requests: readonly ScriptExportRequest[], shared: () => ModelState): string | null {
   return withModelStatePacks(model, () => {
     const targets = exportTargets();
     for (const req of requests) {
       if (req.render || req.scope.kind === "sheets") continue; // `pdfExportIssue` checks a sheet set.
       const def = req.target === "pdf" ? { label: "PDF", scopes: ["sheet"] as const } : targets.find((d) => d.id === req.target);
       const asked: ExportScopeKind = req.scope.kind;
-      if (!def || def.scopes.some((scope) => scope === asked)) continue;
+      if (!def) continue;
+      if (def.scopes.some((scope) => scope === asked)) {
+        if (asked === "elements" && "checkSelection" in def && def.checkSelection) {
+          try {
+            def.checkSelection({ model: shared(), scope: toKernelScope(req.scope) });
+          } catch (err) {
+            if (!(err instanceof ExportTargetError)) throw err;
+            return `File request ${JSON.stringify(req.label)} can't be written: ${err.message.replace(/ Nothing was written\.$/, "")}`;
+          }
+        }
+        continue;
+      }
       const writes = req.target === "pdf" ? "requires a sheet scope" : `writes ${def.scopes.map((scope) => SCOPE_WORDS[scope].writes).join(" or ")}`;
       return `File request ${JSON.stringify(req.label)} can't be written: ${def.label} ${writes}, not ${SCOPE_WORDS[asked].asked}.`;
     }
@@ -209,15 +231,17 @@ export async function exportScriptRequests(
 ): Promise<readonly ScriptExportedFile[]> {
   if (requests.length === 0) return [];
   // A batch of PDFs alone loads nothing, so it joins the print queue without waiting.
-  const issue = pdfExportIssue(requests)
-    ?? (requests.every(isPdfRequest) ? loadedScopeIssue(model, requests) : await exportScopeIssue(model, requests));
+  const projectShared = sharedProjection(model);
+  const pdfIssue = pdfExportIssue(requests);
+  if (!pdfIssue && !requests.every(isPdfRequest)) await loadExportTargets(requests);
+  const issue = pdfIssue ?? loadedScopeIssue(model, requests, projectShared);
   if (issue) throw new Error(issue + " Nothing was written.");
   preflightRenders(requests);
   const timeStamp = opts.timeStamp ?? new Date().toISOString();
   const project = opts.project ?? { id: model.modelId || "model" };
   const out: ScriptExportedFile[] = [];
   // Exported files leave the model's audience: export the outside-reader projection (no private notes).
-  const shared = projectModelForAudience(model);
+  const shared = projectShared();
   const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact; readonly render?: PresentationRenderArtifact }[] = [];
   const renders = requests.filter((r) => r.render).length;
   let rendered = 0;

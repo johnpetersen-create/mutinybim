@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { elementsOfKind, storybookIndex } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { cutTo, withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
@@ -62,8 +62,11 @@ beforeAll(async () => {
 });
 afterAll(() => runner.dispose());
 
-async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
-  const showcase = freshShowcase();
+/** The cleanout and the pump the saving tests edit, and the decision that governs the pump. */
+const EDITED = ["fco-1", "rp-1", "det-dhwr-basis"];
+
+async function openShowcase(opts: { readonly includePrivateNotes?: boolean; readonly only?: readonly string[] } = {}) {
+  const showcase = opts.only ? cutTo(freshShowcase(), opts.only) : freshShowcase();
   // The summary only lists the first eight decisions. Model-wide codes can push
   // both element notes off that page, so give a visible decision its own note.
   const [first] = storybookIndex(showcase, { limit: 1 }).entries;
@@ -92,7 +95,7 @@ async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {
 
 describe("#275 private notes and strict provenance through the core tools", () => {
   it("saves ctx.note's privateNote on the run's change note, and the agent's answers never show it", async () => {
-    const env = await openShowcase();
+    const env = await openShowcase({ only: EDITED });
     try {
       const { text: runText, body: run } = await callJson(env.client, "bim_run_script", {
         model_id: env.modelId,
@@ -207,7 +210,7 @@ describe("#275 private notes and strict provenance through the core tools", () =
   });
 
   it("lands the governed type edit only when its decision is superseded in the same script", async () => {
-    const env = await openShowcase();
+    const env = await openShowcase({ only: EDITED });
     try {
       const before = await env.models.head(env.modelId);
       const rp1 = before?.elements["rp-1"];

@@ -74,6 +74,32 @@ describe("proofSheet and inspectSheetLayout use the drawing area an edit is warn
     expect(proof.findings).toEqual([expect.objectContaining({ kind: "note_overhang", ids: [layout.outOfBounds[0]?.id] })]);
   });
 
+  describe("a sheet's own lists and tables", () => {
+    const keynotes = Array.from({ length: 6 }, (_, i) => ({ key: String(i + 1), text: `KEYNOTE ${i + 1}` }));
+    /** An ARCH D sheet's border runs from 12.7 to 596.9 mm down the paper. */
+    const listAt = (y: number) =>
+      layoutAndProof((ctx) => {
+        const sheet = documents.sheet(ctx, { number: "A-301", name: "ELEVATIONS" });
+        documents.keynoteList(ctx, sheet, { x: units.mm(500), y: units.mm(y) }, { title: "ELEVATION KEYNOTES", keynotes, keyScope: "all_defined" });
+        drafting.note(ctx, { view: sheet, at: { x: units.mm(60), y: units.mm(y) }, width: units.mm(150), text: "MARK | QTY | NOTE\nP1 | 4 | ONE\nP2 | 6 | TWO\nP3 | 8 | THREE" });
+        ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sheet), proof: documents.proofSheet(ctx, sheet) });
+      });
+
+    it("are flagged in both when they run past the border", async () => {
+      const { layout, proof } = await listAt(585);
+      expect(layout.outOfBounds.map((o) => o.reason)).toEqual([expect.stringMatching(/^bottom edge/), expect.stringMatching(/^bottom edge/)]);
+      expect(proof.counts.note_overhang).toBe(2);
+      expect(proof.findings.flatMap((f) => f.ids).sort()).toEqual(layout.outOfBounds.map((o) => o.id).sort());
+      expect(proof.findings.map((f) => f.message)).toContainEqual(expect.stringMatching(/^Keynote list "ELEVATION KEYNOTES" on sheet A-301 runs past the bottom /));
+    });
+
+    it("pass in both on the sheet", async () => {
+      const { layout, proof } = await listAt(300);
+      expect(layout.outOfBounds).toEqual([]);
+      expect(proof.findings).toEqual([]);
+    });
+  });
+
   it("flags the reported frame (top edge 14.39 mm) in both", async () => {
     const { layout, proof } = await plan(14.39);
     expect(layout.drawingArea).toEqual({ xMm: 18.7, yMm: 18.7, widthMm: 777, heightMm: 572.2 });

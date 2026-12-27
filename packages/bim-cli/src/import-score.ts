@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportScore, type IfcImportScoreComparison, type IfcImportShapes, type IfcShapeMeasure } from "@permitzip/bim-ifc";
+import { compareIfcImportScores, isIfcImportScore, isIfcRoundTripScore, scoreIfcImport, type IfcImportScore, type IfcImportScoreComparison, type IfcImportShapes, type IfcShapeMeasure } from "@permitzip/bim-ifc";
 import { hostLineOf, type ModelState } from "@permitzip/bim-kernel";
 import { modelSolids, type Solid } from "@permitzip/bim-viewer-3d/native-geometry";
 import { UsageError } from "./options";
@@ -371,7 +371,7 @@ export function scoreText(s: IfcImportScore, max = 15): string {
 const isWorse = (c: IfcImportScoreComparison): boolean => c.worse.length > 0 || c.objectsWorse.length > 0;
 
 /** A file the command can't use: said in one line, exit 2, without the whole usage text. */
-class BadInput extends Error {}
+export class BadInput extends Error {}
 
 /** A comparison as a person reads it. */
 export function comparisonText(c: IfcImportScoreComparison, max = 15): string {
@@ -386,22 +386,25 @@ export function comparisonText(c: IfcImportScoreComparison, max = 15): string {
   return lines.join("\n");
 }
 
-async function readScore(io: MutinyIo, path: string): Promise<IfcImportScore> {
+/** A saved score's JSON, not yet checked. */
+export async function readJson(io: MutinyIo, path: string): Promise<unknown> {
   const bytes = await io.readFileIfExists(path);
   if (!bytes) throw new BadInput(`There is no file ${path}.`);
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    throw new BadInput(`${path} is not JSON. Give a score written by \`mutiny score import --out\`.`);
+    throw new BadInput(`${path} is not JSON. Give a score written by \`mutiny score … --out\`.`);
   }
+}
+
+function importScoreOf(parsed: unknown, path: string): IfcImportScore {
   if (!isIfcImportScore(parsed)) {
     throw new BadInput(`${path} is not an import score. Give a score written by \`mutiny score import --out\`.`);
   }
   return parsed;
 }
 
-export const SCORE_USAGE = "mutiny score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes] [--json]\n       mutiny score compare <before.json> <after.json> [--json]";
+export const SCORE_USAGE = "mutiny score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes] [--json]\n       mutiny score round-trip <file.ifc> [--out <score.json>] [--against <before.json>] [--export <new.ifc>] [--no-mesh-files] [--json]\n       mutiny score compare <before.json> <after.json> [--json]";
 
 /** `mutiny score …`; 0 done, 1 a number or an object got worse (or the runs can't be compared), 2 bad arguments or files. */
 export async function runScoreCommand(io: MutinyIo, p: Parsed, out: (body: unknown, text?: string) => void): Promise<number> {
@@ -416,6 +419,7 @@ export async function runScoreCommand(io: MutinyIo, p: Parsed, out: (body: unkno
 
 async function runScore(io: MutinyIo, p: Parsed, out: (body: unknown, text?: string) => void): Promise<number> {
   const [what, ...files] = p.positional;
+  if (what === "round-trip") return (await import("./round-trip-score")).runRoundTrip(io, p, out);
   for (const [flag, value] of p.named) {
     if (what !== "import" || !value || (flag !== "out" && flag !== "against")) throw new UsageError(`Use ${SCORE_USAGE}`);
   }
@@ -430,8 +434,14 @@ async function runScore(io: MutinyIo, p: Parsed, out: (body: unknown, text?: str
   if (what === "compare") {
     const [a, b] = files;
     if (!a || !b || files.length !== 2) throw new UsageError(`Use ${SCORE_USAGE}`);
-    const before = await readScore(io, a);
-    const after = await readScore(io, b);
+    const first = await readJson(io, a), second = await readJson(io, b);
+    if (isIfcRoundTripScore(first) && isIfcRoundTripScore(second)) return (await import("./round-trip-score")).reportRoundTripComparison(first, second, `${a} -> ${b}`, {}, out);
+    if (isIfcRoundTripScore(first) || isIfcRoundTripScore(second)) {
+      const [other, path] = isIfcRoundTripScore(first) ? [second, b] : [first, a];
+      throw new BadInput(isIfcImportScore(other) ? "One is a round-trip score and the other an import score. Compare two of the same kind." : `${path} is not a round-trip score. Give a score written by \`mutiny score round-trip --out\`.`);
+    }
+    const before = importScoreOf(first, a);
+    const after = importScoreOf(second, b);
     return compareAgainst(before, after, `${a} -> ${b}`, {});
   }
   if (what !== "import" || files.length !== 1) throw new UsageError(`Use ${SCORE_USAGE}`);
@@ -439,7 +449,7 @@ async function runScore(io: MutinyIo, p: Parsed, out: (body: unknown, text?: str
   const bytes = await io.readFileIfExists(file);
   if (!bytes) throw new BadInput(`There is no file ${file}.`);
   const against = p.named.get("against");
-  const before = against ? await readScore(io, against) : null;
+  const before = against ? importScoreOf(await readJson(io, against), against) : null;
   const text = new TextDecoder().decode(bytes);
   if (!/^\s*ISO-10303-21\s*;/.test(text)) throw new BadInput(`${file} is not an IFC (STEP) file: it doesn't start with ISO-10303-21;`);
   const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;

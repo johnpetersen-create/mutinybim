@@ -3615,7 +3615,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             }
           : {};
         const exportTarget = exportRequests.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : undefined;
-        const exportIssue = exportRequests.length ? (helpers.exportDestinationIssue?.(exportTarget ?? args) ?? await exportScopeIssue(run.head, exportRequests)) : undefined;
+        const exportIssue = !readOnly && exportRequests.length ? (helpers.exportDestinationIssue?.(exportTarget ?? args) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exportRequests)) : undefined;
         const plannedExports = !readOnly && exportRequests.length > 0 && got.output.kind !== "branch_action"
           ? scriptExportManifest(exportTarget ?? args, got.output.kind, run.slice.revision, exportRequests) : undefined;
         // What this server does on apply (the gate the apply asks), beside `approval`, the result's risk tier.
@@ -4695,7 +4695,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             return json({ status: "stale_preview", message: "The exact action inputs no longer match the recorded review. Preview again.", next: RERUN_PREVIEW, nothing_changed: true, ...unattempted });
           }
         }
-        const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(normArgs, run.head.modelId)) ?? await exportScopeIssue(run.head, exports)) : undefined;
+        const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(normArgs, run.head.modelId)) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exports)) : undefined;
         if (exportIssue) return json({ status: "refused", message: exportIssue, nothing_changed: true, ...unattempted });
         const previewHash = hashApprovalPreview({
           kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
@@ -4861,6 +4861,10 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           activeRevision = retryRun.slice.revision;
           effectiveRebasedFrom = args.base_revision;
 
+          if (activeExports.length && "after" in retryGot.change) {
+            const issue = await exportScopeIssue(retryGot.change.after, activeExports);
+            if (issue) return json({ status: "refused", message: issue, nothing_changed: true });
+          }
           const secondAttempt = await attemptEdit(
             activeRun,
             activeBatch,
@@ -5225,7 +5229,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   });
   const exports = output.exports ?? [];
   const analyses = output.analyses ?? [];
-  const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(args, verdict.head.modelId)) ?? await exportScopeIssue(verdict.head, exports)) : undefined;
+  const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(args, verdict.head.modelId)) ?? await exportScopeIssue(verdict.change.after, exports)) : undefined;
   if (exportIssue) return json({ status: "refused", message: exportIssue, nothing_changed: true });
   const plan = helpers.reviewScriptPlan?.(verdict.head, verdict.change.after, verdict.change.changedIds);
   const declined = await ask({ ...editsProposal(exports.length ? { ...args, model_id: verdict.head.modelId } : onLine(args, verdict.head.modelId), output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" }, freshness(verdict.head, args));
@@ -5276,6 +5280,10 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
         retry_attempted: true,
         ...("stale" in retryVerdict && "conflicting_element_ids" in retryVerdict && retryVerdict.conflicting_element_ids ? conflictFields(retryVerdict.conflicting_element_ids) : {}),
       });
+    }
+    if (exports.length) {
+      const issue = await exportScopeIssue(retryVerdict.change.after, exports);
+      if (issue) return json({ status: "refused", message: issue, nothing_changed: true });
     }
     activeHead = retryVerdict.head;
     activeBranch = retryVerdict.branch;

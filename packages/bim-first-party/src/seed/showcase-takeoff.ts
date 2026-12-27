@@ -57,6 +57,7 @@ import { SHOWCASE_STEEL_GROUP } from "./showcase-steel-connectivity";
 import { EXCLUDE_SECONDARY_GIRDER } from "./showcase-secondary-girder";
 import { EXCLUDE_GENERIC_IMPORT_STUDY } from "./showcase-generic-import-category";
 import { PLAN_READ_GROUP } from "./showcase-plan-read";
+import { DOOR_CLEARANCE_GROUP } from "./showcase-door-clearance";
 
 export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
 
@@ -86,6 +87,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     PLUG_CHECK_GROUP,
     ...EXCLUDE_PAD_STUDIES.map((filter) => filter.value),
     STEM_WALLS_GROUP,
+    DOOR_CLEARANCE_GROUP,
     EXCLUDE_RISER_DATUM.value,
     EXCLUDE_FOOTING_BODIES.value,
     ...EXCLUDE_FRAMING_STUDIES.value,

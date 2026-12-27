@@ -74,6 +74,9 @@ export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOu
   readonly mediaType: string;
   /** The scopes it can write; asked for another, `exportTo` refuses in words. */
   readonly scopes: readonly ExportScopeKind[];
+  /** Optional cheap check of chosen elements on the proposed shared model. Throw ExportTargetError to refuse.
+   * The writer must still validate the saved records when it builds the file. */
+  checkSelection?(input: Pick<ExportTargetInput, "model" | "scope">): void;
   write(input: ExportTargetInput): Out;
 }
 

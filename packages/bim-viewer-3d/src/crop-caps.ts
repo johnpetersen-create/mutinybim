@@ -36,8 +36,9 @@ function indexDraws(draws: readonly Draw[]): Bin[] {
     if (!isMesh(object)) continue;
     object.updateWorldMatrix(true, false);
     let offset = 0;
-    for (let i = 0; i < solids.length; i++) {
-      const solid = solids[i]!;
+    let piece = -1;
+    for (const solid of solids) {
+      piece++;
       const first = offset;
       offset += solid.mesh?.indices.length ?? 0;
       // Only the primitives and prism builder guarantee closed volumes.
@@ -53,7 +54,7 @@ function indexDraws(draws: readonly Draw[]): Bin[] {
       bin.bounds.expandByPoint(corner.set(x - radius, y - radius, z - radius));
       bin.bounds.expandByPoint(corner.set(x + radius, y + radius, z + radius));
       // In a batch every piece has a shape of its own, not a stretch of one long index.
-      bin.bodies.push({ mesh: object, solid, piece: i, first: object instanceof SolidBatch ? 0 : first });
+      bin.bodies.push({ mesh: object, solid, piece, first: object instanceof SolidBatch ? 0 : first });
     }
   }
   return [...bins.values()];
@@ -71,13 +72,26 @@ function xAt({ low, high }: Edge, y: number): number {
 /** Clip a convex strip to one side of a vertical line in the cut plane. */
 function clipX(ring: THREE.Vector2[], x: number, keepRight: boolean): THREE.Vector2[] {
   const out: THREE.Vector2[] = [];
-  let a = ring[ring.length - 1]!;
+  let a = ring[ring.length - 1];
+  if (a === undefined) return out;
   for (const b of ring) {
     if ((a.x < x) !== (b.x < x)) out.push(a.clone().lerp(b, (x - a.x) / (b.x - a.x)));
     if (keepRight ? b.x >= x : b.x <= x) out.push(b);
     a = b;
   }
   return out;
+}
+
+function sideAt(planes: readonly THREE.Plane[], index: number): THREE.Plane {
+  const plane = planes[index];
+  if (!plane) throw new Error("A crop box needs all six of its sides.");
+  return plane;
+}
+
+/** Every closed body is drawn from an index: the primitives and the prism builder both make one. */
+function indexOf(geometry: THREE.BufferGeometry): THREE.BufferAttribute {
+  if (!geometry.index) throw new Error("A closed body has no triangle index to cut.");
+  return geometry.index;
 }
 
 class CutFace {
@@ -93,24 +107,24 @@ class CutFace {
   constructor(planes: readonly THREE.Plane[], index: number) {
     // Keep the fill just inside the padded GPU plane to avoid clipping it
     // through float round-off. The other four sides bound its rectangle.
-    this.plane = planes[index]!.clone();
+    this.plane = sideAt(planes, index).clone();
     this.plane.constant -= 0.25 * MM;
     this.origin = this.plane.coplanarPoint(new THREE.Vector3());
     // Opposite pairs in CROP_FACES order. u × v points out of the box.
     const x = (index + 2) % 6;
     let y = (index + 4) % 6;
-    this.u = planes[x]!.normal;
+    this.u = sideAt(planes, x).normal;
     this.v = new THREE.Vector3().crossVectors(this.u, this.plane.normal);
-    if (this.v.dot(planes[y]!.normal) < 0) y ^= 1;
-    this.minX = -planes[x]!.constant;
-    this.maxX = planes[x ^ 1]!.constant;
-    this.minY = -planes[y]!.constant;
-    this.maxY = planes[y ^ 1]!.constant;
+    if (this.v.dot(sideAt(planes, y).normal) < 0) y ^= 1;
+    this.minX = -sideAt(planes, x).constant;
+    this.maxX = sideAt(planes, x ^ 1).constant;
+    this.minY = -sideAt(planes, y).constant;
+    this.maxY = sideAt(planes, y ^ 1).constant;
   }
 
   /** Intersect the surface triangles of one closed volume with this plane. */
   append(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, start: number, end: number, out: number[]) {
-    const indices = geometry.index!;
+    const indices = indexOf(geometry);
     const positions = geometry.getAttribute("position");
     const edges: Edge[] = [];
     let hasInterior = false;
@@ -142,16 +156,21 @@ class CutFace {
     const levels = [...new Set(edges.flatMap(e => [e.low.y, e.high.y]))].sort((a, b) => a - b);
     let active: Edge[] = [];
     let next = 0;
-    for (let i = 1; i < levels.length; i++) {
-      const bottom = Math.max(this.minY, levels[i - 1]!);
-      const top = Math.min(this.maxY, levels[i]!);
+    let level = levels[0];
+    if (level === undefined) return;
+    // The lowest level closes a strip of no height, which is skipped.
+    for (const above of levels) {
+      const bottom = Math.max(this.minY, level);
+      const top = Math.min(this.maxY, above);
+      level = above;
       if (top - bottom < 1e-8) continue;
       const mid = (bottom + top) / 2;
-      while (next < edges.length && edges[next]!.low.y < mid) active.push(edges[next++]!);
+      for (let edge = edges[next]; edge !== undefined && edge.low.y < mid; edge = edges[++next]) active.push(edge);
       active = active.filter(e => e.high.y > mid).sort((a, b) => xAt(a, mid) - xAt(b, mid));
       if (active.length % 2 !== 0) continue;
       for (let j = 0; j < active.length; j += 2) {
-        const left = active[j]!, right = active[j + 1]!;
+        const left = active[j], right = active[j + 1];
+        if (left === undefined || right === undefined) break;
         const ring = [
           new THREE.Vector2(xAt(left, bottom), bottom), new THREE.Vector2(xAt(right, bottom), bottom),
           new THREE.Vector2(xAt(right, top), top), new THREE.Vector2(xAt(left, top), top),
@@ -159,8 +178,8 @@ class CutFace {
         const clipped = clipX(clipX(ring, this.minX, true), this.maxX, false);
         for (let k = 2; k < clipped.length; k++) {
           // A strip ending at a corner can have zero width at one end.
-          const a = clipped[0]!, b = clipped[k - 1]!, c = clipped[k]!;
-          if ((b.x - a.x) * (c.y - a.y) <= (b.y - a.y) * (c.x - a.x)) continue;
+          const a = clipped[0], b = clipped[k - 1], c = clipped[k];
+          if (a === undefined || b === undefined || c === undefined || (b.x - a.x) * (c.y - a.y) <= (b.y - a.y) * (c.x - a.x)) continue;
           for (const p of [a, b, c]) {
             point.copy(this.origin).addScaledVector(this.u, p.x).addScaledVector(this.v, p.y);
             out.push(point.x, point.y, point.z);
@@ -205,7 +224,9 @@ export class CropCaps {
         } else {
           const shape = geometry();
           if (!shape.boundingBox) shape.computeBoundingBox();
-          bounds.copy(shape.boundingBox!).applyMatrix4(matrix);
+          const own: THREE.Box3 | null = shape.boundingBox;
+          if (!own) throw new Error("A closed body has no corners to bound.");
+          bounds.copy(own).applyMatrix4(matrix);
         }
         if (!box.intersectsBox(bounds)) continue;
         for (const face of faces) {
@@ -216,7 +237,7 @@ export class CropCaps {
             buffers.set(material, out);
           }
           let start = first;
-          for (const end of solid.mesh?.prismEnds ?? [geometry().index!.count]) {
+          for (const end of solid.mesh?.prismEnds ?? [indexOf(geometry()).count]) {
             face.append(geometry(), matrix, start, first + end, out);
             start = first + end;
           }

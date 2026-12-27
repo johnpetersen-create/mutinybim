@@ -9,3 +9,23 @@ export function withShowcaseFixture(): (modelId?: string) => ModelState {
   beforeAll(() => { copyOfShowcase(); });
   return (modelId = "showcase-demo") => copyOfShowcase(modelId);
 }
+
+/**
+ * What `ids` name, what those name in turn, and nothing else: whole, but a small part of the Showcase.
+ * A preview and a save each index every element for clashes, so on the full
+ * Showcase the tests that save took longer with every sheet added to it.
+ */
+export function cutTo(model: ModelState, ids: readonly string[]): ModelState {
+  const kept = new Set(ids);
+  const keepNamed = (value: unknown): void => {
+    if (typeof value === "string") {
+      if (Object.hasOwn(model.elements, value)) kept.add(value);
+    } else if (value && typeof value === "object") Object.values(value).forEach(keepNamed);
+  };
+  for (const id of kept) keepNamed(model.elements[id]); // a Set's loop also visits what it gains
+  return {
+    ...model,
+    elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => kept.has(id))),
+    connections: model.connections.filter((c) => kept.has(c.a.elementId) && kept.has(c.b.elementId)),
+  };
+}

@@ -145,12 +145,21 @@ export interface ViewportOverhang {
 /** Frames this close to the drawing area's edge (paper mm) still count as inside it. */
 export const OVERHANG_TOLERANCE_MM = 0.5;
 
+export type SheetSide = "left" | "top" | "right" | "bottom";
+
+/** The first side of `area` that a printed box runs past, or null when the box sits inside it. Paper mm, y down. */
+export function sidePast(box: Rect, area: Rect): SheetSide | null {
+  const t = OVERHANG_TOLERANCE_MM;
+  if (box.min.x < area.min.x - t) return "left";
+  if (box.min.y < area.min.y - t) return "top";
+  if (box.max.x > area.max.x + t) return "right";
+  return box.max.y > area.max.y + t ? "bottom" : null;
+}
 
 /** The overhang of a frame (top-left `min`, paper mm) on `sheet`, or null when it sits inside the drawing area. */
 export function frameOverhang(sheet: Sheet, view: Pick<ViewElement, "id" | "name" | "props">, viewportId: string, min: Vec2, size: Vec2, units: UnitSystem = DEFAULT_UNIT_SYSTEM): ViewportOverhang | null {
   const area = sheetDrawingArea(sheet);
-  const t = OVERHANG_TOLERANCE_MM;
-  if (min.x >= area.min.x - t && min.y >= area.min.y - t && min.x + size.x <= area.max.x + t && min.y + size.y <= area.max.y + t) return null;
+  if (!sidePast({ min, max: { x: min.x + size.x, y: min.y + size.y } }, area)) return null;
   const paper = sheetPaperSize(sheet);
   const remedy = view.props?.diagram ? "Move it, change what it draws (hints: orientation, hidden, roots), or use a bigger title block." : "Move it, resize it (crop), use a smaller scale, or a bigger title block.";
   return {

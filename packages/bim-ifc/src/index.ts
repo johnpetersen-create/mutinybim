@@ -4,7 +4,7 @@
  * class, parameter, service or zone purpose a pack defines exports with no
  * change here. Must not import any host app's code.
  */
-export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, exportIfc4Architecture, skippedKinds, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcSkippedKind, type IfcZoneHome } from "./export";
+export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, exportIfc4Architecture, exportIfcSelection, skippedKinds, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcSkippedKind, type IfcZoneHome } from "./export";
 export { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
 export { type IfcFacilityExportSpec, type IfcFacilityKind, type IfcFacilityPartSpec, type IfcFacilityUsageType } from "./facility-tree";
 export { IFC_GUID_PATTERN, MUTINYBIM_IFC_NAMESPACE, derivedIfcGuid, ifcGuidToUuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, sha1, uuidToIfcGuid, uuidV5 } from "./guid";
@@ -18,3 +18,5 @@ export { GeometryReader, IfcReadCancelled, boundsOf, hostFrame, importIfc, lengt
 export { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, type IfcTargetOutput } from "./formats";
 export { scoreIfcExport, type IfcExportScore, type IfcKindCount, type IfcScoreFinding, type IfcScoreFindingKind, type ScoreIfcExportOptions } from "./export-score";
 export { IFC_IMPORT_SCORE_FORMAT, IFC_IMPORT_SCORE_LIMITS, compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportFit, type IfcImportOutcome, type IfcImportScore, type IfcImportScoreChange, type IfcImportScoreComparison, type IfcImportScoreCounts, type IfcImportScoreObject, type IfcImportShapes, type IfcShapeMeasure, type ScoreIfcImportOptions } from "./import-score";
+export { IFC_ASPECTS, IFC_ID_KINDS, ifcCensus, type IfcAspect, type IfcCensus, type IfcCensusId, type IfcCensusObject, type IfcIdKind } from "./ifc-census";
+export { IFC_ASPECT_WORDS, IFC_ROUND_TRIP_NOT_COMPARED, IFC_ROUND_TRIP_SCORE_FORMAT, compareIfcRoundTripScores, isIfcRoundTripScore, scoreIfcRoundTrip, type IfcAspectTally, type IfcRoundTripCause, type IfcRoundTripClass, type IfcRoundTripComparison, type IfcRoundTripCounts, type IfcRoundTripId, type IfcRoundTripObject, type IfcRoundTripObjectChange, type IfcRoundTripScore, type IfcRoundTripStatus, type RoundTripExport, type RoundTripResult, type ScoreIfcRoundTripOptions } from "./round-trip-score";

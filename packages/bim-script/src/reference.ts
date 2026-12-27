@@ -6132,6 +6132,43 @@ export interface SheetContentLibrarySummary {
   readonly subtitle: string;
   readonly assemblyId?: string;
 }
+export interface GutterCoverageSpec {
+  readonly roofId: string;
+  /** Zero-based index in the native roof facets. */
+  readonly facetIndex: number;
+  /** Both end points of the low outer edge, in either direction. */
+  readonly eave: { readonly start: PlanPoint; readonly end: PlanPoint };
+  readonly gutterIds: readonly string[];
+  /** Increasing distances along the eave from start. */
+  readonly exclusions?: readonly { readonly from: Measure; readonly to: Measure }[];
+  /** Designed rim centre: distance outside the edge and above the eave underside. Default 0 for both. */
+  readonly rim?: { readonly outward: Measure; readonly above: Measure };
+  /** Maximum lateral offset of each rim centre from its designed line. Default 1 mm. */
+  readonly alignmentTolerance?: Measure;
+  /** Maximum height difference from the designed rim at either end. Default 1 mm. */
+  readonly elevationTolerance?: Measure;
+  /** Maximum length of each uncovered interval. Default 1 mm. */
+  readonly gapTolerance?: Measure;
+}
+
+export type GutterCoverage =
+  | { readonly status: "not_verified"; readonly reason: string }
+  | {
+      readonly status: "pass" | "warning";
+      readonly roofId: string;
+      readonly facetIndex: number;
+      readonly gutterIds: readonly string[];
+      readonly ignoredGutterIds: readonly string[];
+      readonly eaveLength: Measure;
+      readonly excludedLength: Measure;
+      readonly coveredLength: Measure;
+      readonly uncoveredLength: Measure;
+      readonly uncovered: readonly { readonly from: Measure; readonly to: Measure; readonly length: Measure }[];
+      readonly rim: { readonly outward: Measure; readonly above: Measure };
+      readonly alignmentTolerance: Measure;
+      readonly elevationTolerance: Measure;
+      readonly gapTolerance: Measure;
+    };
 export interface OpenSpaceBoundariesSpec {
   readonly slabId: string;
   readonly spaceIds: readonly string[];
@@ -7743,7 +7780,7 @@ export interface LayoutPointSet {
   readonly skipped: readonly string[];
 }
 export interface ExportModelSpec {
-  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3; the file's metadata.skipped lists what it left out and why. */
+  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3, or only chosen slabs and run segments with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. */
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
   readonly label?: string;
@@ -11110,6 +11147,51 @@ export interface AssemblyPattern {
   readonly allowancePct: number;
 }
 
+export type LayerSpace = "solid" | "framed" | "cavity";
+export interface LayerTakeoffLine {
+  readonly materialId: string;
+  /** The material's name, or null when the model has no such material. */
+  readonly material: string | null;
+  readonly function: string | null;
+  readonly thicknessMm: number;
+  /** The kind of the elements measured. */
+  readonly kind: string;
+  readonly space: LayerSpace;
+  /** Layers counted: a material a set lists twice counts twice. */
+  readonly layerCount: number;
+  /** Area covered, m²: one net wall face, or a slab's or roof's top surface along its slope, once per layer. */
+  readonly areaM2: number;
+  /** Net face area (walls) or plan area (slabs and roofs) × thickness, m³. For framed and cavity it is the space, never the material in it. Null when layersFit is false. */
+  readonly nominalVolumeM3: number | null;
+  /** The material's own volume, m³: nominalVolumeM3 for a solid layer, else null. */
+  readonly solidVolumeM3: number | null;
+  /** False: these elements' layers do not add up to their thickness, so no volume is given. */
+  readonly layersFit: boolean;
+  readonly elementIds: readonly string[];
+}
+export interface LayerThicknessMismatch {
+  readonly elementId: string;
+  readonly layerSet: string;
+  readonly layersMm: number;
+  readonly bodyMm: number;
+  readonly toleranceMm: number;
+}
+export type LayerNotMeasuredReason = "not_found" | "not_layered" | "no_layer_set" | "unknown_layer_set" | "no_area" | "no_thickness";
+export interface LayerTakeoff {
+  readonly lines: readonly LayerTakeoffLine[];
+  readonly thicknessMismatch: readonly LayerThicknessMismatch[];
+  readonly notMeasured: readonly { readonly elementId: string; readonly reason: LayerNotMeasuredReason }[];
+  /** Slabs with turned-down edges: that concrete, m³, is in no line. */
+  readonly edgeThickening: readonly { readonly elementId: string; readonly volumeM3: number }[];
+  /** How each figure was measured, in words. */
+  readonly basis: readonly string[];
+}
+export interface LayerTakeoffOptions {
+  /** Only these elements. Absent: every wall, slab and roof. */
+  readonly elementIds?: readonly string[];
+  /** Only layers with one of these functions. */
+  readonly functions?: readonly string[];
+}
 /** One roof edge. Null kind: see reason. Lengths are mm, along the slope unless named plan. At a step, lengthMm and openingsMm are null: its two faces can slope differently, so only its plan length is given. */
 export interface RoofEdge {
   readonly kind: "ridge" | "hip" | "valley" | "eave" | "rake" | "high_edge" | "flat_edge" | null;
