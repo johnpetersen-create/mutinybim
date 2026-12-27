@@ -287,6 +287,24 @@ function buildGlbDataUri(assetName: string, populate: (m: ProceduralMeshBuilder)
   return glbBytesToDataUri(builder.toGlb(assetName));
 }
 
+interface Joint {
+  readonly at: Vec3;
+  readonly radius: number;
+}
+
+/** Tapered cylinders from each joint to the next, with flat ends on the first or on all of them. */
+function addJointedCylinder(m: ProceduralMeshBuilder, material: GlbPbrMaterial, joints: readonly Joint[], radialSegments: number, capped: "first_piece" | "every_piece"): void {
+  let from: Joint | undefined;
+  let isFirst = true;
+  for (const to of joints) {
+    if (from) {
+      m.addTaperedCylinder(material, from.at, to.at, from.radius, to.radius, radialSegments, capped === "every_piece" || isFirst);
+      isFirst = false;
+    }
+    from = to;
+  }
+}
+
 // =============================================================================
 // 2. Electrical Procedural GLB Builders (5 Assets)
 // =============================================================================
@@ -933,21 +951,16 @@ function buildDeciduousTreeUri(): string {
 function buildPalmTreeUri(): string {
   return buildGlbDataUri("civil_palm_tree", (m) => {
     // Gently curving ringed palm trunk built from 7 tapered segments (z = 0..5550 mm)
-    const spine: readonly Vec3[] = [
-      [0, 0, 0],
-      [70, -40, 920],
-      [150, -70, 1860],
-      [210, -85, 2820],
-      [230, -75, 3780],
-      [215, -50, 4700],
-      [195, -30, 5480],
+    const spine: readonly Joint[] = [
+      { at: [0, 0, 0], radius: 245 },
+      { at: [70, -40, 920], radius: 195 },
+      { at: [150, -70, 1860], radius: 175 },
+      { at: [210, -85, 2820], radius: 160 },
+      { at: [230, -75, 3780], radius: 148 },
+      { at: [215, -50, 4700], radius: 138 },
+      { at: [195, -30, 5480], radius: 132 },
     ];
-    const radii = [245, 195, 175, 160, 148, 138, 132] as const;
-    for (let i = 0; i < spine.length - 1; i++) {
-      const p0 = spine[i]!;
-      const p1 = spine[i + 1]!;
-      m.addTaperedCylinder(MAT_BARK_PALM, p0, p1, radii[i]!, radii[i + 1]!, 10, i === 0);
-    }
+    addJointedCylinder(m, MAT_BARK_PALM, spine, 10, "first_piece");
 
     // Fibrous green crownshaft at trunk apex (z = 5420..5960 mm)
     const cx = 195;
@@ -979,16 +992,13 @@ function buildPalmTreeUri(): string {
       const lift = isUpper ? 860 : 480;
       const droop = isUpper ? -120 : -640;
 
-      const pts: readonly Vec3[] = [
-        [cx + cosA * 70, cy + sinA * 70, zStart],
-        [cx + cosA * (reach * 0.36), cy + sinA * (reach * 0.36), zStart + lift * 0.72],
-        [cx + cosA * (reach * 0.72), cy + sinA * (reach * 0.72), zStart + lift * 0.45 + droop * 0.32],
-        [cx + cosA * reach, cy + sinA * reach, zStart + droop],
+      const frond: readonly Joint[] = [
+        { at: [cx + cosA * 70, cy + sinA * 70, zStart], radius: 56 },
+        { at: [cx + cosA * (reach * 0.36), cy + sinA * (reach * 0.36), zStart + lift * 0.72], radius: 118 },
+        { at: [cx + cosA * (reach * 0.72), cy + sinA * (reach * 0.72), zStart + lift * 0.45 + droop * 0.32], radius: 92 },
+        { at: [cx + cosA * reach, cy + sinA * reach, zStart + droop], radius: 18 },
       ];
-      const segRadii = [56, 118, 92, 18] as const;
-      for (let s = 0; s < pts.length - 1; s++) {
-        m.addTaperedCylinder(frondMat, pts[s]!, pts[s + 1]!, segRadii[s]!, segRadii[s + 1]!, 5, true);
-      }
+      addJointedCylinder(m, frondMat, frond, 5, "every_piece");
     }
   });
 }

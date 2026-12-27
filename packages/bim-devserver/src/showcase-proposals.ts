@@ -273,7 +273,7 @@ export class DevProposalQueue {
   async rebase(
     id: string,
     options: { readonly overrideDeterminationIds?: readonly string[] } = {},
-  ): Promise<{ readonly ok: true; readonly proposal: DevProposalView } | { readonly ok: false; readonly message: string; readonly conflicts?: readonly RebaseConflict[] }> {
+  ): Promise<{ readonly ok: true; readonly proposal: DevProposalView | null } | { readonly ok: false; readonly message: string; readonly conflicts?: readonly RebaseConflict[] }> {
     const rec = this.items.find((p) => p.id === id);
     if (!rec) return { ok: false, message: `Proposal "${id}" was not found.` };
     if (rec.status !== "pending") return { ok: false, message: `Proposal "${id}" is already ${rec.status}.` };
@@ -297,10 +297,10 @@ export class DevProposalQueue {
     rec.commands = rebased.rebasedCommands;
     rec.reviewVersion = randomUUID();
     const view = await this.describe(rec);
-    return { ok: true, proposal: view! };
+    return { ok: true, proposal: view };
   }
 
-  async approve(id: string, actorName = "Reviewer"): Promise<{ readonly ok: true; readonly revision: number; readonly proposal: DevProposalView } | { readonly ok: false; readonly message: string }> {
+  async approve(id: string, actorName = "Reviewer"): Promise<{ readonly ok: true; readonly revision: number; readonly proposal: DevProposalView | null } | { readonly ok: false; readonly message: string }> {
     const rec = this.items.find((p) => p.id === id);
     if (!rec) return { ok: false, message: `Proposal "${id}" was not found.` };
     if (rec.status !== "pending") return { ok: false, message: `Proposal "${id}" is already ${rec.status}.` };
@@ -313,8 +313,9 @@ export class DevProposalQueue {
       return { ok: false, message: `Rebase conflict at Rev ${head.revision}: ${rebased.conflicts[0]?.message ?? "Could not apply proposal."}` };
     }
     const cmds = rebased.rebasedCommands;
-    const command: Command = cmds.length === 1
-      ? cmds[0]!
+    const [only] = cmds;
+    const command: Command = only && cmds.length === 1
+      ? only
       : ({ type: "batch_edits", commands: [...cmds] } as Command);
     const outcome = await withUpgradePolicy(() => true, () => served.sequencer.submit({
       idempotencyKey: `dev-proposal-${rec.reviewVersion}-${head.revision}`,
@@ -332,7 +333,7 @@ export class DevProposalQueue {
     rec.status = "approved";
     rec.landedRevision = Number(outcome.revision);
     const view = await this.describe(rec);
-    return { ok: true, revision: Number(outcome.revision), proposal: view! };
+    return { ok: true, revision: Number(outcome.revision), proposal: view };
   }
 
   /** The kept changes' plan against the current head: the proposal rebased onto head, then only the kept records (#2267). */
@@ -368,7 +369,7 @@ export class DevProposalQueue {
    * note pinned to the first one), as a return would send them.
    */
   async approveKept(id: string, actorName: string, keep: readonly string[], note?: string): Promise<
-    | { readonly ok: true; readonly revision: number; readonly proposal: DevProposalView }
+    | { readonly ok: true; readonly revision: number; readonly proposal: DevProposalView | null }
     | { readonly ok: false; readonly message: string; readonly missingDependencies?: readonly PartialApplyDependency[] }
   > {
     const rec = this.items.find((p) => p.id === id);
@@ -417,7 +418,7 @@ export class DevProposalQueue {
     return { ok: true, revision: Number(outcome.revision), proposal: view };
   }
 
-  async returnForChanges(id: string, note: string, elementId?: string): Promise<{ readonly ok: true; readonly proposal: DevProposalView } | { readonly ok: false; readonly message: string }> {
+  async returnForChanges(id: string, note: string, elementId?: string): Promise<{ readonly ok: true; readonly proposal: DevProposalView | null } | { readonly ok: false; readonly message: string }> {
     const rec = this.items.find((p) => p.id === id);
     if (!rec) return { ok: false, message: `Proposal "${id}" was not found.` };
     if (rec.status !== "pending") return { ok: false, message: `Proposal "${id}" is already ${rec.status}.` };
@@ -426,7 +427,7 @@ export class DevProposalQueue {
     rec.status = "returned";
     rec.feedback = { note: cleanNote.slice(0, 500), ...(elementId?.trim() ? { elementId: elementId.trim() } : {}), at: this.now() };
     const view = await this.describe(rec);
-    return { ok: true, proposal: view! };
+    return { ok: true, proposal: view };
   }
 
   async headOf(modelId: string): Promise<ModelState | null> {
@@ -434,13 +435,13 @@ export class DevProposalQueue {
     return served ? served.sequencer.head() : null;
   }
 
-  async decline(id: string): Promise<{ readonly ok: true; readonly proposal: DevProposalView } | { readonly ok: false; readonly message: string }> {
+  async decline(id: string): Promise<{ readonly ok: true; readonly proposal: DevProposalView | null } | { readonly ok: false; readonly message: string }> {
     const rec = this.items.find((p) => p.id === id);
     if (!rec) return { ok: false, message: `Proposal "${id}" was not found.` };
     if (rec.status !== "pending") return { ok: false, message: `Proposal "${id}" is already ${rec.status}.` };
     rec.status = "declined";
     const view = await this.describe(rec);
-    return { ok: true, proposal: view! };
+    return { ok: true, proposal: view };
   }
 }
 

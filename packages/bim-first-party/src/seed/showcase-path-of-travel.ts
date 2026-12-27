@@ -87,7 +87,11 @@ export function showcasePathsOfTravel(model: ModelState, unitSystem: UnitSystem 
     area,
   });
   const inArea = (p: Vec2) => p.x >= area.min.x && p.x <= area.max.x && p.y >= area.min.y && p.y <= area.max.y;
-  const obstructed = doorwayObstructions(read, WIDTH / 2).filter((d) => inArea(read.openings.find((o) => o.id === d.opening)!.center));
+  const obstructed = doorwayObstructions(read, WIDTH / 2).filter((d) => {
+    const doorway = read.openings.find((o) => o.id === d.opening);
+    if (!doorway) throw new Error(`showcase: A-1099 has no opening ${d.opening}`);
+    return inArea(doorway.center);
+  });
   return { unread: read.unread, routes: res.routes, area, exits: Object.fromEntries(read.openings.map((o) => [o.id, o.mark || o.id])), obstructed };
 }
 
@@ -128,10 +132,13 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
   const lines: string[] = [];
   study.routes.forEach((r, i) => {
     if (r.status === "reached") {
-      r.route.slice(1).forEach((b, k) => {
-        cmds.push({ type: "add_drawing_item", itemId: `a1099-route-${i}-${k}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "line", points: [r.route[k]!, b], lineStyle: { weight: "wide" } });
+      const [start, ...rest] = r.route;
+      if (!start) throw new Error(`showcase: A-1099 route from ${r.origin} has no points`);
+      let from = start;
+      rest.forEach((to, k) => {
+        cmds.push({ type: "add_drawing_item", itemId: `a1099-route-${i}-${k}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "line", points: [from, to], lineStyle: { weight: "wide" } });
+        from = to;
       });
-      const start = r.route[0]!;
       cmds.push({ type: "add_drawing_item", itemId: `a1099-start-${i}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "circle", points: [start, { x: start.x + 250, y: start.y }], lineStyle: { weight: "wide" } });
       const pinch = r.narrowest ? `narrowest ${metres(r.narrowest.widthMm)} between ${nameOf(model, r.narrowest.between[0])} and ${nameOf(model, r.narrowest.between[1])}` : "no width reading outside doorways";
       const via = r.through.map((t) => study.exits[t] ?? t).filter((door) => door !== r.target).join(", ");

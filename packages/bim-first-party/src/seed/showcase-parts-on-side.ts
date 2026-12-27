@@ -64,8 +64,10 @@ export const PARTS_ON_SIDE_PANEL_PIPE = "g909-panel-pipe-s1";
 /** The corner pipe's system: kept off P-101's water riser diagram. */
 export const PARTS_ON_SIDE_SYSTEM = "g909-dcw";
 
+/** The three corners of the L's two inside faces. */
+const L_INNER: readonly [[number, number], [number, number], [number, number]] = [[150, -300], [150, 150], [600, 150]];
 /** The L outline as its type stands: on its side, x is height above its base and y is across. */
-const L_OUTLINE: [number, number][] = [[0, -300], [150, -300], [150, 150], [600, 150], [600, 300], [0, 300]];
+const L_OUTLINE: [number, number][] = [[0, -300], ...L_INNER, [600, 300], [0, 300]];
 /** The sleeper's cross-section, as the importer stores it: x its height above its foot, y across from its middle. */
 const SLEEPER: [number, number][] = [[0, -130], [0, 130], [180, 110], [180, -110]];
 
@@ -276,9 +278,8 @@ export function showcasePartsOnSide(): readonly Command[] {
 /** Check just the two inside faces of LU-1, as if supplied without thickness. */
 function innerFaceCheck() {
   const pt = (x: number, y: number, z: number) => ({ ...at(x, y), z });
-  const faces = [1, 2].flatMap(i => {
-    const [za, ya] = L_OUTLINE[i]!;
-    const [zb, yb] = L_OUTLINE[i + 1]!;
+  const [low, inside, far] = L_INNER;
+  const faces = ([[low, inside], [inside, far]] as const).flatMap(([[za, ya], [zb, yb]]) => {
     const a = pt(0, ya, za), b = pt(2000, ya, za), c = pt(2000, yb, zb), d = pt(0, yb, zb);
     return [[a, b, c], [a, c, d]];
   });

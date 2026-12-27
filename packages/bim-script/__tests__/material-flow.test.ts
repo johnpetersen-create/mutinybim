@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, type Room } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { serverProtocol } from "@permitzip/bim-sync";
 import { building, defineScript, equipment, parts, runScript, sliceModel, units, type MaterialFlowReport, type MaterialFlowSpec } from "@permitzip/bim-script";
@@ -106,4 +106,51 @@ it("does not infer adjacency from a corner touch, an unread record or a copied s
   // The reader includes native part dependencies automatically. Simulate a missing reciprocal row, not a narrow manifest alone.
   const missingReciprocal = { ...showroom, elements: Object.fromEntries(Object.entries(showroom.elements).filter(([id]) => id !== conn[1])) };
   expect((await review(missingReciprocal, pinned)).equipment[0]?.services[0]?.state).toBe("unresolved");
+});
+
+it("names the route and point to fix when a path has a gap", async () => {
+  const head = await fixture();
+  const path = [at(1, 2), at(2, 2), at(4, 2)];
+  delete path[1];
+  await expect(review(head, { ...plan, routes: [{ id: "r1", from: "receive", to: "storage", path }] })).rejects.toThrow('Route "r1" has no point 2.');
+});
+
+it("rejects missing routes, paths and service rows before creating a receipt", async () => {
+  const head = await fixture();
+  const routes = [...plan.routes];
+  delete routes[1];
+  await expect(review(head, { ...plan, routes })).rejects.toThrow(/distinct ID/);
+  // An array-like object from an untyped caller cannot stand in for a list of measured points.
+  const route = { id: "r1", from: "receive", to: "storage", path: [at(1, 2), at(4, 2)] };
+  const arrayLike = { ...route, path: { 0: at(1, 2), 1: at(4, 2), length: 2 } };
+  // @ts-expect-error A plain object has no array methods.
+  await expect(review(head, { ...plan, routes: [arrayLike] })).rejects.toThrow(/plan points/);
+  const expectedConnections = [{ connector: "power", kind: "service" as const, elementId: "circuit" }];
+  delete expectedConnections[0];
+  await expect(review(head, { ...plan, equipment: [{ partId: "equipment-1", zoneId: "process", expectedConnections }] })).rejects.toThrow(/service connections/);
+});
+
+it("reports the leg and the outline or hole edge each alternative passes closest to", async () => {
+  const saved = await fixture();
+  const outline = rectangle(0, 0, 12, 4);
+  const hall: Room = {
+    id: asElementId("hall"), kind: "room", number: "5", name: "Hall", outline, areaSqM: 46, version: 1, authoredRev: {},
+    placement: { kind: "area", levelId: asElementId("L1"), outline, holes: [rectangle(5, 1.5, 2, 1)], offsetMm: 0, vertical: "bottom" },
+  };
+  const head: ModelState = { ...saved, elements: { ...saved.elements, hall } };
+  const zones = [...plan.zones, { id: "hall", role: "processing" as const, spaceId: "hall", label: "Hall" }];
+  const script = defineScript({ kind: "layout", reads: { ids: zones.map((z) => z.spaceId), levels: true }, parameters: {},
+    run(ctx) {
+      ctx.report("Alternatives", building.compareMaterialFlowAlternatives(ctx, {
+        expected: { modelId: head.modelId, revision: head.revision }, zones, corridorZoneId: "hall",
+        direction: { from: "receive", to: "dispatch" }, minimumEdgeMargin: units.m(0.3), assumption: "The hall outline is its clear floor.",
+        alternatives: [{ id: "by-the-hole", path: [at(1, 1), at(6, 1), at(11, 1)] }, { id: "by-the-wall", path: [at(1, 1), at(4, 1), at(11, 0.25)] }],
+      }));
+    } });
+  const result = await runScript(script, { slice: sliceModel(head, script.manifest.reads, [], FEATURES), scriptHash: "material-flow-alternatives", values: {} });
+  if (result.kind !== "edits") throw new Error("Expected a report.");
+  expect(result.report?.[0]?.value).toMatchObject({ alternatives: [
+    { id: "by-the-hole", state: "meets_edge_margin", minimumObservedMargin: { value: 500 }, closest: { leg: 1, boundary: "hole", hole: 1, edge: 1 } },
+    { id: "by-the-wall", state: "below_edge_margin", minimumObservedMargin: { value: 250 }, closest: { leg: 2, boundary: "outline", edge: 1 } },
+  ] });
 });

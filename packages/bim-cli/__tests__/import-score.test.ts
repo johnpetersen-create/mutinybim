@@ -220,6 +220,12 @@ describe("closedAndOriented", () => {
     expect(closedAndOriented(keys, [2, 0, 1, ...cube.slice(3)])).toBe(false);
     expect(closedAndOriented(keys, [])).toBe(false);
   });
+
+  it("leaves an edge unmatched when one triangle names a corner the mesh doesn't have", () => {
+    expect(closedAndOriented(keys, [99, ...cube.slice(1)])).toBe(false);
+    // Two missing corners make a triangle with no area: it is left out, like any other.
+    expect(closedAndOriented(keys, [...cube, 98, 99, 0])).toBe(true);
+  });
 });
 
 describe("measureNativeSolids", () => {
@@ -254,6 +260,12 @@ describe("measureNativeSolids", () => {
     const indices = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
     return { elementId: "door", version: 1, group: "door", shape: "mesh", center: [0, 0, 0], size: [1, 1, 1], yaw: 0, mesh: { positions, indices } } as unknown as Solid;
   };
+
+  it("says what is wrong with a mesh whose triangle names a corner it doesn't have", () => {
+    const door = meshDoor(0);
+    const broken = { ...door, mesh: { positions: door.mesh!.positions, indices: [0, 1, 99] } } as unknown as Solid;
+    expect(() => measureNativeSolids(wallModel(0), [broken])).toThrow("A drawn shape has a triangle whose corner isn't among its points.");
+  });
 
   it("measures a door along its host wall when the wall runs north-south, though its pieces carry no turn", () => {
     const m = measureNativeSolids(wallModel(90), [meshDoor(90)]).get("door")!;

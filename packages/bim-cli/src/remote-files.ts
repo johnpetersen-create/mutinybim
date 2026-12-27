@@ -66,7 +66,9 @@ export async function remoteFiles(origin: string, target: string, token: string,
     }
     const item = await files.metadata(value);
     const download = action === "get";
-    if (download && (!get("out") || !io.writeNewFile)) return failure("usage", "Give --out <new file>.");
+    const out = get("out");
+    const noOutput = () => failure("usage", "Give --out <new file>.");
+    if (download && (!out || !io.writeNewFile)) return noOutput();
     if (!download && (item.category !== "drawing" || item.sizeBytes > 150 * 1024 ** 2))
       return failure("usage", "Select a drawing up to 150 MiB.");
     const response = await files.download(value);
@@ -78,7 +80,8 @@ export async function remoteFiles(origin: string, target: string, token: string,
     if (bytes.length !== item.sizeBytes) return failure("response", "Incomplete file.");
     const sourceFileDigest = payloadDigest(bytes);
     if (download) {
-      if (!await io.writeNewFile!(get("out")!, bytes)) return failure("usage", "Choose a new output path.");
+      if (!out || !io.writeNewFile) return noOutput();
+      if (!await io.writeNewFile(out, bytes)) return failure("usage", "Choose a new output path.");
       print({ ...item, sourceFileDigest });
       return 0;
     }

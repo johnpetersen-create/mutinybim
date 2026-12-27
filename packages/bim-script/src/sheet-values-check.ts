@@ -48,10 +48,10 @@ export function sheetValueWarnings(source: string): SheetValueWarning[] {
       lineStart = cursor;
     }
     const alone = !code.slice(lineStart, start).trim();
-    const marker = alone && MARKER_RE.exec(text);
-    if (marker) {
+    const listed = alone ? MARKER_RE.exec(text)?.[1] : undefined;
+    if (listed !== undefined) {
       marked = true;
-      for (const sheet of marker[1]!.split(/[\s,;]+/).filter(Boolean)) if (!sheets.has(sheet)) sheets.set(sheet, line);
+      for (const sheet of listed.split(/[\s,;]+/).filter(Boolean)) if (!sheets.has(sheet)) sheets.set(sheet, line);
     }
     if (ASSUMED_RE.test(text)) assumed.add(alone ? line + 1 : line);
   }
@@ -65,7 +65,7 @@ export function sheetValueWarnings(source: string): SheetValueWarning[] {
   line = 1;
   cursor = 0;
   for (const match of code.matchAll(TOKENS)) {
-    const start = match.index!;
+    const start = match.index;
     while (cursor < start) if (code[cursor++] === "\n") line++;
     const text = match[0];
     const value = strings.get(start);
@@ -75,7 +75,8 @@ export function sheetValueWarnings(source: string): SheetValueWarning[] {
       if (back(6) === "ctx" && back(5) === "." && back(4) === "model" && back(3) === "." && (back(2) === "get" || back(2) === "find") && back(1) === "(" && back(7) !== ".") {
         sheets.delete(value);
       } else if (back(3) === "." && (back(1) === "===" || back(1) === "==")) {
-        if (back(2) === "label") sheets.delete(value.split(/\s/, 1)[0]!);
+        const [sheetNumber] = value.split(/\s/, 1);
+        if (back(2) === "label" && sheetNumber !== undefined) sheets.delete(sheetNumber);
         if (back(2) === "number" || back(2) === "sheetNumber") sheets.delete(value);
       }
     }

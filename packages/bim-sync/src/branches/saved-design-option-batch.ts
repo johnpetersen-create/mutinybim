@@ -86,7 +86,7 @@ export async function reopenSavedDesignOptionBatch(
   if (review.state !== "review" || !hasOutlines(review.outlineEvidence) ||
     review.briefDigest !== receipt.briefDigest || review.base.savedBy !== receipt.frozenBase.savedBy ||
     review.options.some((option, i) => option.state !== "reviewed" || !hasOutlines(option.outlineEvidence) ||
-      option.saved.savedBy !== receipt.options[i]!.saved.savedBy)) {
+      option.saved.savedBy !== receipt.options[i]?.saved.savedBy)) {
     return stop("The exact authorized base, brief or option histories could not be revalidated.");
   }
   return { state: "reopened", receipt, review };

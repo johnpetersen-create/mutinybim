@@ -64,7 +64,9 @@ export class LocalFirmParts {
         );
       `)
       db.prepare('INSERT OR IGNORE INTO firm_parts_catalog VALUES (1, ?)').run(randomUUID())
-      this.id = String(db.prepare('SELECT id FROM firm_parts_catalog WHERE singleton = 1').get()!.id)
+      const catalog = db.prepare('SELECT id FROM firm_parts_catalog WHERE singleton = 1').get()
+      if (!catalog) throw new Error('The firm parts catalog has no id.')
+      this.id = String(catalog.id)
     } catch (err) {
       db.close()
       throw err

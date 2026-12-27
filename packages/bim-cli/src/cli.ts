@@ -403,21 +403,22 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [first, second] = p.positional;
   const flags = ["first-sha256", "second-sha256", "first-ids", "second-ids", "search-mm"];
-  if (!first || !second || p.positional.length !== 2 || flags.some((key) => !p.named.get(key)) ||
+  const firstIds = p.named.get("first-ids"), secondIds = p.named.get("second-ids");
+  if (!first || !second || !firstIds || !secondIds || p.positional.length !== 2 || flags.some((key) => !p.named.get(key)) ||
     [...p.named.keys()].some((key) => !flags.includes(key) && key !== "section-z-mm") || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny site-clashes with two saved models, their source hashes, both sets of element IDs, and a search distance in millimetres.");
   }
   const { payloadDigest } = await import("@permitzip/bim-kernel");
   const { compareSharedSiteClashes } = await import("@permitzip/bim-lint");
   const { parseModelFile } = await import("./model-file");
-  async function reopen(path: string, label: "first" | "second") {
+  async function reopen(path: string, label: "first" | "second", ids: string) {
     const bytes = await io.readFileIfExists(path);
     if (!bytes) throw new Refusal(`The selected ${label} model is unavailable.`);
     const digest = payloadDigest(bytes);
     if (digest !== p.named.get(`${label}-sha256`)) throw new Refusal(`The ${label} model bytes do not match the selected source hash.`);
-    return { digest, model: parseModelFile(decode(bytes), path), ids: p.named.get(`${label}-ids`)!.split(",").map((id) => id.trim()) };
+    return { digest, model: parseModelFile(decode(bytes), path), ids: ids.split(",").map((id) => id.trim()) };
   }
-  const [a, b] = await Promise.all([reopen(first, "first"), reopen(second, "second")]);
+  const [a, b] = await Promise.all([reopen(first, "first", firstIds), reopen(second, "second", secondIds)]);
   try {
     const section = p.named.get("section-z-mm");
     const result = compareSharedSiteClashes(a.model, b.model, a.ids, b.ids, Number(p.named.get("search-mm")),
@@ -437,7 +438,12 @@ async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   }
   const flags = ["retained-dxf", "retained-dxf-id", "retained-pdf", "retained-pdf-id", "current-dxf", "current-dxf-id", "current-pdf", "current-pdf-id"];
   for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError(`--${flag} is not a drawing review option.`);
-  for (const flag of flags) if (!p.named.get(flag)?.trim()) throw new UsageError(`--${flag} is required for drawing review.`);
+  const given = (flag: string): string => {
+    const value = p.named.get(flag);
+    if (!value?.trim()) throw new UsageError(`--${flag} is required for drawing review.`);
+    return value;
+  };
+  for (const flag of flags) given(flag);
   async function bytes(path: string) {
     const data = await io.readFileIfExists(path);
     if (!data) throw new Refusal(`The selected archive file is unavailable: ${path}`);
@@ -445,12 +451,12 @@ async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   }
   async function openPair(modelPath: string, label: "retained" | "current") {
     const [modelBytes, dxf, pdf] = await Promise.all([
-      bytes(modelPath), bytes(p.named.get(`${label}-dxf`)!), bytes(p.named.get(`${label}-pdf`)!),
+      bytes(modelPath), bytes(given(`${label}-dxf`)), bytes(given(`${label}-pdf`)),
     ]);
     return {
       modelPath, modelBytes,
-      dxf: { underlayId: p.named.get(`${label}-dxf-id`)!, bytes: dxf },
-      pdf: { underlayId: p.named.get(`${label}-pdf-id`)!, bytes: pdf },
+      dxf: { underlayId: given(`${label}-dxf-id`), bytes: dxf },
+      pdf: { underlayId: given(`${label}-pdf-id`), bytes: pdf },
     };
   }
   const [before, after] = await Promise.all([openPair(retained, "retained"), openPair(current, "current")]);
@@ -477,7 +483,9 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     const target = p.named.get("out");
     const revision = p.named.get("revision") ?? "";
     const snapshotSha256 = p.named.get("snapshot-sha256");
-    if (!file || (selection !== undefined ? !selection.trim() || sheet !== undefined || viewId !== undefined : !sheet || !viewId) ||
+    const source = selection === undefined ? (sheet && viewId ? { sheet, viewId } : undefined)
+      : selection.trim() && sheet === undefined && viewId === undefined ? { selection } : undefined;
+    if (!file || !source ||
         !target || !/\.zip$/i.test(target) || !/^\d+$/.test(revision) ||
         !Number.isSafeInteger(Number(revision)) || (snapshotSha256 !== undefined && !/^[0-9a-f]{64}$/.test(snapshotSha256))) {
       throw new UsageError("mutiny export quantities <file> (--sheet <number | id> --schedule <view id> | --selection <pairs.json>) --revision <n> --out <file.zip> [--snapshot-sha256 <hash>]");
@@ -487,13 +495,18 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     const model = await readModel(io, file);
     const snapshot = { revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) };
     const { makeQuantityPackage, makeQuantityPackageSet, readQuantityPackageSelection } = await import("./quantity-package");
-    const picked = selection ? readQuantityPackageSelection(await io.readFile(selection)) : undefined;
-    const packed = picked ? await makeQuantityPackageSet(model, { ...snapshot, selections: picked }) :
-      await makeQuantityPackage(model, { ...snapshot, sheet: sheet!, viewId: viewId! });
+    let packed: Awaited<ReturnType<typeof makeQuantityPackage | typeof makeQuantityPackageSet>>;
+    let contents: string;
+    if (source.selection !== undefined) {
+      const picked = readQuantityPackageSelection(await io.readFile(source.selection));
+      packed = await makeQuantityPackageSet(model, { ...snapshot, selections: picked });
+      contents = `${plural(picked.length, "sheet/schedule pair")} from revision ${model.revision}`;
+    } else {
+      packed = await makeQuantityPackage(model, { ...snapshot, ...source });
+      contents = `quantity workbook, drawing and report for ${source.sheet}, revision ${model.revision}`;
+    }
     if (!await io.writeNewFile(target, packed.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
-    out({ status: "written", file: target, receipt: packed.receipt }, picked
-      ? `Wrote ${target}: ${plural(picked.length, "sheet/schedule pair")} from revision ${model.revision}.`
-      : `Wrote ${target}: quantity workbook, drawing and report for ${sheet}, revision ${model.revision}.`);
+    out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: ${contents}.`);
     return 0;
   }
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");

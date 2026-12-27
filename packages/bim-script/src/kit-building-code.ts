@@ -78,7 +78,8 @@ export function evaluateBuildingCode(model: ModelState, spec: BuildingCodeSpec, 
     (byRule[item.rule] ??= zero())[item.status] += 1;
   }
   const order: Readonly<Record<CodeStatus, number>> = { fail: 0, unverified: 1, pass: 2 };
-  const kept = (spec.status ? all.filter((i) => spec.status!.includes(i.status)) : all).slice().sort((a, b) => order[a.status] - order[b.status]);
+  const { status } = spec;
+  const kept = (status ? all.filter((i) => status.includes(i.status)) : all).slice().sort((a, b) => order[a.status] - order[b.status]);
   const max = Math.max(1, Math.min(1000, Math.round(spec.maxItems ?? 200)));
   const items = kept.slice(0, max);
   return { code: CODE_EDITION, summary, by_rule: byRule, rules, shown: items.length, items, note: NOTE };

@@ -98,12 +98,13 @@ function paddedRegion(
   };
 }
 
-function samplePoints<T>(points: readonly T[], maxCount: number): readonly T[] {
+function samplePoints<T extends object>(points: readonly T[], maxCount: number): readonly T[] {
   if (points.length <= maxCount) return points;
   const out: T[] = [];
   const step = (points.length - 1) / (maxCount - 1);
   for (let i = 0; i < maxCount; i++) {
-    out.push(points[Math.round(i * step)]!);
+    const point = points[Math.round(i * step)];
+    if (point !== undefined) out.push(point);
   }
   return out;
 }
@@ -350,16 +351,12 @@ function buildCloudPoints(min: Vec2, max: Vec2, scallopMm = 8): Vec2[] {
   const maxScallops = 96;
   const effectiveStep = Math.max(step, perim / maxScallops);
 
-  const corners: readonly Vec2[] = [
-    { x: x0, y: y0 },
-    { x: x1, y: y0 },
-    { x: x1, y: y1 },
-    { x: x0, y: y1 },
-  ];
+  const topLeft: Vec2 = { x: x0, y: y0 };
+  const topRight: Vec2 = { x: x1, y: y0 };
+  const bottomRight: Vec2 = { x: x1, y: y1 };
+  const bottomLeft: Vec2 = { x: x0, y: y1 };
   const pts: Vec2[] = [];
-  for (let e = 0; e < 4; e++) {
-    const a = corners[e]!;
-    const b = corners[(e + 1) % 4]!;
+  for (const [a, b] of [[topLeft, topRight], [topRight, bottomRight], [bottomRight, bottomLeft], [bottomLeft, topLeft]] as const) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const edgeLen = Math.hypot(dx, dy);

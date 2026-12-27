@@ -1,4 +1,4 @@
-import type { MoveAnswer, StraightMove, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer } from "@permitzip/bim-moves";
+import type { JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -26,7 +26,26 @@ export interface VehicleCheckSpec {
   segments: readonly DriveSegmentSpec[];
   obstacles?: readonly ObstacleSpec[];
 }
-export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec;
+/** Each frame names every direct joint angle on the placed part. */
+export type JointPathCheckSpec = Omit<JointPathMove, "frames"> & { frames: readonly Readonly<Record<string, Measure>>[] };
+export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec | JointPathCheckSpec;
+
+const PATH_OPTIONS = knownOptionKeys<JointPathCheckSpec>({ partId: true, kind: true, frames: true, maxPoses: true });
+function jointPathMove(spec: JointPathCheckSpec): JointPathMove {
+  assertKnownOptions(spec, PATH_OPTIONS, "checks.move joint-path");
+  if (!Array.isArray(spec.frames) || spec.frames.length < 2 || spec.frames.length > 129)
+    throw new ScriptBuildError("Give checks.move joint-path 2 to 129 frames of joint angles.");
+  const frames = Array.from<JointPathCheckSpec["frames"][number]>(spec.frames).map(frame => {
+    if (!frame || typeof frame !== "object" || Array.isArray(frame))
+      throw new ScriptBuildError("Give each joint-path frame as a map from parameter names to angles.");
+    return Object.fromEntries(Object.entries(frame).map(([name, value]) => {
+      if (value?.kind !== "angle" || !Number.isFinite(value.value))
+        throw new ScriptBuildError(`Give ${name} a finite angle such as units.of("angle", 90, "deg").`);
+      return [name, measureIn(value, "deg")];
+    }));
+  });
+  return { kind: "joint-path", partId: spec.partId, frames, maxPoses: spec.maxPoses };
+}
 
 // Check the SI value before conversion. Otherwise arithmetic can turn a missing length into a zero-length drive.
 function mm(length: Measure): number {
@@ -102,13 +121,15 @@ function pivotMm(spec: TurnCheckSpec): TurnMove["localPivotMm"] {
 
 export async function move(ctx: ScriptContext, spec: SlideCheckSpec): Promise<MoveAnswer>;
 export async function move(ctx: ScriptContext, spec: TurnCheckSpec): Promise<TurnMoveAnswer>;
+export async function move(ctx: ScriptContext, spec: JointPathCheckSpec): Promise<JointPathAnswer>;
 export async function move(ctx: ScriptContext, spec: VehicleCheckSpec): Promise<VehicleMoveAnswer>;
-export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer>;
-export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer> {
-  const { checkStraightMove, checkTurnMove, checkVehicleMove, linkedMoveBounds } = await import("@permitzip/bim-moves");
+export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer>;
+export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer> {
+  const { checkJointPathMove, checkStraightMove, checkTurnMove, checkVehicleMove, linkedMoveBounds } = await import("@permitzip/bim-moves");
   return onCompleteWorking(ctx, "checks.move", model => {
     const links = onUneditedInput(ctx, "checks.move", (_, slice) =>
       linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete));
+    if (spec.kind === "joint-path") return checkJointPathMove(model, jointPathMove(spec), links);
     if (spec.kind === "vehicle") return checkVehicleMove(model, vehicleMove(spec), links);
     const { partId, localAxis } = spec;
     if (spec.kind !== "turn") return checkStraightMove(model, { partId, kind: spec.kind, localAxis,

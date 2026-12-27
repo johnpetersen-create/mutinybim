@@ -1164,6 +1164,8 @@ export class ModelViewer3D {
     const frame = real && activeBackend ? this.backendFrame(camera, width, height, true, this.gameWalkOn && this.renderQuality === "standard" ? this.walkDetail.shown : undefined) : null;
     const build = () => {
       this.peopleInFrame(true);
+      // Someone new joins the crowd's own meshes as it is updated.
+      this.together?.group.updateMatrixWorld();
       if (frame) activeBackend?.prepare?.(frame);
       else buildShaders(renderer, scene, camera, null);
       this.peopleInFrame(false);

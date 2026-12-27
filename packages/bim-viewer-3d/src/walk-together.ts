@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { MAX_WALK_HISTORY, MAX_WALK_STATES, WALKER_GONE_MS, type WalkClimb, type WalkInteraction, type WalkHistoryPage, type WalkPoint, type WalkRoundMessage, type WalkState } from "@permitzip/bim-sync";
 import { MAX_WALK_ACTIONS, heardFrom, type Heard, type HearingRange, type Point3, type SoundListener } from "@permitzip/bim-kernel";
 import { MM, sceneToKernel } from "./coords";
+import { WalkCrowd } from "./walk-crowd";
 import { walkerAccent } from "./walk-colors";
 import type { GameWalkController } from "./game-walk";
 import type { Wardrobe } from "./walk-avatars";
@@ -154,7 +155,7 @@ const SHADOW_STEP = 0.02;
 const TAG_SIZE = { perMetre: 0.032, least: 0.12, most: 2.4 } as const;
 
 /** Someone else in the walk, in what they wear. Local forward is -Z, just like the walk camera. A frame costs one matrix per body of it. */
-export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
+export function avatar(person: Walker, now: number, wardrobe?: Wardrobe, crowd?: WalkCrowd) {
   const color = walkerAccent(person.id);
   const root = new THREE.Group();
   root.name = "Walk together";
@@ -177,7 +178,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
     sinceDressed = 0;
     return body;
   };
-  const plain = () => new PersonFigure({ name: person.name, color, picture: person.picture });
+  const plain = () => new PersonFigure({ name: person.name, color, picture: person.picture }, crowd);
   let figure: Figure = dress() ?? plain();
   root.add(figure.root);
   const tag = nameTag(person.name, color);
@@ -239,7 +240,8 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
         if (!(o instanceof THREE.Mesh)) return;
         o.castShadow = casts;
         o.receiveShadow = lit !== null;
-        if (lit && o.material instanceof THREE.MeshStandardMaterial) lit(o.material);
+        // On no layer, it is drawn with everyone's (`WalkCrowd`), in a finish of its own.
+        if (lit && o.layers.mask !== 0 && o.material instanceof THREE.MeshStandardMaterial) lit(o.material);
       });
       const had = !Number.isNaN(shadowAt.x);
       if (casts === had && (!casts || (shadowFigure === figure && Math.max(Math.hypot(x - shadowAt.x, y - shadowAt.y, z - shadowAt.z), Math.abs(turn - shadowAt.w)) < SHADOW_STEP))) return false;
@@ -419,7 +421,7 @@ export class WalkTogether {
 
   /** Said of a round before this walker had a place. */
   private readonly unsaid: WalkRoundMessage[] = [];
-  readonly group = new THREE.Group();
+  readonly group = new WalkCrowd();
 
   constructor(
     scene: THREE.Scene,
@@ -472,8 +474,8 @@ export class WalkTogether {
       peer.target = pose;
       peer.seen = now;
     } else {
-      const next = avatar({ ...person, pose }, now, this.wardrobe);
-      this.group.add(next.root);
+      const next = avatar({ ...person, pose }, now, this.wardrobe, this.group);
+      this.group.addPeer(next.root);
       this.peers.set(connection, next);
       this.redraw = true;
       if (person.guest) this.guests.add(connection);
@@ -714,6 +716,7 @@ export class WalkTogether {
     let stale = this.lostShadow;
     this.lostShadow = false;
     for (const peer of this.peers.values()) stale = peer.cast(eye, lit) || stale;
+    this.group.light(lit);
     return stale;
   }
 

@@ -69,8 +69,9 @@ export function spaceImpact(before: ModelState, after: ModelState, spaces: reado
   const loads: SpaceImpact["assemblyLoads"]["shown"][number][] = [];
   for (const key of [...new Set([...prior.keys(), ...next.keys()])].sort()) {
     const a = prior.get(key), b = next.get(key);
-    if (!(a && target.has(a.spaceId)) && !(b && target.has(b.spaceId))) continue;
-    const { groupId, loadId } = (a ?? b)!;
+    const load = a ?? b;
+    if (!load || (!(a && target.has(a.spaceId)) && !(b && target.has(b.spaceId)))) continue;
+    const { groupId, loadId } = load;
     loads.push({ groupId, loadId, before: a?.spaceId ?? null, after: b?.spaceId ?? null });
   }
   return { schedules: { checked, unchecked, ...sample(membership) }, assemblyLoads: sample(loads) };

@@ -65,8 +65,10 @@ export class DetailBuilder {
   }
 
   chain(points: readonly Vec2[], style: DetailLineStyleId): void {
-    for (let i = 0; i + 1 < points.length; i += 1) {
-      this.line(points[i]!, points[i + 1]!, style);
+    let from: Vec2 | undefined;
+    for (const to of points) {
+      if (from) this.line(from, to, style);
+      from = to;
     }
   }
 

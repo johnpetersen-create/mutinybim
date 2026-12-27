@@ -850,9 +850,10 @@ export const thermal = {
     let defaultLabel = "EnergyPlus 26.1 epJSON export";
     let modelStem = "model";
 
-    if (opts.level !== undefined) {
+    const { level } = opts;
+    if (level !== undefined) {
       const resolved = onWorking(ctx, "thermal.exportEpJson", (model) => {
-        const levelId = resolveLevelIdInModel(model, opts.level!, "thermal.exportEpJson");
+        const levelId = resolveLevelIdInModel(model, level, "thermal.exportEpJson");
         const lv = model.elements[levelId];
         const levelName = lv?.kind === "level" ? lv.name : String(levelId);
         return { levelId, levelName, modelId: model.modelId };
@@ -903,8 +904,9 @@ export const thermal = {
     const runPeriod = validateRunPeriod(opts.runPeriod);
 
     let levelId: ElementId | undefined;
-    if (opts.level !== undefined) {
-      levelId = onWorking(ctx, "thermal.runEnergyPlus", (model) => resolveLevelIdInModel(model, opts.level!, "thermal.runEnergyPlus"));
+    const { level } = opts;
+    if (level !== undefined) {
+      levelId = onWorking(ctx, "thermal.runEnergyPlus", (model) => resolveLevelIdInModel(model, level, "thermal.runEnergyPlus"));
     }
 
     const writeback = opts.writeback === true;

@@ -57,7 +57,8 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
       paragraphs: [
         { runs: [{ text: "INITIAL DESIGN BASIS", bold: true }] },
         ...examples.map((r) => {
-          const line = r.members[0]!, cut = r.sections[0]!.intersections[0]!.points[0]!;
+          const line = r.members[0], cut = r.sections[0]?.intersections[0]?.points[0];
+          if (!line || !cut) throw new Error(`showcase: G-057 needs a member and a section cut for ${r.name}`);
           return { runs: [{ text: `${r.name} (${r.sourceUnit} source) · ${r.planBounds.max.x - r.planBounds.min.x} × ${r.planBounds.max.y - r.planBounds.min.y} mm. ${line.riseMm} mm rise over ${line.runMm} mm. Far section elevation ${cut.elevationMm} mm.` }] };
         }),
         { runs: [{ text: "The transfer depot remains reference-only. The growing hall uses two specified rectangular profiles." }] },

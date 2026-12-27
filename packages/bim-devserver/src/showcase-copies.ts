@@ -223,7 +223,9 @@ export async function seedShowcaseCopies(host: InMemoryBranchHost, now: () => st
     const parentRow = spec.parent ? (await host.registry.rows(base)).find((r) => r.lineage.name === spec.parent) : undefined;
     if (spec.parent && !parentRow) throw new Error(`showcase copies: ${spec.name}'s parent ${spec.parent} is missing`);
     const parent = parentRow?.lineage ?? root;
-    const parentRevision = parentRow ? (await (await host.open(lineageModelId(base, parentRow.lineage)))!.sequencer.head()).revision : head.revision;
+    const servedParent = parentRow ? await host.open(lineageModelId(base, parentRow.lineage)) : null;
+    if (parentRow && !servedParent) throw new Error(`showcase copies: ${spec.name}'s parent ${spec.parent} did not open`);
+    const parentRevision = servedParent ? (await servedParent.sequencer.head()).revision : head.revision;
     const { id: _pending, ...lineage } = forkLineage({
       id: "pending", parent, revision: parentRevision, parentHead: parentRevision,
       role: spec.role, name: spec.name, createdBy, createdAt: now(),

@@ -7321,6 +7321,21 @@ export type SavedSliderStatus =
 export interface SavedSliderRead {
   readonly status: SavedSliderStatus; readonly basis: { readonly modelId: string; readonly revision: number }; readonly check: SliderCheck | null;
 }
+/** Name every direct revolute angle in every frame. Each leg takes equal time. */
+export interface JointPathCheckSpec {
+  kind: "joint-path"; partId: string; frames: readonly Readonly<Record<string, Measure>>[];
+  /** Total interval leaves, up to 4096. */
+  maxPoses?: number;
+}
+export interface JointPathAnswer extends Pick<MoveAnswer, "state" | "coverage" | "unresolved"> {
+  kind: "joint-path"; basis: { modelId: string; revision: number };
+  /** A proven strict overlap at a normalized path position from 0 to 1. Earlier hits may exist. */
+  contacts: { partId: string; bodyId: string; obstacleId: string; obstacleBodyId?: string; atS: number }[];
+  unresolvedEvidence: { obstacleId: string; reason: string }[];
+  minimumClearance: { lowerMm: number } | null;
+  pins: { parent: string; child: string; endLengthMm: number }[];
+  leaves: number;
+}
 /** Angles are in degrees. Each bracket runs between a pose proven free and one that touches, at most 0.001 apart. */
 export interface TurnMoveAnswer extends Pick<MoveAnswer, "state" | "coverage" | "basis" | "unresolved"> {
   kind: "turn"; contacts: {partId:string;obstacleId:string;atDeg:number;overlapMm:number;loDeg:number;hiDeg:number;widthDeg:number}[];
