@@ -46,6 +46,27 @@ Its tab stays beside **Model** when you switch back to the main tools.
 
 ![Level 1 floor plan with the compact ribbon in dark mode](images/workspace-dark.png)
 
+### Full or Focused
+
+Open **Appearance** (the palette at the right of the ribbon) and choose a
+**Layout**. **Full**, the default, shows every tab and panel. **Focused**
+shows only what this model uses:
+
+- **Model**, **Annotate**, **Modify**, **Views** and **Sheets** always.
+- A trade's tab once the model has an element of that trade. Draw a wall and
+  **Architecture** appears. A blank model shows only the five main tabs.
+- Everything else sits under **More tabs** at the end of the **Disciplines**
+  (or **Trades**) menu. Pick one and it stays on the ribbon until you close
+  the editor.
+- In the Project hub, sections with nothing in them fold under **More**.
+- **Show** and **Linked models** start folded. Open one and it stays open.
+
+**Find a tool** (`/`) still searches every tool on every tab. `F9` still
+hides the panels and tools in either layout. Your choice is saved with the
+rest of your layout. Showcase sheet **G-946** shows which disciplines the model
+uses and how to reveal a hidden tab. A script can read the current counts with
+`checks.disciplinesInUse(ctx)`.
+
 Every trade tab has the same sections in the same order, after Select:
 **Create**, **Connect**, **Analyze**, **Design** and **Documents**. A tab
 leaves out a section it has nothing for. Learn one trade tab and you can find

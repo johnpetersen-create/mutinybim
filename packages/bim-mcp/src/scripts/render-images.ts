@@ -449,9 +449,8 @@ export async function renderScriptRequests(
       const sheet = model.elements[req.targetId];
       if (!sheet || sheet.kind !== "sheet" || sheet.deleted) continue;
       const scene = buildSheetSceneFor(model, sheet.id, {
-        projectName: model.modelId || "Building Model",
-        projectNumber: "",
-        firmName: "",
+        // The kernel resolves project and sheet fields. This preview has no host-supplied name.
+        projectName: "",
         ...(hasBackgrounds && req.linkedModels !== false ? { backgrounds } : {}),
         includeMarkups: req.includeMarkups ?? true,
         includeResolvedMarkups: req.includeResolvedMarkups ?? false,

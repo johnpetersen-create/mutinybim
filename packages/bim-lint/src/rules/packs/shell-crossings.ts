@@ -266,6 +266,29 @@ function roofSolids(ctx: RuleContext, roof: BimElement): readonly RoofSolid[] {
   }));
 }
 
+/**
+ * A part must go below the underside where the part actually lies. This rules
+ * out a flashing within the roof and a leg outside the eave. Count openings:
+ * a collar may meet the roof beside its throat. When the part as a whole
+ * doesn't span the roof, a single solid can still cross both faces of a facet.
+ * A hanger stopping within the thickness doesn't cross the top.
+ */
+export function crossesRoofFace(ctx: RuleContext, solids: readonly Convex[], roof: BimElement, spans: boolean): boolean {
+  const faces = ctx.once(`clash-hard.part-roof.${roof.id}`, () => {
+    const material = roofRegions(ctx.model.elements, roof);
+    if (!material?.length) return null;
+    const tol = toleranceMm(ctx) + CONTACT_MM;
+    return [...material, ...(roofRegions(ctx.model.elements, roof, "openings") ?? [])]
+      .map(({ underside, top }) => ({
+        under: loftConvex(raised(underside, -BEYOND_MM), raised(underside, -tol)),
+        over: loftConvex(raised(top, -tol), raised(top, BEYOND_MM)),
+      }));
+  });
+  if (!faces) return true;
+  return solids.some((solid) => faces.some(({ under, over }) =>
+    penetration(solid, under) > 0 && (spans || penetration(solid, over) > 0)));
+}
+
 interface Piece {
   readonly solid: Convex;
   readonly box: Aabb;

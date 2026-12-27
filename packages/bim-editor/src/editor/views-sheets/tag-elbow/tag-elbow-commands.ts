@@ -1,4 +1,4 @@
-import { isPointInsideHostArea, paperMapping, planTagSpread, tagHasLeader, tagTarget, type Command, type DrawingItem, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
+import { isPointInsideHostArea, paperMapping, perpendicularTagMove, planTagSpread, tagHasLeader, tagTarget, type Command, type DrawingItem, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 
 /**
  * Tag elbow leaders on drawings (ROADMAP U9), as the commands the canvas
@@ -28,10 +28,14 @@ function paperDistance(view: ViewElement, a: Vec2, b: Vec2): number {
  * element, a tag gets a leader with an elbow (its hand elbow is kept, else
  * "auto"); near it, it just moves. A non-tag item just moves.
  */
-export function tagMoveCommand(model: ModelState, view: ViewElement | null, item: DrawingItem, head: Vec2): TagCommand {
+export function tagMoveCommand(model: ModelState, view: ViewElement | null, item: DrawingItem, head: Vec2, perpendicular = false): TagCommand {
   const plain: TagCommand = { command: { type: 'update_drawing_item', itemId: item.id, points: [head] }, label: item.tag ? 'move the tag' : 'move it' }
   const tag = item.tag
   if (!tag || !view) return plain
+  if (perpendicular) {
+    const move = perpendicularTagMove(model, item, head)
+    if (move) return { command: { type: 'update_drawing_item', itemId: item.id, ...move }, label: 'move the tag onto a perpendicular leader' }
+  }
   // Rooms and spaces: auto-attach an elbow leader when dragged outside the room/space outline (plan or section),
   // and cleanly remove the leader when dragged back inside.
   const insideArea = isPointInsideHostArea(model, tag.elementId, head, view)

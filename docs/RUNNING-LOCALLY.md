@@ -134,6 +134,7 @@ npm run typecheck  # TypeScript for everything (first run: npm ci --prefix servi
 npm run lint       # ESLint, including the boundary and license rules
 npm run example -- rooftop-unit   # run an example script against a fresh model (packages/bim-script/examples)
 npm run mutinybim-script -- run script.json --slice slice.json   # run a script against a model slice
+npm run mutiny -- doctor [model.json]   # why the CLI or a model file won't open; reads only
 npm run mcp        # the tool server on stdio, for an assistant to start
 npm run mcp:http   # the tool server at http://127.0.0.1:3333/mcp
 npm run perf:bim:ci    # the perf gate at 250k (MUTINYBIM_PERF_BUDGETS=relative on a busy machine)

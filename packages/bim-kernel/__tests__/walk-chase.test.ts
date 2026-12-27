@@ -105,6 +105,16 @@ describe("a chaser", () => {
     shut.heard(swung(0));
     run(shut, 1, on(8000));
     expect(at(shut).x).toBe(4000);
+    // This time it has already spotted the player and started through the doorway.
+    shut.heard(swung(1));
+    run(shut, 0.1, on(8000));
+    expect(at(shut).x).toBeGreaterThan(4000);
+    shut.heard(swung(0));
+    run(shut, 0.7, on(8000));
+    expect(at(shut).x).toBeLessThan(5000);
+    shut.heard(swung(1));
+    run(shut, 1, on(8000));
+    expect(at(shut).x).toBeGreaterThan(5000);
   });
 
   it("goes to where it last saw them, looks about, then goes back to its round", () => {
@@ -276,12 +286,16 @@ describe("a chase several screens share", () => {
   /** Pages in one walk, each with its own copy of the game. What one says, the others hear a frame later. */
   const walk = (g: WalkGame, ...names: readonly string[]) => {
     const post: (() => void)[] = [];
+    const messages: string[] = [];
     const inWalk = new Set(names);
     let now = 0;
     let ids = 0;
     const pages = names.map((name) => new WalkRound(g, {
       fresh: () => new WalkGamePlay(g, bindWalkGame(g, rooms)), reset: () => {},
-      send: (said, runs) => post.push(() => pages.forEach((other, i) => names[i] !== name && inWalk.has(name) && inWalk.has(names[i] ?? "") && other.hear(name, said, runs, now))),
+      send: (said, runs) => {
+        if (runs) messages.push(said);
+        post.push(() => pages.forEach((other, i) => names[i] !== name && inWalk.has(name) && inWalk.has(names[i] ?? "") && other.hear(name, said, runs, now)));
+      },
     }, name, () => `r${++ids}`));
     /** `feet`: where each page's person stands, as everyone sees it. */
     const pass = (seconds: number, feet: ReadonlyMap<string, RunPoint>) => {
@@ -301,7 +315,7 @@ describe("a chase several screens share", () => {
       inWalk.delete(name);
       pages.forEach((page, i) => inWalk.has(names[i] ?? "") && page.gone(name, now));
     };
-    return { pages: pages as [WalkRound, WalkRound, ...WalkRound[]], pass, leave, clock: () => now, begin: (i: number) => pages[i]?.begin("me", now) };
+    return { pages: pages as [WalkRound, WalkRound, ...WalkRound[]], messages, pass, leave, clock: () => now, begin: (i: number) => pages[i]?.begin("me", now) };
   };
   const its = (page: WalkRound) => {
     const play = page.now();
@@ -380,6 +394,40 @@ describe("a chase several screens share", () => {
       { type: "sound", sound: "bell", at: far },
     ]);
     expect(said(heard.b)).toEqual(said(heard.a));
+  });
+
+  it("keeps private skies off the wire when someone joins and when the light changes", () => {
+    const first = { hdriMode: "custom", hdriUri: "/private-sky-one.hdr", darkness: 0.3 } as const;
+    const next = { hdriMode: "custom", hdriUri: "/private-sky-two.hdr", darkness: 0.7 } as const;
+    const g = game({
+      roles: [{ id: "me", name: "Me", start: "start", many: 2 }],
+      rules: [
+        { id: "first", when: [{ kind: "begin" }], do: [{ kind: "look", atmosphere: first }] },
+        { id: "next", when: [{ kind: "timer", seconds: 3 }], if: [{ kind: "gentle" }], do: [{ kind: "look", atmosphere: next }] },
+      ],
+    });
+    const { pages: [owner, other], messages, pass, begin } = walk(g, "a", "b");
+    begin(0);
+    pass(0.5, new Map());
+    begin(1);
+    pass(1, new Map());
+    const shared = { hdriMode: "auto", hdriUri: null, darkness: 0.3 };
+    for (const gentle of [true, false]) {
+      expect(owner.now()?.lighting(gentle)).toEqual(first);
+      expect(other.now()?.lighting(gentle)).toEqual(shared);
+    }
+    expect(messages.join("")).toContain("look:bold");
+    expect(messages.join("")).not.toContain("private-sky");
+    messages.length = 0;
+    pass(3, new Map());
+    expect(owner.now()?.lighting(true)).toEqual(next);
+    expect(other.now()?.lighting(true)).toEqual({ ...shared, darkness: 0.7 });
+    expect(other.now()?.lighting(false)).toEqual(shared);
+    expect(messages.join("")).toContain("look:gentle");
+    expect(messages.join("")).not.toContain("private-sky");
+    // An earlier sender might still include its own file. Built-in skies are shared.
+    const preset = { hdriMode: "custom", hdriUri: "preset:noon" };
+    expect(news({ "look:bold": first, "look:gentle": preset })).toEqual({ "look:bold": shared, "look:gentle": preset });
   });
 
   it("shows whoever comes in late the same chaser, in the same place, after the same person, in the same light", () => {

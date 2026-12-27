@@ -172,7 +172,7 @@ export function PullRequestDetail(props: Props) {
         <Branches pull={pull} />
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Avatar name={pull.author.name} small />Opened by <bdi>{pull.author.name}</bdi> · <DateLabel at={pull.createdAt} /></span>
         <span className="flex flex-wrap items-center gap-3 text-xs">
-        <span className="flex items-center gap-1">{passed && <CircleCheck aria-hidden className="size-3.5" />}{checkState(checks)}</span><span>{discussions} unresolved {discussions === 1 ? 'thread' : 'threads'}</span>
+        <span className="flex items-center gap-1">{passed && <CircleCheck aria-hidden className="size-3.5" />}{checkState(pull)}</span><span>{discussions} unresolved {discussions === 1 ? 'thread' : 'threads'}</span>
         </span>
       </div>
       {pull.submitted && <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
@@ -201,11 +201,11 @@ export function PullRequestDetail(props: Props) {
       </TabsContent>
       <TabsContent value="checks" className="mt-4 space-y-4">
         <Card className="gap-2 px-4">
-          <h2 className="flex items-center gap-2 font-semibold">{passed && <CircleCheck className="size-4" />}{checkState(checks)}</h2>
+          <h2 className="flex items-center gap-2 font-semibold">{passed && <CircleCheck className="size-4" />}{checkState(pull)}</h2>
           {checks ? <>
             <p className="text-xs text-muted-foreground">{mergeCheckScopeWords(checks.revision, checks.scope)} · {checks.total} {checks.total === 1 ? 'finding' : 'findings'} · {checks.counts.error} errors · {checks.counts.warning} warnings · {checks.counts.info} informational</p>
             <CheckCoverage checks={checks} />
-          </> : <p>Checks have not run for this revision.</p>}
+          </> : <p>{pull.checksRunning ? 'The checks of the latest revisions are still running. This page shows them when they finish.' : 'Checks have not run for this revision.'}</p>}
         </Card>
         <PullRequestFindings {...context} locate={port.live ? locate : undefined} />
       </TabsContent>

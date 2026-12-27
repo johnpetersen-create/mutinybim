@@ -11,4 +11,5 @@ export * from "./merge-into";
 export * from "./merge-locks";
 export * from "./merge-refs";
 export * from "./protection";
+export * from "./partial-apply";
 export * from "./since-landings";

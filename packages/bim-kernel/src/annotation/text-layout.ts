@@ -347,8 +347,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       while (end > 0 && glyphs[end - 1]?.ch === " ") end--;
       let natural = 0;
       let spaces = 0;
-      for (let i = 0; i < end; i++) {
-        const g = glyphs[i]!;
+      for (const g of glyphs.slice(0, end)) {
         natural += g.w;
         if (g.ch === " ") spaces++;
       }
@@ -360,11 +359,11 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       let above = strut.above;
       let below = strut.below;
       let prevRun = -1;
-      for (let i = 0; i < glyphs.length; i++) {
-        const run = glyphs[i]!.run;
+      for (const { run } of glyphs) {
         if (run !== prevRun) {
           prevRun = run;
-          const e = styles[run]!.vertical;
+          const e = styles[run]?.vertical;
+          if (!e) throw new Error("A piece of this note names a text style the note doesn't have.");
           above = Math.max(above, e.above);
           below = Math.max(below, e.below);
         }

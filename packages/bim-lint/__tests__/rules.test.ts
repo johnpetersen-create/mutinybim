@@ -480,12 +480,18 @@ describe("documents", () => {
     expect(fired(m.head, "empty-schedule-on-sheet", [])).toEqual(["Schedule v-pipes is on a sheet with no rows (it prints NONE)"]);
   });
 
-  it("title-field-not-printing: the title block prints the model id as the project (#1); a project name clears it", () => {
+  it("title-field-not-printing: warn when the host prints the model id, not when the project is unnamed", () => {
     const m = new Model();
     m.put(sheet("s-1", { props: { fields: { project_number: "7334" } } }));
-    expect(fired(m.head, "title-field-not-printing", [])[0]).toMatch(/prints the model id site-7334/);
+    expect(fired(m.head, "title-field-not-printing", [])).toEqual([]);
     const e = engineFor(m.head);
+    const hits = e.check({ config: config({ ruleset: "documents" }), projectName: m.head.modelId });
+    expect(hits.find(f => f.rule === "title-field-not-printing")?.message).toMatch(/prints the model id site-7334/);
     expect(e.check({ config: config({ ruleset: "documents" }), projectName: "Hilltop Bistro" }).filter((f) => f.rule === "title-field-not-printing")).toEqual([]);
+    const named = withUpgradePolicy(() => true, () => executeCommand(m.head, { type: "set_project_parameters", values: { project_name: "Hilltop Bistro" } }));
+    if (!named.ok) throw new Error(named.error.message);
+    const check = engineFor(named.model).check({ config: config({ ruleset: "documents" }), projectName: m.head.modelId });
+    expect(check.filter(f => f.rule === "title-field-not-printing")).toEqual([]);
   });
 
   it("title-field-not-printing: fields an A4 title block has no room for are named, with a room hint (#716)", () => {

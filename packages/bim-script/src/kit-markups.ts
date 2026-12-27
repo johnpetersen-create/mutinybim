@@ -550,7 +550,7 @@ export const markups = {
           if (!matched.length) return undefined;
           // Match the printable scene used by the host. A label may have
           // moved past a table beyond the crop of the original strokes.
-          const base = buildSheetBaseScene(current, sheetId, { projectName: current.modelId || "Building Model", projectNumber: "", firmName: "" });
+          const base = buildSheetBaseScene(current, sheetId, { projectName: "" });
           const bounds = unionBounds(matched, layoutMarkupLabels(items, paper, { includeResolved, base }));
           return bounds ? paddedRegion(bounds, paper, pad) : undefined;
         };

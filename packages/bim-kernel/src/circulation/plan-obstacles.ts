@@ -26,7 +26,7 @@
  * opens. Elements on other levels are not read.
  */
 import { componentBoxSpanMm } from "../elements/component-box";
-import { elementSolid, kindHasBody } from "../drawing/solids";
+import { elementSolid, kindHasBody, type ElementSolid } from "../drawing/solids";
 import { levelOf } from "../fields/providers/level-room";
 import { componentPlanOutline, convexHullCcw } from "../geometry";
 import { elementValues } from "../store";
@@ -37,6 +37,8 @@ import { bodyFootprintInBand, type FootprintPiece } from "./body-footprint";
 export interface PlanObstacle extends FootprintPiece {
   /** The element's id, or the id a caller gave a declared zone. */
   readonly id: string;
+  /** World millimetres it reaches from and to. Absent: as far as whoever reads it looks (a declared zone, a body with no height of its own). */
+  readonly zMm?: { readonly bottom: number; readonly top: number };
 }
 
 /** A door on the level: where its gap is in its host wall. */
@@ -126,16 +128,23 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
       const span = componentBoxSpanMm(el, floor);
       // No height known: it may stand anywhere in the band, so it fills it.
       if (span === null) { obstacles.push({ id: el.id, outline, grade: "outer" }); continue; }
-      if (inBand(span.bottomMm, span.topMm)) obstacles.push({ id: el.id, outline, grade: "exact" });
+      if (inBand(span.bottomMm, span.topMm)) obstacles.push({ id: el.id, outline, grade: "exact", zMm: { bottom: span.bottomMm, top: span.topMm } });
       continue;
     }
     if (!solid) {
       if (expectsBody(el)) unread.push(el.id);
       continue;
     }
-    const footprint = bodyFootprintInBand(solid, bottom, top);
-    if (footprint.flat) unread.push(el.id);
-    for (const piece of footprint.pieces) obstacles.push({ id: el.id, ...piece });
+    const stands = (body: Pick<ElementSolid, "pieces" | "mesh">, heights: Iterable<number>) => {
+      let lo = Infinity, hi = -Infinity;
+      for (const z of heights) { lo = Math.min(lo, z); hi = Math.max(hi, z); }
+      const footprint = bodyFootprintInBand(body, bottom, top);
+      if (footprint.flat) unread.push(el.id);
+      for (const piece of footprint.pieces) obstacles.push({ id: el.id, ...piece, zMm: { bottom: lo, top: hi } });
+    };
+    // Each solid piece and the mesh on their own, so each says how high it reaches.
+    for (const piece of solid.pieces) stands({ pieces: [piece] }, [...piece.r0, ...piece.r1].map((p) => p.z));
+    if (solid.mesh) stands({ pieces: [], mesh: solid.mesh }, solid.mesh.positions.filter((_, i) => i % 3 === 2));
   }
   return { levelId, bandMm: { bottom, top }, obstacles, unread: unread.sort(), openings: openings.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
 }
@@ -143,8 +152,12 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
 /** Whether two convex outlines overlap by more than `tolMm` (separating axes). */
 function overlaps(a: readonly Vec2[], b: readonly Vec2[], tolMm: number): boolean {
   for (const poly of [a, b]) {
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]!, q = poly[(i + 1) % poly.length]!;
+    if (poly.length === 0) continue;
+    let from = poly[poly.length - 1];
+    if (!from) throw new Error("An outline has a corner with no position.");
+    for (const q of poly) {
+      const p = from;
+      from = q;
       const len = Math.hypot(q.x - p.x, q.y - p.y);
       if (len < 1e-9) continue;
       const nx = -(q.y - p.y) / len, ny = (q.x - p.x) / len;

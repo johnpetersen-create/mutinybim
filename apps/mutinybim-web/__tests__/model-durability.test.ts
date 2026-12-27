@@ -24,12 +24,16 @@ const level = (id: string, elevationMm: number): Command => ({ type: "create_lev
 
 let dir: string;
 let seq = 0;
+const clients = new Set<SyncClient>();
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "mutiny-model-durability-"));
 });
 
 afterEach(async () => {
+  // Stop retries from unsaved edits before another test opens a new fixture.
+  for (const client of clients) client.dispose();
+  clients.clear();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -64,6 +68,7 @@ function page(hub: SyncHub, modelId: string, actor: Actor = sam): Page {
     60_000,
     { clientSessionId: `${id}-session`, meter: null, modelId },
   );
+  clients.add(client);
   hub.join(conn, { actorId: actor.id, canWrite: true });
   client.opened();
   // Each handler finishes after delivering its reply. A fixed number of event
@@ -89,7 +94,7 @@ async function onDisk(modelId: string): Promise<number> {
 function heldWriter() {
   let open = true;
   let waiting: (() => void)[] = [];
-  const state = { writes: 0, failing: false };
+  const state = { writes: 0, failing: false, holdAfter: Infinity };
   return {
     state,
     hold: () => (open = false),
@@ -104,6 +109,7 @@ function heldWriter() {
       if (state.failing) throw new Error("the disk is full");
       await writeFile(`${target}.tmp`, data);
       await rename(`${target}.tmp`, target);
+      if (state.writes === state.holdAfter) open = false;
     },
   };
 }
@@ -200,6 +206,68 @@ test("a write that fails is tried again; the author is answered when it lands, n
     logged.mockRestore();
   }
   await store.flush();
+});
+
+test("branch_saved waits for rename and the branch opens immediately after the answer", async () => {
+  const writer = heldWriter();
+  const store = new ModelStore(dir, () => {}, writer.write);
+  const id = "m-create-restart";
+  await store.create(id, "blank");
+  const host = await store.host(id);
+  const main = page(host.main.hub, id);
+  await settle();
+  writer.hold();
+  try {
+    const creating = main.client.request({ type: "branch_create", name: "Proposal" });
+    await settle();
+    expect(main.messages.some(m => m.type === "branch_saved")).toBe(false);
+    expect(await host.registry.list(id)).toHaveLength(0);
+    writer.release();
+    const answer = await creating;
+    if (answer.type !== "branch_saved") throw new Error("Branch not saved");
+    const fresh = await new ModelStore(dir).host(id);
+    expect(await fresh.open(answer.branch.modelId)).not.toBeNull();
+    expect(fresh.registry.pinnedRevisions(id)).toEqual([0]);
+  } finally {
+    writer.release();
+    await store.flush();
+  }
+});
+
+test("exit immediately after rebased reopens one history, registry and pin", async () => {
+  const id = "m-rebase-restart";
+  const writer = heldWriter();
+  const store = new ModelStore(dir, () => {}, writer.write);
+  await store.create(id, "blank");
+  const host = await store.host(id);
+  const main = page(host.main.hub, id);
+  await settle();
+  const branch = await host.registry.create({ baseModelId: id, name: "Option", baseRevision: 0, createdBy: sam.id });
+  const served = await host.open(branch.modelId);
+  if (!served) throw new Error("Missing branch");
+  const copy = page(served.hub, branch.modelId);
+  await settle();
+  main.client.submit(level("main-only", 3000));
+  copy.client.submit(level("copy-only", 6000));
+  for (let i = 0; i < 200 && (!main.outcomes.length || !copy.outcomes.length); i++) await settle();
+  expect(main.outcomes[0]?.status).toBe("committed");
+  expect(copy.outcomes[0]?.status).toBe("committed");
+  // Stop accepting writes immediately after the next rename. No graceful shutdown or second save.
+  const before = writer.state.writes;
+  writer.state.holdAfter = before + 1;
+  try {
+    const result = await copy.client.request({ type: "branch_rebase" });
+    expect(result).toMatchObject({ type: "branch_rebase_result", status: "rebased", baseRevision: 1 });
+    const fresh = await new ModelStore(dir).host(id);
+    const reopened = await fresh.open(branch.modelId);
+    expect((await reopened?.sequencer.head())?.elements).toMatchObject({ "main-only": {}, "copy-only": {} });
+    expect(fresh.registry.baseRevisionOf(branch.modelId)).toBe(1);
+    expect(fresh.registry.pinnedRevisions(id)).toEqual([1]);
+    expect((await fresh.main.sequencer.head()).elements["copy-only"]).toBeUndefined();
+  } finally {
+    writer.release();
+    await store.flush();
+  }
 });
 
 test("an edit on a branch is answered only once the file has it", async () => {

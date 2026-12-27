@@ -39,18 +39,19 @@ export function pageAxes(turnDeg = 0): PageAxes {
   };
 }
 
-const corners = (b: Box): readonly Vec2[] => [b.min, { x: b.max.x, y: b.min.y }, b.max, { x: b.min.x, y: b.max.y }];
+export const boxCorners = (b: Box): readonly Vec2[] => [b.min, { x: b.max.x, y: b.min.y }, b.max, { x: b.min.x, y: b.max.y }];
 
 /** The box on the page around a box square to the model. */
-export const boxOnPage = (axes: PageAxes, box: Box): Box => (axes.turnDeg ? boxAround(corners(box).map(axes.to)) : box);
+export const boxOnPage = (axes: PageAxes, box: Box): Box => (axes.turnDeg ? boxAround(boxCorners(box).map(axes.to)) : box);
 /** All four corners in paint order. A diagonal alone misses extrema after rotation. */
-export const pageCornersInModel = (axes: PageAxes, box: Box): readonly Vec2[] => corners(box).map(axes.from);
+export const pageCornersInModel = (axes: PageAxes, box: Box): readonly Vec2[] => boxCorners(box).map(axes.from);
 /** The box in the model around a box on the page. */
 export const boxInModel = (axes: PageAxes, box: Box): Box => (axes.turnDeg ? boxAround(pageCornersInModel(axes, box)) : box);
 /** Whether a box square to the model stays square to the page. */
 export const pageIsSquare = (axes: PageAxes): boolean => axes.turnDeg % 90 === 0;
 
-function boxAround(at: readonly Vec2[]): Box {
+/** The box around some points. */
+export function boxAround(at: readonly Vec2[]): Box {
   const xs = at.map((q) => q.x);
   const ys = at.map((q) => q.y);
   return { min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } };
@@ -66,5 +67,5 @@ export function halfInModel(axes: PageAxes, hx: number, hy: number): Vec2 {
 /** Whether a box on the page lies wholly in a window of the model. */
 export function pageBoxInWindow(axes: PageAxes, box: Box, min: Vec2, max: Vec2): boolean {
   const within = (q: Vec2) => q.x >= min.x && q.x <= max.x && q.y >= min.y && q.y <= max.y;
-  return axes.turnDeg ? corners(box).every((q) => within(axes.from(q))) : within(box.min) && within(box.max);
+  return axes.turnDeg ? boxCorners(box).every((q) => within(axes.from(q))) : within(box.min) && within(box.max);
 }

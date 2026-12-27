@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { BimLinkedModelEditToolName } from "../support/tool-names";
-import type { LinkedModelsResponse, LinkedReferenceView } from "@permitzip/bim-editor/contracts/building-model/linked-contract";
+import type { LinkedModelsResponse, LinkedReferenceView } from "@permitzip/bim-editor-contracts/building-model/linked-contract";
 import type { LinkedModelStore, LinkedModelToolsHost } from "./capabilities";
 import { failure, text, type Extra } from "../runtime";
 
@@ -38,7 +38,7 @@ export async function linkedDisciplineRefusal(disciplines: readonly string[], mo
     import("@permitzip/bim-kernel"),
     import("@permitzip/bim-kernel/packs"),
     import("@permitzip/bim-editor/contracts/building-model/installed-packs"),
-    import("@permitzip/bim-editor/contracts/building-model/linked-contract"),
+    import("@permitzip/bim-editor-contracts/building-model/linked-contract"),
   ]);
   host.ensureFirstPartyAddOns();
   const set = PackSet.create(host.installedPacks());

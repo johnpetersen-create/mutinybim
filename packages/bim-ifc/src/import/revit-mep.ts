@@ -100,8 +100,12 @@ export function revitPipeMaterialOf(values: readonly Property[]): { readonly mat
   return first;
 }
 
-/** Where a straight run piece's length is stated: the standard base quantities, then Revit's own dimensions. */
-const RUN_LENGTH_SETS = [/^Qto_(?:Pipe|Duct)SegmentBaseQuantities$/, /^(?:PSet_Revit_)?Dimensions$/i];
+/** Revit's IFC2X3 exporter repeats the occurrence length in several peer property sets. */
+const RUN_LENGTH_SETS = [
+  /^Qto_(?:Pipe|Duct)SegmentBaseQuantities$/,
+  /^Pset_(?:FlowSegment(?:Pipe|Duct)Segment|(?:Pipe|Duct)SegmentTypeCommon)$/i,
+  /^(?:PSet_Revit_)?Dimensions$/i,
+];
 
 /**
  * Compare peers before flattening sets. A standard base quantity outranks a Dimensions label,

@@ -26,10 +26,11 @@ type Rounding = z.output<typeof rounding>;
 
 function scaledRate(value: string) {
   const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value);
-  if (!match) throw new Error("FX exchange rate must be a positive finite number.");
+  const whole = match?.[1];
+  if (!match || whole === undefined) throw new Error("FX exchange rate must be a positive finite number.");
   const fraction = match[2] ?? "";
   const places = fraction.length - Number(match[3] ?? 0);
-  const coefficient = BigInt(match[1]! + fraction);
+  const coefficient = BigInt(whole + fraction);
   return places >= 0 ? { numerator: coefficient, denominator: 10n ** BigInt(places) }
     : { numerator: coefficient * 10n ** BigInt(-places), denominator: 1n };
 }

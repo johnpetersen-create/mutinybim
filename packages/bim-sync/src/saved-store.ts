@@ -116,6 +116,12 @@ export class SavedInMemoryCommitStore extends InMemoryCommitStore implements Pip
     return { outcome: commit.outcome, ...(commit.changeset ? { changeset: commit.changeset } : {}), replayed: false };
   }
 
+  /** The host has already persisted the new history in the same file as its fork pin. */
+  async installSavedBranchState(model: ModelState, ownHistory: readonly Changeset[]): Promise<void> {
+    await super.replaceBranchState(model, ownHistory);
+    this.durable = model.revision;
+  }
+
   override async replaceBranchState(model: ModelState, ownHistory: readonly Changeset[]): Promise<void> {
     const prevModel = this.model;
     const prevLog = [...this.log];

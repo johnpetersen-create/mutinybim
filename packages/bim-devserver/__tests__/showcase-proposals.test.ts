@@ -1,5 +1,6 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DevProposalQueue, seedShowcaseProposals } from "../src/showcase-proposals";
 
 describe("Showcase DevProposalQueue", () => {
@@ -34,13 +35,13 @@ describe("Showcase DevProposalQueue", () => {
     const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-proposals-test"));
     const queue = new DevProposalQueue(host, () => "2026-12-05T00:00:00.000Z");
     const seeded = await seedShowcaseProposals(queue, "showcase-proposals-test");
-    expect(seeded).toHaveLength(3);
+    expect(seeded).toHaveLength(4);
 
     const beforeHead = await host.main.sequencer.head();
     expect(beforeHead.elements["dc-crah-1b-proposed"]).toBeUndefined();
 
     const listed = await queue.list("showcase-proposals-test");
-    expect(listed).toHaveLength(3);
+    expect(listed).toHaveLength(4);
     const docProp = listed.find((p) => p.id === "prop-mep-schedule-notes-detail")!;
     expect(docProp).toBeDefined();
     expect(docProp.diff.changedIds).toEqual(expect.arrayContaining(["ef-1", "note-g706-action-review", "note-wh-addendum1-detail"]));
@@ -100,4 +101,129 @@ describe("Showcase DevProposalQueue", () => {
     const finalHead = await host.main.sequencer.head();
     expect((finalHead.elements["dc-crah-1"] as { values?: Record<string, unknown> }).values?.chw_loop).toContain("RFI-101");
   });
+
+  test("keeps some of a proposal's changes: refuses a door without its new partition, then lands only the kept ones (#2267)", async () => {
+    const modelId = "showcase-keep-test";
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
+    const queue = new DevProposalQueue(host, () => "2026-12-23T00:00:00.000Z");
+    await seedShowcaseProposals(queue, modelId);
+    const proposal = (await queue.describeById("prop-fitout-phone-room"))!;
+    expect(proposal.diff.counts).toMatchObject({ added: 3, modified: 3, removed: 0, total: 6 });
+    expect(proposal.diff.changedIds).toEqual(expect.arrayContaining(["w-prop-phone-room", "d-prop-phone-room", "d-104", "win-101", "win-102", "note-g731-phone-room"]));
+    const before = await host.main.sequencer.head();
+
+    const refused = await queue.planKept(proposal.id, proposal.reviewVersion, ["d-prop-phone-room", "d-104"]);
+    expect(refused).toMatchObject({ ok: true, plan: { ok: false, missingDependencies: [{ kept: "d-prop-phone-room", needs: "w-prop-phone-room" }] } });
+    const notApplied = await queue.decide(proposal.id, proposal.reviewVersion, { action: "keep", actor: "Avery", keep: ["d-prop-phone-room", "d-104"] });
+    expect(notApplied).toMatchObject({ ok: false, missingDependencies: [{ kept: "d-prop-phone-room", needs: "w-prop-phone-room" }] });
+    expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+
+    const keep = ["d-104", "win-101", "note-g731-phone-room"];
+    expect(await queue.planKept(proposal.id, proposal.reviewVersion, keep)).toMatchObject({ ok: true, plan: { ok: true, same: false } });
+    expect((await queue.planKept(proposal.id, "stale", keep)).ok).toBe(false);
+    const kept = await queue.decide(proposal.id, proposal.reviewVersion, { action: "keep", actor: "Avery", keep, note: "Phone room waits for the furniture plan." });
+    expect(kept.ok).toBe(true);
+    if (!kept.ok || !("revision" in kept)) throw new Error("not kept");
+    const after = await host.main.sequencer.head();
+    expect(Number(after.revision)).toBe(Number(before.revision) + 1);
+    expect(after.elements["note-g731-phone-room"]).toBeDefined();
+    expect((after.elements["d-104"] as { values?: Record<string, unknown> }).values?.["architecture.door_operation"]).toBe("SINGLE_SWING_LEFT");
+    expect((after.elements["win-101"] as { values?: Record<string, unknown> }).values?.["architecture.shgc"]).toBe(0.28);
+    expect((after.elements["win-102"] as { values?: Record<string, unknown> }).values?.["architecture.shgc"]).toBe(0.34);
+    expect(after.elements["w-prop-phone-room"]).toBeUndefined();
+    expect(after.elements["d-prop-phone-room"]).toBeUndefined();
+    expect(kept.proposal).toMatchObject({
+      status: "approved",
+      landedRevision: Number(after.revision),
+      keptIds: expect.arrayContaining(keep),
+      droppedIds: expect.arrayContaining(["w-prop-phone-room", "d-prop-phone-room", "win-102"]),
+      feedback: { note: expect.stringContaining("Kept 3 of 6 changes"), elementId: expect.any(String) },
+    });
+    expect(kept.proposal.feedback?.note).toContain("Phone room waits for the furniture plan.");
+  }, 120_000);
+
+  test("plan and keep both refuse a wall move that would move a dropped door", async () => {
+    const modelId = "keep-wall-drop-door";
+    let model: ModelState = { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const add = (command: Command) => {
+      const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+      if (!result.ok) throw new Error(result.error.message);
+      model = result.model;
+    };
+    add({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 } as Command);
+    add({
+      type: "create_element", elementId: "wall", kind: "wall", levelId: "L1",
+      size: { thicknessMm: 200, heightMm: 3000 },
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    } as Command);
+    add({
+      type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", mark: "101",
+      hostId: "wall", s: 1500, side: 1, size: { widthMm: 900, heightMm: 2100 },
+    } as Command);
+    const host = await InMemoryBranchHost.start(model);
+    const queue = new DevProposalQueue(host);
+    const before = await host.main.sequencer.head();
+    const { id, reviewVersion } = await queue.enqueue({
+      modelId, title: "Move partition", summary: "Move the partition with its door", agent: "Fit-out",
+      commands: [{ type: "move_wall", wallId: "wall", delta: { x: 0, y: 1000 } } as Command],
+    });
+    const keep = ["wall"];
+    const planned = await queue.planKept(id, reviewVersion, keep);
+    expect(planned).toMatchObject({ ok: true, plan: { ok: false, dropped: ["door"], problem: expect.stringContaining("door") } });
+    const decision = await queue.decide(id, reviewVersion, { action: "keep", actor: "Avery", keep });
+    expect(decision).toMatchObject({ ok: false, message: expect.stringContaining("door") });
+    const after = await host.main.sequencer.head();
+    expect(after.revision).toBe(before.revision);
+    expect(after.elements["door"]).toEqual(before.elements["door"]);
+    const pending = await queue.describeById(id);
+    expect(pending).toMatchObject({ status: "pending", reviewVersion });
+    expect(pending?.droppedIds).toBeUndefined();
+    expect(pending?.feedback).toBeUndefined();
+  });
+
+  test("concurrent partial approvals by one reviewer cannot overwrite a newer window record", async () => {
+    const modelId = "showcase-concurrent-keep";
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
+    const queue = new DevProposalQueue(host);
+    const before = await host.main.sequencer.head();
+    const propose = (title: string, values: Record<string, number>) => queue.enqueue({
+      modelId, title, summary: title, agent: "Glazing",
+      commands: [
+        { type: "set_element_values", elementIds: ["win-101"], values },
+        { type: "set_element_values", elementIds: ["win-102"], values: { "architecture.shgc": 0.28 } },
+      ],
+    });
+    const solar = await propose("Solar gain", { "architecture.shgc": 0.28 });
+    const thermal = await propose("Heat loss", { "architecture.thermal_transmittance": 1.6 });
+    const submit = jest.spyOn(host.main.sequencer, "submit");
+    const decision = { action: "keep", actor: "Reviewer", keep: ["win-101"] } as const;
+    const [first, second] = await Promise.all([
+      queue.decide(solar.id, solar.reviewVersion, decision),
+      queue.decide(thermal.id, thermal.reviewVersion, decision),
+    ]);
+    expect(submit.mock.calls.map(([request]) => request.baseRevision)).toEqual([before.revision, before.revision]);
+    expect([first, second].filter(result => result.ok)).toHaveLength(1);
+    expect(first.ok ? second : first).toMatchObject({ ok: false, message: expect.stringContaining("changed win-101") });
+    const after = await host.main.sequencer.head();
+    expect(Number(after.revision)).toBe(Number(before.revision) + 1);
+    expect(after.elements["win-101"]).toMatchObject({ values: {
+      "architecture.shgc": first.ok ? 0.28 : 0.34,
+      "architecture.thermal_transmittance": first.ok ? 1.98 : 1.6,
+    } });
+    expect(after.elements["win-102"]).toEqual(before.elements["win-102"]);
+  }, 120_000);
+
+  test("keeping every change approves the whole proposal (#2267)", async () => {
+    const modelId = "showcase-keep-all-test";
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
+    const queue = new DevProposalQueue(host, () => "2026-12-23T00:00:00.000Z");
+    await seedShowcaseProposals(queue, modelId);
+    const proposal = (await queue.describeById("prop-fitout-phone-room"))!;
+    const kept = await queue.decide(proposal.id, proposal.reviewVersion, { action: "keep", actor: "Avery", keep: proposal.diff.changedIds });
+    expect(kept).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    const after = await host.main.sequencer.head();
+    expect(after.elements["w-prop-phone-room"]).toBeDefined();
+    expect(after.elements["d-prop-phone-room"]).toBeDefined();
+    expect(kept.ok && kept.proposal.droppedIds).toBeFalsy();
+  }, 120_000);
 });

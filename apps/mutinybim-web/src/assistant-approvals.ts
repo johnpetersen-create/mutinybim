@@ -442,7 +442,7 @@ export class ApprovalBook {
       if (item.kind === "retry" && item.key === key && item.state === "approved" && !this.applying.has(item.id) && item.outcome === SEND_AGAIN_WORDS) {
         // A pinned preview can still race another edit after it was approved.
         // Consume the approval now, but say it landed only when the model confirms it.
-        const used: PendingApproval = followLanding ? { ...item, outcome: APPLYING_WORDS } : { ...item, state: "landed", outcome: "Approved and sent again by your assistant." };
+        const used: PendingApproval = followLanding ? { ...item, outcome: APPLYING_WORDS } : { ...item, state: "failed", outcome: "Approved, but the save could not be confirmed. Check the model before asking again." };
         this.applying.add(item.id);
         let taken = false;
         try {

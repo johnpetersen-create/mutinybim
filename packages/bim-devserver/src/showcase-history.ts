@@ -60,7 +60,7 @@ export async function seedShowcaseHistory(host: InMemoryBranchHost) {
       writes, discipline, sourceRevision: head.revision, add: [], remove: [], label: `Merge ${ref.name}`,
     });
     if (!result.ok) throw new Error(result.message);
-    if (!partial) registry.markMerged(ref.modelId);
+    if (!partial) await registry.markMerged(ref.modelId);
   }
 
   // Keep the original rack layout for a geometric comparison against Main.

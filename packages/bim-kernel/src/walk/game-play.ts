@@ -1742,6 +1742,12 @@ export class WalkGamePlay {
       return left;
     }
     let to = stopShort(at, [step.to], step.shortMm)[0];
+    // A door may have shut since the last sighting. Look about on this side of it.
+    if (to && !seen.length && chaser.chasing() !== null && !this.bound.sight.clear(at, to)) {
+      chaser.stuck(at);
+      this.turnTo(role, at, step.to);
+      return left;
+    }
     if (to && barred(at, to)) {
       to = this.aisles.route(at, step.to).find((point) => walkDistanceMm(at, point) >= 1);
       if (!to || barred(at, to)) {

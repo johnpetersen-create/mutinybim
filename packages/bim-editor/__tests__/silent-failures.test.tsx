@@ -61,11 +61,14 @@ beforeEach(() => {
 
 describe('Copy report on the pre-print quality gate', () => {
   beforeAll(() => loadAddOns())
+  // Give the report a real warning. An unnamed project leaves the title block blank.
+  const printsId: Sheet = { ...sheet, props: { fields: { project_name: model.modelId } } }
+  const printModel: ModelState = { ...model, elements: { ...model.elements, [sheet.id]: printsId } }
   const show = () =>
     render(
       <MutinyThemeProvider colorScheme="light">
         <EditorHostProvider host={createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })}>
-          <PrintSetDialog projectId="p" modelId={model.modelId} model={model} save={{ pending: 0, waitForSaved: async () => true }} onCancel={jest.fn()} />
+          <PrintSetDialog projectId="p" modelId={printModel.modelId} model={printModel} save={{ pending: 0, waitForSaved: async () => true }} onCancel={jest.fn()} />
         </EditorHostProvider>
       </MutinyThemeProvider>,
     )
@@ -88,6 +91,7 @@ describe('Copy report on the pre-print quality gate', () => {
     await act(async () => void fireEvent.click(button))
     expect(button).toHaveTextContent('Copied')
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^Pre-Print Quality Gate — \d+ error/))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`prints the model id ${printModel.modelId}`))
   })
 })
 

@@ -220,11 +220,19 @@ export function computeGanttSchedule(
 
   const cycles = findCycles(ids, predsByStage);
 
-  const scheduledIds: string[] = [];
+  /** A stage with planned dates: those dates as day numbers, and the dates the two passes work out from its links. */
+  interface ScheduledStage {
+    readonly id: string;
+    readonly start: number;
+    readonly finish: number;
+    readonly duration: number;
+    earlyStart: number;
+    earlyFinish: number;
+    lateStart: number;
+    lateFinish: number;
+  }
+  const scheduledById = new Map<string, ScheduledStage>();
   const unscheduledStageIds: string[] = [];
-  const startDay = new Map<string, number>();
-  const finishDay = new Map<string, number>();
-  const durDay = new Map<string, number>();
 
   for (const s of ordered) {
     const sid = String(s.id);
@@ -232,41 +240,31 @@ export function computeGanttSchedule(
     if (s.stage.plannedStart && d !== null) {
       const sd = isoToDayIndex(s.stage.plannedStart);
       const fd = s.stage.kind === "milestone" ? sd : sd + d;
-      scheduledIds.push(sid);
-      startDay.set(sid, sd);
-      finishDay.set(sid, fd);
-      durDay.set(sid, d);
+      scheduledById.set(sid, { id: sid, start: sd, finish: fd, duration: d, earlyStart: sd, earlyFinish: fd, lateStart: 0, lateFinish: 0 });
     } else {
       unscheduledStageIds.push(sid);
     }
   }
 
-  const projectStartDay = scheduledIds.length > 0 ? Math.min(...scheduledIds.map((id) => startDay.get(id)!)) : null;
-  const projectFinishDay = scheduledIds.length > 0 ? Math.max(...scheduledIds.map((id) => finishDay.get(id)!)) : null;
+  const scheduledStages = [...scheduledById.values()];
+  const projectStartDay = scheduledStages.length > 0 ? Math.min(...scheduledStages.map((s) => s.start)) : null;
+  const projectFinishDay = scheduledStages.length > 0 ? Math.max(...scheduledStages.map((s) => s.finish)) : null;
 
   // Forward pass (CPM early start / early finish) — relax up to N passes (safe even if cycles exist)
-  const es = new Map<string, number>();
-  const ef = new Map<string, number>();
-  for (const sid of scheduledIds) {
-    es.set(sid, startDay.get(sid)!);
-    ef.set(sid, finishDay.get(sid)!);
-  }
   if (cycles.length === 0) {
-    for (let pass = 0; pass < scheduledIds.length; pass++) {
+    for (let pass = 0; pass < scheduledStages.length; pass++) {
       let changed = false;
-      for (const sid of scheduledIds) {
-        const d = durDay.get(sid)!;
-        let nextEs = es.get(sid)!;
-        for (const dep of predsByStage.get(sid) ?? []) {
-          const ps = es.get(dep.predecessorId);
-          const pf = ef.get(dep.predecessorId);
-          if (ps === undefined || pf === undefined) continue;
-          const req = requiredSuccessorStart(ps, pf, d, dep.type, dep.lagDays ?? 0);
+      for (const s of scheduledStages) {
+        let nextEs = s.earlyStart;
+        for (const dep of predsByStage.get(s.id) ?? []) {
+          const pred = scheduledById.get(dep.predecessorId);
+          if (!pred) continue;
+          const req = requiredSuccessorStart(pred.earlyStart, pred.earlyFinish, s.duration, dep.type, dep.lagDays ?? 0);
           if (req > nextEs) nextEs = req;
         }
-        if (nextEs !== es.get(sid)) {
-          es.set(sid, nextEs);
-          ef.set(sid, nextEs + d);
+        if (nextEs !== s.earlyStart) {
+          s.earlyStart = nextEs;
+          s.earlyFinish = nextEs + s.duration;
           changed = true;
         }
       }
@@ -274,33 +272,28 @@ export function computeGanttSchedule(
     }
   }
 
-  const cpmHorizon = scheduledIds.length > 0 ? Math.max(...scheduledIds.map((id) => ef.get(id)!)) : 0;
+  const cpmHorizon = scheduledStages.length > 0 ? Math.max(...scheduledStages.map((s) => s.earlyFinish)) : 0;
 
   // Backward pass (CPM late start / late finish)
-  const ls = new Map<string, number>();
-  const lf = new Map<string, number>();
-  for (const sid of scheduledIds) {
-    const d = durDay.get(sid)!;
-    lf.set(sid, cpmHorizon);
-    ls.set(sid, cpmHorizon - d);
+  for (const s of scheduledStages) {
+    s.lateFinish = cpmHorizon;
+    s.lateStart = cpmHorizon - s.duration;
   }
   if (cycles.length === 0) {
-    for (let pass = 0; pass < scheduledIds.length; pass++) {
+    const lastFirst = [...scheduledStages].reverse();
+    for (let pass = 0; pass < lastFirst.length; pass++) {
       let changed = false;
-      for (let i = scheduledIds.length - 1; i >= 0; i--) {
-        const sid = scheduledIds[i]!;
-        const d = durDay.get(sid)!;
-        let nextLf = lf.get(sid)!;
-        for (const { successorId, dep } of succsByStage.get(sid) ?? []) {
-          const sls = ls.get(successorId);
-          const slf = lf.get(successorId);
-          if (sls === undefined || slf === undefined) continue;
-          const reqLf = maxPredecessorFinish(sls, slf, d, dep.type, dep.lagDays ?? 0);
+      for (const s of lastFirst) {
+        let nextLf = s.lateFinish;
+        for (const { successorId, dep } of succsByStage.get(s.id) ?? []) {
+          const succ = scheduledById.get(successorId);
+          if (!succ) continue;
+          const reqLf = maxPredecessorFinish(succ.lateStart, succ.lateFinish, s.duration, dep.type, dep.lagDays ?? 0);
           if (reqLf < nextLf) nextLf = reqLf;
         }
-        if (nextLf !== lf.get(sid)) {
-          lf.set(sid, nextLf);
-          ls.set(sid, nextLf - d);
+        if (nextLf !== s.lateFinish) {
+          s.lateFinish = nextLf;
+          s.lateStart = nextLf - s.duration;
           changed = true;
         }
       }
@@ -312,8 +305,10 @@ export function computeGanttSchedule(
   const stageAnalyses: GanttStageAnalysis[] = ordered.map((s) => {
     const sid = String(s.id);
     const kind = s.stage.kind ?? "task";
-    const d = durDay.get(sid) ?? null;
-    const scheduled = d !== null && Boolean(s.stage.plannedStart);
+    const known = scheduledById.get(sid);
+    // The stage's own start decides: a stage without one stays undated even when another stage shares its id.
+    const dates = s.stage.plannedStart ? known : undefined;
+    const scheduled = dates !== undefined;
     const plannedStart = s.stage.plannedStart?.slice(0, 10);
     const plannedFinish = kind === "milestone" ? plannedStart : (s.stage.plannedFinish ?? s.stage.plannedStart)?.slice(0, 10);
     const baselineStart = s.stage.baselineStart?.slice(0, 10);
@@ -332,18 +327,19 @@ export function computeGanttSchedule(
 
     let totalFloatDays: number | null = null;
     let freeFloatDays: number | null = null;
-    if (scheduled && cycles.length === 0) {
-      totalFloatDays = (ls.get(sid) ?? 0) - (es.get(sid) ?? 0);
-      const succs = (succsByStage.get(sid) ?? []).filter((e) => es.has(e.successorId));
+    if (dates && cycles.length === 0) {
+      totalFloatDays = dates.lateStart - dates.earlyStart;
+      const succs = (succsByStage.get(sid) ?? []).flatMap(({ successorId, dep }) => {
+        const succ = scheduledById.get(successorId);
+        return succ ? [{ succ, dep }] : [];
+      });
       if (succs.length === 0) {
-        freeFloatDays = cpmHorizon - (ef.get(sid) ?? 0);
+        freeFloatDays = cpmHorizon - dates.earlyFinish;
       } else {
         let minGap = Infinity;
-        for (const { successorId, dep } of succs) {
-          const sl = es.get(successorId)!;
-          const sf = ef.get(successorId)!;
-          const maxF = maxPredecessorFinish(sl, sf, d!, dep.type, dep.lagDays ?? 0);
-          const gap = maxF - (ef.get(sid) ?? 0);
+        for (const { succ, dep } of succs) {
+          const maxF = maxPredecessorFinish(succ.earlyStart, succ.earlyFinish, dates.duration, dep.type, dep.lagDays ?? 0);
+          const gap = maxF - dates.earlyFinish;
           if (gap < minGap) minGap = gap;
         }
         freeFloatDays = Number.isFinite(minGap) ? Math.max(0, minGap) : 0;
@@ -361,7 +357,7 @@ export function computeGanttSchedule(
       scheduled,
       ...(plannedStart ? { plannedStart } : {}),
       ...(plannedFinish ? { plannedFinish } : {}),
-      durationDays: d,
+      durationDays: known?.duration ?? null,
       ...(baselineStart ? { baselineStart } : {}),
       ...(baselineFinish ? { baselineFinish } : {}),
       startVarianceDays,
@@ -370,10 +366,14 @@ export function computeGanttSchedule(
       percentComplete: s.stage.percentComplete ?? 0,
       segments: s.stage.segments ?? [],
       dependencies: predsByStage.get(sid) ?? [],
-      ...(scheduled && es.has(sid) ? { earlyStart: dayIndexToIso(es.get(sid)!) } : {}),
-      ...(scheduled && ef.has(sid) ? { earlyFinish: dayIndexToIso(ef.get(sid)!) } : {}),
-      ...(scheduled && ls.has(sid) ? { lateStart: dayIndexToIso(ls.get(sid)!) } : {}),
-      ...(scheduled && lf.has(sid) ? { lateFinish: dayIndexToIso(lf.get(sid)!) } : {}),
+      ...(dates
+        ? {
+            earlyStart: dayIndexToIso(dates.earlyStart),
+            earlyFinish: dayIndexToIso(dates.earlyFinish),
+            lateStart: dayIndexToIso(dates.lateStart),
+            lateFinish: dayIndexToIso(dates.lateFinish),
+          }
+        : {}),
       totalFloatDays,
       freeFloatDays,
       isCritical,
@@ -385,18 +385,16 @@ export function computeGanttSchedule(
   const edges: GanttDependencyEdge[] = [];
   for (const s of stageAnalyses) {
     for (const dep of s.dependencies) {
-      const ps = startDay.get(dep.predecessorId);
-      const pf = finishDay.get(dep.predecessorId);
-      const ss = startDay.get(s.id);
-      const sd = durDay.get(s.id);
+      const pred = scheduledById.get(dep.predecessorId);
+      const succ = scheduledById.get(s.id);
       const lag = dep.lagDays ?? 0;
       let violated = false;
       let violationDays = 0;
-      if (ps !== undefined && pf !== undefined && ss !== undefined && sd !== undefined) {
-        const reqStart = requiredSuccessorStart(ps, pf, sd, dep.type, lag);
-        if (ss < reqStart) {
+      if (pred && succ) {
+        const reqStart = requiredSuccessorStart(pred.start, pred.finish, succ.duration, dep.type, lag);
+        if (succ.start < reqStart) {
           violated = true;
-          violationDays = reqStart - ss;
+          violationDays = reqStart - succ.start;
         }
       }
       edges.push({
@@ -421,19 +419,22 @@ export function computeGanttSchedule(
   }
   for (const s of stageAnalyses) {
     if (!s.phaseId) continue;
-    if (!byPhase.has(s.phaseId)) {
-      phaseOrder.push(s.phaseId);
-      byPhase.set(s.phaseId, []);
+    const inPhase = byPhase.get(s.phaseId);
+    if (inPhase) {
+      inPhase.push(s);
+      continue;
     }
-    byPhase.get(s.phaseId)!.push(s);
+    phaseOrder.push(s.phaseId);
+    byPhase.set(s.phaseId, [s]);
   }
   const phaseRollups: GanttPhaseRollup[] = [];
   for (const phaseId of phaseOrder) {
     const kids = byPhase.get(phaseId) ?? [];
     if (kids.length === 0) continue;
-    const dated = kids.filter((k) => k.plannedStart && k.plannedFinish);
-    const minS = dated.length > 0 ? Math.min(...dated.map((k) => isoToDayIndex(k.plannedStart!))) : null;
-    const maxF = dated.length > 0 ? Math.max(...dated.map((k) => isoToDayIndex(k.plannedFinish!))) : null;
+    const dated = kids.flatMap(({ plannedStart, plannedFinish }) =>
+      plannedStart && plannedFinish ? [{ start: isoToDayIndex(plannedStart), finish: isoToDayIndex(plannedFinish) }] : []);
+    const minS = dated.length > 0 ? Math.min(...dated.map((k) => k.start)) : null;
+    const maxF = dated.length > 0 ? Math.max(...dated.map((k) => k.finish)) : null;
     const totalWeight = kids.reduce((acc, k) => acc + Math.max(1, k.durationDays ?? 1), 0);
     const weightedPct = kids.reduce((acc, k) => acc + k.percentComplete * Math.max(1, k.durationDays ?? 1), 0);
     phaseRollups.push({
@@ -533,8 +534,9 @@ export function previewStageCascadeShift(
     durs.set(sid, d);
   }
 
-  const rStart = origStart.get(rootStageId)!;
-  const rDur = durs.get(rootStageId)!;
+  const rStart = origStart.get(rootStageId);
+  const rDur = durs.get(rootStageId);
+  if (rStart === undefined || rDur === undefined) return { rootStageId, requestedDeltaDays: delta, updates: [] };
   nextStart.set(rootStageId, rStart + delta);
   nextFinish.set(rootStageId, rStart + delta + rDur);
   reasons.set(rootStageId, `Shifted ${delta > 0 ? `+${delta}` : delta}d directly`);
@@ -543,7 +545,8 @@ export function previewStageCascadeShift(
   let guardCount = 0;
   while (queue.length > 0 && guardCount < stages.length * stages.length + 10) {
     guardCount++;
-    const predId = queue.shift()!;
+    const predId = queue.shift();
+    if (predId === undefined) break;
     const ps = nextStart.get(predId);
     const pf = nextFinish.get(predId);
     if (ps === undefined || pf === undefined) continue;

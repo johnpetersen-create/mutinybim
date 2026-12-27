@@ -132,8 +132,8 @@ export function evaluateTerrainWallContact(
   ];
   const profile = body.map(p => ({ stationMm: p.atMm, baseMm: p.baseMm + level.elevationMm, topMm: p.topMm + level.elevationMm }));
   // The drawing profile rounds the wall length to a whole mm. Carry the last straight segment to the exact end.
-  const penultimate = profile[profile.length - 2]!, last = profile[profile.length - 1]!;
-  if (last.stationMm < length && last.stationMm > penultimate.stationMm) {
+  const penultimate = profile.at(-2), last = profile.at(-1);
+  if (penultimate && last && last.stationMm < length && last.stationMm > penultimate.stationMm) {
     const fraction = (length - last.stationMm) / (last.stationMm - penultimate.stationMm);
     profile.push({ stationMm: length, baseMm: last.baseMm + fraction * (last.baseMm - penultimate.baseMm),
       topMm: last.topMm + fraction * (last.topMm - penultimate.topMm) });

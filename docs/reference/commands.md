@@ -19,6 +19,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`align_elements`](#align_elements) | kernel |
 | [`answer_question`](#answer_question) | kernel |
 | [`apply_construction_stage_date_rebase`](#apply_construction_stage_date_rebase) | kernel |
+| [`architecture.state_barriers`](#architecturestate_barriers) | add-on |
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
@@ -393,6 +394,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - input: { modelId: string; mappingSource: { id: string; revision: string; digest: string }; approved: unknown; proposed: unknown; targetAnchor: unknown; logic?: unknown; stages: { stageId: string; laneId: string; bandId: string }[] }
 - reviewedDigest: string
+
+## architecture.state_barriers
+
+- pieces?: { id: string; element: string; layer?: string; body?: string[]; controls: "water"|"air"|"vapor"|"thermal"[]; substrate?: string; name?: string }[]
+- laps?: { id: string; over: string; under: string; requiredMm?: number; basis?: string; bond?: "adhered"|"welded"|"sealed"|"fastened"|"loose"; foldedBack?: boolean; compatible?: boolean; compatibleBasis?: string }[]
+- ends?: { id: string; piece: string; edges: "top"|"bottom"|"start"|"end"|"out"|"in"|"north"|"south"|"east"|"west"[]; opening?: string; end: "sealed"|"welded"|"termination_bar"|"reglet"|"under_cap"|"end_dam"|"continuous"|"drip_edge"|"open_to_drain"; to?: string; basis?: string }[]
 
 ## assign_elements_to_group
 
@@ -1593,7 +1600,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## route_into_flex
 
-- route: { idPrefix: string; levelId: string; zone?: string; domain: "duct"|"pipe"|"conduit"|"profile"; size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }; elevationMm?: number; system: { id: string; kind: unknown; name?: string }; points: { x: number; y: number; elevationMm?: number }[]; riseStyle?: "45"|"60"|"vertical"|"22.5"; from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }; turnAtStart?: boolean; fittings?: object; slopeInPerFt?: number; flow?: "with_points"|"against_points"; pumped?: boolean; insulation?: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null }
+- route: { idPrefix: string; levelId: string; zone?: string; domain: "duct"|"pipe"|"conduit"|"profile"; size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }; elevationMm?: number; system: { id: string; kind: unknown; name?: string }; points: { x: number; y: number; elevationMm?: number; fitting?: {…} }[]; riseStyle?: "45"|"60"|"vertical"|"22.5"; from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }; turnAtStart?: boolean; fittings?: object; slopeInPerFt?: number; flow?: "with_points"|"against_points"; pumped?: boolean; insulation?: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null }
 - to: { partId: string; connectorId: string }
 
 ## route_run
@@ -1605,7 +1612,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 - elevationMm?: number
 - system: { id: string; kind: unknown; name?: string }
-- points: { x: number; y: number; elevationMm?: number }[]
+- points: { x: number; y: number; elevationMm?: number; fitting?: { family: string; params?: object } }[]
 - riseStyle?: "45"|"60"|"vertical"|"22.5"
 - from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }
 - to?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }

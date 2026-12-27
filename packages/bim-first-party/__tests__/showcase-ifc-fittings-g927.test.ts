@@ -1,10 +1,10 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Showcase G-925: duct fittings from an IFC file that leaves their kind unsaid. A 25 mm plate on the supply trunk's
+ * Showcase G-927: duct fittings from an IFC file that leaves their kind unsaid. A 25 mm plate on the supply trunk's
  * end and a disc on a round duct's end come in as caps, each original duct length retained; a takeoff out of
  * the trunk's side above its centre line and one out of its top off it come in as taps set that far across the face.
- * Shown only on G-925, far east and clear of every other sheet.
+ * Shown only on G-927, far east and clear of every other sheet.
  */
 import { segmentRings, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -42,9 +42,9 @@ it.each([[IFC_FITTINGS_UPRIGHT_ID, 0], [IFC_FITTINGS_UPRIGHT_TURNED_ID, 30]])("d
   expect(Math.min(Math.abs(turn - deg), 180 - Math.abs(turn - deg))).toBeLessThan(0.01);
 });
 
-it("puts G-925 in the sheet list once, with its plan and elevation showing only the demo", () => {
-  expect(model.elements[IFC_FITTINGS_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-925" });
-  expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-925")).toHaveLength(1);
+it("puts G-927 in the sheet list once, with its plan and elevation showing only the demo", () => {
+  expect(model.elements[IFC_FITTINGS_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-927" });
+  expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-927")).toHaveLength(1);
   expect(model.elements[IFC_FITTINGS_SHOWCASE_GROUP]).toMatchObject({ kind: "organization", entry: { type: "group", defaultVisibility: "hide" } });
   expect(Object.values(model.elements).filter((e) => Reflect.get(e, "groupId") === IFC_FITTINGS_SHOWCASE_GROUP).map((e) => e.id).sort()).toEqual([...demoIds].sort());
 });

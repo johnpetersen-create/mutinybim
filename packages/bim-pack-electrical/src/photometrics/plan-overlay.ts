@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   PartLabelIndex,
   estimatedTextBox,
+  geometryAt,
   VIEW_ANALYSIS_OVERLAY_FEATURE,
   peerReads,
   type Primitive,
@@ -151,7 +152,7 @@ export function extractIsoContours(zone: GridZoneInput, level: number): ContourS
       if (p1.fc >= level) idx |= 2;
       if (p2.fc >= level) idx |= 4;
       if (p3.fc >= level) idx |= 8;
-      const pairs = TABLE[idx]!;
+      const pairs = geometryAt(TABLE, idx);
       if (pairs.length === 0) continue;
 
       const edgePoint = (edge: number): Vec2 => {
@@ -331,8 +332,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   // 1. Iso-contour lines (marching squares)
   if (showContours) {
     const levels = hints.contourLevels ?? (mode === "egress" ? DEFAULT_EGRESS_CONTOURS : mode === "site" ? DEFAULT_SITE_CONTOURS : DEFAULT_NORMAL_CONTOURS);
-    for (let li = 0; li < levels.length; li++) {
-      const level = levels[li]!;
+    for (const [li, level] of levels.entries()) {
       const style =
         mode === "egress"
           ? (EGRESS_CONTOUR_STYLES[li % EGRESS_CONTOUR_STYLES.length] ?? { color: "#0369a1" })
@@ -444,8 +444,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   // 2b. For exterior site photometrics, draw prominent luminaire pole/bollard symbols + mark tags
   if (siteResult) {
     for (const row of siteResult.luminaires) {
-      for (let i = 0; i < row.elementIds.length; i++) {
-        const elId = row.elementIds[i]!;
+      for (const [i, elId] of row.elementIds.entries()) {
         const mark = row.marks[i] ?? row.typeName;
         const part = ctx.model.elements[elId];
         if (!part || part.kind !== "part") continue;

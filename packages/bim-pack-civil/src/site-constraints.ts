@@ -90,9 +90,16 @@ function linePoints(model: ModelState, evidence: Pin, roles: readonly FeatureLin
   // and grades over those elevations are in this pinned evidence contract.
   if (line.vertices.some((v) => v.relativeToSurfaceId !== undefined)) return null;
   const points = resolveFeatureLinePoints(line, model.elements);
-  if (points.length < 2 || points.some((p, i) => p.source === "fallback" || p.source === "interpolated"
-    || !Number.isFinite(p.elevationMm) || (i > 0 && p.stationMm - points[i - 1]!.stationMm <= 1e-6))) return null;
-  const gradesPct = points.slice(1).map((p) => p.gradePctFromPrev!);
+  if (points.length < 2 || points.some((p, i) => {
+    const before = points[i - 1];
+    return p.source === "fallback" || p.source === "interpolated" || !Number.isFinite(p.elevationMm)
+      || (before !== undefined && p.stationMm - before.stationMm <= 1e-6);
+  })) return null;
+  const gradesPct: number[] = [];
+  for (const { gradePctFromPrev } of points.slice(1)) {
+    if (gradePctFromPrev === null) return null;
+    gradesPct.push(gradePctFromPrev);
+  }
   return { line, gradesPct };
 }
 

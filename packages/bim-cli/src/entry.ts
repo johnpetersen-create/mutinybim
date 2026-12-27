@@ -4,8 +4,10 @@ import { parseFlags, targetsServer, UsageError } from "./options";
 /** Checking original files needs no model, add-ons, script runner or MCP host. */
 export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<number> {
   const [command, ...rest] = argv;
-  if (command !== "audience-preflight" && command !== "plot-receipt") return (await import("./cli")).runModelCommand(argv, io);
+  if (command !== "audience-preflight" && command !== "plot-receipt" && command !== "doctor") return (await import("./cli")).runModelCommand(argv, io);
   try {
+    // Read only: loads its own packages inside the check, so a broken install is reported, not thrown.
+    if (command === "doctor") return await (await import("./doctor")).runDoctor(rest, io);
     const parsed = parseFlags(rest);
     if (targetsServer(parsed)) throw new UsageError("Unsupported remote command.");
     if (command === "plot-receipt") {

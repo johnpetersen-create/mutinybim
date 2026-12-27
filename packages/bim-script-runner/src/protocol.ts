@@ -7,7 +7,8 @@
  *   script as a fresh child process with `childNodeArgs`, an empty
  *   environment and the caps, prints one JSON line (a `ScriptRunResult`).
  * - `script-child.cjs` (loader.ts, child.ts in .bundle and optional .cache): runs one script with
- *   the kit's `runScript` and prints its output.
+ *   the kit's `runScript` and prints its output. With `--discovery` it answers
+ *   one reference lookup instead (lookup-child.ts, also in .bundle).
  *
  * A host that runs other people's scripts puts these files on a sealed
  * machine with a deny-all network (a container or a microVM) and runs only
@@ -21,8 +22,14 @@ import type { DiscoveryRequest, RefusalRepair } from "@permitzip/bim-script";
 export const SCRIPT_RUNNER_FILE = "script-runner.cjs";
 export const SCRIPT_CHILD_FILE = "script-child.cjs";
 
+/** What the child prints before the lookup catalog when the build asks for it (`--catalog`): an add-on may print while it loads. */
+export const CATALOG_LINE = "lookup-catalog ";
+
 /** The kit's runner contract (`RUNNER_CONTRACT` in @permitzip/bim-script), repeated so the supervisor bundles without the kit. */
 export const SCRIPT_RUNNER_CAPS = { memoryMb: 1024, wallMs: 30_000, outputBytes: 2 * 1024 * 1024 } as const;
+
+/** A lookup's memory cap (`DISCOVERY_CAPS` in @permitzip/bim-script), repeated so the build doesn't load the kit. */
+export const LOOKUP_MEMORY_MB = 128;
 
 export interface ScriptRunnerLimits {
   readonly memoryMb: number;

@@ -139,7 +139,8 @@ export class ImportService {
     }
     try {
       if (!(await this.deps.canRead(login, modelId, token))) {
-        json(res, 403, { error: "You can't open this model, so you can't propose changes to it. Ask a project admin to add you." });
+        if (m[2]) json(res, 404, { error: NOT_FOUND });
+        else json(res, 403, { error: "You can't open this model, so you can't propose changes to it. Ask a project admin to add you." });
         return true;
       }
       if (req.method === "POST" && !m[2]) {
@@ -213,6 +214,7 @@ export class ImportService {
         return false;
       }
     }).catch((err: unknown) => {
+      this.live.delete(runId);
       console.error("[bim-authority/import] the run failed", { runId, modelId, err });
     });
     return runId;
@@ -231,23 +233,37 @@ export class ImportService {
 
   private async run(live: Live, modelId: string, actor: Actor, body: ImportStartBody, reviewed: ReviewedPipeGroups, canRead: () => Promise<boolean>): Promise<void> {
     const reviewScope = importReviewScope(body.disciplines, body.placement);
+    let pending = Promise.resolve();
     const finish = async (patch: Pick<Live, "status"> & Partial<Pick<Live, "report" | "error">>) => {
-      // A reviewer can immediately submit the groups in a terminal report.
-      // Publish it only once reviewedGroups can read the same receipt from storage.
+      await pending;
+      const receipt = {
+        ...patch, landed: live.landed, total: live.total,
+        ...(live.branch ? { branchModelId: live.branch.modelId } : {}),
+        ...(patch.report ? { report: { ...patch.report, reviewScope } } : {}),
+      };
+      let checkpointed = false;
       try {
-        await this.deps.runs.update(live.run.id, {
-          status: patch.status, landed: live.landed, total: live.total,
-          ...(live.branch ? { branchModelId: live.branch.modelId } : {}),
-          ...(patch.report ? { report: { ...patch.report, reviewScope } } : {}),
-          ...(patch.error ? { error: patch.error } : {}),
-        });
-      } catch (err) {
-        // Landing may have completed even if the store did not acknowledge the receipt.
-        live.status = "failed";
-        live.report = null;
-        live.branch = null;
-        live.error = "The server couldn't confirm the final import status. Check the project's branches before trying again.";
-        throw err;
+        // Only a completed landing gets this checkpoint. A fresh server can
+        // finish the same run without replaying any branch operations.
+        if (patch.status === "done") {
+          await this.deps.runs.update(live.run.id, { ...receipt, status: "landing" });
+          checkpointed = true;
+        }
+        await this.deps.runs.update(live.run.id, receipt);
+      } catch {
+        try {
+          // Retry only the idempotent receipt, including the branch, scope and report.
+          await this.deps.runs.update(live.run.id, receipt);
+        } catch (err) {
+          // With a durable checkpoint, let progress finish the run from storage.
+          if (checkpointed) throw err;
+          live.status = "failed";
+          live.report = null;
+          live.branch = null;
+          live.error = "The server couldn't confirm the final import status. Check the project's branches before trying again.";
+          console.error("[bim-authority/import] saving the final receipt failed", { runId: live.run.id, err });
+          return;
+        }
       }
       Object.assign(live, patch);
       console.log("[bim-authority/import] finished", { runId: live.run.id, status: live.status, landed: live.landed, total: live.total, branch: live.branch?.modelId ?? null });
@@ -273,6 +289,23 @@ export class ImportService {
       const base = this.deps.landDeps(modelId);
       const deps: ImportLandDeps = {
         ...base,
+        // A restart after a submit must still leave a durable link to the
+        // proposal. Never open its sequencer until that link is recorded.
+        openBranch: async (branchModelId) => {
+          try {
+            await this.deps.runs.update(live.run.id, { branchModelId });
+          } catch (err) {
+            console.error("[bim-authority/import] saving the proposal id failed", { branchModelId, err });
+            try {
+              await base.closeBranch(branchModelId);
+            } catch (closeError) {
+              console.error("[bim-authority/import] closing the empty proposal failed", { branchModelId, closeError });
+              throw new ImportRefusal("No changes were submitted. The empty proposal may still be open. Check the branch list before trying again.");
+            }
+            throw new ImportRefusal("The proposal could not be recorded. Its empty branch was closed. Try again.");
+          }
+          return base.openBranch(branchModelId);
+        },
         createBranch: async (input) => {
           try {
             return await base.createBranch(input);
@@ -300,7 +333,8 @@ export class ImportService {
           live.landed = p.landed;
           live.total = p.total;
           live.branch = p.branch;
-          if (p.branch) void this.deps.runs.update(live.run.id, { branchModelId: p.branch.modelId, total: p.total, landed: p.landed }).catch((err: unknown) => console.error("[bim-authority/import] saving progress failed", { runId: live.run.id, err }));
+          const branchModelId = p.branch?.modelId;
+          if (branchModelId) pending = pending.then(() => this.deps.runs.update(live.run.id, { branchModelId, total: p.total, landed: p.landed })).catch((err: unknown) => console.error("[bim-authority/import] saving progress failed", { runId: live.run.id, err }));
         },
       });
       // A cancelled landing closes its branch, including when access ends mid-import.
@@ -324,6 +358,14 @@ export class ImportService {
     }
     const row = await this.deps.runs.get(runId);
     if (!row || row.baseModelId !== modelId || row.createdBy !== login.userId) return null;
+    if (row.status === "landing" && row.report && row.branchModelId && branchRefOf(row)) {
+      try {
+        await this.deps.runs.update(runId, { status: "done" });
+        return { runId, status: "done", total: row.total, landed: row.landed, branch: branchRefOf(row), report: publicReport(row.report), error: null, feature: BRANCHES_IMPORT_FEATURE };
+      } catch {
+        return { runId, status: "landing", total: row.total, landed: row.landed, branch: branchRefOf(row), report: null, error: "The branch was created. Waiting to confirm the report. Check again without starting another import.", feature: BRANCHES_IMPORT_FEATURE };
+      }
+    }
     const stale = row.status === "converting" || row.status === "landing";
     // Progress persists the branch id before the first write. A refused or cancelled
     // landing closes that branch. Only interrupted jobs can have a partial branch.
@@ -351,6 +393,6 @@ function publicReport(stored: ImportRunRow["report"]): IfcImportReport | null {
 /** A minimal branch reference from a finished run's row (the page only needs its id to open it). */
 function branchRefOf(row: ImportRunRow): BranchRef | null {
   const parsed = row.branchModelId ? parseBranchModelId(row.branchModelId) : null;
-  if (!parsed || !row.branchModelId) return null;
+  if (!parsed || parsed.baseModelId !== row.baseModelId || !row.branchModelId) return null;
   return { branchId: parsed.branchId, modelId: row.branchModelId, baseModelId: row.baseModelId, baseRevision: 0, name: "Proposal", createdBy: row.createdBy, createdAt: "", state: "open" };
 }

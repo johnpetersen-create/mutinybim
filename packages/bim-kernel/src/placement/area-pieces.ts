@@ -25,6 +25,13 @@ export interface PlanPoint {
   readonly y: number;
 }
 
+/** Read a corner already expected in an outline, including a checked range in a sparse array. */
+export function cornerAt<T extends PlanPoint>(points: readonly T[], i: number): T {
+  const p = points[i];
+  if (!p) throw new RangeError(`This outline has no corner ${i + 1}.`);
+  return p;
+}
+
 /** Signed area, positive counter-clockwise. Work from one corner so survey
  * coordinates never bury a small profile in the differences of large products. */
 export function signedPolygonArea(points: readonly PlanPoint[]): number {

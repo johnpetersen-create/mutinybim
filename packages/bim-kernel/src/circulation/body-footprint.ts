@@ -262,7 +262,9 @@ function meshFootprint(mesh: NonNullable<ElementSolid["mesh"]>, bottom: number, 
   }
   const hull = convexHullCcw(Array.from(cover ? hulled : all, ({ x, y }) => ({ x, y })));
   if (hull.length >= 3) pieces.push({ outline: hull, grade: "outer" });
-  return { pieces, flat: pieces.length === 0 };
+  // An open sheet can project to a line even when a separate closed shell has area.
+  const unrepresented = hull.length > 0 && hull.length < 3;
+  return { pieces, flat: pieces.length === 0 || unrepresented };
 }
 
 /** The plan footprint of the part of `solid` between two heights, world millimetres. */

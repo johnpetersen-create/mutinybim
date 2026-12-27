@@ -79,6 +79,11 @@ test("changes nobody touched the page for are drawn in the next frame", () => {
   // Reading does not wake it.
   view.getMode();
   view.hasReference("ref");
+  // Audio placement and every incoming pose used to wake a whole building,
+  // even for an editor that has not joined Walk.
+  Object.assign(view, { gameWalk: { pose: () => null } });
+  view.hearWalker("peer");
+  view.updateWalker("peer", { id: "b", name: "Bea", pose: { x: 0, y: 0, z: 8, yaw: 0, pitch: 0, eyeHeight: 1.65 } });
   expect(frame()).toBe(0);
 });
 

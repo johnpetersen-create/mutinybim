@@ -9,7 +9,7 @@
 export const ADDON_UI = {
   addon: "architecture",
   name: "Architecture",
-  tabs: [{ id: "architecture", label: "Architecture", placement: "ribbon" }],
+  tabs: [{ id: "architecture", label: "Architecture", placement: "ribbon", discipline: "architecture" }],
   commands: [],
   slots: [{ slot: "workflow-host", id: "architecture-workflow", label: "Architecture tools", subject: "architecture" }],
   /** The schedule templates its library rows bring, by key, so New schedule… can name them while the add-on is off. */

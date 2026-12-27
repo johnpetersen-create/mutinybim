@@ -36,19 +36,22 @@ export function chooseFitting(
   main: RunSize | undefined,
   /** Drainage: which way the flow changes direction here (horizontal to vertical, …). */
   orientation?: FlowTurn,
+  /** A point choice is explicit. Never silently replace it with a different pipe angle. */
+  explicit?: FittingChoice,
 ): { fields: Pick<RunFitting, "family" | "params">; branchLabel: string | null } {
   const slotChoice = systemDefault(system, slotFor(type, sizes, { ...(angleDeg !== undefined ? { angleDeg } : {}), gravity: isGravity(system.systemKind), ...(orientation ? { orientation } : {}) }), sizes[0]);
-  const choice = pipeTurnChoice(system, type, domain, sizes, angleDeg, slotChoice);
+  const choice = explicit ?? pipeTurnChoice(system, type, domain, sizes, angleDeg, slotChoice);
   const family = fittingFamily(choice.family);
   if (!family && domain === "profile") refuse("unsupported_geometry", "No registered fitting family covers this profile turn. Pick a supported fitting or leave the path open");
   if (!family) {
     // A first-party add-on that is off supplies it: say so (round 12). No add-on known to make it: keep the choice as stored, unchecked, for its add-on to read.
     const owner = missingFittingFamilyOwnerWords(choice.family, `${system.name} can't place its ${choice.family} fittings`);
     if (owner) refuse("invalid_value", owner);
+    if (explicit) refuse("invalid_value", `No registered fitting family named ${explicit.family} for this point`);
   }
   if (!family) return { fields: { family: choice.family, ...(choice.params && Object.keys(choice.params).length > 0 ? { params: { ...choice.params } } : {}) }, branchLabel: null };
   const why = familyMismatch(family, { fittingType: type, domain, sizes, systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}), ...(main ? { main } : {}) });
-  if (why) refuse("profile_incompatible", `${system.name} places ${family.name} here, but ${why.charAt(0).toLowerCase()}${why.slice(1)}; change the system's fitting choice`);
+  if (why) refuse("profile_incompatible", `${system.name} places ${family.name} here, but ${why.charAt(0).toLowerCase()}${why.slice(1)}; change the ${explicit ? "point's" : "system's"} fitting choice`);
   const sized = packFittingFamilyRow(family.id)?.sizedParams?.(family, sizes, choice.params);
   const given = sized ? { ...sized, ...(choice.params ?? {}) } : choice.params;
   const params = resolveParams(family, domain === "pipe" ? pipeParams(family, sizes[0], given) : given);

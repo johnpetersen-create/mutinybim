@@ -83,14 +83,16 @@ describe("with a stand-in for the process", () => {
   });
 
   it("keeps what the process prints out of the server's log", async () => {
-    const written = jest.spyOn(process.stderr, "write").mockImplementation(() => true);
+    // Not with a spy: a file with one builds the whole Showcase for itself (tools/jest/shared-showcase.js).
+    const write = process.stderr.write, written: string[] = [];
+    process.stderr.write = (text: string | Uint8Array) => written.push(String(text)) > 0;
     try {
       await pool(`process.stderr.write("Room 12 of a made-up clinic\\n", () => { ${done(small.revision)} })`).proposalChecks(small, input);
       children[0]!.kill("SIGKILL");
       await new Promise((closed) => children[0]!.once("close", closed));
-      expect(written.mock.calls.map(([text]) => String(text)).join("")).not.toContain("clinic");
+      expect(written.join("")).not.toContain("clinic");
     } finally {
-      written.mockRestore();
+      process.stderr.write = write;
     }
   });
 
@@ -109,14 +111,22 @@ describe("with a stand-in for the process", () => {
   });
 
   it("doesn't start, or stops, while the machine is short of memory", async () => {
-    const { memoryMb, spareMb } = VIEW_RENDER_LIMITS;
-    let free = memoryMb + spareMb - 1;
+    const { memoryMb, spareMb, smallCheckIds, smallCheckSheets, smallCheckMb } = VIEW_RENDER_LIMITS;
+    const sheets = Array.from({ length: smallCheckSheets + 1 }, (_, i) => ({ version: 1, id: `sheet-${i}`, kind: "sheet" as const, number: `A-${i}`, title: "Plan", viewIds: [], props: {} }));
+    const drawn = { ...small, elements: { ...small.elements, ...Object.fromEntries(sheets.map((sheet) => [sheet.id, sheet])) } } as unknown as ModelState;
+    const onSheets = (count: number) => ({ ...input, changedIds: sheets.slice(0, count).map(({ id }) => id) });
+    const changed = (count: number) => ({ ...input, changedIds: Array.from({ length: count }, (_, i) => `e${i}`) });
+    // A small branch needs less room to start, and both stop at the same point.
+    let free = smallCheckMb + spareMb - 1;
     const checks = pool("", {}, () => free);
-    await expect(checks.proposalChecks(small, input)).rejects.toThrow(ShortOfMemoryError);
+    await expect(checks.proposalChecks(small, changed(smallCheckIds))).rejects.toThrow(ShortOfMemoryError);
+    free = memoryMb + spareMb - 1;
+    await expect(checks.proposalChecks(small, changed(smallCheckIds + 1))).rejects.toThrow(ShortOfMemoryError);
+    await expect(checks.proposalChecks(drawn, onSheets(smallCheckSheets + 1))).rejects.toThrow(ShortOfMemoryError);
     expect(children).toHaveLength(0);
 
-    free = memoryMb + spareMb;
-    const run = checks.proposalChecks(small, input);
+    free = smallCheckMb + spareMb;
+    const run = checks.proposalChecks(drawn, onSheets(smallCheckSheets));
     const refused = expect(run).rejects.toThrow("short of memory, so it couldn't check the branch");
     await until(() => children.length === 1);
     free = spareMb - 1;

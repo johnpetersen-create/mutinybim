@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import type { UnitSystem } from '@permitzip/bim-kernel'
 import type { LevelPlanes, LevelPlaneSpec, ModelViewer3D, PlanExtentMm } from '@permitzip/bim-viewer-3d'
 
 /**
@@ -16,12 +17,15 @@ import type { LevelPlanes, LevelPlaneSpec, ModelViewer3D, PlanExtentMm } from '@
 export function useLevelPlanes({
   viewer,
   levels,
+  units,
   show,
   highlightedId,
   extentKey,
 }: {
   readonly viewer: ModelViewer3D | null
   readonly levels: readonly LevelPlaneSpec[]
+  /** What the heights print in: the model's own units. */
+  readonly units: UnitSystem
   readonly show: boolean
   readonly highlightedId: string | null
   readonly extentKey: unknown
@@ -64,14 +68,14 @@ export function useLevelPlanes({
         if (cancelled) return
         const extent: PlanExtentMm | null = box ? { min: { x: box.min.x, y: box.min.y }, max: { x: box.max.x, y: box.max.y } } : null
         // Nothing to fit yet: a 30 m square round the origin, so new levels still show.
-        planes.set(levels, extent ?? { min: { x: -15000, y: -15000 }, max: { x: 15000, y: 15000 } })
+        planes.set(levels, extent ?? { min: { x: -15000, y: -15000 }, max: { x: 15000, y: 15000 } }, units)
         viewer.requestRedraw()
       })
       .catch((err: unknown) => console.error('[useLevelPlanes] measuring the scene for the level planes failed', err))
     return () => {
       cancelled = true
     }
-  }, [viewer, planes, levels, extentKey])
+  }, [viewer, planes, levels, units, extentKey])
 
   useEffect(() => {
     planes?.setVisible(show)

@@ -16,6 +16,25 @@ function throughJson<T>(value: T): T {
 }
 
 describe("in-memory host snapshot", () => {
+  it("publishes no branch or pin after a failed write and accepts a retry", async () => {
+    const initial = await (await startHost()).main.store.head();
+    let fail = true;
+    const host = await InMemoryBranchHost.start(initial, {}, null, {}, undefined, {
+      save: async () => { if (fail) throw new Error("storage offline"); },
+    });
+    const create = () => host.registry.create({ baseModelId: initial.modelId, baseRevision: initial.revision, name: "Retry", createdBy: avery.id });
+    const published: string[] = [];
+    host.registry.onChange(ref => published.push(ref.modelId));
+    await expect(create()).rejects.toThrow("storage offline");
+    expect(await host.registry.list(initial.modelId)).toEqual([]);
+    expect(host.registry.pinnedRevisions(initial.modelId)).toEqual([]);
+    expect(published).toEqual([]);
+    fail = false;
+    const made = await create();
+    expect(published).toEqual([made.modelId]);
+    expect(host.registry.pinnedRevisions(initial.modelId)).toEqual([initial.revision]);
+  });
+
   it("brings back Main's history, branches with their edits, and saved versions", async () => {
     const host = await startHost();
     let changes = 0;

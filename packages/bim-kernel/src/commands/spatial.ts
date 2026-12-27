@@ -167,8 +167,9 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
     let position = part.position;
     let rotationDeg = part.rotationDeg;
     if (host && command.seat !== false) {
-      if (host.kind === "linked_wall_face" || (host.kind === "wall_face" && hostWall)) {
-        const frame = host.kind === "linked_wall_face" ? linkedWallFrame(host) : wallFaceFrame(hostWall!, host.stationMm, host.side, host.faceOffsetMm);
+      const frame = host.kind === "linked_wall_face" ? linkedWallFrame(host)
+        : host.kind === "wall_face" && hostWall ? wallFaceFrame(hostWall, host.stationMm, host.side, host.faceOffsetMm) : null;
+      if (frame) {
         if (frame.rotationDeg !== part.rotationDeg && part.links && Object.keys(part.links).length > 0) {
           refuse(
             "anchored_would_move",

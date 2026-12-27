@@ -177,7 +177,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
   root.rotation.y = person.pose.yaw;
   let pitch = person.pose.pitch;
   let eye = person.pose.eyeHeight;
-  let wasInSight = false;
+  let wasInFrame = false;
   let previous = person.pose;
   let settling = person.pose.stance === "air" ? SETTLE_SECONDS : 0;
   let elapsed = Infinity;
@@ -192,6 +192,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
   // Where their shadow was last drawn, and how they faced. NaN: they have none.
   const shadowAt = new THREE.Vector4(NaN, 0, 0, 0);
   let shadowFigure: Figure | null = null;
+  let unlitFigure: Figure | null = null;
   // What they said they climb by, and what they hold of what they drive.
   let climbed: [left: FigureHold | null, right: FigureHold | null] | null = null;
   const driven: [left: FigureHold | null, right: FigureHold | null] = [null, null];
@@ -220,6 +221,9 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
     get casting() { return !Number.isNaN(shadowAt.x); },
     /** Stand in the sun as the model does, lit by `lit` (null: no sun follows people). True when the shadow they cast is out of date. */
     cast(eye: THREE.Vector3, lit: ((material: THREE.Material) => void) | null): boolean {
+      // Without cascades the same figure needs its shadow flags cleared just once.
+      if (!lit && unlitFigure === figure) return false;
+      unlitFigure = lit ? null : figure;
       const { x, y, z } = root.position, turn = root.rotation.y;
       const casts = root.visible && lit !== null && root.position.distanceTo(eye) < SHADOW_REACH_M;
       figure.root.traverse((o) => {
@@ -255,7 +259,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
     dress(dt: number) {
       dressed(dt, this.target.avatar);
     },
-    step(dt: number, camera: THREE.Camera, driver: ReturnType<SharedDriving["seatOf"]> = null) {
+    step(dt: number, camera: THREE.Camera, driver: ReturnType<SharedDriving["seatOf"]> = null, otherView = false) {
       const p = this.target;
       const before = figure;
       dressed(dt, p.avatar);
@@ -344,9 +348,13 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
         tag.sprite.position.y = Math.max(figure.topM, driver ? driver.topM - root.position.y : 0) + .2 + h * .6;
         tag.sprite.scale.set(h * tag.aspect, h, 1);
       }
-      // Clear the frame they leave. A seat or a shadow can still be in view.
-      const draw = redraw && (visible || wasInSight || !!shadow || this.casting || !!driver);
-      wasInSight = visible;
+      // The standing person's foot patches fit inside the same generous body
+      // sphere. A custom footprint, a lower floor, a seat or a sun shadow may
+      // reach further. Keep those, secondary cameras and the frame they leave.
+      const separateShadow = !!shadow && (off || !(figure instanceof PersonFigure));
+      const inFrame = visible || separateShadow || !!driver || otherView;
+      const draw = redraw && (inFrame || wasInFrame || this.casting);
+      wasInFrame = inFrame;
       return draw;
     },
     /** Nobody sees them until they step again. */
@@ -496,7 +504,7 @@ export class WalkTogether {
   }
 
   /** Maintain presence every tick. True when the shared walk needs a new frame. */
-  step(controller: GameWalkController, camera: THREE.Camera, dt: number, now = performance.now()) {
+  step(controller: GameWalkController, camera: THREE.Camera, dt: number, now = performance.now(), otherView = false) {
     // At most 12 updates/s while moving. A stationary person still greets new arrivals.
     if (now - this.sampled >= 1000 / 12) {
       this.sampled = now;
@@ -551,7 +559,7 @@ export class WalkTogether {
     const peerDelta = Math.max(dt, Math.min(SETTLE_SECONDS, elapsed));
     for (const [id, peer] of this.peers) {
       if (now - peer.seen > WALKER_GONE_MS) this.receive(id, null);
-      else if (peer.step(peerDelta, camera, this.driving?.seatOf(id))) this.redraw = true;
+      else if (peer.step(peerDelta, camera, this.driving?.seatOf(id), otherView)) this.redraw = true;
     }
     const redraw = this.redraw;
     this.redraw = false;

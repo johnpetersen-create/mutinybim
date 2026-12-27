@@ -225,8 +225,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
   };
 
   const zones: ZoneEntry[] = [];
-  for (const leg of [...byLeg.keys()].sort()) {
-    const bucket = byLeg.get(leg)!;
+  for (const [leg, bucket] of [...byLeg].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     zones.push(buildZone(leg, `ZONE ${leg.toUpperCase()}`, bucket.controllers, bucket.loads, false));
   }
   if (unswitchedEmLoads.length > 0) {
@@ -359,7 +358,8 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   items.push(textBox("title", originX + totalW / 2 - titleW / 2, BUS_Y + BUS_H + 14, titleW, [{ text: titleText, bold: true }], "center"));
 
   // Top tier: feeding panel bus bar(s)
-  const panelList = panels.length > 0 ? panels : [{ id: "bus:lighting" as ElementId, name: "LIGHTING PANEL", ratings: "277/480V" }];
+  const [firstPanel = { id: "bus:lighting" as ElementId, name: "LIGHTING PANEL", ratings: "277/480V" }] = panels;
+  const panelList = panels.length > 0 ? panels : [firstPanel];
   const busSpan = Math.max(COL_W, (totalW - (panelList.length - 1) * 10) / panelList.length);
   const panelBounds = new Map<string, { readonly left: number; readonly right: number; readonly cx: number }>();
 
@@ -382,7 +382,7 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   // Assign each zone its own distinct breaker tap X on its feeding panel's bottom bus so individual home runs stay distinct.
   const panelZones = new Map<string, number[]>();
   zones.forEach((z, idx) => {
-    const pid = z.panels[0]?.id ?? panelList[0]!.id;
+    const pid = z.panels[0]?.id ?? firstPanel.id;
     const list = panelZones.get(pid) ?? [];
     list.push(idx);
     panelZones.set(pid, list);

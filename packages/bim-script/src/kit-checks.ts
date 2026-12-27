@@ -85,8 +85,11 @@ import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
+import { disciplinesInUseRead } from "./kit-disciplines";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
+import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
+export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
 import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
 export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
@@ -589,6 +592,9 @@ export function clashRulesTurnedOff(model: ModelState, options: RawClashReportOp
   const only = options.onlyRules ? new Set(options.onlyRules) : null;
   return rulesTurnedOff(model, config, activeLintRules().filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id))));
 }
+
+/** The rules behind some clash types: what a finding's `rule` can say. */
+export const clashRuleIds = (types: readonly ClashType[]): ReadonlySet<string> => allowedRules(types) ?? new Set();
 
 function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<string> | null {
   if (!types || types.length === 0) return null;
@@ -1560,6 +1566,12 @@ export const checks = {
     return onCompleteWorking(ctx, "checks.fallHazards", (model) => readFallHazards(model, spec));
   },
   /**
+   * Which disciplines the whole model draws, by each element's class, with element counts and the elements no
+   * class recognizes (by kind). The editor's Focused layout reads the same to choose its trade tabs.
+   */
+  disciplinesInUse: disciplinesInUseRead,
+
+  /**
    * The check rules this model runs: each rule's id, what it flags (with its code clause), pack, version
    * and the rule sets that run it; its shipped severity and the one in force; whether it runs here; the
    * stored layers that changed it (firm, project); and each declared parameter with its default and the
@@ -1746,6 +1758,16 @@ export const checks = {
           "checks.rebaseCommands needs a complete working model when head is omitted. Set reads: { all: true } or supply the full head snapshot.",
         )
       : onWorkingWithTouched(ctx, "checks.rebaseCommands", runRebase);
+  },
+  /**
+   * Keep some of a proposal's changes and drop the rest (#2267): runs the
+   * commands in memory, then checks the kept changes alone the way the review
+   * queue does (what each stands on, and the kernel's validation of the
+   * reduced change). `missingDependencies` names each kept change that needs a
+   * dropped one. Reads only.
+   */
+  partialApplyPlan(ctx: ScriptContext, spec: PartialApplyPlanSpec): PartialApplyPlanReport {
+    return partialApplyPlan(ctx, spec);
   },
   /**
    * Per missing input, how many of a run's results it holds back, and the

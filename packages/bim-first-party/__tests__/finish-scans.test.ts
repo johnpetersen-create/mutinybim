@@ -18,7 +18,7 @@ const pictures = (m: MaterialDef) => [m.textures?.albedo, m.textures?.normal, m.
 it("puts scans on the finishes people see most", () => {
   expect(wearing.map((m) => m.id)).toEqual(expect.arrayContaining([
     "architecture.gypsum_partition", "architecture.wood_oak", "architecture.walnut_wood", "architecture.terrazzo",
-    "architecture.concrete", "architecture.brick_red", "architecture.ceramic_tile",
+    "architecture.concrete", "architecture.brick_red", "architecture.ceramic_tile", "civil.asphalt_paving",
   ]));
 });
 

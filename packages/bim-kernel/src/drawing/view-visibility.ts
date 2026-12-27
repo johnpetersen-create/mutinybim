@@ -1,9 +1,8 @@
 import { disciplineCovers, disciplineDef, disciplineListCovers } from "../disciplines/registry";
-import { DOCUMENT_ZONE } from "../commands/views";
 import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_RCP_CUT_HEIGHT_MM, resolveViewProps } from "../documents";
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { levelOf } from "../fields/providers/level-room";
-import { forEachPartitionMember, partitionMembers, partitionOf } from "../partition";
+import { DOCUMENT_ZONE, forEachPartitionMember, partitionMembers, partitionOf } from "../partition";
 import { displayContextOf, displayResolver, type DisplayResolver } from "../organization/model";
 import { phaseStandingOf, type PhaseStanding } from "../organization/standing";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
@@ -15,17 +14,17 @@ import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across
 import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
 import { componentBaseMm, componentHeightMm, keepsOwnHeight } from "../elements/component-box";
-import { elementSolid, kindHasBody } from "./solids";
+import { elementSolid, kindHasBody, type ElementSolid } from "./solids";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { viewDrawsBox } from "../layout/view-graphics-point";
 
 /** The view's group and phase display for each element. */
-export function organizationDisplay(model: ModelState, view: ViewElement): DisplayResolver {
+export function organizationDisplay(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): DisplayResolver {
   return displayResolver(model, displayContextOf(view));
 }
 
 /** What stands in the view's phase, for the joins and cuts it draws. */
-export function organizationStanding(model: ModelState, view: ViewElement): PhaseStanding {
+export function organizationStanding(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): PhaseStanding {
   return phaseStandingOf(model, displayContextOf(view));
 }
 
@@ -52,12 +51,12 @@ export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: Bi
  * so ductwork routed on "Level 1" draws in a plan of the linked storey "LEVEL 1".
  */
 /** Model elements a view draws from: its level's (same-floor levels too), or everything when it has none. */
-export function viewLevelElements(model: ModelState, view: ViewElement): BimElement[] {
+export function viewLevelElements(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): BimElement[] {
   return levelElements(model, view);
 }
 
 /** Elements drawn in `view` (honouring view templates, discipline, category/system visibility, view range, reached elements from adjacent levels, and phase filters). */
-export function visibleViewLevelElements(model: ModelState, rawView: ViewElement, onlyIds?: ReadonlySet<string>): BimElement[] {
+export function visibleViewLevelElements(model: ModelState, rawView: Pick<ViewElement, "viewType" | "props">, onlyIds?: ReadonlySet<string>): BimElement[] {
   const view = rawView.props?.viewTemplateId ? { ...rawView, props: resolveViewProps(model.elements, rawView).props } : rawView;
   const shownAs = organizationDisplay(model, view);
   const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
@@ -85,7 +84,7 @@ export function visibleViewLevelElements(model: ModelState, rawView: ViewElement
   return out;
 }
 
-export function levelElements(model: ModelState, view: ViewElement, selected?: BimElement[]): BimElement[] {
+export function levelElements(model: ModelState, view: Pick<ViewElement, "viewType" | "props">, selected?: BimElement[]): BimElement[] {
   const names = viewLevelNames(model, view.props?.level, view.props?.levelElevationMm);
   if (!names) return selected ?? elementValues(model.elements);
   const own = selected ? selected.filter(el => names.has(partitionOf(el).level)) : partitionMembers(model, (p) => names.has(p.level));
@@ -377,14 +376,21 @@ function cachedHeightRange(model: ModelState, el: BimElement, floorMm: number): 
 function memberHeightRange(model: ModelState, el: BimElement): [number, number] | null {
   if (!RANGE_CLIPPED_MEMBER_KINDS.has(el.kind)) return null;
   const solid = elementSolid(model, el, ownFloor(model, el, 0));
-  if (!solid) return null;
+  return solid ? solidHeightRange(solid) : null;
+}
+
+/** Bounds in model mm, before clipping at the cut or far plane. */
+export function solidHeightRange(solid: ElementSolid): [number, number] | null {
   let lo = Infinity;
   let hi = -Infinity;
   const take = (z: number) => {
     if (z < lo) lo = z;
     if (z > hi) hi = z;
   };
-  for (const piece of solid.pieces) for (const q of [...piece.r0, ...piece.r1]) take(q.z);
+  for (const piece of solid.pieces) {
+    for (const q of piece.r0) take(q.z);
+    for (const q of piece.r1) take(q.z);
+  }
   if (solid.mesh) for (let i = 2; i < solid.mesh.positions.length; i += 3) take(solid.mesh.positions[i] ?? 0);
   return Number.isFinite(lo) ? [lo, hi] : null;
 }
@@ -465,17 +471,8 @@ export function planTagDrawn(host: BimElement | undefined, hostsDrawn: ReadonlyS
 export function elementHeightRange(model: ModelState, el: BimElement, floorMm: number): [number, number] | null {
   if (!kindHasBody(el.kind)) return null;
   const solid = elementSolid(model, el, floorMm);
-  if (solid) {
-    let lo = Infinity;
-    let hi = -Infinity;
-    const take = (z: number) => {
-      if (z < lo) lo = z;
-      if (z > hi) hi = z;
-    };
-    for (const piece of solid.pieces) for (const q of [...piece.r0, ...piece.r1]) take(q.z);
-    if (solid.mesh) for (let i = 2; i < solid.mesh.positions.length; i += 3) take(solid.mesh.positions[i] ?? 0);
-    if (Number.isFinite(lo)) return [lo, hi];
-  }
+  const range = solid && solidHeightRange(solid);
+  if (range) return range;
   // A symbol-only part with no 3D solids still sits at its level elevation + offset, so plan view range clips it accurately.
   if (el.kind === "part" && el.planned === undefined) {
     const z = ownFloor(model, el, floorMm) + el.offsetMm;

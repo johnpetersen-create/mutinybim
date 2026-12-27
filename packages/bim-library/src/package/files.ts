@@ -1,4 +1,4 @@
-import { sha256HexOf, toHex } from "@permitzip/bim-kernel";
+import { contentDigestOfSync, parseContentDigest, sha256HexOf, toHex, type ContentDigestAlgorithm } from "@permitzip/bim-kernel";
 import { PACKAGE_PATH_PATTERN } from "./manifest";
 
 /**
@@ -11,24 +11,33 @@ export type PackageFiles = ReadonlyMap<string, Uint8Array>;
 export const MAX_PACKAGE_BYTES = 64 * 1024 * 1024;
 export const MAX_PACKAGE_FILES = 10_000;
 
-/** `sha256:` of a file's bytes, as the manifest lists it. */
-export function fileHash(bytes: Uint8Array): string {
-  return `sha256:${sha256HexOf(bytes)}`;
+/** `<alg>:` of a file's bytes, as the manifest lists it. Default `sha256`, which every reader accepts. */
+export function fileHash(bytes: Uint8Array, algorithm: ContentDigestAlgorithm = "sha256"): string {
+  return algorithm === "sha256" ? `sha256:${sha256HexOf(bytes)}` : contentDigestOfSync(bytes, algorithm);
 }
 
-/** Which SHA-256 hashed a package's files: the host's (Web Crypto) or the kernel's portable one. Same answers. */
+/** The algorithm a manifest hash names, or null when it isn't a supported one. */
+export function fileHashAlgorithm(hash: string): ContentDigestAlgorithm | null {
+  return parseContentDigest(hash)?.alg ?? null;
+}
+
+/** Which hasher hashed a package's files: the host's (Web Crypto) or the kernel's portable one. Same answers. */
 export type PackageHasher = "native" | "portable";
 
+const WEB_CRYPTO_DIGEST: Readonly<Record<ContentDigestAlgorithm, string>> = { sha256: "SHA-256", sha384: "SHA-384", sha512: "SHA-512" };
+
 /**
- * `fileHash` of each file, in order. Uses the host's native SHA-256 when it
- * has one (`subtle`, else `globalThis.crypto.subtle`); `subtle: null`, or a
+ * `fileHash` of each file, in order, each with its algorithm (`sha256` when
+ * `algorithms` doesn't name one). Uses the host's native hash when it has
+ * one (`subtle`, else `globalThis.crypto.subtle`); `subtle: null`, or a
  * runtime without Web Crypto (an insecure browser origin), uses the kernel's.
  */
-export async function fileHashes(files: readonly Uint8Array[], subtle?: SubtleCrypto | null): Promise<{ readonly hashes: string[]; readonly hasher: PackageHasher }> {
+export async function fileHashes(files: readonly Uint8Array[], subtle?: SubtleCrypto | null, algorithms?: readonly ContentDigestAlgorithm[]): Promise<{ readonly hashes: string[]; readonly hasher: PackageHasher }> {
   const s = subtle === null ? undefined : (subtle ?? globalThis.crypto?.subtle);
-  if (!s) return { hashes: files.map(fileHash), hasher: "portable" };
-  const digests = await Promise.all(files.map((bytes) => s.digest("SHA-256", bytes.slice().buffer)));
-  return { hashes: digests.map((d) => `sha256:${toHex(new Uint8Array(d))}`), hasher: "native" };
+  const algOf = (i: number): ContentDigestAlgorithm => algorithms?.[i] ?? "sha256";
+  if (!s) return { hashes: files.map((bytes, i) => fileHash(bytes, algOf(i))), hasher: "portable" };
+  const digests = await Promise.all(files.map((bytes, i) => s.digest(WEB_CRYPTO_DIGEST[algOf(i)], bytes.slice().buffer)));
+  return { hashes: digests.map((d, i) => `${algOf(i)}:${toHex(new Uint8Array(d))}`), hasher: "native" };
 }
 
 export class PackageFormatError extends Error {

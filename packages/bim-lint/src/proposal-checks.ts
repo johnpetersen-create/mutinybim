@@ -441,24 +441,28 @@ const oneProposalCheckAtATime = oneAtATime();
  * same kept answers.
  */
 export async function mergeProposalChecksAsync(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}, signal?: AbortSignal): Promise<MergeProposalChecks> {
-  const key = answerKey(changedIds, options);
-  const kept = key === null ? undefined : options.reuse?.answer(model, key);
-  if (kept) return withScope(model, changedIds, kept, options);
-  return (options.queue ?? oneProposalCheckAtATime)(async () => {
+  return keptProposalChecks(model, changedIds, options) ?? (options.queue ?? oneProposalCheckAtATime)(async () => {
     const { run } = options;
     // Nothing changed is nothing to lay out: not worth another process.
     if (!run || !changedIds?.length) return inTurns(proposalSteps(model, changedIds, options), signal);
     signal?.throwIfAborted();
     // Someone ahead in the queue may have asked the same.
-    let checks = key === null ? undefined : options.reuse?.answer(model, key);
-    if (!checks) {
-      const { removedOpeningHostIds, top, maxSheets, maxClashIds, projectName } = options;
-      checks = await run(model, { changedIds, removedOpeningHostIds, top, maxSheets, maxClashIds, projectName }, signal);
-      signal?.throwIfAborted();
-      if (key !== null) options.reuse?.keep(model, key, checks);
-    }
+    const kept = keptProposalChecks(model, changedIds, options);
+    if (kept) return kept;
+    const { removedOpeningHostIds, top, maxSheets, maxClashIds, projectName } = options;
+    const checks = await run(model, { changedIds, removedOpeningHostIds, top, maxSheets, maxClashIds, projectName }, signal);
+    signal?.throwIfAborted();
+    const key = answerKey(changedIds, options);
+    if (key !== null) options.reuse?.keep(model, key, checks);
     return withScope(model, changedIds, checks, options);
   });
+}
+
+/** The answer these checks already have in `options.reuse`, without running anything. Checks that didn't finish have none. */
+export function keptProposalChecks(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): MergeProposalChecks | undefined {
+  const key = answerKey(changedIds, options);
+  const kept = key === null ? undefined : options.reuse?.answer(model, key);
+  return kept && withScope(model, changedIds, kept, options);
 }
 
 /** Checks that never ran or were stopped: nothing about the branch is known, so they never count as passed. */
@@ -470,6 +474,11 @@ export function unfinishedProposalChecks(model: ModelState, note: string, words 
     complete: false, checks: { clash: skipped, validation: skipped, sheet: skipped }, top: [],
     blocking: false, words,
   };
+}
+
+/** Whether not one of the checks ran, so that they can be asked for again. Checks held to a limit did run, and would answer the same. An older saved report doesn't say, so it isn't one. */
+export function proposalChecksNeverRan({ checks }: { readonly checks?: Readonly<Record<MergeCheckKind, { readonly ran: boolean }>> | undefined }): boolean {
+  return checks !== undefined && MERGE_CHECK_KINDS.every((kind) => !checks[kind].ran);
 }
 
 /** What a kept answer is found by: everything that shapes it but the head it is kept on. Null: it isn't kept. */

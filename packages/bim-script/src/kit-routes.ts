@@ -64,6 +64,13 @@ export interface RoutePoint {
   readonly y: Measure;
   /** Change the run's centreline height here (a rise or drop), above the route's level. */
   readonly height?: Measure;
+  /**
+   * The elbow at this point's turn (both, at a rise or drop here), over the route's `fittings` and the
+   * system's choice: `{ family: "duct.elbow.mitred" }` for the short turn into a drop, while the
+   * route's other turns keep the drawn elbow. A family's id alone is shorthand for `{ family }`.
+   * `routes.fittingTypes({ domain })` lists the ids.
+   */
+  readonly fitting?: NonNullable<RouteRun["points"][number]["fitting"]> | string;
 }
 
 export interface RouteSpec {
@@ -193,7 +200,7 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
     size: spec.size,
     system: spec.system,
     ...(spec.insulation !== undefined ? { insulation: spec.insulation } : {}),
-    points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...(p.height ? { elevationMm: mm(p.height, `Point ${i + 1} height`) } : {}) })),
+    points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...(p.height ? { elevationMm: mm(p.height, `Point ${i + 1} height`) } : {}), ...(p.fitting ? { fitting: typeof p.fitting === "string" ? { family: p.fitting } : p.fitting } : {}) })),
     ...(spec.height ? { elevationMm: mm(spec.height, "Height") } : {}),
     ...(spec.from ? { from: spec.from } : {}),
     ...(spec.to ? { to: spec.to } : {}),

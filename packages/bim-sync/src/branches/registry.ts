@@ -3,6 +3,7 @@ import {
   readBranchState,
   UNSIGNED_PROVIDER_ID,
   type BranchRef,
+  type Changeset,
   type BranchState,
   type ModelSettings,
   type SavedVersion,
@@ -115,16 +116,51 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   private readonly listeners = new Set<(ref: BranchRef) => void>();
   private readonly storedListeners = new Set<() => void>();
 
+  private writes: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly now: () => string = () => new Date().toISOString(),
     restored?: InMemoryRegistrySnapshot,
+    private readonly persist?: (snapshot: InMemoryRegistrySnapshot, replacement?: { id: string; history: readonly Changeset[] }) => Promise<void>,
   ) {
-    if (!restored) return;
+    if (restored) this.load(restored);
+  }
+
+  private load(restored: InMemoryRegistrySnapshot): void {
+    this.branches.clear();
+    this.meta.clear();
+    this.pinnedOn.clear();
+    this.saved.clear();
+    this.pins.clear();
     for (const ref of restored.branches) this.branches.set(ref.modelId, ref);
     for (const [id, meta] of Object.entries(restored.meta)) this.meta.set(id, meta);
     for (const [id, on] of Object.entries(restored.pinnedOn)) this.pinnedOn.set(id, on);
     for (const [id, list] of Object.entries(restored.saved)) this.saved.set(id, [...list]);
     for (const [id, pins] of Object.entries(restored.pins)) this.pins.set(id, new Map(Object.entries(pins)));
+  }
+
+  /** Serialize changes on private drafts. Readers and listeners see only confirmed records. */
+  private write<T>(change: (draft: InMemoryBranchRegistry) => Promise<T>, persist = this.persist): Promise<T> {
+    if (!persist) return change(this);
+    const task = this.writes.then(async () => {
+      const draft = new InMemoryBranchRegistry(this.now, this.snapshot());
+      const changed: BranchRef[] = [];
+      draft.onChange(ref => changed.push(ref));
+      const result = await change(draft);
+      const next = draft.snapshot();
+      await persist(next);
+      this.load(next);
+      for (const ref of changed) for (const listener of this.listeners) listener(ref);
+      this.stored();
+      return result;
+    });
+    this.writes = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  /** Wait for queued metadata operations before closing the host. */
+  drain(): Promise<void> {
+    return this.writes;
   }
 
   snapshot(): InMemoryRegistrySnapshot {
@@ -182,6 +218,7 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   }
 
   async create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef> {
+    if (this.persist) return this.write(draft => draft.create(input));
     return this.record({ ...input, pinOn: input.baseModelId }, null);
   }
 
@@ -204,6 +241,7 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
 
   /** A copy with a purpose (any parent, any depth), pinning its parent's line. */
   async createCopy(input: { readonly baseModelId: string; readonly lineage: Omit<Lineage, "id">; readonly editScope: LineageEditScope }): Promise<LineageRow> {
+    if (this.persist) return this.write(draft => draft.createCopy(input));
     const parent = input.lineage.parent;
     if (!parent) throw new BranchRefusal("A copy names the copy it starts from.");
     const parentRow = (await this.rows(input.baseModelId)).find((r) => r.lineage.id === parent.lineageId);
@@ -255,6 +293,7 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   }
 
   async close(id: string): Promise<BranchRef> {
+    if (this.persist) return this.write(draft => draft.close(id));
     const ref = this.branches.get(id);
     if (!ref) throw new BranchRefusal(NO_SUCH_BRANCH);
     if (ref.state !== "open" && ref.state !== "merge_proposed") throw new BranchRefusal(BRANCH_NOT_OPEN);
@@ -266,7 +305,15 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   }
 
   /** Advance an open branch's base revision and move its history pin after a clean rebase onto its parent. */
-  async rebase(id: string, baseRevision: number): Promise<BranchRef> {
+  async rebase(id: string, baseRevision: number, replacement?: { history: readonly Changeset[]; install(): Promise<void> }): Promise<BranchRef> {
+    const persist = this.persist;
+    if (persist) {
+      if (!replacement) throw new BranchRefusal("A saved rebase needs the replacement branch history.");
+      return this.write(draft => draft.rebase(id, baseRevision), async snapshot => {
+        await persist(snapshot, { id, history: replacement.history });
+        await replacement.install();
+      });
+    }
     const ref = this.branches.get(id);
     if (!ref) throw new BranchRefusal(NO_SUCH_BRANCH);
     if (ref.state !== "open" && ref.state !== "merge_proposed") throw new BranchRefusal(BRANCH_NOT_OPEN);
@@ -286,7 +333,15 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
    * "re-parent on merge"). The history pin moves with it. `parent.modelId` is the
    * new parent's model id (the base model for the first copy).
    */
-  async reparent(id: string, parent: { readonly lineageId: string; readonly modelId: string }, baseRevision: number): Promise<BranchRef> {
+  async reparent(id: string, parent: { readonly lineageId: string; readonly modelId: string }, baseRevision: number, replacement?: { history: readonly Changeset[]; install(): Promise<void> }): Promise<BranchRef> {
+    const persist = this.persist;
+    if (persist) {
+      if (!replacement) throw new BranchRefusal("A saved rebase needs the replacement branch history.");
+      return this.write(draft => draft.reparent(id, parent, baseRevision), async snapshot => {
+        await persist(snapshot, { id, history: replacement.history });
+        await replacement.install();
+      });
+    }
     const ref = this.branches.get(id);
     if (!ref) throw new BranchRefusal(NO_SUCH_BRANCH);
     if (ref.state !== "open" && ref.state !== "merge_proposed") throw new BranchRefusal(BRANCH_NOT_OPEN);
@@ -305,7 +360,28 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   }
 
   /** Lane M's merge marks a branch merged; exposed here so the write gate can be proven. */
-  markMerged(id: string): BranchRef {
+  async markMerged(id: string): Promise<BranchRef> {
+    if (this.persist) return this.write(draft => draft.markMerged(id));
+    return this.applyMerged(id);
+  }
+
+  /**
+   * Marks a branch merged from inside a commit's `onCommit` callback, so the
+   * commit's own write carries the closure. A saved registry also queues its
+   * own write after any write already under way, which would otherwise load
+   * records read before the merge.
+   */
+  markMergedWithCommit(id: string): BranchRef {
+    const merged = this.applyMerged(id);
+    if (this.persist) {
+      this.write(draft => draft.markMerged(id)).catch((err: unknown) => {
+        console.error("[bim-sync] the merged branch record could not be saved again", { id, err });
+      });
+    }
+    return merged;
+  }
+
+  private applyMerged(id: string): BranchRef {
     const ref = this.branches.get(id);
     if (!ref) throw new BranchRefusal(NO_SUCH_BRANCH);
     const merged: BranchRef = { ...ref, state: "merged" };
@@ -320,6 +396,7 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   }
 
   async saveVersion(input: { readonly modelId: string; readonly revision: number; readonly name: string; readonly savedBy: string }): Promise<SavedVersion> {
+    if (this.persist) return this.write(draft => draft.saveVersion(input));
     const version: SavedVersion = { versionId: shortId(), modelId: input.modelId, revision: input.revision, name: input.name, savedBy: input.savedBy, savedAt: this.now() };
     this.saved.set(input.modelId, [...(this.saved.get(input.modelId) ?? []), version]);
     this.pin(input.modelId, `version:${version.versionId}`, input.revision);
@@ -328,6 +405,7 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
   }
 
   async deleteVersion(modelId: string, versionId: string): Promise<void> {
+    if (this.persist) return this.write(draft => draft.deleteVersion(modelId, versionId));
     const list = this.saved.get(modelId) ?? [];
     if (!list.some((v) => v.versionId === versionId)) throw new BranchRefusal("That version was already deleted.");
     this.saved.set(modelId, list.filter((v) => v.versionId !== versionId));

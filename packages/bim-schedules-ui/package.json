@@ -23,6 +23,7 @@
   },
   "peerDependencies": {
     "@permitzip/bim-grid": "*",
+    "@permitzip/bim-kernel": "*",
     "@permitzip/bim-ui": "*",
     "@permitzip/bim-units": "*",
     "lucide-react": ">=0.400.0",

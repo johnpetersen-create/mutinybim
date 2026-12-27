@@ -117,13 +117,14 @@ export function compareCostSources(
   reader: ReaderParty,
   options: CompareCostSourcesOptions = {},
 ): BidLevelingComparison {
-  if (sourceIds.length === 0) throw new Error("Name at least one price book to compare.");
   const uniqueIds = [...new Set(sourceIds)];
+  const [firstId] = uniqueIds;
+  if (firstId === undefined) throw new Error("Name at least one price book to compare.");
   const takeoff = pricingTakeoff(model, options);
-  const pricedById = new Map(uniqueIds.map((id) => [id, evaluatePriceTakeoff(model, id, reader, options)] as const));
+  const books = uniqueIds.map((id) => ({ id, ...evaluatePriceTakeoff(model, id, reader, options) }));
 
-  const referenceSourceId = options.referenceSourceId ?? uniqueIds[0]!;
-  const refPriced = pricedById.get(referenceSourceId)?.priced;
+  const referenceSourceId = options.referenceSourceId ?? firstId;
+  const refPriced = books.find((book) => book.id === referenceSourceId)?.priced;
   if (!refPriced) throw new Error(`Reference source "${referenceSourceId}" is not in the comparison list.`);
 
   // The model's own quantity per row, so a bid for part of a row can be told from a bid for all of it.
@@ -149,7 +150,7 @@ export function compareCostSources(
       scopeBySystem.set(system, scope);
     }
   }
-  const anyNativeScope = [...pricedById.values()].some((r) => r.usesNativeScope);
+  const anyNativeScope = books.some((r) => r.usesNativeScope);
   const nativeScope = new Map<string, ScopeLine>();
   if (anyNativeScope) {
     for (const [work, tag] of works) {
@@ -164,8 +165,7 @@ export function compareCostSources(
     }
   }
   const gapMap = new Map<string, ScopeLine & { missingInSources: string[]; partialInSources: string[] }>();
-  const sources: BidLevelingSourceColumn[] = uniqueIds.map((id) => {
-    const { priced: p, systems, usesNativeScope, pricedElsewhere } = pricedById.get(id)!;
+  const sources: BidLevelingSourceColumn[] = books.map(({ id, priced: p, systems, usesNativeScope, pricedElsewhere }) => {
     // A book without rates can borrow the comparison's scope only when all
     // classified rates in the comparison point to the same system.
     const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
@@ -187,7 +187,9 @@ export function compareCostSources(
       (partial ? gap.partialInSources : gap.missingInSources).push(id);
     };
     for (const system of scopeSystems) {
-      for (const [key, line] of scopeBySystem.get(system)!) recordGap(key, line);
+      const scope = scopeBySystem.get(system);
+      if (!scope) throw new Error(`Price book ${id} rates code system ${system}, which was never measured.`);
+      for (const [key, line] of scope) recordGap(key, line);
     }
     if (usesNativeScope || (systems.size === 0 && scopeBySystem.size === 0 && anyNativeScope)) {
       for (const [key, line] of nativeScope) recordGap(key, line);
@@ -232,10 +234,9 @@ export function compareCostSources(
   };
   const asUnit = (code: string): UnitCode | null => unitCandidates(code).find((c) => c === code) ?? null;
   // Visit the reference source first so each bucket's canonical `per` unit follows the baseline when available.
-  const orderedIds = [referenceSourceId, ...uniqueIds.filter((id) => id !== referenceSourceId)];
+  const referenceFirst = [...books.filter(({ id }) => id === referenceSourceId), ...books.filter(({ id }) => id !== referenceSourceId)];
   const buckets = new Map<string, Bucket>();
-  for (const id of orderedIds) {
-    const { priced: p } = pricedById.get(id)!;
+  for (const { id, priced: p } of referenceFirst) {
     for (const line of p.lines) {
       const key = rowKey(line, line.measure);
       let b = buckets.get(key);
@@ -322,14 +323,17 @@ export function compareCostSources(
       const rowQuantity = present.reduce((max, x) => Math.max(max, x.val.quantity), modelledQuantity(b));
       // Only bids for the whole row compare: a dearer bid for three of five walls would otherwise read as the low one.
       const whole = present.filter((x) => coversWhole(x.val.quantity, rowQuantity));
-      const sameCurrency = whole.length >= 2 && whole.every((x) => x.val.amount.currency === whole[0]!.val.amount.currency);
+      const [firstWhole, ...otherWhole] = whole;
+      const sameCurrency = firstWhole !== undefined && otherWhole.length > 0 && otherWhole.every((x) => x.val.amount.currency === firstWhole.val.amount.currency);
       let lowestSourceId: string | null = null;
       let spread: Money | null = null;
       if (sameCurrency) {
         const sorted = [...whole].sort((a, c) => a.val.amount.minor - c.val.amount.minor);
-        lowestSourceId = sorted[0]!.id;
-        const diff = sorted[sorted.length - 1]!.val.amount.minor - sorted[0]!.val.amount.minor;
-        spread = { minor: diff, currency: sorted[0]!.val.amount.currency };
+        const lowest = sorted[0], highest = sorted[sorted.length - 1];
+        if (lowest && highest) {
+          lowestSourceId = lowest.id;
+          spread = { minor: highest.val.amount.minor - lowest.val.amount.minor, currency: lowest.val.amount.currency };
+        }
       }
       return {
         ...(b.work ? { work: b.work } : {}),
@@ -544,21 +548,22 @@ export function auditPricingIntegrity(
     let message: string;
     const measureDeltas: Record<string, { readonly before: number; readonly after: number; readonly delta: number }> = {};
 
-    if (!before && after) {
+    if (!before) {
+      if (!after) throw new Error(`The pricing baseline has no readable record for ${id}.`);
       changeKind = "added";
       counts.added++;
       addedIds.push(id);
       for (const [k, v] of Object.entries(after.measures)) measureDeltas[k] = { before: 0, after: v, delta: v };
       message = `${after.kind} ${id} (${after.classificationKey ?? "unclassified"}) was added after Rev ${baseline.capturedRevision} pricing.`;
-    } else if (before && !after) {
+    } else if (!after) {
       changeKind = "deleted";
       counts.deleted++;
       deletedIds.push(id);
       for (const [k, v] of Object.entries(before.measures)) measureDeltas[k] = { before: v, after: 0, delta: -v };
       message = `${before.kind} ${id} (${before.classificationKey ?? "unclassified"}) was removed or uncoded after Rev ${baseline.capturedRevision} pricing.`;
     } else {
-      const b = before!;
-      const a = after!;
+      const b = before;
+      const a = after;
       const keys = [...new Set([...Object.keys(b.measures), ...Object.keys(a.measures)])].sort();
       for (const k of keys) {
         const bv = b.measures[k] ?? 0;

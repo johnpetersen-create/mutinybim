@@ -426,5 +426,17 @@
   ],
   "packages/bim-script/__tests__/wall-rating-metadata.test.ts": [
     "architecture.wall_rating_metadata"
+  ],
+  "packages/bim-script/__tests__/kit-barriers.test.ts": [
+    "barrier-drawn-other-way",
+    "barrier-edge-no-end",
+    "barrier-gap",
+    "barrier-install-loop",
+    "barrier-lap-not-sealed",
+    "barrier-not-compatible",
+    "barrier-open-edge-uphill",
+    "barrier-piece-missing",
+    "barrier-reversed-lap",
+    "barrier-short-lap"
   ]
 }

@@ -18,7 +18,9 @@ const p = (param: string, scale = 1, add = 0): Dim => ({ param, scale, add });
 /** Ports represent wiring groups. Keep one design load on the supply. A
  * traveler, switched leg or feed-through must never double the load. */
 function power(base: LibraryEntry, position: Point, direction: Axis, label = "Power"): PartConnector {
-  return { ...base.definition.connectors[0]!, position, direction, label, flowDirection: "in" };
+  const [supply] = base.definition.connectors;
+  if (!supply) throw new Error(`${base.definition.familyName} needs a power connector to build this product from.`);
+  return { ...supply, position, direction, label, flowDirection: "in" };
 }
 
 function leg(source: PartConnector, id: string, label: string, position: Point, flowDirection: "in" | "out" | "bidirectional"): PartConnector {

@@ -961,11 +961,12 @@ export class SyncHub {
         const prev = this.interests.get(conn.id);
         this.interests.set(conn.id, msg.interest);
         const added = prev ? addedInterest(prev, msg.interest) : null;
-        if (!added) return; // narrowing (or from the whole model): the client drops what it no longer needs
+        if (!added) return this.asks.refreshDrawings(conn.id); // The client already dropped what it no longer needs.
         const head = await this.sequencer.head();
         if (this.interests.get(conn.id) !== msg.interest || !this.principals.has(conn.id)) return;
         if (head.revision < this.observedHead || this.visibleRevision(conn.id, head.revision) < head.revision) {
           await this.sendWelcome(conn, performance.now());
+          if (this.interests.get(conn.id) === msg.interest) this.asks.refreshDrawings(conn.id);
           return;
         }
         const slice = this.lowerModelFor(conn.id, sliceModel(head, added));
@@ -978,6 +979,7 @@ export class SyncHub {
           elements: elementValues(slice.elements),
           connections: slice.connections,
         });
+        this.asks.refreshDrawings(conn.id);
         return;
       }
       case "presence": {
@@ -1014,9 +1016,8 @@ export class SyncHub {
         const run = this.assistantRun(conn.id, principal);
         if (!run) this.sendTo(conn, { type: "request_refused", requestId: msg.requestId, reason: "Only a person's own assistant can hear what they ask for." });
         else {
-          this.asks.handle(conn.id, run.id, run.hearer, msg, (answer) => this.sendTo(conn, answer));
-          const actor = principal.canonicalActor ?? this.actors.get(conn.id);
-          if (msg.type === "ask_report" && msg.id && msg.command && actor && principal.canWrite && this.asks.wants(run.hearer, msg.id)) this.asks.propose(msg.id, msg.command, actor);
+          const editor = principal.canWrite ? principal.canonicalActor ?? this.actors.get(conn.id) : undefined;
+          this.asks.handle(conn.id, run.id, run.hearer, msg, (answer) => this.sendTo(conn, answer), editor);
         }
         return;
       }

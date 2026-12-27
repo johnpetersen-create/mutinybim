@@ -130,6 +130,13 @@ describe("bodyFootprintInBand", () => {
     expect(grades(read(joined(turned(whole, 0, 9000, 0), torn)).pieces)).toEqual(["exact", "outer"]);
     const sheet: Mesh = { positions: Float64Array.from([0, 0, 0, 1000, 0, 0, 1000, 0, 2400]), indices: Uint32Array.from([0, 1, 2]), edges: [] };
     expect(read(sheet)).toEqual({ pieces: [], flat: true });
+    const beside = turned(whole, 0, 9000, 0);
+    for (const mixed of [joined(beside, sheet), joined(sheet, beside)]) {
+      const result = read(mixed);
+      expect(result.flat).toBe(true);
+      expect(grades(result.pieces)).toEqual(["exact"]);
+      expect(area(result.pieces)).toBeCloseTo(area(read(beside).pieces), 2);
+    }
   });
 
   it("matches a plumb line dropped through random bodies", () => {

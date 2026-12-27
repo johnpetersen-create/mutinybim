@@ -1,4 +1,5 @@
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
+import { scriptAddOnsSchema } from "./script-add-ons";
 import { stairArrivalDependencies } from "./stair-reads";
 import { z } from "zod";
 import { scriptPullRequestSchema, type ScriptPullRequest } from "./pull-requests";
@@ -276,12 +277,6 @@ export function modelAddOns(model: ModelState): ScriptAddOn[] {
   });
 }
 
-const scriptAddOnSchema = z.object({
-  id: z.string().min(1).max(200),
-  version: z.string().min(1).max(64),
-  digest: z.string().min(1).max(128).optional(),
-  tier: z.string().min(1).max(40).optional(),
-});
 const sliceBranchInfoSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
@@ -398,7 +393,7 @@ export const modelSliceSchema = z.object({
   settings: z.custom<ModelSettings>((v) => typeof v === "object" && v !== null),
   features: z.array(z.string().max(120)).max(MAX_PROTOCOL_FEATURES),
   sheetReads: z.union([z.literal("all"), z.array(z.string())]).optional(),
-  addOns: z.array(scriptAddOnSchema).max(100).optional(),
+  addOns: scriptAddOnsSchema.optional(),
   partLibrary: z
     .record(z.string().min(1).max(200), z.custom<PartTypeDefinition>((v) => typeof v === "object" && v !== null && typeof (v as { typeName?: unknown }).typeName === "string"))
     .refine((r) => Object.keys(r).length <= MAX_SLICE_LIBRARY_PARTS, `A slice carries at most ${MAX_SLICE_LIBRARY_PARTS} library part types`)
@@ -505,7 +500,7 @@ export function calcReadIssue(slice: ModelSlice, calc: Pick<CalcInfo, "id" | "mo
  * org/team-scoped `privateNote` fields are stripped from determinations, rules,
  * and requirement states. Pass `{ includePrivateNotes: true }` only when the
  * host has verified the caller (and agent acting on their behalf) is authorized
- * to read internal notes.
+ * to read internal notes. A shared-only read always narrows that grant, including undo history.
  */
 export function sliceModel(
   model: ModelState,
@@ -526,7 +521,7 @@ function sliceNow(
   library: Readonly<Record<string, PartTypeDefinition>>,
   options: SliceModelOptions,
 ): ModelSlice {
-  const includePrivateNotes = options.includePrivateNotes === true;
+  const includePrivateNotes = reads.sharedOnly !== true && options.includePrivateNotes === true;
   const ids = new Set<string>(reads.ids === "selection" ? selection : (reads.ids ?? []));
   const undo = options.undo;
   if (undo && "history" in undo) for (const cs of undo.history) for (const id of undoTouched(cs)) ids.add(id);

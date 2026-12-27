@@ -2,6 +2,7 @@ import {
   areaPlacementMatchesOutline,
   elementsOfKind,
   findLevelByName,
+  geometryAt,
   normalizeLevelName,
   outlineAreaMm2,
   partHosting,
@@ -441,6 +442,13 @@ interface EvaluationPolygon {
   readonly egressKind?: EgressPathSummary["kind"];
 }
 
+/** The light already worked out for one grid point. */
+function lightAt(values: Float64Array, index: number): number {
+  const fc = values[index];
+  if (fc === undefined) throw new RangeError(`Grid point ${index + 1} of ${values.length} has no light level.`);
+  return fc;
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -452,8 +460,8 @@ function round3(n: number): number {
 function polygonPerimeterMm(outline: readonly Vec2[]): number {
   let p = 0;
   for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!;
-    const b = outline[(i + 1) % outline.length]!;
+    const a = geometryAt(outline, i);
+    const b = geometryAt(outline, (i + 1) % outline.length);
     p += Math.hypot(b.x - a.x, b.y - a.y);
   }
   return p;
@@ -485,11 +493,13 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
 
 function distToPolygonEdges(px: number, py: number, outline: readonly Vec2[]): number {
   let best = Infinity;
-  for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!;
-    const b = outline[(i + 1) % outline.length]!;
-    const d = distToSegment(px, py, a.x, a.y, b.x, b.y);
-    if (d < best) best = d;
+  let a = outline[outline.length - 1];
+  for (const b of outline) {
+    if (a) {
+      const d = distToSegment(px, py, a.x, a.y, b.x, b.y);
+      if (d < best) best = d;
+    }
+    a = b;
   }
   return best;
 }
@@ -501,9 +511,9 @@ function bufferPolyline(polyline: readonly Vec2[], widthMm: number): Vec2[] {
   const left: Vec2[] = [];
   const right: Vec2[] = [];
   for (let i = 0; i < polyline.length; i++) {
-    const prev = polyline[Math.max(0, i - 1)]!;
-    const curr = polyline[i]!;
-    const next = polyline[Math.min(polyline.length - 1, i + 1)]!;
+    const prev = geometryAt(polyline, Math.max(0, i - 1));
+    const curr = geometryAt(polyline, i);
+    const next = geometryAt(polyline, Math.min(polyline.length - 1, i + 1));
     let dx = next.x - prev.x;
     let dy = next.y - prev.y;
     const len = Math.hypot(dx, dy);
@@ -614,8 +624,9 @@ function spaceOutline(model: ModelState, space: Space): readonly Vec2[] | null {
   if (space.bounds.kind === "outline" || space.bounds.kind === "bounded") {
     return space.bounds.outline.length >= 3 ? space.bounds.outline : null;
   }
-  if (space.bounds.kind === "rooms" && space.bounds.roomIds.length > 0) {
-    const first = model.elements[space.bounds.roomIds[0]!];
+  if (space.bounds.kind === "rooms") {
+    const [firstRoomId] = space.bounds.roomIds;
+    const first = firstRoomId === undefined ? undefined : model.elements[firstRoomId];
     if (first?.kind === "room" && first.outline.length >= 3) return first.outline;
   }
   return null;
@@ -1179,9 +1190,9 @@ function buildTaskSurfaceGrid(surface: ExtractedTaskSurface): readonly SampledPo
   const cellSizeMm = Math.min(dx, dy) * 0.94;
 
   // Reconstruct center & axes from surface outline corners [c0(minX,minY), c1(maxX,minY), c2(maxX,maxY), c3(minX,maxY)]
-  const c0 = surface.outline[0]!;
-  const c1 = surface.outline[1]!;
-  const c3 = surface.outline[3]!;
+  const c0 = geometryAt(surface.outline, 0);
+  const c1 = geometryAt(surface.outline, 1);
+  const c3 = geometryAt(surface.outline, 3);
   const ux = (c1.x - c0.x) / Math.max(1, surface.widthMm);
   const uy = (c1.y - c0.y) / Math.max(1, surface.widthMm);
   const vx = (c3.x - c0.x) / Math.max(1, surface.depthMm);
@@ -1405,16 +1416,14 @@ export function evaluateNormalPhotometrics(
       let ptsMaxX = -Infinity;
       let ptsMinY = Infinity;
       let ptsMaxY = -Infinity;
-      for (let i = 0; i < evalPts.length; i++) {
-        const pt = evalPts[i]!;
+      for (const pt of evalPts) {
         if (pt.xMm < ptsMinX) ptsMinX = pt.xMm;
         if (pt.xMm > ptsMaxX) ptsMaxX = pt.xMm;
         if (pt.yMm < ptsMinY) ptsMinY = pt.yMm;
         if (pt.yMm > ptsMaxY) ptsMaxY = pt.yMm;
       }
       const visible: PlacedLuminaire[] = [];
-      for (let li = 0; li < candidates.length; li++) {
-        const lum = candidates[li]!;
+      for (const lum of candidates) {
         if (!occlusion.isBoxOccludedFromPoint(ptsMinX, ptsMaxX, ptsMinY, ptsMaxY, evalZMm, evalZMm, lum.xMm, lum.yMm, lum.zMm)) {
           visible.push(lum);
         }
@@ -1423,25 +1432,24 @@ export function evaluateNormalPhotometrics(
     }
 
     const directElectricValues = new Float64Array(evalPts.length);
-    const directDaylightValues = skyDome ? new Float64Array(evalPts.length) : null;
+    const directDaylightValues = new Float64Array(skyDome ? evalPts.length : 0);
     let directSum = 0;
     let daylightSum = 0;
-    for (let i = 0; i < evalPts.length; i++) {
-      const pt = evalPts[i]!;
+    let directIndex = 0;
+    for (const pt of evalPts) {
       let elecFc = 0;
-      for (let li = 0; li < directCandidates.length; li++) {
-        const lum = directCandidates[li]!;
+      for (const lum of directCandidates) {
         const fc = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, evalZMm, 1, occlusion, rayOpts);
         if (lum.photo.inferredProfile && fc > 0) inferred.add(lum.id);
         elecFc += fc;
       }
-      directElectricValues[i] = elecFc;
       let dlFc = 0;
-      if (skyDome && directDaylightValues) {
+      if (skyDome) {
         dlFc = evaluateDaylightAtPoint(skyDome, pt.xMm, pt.yMm, evalZMm, 0, 0, 1, occlusion, rayOpts);
-        directDaylightValues[i] = dlFc;
+        directDaylightValues[directIndex] = dlFc;
         daylightSum += dlFc;
       }
+      directElectricValues[directIndex++] = elecFc;
       directSum += elecFc + dlFc;
     }
     const directAvg = evalPts.length > 0 ? directSum / evalPts.length : 0;
@@ -1523,10 +1531,11 @@ export function evaluateNormalPhotometrics(
     let failingPoints = 0;
     const spaceGridPoints: PhotometricGridPoint[] = [];
 
-    for (let i = 0; i < evalPts.length; i++) {
-      const pt = evalPts[i]!;
-      const elecFc = directElectricValues[i]!;
-      const dlFc = directDaylightValues ? directDaylightValues[i]! : 0;
+    let resultIndex = 0;
+    for (const pt of evalPts) {
+      const elecFc = lightAt(directElectricValues, resultIndex);
+      const dlFc = skyDome ? lightAt(directDaylightValues, resultIndex) : 0;
+      resultIndex++;
       const directFc = elecFc + dlFc;
       const pointIndirectFc = radiosityField
         ? radiosityField.gatherIndirectFc(pt.xMm, pt.yMm, evalZMm, 0, 0, 1, occlusion, rayOpts)
@@ -1673,8 +1682,8 @@ export function evaluateNormalPhotometrics(
       const pts: PhotometricGridPoint[] = [];
       for (const pt of samplePts) {
         let directFc = 0;
-        for (let li = 0; li < candidates.length; li++) {
-          directFc += directIlluminanceFromLuminaire(candidates[li]!, pt.xMm, pt.yMm, pt.zMm, 1, occlusion, surfRayOpts);
+        for (const lum of candidates) {
+          directFc += directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, pt.zMm, 1, occlusion, surfRayOpts);
         }
         const dlFc = skyDome ? evaluateDaylightAtPoint(skyDome, pt.xMm, pt.yMm, pt.zMm, 0, 0, 1, occlusion, surfRayOpts) : 0;
         const surfReflectedFc = hostSpace
@@ -1766,8 +1775,8 @@ export function evaluateNormalPhotometrics(
       const pts: PhotometricGridPoint[] = [];
       for (const pt of stairGrid.points) {
         let directFc = 0;
-        for (let li = 0; li < candidates.length; li++) {
-          directFc += directIlluminanceFromLuminaire(candidates[li]!, pt.xMm, pt.yMm, pt.zMm, 1, occlusion, rayOpts);
+        for (const lum of candidates) {
+          directFc += directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, pt.zMm, 1, occlusion, rayOpts);
         }
         sumFc += directFc;
         if (directFc < minFc) minFc = directFc;
@@ -2083,16 +2092,14 @@ export function evaluateEgressPhotometrics(
       let ptsMaxX = -Infinity;
       let ptsMinY = Infinity;
       let ptsMaxY = -Infinity;
-      for (let i = 0; i < evalPts.length; i++) {
-        const pt = evalPts[i]!;
+      for (const pt of evalPts) {
         if (pt.xMm < ptsMinX) ptsMinX = pt.xMm;
         if (pt.xMm > ptsMaxX) ptsMaxX = pt.xMm;
         if (pt.yMm < ptsMinY) ptsMinY = pt.yMm;
         if (pt.yMm > ptsMaxY) ptsMaxY = pt.yMm;
       }
       const visible: PlacedLuminaire[] = [];
-      for (let li = 0; li < candidates.length; li++) {
-        const lum = candidates[li]!;
+      for (const lum of candidates) {
         if (!occlusion.isBoxOccludedFromPoint(ptsMinX, ptsMaxX, ptsMinY, ptsMaxY, evalZMm, evalZMm, lum.xMm, lum.yMm, lum.zMm)) {
           visible.push(lum);
         }
@@ -2101,17 +2108,16 @@ export function evaluateEgressPhotometrics(
     }
 
     const contributors = new Set<PlacedLuminaire>();
-    const directInit = new Float64Array(evalPts.length);
-    const direct90 = new Float64Array(evalPts.length);
+    const directInitValues = new Float64Array(evalPts.length);
+    const direct90Values = new Float64Array(evalPts.length);
     let sumDirectInit = 0;
     let sumDirect90 = 0;
 
-    for (let i = 0; i < evalPts.length; i++) {
-      const pt = evalPts[i]!;
+    let directIndex = 0;
+    for (const pt of evalPts) {
       let fcInit = 0;
       let fc90 = 0;
-      for (let li = 0; li < visibleCandidates.length; li++) {
-        const lum = visibleCandidates[li]!;
+      for (const lum of visibleCandidates) {
         const eInit = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, evalZMm, lum.photo.emergencyScale, occlusion, rayOpts);
         if (eInit > 0) {
           contributors.add(lum);
@@ -2119,8 +2125,8 @@ export function evaluateEgressPhotometrics(
           fc90 += eInit * lum.photo.endOfDischargeFactor;
         }
       }
-      directInit[i] = fcInit;
-      direct90[i] = fc90;
+      directInitValues[directIndex] = fcInit;
+      direct90Values[directIndex++] = fc90;
       sumDirectInit += fcInit;
       sumDirect90 += fc90;
     }
@@ -2150,10 +2156,12 @@ export function evaluateEgressPhotometrics(
     let failingPoints = 0;
     const pathGridPoints: PhotometricGridPoint[] = [];
 
-    for (let i = 0; i < evalPts.length; i++) {
-      const pt = evalPts[i]!;
-      const fcInit = directInit[i]! + reflInit;
-      const fc90 = direct90[i]! + refl90;
+    let resultIndex = 0;
+    for (const pt of evalPts) {
+      const directInit = lightAt(directInitValues, resultIndex);
+      const fcInit = directInit + reflInit;
+      const fc90 = lightAt(direct90Values, resultIndex) + refl90;
+      resultIndex++;
       sumInit += fcInit;
       sum90 += fc90;
       if (fcInit < minInit) minInit = fcInit;
@@ -2169,7 +2177,7 @@ export function evaluateEgressPhotometrics(
         col: pt.col,
         row: pt.row,
         fc: round2(fcInit),
-        directFc: round2(directInit[i]!),
+        directFc: round2(directInit),
         fc90Min: round2(fc90),
         fail: pointFail,
         surfaceKind: "workplane",
@@ -2279,8 +2287,7 @@ export function evaluateEgressPhotometrics(
       for (const pt of stairGrid.points) {
         let fcInit = 0;
         let fc90 = 0;
-        for (let li = 0; li < candidates.length; li++) {
-          const lum = candidates[li]!;
+        for (const lum of candidates) {
           const eInit = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, pt.zMm, lum.photo.emergencyScale, occlusion, rayOpts);
           if (eInit > 0) {
             contributors.add(lum);

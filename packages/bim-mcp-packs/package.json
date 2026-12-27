@@ -30,6 +30,7 @@
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@permitzip/bim-calc": "*",
     "@permitzip/bim-editor": "*",
+    "@permitzip/bim-editor-contracts": "*",
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",

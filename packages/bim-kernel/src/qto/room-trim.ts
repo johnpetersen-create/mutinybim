@@ -227,16 +227,17 @@ export function roomTrimTakeoff(elements: Elements, options: RoomTrimOptions): R
   const drop = crown?.heightMm ?? 0;
   if (crown && !(Number.isFinite(crown.topMm) && Number.isFinite(drop) && drop >= 0 && crown.topMm - drop > 0)) throw new Error("The crown must sit wholly above the floor, with a height of 0 or more.");
 
-  const ids = options.spaceIds ? [...new Set(options.spaceIds)] : Object.values(elements).filter((el) => el.kind === "space").map((el) => el.id);
+  // A drawn room (kind "room") has no wall edges: it is named, as cost.roomWallFinishes names it, never left out.
+  const ids = options.spaceIds ? [...new Set(options.spaceIds)] : Object.values(elements).filter((el) => el.kind === "space" || el.kind === "room").map((el) => el.id);
   const rooms: RoomTrim[] = [];
   const notMeasured: { spaceId: string; reason: RoomNotMeasuredReason }[] = [];
   for (const id of ids.sort()) {
     const space = elements[id];
-    if (space?.kind !== "space") {
+    if (space?.kind !== "space" && space?.kind !== "room") {
       notMeasured.push({ spaceId: id, reason: "not_found" });
       continue;
     }
-    if (space.bounds.kind !== "bounded") {
+    if (space.kind === "room" || space.bounds.kind !== "bounded") {
       notMeasured.push({ spaceId: id, reason: "no_wall_edges" });
       continue;
     }
