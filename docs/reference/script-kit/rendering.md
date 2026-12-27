@@ -597,7 +597,7 @@ export default defineScript({
 
 ## rendering.attachVisualAsset
 
-Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
+Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact. A glTF material with `extras: { finish: "architecture.walnut_wood" }` wears that material, at its real size, in a Realistic view.
 
 ```ts
 attachVisualAsset(ctx: ScriptContext, partTypeId: string, asset: RenderingVisualAssetSpec): void

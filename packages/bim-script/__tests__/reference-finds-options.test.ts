@@ -45,6 +45,14 @@ describe("reference-finds-options", () => {
     expect(names(searchReference(query, 3))).toContain(target);
   });
 
+  it.each(["G-920", "Central European letters", "accented letters", "Czech room names", "Latin Extended-A", "letters on a sheet", "Czech sheet note"])('"%s" finds the letters example first', (query) => {
+    expect(names(searchReference(query, 3))[0]).toBe("central-european-letters");
+  });
+
+  it.each(["change equipment type", "swap a disconnect", "switch part type", "replace equipment", "retype a part", "values left out", "change part family"])('"%s" finds equipment.changeType first', (query) => {
+    expect(names(searchReference(query, 3))[0]).toBe("equipment.changeType");
+  });
+
   it.each(["calculate drain size", "plumbing edition", "code edition", "NEC edition", "fuel gas edition"])('"%s" finds ctx.calc in the first three results', (query) => {
     expect(names(searchReference(query, 3))).toContain("ctx.calc");
   });

@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, legalRunAngles, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { gridArcOf, isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, legalRunAngles, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
@@ -405,6 +405,10 @@ export { angleLock } from './route-axis'
  * the plan move and the rise. A string is the reason nothing can move.
  */
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
+  for (const id of ids) {
+    const el = view.elements[id]
+    if (el?.kind === 'grid' && gridArcOf(el)) return `Grid ${el.label} follows an arc. To move it, change the arc placement instead of dragging it. To move other elements alone, deselect the grid.`
+  }
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
     return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component' || k === 'column' || k === 'beam'
@@ -5615,6 +5619,8 @@ export class ModelSession {
     const predicted = before ? this.decideLikeServer(kernel, before, command) : null
     const res = this.sendToClient(client, command, predicted?.ok ? touchedIds(predicted.changedIds, predicted) : null)
     if (!res.ok) return res.error.message
+    // A change of type that left values out says which, as the agent hears.
+    if (command.type === 'set_part_type' && predicted?.ok && predicted.summary && predicted.summary.length > 1) this.events.onActivity(`${predicted.summary.join('. ')}.`)
     if (before && predicted?.ok && isDocumentCommand(kernel, command) && command.type !== 'restore_document_elements') {
       const entry: DocumentUndo = { label: undoLabel ?? 'last change', seq: ++this.undoSeq, before: {}, after: {} }
       for (const id of predicted.changedIds) {

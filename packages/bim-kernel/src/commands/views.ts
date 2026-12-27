@@ -9,6 +9,7 @@ import { SHEET_INLINE_IMAGES_FEATURE } from "../drawing/inline-picture";
 import { GRID_HEAD_MAX_LATERAL_MM, gridHeadSettings } from "../annotation/grid-heads";
 import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
+import { gridArcOf } from "../datums/grid-curve";
 import { recomputeDerivedAfter } from "../derived";
 import { guard, recordDirectTouched, refuseMissing, type ExecuteOkBody } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
@@ -1483,6 +1484,14 @@ function titleBlockSettingsRefusal(next: SheetProps, current?: SheetProps): stri
   return null;
 }
 
+/** A jog moves a straight grid line's bubble square to it. An arc has no one direction, so the setting would do nothing. */
+function refuseArcGridHeads(model: Pick<ModelState, "elements">, props: { readonly gridHeadOffsetsMm?: ViewProps["gridHeadOffsetsMm"]; readonly gridHeads?: ViewProps["gridHeads"] | null } | undefined): void {
+  for (const id of [...Object.keys(props?.gridHeadOffsetsMm ?? {}), ...Object.keys(props?.gridHeads?.manual ?? {})]) {
+    const el = model.elements[id];
+    if (el?.kind === "grid" && gridArcOf(el)) fail(`Grid line ${el.label} is drawn on an arc, so its bubble can't be offset sideways. Start or end the arc somewhere else to move its bubble`, [id]);
+  }
+}
+
 function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string, units: UnitSystem): void {
   if ((viewType === "floor_plan" || viewType === "ceiling_plan") && !props.level) fail("A plan needs a level. Pick the level it shows.", [viewId]);
   if (viewType === "section" || viewType === "elevation") {
@@ -2189,6 +2198,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const given = withCanonicalLevel(model, defaultViewProps(command.viewType, command.props));
         const props: ViewProps = { ...given, ...newViewGraphicsHints(command.viewType, resolveViewProps(model.elements, { props: given }).props) };
         checkProps(command.viewType, props, command.viewId, unitSystemOf(model));
+        refuseArcGridHeads(model, command.props);
         if (props.viewTemplateId) checkProps(command.viewType, bakeResolvedTemplateProps(model.elements, { viewType: command.viewType, props }), command.viewId, unitSystemOf(model));
         uniqueViewName(docs(), command.name, null);
         // No crop given: derive from cropPolygon when set, else a matching level plan's crop, else fit content.
@@ -2278,6 +2288,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             ? { ...mergedProps, scale: command.props.profile.horizontalScale }
             : mergedProps;
         checkProps(view.viewType, props, view.id, unitSystemOf(model));
+        refuseArcGridHeads(model, command.props);
         if (props.viewTemplateId) checkProps(view.viewType, bakeResolvedTemplateProps(model.elements, { viewType: view.viewType, props }), view.id, unitSystemOf(model));
         // A view that stays locked keeps its picture. Its scale is free: its annotation is paper-sized at any scale.
         if (view.props?.locked === true && props.locked === true) {

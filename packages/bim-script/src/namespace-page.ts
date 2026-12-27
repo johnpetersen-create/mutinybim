@@ -1,4 +1,4 @@
-import { jsonBytes } from "./output";
+import { jsonBytes } from "./json-bytes";
 
 /** Maximum number of functions with full examples and signatures on one page. */
 export const COMPACT_NAMESPACE_THRESHOLD = 12;

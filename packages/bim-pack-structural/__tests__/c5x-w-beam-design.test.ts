@@ -133,7 +133,7 @@ function beamSection(model: ModelState, beamId: string): string | null {
 
 describe("struct.w_beam_design and explicit section application", () => {
   it("registers a model-linked design calculation", () => {
-    expect(W_BEAM_DESIGN_CALC.info).toMatchObject({ id: "struct.w_beam_design", domain: "struct", needsModel: true, version: "1.3.2" });
+    expect(W_BEAM_DESIGN_CALC.info).toMatchObject({ id: "struct.w_beam_design", domain: "struct", needsModel: true, version: "1.3.3" });
     expect(W_BEAM_DESIGN_CALC.info.inputSchema).toHaveProperty("oneOf");
   });
 
@@ -377,6 +377,30 @@ describe("struct.w_beam_design and explicit section application", () => {
       candidates: [{ diagnostics: [expect.stringMatching(/drawing profile.*depth/)] }],
     });
     expect(beamSection(model, "B2")).toBeNull();
+  }));
+
+  it("withholds sizing and assignment when verified area rules out the supplied Zx", () => withUpgradePolicy(() => true, () => {
+    const model = unassignedModel();
+    const designation = "W16X26";
+    const design = (Zx: number) => input({
+      catalogue: makeCatalogue([{ designation, properties: { ...BASE_PROPERTIES, d: 15.7, Sx: 38.4, A: 7.68, Zx } }]),
+      candidate_designations: [designation], live_limit_denominator: 300, mu_excluding_self_weight_kip_ft: 240,
+    });
+    // Zx = 80 would give 300 kip·ft against 243.51 required, but A × d/2 is only 60.288 in³.
+    const impossible = design(80);
+    expect(runWBeamDesign(impossible, model).detail).toMatchObject({
+      status: "incomplete", selected_designation: null,
+      candidates: [{ evaluation: "unevaluable", diagnostics: [expect.stringMatching(/Zx.*A × d/)] }],
+    });
+    expect(withPackSet(SET, () => executeCommand(model, {
+      type: SET_W_BEAM_SECTION_COMMAND, beam_id: "B2", designation, mode: "initial",
+      run_key: "area-conflict", catalogue_publication: SOURCE.publication, catalogue_release: SOURCE.release,
+      reason: "Synthetic inconsistent section modulus", design_input: impossible,
+    }))).toMatchObject({ ok: false });
+    expect(beamSection(model, "B2")).toBeNull();
+    expect(runWBeamDesign(design(40), model).detail).toMatchObject({
+      status: "no_solution", candidates: [{ evaluation: "verified_fail" }],
+    });
   }));
 
   it("rechecks sizing proposals, preserves engineer overrides, and rejects forged or stale edits", () => withUpgradePolicy(() => true, () => {

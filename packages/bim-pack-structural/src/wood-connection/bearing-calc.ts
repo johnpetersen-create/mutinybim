@@ -3,11 +3,12 @@ import { z } from "zod";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { fmt, passes, ratio, round, type CalcValue, type Check } from "../aci-concrete";
 import { nds } from "../wood-beam";
+import { citedTo } from "../wood-design/nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "../wood-design/nds-edition";
 import { refusedOutput } from "./connection-calc";
 
 /**
- * `struct.wood_bearing`: bearing on one wood surface by the 2018 NDS, 3.10:
+ * `struct.wood_bearing`: bearing on one wood surface by the NDS, 3.10:
  * across the grain (a stud on a plate, a joist on a wall, a washer under a
  * bolt), along it (a post end) or at an angle between (Eq. 3.10-1). One
  * surface at a time: a joint needs both of its surfaces run.
@@ -99,7 +100,7 @@ export function runWoodBearing(raw: unknown): CalcOutput<WoodBearingResult | nul
   const src = (code: string, detail: string): CalcValue["cite"][number] => ({ source: "design_criteria", code, edition: null, clause: "stated", detail, text: `${code}: ${detail}` });
   const cites: CalcValue["cite"] = [...r.checks.flatMap((c) => c.cite), src("Stated design values", i.design_value_source)];
   const v = (key: string, label: string, value: CalcValue["value"], unit: CalcValue["unit"], cite = cites): CalcValue => ({ key, label, value, unit, cite });
-  return {
+  return citedTo(rule.edition, {
     values: [
       v("status", "Design status", failed.length ? "fails" : "passes", null),
       v("nds_edition", "NDS edition (the project's Code of Record)", rule.edition, null, [src("NDS Code of Record", rule.source)]),
@@ -117,7 +118,7 @@ export function runWoodBearing(raw: unknown): CalcOutput<WoodBearingResult | nul
       ...failed.map((c) => ({ severity: "error" as const, message: `${i.mark ?? "Bearing"}: ${c.label} is over its limit, ${c.words}`, cite: c.cite })),
     ],
     detail: r,
-  };
+  });
 }
 
 export const WOOD_BEARING_EXAMPLE: WoodBearingInput = {
@@ -138,8 +139,8 @@ export const WOOD_BEARING_CALC = defineCalc({
   id: WOOD_BEARING_CALC_ID,
   version: WOOD_BEARING_VERSION,
   domain: "struct",
-  title: "Wood bearing (NDS 2018 ASD)",
-  summary: "Bearing on one wood surface by the 2018 NDS: across the grain with the bearing area factor, along it with the metal insert rule, or at an angle between. The engineer states the load, the net area and the design values with their sources. An NDS edition other than 2018 is refused.",
+  title: "Wood bearing (NDS 2018 or 2024, ASD)",
+  summary: "Bearing on one wood surface by the NDS, 2018 or 2024: across the grain with the bearing area factor, along it with the metal insert rule, or at an angle between. The engineer states the load, the net area and the design values with their sources. An edition this calc has no rules for is refused.",
   codeFamily: null,
   needsModel: false,
   input: woodBearingInputSchema,

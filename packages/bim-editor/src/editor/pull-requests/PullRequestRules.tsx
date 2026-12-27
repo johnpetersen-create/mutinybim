@@ -38,12 +38,13 @@ export function PullRequestRules({ port, result, onChange, branches }: {
   const [notice, setNotice] = useState('')
   const rules = result.rules
   if (!result.canConfigure || !rules) return null
+  const { version } = rules
   const override = target && Object.hasOwn(rules.branches, target) ? rules.branches[target] : undefined
   const rule = edit?.rule ?? override ?? rules.defaults
   const name = target === 'main' ? 'Main' : branches.find(b => b.id === target)?.name ?? 'Project defaults'
-  const stale = edit && edit.version !== rules.version
+  const stale = edit && edit.version !== version
   function change(patch: Partial<PullRule>) {
-    setEdit({ rule: { ...rule, ...patch }, version: edit?.version ?? rules!.version })
+    setEdit({ rule: { ...rule, ...patch }, version: edit?.version ?? version })
     setNotice('')
     setError('')
   }

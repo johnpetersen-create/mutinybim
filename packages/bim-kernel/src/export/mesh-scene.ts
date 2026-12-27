@@ -25,6 +25,7 @@ import { organizationStanding } from "../drawing/view-visibility";
 import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
 import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "../drawing/layer-bodies";
+import { geometryAt } from "../math/geometry-index";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
@@ -355,7 +356,7 @@ class MeshBuilder {
       }
       materialGroups.push({ materialIndex, vertexStart, vertexCount: vertex - vertexStart, indexStart, indexCount: index - indexStart });
     }
-    return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
+    return { positions, normals, indices, materialIndex: geometryAt(materialGroups, 0).materialIndex,
       ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
 }
@@ -378,7 +379,7 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   const hi = (p: Vec2) => top(p3(p.x, p.y, tiltedZ(z1, tilt1, p)));
   const lo = (p: Vec2) => bottom(p3(p.x, p.y, tiltedZ(z0, tilt0, p)));
   for (let i = 0; i < tris.length; i += 3) {
-    const a = merged[tris[i]!]!, b = merged[tris[i + 1]!]!, c = merged[tris[i + 2]!]!;
+    const a = geometryAt(merged, geometryAt(tris, i)), b = geometryAt(merged, geometryAt(tris, i + 1)), c = geometryAt(merged, geometryAt(tris, i + 2));
     if (Math.abs((b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)) < 1e-9) continue;
     builder.addTriangle(hi(a), hi(b), hi(c));
     builder.addTriangle(lo(a), lo(c), lo(b));
@@ -467,8 +468,8 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
       const b1 = idx1[next] as number;
       const a1 = idx1[i] as number;
       // At the crown a saddle can share a vertex with its tangent rim.
-      if (!r0.saddle || len3(sub3(ring0[next]!, ring1[next]!)) > 1e-7) builder.addTriangle(a0, b0, b1);
-      if (!r0.saddle || len3(sub3(ring0[i]!, ring1[i]!)) > 1e-7) builder.addTriangle(a0, b1, a1);
+      if (!r0.saddle || len3(sub3(geometryAt(ring0, next), geometryAt(ring1, next))) > 1e-7) builder.addTriangle(a0, b0, b1);
+      if (!r0.saddle || len3(sub3(geometryAt(ring0, i), geometryAt(ring1, i))) > 1e-7) builder.addTriangle(a0, b1, a1);
     }
   } else {
     for (let i = 0; i < n; i++) {
@@ -478,7 +479,7 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
   }
 
   const cap = ({ center, shape }: Ring, rim: readonly RunPoint[], reverse: boolean) => {
-    const a = sub3(rim[0]!, center), b = sub3(rim[1]!, center);
+    const a = sub3(geometryAt(rim, 0), center), b = sub3(geometryAt(rim, 1), center);
     const normal = reverse ? cross3(b, a) : cross3(a, b);
     if (Math.hypot(normal.x, normal.y, normal.z) < 1e-9) return;
     const vertex = builder.capVertex(unit3(normal));
@@ -488,11 +489,12 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     // of those points would produce zero-area triangles on the same edge.
     if (shape === "oval") {
       const middle = vertex(center);
-      for (let i = 0; i < n; i++) builder.addTriangle(middle, ids[i]!, ids[(i + 1) % n]!);
+      for (let i = 0; i < n; i++) builder.addTriangle(middle, geometryAt(ids, i), geometryAt(ids, (i + 1) % n));
       return;
     }
     // Round and rectangular caps need only n - 2 triangles.
-    for (let i = 1; i + 1 < n; i++) builder.addTriangle(ids[0]!, ids[i]!, ids[i + 1]!);
+    const hub = geometryAt(ids, 0);
+    for (let i = 1; i + 1 < n; i++) builder.addTriangle(hub, geometryAt(ids, i), geometryAt(ids, i + 1));
   };
   if (cap0) cap(r0, ring0, true);
   if (cap1) cap(r1, ring1, false);
@@ -652,9 +654,9 @@ function appendResolvedPrimitives(
     } else if (prim.kind === "lying_extrusion") {
       // Stood on its side: its cross-section pushed along x (its box if that can't be meshed), each face flat.
       const shape = lyingMesh(prim);
-      const at = (i: number) => toWorld(shape.positions[i * 3]!, shape.positions[i * 3 + 1]!, shape.positions[i * 3 + 2]!);
+      const at = (i: number) => toWorld(shape.positions[i * 3] ?? NaN, shape.positions[i * 3 + 1] ?? NaN, shape.positions[i * 3 + 2] ?? NaN);
       for (let t = 0; t + 2 < shape.indices.length; t += 3) {
-        const [a, b, c] = [at(shape.indices[t]!), at(shape.indices[t + 1]!), at(shape.indices[t + 2]!)];
+        const [a, b, c] = [at(geometryAt(shape.indices, t)), at(geometryAt(shape.indices, t + 1)), at(geometryAt(shape.indices, t + 2))];
         const n = cross3(sub3(b, a), sub3(c, a));
         const len = len3(n);
         if (len < 1e-12) continue;
@@ -1366,9 +1368,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     if (!rebased) return { ...node, positions: new Positions(src) };
     const positions = new Positions(src.length);
     for (let i = 0; i < src.length; i += 3) {
-      positions[i] = src[i]! - ox;
-      positions[i + 1] = src[i + 1]! - oy;
-      positions[i + 2] = src[i + 2]! - oz;
+      // A coordinate an add-on's body left out is NaN here, as it is in a scene that isn't centred.
+      positions[i] = (src[i] ?? NaN) - ox;
+      positions[i + 1] = (src[i + 1] ?? NaN) - oy;
+      positions[i + 2] = (src[i + 2] ?? NaN) - oz;
     }
     return { ...node, positions };
   });

@@ -1277,13 +1277,13 @@ export default defineScript({
 
 ## PartBuilder.connectorAt
 
-Place a connector at a local point (x forward, y left, z up). Set `facing` to a named face or a nonzero outward XYZ vector for an angled or curved surface. For rectangular ports, `widthAxis` sets roll and must be perpendicular to the facing. Vectors are normalized. Use `voltage`, `poles`, `loadClass`, `continuous`, and `motorHp` for power, `intake` for outdoor air and `values` for connector parameters. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). Use `voltage: [208, 230]` for a dual-rated unit. A 120/208 V or 120/240 V supply selects the operating voltage for current calculations. The schedule keeps the full 208/230 V nameplate. See `dual-rated-voltage`.
+Place a connector at a local point (x forward, y left, z up). Set `facing` to a named face or a nonzero outward XYZ vector for an angled or curved surface. For rectangular ports, `widthAxis` sets roll and must be perpendicular to the facing. Vectors are normalized. Use `voltage`, `poles`, `loadClass`, `continuous`, and `motorHp` for power, `intake` for outdoor air and `values` for connector parameters. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). Use `voltage: [208, 230]` for a dual-rated unit. A 120/208 V or 120/240 V supply selects the operating voltage for current calculations. The schedule keeps the full 208/230 V nameplate. See `dual-rated-voltage`. A coordinate in `at` can name an instance parameter (`{ param: "outlet_offset" }`, declared with `instanceParam(..., { kind: "number", unit: "mm" })`), so each placed copy of one type puts the connector where its own value says.
 
 ```ts
 connectorAt(c: ConnectorAtSpec): PartBuilder
 ```
 
-Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position, angled connector, outward vector, connector direction, curved surface, widthAxis, width axis, connector roll, radial connector, motor horsepower, voltage, dual-rated, 208/230
+Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position, angled connector, outward vector, connector direction, curved surface, widthAxis, width axis, connector roll, radial connector, motor horsepower, voltage, dual-rated, 208/230, connector position, instance parameter, varies per instance, per placed copy, move connector
 
 <details><summary>Example script</summary>
 

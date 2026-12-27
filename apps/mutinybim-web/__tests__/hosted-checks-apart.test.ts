@@ -33,7 +33,7 @@ describe("checks that could not finish", () => {
     const first = await checks.run(model, { changedIds: ["a"] });
     expect(first).toMatchObject({ complete: false, revision: 3, checks: { clash: { ran: false }, validation: { ran: false }, sheet: { ran: false } } });
     expect(first.words).toBe("The checks could not finish. Checking the branch ran out of memory and was stopped. To check the branch again, wait 5 minutes. " +
-      "Then choose Recheck revisions, or Submit current revisions for review, on the pull request. With no pull request yet, run the proposal again.");
+      "Then choose Recheck revisions, or Submit current revisions for review, on the pull request, or run the proposal again.");
     now = CHECKS_RETRY_MS - 1;
     expect(await checks.run(model, { changedIds: ["a"] })).toBe(first);
     expect(run).toHaveBeenCalledTimes(1);
@@ -74,7 +74,7 @@ test("a branch is checked once for everyone waiting, blocks a merge until checks
   const run = jest.fn<ReturnType<ProposalCheckRunner>, Parameters<ProposalCheckRunner>>((...args) => act(...args));
   let now = 0;
   const checks = hostedChecks(run, () => now);
-  const store = new ModelStore(dir, undefined, undefined, db, true, checks.run);
+  const store = new ModelStore(dir, undefined, undefined, db, true, checks);
   try {
     const userId = randomUUID(), tokenHash = randomUUID();
     await db.createUser({ id: userId, displayName: "Robin", email: "robin@example.test", passwordHash: null });
@@ -156,6 +156,18 @@ test("a branch is checked once for everyone waiting, blocks a merge until checks
     const short = await refresh();
     expect(short).toMatchObject({ canMerge: false, checks: { complete: false, words: expect.stringMatching(/short of memory.*wait 1 minute\. Then choose Recheck revisions/) } });
     expect(short.blockers.join(" ")).toMatch(/checks/i);
+
+    // An assistant can ask again too, after the same wait, and that resets no approval.
+    const approved = (await send({ action: "pullReview", id: pull.id, version: short.version, decision: "approved" })).pull!;
+    expect(approved.blockers).toEqual(["Checks must pass on the latest branch revision."]);
+    act = here;
+    expect((await book.planForAgent(agent, branch.branchId)).checks.complete).toBe(false);
+    now += SHORT_RETRY_MS;
+    const plan = await book.planForAgent(agent, branch.branchId);
+    expect(plan).toMatchObject({ refreshes: pull.id, checks: { complete: true } });
+    expect(await book.proposeForAgent(agent, plan.pin)).toMatchObject({ refreshed: true });
+    expect(await live()).toMatchObject({ canMerge: true, blockers: [], checks: { complete: true } });
+    await expect(book.planForAgent(agent, branch.branchId)).rejects.toMatchObject({ status: 409, message: "This pull request already has the latest revisions." });
 
     // The server goes down mid-run: whoever waits is told, and nothing is recorded.
     started = Promise.withResolvers<void>();

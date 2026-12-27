@@ -89,6 +89,8 @@ export interface PullRequestView {
   requestedReviewerIds?: string[];
   reviewers: (PullPerson & { state: "pending" | "approved" | "changes_requested" })[];
   checks: PullChecks | null;
+  /** The checks of these revisions are still running: `checks` is null until a later read. */
+  checksRunning?: boolean;
   blockers: string[];
   /**
    * On a detail read of a draft or open request whose comparison conflicts:

@@ -16,9 +16,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.insulationPenetration`](#checksinsulationpenetration): Check one selected insulation proxy against one solid of any material.
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
 - [`checks.stairArrival`](#checksstairarrival): Read a native stair by ID.
+- [`checks.partialApplyPlan`](#checkspartialapplyplan): Keep some of a proposal's changes and drop the rest: runs the commands in memory on the working model, then checks the kept changes alone the way the editor's review queue does before applying them. missingDependencies names each kept change that needs a dropped one (a door in a new wall, a tag on a new part, joined pieces of run): keep both or drop both. ok is true only when the reduced change also passes the kernel's validation; same is true when every change is kept.
 - [`checks.blockingInputs`](#checksblockinginputs): Count, per missing input, how many of a run's results it holds back, and name the one to ask for first.
 - [`checks.buildingCode`](#checksbuildingcode): Building-code geometry checks on the whole model (IBC 2021 limits by default, each a typed rule parameter that checks.configureRules changes for the project or firm).
 - [`checks.fallHazards`](#checksfallhazards): A fall-hazard design review of slabs and roofs: walks every outer edge and opening edge, measures the drop to the surface below (the highest floor, roof deck or stair within reach outward, else grade), and finds what stands at the edge (walls, parapets, railings within band of it, stacked from the walking surface up).
+- [`checks.disciplinesInUse`](#checksdisciplinesinuse): Which disciplines the whole model draws: one row per discipline with at least one element (its id, its words from the discipline registry and the element count), in registry order.
 - [`checks.rules`](#checksrules): List the check rules this model's add-ons provide: each rule's id (what onlyRules, skipRules and a finding's rule say), what it flags with its code clause, version, group (pack), source (kernel or add-on) and the rule sets that run it; its shipped severity (defaultSeverity) and the severity in force; whether it runs on this model (enabled); which stored layers changed it (setBy: firm, project); each declared parameter with its type, default, unit, range, description and the value in force; and limits, where the limits it checks against are set when they are not its own parameters (struct.beam_end_unsupported's seat settings are struct.bearing_length's).
 - [`checks.inspectDecision`](#checksinspectdecision): Inspect a hard clash between two local solids on the complete working model (reads.all).
 - [`checks.surfaceContacts`](#checkssurfacecontacts): Test 1–1024 supplied zero-thickness triangles against an axis-aligned box in the same coordinates.
@@ -549,6 +551,66 @@ export default defineScript({
 
 </details>
 
+## checks.partialApplyPlan
+
+Keep some of a proposal's changes and drop the rest: runs the commands in memory on the working model, then checks the kept changes alone the way the editor's review queue does before applying them. missingDependencies names each kept change that needs a dropped one (a door in a new wall, a tag on a new part, joined pieces of run): keep both or drop both. ok is true only when the reduced change also passes the kernel's validation; same is true when every change is kept. Needs reads: { all: true }. Reads only; nothing is saved.
+
+```ts
+partialApplyPlan(ctx: ScriptContext, spec: { commands: readonly Record<string, unknown>[]; keep: readonly string[] }): { ok: boolean; same: boolean; changes: readonly { id: string; kind: string; label: string; status: "added" | "modified" | "removed"; kept: boolean }[]; kept: readonly string[]; dropped: readonly string[]; unknown: readonly string[]; missingDependencies: readonly { kept: string; needs: string }[]; problem?: string; writes: readonly { elementId: string; removed: boolean }[] }
+```
+
+Topics: review, proposal, keep, drop, partial apply, approve in part, dependency, hosted door, assistant changes
+
+Search phrases: keep some changes, review each change, drop one change, partial approval
+
+<details><summary>Example script</summary>
+
+```ts
+/** Keep some of a proposal's changes: a door can't be kept without its new partition; three independent changes can. */
+import { checks, defineScript } from "@permitzip/bim-script";
+
+const FT = 304.8;
+const IN = 25.4;
+const at = (x: number, y: number) => ({ x: Math.round(x), y: Math.round(y) });
+
+// The Showcase review queue's "Studio phone room and glazing pass" (sheet G-731), staged here in memory.
+const PROPOSAL = [
+  {
+    type: "create_element", elementId: "w-phone-room", levelId: "L1", kind: "wall", typeId: "type-wall-interior",
+    placement: { kind: "line", start: at(40 * FT, 20.5 * FT), end: at(47 * FT, 20.5 * FT) },
+    size: { thicknessMm: Math.round(5 * IN), heightMm: Math.round(12 * FT) },
+  },
+  {
+    type: "add_architecture", levelId: "L1", walls: [], rooms: [], casework: [],
+    openings: [{ openingId: "d-phone-room", wallId: "w-phone-room", kind: "door", offsetMm: Math.round(3.5 * FT), widthMm: Math.round(3 * FT), heightMm: Math.round(7 * FT), mark: "D108" }],
+  },
+  { type: "set_element_values", elementIds: ["d-104"], values: { "architecture.door_operation": "SINGLE_SWING_LEFT" } },
+  { type: "set_element_values", elementIds: ["win-101"], values: { "architecture.shgc": 0.28 } },
+  { type: "set_element_values", elementIds: ["win-102"], values: { "architecture.shgc": 0.28 } },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  run(ctx) {
+    // The reviewer keeps the door but drops its partition: refused, naming what the door needs.
+    const doorAlone = checks.partialApplyPlan(ctx, { commands: PROPOSAL, keep: ["d-phone-room", "d-104"] });
+    ctx.report("Changes", doorAlone.changes.map((c) => `${c.status} ${c.kind} ${c.label}`));
+    ctx.report("Door without its partition", { ok: doorAlone.ok, missing: doorAlone.missingDependencies, problem: doorAlone.problem });
+
+    // Drop both, keep the three independent changes: they pass the model checks on their own.
+    const independent = checks.partialApplyPlan(ctx, { commands: PROPOSAL, keep: ["d-104", "win-101", "win-102"] });
+    ctx.report("Three independent changes", { ok: independent.ok, kept: `${independent.kept.length} of ${independent.changes.length}`, dropped: independent.dropped, writes: independent.writes });
+
+    // Keeping every change is the same as applying the whole proposal.
+    const all = checks.partialApplyPlan(ctx, { commands: PROPOSAL, keep: doorAlone.changes.map((c) => c.id) });
+    ctx.report("Everything kept", { ok: all.ok, same: all.same });
+  },
+});
+```
+
+</details>
+
 ## checks.blockingInputs
 
 Count, per missing input, how many of a run's results it holds back, and name the one to ask for first. Each result is { id, missing: [input words] }, with missing: [] when complete; a result without a missing list is refused, never counted as ready. Inputs come most-blocking first (ties by name); top.blocksAll is true when every result waits on it, so ranking them would mean nothing yet. ask says what to enter.
@@ -797,6 +859,61 @@ export default defineScript({
     })));
     ctx.report("Fall hazards: guarded length per surface", review.surfaces.map((s) => ({ surface: s.id, kind: s.kind, guarded_ft: feet(s.guardedMm), unguarded_ft: feet(s.unguardedMm), guards: s.guardIds.join(", ") })));
     if (review.skipped.length > 0) ctx.report("Fall hazards: left out", review.skipped);
+  },
+});
+```
+
+</details>
+
+## checks.disciplinesInUse
+
+Which disciplines the whole model draws: one row per discipline with at least one element (its id, its words from the discipline registry and the element count), in registry order. Each element counts once, for the discipline of its class (ObjectClass.discipline), so an add-on's or firm's classes count for the discipline they name. Elements no class recognizes (type records, viewports, organisation rows, run profiles with no class) are counted under unclassified by kind, never dropped; removed records are left out. elements is the total read. The editor's Focused layout reads the same to show a trade's tab only when the model draws that trade. Takes no options. Needs reads: { all: true }: a partial read is refused rather than reported as fewer trades. Read-only.
+
+```ts
+disciplinesInUse(ctx: ScriptContext): DisciplinesInUseReport
+```
+
+Topics: disciplines, discipline, trades, trade, disciplines in use, which trades, element classes, class discipline, focused layout, trade tabs, model summary, unclassified
+
+Search phrases: which trades does this model use, disciplines in the model
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Which disciplines a model draws. checks.disciplinesInUse reads each
+ * element's class and counts the elements of every discipline; elements no
+ * class covers (type records, viewports) are counted by kind, not dropped.
+ *
+ * The editor's Focused layout reads the same thing: it shows a trade's tab
+ * only when the model draws that trade. This script reads a blank model (no
+ * trade yet), draws one wall (and a level, if there is none), and reads
+ * again: Architecture joins the list, so Focused would now show the
+ * Architecture tab. A level is a datum, counted under General.
+ *
+ * Run locally with `npm run example -- disciplines-in-use`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Read the disciplines the model draws, draw a wall, read again");
+    const before = checks.disciplinesInUse(ctx);
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    building.wall(ctx, { level, from: { x: ft(0), y: ft(0) }, to: { x: ft(20), y: ft(0) }, thickness: inch(6), height: ft(10) });
+    const after = checks.disciplinesInUse(ctx);
+    const words = (r: typeof before) => r.disciplines.map((d) => `${d.label}: ${d.elements}`);
+    ctx.report("Disciplines before the wall", { disciplines: words(before), unclassified: before.unclassified });
+    ctx.report("Disciplines after the wall", { disciplines: words(after), unclassified: after.unclassified });
+    const joined = after.disciplines.filter((d) => !before.disciplines.some((b) => b.discipline === d.discipline)).map((d) => d.label);
+    ctx.report("Newly drawn disciplines", joined.length > 0 ? joined : ["none"]);
   },
 });
 ```

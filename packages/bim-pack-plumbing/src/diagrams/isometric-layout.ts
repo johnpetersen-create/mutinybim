@@ -167,7 +167,7 @@ function splitByGaps(a: Vec2, b: Vec2, len: number, cuts: ReadonlyArray<readonly
 
 export interface IsometricOptions {
   readonly labels?: readonly PipeLabel[];
-  /** The units lengths print in (the model's); absent, imperial. */
+  /** The units lengths and level heights print in (the model's); absent, imperial. */
   readonly units?: UnitSystem;
   /** Viewing azimuth quadrant (`"sw"` default, `"se"`, `"nw"`, `"ne"`). */
   readonly azimuth?: IsometricAzimuth;
@@ -229,7 +229,7 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
     const sortedLevels = [...opts.levels].sort((a, b) => a.elevationMm - b.elevationMm);
     for (const lvl of sortedLevels) {
       const datumY = P({ x: refX, y: refY, z: lvl.elevationMm }).y;
-      const elevText = `${lvl.name.toUpperCase()} (${elevationText(lvl.elevationMm)})`;
+      const elevText = `${lvl.name.toUpperCase()} (${elevationText(lvl.elevationMm, opts.units)})`;
       items.push(
         { shape: "line", points: [round({ x: leftX, y: datumY }), round({ x: rightX, y: datumY })], weight: "thin", dashed: true, nodeId: "levels" },
         {

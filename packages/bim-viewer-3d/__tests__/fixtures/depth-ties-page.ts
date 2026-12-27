@@ -78,9 +78,13 @@ export async function drawShots(shots: readonly Shot[], drawing: (shot: number) 
     if (held) inside.scene.add(closeBy);
     else closeBy.removeFromParent();
     inside.renderDirty = true;
-    inside.paused = false;
-    inside.tick();
-    inside.paused = true;
+    // The viewer keeps the last picture until a new material's shaders are built, and stays dirty meanwhile.
+    while (inside.renderDirty) {
+      await new Promise((done) => { setTimeout(done); });
+      inside.paused = false;
+      inside.tick();
+      inside.paused = true;
+    }
     if (gl.isContextLost()) throw new Error("the browser dropped the drawing");
     gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     let red = 0, green = 0;

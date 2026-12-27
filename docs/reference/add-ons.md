@@ -230,7 +230,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Block dependencies | 14 |
 | Bodies by class | 19 |
 | Calculation sheets | 16 |
-| Calculations | 38 |
+| Calculations | 40 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
@@ -285,7 +285,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 35 |
 | Measure rules | 3 |
 | Network adapters | 1 |
-| Pack reads | 13 |
+| Pack reads | 14 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Services | 7 |

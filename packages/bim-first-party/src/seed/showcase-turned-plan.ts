@@ -21,6 +21,7 @@ export const showcaseTurnedPlan = (): readonly Command[] => [
     crop: { min: { x: 20 * FT, y: 0 }, max: { x: 45 * FT, y: 20 * FT } },
     props: { level: "Level 1", scale: 48, viewTemplateId: "vt-mech-hvac", hiddenCategories: ["grids"], orientation: "working_angle", workingAngleDeg: TURNED_PLAN_DEG },
   },
+  { type: "create_text_note", itemId: "note-m206-on-the-plan", ownerId: TURNED_PLAN, at: { x: 27 * FT, y: 5 * FT }, width: 40, paragraphs: [{ runs: [{ text: "A NOTE ON A TURNED PLAN" }] }] },
   { type: "place_viewport", viewportId: "vp-m206-turned-plan", sheetId: RISER_CAP_SHEET, viewId: TURNED_PLAN, center: { x: 675, y: 270 }, scale: 48 },
   {
     type: "create_text_note",
@@ -30,7 +31,7 @@ export const showcaseTurnedPlan = (): readonly Command[] => [
     width: 220,
     paragraphs: [
       { runs: [{ text: "A PLAN TURNED ON THE PAGE", bold: true }] },
-      { runs: [{ text: "The plan is turned 30 degrees and its words stay upright. Each name, number, size and mark is placed by the room it takes up on the page, so they keep clear of each other as on the square plan." }] },
+      { runs: [{ text: "The plan is turned 30 degrees and its words stay upright. Each name, number, size and mark is placed by the room it takes up on the page, so they keep clear of each other as on the square plan. A note placed on the plan prints there too." }] },
     ],
   },
 ];

@@ -3,6 +3,7 @@ import type { ViewElement } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { useWalk, type Walk, type WalkInput } from '../src/editor/walk/use-walk'
+import { CameraPlacement } from '../src/editor/views-sheets/view-camera-memory'
 import { WalkLine } from '../src/editor/walk/walk-line'
 import { WalkShell } from '../src/editor/walk/WalkShell'
 
@@ -221,4 +222,27 @@ test('a view that lets walkers carry a flashlight shows it to a guest, with a bu
   act(() => light('none'))
   expect(screen.getByTestId('walk-controls-hud')).not.toHaveTextContent('Flashlight')
   expect(screen.queryByRole('button', { name: 'Light', hidden: true })).toBeNull()
+})
+
+test('Meet from plan enters Walk once the 3D camera has actually been placed', () => {
+  const { as3d, viewer } = viewerWith()
+  Object.assign(viewer, { shareWalk: () => nothing })
+  const session = new WalkLine({ viewer: () => as3d, me: () => me.id, line: () => ({
+    publishPresence: nothing, servesMeetings: () => true, meet: () => true,
+  }) })
+  session.heardMeeting({ type: 'meeting_status', people: 2 })
+  const placing = new CameraPlacement()
+  const showModel = jest.fn()
+  const page = (ready: boolean) => <Page alone viewer={as3d} session={session} ready={ready}
+    showModel={showModel} whenPlaced={(enter) => placing.whenPlaced(enter)} />
+  const view = render(page(false))
+  fireEvent.click(screen.getByTestId('meet'))
+  expect(showModel).toHaveBeenCalled()
+  const move = placing.startView()
+  move.beginMove()
+  view.rerender(page(true))
+  expect(viewer.enterWalk).not.toHaveBeenCalled()
+  act(() => move.finish())
+  expect(viewer.enterWalk).toHaveBeenCalledTimes(1)
+  expect(viewer.enterWalk).toHaveBeenCalledWith(2)
 })

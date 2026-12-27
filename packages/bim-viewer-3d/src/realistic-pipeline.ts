@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildPassShaders, buildShaders } from "./shaders-ahead";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
@@ -39,6 +40,7 @@ import {
   type RenderBackendFrame,
   type RenderBackendProgress,
 } from "./render-backend";
+import { FULL_DETAIL, type FrameDetail } from "./walk-detail";
 import type { SceneLightingPreset, ScenePresetConfig } from "./scene-lighting";
 import { SolidBatch } from "./solid-batch";
 
@@ -50,6 +52,8 @@ import { SolidBatch } from "./solid-batch";
  */
 
 const SKY_DOME_RADIUS = 1600;
+/** Eyes get used to the color of daylight, as a camera's white balance does, so what the sky lights and mirrors looks less blue than the sky. */
+const SKY_LIGHT_BLUE = 0.4;
 
 /**
  * Ambient occlusion that reads the depth the picture was just drawn with, and
@@ -72,6 +76,20 @@ export class DepthGTAOPass extends GTAOPass {
   }
 }
 
+const TONE_DEFINES = new Map<THREE.ToneMapping, string>([
+  [THREE.LinearToneMapping, "LINEAR"], [THREE.ReinhardToneMapping, "REINHARD"], [THREE.CineonToneMapping, "CINEON"], [THREE.ACESFilmicToneMapping, "ACES_FILMIC"],
+  [THREE.AgXToneMapping, "AGX"], [THREE.NeutralToneMapping, "NEUTRAL"], [THREE.CustomToneMapping, "CUSTOM"],
+]);
+
+/** What `OutputPass` sets the first time it draws, which is too late to have its shader built before. */
+export function outputDefines({ outputColorSpace, toneMapping }: Pick<THREE.WebGLRenderer, "outputColorSpace" | "toneMapping">): Record<string, string> {
+  const tone = TONE_DEFINES.get(toneMapping);
+  return {
+    ...(THREE.ColorManagement.getTransfer(outputColorSpace) === THREE.SRGBTransfer && { SRGB_TRANSFER: "" }),
+    ...(tone && { [`${tone}_TONE_MAPPING`]: "" }),
+  };
+}
+
 /** Ambient occlusion's size in a walk. */
 const WALK_AO_SCALE = 0.5;
 /** Samples a pixel in a walk. Smoothing the finished picture can't mend a flange or a cable thinner than a pixel: it breaks into dashes that crawl. */
@@ -88,15 +106,17 @@ const HAZE_OVER_SKY = `texColor = mix( hazeColor, texColor, exp( - pow( hazeDens
  * baked with `NoToneMapping`. Compressing `texColor` with a photographic soft
  * shoulder preserves rich zenith blues, crisp horizon haze, and warm golden-hour
  * scatter while keeping linear radiance calibrated to physical camera exposure.
+ *
+ * `blue`: how much of the sky's own color its light carries, 0 (white) to 1.
  */
-function calibrateSkyRadiance(sky: Sky, radianceScale: number): void {
+function calibrateSkyRadiance(sky: Sky, radianceScale: number, blue = 1): void {
   const mat = sky.material;
   const marker = "gl_FragColor = vec4( texColor, 1.0 );";
   if (typeof mat.fragmentShader === "string" && mat.fragmentShader.includes(marker)) {
     const scale = radianceScale.toFixed(4);
     mat.fragmentShader = mat.fragmentShader.replace(
       marker,
-      `texColor *= ${scale} * daylight;\n\t\t\ttexColor = texColor / ( vec3( 1.0 ) + texColor * 0.45 );\n\t\t\t${HAZE_OVER_SKY}\n\t\t\t${marker}`,
+      `texColor *= ${scale} * daylight;\n\t\t\ttexColor = texColor / ( vec3( 1.0 ) + texColor * 0.45 );\n\t\t\ttexColor = mix( vec3( dot( texColor, vec3( 0.2126, 0.7152, 0.0722 ) ) ), texColor, ${blue.toFixed(2)} );\n\t\t\t${HAZE_OVER_SKY}\n\t\t\t${marker}`,
     );
     mat.uniforms.daylight = { value: 1 };
     mat.uniforms.hazeColor = { value: new THREE.Color(0) };
@@ -391,7 +411,7 @@ export class PhysicalSkyController {
       }
 
       const envSky = new Sky();
-      calibrateSkyRadiance(envSky, 0.16);
+      calibrateSkyRadiance(envSky, 0.16, SKY_LIGHT_BLUE);
       const haze = config.fog?.sky ? config.fog : undefined;
       if (haze) {
         // Smooth things show the haze that is over the horizon, held back as this sky is beside the one overhead.
@@ -621,7 +641,9 @@ export class RealisticPostProcessBackend implements RenderBackend {
 
     const w = Math.max(1, Math.floor(frame.width));
     const h = Math.max(1, Math.floor(frame.height));
-    const pr = Math.max(0.5, frame.pixelRatio || 1);
+    // The canvas keeps its size: the last pass stretches a smaller picture over it.
+    const { resolution, corners, glow } = frame.detail ?? FULL_DETAIL;
+    const pr = Math.max(0.5, (frame.pixelRatio || 1) * resolution);
 
     if (!this.composer) {
       try {
@@ -734,7 +756,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
     if (this.gtaoPass) {
       this.gtaoPass.scene = frame.scene;
       this.gtaoPass.camera = frame.camera;
-      const aoEnabled = post?.ao !== false;
+      const aoEnabled = corners && post?.ao !== false;
       this.gtaoPass.enabled = aoEnabled;
       if (aoEnabled) {
         this.gtaoPass.output = GTAOPass.OUTPUT.Default;
@@ -754,7 +776,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
     }
 
     if (this.bloomPass) {
-      const bloomEnabled = post?.bloom !== false;
+      const bloomEnabled = glow && post?.bloom !== false;
       this.bloomPass.enabled = bloomEnabled;
       if (bloomEnabled) {
         this.bloomPass.strength = Math.max(0, Math.min(2, post?.bloomStrength ?? 0.1));
@@ -827,6 +849,29 @@ export class RealisticPostProcessBackend implements RenderBackend {
 
   resetAccumulation(): void {
     // Non-progressive realtime backend has no temporal buffer to clear.
+  }
+
+  prepare(frame: RenderBackendFrame): void {
+    const target = this.ensurePipeline(frame) ? this.composerTarget : null;
+    buildShaders(frame.renderer, frame.scene, frame.camera, target);
+    this.prepareDetail(frame, frame.detail ?? FULL_DETAIL);
+  }
+
+  prepareDetail({ renderer, camera, style: { postProcess } }: RenderBackendFrame, detail: FrameDetail): void {
+    if (!this.composerTarget || !this.outputPass) return;
+    const between: object[] = [];
+    if (this.gtaoPass && detail.corners && postProcess?.ao !== false) between.push(this.gtaoPass);
+    if (this.bloomPass && detail.glow && postProcess?.bloom !== false) between.push(this.bloomPass);
+    this.outputPass.material.defines = outputDefines(renderer);
+    // Whichever comes last draws on the screen. One question about a shader that isn't ready here waits for the whole picture before it.
+    let last: object = this.outputPass;
+    if (this.smaaPass?.enabled) {
+      const { _materialBlend, ...edges } = this.smaaPass as SMAAPass & { _materialBlend?: THREE.Material };
+      between.push(this.outputPass, edges);
+      last = { _materialBlend };
+    }
+    buildPassShaders(renderer, camera, this.composerTarget, between);
+    buildPassShaders(renderer, camera, null, [last]);
   }
 
   render(frame: RenderBackendFrame): boolean {
@@ -1031,6 +1076,14 @@ export class StudioAccumulationBackend implements RenderBackend {
 
   resetAccumulation(): void {
     this.samples = 0;
+  }
+
+  prepare(frame: RenderBackendFrame): void {
+    this.inner.prepare(frame);
+  }
+
+  prepareDetail(frame: RenderBackendFrame, detail: FrameDetail): void {
+    this.inner.prepareDetail(frame, detail);
   }
 
   render(frame: RenderBackendFrame): boolean {

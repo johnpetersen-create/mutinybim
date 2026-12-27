@@ -2,7 +2,7 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { lumberOf, type FramingSettings, type OpeningOverride } from "./wall-framing-members";
+import { lumberOf, type FramingSettings, type OpeningOverride, type StudPack } from "./wall-framing-members";
 
 /**
  * Where a wall's framing settings are stored, and how they are read back.
@@ -34,6 +34,7 @@ export const FRAMING_KEYS = {
   sillPlies: "struct.framing_sill_plies",
   layoutFrom: "struct.framing_layout_from",
   openings: "struct.framing_openings",
+  packs: "struct.framing_stud_packs",
   saved: "struct.framing_saved",
 } as const;
 
@@ -74,6 +75,7 @@ export function wallFramingParameters(): PackParameterSet["parameters"] {
     count(FRAMING_KEYS.sillPlies, "Sill plates", `Flat sill plates under a window. Unset: ${DEFAULT_SILL_PLIES}.`, "SillPlies"),
     { key: FRAMING_KEYS.layoutFrom, label: "Layout from", classes: CLASSES, valueType: "choice", choices: ["start", "end"], group: "Wall framing", description: "Which end of the wall the common stud layout is counted from. Unset: start.", ifc: pset("LayoutFrom") },
     ...FRAMING_OPENINGS_KEYS.map((key, i) => text(key, i === 0 ? "Opening overrides" : `Opening overrides (${i + 1})`, i === 0 ? "Per-opening changes as compact JSON keyed by opening id: header_size, jacks_per_side, kings_per_side, sill_plies, skip. Overrides that don't fit continue in the next opening overrides field." : "More per-opening changes, as in the first opening overrides field.", i === 0 ? "OpeningOverrides" : `OpeningOverrides${i + 1}`, FRAMING_OPENINGS_MAX_LENGTH)),
+    text(FRAMING_KEYS.packs, "Stud packs", "Stud packs under concentrated loads, as a JSON list: id, at_mm (centre from the wall's start) and plies. Put there by the engineer; each stud is the wall's stud size.", "StudPacks", 400),
     text(FRAMING_KEYS.saved, "Saved as parts", "Written when the framing is saved as parts: a digest of what it was worked out from and how many parts were saved. The parts are then the framing.", "SavedAsParts", FRAMING_SAVED_MAX_LENGTH),
   ];
 }
@@ -96,6 +98,31 @@ const whole = (v: unknown, lo: number, hi: number): number | null => { const n =
 /** True when this element is a wall framing set. */
 export function isWallFraming(el: BimElement | undefined): boolean {
   return !!el && el.kind === "component" && (el as { classId?: string }).classId === WALL_FRAMING_CLASS;
+}
+
+const PACKS_SCHEMA = z.array(z.strictObject({ id: z.string().trim().min(1).max(24).regex(/^[A-Za-z0-9_.-]+$/, "is letters, digits, _ . or -"), at_mm: z.number().finite().min(-1000).max(1_000_000), plies: z.number().int().min(1).max(6) })).max(12);
+
+/** The stored stud packs, or why they can't be read. */
+export function readStudPacks(raw: unknown): { readonly packs: readonly StudPack[]; readonly problem: string | null } {
+  if (raw === undefined || raw === null || raw === "") return { packs: [], problem: null };
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    try { value = JSON.parse(raw); } catch { return { packs: [], problem: "the stud packs are not valid JSON" }; }
+  }
+  const r = PACKS_SCHEMA.safeParse(value);
+  if (!r.success) return { packs: [], problem: `the stud packs can't be read: ${r.error.issues.slice(0, 2).map((i) => `${i.path.join(".") || "value"} ${i.message}`).join("; ")}` };
+  const ids = r.data.map((p) => p.id);
+  if (new Set(ids).size !== ids.length) return { packs: [], problem: "two stud packs have the same id" };
+  return { packs: r.data.map((p) => ({ id: p.id, atMm: p.at_mm, plies: p.plies })).sort((a, b) => a.atMm - b.atMm), problem: null };
+}
+
+/** The packs as stored, or why they don't fit. */
+export function studPackValue(packs: readonly StudPack[]): { readonly value: string | null } | { readonly refused: string } {
+  if (packs.length === 0) return { value: null };
+  const value = JSON.stringify([...packs].sort((a, b) => a.atMm - b.atMm).map((p) => ({ id: p.id, at_mm: Math.round(p.atMm * 10) / 10, plies: p.plies })));
+  const read = readStudPacks(value);
+  if (read.problem) return { refused: read.problem };
+  return value.length > 400 ? { refused: `${packs.length} stud packs take ${value.length} characters, more than the 400 a wall's framing holds. Use shorter ids or fewer packs.` } : { value };
 }
 
 export interface SavedFraming {
@@ -275,6 +302,8 @@ export function readFramingSettings(el: BimElement): ReadFramingSettings {
       else merged[id] = o;
     }
   }
+  const packs = readStudPacks(v[FRAMING_KEYS.packs]);
+  if (packs.problem) problem(FRAMING_KEYS.packs, packs.problem);
   const ov = { overrides: merged };
   // A saved record that can't be read still means the framing was saved: read it as saved and out of date, so the
   // derived members are never drawn over saved parts, and say so.
@@ -296,6 +325,8 @@ export function readFramingSettings(el: BimElement): ReadFramingSettings {
       sillPlies: sill ?? DEFAULT_SILL_PLIES,
       layoutFrom: layout === "end" ? "end" : "start",
       openings: ov.overrides,
+      // Only when there are some, so framing saved before packs existed still matches its signature.
+      ...(packs.packs.length ? { packs: packs.packs } : {}),
     },
     problems: problemDetails.map((p) => p.message),
     problemDetails,

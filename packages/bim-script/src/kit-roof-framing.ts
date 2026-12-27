@@ -20,7 +20,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * opening framing are worked out from the roof's planes on every read; a shed roof's holes are its
  * openings. With trusses, the listed truss parts are checked for fit and nothing is framed. Nothing is
  * sized here. designRoofMember checks one sawn member with struct.wood_roof_member under the project's
- * NDS Code of Record (2018 only), from loads and design values the engineer states.
+ * NDS Code of Record (2018 or 2024), from loads and design values the engineer states.
  */
 
 export interface FrameRoofSpec {

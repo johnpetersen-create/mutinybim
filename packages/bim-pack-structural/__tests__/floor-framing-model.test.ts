@@ -309,12 +309,14 @@ const design = async (m: ModelState, member: string, extra: Record<string, unkno
   report<Design>((await run(m, (ctx) => { ctx.report("d", structural.designFloorMember(ctx, { framing: "FF1", member, ...JOIST_LOADS, ...extra })); })).output, "d");
 
 describe("floor member design under the NDS Code of Record", () => {
-  it("is incomplete with no Code of Record, and refuses NDS 2024 rather than running 2018", async () => {
+  it("is incomplete with no Code of Record, and runs NDS 2024 as 2024", async () => {
     const m = await framed();
     expect((await design(m, "J1:wW-1>G1")).missing.join(" ")).toMatch(/The project has no NDS Code of Record/);
     const d24 = await design(recordNds(m, "2024"), "J1:wW-1>G1");
-    expect(d24.status).toBe("incomplete");
-    expect(d24.missing.join(" ")).toMatch(/NDS 2024: struct\.wood_floor_member has no verified calculation implementation/);
+    const d18 = await design(recordNds(m, "2018"), "J1:wW-1>G1");
+    expect(d24.input).toMatchObject({ nds: { edition: "2024" } });
+    expect(d24.missing).toEqual([]);
+    expect(d24.maxUtilisation).toBe(d18.maxUtilisation);
   });
 
   it("checks a joist under NDS 2018 with the framing's span and bearing, worked by hand", async () => {

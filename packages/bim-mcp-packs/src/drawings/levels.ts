@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { matchLinkedStorey, modelLevels, planLevelSync, type Command, type Level, type ModelState, type SyncStorey } from "@permitzip/bim-kernel";
 import { listLevels } from "@permitzip/bim-sync";
-import type { LinkedModelStoreys } from "@permitzip/bim-editor/contracts/building-model/linked-levels-contract";
+import type { LinkedModelStoreys } from "@permitzip/bim-editor-contracts/building-model/linked-levels-contract";
 import { baseRevision, explain, failure, runEdit, target, text, withSession, type ResolveBimCaller } from "../runtime";
 import { resolveLevelRef } from "@permitzip/bim-mcp";
 import { editWithModel } from "../views/views";

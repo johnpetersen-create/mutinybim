@@ -3,7 +3,8 @@ import { z } from "zod";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import type { CalcIssue, CalcValue } from "../aci-concrete";
 import { woodBeamInputSchema, type WoodBeamParsed, type WoodBeamResult } from "../wood-beam";
-import { runWoodBeam, WOOD_BEAM_NOT_CHECKED } from "../wood-beam-calc";
+import { runWoodBeam, WOOD_BEAM_EDITION_NOTE, WOOD_BEAM_NOT_CHECKED } from "../wood-beam-calc";
+import { citedTo } from "./nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "./nds-edition";
 
 /**
@@ -135,7 +136,7 @@ export function designRoofMember(raw: unknown): RoofMemberDesign {
     ok: true, role: a.data.role, memberKey: a.data.member_key, loadSource: a.data.load_source, loadBasis: a.data.load_basis, statedBearingAt: a.data.stated_bearing_at ?? null,
     nds: { edition: rule.edition, source: rule.source }, conversion,
     stated: { deadPlf: a.data.dead_plf, livePlf: a.data.live_plf, horizontalSpanFt: a.data.horizontal_span_ft, seatIn: a.data.bearing_seat_in },
-    beam: b.data, output: runWoodBeam(b.data),
+    beam: b.data, output: citedTo(rule.edition, runWoodBeam(b.data)),
   };
 }
 
@@ -149,7 +150,7 @@ const stated = (code: string, detail: string): Citation => ({ source: "design_cr
 const mech = stated("Statics", "a simply supported member on a slope under vertical load");
 
 export const WOOD_ROOF_MEMBER_REVIEW =
-  "A design aid, not a finding of NDS compliance. It checks one sawn roof member as a simply supported beam to the 2018 NDS, and only what it lists: compare the loads, the design values and every result with the project's own calculations before relying on it. It runs only when the input names NDS 2018 as the project's Code of Record, with its source.";
+  "A design aid, not a finding of NDS compliance. It checks one sawn roof member as a simply supported beam to the NDS edition it names, and only what it lists: compare the loads, the design values and every result with the project's own calculations before relying on it. It runs only when the input names NDS 2018 or 2024 as the project's Code of Record, with its source.";
 
 const n3 = (v: number) => String(Math.round(v * 1000) / 1000);
 
@@ -183,7 +184,7 @@ export function runRoofMember(raw: unknown): CalcOutput<WoodBeamResult | null> {
   return {
     values: [...extra, ...o.values.filter((x) => x.key !== "status")],
     steps: [...steps, ...o.steps],
-    issues: [{ severity: "info", message: WOOD_ROOF_MEMBER_REVIEW, cite: [] }, { severity: "info", message: WOOD_ROOF_MEMBER_NOT_CHECKED, cite: [] }, ...o.issues.filter((x) => x.message !== WOOD_BEAM_NOT_CHECKED)],
+    issues: [{ severity: "info", message: WOOD_ROOF_MEMBER_REVIEW, cite: [] }, { severity: "info", message: WOOD_ROOF_MEMBER_NOT_CHECKED, cite: [] }, ...o.issues.filter((x) => x.message !== WOOD_BEAM_NOT_CHECKED && x.message !== WOOD_BEAM_EDITION_NOTE)],
     detail: o.detail,
   };
 }
@@ -220,7 +221,7 @@ export const WOOD_ROOF_MEMBER_CALC = defineCalc({
   id: WOOD_ROOF_MEMBER_CALC_ID,
   version: WOOD_ROOF_MEMBER_VERSION,
   domain: "struct",
-  title: "Wood roof member (NDS 2018 ASD)",
+  title: "Wood roof member (NDS 2018 or 2024, ASD)",
   summary:
     "One sawn member of a wood roof (rafter, tail rafter, trimmer, header or ridge beam piece) as a simply supported rectangular beam with struct.wood_beam: the span along the slope, the load square to the member and the level seat as its bearing, then bending with beam stability, shear, bearing and deflection. The roof framing gives the geometry; the engineer states the loads, their basis and source, the design values and their source, and the limits. Runs only under a confirmed NDS 2018 Code of Record. Axial force, rafters on a ridge board, hips, valleys, jacks and trusses are not designed here. A design aid, not a finding of NDS compliance.",
   codeFamily: null,

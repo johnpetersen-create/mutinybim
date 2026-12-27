@@ -102,6 +102,26 @@ describe("static custom table schedules and paper cell boxes (#835.1)", () => {
     }
   });
 
+  it("formats a saved run section with the same nominal catalogue sizes as its live run", () => {
+    const model = emptyModel();
+    const pipe = { kind: "run_size", size: { shape: "pipe", nominalMm: 2 * IN, material: "pvc" } } as const;
+    const duct = { kind: "run_size", size: { shape: "rect", width: 8 * IN, height: 6 * IN } } as const;
+    const source = { kind: "static" as const, columns: [{ key: "size", label: "Size" }], rows: [{ size: pipe }, { size: duct }] };
+    expect(staticScheduleSourceSchema.safeParse(source).success).toBe(true);
+    expect(staticScheduleSourceSchema.safeParse({ ...source, rows: [{ size: { ...pipe, size: { ...pipe.size, nominalMm: -1 } } }] }).success).toBe(false);
+    const def: ScheduleDefinitionV2 = {
+      name: "Sections", source, columns: [{ id: "size", kind: "field", path: "size" }],
+      filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+      presentation: { kind: "list" }, display: { textSizeMm: 2.5, emptyText: "NONE" },
+    };
+    const ctx = { viewId: "sections", revision: 1 };
+    for (const open of [openSchedule, openScheduleWithFallback, openScheduleWithFallbackDirect]) {
+      const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
+      expect(open(metric, def, ctx).rows().values.get("size")?.values).toEqual(["DN50 PVC", "203x152"]);
+      expect(open(model, def, ctx).rows().values.get("size")?.values).toEqual(['2" PVC', '8"x6"']);
+    }
+  });
+
   it("combines matching static rows only within each hidden group and prints its actual subtotal", () => {
     const def: ScheduleDefinitionV2 = {
       name: "Quantities by floor",

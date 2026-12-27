@@ -49,6 +49,8 @@ export interface RibbonTabContribution extends ContributionBase {
   readonly plan?: string
   /** What New schedule… starts on from this tab. */
   readonly scheduleStart?: string
+  /** The discipline (a class registry discipline id) the tab is for: the Focused layout shows it only when the model has elements of that discipline. */
+  readonly discipline?: string
   /** A secondary tab can offer its own analysis commands. */
   readonly inheritAnalyze?: boolean
 }
@@ -329,6 +331,8 @@ export interface AddonUiManifest {
     readonly plan?: string
     /** What New schedule… starts on from this tab. */
     readonly scheduleStart?: string
+    /** The discipline the tab is for (`ObjectClass.discipline`); a tab with none is always shown in the Focused layout. */
+    readonly discipline?: string
     /** A secondary tab can offer its own analysis commands. */
     readonly inheritAnalyze?: boolean
   }[]

@@ -106,7 +106,9 @@ function Tags({ definition, change, canEdit }: Props) {
   const move = (from: number, to: number) => {
     if (!Number.isInteger(from) || from === to || !tagFields[from] || !tagFields[to]) return
     const order = tagFields.slice()
-    order.splice(to, 0, order.splice(from, 1)[0]!)
+    const [moved] = order.splice(from, 1)
+    if (moved === undefined) return
+    order.splice(to, 0, moved)
     apply(order)
   }
   return <div className="flex flex-col gap-2 border-t pt-3">
@@ -266,7 +268,7 @@ function InstanceField({ definition, change, original, unit, close, typeField, c
       if (blank) p.showDefaultAsBlank = true
     }
     const parsed = paramDefSchema.safeParse(p)
-    if (!parsed.success) return setError(parsed.error.issues[0]!.message)
+    if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? 'Check the parameter settings.')
     if (typeField) {
       const next = { ...definition, typeParams: original
         ? definition.typeParams.map(item => item === original ? p : item)

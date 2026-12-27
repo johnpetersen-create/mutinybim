@@ -19,7 +19,7 @@ import { IFC_MESH_PART_IDS } from "../../bim-first-party/src/seed/showcase-ifc-m
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { parseCadFile } from "@permitzip/bim-cad";
 import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, meshFileBodyOf, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, gridArcOf, landImport, lengthText, measureElement, meshFileBodyOf, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { renderLoadReportTable } from "@permitzip/bim-pack-mechanical";
 import { structuralLoadPath } from "../../bim-pack-structural/src/load-path";
@@ -166,6 +166,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   });
 
+  // #2275: the read the editor's Focused layout uses to choose its trade tabs.
+  it("disciplines-in-use reads no Architecture before the wall and one Architecture element after it", async () => {
+    const { report, model } = await run("disciplines-in-use");
+    expect(ofKind(model, "wall")).toHaveLength(1);
+    const before = report?.find((r) => r.label === "Disciplines before the wall")?.value as { disciplines: string[]; unclassified: { elements: number } };
+    const after = report?.find((r) => r.label === "Disciplines after the wall")?.value as { disciplines: string[] };
+    expect(before.disciplines.some((d) => d.startsWith("Architecture"))).toBe(false);
+    expect(after.disciplines).toContain("Architecture: 1");
+    // A blank model has no level yet: the level the script adds is a datum (General).
+    expect(report?.find((r) => r.label === "Newly drawn disciplines")?.value).toEqual(["Architecture", "General"]);
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     requireCurrentExamples(DIR, files, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES.map((x) => x.name));
@@ -283,13 +295,6 @@ describe("examples: every showcase script runs through the core tools", () => {
     "live-charts": "New model only: it builds its own room 101, which the Showcase has.",
     "pipe-iso-in-context": "New model only: it draws its own grid line 1, which the Showcase has.",
     "register-crosswalk": "New model only: it names its view \"Door Schedule\", a Showcase view name.",
-    // Follow-ups: no ctx.note yet, so the Showcase's strict provenance stops it before any edit.
-    "resize-door": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "schematic-sheet-fit": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "demand-profile": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "structural-load-path": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "duct-through-wall-opening": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "wall-top-structure-gap": "No ctx.note yet: refused by the Showcase's strict provenance.",
   };
   /** Examples a Showcase sheet's notes name. One-word names (`phasing`, `avatars`) read as ordinary words there, so only hyphenated names count. */
   function examplesNamedOnShowcaseSheets(model: ModelState): string[] {
@@ -306,11 +311,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(Object.keys(SHOWCASE_SKIPS).filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it.each(NAMED_ON_SHOWCASE.filter((name) => !(name in SHOWCASE_SKIPS)))("%s, named on a Showcase sheet, previews on the Showcase", async (name) => {
+  // Keep testing these public notes even if a sheet stops naming the example.
+  // A script named by both lists only needs one preview.
+  const publicNotes = new Set(["resize-door", "schematic-sheet-fit", "demand-profile", "structural-load-path", "duct-through-wall-opening", "wall-top-structure-gap"]);
+  const previews = new Set([...NAMED_ON_SHOWCASE.filter((name) => !(name in SHOWCASE_SKIPS)), ...publicNotes]);
+  it.each([...previews])("%s, named on a Showcase sheet, previews on the Showcase", async (name) => {
     const { checked, preview } = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, apply: false });
     expect(checked.findings ?? []).toEqual([]);
     // A report may quote a refusal on purpose (follow-next-step, refusal-repair-hints); the run itself is not refused.
-    expect(preview?.kernel_code).not.toBe("already_exists");
+    if (publicNotes.has(name)) expect(preview?.kernel_code).toBeUndefined();
+    else expect(preview?.kernel_code).not.toBe("already_exists");
     expect(["previewed", "reported"]).toContain(preview?.status);
   }, 120_000);
 
@@ -355,6 +365,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(walk("Hall walk, after hours")).toMatchObject({ props: {
       atmosphere: { lightingPreset: "night", darkness: 0.9, fog: { visibilityMm: 9000 }, flashlight: { on: true } },
     } });
+  }, 120_000);
+
+  it("turning-space runs alongside the existing Showcase room 101", async () => {
+    const sample = await runExample(KIT_EXAMPLE_SOURCES["turning-space"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(sample.report).toMatchObject([
+      { value: { result: "fits", requiredMm: 1500 } },
+      { value: { result: "fits", requiredMm: 1500 } },
+      { value: { result: "too_small", requiredMm: 2000 } },
+    ]);
   }, 120_000);
 
   it("room-heat-gains with showcase states the heat of two rooms, and load-assumptions reads it back", async () => {
@@ -2589,6 +2608,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(dimensions).toContainEqual(expect.objectContaining({
       dim: expect.objectContaining({ refs: [expect.objectContaining({ anchor: "edge_minx" }), expect.objectContaining({ anchor: "edge_maxx" })] }),
     }));
+  }, 120_000);
+
+  it("ring-grid draws true arcs and stands a column where each radial crosses the middle ring", async () => {
+    const { model, report } = await run("ring-grid");
+    const arcs = ofKind(model, "grid").flatMap((g) => (g.kind === "grid" ? [gridArcOf(g)] : [])).flatMap((arc) => (arc ? [[Math.round(arc.radiusMm / 304.8), arc.full]] : []));
+    expect(arcs).toEqual([[20, true], [40, false], [55, false]]);
+    expect(ofKind(model, "column")).toHaveLength(8);
+    expect(report).toEqual(expect.arrayContaining([
+      { label: "Columns", value: { count: 8, "feet from the centre": Array.from({ length: 8 }, () => 40) } },
+      { label: "Footing", value: "attached" },
+      { label: "West crossing, feet from the centre", value: -18.478 },
+    ]));
   }, 120_000);
 
   it("annotated-3d-detail tags, notes and dimensions a locked isometric, and the annotation follows the view to another scale", async () => {

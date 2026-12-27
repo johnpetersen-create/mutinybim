@@ -139,6 +139,18 @@ describe("layout points", () => {
     }
   });
 
+  it("keeps code counts separate from the total and inherited properties", () => {
+    const points = ["points", "constructor", "toString", "__proto__", "grid"].map((code, i) => ({
+      name: `P${i}`, code, x: i * 100, y: 0, z: 0,
+    }));
+    const { row } = exportTo("layout-points-csv", input(building(metricSite), points));
+    expect(row.counts.points).toBe(5);
+    for (const code of ["code:points", "constructor", "toString", "__proto__", "grid"]) {
+      expect(row.counts[code]).toBe(1);
+    }
+    expect(row.summary).toContain("1 points, 1 constructor");
+  });
+
   it("refuses duplicate names, bad codes and missing points", () => {
     const model = building(metricSite);
     const p = { name: "P1", code: "grid", x: 0, y: 0, z: 0 };

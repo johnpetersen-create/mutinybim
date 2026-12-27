@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, quantityText, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
-import { forceSum, TRANSFER_CASES, type CaseForces } from "./transfer-engine";
+import { addForces, forceSum, NO_FORCE, TRANSFER_CASES, type CaseForces } from "./transfer-engine";
 import { gravityTransferOf } from "./transfer-from-model";
 import { GRAVITY_TRANSFER_CLASS } from "./transfer-settings";
 
@@ -14,6 +14,7 @@ import { GRAVITY_TRANSFER_CLASS } from "./transfer-settings";
  * - each bearing wall the path loads on that storey: a wide dashed line along
  *   it, and the line load it carries down, by case (D, L, Lr, S);
  * - each post: its outline and its load by case;
+ * - each stud pack that takes a concentrated load: a mark and that load;
  * - each foundation reached: its reaction by case;
  * - each load that reaches nothing: a cross and "NO SUPPORT";
  * - each post or header the path needs: a dashed circle and what is needed.
@@ -30,7 +31,7 @@ import { GRAVITY_TRANSFER_CLASS } from "./transfer-settings";
 /** Label text height on paper, mm. */
 const LABEL_MM = 1.6;
 
-const CASE_MARK: Readonly<Record<(typeof TRANSFER_CASES)[number], string>> = { dead: "D", floor_live: "L", roof_live: "Lr", snow: "S" };
+const CASE_MARK: Readonly<Record<(typeof TRANSFER_CASES)[number], string>> = { dead: "D", floor_live: "L", roof_live: "Lr", snow: "S", wind_down: "W", wind_up: "W up" };
 
 export const GRAVITY_TRANSFER_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: GRAVITY_TRANSFER_CLASS,
@@ -87,13 +88,19 @@ export const GRAVITY_TRANSFER_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       out.push({ form: "rect", center: edge.at, size: { x: 89, y: 89 }, pen: "cut" });
       label(edge.at, `${p.label}: ${byCase(p.load)}`, false, 4);
     }
+    for (const w of read.result.walls) for (const k of w.packs) {
+      const edge = read.edges.find((e) => e.to === w.id && k.from.includes(e.from));
+      if (!edge || !anyShown(edge.z - 300)) continue;
+      out.push({ form: "rect", center: edge.at, size: { x: 120, y: 120 }, pen: "cut" });
+      label(edge.at, `${k.label}: ${byCase(k.load)}`, false, 8);
+    }
     const reactions = new Map<string, { at: Vec2; n: number; load: CaseForces }>();
     for (const e of read.edges) {
       if (e.toKind !== "foundation" || !onStorey(e.z + 300)) continue;
-      const r = reactions.get(e.to) ?? { at: { x: 0, y: 0 }, n: 0, load: { dead: 0, floor_live: 0, roof_live: 0, snow: 0 } };
+      const r = reactions.get(e.to) ?? { at: { x: 0, y: 0 }, n: 0, load: NO_FORCE };
       r.at = { x: r.at.x + e.at.x, y: r.at.y + e.at.y };
       r.n += 1;
-      r.load = { dead: r.load.dead + e.load.dead, floor_live: r.load.floor_live + e.load.floor_live, roof_live: r.load.roof_live + e.load.roof_live, snow: r.load.snow + e.load.snow };
+      r.load = addForces(r.load, e.load);
       reactions.set(e.to, r);
     }
     for (const [id, r] of reactions) {
@@ -114,7 +121,7 @@ export const GRAVITY_TRANSFER_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       label(m.at, `NO SUPPORT: ${m.from}`, true, -4);
     }
     for (const p of read.result.proposals) {
-      if (p.kind === "support" || !anyShown(p.z)) continue;
+      if (p.kind === "support" || p.kind === "blocking" || !anyShown(p.z)) continue;
       out.push({ form: "arc", center: p.at, radiusMm: h * 1.4, startDeg: 0, sweepDeg: 360, pen: "thin", dash: "4 4" });
       label(p.at, p.kind === "post" ? "POST NEEDED?" : "HEADER FOR POINT LOAD?", false, 10);
     }

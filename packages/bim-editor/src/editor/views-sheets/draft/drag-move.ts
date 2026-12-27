@@ -65,7 +65,10 @@ export function dragGhost(input: {
       const poly = calloutBoundaryPolygon(item)
       if (poly && poly.length >= 3) {
         const pts = poly.map(shifted)
-        pts.forEach((c, i) => prims.push({ kind: 'line', a: c, b: pts[(i + 1) % pts.length]!, pen: 'thin', dash: [2, 1] }))
+        pts.forEach((c, i) => {
+          const next = pts[(i + 1) % pts.length]
+          if (next) prims.push({ kind: 'line', a: c, b: next, pen: 'thin', dash: [2, 1] })
+        })
         continue
       }
     }

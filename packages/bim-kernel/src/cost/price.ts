@@ -271,11 +271,6 @@ function moneyOf(m: Money): MoneyAmount {
   return money(m.minor, m.currency);
 }
 
-function classifiedRateKey(rate: CostRate): string {
-  const c = rate.classification!;
-  return `${c.system}\u0000${c.code}\u0000${rate.measure}`;
-}
-
 function priceBreakdown(breakdown: CostRateBreakdown, quantity: number, currency: string): PricedBreakdownTotals {
   const mat = breakdown.material ? multiplyMoney(moneyOf(breakdown.material), quantity) : zeroMoney(currency);
   const laborHours = breakdown.labor ? breakdown.labor.hoursPerUnit * quantity : 0;
@@ -299,8 +294,8 @@ function priceBreakdown(breakdown: CostRateBreakdown, quantity: number, currency
 }
 
 function sumBreakdowns(lines: readonly PricedLine[], currency: string): PricedBreakdownTotals | undefined {
-  const withBd = lines.filter((l) => l.breakdown !== undefined);
-  if (withBd.length === 0) return undefined;
+  const breakdowns = lines.flatMap((l) => (l.breakdown === undefined ? [] : [l.breakdown]));
+  if (breakdowns.length === 0) return undefined;
   let mat = zeroMoney(currency);
   let lab = zeroMoney(currency);
   let eq = zeroMoney(currency);
@@ -309,8 +304,7 @@ function sumBreakdowns(lines: readonly PricedLine[], currency: string): PricedBr
   let mk = zeroMoney(currency);
   let laborHours = 0;
   const crews = new Set<string>();
-  for (const l of withBd) {
-    const b = l.breakdown!;
+  for (const b of breakdowns) {
     mat = addMoney(mat, moneyOf(b.material));
     lab = addMoney(lab, moneyOf(b.labor));
     eq = addMoney(eq, moneyOf(b.equipment));
@@ -336,9 +330,17 @@ function readableMeasure(key: string): string {
   return key.replace(/^qto\./, "").replace(/_/g, " ");
 }
 
+/** The takeoff lines of one priced group: never empty. */
+type LineGroup = [TakeoffTotal, ...TakeoffTotal[]];
+
+/** The line that stands for a group in a message: its count when it has one. */
+function representative(group: Readonly<LineGroup>): TakeoffTotal {
+  return group.find((l) => l.measure.key === "qto.count") ?? group[0];
+}
+
 function unpricedReasonForGroup(
   target: string,
-  group: readonly TakeoffTotal[],
+  group: Readonly<LineGroup>,
   targetRates: readonly CostRate[],
   elementCount: number,
 ): string {
@@ -346,7 +348,7 @@ function unpricedReasonForGroup(
   const haveVerb = elementCount === 1 ? "has" : "have";
   const areVerb = elementCount === 1 ? "is" : "are";
   const availableMeasures = new Set(group.map((l) => l.measure.key));
-  const rep = group[0]!;
+  const [rep] = group;
   const measureMatches = targetRates.filter((r) => availableMeasures.has(r.measure));
   if (measureMatches.length === 0) {
     const expected = [...new Set(targetRates.map((r) => readableMeasure(r.measure)))].sort();
@@ -784,7 +786,7 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
       const byCode = ratesByCode.get(codeKey);
       if (byCode) byCode.push(r);
       else ratesByCode.set(codeKey, [r]);
-      const k = classifiedRateKey(r);
+      const k = `${codeKey}\u0000${r.measure}`;
       const list = byKey.get(k);
       if (list) list.push(r);
       else byKey.set(k, [r]);
@@ -916,7 +918,7 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
   unpriced.push(...across.conflicts.map((c) => ({ ...demolition, ...c, takeoffKey: keyOf(c.takeoffKey) })));
 
   for (const [system, all] of systemTotalsCache) {
-    const ratedGroups = new Map<string, TakeoffTotal[]>();
+    const ratedGroups = new Map<string, { readonly system: string; readonly code: string; readonly group: LineGroup }>();
     for (const line of withoutElements(all, across.remove.get(system))) {
       const c = line.group.classification;
       if (!c) continue;
@@ -932,19 +934,17 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
       const classKey = classCodes.get(system)?.has(c.code) ? line.classId ?? "" : "";
       const groupKey = `${codeKey}\u0000${line.stageId ?? ""}\u0000${line.typeId ?? ""}\u0000${line.sizeGroup ?? ""}\u0000${line.systemId ?? ""}\u0000${classKey}`;
       const bucket = ratedGroups.get(groupKey);
-      if (bucket) bucket.push(line);
-      else ratedGroups.set(groupKey, [line]);
+      if (bucket) bucket.group.push(line);
+      else ratedGroups.set(groupKey, { system: c.system, code: c.code, group: [line] });
     }
 
-    for (const group of ratedGroups.values()) {
+    for (const { group, ...identity } of ratedGroups.values()) {
       let pricedInGroup = 0;
       let reportedUnitError = false;
       for (const line of group) {
-        const c = line.group.classification!;
         const candidates = classifiedRatesFor(line);
         if (candidates.length === 0) continue;
         const rate = candidates.reduce((best, r) => (specificity(r) > specificity(best) ? r : best));
-        const identity = { system: c.system, code: c.code };
         const outcome = applyLineRate(line, rate, identity);
         if (outcome === "priced") {
           pricedInGroup += 1;
@@ -952,18 +952,17 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
         } else reportedUnitError = true;
       }
       if (pricedInGroup === 0 && !reportedUnitError) {
-        const rep = group.find((l) => l.measure.key === "qto.count") ?? group[0]!;
-        const c = rep.group.classification!;
+        const rep = representative(group);
         const elementCount = group.reduce((max, l) => (l.elementCount > max ? l.elementCount : max), 0);
-        const codeRates = ratesByCode.get(`${c.system}\u0000${c.code}`) ?? [];
+        const codeRates = ratesByCode.get(`${identity.system}\u0000${identity.code}`) ?? [];
         unpriced.push({
           ...demolition,
           takeoffKey: keyOf(rep.key),
           groupLabel: rep.group.label,
           measure: rep.measure.key,
-          reason: unpricedReasonForGroup(c.code, group, codeRates, elementCount),
-          system: c.system,
-          code: c.code,
+          reason: unpricedReasonForGroup(identity.code, group, codeRates, elementCount),
+          system: identity.system,
+          code: identity.code,
           ...optionalLineMeta(rep),
           stageId: rep.stageId,
           typeId: rep.typeId,
@@ -977,14 +976,13 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
   const uncodedTotals = (): readonly TakeoffTotal[] => {
     if (systems.size === 0) return takeoffTotals(model.elements, within);
     if (systems.size > 1) return unclassifiedTotalsExcluding(model.elements, systems, only);
-    const [onlySystem] = systems;
-    return (systemTotalsCache.get(onlySystem!) ?? []).filter((l) => !l.group.classification);
+    return [...systems].flatMap((system) => systemTotalsCache.get(system) ?? []).filter((l) => !l.group.classification);
   };
 
   const onlySystemRated = systems.size === 1 ? [...systems].join("") : "";
   if (usesNativeScope) {
     const nativeTotals = uncodedTotals();
-    const nativeGroups = new Map<string, TakeoffTotal[]>();
+    const nativeGroups = new Map<string, LineGroup>();
     for (const line of nativeTotals) {
       const gk = nativeGroupBucketKey(line);
       const bucket = nativeGroups.get(gk);
@@ -1007,7 +1005,7 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
         } else reportedUnitError = true;
       }
       if (pricedInGroup === 0 && !reportedUnitError) {
-        const rep = group.find((l) => l.measure.key === "qto.count") ?? group[0]!;
+        const rep = representative(group);
         const elementCount = group.reduce((max, l) => (l.elementCount > max ? l.elementCount : max), 0);
         const identity = nativeLineIdentity(rep);
         const targetRates = selectorRates.filter((r) => selectorTargetsGroup(r, rep));
@@ -1051,7 +1049,7 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
     const built = uncoded.filter((l) => !isSpaceLine(l));
     const nativeTotals = built.length > 0 || classifiedGroupsSeen > 0 ? built : uncoded;
     if (nativeTotals.length > 0) {
-      const nativeGroups = new Map<string, TakeoffTotal[]>();
+      const nativeGroups = new Map<string, LineGroup>();
       for (const line of nativeTotals) {
         const gk = nativeGroupBucketKey(line);
         const bucket = nativeGroups.get(gk);
@@ -1060,7 +1058,7 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
       }
       const systemList = [...systems].sort().join(", ");
       for (const group of nativeGroups.values()) {
-        const rep = group.find((l) => l.measure.key === "qto.count") ?? group[0]!;
+        const rep = representative(group);
         const elementCount = group.reduce((max, l) => (l.elementCount > max ? l.elementCount : max), 0);
         const identity = nativeLineIdentity(rep);
         const reason =

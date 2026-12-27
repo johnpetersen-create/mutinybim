@@ -7,14 +7,12 @@
  *
  * A kit file that adds a function adds its entry here in the same change.
  */
-import { CALC_CODE_OF_RECORD_DISCIPLINES, supportedCodeOfRecordEditions } from "@permitzip/bim-calc";
-import { MAX_MERGE_INTO_CHOICES, MAX_MERGE_RESOLUTIONS } from "@permitzip/bim-kernel";
 import { kitExampleSource } from "./example-source";
+import { REFERENCE_SOURCE } from "./reference-source";
+
+const { calcCodeEditions: CALC_CODE_EDITION_WORDS, maxMergeIntoChoices: MAX_MERGE_INTO_CHOICES, maxMergeResolutions: MAX_MERGE_RESOLUTIONS } = REFERENCE_SOURCE;
 
 const resolutionLimit = `Supply up to ${MAX_MERGE_RESOLUTIONS} resolutions in one request within the script output size limit. Older servers may still allow only 500.`;
-
-/** The code editions calculations have tables for, from bim-calc's own lists: "electrical: NFPA 70 (NEC) 2020 or NFPA 70 (NEC) 2023; …". */
-const CALC_CODE_EDITION_WORDS = CALC_CODE_OF_RECORD_DISCIPLINES.map((d) => `${d}: ${supportedCodeOfRecordEditions(d).map((o) => o.label).join(" or ")}`).join("; ");
 
 /** Whole queries that request a kit namespace. Opt in explicitly because a
  * namespace name can also be a trade term (for example, "check valve"). */
@@ -440,6 +438,20 @@ export default defineScript({
   },
 });
 `,
+  },
+  {
+    name: "cost.roofEdges",
+    summary: "Measure ridge, hip, valley, eave and rake lengths of roofs, in mm along the slope, less the roof's own openings. For ridge cap, valley metal, eave drip edge and rake trim. Works on flat, shed, gable, hip and slope-zone roofs. totalsMm adds each kind; edges gives every one with its plan ends, plan length and the length openings took out. A shed's high side is high_edge and a face with no slope has flat_edge. Edges that fit none have kind null with a reason: pitch_change, step or skew_edge, and add up in unclassifiedMm. A step is where two faces part in height. They can slope differently along it, so it has a plan length only: lengthMm is null, and steps add up in stepPlanMm instead. Each roof is measured alone: where two roofs meet no valley is invented, and roofsNearby names the other roofs over the same plan to check by hand. notMeasured names a roof whose faces don't match its outline, such as a hip on an L shape. Opening perimeters, flashing laps and waste are not included. Needs reads: { all: true }. Reads only.",
+    signature: "roofEdges(ctx: ScriptContext, spec?: { readonly roofIds?: readonly string[] }): RoofEdgeTakeoff",
+    topics: ["roof takeoff", "ridge length", "hip length", "valley length", "eave length", "rake length", "ridge cap", "drip edge", "roof trim", "roof edge", "fascia length", "shed roof", "gable roof", "hip roof", "quantity takeoff"],
+    example: kitExampleSource("roof-edges"),
+  },
+  {
+    name: "cost.roomTrim",
+    summary: "Measure baseboard and crown molding lengths by room, in mm, along the inside wall faces. Each run gives grossMm, deductedMm and netMm with its wall sourceIds and openings. Heights are above the room's level: baseboardHeight, and crown { top, height? }. An opening is deducted where it reaches the trim's height, by the width its outline has there, so a door breaks the baseboard, a window above it doesn't, and overlapping openings count once. Separation lines have no wall and are reported as virtualMm. netMm is null, with an unknown_opening or unsupported_host issue, when an opening can't be placed. A wall that doesn't cover the trim's height is left out and listed as wall_misses_trim. Only rooms found from their walls (building.spaceInWalls) have wall edges; notMeasured names the others. A room split by separation lines overlaps its parts, so don't add them. No waste, mitres, casework or free-standing columns. Needs reads: { all: true }. Reads only: it draws no trim.",
+    signature: "roomTrim(ctx: ScriptContext, spec: RoomTrimSpec): RoomTrimTakeoff",
+    topics: ["baseboard", "skirting", "crown molding", "cornice", "room trim", "trim length", "millwork takeoff", "wall base", "linear feet", "room perimeter", "quantity takeoff", "door deduction"],
+    example: kitExampleSource("room-trim"),
   },
   {
     name: "cost.repeatingAssembly",
@@ -1797,10 +1809,10 @@ export default defineScript({
   {
     name: "PartBuilder.connectorAt",
     summary:
-      'Place a connector at a local point (x forward, y left, z up). Set `facing` to a named face or a nonzero outward XYZ vector for an angled or curved surface. For rectangular ports, `widthAxis` sets roll and must be perpendicular to the facing. Vectors are normalized. Use `voltage`, `poles`, `loadClass`, `continuous`, and `motorHp` for power, `intake` for outdoor air and `values` for connector parameters. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). Use `voltage: [208, 230]` for a dual-rated unit. A 120/208 V or 120/240 V supply selects the operating voltage for current calculations. The schedule keeps the full 208/230 V nameplate. See `dual-rated-voltage`.',
+      'Place a connector at a local point (x forward, y left, z up). Set `facing` to a named face or a nonzero outward XYZ vector for an angled or curved surface. For rectangular ports, `widthAxis` sets roll and must be perpendicular to the facing. Vectors are normalized. Use `voltage`, `poles`, `loadClass`, `continuous`, and `motorHp` for power, `intake` for outdoor air and `values` for connector parameters. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). Use `voltage: [208, 230]` for a dual-rated unit. A 120/208 V or 120/240 V supply selects the operating voltage for current calculations. The schedule keeps the full 208/230 V nameplate. See `dual-rated-voltage`. A coordinate in `at` can name an instance parameter (`{ param: "outlet_offset" }`, declared with `instanceParam(..., { kind: "number", unit: "mm" })`), so each placed copy of one type puts the connector where its own value says.',
     signature: "connectorAt(c: ConnectorAtSpec): PartBuilder",
     example: part(`${BOX}\n    b.connectorAt({ id: "supply", label: "Supply air", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(10), height: units.in(6), at: [units.in(0), units.in(0), units.in(12)], facing: [0, 0, 1], widthAxis: [1, 0, 0], role: "source", endType: "mechanical.flanged" });\n    b.connectorAt({ id: "drain", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75), at: [units.in(12), units.in(-4), units.in(2)], facing: "front", role: "load", endType: "plumbing_gas.threaded" });\n    b.connectorAt({ id: "line", label: "Refrigerant suction", domain: "pipe", systemKind: "refrigerant", shape: "round", diameter: units.in(0.5), at: [units.in(12), units.in(4), units.in(2)], facing: "front", role: "passthrough", endType: "plumbing_gas.flare" });\n    ctx.parts.define("acme.box.24", b.build());`),
-    topics: ["connector", "connector role", "role", "source", "load", "passthrough", "openAsDesigned", "open_as_designed", "endType", "end type", "pipe connector", "duct connector", "condensate", "drain connection", "refrigerant", "flare", "brazed", "exact position", "angled connector", "outward vector", "connector direction", "curved surface", "widthAxis", "width axis", "connector roll", "radial connector", "motor horsepower", "voltage", "dual-rated", "208/230"],
+    topics: ["connector", "connector role", "role", "source", "load", "passthrough", "openAsDesigned", "open_as_designed", "endType", "end type", "pipe connector", "duct connector", "condensate", "drain connection", "refrigerant", "flare", "brazed", "exact position", "angled connector", "outward vector", "connector direction", "curved surface", "widthAxis", "width axis", "connector roll", "radial connector", "motor horsepower", "voltage", "dual-rated", "208/230", "connector position", "instance parameter", "varies per instance", "per placed copy", "move connector"],
   },
   {
     name: "PartBuilder.instanceParam",
@@ -2092,10 +2104,10 @@ export default defineScript({
   },
   {
     name: "building.grid",
-    summary: "A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.",
-    signature: "grid(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly label?: string; readonly id?: string }): string",
-    example: layout(`    building.grid(ctx, { level: "L1", label: "1", from: { x: units.ft(0), y: units.ft(-4) }, to: { x: units.ft(0), y: units.ft(34) } });`),
-    topics: ["grid", "datum", "structure", "architecture"],
+    summary: "A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id. Straight `from` one point `to` another, or on a circular `arc` (a ring grid line of a round building): `center`, `radius`, `startDeg` (counter-clockwise from east, default 0) and `sweepDeg` (1 to 360 either way, negative clockwise; default 360, a full circle). A ring is drawn, picked, crossed, sectioned and exported (IFC, DXF, DWG) as the true arc. Automatic dimension strings, trim and align work to straight lines and refuse an arc in words.",
+    signature: "grid(ctx: ScriptContext, spec: GridSpec): string",
+    example: layout(`    building.grid(ctx, { level: "L1", label: "1", from: { x: units.ft(0), y: units.ft(-4) }, to: { x: units.ft(0), y: units.ft(34) } });\n    building.grid(ctx, { level: "L1", label: "RA", arc: { center: { x: units.ft(0), y: units.ft(15) }, radius: units.ft(12) } });`),
+    topics: ["grid", "datum", "structure", "architecture", "arc grid", "ring grid", "curved grid", "radial grid", "circular grid", "round building"],
   },
   {
     name: "building.column",
@@ -2423,10 +2435,10 @@ export default defineScript({
   },
   {
     name: "building.gridIntersection",
-    summary: "Where two grid lines cross, as infinite lines, as a plan point (lengths). Throws, with the reason, when an id doesn't exist or isn't a grid line, is repeated, or the two lines are parallel. Reads the script's own grid lines too. To place something that follows the intersection, anchor it with `{ kind: \"grid_intersection\", grids }`.",
-    signature: "gridIntersection(ctx: ScriptContext, a: string, b: string): { readonly x: Measure; readonly y: Measure }",
+    summary: "Where two grid lines cross, as a plan point (lengths): straight ones as infinite lines, an arc over the sweep it is drawn. A radial line meets a ring once, on its own side of the centre; where they cross twice, `near` picks the crossing nearest a point. Throws, with the reason, when an id doesn't exist or isn't a grid line, is repeated, the two lines don't cross, or they cross twice with no `near`. Reads the script's own grid lines too. To place something that follows the intersection, anchor it with `{ kind: \"grid_intersection\", grids }`.",
+    signature: "gridIntersection(ctx: ScriptContext, a: string, b: string, options?: { readonly near?: PlanPoint }): { readonly x: Measure; readonly y: Measure }",
     example: layout(`${FOUNDATION_GRID}\n    ctx.report("1/A", building.gridIntersection(ctx, g1, gA));`),
-    topics: ["grid intersection", "where grids cross", "grid crossing point", "column at grid", "grid point"],
+    topics: ["grid intersection", "where grids cross", "grid crossing point", "ring grid crossing", "radial grid intersection", "column at grid", "grid point"],
   },
   {
     name: "building.furniture",
@@ -2457,6 +2469,13 @@ export default defineScript({
     signature: "materialFlow(ctx: ScriptContext, spec: MaterialFlowSpec): MaterialFlowReport",
     example: layout(`    const report = building.materialFlow(ctx, { zones: [{ id: "receiving", role: "receiving", spaceId: "receiving-room", label: "Receiving" }], routes: [], equipment: [] });\n    ctx.report("Handling layout", report);`, '{ ids: ["receiving-room"], levels: true }'),
     topics: ["material flow", "production", "storage", "room", "receiving", "dispatch", "layout"],
+  },
+  {
+    name: "building.turningSpace",
+    summary: "The largest unobstructed circle in a room at a band of heights, and whether the diameter you ask for fits (a wheelchair turning circle, a cart, a service clearance). Uses the room's outline and the bodies standing in the band: walls, columns, furniture, casework, equipment. Gives centre, diameterMm { found, atMost }, tolerance and what limits it, in mm. result is fits, too_small (proven), uncertain (the bounds fall either side, or a body wasn't read) or no_outline. You supply the diameter and the band: it isn't an accessibility check and knows no code. Door swings aren't read. Needs reads: { all: true }. Changes nothing.",
+    signature: "turningSpace(ctx: ScriptContext, spec: TurningSpaceSpec): TurningSpace",
+    topics: ["turning space", "turning circle", "wheelchair turning", "clear floor space", "largest circle", "room clearance", "restroom layout", "obstruction", "furniture", "column", "circulation"],
+    example: kitExampleSource("turning-space"),
   },
   {
     name: "building.pathOfTravel",
@@ -2590,7 +2609,7 @@ export default defineScript({
   },
   {
     name: "building.door",
-    summary: "A door in a wall with its centre `along` the wall from its start. Returns its id. Use `pocket: true` for a sliding leaf that enters the wall: it slides left unless `hinge` or `operation` says otherwise. Use `glazedLeaf: true` for glass in a swinging leaf, single or double, or false for a solid one. Left out, it follows the door type, then the wall: glazed in a storefront, solid elsewhere. A leaf has one pane by default. On a single swing door add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. `bottomRail` sets the height of the rail under the glass (see `building.setBottomRail`). `material` is the frame and leaf, `glazingMaterial` the glass. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`\"left\" | \"right\"`), `swing` (`\"inward\" | \"outward\"`) / `side` (`1 | -1`), `handing` (`\"LH\" | \"RH\" | \"LHR\" | \"RHR\"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: [\"arch.door\"] and the fire_rating column, not category: door.",
+    summary: "A door in a wall with its centre `along` the wall from its start. Returns its id. Use `pocket: true` for a sliding leaf that enters the wall: it slides left unless `hinge` or `operation` says otherwise. Use `glazedLeaf: true` for glass in a swinging leaf, single or double, or false for a solid one. Left out, it follows the door type, then the wall: glazed in a storefront, solid elsewhere. A leaf has one pane by default. On a single swing door add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. `bottomRail` sets the height of the rail under the glass, and `stile` the width of the uprights beside it (see `building.setBottomRail` and `building.setStile`). `material` is the frame and leaf, `glazingMaterial` the glass. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`\"left\" | \"right\"`), `swing` (`\"inward\" | \"outward\"`) / `side` (`1 | -1`), `handing` (`\"LH\" | \"RH\" | \"LHR\" | \"RHR\"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: [\"arch.door\"] and the fire_rating column, not category: door.",
     signature: "door(ctx: ScriptContext, spec: DoorSpec): string",
     example: layout(`${WALLS}\n    building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101", operation: "SINGLE_SWING_RIGHT", swing: "inward", glazedLeaf: true, glazingDividers: { horizontal: [0.4], vertical: [0.5] } });\n    building.door(ctx, { wall: walls.element(3), along: units.ft(10), width: units.ft(6), height: units.ft(7), mark: "102", operation: "DOUBLE_DOOR_SINGLE_SWING", swing: "outward" });`),
     topics: ["door", "opening", "architecture", "swing", "handing", "operation", "double door", "sliding door", "pocket door", "overhead door", "glass door", "glazed swing door", "door glazing", "balcony door", "glazedLeaf", "divided glazing", "divided light door", "glass panes", "glass material"],
@@ -2650,6 +2669,20 @@ export default defineScript({
     signature: "bottomRail(ctx: ScriptContext, doorId: string): number",
     example: layout(`${WALLS}\n    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), glazedLeaf: true, bottomRail: units.in(10) });\n    ctx.report("Bottom rail (mm)", building.bottomRail(ctx, door));`),
     topics: ["door", "read bottom rail", "bottom rail height", "glazed leaf"],
+  },
+  {
+    name: "building.setStile",
+    summary: "Set the width of the stiles, the uprights beside the glass of glazed or sliding doors. The rail over the glass matches it. Give door ids, door type ids (every door of the type follows, unless it has its own) or both. null clears it, so a door follows its type again and a type goes back to 60 mm. Plan, 3D, elevations, sections and IFC draw the one width, and glazing dividers keep their fractions of the glass that is left. Refused: under 20 mm, or so wide that no glass or divider fits. Or give `stile` to `building.door`. Makers sell aluminum entrance doors as narrow, medium and wide stile, often near 2 1/8, 3 1/2 and 5 in. Use the chosen product's own sizes.",
+    signature: "setStile(ctx: ScriptContext, ids: string | readonly string[], width: Measure | null): void",
+    example: layout(`${WALLS}\n    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), glazedLeaf: true });\n    building.setStile(ctx, door, units.in(3.5));\n    ctx.report("Stile (mm)", building.stile(ctx, door));`),
+    topics: ["door", "stile", "stile width", "narrow stile", "medium stile", "wide stile", "top rail", "door rail", "glass door", "glazed leaf", "storefront door", "door type"],
+  },
+  {
+    name: "building.stile",
+    summary: "Read the width of the stiles beside a glazed or sliding door's glass, which the rail over it matches, mm, as it is drawn: the door's own, else its type's, else 60 mm. Include the door and `element_type` in reads.",
+    signature: "stile(ctx: ScriptContext, doorId: string): number",
+    example: layout(`${WALLS}\n    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), glazedLeaf: true, stile: units.in(5) });\n    ctx.report("Stile (mm)", building.stile(ctx, door));`),
+    topics: ["door", "read stile width", "stile width", "glazed leaf"],
   },
   {
     name: "building.sectionalDoor",
@@ -3103,7 +3136,7 @@ export default defineScript({
     summary: "Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol. A terminal whose new neck doesn't fit its run is refused; swap it with its run in one edit with `routes.resize({ retypeEnd })` (example `swap-terminal-neck-size`).",
     signature: "changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void",
     example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });\n    const placed = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "P2", values: { panel_name: "P2" } });\n    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@3" });`),
-    topics: ["change type", "panelboard", "swap disconnect", "single line", "symbol", "equipment type"],
+    topics: ["change type", "change part type", "switch part type", "retype a part", "change part family", "replace equipment", "values left out", "panelboard", "swap disconnect", "single line", "symbol", "equipment type"],
   },
   {
     name: "equipment.setHost",
@@ -4522,8 +4555,8 @@ export default defineScript({
   },
   {
     name: "ctx.decisions.storybook",
-    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless the host authorizes it; capped at 25 chapters). `includeEvidence` gives up to four exact project-visible source locators per chapter and their total count. `pendingEvidenceOnly` lists drafts with unchecked OCR. Filter by subject, element ids or key. Read `\"determination\"` in `reads.kinds` for a whole-model key, the review queue, or superseded versions.",
-    signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; includePrivateNotes?: boolean; includeEvidence?: boolean; pendingEvidenceOnly?: boolean; limit?: number }): StorybookIndex",
+    summary: "Progressive, token-bounded reader for the model's Provenance Storybook (omits `privateNote` by default unless the host authorizes it; capped at 25 chapters). `includeEvidence` gives up to four exact project-visible source locators per chapter and their total count. `pendingEvidenceOnly` lists drafts with unchecked OCR. Filter by subject, element ids or key. Use `offset` to skip earlier matches in the same revision. Read `\"determination\"` in `reads.kinds` for a whole-model key, the review queue, or superseded versions.",
+    signature: "decisions.storybook(filter?: { subjectId?: string; elementIds?: readonly string[]; key?: string; includeSuperseded?: boolean; includePublicNotes?: boolean; includePrivateNotes?: boolean; includeEvidence?: boolean; pendingEvidenceOnly?: boolean; offset?: number; limit?: number }): StorybookIndex",
     example: layout(`    const story = ctx.decisions.storybook({ includeEvidence: true, limit: 8 });\n    ctx.report("storybook", { active: story.activeCount, more: story.more, entries: story.entries });`),
     topics: ["storybook", "provenance", "decisions", "page evidence", "spreadsheet range", "OCR review", "incremental context", "design basis", "history"],
   },
@@ -4828,6 +4861,14 @@ export default defineScript({
     topics: ["stairs", "stair arrival", "upper landing", "verification", "junctions", "opening", "gap"],
   },
   {
+    name: "checks.partialApplyPlan",
+    summary: "Keep some of a proposal's changes and drop the rest: runs the commands in memory on the working model, then checks the kept changes alone the way the editor's review queue does before applying them. missingDependencies names each kept change that needs a dropped one (a door in a new wall, a tag on a new part, joined pieces of run): keep both or drop both. ok is true only when the reduced change also passes the kernel's validation; same is true when every change is kept. Needs reads: { all: true }. Reads only; nothing is saved.",
+    signature: 'partialApplyPlan(ctx: ScriptContext, spec: { commands: readonly Record<string, unknown>[]; keep: readonly string[] }): { ok: boolean; same: boolean; changes: readonly { id: string; kind: string; label: string; status: "added" | "modified" | "removed"; kept: boolean }[]; kept: readonly string[]; dropped: readonly string[]; unknown: readonly string[]; missingDependencies: readonly { kept: string; needs: string }[]; problem?: string; writes: readonly { elementId: string; removed: boolean }[] }',
+    example: kitExampleSource("keep-some-changes"),
+    searchPhrases: ["keep some changes", "review each change", "drop one change", "partial approval"],
+    topics: ["review", "proposal", "keep", "drop", "partial apply", "approve in part", "dependency", "hosted door", "assistant changes"],
+  },
+  {
     name: "checks.blockingInputs",
     summary: "Count, per missing input, how many of a run's results it holds back, and name the one to ask for first. Each result is { id, missing: [input words] }, with missing: [] when complete; a result without a missing list is refused, never counted as ready. Inputs come most-blocking first (ties by name); top.blocksAll is true when every result waits on it, so ranking them would mean nothing yet. ask says what to enter.",
     signature: "blockingInputs(ctx: ScriptContext, results: readonly { readonly id: string; readonly missing: readonly string[] }[]): BlockingInputsReport",
@@ -4849,6 +4890,14 @@ export default defineScript({
     example: kitExampleSource("fall-hazards"),
     searchPhrases: ["unguarded roof edges", "fall hazards near rooftop equipment"],
     topics: ["fall hazard", "fall protection", "unguarded edge", "open edge", "leading edge", "slab edge", "roof edge", "parapet", "low parapet", "guard", "guardrail", "railing", "floor opening", "roof opening", "roof hatch", "skylight", "drop", "rooftop unit", "rtu", "safety review", "design for safety", "prevention through design", "constructability"],
+  },
+  {
+    name: "checks.disciplinesInUse",
+    summary: "Which disciplines the whole model draws: one row per discipline with at least one element (its id, its words from the discipline registry and the element count), in registry order. Each element counts once, for the discipline of its class (ObjectClass.discipline), so an add-on's or firm's classes count for the discipline they name. Elements no class recognizes (type records, viewports, organisation rows, run profiles with no class) are counted under unclassified by kind, never dropped; removed records are left out. elements is the total read. The editor's Focused layout reads the same to show a trade's tab only when the model draws that trade. Takes no options. Needs reads: { all: true }: a partial read is refused rather than reported as fewer trades. Read-only.",
+    signature: "disciplinesInUse(ctx: ScriptContext): DisciplinesInUseReport",
+    example: kitExampleSource("disciplines-in-use"),
+    searchPhrases: ["which trades does this model use", "disciplines in the model"],
+    topics: ["disciplines", "discipline", "trades", "trade", "disciplines in use", "which trades", "element classes", "class discipline", "focused layout", "trade tabs", "model summary", "unclassified"],
   },
   {
     name: "checks.rules",
@@ -5277,10 +5326,10 @@ export default defineScript({
   },
   {
     name: "documents.audienceWithheld",
-    summary: "Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds. Counts only, never the text. Omit the party for an outside audience (owner, permit reviewer). Hosts apply the same rule to shared copies, live traffic, issued snapshots, exports and forks.",
+    summary: "Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds. Counts only, never the text. Omit the party for an outside audience (owner, permit reviewer). Hosts apply the same rule to shared copies, live traffic, issued snapshots, exports and forks. To draft from that outside view, declare `reads: { sharedOnly: true }`: the host then leaves every private note out of what the script reads, even for someone allowed to see them.",
     signature: "audienceWithheld(ctx: ScriptContext, readerPartyId?: string | null): { readonly records: number; readonly notes: number }",
-    example: layout(`    const outside = documents.audienceWithheld(ctx);\n    const gc = documents.audienceWithheld(ctx, "firm:gc");\n    ctx.report("Notes an outside reader would not see", outside.notes);\n    ctx.report("Notes the contractor would not see", gc.notes);`, '{ kinds: ["determination", "question", "submittal", "rule"] }'),
-    topics: ["privacy", "private notes", "audience", "share", "issue", "export", "fork", "multi-firm", "preflight"],
+    example: kitExampleSource("shared-only-draft"),
+    topics: ["privacy", "private notes", "audience", "share", "issue", "export", "fork", "multi-firm", "preflight", "shared-only", "sharedOnly", "drafting", "outside reader"],
   },
   {
     name: "documents.impactedSheets",
@@ -6398,6 +6447,13 @@ export default defineScript({
     topics: ["civil", "site controls", "site plan", "grading plan", "plan graphics", "view overlay", "civilSite", "esc plan", "landscape plan", "utility plan", "metes and bounds", "parking striping", "swept path", "ponding", "puddles", "contours", "ffe", "finished floor elevation", "vertical datum", "navd88", "datum elevations", "project elevations", "spot grades", "view settings"],
   },
   {
+    name: "civil.plantSpread",
+    summary: "Where plants' stored mature spreads (the Mature spread (ft) value) overlap each other or cross a parcel line, in mm, with the parcel sides crossed. Pairs that just meet are listed as touching. Plants with no usable spread are listed as unassessed with the reason, never guessed from the symbol or species. An overlap is information, not a violation: no planting rule is applied. Narrow the selection with plantIds or parcelIds if there are more than 5000 plants, parcels, overlapping or touching pairs, or parcel crossings. The read refuses oversized results and never reports partial totals. Changes nothing (civil.plant_spread).",
+    signature: "plantSpread(ctx: ScriptContext, spec?: CivilPlantSpreadSpec): CivilPlantSpreadReview",
+    example: kitExampleSource("plant-spread"),
+    topics: ["civil", "landscape", "plant spread", "canopy overlap", "mature spread", "tree spacing", "crown", "property line", "parcel boundary", "overhang", "trees too close", "canopy conflict"],
+  },
+  {
     name: "civil.siteCompliance",
     summary: "Combined live commercial site compliance read (zoning, E&SC, landscaping) via `civil.site_compliance`.",
     signature: "siteCompliance(ctx: ScriptContext, options?: CivilSiteComplianceSpec): unknown",
@@ -6516,7 +6572,7 @@ export default defineScript({
   },
   {
     name: "branches.proposeMerge",
-    summary: "Request a merge proposal for the whole current hosted branch. Only `summary` is accepted. Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.",
+    summary: "Request a merge proposal for the whole current hosted branch. Only `summary` is accepted. Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.",
     signature: "proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void",
     example: layout(`    branches.proposeMerge(ctx, { summary: "Ready for review" });\n    ctx.label("Propose merge for review");`, "{}"),
     searchPhrases: ["merge proposal", "merge branch", "merge a branch into main", "propose branch merge", "send branch for review", "preview merge checks", "check branch before merging", "merge findings before review", "request review before merging to main", "submit branch for approval", "merge to main", "refresh pull request", "refresh stale pull request", "resubmit updated branch", "submit latest revisions for review", "update merge proposal"],
@@ -6828,7 +6884,7 @@ export default defineScript({
   },
   {
     name: "rendering.attachVisualAsset",
-    summary: "Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.",
+    summary: "Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact. A glTF material with `extras: { finish: \"architecture.walnut_wood\" }` wears that material, at its real size, in a Realistic view.",
     signature: "attachVisualAsset(ctx: ScriptContext, partTypeId: string, asset: RenderingVisualAssetSpec): void",
     example: layout(`    const b = parts.part("Lounge Chair", { type: "Accent", category: "generic" });\n    b.box({ length: units.mm(780), width: units.mm(820), height: units.mm(760) });\n    ctx.edit({ type: "save_part_types", types: [{ typeId: "studio:lounge-chair@1", definition: b.build() }] });\n    rendering.attachVisualAsset(ctx, "studio:lounge-chair@1", {\n      uri: "https://assets.example.com/models/lounge-chair.glb",\n      format: "glb",\n      scale: 1,\n    });`, "{}"),
     topics: ["rendering", "gltf", "glb", "draco", "ktx2", "visual asset", "furniture", "mesh", "part_type", "realistic"],
@@ -7002,6 +7058,19 @@ function defineRecipes<const Name extends string>(rows: readonly (KitRecipe & { 
 }
 
 const authoredRecipes = defineRecipes([
+  {
+    name: "Meet in a project or make a personal meeting lobby",
+    task: "meeting lobby",
+    summary: "For a design review, open the project and press Meet. To host a separate gathering, build a lobby in a blank model belonging to the host.",
+    steps: [
+      "A project meeting needs no script. Open the right model and branch and press Meet. The people in the call can walk to the work together.",
+      "For a personal lobby, preview the meeting-lobby example in a new blank model. It adds a room and a plan sheet. It never grants access.",
+      "After applying the preview, the owner shares that model with the intended participants. Press Meet in it. Each owner's model has its own invitations and meeting.",
+    ],
+    uses: ["building.floor", "building.walls", "building.spaceInWalls", "documents.planView"],
+    topics: ["meeting lobby", "personal lobby", "conference room", "OAC meeting", "project review", "walk together"],
+    example: kitExampleSource("meeting-lobby"),
+  },
   {
     name: "Make something people can play with",
     task: "games and characters",

@@ -58,7 +58,7 @@ describe("a kit call without its level says so", () => {
 
 describe("building.grid refuses an option it doesn't read", () => {
   it("names `name` and lists `level` and `label`, with or without a level", async () => {
-    const said = 'Unknown grid option "name". Use level, from, to, label, id.';
+    const said = 'Unknown grid option "name". Use level, from, to, label, id, arc.';
     await expect(run((ctx) => building.grid(ctx, { ...line, id: "grid-A", name: "A" } as unknown as Grid))).rejects.toThrow(said);
     await expect(run((ctx) => building.grid(ctx, { ...line, level: "L1", name: "A" } as Grid))).rejects.toThrow(said);
   });

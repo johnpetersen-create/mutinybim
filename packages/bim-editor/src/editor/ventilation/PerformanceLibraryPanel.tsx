@@ -219,9 +219,10 @@ export interface CurvePreviewSeries {
 export function sampleCurvePreviewSeries(curve: PerformanceCurve): CurvePreviewSeries {
   if (curve.kind === 'table_lookup') {
     const sorted = [...curve.points].sort((a, b) => a.x - b.x)
-    if (sorted.length === 0) return { series: [], rawPoints: [] }
-    const xLo = curve.minX ?? sorted[0]!.x
-    const xHi = curve.maxX ?? sorted[sorted.length - 1]!.x
+    const first = sorted[0], last = sorted.at(-1)
+    if (!first || !last) return { series: [], rawPoints: [] }
+    const xLo = curve.minX ?? first.x
+    const xHi = curve.maxX ?? last.x
     const span = xHi > xLo ? xHi - xLo : 1
     const pts: Array<{ x: number; y: number }> = []
     for (let i = 0; i <= 28; i += 1) {
@@ -265,20 +266,18 @@ export function sampleCurvePreviewSeries(curve: PerformanceCurve): CurvePreviewS
   }
 
   // table_lookup_nd
-  const ax0 = curve.axes[0]
-  if (!ax0 || ax0.values.length === 0) return { series: [], rawPoints: [] }
-  if (curve.axes.length === 1) {
+  const [ax0, ax1] = curve.axes
+  const xLo = ax0?.values[0], xHi = ax0?.values.at(-1)
+  if (!ax0 || xLo === undefined || xHi === undefined) return { series: [], rawPoints: [] }
+  if (!ax1) {
     const pts = ax0.values.map((x, idx) => ({ x, y: curve.values[idx] ?? 0 }))
     return { series: [{ label: curve.dependentVar, points: pts }], rawPoints: pts }
   }
-  const ax1 = curve.axes[1]!
-  const xLo = ax0.values[0]!
-  const xHi = ax0.values[ax0.values.length - 1]!
   const xSpan = xHi > xLo ? xHi - xLo : 1
   const slices =
     ax1.values.length <= 3
       ? ax1.values
-      : [ax1.values[0]!, ax1.values[Math.floor(ax1.values.length / 2)]!, ax1.values[ax1.values.length - 1]!]
+      : [0, Math.floor(ax1.values.length / 2), ax1.values.length - 1].flatMap((i) => ax1.values[i] ?? [])
   const series = slices.map((yv) => {
     const pts: Array<{ x: number; y: number }> = []
     for (let i = 0; i <= 20; i += 1) {
@@ -308,10 +307,10 @@ function ScheduleSparkline({ hourly, minVal, maxVal }: { readonly hourly: readon
   const xAt = (hr: number) => padL + (hr / 24) * plotW
 
   const stepParts: string[] = []
-  for (let i = 0; i < vals.length; i += 1) {
+  for (const [i, val] of vals.entries()) {
     const x0 = xAt(i)
     const x1 = xAt(i + 1)
-    const y = yAt(vals[i]!)
+    const y = yAt(val)
     if (i === 0) stepParts.push(`M ${x0.toFixed(1)} ${y.toFixed(1)}`)
     else stepParts.push(`L ${x0.toFixed(1)} ${y.toFixed(1)}`)
     stepParts.push(`L ${x1.toFixed(1)} ${y.toFixed(1)}`)

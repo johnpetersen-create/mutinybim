@@ -154,6 +154,7 @@ export class GuestSession {
     viewer.setDisplayContext(view ? displayContextOf(view) : { phaseFilterId: 'pf-complete' })
     viewer.setCategoryView(view)
     viewer.setVisualStyle(view ? view.props?.visualStyle ?? 'shaded_edges' : 'realistic')
+    viewer.setWalkVisualStyle(view?.props?.visualStyle ? null : 'realistic')
     viewer.setProjection(view?.props?.projection ?? 'perspective')
     viewer.setAtmosphere(atmosphereStateFromView(view?.props?.atmosphere))
     viewer.setCropBox(view ? viewCropBox3d(model, view) : null, { crop: view?.props?.cropView !== false, show: false })

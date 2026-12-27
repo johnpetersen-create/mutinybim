@@ -702,7 +702,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, readPi
                     <ItemContent>
                       <ItemTitle className="text-xs">{f.name}</ItemTitle>
                       <ItemDescription className="text-xs">
-                        {f.kind === 'extrude' ? 'Extrusion' : f.kind[0]!.toUpperCase()+f.kind.slice(1)}{'operation' in f ? ' · '+(f.operation === 'join' ? 'solid' : f.operation === 'cut' ? 'void' : 'intersect') : ''}
+                        {f.kind === 'extrude' ? 'Extrusion' : f.kind.charAt(0).toUpperCase()+f.kind.slice(1)}{'operation' in f ? ' · '+(f.operation === 'join' ? 'solid' : f.operation === 'cut' ? 'void' : 'intersect') : ''}
                       </ItemDescription>
                     </ItemContent>
                   </Button>

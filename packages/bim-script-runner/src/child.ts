@@ -9,21 +9,15 @@
  * a convenience layer, not the boundary; the boundary is this process's
  * permissions and caps and the sandbox's deny-all network.
  */
-import { withPackSet } from "@permitzip/bim-kernel/packs";
-import { discover } from "./discovery";
 import { scriptDefaultExport } from "@permitzip/bim-library";
 import * as kit from "@permitzip/bim-script";
 import { stripTypeScriptTypes } from "node:module";
-import { getHeapStatistics } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { answerOnce, scriptErrorWords, scriptLineOf } from "./answer-once";
 import { OPT_IN_ADDONS } from "./opt-in-packs";
-import { NEVER_FINISHED_WORDS, UNAWAITED_WORDS, type ChildLine } from "./protocol";
+import { CATALOG_LINE, type ChildLine } from "./protocol";
 
 const KIT_MODULE = "@permitzip/bim-script";
-
-function say(line: ChildLine): void {
-  process.stdout.write(`${JSON.stringify(line)}\n`);
-}
 
 /** A script module as a plain script: the kit import bound to the kit, `export default` to a slot. */
 export function scriptAsPlainCode(source: string): string {
@@ -59,14 +53,6 @@ function isDefinition(value: unknown): value is kit.ScriptDefinition {
 async function runOnce(raw: string): Promise<ChildLine> {
   const request: unknown = JSON.parse(raw);
   if (typeof request !== "object" || request === null) throw new Error("The run request isn't an object.");
-  if ("discover" in request) {
-    const { discover: source, offset, addOns } = request as { discover?: unknown; offset?: unknown; addOns?: unknown };
-    if (typeof source !== "string" || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid discovery request.");
-    const pins = kit.modelSliceSchema.shape.addOns.unwrap().parse(addOns);
-    const packs = await (await import("./addons")).installRunAddOns(pins);
-    const output = withPackSet(packs, () => discover(source, offset));
-    return { ok: true, output, manifest: undefined };
-  }
   const { source, scriptHash, values, slice } = request as { source?: unknown; scriptHash?: unknown; values?: unknown; slice?: unknown };
   if (typeof source !== "string" || typeof scriptHash !== "string") throw new Error("The run request needs source and scriptHash.");
   const parsedSlice = kit.modelSliceSchema.safeParse(slice);
@@ -97,25 +83,6 @@ async function runOnce(raw: string): Promise<ChildLine> {
   return { ok: true, output, manifest: definition.manifest };
 }
 
-/**
- * "Line 12: " for an error raised while the script's own code was on the
- * stack (type stripping keeps every line where it was), else "".
- */
-export function scriptLineOf(err: unknown): string {
-  const at = /\bscript\.ts:(\d+)(?::\d+)?/.exec(errorField(err, "stack"));
-  return at ? `Line ${at[1]}: ` : "";
-}
-
-/** A field of an error from any realm: the script's errors come from its own context's Error. */
-function errorField(err: unknown, field: "message" | "stack"): string {
-  const value: unknown = typeof err === "object" && err !== null ? Reflect.get(err, field) : undefined;
-  return typeof value === "string" ? value : "";
-}
-
-export function scriptErrorWords(err: unknown): string {
-  return `${scriptLineOf(err)}${errorField(err, "message") || String(err)}`;
-}
-
 /** A stopped run's line, with the kernel's details when it refused an edit. */
 export function stoppedLine(err: unknown, words = scriptErrorWords(err)): Extract<ChildLine, { ok: false }> {
   const { repair_hint, ...refusal } = kit.scriptRefusalOf(err, { repairHint: true }) ?? {};
@@ -124,42 +91,10 @@ export function stoppedLine(err: unknown, words = scriptErrorWords(err)): Extrac
     ...(repair_hint && ids?.length ? { repair: { action: repair_hint.action, element_ids: ids } } : {}) };
 }
 
-async function main(): Promise<void> {
-  if (process.argv[2] === "--discovery") {
-    // Load the bundled catalog and index common option names before the
-    // ready signal. Only the request can select and install opt-in packs.
-    await import("./addons");
-    kit.prepareDiscoveryCatalog();
-  }
-  say({ ready: true, heapLimitMb: getHeapStatistics().heap_size_limit / 1048576 });
-  let raw = "";
-  let answered = false;
-  /** One answer per run: whichever comes first. */
-  const answer = (line: ChildLine): void => {
-    if (answered) return;
-    answered = true;
-    say(line);
-  };
-  // A promise the script made and didn't await was rejected: Node would end this process with no answer, and the host could only call that a machine fault.
-  process.on("unhandledRejection", (err: unknown) => {
-    answer(stoppedLine(err, `${scriptErrorWords(err)} ${UNAWAITED_WORDS}`));
-  });
-  // Nothing left to wait for and still no answer: say why instead of exiting silently.
-  process.on("beforeExit", () => {
-    answer({ ok: false, message: NEVER_FINISHED_WORDS });
-  });
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk: string) => {
-    raw += chunk;
-  });
-  process.stdin.on("end", () => {
-    runOnce(raw)
-      .then(answer)
-      .catch((err: unknown) => {
-        answer(stoppedLine(err));
-      });
-  });
-}
+export { scriptErrorWords, scriptLineOf };
 
 // Run as the bundled CommonJS entry only; an ES module import has no `require`.
-if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module && process.argv[2] !== "--warm-cache") void main();
+if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) {
+  if (process.argv[2] === "--catalog") void import("./addons").then(async ({ lookupCatalog }) => process.stdout.write(`\n${CATALOG_LINE}${JSON.stringify(await lookupCatalog())}\n`));
+  else if (process.argv[2] !== "--warm-cache") answerOnce(runOnce, stoppedLine);
+}

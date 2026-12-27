@@ -123,7 +123,9 @@ function Thread({ pull, thread, save, busy, canResolve, viewerId, reactions, loc
 }
 
 type Item = { kind: 'event'; event: PullEvent } | { kind: 'thread'; thread: PullThread } | { kind: 'commit'; commit: PullCommit }
-type Group = Exclude<Item, { kind: 'commit' }> | { kind: 'commits'; commits: PullCommit[] }
+/** Commits in a row, never empty. */
+type CommitRun = [PullCommit, ...PullCommit[]]
+type Group = Exclude<Item, { kind: 'commit' }> | { kind: 'commits'; commits: CommitRun }
 
 function history(pull: Pull) {
   const items: (Item & { at: string })[] = []
@@ -146,14 +148,14 @@ function history(pull: Pull) {
   return groups
 }
 
-function Commits({ commits }: { commits: PullCommit[] }) {
+function Commits({ commits }: { commits: CommitRun }) {
   const [expanded, setExpanded] = useState(false)
   const fold = commits.length > 3
-  const last = commits.at(-1)!
+  const last = commits.at(-1) ?? commits[0]
   return <li className="relative">
     <GitCommitHorizontal aria-hidden className="absolute top-1.5 -left-7 size-5 bg-background text-muted-foreground" />
     {fold && <Button variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      <ChevronRight className={expanded ? 'rotate-90' : ''} />{commits.length} commits · Rev {commits[0]!.revision}–{last.revision}
+      <ChevronRight className={expanded ? 'rotate-90' : ''} />{commits.length} commits · Rev {commits[0].revision}–{last.revision}
     </Button>}
     <ol className="divide-y rounded-lg border bg-card px-3">
       {(fold && !expanded ? [last] : commits).map(c =>
@@ -185,7 +187,7 @@ export function PullRequestTimeline({ anchor, clearAnchor, ...actions }: Actions
     {pull.earlierCommits && <p className="text-xs text-muted-foreground">Showing the latest 200 branch revisions.</p>}
     <ol className="ml-3 space-y-3 border-l pl-5">
       {history(pull).map(row => {
-        if (row.kind === 'commits') return <Commits key={'commits-' + row.commits[0]!.revision} commits={row.commits} />
+        if (row.kind === 'commits') return <Commits key={'commits-' + row.commits[0].revision} commits={row.commits} />
         if (row.kind === 'thread') return <li key={row.thread.id}><Thread {...actions} thread={row.thread} /></li>
         const event = row.event
         return <li key={event.id} className="relative py-1 text-sm">

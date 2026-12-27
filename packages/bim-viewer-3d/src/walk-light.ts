@@ -16,7 +16,7 @@ function dim(hex: number, by: number): number {
  * Eyes open up in the dark. With this, darker never looks brighter anywhere:
  * daylight falls by more than the picture gains.
  */
-const EYES_OPEN = 3;
+export const EYES_OPEN = 3;
 /** Opening up takes a second or two. They close at once, so lights that come on don't dazzle. */
 const EYES_OPEN_S = 0.6;
 

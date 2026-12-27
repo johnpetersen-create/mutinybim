@@ -81,7 +81,7 @@ import { onMountingPlane } from "./mounting-plane";
 import { PACK_PARAMETER_KEY, resolveConnectors } from "./parts";
 import { topTieOf } from "./placement/top-tie";
 import { hostedIds } from "./qto/hosted";
-import { partTypeFor, retypeParts } from "./part-retype";
+import { leftOutLine, partTypeFor, retypeParts } from "./part-retype";
 import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 import { parseContentDigest } from "./authorship/canonical";
@@ -1688,7 +1688,7 @@ function setPartType(model: ModelState, command: Extract<PartCommand, { type: "s
   const changing = retypeParts(reader, working, touch, parts, type);
   if (changing.length === 0) refuse("invalid_value", `${parts.length === 1 ? (parts[0]?.mark || "This part") : "These parts"} already ${parts.length === 1 ? "is" : "are"} ${type.definition.typeName}`);
   const who = changing.length === 1 ? (changing[0]?.mark || "1 part") : `${changing.length} parts`;
-  return finish(reader, working, touched, [], NO_INTENTS, { summary: [`Changed ${who} to ${type.definition.familyName}, ${type.definition.typeName}`] });
+  return finish(reader, working, touched, [], NO_INTENTS, { summary: [`Changed ${who} to ${type.definition.familyName}, ${type.definition.typeName}`, ...leftOutLine(reader, working, changing)] });
 }
 
 /** Track the placement dependencies used to name/resolve an explicit authored layout operation. */

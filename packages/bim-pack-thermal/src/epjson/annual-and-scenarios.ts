@@ -932,9 +932,9 @@ export interface ScenarioComparisonRow extends ScenarioEvaluationEntry {
   readonly coolingLoadDeltaPct: number;
   readonly heatingLoadDeltaW: number;
   readonly heatingLoadDeltaPct: number;
-  readonly annualSiteKwhDelta: number;
-  readonly siteEuiDeltaKbtuPerFt2Yr: number;
-  readonly annualEnergyCostSavingsUsd: number;
+  readonly annualSiteKwhDelta: number | null;
+  readonly siteEuiDeltaKbtuPerFt2Yr: number | null;
+  readonly annualEnergyCostSavingsUsd: number | null;
   readonly incrementalCapexUsd?: number;
   readonly simplePaybackYears: number | null;
 }
@@ -1334,6 +1334,8 @@ function evaluateOneModelState(
  * alternatives without mutating `model`, evaluating envelope UA/WWR, cooling
  * and heating peak design loads, annual EUI and energy cost, QTO quantity
  * deltas, and optional incremental capex / simple payback.
+ * Partial years stay visible but unranked. Annual deltas, savings and
+ * payback are null if either report covers only part of the year.
  */
 export function compareScenarios(
   model: ModelState,
@@ -1382,23 +1384,23 @@ export function compareScenarios(
     const heatingLoadDeltaPct =
       baseline.peakHeatingW > 0 ? roundN((heatingLoadDeltaW / baseline.peakHeatingW) * 100, 2) : 0;
 
-    const annualSiteKwhDelta = roundN(
-      evaluated.annualEnergy.totalSiteKwh - baseline.annualEnergy.totalSiteKwh,
-      2,
-    );
-    const siteEuiDeltaKbtuPerFt2Yr = roundN(
-      evaluated.annualEnergy.siteEuiKbtuPerFt2Yr - baseline.annualEnergy.siteEuiKbtuPerFt2Yr,
-      2,
-    );
-    const annualEnergyCostSavingsUsd = roundN(
-      baseline.annualEnergy.estimatedAnnualEnergyCostUsd -
-        evaluated.annualEnergy.estimatedAnnualEnergyCostUsd,
-      2,
-    );
+    const comparable = !baseline.annualEnergy.incompleteYear && !evaluated.annualEnergy.incompleteYear;
+    const annualSiteKwhDelta = comparable
+      ? roundN(evaluated.annualEnergy.totalSiteKwh - baseline.annualEnergy.totalSiteKwh, 2)
+      : null;
+    const siteEuiDeltaKbtuPerFt2Yr = comparable
+      ? roundN(evaluated.annualEnergy.siteEuiKbtuPerFt2Yr - baseline.annualEnergy.siteEuiKbtuPerFt2Yr, 2)
+      : null;
+    const annualEnergyCostSavingsUsd = comparable
+      ? roundN(
+          baseline.annualEnergy.estimatedAnnualEnergyCostUsd - evaluated.annualEnergy.estimatedAnnualEnergyCostUsd,
+          2,
+        )
+      : null;
 
     const incrementalCapexUsd = estimateScenarioCapex(overlay, applied.changedIds, quantityDeltas, options);
     const simplePaybackYears =
-      incrementalCapexUsd !== undefined && annualEnergyCostSavingsUsd > 0
+      incrementalCapexUsd !== undefined && annualEnergyCostSavingsUsd !== null && annualEnergyCostSavingsUsd > 0
         ? roundN(incrementalCapexUsd / annualEnergyCostSavingsUsd, 2)
         : null;
 
@@ -1422,11 +1424,17 @@ export function compareScenarios(
     });
   }
 
-  const allEntries: readonly ScenarioEvaluationEntry[] = [baseline, ...rows];
-  const rankedByEui = [...allEntries]
+  const rankedEntries = [baseline, ...rows].filter((entry) => {
+    if (!entry.annualEnergy.incompleteYear) return true;
+    warnings.push(
+      `Scenario "${entry.id}" covers only part of the year. Supply an annual total or a complete year of readings to compare energy use and cost.`,
+    );
+    return false;
+  });
+  const rankedByEui = [...rankedEntries]
     .sort((a, b) => a.annualEnergy.siteEuiKbtuPerFt2Yr - b.annualEnergy.siteEuiKbtuPerFt2Yr || a.id.localeCompare(b.id))
     .map((e) => e.id);
-  const rankedByAnnualCost = [...allEntries]
+  const rankedByAnnualCost = [...rankedEntries]
     .sort(
       (a, b) =>
         a.annualEnergy.estimatedAnnualEnergyCostUsd - b.annualEnergy.estimatedAnnualEnergyCostUsd ||

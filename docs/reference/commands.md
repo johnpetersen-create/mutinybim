@@ -312,7 +312,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_drawing_item
 
-- lengthLabel?: { kind: "length"; mm: number; prefix: string; suffix: string; units: "imperial"|"metric" }
+- lengthLabel?: { kind: "length"; format?: "size"; mm: number; prefix: string; suffix: string; units: "imperial"|"metric" }
 - itemId: string
 - ownerId: string
 - shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"
@@ -615,7 +615,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - elementId: string
 - levelId: string
-- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "polyline"; points: { x: number; y: number }[]; closed?: boolean } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number; slope?: { directionDeg: number; rise: number } }
+- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "arc"; center: { x: number; y: number }; radiusMm: number; startAngleDeg: number; sweepDeg: number } | { kind: "polyline"; points: { x: number; y: number }[]; closed?: boolean } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number; slope?: { directionDeg: number; rise: number } }
 - kind: string
 - classId?: string
 - typeId?: string
@@ -784,7 +784,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - textSize?: number
 - lineSpacing?: number
 - mask?: boolean
-- paragraphs: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
+- paragraphs: { runs: { text: string; lengthLabel?: {…}; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
 - leader?: { x: number; y: number } | null
 - leaders?: { to: { x: number; y: number }; elbow?: { x: number; y: number }; arrow?: "arrow"|"filled_arrow"|"dot"|"filled_dot"|"tick"|"none"; anchor?: { point: {…}; elementId?: string } }[]
 - detailGroup?: string
@@ -1099,11 +1099,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - itemId: string
 - expectedContent: string
-- paragraphs?: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
+- paragraphs?: { runs: { text: string; lengthLabel?: {…}; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
 - replace?: { old: string; new: string; all?: boolean }[]
 - insertParagraphs?: { at: number; paragraphs: { runs: {…}[]; align?: "left"|"center"|"right"|"justify"; list?: {…} }[] }[]
 - removeParagraphs?: number[]
-- appendParagraphs?: { runs: { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
+- appendParagraphs?: { runs: { text: string; lengthLabel?: {…}; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; font?: "sans"; color?: string }[]; align?: "left"|"center"|"right"|"justify"; list?: { kind: "bullet"|"numbered"; level: number; start?: number } }[]
 - textSize?: number
 - lineSpacing?: number
 - mask?: boolean
@@ -2173,7 +2173,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - id: string
 - framingId: string
 - openingId: string | null
-- member: "header"|"stud"|"floor_member"|"roof_member"
+- member: "header"|"stud"|"floor_member"|"roof_member"|"path_member"
 - memberKey?: string
 - input: object
 - savedAt: string

@@ -37,7 +37,8 @@ export function reviewState(pull: Pull) {
   if (!pull.reviewers.length || pull.reviewers.some(r => r.state === 'pending')) return 'pending'
   return 'approved'
 }
-export function checkState(checks: Pull['checks']) {
+export function checkState({ checks, checksRunning }: Pick<Pull, 'checks' | 'checksRunning'>) {
+  if (checksRunning) return 'Checks running'
   if (!checks) return 'No checks'
   if (!checks.complete) return 'Checks incomplete'
   if (checks.counts.error) return 'Checks failed'

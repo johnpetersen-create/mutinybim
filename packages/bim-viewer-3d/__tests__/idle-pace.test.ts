@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { IdlePace } from "../src/idle-pace";
+import { ShadersAhead } from "../src/shaders-ahead";
 import { ModelViewer3D } from "../src/viewer";
 
 const FRAME = 1000 / 60;
@@ -146,4 +147,28 @@ test("a view that is gone listens to nothing", () => {
   while (run(FRAME).drawn === 0);
   document.body.dispatchEvent(new Event("pointermove", { bubbles: true }));
   expect(run(FRAME).drawn).toBe(0);
+});
+
+test("a picture waits for its shaders with the last one still up, and walking goes on meanwhile", () => {
+  const program = { ready: false, isReady: () => program.ready, getUniforms: noop }, shadersAhead = new ShadersAhead(), compile = jest.fn(), stepWalk = jest.fn();
+  const render = jest.fn(), scene = new THREE.Scene();
+  const { view, run, pace } = idleViewer({
+    shadersAhead, stepWalk, scene,
+    renderer: { render, compile, getRenderTarget: () => null, setRenderTarget: noop, info: { reset: noop, programs: [program] } },
+  });
+  (view as unknown as { shadersAhead: ShadersAhead }).shadersAhead.expect();
+  run(500);
+  expect(render).not.toHaveBeenCalled();
+  expect(compile).toHaveBeenCalledTimes(1);
+  expect(stepWalk).toHaveBeenCalledTimes(30);
+  program.ready = true;
+  run(100);
+  expect(render).toHaveBeenCalled();
+  // Realistic, and what draws it hasn't loaded: a picture drawn without it would be built twice.
+  render.mockClear();
+  Object.assign(view, { visualStyle: "realistic" });
+  shadersAhead.expect();
+  run(500);
+  expect(render).not.toHaveBeenCalled();
+  pace.dispose();
 });

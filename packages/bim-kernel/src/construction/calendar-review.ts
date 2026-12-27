@@ -190,10 +190,11 @@ function reviewTerm(term: AudienceCalendarTerm, events: ReadonlyMap<string, Audi
         : { kind: "event", eventId: required(anchor.eventId, "event ID") };
       const reviewedRule: CalendarTermRule = calendar ? { kind: "business-days", from, days, calendar } : { kind: "calendar-days", from, days };
       const event = from.kind === "event" ? events.get(from.eventId) : undefined;
-      if (from.kind === "event" && !event) {
-        return { ...summary, rule: reviewedRule, outcome: { status: "pending-event", eventId: from.eventId } };
-      }
-      const start = dayOf(from.kind === "date" ? from.date : event!.date);
+      let startDate: string;
+      if (from.kind === "date") startDate = from.date;
+      else if (event) startDate = event.date;
+      else return { ...summary, rule: reviewedRule, outcome: { status: "pending-event", eventId: from.eventId } };
+      const start = dayOf(startDate);
       const day = calendar ? businessDate(start, days, calendar) : start + days;
       return {
         ...summary, rule: reviewedRule,

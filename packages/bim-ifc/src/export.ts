@@ -70,6 +70,7 @@ import {
   pipeMaterialOf,
   placementOf,
   portWidthAxis,
+  gridArcOf,
   primaryQuantityKeyOf,
   rawRegistryWords,
   resolveConnectors,
@@ -2382,7 +2383,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   // ---------------------------------------------------------------- grids: one IfcGrid, U and V axes with their tags
   if (grids.length > 0) {
     const point = (p: { readonly x: number; readonly y: number }): StepRef => g.add("IFCCARTESIANPOINT", [list([real(p.x), real(p.y)])]);
-    const axis = (gl: GridLine): StepRef => g.add("IFCGRIDAXIS", [str255(gl.label.trim() || gl.id), g.add("IFCPOLYLINE", [list([point(gl.start), point(gl.end)])]), bool(true)]);
+    // An arc grid line is its circle, trimmed to the sweep it is drawn over (by points, so no reader has to know the file's angle unit).
+    const curveOf = (gl: GridLine): StepRef => {
+      const arc = gridArcOf(gl);
+      if (!arc) return g.add("IFCPOLYLINE", [list([point(gl.start), point(gl.end)])]);
+      const circle = g.add("IFCCIRCLE", [g.add("IFCAXIS2PLACEMENT2D", [point(arc.center), $]), real(arc.radiusMm)]);
+      return arc.full ? circle : g.add("IFCTRIMMEDCURVE", [circle, list([point(arc.start)]), list([point(arc.end)]), bool(arc.sweep > 0), en("CARTESIAN")]);
+    };
+    const axis = (gl: GridLine): StepRef => g.add("IFCGRIDAXIS", [str255(gl.label.trim() || gl.id), curveOf(gl), bool(true)]);
     // Validate each grid line under `guarded` so a malformed one is left out with a warning before sorting axes.
     const soundGrids: GridLine[] = [];
     for (const gl of grids) {
@@ -2391,6 +2399,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         real(line.start.y);
         real(line.end.x);
         real(line.end.y);
+        real(gridArcOf(line)?.radiusMm ?? 0);
         str255(line.label.trim() || line.id);
         soundGrids.push(line);
       });
@@ -2402,7 +2411,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const u = sorted.u.map(axis);
       const v = sorted.v.map(axis);
       const guid = guids.derived("grid");
-      const ref = g.add("IFCGRID", [str(guid), $, str("Grid"), $, $, geo.placement(frameOf(lowest), geo.axis({ x: 0, y: 0, z: 0 })), $, list(u), list(v), $, en(sorted.rectangular ? "RECTANGULAR" : "IRREGULAR")]);
+      const ref = g.add("IFCGRID", [str(guid), $, str("Grid"), $, $, geo.placement(frameOf(lowest), geo.axis({ x: 0, y: 0, z: 0 })), $, list(u), list(v), $, en(sorted.rectangular ? "RECTANGULAR" : sorted.radial ? "RADIAL" : "IRREGULAR")]);
       byEntity.IfcGrid = (byEntity.IfcGrid ?? 0) + 1;
       byEntity.IfcGridAxis = (byEntity.IfcGridAxis ?? 0) + u.length + v.length;
       containIn(lowest, null, ref);
@@ -2412,7 +2421,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const written: GridLine[] = [];
       for (const gl of oneWay) {
         guarded(gl, (line) => {
-          const curve = g.add("IFCPOLYLINE", [list([point(line.start), point(line.end)])]);
+          const curve = curveOf(line);
           const shape = g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([g.add("IFCSHAPEREPRESENTATION", [context, str("Annotation"), str("Curve2D"), list([curve])])])]);
           const ref = g.add("IFCANNOTATION", [str(guids.record(line)), $, str255(`Grid ${line.label.trim() || line.id}`), $, str("Grid line"), geo.placement(frameOf(lowest), geo.axis({ x: 0, y: 0, z: 0 })), shape, en("USERDEFINED")]);
           tally("IfcAnnotation");
@@ -2421,6 +2430,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         });
       }
       if (written.length === 1) warn(`${written[0]?.id}: it is the only grid line, and an IFC grid needs lines in two directions, so it is written as a named reference line (IfcAnnotation). Add a grid line across it to export a grid`);
+      else if (written.length > 1 && written.every((line) => gridArcOf(line))) warn(`The ${written.length} grid lines are all arcs, and an IFC grid needs lines crossing them, so they are written as named reference lines (IfcAnnotation) with their labels. Add a straight grid line across them to export a grid`);
       else if (written.length > 1) warn(`The ${written.length} grid lines all run the same way, and an IFC grid needs lines in two directions, so they are written as named reference lines (IfcAnnotation) with their labels. Add a grid line across them to export a grid`);
     }
   }

@@ -1,14 +1,14 @@
 'use client'
 
 import type { ElementValueSource, Opening, UnitSystem } from '@permitzip/bim-kernel'
-import { encodeGlazingDividers, GLAZING_DIVIDERS_KEY, readGlazingDividers } from '@permitzip/bim-pack-architecture'
+import { encodeGlazingDividers, GLAZING_DIVIDERS_KEY, readGlazingDividers, type LeafSizes } from '@permitzip/bim-pack-architecture'
 import { Alert, Button, Field, FieldHint, Input, Label } from '@permitzip/bim-ui'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { SubmitCommand } from '../views-sheets/types'
 
 /** Edit both axes together so a rejected layout never changes either one. */
-export function GlazingDividerFields({ el, source, bottomRailMm, units, submit, blocked }: { el: Opening; source: ElementValueSource; bottomRailMm: number; units: UnitSystem; submit: SubmitCommand; blocked: boolean }): ReactNode {
-  const layout = readGlazingDividers(source.value, el.width, el.height, bottomRailMm)
+export function GlazingDividerFields({ el, source, leaf, units, submit, blocked }: { el: Opening; source: ElementValueSource; leaf: LeafSizes; units: UnitSystem; submit: SubmitCommand; blocked: boolean }): ReactNode {
+  const layout = readGlazingDividers(source.value, el.width, el.height, leaf)
   const shown = { horizontal: layout?.horizontal?.join(', ') ?? '', vertical: layout?.vertical?.join(', ') ?? '' }
   const [draft, setDraft] = useState(shown)
   const [error, setError] = useState<string | null>(null)
@@ -17,7 +17,7 @@ export function GlazingDividerFields({ el, source, bottomRailMm, units, submit, 
   const problem = error ?? (invalidLayout && !changed ? 'The saved dividers do not fit this door. Enter new positions or apply blank fields for one pane.' : null)
   const canApply = !blocked && (changed || invalidLayout)
   const write = (value: string | null) => {
-    if (value === null && source.typeValue !== undefined && !readGlazingDividers(source.typeValue, el.width, el.height, bottomRailMm)) {
+    if (value === null && source.typeValue !== undefined && !readGlazingDividers(source.typeValue, el.width, el.height, leaf)) {
       setError('The type’s dividers do not fit this door. Enter new positions or apply blank fields for one pane.')
       return
     }
@@ -29,7 +29,7 @@ export function GlazingDividerFields({ el, source, bottomRailMm, units, submit, 
     const positions = (text: string) => text.trim() ? text.split(',').map(Number) : []
     let value: string
     try {
-      value = encodeGlazingDividers({ horizontal: positions(draft.horizontal), vertical: positions(draft.vertical) }, el.width, el.height, units, bottomRailMm)
+      value = encodeGlazingDividers({ horizontal: positions(draft.horizontal), vertical: positions(draft.vertical) }, el.width, el.height, units, leaf)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       return

@@ -1,3 +1,4 @@
+import { sizeLabel } from "../../routing/rules";
 import { lengthLabelText } from "../../length-label";
 import type { UnitSystem } from "../../display-units";
 import type { Kind, Measure } from "@permitzip/bim-units";
@@ -327,7 +328,8 @@ class StaticScheduleSession implements ScheduleSession {
       const value = (key: string): CellValue => {
         if (key === "count" && !sourceByKey.has(key)) return 1;
         const raw = rawRow[key] ?? null;
-        return raw && typeof raw === "object" ? lengthLabelText(raw, units) : raw;
+        if (!raw || typeof raw !== "object") return raw;
+        return raw.kind === "run_size" ? sizeLabel(raw.size, units) : lengthLabelText(raw, units);
       };
       let ok = true;
       for (const f of filters) {

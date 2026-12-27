@@ -335,6 +335,7 @@ type CreateLinkCommand = Extract<ServiceLinkCommand, { type: "create_service_lin
 function newLogicalLink(
   reader: TrackedReader,
   command: CreateLinkCommand,
+  adapterId: string,
 ): { readonly link: ServiceLink; readonly sourcePart: PartInstance; readonly members: readonly MemberCandidate[] } {
   if (!peerReads(LINKS_DESIGN_FEATURE)) {
     refuse("invalid_value", "Logical service links with custom adapter/design can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
@@ -342,7 +343,6 @@ function newLogicalLink(
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const sourcePart = requirePart(reader, command.sourceId, "What a link is fed from");
-  const adapterId = command.adapter!;
   const trade: ServiceTrade = isKnownServiceTrade(adapterId) ? adapterId : SERVICE_TRADES[2];
   const role = (command.role ?? "branch") as ServiceRole;
   const sourcePort = command.sourcePort ?? "out";
@@ -387,7 +387,7 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
     const part = requirePart(reader, command.sourceId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, part);
     if (!found || found.adapter.trade !== command.adapter) {
-      return newLogicalLink(reader, command);
+      return newLogicalLink(reader, command, command.adapter);
     }
   }
   const model = reader.model;

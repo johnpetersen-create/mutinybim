@@ -145,6 +145,8 @@ export interface RoofMember {
   readonly overhangMm?: number;
   /** How many supports it bears on (more than two: continuous over interior walls). */
   readonly supportCount?: number;
+  /** Continuous members: the supports between its ends, and how far each bearing's centre is from `a` in plan, mm. */
+  readonly between?: readonly { readonly on: string; readonly atMm: number }[];
   /** Posts: world z of the base and top. */
   readonly zBottom?: number;
   readonly zTop?: number;
@@ -399,6 +401,10 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       spanMm: r1(highAt - lowAt),
       bearingMm: [lower.kind === "hung" ? 0 : r1((low as Bearing).seat), upper.kind === "hung" ? 0 : r1((high as Bearing).seat)],
       ...(low ? { heelMm: r1(low.heel), overhangMm: r1(Math.max(0, low.s0)) } : {}),
+      ...((): Pick<RoofMember, "between"> => {
+        const mids = bs.filter((b) => b !== low && b !== high && b.centre > lowAt + 1 && b.centre < highAt - 1);
+        return mids.length ? { between: mids.map((b) => ({ on: b.support, atMm: r1(b.centre) })) } : {};
+      })(),
       supportCount: bs.length + (lower.kind === "hung" ? 1 : 0) + (upper.kind === "hung" ? 1 : 0),
     };
   };

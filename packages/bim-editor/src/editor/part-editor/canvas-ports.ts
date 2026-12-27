@@ -80,15 +80,20 @@ export function touchesFace(mesh: TriangleMesh, hit: SurfaceHit) {
   const cursor = new Vector3(...hit.point), direction = new Vector3(...hit.normal), tmp = new Vector3()
   const { indices, positions } = mesh
   for (let i = 0; i < indices.length; i += 3) {
-    t.a.fromArray(positions, 3 * indices[i]!)
-    t.b.fromArray(positions, 3 * indices[i + 1]!)
-    t.c.fromArray(positions, 3 * indices[i + 2]!)
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2]
+    if (a === undefined || b === undefined || c === undefined) break
+    t.a.fromArray(positions, 3 * a)
+    t.b.fromArray(positions, 3 * b)
+    t.c.fromArray(positions, 3 * c)
     if (t.getNormal(tmp).dot(direction) > 0.999 && t.closestPointToPoint(cursor, tmp).distanceTo(cursor) <= 0.1) return true
   }
   return false
 }
 
 type Pixel = { x: number; y: number }
+
+/** Where a crowded button may move: toward the view center (1) or away from it (-1), then down (1) or up (-1). */
+const NUDGES = [[1, -1], [1, 1], [-1, -1], [-1, 1], [0, -1], [0, 1], [1, 0], [-1, 0]] as const
 
 /** Stagger coincident projected ports and keep face grips reachable. A short
  * leader from displaced buttons points to the exact connection location. */
@@ -115,10 +120,10 @@ export function portPositions(ports: readonly ResolvedConnector[], handles: read
     if (!clear(anchor)) {
       for (let i = 0; i < 32; i++) {
         const r = 30 * (1 + Math.floor(i / 8))
-        const slot = i % 8
+        const nudge = NUDGES[i % NUDGES.length]
+        if (!nudge) continue
         const inside = anchor.x > size.width / 2 ? -1 : 1
-        const dx = [inside, inside, -inside, -inside, 0, 0, inside, -inside][slot]!
-        const dy = [-1, 1, -1, 1, -1, 1, 0, 0][slot]!
+        const dx = inside * nudge[0], dy = nudge[1]
         const point = { x: anchor.x + dx * r, y: anchor.y + dy * r }
         if (point.x < 13 || point.y < 13 || point.x > size.width - 13 || point.y > size.height - 13 || !clear(point)) continue
         spot = point

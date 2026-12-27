@@ -12,6 +12,7 @@ import { addOnRun, addOnTagCategory } from "./addon-kinds";
 import { MEMBER_TAG_CATEGORIES, memberCategoryOf, type MemberTagCategory } from "./members";
 import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinework } from "./callouts";
 import type { DrawingItem } from "../documents";
+import { gridArcOf, gridCurveSegments } from "../datums/grid-curve";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import type { Primitive } from "../drawing/sheet";
 import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, drawDimension, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTarget, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
@@ -532,7 +533,11 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     const straight = el.kind === "run_segment" || el.kind === "wall" || el.kind === "grid" || (el.kind === "beam" && isPlan) || addOn !== null;
     if (!nearCrop(mid) && !straight) continue;
     let seg: Candidate["seg"] = null;
-    if (straight) {
+    const arc = el.kind === "grid" ? gridArcOf(el) : null;
+    if (arc) {
+      // Along the arc as a plan draws it, never across its chord. A section draws its crossings, not its length.
+      for (const [a, b] of isPlan ? gridCurveSegments(arc, scale / 2) : []) obstacles.addSegment(toPaper(a), toPaper(b), 0.3, el.id, true);
+    } else if (straight) {
       const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });
       const b = anchorInView(model, view, { elementId: el.id, anchor: "end" });
       if (a && b) {
@@ -617,9 +622,9 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
   const ours = new RunTags();
   const at = new Map<number, number>();
   let placedCount = 0;
-  const place = (s: Slot, index: number) => {
+  const place = (s: Slot, index: number, box: AnnotationBox) => {
     at.set(s.order, index);
-    ours.add(s.order, s.boxes[index]!);
+    ours.add(s.order, box);
     placedCount += 1;
     if (s.pieceKey && !pieces.has(s.pieceKey)) pieces.set(s.pieceKey, s.c.el.id);
   };
@@ -691,8 +696,9 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     slots.push(slot);
     // First pass, as always: the first spot clear of the view and of the tags placed so far.
     const index = boxes.findIndex((b, i) => slot.clear[i] && ours.hits(b).length === 0);
-    if (index < 0) continue;
-    place(slot, index);
+    const box = boxes[index];
+    if (!box) continue;
+    place(slot, index, box);
     if (sizeKey) sizeTagged.add(sizeKey);
   }
 
@@ -734,7 +740,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
   // own words. Moving a tag below never changes which slots were placed.
   const words = new Obstacles();
   if (isPlan && at.size > 0) {
-    const taggedNow = new Set([...at.keys()].map((order) => bySlot.get(order)!.elementId));
+    const taggedNow = new Set(slots.filter((s) => at.has(s.order)).map((s) => s.elementId));
     for (const t of planPrintedText(model, view, taggedNow)) words.addBox(printedTextBox(`the plan's label "${t.text}"`, t));
   }
   const moved = keepOffWords(slots, at, ours, words, obstacles);
@@ -752,9 +758,12 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
       skipped.push({ order: s.order, elementId: s.c.el.id, reason });
       continue;
     }
+    const spot = s.spots[index];
+    const box = s.boxes[index];
+    if (!spot || !box) throw new Error(`The tag for ${s.elementId} was placed at a spot it never had.`);
     // Only a last-resort spot crosses a grid line or cut; a tag no clear spot could take off the plan's words says so too.
-    const crosses = [...(s.clear[index] || moved.has(s.order) ? [] : obstacles.softCrossed(s.boxes[index]!)), ...words.blockers(s.boxes[index]!)];
-    const placedModel = toModel(s.spots[index]!);
+    const crosses = [...(s.clear[index] || moved.has(s.order) ? [] : obstacles.softCrossed(box)), ...words.blockers(box)];
+    const placedModel = toModel(spot);
     // A slab's first five spots sit at its centre (the area spots); a room's or space's leader asks whether the head left it.
     const away = s.c.el.kind === "slab" ? index >= 5 : s.isArea ? isPointInsideHostArea(model, s.c.el.id, placedModel, view) === false : s.c.seg ? index >= s.onMemberCount + 2 : index >= 8;
     const leader = opts.leader === "always" || (opts.leader !== "never" && away);
@@ -965,7 +974,10 @@ function keepOffWords(slots: readonly (RunSlot & { readonly near: number; readon
   const moved = new Set<number>();
   for (const s of slots) {
     const now = at.get(s.order);
-    if (now === undefined || !words.hits(s.boxes[now]!)) continue;
+    if (now === undefined) continue;
+    const held = s.boxes[now];
+    if (!held) throw new Error(`The tag for ${s.elementId} was placed at a spot it never had.`);
+    if (!words.hits(held)) continue;
     const self = new Set([s.order]);
     for (const [i, box] of s.boxes.entries()) {
       if (i === now || words.hits(box) || ours.hits(box, self).length > 0) continue;
@@ -1017,7 +1029,8 @@ export class RunTags {
     for (const k of this.keys(box))
       for (const order of this.cells.get(k) ?? []) {
         if (except?.has(order)) continue;
-        const o = this.boxes.get(order)!;
+        const o = this.boxes.get(order);
+        if (!o) throw new Error(`Placed tag ${order} has no box.`);
         if (boxesOverlap(o, box)) out.add(order);
       }
     return [...out].sort((a, b) => a - b);
@@ -1098,15 +1111,17 @@ function repairIndexed(
     if (u.pieceKey && pieces.has(u.pieceKey)) continue;
     const tries = opts.spotsOf ? opts.spotsOf(u) : u.boxes.flatMap((_, i) => (u.clear[i] ? [i] : []));
     for (const i of tries) {
-      const box = u.boxes[i]!;
+      const box = u.boxes[i];
+      if (!box) throw new Error(`The tag for ${u.elementId} has no spot ${i} to try.`);
       const blocking = ours.hits(box);
       if (blocking.length > MAX_MOVED) continue;
-      const moves = relocate(blocking.map((o) => bySlot.get(o)!), box, at, ours, opts.moveTo, bySlot);
+      const movers = slotsOf(blocking, bySlot);
+      const moves = movers && relocate(movers, box, at, ours, opts.moveTo, bySlot);
       if (!moves) continue;
-      for (const [order, index] of moves) {
+      for (const [order, to] of moves) {
         ours.remove(order);
-        at.set(order, index);
-        ours.add(order, bySlot.get(order)!.boxes[index]!);
+        at.set(order, to.index);
+        ours.add(order, to.box);
       }
       at.set(u.order, i);
       ours.add(u.order, box);
@@ -1119,6 +1134,17 @@ function repairIndexed(
   return placed;
 }
 
+/** The slots of these placed tags; null when one belongs to no slot here, so it can't be moved. */
+function slotsOf(orders: readonly number[], bySlot: ReadonlyMap<number, RunSlot> | undefined): RunSlot[] | null {
+  const out: RunSlot[] = [];
+  for (const order of orders) {
+    const slot = bySlot?.get(order);
+    if (!slot) return null;
+    out.push(slot);
+  }
+  return out;
+}
+
 /**
  * New spots for the tags in the way of `wanted`. Each mover tries its other
  * allowed spots in order; a spot may sit on further placed tags of the run as
@@ -1127,8 +1153,8 @@ function repairIndexed(
  * Depth-first in spot order with backtracking, so the first workable set wins.
  * Null when there is none.
  */
-function relocate(movers: readonly RunSlot[], wanted: AnnotationBox, at: ReadonlyMap<number, number>, ours: RunTags, moveTo?: (slot: RunSlot) => readonly boolean[], bySlot?: ReadonlyMap<number, RunSlot>): Map<number, number> | null {
-  const out = new Map<number, number>();
+function relocate(movers: readonly RunSlot[], wanted: AnnotationBox, at: ReadonlyMap<number, number>, ours: RunTags, moveTo?: (slot: RunSlot) => readonly boolean[], bySlot?: ReadonlyMap<number, RunSlot>): Map<number, { readonly index: number; readonly box: AnnotationBox }> | null {
+  const out = new Map<number, { readonly index: number; readonly box: AnnotationBox }>();
   const moving = new Set(movers.map((m) => m.order));
   const taken: AnnotationBox[] = [wanted];
   const step = (queue: readonly RunSlot[]): boolean => {
@@ -1140,10 +1166,11 @@ function relocate(movers: readonly RunSlot[], wanted: AnnotationBox, at: Readonl
       if (i === now || !ok[i] || taken.some((t) => boxesOverlap(t, b))) continue;
       const extra = ours.hits(b, moving);
       if (extra.length > 0 && (!bySlot || moving.size + extra.length > MAX_MOVED)) continue;
-      const pushed = extra.map((o) => bySlot!.get(o)!);
+      const pushed = slotsOf(extra, bySlot);
+      if (!pushed) continue;
       for (const o of extra) moving.add(o);
       taken.push(b);
-      out.set(m.order, i);
+      out.set(m.order, { index: i, box: b });
       if (step([...rest, ...pushed])) return true;
       out.delete(m.order);
       taken.pop();
@@ -1160,7 +1187,11 @@ function noSpotReason(s: RunSlot & { c: { el: BimElement; seg: TagHost | null } 
   const count = new Map<string, number>();
   const bump = (name: string) => count.set(name, (count.get(name) ?? 0) + 1);
   for (const [i, box] of s.boxes.entries()) {
-    for (const o of ours.hits(box)) bump(`the tag on ${bySlot.get(o)!.c.el.id}`);
+    for (const o of ours.hits(box)) {
+      const by = bySlot.get(o);
+      if (!by) throw new Error(`Placed tag ${o} belongs to no slot of this run.`);
+      bump(`the tag on ${by.c.el.id}`);
+    }
     if (!s.clear[i]) for (const id of obstacles.blockers(box, s.c.seg ?? undefined)) if (id !== s.c.el.id) bump(id);
   }
   const list = [...count].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 4).map(([name]) => name);
@@ -1254,6 +1285,11 @@ export function tagSituation(model: ModelState, viewId: string, item: DrawingIte
   for (const el of visibleViewLevelElements(model, view)) {
     if (("deleted" in el && el.deleted) || el.id === item.tag.elementId) continue;
     if (el.kind !== "run_segment" && el.kind !== "wall" && el.kind !== "grid" && !(el.kind === "beam" && isPlan) && addOnRun(el) === null) continue;
+    const arc = el.kind === "grid" ? gridArcOf(el) : null;
+    if (arc) {
+      if (isPlan && gridCurveSegments(arc, scale / 2).some(([a, b]) => segmentHitsBox(toPaper(a), toPaper(b), box))) crossesLines += 1;
+      continue;
+    }
     const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });
     const b = anchorInView(model, view, { elementId: el.id, anchor: "end" });
     if (!a || !b) continue;

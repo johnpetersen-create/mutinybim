@@ -143,8 +143,12 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
 /** Whether two convex outlines overlap by more than `tolMm` (separating axes). */
 function overlaps(a: readonly Vec2[], b: readonly Vec2[], tolMm: number): boolean {
   for (const poly of [a, b]) {
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]!, q = poly[(i + 1) % poly.length]!;
+    if (poly.length === 0) continue;
+    let from = poly[poly.length - 1];
+    if (!from) throw new Error("An outline has a corner with no position.");
+    for (const q of poly) {
+      const p = from;
+      from = q;
       const len = Math.hypot(q.x - p.x, q.y - p.y);
       if (len < 1e-9) continue;
       const nx = -(q.y - p.y) / len, ny = (q.x - p.x) / len;

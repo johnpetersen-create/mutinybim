@@ -495,6 +495,58 @@ export function ensureBoxUVs(geometry: THREE.BufferGeometry, tileMetres = 1.5): 
   geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
 }
 
+/**
+ * Lays a box or a pipe (`THREE.BoxGeometry`, `THREE.CylinderGeometry`) at real
+ * size, as `ensureBoxUVs` does other shapes. three.js gives them one picture
+ * over each whole side, however large it is.
+ */
+export function layPrimitiveAtRealSize(geometry: THREE.BufferGeometry, tileMetres = 1.5): void {
+  if (!(geometry instanceof THREE.CylinderGeometry)) {
+    geometry.deleteAttribute("uv");
+    ensureBoxUVs(geometry, tileMetres);
+    return;
+  }
+  const { attributes: { uv, normal } } = geometry;
+  if (!uv || !normal) return;
+  const { radiusTop, height } = geometry.parameters;
+  for (let i = 0; i < uv.count; i++) {
+    const end = Math.abs(normal.getY(i)) > 0.5;
+    uv.setXY(i, uv.getX(i) * (end ? 2 : 2 * Math.PI) * radiusTop / tileMetres, uv.getY(i) * (end ? 2 * radiusTop : height) / tileMetres);
+  }
+}
+
+/**
+ * A copy of any mesh laid at real size, each triangle by the way it faces.
+ * On a top the picture's up runs along the mesh's longer side, so a table's
+ * grain follows its length. `scale` is the size the mesh is drawn at.
+ */
+export function laidAtRealSize(geometry: THREE.BufferGeometry, scale = 1, tileMetres = 1.5): THREE.BufferGeometry {
+  const laid = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const { position } = laid.attributes;
+  if (!position) return laid;
+  laid.computeBoundingBox();
+  const size = laid.boundingBox?.getSize(new THREE.Vector3()) ?? new THREE.Vector3();
+  const longX = size.x > size.z;
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const uvs = new Float32Array(position.count * 2);
+  const per = scale / tileMetres;
+  for (let i = 0; i + 2 < position.count; i += 3) {
+    a.fromBufferAttribute(position, i);
+    b.fromBufferAttribute(position, i + 1).sub(a);
+    c.fromBufferAttribute(position, i + 2).sub(a);
+    const n = b.cross(c);
+    const [nx, ny, nz] = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)];
+    const top = ny >= nx && ny >= nz;
+    for (let k = i; k < i + 3; k++) {
+      const [x, y, z] = [position.getX(k), position.getY(k), position.getZ(k)];
+      uvs[k * 2] = per * (top ? (longX ? z : x) : nx >= nz ? z : x);
+      uvs[k * 2 + 1] = per * (top ? (longX ? x : z) : y);
+    }
+  }
+  laid.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  return laid;
+}
+
 /** Apply per-element/type UV scale, offset, and rotation (degrees) in-place on a BufferGeometry's `uv` attribute. */
 export function applyMaterialUvTransform(
   geometry: THREE.BufferGeometry,

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { codeOfRecordOf, elementsOfKind, isDeterminationRecord, type BimElement } from "@permitzip/bim-kernel";
+import { isNdsEdition, NDS_EDITIONS, type NdsEdition } from "./nds-cite";
 import { requireStructuralRule, resolveStructuralEdition } from "@permitzip/bim-pack/runtime";
 
 /**
  * The NDS edition a wood design runs under.
  *
- * The header and stud designs carry NDS 2018 clause numbers and equations
- * (3.3, 3.4.2, 3.5, 3.7.1, 3.10). Every run names the edition it is for, as
- * the project's NDS Code of Record states it, and the run goes ahead only
- * for an edition listed here as implemented. NDS 2024 is in the edition
- * catalogue (a project can record it), but no calc here implements it, so a
- * 2024 project is refused rather than run with 2018 provisions.
+ * Every run names the edition it is for, as the project's NDS Code of Record
+ * states it, and goes ahead only for an edition listed here as implemented.
+ * Two are: 2018 and 2024. The 2024 edition was read against the 2018 one for
+ * every clause these calcs use (see `nds-cite.ts`). The equations and limits
+ * came out the same; some clauses moved, and a 2024 run cites the 2024 numbers.
+ * Design values are always the engineer's, from the supplement that goes with
+ * the project's edition: these calcs hold none, so they can't swap one.
  *
  * In a model the edition comes from the confirmed NDS Code of Record
  * (`code_of_record.structural.nds`, status recorded) with its source
@@ -20,15 +22,14 @@ import { requireStructuralRule, resolveStructuralEdition } from "@permitzip/bim-
 
 export const NDS_CODE_OF_RECORD_KEY = "code_of_record.structural.nds";
 
-/** The calcs and the NDS editions they implement. Only 2018. */
-export const NDS_WOOD_DESIGN_RULES = [
-  { family: "nds", edition: "2018", rule: "struct.wood_header_design" },
-  { family: "nds", edition: "2018", rule: "struct.wood_stud" },
-  { family: "nds", edition: "2018", rule: "struct.wood_floor_member" },
-  { family: "nds", edition: "2018", rule: "struct.wood_roof_member" },
-  { family: "nds", edition: "2018", rule: "struct.wood_connection" },
-  { family: "nds", edition: "2018", rule: "struct.wood_bearing" },
+/** The calcs that design wood under the project's NDS Code of Record. */
+const NDS_CALCS = [
+  "struct.wood_header_design", "struct.wood_stud", "struct.wood_floor_member", "struct.wood_roof_member",
+  "struct.wood_connection", "struct.wood_bearing", "struct.wood_member", "struct.wood_beam_column",
 ] as const;
+
+/** The calcs and the NDS editions they implement. `nds-cite.ts` holds what was read to add 2024. */
+export const NDS_WOOD_DESIGN_RULES = NDS_CALCS.flatMap((rule) => NDS_EDITIONS.map((edition) => ({ family: "nds" as const, edition, rule })));
 
 const needed = (what: string) => ({ error: `State ${what}` });
 
@@ -39,14 +40,15 @@ export const ndsBasisSchema = z.object({
 }, needed("nds: the NDS edition and source of the project's Code of Record, { edition, source_reference }")).strict();
 export type NdsBasis = z.output<typeof ndsBasisSchema>;
 
-export type NdsRuleCheck = { readonly ok: true; readonly edition: string; readonly source: string } | { readonly ok: false; readonly reason: string };
+export type NdsRuleCheck = { readonly ok: true; readonly edition: NdsEdition; readonly source: string } | { readonly ok: false; readonly reason: string };
 
 /** Whether `calcId` runs for this NDS edition. Fails closed: an edition the calc does not implement is refused, never replaced. */
 export function ndsRuleFor(basis: NdsBasis, calcId: string): NdsRuleCheck {
   const resolved = resolveStructuralEdition("nds", { instrument: "NDS", edition: basis.edition, confirmed: true, sourceReference: basis.source_reference });
   const rule = requireStructuralRule(resolved, calcId, NDS_WOOD_DESIGN_RULES);
   if (!resolved.ok) return resolved;
-  if (!rule.ok) return { ok: false, reason: `${rule.reason} This release designs wood headers, studs, floor members, sawn roof members, connections and bearing to NDS 2018 only.` };
+  if (!rule.ok) return { ok: false, reason: `${rule.reason} This release designs wood to NDS 2018 and 2024 only.` };
+  if (!isNdsEdition(resolved.edition)) return { ok: false, reason: `No wood design here is written to NDS ${resolved.edition}.` };
   return { ok: true, edition: resolved.edition, source: resolved.source };
 }
 

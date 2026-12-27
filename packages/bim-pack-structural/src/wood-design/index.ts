@@ -4,11 +4,11 @@ export { designHeader, framingHeaderSize, headerDesignInputSchema, WOOD_HEADER_D
 export { bearingAreaFactor, columnStabilityFactor, studPasses, WOOD_STUD_CALC_ID, WOOD_STUD_NOT_CHECKED, WOOD_STUD_VERSION, woodStud, woodStudInputSchema, type WoodStudCase, type WoodStudInput, type WoodStudParsed, type WoodStudResult } from "./stud-design";
 export { runHeaderDesign, runWoodStud, SAMPLE_SAWN_VALUES, WOOD_DESIGN_REVIEW, WOOD_HEADER_DESIGN_CALC, WOOD_HEADER_DESIGN_EXAMPLE, WOOD_HEADER_NOT_CHECKED, WOOD_STUD_CALC, WOOD_STUD_EXAMPLE } from "./wood-design-calc";
 export {
-  codeOfRecordChange, DELETE_WOOD_DESIGN, floorDesignRecordId, floorMemberGeometryOf, roofDesignRecordId, roofMemberGeometryOf, GEOMETRY_KEYS, headerGeometryOf, isRefused, readWoodDesignRecord, SAVE_WOOD_DESIGN, saveWoodDesignCommand, studGeometryOf, WOOD_DESIGN_RECORD, woodDesignRecordId, woodDesignRecords, woodDesignState,
+  codeOfRecordChange, DELETE_WOOD_DESIGN, floorDesignRecordId, pathDesignRecordId, asce7EditionOf, floorMemberGeometryOf, roofDesignRecordId, roofMemberGeometryOf, GEOMETRY_KEYS, headerGeometryOf, isRefused, readWoodDesignRecord, SAVE_WOOD_DESIGN, saveWoodDesignCommand, studGeometryOf, WOOD_DESIGN_RECORD, woodDesignRecordId, woodDesignRecords, woodDesignState,
   type HeaderGeometry, type Refused, type SaveWoodDesignCommand, type StudGeometry, type WoodDesignRecord, type WoodDesignState,
 } from "./design-record";
 export { WOOD_DESIGN_REVIEW_RULE_ID } from "./wood-design-checks";
-export { WOOD_DESIGN_SHEET, WOOD_DESIGN_SHEET_ID, woodDesignSheetSpec } from "./wood-design-sheet";
+export { WOOD_DESIGN_BLOCK_DEPENDENCY, WOOD_DESIGN_SHEET, WOOD_DESIGN_SHEET_ID, woodDesignSheetSpec } from "./wood-design-sheet";
 export { NDS_CODE_OF_RECORD_KEY, NDS_WOOD_DESIGN_RULES, ndsBasisOf, ndsBasisSchema, ndsCodeOfRecord, ndsCodeOfRecordIds, ndsRuleFor, type NdsBasis, type NdsCodeOfRecord, type NdsCodeOfRecordRead, type NdsRuleCheck } from "./nds-edition";
 export { iJoist, iJoistInputSchema, type IJoistResult } from "./i-joist";
 export { designFloorMember, ENGINEERED_KINDS, FLOOR_DESIGN_ROLES, FLOOR_GEOMETRY_KEYS, floorMemberInputSchema, floorMemberPasses, runFloorMember, WOOD_FLOOR_MEMBER_CALC, WOOD_FLOOR_MEMBER_CALC_ID, WOOD_FLOOR_MEMBER_EXAMPLE, WOOD_FLOOR_MEMBER_NOT_CHECKED, WOOD_FLOOR_MEMBER_REVIEW, WOOD_FLOOR_MEMBER_VERSION, type FloorMemberDesign, type FloorMemberInput } from "./floor-member-design";

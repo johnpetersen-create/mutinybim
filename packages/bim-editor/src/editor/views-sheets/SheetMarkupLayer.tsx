@@ -57,8 +57,8 @@ const SavedMarkupStroke = memo(function SavedMarkupStroke({ item, includeResolve
     const prims = markupToPrimitives(item, { includeResolved })
     const out: RenderedMarkupShape[] = []
     for (let idx = 0; idx < prims.length; idx++) {
-      const p = prims[idx]!
-      if (p.kind !== 'stroke') continue
+      const p = prims[idx]
+      if (p?.kind !== 'stroke') continue
       const color = p.color ?? '#dc2626'
       const rawOpacity = p.opacity ?? 1
       const opacity = faded ? rawOpacity * 0.5 : rawOpacity
@@ -185,7 +185,8 @@ export const SheetMarkupLayer = memo(function SheetMarkupLayer({ base, paper, ma
     }
     const paths = chunkNodesRef.current
     for (let i = 0; i < updates.length; i++) {
-      const u = updates[i]!
+      const u = updates[i]
+      if (!u) continue
       let node = paths[u.chunkIndex]
       if (!node) {
         node = document.createElementNS(SVG_NS, 'path')
@@ -339,7 +340,8 @@ interface HitItemProps {
 
 const MarkupHitStroke = memo(function MarkupHitStroke({ item, selected, zoom, primaryColor, onPick }: HitItemProps) {
   const ptsStr = useMemo(() => (item.points.length >= 2 ? item.points.map((p) => `${p.x} ${p.y}`).join(' ') : ''), [item.points])
-  if (item.points.length === 0) return null
+  const [first] = item.points
+  if (!first) return null
   const hitWidth = Math.max(6 / Math.max(zoom, 0.25), (item.markup?.widthMm ?? 2.4) + 3)
   return (
     <g
@@ -353,8 +355,8 @@ const MarkupHitStroke = memo(function MarkupHitStroke({ item, selected, zoom, pr
     >
       {selected && item.points.length === 1 && (
         <circle
-          cx={item.points[0]!.x}
-          cy={item.points[0]!.y}
+          cx={first.x}
+          cy={first.y}
           r={(item.markup?.widthMm ?? 2.4) * 0.75 + 2}
           fill="none"
           stroke={primaryColor}
@@ -375,7 +377,7 @@ const MarkupHitStroke = memo(function MarkupHitStroke({ item, selected, zoom, pr
         />
       )}
       {item.points.length === 1 ? (
-        <circle cx={item.points[0]!.x} cy={item.points[0]!.y} r={hitWidth / 2} fill="transparent" />
+        <circle cx={first.x} cy={first.y} r={hitWidth / 2} fill="transparent" />
       ) : (
         <polyline points={ptsStr} fill="none" stroke="transparent" strokeWidth={hitWidth} strokeLinecap="round" strokeLinejoin="round" />
       )}

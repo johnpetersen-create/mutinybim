@@ -67,7 +67,8 @@ describe("Showcase S-611: gravity load path", () => {
     for (const f of ids.footings) expect(texts.some((t) => t.startsWith(`R ${f}:`))).toBe(true);
     expect(texts.filter((t) => /^G1-post-\d: D /.test(t))).toHaveLength(3);
     expect(texts.filter((t) => /^RB1-post-\d above: D /.test(t))).toHaveLength(3);
-    expect(texts.filter((t) => t === "POST NEEDED?")).toHaveLength(2);
+    // Under the two ridge posts at the gables, and under the upper window's two jambs.
+    expect(texts.filter((t) => t === "POST NEEDED?")).toHaveLength(4);
     // The four lower walls with their line loads; the upper walls only in halftone, unlabelled.
     expect(texts.filter((t) => /^s611-w1-\w+: D \S+ [pk]lf/.test(t))).toHaveLength(4);
     expect(texts.some((t) => t.startsWith("s611-w2-"))).toBe(false);

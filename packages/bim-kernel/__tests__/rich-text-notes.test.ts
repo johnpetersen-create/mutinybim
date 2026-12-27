@@ -24,6 +24,8 @@ import {
   listMarkers,
   noteContentFingerprint,
   noteText,
+  measuredRuns,
+  resolveNote,
   planCommit,
   sceneToSvg,
   textWidth,
@@ -81,6 +83,18 @@ const GENERAL_NOTES = [
 ];
 
 describe("text note commands", () => {
+  test("measured runs change units without converting literal text or overwriting manual edits", () => {
+    const runs = measuredRuns`PC-6: ${{ sizeMm: 508 }} opening, ${1828.8} span.`;
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 130, paragraphs: [{ runs }] });
+    const item = note(m, "n-1");
+    const read = (units: "metric" | "imperial") => noteText(resolveNote(item, units)?.note.paragraphs ?? []).replace(/\u00a0/g, " ");
+    expect(read("metric")).toBe("PC-6: 508 mm opening, 1 829 mm span.");
+    expect(read("imperial")).toBe('PC-6: 20" opening, 6\'-0" span.');
+    const edited = commit(m, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprint(item), paragraphs: [{ runs: runs.map((r, i) => i === 1 ? { ...r, text: "verify" } : r) }] });
+    const paragraphs = resolveNote(note(edited, "n-1"), "metric")?.note.paragraphs ?? [];
+    expect(noteText(paragraphs).replace(/\u00a0/g, " ")).toBe("PC-6: verify opening, 1 829 mm span.");
+  });
+
   test("create stores structured paragraphs (no HTML), normalized, on the sheet in paper mm", () => {
     let m = withSheet();
     m = commit(m, { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 80, paragraphs: [{ runs: [{ text: "SEAL " }, { text: "ALL", bold: false }, { text: " JOINTS", bold: true }] }] });
@@ -92,6 +106,14 @@ describe("text note commands", () => {
     // Same-style runs merge; false flags drop.
     expect(n.note?.paragraphs).toEqual([{ runs: [{ text: "SEAL ALL" }, { text: " JOINTS", bold: true }] }]);
     expect(canonicalJson(n)).not.toMatch(/<\w+>/);
+  });
+
+  test("Central European letters are printable text, each with its own width", () => {
+    const text = "PŘÍČKA č. 3, ŁAZIENKA, FŐBEJÁRAT";
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-ce", ownerId: "s-m101", at: { x: 60, y: 80 }, width: 90, paragraphs: [p(text)] });
+    expect(noteText(note(m, "n-ce").note?.paragraphs ?? [])).toBe(text);
+    expect(textWidth("regular", "ř", 10)).toBeCloseTo(textWidth("regular", "r", 10), 6);
+    expect(textWidth("bold", "Ł", 10)).toBeGreaterThan(0);
   });
 
   test("a detail view note is model space; other owners and empty or unprintable text are refused", () => {

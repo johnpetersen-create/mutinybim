@@ -194,7 +194,7 @@ export function FormScheduleViewer({
   const viewport = useMemo(() => viewPlacement(documentIndex(model), view.id), [model, view.id])
   const sheet = useMemo(() => (viewport ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined), [model, viewport])
   const readOnlyHint = formScheduleRow(form.kind)?.readOnlyHint
-  const canOpenFormEditor = Boolean(!readOnlyHint && form.kind && form.elementId && onOpenFormEditor)
+  const formElementId = !readOnlyHint && form.kind ? form.elementId : null
 
   const rowEditors = readOnlyHint ? null : formEditors?.rows(model, form.kind)
   const rowTemplates = form.template.body.layout === 'rows' ? form.template.body.columns : null
@@ -204,7 +204,8 @@ export function FormScheduleViewer({
     const q = query.trim().toLowerCase()
     const out: number[] = []
     for (let i = 0; i < evaluated.grid.rows.length; i++) {
-      const row = evaluated.grid.rows[i]!
+      const row = evaluated.grid.rows[i]
+      if (!row) continue
       if (!q || row.some((c) => c.toLowerCase().includes(q))) out.push(i)
     }
     return out
@@ -257,8 +258,8 @@ export function FormScheduleViewer({
               Edit template…
             </Button>
           )}
-          {canOpenFormEditor && (
-            <Button size="sm" variant="default" onClick={() => onOpenFormEditor!(form.kind, form.elementId!)} data-testid="model-schedule-open-form">
+          {formElementId && onOpenFormEditor && (
+            <Button size="sm" variant="default" onClick={() => onOpenFormEditor(form.kind, formElementId)} data-testid="model-schedule-open-form">
               <SlidersHorizontal data-icon="inline-start" />
               Edit circuits / form
             </Button>
@@ -347,7 +348,8 @@ export function FormScheduleViewer({
                   </TableRow>
                 ) : (
                   visibleRowIndices.map((rowIdx) => {
-                    const cells = evaluated.grid.rows[rowIdx]!
+                    const cells = evaluated.grid.rows[rowIdx]
+                    if (!cells) return null
                     const rowIds = evaluated.grid.rowIds[rowIdx] ?? []
                     const rowEditor = rowEditors?.forRow(rowIdx)
                     const isSelected = selectedRow === rowIdx

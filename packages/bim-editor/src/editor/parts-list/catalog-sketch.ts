@@ -95,8 +95,10 @@ export function catalogSketchCopy(def: PartTypeDefinition): PartTypeDefinition |
     const converted = resolveGeometry(copy.data)
     for (const [i, solid] of source.entries()) {
       const a = localBounds([solid])
-      const b = localBounds([converted[i]!])
-      if ([...a.min, ...a.max].some((x, k) => Math.abs(x - [...b.min, ...b.max][k]!) > 0.001)) {
+      const copied = converted[i]
+      if (!copied) return 'Shape ' + (i + 1) + ' was lost when converted. Keep editing this copy here.'
+      const b = localBounds([copied])
+      if (([0, 1, 2] as const).some(k => Math.abs(a.min[k] - b.min[k]) > 0.001 || Math.abs(a.max[k] - b.max[k]) > 0.001)) {
         return 'Shape ' + (i + 1) + ' changed size when converted. Keep editing this copy here.'
       }
     }

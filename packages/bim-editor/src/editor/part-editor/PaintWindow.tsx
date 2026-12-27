@@ -20,7 +20,7 @@ import {
 } from '@permitzip/bim-kernel'
 import { bareLook, drawPainting, drawWithPictures } from '@permitzip/bim-viewer-3d/paint'
 import { Brush, Eraser, PaintBucket, Redo2, Trash2, Type, Undo2 } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { initPartGeometry } from '../../contracts/bim/part-geometry'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
@@ -340,6 +340,12 @@ export function PaintWindow({ partId, finish: first, model, now, save, readPictu
   }
 
   // ---- saving ----
+  // Leaving a slow save closes this window. Its answer must never close a later drawing.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useLayoutEffect(() => () => {
+    if (pending.current !== null) clearTimeout(pending.current)
+    pending.current = null
+  }, [])
   const store = async () => {
     const elements = now()?.elements
     if (!elements) return setProblem("The model isn't open any more. Your drawing is still here.")
@@ -350,8 +356,11 @@ export function PaintWindow({ partId, finish: first, model, now, save, readPictu
     setProblem(null)
     setSaving(true)
     const late = setTimeout(() => setSlow(true), 8000)
+    pending.current = late
     const refused = await save(made.command, `Draw on ${mark || (definition?.typeName ?? 'part')}`).catch((err: unknown) => (err instanceof Error ? err.message : String(err)))
+    if (pending.current !== late) return
     clearTimeout(late)
+    pending.current = null
     setSlow(false)
     setSaving(false)
     if (refused === null) onClose()
@@ -360,7 +369,7 @@ export function PaintWindow({ partId, finish: first, model, now, save, readPictu
   const leave = () => {
     // Wait to hear how the save went, unless the model is slow to say.
     if (saving && !slow) return
-    if (dirty) setLeaving(true)
+    if (dirty || saving) setLeaving(true)
     else onClose()
   }
   const hotkeys = (e: KeyboardEvent) => {
@@ -413,7 +422,17 @@ export function PaintWindow({ partId, finish: first, model, now, save, readPictu
               <Field className="gap-1.5">
                 <FieldLabel id={`${ids}-finish`}>Draw on</FieldLabel>
                 <ToggleGroup type="single" size="sm" variant="outline" className="flex-wrap justify-start" aria-labelledby={`${ids}-finish`} disabled={dirty || saving} value={String(finishes.indexOf(finish))}
-                  onValueChange={(v) => { const to = finishes[Number(v)]; if (v !== '' && to !== undefined) { setFinish(to); setPicked(null) } }}>
+                  onValueChange={(v) => {
+                    const to = finishes[Number(v)]
+                    if (v === '' || to === undefined || to === finish) return
+                    setFinish(to)
+                    setPicked(null)
+                    // A redo can clear the entire painting. It belongs to the previous finish.
+                    setUndone([])
+                    setSpot(null)
+                    setSaid('')
+                    setProblem(null)
+                  }}>
                   {finishes.map((f, i) => <ToggleGroupItem key={f ?? ''} value={String(i)}>{finishLabel(f, partFinish(model.elements, definition, f)?.name)}</ToggleGroupItem>)}
                 </ToggleGroup>
                 {dirty ? <FieldDescription>Save or undo this drawing to draw on another.</FieldDescription> : null}
@@ -490,12 +509,14 @@ export function PaintWindow({ partId, finish: first, model, now, save, readPictu
       <AlertDialog open={leaving} onOpenChange={setLeaving}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Throw this drawing away?</AlertDialogTitle>
-            <AlertDialogDescription>It hasn&rsquo;t been saved, so it can&rsquo;t be brought back.</AlertDialogDescription>
+            <AlertDialogTitle>{saving ? 'Close while saving?' : 'Throw this drawing away?'}</AlertDialogTitle>
+            <AlertDialogDescription>{saving
+              ? 'The model may still save this drawing after you close. If the save fails, you will lose the drawing.'
+              : 'It hasn’t been saved, so it can’t be brought back.'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep drawing</AlertDialogCancel>
-            <AlertDialogAction onClick={onClose}>Throw away</AlertDialogAction>
+            <AlertDialogCancel>{saving ? 'Keep waiting' : 'Keep drawing'}</AlertDialogCancel>
+            <AlertDialogAction onClick={onClose}>{saving ? 'Close anyway' : 'Throw away'}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

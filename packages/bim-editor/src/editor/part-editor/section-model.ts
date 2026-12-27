@@ -44,8 +44,8 @@ const straight: Segment = { turn: 'straight', length: 300, angle: 90 }
 // Offer unassigned, single-loop sketches without silently flattening holes.
 export function outlineEdges(s: Sketch) {
   const edges = s.entities.filter(e => e.kind !== 'line' || !e.construction)
-  if (edges.length === 1) {
-    const e = edges[0]!
+  const [e] = edges
+  if (e && edges.length === 1) {
     return e.kind === 'circle' || e.kind === 'rectangle' || (e.kind === 'polyline' && e.closed) ? [e.id] : []
   }
   const unmatched = new Set<string>()
@@ -75,7 +75,11 @@ function readSection(def: PartTypeDefinition, id: string): Section {
 }
 
 function readPath(s: Sketch): Segment[] {
-  const point = (id: string) => s.points.find(p => p.id === id)!
+  const point = (id: string) => {
+    const found = s.points.find(p => p.id === id)
+    if (!found) throw new Error(`The path ${s.name} is missing point ${id}.`)
+    return found
+  }
   const round = (n: number) => +n.toFixed(8)
   return s.entities.map((e, i) => {
     const a = point('p' + i), b = point('p' + (i + 1))
@@ -96,7 +100,7 @@ export function sectionDraft(def: PartTypeDefinition, tool: SectionTool, index?:
     path.entities.every((e, i) => e.id === 'leg' + i && path.points.some(p => p.id === 'p' + (i + 1))) &&
     path.points.some(p => p.id === 'p0')
   return {
-    name: f?.name ?? tool[0]!.toUpperCase() + tool.slice(1),
+    name: f?.name ?? tool.charAt(0).toUpperCase() + tool.slice(1),
     operation: f?.operation ?? 'join', material: f?.material ?? '',
     axis: profilePlane(def, ids[0] ?? '')?.axis ?? (tool === 'loft' ? 'z' : 'x'),
     path: own ? '' : path?.id ?? '', segments: own ? readPath(path) : [{ ...straight }],
@@ -193,17 +197,17 @@ export function applySections(def: PartTypeDefinition, d: SectionDraft, index?: 
   const base = { id: old?.id ?? next('body'), name, operation: d.operation, material: d.material || undefined, ...(d.operation !== 'join' && { support: undefined }) }
   let body: Body
   if (ids.length === 1) {
-    const profile = ids[0]!
+    const [profile] = ids, [shape] = d.sections, [station] = stations
+    if (profile === undefined || !shape || station === undefined) throw new Error('Choose a section to sweep.')
     let path
     if (old?.kind === 'sweep' && d.path === old.path.sketch) path = old.path
     else {
       let sketch = sketches.find(s => s.id === d.path)
       if (!sketch) {
         const axis = profilePlane(def, profile)?.axis ?? routeAxis
-        const shape = d.sections[0]!
         if (!shape.shape.includes(':') && d.segments.some(s => s.turn !== 'straight' && s.length <= num(shape.width) / 2))
           throw new Error('Increase the bend radius beyond half the section width.')
-        sketch = sweepSketch(next('sectionRoute'), label(' path'), d.segments, axis, stations[0]!)
+        sketch = sweepSketch(next('sectionRoute'), label(' path'), d.segments, axis, station)
         sketches.push(sketch)
       }
       path = { sketch: sketch.id, edges: sketch.entities.filter(e => e.kind === 'arc' || (e.kind === 'line' && !e.construction)).map(e => e.id) }

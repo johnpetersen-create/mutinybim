@@ -54,6 +54,8 @@ export interface GlbPbrMaterial {
   readonly emissiveFactor?: readonly [number, number, number];
   readonly doubleSided?: boolean;
   readonly alphaMode?: "OPAQUE" | "BLEND";
+  /** The material it wears in a Realistic view, by id. */
+  readonly finish?: string;
 }
 
 export interface GlbMeshBucket {
@@ -155,6 +157,7 @@ interface GltfMaterialJson {
   readonly emissiveFactor?: readonly [number, number, number];
   readonly doubleSided?: boolean;
   readonly alphaMode?: "OPAQUE" | "BLEND";
+  readonly extras?: { readonly finish: string };
 }
 
 /**
@@ -310,6 +313,7 @@ export function buildMultiMaterialGlb(assetName: string, buckets: readonly GlbMe
     const matIdx = materials.length;
     materials.push({
       name: mat.name,
+      ...(mat.finish ? { extras: { finish: mat.finish } } : {}),
       pbrMetallicRoughness: {
         baseColorFactor: [
           clamp01(mat.baseColorFactor[0]),
@@ -1100,6 +1104,7 @@ export class ProceduralMeshBuilder {
 
 const MAT_OAK_NATURAL: GlbPbrMaterial = {
   name: "oak_natural",
+  finish: "architecture.wood_oak",
   baseColorFactor: hexToLinearRgba("#c5a176"),
   metallicFactor: 0,
   roughnessFactor: 0.46,
@@ -1107,6 +1112,7 @@ const MAT_OAK_NATURAL: GlbPbrMaterial = {
 
 const MAT_WALNUT_AMERICAN: GlbPbrMaterial = {
   name: "walnut_american",
+  finish: "architecture.walnut_wood",
   baseColorFactor: hexToLinearRgba("#5c402c"),
   metallicFactor: 0,
   roughnessFactor: 0.44,
@@ -1150,6 +1156,7 @@ const MAT_GROMMET_STATUS: GlbPbrMaterial = {
 
 const MAT_BOUCLE_IVORY: GlbPbrMaterial = {
   name: "fabric_boucle_ivory",
+  finish: "architecture.fabric_boucle",
   baseColorFactor: hexToLinearRgba("#dfd7c9"),
   metallicFactor: 0,
   roughnessFactor: 0.92,
@@ -1157,6 +1164,7 @@ const MAT_BOUCLE_IVORY: GlbPbrMaterial = {
 
 const MAT_LEATHER_COGNAC: GlbPbrMaterial = {
   name: "leather_cognac_saddle",
+  finish: "architecture.leather_cognac",
   baseColorFactor: hexToLinearRgba("#8b522e"),
   metallicFactor: 0.02,
   roughnessFactor: 0.5,

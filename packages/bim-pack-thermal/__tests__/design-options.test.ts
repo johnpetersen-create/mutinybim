@@ -154,6 +154,41 @@ describe("design options on the Showcase", () => {
     expect(result.rankedBy.cost).toEqual(["baseline", "rated"]);
   });
 
+  it("keeps a partial year visible without ranking it or treating missing months as savings", () => {
+    const baseline = parseAnnualEnergyResults({ totalSiteKwh: 1200 }, 100);
+    const january = parseAnnualEnergyResults({ meterCsv: "Date/Time,Electricity:Facility [kWh](Monthly)\nJanuary,100" }, 100);
+    const zero = parseAnnualEnergyResults({ monthlyKwh: Array(12).fill(0) }, 100);
+    const result = compareScenarios(showcase, [heatPump, tripleGlazing], {
+      annualReportsByScenarioId: { baseline, "heat-pump-b": january, "triple-glazing": zero },
+      scenarioCapexUsd: { "heat-pump-b": 308, "triple-glazing": 336 },
+    });
+    const [partial, complete] = result.scenarios;
+    // Pricing only January against a full year invents $154 in savings and a two-year payback.
+    expect(partial).toMatchObject({
+      annualEnergy: { totalSiteKwh: 100, source: "energyplus_csv", incompleteYear: true },
+      incrementalCapexUsd: 308, annualSiteKwhDelta: null, siteEuiDeltaKbtuPerFt2Yr: null,
+      annualEnergyCostSavingsUsd: null, simplePaybackYears: null,
+    });
+    expect(result.warnings).toContainEqual(expect.stringMatching(/heat-pump-b.*complete year/i));
+    expect(result.rankedByEui).toEqual(["triple-glazing", "baseline"]);
+    expect(result.rankedByAnnualCost).toEqual(result.rankedByEui);
+    expect(complete).toMatchObject({ annualSiteKwhDelta: -1200, annualEnergyCostSavingsUsd: 168, simplePaybackYears: 2 });
+  });
+
+  it("ranks a full year independently when the baseline covers only January", () => {
+    const baseline = parseAnnualEnergyResults({ monthlyKwh: [100] }, 100);
+    const complete = parseAnnualEnergyResults({ totalSiteKwh: 1200, monthlyKwh: [100] }, 100);
+    const result = compareScenarios(showcase, [heatPump], {
+      annualReportsByScenarioId: new Map([["baseline", baseline], ["heat-pump-b", complete]]),
+    });
+    expect(result.rankedByEui).toEqual(["heat-pump-b"]);
+    expect(result.rankedByAnnualCost).toEqual(result.rankedByEui);
+    expect(result.warnings).toContainEqual(expect.stringMatching(/baseline.*complete year/i));
+    expect(result.scenarios[0]).toMatchObject({
+      annualSiteKwhDelta: null, siteEuiDeltaKbtuPerFt2Yr: null, annualEnergyCostSavingsUsd: null, simplePaybackYears: null,
+    });
+  });
+
   it("identifies the option with incomplete meter data and keeps a single month out of annual rankings", () => {
     const january = parseAnnualEnergyResults({ meterCsv: "Date/Time,Electricity:Facility [kWh](Monthly)\nJanuary,100" }, 100);
     expect(january.totalSiteKwh).toBe(100);

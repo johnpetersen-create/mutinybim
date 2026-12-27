@@ -22,6 +22,9 @@ import { TooltipHint } from '../../ui/tooltip'
 import { cn } from '../../ui/cn'
 import { LoadingLine } from '../LoadingLine'
 import { CLOSES_AT_ONCE } from '../menu-close'
+import { useFocusedRibbon, type RibbonFocus } from '../layout/use-focused-ribbon'
+import { MoreTabs } from './MoreTabs'
+import { Appearance } from './Appearance'
 import { isTradeTab } from './trade-tab'
 import { moreToolsLabel, splitGroup, tooltipFor, type RibbonCommand, type RibbonGroup, type RibbonTab } from './types'
 
@@ -78,6 +81,7 @@ export function Ribbon({
   trailingSlotId,
   showBrand,
   testId = 'ribbon',
+  focus = null,
 }: {
   readonly tabs: readonly RibbonTab[]
   readonly value: string
@@ -94,13 +98,17 @@ export function Ribbon({
    */
   readonly trailingSlotId?: string
   readonly testId?: string
+  /** What the Focused layout needs from the model; none shows every tab. */
+  readonly focus?: RibbonFocus | null
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const active = tabs.find((t) => t.id === value) ?? tabs[0]
+  // Focused layout: the tabs the model uses; the rest under More tabs. Tool search keeps every tab.
+  const focused = useFocusedRibbon(tabs, value, focus, onValueChange)
   // Keep the chosen discipline pinned when switching back to core tools.
   // Trade sections come from the add-ons, never a hardcoded list of trades.
-  const disciplines = tabs.filter(isTradeTab)
+  const disciplines = focused.shown.filter(isTradeTab)
   const [lastDiscipline, setLastDiscipline] = useState<string>()
   const selectedDiscipline = active && isTradeTab(active) ? active.id : undefined
   useEffect(() => {
@@ -150,7 +158,7 @@ export function Ribbon({
         <Tabs value={active?.id} onValueChange={onValueChange} className={cn('min-w-0 flex-1', collapsed && 'max-w-[38%]')}>
           <ScrollStrip label="tool tabs" data-testid="ribbon-tabs">
             <TabsList aria-label="Tool tabs" className="h-10 justify-start gap-0.5 bg-transparent p-1">
-              {tabs.filter(tab => disciplines.length < 2 || !isTradeTab(tab) || tab.id === pinned).map((tab) => (
+              {focused.shown.filter(tab => disciplines.length < 2 || !isTradeTab(tab) || tab.id === pinned).map((tab) => (
                 <TabsTrigger
                   key={tab.id}
                   ref={tab.id === active?.id ? activeTab : undefined}
@@ -162,17 +170,17 @@ export function Ribbon({
                 </TabsTrigger>
               ))}
             </TabsList>
-            {disciplines.length > 1 && (
+            {(disciplines.length > 1 || focused.more.length > 0) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className={cn(TOOL, 'ml-2 text-(--mutiny-muted)')} aria-label="Disciplines">
+                  <Button variant="ghost" size="sm" className={cn(TOOL, 'ml-2 text-(--mutiny-muted)')} aria-label="Disciplines" data-testid="ribbon-disciplines">
                     <Layers />
                     {!collapsed && 'Disciplines'}
                     <ChevronDown className="size-3.5" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className={MENU}>
-                  {disciplines.map(tab => {
+                  {disciplines.length > 1 && disciplines.map(tab => {
                     const Icon = tab.groups.find(g => g.section === 'create')?.commands[0]?.icon ?? Layers
                     return (
                       <DropdownMenuItem key={tab.id} className="gap-2.5 rounded-md px-2.5 py-2 text-[13px]" onSelect={() => onValueChange(tab.id)}>
@@ -182,6 +190,7 @@ export function Ribbon({
                       </DropdownMenuItem>
                     )
                   })}
+                  <MoreTabs tabs={focused.more} separated={disciplines.length > 1} onOpen={focused.open} itemClassName="gap-2.5 rounded-md px-2.5 py-2 text-[13px]" />
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -198,7 +207,9 @@ export function Ribbon({
               ))}
             </div>
           )}
-          <CommandSearch compact={collapsed} tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={onValueChange} />
+          <CommandSearch compact={collapsed} tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={focused.open} />
+          {/* The Layout choice (Full or Focused) where the ribbon can follow it; Studio windows have it in their own dock. */}
+          {focus && <Appearance />}
           <TooltipHint text={collapsed ? 'Show tool names and groups' : 'Fold the tools into one row'}>
             <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={collapsed ? 'Expand the ribbon' : 'Collapse the ribbon to one row'} aria-pressed={collapsed} onClick={() => setCollapsed((c) => !c)} data-testid="ribbon-collapse">
               {collapsed ? <ChevronDown /> : <ChevronUp />}

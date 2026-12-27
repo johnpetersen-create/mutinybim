@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  designHeader, floorDesignRecordId, roofDesignRecordId, GEOMETRY_KEYS, headerGeometryOf, isRefused, ndsBasisOf, ndsCodeOfRecord, ndsRuleFor, WOOD_HEADER_DESIGN_CALC_ID, openingOverrideValues, readFramingSettings, saveWoodDesignCommand, studGeometryOf,
+  designHeader, floorDesignRecordId, isGravityTransfer, pathDesignRecordId, roofDesignRecordId, GEOMETRY_KEYS, headerGeometryOf, isRefused, ndsBasisOf, ndsCodeOfRecord, ndsRuleFor, WOOD_HEADER_DESIGN_CALC_ID, openingOverrideValues, readFramingSettings, saveWoodDesignCommand, studGeometryOf,
   runWoodBearing, runWoodConnection, woodDesignRecordId, woodDesignRecords, woodDesignState, woodStud, type HeaderDesignResult, type OpeningOverride, type WoodStudResult,
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { elementsOf, framingElement, unitsOf } from "./kit-wall-framing";
 import { floorFramingElement, type FloorMemberDesignInfo } from "./kit-floor-framing";
+import type { PathMemberDesignInfo } from "./kit-wood-member";
 import { roofFramingElement, type RoofMemberDesignInfo } from "./kit-roof-framing";
 
 /**
  * structural.designWallHeader / designWallStud / saveWoodDesign / applyHeaderDesign / woodDesigns:
- * wood design for wall framing (2018 NDS ASD).
+ * wood design for wall framing (NDS ASD).
  *
  * The geometry comes from the framing (a header's clear span, its bearing on the jacks, the room
  * under the top plates and the wall depth; a stud's size and length), and everything else is the
  * engineer's: loads, load duration factor, own weight, bracing, deflection limits, ply counts and
  * the design values with their source. Nothing is assumed, and a design with a missing input
  * selects nothing. The NDS edition is the project's confirmed NDS Code of Record, with its source;
- * with none, a draft, or an edition the designs do not implement (anything but 2018), the design is
+ * with none, a draft, or an edition the designs do not implement (anything but 2018 and 2024), the design is
  * incomplete and says why. Designing changes nothing in the model; saving stores the design as its own
  * record (the command runs the calc again and keeps what it finds); applying a selected header size
  * to the framing is a separate, explicit call.
@@ -84,7 +85,7 @@ export interface WoodDesignRecordInfo {
   readonly id: string;
   readonly framing: string;
   readonly opening: string | null;
-  readonly member: "header" | "stud" | "floor_member" | "roof_member";
+  readonly member: "header" | "stud" | "floor_member" | "roof_member" | "path_member";
   /** A floor or roof member design: the member's key. */
   readonly memberKey?: string;
   readonly status: string;
@@ -183,7 +184,7 @@ export const woodDesign = {
   /**
    * The project's NDS Code of Record, as structural.designWallHeader and designWallStud read it: the one confirmed
    * `code_of_record.structural.nds` record, its edition and its source. `designed` says whether the wood designs run
-   * for that edition (2018 only); `reason` says why not. A missing, draft or doubled record is `ok: false`. Reads only.
+   * for that edition (2018 or 2024); `reason` says why not. A missing, draft or doubled record is `ok: false`. Reads only.
    */
   ndsCodeOfRecord(ctx: ScriptContext): NdsCodeOfRecordInfo {
     const code = ndsCodeOfRecord(elementsOf(ctx));
@@ -228,7 +229,7 @@ export const woodDesign = {
   },
 
   /**
-   * Check one dowel-type wood connection with struct.wood_connection (2018 NDS Chapters 11 and 12, ASD): nails, wood
+   * Check one dowel-type wood connection with struct.wood_connection (NDS Chapters 11 and 12, ASD): nails, wood
    * screws, lag screws or bolts in single or double shear, in the face, end grain or toe-nailed, with withdrawal. Give the
    * fastener, both members, the layout, the load, CD and the moisture service, each with its source. A spacing or distance
    * under the NDS's least is refused. The member itself (its net section, splitting) is not checked. Changes nothing.
@@ -238,7 +239,7 @@ export const woodDesign = {
   },
 
   /**
-   * Check one wood bearing surface with struct.wood_bearing (2018 NDS 3.10, ASD): across the grain with the bearing area
+   * Check one wood bearing surface with struct.wood_bearing (NDS 3.10, ASD): across the grain with the bearing area
    * factor, on end grain, or at an angle between. Give the load, the net area, the length along the grain and the design
    * values with their source. Run it for each member at the joint. Changes nothing.
    */
@@ -251,10 +252,15 @@ export const woodDesign = {
    * finds; it refuses an incomplete design and one whose geometry no longer matches the framing. Saving again replaces
    * the record. It never changes the framing. Returns the record id.
    */
-  saveWoodDesign(ctx: ScriptContext, design: WallHeaderDesignInfo | WallStudDesignInfo | FloorMemberDesignInfo | RoofMemberDesignInfo, opts: { readonly revision: string; readonly savedAt?: string }): string {
+  saveWoodDesign(ctx: ScriptContext, design: WallHeaderDesignInfo | WallStudDesignInfo | FloorMemberDesignInfo | RoofMemberDesignInfo | PathMemberDesignInfo, opts: { readonly revision: string; readonly savedAt?: string }): string {
     const call = "structural.saveWoodDesign";
-    if (design.status === "incomplete") fail(call, `the design is incomplete, so it is not saved: ${design.missing.slice(0, 3).join("; ")}.`);
+    // A path design that ran with something left open is saved as incomplete; one that never ran isn't saved.
+    if (design.status === "refused" || (design.status === "incomplete" && !("path" in design && design.maxUtilisation !== null))) fail(call, `the design is incomplete, so it is not saved: ${design.missing.slice(0, 3).join("; ")}.`);
     if (typeof opts?.revision !== "string" || !opts.revision.trim()) fail(call, "give the design a revision label, for example { revision: \"A\" }.");
+    if ("path" in design) {
+      ctx.edit(saveWoodDesignCommand({ framingId: design.framing, openingId: null, memberKey: design.memberKey, path: true, input: design.input, savedAt: opts.savedAt ?? "not stated", revision: opts.revision.trim() }));
+      return pathDesignRecordId(design.framing, design.memberKey);
+    }
     if ("memberKey" in design) {
       const roof = "roof" in design && design.roof === true;
       ctx.edit(saveWoodDesignCommand({ framingId: design.framing, openingId: null, memberKey: design.memberKey, roof, input: design.input, savedAt: opts.savedAt ?? "not stated", revision: opts.revision.trim() }));
@@ -296,7 +302,8 @@ export const woodDesign = {
   /** The saved wood designs, for one framing set (its id or its wall's) or all of them, each with whether it is stale and, for a header, applied. */
   woodDesigns(ctx: ScriptContext, framingRef?: string): readonly WoodDesignRecordInfo[] {
     const elements = elementsOf(ctx);
-    const framingId = framingRef === undefined ? undefined : (() => {
+    const direct = framingRef === undefined ? undefined : elements[framingRef];
+    const framingId = framingRef === undefined ? undefined : direct && isGravityTransfer(direct) ? direct.id : (() => {
       try {
         return framingElement(ctx, "structural.woodDesigns", framingRef).id;
       } catch {

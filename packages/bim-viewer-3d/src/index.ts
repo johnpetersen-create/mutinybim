@@ -25,6 +25,7 @@ export * from "./scene-lighting";
 export * from "./vector-underlays";
 export * from "./device-profile";
 export * from "./pbr-textures";
+export * from "./material-pictures";
 export * from "./visual-assets";
 export * from "./ies-cookie";
 export * from "./render-backend";

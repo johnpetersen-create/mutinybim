@@ -8,7 +8,7 @@
  * types and any drift shows up as a compile error here, not in the grid.
  */
 
-import type { Kind, LengthLabel, Measure, Precision, UnitCode } from "@permitzip/bim-units";
+import type { Kind, Measure, Precision, UnitCode } from "@permitzip/bim-units";
 
 export type RowKey = string;
 export type ColumnId = string;
@@ -40,20 +40,8 @@ export type ScheduleColumnDef =
   | (ColumnDefBase & { readonly kind: "aggregate"; readonly fn: AggregateFn; readonly relationship: string; readonly path?: string })
   | (ColumnDefBase & { readonly kind: "expand"; readonly relationship: string; readonly columns: readonly string[]; readonly paper: ExpandPaper });
 
-export type ScheduleSource =
-  | { readonly kind: "classes"; readonly classes: readonly string[]; readonly includeSubclasses: boolean }
-  | { readonly kind: "related"; readonly from: ElementId; readonly relationship: string; readonly depth?: number }
-  | { readonly kind: "catalog"; readonly catalog: string }
-  | {
-      readonly kind: "static";
-      readonly columns: readonly {
-        readonly key: string;
-        readonly label: string;
-        readonly align?: "left" | "center" | "right";
-        readonly widthMm?: number;
-      }[];
-      readonly rows: readonly Readonly<Record<string, string | number | boolean | LengthLabel | null>>[];
-    };
+/** Use the kernel's wire shape, including measured static cells and class scopes. */
+export type ScheduleSource = import("@permitzip/bim-kernel").ScheduleSource;
 
 export interface ScheduleValueFilter {
   readonly path: string;

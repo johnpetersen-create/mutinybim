@@ -28,6 +28,12 @@ import type { ToolResult } from "../host";
  * a call waits, render progress goes to the client as MCP progress
  * notifications when it sent a progressToken.
  *
+ * The automated checks of a branch that brings a whole building take minutes
+ * too (`branches.proposeMerge`, a pull request read by id). A run may answer
+ * pending while it waits for them (`duringBranchChecks`). What it then ended
+ * with is read back only while the branch or review is still current.
+ * An apply is a historical receipt: later edits must never restart a save.
+ *
  * A run's answer is read only by the calls waiting on it. When every one of
  * them has left and none came back within `ABANDONED_AFTER_MS`, the run is
  * told to stop (`abandonedRunSignal`), unless it already answered pending.
@@ -39,12 +45,14 @@ export const APPLY_ANSWER_MS = 40_000;
 /** Applies one tool server tracks at once (a running one may be waiting up to the host's approval window). */
 export const MAX_RUNNING_APPLIES = 256;
 const MAX_ENDED = 256;
+/** A poll waits at least this long to learn whether a run's ending still holds. Every poll asks again, so one that never waited for the answer would never show the ending. */
+const HOLDS_MS = 5_000;
 /** How long a run goes on with nobody waiting: a client that gave up often sends the same call again, and joins it. */
 export const ABANDONED_AFTER_MS = 30_000;
 /** How long an ended apply that answered pending can still be read. */
 const ENDED_KEEP_MS = 24 * 60 * 60_000;
 
-export type ApplyPhase = "checking" | "approval" | "saving" | "rendering";
+export type ApplyPhase = "checking" | "branch_checks" | "approval" | "saving" | "rendering";
 
 /** How far a long call is: `done` 0 to 1, and what it is doing, in words. */
 export interface LongCallProgress {
@@ -96,6 +104,8 @@ interface Running {
   waiting: number;
   alone: ReturnType<typeof setTimeout> | undefined;
   readonly abandoned: AbortController;
+  /** Whether what this run found still holds, asked as the call that wants to read it (`pinRunFreshness`). */
+  holds: ((extra: unknown) => Promise<boolean>) | undefined;
 }
 
 const current = new AsyncLocalStorage<Running>();
@@ -125,6 +135,35 @@ export function pinApplyLines(lines: readonly string[]): void {
 export function setApplyPhase(phase: ApplyPhase): void {
   const running = current.getStore();
   if (running) running.phase = phase;
+}
+
+/**
+ * Inside a ledger call: waits for a branch's automated checks. A run may
+ * answer pending from here on. The checks go on and run once, whoever waits.
+ */
+export async function duringBranchChecks<T>(work: () => Promise<T>): Promise<T> {
+  const running = current.getStore();
+  if (!running) return work();
+  const before = running.phase;
+  running.phase = "branch_checks";
+  running.markPendable();
+  try {
+    return await work();
+  } finally {
+    running.phase = before;
+  }
+}
+
+/** Inside a run: an ending nobody read yet is shown only while `holds` says so. Otherwise the same call runs again. */
+export function pinRunFreshness(check: (extra: unknown) => Promise<boolean>, kind: "branch_checks" | "revision" = "branch_checks"): void {
+  const running = current.getStore();
+  if (!running) return;
+  // Only checks that can launch more work may answer pending. A revision read is
+  // repeated on every poll, so marking it pending can make a finished run
+  // permanently unreadable when the read takes longer than the polling budget.
+  const holds = kind === "revision" ? check : (reader: unknown) => duringBranchChecks(() => check(reader));
+  const prior = running.holds;
+  running.holds = prior ? async reader => await prior(reader) && await holds(reader) : holds;
 }
 
 /**
@@ -250,15 +289,18 @@ function onlyARetry(result: ToolResult, call: ApplyCall): boolean {
 }
 
 const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script, unless it answers stale_preview: then the model changed while it waited and only a new preview can be approved. After a sign-in change or long delay, check the model before retrying.";
+const READ_CHECKS_AGAIN = "Call bim_run_script again with exactly the same arguments in a minute to read this run's answer. The checks go on on the server and run once: while they run the answer is pending again; once they end you get the run's whole answer. If the branch was saved meanwhile, the same call checks its new revision. Don't change the script or preview something else to hurry them.";
 const READ_RUN_AGAIN = "Call bim_run_script again with exactly the same arguments to read this run's answer. The render or print goes on on the server and runs once: while it runs the answer is pending again; once it ends you get the run's whole answer with its exported_files, once. Changing the script, values or model starts a new render.";
 
 interface ToolWords {
   readonly idField: "apply_id" | "run_id";
   readonly idPrefix: string;
   readonly next: string;
+  /** Instead of `next`, while it waits for a branch's checks. */
+  readonly nextChecks?: string;
   readonly tooMany: string;
   readonly failed: (message: string) => string;
-  /** A run answers pending only once it renders; an apply whenever it is late. */
+  /** A run answers pending only once it renders or waits for a branch's checks; an apply whenever it is late. */
   readonly pendingAtOnce: boolean;
 }
 
@@ -275,6 +317,7 @@ const TOOL_WORDS: Readonly<Record<LongCallTool, ToolWords>> = {
     idField: "run_id",
     idPrefix: "run_",
     next: READ_RUN_AGAIN,
+    nextChecks: READ_CHECKS_AGAIN,
     tooMany: "Too many runs are still running on this connection. Wait for one to end, then send this again.",
     failed: (message) => `The script couldn't be run: ${message}. Nothing changed.`,
     pendingAtOnce: false,
@@ -286,6 +329,7 @@ function waitingWords(running: Running, tool: LongCallTool): string {
     const doing = running.progress?.message ?? "Rendering on the server.";
     return tool === "bim_apply_output" ? `The change is saved; its files are being made from the saved revision. ${doing}` : doing;
   }
+  if (running.phase === "branch_checks") return "The automated checks of the branch are still running on the server. A branch that changes many sheets takes minutes. Nothing is proposed or saved yet.";
   if (running.phase === "approval") {
     const waiting = running.approval?.url ? `Waiting for the person to approve it at ${running.approval.url}.` : running.approval?.message.replace(/\.?$/, ".") ?? "Waiting for the person to approve it.";
     return `${waiting} Nothing is saved until they approve.`;
@@ -304,7 +348,7 @@ function pendingBody(running: Running, modelId: string | undefined, now: number,
     ...(running.phase === "rendering" && running.progress ? { progress_percent: Math.floor(running.progress.done * 100) } : {}),
     running_s: Math.max(0, Math.round((now - running.startedAt) / 1000)),
     message: `Not finished yet: ${waitingWords(running, tool)}`,
-    next: words.next,
+    next: (running.phase === "branch_checks" ? words.nextChecks : undefined) ?? words.next,
     ...(modelId ? { model_id: modelId } : {}),
   });
 }
@@ -344,7 +388,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
    * that gave up while the server was busy never saw a pending answer; its retry reads the save instead of running
    * again. An edit that wrote files is kept only when it answered pending, as its files have their own list.
    */
-  const ended = new Map<string, { readonly answeredPending: boolean; readonly access: ApplyAccess | undefined; readonly callerId: string; readonly result: ToolResult; readonly at: number; readonly applyId: string }>();
+  const ended = new Map<string, { readonly answeredPending: boolean; readonly access: ApplyAccess | undefined; readonly callerId: string; readonly result: ToolResult; readonly at: number; readonly applyId: string; readonly holds: Running["holds"] }>();
 
   const forget = () => {
     const cutoff = now() - ENDED_KEEP_MS;
@@ -434,8 +478,8 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     async answer(call) {
       forget();
       const before = ended.get(call.key);
-      if (before) {
-        if (before.callerId !== call.callerId) return refusedReplay("unknown");
+      if (before && before.callerId !== call.callerId) return refusedReplay("unknown");
+      if (before && !before.holds) {
         return shown(call, before.access, before.result, before.answeredPending ? before.applyId : undefined);
       }
       const joined = running.get(call.key);
@@ -456,7 +500,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
       if (words.pendingAtOnce) pendable.resolve();
       const entry: Running = {
         saveKey: call.key,
-        access: undefined,
+        access: before?.access,
         id: `${words.idPrefix}${call.key.slice(0, 24)}`,
         callerId: call.callerId,
         startedAt: now(),
@@ -472,9 +516,21 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
         waiting: 0,
         alone: undefined,
         abandoned: new AbortController(),
+        holds: undefined,
       };
       entry.done = current.run(entry, async () => {
         try {
+          // Reading a changed review can itself start a long check. Share that wait
+          // across polls and let it answer pending, just like the original run.
+          const holds = before?.holds;
+          if (before && holds) {
+            if (await Promise.resolve().then(() => holds(call.extra)).catch(() => false)) {
+              entry.holds = holds;
+              return before.result;
+            }
+            ended.delete(call.key);
+            entry.access = undefined;
+          }
           return await call.work();
         } catch (err) {
           return { content: [{ type: "text" as const, text: words.failed(err instanceof Error ? err.message : String(err)) }], isError: true };
@@ -487,7 +543,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
         if (running.get(call.key) === entry) running.delete(call.key);
         const { answeredPending } = entry;
         if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result, call) || receiptOf(result).exported_files !== undefined)) return;
-        ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id });
+        ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id, holds: tool === "bim_run_script" ? entry.holds : undefined });
         forget();
         if (!answeredPending) return;
         try {
@@ -496,7 +552,9 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
           console.error(`[mcp:${tool}] settling a call that answered pending failed`, err);
         }
       });
-      return await_(call, entry, initialWaitMs, true);
+      if (!before) return await_(call, entry, initialWaitMs, true);
+      const result = await await_(call, entry, Math.max(initialWaitMs, HOLDS_MS), true);
+      return shown(call, entry.access, result, entry.id, APPLY_ANSWER_MS - initialWaitMs);
     },
   };
 }

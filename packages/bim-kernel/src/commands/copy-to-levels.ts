@@ -508,12 +508,13 @@ function rejoiner(model: ModelState, reader: TrackedReader, source: Level, coinc
       }
     }
     for (const [to, ends] of claims) {
-      if (ends.length > 1) {
+      const [end, ...others] = ends;
+      if (!end) continue;
+      if (others.length > 0) {
         const note = `Several copied ports meet ${nameOf(working[to.elementId] as BimElement, to.port)}; choose one with linkTo`;
-        for (const end of ends) open.push({ ...end, note });
+        for (const claimant of ends) open.push({ ...claimant, note });
         continue;
       }
-      const end = ends[0]!;
       const no = tryJoin(level, end, to, true);
       if (no) open.push({ ...end, note: `${no.message}; left open` });
       else joinedTo(end, to, "coincident");

@@ -45,7 +45,8 @@
     "./typicals": "./src/organization/typicals-extras.ts",
     "./schedules": "./src/schedules/engine/index.ts",
     "./walk-keys": "./src/walk/keys.ts",
-    "./mesh-outline": "./src/reference-geometry/mesh-outline.ts"
+    "./mesh-outline": "./src/reference-geometry/mesh-outline.ts",
+    "./lookup": "./src/lookup.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

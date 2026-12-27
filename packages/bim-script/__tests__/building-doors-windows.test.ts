@@ -17,7 +17,7 @@ import {
   type Revision,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { building, defineScript, rendering, runScript, sliceModel, units } from "../src";
+import { building, defineScript, rendering, runScript, sliceModel, units, type DoorSpec } from "../src";
 
 describe("building.door, building.flipDoor, and building.window script ergonomics", () => {
   beforeAll(() => {
@@ -169,6 +169,77 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
     expect(out.kind).toBe("edits");
   });
 
+  describe("a new door takes the same leaf sizes as it does once it's drawn, whatever it inherits", () => {
+    const KEY = {
+      operation: "architecture.door_operation", pocket: "architecture.door_pocket", handing: "architecture.door_handing",
+      glazed: "architecture.glazed_leaf", rail: "architecture.door_bottom_rail_mm", stile: "architecture.door_stile_mm",
+    } as const;
+    type Case = readonly [what: string, type: Readonly<Record<string, string | number | boolean>>, own: Partial<DoorSpec>, takes: boolean];
+    const CASES: readonly Case[] = [
+      ["a pocket", { [KEY.pocket]: true }, { operation: "sliding_left" }, false],
+      ["a pocket the door turns off", { [KEY.pocket]: true }, { operation: "sliding_left", pocket: false }, true],
+      ["a pocket the door's own values turn off", { [KEY.pocket]: true }, { operation: "sliding_left", values: { [KEY.pocket]: false } }, true],
+      ["a pocket the door's own values turn on", {}, { operation: "sliding_left", values: { [KEY.pocket]: true } }, false],
+      ["a pocket and a slide", { [KEY.pocket]: true, [KEY.operation]: "SLIDING_TO_LEFT" }, {}, false],
+      ["a pocket on a glazed door that swings", { [KEY.pocket]: true, [KEY.glazed]: true }, { operation: "SINGLE_SWING_LEFT" }, true],
+      ["a slide", { [KEY.operation]: "SLIDING_TO_RIGHT" }, {}, true],
+      ["a slide the door replaces with a solid swing", { [KEY.operation]: "SLIDING_TO_RIGHT" }, { operation: "SINGLE_SWING_LEFT" }, false],
+      ["an operation in small letters", { [KEY.operation]: " sliding_to_left " }, {}, true],
+      ["an operation that doesn't swing or slide", { [KEY.operation]: "ROLLINGUP", [KEY.glazed]: true }, {}, false],
+      ["a blank operation", { [KEY.operation]: " ", [KEY.glazed]: true }, {}, true],
+      ["a blank operation and a handing", { [KEY.operation]: "", [KEY.handing]: "RH", [KEY.glazed]: true }, {}, true],
+      ["a glazed leaf", { [KEY.glazed]: true }, {}, true],
+      ["a glazed leaf the door makes solid", { [KEY.glazed]: true }, { glazedLeaf: false }, false],
+      ["nothing, in a storefront", {}, {}, true],
+      ["a solid leaf, in a storefront", { [KEY.glazed]: false }, {}, false],
+      ["double doors too narrow for the stiles", { [KEY.operation]: "DOUBLE_DOOR_SINGLE_SWING", [KEY.glazed]: true }, { width: units.mm(600) }, false],
+      ["a bottom rail that leaves no room", { [KEY.glazed]: true, [KEY.rail]: 1950 }, {}, false],
+      ["a bottom rail no door could have", { [KEY.glazed]: true, [KEY.rail]: 5000 }, {}, true],
+      ["wider stiles", { [KEY.glazed]: true, [KEY.stile]: 200 }, {}, true],
+    ];
+
+    it.each(CASES)("%s", async (what, values, own, takes) => {
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+        parameters: {},
+        run(ctx) {
+          const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+          const line = { level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(9000), y: units.mm(0) }, height: units.mm(3000) };
+          const wall = what.endsWith("in a storefront") ? building.curtainWall(ctx, { ...line, thickness: units.mm(127) }) : building.wall(ctx, { ...line, thickness: units.mm(200) });
+          ctx.edit({ type: "create_element_type", typeId: "t", name: "Door", forKinds: ["opening"], size: { widthMm: 900, heightMm: 2100 }, values });
+          const tried = (run: () => void): string | null => {
+            try {
+              run();
+              return null;
+            } catch (e) {
+              return e instanceof Error ? e.message : String(e);
+            }
+          };
+          for (const [i, option, set, read] of [
+            [0, "stile", building.setStile, building.stile],
+            [1, "bottomRail", building.setBottomRail, building.bottomRail],
+          ] as const) {
+            const spec = { wall, typeId: "t", ...own };
+            const drawn = building.door(ctx, { ...spec, along: units.mm(1000 + i * 4000) });
+            const refusedOnceDrawn = tried(() => set(ctx, drawn, units.mm(125)));
+            let id = "";
+            const refusedWhenNew = tried(() => { id = building.door(ctx, { ...spec, along: units.mm(3000 + i * 4000), [option]: units.mm(125) }); });
+            expect([option, refusedWhenNew === null]).toEqual([option, refusedOnceDrawn === null]);
+            if (option === "stile") expect([refusedWhenNew, takes]).toEqual([takes ? null : expect.any(String), takes]);
+            if (id) expect(read(ctx, id)).toBe(125);
+          }
+        },
+      });
+      const empty: ModelState = { modelId: "inherited", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+      const out = await runScript(script, {
+        slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+        values: {}, scriptHash: "sha256:inherited",
+      });
+      expect(out.kind).toBe("edits");
+    });
+  });
+
   it("sets a door's or a door type's bottom rail, and refuses in words what can't be drawn", async () => {
     const script = defineScript({
       kind: "layout",
@@ -200,6 +271,34 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
         // The type is 2100 mm high and could hold it. The low door that follows it can't.
         expect(() => building.setBottomRail(ctx, "t", units.mm(900))).toThrow(/no room for glass/);
         expect(() => building.setBottomRail(ctx, wall, units.mm(300))).toThrow(/bottom rail to set/);
+
+        // The same for its stiles, which the rail over the glass matches.
+        const leaf = { wall: front, width: units.mm(900), height: units.mm(2100), along: units.mm(6000) };
+        expect(() => building.door(ctx, { ...leaf, wall, along: units.mm(1000), stile: units.mm(90) })).toThrow(/Use stile on a door with a glazed leaf/);
+        expect(() => building.door(ctx, { ...leaf, stile: units.mm(390) })).toThrow(/no room for glass in a door .* wide/);
+        expect(() => building.door(ctx, { ...leaf, stile: units.mm(200), operation: "double" })).toThrow(/no room for glass/);
+        expect(() => building.door(ctx, { ...leaf, stile: units.mm(5) })).toThrow(/at least/);
+        expect(() => building.door(ctx, { ...leaf, values: { "architecture.door_stile_mm": 90 } })).toThrow(/Set stile directly/);
+        // The rail over the glass is a stile high too, so the two are checked together.
+        expect(() => building.door(ctx, { ...leaf, stile: units.mm(125), bottomRail: units.mm(1910) })).toThrow(/no room for glass in a door .* high/);
+        // A door that replaces both of its type's sizes is checked on the pair it ends up with.
+        ctx.edit({ type: "create_element_type", typeId: "tall-rail", name: "Tall rail", forKinds: ["opening"], values: { "architecture.glazed_leaf": true, "architecture.door_bottom_rail_mm": 1950 } });
+        const tall = { ...leaf, typeId: "tall-rail", along: units.mm(7500) };
+        const both = building.door(ctx, { ...tall, stile: units.mm(125), bottomRail: units.mm(120) });
+        expect([building.stile(ctx, both), building.bottomRail(ctx, both)]).toEqual([125, 120]);
+        expect(() => building.door(ctx, { ...tall, stile: units.mm(125) })).toThrow(/Stiles .* and a bottom rail .* leave no room for glass in a door .* high/);
+        const medium = building.door(ctx, { ...leaf, stile: units.mm(90), glazedLeaf: true, glazingDividers: { vertical: [0.1] } });
+        expect([building.stile(ctx, medium), building.stile(ctx, inFront), building.bottomRail(ctx, medium)]).toEqual([90, 60, 120]);
+        expect(() => building.setStile(ctx, medium, units.mm(250))).toThrow(/dividers don't fit between/);
+        building.setStile(ctx, medium, null);
+        expect(building.stile(ctx, medium)).toBe(60);
+        building.setStile(ctx, "t", units.mm(125));
+        expect([typed, low].map((id) => building.stile(ctx, id))).toEqual([125, 125]);
+        expect(() => building.setStile(ctx, "t", units.mm(500))).toThrow(/no room for glass/);
+        // A type's operation is read as its doors read it, however it's written.
+        ctx.edit({ type: "create_element_type", typeId: "pair", name: "Pair", forKinds: ["opening"], size: { widthMm: 900, heightMm: 2100 }, values: { "architecture.glazed_leaf": true, "architecture.door_operation": " double_door_single_swing " } });
+        expect(() => building.setStile(ctx, "pair", units.mm(200))).toThrow(/no room for glass/);
+        expect(() => building.stile(ctx, wall)).toThrow(/not a door with a glazed leaf/);
       },
     });
     const empty: ModelState = { modelId: "rail", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };

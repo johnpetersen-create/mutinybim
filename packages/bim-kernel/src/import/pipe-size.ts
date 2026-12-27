@@ -51,9 +51,9 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number): RunSize |
   let nominalMm = stated?.nominalMm;
   if (nominalMm === undefined) {
     const product = pipeProductTable().ofSize(selection);
-    const listed = product?.sizes.filter((size) => Math.abs(size.odMm - outsideMm) < 1);
-    if (listed?.length !== 1) return "the file doesn't give a nominal diameter and its outside diameter doesn't identify a size in its material";
-    nominalMm = Number((listed[0]!.nominalIn * 25.4).toPrecision(15));
+    const [listed, another] = product?.sizes.filter((size) => Math.abs(size.odMm - outsideMm) < 1) ?? [];
+    if (!listed || another) return "the file doesn't give a nominal diameter and its outside diameter doesn't identify a size in its material";
+    nominalMm = Number((listed.nominalIn * 25.4).toPrecision(15));
   }
   const size = runSizeSchema.safeParse({ shape: "pipe", nominalMm, ...selection });
   return size.success ? size.data : "the file's nominal diameter, material or product spec isn't a size this model can store";

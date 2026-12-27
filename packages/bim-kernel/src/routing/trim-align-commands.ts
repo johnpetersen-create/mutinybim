@@ -3,7 +3,8 @@ import { finish, refuse, type ExecuteResult } from "../command-core";
 import { unitSystemOf } from "../display-units";
 import { TrackedReader } from "../model";
 import { draftElements } from "../store";
-import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
+import { gridArcOf } from "../datums/grid-curve";
+import { asElementId, type BimElement, type ElementId, type GridLine, type ModelState, type Vec2 } from "../types";
 import { isReferencePlane } from "../datums/reference-plane";
 import type { Command } from "../commands";
 import { Chain } from "./command-chain";
@@ -375,6 +376,11 @@ function requireSegment(model: ModelState, id: string, role: string): RunSegment
   return el;
 }
 
+/** These edits work to a straight line; an arc grid line's chord is not where it is drawn. */
+function refuseArcGrid(grid: GridLine, doing: string): void {
+  if (gridArcOf(grid)) refuse("unsupported_geometry", `Can't ${doing} grid line ${grid.label}: it is drawn on an arc, and this works to straight lines. Use a straight grid line, or a reference plane across the arc`, [grid.id]);
+}
+
 function boundaryLineOf(model: ModelState, id: string): {
   readonly element: BimElement;
   readonly start: Vec2;
@@ -388,6 +394,7 @@ function boundaryLineOf(model: ModelState, id: string): {
     if (isVertical(segmentAxis(el))) refuse("unsupported_geometry", `Boundary ${runLabel(model.elements, el)} is vertical`, [el.id]);
     return { element: el, start: { x: el.start.x, y: el.start.y }, end: { x: el.end.x, y: el.end.y }, segment: el };
   }
+  if (el.kind === "grid") refuseArcGrid(el, "trim or extend to");
   if (el.kind === "wall" || el.kind === "grid") {
     return { element: el, start: el.start, end: el.end, segment: null };
   }
@@ -492,9 +499,10 @@ function executeTrimExtend(model: ModelState, cmd: Extract<TrimAlignCommand, { t
   if (targetIds.length === 0) refuse("invalid_value", `Trim/extend (${cmd.mode}) needs targetIds`);
 
   if (cmd.mode === "corner") {
-    if (targetIds.length !== 1) refuse("invalid_value", "Corner trim/extend takes exactly two runs (primaryId and one targetId)");
+    const [targetId] = targetIds;
+    if (targetIds.length !== 1 || targetId === undefined) refuse("invalid_value", "Corner trim/extend takes exactly two runs (primaryId and one targetId)");
     const segA = requireSegment(model, cmd.primaryId, "Primary run");
-    const segB = requireSegment(model, targetIds[0]!, "Target run");
+    const segB = requireSegment(model, targetId, "Target run");
     if (segA.id === segB.id) refuse("invalid_value", "Pick two different runs for corner trim/extend", [segA.id]);
     if (segA.domain !== segB.domain || segA.systemId !== segB.systemId) {
       refuse("profile_incompatible", `The ${runLabel(model.elements, segA)} and ${runLabel(model.elements, segB)} are on different systems`, [segA.id, segB.id]);
@@ -524,8 +532,7 @@ function executeTrimExtend(model: ModelState, cmd: Extract<TrimAlignCommand, { t
   const chain = new Chain(model, exec);
   let count = 0;
 
-  for (let i = 0; i < targetIds.length; i++) {
-    const tid = targetIds[i]!;
+  for (const [i, tid] of targetIds.entries()) {
     if (tid === cmd.primaryId) refuse("invalid_value", "A run cannot trim or extend to itself", [asElementId(tid)]);
     const target = requireSegment(chain.current, tid, `Target run ${i + 1}`);
     const bFresh = boundary.segment ? requireSegment(chain.current, boundary.segment.id, "Boundary run") : null;
@@ -589,6 +596,7 @@ function referenceFrameOf(model: ModelState, id: string, axis: "center" | "x" | 
       heightMm: levelElevationOf(model.elements, el.levelId) + (el.start.z + el.end.z) / 2,
     };
   }
+  if (el.kind === "grid") refuseArcGrid(el, "align to");
   if (el.kind === "wall" || el.kind === "grid") {
     const lu = planUnit(el.start, el.end);
     const mid: Vec2 = { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 };

@@ -83,7 +83,7 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
       .catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }))
       .finally(() => touches.delete(touch));
     touches.add(touch);
-  }, undefined, db, config.meetingVoice, checks.run);
+  }, undefined, db, config.meetingVoice, checks);
   const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const fileStore = bucket ?? diskObjectStore(filesRoot);

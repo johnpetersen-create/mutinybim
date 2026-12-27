@@ -1,4 +1,5 @@
 import type { DetailLevel, ViewCategory } from "../documents";
+import { gridCurveExtremes, gridCurveOf } from "../datums/grid-curve";
 import { statedBeamDimensions } from "../elements/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
@@ -636,6 +637,7 @@ const KERNEL_BODY_KINDS: ReadonlySet<string> = new Set(["run_segment", "run_fitt
 
 /** The points an element was placed by. How far it reaches from them is `reachesPlanBox` (plan-bounds.ts). */
 export function planPointsOf(el: BimElement): Vec2[] {
+  if (el.kind === "grid") return gridCurveExtremes(gridCurveOf(el));
   if ("start" in el && "end" in el) return [el.start, el.end];
   if (el.kind === "run_fitting") return [el.position, ...el.ports.map((p) => p.position)];
   if ("position" in el) return [el.position];

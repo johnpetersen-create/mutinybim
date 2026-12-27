@@ -4,6 +4,7 @@ import { openingBottomOffsetMm } from "../hosting/voids";
 import { wallBaseAtMm } from "../placement/wall-span";
 import { SITE_ID, modelToShared, sharedToModel, siteOf, type SiteFrame, type SiteLinearUnit, type SitePoint } from "../site";
 import type { BimElement, ModelState, Vec2 } from "../types";
+import { gridArcMeetings, gridCurveOf } from "./grid-curve";
 import { elementsOfKind } from "../store";
 
 /**
@@ -215,13 +216,22 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
   if (sel.gridIntersections) {
     const grids = elementsOfKind(elements, "grid").filter(live)
       .sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }) || a.id.localeCompare(b.id));
+    const curves = grids.map(gridCurveOf);
     const named: ModelLayoutPoint[] = [];
     grids.forEach((a, i) => {
       for (let j = i + 1; j < grids.length; j++) {
         const b = grids[j];
-        if (!b) continue;
-        const at = crossing(a.start, a.end, b.start, b.end);
-        if (at) named.push({ sourceIds: [a.id, b.id], name: gridPairName(a.label.trim() || a.id, b.label.trim() || b.id), code: "grid", x: r3(at.x), y: r3(at.y), z: elevation });
+        const first = curves[i], second = curves[j];
+        if (!b || !first || !second) continue;
+        const hits = first.kind === "arc" || second.kind === "arc"
+          ? gridArcMeetings(first, second)
+          : [crossing(a.start, a.end, b.start, b.end)];
+        hits.forEach((at, index) => {
+          if (!at) return;
+          const pair = gridPairName(a.label.trim() || a.id, b.label.trim() || b.id);
+          const name = hits.length > 1 ? `${pair}-${index + 1}` : pair;
+          named.push({ sourceIds: [a.id, b.id], name, code: "grid", x: r3(at.x), y: r3(at.y), z: elevation });
+        });
       }
     });
     if (grids.length < 2) skipped.push(`Fewer than two grid lines are drawn, so there are no grid intersections.`);

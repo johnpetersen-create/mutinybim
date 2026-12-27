@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtinPartType, fillPoints, unitSystemOf, lengthText, type Command, type FillPoint, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { builtinPartType, fillPoints, measuredRuns, type Command, type FillPoint, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { LANDSCAPE_PART_TYPE_ID, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "@permitzip/bim-pack-civil";
 
 /**
@@ -36,7 +36,6 @@ export function showcasePlantingLayout(model: ModelState): readonly Command[] {
     const el = model.elements[id];
     return el?.kind === "part" && el.mark ? el.mark : id;
   };
-  const text = (mm: number): string => lengthText(mm, unitSystemOf(model));
   return [
     ...open.map((p, i): Command => ({
       type: "place_part", partId: ids[i] ?? "", typeId, partType, levelId: "L1", discipline: "civil", position: p.at, offsetMm: -130, rotationDeg: 0, mark: "MC",
@@ -58,8 +57,8 @@ export function showcasePlantingLayout(model: ModelState): readonly Command[] {
     {
       type: "create_text_note", itemId: "note-c104-planting", ownerId: "sheet-c104", at: { x: 45, y: 440 }, width: 350, textSize: 3,
       paragraphs: [
-        { runs: [{ text: `PLANTING LAYOUT: SOUTH PARKING ISLAND, MC AT ${text(SPACING_MM)} O.C.`, bold: true }] },
-        { runs: [{ text: `${places.length} places fit on a square pattern ${text(SETBACK_MM)} in from the edge and from the strip kept clear across the middle. ${open.length} are planted.` }] },
+        { runs: measuredRuns`PLANTING LAYOUT: SOUTH PARKING ISLAND, MC AT ${SPACING_MM} O.C.`.map((run) => ({ ...run, bold: true })) },
+        { runs: [{ text: `${places.length} places fit on a square pattern ` }, ...measuredRuns`${SETBACK_MM} in from the edge and from the strip kept clear across the middle. `, { text: `${open.length} are planted.` }] },
         { runs: [{ text: `Left open beside a plant already there: ${places.flatMap((p) => (p.takenBy === undefined ? [] : [markOf(p.takenBy)])).join(", ")}. Spacing is the designer's choice. Script: civil.plantingLayout.` }] },
       ],
     },

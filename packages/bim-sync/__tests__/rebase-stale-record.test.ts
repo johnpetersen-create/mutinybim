@@ -10,7 +10,7 @@
  * rebase changes, resolves or that Main's changes break is still checked and
  * refused as before.
  */
-import { materialIn, type BimElement, type Changeset, type Command, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, catalogEntryInputSchema, materialIn, type BimElement, type Changeset, type Command, type MergeResolution, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost, type InMemoryHostSnapshot } from "../src";
 import { attach, avery, expectAnswer, settle, startHost } from "./support/b8-branch-host";
 
@@ -146,6 +146,73 @@ describe("rebase keeps a stored record it never changed (legacy part type materi
       dependentIds: ["etype:material:PROJECT.PANEL_FINISH"],
       words: expect.stringContaining("Access Panel Finished uses Panel finish, which the receiving side removed"),
     }]);
+  });
+
+  describe("the ways out offered when Main deletes the project material a branch's new part type names", () => {
+    const TYPE = asElementId("t-finished-panel");
+    const saveMaterial: Command = { type: "save_catalog_entry", entry: catalogEntryInputSchema.parse({ type: "material", id: "project.panel_finish", name: "Panel finish", category: "finish", color: "#d0d0d0" }) };
+    const wearing = (material: string): PartTypeDefinition => {
+      const def = plate("Finished");
+      return { ...def, geometry: def.geometry.map((g) => ({ ...g, material })) };
+    };
+
+    async function refused(also: readonly Command[] = []) {
+      const host = await startHost();
+      const main = attach(host.main.hub, avery, "main-avery", { modelId: "site-1" });
+      await settle();
+      const send = async (to: typeof main, command: Command) => {
+        expect(to.client.submit(command)).toMatchObject({ ok: true });
+        await settle();
+        expect(to.outcomes.at(-1)).toMatchObject({ status: "committed" });
+      };
+      await send(main, saveMaterial);
+      const created = expectAnswer(await main.client.request({ type: "branch_create", name: "Finish panels" }), "branch_saved");
+      const served = await host.open(created.branch.modelId);
+      if (!served) throw new Error("branch not served");
+      const branch = attach(served.hub, avery, "branch-avery", { modelId: created.branch.modelId });
+      await settle();
+      await send(branch, { type: "save_part_types", types: [{ typeId: TYPE, definition: wearing("project.panel_finish") }] });
+      for (const command of also) await send(branch, command);
+      await send(main, { type: "delete_catalog_entry", entryType: "material", name: "project.panel_finish" });
+      const rebase = async (resolutions: MergeResolution[] = []) => expectAnswer(await branch.client.request({ type: "branch_rebase", resolutions }), "branch_rebase_result");
+      const reply = await rebase();
+      expect(reply.status).toBe("conflict");
+      expect(reply.warnings).toBeUndefined();
+      return { reply, rebase, served, toMain: (command: Command) => send(main, command), toBranch: (command: Command) => send(branch, command) };
+    }
+
+    it("lands after dropping the type (ours)", async () => {
+      const { rebase, served } = await refused();
+      expect(await rebase([{ elementId: TYPE, choose: "ours" }])).toMatchObject({ status: "rebased", conflicts: [] });
+      expect((await served.store.head()).elements[TYPE]).toBeUndefined();
+    });
+
+    it("lands after giving the type a material that is still there (custom)", async () => {
+      const { rebase, served } = await refused();
+      const stored = (await served.store.head()).elements[TYPE];
+      if (stored?.kind !== "part_type") throw new Error("no part type on the branch");
+      const value: BimElement = { ...stored, definition: wearing("architecture.concrete_slab") };
+      expect(await rebase([{ elementId: TYPE, choose: "custom", value }])).toMatchObject({ status: "rebased", conflicts: [] });
+      expect((await served.store.head()).elements[TYPE]).toMatchObject({ definition: { geometry: [{ material: "architecture.concrete_slab" }] } });
+    });
+
+    it("lands after Main puts the material back", async () => {
+      const { rebase, served, toMain } = await refused();
+      await toMain(saveMaterial);
+      expect(await rebase()).toMatchObject({ status: "rebased", conflicts: [] });
+      expect((await served.store.head()).elements[TYPE]).toMatchObject({ definition: { geometry: [{ material: "project.panel_finish" }] } });
+    });
+
+    it("names a placed part that has to go before the type does, and lands once it has", async () => {
+      const level: Command = { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 };
+      const place: Command = { type: "place_part", partId: "panel-1", typeId: TYPE, levelId: "lvl-1", position: { x: 0, y: 12_000 }, mark: "AP-1", values: {} };
+      const { reply, rebase, served, toBranch } = await refused([level, place]);
+      expect(reply.conflicts).toMatchObject([{ elementId: TYPE, words: expect.stringMatching(/ or remove what uses it on the branch \(panel-1\) and then drop Access Panel Finished \(resolve t-finished-panel with "ours"\), then merge again\.$/) }]);
+      expect(await rebase([{ elementId: TYPE, choose: "ours" }])).toMatchObject({ status: "conflict", conflicts: [{ elementId: "panel-1" }] });
+      await toBranch({ type: "delete_elements", ids: ["panel-1"], policy: "disconnect" });
+      expect(await rebase([{ elementId: TYPE, choose: "ours" }])).toMatchObject({ status: "rebased", conflicts: [] });
+      expect((await served.store.head()).elements["panel-1"]).toBeUndefined();
+    });
   });
 
   it("still refuses when the rebase changes the record: a conflict resolved to the branch's stale body", async () => {

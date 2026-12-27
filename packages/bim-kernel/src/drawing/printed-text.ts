@@ -15,6 +15,14 @@ export function usesCourier(family?: string): boolean {
   return /courier|mono/i.test(family ?? "");
 }
 
+/** Embedded fallback text can honor CSS sans-serif. Existing standard text keeps its historical face and spacing. */
+export function sheetTextFamily(family: string | undefined, source: "standard" | "fallback"): "mono" | "serif" | "sans" {
+  if (usesCourier(family)) return "mono";
+  const name = family ?? "";
+  const requested = source === "fallback" ? name.replace(/sans[- ]?serif/gi, "") : name;
+  return /times|serif|georgia/i.test(requested) ? "serif" : "sans";
+}
+
 /** Estimated paper box of a text primitive: glyph-width estimate by cap height, turned with the text. */
 export function estimatedTextBox(t: Pick<TextPrim, "text" | "at" | "size" | "anchor" | "bold" | "rotate" | "vAlign" | "fontFamily">): Vec2[] {
   const estimated = estimateTextWidthMm(t.text, t.size, t.bold === true) / WIDTH_MARGIN;

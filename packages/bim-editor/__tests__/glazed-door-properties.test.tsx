@@ -96,6 +96,43 @@ it('sets, refuses and resets a bottom rail height, and hides it on a solid leaf'
   expect(screen.queryByLabelText('Bottom rail')).toBeNull()
 })
 
+it('shows a stile typed in eighths of an inch as it was typed', () => {
+  const { m, ui, panel } = glazedDoor()
+  const box = () => screen.getByLabelText('Stile width')
+  fireEvent.change(box(), { target: { value: '2.125"' } })
+  fireEvent.keyDown(box(), { key: 'Enter' })
+  ui.rerender(panel())
+  expect((m.head.elements.d as { values?: Record<string, unknown> }).values?.['architecture.door_stile_mm']).toBe(54)
+  expect(box()).toHaveValue(`0'-2.125"`)
+})
+
+it('sets, refuses and resets a stile width beside its bottom rail', () => {
+  const stile = 'architecture.door_stile_mm'
+  const { m, ui, panel } = glazedDoor()
+  m.ok({ type: 'set_model_unit_system', unitSystem: 'metric', expected: 'imperial' })
+  m.ok({ type: 'set_element_values', elementIds: ['type'], values: { [stile]: 90 } })
+  ui.rerender(panel())
+  const box = () => screen.getByLabelText('Stile width')
+  const type = (text: string) => {
+    fireEvent.change(box(), { target: { value: text } })
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    ui.rerender(panel())
+  }
+  const own = () => (m.head.elements.d as { values?: Record<string, unknown> }).values?.[stile]
+  expect(box()).toHaveValue('90 mm')
+  expect(box()).toHaveAccessibleDescription(/From the door type.*rail over it matches/)
+  type('125')
+  expect(own()).toBe(125)
+  expect(screen.getByLabelText('Bottom rail')).toHaveValue('120 mm')
+  type('450')
+  expect(screen.getByRole('alert')).toHaveTextContent(/leave no room for glass/)
+  expect(own()).toBe(125)
+  fireEvent.click(screen.getByRole('button', { name: 'Reset stile width' }))
+  ui.rerender(panel())
+  expect(own()).toBeUndefined()
+  expect(box()).toHaveValue('90 mm')
+})
+
 it.each(['door', 'window'] as const)('names the finish a storefront %s is drawn in, until it has its own', (openingType) => {
   installFirstPartyAddOns()
   const m = twoLevels('storefront-finish')

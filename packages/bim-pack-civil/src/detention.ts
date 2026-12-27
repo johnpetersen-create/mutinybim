@@ -518,15 +518,14 @@ export interface DetentionRoutingResult {
  * kernel `lookupTable1D` curve inversion.
  */
 export function routeDetentionBasin(input: DetentionRoutingInput): DetentionRoutingResult {
-  if (input.inflow.length < 2) {
+  const [p0, p1] = input.inflow;
+  if (!p0 || !p1) {
     throw new RangeError("[civil/detention] inflow hydrograph must contain at least 2 points");
   }
   if (input.outlets.length === 0) {
     throw new RangeError("[civil/detention] detention basin requires at least one outlet structure");
   }
 
-  const p0 = input.inflow[0]!;
-  const p1 = input.inflow[1]!;
   const dtMin = input.dtMin ?? p1.timeMin - p0.timeMin;
   requirePositive(dtMin, "routing time step dtMin");
   const dtSec = dtMin * 60;
@@ -548,9 +547,12 @@ export function routeDetentionBasin(input: DetentionRoutingInput): DetentionRout
   const siToStorage: LookupPoint[] = stageTable.map((r) => ({ x: r.storageIndicationCfs, y: r.storageFt3 }));
   const stageToStorage: LookupPoint[] = stageTable.map((r) => ({ x: r.stageFt, y: r.storageFt3 }));
 
-  const minStage = stageTable[0]!.stageFt;
-  const maxStage = stageTable[stageTable.length - 1]!.stageFt;
-  const maxSi = stageTable[stageTable.length - 1]!.storageIndicationCfs;
+  const lowest = stageTable[0];
+  const highest = stageTable.at(-1);
+  if (!lowest || !highest) throw new RangeError("[civil/detention] the basin has no stage-storage rows to route through");
+  const minStage = lowest.stageFt;
+  const maxStage = highest.stageFt;
+  const maxSi = highest.storageIndicationCfs;
 
   const initStage = input.initialStageFt ?? minStage;
   const initStorage = lookupTable1D(stageToStorage, initStage, { outOfRange: "clamp" })?.value ?? 0;

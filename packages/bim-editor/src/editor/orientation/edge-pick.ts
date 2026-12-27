@@ -1,4 +1,4 @@
-import { elementValues, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
+import { elementValues, gridArcOf, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 
 /**
@@ -50,7 +50,8 @@ export function modelEdges(model: ModelState): EdgeHit[] {
         out.push({ from: el.start, to: el.end, label: 'a wall' })
         break
       case 'grid':
-        out.push({ from: el.start, to: el.end, label: 'a grid line' })
+        // An arc has no one direction to align to.
+        if (!gridArcOf(el)) out.push({ from: el.start, to: el.end, label: 'a grid line' })
         break
       case 'duct_segment':
         if (Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) > 1) out.push({ from: { x: el.start.x, y: el.start.y }, to: { x: el.end.x, y: el.end.y }, label: 'a duct' })

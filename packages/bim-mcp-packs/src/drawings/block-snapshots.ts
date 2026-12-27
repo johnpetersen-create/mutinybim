@@ -1,8 +1,8 @@
 import { blockFreshness, renderModelBlock, type BlockSnapshot, type BlockTableInput, type ElementId, type FieldBlockSpec, type ModelState, type RenderedBlock } from "@permitzip/bim-kernel";
 import { blockFreshnessLabel, blockStatuses, blockValueHash, sheetBlockValues } from "@permitzip/bim-sheets";
-import type { IssuedCopy, ModelBlockReport, ModelBlockRequest, SheetBlockReport } from "@permitzip/bim-editor/contracts/bim/block-reports";
+import type { IssuedCopy, ModelBlockReport, ModelBlockRequest, SheetBlockReport } from "@permitzip/bim-editor-contracts/bim/block-reports";
 
-export type { IssuedCopy, ModelBlockReport, ModelBlockRequest, SheetBlockReport } from "@permitzip/bim-editor/contracts/bim/block-reports";
+export type { IssuedCopy, ModelBlockReport, ModelBlockRequest, SheetBlockReport } from "@permitzip/bim-editor-contracts/bim/block-reports";
 
 /**
  * Issue snapshots of live sheet blocks: what each load summary said when a

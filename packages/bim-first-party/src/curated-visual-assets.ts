@@ -198,6 +198,7 @@ const MAT_CONCRETE_PAD: GlbPbrMaterial = {
 
 const MAT_OAK_NATURAL: GlbPbrMaterial = {
   name: "wood_oak_natural",
+  finish: "architecture.wood_oak",
   baseColorFactor: hexToLinearRgba("#c5a176"),
   metallicFactor: 0,
   roughnessFactor: 0.46,
