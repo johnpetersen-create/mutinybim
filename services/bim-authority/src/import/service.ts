@@ -231,9 +231,25 @@ export class ImportService {
 
   private async run(live: Live, modelId: string, actor: Actor, body: ImportStartBody, reviewed: ReviewedPipeGroups, canRead: () => Promise<boolean>): Promise<void> {
     const reviewScope = importReviewScope(body.disciplines, body.placement);
-    const finish = async (patch: Partial<Pick<Live, "status" | "report" | "error">>) => {
+    const finish = async (patch: Pick<Live, "status"> & Partial<Pick<Live, "report" | "error">>) => {
+      // A reviewer can immediately submit the groups in a terminal report.
+      // Publish it only once reviewedGroups can read the same receipt from storage.
+      try {
+        await this.deps.runs.update(live.run.id, {
+          status: patch.status, landed: live.landed, total: live.total,
+          ...(live.branch ? { branchModelId: live.branch.modelId } : {}),
+          ...(patch.report ? { report: { ...patch.report, reviewScope } } : {}),
+          ...(patch.error ? { error: patch.error } : {}),
+        });
+      } catch (err) {
+        // Landing may have completed even if the store did not acknowledge the receipt.
+        live.status = "failed";
+        live.report = null;
+        live.branch = null;
+        live.error = "The server couldn't confirm the final import status. Check the project's branches before trying again.";
+        throw err;
+      }
       Object.assign(live, patch);
-      await this.deps.runs.update(live.run.id, { status: live.status, landed: live.landed, total: live.total, ...(live.branch ? { branchModelId: live.branch.modelId } : {}), ...(live.report ? { report: { ...live.report, reviewScope } } : {}), ...(live.error ? { error: live.error } : {}) });
       console.log("[bim-authority/import] finished", { runId: live.run.id, status: live.status, landed: live.landed, total: live.total, branch: live.branch?.modelId ?? null });
     };
     let source: ImportSource;

@@ -1,39 +1,32 @@
 import type { WalkState } from "./protocol";
+import { WALKER_GONE_MS, WalkLeases } from "./walk-leases";
 
-/** A walker not heard from for this long has gone: others stop drawing them, and what they drove is free. */
-export const WALKER_GONE_MS = 4500;
-
-/**
- * Who drives what in one walk. The first to say so has it until they get off,
- * leave or go quiet, and nobody drives two things.
- *
- * Nobody is told "no". A walker who hears that someone else is at the wheel
- * knows they are not, since only the one who has it is ever passed on.
- */
+/** Who drives what in one walk: a lease (walk-leases.ts) on each part driven. */
 export class WalkDrivers {
-  private readonly seats = new Map<string, { readonly by: string; readonly heardAt: number }>();
+  private readonly seats = new WalkLeases(WALKER_GONE_MS);
 
-  /** What one walker says, less anything about a part someone else is driving. */
+  /**
+   * What one walker says, less anything about a part someone else is driving.
+   * Only where that part set loads down still goes out: whoever drives it now
+   * may have got on while their line was down, and never heard.
+   */
   admit(connection: string, states: readonly WalkState[], now = Date.now()): WalkState[] {
-    let drives: string | null = null;
-    return states.filter((state) => {
-      if (!state.drive) return true;
-      const seat = this.seats.get(state.id);
-      if (seat && seat.by !== connection && now - seat.heardAt < WALKER_GONE_MS) return false;
+    let drives = false;
+    return states.flatMap((state) => {
+      const { drive } = state;
+      if (!drive) return [state];
       if (state.value !== 1) {
-        this.seats.delete(state.id);
-        return true;
+        if (this.seats.free(state.id, connection, now)) return [state];
+        const loads = drive.loads?.filter(({ on }) => !on) ?? [];
+        return loads.length > 0 ? [{ ...state, drive: { ...drive, loads } }] : [];
       }
-      if (drives !== null) return false;
-      drives = state.id;
-      this.leave(connection);
-      this.seats.set(state.id, { by: connection, heardAt: now });
-      return true;
+      if (drives || !this.seats.hold(state.id, connection, now)) return [];
+      drives = true;
+      return [state];
     });
   }
 
-  /** They stopped walking, or their connection closed. */
   leave(connection: string): void {
-    for (const [id, { by }] of this.seats) if (by === connection) this.seats.delete(id);
+    this.seats.leave(connection);
   }
 }

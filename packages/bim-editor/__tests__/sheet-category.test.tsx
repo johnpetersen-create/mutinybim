@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import '@testing-library/jest-dom'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { DEFAULT_SETTINGS, DISCIPLINE_POINT, asElementId, executeCommand, withUpgradePolicy, type Command, type DisciplineDef, type ModelState, type Revision } from '@permitzip/bim-kernel'
 import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from '@permitzip/bim-kernel/packs'
 import { EditorHostProvider } from '../src/host'
@@ -8,7 +8,7 @@ import { createLocalEditorHost } from '../src/host/local'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { SheetDialog } from '../src/editor/views-sheets/ViewsSheetsDialogs'
 import { ViewsSheetsPanel } from '../src/editor/views-sheets/ViewsSheetsPanel'
-import { sheetCategoryCommandFields, sheetGroupLabel, suggestSheetDiscipline } from '../src/editor/views-sheets/sheet-category'
+import { sheetCategoryCommandFields, sheetGroupLabel, suggestSheetDiscipline, viewSubfolder } from '../src/editor/views-sheets/sheet-category'
 
 const id = (s: string) => asElementId(s)
 
@@ -74,6 +74,69 @@ describe('Sheet category and browser group', () => {
     const group = row.closest('[data-slot="collapsible"]')
     return group?.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? ''
   }
+
+  test('only one explicit child under the current discipline is a subfolder', () => {
+    expect(viewSubfolder('plumbing', ' Plumbing / Gas ')).toBe('Gas')
+    for (const label of ['Plumbing', 'Plumbing/Gas', 'Mechanical / Supply', 'Plumbing / ', 'Plumbing / Gas / Level 2']) {
+      expect(viewSubfolder('plumbing', label)).toBeUndefined()
+    }
+    expect(viewSubfolder(undefined, 'Coordination / All')).toBeUndefined()
+  })
+
+  test('discipline folders contain matching views, collapse separately and leave sheet groups alone', () => {
+    let model = modelWithLevel()
+    for (const [name, discipline, browserGroup] of [
+      ['Fixtures', 'plumbing', 'Plumbing / Domestic Water'],
+      ['Supply', 'plumbing', 'Plumbing / Domestic Water'],
+      ['Drains', 'plumbing', 'Plumbing / Sanitary'],
+      ['Rainwater', 'plumbing', 'Plumbing / Storm'],
+      ['Fuel', 'plumbing', 'Plumbing / Gas'],
+      ['Panels', 'electrical', 'Electrical / Domestic Water'],
+      ['Custom', 'electrical', 'Other / Existing'],
+    ] as const) {
+      model = run(model, { type: 'create_view', viewId: name, name, viewType: 'floor_plan', props: { discipline, browserGroup, level: 'L1' } })
+    }
+    for (const name of ['Fixture list', 'Valve list']) {
+      model = run(model, { type: 'create_view', viewId: name, name, viewType: 'schedule', props: {
+        discipline: 'plumbing', browserGroup: 'Plumbing', schedule: { category: 'plumbing_fixture', columns: [{ field: 'mark' }] },
+      } })
+    }
+    model = run(model, { type: 'create_sheet', sheetId: 'p1', name: 'Overview', number: 'P-1', discipline: 'plumbing' })
+    render(panel(model))
+    const tree = within(screen.getByTestId('views-section-content'))
+    const plumbing = tree.getByText('Plumbing').closest<HTMLElement>('[data-slot="collapsible"]')!
+    const water = within(plumbing).getByText('Domestic Water')
+    for (const folder of ['Sanitary', 'Storm', 'Gas']) expect(within(plumbing).getByText(folder)).toBeVisible()
+    expect(water.closest('button')).toHaveTextContent('2')
+    expect(within(plumbing).getByTestId('view-row-Fixtures')).toBeVisible()
+    expect(sheetHeading('sheet-row-P-1')).toContain('Plumbing')
+    expect(tree.getByText('Other / Existing')).toBeVisible()
+    fireEvent.click(water)
+    expect(tree.queryByTestId('view-row-Fixtures')).toBeNull()
+    expect(tree.queryByTestId('view-row-Supply')).toBeNull()
+    expect(tree.getByTestId('view-row-Drains')).toBeVisible()
+    expect(tree.getByTestId('view-row-Panels')).toBeVisible()
+    expect(tree.getByTestId('view-row-Fixture list')).toBeVisible()
+    expect(tree.getByTestId('view-row-Valve list')).toBeVisible()
+    expect(within(plumbing).queryByText(/^Schedules/)).toBeNull()
+    expect(within(plumbing).queryByText(/^Floor plans/)).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Water' } })
+    expect(screen.getByTestId('view-row-Fixtures')).toBeVisible()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(tree.queryByTestId('view-row-Fixtures')).toBeNull()
+  })
+
+  test('a single explicitly grouped view uses discipline mode and can return to the default', () => {
+    let model = run(modelWithLevel(), { type: 'create_view', viewId: 'one', name: 'Main', viewType: 'floor_plan',
+      props: { level: 'L1', discipline: 'structure', browserGroup: 'Structural / Foundations' } })
+    const { rerender } = render(panel(model))
+    expect(screen.getByText('Structural')).toBeVisible()
+    expect(screen.getByText('Foundations')).toBeVisible()
+    model = run(model, { type: 'set_view_properties', viewId: 'one', props: { browserGroup: null } })
+    rerender(panel(model))
+    expect(screen.queryByText('Foundations')).toBeNull()
+    expect(screen.getByTestId('view-row-one')).toBeVisible()
+  })
 
   test('sidebar group falls back to the number-suggested discipline when none is stored', () => {
     expect(sheetGroupLabel(undefined, undefined, 'E-101')).toBe('Electrical')

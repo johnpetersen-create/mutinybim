@@ -7,8 +7,10 @@ import { hasElementTypeFields, isCoreElement } from "../elements/feature";
 import { elementTypeValue } from "../elements/types";
 import {
   DEFAULT_MATERIAL_UV_TRANSFORM,
+  GLAZING_CATEGORY,
   MATERIAL_BOTTOM_ID_KEY,
   MATERIAL_EXTERIOR_ID_KEY,
+  MATERIAL_GLAZING_ID_KEY,
   MATERIAL_ID_KEY,
   MATERIAL_INTERIOR_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
@@ -25,7 +27,8 @@ import {
   type MaterialDef,
   type MaterialUvTransform,
 } from "./contract";
-import { projectLayerSetOf, projectMaterialOf } from "./project";
+import { partOwnMaterial, type OwnsMaterials } from "./part-materials";
+import { projectLayerSetOf, projectMaterialOf, projectMaterials } from "./project";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -391,6 +394,25 @@ function resolveTypeKeyedMaterial(
   return null;
 }
 
+/** The material an element names for its glass: its own, else its type's. Null when neither names glass this model can find, so the glass keeps its usual look. */
+export function glazingMaterialOf(elements: Elements, el: BimElement, packSet: PackSet = activePackSet()): MaterialDef | null {
+  const found = resolveDirectKeyedMaterial(elements, el, MATERIAL_GLAZING_ID_KEY, packSet) ?? resolveTypeKeyedMaterial({ elements }, el, MATERIAL_GLAZING_ID_KEY, packSet);
+  return found?.category === GLAZING_CATEGORY ? found : null;
+}
+
+/** Why these values can't be saved, in words: the material they name for the glass isn't in the model, or isn't glass. Null when it is, or they name none. */
+export function glazingMaterialProblem(elements: Elements, values: Readonly<Record<string, unknown>> | undefined, packSet: PackSet = activePackSet()): string | null {
+  const ref = values?.[MATERIAL_GLAZING_ID_KEY];
+  if (ref === undefined || ref === null) return null;
+  const found = typeof ref === "string" ? materialIn(elements, ref, packSet) : null;
+  if (found?.category === GLAZING_CATEGORY) return null;
+  const glass = [...allMaterials(packSet), ...projectMaterials({ elements })].filter((m) => m.category === GLAZING_CATEGORY).map((m) => m.id);
+  const choose = glass.length > 0 ? `Choose one of category "${GLAZING_CATEGORY}": ${glass.slice(0, 6).join(", ")}` : `This model has none. Save one of category "${GLAZING_CATEGORY}" first`;
+  return found
+    ? `${found.name} (${found.id}) can't be the glass: ${found.category ? `its category is "${found.category}"` : "it has no category"}. ${choose}`
+    : `There is no material ${JSON.stringify(ref)} to use as the glass. ${choose}`;
+}
+
 function layerSetFaces(
   elements: Elements,
   setRef: unknown,
@@ -489,6 +511,54 @@ export function resolveElementFaceMaterials(
   };
 }
 
+/** Which assignment gave a face its material, in the order they win. `default`: what the kind shows with nothing assigned. */
+export type FaceMaterialSource = "instance_face" | "instance_layers" | "instance_material" | "type_face" | "type_layers" | "type_material" | "default";
+
+export interface TracedFaceMaterial {
+  readonly material: MaterialDef | null;
+  /** Null when no material was found. */
+  readonly source: FaceMaterialSource | null;
+  /** A material or layer set stated for this face that nothing registers. It would have won over `material`. */
+  readonly missingRef?: string;
+}
+
+/**
+ * A wall's two face materials as `resolveElementFaceMaterials` gives them, each with the assignment it came from.
+ * That function passes over a reference nothing registers, as drawing the wall needs; here it is named.
+ */
+export function traceWallFaceMaterials(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  packSet: PackSet = activePackSet(),
+): { readonly exterior: TracedFaceMaterial; readonly interior: TracedFaceMaterial } {
+  const { elements } = model;
+  const catalogue = materialLayerSetCatalogue(packSet);
+  const faces = resolveElementFaceMaterials(model, el, packSet, catalogue);
+  const own = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  const type = hasElementTypeFields(el) && el.typeId !== undefined ? elements[el.typeId] : undefined;
+  const typed = (key: string): unknown => (type ? (elementTypeValue(elements, el, key) ?? (isCoreElement(type) ? type.values?.[key] : undefined)) : undefined);
+  const trace = (material: MaterialDef | null, faceKey: string, layer: "first" | "last"): TracedFaceMaterial => {
+    const layerOf = (ref: unknown) => layerSetFaces(elements, ref, catalogue, packSet)?.[layer];
+    const keyed = (ref: unknown) => (typeof ref === "string" ? materialIn(elements, ref, packSet) : null);
+    const tiers: readonly (readonly [FaceMaterialSource, unknown, (ref: unknown) => MaterialDef | null | undefined])[] = [
+      ["instance_face", own?.[faceKey], keyed],
+      ["instance_layers", own?.[MATERIAL_LAYER_SET_KEY], layerOf],
+      ["instance_material", instanceMaterialId(el), () => instanceMaterial(model, el, packSet)],
+      ["type_face", typed(faceKey), keyed],
+      ["type_layers", typed(MATERIAL_LAYER_SET_KEY), layerOf],
+      ["type_material", typed(MATERIAL_ID_KEY), keyed],
+    ];
+    let missingRef: string | undefined;
+    for (const [source, ref, find] of tiers) {
+      if (typeof ref !== "string") continue;
+      if (find(ref)) return { material, source, ...(missingRef !== undefined ? { missingRef } : {}) };
+      missingRef ??= ref;
+    }
+    return { material, source: material ? "default" : null, ...(missingRef !== undefined ? { missingRef } : {}) };
+  };
+  return { exterior: trace(faces.exterior, MATERIAL_EXTERIOR_ID_KEY, "first"), interior: trace(faces.interior, MATERIAL_INTERIOR_ID_KEY, "last") };
+}
+
 function resolveNumericKey(
   model: Pick<ModelState, "elements">,
   el: BimElement,
@@ -575,4 +645,9 @@ export function resolveElementPlanarReflection(
   const rawOpacity = resolveNumericKey(model, el, MATERIAL_PLANAR_REFLECTION_OPACITY_KEY) ?? mat?.planarReflectionOpacity ?? 0.45;
   const opacity = Math.min(1, Math.max(0, Number.isFinite(rawOpacity) ? rawOpacity : 0.45));
   return { enabled, opacity };
+}
+
+/** What a part type's body names: its own material (`part.<word>`), or an add-on's. A model's own (`project.<word>`) is read with `materialIn`. */
+export function partMaterial(definition: OwnsMaterials, ref: string | undefined): MaterialDef | null {
+  return partOwnMaterial(definition, ref) ?? materialOf(ref);
 }

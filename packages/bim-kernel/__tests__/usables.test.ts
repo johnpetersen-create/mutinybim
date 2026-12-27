@@ -2,8 +2,8 @@
 import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { MECHANICAL_PACK } from "@permitzip/bim-pack-mechanical";
 import {
-  DRIVE_USE_ID, exampleFoldingLeaves, levelValue, PartPlay, partTypeIssues, partTypeProtocolFeatures, PARTS_BEHAVIORS_FEATURE, PARTS_INTERACTIONS_2_FEATURE, rideOn, USABLE_SOURCE_POINT, UsableIndex, usablesOf, usableSourceRowProblems, useFraction, usePrompt,
-  type PartTypeDefinition, type PlayablePart, type Usable, type UsableSourceRow, type UseEvent,
+  asElementId, draftElements, DRIVE_USE_ID, exampleFoldingLeaves, freezeElements, levelValue, PartPlay, partTypeIssues, partTypeProtocolFeatures, PARTS_BEHAVIORS_FEATURE, PARTS_INTERACTIONS_2_FEATURE, rideOn, USABLE_SOURCE_POINT, UsableIndex, usablesOf, usableSourceRowProblems, useFraction, usePrompt,
+  type BimElement, type PartTypeDefinition, type PlayablePart, type Usable, type UsableSourceRow, type UseEvent,
 } from "../src";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "../src/packs";
 import { twoLevels } from "./a13a-fixtures";
@@ -51,6 +51,32 @@ describe("where usables come from", () => {
       expect(index.asked).toBe(2);
       index.read(m.head.elements);
       expect(index.usesOf("w2-d1")).toBe(before);
+    });
+  });
+
+  it.each([200, 4000])("looks at what an edit changed and nothing else, among %i doors", (count) => {
+    withPackSet(PACKS, () => {
+      let looked = 0;
+      const counted = (el: BimElement): BimElement => new Proxy(el, { get(target, key, receiver): unknown { looked++; return Reflect.get(target, key, receiver); } });
+      const { elements } = fourDoors().head;
+      const door = elements[asElementId("w1-d1")];
+      if (!door) throw new Error("the door was placed");
+      const many: Record<string, BimElement> = {};
+      for (const [id, el] of Object.entries(elements)) many[id] = counted(el);
+      for (let i = 0; i < count; i++) many[`d-${i}`] = counted({ ...door, id: asElementId(`d-${i}`) });
+      const index = new UsableIndex();
+      const before = freezeElements(many);
+      index.read(before);
+      const kept = index.usesOf("d-6");
+      const next = draftElements(before);
+      next["d-7"] = counted({ ...door, id: asElementId("d-7"), version: 9 });
+      delete next["d-8"];
+      const after = freezeElements(next);
+      looked = 0;
+      index.read(after);
+      expect([index.asked, index.usesOf("d-7").length, index.usesOf("d-8").length]).toEqual([1, 1, 0]);
+      expect(index.usesOf("d-6")).toBe(kept);
+      expect(looked).toBeLessThan(80);
     });
   });
 

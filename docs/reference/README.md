@@ -21,6 +21,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [markups](script-kit/markups.md): Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups.
   - [drafting](script-kit/drafting.md): Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA.
   - [checks](script-kit/checks.md): Checks a script runs on its own output before a person sees it.
+  - [games](script-kit/games.md): Games and rehearsals people play while walking through the model, with NPCs, a clock and scores.
   - [workcells](script-kit/workcells.md): Inspect a saved slider and check its full travel against the current model.
   - [cost](script-kit/cost.md): 5D live quantity takeoffs, party-scoped pricing, contractor bid leveling, pricing integrity drift lint, budget reconciliation, and pinned FX conversion. Prices stay strictly outside the model.
   - [schedule](script-kit/schedule.md): 4D construction stages, zero-duration milestones, FS/SS/FF/SF dependencies with lag/lead, split work segments, baseline slippage, WBS phase rollups, CPM critical path, and cascading date shifts.
@@ -39,6 +40,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [rendering](script-kit/rendering.md): Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries.
   - [use](script-kit/use.md): What people can use while walking through the model, and what using it does: list it, change it on any door or part, and try it out without a viewer.
   - [sightlines](script-kit/sightlines.md): Line-of-sight studies: from eye-level viewpoints, whether rooftop equipment or exhaust discharges are hidden behind parapets or screens, with eye-level views, sightline sections and a verdict table for a sheet.
+  - [effects](script-kit/effects.md): What the model's own links turn on and off: which parts follow a breaker, a switch or a thermostat, and what changes when one is thrown.
   - [ifc](script-kit/ifc.md): Data an imported IFC object kept when it became a native element: every property set and quantity set its file gave, with lists, ranges, enumerations and tables as the file wrote them, and whether its quantities still describe the element.
   - [branches](script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept).
   - [pullRequests](script-kit/pull-requests.md): Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge.

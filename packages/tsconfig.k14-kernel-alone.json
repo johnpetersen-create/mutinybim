@@ -86,14 +86,23 @@
       "@permitzip/bim-kernel/intake": [
         "./bim-kernel/src/propose/intake.ts"
       ],
+      "@permitzip/bim-kernel/received-files": [
+        "./bim-kernel/src/received-files.ts"
+      ],
       "@permitzip/bim-kernel/rated-routes": [
         "./bim-kernel/src/routing/rated-routes.ts"
+      ],
+      "@permitzip/bim-kernel/stored-zip": [
+        "./bim-kernel/src/export/stored-zip.ts"
       ],
       "@permitzip/bim-kernel/typicals": [
         "./bim-kernel/src/organization/typicals-extras.ts"
       ],
       "@permitzip/bim-kernel/mesh-outline": [
         "./bim-kernel/src/reference-geometry/mesh-outline.ts"
+      ],
+      "@permitzip/bim-authorship": [
+        "./bim-authorship/src/index.ts"
       ],
       "@permitzip/bim-units": [
         "./bim-units/src/index.ts"
@@ -136,6 +145,7 @@
     "./bim-kernel/src/policy/index.ts",
     "./bim-kernel/src/propose/intake.ts",
     "./bim-kernel/src/questions/index.ts",
+    "./bim-kernel/src/received-files.ts",
     "./bim-kernel/src/registry/index.ts",
     "./bim-kernel/src/routing/rated-routes.ts",
     "./bim-kernel/src/schedules/engine/index.ts",

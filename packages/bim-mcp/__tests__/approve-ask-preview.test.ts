@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { LOCAL_SCHEMAS, approvalAsks, autoApproval, createBimToolServer, elicitationApproval, hostDecidedApproval, type ApprovalGate } from "@permitzip/bim-mcp";
+import { LOCAL_SCHEMAS, approvalAsks, autoApproval, createBimToolServer, elicitationApproval, hostDecidedApproval, ELICITATION_UNANSWERED, type ApprovalGate } from "@permitzip/bim-mcp";
 import { parseArgs } from "../src/cli";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
@@ -53,7 +53,7 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
   });
   afterAll(() => models.close());
 
-  async function connect(opts: { approve?: "ask" | "auto"; approvals?: ApprovalGate; elicitation: boolean; answer?: () => "approve" | "decline"; asked?: string[] }): Promise<{ client: Client; call: (name: string, args: Body) => Promise<Body> }> {
+  async function connect(opts: { approve?: "ask" | "auto"; approvals?: ApprovalGate; elicitation: boolean; answer?: () => "approve" | "decline" | "cancel"; asked?: string[] }): Promise<{ client: Client; call: (name: string, args: Body) => Promise<Body> }> {
     const local = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: opts.approve ?? "ask" });
     const host = opts.approvals ? { ...local, approvals: opts.approvals } : local;
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
@@ -61,7 +61,8 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
     if (opts.elicitation) {
       client.setRequestHandler(ElicitRequestSchema, async (request) => {
         opts.asked?.push(request.params.message);
-        return opts.answer?.() === "approve" ? { action: "accept", content: { approve: true } } : { action: "decline" };
+        const said = opts.answer?.() ?? "decline";
+        return said === "approve" ? { action: "accept", content: { approve: true } } : { action: said };
       });
     }
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -98,6 +99,26 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
       expect(await call("bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true });
       expect(asked).toEqual([expect.stringContaining('land "')]);
       expect(await models.head(modelId)).toEqual(before);
+    } finally {
+      await client.close();
+    }
+  }, 120_000);
+
+  it("--approve ask: a box closed without an answer lands nothing and isn't called a decline; the same call asks again", async () => {
+    const modelId = "ask-cancel";
+    await models.seed(starterModel(modelId));
+    const asked: string[] = [];
+    let answer: "approve" | "cancel" = "cancel";
+    const { client, call } = await connect({ elicitation: true, answer: () => answer, asked });
+    try {
+      const preview = await call("bim_run_script", { model_id: modelId, script: { source: levelScript(2), reads: { levels: true } } });
+      const args = (preview.apply_with as { args: Body }).args;
+      const before = await models.head(modelId);
+      expect(await call("bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true, message: ELICITATION_UNANSWERED });
+      expect(await models.head(modelId)).toEqual(before);
+      answer = "approve";
+      expect(await call("bim_apply_output", args)).toMatchObject({ status: "saved" });
+      expect(asked).toHaveLength(2);
     } finally {
       await client.close();
     }

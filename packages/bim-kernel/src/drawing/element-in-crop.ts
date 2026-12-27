@@ -1,3 +1,5 @@
+import { gridArcStretches } from "../annotation/grid-arc-marks";
+import { gridArcOf } from "../datums/grid-curve";
 import { clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { planProjector, projectSolidFaces, projectSolid, sectionProjector, type ProjectedSolid, type ProjPoint } from "./projection";
 import { elementSolid, planPointsOf } from "./solids";
@@ -6,14 +8,16 @@ import { ceilingInSection, slabSectionCuts } from "./section-cuts";
 import { planRings } from "../placement/plan-rings";
 import { effectiveCrop } from "../crop";
 import { clipSegment } from "../reference";
+import { seenCut } from "../section-cut";
 import { viewContentItems } from "../commands/views";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 
 /** Clip model geometry to the view window. A short visible stretch can be far from a run's midpoint. */
 export function elementInCrop(model: ModelState, view: ViewElement): (el: BimElement) => boolean | null {
   const vertical = view.viewType === "section" || view.viewType === "elevation";
-  const cut = vertical ? view.props?.section : undefined;
-  if (vertical && !cut) return () => false;
+  const stored = vertical ? view.props?.section : undefined;
+  if (vertical && !stored) return () => false;
+  const cut = stored && seenCut(stored);
   const projector = cut && sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
   const floor = viewFloor(model, view);
   const plan = planProjector(view.viewType === "ceiling_plan");
@@ -35,6 +39,10 @@ export function elementInCrop(model: ModelState, view: ViewElement): (el: BimEle
   return (el) => {
     const z = ownFloor(model, el, floor);
     if (!projector || !cut) {
+      if (el.kind === "grid") {
+        const arc = gridArcOf(el);
+        return arc ? gridArcStretches(arc, polygon ?? [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }]).length > 0 : segment(el.start, el.end);
+      }
       const rings = planRings(el);
       if (rings) {
         return edges(rings.outline) || rings.holes.some(edges)

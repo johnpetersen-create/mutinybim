@@ -275,13 +275,14 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
       dragStartRef.current = null
       if (!started || (shapeTool !== 'line' && shapeTool !== 'rect')) return
       const curClicks = clicksRef.current
-      if (curClicks.length !== 1) return
+      const [firstClick] = curClicks
+      if (!firstClick || curClicks.length !== 1) return
       if (Math.hypot(raw.x - started.x, raw.y - started.y) < 2) return
-      const endC = constrain(raw, shapeTool === 'rect' ? null : curClicks[0]!.at, {
+      const endC = constrain(raw, shapeTool === 'rect' ? null : firstClick.at, {
         anchors: true,
-        chainPoints: shapeTool === 'rect' ? [] : [curClicks[0]!.at],
+        chainPoints: shapeTool === 'rect' ? [] : [firstClick.at],
       })
-      commitShape([curClicks[0]!, endC])
+      commitShape([firstClick, endC])
     },
     [shapeTool, constrain, commitShape],
   )

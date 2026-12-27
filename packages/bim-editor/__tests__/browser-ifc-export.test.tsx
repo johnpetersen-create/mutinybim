@@ -10,6 +10,7 @@ import type { IfcFileJob } from '../src/host/ifc-worker-client'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { ifcExportDownloadSchema, ifcExportListSchema, ifcExportViewSchema } from '../src/contracts/building-model/ifc-export-contract'
 import { ifcExportUnavailableReason } from '../src/editor/host-capability-reasons'
+import { DrawingSetRequests } from '../src/editor/views-sheets/DrawingSetRequests'
 import { IfcExportDialog, notesByWording } from '../src/editor/ifc-export/IfcExportDialog'
 
 /**
@@ -248,6 +249,35 @@ describe('IfcExportDialog on a host that writes in the browser', () => {
       </EditorHostProvider>,
     )
   }
+
+  it('opens and closes Export IFC through the drawing request and sends the saved project details', async () => {
+    const model = savedModel()
+    const port = createBrowserIfcExport()
+    const startFromModel = jest.fn(port.startFromModel!)
+    const host = createLocalEditorHost({ authorityUrl: AUTHORITY, ifcExport: { ...port, startFromModel } })
+    const onDone = jest.fn()
+    render(
+      <EditorHostProvider host={host}>
+        <TooltipProvider>
+          <DrawingSetRequests
+            request={{ kind: 'export_ifc' }} onDone={onDone} onRequest={jest.fn()}
+            projectId="p" projectName="Clinic" projectNumber="24-01" modelId={model.modelId} model={model} sheets={[]}
+            readSavedExportModel={() => model} save={{ pending: 0, waitForSaved: async () => true }}
+            canEdit blockedReason="" submit={() => null}
+          />
+        </TooltipProvider>
+      </EditorHostProvider>,
+    )
+    expect(await screen.findByRole('dialog', { name: 'Export IFC' })).toBeInTheDocument()
+    await screen.findByText('No IFC exports yet')
+    fireEvent.click(screen.getByTestId('ifc-export-start'))
+    await screen.findByTestId('ifc-export-review')
+    expect(startFromModel).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'p', modelId: model.modelId, project: { name: 'Clinic', number: '24-01' },
+    }))
+    fireEvent.click(screen.getByText('Close', { selector: 'button' }))
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
 
   it('exports the saved model, reviews what the file holds and left out, then downloads that file', async () => {
     const model = savedModel()

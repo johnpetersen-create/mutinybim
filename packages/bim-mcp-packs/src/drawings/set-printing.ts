@@ -101,6 +101,14 @@ function paths(ctx: Pick<DrawingSetContext, "projectId" | "modelId">) {
   return { base, prints: `${model}/prints`, issues: `${model}/issues` };
 }
 
+/** The issue must use the exact revision we just serialized. Check only its envelope. */
+function isCapturedModel(value: unknown, source: ModelState): value is ModelState {
+  const record = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  return record(value) && value.modelId === source.modelId && value.revision === source.revision
+    && record(value.elements) && Array.isArray(value.connections) && record(value.settings);
+}
+
 function viewsOn(model: ModelState, sheets: readonly Sheet[]): ViewElement[] {
   return sheets.flatMap((sheet) => sheetViewports(model, sheet).map(({ view }) => view));
 }
@@ -302,7 +310,8 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     const issueId = issueIdFor(ctx, input, sheets.map((sh) => sh.id), model.revision);
     const issueDir = `${paths(ctx).base}/issues/${issueId}`;
     const snapshotText = canonicalJson(model);
-    const captured: ModelState = JSON.parse(snapshotText);
+    const captured: unknown = JSON.parse(snapshotText);
+    if (!isCapturedModel(captured, model)) throw new RenderJobError("The captured model can't be read. Reopen the model and try again.");
     const issuedSheets = resolveSetSheets(captured, sheets.map((sh) => sh.id)).sheets;
     const { opts: issueOpts } = await drawOptions(ctx, captured, issuedSheets);
     s.requireOpen();

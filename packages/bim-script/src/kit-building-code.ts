@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { BUILDING_CODE_CHECKS, CODE_EDITION, reviewBuildingCode, type CodeCheckItem, type CodeStatus } from "@permitzip/bim-pack-architecture";
-import type { ModelState } from "@permitzip/bim-kernel";
-import type { RuleParamValue } from "@permitzip/bim-lint";
+import type { LinkedSurfaceSource, ModelState } from "@permitzip/bim-kernel";
+import { linkedIndexesFromSources, type RuleParamValue } from "@permitzip/bim-lint";
 import type { CheckRuleInfo } from "./kit-checks";
 import { ScriptBuildError } from "./working";
 
@@ -11,7 +11,7 @@ export const BUILDING_CODE_RULE_IDS: readonly string[] = BUILDING_CODE_CHECKS.ma
 export interface BuildingCodeSpec {
   /** Only these rules (ids from `checks.rules(ctx, { search: "IBC" })`). Absent: every building-code rule. */
   readonly rules?: readonly string[];
-  /** Only these stairs and slabs. Absent: every one in the model. */
+  /** Only these stairs and slabs (a linked stair by its GlobalId). Absent: every one in the model and its linked models. */
   readonly ids?: readonly string[];
   /** Only items with these results. Absent: all of them, passes included. */
   readonly status?: readonly CodeStatus[];
@@ -46,7 +46,7 @@ const NOTE = "Geometry checks against the limits in force. Not a code review: ch
  * stored settings put in force. `rulesInForce` lists the rules as
  * `checks.rules` does (`listCheckRules`), so both agree on every limit.
  */
-export function evaluateBuildingCode(model: ModelState, spec: BuildingCodeSpec, rulesInForce: (ids: readonly string[]) => readonly CheckRuleInfo[]): BuildingCodeReport {
+export function evaluateBuildingCode(model: ModelState, spec: BuildingCodeSpec, rulesInForce: (ids: readonly string[]) => readonly CheckRuleInfo[], linked: readonly LinkedSurfaceSource[] = []): BuildingCodeReport {
   const unknown = (spec.rules ?? []).filter((id) => !BUILDING_CODE_RULE_IDS.includes(id));
   if (unknown.length > 0) {
     throw new ScriptBuildError(`checks.buildingCode: no building-code rule is named "${unknown[0]}". The rules are ${BUILDING_CODE_RULE_IDS.join(", ")}.`);
@@ -67,6 +67,7 @@ export function evaluateBuildingCode(model: ModelState, spec: BuildingCodeSpec, 
   const all = reviewBuildingCode(model, {
     params: (id) => params.get(id) ?? {},
     rules: rules.filter((r) => r.enabled).map((r) => r.id),
+    linked: linkedIndexesFromSources(linked),
     ...(spec.ids ? { ids: spec.ids } : {}),
   });
   const zero = (): Record<CodeStatus, number> => ({ fail: 0, pass: 0, unverified: 0 });

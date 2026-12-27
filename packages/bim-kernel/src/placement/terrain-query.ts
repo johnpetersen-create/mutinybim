@@ -82,6 +82,12 @@ function candidateRecords(
   return opts?.filter ? records.filter(opts.filter) : records;
 }
 
+/** Compare the gap itself. Adding the allowance to a large survey
+ * coordinate can round it up beyond the one-nanometre cap. */
+function greaterBeyondRoundoffMm(a: number, b: number): boolean {
+  return a > b && a - b > Math.min(1e-6, 2 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b)));
+}
+
 function sampleFromCandidates(
   elements: Elements,
   records: readonly BimElement[],
@@ -99,7 +105,10 @@ function sampleFromCandidates(
     const evaluator = getEvaluator(elements, el, face);
     if (!evaluator) continue;
     const b = evaluator.boundsMm();
-    if (xMm < b.minX || xMm > b.maxX || yMm < b.minY || yMm > b.maxY) continue;
+    // Equivalent unit conversions can differ by a few bits. Keep the
+    // original point so the evaluator still decides coverage.
+    if (greaterBeyondRoundoffMm(b.minX, xMm) || greaterBeyondRoundoffMm(xMm, b.maxX) ||
+        greaterBeyondRoundoffMm(b.minY, yMm) || greaterBeyondRoundoffMm(yMm, b.maxY)) continue;
     const z = evaluator.elevationAt(xMm, yMm);
     if (z === null || !Number.isFinite(z)) continue;
     if (pick === "highest" && best !== null && z <= best.elevationMm) continue;
@@ -136,6 +145,29 @@ export function querySurfaceElevation(
   const records = candidateRecords(elements, faces, kinds, opts);
   if (records.length === 0) return null;
   return sampleFromCandidates(elements, records, faces, xMm, yMm, opts?.pick ?? "highest", opts?.includeSlope !== false);
+}
+
+/**
+ * Query a batch against one immutable elements map and the current pack scope.
+ * Keep the same overlap/tie/empty semantics as querySurfaceElevation; reuse
+ * candidate selection only for this synchronous call, not across edits.
+ */
+export function querySurfaceElevations(
+  elements: Elements,
+  points: readonly Vec2[],
+  opts?: Omit<SurfaceQueryOptions, "filter">,
+): (SurfaceSample | null)[] {
+  if (points.length === 0) return [];
+  const { kinds, faces } = queryableSurfaceFaces();
+  const records = candidateRecords(elements, faces, kinds, opts);
+  if (records.length === 0) return points.map(() => null);
+  const pick = opts?.pick ?? "highest";
+  const includeSlope = opts?.includeSlope !== false;
+  return points.map(({ x, y }) =>
+    Number.isFinite(x) && Number.isFinite(y)
+      ? sampleFromCandidates(elements, records, faces, x, y, pick, includeSlope)
+      : null,
+  );
 }
 
 /**

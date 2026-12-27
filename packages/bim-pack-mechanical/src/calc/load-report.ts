@@ -309,7 +309,12 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
     if (where.length > 0) add(topic, message, where);
   };
   const peopleNotes = new Map<string, string[]>();
-  for (const r of env.spaceAssumptions) if (r.occupantNote) peopleNotes.set(r.occupantNote, [...(peopleNotes.get(r.occupantNote) ?? []), labelOf(r.spaceId)]);
+  for (const r of env.spaceAssumptions) {
+    if (!r.occupantNote) continue;
+    const names = peopleNotes.get(r.occupantNote);
+    if (names) names.push(labelOf(r.spaceId));
+    else peopleNotes.set(r.occupantNote, [labelOf(r.spaceId)]);
+  }
   for (const [note, where] of peopleNotes) add("people", note, where);
   assumed("lighting", (r) => r.lightingSource, "No lighting power is given, so a general office value is assumed.");
   assumed("plug_loads", (r) => r.equipmentSource, "No plug load is given, so a general office value is assumed.");

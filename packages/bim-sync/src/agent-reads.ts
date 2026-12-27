@@ -1,6 +1,8 @@
 import { readPartition } from "./element-discipline";
 import {
   headlineKindValue,
+  isDedicatedKeynoteTag,
+  keynoteOf,
   noteText,
   blockTableScopeId,
   builtinPartTypes,
@@ -27,6 +29,7 @@ import {
   validateModel,
   orphanedMarkups,
   type BimElement,
+  type ValidationCoverage,
   type Discipline,
   type ElementKind,
   type ModelState,
@@ -109,7 +112,7 @@ export interface ModelSummary {
   readonly pinned_add_ons: readonly PinnedAddOnSummary[];
 }
 
-export function summarizeModel(model: ModelState, coverage: "whole-model" | "visible-slice" = "whole-model"): ModelSummary {
+export function summarizeModel(model: ModelState, coverage: ValidationCoverage = "whole-model"): ModelSummary {
   const countsByKind: Record<string, number> = {};
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
@@ -145,7 +148,7 @@ export function summarizeModel(model: ModelState, coverage: "whole-model" | "vis
       .sort((a, b) => `${a.level}|${a.zone}|${a.discipline}`.localeCompare(`${b.level}|${b.zone}|${b.discipline}`)),
     systems,
     routedSystems,
-    openIssues: validateModel(model).length + orphanedMarkups(model, coverage).length,
+    openIssues: validateModel(model, coverage).length + orphanedMarkups(model, coverage).length,
     pinned_add_ons,
   };
 }
@@ -227,6 +230,14 @@ function runLevelFacts(el: Extract<BimElement, { kind: "run_segment" | "run_fitt
 }
 
 function factsOf(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
+  const facts = kindFacts(el, model);
+  // Only report a key on its own carrier. A marker's target may be outside the requested area.
+  const key = isLiveElement(el) ? keynoteOf(el) : null;
+  if (key !== null) facts.keynote = clipText(key);
+  return facts;
+}
+
+function kindFacts(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
   switch (el.kind) {
     case "part":
       return partFacts(el, model);
@@ -416,6 +427,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(scopeId !== null && { table_scope_id: scopeId }),
         ...(el.fill && { fill_pattern: el.fill.pattern, masking: el.fill.masking === true }),
         ...(el.tag && { tagged_element_id: el.tag.elementId }),
+        ...(el.shape === "tag" && el.tag && isDedicatedKeynoteTag(el.tag) && { keynote_tag: true }),
       };
     }
     case "sheet":
@@ -848,14 +860,14 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   };
 }
 
-export function validationIssues(model: ModelState, limit = 50, coverage: "whole-model" | "visible-slice" = "whole-model"): {
+export function validationIssues(model: ModelState, limit = 50, coverage: ValidationCoverage = "whole-model"): {
   readonly revision: number;
   readonly scope: "model_invariants";
   readonly note: string;
   readonly total: number;
   readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
 } {
-  const invariantIssues = [...validateModel(model), ...orphanedMarkups(model, coverage)];
+  const invariantIssues = [...validateModel(model, coverage), ...orphanedMarkups(model, coverage)];
   const routingZoneReport = evaluateRoutingZones(model);
   const issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] =
     routingZoneReport.violations.length === 0
@@ -871,7 +883,7 @@ export function validationIssues(model: ModelState, limit = 50, coverage: "whole
   return {
     revision: model.revision,
     scope: "model_invariants",
-    note: (coverage === "visible-slice" ? "Markup owners not checked on a partial model. " : "") + 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
+    note: (coverage === "visible-slice" ? "Markup owners and unloaded service link endpoints, assigned runs, routed connections and imported types are not checked on a partial model. Omit level and zone to check all references. " : "") + 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
     total: issues.length,
     issues: issues.slice(0, Math.max(1, Math.min(limit, 500))),
   };

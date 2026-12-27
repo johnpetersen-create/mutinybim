@@ -41,3 +41,21 @@ it("shows the grip on a level from where it stands, and names what it takes", ()
   expect(() => parts.grip(stated, { interaction: "throw", eye, turn: "down" })).toThrow(/goes round its states/);
   expect(() => parts.grip(stated, { interaction: "throw", eye, from: 1 })).toThrow(/It has Back, Thrown/);
 });
+
+it("finds the hold on something to climb that has no joints", () => {
+  const { mm } = units;
+  const facing = (z: number) => [mm(0), mm(-20), mm(z)] as const;
+  const pole = parts.part("Pole", { type: "44 round", category: "generic" });
+  pole.cylinder({ diameter: mm(44), height: mm(3600) }, { id: "pole" });
+  pole.interaction({ id: "climb", name: "Pole", trigger: "climb", grip: { kind: "bar", at: [mm(0), mm(0), mm(1500)], out: [0, -1, 0], along: [0, 0, 1], thickness: mm(44) } });
+  for (const z of [900, 2000]) expect(parts.grip(pole.build(), { interaction: "climb", eye, facing: facing(z) })?.grip).toMatchObject({ kind: "bar", at: [0, 0, z], thicknessMm: 44 });
+  // Never past its end.
+  expect(parts.grip(pole.build(), { interaction: "climb", eye, facing: facing(9000) })?.grip.at[2]).toBeLessThanOrEqual(3600);
+  // A net says nothing, so the strand nearest what they face is held.
+  const net = parts.part("Net", { type: "1200 wide", category: "generic" });
+  for (let i = 1; i <= 6; i++) net.box({ length: mm(1200), width: mm(20), height: mm(20) }, { base: mm(300 * i), id: `across_${i}` });
+  net.interaction({ id: "climb", name: "Net", trigger: "climb" });
+  const strand = parts.grip(net.build(), { interaction: "climb", eye, facing: [mm(130), mm(-10), mm(1520)] })?.grip;
+  expect(strand).toMatchObject({ kind: "bar", along: [1, 0, 0] });
+  expect(strand?.at[2]).toBeCloseTo(1510, 0);
+});

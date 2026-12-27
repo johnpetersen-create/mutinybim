@@ -172,6 +172,59 @@ function buildWallClusterWorkload(groupCount: number): {
 }
 
 describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => {
+  it.each(["pipe", "conduit"] as const)("spaces nearly coincident %s lines from the highest run", (domain) => {
+    const size: RunSize = domain === "pipe" ? { shape: "pipe", nominalMm: 20, material: "copper" } : { shape: "conduit", tradeSizeMm: 20, conduitType: "emt" };
+    const run = (id: string, y: number, z: number) => makeRun(id, domain, id, size, 0, y, 3000, y, z);
+    const stack = [run("low", 0, 520), run("middle", 0, 700), run("high", 72, 860)];
+    const draw = (runs: RunSegment[]) => {
+      const input = buildLayoutInput(Object.fromEntries(runs.map(r => [r.id, r])), runs, 48);
+      const layout = computePlanRunLayout({ ...input, stackedRunSpacingMm: 3 });
+      return {
+        positions: runs.map(r => r.start.y + (layout.offsets.get(r.id)?.y ?? 0)),
+        anchor: layout.groups[0]?.calloutAnchor.y,
+      };
+    };
+
+    // One paper step is 144 mm. The high run is within the 85 mm grouping tolerance.
+    expect(draw(stack)).toEqual({ positions: [216, -72, 72], anchor: -72 });
+    expect(draw([...stack].reverse())).toEqual({ positions: [72, -72, 216], anchor: -72 });
+    // The +144 slot would leave only 84 mm to this independent line.
+    expect(draw([...stack, run("neighbor", 300, 800)])).toEqual({ positions: [-216, -72, 72, 300], anchor: -216 });
+    expect(stack.map(r => r.start.y)).toEqual([0, 0, 72]);
+  });
+
+  it.each(["pipe", "conduit"] as const)("keeps a third stacked %s clear of an adjacent run", (domain) => {
+    const size: RunSize = domain === "pipe" ? { shape: "pipe", nominalMm: 20, material: "copper" } : { shape: "conduit", tradeSizeMm: 20, conduitType: "emt" };
+    const stack = [3050, 2800, 2550].map((z, i) => makeRun("stack-" + i, domain, "a", size, 0, 0, 0, 3000, z));
+    const draw = (x: number, offsetStackedRuns = true, start = 0, opposite?: number, count = stack.length) => {
+      const neighbors = opposite === undefined ? [x] : [x, opposite];
+      const runs = [...stack.slice(0, count), ...neighbors.map((at, i) => makeRun("parallel-" + i, domain, "b", size, at, start, at, start + 3000, 2850))];
+      const input = buildLayoutInput(Object.fromEntries(runs.map(r => [r.id, r])), runs, 50);
+      const layout = computePlanRunLayout({
+        ...input, detail: "fine", lookOf: () => ({ visible: true, singleLineBelowMm: 60 }),
+        offsetStackedRuns, stackedRunSpacingMm: 3,
+      });
+      return runs.map(r => r.start.x + (layout.offsets.get(r.id)?.x ?? 0));
+    };
+
+    // At 1:50 one paper step projects to 150 mm. Only overlapping neighbors occupy space.
+    expect(draw(150, false)).toEqual([0, 0, 0, 150]);
+    expect(draw(150, true, 3500)).toEqual([0, -150, 150, 150]);
+    expect(draw(150)).toEqual([0, -150, -300, 150]);
+    expect(draw(-150)).toEqual([0, 150, 300, -150]);
+    // A neighbour just beyond the last possible slot still needs one full step.
+    expect(draw(-250, true, 0, undefined, 2)).toEqual([0, 150, -250]);
+    expect(draw(250, true, 0, undefined, 2)).toEqual([0, -150, 250]);
+    expect(draw(300, true, 0, -300)).toEqual([0, -150, 150, 300, -300]);
+
+    // Neither side has a free slot. The compact fallback can still overlap
+    // a neighbor, but must not fan through it or move either outside run.
+    const pinched = draw(150, true, 0, -150);
+    expect(pinched.slice(3)).toEqual([150, -150]);
+    expect(pinched.slice(0, 3).every(x => Math.abs(x) <= 150)).toBe(true);
+    expect(stack.map(r => r.start.x)).toEqual([0, 0, 0]);
+  });
+
   it("produces identical wall-clearance fan-out parity for pipe and conduit stacked runs", () => {
     const runScenario = (domain: "pipe" | "conduit", sizeA: RunSize, sizeB: RunSize, sysKindA: MepSystem["systemKind"], sysKindB: MepSystem["systemKind"], blockSign: 1 | -1) => {
       const elements: Record<string, BimElement> = { [LEVEL_ID]: makeLevel() };

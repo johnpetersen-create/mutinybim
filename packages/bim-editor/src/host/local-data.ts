@@ -98,7 +98,7 @@ function localLibrary(): (projectId?: string) => Promise<FileLibraryProvider> {
 /** The project a scope id names (`project:<id>`); undefined for any other scope. */
 const projectOfScope = (scope: string): string | undefined => (scope.startsWith('project:') ? scope.slice('project:'.length) : undefined)
 
-export type LocalFirmPartsPort = Required<Pick<EditorFirmLibraryPort, 'partTypes' | 'publishPartTypeAtRevision'>>
+export type LocalFirmPartsPort = Required<Pick<EditorFirmLibraryPort, 'partTypes' | 'publishPartTypeAtRevision'>> & Pick<EditorFirmLibraryPort, 'keepPicture' | 'picture'>
 
 const ONLY_DETAILS_HERE = 'This computer can keep reusable details in its own library. Other kinds of library items need a connected firm library to save to.'
 
@@ -148,6 +148,8 @@ function localFirmLibrary(parts?: LocalFirmPartsPort): EditorFirmLibraryPort {
     fields: async () => jsonAnswer({ fields: [], project: { allowed: false, reason: NO_FIRM_LIBRARY } }),
     partTypes: parts ? () => parts.partTypes() : async () => jsonAnswer({ canPublish: false, partTypes: [] }),
     ...(parts && { publishPartTypeAtRevision: (input) => parts.publishPartTypeAtRevision(input) }),
+    ...(parts?.keepPicture && { keepPicture: parts.keepPicture }),
+    ...(parts?.picture && { picture: parts.picture }),
     publishPartType: async () => refusal(NO_FIRM_LIBRARY),
     importPartType: async () => refusal(NO_FIRM_LIBRARY),
     // Only older hosts have a separate catalog for Place part.

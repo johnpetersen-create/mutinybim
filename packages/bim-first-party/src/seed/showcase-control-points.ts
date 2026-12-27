@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CONTROL_POINTS_LIST, CREATE_CONTROL_POINTS, starterPointsOf, type ControlPointInput } from "@permitzip/bim-pack-mechanical";
-import { parseCommand, viewportFrameSize, type Command, type ModelState, type PartSection, type PartTypeDefinition, type ViewElement } from "@permitzip/bim-kernel";
+import { builtinPartType, parseCommand, viewportFrameSize, type Command, type ModelState, type PartSection, type PartTypeDefinition, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * M-701: control points on real equipment, tagged on the HVAC system schematic
@@ -24,6 +24,8 @@ const at = (x: number, y: number) => ({ x: 700_000 + Math.round(x * FT), y: 250_
 
 const TYPES = { unit: "showcase.m701.rooftop-unit", fan: "showcase.m701.exhaust-fan", panel: "showcase.m701.relay-panel", sensor: "showcase.m701.space-sensor" } as const;
 const OCCUPANCY_SENSOR = "builtin:occupancy-sensor-ceiling@1";
+/** A library light, not one of the campus's own: the library says it goes in a ceiling, so `no-host` checks it. */
+const TROFFER = "builtin:troffer-2x4-led@1";
 
 const section = (order: number, sectionId: string, name: string, role: PartSection["role"], label?: string, params?: PartSection["params"]): PartSection => ({
   id: sectionId, name, role, order, ...(params ? { params } : {}), ...(label ? { schematic: { label } } : {}),
@@ -68,6 +70,7 @@ export function showcaseControlPointEquipment(model: ModelState): readonly Comma
     type: "place_part", partId: id(name), typeId, levelId: "L1", position: at(x, y), offsetMm: Math.round(heightFt * FT), mark: name.toUpperCase().replace(/^RTU-/, "RTU-7").replace(/^(EF|RP|TS|OS)-/, "$1-7"),
   });
   if (!model.elements[OCCUPANCY_SENSOR]) throw new Error("M-701 needs the ceiling occupancy sensor type the campus already uses.");
+  const troffer = model.elements[TROFFER] ? undefined : builtinPartType(TROFFER)?.definition;
   return [
     {
       type: "save_part_types", label: "Rooftop unit, exhaust fan, relay panel and space sensor (M-701 demo)",
@@ -86,9 +89,10 @@ export function showcaseControlPointEquipment(model: ModelState): readonly Comma
     place("ts-1", TYPES.sensor, 10, 5, 4),
     place("ts-2", TYPES.sensor, 35, 5, 4),
     place("os-1", OCCUPANCY_SENSOR, 55, 6, 9),
+    { type: "place_part", partId: id("lt-1"), typeId: TROFFER, ...(troffer ? { partType: troffer } : {}), levelId: "L1", position: at(55, 4.5), offsetMm: Math.round(9 * FT), mark: "LT-71" },
     { type: "create_ceiling", ceilings: [{ ceilingId: id("toilet-ceiling"), levelId: "L1", heightMm: Math.round(9 * FT), form: "flat", outline: [at(52, 3), at(58, 3), at(58, 9), at(52, 9)] }] },
-    { type: "create_group", groupId: CONTROL_POINTS_GROUP, name: "M-701 Control points and points list", description: "Two rooftop units, two exhaust fans, a relay panel, three sensors and the toilet room ceiling, with their control points; shown only on M-701.", defaultVisibility: "hide" },
-    { type: "assign_elements_to_group", ids: [...CONTROL_POINTS_PART_IDS, id("toilet-ceiling")], groupId: CONTROL_POINTS_GROUP },
+    { type: "create_group", groupId: CONTROL_POINTS_GROUP, name: "M-701 Control points and points list", description: "Two rooftop units, two exhaust fans, a relay panel, three sensors, and the toilet room ceiling and its light, with their control points; shown only on M-701.", defaultVisibility: "hide" },
+    { type: "assign_elements_to_group", ids: [...CONTROL_POINTS_PART_IDS, id("toilet-ceiling"), id("lt-1")], groupId: CONTROL_POINTS_GROUP },
     link("wire-ts-1", "rtu-1", ["ts-1"], "Space temperature"),
     link("wire-ts-2", "rtu-2", ["ts-2"], "Space temperature"),
     link("wire-panel", "rp-1", ["rtu-1", "rtu-2", "ef-1", "ef-2", "os-1"], "Exhaust fan interlocks"),
@@ -169,7 +173,7 @@ export function showcaseControlPointSheet(model: ModelState): readonly Command[]
         { runs: [{ text: "1. Change a mark or a range in a cell of the list: the schematic's tag follows." }] },
         { runs: [{ text: "2. Delete OS-71: its point is listed as MISSING DEVICE, and the Checklist names it." }] },
         { runs: [{ text: "3. Give two points on RP-71 the same terminal: the Checklist says so." }] },
-        { runs: [{ text: "4. Raise OS-71 by 2 ft and run Coordination: it is made for a ceiling, so the check says how far above its ceiling it is." }] },
+        { runs: [{ text: "4. Raise OS-71 by 2 ft and run Coordination: it is made for a ceiling, so the check says how far above its ceiling it is. LT-71, a recessed light in the same ceiling, is checked the same way." }] },
         { runs: [{ text: "Scripts: controls.starterPoints, controls.addPoints, controls.link and controls.pointsList. Example: control-points. Every value here is made up; setpoints, terminals and sequences are the engineer's to give." }] },
       ],
     },

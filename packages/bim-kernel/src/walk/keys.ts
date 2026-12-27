@@ -36,3 +36,10 @@ const TAKEN: ReadonlySet<string> = new Set(Object.values(WALK_LETTERS));
 
 /** Pairs of letters a walk leaves free, one above the other or side by side, in the order they are given out. */
 export const FREE_WALK_PAIRS = PAIRS.filter((pair): pair is FreeWalkPair => !pair.some((letter) => TAKEN.has(letter)));
+
+/**
+ * Switches the light a person carries, where the view lets them have one. A
+ * number, by its place on the keyboard: every pair of letters a walk leaves
+ * free is one a driven part can use.
+ */
+export const WALK_LIGHT_KEY = { code: "Digit1", label: "1" } as const;

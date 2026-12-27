@@ -232,8 +232,7 @@ function current(e: Edit, qid: string): Question {
 type ThreadRecord = QuestionReplyElement | QuestionAnswerElement;
 
 function putRecord(e: Edit, rec: ThreadRecord, field: "reply" | "answer", body: QuestionReplyBody | QuestionAnswerBody): void {
-  // The store indexes any kind string; thread records sit outside the element union like questions.
-  (e.working as Record<string, BimElement | ThreadRecord>)[rec.id] = rec;
+  e.working[rec.id] = rec;
   e.touched.push(rec.id);
   e.authored.push({ elementId: rec.id, field, value: canonicalJson(body) });
 }

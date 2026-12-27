@@ -253,15 +253,15 @@ const NO_PROPS: ViewProps = Object.freeze({});
 const HIDDEN_ELEMENT_LOOK: CategoryLook = Object.freeze({ ...DEFAULT_LOOK, visible: false });
 const hiddenElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
 
-function hiddenElementSet(props: ViewProps): ReadonlySet<string> | null {
-  const list = props.hiddenElementIds;
-  if (!list || list.length === 0) return null;
+/** Both model elements and placed annotations can be hidden individually in a view. */
+export function hiddenById(props: ViewProps | undefined, id: string): boolean {
+  if (!props?.hiddenElementIds?.length) return false;
   let set = hiddenElementSets.get(props);
   if (!set) {
-    set = new Set(list);
+    set = new Set(props.hiddenElementIds);
     hiddenElementSets.set(props, set);
   }
-  return set;
+  return set.has(id);
 }
 
 type Nested<T> = Map<string, Map<string, Map<string, T>>>;
@@ -279,7 +279,7 @@ const viewLooks = new WeakMap<ViewProps, Map<string, CategoryLook>>();
  */
 export function elementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
   const props = view.props ?? NO_PROPS;
-  if (hiddenElementSet(props)?.has(el.id)) return HIDDEN_ELEMENT_LOOK;
+  if (hiddenById(props, el.id)) return HIDDEN_ELEMENT_LOOK;
   const view0 = elementViewCategory(model.elements, el);
   if (!hasCategoryOverrides(view) && !categories.classesPlaceElements) {
     let byView = viewLooks.get(props);

@@ -12,12 +12,13 @@ jest.mock('@permitzip/bim-meetings/talking', () => ({
 const meshes: MockMesh[] = []
 class MockMesh {
   people: string[] = []
+  relayed: string[] = []
   silenced = new Map<string, boolean>()
   mic: object | null = null
   closed = false
   failed: string[] = []
   constructor(readonly self: string, readonly callbacks: MeshCallbacks, readonly certificate: unknown, readonly media: unknown, public ice: unknown) { meshes.push(this) }
-  update = (people: readonly { id: string }[]) => { this.people = people.map((p) => p.id) }
+  update = (people: readonly { id: string; relayOnly?: boolean }[]) => { this.people = people.map((p) => p.id); this.relayed = people.filter((p) => p.relayOnly).map((p) => p.id) }
   silence = (id: string, on: boolean) => { this.silenced.set(id, on) }
   setIceServers = (next: unknown) => { this.ice = next }
   receive = jest.fn(() => Promise.resolve())
@@ -29,6 +30,8 @@ class MockMesh {
     this.callbacks.state()
     return Promise.resolve()
   }
+  places: ((id: string) => unknown) | null = null
+  placeVoices = (of: ((id: string) => unknown) | null) => { this.places = of }
   close = () => { this.closed = true }
 }
 jest.mock('@permitzip/bim-meetings/mesh', () => ({
@@ -57,8 +60,9 @@ function setup(online = true, voiceWorker: (() => Worker) | null = () => new Eve
   const gather = jest.fn()
   const over = jest.fn()
   const line = { online }
-  const room = new MeetRoom({ send: (act) => { if (line.online) sent.push(act); return line.online }, gather, over, ...(voiceWorker ? { voiceWorker } : {}), relay: () => Promise.resolve({ iceServers: [{ urls: 'stun:x' }], expiresAt: Date.now() + 7_200_000 }) })
-  return { room, sent, gather, over, line, mesh: () => meshes.at(-1)! }
+  const hear = jest.fn((id: string) => (id === 'a' ? { volume: 0.4, balance: -0.5 } : null))
+  const room = new MeetRoom({ send: (act) => { if (line.online) sent.push(act); return line.online }, hear, gather, over, ...(voiceWorker ? { voiceWorker } : {}), relay: () => Promise.resolve({ iceServers: [{ urls: 'stun:x' }], expiresAt: Date.now() + 7_200_000 }) })
+  return { room, sent, hear, gather, over, line, mesh: () => meshes.at(-1)! }
 }
 
 /** Joined, so voice is ready, with nothing said yet. */
@@ -158,10 +162,12 @@ test('after a dropped line everything reconnects under the new id, the chat stay
   expect(room.snapshot()).toMatchObject({ you: 'b2', chat: [{ name: 'a', text: 'Look at the stairs' }] })
 })
 
-test('a different meeting on the same project starts muted and without the previous chat after reconnect', async () => {
+test('a different meeting on reconnect starts muted with full playback volume and no previous chat', async () => {
   const { room, sent, line, mesh } = await joined()
   room.receive(entered('b'))
   room.receive({ kind: 'chat', from: 'a', text: 'First meeting' })
+  room.fadeVoices(true)
+  expect(mesh().places).not.toBeNull()
   await room.toggleMic()
   line.online = false
   room.dropped()
@@ -172,7 +178,8 @@ test('a different meeting on the same project starts muted and without the previ
   await room.join(room.alone())
   room.receive(entered('b2', [person('a'), person('b2')], 'a', 2))
   expect(mesh().mic).toBeNull()
-  expect(room.snapshot()).toMatchObject({ you: 'b2', startedAt: 2, muted: true, chat: [] })
+  expect(room.snapshot()).toMatchObject({ you: 'b2', startedAt: 2, muted: true, fading: false, chat: [] })
+  expect(mesh().places).toBeNull()
   expect(sent).toEqual([{ kind: 'join', start: false }])
   await room.toggleMic()
   expect(mesh().mic).not.toBeNull()
@@ -250,4 +257,75 @@ test('without the encryption, a key or the worker there is no voice, and everyth
     room.leave()
   }
   expect(meshes).toHaveLength(0)
+})
+
+test('voice with a guest goes through the relay, both ways, and starts only once the relay is known', async () => {
+  const relay = Promise.withResolvers<{ iceServers: RTCIceServer[]; expiresAt: number }>()
+  const asked = jest.fn(() => relay.promise)
+  const sent: MeetingAct[] = []
+  const room = new MeetRoom({ send: (act) => { sent.push(act); return true }, gather: jest.fn(), hear: () => null, over: jest.fn(), voiceWorker: () => new EventTarget() as Worker, relay: asked, relayInside: true })
+  await room.join(false)
+  // Someone who isn't in yet would only be refused.
+  expect(asked).not.toHaveBeenCalled()
+  room.receive(entered('g', [person('a'), person('g', { guest: true })]))
+  expect(asked).toHaveBeenCalledTimes(1)
+  const mesh = meshes.at(-1)!
+  expect(mesh.people).toEqual([])
+  const offer = { type: 'offer', sdp: 'v=0' } as const
+  room.receive({ kind: 'signal', from: 'a', data: offer })
+  expect(mesh.receive).not.toHaveBeenCalled()
+  relay.resolve({ iceServers: [{ urls: 'turn:x' }], expiresAt: Date.now() + 1_800_000 })
+  await jest.advanceTimersByTimeAsync(0)
+  expect(mesh.ice).toEqual([{ urls: 'turn:x' }])
+  expect([mesh.people, mesh.relayed]).toEqual([['a'], ['a']])
+  expect(mesh.receive).toHaveBeenCalledWith({ sender: 'a', payload: offer })
+  expect(room.snapshot()?.direct).toBe(false)
+})
+
+test('a member keeps direct voice with the team and the relay for a guest, and everyone is told when there is no relay', async () => {
+  const { room, mesh } = await joined()
+  room.receive(entered('b', [person('a'), person('b'), person('g', { guest: true })]))
+  expect([mesh().people, mesh().relayed]).toEqual([['a', 'g'], ['g']])
+  const none = new MeetRoom({ send: () => true, gather: jest.fn(), hear: () => null, over: jest.fn(), voiceWorker: () => new EventTarget() as Worker, relay: () => Promise.resolve({ iceServers: [], expiresAt: Date.now() + 7_200_000 }) })
+  await none.join(false)
+  none.receive(entered('b', [person('a'), person('b')]))
+  expect(none.snapshot()?.direct).toBe(false)
+  none.receive({ kind: 'person', person: person('g', { guest: true, name: 'Sam' }) })
+  expect(none.snapshot()).toMatchObject({ direct: true, passing: 'Sam (guest) joined.' })
+  expect([mesh().people, mesh().relayed]).toEqual([['a', 'g'], []])
+})
+
+test('a warning about voice goes once everyone is reached, however late, and takes no other notice with it', async () => {
+  const { room, mesh } = await joined()
+  room.receive(entered('a'))
+  const { callbacks } = mesh()
+  mesh().failed = ['b']
+  callbacks.warn('Voice could not connect to b.')
+  callbacks.state()
+  expect(room.snapshot()).toMatchObject({ failed: ['b'], notice: 'Voice could not connect to b.' })
+  mesh().failed = []
+  callbacks.state()
+  expect(room.snapshot()).toMatchObject({ failed: [], notice: null })
+  room.receive({ kind: 'muted' })
+  callbacks.state()
+  expect(room.snapshot()?.notice).toMatch(/muted you/)
+})
+
+test('plays everyone at full volume until this person chooses otherwise, and keeps the choice when the line comes back', async () => {
+  const { room, hear, mesh } = await joined()
+  room.receive(entered('b', [person('a'), person('b'), person('c')]))
+  expect(room.snapshot()?.fading).toBe(false)
+  expect(mesh().places).toBeNull()
+  room.fadeVoices(true)
+  expect(room.snapshot()?.fading).toBe(true)
+  expect(mesh().places?.('a')).toEqual({ volume: 0.4, balance: -0.5 })
+  // Not walking, or not known where.
+  expect(mesh().places?.('c')).toEqual({ volume: 1, balance: 0 })
+  expect(hear).toHaveBeenCalledTimes(2)
+  room.dropped()
+  room.receive(entered('b2', [person('a'), person('b2')]))
+  expect(meshes).toHaveLength(2)
+  expect(mesh().places?.('a')).toEqual({ volume: 0.4, balance: -0.5 })
+  room.fadeVoices(false)
+  expect(mesh().places).toBeNull()
 })

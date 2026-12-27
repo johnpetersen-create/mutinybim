@@ -1,3 +1,3 @@
-// The anonymous page never boots the editor, registers add-ons or opens a sync connection.
+// A guest gets the walk and none of the editor.
 if (location.pathname === '/walk') void import('./GuestWalk')
 else void import('./entry')

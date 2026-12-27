@@ -1,4 +1,4 @@
-import { isReadonlyArray, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { partMountState, isReadonlyArray, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
@@ -246,7 +246,11 @@ export interface InsertDisconnectSpec {
   readonly sourceId?: string;
   /** Optional breaker positions on `sourceId` when creating a new upstream link. */
   readonly positions?: readonly number[];
-  /** Downstream circuit rating in amps (defaults to existing circuit rating or 30 A). The switch must also cover any retained upstream breaker. */
+  /**
+   * Amps the switch must carry (defaults to the existing circuit's rating or 30 A). An existing
+   * circuit keeps its own breaker rating, and the switch covers that too. With `sourceId` and no
+   * circuit yet, this is also the new circuit's breaker.
+   */
   readonly ratingA?: number;
   /** Optional downstream link ID (defaults to `ckt-<disconnectId>-to-<equipmentId>`). */
   readonly downstreamLinkId?: string;
@@ -258,6 +262,8 @@ export interface InsertDisconnectResult {
   readonly typeId: string;
   readonly upstreamLinkId: string | null;
   readonly downstreamLinkId: string;
+  /** What to check: the unit moved off a shared circuit, or the switch's fuses or breaker differ from the rating. */
+  readonly notes: readonly string[];
 }
 
 function asFt(value: Measure | number | undefined): number | undefined {
@@ -415,6 +421,11 @@ export const electrical = {
     }
     ctx.edit({ type: "set_element_values", elementIds: [id], values });
   },
+  /** Apparent power on the first device connector, as shown in Properties and schedules. */
+  deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null {
+    return ctx.read<Measure | null>("electrical.device_load", { partId });
+  },
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to
@@ -648,7 +659,8 @@ export const electrical = {
   /**
    * Places a local disconnect switch within sight of a piece of HVAC/motor equipment
    * (NEC 440.14 / 430.102) and routes power inline (`panel -> disconnect -> equipment`),
-   * preserving the existing upstream circuit's breaker positions and ratings.
+   * preserving the existing upstream circuit's breaker positions and ratings. A unit on a shared
+   * circuit moves to its own circuit with the same breaker rating.
    */
   insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec: InsertDisconnectSpec = {}): InsertDisconnectResult {
     const { offset, height, ...options } = spec;
@@ -660,6 +672,31 @@ export const electrical = {
     });
     ctx.editSteps(plan.command);
     return plan.result;
+  },
+
+  /**
+   * Says that parts mounted on another part (`equipment.place({ onPart })`: heads on a
+   * powered track rail, a fixture on a busway plug) take their supply from it
+   * (`electrical.supply_from_host`): they are then on the circuit that feeds the part they
+   * hang on, have none of their own, and their load counts there. `on: false` clears it.
+   */
+  supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on = true): readonly string[] {
+    const refs = isReadonlyArray(parts) ? parts : [parts];
+    const elementIds = onWorking(ctx, "electrical.supplyFromHost", (m) => refs.map((r) => {
+      const id = typeof r === "string" ? r : r.id;
+      const el = m.elements[id];
+      if (el?.kind !== "part") throw new Error(`No placed part "${id}" in the working model.`);
+      if (on && el.host?.kind === "part") {
+        const carrier = m.elements[el.host.elementId];
+        if (carrier?.kind !== "part" || carrier.planned !== undefined) throw new Error(`${el.mark || el.id} needs a placed supply host. Restore or replace ${el.host.elementId} first.`);
+        if (partMountState(m, el)?.status !== "seated") throw new Error(`Seat ${el.mark || el.id} on ${carrier.mark || carrier.id} before supplying it from that part.`);
+      }
+      if (on && el.host?.kind !== "part") throw new Error(`${el.mark || el.id} isn't mounted on another part, so it has no part to take its supply from. Place it with equipment.place({ onPart }) first.`);
+      return el.id;
+    }));
+    if (elementIds.length === 0) return [];
+    ctx.edit({ type: "set_element_values", elementIds, values: { "electrical.supply_from_host": on } });
+    return elementIds;
   },
 
   /**

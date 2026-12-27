@@ -495,6 +495,58 @@ export function ensureBoxUVs(geometry: THREE.BufferGeometry, tileMetres = 1.5): 
   geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
 }
 
+/**
+ * Lays a box or a pipe (`THREE.BoxGeometry`, `THREE.CylinderGeometry`) at real
+ * size, as `ensureBoxUVs` does other shapes. three.js gives them one picture
+ * over each whole side, however large it is.
+ */
+export function layPrimitiveAtRealSize(geometry: THREE.BufferGeometry, tileMetres = 1.5): void {
+  if (!(geometry instanceof THREE.CylinderGeometry)) {
+    geometry.deleteAttribute("uv");
+    ensureBoxUVs(geometry, tileMetres);
+    return;
+  }
+  const { attributes: { uv, normal } } = geometry;
+  if (!uv || !normal) return;
+  const { radiusTop, height } = geometry.parameters;
+  for (let i = 0; i < uv.count; i++) {
+    const end = Math.abs(normal.getY(i)) > 0.5;
+    uv.setXY(i, uv.getX(i) * (end ? 2 : 2 * Math.PI) * radiusTop / tileMetres, uv.getY(i) * (end ? 2 * radiusTop : height) / tileMetres);
+  }
+}
+
+/**
+ * A copy of any mesh laid at real size, each triangle by the way it faces.
+ * On a top the picture's up runs along the mesh's longer side, so a table's
+ * grain follows its length. `scale` is the size the mesh is drawn at.
+ */
+export function laidAtRealSize(geometry: THREE.BufferGeometry, scale = 1, tileMetres = 1.5): THREE.BufferGeometry {
+  const laid = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const { position } = laid.attributes;
+  if (!position) return laid;
+  laid.computeBoundingBox();
+  const size = laid.boundingBox?.getSize(new THREE.Vector3()) ?? new THREE.Vector3();
+  const longX = size.x > size.z;
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const uvs = new Float32Array(position.count * 2);
+  const per = scale / tileMetres;
+  for (let i = 0; i + 2 < position.count; i += 3) {
+    a.fromBufferAttribute(position, i);
+    b.fromBufferAttribute(position, i + 1).sub(a);
+    c.fromBufferAttribute(position, i + 2).sub(a);
+    const n = b.cross(c);
+    const [nx, ny, nz] = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)];
+    const top = ny >= nx && ny >= nz;
+    for (let k = i; k < i + 3; k++) {
+      const [x, y, z] = [position.getX(k), position.getY(k), position.getZ(k)];
+      uvs[k * 2] = per * (top ? (longX ? z : x) : nx >= nz ? z : x);
+      uvs[k * 2 + 1] = per * (top ? (longX ? x : z) : y);
+    }
+  }
+  laid.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  return laid;
+}
+
 /** Apply per-element/type UV scale, offset, and rotation (degrees) in-place on a BufferGeometry's `uv` attribute. */
 export function applyMaterialUvTransform(
   geometry: THREE.BufferGeometry,
@@ -519,163 +571,6 @@ export function applyMaterialUvTransform(
     attr.setXY(i, ru * uv.scaleU + uv.offsetU, rv * uv.scaleV + uv.offsetV);
   }
   attr.needsUpdate = true;
-}
-
-/**
- * Architectural feature-edge extractor: like `THREE.EdgesGeometry`, but also splits
- * collinear edges at T-junction breakpoints and cancels opposing coplanar faces where
- * abutting sub-prisms touch (such as full-height wall piers meeting shorter door lintels
- * or window sills). Eliminates unnatural vertical seam lines above/below openings while
- * preserving every real opening jamb, sill, head, and corner edge.
- */
-export function cleanEdgesGeometry(geometry: THREE.BufferGeometry, thresholdDeg = 30): THREE.BufferGeometry {
-  const pos = geometry.getAttribute("position");
-  if (!pos) return new THREE.BufferGeometry();
-  const idx = geometry.getIndex();
-  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
-  const cosThreshold = Math.cos((thresholdDeg * Math.PI) / 180);
-
-  interface CollinearSeg {
-    t0: number;
-    t1: number;
-    nx: number;
-    ny: number;
-    nz: number;
-  }
-  interface LineGroup {
-    ox: number; oy: number; oz: number;
-    dx: number; dy: number; dz: number;
-    segs: CollinearSeg[];
-  }
-  const lines = new Map<string, LineGroup>();
-
-  const qDir = (v: number): number => Math.round(v * 100);
-  const qPos = (v: number): number => Math.round(v * 200); // 5 mm quantization in meters
-
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const ab = new THREE.Vector3();
-  const ac = new THREE.Vector3();
-  const n = new THREE.Vector3();
-
-  const addEdge = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, nx: number, ny: number, nz: number) => {
-    let dx = bx - ax;
-    let dy = by - ay;
-    let dz = bz - az;
-    const len = Math.hypot(dx, dy, dz);
-    if (len < 1e-6) return;
-    dx /= len;
-    dy /= len;
-    dz /= len;
-    // Canonical direction sign so opposite-order edges hash to the same infinite line
-    if (dx < -1e-4 || (Math.abs(dx) <= 1e-4 && (dy < -1e-4 || (Math.abs(dy) <= 1e-4 && dz < 0)))) {
-      dx = -dx;
-      dy = -dy;
-      dz = -dz;
-    }
-    const ta = ax * dx + ay * dy + az * dz;
-    const tb = bx * dx + by * dy + bz * dz;
-    const ox = ax - dx * ta;
-    const oy = ay - dy * ta;
-    const oz = az - dz * ta;
-    const key = `${qDir(dx)},${qDir(dy)},${qDir(dz)}|${qPos(ox)},${qPos(oy)},${qPos(oz)}`;
-    let grp = lines.get(key);
-    if (!grp) {
-      grp = { ox, oy, oz, dx, dy, dz, segs: [] };
-      lines.set(key, grp);
-    }
-    const t0 = Math.min(ta, tb);
-    const t1 = Math.max(ta, tb);
-    grp.segs.push({ t0, t1, nx, ny, nz });
-  };
-
-  for (let t = 0; t < triCount; t++) {
-    const i0 = idx ? idx.getX(t * 3) : t * 3;
-    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-    a.fromBufferAttribute(pos, i0);
-    b.fromBufferAttribute(pos, i1);
-    c.fromBufferAttribute(pos, i2);
-    ab.subVectors(b, a);
-    ac.subVectors(c, a);
-    n.crossVectors(ab, ac);
-    const len = n.length();
-    if (len < 1e-10) continue;
-    n.divideScalar(len);
-    addEdge(a.x, a.y, a.z, b.x, b.y, b.z, n.x, n.y, n.z);
-    addEdge(b.x, b.y, b.z, c.x, c.y, c.z, n.x, n.y, n.z);
-    addEdge(c.x, c.y, c.z, a.x, a.y, a.z, n.x, n.y, n.z);
-  }
-
-  const out: number[] = [];
-  const EPS_T = 0.002; // 2 mm in meters
-  lines.forEach((grp) => {
-    const breaks: number[] = [];
-    for (const s of grp.segs) {
-      breaks.push(s.t0, s.t1);
-    }
-    breaks.sort((u, v) => u - v);
-    const uniq: number[] = [];
-    for (const v of breaks) {
-      if (uniq.length === 0 || v - uniq[uniq.length - 1]! > EPS_T) uniq.push(v);
-    }
-    for (let bi = 0; bi + 1 < uniq.length; bi++) {
-      const s0 = uniq[bi]!;
-      const s1 = uniq[bi + 1]!;
-      const mid = (s0 + s1) * 0.5;
-      const normals: number[] = [];
-      for (const s of grp.segs) {
-        if (s.t0 <= mid && s.t1 >= mid) normals.push(s.nx, s.ny, s.nz);
-      }
-      const count = normals.length / 3;
-      if (count === 0) continue;
-      const cancelled = new Uint8Array(count);
-      // Cancel opposing face normals (abutting internal sub-prism caps like lintel/sill-to-pier seams).
-      for (let i = 0; i < count; i++) {
-        if (cancelled[i]) continue;
-        const ix = normals[i * 3]!, iy = normals[i * 3 + 1]!, iz = normals[i * 3 + 2]!;
-        for (let j = i + 1; j < count; j++) {
-          if (cancelled[j]) continue;
-          const dot = ix * normals[j * 3]! + iy * normals[j * 3 + 1]! + iz * normals[j * 3 + 2]!;
-          if (dot < -0.98) {
-            cancelled[i] = 1;
-            cancelled[j] = 1;
-            break;
-          }
-        }
-      }
-      const exposed: number[] = [];
-      for (let i = 0; i < count; i++) {
-        if (!cancelled[i]) exposed.push(normals[i * 3]!, normals[i * 3 + 1]!, normals[i * 3 + 2]!);
-      }
-      const expCount = exposed.length / 3;
-      if (expCount === 0) continue;
-      let sharp = expCount === 1;
-      if (!sharp) {
-        for (let i = 0; i < expCount && !sharp; i++) {
-          const ix = exposed[i * 3]!, iy = exposed[i * 3 + 1]!, iz = exposed[i * 3 + 2]!;
-          for (let j = i + 1; j < expCount; j++) {
-            const dot = ix * exposed[j * 3]! + iy * exposed[j * 3 + 1]! + iz * exposed[j * 3 + 2]!;
-            if (dot <= cosThreshold) {
-              sharp = true;
-              break;
-            }
-          }
-        }
-      }
-      if (sharp) {
-        out.push(
-          grp.ox + grp.dx * s0, grp.oy + grp.dy * s0, grp.oz + grp.dz * s0,
-          grp.ox + grp.dx * s1, grp.oy + grp.dy * s1, grp.oz + grp.dz * s1,
-        );
-      }
-    }
-  });
-
-  const edgeGeo = new THREE.BufferGeometry();
-  edgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
-  return edgeGeo;
 }
 
   /** Inflate a geometry outward along triangle face normals by `offsetM` meters so hover/selection overlays never z-fight with batched meshes. */

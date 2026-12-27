@@ -185,8 +185,7 @@ export function executeRecordFindingDisposition(model: ModelState, c: RecordFind
     const reader = new TrackedReader(model);
     const working = draftElements(model.elements);
     const prior = working[rec.id];
-    // Records sit outside the element union; the store indexes any kind string.
-    working[rec.id] = { ...rec, version: prior?.version ?? 0 } as unknown as BimElement;
+    working[rec.id] = { ...rec, version: prior?.version ?? 0 };
     const summary = c.action === "retracted" ? `Took back the decision on ${c.findingId}` : `Recorded ${c.action.replace(/_/g, " ")} on ${c.findingId}`;
     return finish(reader, working, [rec.id], [{ elementId: rec.id, field: FINDING_DISPOSITION_KIND, value: canonicalJson(rec.disposition) }], () => [], { summary: [summary] });
   });

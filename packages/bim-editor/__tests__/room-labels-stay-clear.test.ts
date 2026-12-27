@@ -44,7 +44,11 @@ describe("room names on the Showcase plans", () => {
       const over = primitives.slice(i + 1).filter((q): q is Of<"fill"> => q.kind === "fill");
       if ([-0.48, -0.25, 0, 0.25, 0.48].some((t) => over.some((f) => contains(f.points, { x: p.at.x + width * t, y: p.at.y - p.size / 2 })))) covered.push(p.text);
     });
-    expect(seen).toBeGreaterThan(0);
+    // M-101 also has a plan cropped around the standalone VAV, outside all rooms.
+    if (id === "view-vav-detail") {
+      expect(seen).toBe(0);
+      expect(primitives).toContainEqual(expect.objectContaining({ kind: "text", text: "VAV-D" }));
+    } else expect(seen).toBeGreaterThan(0);
     expect(covered).toEqual([]);
     // Nor does a part's mark or clearance label print across a name. (Duct sizes are left out:
     // one with no free spot near its duct still prints at its default spot.)

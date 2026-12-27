@@ -5,15 +5,17 @@ import type { ElementId } from "@permitzip/bim-kernel";
 import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
 import { idealLoadsSystemName } from "../epjson/ideal-loads-report";
 import { validateEpJsonDocument } from "../epjson/schema-check";
+import { resolveWorkerWeather } from "./worker-weather";
 import { readHvacSystemResults, type HvacSystemResult } from "./hvac-readback";
 import { runSeries } from "./eso-series";
+import { readStagedUnitsResult, type StagedUnitsResult } from "./staged-unit-readback";
 import { readVentilationResult, type VentilationResult } from "./ventilation-readback";
 import { readUnitAirStates, type UnitAirStatesResult } from "./unit-air-states";
 import { readIdealLoadsDesignDayPeaks } from "./ideal-loads-eso";
 import {
   ZERO_THERMAL_COMPONENTS,
   computeThermalInputFingerprint,
-  refusedVentilationRun,
+  refusedRun,
   solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
@@ -25,6 +27,7 @@ import {
   type ThermalSpaceLoadResult,
   type ThermalUnavailableField,
 } from "./types";
+import { weatherFingerprintFields } from "./worker-input";
 
 /**
  * Environment-agnostic WASM adapter for "EnergyPlus version 26.x" software
@@ -225,7 +228,7 @@ export function parseEnergyPlusSummaryOutput(
   summaryJson: unknown,
   tabularCsv?: string,
   variablesEso?: string,
-): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly unitAirStates: readonly UnitAirStatesResult[]; readonly ventilation?: VentilationResult; readonly warnings: readonly string[] } {
+): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly unitAirStates: readonly UnitAirStatesResult[]; readonly ventilation?: VentilationResult; readonly stagedUnits?: StagedUnitsResult; readonly warnings: readonly string[] } {
   const warnings: string[] = [];
   const zoneByUpper = new Map<string, { readonly spaceId: ElementId; readonly zoneName: string }>();
   for (const [zoneName, spaceId] of compiled.zoneNameToSpaceId.entries()) {
@@ -441,7 +444,11 @@ export function parseEnergyPlusSummaryOutput(
   }
 
   const spaces = [...resultsBySpace.values()].sort((a, b) => (a.spaceId < b.spaceId ? -1 : a.spaceId > b.spaceId ? 1 : 0));
-  const missingZones = [...compiled.zoneNameToSpaceId].filter(([, id]) => !resultsBySpace.has(id));
+  const exhaustOnly = new Set(compiled.hvacTopology?.zoneEquipments.flatMap((z) => (z.equipmentKind === "exhaust_only" ? [z.zoneName] : [])));
+  const withoutResults = [...compiled.zoneNameToSpaceId].filter(([, id]) => !resultsBySpace.has(id));
+  const unsized = withoutResults.filter(([name]) => exhaustOnly.has(name));
+  if (unsized.length) warnings.push(`No design load for ${unsized.map(([name]) => name).join(", ")}: exhausted, with no supply air in the simulation. Totals cover only the reported spaces.`);
+  const missingZones = withoutResults.filter(([name]) => !exhaustOnly.has(name));
   if (missingZones.length) warnings.push(`No sizing results for ${missingZones.map(([name]) => name).join(", ")}. Totals cover only the reported spaces.`);
   const zoneOnly = spaces.filter((s) => s.loadBasis !== "coil_with_ventilation");
   if (zoneOnly.length > 0) {
@@ -451,7 +458,7 @@ export function parseEnergyPlusSummaryOutput(
     );
   }
   // One read of the file for both: a design-day series can be tens of megabytes.
-  const run = compiled.hvacReport.length > 0 || compiled.ventilation?.reported ? runSeries(variablesEso) : undefined;
+  const run = compiled.hvacReport.length > 0 || compiled.ventilation?.reported || compiled.stagedUnits ? runSeries(variablesEso) : undefined;
   const hvacSystems = readHvacSystemResults(compiled.hvacReport, run);
   const unitAirStates = readUnitAirStates(compiled.hvacReport, run);
   for (const u of unitAirStates) for (const m of u.mismatches) warnings.push(`${u.equipmentMark || u.equipmentId}: ${m.message}`);
@@ -459,7 +466,9 @@ export function parseEnergyPlusSummaryOutput(
     if (s.cooling === null) warnings.push(`${s.equipmentMark || s.airLoopName}: no coil results were read. ${s.unavailable.find((u) => u.field === "all" || u.field.startsWith("cooling"))?.reason ?? ""}`.trim());
   }
   const ventilation = readVentilationResult(compiled.ventilation, run);
-  return { spaces, hvacSystems, unitAirStates, ...(ventilation ? { ventilation } : {}), warnings };
+  const stagedUnits = readStagedUnitsResult(compiled.stagedUnits, run);
+  if (stagedUnits) warnings.push(...stagedUnits.notes);
+  return { spaces, hvacSystems, unitAirStates, ...(ventilation ? { ventilation } : {}), ...(stagedUnits ? { stagedUnits } : {}), warnings };
 }
 
 /**
@@ -486,17 +495,21 @@ export class WasmThermalSolver implements ThermalSolver {
     return rt;
   }
 
-  async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
+  async solve(input: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
+    const request = resolveWorkerWeather(input);
+    // The runtime can load asynchronously. Send the same weather that identified this run.
+    const epwText = request.epwText;
     let compiled: EpJsonCompileResult;
     try {
       compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
     } catch (error) {
-      return refusedVentilationRun(error, { engine: this.engine, engineVersion: this.engineVersion, model: request.model, startMs });
+      return refusedRun(error, { engine: this.engine, engineVersion: this.engineVersion, model: request.model, startMs });
     }
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,
+      ...weatherFingerprintFields(epwText),
     });
     const floorAreaBySpace = new Map<ElementId, number>(compiled.boundaries.spaces.map((s) => [s.spaceId, s.floorAreaM2]));
 
@@ -543,7 +556,7 @@ export class WasmThermalSolver implements ThermalSolver {
       const rawOutput = await runtime.run({
         epJson: compiled.epJson,
         epJsonText: compiled.jsonText,
-        ...(request.epwText !== undefined ? { epwText: request.epwText } : {}),
+        ...(epwText !== undefined ? { epwText } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
       });
 
@@ -584,6 +597,8 @@ export class WasmThermalSolver implements ThermalSolver {
         ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
         ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
         ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
+        ...(parsed.stagedUnits ? { stagedUnits: parsed.stagedUnits } : {}),
+        ...(compiled.roomCapacitance ? { roomCapacitance: compiled.roomCapacitance } : {}),
         // What the loads cover comes first: hosts show only the first warnings of a long list.
         warnings: [...parsed.warnings, ...compiled.warnings],
         diagnostics,

@@ -100,7 +100,7 @@ export interface SubmittalCommandContext {
 interface Edit {
   readonly ctx: SubmittalCommandContext;
   readonly reader: TrackedReader;
-  readonly working: Record<string, BimElement | SubmittalElement | DivergenceElement>;
+  readonly working: Record<string, BimElement>;
   readonly touched: ElementId[];
   readonly authored: AuthoredWrite[];
   readonly summary: string[];
@@ -111,8 +111,7 @@ function begin(model: ModelState, ctx: SubmittalCommandContext): Edit {
 }
 
 function done(e: Edit): ExecuteResult {
-  // Records sit outside the element union; the store indexes any kind string.
-  return finish(e.reader, e.working as Record<string, BimElement>, e.touched, e.authored, () => [], { summary: e.summary });
+  return finish(e.reader, e.working, e.touched, e.authored, () => [], { summary: e.summary });
 }
 
 function put(e: Edit, rec: SubmittalElement | DivergenceElement): void {

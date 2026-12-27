@@ -32,6 +32,7 @@ export const USE_SETTINGS = {
   "use.rides": { label: "Goes along", valueType: "boolean", max: 0, description: "No: it stays put when what it is on moves." },
   "use.rides_on": { label: "Goes along with", valueType: "text", max: 200, description: "The id of the element it moves with, in place of the one it is put on." },
   "use.rides_piece": { label: "Goes with piece", valueType: "text", max: 48, description: "The moving piece all of it goes with, in place of the one it sits on." },
+  "use.follows": { label: "Follows", valueType: "text", max: 260, description: "It runs only while this does: an element's id, or one thing people use on it as id#use, or id#number for a numbered position." },
   "use.hears": { label: "Answers signal", valueType: "text", max: 80, description: "It moves when something that sends this signal is used." },
 } as const satisfies Readonly<Record<string, UseSetting>>;
 export type UseSettingKey = keyof typeof USE_SETTINGS;
@@ -52,9 +53,9 @@ export function useSettingValueProblem(key: string, value: ParamValue): string |
   return typeof value === "string" && value.trim() !== "" && value.length <= max ? null : `${label} (${key}) is text of 1 to ${max} characters; clear it with null`;
 }
 
-/** The settings about going along with something else that moves. They need nothing to use on the part itself. */
-export function isRideSetting(key: string): boolean {
-  return key === "use.rides" || key.startsWith("use.rides_");
+/** The settings that tie an element to something else: what it goes along with, and what it follows. They need nothing to use on the element itself. */
+export function isTieSetting(key: string): boolean {
+  return key === "use.rides" || key.startsWith("use.rides_") || key === "use.follows";
 }
 
 /** The first problem with the `use.*` values among these; null when there is none. */
@@ -94,6 +95,15 @@ export function rideSettings(el: BimElement, elements: Elements): { readonly rid
     ...(typeof on === "string" ? { on: on.trim() } : {}),
     ...(typeof piece === "string" ? { piece: piece.trim() } : {}),
   };
+}
+
+/** What an element's own values, or its type's, say it follows. */
+export function followsSetting(el: BimElement, elements: Elements): string | undefined {
+  const set = new Map<string, ParamValue>();
+  settingsOn(valuesTypeOf(el, elements), set);
+  settingsOn(el, set);
+  const follows = set.get("use.follows");
+  return typeof follows === "string" ? follows.trim() : undefined;
 }
 
 /** `uses` as the element's own values, and its type's, change them. The same list when they change nothing. */

@@ -36,7 +36,7 @@ import {
 } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { projectSolid, type Projector } from "../src/drawing/projection";
-import { querySurfaceElevation, sampleSurfaceAlongPath, surfaceProfileAlong } from "../src/placement/terrain-query";
+import { querySurfaceElevation, querySurfaceElevations, sampleSurfaceAlongPath, surfaceProfileAlong } from "../src/placement/terrain-query";
 import { ELEMENT_KIND_POINT } from "../src/registry/element-kind-point";
 import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "../src/packs";
 import { elementSolids } from "../../bim-viewer-3d/src/native-geometry";
@@ -458,6 +458,21 @@ describe("KindSurfaceQueryFace, terrain-query, and surface binding to terrain", 
 
       // Outside bounds returns null
       expect(querySurfaceElevation(elements, 15_000, 5000)).toBeNull();
+
+      // A batch gives the same answer as asking point by point, in the same order
+      const points = [
+        { x: 2000, y: 5000 },
+        { x: 15_000, y: 5000 },
+        { x: Number.NaN, y: 0 },
+        { x: 0, y: 0 },
+        { x: 10_000, y: 10_000 },
+      ];
+      for (const opts of [undefined, { pick: "lowest" }, { pick: "first" }, { includeSlope: false }] as const) {
+        expect(querySurfaceElevations(elements, points, opts)).toEqual(
+          points.map((p) => querySurfaceElevation(elements, p.x, p.y, opts)),
+        );
+      }
+      expect(querySurfaceElevations(elements, [])).toEqual([]);
 
       // Path sampling along [0,0] -> [10000,0] at 2500 mm step yields 5 samples (0, 2500, 5000, 7500, 10000)
       const samples = sampleSurfaceAlongPath(

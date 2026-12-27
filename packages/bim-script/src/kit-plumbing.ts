@@ -44,6 +44,8 @@ import {
   type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { compareDrainFall } from "@permitzip/bim-calc";
+import { gasPressurePair, type GasPressureInput, type GasPressurePair } from "@permitzip/bim-calc";
+export type { GasPressureInput, GasPressurePair } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
@@ -1379,6 +1381,11 @@ function readFallBasis(basis: FallBasis | undefined, field: string) {
 }
 
 export const plumbing = {
+  /** Check only the pressure pair, using the same domain as plumbing.size_gas. */
+  gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair {
+    return gasPressurePair(inlet, drop);
+  },
+
   /**
    * Mark one end of an indirect waste or condensate pipe as open on purpose, so `open-run-end` and
    * `checks.openEnds` stop listing it with the ends left open by accident. The mark says the end is

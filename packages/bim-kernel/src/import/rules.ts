@@ -25,7 +25,7 @@ import { pipeTurnAngles } from "../routing/pipe/turn-angles";
 import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
-import { PART_CATEGORIES, PART_CONNECTOR_LIMIT, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
+import { LEGACY_PART_GEOMETRY_LIMIT, PART_CATEGORIES, PART_CONNECTOR_LIMIT, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { catalogueSectionOf } from "../elements/member-catalogue";
 import { classSolidsOf } from "../kinds/class-solids-point";
@@ -53,7 +53,7 @@ import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionCh
 import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
-import { solidFromPiece } from "./piece-evidence";
+import { joinedBoxes, solidFromPiece } from "./piece-evidence";
 import { unevenLayers } from "./uneven-layers";
 import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
@@ -292,7 +292,7 @@ const wall: ImportRuleDef = {
     if (result.ok && ctx.depthFills) {
       const host = result.records.at(-1);
       if (host?.kind === "wall") for (const fill of ctx.depthFills) {
-        const measured = measuredFill(fill, host, ctx);
+        const measured = fillOf(fill, host, ctx);
         if (typeof measured === "string") return fail(measured);
         if (!measured && besideWall(host, fill)) return fail(FILL_CUT_CONFLICT);
       }
@@ -330,7 +330,7 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
   // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
   // says so when that doesn't come out as the file has it.
-  const piece = straightPieceAxis(prism.outline);
+  const piece = straightPieceAxis(prism.outline, layers ? undefined : geometry.extrusions[0]);
   // Layers run along the wall: a piece shorter than its layers are thick would read across them.
   if (!piece || (layers && !alongLayers(piece.axis, layers.along))) {
     // One straight piece but for being shorter than it is thick: when it is also too short for a wall, say that.
@@ -577,9 +577,10 @@ function openingSpan(geometry: ImportProduct["geometry"], start: Vec2, ux: numbe
   return { from, to, top: b.max.z };
 }
 
-/** The opening placed in a wall uses the stated width, centred on the drawn body. */
-function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }) {
-  return { offset: (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
+/** The opening placed in a wall uses the stated width, centred on the drawn body, or on its own origin when the file says that is its middle. */
+function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }, start: Vec2, ux: number, uy: number) {
+  const own = p.originAtCentre ? p.placement?.origin : undefined;
+  return { offset: own ? (own.x - start.x) * ux + (own.y - start.y) * uy : (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
 }
 
 /** Why a wall whose foot the file cuts above the bottom of a door or window in it stays linked. */
@@ -602,7 +603,7 @@ function footConflict(axis: PlanAxis, body: CutBody, openings: readonly ImportPr
     const bottom = opening.geometry.bounds?.min.z;
     if (!span || bottom === undefined) return FOOT_CUT_OVER_OPENING;
     // A leaf can be narrower than the opening we will cut. Check both extents.
-    const { offset, width } = openingExtent(opening, span);
+    const { offset, width } = openingExtent(opening, span, axis.start, ux, uy);
     const from = Math.max(0, Math.min(span.from, offset - width / 2));
     const to = Math.min(length, Math.max(span.to, offset + width / 2));
     // A door wholly outside the remaining wall is refused when the opening is placed.
@@ -908,7 +909,7 @@ function uprightTurn(p: ImportProduct): { readonly rotationDeg: number; readonly
 /** A rectangular section supplies its own axes. Use the placement's turn when it agrees with those axes. */
 function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly rotationDeg: number; readonly size: Vec2 } | null {
   const [a, b, c] = outline;
-  if (!a || !b || !c || !rectangleAxis(outline)) return null;
+  if (p.geometry.extrusions[0]?.skewedRectangle || !a || !b || !c || !rectangleAxis(outline)) return null;
   const sideAngle = Math.atan2(b.y - a.y, b.x - a.x);
   const own = p.placement;
   const ownAngle = own && own.zAxis.z >= UPRIGHT_COS ? Math.atan2(own.xAxis.y, own.xAxis.x) : 0;
@@ -1173,7 +1174,7 @@ const opening: ImportRuleDef = {
     // Place the opening at the midpoint of the same span that filled the gap.
     const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
     if (!span) return fail("its size couldn't be read");
-    const extent = openingExtent(p, span);
+    const extent = openingExtent(p, span, host.start, dx / length, dy / length);
     const width = extent.width;
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
@@ -1186,6 +1187,11 @@ const opening: ImportRuleDef = {
     const offset = extent.offset + (into?.along ?? 0);
     const bottom = b.min.z + (into?.up ?? 0);
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
+    // The model takes nothing past a wall's end, and would drop the wall with it. Bring back onto the wall what the
+    // 1 mm above and the rounding below put past it.
+    const wide = Math.min(round(width), length);
+    const onWall = (at: number): number => Math.min(Math.max(at, wide / 2), length - wide / 2);
+    const middle = onWall(offset);
     // One the file turns round in its wall opens toward its own +y, with its left and right as seen from there, and so
     // does one whose file says it does. The wall can have come in running the other way, so the side is read against the
     // wall as it is here. One that only stands along its wall says no side, as before.
@@ -1201,20 +1207,20 @@ const opening: ImportRuleDef = {
       openingType,
       mark: importedMark(ctx, p),
       hostId: host.id,
-      offset: round(offset),
-      width: round(width),
+      offset: onWall(round(middle)),
+      width: wide,
       height: round(height),
       // Derived from the host and offset on the edit.
-      position: roundPlan({ x: host.start.x + (dx / length) * offset, y: host.start.y + (dy / length) * offset }),
+      position: roundPlan({ x: host.start.x + (dx / length) * middle, y: host.start.y + (dy / length) * middle }),
     };
     const sill = sillFromFile(p, ctx, bottom, host, level, plain);
     let placed = sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } };
     const depthField = ctx.options.fillDepthField;
-    if (typeof depthField === "string" && product.hostId) {
-      const fill = measuredFill(product, host, ctx);
+    if ((typeof depthField === "string" || product.standsAcross) && product.hostId) {
+      const fill = fillOf(product, host, ctx);
       if (typeof fill === "string") return fail(fill);
       if (fill) {
-        const values = { ...placed.values, [OPENING_FILL_OFFSET_KEY]: fill.across, [depthField]: fill.depth };
+        const values = { ...placed.values, [OPENING_FILL_OFFSET_KEY]: fill.across, ...(typeof depthField === "string" && "depth" in fill ? { [depthField]: fill.depth } : {}) };
         placed = { ...placed, values, position: roundPlan(openingPosition(host, placed.offset, { values })) };
       }
     }
@@ -1237,6 +1243,32 @@ function facesBack(p: ImportProduct, along: Vec2): boolean {
 const FILL_CUT_CONFLICT = "the file does not show a matching rectangular through-cut for its frame";
 
 /**
+ * Where a door or window stands across its host. When the file says it has a place of its own there and it fills a
+ * hole the file cuts, that is its origin, measured from the wall as it landed (which can run the other way than the
+ * file's); its depth is then a value of its own. Else as its body measures.
+ */
+function fillOf(p: ImportProduct, host: Wall, ctx: ImportRuleContext) {
+  const own = p.standsAcross && p.filledOpening ? p.placement?.origin : undefined;
+  if (!own) return measuredFill(p, host, ctx);
+  const dx = host.end.x - host.start.x, dy = host.end.y - host.start.y;
+  const length = Math.hypot(dx, dy);
+  const offset = ((own.x - host.start.x) * dx + (own.y - host.start.y) * dy) / length;
+  const { width, height } = p.overall;
+  // Stating the frame's position cannot make a recess a through-cut or authorize moving its hole.
+  const hole = holeInFile(p, ctx, host, offset);
+  if (width === null || height === null || !fitsThroughCut(hole, length, {
+    from: offset - width / 2, to: offset + width / 2, lo: own.z, hi: own.z + height,
+  })) return FILL_CUT_CONFLICT;
+  return { across: round(((own.y - host.start.y) * dx - (own.x - host.start.x) * dy) / length) };
+}
+
+function fitsThroughCut(hole: FileHole | null, length: number, frame: FileHole): boolean {
+  return !!hole && hole.from >= -CUT_MATCH_MM && hole.to <= length + CUT_MATCH_MM &&
+    hole.from <= frame.from + CUT_MATCH_MM && hole.to >= frame.to - CUT_MATCH_MM &&
+    hole.lo <= frame.lo + CUT_MATCH_MM && hole.hi >= frame.hi - CUT_MATCH_MM;
+}
+
+/**
  * Measure a rectangular fill in its host frame only when the source independently
  * supplies a matching through-cut. A loose frame is never proof of a wall void.
  * Project actual corners, not an axis-aligned world box around a rotated product.
@@ -1255,13 +1287,11 @@ function measuredFill(p: ImportProduct, host: Wall, ctx: ImportRuleContext) {
     q => -(q.x - host.start.x) * uy + (q.y - host.start.y) * ux);
   if (!box) return null;
   const across = round((box.min[1] + box.max[1]) / 2);
-  const { offset, width } = openingExtent(p, { from: box.min[0], to: box.max[0] });
+  const { offset, width } = openingExtent(p, { from: box.min[0], to: box.max[0] }, host.start, ux, uy);
   const hole = holeInFile(p, ctx, host, offset);
   // A frame can have a fitting gap around it. The ordinary cut margins preserve
   // that gap. Enlarging a recess or moving a measured frame to fit is not valid.
-  if (!hole || hole.from < -CUT_MATCH_MM || hole.to > length + CUT_MATCH_MM ||
-      hole.from > box.min[0] + CUT_MATCH_MM || hole.to < box.max[0] - CUT_MATCH_MM ||
-      hole.lo > box.min[2] + CUT_MATCH_MM || hole.hi < box.max[2] - CUT_MATCH_MM) return FILL_CUT_CONFLICT;
+  if (!fitsThroughCut(hole, length, { from: box.min[0], to: box.max[0], lo: box.min[2], hi: box.max[2] })) return FILL_CUT_CONFLICT;
   const matches = (a: number, b: number) => Math.abs(a - b) <= CUT_MATCH_MM;
   if (!matches(box.max[0] - box.min[0], width) ||
       (p.overall.height !== null && !matches(box.max[2] - box.min[2], p.overall.height))) return null;
@@ -1790,9 +1820,15 @@ function alongSide(m: RunMeeting): number | null {
 }
 
 /** The system a converted run piece is in (made when the piece came in). */
-function systemOfRun(ctx: ImportRuleContext, joined: { readonly product: ImportProduct; readonly segment: RunSegment }): MepSystem | string {
+function systemOfRun(ctx: ImportRuleContext, fitting: ImportProduct, joined: { readonly product: ImportProduct; readonly segment: RunSegment }): MepSystem | string {
   const system = systemFor(ctx, joined.product, joined.segment.domain);
   if (typeof system === "string") return system;
+  // The runs can agree with each other but disagree with the fitting between them.
+  // Check the source group identity, since different systems can share a display name.
+  const assignment = groupOf(ctx, fitting);
+  if (typeof assignment === "string") return assignment;
+  if (assignment && ctx.idFor(assignment.id) !== system.id) return "the file puts it in a different system from the run it joins";
+  if (fitting.unresolvedSystemName !== undefined && fitting.unresolvedSystemName !== system.name) return "it names a different system from the run it joins";
   return system.id === joined.segment.systemId ? system : "the system of the run it joins couldn't be read from the file";
 }
 
@@ -1920,7 +1956,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
   ) : ends;
   const [a, b] = sizedEnds;
   if (!a || sizedEnds.some((e) => !sizeFitsDomain(e.size, domain))) return fail("the part's connection point it joins isn't a size these runs have");
-  const system = systemOfRun(ctx, run);
+  const system = systemOfRun(ctx, p, run);
   if (typeof system === "string") return fail(system);
   let angleDeg: number | undefined;
   if (b) {
@@ -2052,7 +2088,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   if (branch.segment.id === host.id) return fail("the file joins its branch to the run it sits on");
   if (branch.segment.systemId !== host.systemId) return fail("it joins runs of different systems");
   if (ctx.fields.domain !== undefined && ctx.fields.domain !== host.domain) return fail(`${ctx.cls.label} doesn't take the kind of run it joins`);
-  const system = systemOfRun(ctx, on.meeting);
+  const system = systemOfRun(ctx, p, on.meeting);
   if (typeof system === "string") return fail(system);
   const rules = systemRules(system.systemKind);
   const lie = sub3(host.end, host.start);
@@ -2155,7 +2191,7 @@ function inlineItem(p: ImportProduct, ctx: ImportRuleContext, level: Level): Imp
     return fail("it sits inline on a run, and the file joins only one of its faces to that run");
   }
   if (ctx.fields.domain !== undefined && ctx.fields.domain !== run.domain) return fail(`${ctx.cls.label} doesn't take the kind of run it sits on`);
-  const system = systemOfRun(ctx, a.meeting);
+  const system = systemOfRun(ctx, p, a.meeting);
   if (typeof system === "string") return fail(system);
   const names = [p.objectType?.trim() ?? "", p.name?.trim() ?? ""].filter((n) => n !== "");
   // The make the file names, with the settings it gives; else the inline make the file's name for it says, with its own.
@@ -2337,8 +2373,8 @@ const PIECE_AXIS_PLACES = 1e9;
 
 /**
  * A part of several exact solids, from the product's pieces (`ImportGeometry.pieces`): at the middle of the bottom of
- * the box around them, turned the file's own way, each piece an upright or directed prism or a cylinder from that
- * point. Every piece must be one; a text says which isn't, and then none comes in (never part of a product).
+ * the box around them, turned the file's own way, each piece proved as one or more prisms or a cylinder from
+ * that point. Every piece must match; a text says which isn't, and then none comes in (never part of a product).
  */
 function piecesSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size: ImportPoint; readonly solids: PartPrimitive[] } | string {
   const pieces = p.geometry.pieces ?? [];
@@ -2354,8 +2390,13 @@ function piecesSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size:
   const solids: { readonly found: Exclude<ReturnType<typeof solidFromPiece>, string> }[] = [];
   for (const piece of pieces) {
     const found = solidFromPiece(piece, near);
-    if (typeof found === "string") return `${which()}${found}`;
-    solids.push({ found });
+    if (typeof found !== "string") solids.push({ found });
+    else {
+      const boxes = joinedBoxes(piece, near);
+      if (!boxes) return `${which()}${found}`;
+      for (const box of boxes) solids.push({ found: box });
+    }
+    if (solids.length > LEGACY_PART_GEOMETRY_LIMIT) return `it needs more than ${LEGACY_PART_GEOMETRY_LIMIT} simple solids`;
   }
   // Every piece's own corners bound the part (`bounds` is the reader's box, which a sampled circle can overstate).
   let lo = { x: Infinity, y: Infinity, z: Infinity }, hi = { x: -Infinity, y: -Infinity, z: -Infinity };

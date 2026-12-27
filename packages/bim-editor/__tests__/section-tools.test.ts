@@ -78,3 +78,14 @@ test('sweep adapts to an existing closed sketch, retaining its drawing and plane
   expect(Math.min(...ys)).toBeCloseTo(0)
   expect(Math.max(...ys)).toBeCloseTo(450)
 })
+
+test('a swept support stays one when edited, and stops being one when it becomes a cut', () => {
+  const def = blank()
+  const housing = applySections(def, sectionDraft(def, 'loft'))
+  const swept = applySections(housing, sectionDraft(housing, 'sweep'))
+  const model = swept.model!
+  const marked = { ...swept, model: { ...model, features: model.features.map((f, i) => i === 1 ? { ...f, support: true } : f) } } as PartTypeDefinition
+  const edit = sectionDraft(marked, 'sweep', 1)
+  expect(applySections(marked, edit, 1).model!.features[1]).toMatchObject({ kind: 'sweep', support: true })
+  expect(applySections(marked, { ...edit, operation: 'cut' }, 1).model!.features[1]).toMatchObject({ operation: 'cut', support: undefined })
+})

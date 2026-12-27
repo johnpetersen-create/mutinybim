@@ -702,67 +702,69 @@ function inferConnectorService(elements: Elements, elementId: ElementId, portId:
   return def.connectors.find((c) => c.id === portId)?.systemKind ?? null;
 }
 
-/**
- * Extract mechanical logical & control links (`ServiceLink` with
- * `adapter === "mechanical"`, `adapter === "controls"` or `trade === "mechanical"`),
- * sorted deterministically by link id and member index.
- */
-export function mechanicalLogicalLinks(elements: Elements, units: UnitSystem = "imperial"): readonly MechanicalLogicalLink[] {
-  const links = elementsOfKind(elements, "service_link")
-    .filter((l) => l.adapter === "mechanical" || l.adapter === CONTROLS_LINK_ADAPTER || (l.adapter === undefined && l.trade === "mechanical"))
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+/** Whether a link is one the mechanical add-on reads: `adapter` "mechanical" or "controls", or `trade` "mechanical". */
+const isMechanicalLink = (l: ServiceLink) => l.adapter === "mechanical" || l.adapter === CONTROLS_LINK_ADAPTER || (l.adapter === undefined && l.trade === "mechanical");
 
+/** Extract mechanical logical & control links, sorted deterministically by link id and member index. */
+export function mechanicalLogicalLinks(elements: Elements, units: UnitSystem = "imperial"): readonly MechanicalLogicalLink[] {
+  return elementsOfKind(elements, "service_link")
+    .filter(isMechanicalLink)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .flatMap((link) => logicalLinksOf(elements, link, units));
+}
+
+/** The same for one link: nothing when it isn't a mechanical one. */
+export function logicalLinksOf(elements: Elements, link: ServiceLink, units: UnitSystem = "imperial"): readonly MechanicalLogicalLink[] {
+  if (!isMechanicalLink(link)) return [];
+  const design = asMechanicalLinkDesign(linkDesign(link, "mechanical"));
   const out: MechanicalLogicalLink[] = [];
-  for (const link of links) {
-    const design = asMechanicalLinkDesign(linkDesign(link, "mechanical"));
-    for (const member of link.members) {
-      const linkService =
-        design.service ??
-        inferConnectorService(elements, link.source.elementId, link.source.port) ??
-        inferConnectorService(elements, member.elementId, member.connector) ??
-        "hydronic_supply";
-      const linkKind: MechanicalLinkKind = isLinkKind(design.kind)
-        ? design.kind
-        : link.adapter === CONTROLS_LINK_ADAPTER
-          ? "control"
-          : isHydronicReturnKind(linkService)
-            ? "return"
-            : /control|signal|interlock|sensor|vfd|ddc|(?:^|[^a-z])bas(?![a-z])/i.test(`${link.description} ${link.source.port} ${member.connector}`)
-              ? "control"
-              : /bypass/i.test(`${link.description} ${link.source.port} ${member.connector}`)
-                ? "bypass"
-                : "flow";
-      // One air link can serve supply, return and exhaust: each member's connector says which it is.
-      const air = linkKind === "control" || linkKind === "signal" ? null : airLinkFlow(elements, link.source, member);
-      const service = design.service ?? air?.service ?? linkService;
-      const kind = air && !isLinkKind(design.kind) && linkKind === "flow" && isReturnAirStream(service) ? "return" : linkKind;
-      const gpm = positiveNum(design.flowGpm) ?? positiveNum(design.gpm);
-      const cfm = positiveNum(design.flowCfm) ?? positiveNum(design.cfm);
-      const load =
-        gpm !== null
-          ? `${Math.round(gpm * 10) / 10} GPM`
-          : cfm !== null
-            ? airflowText(cfm, units)
-            : "";
-      // Air lines print like routed ducts: a description covers the whole link, not each member's line.
-      const label = [design.label, design.pipeSize, design.ductSize, !design.label && !air && link.description ? link.description : undefined]
-        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-        .join(" ");
-      const dashed = design.dashed ?? ((air !== null && service === "outside_air") || kind === "return" || kind === "bypass" || kind === "control" || kind === "signal");
-      out.push({
-        link,
-        sourceId: link.source.elementId,
-        sourcePort: link.source.port,
-        targetId: member.elementId,
-        targetPort: member.connector,
-        kind,
-        service,
-        label,
-        load,
-        dashed,
-        flow: air ? { from: air.from, to: air.to } : { from: { id: link.source.elementId, port: link.source.port }, to: { id: member.elementId, port: member.connector } },
-      });
-    }
+  for (const member of link.members) {
+    const linkService =
+      design.service ??
+      inferConnectorService(elements, link.source.elementId, link.source.port) ??
+      inferConnectorService(elements, member.elementId, member.connector) ??
+      "hydronic_supply";
+    const linkKind: MechanicalLinkKind = isLinkKind(design.kind)
+      ? design.kind
+      : link.adapter === CONTROLS_LINK_ADAPTER
+        ? "control"
+        : isHydronicReturnKind(linkService)
+          ? "return"
+          : /control|signal|interlock|sensor|vfd|ddc|(?:^|[^a-z])bas(?![a-z])/i.test(`${link.description} ${link.source.port} ${member.connector}`)
+            ? "control"
+            : /bypass/i.test(`${link.description} ${link.source.port} ${member.connector}`)
+              ? "bypass"
+              : "flow";
+    // One air link can serve supply, return and exhaust: each member's connector says which it is.
+    const air = linkKind === "control" || linkKind === "signal" ? null : airLinkFlow(elements, link.source, member);
+    const service = design.service ?? air?.service ?? linkService;
+    const kind = air && !isLinkKind(design.kind) && linkKind === "flow" && isReturnAirStream(service) ? "return" : linkKind;
+    const gpm = positiveNum(design.flowGpm) ?? positiveNum(design.gpm);
+    const cfm = positiveNum(design.flowCfm) ?? positiveNum(design.cfm);
+    const load =
+      gpm !== null
+        ? `${Math.round(gpm * 10) / 10} GPM`
+        : cfm !== null
+          ? airflowText(cfm, units)
+          : "";
+    // Air lines print like routed ducts: a description covers the whole link, not each member's line.
+    const label = [design.label, design.pipeSize, design.ductSize, !design.label && !air && link.description ? link.description : undefined]
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .join(" ");
+    const dashed = design.dashed ?? ((air !== null && service === "outside_air") || kind === "return" || kind === "bypass" || kind === "control" || kind === "signal");
+    out.push({
+      link,
+      sourceId: link.source.elementId,
+      sourcePort: link.source.port,
+      targetId: member.elementId,
+      targetPort: member.connector,
+      kind,
+      service,
+      label,
+      load,
+      dashed,
+      flow: air ? { from: air.from, to: air.to } : { from: { id: link.source.elementId, port: link.source.port }, to: { id: member.elementId, port: member.connector } },
+    });
   }
   return out;
 }

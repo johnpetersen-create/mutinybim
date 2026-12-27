@@ -4,7 +4,7 @@ const mm = units.mm;
 
 export default defineScript({
   kind: "layout",
-  notes: { publicNote: "Placed a trampoline, a panelboard, and a push button and a lever that open a gate, all to use while walking." },
+  notes: { publicNote: "Placed a trampoline, a panelboard, a push button and a lever that open a gate, and a pole to climb, all to use while walking." },
   reads: { levels: true },
   parameters: {},
   run(ctx) {
@@ -76,12 +76,18 @@ export default defineScript({
       states: [{ name: "Back", action: "Pull back", values: { lean: 28 } }, { name: "Thrown", action: "Throw", values: { lean: -28 } }],
     });
 
+    // Walk into this one and up you go. Hands find rungs and blocks by themselves; this grip says to close round it, anywhere along it.
+    const pole = parts.part("Climbing pole", { type: "44 round", category: "generic" });
+    pole.cylinder({ diameter: mm(44), height: mm(3600) }, { id: "pole" });
+    pole.interaction({ id: "climb", name: "Climbing pole", trigger: "climb", grip: { kind: "bar", at: [mm(0), mm(0), mm(1500)], out: [0, -1, 0], along: [0, 0, 1], thickness: mm(44) } });
+
     // How a walker's hand will take hold of each, seen from where they'd stand.
     ctx.report("How a hand uses them", {
       "panel door": parts.grip(panel.build(), { interaction: "door", eye: [mm(0), mm(900), mm(1650)] })?.grip.kind ?? "none",
       breaker: parts.grip(panel.build(), { interaction: "breaker_1", eye: [mm(0), mm(900), mm(1650)] })?.grip.kind ?? "none",
       button: parts.grip(button.build(), { interaction: "press", eye: [mm(0), mm(-600), mm(1650)] })?.grip.kind ?? "none",
       lever: parts.grip(lever.build(), { interaction: "throw", eye: [mm(0), mm(-600), mm(1650)] })?.grip.kind ?? "none",
+      pole: parts.grip(pole.build(), { interaction: "climb", eye: [mm(0), mm(-400), mm(1650)] })?.grip.kind ?? "none",
     });
 
     const gate = parts.part("Lift gate", { type: "2400 wide", category: "generic" });
@@ -104,6 +110,7 @@ export default defineScript({
         { typeId: "example.push-button", definition: button.build() },
         { typeId: "example.throw-lever", definition: lever.build() },
         { typeId: "example.lift-gate", definition: gate.build() },
+        { typeId: "example.climbing-pole", definition: pole.build() },
       ],
     });
     const level = building.level(ctx, { name: "Play yard", elevation: mm(0) });
@@ -114,6 +121,7 @@ export default defineScript({
     equipment.place(ctx, { level, type: "example.push-button", mark: "PLAY-3", at: at(4400, 0), values: { link: "yard gate" } });
     equipment.place(ctx, { level, type: "example.throw-lever", mark: "PLAY-5", at: at(5200, 0), values: { link: "yard gate" } });
     equipment.place(ctx, { level, type: "example.lift-gate", mark: "PLAY-4", at: at(6000, 2000), values: { link: "yard gate" } });
-    ctx.label("Place five parts to use while walking: press W in 3D, then E");
+    equipment.place(ctx, { level, type: "example.climbing-pole", mark: "PLAY-6", at: at(8200, 2000) });
+    ctx.label("Place six parts to use while walking: press W in 3D, then E");
   },
 });

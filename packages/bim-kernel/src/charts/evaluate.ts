@@ -1,12 +1,13 @@
-import { KINDS, UNITS, displayUnit, formatter, fromSI, isUnitCode, toSI, unitAllowed, type Kind, type UnitCode } from "@permitzip/bim-units";
+import { KINDS, UNITS, displayUnit, formatter, fromSI, isUnitCode, kindsOfUnit, toSI, unitAllowed, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { pointInPolygon } from "../drawing/polygon-clip";
 import { displayProfileOf, unitSystemOf } from "../display-units";
 import { missingAddOnWords } from "../organization/setup";
 import { activePackSet, withDefaultModelStatePacks } from "../packs/scope";
+import { clipSegment } from "../reference";
 import type { ModelState, Vec2 } from "../types";
-import { categoryAxis, type ChartAxisScale, isCount, linearAxis, logAxis, timeAxis } from "./axis";
+import { axisPosition, categoryAxis, type ChartAxisScale, isCount, linearAxis, logAxis, timeAxis } from "./axis";
 import type { ChartChannel, ChartColumn, ChartFrame, ChartGridLine, ChartReads, ChartRows, ChartSource, ChartSourceResult, ChartSpace, ChartSpaceAxis, ChartStatus } from "./contract";
-import { CHART_MARKS, CHART_SIZE_MM, type ChartAggregate, type ChartAxisDefinition, type ChartDefinition, type ChartLayer, type ChartMark, type ChartReference, type ChartStyle } from "./definition";
+import { CHART_MARKS, CHART_SIZE_MM, type ChartAggregate, type ChartAxisDefinition, type ChartDefinition, type ChartLayer, type ChartMark, type ChartNamed, type ChartReference, type ChartStyle } from "./definition";
 import { chartSource, chartSpace } from "./registry";
 
 /**
@@ -32,6 +33,8 @@ export interface ChartSeriesDrawn {
   readonly mark: ChartMark;
   readonly label: string;
   readonly style?: ChartStyle;
+  /** Where its name prints. Absent: the legend. */
+  readonly named?: ChartNamed;
   /** In drawing order. Null breaks a line where a row has no value. */
   readonly points: readonly (ChartPoint | null)[];
   /** Bars: which of the side-by-side places it takes. */
@@ -39,8 +42,12 @@ export interface ChartSeriesDrawn {
 }
 
 export interface ChartReferenceDrawn {
-  readonly axis: "x" | "y";
+  /** `x`, `y`, or one of the space's guides. */
+  readonly axis: string;
   readonly at: number;
+  /** A guide's own curve in axis values, and the unit `at` reads in. */
+  readonly path?: readonly Vec2[];
+  readonly unit?: UnitCode;
   readonly label?: string;
   readonly style?: ChartStyle;
 }
@@ -108,6 +115,8 @@ function textAt(c: ChartColumn, row: number): string | null {
 
 const numberAt = (c: ChartColumn, row: number): number => (c.values.type === "quantity" ? (c.values.values[row] ?? Number.NaN) : Number.NaN);
 const kindOf = (c: ChartColumn): Kind | null => (c.values.type === "quantity" ? c.values.kind : null);
+/** Whether a column can stand for this kind: its own, or one its unit also measures when the kind was only read off the unit. */
+const canBe = (c: ChartColumn, kind: Kind): boolean => kindOf(c) === kind || (c.kindFromUnit === true && c.unit !== undefined && kindOf(c) !== null && kindsOfUnit(c.unit).includes(kind));
 
 function combine(values: readonly number[], how: ChartAggregate): number {
   if (how === "count") return values.length;
@@ -136,6 +145,7 @@ function readLayer(layer: ChartLayer, space: ChartSpace, rows: ChartRows): Layer
   if (!isMark(layer.mark)) refuse(`${name} is drawn as "${layer.mark}", which this version doesn't know. Update to draw it`);
   const position = space.positions.find((set) => set.every((ch) => layer.fields[ch.id] !== undefined));
   if (!position) refuse(`${name} needs ${space.positions.map((set) => set.map((ch) => ch.label.toLowerCase()).join(" and ")).join(", or ")}`);
+  if (layer.named === "end" && layer.mark === "bar") refuse(`${name} can't be named at its end. Leave \`named\` out, and the legend names its bars`);
   const known = new Set([...position.map((ch) => ch.id), "series", "label", ...(layer.mark === "band" ? ["yTo"] : [])]);
   const columns: Record<string, ChartColumn> = {};
   for (const [channel, id] of Object.entries(layer.fields)) {
@@ -146,7 +156,7 @@ function readLayer(layer: ChartLayer, space: ChartSpace, rows: ChartRows): Layer
   }
   for (const ch of position) {
     const column = columns[ch.id];
-    if (ch.kind && column && kindOf(column) !== ch.kind) refuse(`${name}: ${ch.label.toLowerCase()} takes a ${KINDS[ch.kind].label.toLowerCase()}, and ${column.label} isn't one`);
+    if (ch.kind && column && !canBe(column, ch.kind)) refuse(`${name}: ${ch.label.toLowerCase()} takes a ${KINDS[ch.kind].label.toLowerCase()}, and ${column.label} isn't one`);
   }
   if (layer.mark === "band" && !columns.yTo) refuse(`${name} is a band, so it needs yTo, its other edge`);
   return { layer, mark: layer.mark, rows, columns, position };
@@ -182,6 +192,9 @@ const extra = (l: LayerRows, row: number) => {
 const layerName = (l: ChartLayer) => l.label ?? `The ${l.mark}`;
 const referenceName = (r: { readonly label?: string }) => r.label ?? "A reference line";
 
+/** What a person set about how a layer looks and where its name goes. */
+const lookOf = (layer: ChartLayer) => ({ ...(layer.style ? { style: layer.style } : {}), ...(layer.named ? { named: layer.named } : {}) });
+
 const seriesLabel = (l: LayerRows, key: string | null, fallback: string) => (key === null ? (l.layer.label ?? fallback) : l.layer.label ? `${l.layer.label}, ${key}` : key);
 
 interface Extent {
@@ -197,7 +210,9 @@ const wider = (e: Extent, v: number) => {
 function axisSubject(name: string, columns: readonly ChartColumn[], def: ChartAxisDefinition | undefined): { readonly category: boolean; readonly kind: Kind; readonly label: string } {
   const labels = [...new Set(columns.map((c) => c.label))];
   const category = def?.scale === "category" || columns.some((c) => kindOf(c) === null);
-  const kinds = [...new Set(columns.flatMap((c) => kindOf(c) ?? []))];
+  // A column that says its kind decides for the ones that were only given a unit.
+  const said = columns.flatMap((c) => (c.kindFromUnit ? [] : (kindOf(c) ?? [])))[0];
+  const kinds = [...new Set(columns.flatMap((c) => (said && canBe(c, said) ? said : (kindOf(c) ?? []))))];
   if (category) {
     if (def?.scale && def.scale !== "category") refuse(`The ${name} axis can't be ${def.scale}: ${columns.find((c) => kindOf(c) === null)?.label ?? "it"} is text`);
     return { category, kind: "dimensionless", label: def?.label ?? labels[0] ?? "" };
@@ -361,6 +376,14 @@ function stack(list: readonly RawSeries[]): void {
   }
 }
 
+const XY_GUIDES: NonNullable<ChartSpace["guides"]> = [];
+
+/** What a reference runs along: an axis, or one of the space's guides. */
+function axisOf(r: ChartReference, guides: NonNullable<ChartSpace["guides"]>): string {
+  if (r.axis === "x" || r.axis === "y" || guides.some((g) => g.id === r.axis)) return r.axis;
+  return refuse(`${referenceName(r)} follows "${r.axis}". This chart has ${["x", "y", ...guides.map((g) => g.id)].join(", ")}`);
+}
+
 function referenceValue(r: ChartReference, kindOfAxis: Kind, sources: ReadonlyMap<string, ChartRows>): number {
   if ("value" in r.at) return setValue(r.axis, kindOfAxis, r.at.value, r.at.unit);
   const { source, field, aggregate } = r.at;
@@ -369,7 +392,7 @@ function referenceValue(r: ChartReference, kindOfAxis: Kind, sources: ReadonlyMa
   const kind = kindOf(column);
   if (kind === null) refuse(`${referenceName(r)} reads ${column.label}, which is text`);
   checkAggregate(kind, aggregate, column);
-  if (aggregate !== "count" && kind !== kindOfAxis) refuse(`${referenceName(r)} is a ${KINDS[kind].label.toLowerCase()}, and the ${r.axis} axis isn't`);
+  if (aggregate !== "count" && !canBe(column, kindOfAxis)) refuse(`${referenceName(r)} is a ${KINDS[kind].label.toLowerCase()}, and the ${r.axis} axis isn't`);
   const values = column.values.type === "quantity" ? [...column.values.values].filter((n) => !Number.isNaN(n)) : [];
   if (values.length === 0) refuse(`${referenceName(r)} reads ${column.label}, which has no values`);
   return combine(values, aggregate);
@@ -458,7 +481,7 @@ function drawFitted(def: ChartDefinition, layers: readonly LayerRows[], sources:
     s.points.splice(0, s.points.length, ...kept);
   }
 
-  const references = (def.references ?? []).map((r) => ({ axis: r.axis, at: referenceValue(r, r.axis === "x" ? x.kind : y.kind, sources), ...(r.label ? { label: r.label } : {}), ...(r.style ? { style: r.style } : {}) }));
+  const references = (def.references ?? []).map((r) => ({ axis: axisOf(r, XY_GUIDES), at: referenceValue(r, r.axis === "x" ? x.kind : y.kind, sources), ...(r.label ? { label: r.label } : {}), ...(r.style ? { style: r.style } : {}) }));
   for (const r of references) if (!positive(r.axis === "x" ? xDef : yDef, r.at)) refuse(`${referenceName(r)} is at zero or below, and the ${r.axis} axis is logarithmic, which has no such place. Move the line above zero, or make the axis linear`);
   const baseExtent: Extent = { min: Infinity, max: -Infinity };
   const valueExtent: Extent = fromZero ? { min: 0, max: 0 } : { min: Infinity, max: -Infinity };
@@ -495,8 +518,8 @@ function drawFitted(def: ChartDefinition, layers: readonly LayerRows[], sources:
   const outside = (axis: ChartAxisScale, n: number) => n < axis.min - Math.abs(axis.min) * 1e-9 || n > axis.max + Math.abs(axis.max) * 1e-9;
   const written = (s: RawSeries) => {
     const column = s.l.columns[value];
-    const kind = column && kindOf(column);
-    if (!valued(s) || !kind || !column) return null;
+    const kind = valueSubject.kind;
+    if (!valued(s) || !column || kindOf(column) === null) return null;
     const unit = valueAxis.unit;
     // Feet and inches keep their own form; anything else prints in the axis unit, rounded as its column is.
     if (kind === "length" && valueAxis.label === valueSubject.label) return formatter(kind, displayProfileOf(model));
@@ -525,7 +548,7 @@ function drawFitted(def: ChartDefinition, layers: readonly LayerRows[], sources:
     }
     const slot = s.l.mark !== "bar" ? undefined : s.l.layer.stacked ? (pile ??= slots++) : slots++;
     if (slot !== undefined) for (const b of s.gaps) if (!(s.l.layer.stacked && (drawnAt.has(b) || noValue.some((n) => n.at === b && n.slot === slot)))) noValue.push({ at: b, slot });
-    return { layerId: s.l.layer.id, mark: s.l.mark, label: s.label, ...(s.l.layer.style ? { style: s.l.layer.style } : {}), points: placed, ...(slot === undefined ? {} : { slot }) };
+    return { layerId: s.l.layer.id, mark: s.l.mark, label: s.label, ...lookOf(s.l.layer), points: placed, ...(slot === undefined ? {} : { slot }) };
   });
   for (const r of references) if (outside(r.axis === "x" ? (lying ? valueAxis : baseAxis) : lying ? baseAxis : valueAxis, r.at)) notes.push(`${referenceName(r)} is off the chart`);
   return { x: lying ? valueAxis : baseAxis, y: lying ? baseAxis : valueAxis, series, references, barsLieDown: lying, barSlots: slots, noValue };
@@ -536,6 +559,10 @@ function drawPlaced(def: ChartDefinition, space: ChartSpace, frame: ChartFrame &
   const size = def.size ?? CHART_SIZE_MM.default;
   const x = fixedAxis("x", frame.axes.x, def.axes?.x, model, size.x);
   const y = fixedAxis("y", frame.axes.y, def.axes?.y, model, size.y);
+  // Compared as fractions of the plot, so a point on the edge counts whatever the axes' units.
+  const share = (p: Vec2): Vec2 => ({ x: (p.x - x.min) / (x.max - x.min), y: (p.y - y.min) / (y.max - y.min) });
+  const region = frame.region?.map(share);
+  const inRegion = region && ((p: Vec2) => pointInPolygon(share(p), region, 1e-6));
   const place = frame.place ?? (({ x: px, y: py }: Readonly<Record<string, number>>) => (px === undefined || py === undefined ? null : { x: px, y: py }));
   const series: ChartSeriesDrawn[] = [];
   for (const l of layers) {
@@ -562,21 +589,40 @@ function drawPlaced(def: ChartDefinition, space: ChartSpace, frame: ChartFrame &
         const p = whole ? place(channels) : null;
         if (p) last = p.x;
         if (whole && !p) off.impossible++;
-        if (p && (p.x < x.min || p.x > x.max || p.y < y.min || p.y > y.max || (frame.region && !pointInPolygon(p, frame.region, 0)))) {
+        if (p && (p.x < x.min || p.x > x.max || p.y < y.min || p.y > y.max || (inRegion && !inRegion(p)))) {
           off.offChart++;
           points.push({ x: last, point: null });
         } else points.push({ x: last, point: p ? { ...p, ...extra(l, row) } : null });
       }
       if (mark === "line" && byX) points.sort((a, b) => (a.x === b.x ? 0 : a.x - b.x));
-      series.push({ layerId: layer.id, mark, label: seriesLabel(l, key, layer.id), ...(layer.style ? { style: layer.style } : {}), points: points.map((p) => p.point) });
+      series.push({ layerId: layer.id, mark, label: seriesLabel(l, key, layer.id), ...lookOf(layer), points: points.map((p) => p.point) });
     }
   }
   seriesLimit(series);
-  const references = (def.references ?? []).map((r) => ({ axis: r.axis, at: referenceValue(r, frame.axes[r.axis].kind, sources), ...(r.label ? { label: r.label } : {}), ...(r.style ? { style: r.style } : {}) }));
-  for (const r of references) {
-    const axis = r.axis === "x" ? x : y;
-    if (r.at < axis.min || r.at > axis.max) notes.push(`${referenceName(r)} is off the chart`);
-  }
+  const guides = space.guides ?? [];
+  // As the drawing clips it: a line can cross the plot with every point of it outside.
+  const inUnits = (p: Vec2): Vec2 => ({ x: axisPosition(x, p.x), y: axisPosition(y, p.y) });
+  const crossesPlot = (path: readonly Vec2[]) =>
+    path.some((b, i) => {
+      const a = path[i - 1];
+      const seg = a && clipSegment(inUnits(a), inUnits(b), { x: 0, y: 0 }, { x: 1, y: 1 });
+      return seg ? Math.hypot(seg[1].x - seg[0].x, seg[1].y - seg[0].y) > 1e-9 : false;
+    });
+  const references = (def.references ?? []).map((r): ChartReferenceDrawn => {
+    const id = axisOf(r, guides);
+    const rest = { ...(r.label ? { label: r.label } : {}), ...(r.style ? { style: r.style } : {}) };
+    if (id === "x" || id === "y") {
+      const at = referenceValue(r, frame.axes[id].kind, sources);
+      const axis = id === "x" ? x : y;
+      if (at < axis.min || at > axis.max) notes.push(`${referenceName(r)} is off the chart`);
+      return { axis: id, at, ...rest };
+    }
+    const guide = guides.find((g) => g.id === id) ?? refuse(`${referenceName(r)} follows "${id}", which ${space.label.toLowerCase()} doesn't have`);
+    const at = referenceValue(r, guide.kind, sources);
+    const path = frame.guide?.(id, at) ?? refuse(`${referenceName(r)}: there is no ${guide.label.toLowerCase()} line at that value`);
+    if (!crossesPlot(path)) notes.push(`${referenceName(r)} is off the chart`);
+    return { axis: id, at, path, unit: ("value" in r.at && r.at.unit !== undefined ? axisUnit(guide.label, guide.kind, r.at.unit) : undefined) ?? displayUnit(guide.kind, displayProfileOf(model)), ...rest };
+  });
   return { x, y: { ...y, ...(frame.axes.y.side ? { side: frame.axes.y.side } : {}) }, series, references, barsLieDown: false, barSlots: 0, noValue: [] };
 }
 
@@ -622,9 +668,9 @@ function evaluate(model: ModelState, def: ChartDefinition): ChartResult {
         ...drawn,
         grid: frame.grid ?? [],
         ...(frame.region ? { region: frame.region } : {}),
-        legend: def.legend !== "none" && drawn.series.length > 1,
+        legend: def.legend !== "none" && drawn.series.length > 1 && drawn.series.some((s) => s.named === undefined || s.named === "legend"),
         statuses,
-        notes: [...(def.note ? [def.note] : []), ...(frame.notes ?? []), ...notes, ...off.notes()],
+        notes: [...(def.note ? [def.note] : []), ...(frame.notes ?? []), ...new Set([...sources.values()].flatMap((s) => s.notes ?? [])), ...notes, ...off.notes()],
       },
       reads: mergeReads(reads),
     };

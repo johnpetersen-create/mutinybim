@@ -13,4 +13,4 @@ Review the result with the person and send the generated `bim_apply_output` argu
 
 Receipts bind exact inputs and outputs, but are not signature or permission records. They do not bypass the existing host, model or library checks. The kept preview has the host's normal retention, and the outside-client and library routes retain their own approval workflows.
 
-Try `bim_script_reference({ example: "action-receipt-review" })` and the unissued Showcase G-706 sheet. The example can preview a synthetic notes sheet G-707, or report only with `preview_sample_sheet: false`.
+Try `bim_script_reference({ example: "action-receipt-review" })` and the unissued Showcase G-706 sheet. The example can preview a synthetic notes sheet G-714, or report only with `preview_sample_sheet: false`.

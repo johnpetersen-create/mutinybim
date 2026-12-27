@@ -9,6 +9,57 @@ function block(width: number, height: number, depth: number, x: number, base: nu
   return mesh;
 }
 
+describe("clearance after a wall is added", () => {
+  it.each([
+    { radius: 0.32, gap: 0.25 },
+    { radius: 0.1, gap: 0.15 },
+  ])("uses a $radius m radius with $gap m of room", ({ radius, gap }) => {
+    const camera = new THREE.PerspectiveCamera(60);
+    camera.position.set(0, 1.65, 0);
+    const walk = new GameWalkController({ collisionRadiusM: radius });
+    const scene = [block(10, 0.2, 10, 0, -0.2, 0)];
+    walk.start(camera, null, () => scene);
+    try {
+      walk.step(1 / 60);
+      walk.modelChanging();
+      scene.push(block(6, 2.7, 0.3, 0, 0, -gap - 0.15));
+      walk.step(1 / 60);
+      const { x, z } = camera.position;
+      expect(z + gap).toBeGreaterThanOrEqual(radius);
+      if (gap > radius) expect(Math.hypot(x, z)).toBe(0);
+    } finally { walk.stop(); }
+  });
+
+  // Walking into a wall at an angle takes people closer to it than their radius.
+  it.each([[10, 1.9, false], [86, 1.3, true]])("leaves someone who leans on a wall at %i degrees (%s m away) alone, until something is built where they stand", (degrees, away, sprint) => {
+    const camera = new THREE.PerspectiveCamera(60);
+    camera.position.set(0, 1.65, 0);
+    camera.rotation.set(0, THREE.MathUtils.degToRad(degrees), 0, "YXZ");
+    const walk = new GameWalkController({ collisionRadiusM: 0.32 });
+    const scene = [block(60, 0.2, 60, 0, -0.2, 0), block(60, 2.7, 0.2, 0, 0, -away - 0.1)];
+    const run = (steps: number) => { for (let n = 0; n < steps; n++) walk.step(1 / 60); };
+    walk.start(camera, null, () => scene);
+    try {
+      if (sprint) press("ShiftLeft");
+      press("KeyW");
+      run(150);
+      release("KeyW");
+      release("ShiftLeft");
+      run(30);
+      const leaning = camera.position.clone();
+      expect(leaning.z + away).toBeLessThan(0.32);
+      walk.modelChanging();
+      scene.push(block(1, 1, 1, leaning.x, 0, 5));
+      run(2);
+      expect(camera.position.distanceTo(leaning)).toBe(0);
+      walk.modelChanging();
+      scene.push(block(0.15, 2.7, 3, leaning.x + 0.05, 0, leaning.z));
+      run(2);
+      expect(Math.abs(camera.position.x - leaning.x - 0.05)).toBeGreaterThanOrEqual(0.075 + 0.32);
+    } finally { walk.stop(); }
+  });
+});
+
 /** Two rails and round rungs up to `top`, with its rungs at z. */
 function ladder(top: number, z: number, pitch = 0.3) {
   const parts: THREE.Mesh[] = [-0.22, 0.22].map((x) => block(0.02, top + 1, 0.06, x, 0, z));
@@ -136,6 +187,28 @@ describe("ladders", () => {
       expect(foot()).toBeGreaterThan(0.5);
       jump();
       run(1);
+      expect(walk.isClimbing()).toBe(false);
+      expect(foot()).toBeCloseTo(0, 3);
+    } finally { walk.stop(); }
+  });
+
+  it("lets go of one that is taken away, and holds on to one that stays", () => {
+    const scene = tower();
+    const { walk, run, foot } = rig(scene);
+    try {
+      press("KeyW");
+      run(1.8);
+      release("KeyW");
+      run(0.2);
+      expect(walk.isClimbing()).toBe(true);
+      const up = foot();
+      expect(up).toBeGreaterThan(0.5);
+      walk.modelChanging();
+      run(1);
+      expect(foot()).toBe(up);
+      walk.modelChanging();
+      scene.length = 0;
+      run(1.5);
       expect(walk.isClimbing()).toBe(false);
       expect(foot()).toBeCloseTo(0, 3);
     } finally { walk.stop(); }

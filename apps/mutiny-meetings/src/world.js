@@ -1,5 +1,5 @@
 import * as T from "three";
-import { GameWalkController, WalkTogether } from "@permitzip/bim-viewer-3d/game-runtime";
+import { GameWalkController, WalkTogether, WalkRedraw } from "@permitzip/bim-viewer-3d/game-runtime";
 import { scene, cam, ren, soft, shell, out, ceiling, services } from "./studio.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { pavilion, setBanner } from "./lounge.js";
@@ -59,6 +59,11 @@ export function installBuilding({ root, diagonalM }) {
 const lobby = pavilion();
 scene.add(lobby);
 const canvas = ren.domElement;
+const redraw = ren.getContext().getContextAttributes()?.preserveDrawingBuffer && new WalkRedraw();
+canvas.addEventListener("webglcontextrestored", () => {
+  ren.shadowMap.needsUpdate = true;
+  dirty = true;
+});
 const walk = new GameWalkController({ cursorMode: "visible" });
 let stage = "lobby",
   roster,
@@ -175,10 +180,7 @@ export function enter(place, slotNo, events) {
       canvas.focus({ preventScroll: true });
       return true;
     },
-    receive: (id, other) => {
-      roster.receive(id, other);
-      dirty = true;
-    },
+    receive: (id, other) => roster.receive(id, other),
     reset() {
       spawn();
       walk.setSpeedScale(1);
@@ -201,9 +203,10 @@ function animate(now) {
   const dt = Math.min(0.1, (now - prior) / 1000);
   prior = now;
   const changed = started && walk.step(dt);
-  const peers = roster?.step(walk, cam, dt, now);
-  if (changed || peers || dirty) {
-    ren.render(scene, cam);
+  const peersChanged = roster?.step(walk, cam, dt, now);
+  if (changed || peersChanged || dirty) {
+    if (redraw && roster) redraw.render(ren, scene, cam, roster.group, !dirty && !changed);
+    else ren.render(scene, cam);
     dirty = false;
   }
 }

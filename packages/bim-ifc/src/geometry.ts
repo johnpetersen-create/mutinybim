@@ -1,5 +1,6 @@
-import { tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
-import { $, bool, en, int, list, real, realExact, str, type StepGraph, type StepRef, type StepValue } from "./step";
+import { geometryAt, parseHexColor, type MaterialDef, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { $, bool, en, int, list, raw, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import { transparencyFromOpacity } from "./material-opacity";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -31,6 +32,24 @@ export interface Block {
   readonly tilt1?: Tilt;
   /** Holes right through a block whose bottom and top slope alike. */
   readonly holes?: readonly (readonly Vec2[])[];
+}
+
+interface LinearFrame {
+  readonly origin: Vec3;
+  readonly tangent: Vec3;
+  readonly lateral: Vec3;
+  readonly up: Vec3;
+}
+
+function linearVector(frame: LinearFrame, v: Vec3): Vec3 {
+  const along = (axis: Vec3) => v.x * axis.x + v.y * axis.y + v.z * axis.z;
+  return { x: along(frame.tangent), y: along(frame.lateral), z: along(frame.up) };
+}
+
+/** Project a world point into a product's orthonormal linear placement. */
+export function linearPoint(frame: LinearFrame, p: Vec3): Vec3 {
+  const o = frame.origin;
+  return linearVector(frame, { x: p.x - o.x, y: p.y - o.y, z: p.z - o.z });
 }
 
 const EPS = 1e-9;
@@ -190,38 +209,176 @@ export class GeometryWriter {
    * no normals are written, so `closed` is the third attribute.
    */
   mesh(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef | null {
-    if (indices.length < 3 || positions.length < 9) return null;
-    return this.tessellated(this.faceSet(positions, indices, closed));
+    return this.meshes([{ positions, indices }], closed);
   }
 
-  /**
-   * Several triangle meshes as one Tessellation body with one
-   * `IfcTriangulatedFaceSet` each, in the order given: the rigid pieces of a
-   * part that moves stay separate items, so two that touch are never one
-   * solid marked closed. A mesh with no triangle is left out. Null when none
-   * is left.
-   */
+  /** Keep separate rigid pieces, validating the entire body before adding
+   * STEP entities. A truncated part must not leave a plausible partial solid. */
   meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean, exact = false): StepRef | null {
-    const sets = parts.filter((p) => p.indices.length >= 3 && p.positions.length >= 9).map((p) => this.faceSet(p.positions, p.indices, closed, exact));
-    return sets.length > 0 ? this.tessellated(...sets) : null;
+    if (!parts.length) return null;
+    for (const { positions, indices } of parts) {
+      if (indices.length < 3 || positions.length < 9 || positions.length % 3 || indices.length % 3) return null;
+      for (let i = 0; i < positions.length; i++) {
+        const coordinate = positions[i];
+        if (coordinate === undefined || !Number.isFinite(coordinate * (exact ? 1 : 100))) return null;
+      }
+      for (let i = 0; i < indices.length; i++) {
+        const index = indices[i];
+        if (index === undefined || !Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
+      }
+    }
+    return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed, exact)));
   }
 
-  /**
-   * One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. `exact`:
-   * corners as given, written in full (a mesh file's own numbers, so an export read back is the same file).
-   */
+  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm unless preserving original file coordinates) and zero-based triangle indices. */
   private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean, exact = false): StepRef {
-    const r = exact ? realExact : (n: number) => real(Math.round(n * 100) / 100);
-    const coords: StepValue[] = [];
-    for (let i = 0; i + 2 < positions.length; i += 3) coords.push(list([r(positions[i] ?? 0), r(positions[i + 1] ?? 0), r(positions[i + 2] ?? 0)]));
-    const tris: StepValue[] = [];
-    for (let t = 0; t + 2 < indices.length; t += 3) tris.push(list([int((indices[t] ?? 0) + 1), int((indices[t + 1] ?? 0) + 1), int((indices[t + 2] ?? 0) + 1)]));
-    const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords), $]);
-    return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), list(tris), $]);
+    const r = (n: number) => exact ? stepReal(n, true) : stepReal(Math.round(n * 100) / 100);
+    const coordParts: string[] = [];
+    for (let i = 0; i + 2 < positions.length; i += 3) {
+      coordParts.push(`(${r(geometryAt(positions, i))},${r(geometryAt(positions, i + 1))},${r(geometryAt(positions, i + 2))})`);
+    }
+    const triParts: string[] = [];
+    for (let t = 0; t + 2 < indices.length; t += 3) {
+      triParts.push(`(${(geometryAt(indices, t)) + 1},${(geometryAt(indices, t + 1)) + 1},${(geometryAt(indices, t + 2)) + 1})`);
+    }
+    const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [raw(`(${coordParts.join(",")})`), $]);
+    return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), raw(`(${triParts.join(",")})`), $]);
   }
 
   private tessellated(...faceSets: StepRef[]): StepRef {
     const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("Tessellation"), list(faceSets)]);
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
+  }
+
+  /**
+   * One or more 3D circular swept paths as `IfcSweptDiskSolid` with `IfcIndexedPolyCurve`
+   * (`IfcLineIndex` and 3-point `IfcArcIndex` spans or polygonal fillets) in an
+   * `AdvancedSweptSolid` body representation — matching buildingSMART IFC 4.3 reinforcing
+   * specifications. Preserve STEP precision for explicit arcs: rounding to 0.01 mm
+   * can collapse a short trim or straighten its three defining points.
+   */
+  sweptDisks(paths: readonly SweptDiskPath[]): StepRef | null {
+    // Preflight the full set before adding STEP entities. A bore must remain
+    // strictly inside the outer radius even at the precision written to disk.
+    for (const { radiusMm, innerRadiusMm, pointsMm } of paths) {
+      if (!validSweptDiskRadii(radiusMm, innerRadiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
+      if (innerRadiusMm !== undefined && Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm))) return null;
+    }
+    // Build the directrices before mutating the graph. A bad later path
+    // must not leave the first bar as an orphan STEP solid.
+    const pending: Array<() => StepRef> = [];
+    for (const path of paths) {
+      const arcs = sweptDiskArcs(path);
+      // Span indices refer to the original stations, before polygonal cleanup.
+      const bends = arcs.length ? null : sweptDiskBends(path);
+      const clean = bends?.verts ?? path.pointsMm;
+      // Rounding input stations to hundredths can collapse a short straight
+      // segment or distort a shallow arc. Only trim computed fillet noise.
+      const r = bends?.filleted ? (v: number) => real(Math.round(v * 1e7) / 1e7) : real;
+      if (clean.length < 2) return null;
+      const closed = Boolean(path.closed) && clean.length >= 3;
+
+      const coords: Vec3[] = [];
+      const addPt = (p: Vec3): number => {
+        const last = coords[coords.length - 1];
+        if (bends && last && Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) <= 1e-3) return coords.length;
+        coords.push(p);
+        return coords.length;
+      };
+      const segments: StepValue[] = [];
+
+      if (!bends) {
+        // A closed source may already include its first station at the end.
+        const first = clean[0], last = clean.at(-1), finalArc = arcs.at(-1);
+        if (!first || !last || !finalArc) return null;
+        const repeated = finalArc.end < clean.length && Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) <= EPS;
+        const stop = closed && !repeated ? clean.length : clean.length - 1;
+        let cursor = 0;
+        let index = addPt(first);
+        const station = (i: number) => closed && i === stop ? 1 : addPt(geometryAt(clean, i));
+        // Keep a contiguous straight run in one line index and reuse its last index at the join.
+        const straightTo = (end: number) => {
+          if (cursor === end) return;
+          const line = [int(index)];
+          while (cursor < end) {
+            index = station(++cursor);
+            line.push(int(index));
+          }
+          segments.push(typed("IFCLINEINDEX", list(line)));
+        };
+        const arcTo = (middle: Vec3, end: Vec3 | null) => {
+          const via = addPt(middle);
+          const next = end ? addPt(end) : 1;
+          segments.push(typed("IFCARCINDEX", list([int(index), int(via), int(next)])));
+          index = next;
+        };
+        for (const arc of arcs) {
+          straightTo(arc.start);
+          const end = closed && arc.end === stop ? null : clean[arc.end];
+          if (end === undefined) return null;
+          if (arc.sweepRad === 2 * Math.PI) {
+            // A single IfcArcIndex needs three distinct points. Exact quadrants
+            // give two semicircles even when the original sample count is odd.
+            arcTo(arc.at(Math.PI / 2), arc.at(Math.PI));
+            arcTo(arc.at(3 * Math.PI / 2), end);
+          } else {
+            const middle = clean[Math.floor((arc.start + arc.end) / 2)];
+            if (!middle) return null;
+            arcTo(middle, end);
+          }
+          cursor = arc.end;
+        }
+        straightTo(stop);
+      } else if (!bends.filleted) {
+        const idxList: StepValue[] = [];
+        for (const p of clean) idxList.push(int(addPt(p)));
+        if (closed) idxList.push(int(1));
+        segments.push(typed("IFCLINEINDEX", list(idxList)));
+      } else {
+        const n = clean.length;
+        let prevIdx: number | null = null;
+        let firstIdx: number | null = null;
+        for (const [i, point] of clean.entries()) {
+          const bend = bends.filletAt(i);
+          if (!bend) {
+            const idx = addPt(point);
+            if (prevIdx !== null && prevIdx !== idx) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(idx)])));
+            if (firstIdx === null) firstIdx = idx;
+            prevIdx = idx;
+            continue;
+          }
+          const { tIn, tOut, center, uVec, vVec, effRadius, sweepRad } = bend;
+          const u = effRadius * Math.cos(sweepRad / 2);
+          const v = effRadius * Math.sin(sweepRad / 2);
+          const mid = { x: center.x + uVec.x * u + vVec.x * v, y: center.y + uVec.y * u + vVec.y * v, z: center.z + uVec.z * u + vVec.z * v };
+          const iIn = addPt(tIn);
+          if (prevIdx !== null && prevIdx !== iIn) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(iIn)])));
+          if (firstIdx === null) firstIdx = iIn;
+          const iMid = addPt(mid);
+          // Tangent bends can consume the entire closing edge. Reuse the
+          // first station rather than appending a zero-length closing line.
+          const first: Vec3 | undefined = closed && i === n - 1 ? coords[firstIdx - 1] : undefined;
+          const iOut: number = first && Math.hypot(tOut.x - first.x, tOut.y - first.y, tOut.z - first.z) <= 1e-3
+            ? firstIdx : addPt(tOut);
+          if (iIn === iMid || iMid === iOut || iOut === iIn) return null;
+          segments.push(typed("IFCARCINDEX", list([int(iIn), int(iMid), int(iOut)])));
+          prevIdx = iOut;
+        }
+        if (closed && prevIdx !== null && firstIdx !== null && prevIdx !== firstIdx) {
+          segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(firstIdx)])));
+        }
+      }
+
+      pending.push(() => {
+        const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
+        const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
+        const inner = path.innerRadiusMm === undefined ? $ : real(path.innerRadiusMm);
+        return this.g.add("IFCSWEPTDISKSOLID", [directrix, real(path.radiusMm), inner, $, $]);
+      });
+    }
+    if (!pending.length) return null;
+    const solids = pending.map(write => write());
+    const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("AdvancedSweptSolid"), list(solids)]);
     return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }
 
@@ -286,8 +443,8 @@ export class GeometryWriter {
     return solids.length ? this.shape(...solids) : null;
   }
 
-  /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+  /** Registered rectangular frame and glass parts in the opening's local coordinates. `glassLook`: the glass's own material, when one is named. */
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number, glassLook: MaterialDef | null = null): StepRef | null {
     if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     // Along an axis exactly, a half turn's 1e-16 would put noise in every size.
@@ -313,7 +470,10 @@ export class GeometryWriter {
       const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
       return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
     };
-    const glass = glazed ? style([0.55, 0.8, 0.92], 0.72) : null;
+    const named = glassLook && parseHexColor(glassLook.color);
+    const glass = !glazed ? null
+      : glassLook && typeof named === "number" ? style([16, 8, 0].map((shift) => ((named >> shift) & 0xff) / 255), transparencyFromOpacity(glassLook.opacity ?? 1))
+        : style([0.55, 0.8, 0.92], 0.72);
     const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
     const items: StepRef[] = [];
     for (const box of boxes) {
@@ -411,7 +571,7 @@ export class GeometryWriter {
     }
   }
 
-  private uprightPrism(ring: readonly Vec2[], first: Vec2, base: number, depth: number, rise: Vec2, holes: readonly (readonly Vec2[])[] = []): StepRef | null {
+  private uprightPrism(ring: readonly Vec2[], first: Vec2, base: number, depth: number, rise: Vec2, holes: readonly (readonly Vec2[])[] = [], linear?: LinearFrame): StepRef | null {
     const profile = (inFace: (point: Vec2) => Vec2) => {
       const curve = this.closedPolyline(ring.map(inFace));
       const voids = holes.flatMap((hole) => {
@@ -422,10 +582,12 @@ export class GeometryWriter {
         ? this.g.add("IFCARBITRARYPROFILEDEFWITHVOIDS", [en("AREA"), $, curve, list(voids)])
         : this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), $, curve]);
     };
-    if (Math.abs(rise.x) <= EPS && Math.abs(rise.y) <= EPS) {
+    // Retain the compact world-coordinate encoding for ordinary flat slabs.
+    // A block on a graded alignment still needs its world-up face axes mapped.
+    if (!linear && Math.abs(rise.x) <= EPS && Math.abs(rise.y) <= EPS) {
       return this.extrude(profile((p) => p), this.axis({ x: 0, y: 0, z: base }), depth);
     }
-    // The sloped face's frame at its first corner, with z normal to the plane.
+    // Face frame at the first corner, with z normal to the plane.
     const z = unit({ x: -rise.x, y: -rise.y, z: 1 });
     const x = unit({ x: 1, y: 0, z: rise.x });
     if (!z || !x) return null;
@@ -435,7 +597,11 @@ export class GeometryWriter {
       return { x: d.x * x.x + d.y * x.y + d.z * x.z, y: d.x * y.x + d.y * y.y + d.z * y.z };
     });
     // World vertical expressed in the face frame keeps the sides plumb.
-    return this.extrude(section, this.axis({ x: first.x, y: first.y, z: base }, z, x), depth, { x: x.z, y: y.z, z: z.z });
+    const corner = { x: first.x, y: first.y, z: base };
+    const placement = linear
+      ? this.axis(linearPoint(linear, corner), linearVector(linear, z), linearVector(linear, x))
+      : this.axis(corner, z, x);
+    return this.extrude(section, placement, depth, { x: x.z, y: y.z, z: z.z });
   }
 
   /**
@@ -448,13 +614,13 @@ export class GeometryWriter {
    * is that shape: the body is then a Tessellation instead, each block a closed triangulated face set of its bottom
    * and top faces and upright sides, the same corners the 3D view draws.
    */
-  blocks(blocks: readonly Block[]): StepRef | null {
+  blocks(blocks: readonly Block[], linear?: LinearFrame): StepRef | null {
     const slopesDiffer = (b: Block) => {
       const r0 = b.tilt0?.rise ?? { x: 0, y: 0 };
       const r1 = b.tilt1?.rise ?? { x: 0, y: 0 };
       return Math.abs(r0.x - r1.x) > EPS || Math.abs(r0.y - r1.y) > EPS;
     };
-    if (blocks.some(slopesDiffer)) return this.blockMeshes(blocks);
+    if (blocks.some(slopesDiffer)) return this.blockMeshes(blocks, linear);
     const solids: StepRef[] = [];
     for (const b of blocks) {
       const ring = this.ring(b.outline);
@@ -464,7 +630,7 @@ export class GeometryWriter {
       const base = tiltedZ(b.z0, b.tilt0, first);
       const depth = tiltedZ(b.z1, b.tilt1, first) - base;
       if (!(depth > EPS)) continue;
-      const solid = this.uprightPrism(ring, first, base, depth, rise, b.holes);
+      const solid = this.uprightPrism(ring, first, base, depth, rise, b.holes, linear);
       if (solid) solids.push(solid);
     }
     return solids.length > 0 ? this.shape(...solids) : null;
@@ -475,7 +641,7 @@ export class GeometryWriter {
    * `z0` through `tilt0`), the top face (`z1` through `tilt1`) and one upright quad per side. A block with fewer than
    * three corners, or whose top is not above its bottom at every corner, is left out. Null when none is left.
    */
-  private blockMeshes(blocks: readonly Block[]): StepRef | null {
+  private blockMeshes(blocks: readonly Block[], linear?: LinearFrame): StepRef | null {
     const sets: StepRef[] = [];
     for (const b of blocks) {
       const found = this.ring(b.outline);
@@ -490,8 +656,15 @@ export class GeometryWriter {
       if (cap.length === 0) continue;
       // Corners 0..n-1 the bottom face, n..2n-1 the top face.
       const positions: number[] = [];
-      for (const [i, p] of ring.entries()) positions.push(p.x, p.y, bottom[i] ?? 0);
-      for (const [i, p] of ring.entries()) positions.push(p.x, p.y, top[i] ?? 0);
+      for (const heights of [bottom, top]) {
+        for (const [i, p] of ring.entries()) {
+          const z = geometryAt(heights, i);
+          if (linear) {
+            const local = linearPoint(linear, { x: p.x, y: p.y, z });
+            positions.push(local.x, local.y, local.z);
+          } else positions.push(p.x, p.y, z);
+        }
+      }
       const indices: number[] = [];
       for (let t = 0; t + 2 < cap.length; t += 3) {
         const [a, c, d] = [cap[t] ?? 0, cap[t + 1] ?? 0, cap[t + 2] ?? 0];

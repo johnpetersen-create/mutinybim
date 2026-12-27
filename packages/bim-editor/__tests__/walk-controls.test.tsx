@@ -55,6 +55,15 @@ test('only the keys the open view allows are shown', () => {
   expect(screen.getByText('Sprint')).toBeInTheDocument()
 })
 
+test('the flashlight key is shown only where the view lets someone carry one, and says if it is on', () => {
+  const { rerender } = render(<WalkControls onPoint={point} flying={false} />)
+  expect(screen.queryByText(/Flashlight/)).toBeNull()
+  rerender(<WalkControls onPoint={point} flying={false} light="off" />)
+  expect(screen.getByText('Flashlight off')).toHaveTextContent('1 Flashlight off')
+  rerender(<WalkControls onPoint={point} flying={false} light="on" />)
+  expect(screen.getByText('Flashlight on')).toBeInTheDocument()
+})
+
 test('the editor shows the shared walking keys and switches to the flight hints', () => {
   const controls = render(<WalkControls onPoint={point} flying={false} />)
   for (const key of [GAME_WALK_HELP.move, GAME_WALK_HELP.jump, GAME_WALK_HELP.sprint, GAME_WALK_HELP.crouch]) {

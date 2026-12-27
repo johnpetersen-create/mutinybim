@@ -1,5 +1,7 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
+import type { Alignment3dSpec } from "../math/alignment-3d";
 import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } from "../types";
+import type { SweptDiskPath } from "../math/swept-disk";
 import type { PartExportClass } from "../parts";
 import type { LateralJustification, VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -33,6 +35,8 @@ export interface ImportExtrusion {
   readonly origin?: ImportPoint;
   /** Set when the profile is a rectangle: its two side lengths (first along the profile's own x). */
   readonly rectangle?: { readonly x: number; readonly y: number };
+  /** A transformed rectangle lost its right angles. Keep its polygon and skip approximate rectangle inference. */
+  readonly skewedRectangle?: true;
   /** Both boundaries of this swept section were read without approximating any curves. */
   readonly polygonalVoid?: true;
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
@@ -95,13 +99,36 @@ export const FOOT_CUTS = "cut along its foot";
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
 
+/**
+ * `ImportGeometry.unread` for a shape read as an exact triangulated mesh (`meshes`). Building rules that require
+ * parametric extrusions continue to decline it, while mesh-capable infrastructure/bridge rules consume `meshes`.
+ */
+export const MESH_GEOMETRY = "a mesh";
+
+/** One triangulated mesh read from IfcTriangulatedFaceSet, IfcTriangulatedIrregularNetwork, IfcPolygonalFaceSet, or IfcFacetedBrep (world mm). */
+export interface ImportIndexedMesh {
+  /** Flat world-millimetre vertex coordinates `[x0, y0, z0, ...]`. */
+  readonly positionsMm: ArrayLike<number>;
+  /** Triangle index triples `[i0, i1, i2, ...]` (0-based into `positionsMm`). */
+  readonly indices: ArrayLike<number>;
+  /** True when the source IFC representation is a closed solid shell. */
+  readonly closed?: boolean;
+}
+
+/** One circular-section 3D swept path in world millimetres, including its bore if present. */
+export type ImportSweptDisk = SweptDiskPath;
+
 /** The option an import choice carries when its product came to its class because no class is homed on it (`ObjectClassIfc.takesUnclassed`). */
 export const UNCLASSED_OPTION = "unclassed";
 
 /** What the reader understood of a product's shape. */
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
-  /** World box of everything it read (extrusions, boxes, mapped shapes). Null: no shape it could read. */
+  /** Circular-section 3D swept paths (IfcSweptDiskSolid / IfcSweptDiskSolidPolygonal), in world millimetres. */
+  readonly sweptDisks?: readonly ImportSweptDisk[];
+  /** Triangulated meshes read from IfcTriangulatedFaceSet / IfcTriangulatedIrregularNetwork / IfcPolygonalFaceSet / IfcFacetedBrep (world mm). */
+  readonly meshes?: readonly ImportIndexedMesh[];
+  /** World box of everything it read (extrusions, swept disks, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
   readonly unread: string | null;
@@ -299,6 +326,8 @@ export interface ImportProduct {
   /** Present only when a generic part can be written back under its original entity and classifications. */
   readonly partExportClass?: PartExportClass;
   readonly predefinedType: string | null;
+  /** The assigned type is ambiguous or contradicts the occurrence's explicit classification. */
+  readonly ambiguousPredefinedType?: true;
   readonly objectType: string | null;
   readonly name: string | null;
   readonly longName: string | null;
@@ -314,6 +343,8 @@ export interface ImportProduct {
   readonly typeFamily?: string;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /** Non-spatial parent element that aggregates this product via IfcRelAggregates (e.g. an assembly or host structural element). */
+  readonly aggregateParentId?: string;
   /**
    * The opening it fills, as the file draws it: its body's corners in world coordinates (mm). Set only when it fills
    * exactly one opening, the file places that opening, and the reader could read its body. A door or window can be
@@ -336,6 +367,15 @@ export interface ImportProduct {
    * so these say how its body differs from the file's.
    */
   readonly features?: readonly ImportFeature[];
+  /** Unplaced features described by their owner's representation and native parameters.
+   * Null marks ambiguous ownership or an unsupported feature on an opted-in host. */
+  readonly hostedFeatures?: readonly {
+    readonly sourceId: string;
+    readonly entity: "IfcVoidingFeature" | "IfcSurfaceFeature";
+    readonly objectType: string | null;
+    readonly predefinedType: string | null;
+    readonly parameters: Readonly<Record<string, ParamValue>>;
+  }[] | null;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
   /** Conflicting system properties cannot be resolved from neighboring products. */
@@ -343,6 +383,17 @@ export interface ImportProduct {
   /** The system its properties name when it is in no system group and the file doesn't say that system's kind. Not a product in no system. */
   readonly unresolvedSystemName?: string;
   readonly geometry: ImportGeometry;
+  /** Semantic 3D alignment definition read from IFC 4.3 `IfcAlignment` (horizontal, vertical, cant). */
+  readonly alignment?: Alignment3dSpec;
+  /** Source GlobalId of the unique positioning alignment, when stated by IfcRelPositions. */
+  readonly positioningAlignmentId?: string;
+  /** Station and offsets in mm, only when the linear placement references
+   * the axis representation of that unique positioning alignment. */
+  readonly positioningStation?: {
+    readonly distanceAlongMm: number;
+    readonly offsetLateralMm: number;
+    readonly offsetVerticalMm: number;
+  };
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**
@@ -352,6 +403,10 @@ export interface ImportProduct {
   readonly lineFace?: VerticalJustification;
   /** Authored rotation about the line of a rectangle. Null means an invalid declaration. Verify against the body. */
   readonly lineRoll?: { readonly degrees: number; readonly lateral: LateralJustification } | null;
+  /** The file says a door's or window's own origin is its place across its wall (`opening.fill_offset_mm`), and not just the wall's middle. */
+  readonly standsAcross?: boolean;
+  /** The file says a door's or window's own origin is the middle of its stated width, which its body can reach unevenly past. */
+  readonly originAtCentre?: boolean;
   /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
   readonly catalogueProfile?: boolean;
   /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */
@@ -388,8 +443,8 @@ export interface ImportProduct {
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
   readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
-  /** Other measured properties with settled units, in canonical SI, separate from raw values. */
-  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure>>>>;
+  /** Measured properties in canonical SI, separate from raw values. Null marks a stated measure whose unit or kind could not be resolved. */
+  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure | null>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -503,6 +558,8 @@ export interface ImportStorey {
   readonly name: string;
   /** Floor elevation in the host frame, mm. */
   readonly elevationMm: number;
+  /** Set when synthesized from an IFC 4.3 infrastructure facility container (e.g. `IFCBRIDGEPART`, `IFCRAILWAYPART`). */
+  readonly facilityKind?: string;
   /**
    * The height the file states for the floor (`Elevation`), mm, and how far above it (below: negative) the file's own
    * placement puts the floor, before the linked model is moved. Absent: the file states none that can be read.

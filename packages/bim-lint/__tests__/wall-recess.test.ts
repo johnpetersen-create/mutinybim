@@ -118,9 +118,11 @@ describe("one-sided device recess", () => {
   });
 
   it("does not pass the starter pocket to a replacement body or floor box", () => {
-    for (const id of ["builtin:duplex-receptacle-leviton-5362-sw@1", "builtin:floor-receptacle@1"]) {
-      expect(wallRecessOf(builtinPartType(id)!.definition)).toBeNull();
-    }
+    // The replacement declares a pocket for its own body, not the 55 x 95 x 20 mm starter's.
+    expect(wallRecessOf(builtinPartType("builtin:duplex-receptacle-leviton-5362-sw@2")!.definition)).toEqual({ widthMm: 33.3, heightMm: 103.2, depthMm: 21.1, offsetMm: 60 });
+    // The version models already pin is unchanged.
+    expect(wallRecessOf(builtinPartType("builtin:duplex-receptacle-leviton-5362-sw@1")!.definition)).toBeNull();
+    expect(wallRecessOf(builtinPartType("builtin:floor-receptacle@1")!.definition)).toBeNull();
   });
 
   it("checks the inset body on both faces, ignoring proud trim but retaining the box-to-box clash", () => {

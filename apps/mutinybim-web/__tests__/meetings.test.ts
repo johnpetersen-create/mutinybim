@@ -4,10 +4,12 @@
  * Meetings on the hosted app: who sees one on /meet, who may join, who gets relay access.
  * The meeting's own rules (hosting, limits, what is passed on) are tested in packages/bim-sync.
  */
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { clientProtocol } from "@permitzip/bim-sync";
+import { clientProtocol, InMemoryBranchHost, SyncHub } from "@permitzip/bim-sync";
+import { branchModelId } from "@permitzip/bim-kernel";
 import { meetingServerMessageSchema, type MeetingAct, type MeetingEvent } from "@permitzip/bim-sync/meetings";
 import WebSocket from "ws";
 import { createApp, type App } from "../src/app";
@@ -223,4 +225,33 @@ test("relay access needs a sign-in, access to that project and this site, is nev
   for (let i = 1; i < 20; i++) expect((await ice(avery, clinic)).status).toBe(200);
   expect((await ice(avery, clinic)).status).toBe(429);
   expect(asked).toHaveLength(20);
+});
+
+test("a no on the Approvals page reaches the meeting without the assistant asking for it", async () => {
+  const avery = await signUp("Avery");
+  const [clinic, garage] = [await makeModel(avery, "Clinic"), await makeModel(avery, "Garage")];
+  const told = jest.spyOn(SyncHub.prototype, "approvalAnswered");
+  const decline = async (modelId: string) => {
+    const id = randomUUID();
+    await app.db.saveAssistantApproval({ id, user_id: accounts.get(avery) ?? "", client_name: "Test Assistant", model_id: modelId, model_name: "Clinic", summary: "Add a door", details: [], kind: "retry", key: "checked", state: "waiting", outcome: null, landing: null, created_at: Date.now() });
+    expect((await post(`/approvals/${id}`, { decision: "decline" }, avery)).status).toBe(200);
+    return id;
+  };
+  try {
+    const host = await open(avery, clinic);
+    host.act({ kind: "join", start: true });
+    await host.until(() => host.events.some((e) => e.kind === "state"));
+    const id = await decline(clinic);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(told.mock.calls).toEqual([[id, false]]);
+    // Nobody has these open, and nothing is opened to say so.
+    const opens = jest.spyOn(InMemoryBranchHost.prototype, "open");
+    await decline(garage);
+    await decline(branchModelId(clinic, "br-quiet1"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(opens).not.toHaveBeenCalled();
+    expect(told).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.restoreAllMocks();
+  }
 });

@@ -111,7 +111,7 @@ function localModelCodeAdoptions(caller: ResolveBimCaller, base: ProjectCodeAdop
 
 function withLocalModelCodeScope(server: McpServer, caller: ResolveBimCaller): McpServer {
   return new Proxy(server, {
-    get(target, prop, receiver) {
+    get(target, prop, receiver): unknown {
       if (prop !== "registerTool") return Reflect.get(target, prop, receiver);
       return (name: string, config: unknown, handler: (...callArgs: unknown[]) => unknown) => {
         const wrapped = async (...callArgs: unknown[]) => {

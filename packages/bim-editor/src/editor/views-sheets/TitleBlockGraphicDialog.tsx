@@ -877,9 +877,10 @@ export function TitleBlockGraphicDialog({
                             disabled={idx === 0}
                             onClick={() => {
                               updateSlots((slots) => {
-                                const tmp = slots[idx - 1]!
-                                slots[idx - 1] = slots[idx]!
-                                slots[idx] = tmp
+                                const above = slots[idx - 1], moved = slots[idx]
+                                if (!above || !moved) return slots
+                                slots[idx - 1] = moved
+                                slots[idx] = above
                                 return slots
                               })
                               setSelectedSlotIdx(idx - 1)
@@ -895,9 +896,10 @@ export function TitleBlockGraphicDialog({
                             disabled={idx === draft.slots.length - 1}
                             onClick={() => {
                               updateSlots((slots) => {
-                                const tmp = slots[idx + 1]!
-                                slots[idx + 1] = slots[idx]!
-                                slots[idx] = tmp
+                                const below = slots[idx + 1], moved = slots[idx]
+                                if (!below || !moved) return slots
+                                slots[idx + 1] = moved
+                                slots[idx] = below
                                 return slots
                               })
                               setSelectedSlotIdx(idx + 1)
@@ -1090,7 +1092,8 @@ export function TitleBlockGraphicDialog({
                                     const key = e.target.value
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const texts = [...(g.texts ?? [])]
-                                      const cur = texts[ti]!
+                                      const cur = texts[ti]
+                                      if (!cur) return g
                                       if (key) {
                                         const { template: _tpl, ...rest } = cur
                                         texts[ti] = { ...rest, field: key }
@@ -1132,7 +1135,9 @@ export function TitleBlockGraphicDialog({
                                     const val = e.target.value
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const texts = [...(g.texts ?? [])]
-                                      const { template: _tpl, ...rest } = texts[ti]!
+                                      const current = texts[ti]
+                                      if (!current) return g
+                                      const { template: _tpl, ...rest } = current
                                       texts[ti] = { ...rest, text: val }
                                       return { ...g, texts }
                                     })
@@ -1149,7 +1154,9 @@ export function TitleBlockGraphicDialog({
                                   onChange={(e) =>
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const texts = [...(g.texts ?? [])]
-                                      texts[ti] = { ...texts[ti]!, x: Math.max(0, numOr(e.target.value, texts[ti]!.x)) }
+                                      const current = texts[ti]
+                                      if (!current) return g
+                                      texts[ti] = { ...current, x: Math.max(0, numOr(e.target.value, current.x)) }
                                       return { ...g, texts }
                                     })
                                   }
@@ -1163,7 +1170,9 @@ export function TitleBlockGraphicDialog({
                                   onChange={(e) =>
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const texts = [...(g.texts ?? [])]
-                                      texts[ti] = { ...texts[ti]!, y: Math.max(0, numOr(e.target.value, texts[ti]!.y)) }
+                                      const current = texts[ti]
+                                      if (!current) return g
+                                      texts[ti] = { ...current, y: Math.max(0, numOr(e.target.value, current.y)) }
                                       return { ...g, texts }
                                     })
                                   }
@@ -1177,7 +1186,9 @@ export function TitleBlockGraphicDialog({
                                   onChange={(e) =>
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const texts = [...(g.texts ?? [])]
-                                      texts[ti] = { ...texts[ti]!, capMm: Math.max(0.5, numOr(e.target.value, texts[ti]!.capMm)) }
+                                      const current = texts[ti]
+                                      if (!current) return g
+                                      texts[ti] = { ...current, capMm: Math.max(0.5, numOr(e.target.value, current.capMm)) }
                                       return { ...g, texts }
                                     })
                                   }
@@ -1188,7 +1199,9 @@ export function TitleBlockGraphicDialog({
                                   onChange={(e) =>
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const texts = [...(g.texts ?? [])]
-                                      texts[ti] = { ...texts[ti]!, anchor: e.target.value as 'start' | 'middle' | 'end' }
+                                      const current = texts[ti]
+                                      if (!current) return g
+                                      texts[ti] = { ...current, anchor: e.target.value as 'start' | 'middle' | 'end' }
                                       return { ...g, texts }
                                     })
                                   }
@@ -1239,7 +1252,9 @@ export function TitleBlockGraphicDialog({
                                   onChange={(e) =>
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const rects = [...(g.rects ?? [])]
-                                      rects[ri] = { ...rects[ri]!, [prop]: Math.max(0, numOr(e.target.value, rects[ri]![prop])) }
+                                      const current = rects[ri]
+                                      if (!current) return g
+                                      rects[ri] = { ...current, [prop]: Math.max(0, numOr(e.target.value, current[prop])) }
                                       return { ...g, rects }
                                     })
                                   }
@@ -1300,7 +1315,9 @@ export function TitleBlockGraphicDialog({
                                   onChange={(e) =>
                                     updateGraphicSlot(selectedSlotIdx, (g) => {
                                       const lines = [...(g.lines ?? [])]
-                                      lines[li] = { ...lines[li]!, [prop]: Math.max(0, numOr(e.target.value, lines[li]![prop])) }
+                                      const current = lines[li]
+                                      if (!current) return g
+                                      lines[li] = { ...current, [prop]: Math.max(0, numOr(e.target.value, current[prop])) }
                                       return { ...g, lines }
                                     })
                                   }

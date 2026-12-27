@@ -253,6 +253,8 @@ export class LocalLinkedModels {
   private manifest: Manifest = { version: 2, references: [] };
   /** Versions whose file is arriving now: a second upload to the same one is refused, not raced. */
   private readonly uploading = new Set<string>();
+  /** An unlink can still roll back while its manifest write is pending. */
+  private readonly unlinking = new Set<StoredReference>();
   private saving: Promise<void> = Promise.resolve();
   private queue: string[] = [];
   private pumping: Promise<void> = Promise.resolve();
@@ -285,6 +287,16 @@ export class LocalLinkedModels {
     // list would let the next upload overwrite the project's existing links.
     const raw = JSON.parse(await readFile(this.manifestFile, "utf8")) as Manifest;
     if (raw?.version !== 2 || !Array.isArray(raw.references)) throw new Error("unknown manifest shape");
+    // Validate before filtering. A bad project id or unlink marker can silently hide a live link.
+    for (const ref of raw.references) {
+      if (!projectIdSchema.safeParse(ref?.projectId).success || !ref.projectId.trim()) {
+        throw new Error("invalid linked model project id");
+      }
+      const stamp = ref.unlinkedAt;
+      if (stamp !== undefined && (typeof stamp !== "string" || !Number.isFinite(Date.parse(stamp)) || new Date(stamp).toISOString() !== stamp)) {
+        throw new Error("invalid linked model unlink time");
+      }
+    }
     this.manifest = raw;
     let changed = false;
     for (const ref of [...this.manifest.references]) {
@@ -664,12 +676,15 @@ export class LocalLinkedModels {
     const ref = this.references(projectId).find((r) => r.id === referenceId);
     if (!ref) return { status: 404, body: { error: "That linked model isn't here any more. Reload the page." } };
     // Gone from the project; its files stay in the folder, so linking the same file again needs no new conversion.
+    this.unlinking.add(ref);
     ref.unlinkedAt = new Date().toISOString();
     try {
       await this.save();
     } catch {
       delete ref.unlinkedAt;
       return { status: 500, body: { error: "The model couldn't be unlinked. Check the linked models folder and try again." } };
+    } finally {
+      this.unlinking.delete(ref);
     }
     // Cancel conversions only after the unlink has persisted.
     for (const v of ref.versions) {
@@ -718,22 +733,25 @@ export class LocalLinkedModels {
    * with their converted versions. A link with no converted version to show (still converting, or its conversion
    * failed) stays in the list naming its newest version, which has no Fragments: the reader then answers that the
    * linked geometry is unavailable and linked checks are unverified, as it does hosted, rather than reading no links.
+   * An empty list means the project has none, so a list that wasn't read throws.
    */
   async surfaceReferences(projectId: string): Promise<IfcReference[]> {
-    await this.ready;
-    if (!this.usable || !this.options.servesProject(projectId)) return [];
-    return this.references(projectId).flatMap((r) => {
+    if (!await this.available() || !this.options.servesProject(projectId)) throw new Error("This project's links can't be read here.");
+    for (const ref of this.unlinking) {
+      if (ref.projectId === projectId) throw new Error("A linked model is still being unlinked.");
+    }
+    return this.references(projectId).map((r) => {
       const versions = r.versions.flatMap((v) => v.status === "ready" && v.bytes && v.fragBytes ? [{
         id: v.id, fileId: v.id, number: v.number, bytes: v.bytes, fragBytes: v.fragBytes,
         originalFileName: v.originalFileName, createdAt: v.createdAt, suppliedBy: v.suppliedBy,
       }] : []);
       const shown = r.currentVersionId && versions.some((v) => v.id === r.currentVersionId) ? r.currentVersionId : r.versions[0]?.id;
-      if (!shown) return [];
-      return [{
+      if (!shown) throw new Error("A link here has no version.");
+      return {
         id: r.id, label: r.label, currentVersionId: shown, disciplines: [...r.disciplines],
         contributor: r.contributor && { ...(r.contributor.organization ? { organization: r.contributor.organization } : {}), ...(r.contributor.contact ? { contact: r.contributor.contact } : {}) },
         adjustment: { ...r.adjustment }, adjustedAt: r.adjustedAt, versions,
-      }];
+      };
     });
   }
 

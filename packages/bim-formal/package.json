@@ -1,0 +1,62 @@
+{
+  "name": "@permitzip/bim-formal",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-formal"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "description": "MutinyBIM formal verification pilots: opt-in developer checks with Alloy, TLA+, Lean, exact geometry, IFC, IDS and SHACL, a claim registry, and an evidence reporter that checks packet hashes and positive witnesses. Runs from a MutinyBIM checkout. Gates no release, adds no MCP tool and certifies no building.",
+  "exports": {
+    ".": "./report.mjs",
+    "./claim-registry": "./claim-registry.mjs",
+    "./coverage": "./coverage.mjs"
+  },
+  "files": [
+    "*.mjs",
+    "claims.json",
+    "drawings",
+    "geometry",
+    "ifc",
+    "protocol",
+    "relationships",
+    "shacl",
+    "sharing",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ifc/tsconfig.json && tsc -p protocol/tsconfig.json",
+    "test": "node --test report.test.mjs geometry/room-coverage.test.mjs geometry/segment-reference.test.mjs"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-ifc": "*",
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-pack-mechanical": "*",
+    "@permitzip/bim-sheets": "*",
+    "@permitzip/bim-sync": "*",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "*",
+    "tsx": "*",
+    "web-ifc": ">=0.0.78 <0.1.0",
+    "zod": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@permitzip/bim-sheets": {
+      "optional": true
+    },
+    "pdf-lib": {
+      "optional": true
+    },
+    "pdfjs-dist": {
+      "optional": true
+    }
+  }
+}

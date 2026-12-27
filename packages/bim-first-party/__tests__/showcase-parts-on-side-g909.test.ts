@@ -6,12 +6,12 @@
  * box but clear of the unit, is not reported as a clash.
  */
 import { MeshCache, type TriangleMesh } from "@permitzip/bim-geometry";
-import { buildSheetSceneFor, buildViewPickIndex, buildViewScene, cameraFrame, elementsAabb, lyingMesh, modelToPaper, partMesh, pickAt, placedGeometry, setPartMeshProvider, sheetProof, validateModel, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewPickIndex, buildViewScene, cameraFrame, elementsAabb, lyingMesh, modelToPaper, partClearances, partMesh, pickAt, placedGeometry, setPartMeshProvider, sheetProof, validateModel, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { parts, units } from "@permitzip/bim-script";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PARTS_ON_SIDE_3D_VIEW, PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
+import { PARTS_ON_SIDE_3D_VIEW, PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_PANELS, PARTS_ON_SIDE_PANEL_PIPE, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g909");
 
@@ -43,6 +43,10 @@ it("draws the L unit on its side as its L: its solid holds the L's area along it
   expect([box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z].map(Math.round)).toEqual([2000, 600, 600]);
 });
 
+it("turns the pipe out of the corner with a continuous PEX field bend", () => {
+  expect(model.elements["g909-pipe-f1"]).toMatchObject({ kind: "run_fitting", family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } });
+});
+
 it("reports no clash for the pipe in the L's open corner", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);
@@ -50,13 +54,13 @@ it("reports no clash for the pipe in the L's open corner", () => withSolids(() =
   expect(findings).toEqual([]);
 }), 60_000);
 
-it("reports no clash for the pipe through HB-1's opening when the solid is read, and one marked approximate when only its box is", async () => {
+it("reports no clash for the pipe through HB-1's opening, whether or not the solid engine is loaded", async () => {
   const found = () => {
     const engine = new LintEngine();
     engine.build(model, []);
     return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).filter((f) => f.rule.startsWith("clash") && f.elementIds.includes(PARTS_ON_SIDE_HOLLOW)).map((f) => f.message);
   };
-  expect(found()).toEqual([expect.stringContaining("Approximate (feature boxes)")]);
+  expect(found()).toEqual([]);
   await withSolids(() => expect(found()).toEqual([]));
 }, 60_000);
 
@@ -135,9 +139,26 @@ it("hides LU-1's foot behind its own upstand in the 3D view from the north-east"
   expect(prints(paper(0, 300, 0), paper(2000, 300, 0))).toBe(true);
 });
 
+it("keeps the panels' wiring space beside CP-1 and under CP-2, clear of the pipe over both", () => {
+  const zone = (id: string, mounted = true) => {
+    const { mount, ...asDrawn } = model.elements[id] as PartInstance;
+    const [z, ...more] = partClearances(model, mounted ? { ...asDrawn, mount } : asDrawn);
+    expect(more).toEqual([]);
+    const [xs, ys] = [z!.corners.map((c) => c.x), z!.corners.map((c) => c.y)];
+    return { face: z!.face, min: { x: Math.min(...xs), y: Math.min(...ys), z: z!.bottomMm }, max: { x: Math.max(...xs), y: Math.max(...ys), z: z!.topMm } };
+  };
+  const pipe = elementsAabb(model, [PARTS_ON_SIDE_PANEL_PIPE])!;
+  const meets = (z: ReturnType<typeof zone>) => (["x", "y", "z"] as const).every((a) => pipe.min[a] < z.max[a] && pipe.max[a] > z.min[a]);
+  const { onSide, turnedOver } = PARTS_ON_SIDE_PANELS;
+  expect(zone(onSide)).toMatchObject({ face: "back", min: { x: PARTS_ON_SIDE_X0 + 3770 }, max: { x: PARTS_ON_SIDE_X0 + 3920 } });
+  expect(zone(turnedOver)).toMatchObject({ face: "bottom", min: { z: 370 }, max: { z: 520 } });
+  // The pipe runs through both spaces as the type is drawn, and through neither as placed.
+  expect([onSide, turnedOver].map((id) => [meets(zone(id, false)), meets(zone(id))])).toEqual([[true, false], [true, false]]);
+});
+
 it("holds the plan, the section and the note on G-909, its labels clear", () => {
   const scene = JSON.stringify(buildSheetSceneFor(model, PARTS_ON_SIDE_SHEET, { projectName: "Showcase" }));
-  for (const text of ["G-909", "PARTS ON THEIR SIDE", "g909-pipe-s1", "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM", "7. HB-1: THE PIPE RUNS THROUGH THE OPENING", "8. IN 3D A PART HIDES ITS OWN FAR SIDE"]) expect(scene).toContain(text);
+  for (const text of ["G-909", "PARTS ON THEIR SIDE", "g909-pipe-s1", "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM", "7. HB-1: THE PIPE RUNS THROUGH THE OPENING", "8. IN 3D A PART HIDES ITS OWN FAR SIDE", "9. CP-1 IS ON ITS SIDE AND CP-2 TURNED OVER"]) expect(scene).toContain(text);
   expect(sheetProof(model, PARTS_ON_SIDE_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
 });
 

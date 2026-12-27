@@ -18,16 +18,18 @@ import TableProperties from 'lucide-react/icons/table-properties'
 import Wind from 'lucide-react/icons/wind'
 import X from 'lucide-react/icons/x'
 import ArrowLeft from 'lucide-react/icons/arrow-left'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, planReferenceViews, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, planReferenceViews, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf, titleBlocksInUse } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
-import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
-import { atmosphereControlsFromView, viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
+import { useModelLamps } from './lighting/use-model-lamps'
+import { useViewLight } from './lighting/use-view-light'
+import { viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
 import { useRenderExportController } from './lighting/useRenderExportController'
 import type { ConnectionStatus, Presence, SaveState } from '@permitzip/bim-sync'
-import { AWAITING_WRITE_ACCESS, type ConnectionProblem } from './operator-messages'
+import { editAccess } from './edit-access'
+import type { ConnectionProblem } from './operator-messages'
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
 import { BUTTONS_RIGHT, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
-import type { LoadedReference, ModelViewer3D, Pick as ViewerPick, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
+import type { LoadedReference, ModelViewer3D, Pick as ViewerPick } from '@permitzip/bim-viewer-3d'
 import { currentHeapUtilization, elevationCut, GAME_WALK_HELP, getDeviceBudgets, kernelToScene, type Projection } from '@permitzip/bim-viewer-3d/startup'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Avatar, AvatarFallback } from '../ui/avatar'
@@ -85,9 +87,9 @@ import type { MergeApplyResult } from './merge/ProposeMergeDialog'
 import type { LineageRequest, MergePreview } from '@permitzip/bim-sync'
 
 const EditCatalogPart = dynamic(() => import('./parts-list/EditCatalogPart').then(m => m.EditCatalogPart), { ssr: false })
-const MeetPanel = dynamic(() => import('./meet/MeetPanel'), { ssr: false })
 const PartLibrary = dynamic(() => import('./parts-list/PartLibrary'), { ssr: false })
 const PartEditorWindow = dynamic(() => import('./part-editor/PartEditorWindow'), { ssr: false })
+const PaintOnPart = dynamic(() => import('./part-editor/PaintWindow').then((m) => m.PaintOnPart), { ssr: false })
 const ModelSchedulePane = dynamic(() => import('./schedules/ModelSchedulePane').then((m) => m.ModelSchedulePane), { ssr: false })
 const ChecklistPane = dynamic(() => import('./checklist/ChecklistPane').then((m) => m.ChecklistPane), { ssr: false })
 const DivergenceBadge = dynamic(() => import('./submittals/DivergenceBadge').then((m) => m.DivergenceBadge), { ssr: false })
@@ -158,7 +160,10 @@ const OriginOverlay = dynamic(() => import('./orientation/OriginOverlay').then((
 const MountingPlaneDialog = dynamic(() => import('./MountingPlaneDialog').then((m) => m.MountingPlaneDialog), { ssr: false })
 const SelectionContextMenu = dynamic(() => import('./views-sheets/SelectionContextMenu').then((m) => m.SelectionContextMenu), { ssr: false })
 const StaleAnswerNoticesHost = dynamic(() => import('./state/surface-store-hosts').then((m) => m.StaleAnswerNoticesHost), { ssr: false })
-const LevelTools = dynamic(() => import('./levels/LevelTools').then((m) => m.LevelTools), { ssr: false })
+const LevelTools = dynamic(() => import('./levels/LevelTools').then((m) => m.LevelTools), {
+  ssr: false,
+  activeRequest: ({ request, onRequest }) => request === null ? null : () => onRequest(null),
+})
 const DeleteConfirmDialog = dynamic(() => import('./DeleteConfirmDialog').then((m) => m.DeleteConfirmDialog), { ssr: false })
 const CodeStudyModelLinkHost = dynamic(() => import('./code-study/CodeStudyModelLinkHost').then((m) => m.CodeStudyModelLinkHost), { ssr: false })
 const SectionCutOverlay = dynamic(() => import('./views-sheets/SectionCutOverlay').then((m) => m.SectionCutOverlay), { ssr: false })
@@ -275,9 +280,11 @@ import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
 import { typingInField } from './input/typing-in-field'
-import { WalkControls } from './WalkControls'
 import { MeetButton } from './meet/MeetButton'
-import { useMeet } from './meet/use-meet'
+import { useGuestLink } from './meet/use-guest-link'
+import { useWalk, useWalking } from './walk/use-walk'
+import { WalkShell } from './walk/WalkShell'
+import { place3dView } from './walk/show-view-3d'
 import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
 import { toolBlocker } from './tool-readiness'
 import { escapeLeavesField, leftFieldHint } from './escape-step'
@@ -296,6 +303,7 @@ import { ViewPhaseFields } from './organization/ViewPhaseFields'
 import { Portal } from 'radix-ui'
 import type { EditorFileChrome } from '@permitzip/bim-editor-host'
 import { useEditorHost } from '@permitzip/bim-editor/host'
+import { paintedPictures } from '@permitzip/bim-editor/host/project-picture'
 import { ScrollStrip, useStudioAppearance, MutinyMark, MutinySplash, WindowControls, useFullscreen, useMutinyPortalContainer, useMutinyPresentation, useMutinyTheme } from '@permitzip/bim-ui'
 import { SessionChromeStore, useSessionChrome } from './state/session-chrome-store'
 import { partTypeEditBlockedReason } from './parts-list/part-edit'
@@ -403,6 +411,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
+  const { sheetImages: picturesPort, firmLibrary: libraryPort } = host.data
+  const readPicture = useMemo(() => paintedPictures({ sheetImages: picturesPort, firmLibrary: libraryPort }, projectId), [picturesPort, libraryPort, projectId])
   const hostCapabilities = host.capabilities
   const { dracoDecoderPath, ktx2TranscoderPath } = host.shell.visualAssetDecoderConfig ?? {}
   const linkedModelsPort = host.data.linkedModels
@@ -442,7 +452,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Print dialog: the saved revision and how many of your unsaved edits touch the sheet, taken when it opened. */
   const [printing, setPrinting] = useState<{ savedRevision: number; pendingOnSheet: number } | null>(null)
   const [viewer, setViewer] = useState<ModelViewer3D | null>(null)
-  const [lightingPreset, setLightingPresetState] = useState<SceneLightingPreset>('noon')
   const [renderQuality, setRenderQualityState] = useState<'draft' | 'standard' | 'high'>('standard')
   const [exportingGlb, setExportingGlb] = useState(false)
   const [librarySection, setLibrarySection] = useState<LibrarySection>('parts')
@@ -478,57 +487,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       })
       .finally(() => setExportingGlb(false))
   }, [viewer, exportingGlb])
-  const [atmosphereControls, setAtmosphereControls] = useState<AtmosphereControlsValue>({
-    preset: 'noon',
-    useSolarTime: false,
-    localTimeHours: 14.0,
-    dayOfYear: 172,
-    hdriPreset: 'physical_sky',
-    customHdriUrl: '',
-    hdriAsBackground: false,
-    emitterDimmer: 1.0,
-    emitterColorTempK: null,
-    spotShadows: true,
-    siteLayers: { terrain: true, imagery: true, massing: true, scatter: true },
-  })
-  const applyLightingPreset = useCallback((next: SceneLightingPreset) => {
-    setLightingPresetState(next)
-    setAtmosphereControls((prev) => ({ ...prev, preset: next, useSolarTime: false }))
-    viewer?.setLightingPreset(next)
-  }, [viewer])
-  const applyAtmosphereControls = useCallback((next: AtmosphereControlsValue) => {
-    setAtmosphereControls(next)
-    setLightingPresetState(next.preset)
-    const hdriMode =
-      next.hdriPreset === 'physical_sky'
-        ? 'auto'
-        : next.hdriPreset === 'studio-neutral'
-          ? 'studio'
-          : next.hdriPreset === 'overcast-daylight'
-            ? 'overcast'
-            : next.hdriPreset === 'golden-hour'
-              ? 'golden_hour'
-              : 'custom'
-    viewer?.setAtmosphere({
-      useSolarTime: next.useSolarTime,
-      preset: next.preset,
-      localTimeHours: next.localTimeHours,
-      dayOfYear: next.dayOfYear,
-      hdriMode,
-      hdriUri: next.customHdriUrl.trim() ? next.customHdriUrl.trim() : null,
-      hdriAsBackground: next.hdriAsBackground,
-      exposureOffset: next.exposureOffset ?? 0,
-      emitterDimmer: next.emitterDimmer,
-      emitterColorTempK: next.emitterColorTempK,
-      interiorSpotShadows: next.spotShadows,
-      siteContext: {
-        terrain: next.siteLayers.terrain,
-        imagery: next.siteLayers.imagery,
-        massing: next.siteLayers.massing,
-        scatter: next.siteLayers.scatter,
-      },
-    })
-  }, [viewer])
   const [activeScalarHeatmap, setActiveScalarHeatmap] = useState<Parameters<ModelViewer3D['setScalarHeatmap']>[0]>(null)
   const setViewerScalarHeatmap = useCallback(
     (overlay: Parameters<ModelViewer3D['setScalarHeatmap']>[0]) => {
@@ -540,10 +498,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   useEffect(() => {
     viewer?.setScalarHeatmap(activeScalarHeatmap)
   }, [viewer, activeScalarHeatmap])
-  const setViewerLightEmitters = useCallback(
-    (emitters: Parameters<ModelViewer3D['setLightEmitters']>[0]) => viewer?.setLightEmitters(emitters),
-    [viewer],
-  )
   const mutinyTheme = useMutinyTheme()
   const presentation = useMutinyPresentation()
   const bimRoot = useMutinyPortalContainer()
@@ -730,6 +684,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [partEditor, setPartEditor] = useState<{ definition: PartTypeDefinition | null; projectDefinition?: PartTypeDefinition; freshCopy?: boolean; sketchAction?: CatalogSketchAction; spot?: InPlaceSpot | null } | null>(null)
   const [shapeEditor,setShapeEditor] = useState<{ entry: CatalogEntry; partId?: string } | null>(null)
+  /** The part being drawn on. Kept here, so the drawing outlasts the selection it began from. */
+  const [paintOn, setPaintOn] = useState<string | null>(null)
   const partPage = libraryOpen || partEditor !== null || shapeEditor !== null
   function browseLibrary(section: LibrarySection) {
     setLibrarySection(section)
@@ -875,7 +831,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setLoadingReferenceIds(ids)
         setLoadingReferenceLabel(label)
       },
-    }, getAccessToken, referencesPort, hostCapabilities, { dracoDecoderPath, ktx2TranscoderPath })
+    }, getAccessToken, referencesPort, hostCapabilities, { dracoDecoderPath, ktx2TranscoderPath }, readPicture)
     session.setViewerColors(viewerColorsRef.current)
     session.setDisplayContext(freeDisplayRef.current)
     sessionRef.current = session
@@ -912,7 +868,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       setLoadingReferenceLabel(null)
       measureStore.publish(null, null)
     }
-  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities, dracoDecoderPath, ktx2TranscoderPath, projectId, userId])
+  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, readPicture, hostCapabilities, dracoDecoderPath, ktx2TranscoderPath, projectId, userId])
 
   // Route checks read the firm's and the project's design limits (clearances); until they load, the add-ons' defaults.
   useEffect(() => {
@@ -981,17 +937,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (!model || !openView || openView.viewType !== 'three_d') return undefined
     return resolveViewProps(model.elements, openView).props.atmosphere
   }, [model, openView])
-  const openViewAtmosphereKey = useMemo(
-    () => (openView && openViewAtmosphere ? `${openView.id}:${JSON.stringify(openViewAtmosphere)}` : null),
-    [openView, openViewAtmosphere],
-  )
-  const lastAppliedViewAtmKeyRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!openViewAtmosphereKey || !openViewAtmosphere) return
-    if (lastAppliedViewAtmKeyRef.current === openViewAtmosphereKey) return
-    lastAppliedViewAtmKeyRef.current = openViewAtmosphereKey
-    applyAtmosphereControls(atmosphereControlsFromView(openViewAtmosphere))
-  }, [openViewAtmosphereKey, openViewAtmosphere, applyAtmosphereControls])
+  const viewLight = useViewLight(viewer, openView?.id, openViewAtmosphere)
   const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel, host.data.drawingFiles)
   const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | 'pdf' | null>(null)
   const [contentLibraryDialog, setContentLibraryDialog] = useState(false)
@@ -1132,7 +1078,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [pendingMergeApprovals.count])
   const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
-  const [gameWalking, setGameWalking] = useState(false)
+  const gameWalking = useWalking(viewer)
   const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
@@ -1218,13 +1164,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   useLayoutEffect(() => {
     if (viewer && showDrawing && shownCamera.current?.viewer === viewer) topDownPlan.current.coveredByDrawing(viewer, shownCamera.current.key)
   }, [viewer, showDrawing])
-  // Save the probes with the camera so renaming the view never changes its body.
-  const walkProfile = !showDrawing && openView?.viewType === 'three_d' ? openView.props?.walkProfile : undefined
-  useEffect(() => {
-    if (!viewer || !walkProfile) return
-    viewer.setGameWalkProfile(walkProfile)
-    return () => viewer.setGameWalkProfile()
-  }, [viewer, walkProfile])
   // The camera follows what is open; drawings are drawn by the sheet engine instead.
   useEffect(() => {
     setPreviewCanvas(null)
@@ -1298,17 +1237,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         if (placement.cancelled) return
         await viewer.setVerticalSection({ ...props.section, eyeElevationMm: floor + 1600 })
       } else if (view.viewType === 'three_d') {
-        await viewer.setVerticalSection(null)
-        if (placement.cancelled) return
-        viewer.setMode('3d')
-        viewer.setPlanCrop(null)
-        await viewer.isolateLevel(props.level ?? null)
-        if (placement.cancelled) return
         // The 3D crop box itself is applied by useCrop3d.
         // Where this person left this view last, else the view's own camera (what prints).
-        const camera = cameraFor(view.id) ?? viewCamera3d(current, view)
-        if (camera) await viewer.setCamera3d(camera)
-        else await viewer.framePlanRect(view.cropMin, view.cropMax)
+        await place3dView(viewer, current, view, { levels: shown.levels, camera: cameraFor(view.id), cancelled: () => placement.cancelled })
         if (!placement.cancelled && startsGameWalk(view)) {
           viewer.setGameWalk?.(true)
         }
@@ -1351,63 +1282,31 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [viewer])
 
   // Live 3D visual style: open view's style (if any), or the user's quick-toggle on the free 3D model tab.
-  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic'>('shaded_edges')
-  const liveStyle = openView && !showDrawing ? openView.props?.visualStyle ?? 'shaded_edges' : freeVisualStyle
+  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic' | null>(null)
+  const chosenStyle = openView && !showDrawing ? openView.props?.visualStyle : freeVisualStyle
+  const liveStyle = chosenStyle ?? 'shaded_edges'
   useEffect(() => {
     viewer?.setVisualStyle(liveStyle)
   }, [viewer, liveStyle])
-
-  const [flying, setFlying] = useState(false)
+  // A walk looks real unless somebody chose this view's style.
   useEffect(() => {
-    setFlying(false)
-    return viewer?.onGameFlightChange?.(setFlying)
-  }, [viewer])
+    viewer?.setWalkVisualStyle(chosenStyle ? null : 'realistic')
+  }, [viewer, chosenStyle])
+  const drawnRealistic = (gameWalking ? viewer?.getVisualStyle() : liveStyle) === 'realistic'
+  const toggleRealistic = () => {
+    const next = drawnRealistic ? 'shaded_edges' : 'realistic'
+    if (!openView || showDrawing) setFreeVisualStyle(next)
+    else if (canEdit) submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
+    // Now, and not only when the page's own style changes: a walk may be drawn in one the page never set.
+    viewer?.setVisualStyle(next)
+  }
 
+  // Nothing the editor had half done stays over a walk.
   useEffect(() => {
-    if (!viewer) {
-      setGameWalking(false)
-      return
-    }
-    setGameWalking(viewer.gameWalking?.() ?? false)
-    const unsub = viewer.onGameWalkChange?.((active) => {
-      setGameWalking(active)
-      if (active) {
-        sessionRef.current?.clearHover()
-        setToolHint(null)
-      }
-    })
-    return () => { unsub?.() }
-  }, [viewer])
-
-  const [walkHint, setWalkHint] = useState({ text: '', usable: false })
-  useEffect(() => {
-    if (!gameWalking || !viewer) return
-    return viewer.startWalkUse((text, usable) => setWalkHint({ text, usable }), actor.id)
-  }, [viewer, gameWalking, actor.id])
-
-  const pointInWalk = useCallback(() => {
-    if (viewer?.pointInWalk(actor) === false) toast('Nothing there to point at. Look at something closer.')
-  }, [viewer, actor])
-
-  const course = live3dOpen && openView?.viewType === 'three_d' ? openView.props?.walkCourse : undefined
-  const [reached, setReached] = useState(0)
-  useEffect(() => {
-    if (!gameWalking || !course || !viewer) return
-    return viewer.startWalkCourse(course, setReached)
-  }, [viewer, gameWalking, course, openView?.id])
-
-  const handleWalkToggle = useCallback(() => {
-    if (!viewer) return
-    if (viewer.gameWalking?.()) {
-      viewer.setGameWalk(false)
-      return
-    }
-    if (viewer.walking()) {
-      viewer.setWalk(false)
-      return
-    }
-    viewer.enterWalk()
-  }, [viewer])
+    if (!gameWalking) return
+    sessionRef.current?.clearHover()
+    setToolHint(null)
+  }, [gameWalking])
 
   const saved3dViews = useMemo(() => {
     if (!model) return []
@@ -1475,14 +1374,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [referenceLevels, ownLevelNames])
 
   const status: ConnectionStatus | 'read_only' = config && !config.authority ? 'read_only' : connection
-  const nativeBlocked = hostCapabilities.requireWriteGrant ? (live ? sessionChrome.editPaused : AWAITING_WRITE_ACCESS) : null
-  const canEdit = status !== 'read_only' && model !== null && problem?.kind !== 'no_access' && status !== 'denied' && !nativeBlocked
-  const blockedReason =
-    status === 'read_only' || problem?.kind === 'no_model'
-      ? "Live editing isn't connected for this project, so views and sheets can't be made here yet."
-      : problem?.kind === 'no_access' || status === 'denied'
-        ? "You can look, but you don't have editing access to this model. Ask a project lead."
-        : nativeBlocked ?? 'Connecting to the model server…'
+  const { canEdit, blockedReason } = editAccess({ status, model: model !== null, problem, live: live !== null, requireWriteGrant: hostCapabilities.requireWriteGrant === true, editPaused: sessionChrome.editPaused })
 
   // Branches, versions, responsibilities, merges and change orders (round 8b) ride the same model socket.
   const syncChannel = sessionChrome.channel
@@ -1566,8 +1458,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     onBranchChange({ branchId: connectedId, name: connectedName })
     return () => onBranchChange(null)
   }, [connectedId, connectedName, onBranchChange])
+  const [approvalsOnMain, setApprovalsOnMain] = useState(false)
   const showBranches = syncChannel !== null && (onBranch !== null || (socketLive && sessionChrome.branchesAvailable))
   const mergeBlocked = !canEdit ? blockedReason
+    : host.data.responsibilities?.unavailable ? host.data.responsibilities.unavailable
     : !connectedBranch ? 'Wait for the branch to finish connecting.'
       : !sessionChrome.mergeAvailable ? 'Merge reviews are unavailable. Ask the model server administrator to connect an approval provider.'
         : save.pending > 0 ? 'Wait for your edits to finish saving before reviewing the merge.' : null
@@ -1637,22 +1531,20 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     [index, viewDisplayPrefs, requested, projectId, authorityModelId, userId],
   )
 
-  // A meeting puts people in Walk wherever they were: the 3D model first, then on their feet once it shows.
-  const [walkWanted, setWalkWanted] = useState<number | null>(null)
-  useEffect(() => {
-    if (walkWanted === null || !viewer || !model) return
-    if (!live3dOpen) return openItem({ kind: 'model', mode: '3d' })
-    setWalkWanted(null)
-    viewer.enterWalk(walkWanted)
-  }, [walkWanted, viewer, model, live3dOpen, openItem])
   const joinOnOpen = searchParams.get('meet') === '1'
-  const meet = useMeet({
-    session: live,
+  const walk = useWalk({
+    viewer,
+    me: actor,
+    view: live3dOpen && openView?.viewType === 'three_d' ? openView : null,
+    views: index?.views,
+    ready: live3dOpen && model !== null,
+    whenPlaced: useCallback((enter: () => void) => cameraPlacing.current.whenPlaced(enter), []),
+    showModel: useCallback(() => openItem({ kind: 'model', mode: '3d' }), [openItem]),
+    session: live?.walks ?? null,
+    asker: live,
     branch: pageBranch,
     online: socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem,
     denied: connection === 'denied',
-    walking: gameWalking,
-    goWalk: setWalkWanted,
     ...(host.data.meetingRelay ? { relay: host.data.meetingRelay } : {}),
     ...(host.data.meetingVoiceWorker ? { voiceWorker: host.data.meetingVoiceWorker } : {}),
     joinOnOpen,
@@ -1663,7 +1555,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       router.replace(`${pathname}${rest.size > 0 ? `?${rest.toString()}` : ''}`)
     }, [router, pathname, searchParams]),
   })
-  const [meetPanelOpen, setMeetPanelOpen] = useState(true)
+  // Read once a light that shows lamps is on, or a game, which can bring its own light.
+  useModelLamps(viewer, model, viewLight.value.preset !== 'no_shadows' || walk.games.on !== null)
+  const invite = useGuestLink(host.data.guestLink, pageBranch, openView?.viewType === 'three_d' ? openView.id : null)
   const meetLink = () => {
     const query = new URLSearchParams(pageBranch ? { branch: pageBranch, meet: '1' } : { meet: '1' })
     return new URL(`${pathname}?${query.toString()}`, window.location.href).href
@@ -2998,13 +2892,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       if (showDrawing || scheduleGridOpen) return
       // Walking the 3D view with W A S D, E and Q (`walk-keys.ts`): the camera has those keys, and Esc leaves the walk before anything else.
       const walker = session?.viewer
-      if (walker?.gameWalking?.()) {
-        if (e.key === 'Escape' && !e.defaultPrevented) {
-          e.preventDefault()
-          walker.setGameWalk(false)
-        }
-        return
-      }
+      if (walker?.gameWalking?.()) return
       if (walker) {
         const walk = walkKeyAction(e, walker.walking())
         if (walk === 'start') {
@@ -3597,9 +3485,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     previewParts: previewProposal,
     ...(live3dOpen && viewer && !scheduleGridOpen ? { view3d: viewer } : {}),
     setScalarHeatmap: setViewerScalarHeatmap,
-    setLightEmitters: setViewerLightEmitters,
-    setLightingPreset: applyLightingPreset,
-    lightingPreset,
+    setLightingPreset: viewLight.setPreset,
+    lightingPreset: viewLight.value.preset,
     subscribeHover: (listener) => sessionRef.current?.onHoverChange(listener) ?? (() => undefined),
     setClickHandler: (claimer) => {
       clickClaimerRef.current = claimer
@@ -4106,6 +3993,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       openCodes: () => openItem({ kind: 'hub', section: 'governance' }),
       openMessageUnits: () => setOrganizationDialog('message-units'),
       openTagStyles: () => setTagStylesOpen({ styleId: null, sampleElementId: null }),
+      openTextStyles: () => setTextStylesOpen(true),
     },
     route:
       tool === 'route'
@@ -4210,7 +4098,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
-      <MeetButton meet={meet} panelOpen={meetPanelOpen} onTogglePanel={() => setMeetPanelOpen(!meetPanelOpen)} />
+      <MeetButton meet={walk.meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
+      {/* Guests keep walking when a meeting ends, so the way to close their link stays in sight. */}
+      {invite?.link && !walk.meet.room && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={invite.busy} title="Guests can still walk in this building. This puts them out." onClick={invite.end}>End guest link</Button>}
       {others.length > 0 && (
         <div className="flex -space-x-2" aria-label={`${others.length} other ${others.length === 1 ? 'person' : 'people'} here`}>
           {others.slice(0, 5).map(([id, p]) => (
@@ -4445,6 +4335,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               channel={syncChannel}
               connected={socketLive}
               canEdit={canEdit}
+              manager={sessionChrome.managesModel}
+              approvalsOnMain={approvalsOnMain}
+              onApprovalsOnMain={setApprovalsOnMain}
               revision={shown?.revision ?? null}
               {...(live && main && main.modelId === authorityModelId && shown?.modelId === main.modelId ? {
                 approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule) },
@@ -5022,8 +4915,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onProjectionChange={changeProjection}
               saved3dViews={saved3dViews}
               onOpen3dView={(id) => openItem({ kind: 'view', id })}
-              onWalkToggle={handleWalkToggle}
-              walkSession={!meet.room && socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem ? live : null}
+              onWalkToggle={walk.toggle}
+              walkSession={walk.together}
             />
           )}
           {redlineReview && live3dOpen && (
@@ -5125,7 +5018,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {showDrawing && model && (open.kind === 'sheet' || openView) && (
             <ModelFromStore store={modelStore}>
-              {(shownModel) =>
+              {(shownModel, shapes) =>
                 shownModel && (
             <div className="absolute inset-0">
               <DrawingCanvas
@@ -5134,6 +5027,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 key={open.kind === 'sheet' ? open.id : openView?.id}
                 target={open.kind === 'sheet' ? { kind: 'sheet', sheetId: open.id } : { kind: 'detail', viewId: openView?.id ?? '' }}
                 model={shownModel}
+                shapes={shapes}
                 modelCoverage={syncChannel && syncChannel.currentInterest() === undefined ? 'whole-model' : 'visible-slice'}
                 privatePartPositionPreview={drawingPositionPreview ?? undefined}
                 historyChannel={syncChannel}
@@ -5299,6 +5193,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     projectId={projectId}
                     projectName={projectName ?? 'Building Model'}
                     model={hubModel}
+                    privateNotesVisible={sessionChrome.privateNotesVisible}
                     section={open.section}
                     onSectionChange={(section) => {
                       setHubFocusRecordId(null)
@@ -5529,38 +5424,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onUseArchitectLevels={() => setLevelRequest('architect')}
             />
           )}
-          {gameWalking && !showDrawing && !planOpen && (
-            <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
-              <div className="relative">
-                <div className="size-1.5 rounded-full border border-black/70 bg-white shadow" />
-                {walkHint.text && (
-                  <div role="status" data-testid="walk-use-hint" className="absolute left-1/2 top-20 flex w-max -translate-x-1/2 items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm font-medium text-white shadow">
-                    {walkHint.usable && <kbd className="rounded bg-white px-1.5 font-bold text-black">E</kbd>}<span>{walkHint.text}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          {gameWalking && course && (
-            <div
-              className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[60%] items-center gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm text-foreground shadow-md"
-              role="status"
-              data-testid="walk-course-progress"
-            >
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{reached} / {course.checkpoints.length}</span>
-              <strong className="truncate">{course.checkpoints[reached]?.label ?? 'Course complete'}</strong>
-            </div>
-          )}
-          {meet.room && meetPanelOpen && <MeetPanel meet={meet} room={meet.room} link={meetLink} onClose={() => setMeetPanelOpen(false)} />}
-          {gameWalking && !showDrawing && !planOpen && (
-            <div
-              className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[62%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md"
-              data-testid="walk-controls-hud"
-              style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2), maxWidth: `calc(100% - ${propertiesWidth + 24}px)` } : undefined}
-            >
-              <WalkControls flying={flying} onPoint={pointInWalk} abilities={walkProfile?.abilities} />
-            </div>
-          )}
+          <WalkShell walk={walk} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
           {!gameWalking && toolHint && !dragHint && !blocker && (
             <ToolHintBar text={toolHint} tone={toolHint === refusal ? 'warning' : 'info'} style={propertiesOpen ? { right: propertiesWidth + 24 } : undefined} />
           )}
@@ -5820,6 +5684,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onDelete={requestDelete}
                     editTypeRequest={editTypeRequest}
                     onEditDefinition={editProjectPart}
+                    onDrawOn={setPaintOn}
                     onRouteLike={routeLike}
                     onOpenView={(id) => openItem({ kind: 'view', id })}
                   />
@@ -5901,6 +5766,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     canEdit={canEdit}
                     blockedReason={blockedReason ?? "Changing the checklist needs edit access to this project's model; ask a project lead."}
                     manageBlocked={sessionChrome.manageBlocked}
+                    privateNotesVisible={sessionChrome.privateNotesVisible}
                     actorName={userName}
                     submit={(command, label) => submitWithUndo(command, label)}
                     onWitness={setWitness}
@@ -5999,21 +5865,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               </DropdownMenu>
               <SelectionLocksBar
                 viewer={viewer}
-                lightingPreset={lightingPreset}
-                onLightingPresetChange={applyLightingPreset}
-                realistic={liveStyle === 'realistic'}
-                onToggleRealistic={() => {
-                  const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
-                  if (openView && !showDrawing) {
-                    if (canEdit) {
-                      submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
-                    } else {
-                      viewer?.setVisualStyle(next)
-                    }
-                  } else {
-                    setFreeVisualStyle(next)
-                  }
-                }}
+                lightingPreset={viewLight.value.preset}
+                onLightingPresetChange={viewLight.setPreset}
+                realistic={drawnRealistic}
+                onToggleRealistic={toggleRealistic}
                 is3d={!showDrawing && !planOpen}
                 hide3dRenderControls={!showDrawing && !planOpen}
                 userId={userId}
@@ -6039,24 +5894,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 <>
                   <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
                   <AtmosphereControlsPopover
-                    value={atmosphereControls}
-                    onChange={applyAtmosphereControls}
+                    value={viewLight.value}
+                    onChange={viewLight.setValue}
                     site={site}
                     align="end"
                     className="bg-background/95 shadow-xs"
-                    realistic={liveStyle === 'realistic'}
-                    onToggleRealistic={() => {
-                      const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
-                      if (openView && !showDrawing) {
-                        if (canEdit) {
-                          submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
-                        } else {
-                          viewer?.setVisualStyle(next)
-                        }
-                      } else {
-                        setFreeVisualStyle(next)
-                      }
-                    }}
+                    realistic={drawnRealistic}
+                    onToggleRealistic={toggleRealistic}
                     renderQuality={renderQuality}
                     onRenderQualityChange={handleRenderQualityChange}
                     onExportGlb={viewer?.exportGlb ? handleExportGlb : undefined}
@@ -6066,7 +5910,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onSaveToView={
                       openView?.viewType === 'three_d'
                         ? () => {
-                            const nextAtmosphere = viewAtmosphereFromControls(atmosphereControls)
+                            const nextAtmosphere = viewAtmosphereFromControls(viewLight.value)
                             submitWithUndo(
                               {
                                 type: 'set_view_properties',
@@ -6245,11 +6089,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             return error
           }} />
       )}
+      {paintOn !== null && live && <PaintOnPart key={paintOn} partId={paintOn} viewStore={viewStore} session={live} onClose={() => setPaintOn(null)} />}
       {partEditor && (
         <PartEditorWindow
           backLabel={libraryOpen ? 'Library' : openTitle}
           initial={partEditor.definition}
           freshCopy={partEditor.freshCopy}
+          readPicture={readPicture}
           sketchAction={partEditor.sketchAction}
           projectDefinition={partEditor.projectDefinition}
           canEdit={canEdit}
@@ -6357,6 +6203,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         <SheetDialog
           sheet={request.kind === 'edit_sheet' ? request.sheet : null}
           suggestedNumber={nextSheetNumber(index?.sheets ?? [])}
+          titleBlocksInUse={titleBlocksInUse(index?.sheets ?? [])}
           projectValues={model ? projectParametersOf(model).values : undefined}
           onProjectInfo={() => setProjectInfoOpen(true)}
           onCancel={() => setRequest(null)}
@@ -6668,8 +6515,8 @@ function DeleteViewConfirm({ view, model, onCancel, onDelete }: { view: ViewElem
   const placedOn = useMemo(() => {
     if (!model) return null
     const index = documentIndex(model)
-    const vp = index.viewportByView.get(view.id)
-    return vp ? index.sheets.find((s) => s.id === vp.sheetId)?.number ?? 'a sheet' : null
+    const numbers = (index.placementsByView.get(view.id) ?? []).map((vp) => index.sheets.find((s) => s.id === vp.sheetId)?.number ?? 'a sheet')
+    return numbers.length > 0 ? numbers.join(', ') : null
   }, [model, view.id])
   return (
     <DeleteDialog

@@ -21,6 +21,7 @@ import { elementEntries, elementsOfKind } from "../store";
 import { surfaceFaceRow } from "../surfaces/faces";
 import { elementLook } from "../categories/element";
 import { kindRowOf } from "../kinds/rows";
+import { gridArcOf, gridCurvePoints } from "../datums/grid-curve";
 
 /**
  * What a pointer is over in a plan, section or elevation drawing, by element id.
@@ -57,6 +58,8 @@ const rowPicks = (kind: string): boolean => {
 };
 
 const CELL_MM = 2000;
+/** How far an arc grid line's pick outline may leave the arc: well under a pixel at any plan scale. */
+const ARC_PICK_SAG_MM = 2;
 /** Footprints spanning more cells than this are checked on every query instead of filling the grid. */
 const MAX_CELLS = 256;
 
@@ -256,6 +259,12 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       return make(stripBox(a, bb, half), Math.max(pa.depth, pb.depth) + half, Math.min(pa.depth, pb.depth) - half, { a, b: bb, half });
     }
     case "grid": {
+      const arc = gridArcOf(el);
+      if (arc) {
+        // Out along the arc and back again: an outline with no inside, so only the arc itself picks.
+        const pts = gridCurvePoints(arc, ARC_PICK_SAG_MM).map((q) => at(q.x, q.y, mapping.floorMm)).map((q) => ({ x: q.u, y: q.v }));
+        return make([...pts, ...pts.slice(1, -1).reverse()], mapping.floorMm, mapping.floorMm);
+      }
       const pa = at(el.start.x, el.start.y, mapping.floorMm);
       const pb = at(el.end.x, el.end.y, mapping.floorMm);
       const a = { x: pa.u, y: pa.v };

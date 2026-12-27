@@ -45,8 +45,10 @@ function textField(el: BimElement | null, key: "mark" | "name" | "label"): strin
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
-/** What people call an element in a conflict: its mark, name or label, else its kind and id. */
+/** What people call an element in a conflict: its mark, name or label, a type's or catalog record's own name, else its kind and id. */
 export function mergeElementName(el: BimElement | null, id: ElementId): string {
+  if (el?.kind === "part_type") return `${el.definition.familyName} ${el.definition.typeName}`.trim() || id;
+  if (el?.kind === "service_catalog" && "name" in el.entry && typeof el.entry.name === "string" && el.entry.name.trim()) return el.entry.name.trim();
   const named = textField(el, "mark") ?? textField(el, "name") ?? textField(el, "label");
   if (named) return named;
   return el ? `${el.kind.replace(/_/g, " ")} ${id}` : id;

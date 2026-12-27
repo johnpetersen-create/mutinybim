@@ -48,39 +48,33 @@ function sameRecord(a: BimElement, b: BimElement): boolean {
   return canonicalJson(strip(a)) === canonicalJson(strip(b));
 }
 
-type Rec = Record<string, unknown>;
-
 /** The link at one port of a run element or part (part connectors, segment ends, fitting ports), or undefined. */
 function linkAt(el: BimElement, port: string): PortRef | undefined {
-  const r = el as unknown as Rec;
-  if (el.kind === "part") return (r.links as Record<string, PortRef> | undefined)?.[port];
-  if (el.kind === "run_segment") return port === "start" || port === "end" ? (r.links as { start?: PortRef; end?: PortRef } | undefined)?.[port] : undefined;
-  if (el.kind === "run_fitting") return (r.ports as { id: string; link?: PortRef }[] | undefined)?.find((p) => p.id === port)?.link;
+  if (el.kind === "part") return el.links?.[port];
+  if (el.kind === "run_segment") return port === "start" || port === "end" ? el.links?.[port] : undefined;
+  if (el.kind === "run_fitting") return el.ports?.find((p) => p.id === port)?.link;
   return undefined;
+}
+
+/** `links` with the one at `port` set (or cleared). */
+function withLink(links: Readonly<Record<string, PortRef>> | undefined, port: string, link: PortRef | undefined): Readonly<Record<string, PortRef>> {
+  const next = { ...links };
+  if (link) next[port] = link;
+  else delete next[port];
+  return next;
 }
 
 /** The record with the link at `port` set (or cleared). */
 function withLinkAt(el: BimElement, port: string, link: PortRef | undefined): BimElement {
-  const r = el as unknown as Rec;
-  if (el.kind === "part") {
-    const links = { ...((r.links as Record<string, PortRef> | undefined) ?? {}) };
-    if (link) links[port] = link;
-    else delete links[port];
-    return { ...el, links } as unknown as BimElement;
-  }
-  if (el.kind === "run_segment") {
-    const links = { ...((r.links as Rec | undefined) ?? {}) };
-    if (link) links[port] = link;
-    else delete links[port];
-    return { ...el, links } as unknown as BimElement;
-  }
+  if (el.kind === "part") return { ...el, links: withLink(el.links, port, link) };
+  if (el.kind === "run_segment") return { ...el, links: withLink(el.links, port, link) };
   if (el.kind === "run_fitting") {
-    const ports = ((r.ports as { id: string; link?: PortRef }[] | undefined) ?? []).map((p) => {
+    const ports = (el.ports ?? []).map((p) => {
       if (p.id !== port) return p;
       const { link: _old, ...rest } = p;
       return link ? { ...rest, link } : rest;
     });
-    return { ...el, ports } as unknown as BimElement;
+    return { ...el, ports };
   }
   return el;
 }
@@ -89,28 +83,26 @@ function withLinkAt(el: BimElement, port: string, link: PortRef | undefined): Bi
 function linksOf(el: BimElement | undefined): Map<string, PortRef> {
   const out = new Map<string, PortRef>();
   if (!el) return out;
-  const r = el as unknown as Rec;
-  if (el.kind === "part") for (const [port, link] of Object.entries((r.links as Record<string, PortRef> | undefined) ?? {})) out.set(port, link);
+  if (el.kind === "part") for (const [port, link] of Object.entries(el.links ?? {})) out.set(port, link);
   if (el.kind === "run_segment") {
-    const links = (r.links as { start?: PortRef; end?: PortRef } | undefined) ?? {};
-    if (links.start) out.set("start", links.start);
-    if (links.end) out.set("end", links.end);
+    if (el.links?.start) out.set("start", el.links.start);
+    if (el.links?.end) out.set("end", el.links.end);
   }
-  if (el.kind === "run_fitting") for (const p of (r.ports as { id: string; link?: PortRef }[] | undefined) ?? []) if (p.link) out.set(p.id, p.link);
+  if (el.kind === "run_fitting") for (const p of el.ports ?? []) if (p.link) out.set(p.id, p.link);
   return out;
 }
 
 /** The segment a hosted fitting (tap, tee, wye, accessory) sits on, or undefined. */
 function hostOf(el: BimElement | undefined): string | undefined {
-  return el?.kind === "run_fitting" ? ((el as unknown as Rec).host as { segmentId?: string } | undefined)?.segmentId : undefined;
+  return el?.kind === "run_fitting" ? el.host?.segmentId : undefined;
 }
 
 function hostedOn(el: BimElement): readonly string[] {
-  return el.kind === "run_segment" ? (((el as unknown as Rec).branches as string[] | undefined) ?? []) : [];
+  return el.kind === "run_segment" ? (el.branches ?? []) : [];
 }
 
-function withHosted(el: BimElement, branches: readonly string[]): BimElement {
-  return { ...el, branches: [...branches] } as unknown as BimElement;
+function withHosted<T extends BimElement>(el: T, branches: readonly string[]): T {
+  return { ...el, branches: [...branches] };
 }
 
 const sameRef = (a: PortRef | undefined, b: PortRef | undefined) => a?.elementId === b?.elementId && a?.port === b?.port;

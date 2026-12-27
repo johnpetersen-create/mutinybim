@@ -33,6 +33,8 @@ describe("demand profile reference entries", () => {
     ["panel demand facts", "electrical.setDemandProfile"],
     ["panel override", "electrical.setDemandProfile"],
     ["floor area", "electrical.setDemandProfile"],
+    ["floor area ratio", "civil.yieldStudy"],
+    ["maximum floor area", "civil.yieldStudy"],
     ["electrical.demand_area_zone", "electrical.setDemandProfile"],
     ["dwelling_optional", "ctx.read"],
     ["E-204", "ctx.read"],

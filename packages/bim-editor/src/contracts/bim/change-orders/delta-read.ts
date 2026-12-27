@@ -26,7 +26,7 @@ export interface HistoryReads {
 export interface QuantityDeltaRead {
   readonly changedIds: readonly string[]
   readonly deltas: readonly QuantityDelta[]
-  /** The review can also show non-primary measures without changing the order's signed quantity digest. */
+  /** Every measure, for the review and for pricing, without changing the order's signed quantity digest. */
   readonly reviewDeltas: readonly QuantityDeltaEvidence[]
   readonly evidence: { readonly from: number; readonly to: number } | null
   readonly digest: string
@@ -46,7 +46,7 @@ async function chunked(read: (ids: readonly string[]) => Promise<Readonly<Record
 export async function readQuantityDelta(
   reads: HistoryReads,
   target: ChangeTarget,
-  input: { readonly head: number; readonly onBranch: boolean; readonly hostedNow?: (hostId: string) => readonly string[] },
+  input: { readonly head: number; readonly onBranch: boolean; readonly headNow?: Readonly<Record<string, BimElement>> },
 ): Promise<QuantityDeltaRead> {
   let changedIds: readonly string[]
   let laterChanged: readonly string[] = []
@@ -62,7 +62,7 @@ export async function readQuantityDelta(
     readEnd = (end, ids) => chunked((part) => reads.stateAt("head", part, end === "from"), ids)
   }
   if (changedIds.length > DELTA_MAX_CHANGED) throw new Error(`${changedIds.length.toLocaleString("en-US")} elements changed, more than one comparison reads. Pick a shorter range.`)
-  const both = await readForQuantityDelta(changedIds, readEnd, { hostedNow: input.hostedNow, laterChanged })
+  const both = await readForQuantityDelta(changedIds, readEnd, { headNow: input.headNow, laterChanged })
   const reviewDeltas = quantityDeltaFromReads(both, changedIds, { all: true, explain: true })
   const deltas = quantityDeltaFromReads(both, changedIds)
   const changedRecords: BimElement[] = []

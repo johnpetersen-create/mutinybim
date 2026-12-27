@@ -32,7 +32,7 @@ import { ceilingsTooClose } from "./surface-clearance";
  * - **crossing**: a route crossing an element whose rating of kind K is at
  *   least V needs a named thing at the crossing (a damper, a firestop).
  * - **clearance**: a route under a surface (a ceiling, a soffit, a step in
- *   the ceiling) keeps its top at least `clearanceMm` below that surface, over
+ *   the ceiling) keeps its outside top at least `clearanceMm` below that surface, over
  *   its whole length and width. Each surface is reported once, at the worst place.
  *
  * Rows are the add-on's; walls are found through the spatial index and
@@ -56,6 +56,8 @@ export interface RouteSpan {
   readonly topMm: number;
   /** Plan width, mm. */
   readonly widthMm: number;
+  /** Extra thickness on each side for clearance only. Crossings use the unwrapped section. */
+  readonly wrapMm?: number;
   /** Signed change in centre elevation. Bottom and top bound the entire leg. */
   readonly riseMm?: number;
   /** A preview without a section uses its rectangular bounds. */
@@ -153,7 +155,7 @@ export interface ClearanceRule extends RouteRuleBase {
   readonly form: "clearance";
   /** Surface roles it reads (`SURFACE_ROLE_POINT` ids). Absent: every ceiling surface. */
   readonly surfaceRoles?: readonly string[];
-  /** How far below the surface the route's top must stay, mm: the default when no design limit binds. */
+  /** How far below the surface the route's outside top must stay, mm: the default when no design limit binds. */
   readonly clearanceMm: number;
   /**
    * Contract 1.11.0: the design limit that sets the clearance (a length with
@@ -387,16 +389,21 @@ function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly Clear
   const atMost = (mm: number): string => lengthText(mm, unitSystemOf(model), { round: "down" });
   const roleLabel = new Map(activePackSet().items(SURFACE_ROLE_POINT).map((r) => [r.id, r.label.toLowerCase()] as const));
   const out: { readonly hit: RouteConstraintHit; readonly stationMm: number }[] = [];
+  // Expand the section before checking slopes and edges. The centre line and rise stay the same.
+  const wrap = span.wrapMm ?? 0;
+  const outside = wrap ? { ...span, bottomMm: span.bottomMm - wrap, topMm: span.topMm + wrap, widthMm: span.widthMm + 2 * wrap } : span;
+  const body = wrap ? "wrap" : "run";
+  const top = wrap ? "wrapped top" : "run's top";
   for (const rule of rules) {
     const clearance = clearanceFor(rule, span, options);
-    const near = ceilingsTooClose(model, span, asElementId(span.levelId), (c) => (rule.surfaceRoles && !rule.surfaceRoles.includes(ceilingRoleId(c)) ? null : clearance.mm));
+    const near = ceilingsTooClose(model, outside, asElementId(span.levelId), (c) => (rule.surfaceRoles && !rule.surfaceRoles.includes(ceilingRoleId(c)) ? null : clearance.mm));
     for (const { ceiling, least, fromBelow, even } of near) {
       const { at, stationMm, ceilingMm, runTopMm, runBottomMm, belowTopMm, roomMm, intoMm } = fromBelow ?? least;
       const role = ceilingRoleId(ceiling);
       const what = roleLabel.get(role) ?? role.replace(/_/g, " ");
       // The highest its top can be there. A round run's top may be higher than its surface at the place itself.
       const topMm = ceilingMm - clearance.mm + belowTopMm;
-      const drop = `drop the run to ${atMost(topMm)} or lower here`;
+      const drop = `${wrap ? "lower the wrapped top" : "drop the run"} to ${atMost(topMm)} or lower here`;
       out.push({
         stationMm,
         hit: {
@@ -406,12 +413,12 @@ function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly Clear
           levelId: span.levelId,
           at: { x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000 },
           message: fromBelow
-            ? `The ${what} at ${len(ceilingMm)} comes ${len(intoMm)} up into the run at the worst place: raise the run's bottom to ${atLeast(runBottomMm + intoMm)} or higher here`
+            ? `The ${what} at ${len(ceilingMm)} comes ${len(intoMm)} up into the ${body} at the worst place: raise the ${wrap ? "wrapped bottom" : "run's bottom"} to ${atLeast(runBottomMm + intoMm)} or higher here`
             : roomMm < 0
               ? even
-                ? `The ${what} at ${len(ceilingMm)} comes down through the run (its top is at ${len(runTopMm)}): ${drop}`
-                : `At the worst place the ${what} is at ${len(ceilingMm)}, ${len(-roomMm)} below the run's top: ${drop}`
-              : `The run's top is ${len(roomMm)} under the ${what} at ${len(ceilingMm)}; ${rule.label} keeps ${atLeast(clearance.mm)}${clearance.basis ? ` (${clearance.basis.source})` : ""}: ${drop}`,
+                ? `The ${what} at ${len(ceilingMm)} comes down through the ${body} (its top is at ${len(runTopMm)}): ${drop}`
+                : `At the worst place the ${what} is at ${len(ceilingMm)}, ${len(-roomMm)} below the ${top}: ${drop}`
+              : `The ${top} is ${len(roomMm)} under the ${what} at ${len(ceilingMm)}; ${rule.label} keeps ${atLeast(clearance.mm)}${clearance.basis ? ` (${clearance.basis.source})` : ""}: ${drop}`,
           ...(clearance.basis ? { basis: clearance.basis } : {}),
         },
       });
@@ -427,8 +434,9 @@ function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly Clear
  * along it (through the ceiling index). Empty when no rule applies.
  */
 export function checkRouteSpan(model: ModelState, span: RouteSpan, options: RouteCheckOptions = {}): readonly RouteConstraintHit[] | PackRefusal {
-  const nums = [span.start.x, span.start.y, span.end.x, span.end.y, span.bottomMm, span.topMm, span.widthMm, span.riseMm ?? 0];
+  const nums = [span.start.x, span.start.y, span.end.x, span.end.y, span.bottomMm, span.topMm, span.widthMm, span.riseMm ?? 0, span.wrapMm ?? 0];
   if (nums.some((v) => !Number.isFinite(v))) return { refused: "That route span has a point or height that isn't a number" };
+  if ((span.wrapMm ?? 0) < 0) return { refused: "The wrap thickness cannot be negative" };
   if (span.topMm < span.bottomMm) return { refused: "That route span's top is below its bottom" };
   if (Math.abs(span.riseMm ?? 0) > span.topMm - span.bottomMm) return { refused: "That route span's rise exceeds its height range" };
   const rules = routeConstraintsFor(span.kind).filter((r) => r.appliesTo?.(span) ?? true);
@@ -476,6 +484,7 @@ export function routeLegOf(model: ModelState, segmentId: string): RouteLeg | nul
       bottomMm: Math.min(el.start.z, el.end.z) - half,
       topMm: Math.max(el.start.z, el.end.z) + half,
       widthMm: sizeWidth(el.size),
+      ...(el.insulation?.kind === "wrap" ? { wrapMm: el.insulation.thicknessMm } : {}),
       ...(el.end.z !== el.start.z ? { riseMm: el.end.z - el.start.z } : {}),
       ...(el.size.shape !== "rect" ? { section: el.size.shape === "oval" ? "oval" : "round" } : {}),
     },

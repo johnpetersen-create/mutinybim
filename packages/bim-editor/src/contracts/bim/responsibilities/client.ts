@@ -18,7 +18,7 @@ import { EditorServiceUnavailableError } from "@permitzip/bim-editor/host/unavai
 type ResponsibilitiesPort = EditorDataHost["responsibilities"]
 
 async function call<T>(port: ResponsibilitiesPort, send: (port: NonNullable<ResponsibilitiesPort>) => Promise<EditorDataAnswer>, schema: z.ZodType<T>, what: string): Promise<T> {
-  if (!port) throw new EditorServiceUnavailableError("Responsibilities and merges")
+  if (!port || port.unavailable) throw new EditorServiceUnavailableError("Responsibilities and merges", null, port?.unavailable)
   return readAnswer(send(port), schema, what)
 }
 

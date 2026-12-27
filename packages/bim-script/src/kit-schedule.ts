@@ -17,6 +17,8 @@ import {
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
+import { billOfMaterialsRead } from "./kit-bill-of-materials";
+import { assetRegisterRead } from "./kit-asset-register";
 import { onWorking, sliceOf } from "./working";
 
 export interface ScheduleStageSummary {
@@ -244,6 +246,22 @@ export const schedule = {
       return { ...computeGanttSchedule(list, base), dataDateSource: "planned_span" as const };
     });
   },
+
+  /**
+   * Bill of materials by product type: one row per part type with placed parts, with its count, product
+   * (or "Generic, not selected"), cut sheet, selection basis, submittals and the lead time stored with
+   * `parts.setLeadTime`. `longLeadOver: { weeks }` flags a type whose stored lead time, with its source, is over it.
+   */
+  billOfMaterials: billOfMaterialsRead,
+
+  /**
+   * Asset register for handover: one row per placed part the filter takes (`categories`, `families`,
+   * `spaces`; omitted takes all, an empty list none) with its stable id, type, level, space found by
+   * location, systems, manufacturer, model, warranty end, expected life and maintenance tasks. Each value
+   * says where it came from (`type`, `instance`, `inferred`, `missing`); `missing` counts each field and
+   * `summary` says what share of rows lacks it. Stored values it can't read are in `problems`.
+   */
+  assetRegister: assetRegisterRead,
 
   /** Read-only preview of cascading date shifts across downstream dependents without editing the model. */
   previewCascadeShift(ctx: ScriptContext, stageId: string, deltaDays: number): CascadeShiftPreview {

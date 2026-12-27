@@ -1,0 +1,134 @@
+import { canonicalJson, mountPoint, partBaseMm, partToWorld, sha256HexOf, type ModelState, type Vec3 } from "@permitzip/bim-kernel";
+import { aabbOfPoints, p3, type Convex, type P3 } from "@permitzip/bim-lint";
+import type { MoveLink } from "./linked-bounds";
+import { axisOf, byCodePoint, finite, moveScene, type MoveAnswer, type MovePrefix } from "./moves";
+import { sweepTurn } from "./turn-contact";
+
+/** One placed part turning about an axis through a pivot, both given in the part's own frame.
+ * Positive angles turn counterclockwise when the axis points at the viewer. */
+export interface TurnMove {
+  partId: string; kind: "turn"; localAxis: Vec3;
+  /** Left out, the part turns about its insertion point. One that is given but unreadable, even undefined, leaves the turn not proven. */
+  localPivotMm?: Vec3; fromDeg: number; toDeg: number;
+}
+/** The angle the part is proven free up to on one side, and a pose where it touches on the other. */
+export interface TurnBracket {
+  loDeg: number; hiDeg: number; widthDeg: number;
+}
+export interface TurnMoveAnswer extends Pick<MoveAnswer, "state" | "coverage" | "basis" | "unresolved"> {
+  kind: "turn";
+  contacts: (TurnBracket & { partId: string; obstacleId: string; atDeg: number; overlapMm: number })[];
+  /** Null even when contacts exist if an earlier obstacle wasn't resolved. */
+  firstContactDeg: TurnBracket | null;
+  /** `travelDeg` is how far the part turns before the obstacle could matter. */
+  unresolvedEvidence: { obstacleId: string; reason: string; travelDeg: number }[];
+  /** Proof from the starting pose up to this much turning (exclusive unless `includesLimit`). */
+  prefix: { travelDeg: number; includesLimit: boolean; limits: MovePrefix["limits"] };
+  /** Only for a clear turn: a proven floor over every obstacle, and the smallest gap measured to an exact one. */
+  minimumClearance: { lowerMm: number; upperMm: number | null; atDeg: number | null; obstacleId: string | null } | null;
+}
+
+/** Requests can come from code that isn't type-checked. The wrong pivot could read clear, so a bad one is never replaced. */
+const pointOf = (point: unknown): Vec3 | null => {
+  const [x, y, z, ...more] = Array.isArray(point) ? point as unknown[] : [];
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && !more.length ? [x, y, z] as Vec3 : null;
+};
+
+/** An enclosing shape can shorten the proven turn. It never proves a hit or a measured gap. */
+export function checkTurnMove(model: ModelState, spec: TurnMove, links: readonly MoveLink[]): TurnMoveAnswer {
+  const element = model.elements[spec.partId];
+  const part = element?.kind === "part" ? element : undefined;
+  const { moving, obstacleBodies, basis, coverage, note, context } = moveScene(model, spec, links, part);
+
+  const pivotAt = "localPivotMm" in spec ? pointOf(spec.localPivotMm) : [0, 0, 0] as const;
+  let axis: P3 | null = null, pivot: P3 | null = null;
+  const localAxis = pointOf(spec.localAxis);
+  if (part && localAxis && pivotAt) {
+    axis = axisOf(part, localAxis);
+    const [x, y, z] = mountPoint(part.mount, pivotAt);
+    const xy = partToWorld(part, { x, y });
+    pivot = p3(xy.x, xy.y, z + partBaseMm(model, part));
+  }
+  // The same solid can be placed from different insertion points, which gives a different path.
+  basis.geometryKey = sha256HexOf(canonicalJson([basis.geometryKey, pivot, axis]));
+  const path = spec.kind === "turn" && axis && finite(axis) && pivot && finite(pivot) &&
+    Number.isFinite(spec.fromDeg) && Number.isFinite(spec.toDeg) && Math.max(Math.abs(spec.fromDeg), Math.abs(spec.toDeg)) <= 360_000 ? { axis, pivot } : null;
+
+  const contacts: TurnMoveAnswer["contacts"] = [];
+  const unresolvedEvidence: TurnMoveAnswer["unresolvedEvidence"] = [];
+  const doubt = (obstacleId: string, reason: string, travelDeg = 0) => { unresolvedEvidence.push({ obstacleId, reason, travelDeg }); };
+  const progress = (deg: number) => Math.abs(deg - spec.fromDeg);
+  const startOf = (b: Pick<TurnBracket, "loDeg" | "hiDeg">) => Math.min(progress(b.loDeg), progress(b.hiDeg));
+  if (moving.grade === "unknown" || !path) doubt(spec.partId, moving.grade === "unknown" ? moving.reason : pivotAt ? "invalid-turn-axis-or-angle" : "invalid-turn-pivot");
+
+  // The part never leaves a sphere about its pivot. `awayMm` is each obstacle box's distance from that sphere, less rounding.
+  const reach = (p: P3) => path ? Math.hypot(p.x - path.pivot.x, p.y - path.pivot.y, p.z - path.pivot.z) : Infinity;
+  const reaches = moving.pieces.map(a => Math.max(...a.points.map(reach)));
+  const radius = Math.max(0, ...reaches);
+  const nearby: { id: string; exact: boolean; reason: string; piece: Convex; awayMm: number }[] = [];
+  for (const [id, obstacle] of obstacleBodies) {
+    coverage.push({ id, grade: obstacle.grade, reason: note(id, obstacle.reason) });
+    if (obstacle.grade === "unknown") doubt(id, obstacle.reason);
+    if (!path) continue;
+    const { x, y, z } = path.pivot;
+    for (const piece of obstacle.pieces) {
+      const { min, max } = aabbOfPoints(piece.points);
+      const gap = Math.max(min.x - x, x - max.x, min.y - y, y - max.y, min.z - z, z - max.z);
+      const rounding = 1024 * Number.EPSILON * Math.max(1, radius, reach(min), reach(max));
+      nearby.push({ id, exact: moving.grade === "exact" && obstacle.grade === "exact", piece, awayMm: gap - radius - rounding,
+        reason: obstacle.grade === "exact" ? "moving-body-is-outer" : obstacle.reason });
+    }
+  }
+  // Nearest first, so a measured gap soon rules out everything farther away.
+  nearby.sort((a, b) => a.awayMm - b.awayMm || byCodePoint(a.id, b.id));
+  // `nearestMm` is the smallest gap found to any shape. One to an enclosing shape can end a search but is never reported as measured.
+  let lowerMm = Infinity, nearestMm = Infinity;
+  let best: { upperMm: number; atDeg: number; obstacleId: string } | undefined;
+  for (const { id, exact, reason, piece, awayMm } of nearby) {
+    if (!path) break;
+    for (const [i, a] of moving.pieces.entries()) {
+      // Once the turn can't read clear, only obstacles it can reach matter.
+      const withinMm = contacts.length || unresolvedEvidence.length ? 0 : exact ? best?.upperMm ?? Infinity : nearestMm;
+      if (awayMm + radius - (reaches[i] ?? radius) > withinMm) continue;
+      const result = sweepTurn(a, piece, path.pivot, path.axis, spec.fromDeg, spec.toDeg, withinMm);
+      if (result.state === "clear") {
+        lowerMm = Math.min(lowerMm, result.lowerMm);
+        nearestMm = Math.min(nearestMm, result.upperMm);
+        if (exact && result.upperMm < withinMm) best = { upperMm: result.upperMm, atDeg: result.atDeg, obstacleId: id };
+      } else if (result.state === "not-proven") {
+        doubt(id, result.reason, result.travelDeg);
+      } else if (!exact) {
+        doubt(id, reason, startOf(result));
+      } else {
+        const { loDeg, hiDeg, atDeg, overlapMm } = result;
+        contacts.push({ partId: spec.partId, obstacleId: id, atDeg, overlapMm, loDeg, hiDeg, widthDeg: hiDeg - loDeg });
+      }
+    }
+  }
+
+  contacts.sort((a, b) => progress(a.atDeg) - progress(b.atDeg) || byCodePoint(a.obstacleId, b.obstacleId));
+  unresolvedEvidence.sort((a, b) => a.travelDeg - b.travelDeg || byCodePoint(a.obstacleId, b.obstacleId));
+  const unresolved = [...new Set(unresolvedEvidence.map(e => e.obstacleId))].sort(byCodePoint);
+  const first = contacts[0], unknownAt = unresolvedEvidence[0]?.travelDeg ?? Infinity;
+  // Brackets of different pieces can overlap: take the shortest proven turn and the earliest pose that touches.
+  const start = Math.min(...contacts.map(startOf));
+  const travelDeg = path ? Math.min(start, unknownAt, progress(spec.toDeg)) : 0;
+  const limitsOf = (kind: MovePrefix["limits"][number]["kind"], ids: string[]) => [...new Set(ids)].map(obstacleId => ({ kind, obstacleId }));
+  const limits = [
+    ...limitsOf("witness", contacts.filter(c => startOf(c) === travelDeg).map(c => c.obstacleId)),
+    ...limitsOf("uncertainty", unresolvedEvidence.filter(e => e.travelDeg === travelDeg).map(e => e.obstacleId)),
+  ];
+  let firstContactDeg: TurnBracket | null = null;
+  if (first && progress(first.atDeg) <= unknownAt) {
+    const free = spec.fromDeg + (spec.toDeg < spec.fromDeg ? -start : start);
+    const loDeg = Math.min(free, first.atDeg), hiDeg = Math.max(free, first.atDeg);
+    firstContactDeg = { loDeg, hiDeg, widthDeg: hiDeg - loDeg };
+  }
+  const state = first ? "blocked" : unresolved.length ? "not-proven" : "clear";
+  return {
+    kind: "turn", state, contacts, firstContactDeg, unresolved, unresolvedEvidence,
+    prefix: { travelDeg, includesLimit: limits.length === 0, limits }, coverage: [...coverage, ...context], basis,
+    minimumClearance: state === "clear" && Number.isFinite(lowerMm)
+      ? { lowerMm, upperMm: best?.upperMm ?? null, atDeg: best?.atDeg ?? null, obstacleId: best?.obstacleId ?? null } : null,
+  };
+}

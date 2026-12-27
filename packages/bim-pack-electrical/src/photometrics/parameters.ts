@@ -3,6 +3,7 @@ import {
   catalogKey,
   elementsOfKind,
   linkAdapterId,
+  readingKinds,
   sha256HexOf,
   type BimElement,
   type CatalogEntry,
@@ -289,6 +290,8 @@ export interface ResolvedLuminairePhotometrics {
   readonly inferredProfile: boolean;
   readonly wattBasis: "fixture_parameter" | "ies_header";
   readonly web: IesPhotometricWeb;
+  /** The web was read from a photometric file kept in the project, inline or in its catalog. */
+  readonly fromFile: boolean;
   /** Scale applied to web candela to align with luminaire's declared lumens (1.0 if identical). */
   readonly lumenScale: number;
   /** Normal light loss factor (`llf ?? lld * ldd`). */
@@ -319,7 +322,7 @@ export interface ResolvedLuminairePhotometrics {
 /** Look up all custom `photometric_profile` catalog entries in the model keyed by `catalogKey(name)`. */
 type IndexedPhotometricProfile = PhotometricProfileEntry & { readonly recordId?: string; readonly recordVersion?: number };
 
-export function indexPhotometricCatalog(model: ModelState): ReadonlyMap<string, IndexedPhotometricProfile> {
+export function indexPhotometricCatalog(model: Pick<ModelState, "elements">): ReadonlyMap<string, IndexedPhotometricProfile> {
   const map = new Map<string, IndexedPhotometricProfile>();
   for (const el of elementsOfKind(model.elements, "service_catalog")) {
     if (isPhotometricProfileEntry(el.entry)) {
@@ -379,28 +382,38 @@ export function emergencyModeOnEnable(
   return null;
 }
 
-/** Find element IDs of parts connected to an emergency or life-safety electrical circuit/panel. */
-export function findEmergencyCircuitParts(model: ModelState): ReadonlySet<string> {
-  const emergencyPanels = new Set<string>();
-  const emergencyRegex = /\b(em|emerg|emergency|life[- ]?safety|egress|ls)\b/i;
+const EMERGENCY_WORDS = /\b(em|emerg|emergency|life[- ]?safety|egress|ls)\b/i;
 
-  for (const part of elementsOfKind(model.elements, "part")) {
-    const pt = model.elements[part.typeId];
-    if (pt?.kind !== "part_type" || pt.definition.category !== "electrical_equipment") continue;
-    // The source type alone cannot designate a load as emergency lighting.
-    // Keep independent panel and circuit indications, including an EM mark.
-    const typeLabel = `${pt.definition.familyName} ${pt.definition.typeName}`;
-    if (emergencyRegex.test(part.mark ?? "") || emergencyRegex.test(typeLabel.replace(LIGHTING_INVERTER_TYPE, " "))) {
-      emergencyPanels.add(part.id);
-    }
-  }
+function isEmergencyPanel(elements: ModelState["elements"], part: PartInstance): boolean {
+  const pt = elements[part.typeId];
+  if (pt?.kind !== "part_type" || pt.definition.category !== "electrical_equipment") return false;
+  // The source type alone cannot designate a load as emergency lighting.
+  // Keep independent panel and circuit indications, including an EM mark.
+  const typeLabel = `${pt.definition.familyName} ${pt.definition.typeName}`;
+  return EMERGENCY_WORDS.test(part.mark ?? "") || EMERGENCY_WORDS.test(typeLabel.replace(LIGHTING_INVERTER_TYPE, " "));
+}
+
+/** `findEmergencyCircuitParts` for one part, from the circuits it is on: nothing else is read. */
+export function isOnEmergencyCircuit(elements: ModelState["elements"], part: PartInstance): boolean {
+  return Object.values(part.served ?? {}).some((id) => {
+    const link = elements[id];
+    if (link?.kind !== "service_link" || linkAdapterId(link) !== "electrical" || link.role !== "branch") return false;
+    const source = elements[link.source.elementId];
+    return EMERGENCY_WORDS.test(link.description ?? "") || (source?.kind === "part" && isEmergencyPanel(elements, source));
+  });
+}
+
+/** Find element IDs of parts connected to an emergency or life-safety electrical circuit/panel. */
+export function findEmergencyCircuitParts(model: Pick<ModelState, "elements">): ReadonlySet<string> {
+  const emergencyPanels = new Set<string>();
+  for (const part of elementsOfKind(model.elements, "part")) if (isEmergencyPanel(model.elements, part)) emergencyPanels.add(part.id);
 
   const emergencyParts = new Set<string>();
   for (const link of elementsOfKind(model.elements, "service_link")) {
     if (linkAdapterId(link) !== "electrical" || link.role !== "branch") continue;
     const srcId = link.source.elementId;
     const isEmergencyLink =
-      emergencyRegex.test(link.description ?? "") ||
+      EMERGENCY_WORDS.test(link.description ?? "") ||
       emergencyPanels.has(srcId);
     if (isEmergencyLink) {
       for (const m of link.members) emergencyParts.add(m.elementId);
@@ -572,9 +585,21 @@ export function reviewSelectedLuminaireSources(model: ModelState, fixtureIds: re
   return { modelId: model.modelId, revision: model.revision, scope: "selected_native_fixtures", items } as const;
 }
 
+const catalogs = new WeakMap<ModelState["elements"], ReturnType<typeof indexPhotometricCatalog>>();
+
+/** The profiles kept in the model, for a fixture that names one. It is indexed once for a model state, and a fixture that names none doesn't depend on it. */
+export function photometricCatalogFor(elements: ModelState["elements"], part: PartInstance, def: PartTypeDefinition): ReturnType<typeof indexPhotometricCatalog> {
+  const { ies, profile } = fixtureProfileInputs(part, def);
+  if (!profile && (!ies || looksLikeIesText(ies))) return new Map();
+  const model = readingKinds(elements, ["service_catalog"]);
+  const known = catalogs.get(model) ?? indexPhotometricCatalog({ elements: model });
+  catalogs.set(model, known);
+  return known;
+}
+
 /** Resolve photometric web, LLF, wattage, and emergency egress behavior for a placed lighting fixture. */
 export function resolveLuminairePhotometrics(
-  model: ModelState,
+  model: Pick<ModelState, "elements">,
   part: PartInstance,
   def: PartTypeDefinition,
   catalog?: ReadonlyMap<string, PhotometricProfileEntry>,
@@ -681,6 +706,7 @@ export function resolveLuminairePhotometrics(
     inferredProfile: inferred === true,
     wattBasis,
     web,
+    fromFile: customText,
     lumenScale,
     llf,
     watts,

@@ -27,6 +27,8 @@ export interface PipeFamilyInfo {
   /** The joints it is made with, by the stored name a fitting keeps (`params.joint`; an end type's `stored` name). Frozen once stored. */
   readonly joints: readonly string[];
   readonly form: PipeForm;
+  /** A continuous length of tube bent in the field, with no joints or hubs at its tangents. */
+  readonly continuousBend?: boolean;
   /** Bends: centreline radius over the pipe's outside diameter. */
   readonly rOverD?: number;
   /** Branches: the angle the branch meets the run at, whether it sweeps into it, and its style. */
@@ -194,7 +196,7 @@ export function jointIssue(family: FittingFamily, params: Readonly<Record<string
  */
 export function pipeParams(family: FittingFamily, size: RunSize | undefined, given: Readonly<Record<string, number | string>> | undefined): Record<string, number | string> {
   const out: Record<string, number | string> = { ...(given ?? {}) };
-  if (!family.pipe || size?.shape !== "pipe" || out.joint !== undefined || out[PIPE_JOINT_END_TYPE_PARAM] !== undefined) return out;
+  if (!family.pipe || family.pipe.continuousBend || size?.shape !== "pipe" || out.joint !== undefined || out[PIPE_JOINT_END_TYPE_PARAM] !== undefined) return out;
   const product = specOfSize(size);
   if (!product) return out;
   const offered = family.pipe.joints;

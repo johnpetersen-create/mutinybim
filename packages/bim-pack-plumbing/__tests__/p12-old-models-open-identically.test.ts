@@ -76,7 +76,7 @@ describe("p12-old-models-open-identically", () => {
   beforeAll(() => installFirstPartyPacks([PLUMBING_GAS_PACK]));
 
   // Families and system kinds added after round 11 (new rows; every round 11 row stays byte for byte, in order).
-  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176, ...MATERIAL_TRANSITIONS]);
+  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176, ...MATERIAL_TRANSITIONS, "pipe.water.pex_bend_45", "pipe.water.pex_bend_90"]);
   const ADDED_KINDS_AFTER_R11 = new Set(["compressed_air", "vacuum", "process_water"]);
   const pipeFamilies = (): FittingFamily[] => fittingFamilies().filter((f) => f.domain === "pipe" && !ADDED_AFTER_R11.has(f.id));
   const r11Kinds = SYSTEM_KINDS.filter((k) => !ADDED_KINDS_AFTER_R11.has(k));

@@ -3,7 +3,7 @@ import { to, type Quantity } from "@permitzip/bim-units";
 import { querySurfaceElevation, type BimElement } from "@permitzip/bim-pack/runtime";
 import { CIVIL_CLASS } from "./ids";
 import type { StormNetworkResult } from "./network";
-import { readGradingSurfaces } from "./surfaces";
+import { finishedGradingSurfaces } from "./surfaces";
 
 /**
  * The civil checks, as plain findings over a solved storm network. The lint
@@ -96,7 +96,7 @@ export function rimGradeFindings(
   elements: Readonly<Record<string, BimElement>>,
   toleranceMm = DEFAULT_RIM_GRADE_TOLERANCE_MM,
 ): CivilFinding[] {
-  const proposed = readGradingSurfaces(elements).surfaces.filter((s) => s.role === "proposed");
+  const proposed = finishedGradingSurfaces(elements).filter((s) => s.role === "proposed");
   if (proposed.length === 0) return [];
   const out: CivilFinding[] = [];
   for (const s of net.site.structures) {

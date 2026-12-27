@@ -1,4 +1,4 @@
-import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry } from "@permitzip/bim-kernel";
+import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
 import type { ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
@@ -223,6 +223,7 @@ export interface ScriptLibrary {
   scripts(): Promise<readonly StoredScriptItem[]>;
   partTypes(): Promise<readonly StoredPartTypeItem[]>;
   saveScript(scope: string, script: ScriptItem): Promise<LibrarySaveResult>;
+  /** `items` as `partTypeItemsFromRun` makes them, which leaves pictures in their project. */
   savePartTypesFromRun(scope: string, items: readonly PartTypeItem[]): Promise<readonly LibrarySaveResult[]>;
   readonly approvals: Pick<ScriptApprovalStore, "approvalOf">;
 }
@@ -331,8 +332,19 @@ export interface ScriptToolHost {
     readonly verify?: () => Promise<boolean>;
     /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
     readonly currentRevisions?: readonly string[];
+    /**
+     * The host read its own list of links and it is empty. Never set it for a list that is unread, refused, failed or
+     * still loading: a travel check can only answer "clear" on this word.
+     */
+    readonly registrationEmpty?: true;
     readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null; readonly samples?: readonly LinkedPointSample[];
   }>;
+  /**
+   * Optional host-side provider of linked point clouds for `reads.pointClouds` (#2272): `true` for every cloud the
+   * host links to this model, or the link ids. A host reads each file only after checking its bytes against the
+   * link's digest, and sends a bounded sample (`readScanCloud`); a link it can't read is left out and said in `note`.
+   */
+  pointClouds?(extra: unknown, projectId: string, modelId: string, wanted: true | readonly string[]): Promise<{ readonly clouds: readonly ScanCloud[]; readonly note: string | null }>;
   now?(): Date;
   /**
    * How long `bim_apply_output` works before it answers `pending` (default

@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { ifcChange, ifcReference, type IfcReference } from "@permitzip/bim-script/model-files";
 import { hostedPlans } from "./ifc-plan-backgrounds";
-import { fragmentReader, hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
+import { fragmentReader, hostedSurfaces, registeredRevisions } from "@permitzip/bim-mcp/linked-ifc";
 import type { WebRest } from "./db-supabase";
 import type { ManagedFiles } from "./managed-files";
 import type { HostedUploads, Upload } from "./uploads";
@@ -46,9 +46,40 @@ function sourceDownload(model: string, ref: IfcReference) {
 
 export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: ManagedFiles) {
   let busy = false;
+  // A link has no row until its file is converted, so an empty list read while one is being added isn't the whole answer.
+  // Only this process knows: while two overlap in a deploy, the other can still read no links until the row is saved.
+  const adding: string[] = [];
+  // Track only reads currently in flight. A change can begin and complete during a list request.
+  const reading = new Map<string, Set<{ changed: boolean }>>();
+  function whileAdding<Rest extends unknown[], T>(work: (model: string, ...rest: Rest) => Promise<T>) {
+    return async (model: string, ...rest: Rest) => {
+      adding.push(model);
+      for (const read of reading.get(model) ?? []) read.changed = true;
+      try {
+        return await work(model, ...rest);
+      } finally {
+        adding.splice(adding.indexOf(model), 1);
+      }
+    };
+  }
+  async function everyLink(model: string) {
+    const read = { changed: adding.includes(model) };
+    const reads = reading.get(model) ?? new Set<{ changed: boolean }>();
+    reads.add(read);
+    reading.set(model, reads);
+    try {
+      const links = await list(model);
+      if (read.changed && !links.length) throw new Error("A link to this model changed during this read.");
+      return links;
+    } finally {
+      reads.delete(read);
+      if (!reads.size) reading.delete(model);
+    }
+  }
   async function list(model: string) {
-    const rows = await db.selectRows("web_ifc_references", { model_id: "eq." + model, order: "id" });
-    return row.array().parse(rows).map(r => ({ ...r.data, referenceRevision: r.revision }));
+    // Not `selectRows`: it reads a malformed reply as no rows, and no rows here means no links.
+    const { data } = await db.request("/rest/v1/web_ifc_references?" + new URLSearchParams({ model_id: "eq." + model, order: "id" }));
+    return row.array().parse(data).map(r => ({ ...r.data, referenceRevision: r.revision }));
   }
   async function convert(model: string, fileId: string, allowed: () => Promise<boolean>) {
     const item = await uploads.find(model, fileId);
@@ -88,8 +119,10 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
       const { data } = await db.request(`/rest/v1/web_ifc_references?${query}`);
       return Array.isArray(data) && data.length === 0;
     },
+    /** The registration as it stands, without opening a file. */
+    revisions: async (model: string) => registeredRevisions(model, await list(model)),
     plans: hostedPlans(list, uploads, placement),
-    surfaces: hostedSurfaces(list, fragmentReader(fragments)),
+    surfaces: hostedSurfaces(everyLink, fragmentReader(fragments)),
     async panel(model: string, canEdit: boolean) {
       return { canEdit, revitModel: null, autodeskExport: null, docsImports: [],
         references: (await list(model)).map(r => ({
@@ -123,8 +156,8 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
       const version = (await list(model)).flatMap(r => r.versions).find(v => v.id === id);
       return version ? fragments.open(id, version.fragBytes) : null;
     },
-    async change(model: string, user: string, name: string, body: unknown, allowed: () => Promise<boolean>,
-      expected?: Pick<IfcReference, "id" | "currentVersionId" | "adjustment"> & { referenceRevision: number }) {
+    change: whileAdding(async (model: string, user: string, name: string, body: unknown, allowed: () => Promise<boolean>,
+      expected?: Pick<IfcReference, "id" | "currentVersionId" | "adjustment"> & { referenceRevision: number }) => {
       const parsed = ifcChange.safeParse(body);
       if (!parsed.success) return null;
       const input = parsed.data;
@@ -159,7 +192,7 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
       const saved = await db.rpc("web_save_ifc", { p_user: user, p_model: model, p_id: id, p_revision: previous?.revision ?? 0,
         p_data: data, p_version: version });
       return saved === true ? { ok: true, referenceId: id, versionId: data?.currentVersionId ?? null } : null;
-    },
+    }),
     async reap() {
       const expired = z.uuid().array().parse(await db.rpc("web_reap_uploads", { p_backend: derived }));
       for (const id of expired) {

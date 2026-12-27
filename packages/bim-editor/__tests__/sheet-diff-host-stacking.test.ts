@@ -104,6 +104,7 @@ function expectSingleTag(tags: JsxTag[], label: string): JsxTag {
 describe('sheetDiffHost stacking order over 3D controls (#1496)', () => {
   const surface = parseEditorFile('BuildingModelSurface.tsx')
   const orientation = parseEditorFile('orientation/OrientationControls.tsx')
+  const walkShell = parseEditorFile('walk/WalkShell.tsx')
   const sheetDiffViewer = parseEditorFile('branches/SheetDiffViewer.tsx')
   const visualBranchDiff = parseEditorFile('branches/VisualBranchDiff.tsx')
   const agentProposalQueue = parseEditorFile('proposals/AgentProposalQueue.tsx')
@@ -133,11 +134,15 @@ describe('sheetDiffHost stacking order over 3D controls (#1496)', () => {
       ...[
         'focus-isolation-hud',
         'linked-model-loading-pill',
-        'walk-controls-hud',
       ].map((testId) => {
         const tag = expectSingleTag(findJsxTags(surface, (t) => hasTestId(t, testId)), testId)
         return { name: testId, tag, z: zIndexOfClassName(tag, testId) }
       }),
+      {
+        name: 'WalkShell',
+        tag: expectSingleTag(findJsxTags(surface, (tag) => hasTagName(tag, 'WalkShell')), 'WalkShell'),
+        z: zIndexOfClassName(expectSingleTag(findJsxTags(walkShell, (tag) => hasTestId(tag, 'walk-controls-hud')), 'walk-controls-hud'), 'walk-controls-hud'),
+      },
     ]
 
     for (const overlay of overlays) {

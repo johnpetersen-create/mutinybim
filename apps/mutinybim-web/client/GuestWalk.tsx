@@ -1,167 +1,108 @@
-import { useEffect, useRef, useState } from 'react'
+/** The page a guest link opens: who you are, then the walk everyone else is in. It knows nothing about walking. */
+import { StrictMode, useCallback, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDown, ArrowUp, ArrowRight, CircleHelp, Footprints, Home, Users, X } from 'lucide-react'
-import { Button, Card, CardDescription, CardTitle, Input, Label, MutinyThemeProvider, Spinner } from '@permitzip/bim-ui'
+import { ArrowRight } from 'lucide-react'
+import { Toaster } from 'sonner'
+import { z } from 'zod'
+import { Button, Card, CardDescription, CardTitle, Input, Label, MutinyThemeProvider, Spinner, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import { readAnswer } from '@permitzip/bim-editor/contracts/read-answer'
-import { GAME_WALK_HELP } from '@permitzip/bim-viewer-3d/walk-keys'
-import type { mountWalkScene } from '@permitzip/bim-viewer-3d/walk-scene'
-import { attendance, guestName, walkKey, walkStart } from '../src/walk-contract'
+import GuestWalk from '@permitzip/bim-editor/editor/walk/GuestWalk'
+import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
+import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
+import { meetingVoiceWorker, paintPatternsBesidePage } from '../../../packages/bim-editor/demo/browser-exports'
+import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
+import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
+import { GUEST_CLOSED, GUEST_LINE, guestName, joined, walkKey } from '../src/walk-contract'
+import { relayAnswer } from './meeting-relay'
+
+registerOptInAddOns()
+paintPatternsBesidePage()
 
 const invite = walkKey.safeParse(location.hash.slice(1))
-const ended = 'This walkthrough has ended. Ask the host for a new link.'
-type Scene = Awaited<ReturnType<typeof mountWalkScene>>
-type Admission = { session: string; bytes: ArrayBuffer; start: ReturnType<typeof walkStart.parse> }
+const page = z.looseObject({ direct: z.boolean().catch(false) }).parse(JSON.parse(document.getElementById('mutinybim-page')?.textContent ?? '{}'))
 
-function post(action: 'join' | 'pulse', body: unknown, leaving = false) {
-  return fetch('/api/walk/' + action, {
-    method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body), keepalive: leaving, signal: AbortSignal.timeout(action === 'join' ? 90000 : 8000),
-  })
+/** The key and the session go in the body, so no address or log holds them, and no cookie goes along. */
+const post = (action: 'join' | 'ice' | 'shape', body: object, signal: AbortSignal = AbortSignal.timeout(30_000)) => fetch(`/api/walk/${action}`, {
+  method: 'POST', credentials: 'omit', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
+})
+
+/** One imported object's exact shape. When many guests ask at once the server says so, and a moment later there is room. */
+async function meshFile(session: string, digest: string, signal: AbortSignal): Promise<Response> {
+  for (let again = 0; ; again++) {
+    const answer = await post('shape', { session, digest }, AbortSignal.any([signal, AbortSignal.timeout(120_000)]))
+    if (answer.status !== 429 || again === 20) return answer
+    await new Promise((resolve) => setTimeout(resolve, 1000 + Math.random() * 1000))
+  }
 }
 
-function Walk({ admission, finish }: { admission: Admission; finish: (message: string) => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const scene = useRef<Scene | null>(null)
-  const [ready, setReady] = useState(false)
-  const [help, setHelp] = useState(true)
-  const [flying, setFlying] = useState(false)
-  const [paused, setPaused] = useState(false)
-  const [others, setOthers] = useState(0)
-
-  useEffect(() => {
-    let live = true
-    let timer: ReturnType<typeof setTimeout>
-    let expiry: ReturnType<typeof setTimeout>
-    const { session, bytes, start } = admission
-    const loader = import('@permitzip/bim-viewer-3d/walk-scene')
-    async function pulse() {
-      if (!live || !scene.current) return
-      const pose = scene.current.walk.pose()
-      // Esc pauses local control. Keep the last shared position until resume or leave.
-      if (pose) last = pose
-      try {
-        const response = await post('pulse', { session, pose: last })
-        if (!live) return
-        if (response.status === 410) return finish(ended)
-        const { peers, remainingMs } = await readAnswer(response, attendance, 'stay in the walkthrough')
-        if (!live) return
-        clearTimeout(expiry)
-        expiry = setTimeout(() => finish(ended), remainingMs)
-        scene.current?.receive(peers)
-        setReady(true)
-        timer = setTimeout(() => void pulse(), document.hidden ? 3000 : 500)
-      } catch {
-        if (live) finish('The connection was lost. Reopen your link to join again.')
-      }
-    }
-    let last: ReturnType<Scene['walk']['pose']> = null
-    async function open() {
-      const { mountWalkScene } = await loader
-      if (!live || !canvas.current) return
-      const view = await mountWalkScene(canvas.current, bytes, {
-        start, onExit: () => setPaused(true), onCount: setOthers, onFlight: setFlying,
-      })
-      if (!live) return view.dispose()
-      scene.current = view
-      await pulse()
-    }
-    void open().catch(() => { if (live) finish('Couldn’t display this building. Try a browser with WebGL enabled.') })
-    return () => {
-      live = false
-      clearTimeout(timer)
-      clearTimeout(expiry)
-      scene.current?.dispose()
-      scene.current = null
-      void post('pulse', { session, pose: null }, true).catch(() => { /* Inactive guests also time out. */ })
-    }
-  }, [admission, finish])
-
-  return <>
-    <header className="flex min-h-12 shrink-0 items-center gap-1 border-b border-(--mutiny-border) bg-(--mutiny-panel) px-2 sm:gap-3 sm:px-4">
-      <img src="/assets/bim-ui/mutiny-icon.svg" alt="Mutiny" className="size-6" />
-      <strong className="hidden text-sm sm:block">Guest walkthrough</strong>
-      <span className="mr-auto flex items-center gap-1 text-sm text-(--mutiny-muted)"><Users size={16} /> {others + 1} here</span>
-      {flying && <span className="text-xs">Flying</span>}
-      <Button size="sm" variant="ghost" onClick={() => { scene.current?.reset(); setPaused(false); canvas.current?.focus() }}><Home /> Start over</Button>
-      <Button size="sm" variant="ghost" aria-expanded={help} onClick={() => { setHelp(!help); canvas.current?.focus() }}><CircleHelp /> Tips</Button>
-      <Button size="sm" variant="outline" onClick={() => finish('You left the walkthrough.')}>Leave</Button>
-    </header>
-    <main className="relative min-h-0 flex-1">
-      <canvas ref={canvas} tabIndex={0} aria-label="Building walkthrough" className="block size-full touch-none outline-none" />
-      {!ready ? <div role="status" className="absolute inset-0 grid place-content-center bg-(--mutiny-surface)"><Spinner /> Opening the building…</div>
-      : paused ? <div className="absolute inset-0 grid place-items-center">
-        <Button onClick={() => { scene.current?.resume(); setPaused(false) }}>Resume walkthrough</Button>
-      </div> : <>
-        {help && <Card className="pointer-events-none absolute bottom-12 left-1/2 w-max max-w-[90%] -translate-x-1/2 gap-1 py-3 pr-12 text-sm shadow-lg pointer-coarse:bottom-32">
-          <strong className="flex items-center gap-2"><Footprints size={16} /> {flying ? 'You’re flying' : 'Explore at your own pace'}</strong>
-          <p className="pointer-coarse:hidden">Move the mouse to look. Hold near any edge to keep turning. Move back to the middle to stop.</p>
-          <p className="hidden pointer-coarse:block">Swipe to look around. Hold the arrows to walk.</p>
-          <p className="pointer-coarse:hidden">{flying ? GAME_WALK_HELP.flight : `${GAME_WALK_HELP.ground} · ${GAME_WALK_HELP.sprint} to run · ${GAME_WALK_HELP.crouch} to crouch`}</p>
-          <Button aria-label="Hide tips" className="pointer-events-auto absolute top-2 right-2" size="icon-sm" variant="ghost"
-            onClick={() => { setHelp(false); canvas.current?.focus() }}><X /></Button>
-        </Card>}
-        <div className="absolute bottom-6 left-6 hidden gap-2 pointer-coarse:flex">
-          {(['forward', 'back'] as const).map(direction => <Button key={direction} size="lg" aria-label={'Walk ' + direction} className="touch-none"
-            onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); scene.current?.walk.holdDirection(direction, true) }}
-            onLostPointerCapture={() => scene.current?.walk.holdDirection(direction, false)}>
-            {direction === 'forward' ? <ArrowUp /> : <ArrowDown />}
-          </Button>)}
-        </div>
-      </>}
-    </main>
-  </>
+function admitted(session: string) {
+  return {
+    line: {
+      meshFile: (digest: string, signal: AbortSignal) => meshFile(session, digest, signal),
+      url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, protocols: [GUEST_LINE, session], closedCode: GUEST_CLOSED,
+    },
+    relay: (signal: AbortSignal) => readAnswer(post('ice', { session }, signal), relayAnswer, 'set up voice'),
+  }
 }
 
-function GuestWalk() {
+function GuestPage() {
   const [name, setName] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [joining, setJoining] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState(invite.success ? '' : 'This link is incomplete. Ask the host to copy it again.')
-  const [admission, setAdmission] = useState<Admission | null>(null)
-  async function join() {
-    const parsed = guestName.safeParse(name)
-    if (!parsed.success || !invite.success) return setError('Enter your name to join.')
-    setLoading(true)
+  const [over, setOver] = useState(invite.success ? '' : "This link isn't complete. Ask the host to copy it again.")
+  const [walk, setWalk] = useState<ReturnType<typeof admitted> | null>(null)
+  const out = useCallback((why: string) => { setOver(why); setWalk(null) }, [])
+
+  async function join(e: FormEvent) {
+    e.preventDefault()
+    const typed = guestName.safeParse(name)
+    if (!typed.success || !invite.success) return setError('Enter a name of up to 40 letters.')
+    setJoining(true)
     setError('')
     try {
-      const response = await post('join', { key: invite.data, name: parsed.data })
-      if (response.status === 410) return setMessage(ended)
-      if (!response.ok) {
-        await readAnswer(response, attendance, 'join the walkthrough')
-        return
-      }
-      const session = walkKey.parse(response.headers.get('x-walk-session'))
-      const start = walkStart.parse(JSON.parse(response.headers.get('x-walk-start') ?? 'null'))
-      setAdmission({ session, start, bytes: await response.arrayBuffer() })
+      const answer = await post('join', { key: invite.data, name: typed.data })
+      if (answer.status === 410) return setOver('This link has ended. Ask the host for a new one.')
+      setWalk(admitted((await readAnswer(answer, joined, 'join')).session))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Couldn’t join. Check your connection and try again.')
-    } finally { setLoading(false) }
+      setError(err instanceof Error ? err.message : "Couldn't join. Check your connection and try again.")
+    } finally { setJoining(false) }
   }
-  useEffect(() => { if (message) setAdmission(null) }, [message])
-  if (admission && !message) return <Walk admission={admission} finish={setMessage} />
-  return <main className="grid min-h-dvh place-items-center overflow-auto px-5">
-    <Card className="w-full max-w-sm gap-5 p-7 shadow-sm">
-      <div className="flex items-center gap-2 text-sm font-semibold"><img src="/assets/bim-ui/mutiny-icon.svg" alt="" className="size-7" /> MutinyBIM</div>
-      {message ? <CardTitle role="status">{message}</CardTitle> : <>
-        <div className="space-y-2">
-          <CardTitle className="text-2xl">Walk through the building</CardTitle>
-          <CardDescription>Stay on your call for audio. Other guests can see your name and where you walk. No account needed.</CardDescription>
-        </div>
-        <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); void join() }}>
-          <Label htmlFor="name">Your name</Label>
-          <Input autoFocus id="name" required maxLength={40} autoComplete="given-name" value={name} onChange={e => setName(e.target.value)} />
-          {error && <p role="alert" className="text-sm">{error}</p>}
-          <Button disabled={loading || !name.trim()} type="submit">{loading ? <><Spinner /> Loading building…</> : <>Enter walkthrough <ArrowRight /></>}</Button>
-        </form>
-      </>}
-    </Card>
-  </main>
+
+  if (walk) return <GuestWalk line={walk.line} relay={walk.relay} voiceWorker={meetingVoiceWorker} onOut={out} />
+  return (
+    <main className="grid min-h-dvh place-items-center overflow-auto px-5">
+      <Card className="w-full max-w-sm gap-5 p-7 shadow-sm">
+        <div className="flex items-center gap-2 text-sm font-semibold"><img src="/assets/bim-ui/mutiny-icon.svg" alt="" className="size-7" /> MutinyBIM</div>
+        {over ? <CardTitle role="status">{over}</CardTitle> : <>
+          <div className="space-y-2">
+            <CardTitle className="text-2xl">Walk in and play</CardTitle>
+            <CardDescription>Walk through the building with the others, use what&apos;s in it, and talk. No account needed. Everyone in the building sees the name you type.</CardDescription>
+          </div>
+          <form className="flex flex-col gap-3" onSubmit={(e) => void join(e)}>
+            <Label htmlFor="name">Your name</Label>
+            <Input autoFocus id="name" required maxLength={40} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
+            {page.direct && <p className="text-sm text-(--mutiny-muted)" data-testid="guest-direct">Voice connects people directly, so they can see each other&apos;s internet address.</p>}
+            {error && <p role="alert" className="text-sm">{error}</p>}
+            <Button disabled={joining || !name.trim()} type="submit">{joining ? <><Spinner /> Joining…</> : <>Join <ArrowRight /></>}</Button>
+          </form>
+        </>}
+      </Card>
+    </main>
+  )
+}
+
+/** Menus and tips mount inside the Mutiny root so they wear its palette. */
+function Overlays({ children }: { readonly children: ReactNode }) {
+  return <PortalContainerProvider container={useMutinyPortalContainer()}>{children}</PortalContainerProvider>
 }
 
 const mount = document.getElementById('app')
 if (mount) createRoot(mount).render(
-  <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" initialColorScheme="system" applyToDocument
-    className="flex h-dvh flex-col overflow-hidden bg-(--mutiny-surface) text-(--mutiny-text)">
-    <GuestWalk />
-  </MutinyThemeProvider>,
+  <StrictMode>
+    <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" hostVars={mutinyToShadcnVars} initialColorScheme="system" applyToDocument
+      className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface) text-(--mutiny-text)">
+      <TooltipProvider><Overlays><GuestPage /></Overlays></TooltipProvider>
+      <Toaster />
+    </MutinyThemeProvider>
+  </StrictMode>,
 )

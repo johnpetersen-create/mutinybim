@@ -123,7 +123,7 @@ export const routingCommandSchemas = [
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() })).optional(),
-    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe and every run that isn't pipe. */
+    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe, a pumped run and every run that isn't pipe. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A system graded only when given a slope needs `slopeInPerFt` with it. */
     flow: z.enum(["with_points", "against_points"]).optional(),
@@ -325,7 +325,8 @@ class RouteBuilder {
               refuse("unsupported_geometry", `A branch off the ${sizeLabel(host.size)} riser must leave square to one of its flat faces`, [host.id]);
             }
           }
-          const s = Math.round((this.cmd.elevationMm - host.start.z) * Math.sign(axis.z) * 1000) / 1000;
+          // A route may rise or drop before reaching the stack. Only its starting end uses the initial height.
+          const s = Math.round((heightAt(this.cmd, which) - host.start.z) * Math.sign(axis.z) * 1000) / 1000;
           const at = hostedPoints(host, s, 1, dir, undefined, 0, wAxis);
           return { kind: "run_branch", ref: null, position: at.branch, outward: at.outward, size: null, label: name, branch: { host, s, side: 1, dir }, ...(host.partition ? { zone: host.partition.zone } : {}) };
         }
@@ -728,8 +729,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const rule = pipe ? gradeRule(system.systemKind) : "as_drawn";
   const onRequest = rule === "when_given";
   const asked = cmd.slopeInPerFt !== undefined || cmd.flow !== undefined;
-  // Pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope. (A pack's kind the kernel doesn't size is left to its pack.)
-  if (asked && !pumped && rule === "as_drawn") {
+  // A pumped run, pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope.
+  if (asked && pumped && rule !== "as_drawn") {
+    refuse("invalid_value", `${system.name} is pumped here, so it runs as drawn: slope and flow grade pipe that drains by gravity. Leave them out, or route it as not pumped`);
+  }
+  if (asked && rule === "as_drawn") {
     refuse("invalid_value", `${system.name} is ${pipe ? "pressure pipe" : domainWord(cmd.domain)}, which runs as drawn: slope and flow grade gravity pipe. Leave them out, or give each point the height you want`);
   }
   if (onRequest && cmd.flow !== undefined && cmd.slopeInPerFt === undefined) {
@@ -745,7 +749,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const slope = cmd.slopeInPerFt ?? need;
     if (!slopeMeets(slope, need)) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";
-    const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir ? "slide" : "rigid");
+    // An explicit height on the stack itself fixes the tee. A height upstream still lets the tee follow the fall.
+    const fixedTee = end?.branch?.dir && cmd.points.at(-1)?.elevationMm !== undefined;
+    const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir && !(a === end && fixedTee) ? "slide" : "rigid");
     const down = flowWithPoints ? end : start;
     const up = flowWithPoints ? start : end;
     const downEnd: "first" | "last" = flowWithPoints ? "last" : "first";
@@ -754,8 +760,12 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     // A terminal plumb drop or rise drawn to a named height must still
     // end there after grading. Its vertical leg absorbs the change in fall
     // just as it would at a fixed connector. A free plan leg stays free.
-    const fixedStub = fixed === "first" && !end && cmd.points.at(-1)?.elevationMm !== undefined &&
-      isVertical(sub3(nodes[nodes.length - 1]!, nodes[nodes.length - 2]!));
+    const endsPlumb = (): boolean => {
+      const tip = nodes.at(-1), beforeTip = nodes.at(-2);
+      if (!tip || !beforeTip) throw new Error("A graded run needs at least two points.");
+      return isVertical(sub3(tip, beforeTip));
+    };
+    const fixedStub = fixed === "first" && !end && cmd.points.at(-1)?.elevationMm !== undefined && endsPlumb();
     const other = fixedStub ? "rigid" : fixed === downEnd ? kindOf(up) : kindOf(down);
     const pitched = pitchNodes(nodes, { flowWithPoints, inPerFt: slope, fixed, other, tol: model.settings.connectorToleranceMm, minStraightMm: minStraight, units: unitSystemOf(model) });
     if ("refusal" in pitched) refuse("unsupported_geometry", pitched.refusal);
@@ -867,7 +877,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         const narrowed = cmd.domain === "duct" ? narrowedBranch(cmd.size, wide, fitFace, rules.branchMayEqualTrunk) : null;
         if (!narrowed || !fits(narrowed)) {
           const reason = branchFitMessage(cmd.size, wide, fitFace, rules.branchMayEqualTrunk, "the", branch.t);
-          refuse("profile_incompatible", `${reason ? reason[0]!.toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; make the branch smaller`, [host.id]);
+          refuse("profile_incompatible", `${reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; make the branch smaller`, [host.id]);
         }
         tapSize = narrowed;
         const choice = chooseFitting(fitSystem, rules.branch, cmd.domain, [narrowed], undefined, wide);
@@ -1403,7 +1413,10 @@ function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], s
       for (const x of a.options) for (const y of b.options) swaps.push([x, y]);
     }
     const fits = (swap: readonly Option[]) => straightPiece({ ...elements, ...Object.fromEntries(swap.map((o) => [o.fittingId, o.made])) }, seg).lengthMm >= -0.5;
-    const named = (swap: readonly Option[]): readonly ShorterTurn[] => (swap.length === 2 && swap[0]!.slot === swap[1]!.slot ? [swap[0]!] : swap);
+    const named = (swap: readonly Option[]): readonly ShorterTurn[] => {
+      const [first, second] = swap;
+      return swap.length === 2 && first && first.slot === second?.slot ? [first] : swap;
+    };
     const search = (allowed: (o: Option) => boolean): readonly ShorterTurn[] | null => {
       let best: Option[] | null = null;
       // Fewest slots to name, then the gentlest: the longest take-outs that still fit keep the most of the original sweep. Ties keep library order.

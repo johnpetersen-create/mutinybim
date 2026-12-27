@@ -1,4 +1,5 @@
 import type { MeetingSignal } from "@permitzip/bim-sync/meetings";
+import { voiceStage, type VoicePlace, type VoiceStage } from "./voice-stage";
 import type { VoiceLock } from "./voice-lock";
 
 /** Someone else in the meeting. */
@@ -7,6 +8,8 @@ export interface MeshPerson {
   readonly name: string;
   /** The id the server gave their voice (`VoiceLock`). A new one means they came back, so the connection starts over. */
   readonly voice?: string;
+  /** Only through the relay, so neither browser learns the other's address. Nothing connects where there is no relay. */
+  readonly relayOnly?: boolean;
 }
 
 /** A direct message between two browsers. Everything in it came from the other person's page. */
@@ -41,11 +44,15 @@ interface Link extends MeshPerson {
   audio: RTCRtpTransceiver | null;
   video: RTCRtpTransceiver | null;
   readonly sound: HTMLAudioElement;
+  /** Their voice, once it is known to come through our own encryption. Only this may be placed. */
+  opened: MediaStream | null;
+  /** Set while they are heard from where they stand instead of from `sound`. */
+  placed: ReturnType<VoiceStage["add"]> | null;
   readonly candidates: RTCIceCandidateInit[];
   channel: RTCDataChannel | null;
   stream: MediaStream | null;
   publish(description: RTCSessionDescriptionInit): void;
-  watchdog?: ReturnType<typeof setTimeout>;
+  watchdog?: ReturnType<typeof setInterval>;
   published?: boolean;
   failed?: boolean;
   waiting?: boolean;
@@ -54,6 +61,13 @@ interface Link extends MeshPerson {
   /** The slot our own encryption is on. */
   locked?: RTCRtpTransceiver;
 }
+
+/** How long the other page has to answer. */
+const FIRST_TRY_SECONDS = 15;
+const SECOND_TRY_SECONDS = 45;
+
+/** How often people are placed again. Steps between are eased, so nobody hears them. */
+const PLACE_EVERY_MS = 100;
 
 const NO_VOICE = "This browser can't make a secure voice connection. Update it, or use your call for audio.";
 
@@ -81,6 +95,9 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
   const silenced = new Set<string>();
   let mic: MediaStreamTrack | null = null;
   let display: MediaStreamTrack | null = null;
+  let placeOf: ((id: string) => VoicePlace) | null = null;
+  let stage: VoiceStage | null = null;
+  let placing: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   let warned = false;
   // A function, so code after an await reads what is true by then.
@@ -90,12 +107,21 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     !link.failed && !link.waiting && (lock ? link.pc.connectionState === "connected"
       : link.pc.connectionState !== "disconnected" && link.channel?.readyState === "open");
 
+  /**
+   * Seconds are counted one by one, so a page too busy to answer loses no time by it: it wakes to one second gone.
+   * The second attempt waits longer before anyone is told, because the other page may be opening a large building.
+   * A connection the network refuses fails at once either way.
+   */
   function watch(link: Link) {
-    clearTimeout(link.watchdog);
-    link.watchdog = setTimeout(() => {
+    clearInterval(link.watchdog);
+    let left = link.retried ? SECOND_TRY_SECONDS : FIRST_TRY_SECONDS;
+    link.watchdog = setInterval(() => {
+      left -= 1;
+      if (left > 0) return;
+      clearInterval(link.watchdog);
       link.waiting = false;
       fail(link);
-    }, 15_000);
+    }, 1000);
   }
 
   // The lower ID always starts the next attempt. A simultaneous retry request
@@ -118,14 +144,14 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
   function fail(link: Link) {
     if (!current(link) || link.waiting || link.failed) return;
     if (!link.retried) return retry(link);
-    clearTimeout(link.watchdog);
+    clearInterval(link.watchdog);
     link.failed = true;
     callbacks.warn("Voice could not connect to " + link.name + ". Retry or use your call for audio.");
     callbacks.state();
   }
 
   function reached(link: Link) {
-    clearTimeout(link.watchdog);
+    clearInterval(link.watchdog);
     link.failed = false;
     link.waiting = false;
     callbacks.state();
@@ -163,9 +189,9 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     link.publish(description);
   }
 
-  function add({ id, name, voice }: MeshPerson, generation = 0): Link | undefined {
+  function add({ id, name, voice, relayOnly }: MeshPerson, generation = 0): Link | undefined {
     if (!certificate || (lock && !voice)) return;
-    const pc = new RTCPeerConnection({ iceServers, certificates: [certificate] });
+    const pc = new RTCPeerConnection({ iceServers, certificates: [certificate], ...(relayOnly ? { iceTransportPolicy: "relay" as const } : {}) });
     const audio = self < id ? pc.addTransceiver("audio", { direction: "sendrecv" }) : null;
     const video = !lock && self < id ? pc.addTransceiver("video", { direction: "sendrecv" }) : null;
     const sound = document.createElement("audio");
@@ -184,10 +210,13 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       audio,
       video,
       sound,
+      opened: null,
+      placed: null,
       id,
       candidates: [],
       name,
       ...(voice ? { voice } : {}),
+      ...(relayOnly ? { relayOnly } : {}),
       channel: null,
       stream: null,
       publish({ type, sdp }) {
@@ -223,11 +252,14 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       const stream = new MediaStream([track]);
       if (track.kind === "audio") {
         sound.srcObject = stream;
-        const play = () => {
+        // Read from the slot itself, not from having asked for it.
+        link.opened = lock && transceiver.receiver.transform ? stream : null;
+        play(link);
+        const start = () => {
           if (current(link)) sound.play().catch(() => { if (current(link)) callbacks.blocked(); });
         };
-        track.onunmute = play;
-        play();
+        track.onunmute = start;
+        start();
       } else {
         link.stream = stream;
         const show = () => { if (current(link) && link.presenting) callbacks.screen?.(id, stream, name); };
@@ -267,12 +299,40 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     const link = peers.get(id);
     if (!link) return;
     peers.delete(id);
-    clearTimeout(link.watchdog);
+    clearInterval(link.watchdog);
     link.pc.close();
+    link.placed?.close();
     link.sound.srcObject = null;
     link.sound.remove();
     callbacks.screen?.(id, null);
   }
+
+  /**
+   * Play someone from where they stand, or plainly from their audio element.
+   * The element keeps the stream either way, because Chromium has fed Web Audio
+   * only silence from a connection no element had. It is muted only while the
+   * stage really plays, so a browser that holds sound back never leaves anyone
+   * silent.
+   */
+  function play(link: Link) {
+    const silent = silenced.has(link.id);
+    if (placeOf && link.opened && stage?.playing() && !silent) {
+      const place = placeOf(link.id);
+      if (link.placed) return link.placed.move(place);
+      try {
+        link.placed = stage.add(link.opened, place);
+      } catch (err) {
+        link.opened = null;
+        console.warn("[meeting] a voice can't be placed here, so it plays at full volume:", err instanceof Error ? err.message : err);
+      }
+    } else {
+      link.placed?.close();
+      link.placed = null;
+    }
+    link.sound.muted = silent || link.placed !== null;
+  }
+
+  const playAll = () => { for (const link of peers.values()) play(link); };
 
   /** Returns who a chat reached directly, so the caller can pass it to the others some other way. */
   function send(data: DirectMessage): Set<string> | null {
@@ -324,7 +384,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       const now = Date.now();
       for (const [id, record] of absent) if (record.until <= now) absent.delete(id);
       for (const [id, link] of peers) {
-        if (people.some((p) => p.id === id && p.voice === link.voice)) continue;
+        if (people.some((p) => p.id === id && p.voice === link.voice && Boolean(p.relayOnly) === Boolean(link.relayOnly))) continue;
         absent.set(id, { generation: link.generation, ...(link.voice ? { voice: link.voice } : {}), until: now + 45_000 });
         drop(id);
       }
@@ -435,7 +495,25 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       if (on) silenced.add(id);
       else silenced.delete(id);
       const link = peers.get(id);
-      if (link) link.sound.muted = on;
+      if (link) play(link);
+    },
+    /**
+     * Hear each voice from where `of` says that person is, or everyone plainly with null, as at the start.
+     * Only with a `VoiceLock`: sound without the meeting's own encryption never gets here.
+     */
+    placeVoices(of: ((id: string) => VoicePlace) | null) {
+      if (closed || !lock) return;
+      clearInterval(placing);
+      placeOf = of;
+      if (of) {
+        stage ??= voiceStage(playAll);
+        if (stage) placing = setInterval(playAll, PLACE_EVERY_MS);
+      }
+      playAll();
+      if (!of) {
+        stage?.close();
+        stage = null;
+      }
     },
     /** Relay access is short-lived. Connections made from now on use this one. */
     setIceServers(next: RTCIceServer[]) {
@@ -458,6 +536,8 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       closed = true;
       absent.clear();
       for (const id of [...peers.keys()]) drop(id);
+      clearInterval(placing);
+      stage?.close();
       mic?.stop();
       display?.stop();
       lock?.close();

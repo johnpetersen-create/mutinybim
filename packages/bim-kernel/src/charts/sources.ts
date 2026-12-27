@@ -105,7 +105,7 @@ function typedColumn(id: string, label: string, unit: UnitCode | undefined, cell
     id,
     label,
     values: { type: "quantity", kind, values: Float64Array.from(cells, (c) => (typeof c === "number" ? (unit ? toSI(c, unit) : c) : Number.NaN)) },
-    ...(unit ? { unit } : {}),
+    ...(unit ? { unit, kindFromUnit: true } : {}),
   };
 }
 

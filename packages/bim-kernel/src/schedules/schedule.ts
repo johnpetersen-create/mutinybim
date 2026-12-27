@@ -391,8 +391,7 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
   // Fast-path ordinary non-link cells without allocating per-cell options or wrapper objects.
   const formattedRows = new Array<readonly string[]>(evaluated.rows.length);
   let sparseHrefs: ((string | undefined)[] | undefined)[] | null = null;
-  for (let r = 0; r < evaluated.rows.length; r++) {
-    const cells = evaluated.rows[r]!;
+  for (const [r, cells] of evaluated.rows.entries()) {
     const style = evaluated.rowStyles?.[r];
     if (style === "group") {
       formattedRows[r] = [cells.join("")];
@@ -400,8 +399,9 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     }
     let rowTexts: string[] | null = null;
     let rowHrefs: (string | undefined)[] | null = null;
-    for (let j = 0; j < cells.length; j++) {
-      const cell = cells[j]!;
+    let column = 0;
+    for (const cell of cells) {
+      const j = column++;
       if (!cutSheetCols[j] && !cell.includes(":") && !cell.includes("|") && !cell.includes("](")) {
         continue;
       }
@@ -453,12 +453,12 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
   const headingHeight = rowHeight + (lineCount - 1) * textSize * 1.4;
   const lead = textSize * 1.38;
   const cellLines = new Array<string[][]>(formattedRows.length);
-  const cellHrefs: (string | undefined)[][] = sparseHrefs
-    ? formattedRows.map((_, r) => sparseHrefs![r] ?? [])
+  const linkedRows = sparseHrefs;
+  const cellHrefs: (string | undefined)[][] = linkedRows
+    ? formattedRows.map((_, r) => linkedRows[r] ?? [])
     : [];
   const rowHeights = new Array<number>(formattedRows.length);
-  for (let r = 0; r < formattedRows.length; r++) {
-    const formatted = formattedRows[r]!;
+  for (const [r, formatted] of formattedRows.entries()) {
     const style = evaluated.rowStyles?.[r];
     if (style === "group") {
       const wrapped = wrapCellText(formatted[0] ?? "", width, textSize, true, MAX_CELL_LINES, padMm);
@@ -469,8 +469,10 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     const bold = style === "footer" || style === "total";
     const rowWrapped = new Array<string[]>(formatted.length);
     let maxL = 1;
-    for (let j = 0; j < formatted.length; j++) {
-      const lines = wrapCellText(formatted[j]!, widths[j] ?? MIN_COL_MM, textSize, bold, MAX_CELL_LINES, padMm);
+    let cellIndex = 0;
+    for (const text of formatted) {
+      const j = cellIndex++;
+      const lines = wrapCellText(text, widths[j] ?? MIN_COL_MM, textSize, bold, MAX_CELL_LINES, padMm);
       rowWrapped[j] = lines;
       if (lines.length > maxL) maxL = lines.length;
     }

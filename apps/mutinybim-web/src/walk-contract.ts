@@ -1,20 +1,29 @@
 import { z } from "zod";
 
-// These are the only guest fields relayed to other walkers. No actions, element references or arbitrary extras.
-const coordinate = z.number().min(-1e6).max(1e6);
-export const walkPose = z.strictObject({
-  x: coordinate, y: coordinate, z: coordinate,
-  yaw: z.number().min(-Math.PI).max(Math.PI), pitch: z.number().min(-Math.PI).max(Math.PI),
-  eyeHeight: z.number().min(0).max(5),
-});
+/** The link's key and a guest's session: 256 random bits each. */
 export const walkKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const guestName = z.string().trim().min(1).max(40).regex(/^[^\p{Cc}\p{Cf}]+$/u);
-export const attendance = z.looseObject({
-  peers: z.array(z.looseObject({ id: z.string(), name: guestName, pose: walkPose })),
-  remainingMs: z.number().positive(),
-});
+
+/** Named first in a guest's `Sec-WebSocket-Protocol`, with their session after it. The server answers with this alone, so the session is never sent back. */
+export const GUEST_LINE = "mutinybim-guest";
+/** The line closed for good: the link ended, or this guest was taken out. */
+export const GUEST_CLOSED = 4410;
+
+/** What a guest's page asks for one mesh file with. */
+export const shapeAsked = z.strictObject({ session: walkKey, digest: z.string().max(200) });
+
+export const joined = z.looseObject({ session: walkKey, expires: z.number() });
 export const linkStatus = z.looseObject({
-  active: z.looseObject({ expires: z.number(), revision: z.number(), key: walkKey.optional() }).nullable(),
+  active: z.looseObject({
+    expires: z.number(),
+    /** False: it lets nobody else in. Whoever is in stays. */
+    open: z.boolean(),
+    guests: z.number(),
+    leftOut: z.looseObject({ kinds: z.record(z.string(), z.number()), fileParts: z.number(), pictures: z.number(), sounds: z.number(), lamps: z.number() }),
+    linkedModels: z.number().optional(),
+    /** No relay here: people who talk can see each other's internet address. */
+    direct: z.boolean().optional(),
+    key: walkKey.optional(),
+  }).nullable(),
 });
-const point = z.tuple([coordinate, coordinate, coordinate]);
-export const walkStart = z.looseObject({ eye: point, target: point, fov: z.number().min(5).max(120) }).nullable();
+export type LinkStatus = NonNullable<z.infer<typeof linkStatus>["active"]>;

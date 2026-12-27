@@ -5,7 +5,7 @@
  */
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { z } from "zod";
-import { MAX_WALK_STATES, presenceSchema, PROTOCOL_FEATURES, PROTOCOL_VERSION, SERVER_FEATURES, SyncClient, walkUseMessage, type ClientMessage, type Presence, type WalkInteraction } from "../src";
+import { MAX_WALK_STATES, presenceSchema, PROTOCOL_FEATURES, PROTOCOL_VERSION, SERVER_FEATURES, SyncClient, walkUseMessage, type ClientMessage, type Presence, type WalkInteraction, type WalkRoundMessage } from "../src";
 import { avery } from "./support/b8-branch-host";
 
 /** The form as version 1.25 read it, copied so a change here can't move it. */
@@ -72,7 +72,7 @@ it("says where a use left the things it reaches, within what one message holds, 
   expect(sentTo(SERVER_FEATURES.filter((f) => f !== PROTOCOL_FEATURES.walkUses), { action })).toEqual({ kind: "idle", walk: { ...pose, action: { kind: "part", ...press } } });
 });
 
-function sentTo(features: readonly string[], walk: { action?: WalkInteraction; states?: typeof states }): Presence["activity"] {
+function sentTo(features: readonly string[], walk: { action?: WalkInteraction; states?: typeof states; round?: WalkRoundMessage }): Presence["activity"] {
   const sent: ClientMessage[] = [];
   const client = new SyncClient({ send: data => void sent.push(JSON.parse(data)), close: () => {} }, avery, {}, 60_000, { modelId: "m", meter: null });
   client.opened();
@@ -90,5 +90,9 @@ it("sends an older hub nothing it would refuse, so the walker is never lost over
   const old = SERVER_FEATURES.filter(f => f !== PROTOCOL_FEATURES.walkUses);
   expect(sentTo(SERVER_FEATURES, { action: breaker, states })).toEqual({ kind: "idle", walk: { ...pose, action: breaker, states } });
   expect(sentTo(old, { action: breaker, states })).toEqual({ kind: "idle", walk: pose });
+  const round = { id: "view", said: "may I come in" };
+  expect(sentTo(SERVER_FEATURES, { round })).toEqual({ kind: "idle", walk: { ...pose, round } });
+  expect(sentTo(SERVER_FEATURES.filter(f => f !== PROTOCOL_FEATURES.walkRound), { action: breaker, round })).toEqual({ kind: "idle", walk: { ...pose, action: breaker } });
+  expect(sentTo([], { round })).toEqual({ kind: "idle", walk: pose });
   expect(sentTo(old, { action: door, states })).toEqual({ kind: "idle", walk: { ...pose, action: door } });
 });

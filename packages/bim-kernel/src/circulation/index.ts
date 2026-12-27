@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+export { bodyFootprintInBand, type BodyFootprint, type FootprintPiece } from "./body-footprint";
 export { convexHull2D, doorwayObstructions, openingOutline, planObstaclesInBand, type HeightBand, type PlanObstacle, type PlanObstacleRead, type PlanOpening } from "./plan-obstacles";
 export {
   findPathsOfTravel, openingThroat, pointOutlineDistance, segmentOutlineDistance, standingPoint,
   type PathOfTravel, type PathOfTravelInput, type PathOfTravelNarrowest, type PathOfTravelPoint, type PathOfTravelThroat, type PathsOfTravel,
 } from "./path-of-travel";
+export { largestClearCircle, turningSpace, type ClearCircle, type TurningSpace, type TurningSpaceLimit, type TurningSpaceQuery } from "./turning-space";

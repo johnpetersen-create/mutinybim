@@ -24,6 +24,7 @@ import { ModelFileBytes, writeParts } from "./model-file-bytes";
 import { adoptStarterTemplate } from "./starter-template";
 import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState } from "@permitzip/bim-kernel";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
+import type { ProposalCheckRunner } from "@permitzip/bim-lint";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
@@ -59,6 +60,9 @@ export const DEFAULT_STARTER: StarterKind = "blank";
 export function isStarterKind(value: string): value is StarterKind {
   return Object.hasOwn(STARTERS, value);
 }
+
+/** A "Start from" choice naming one of the person's own templates: this, then its model id. */
+export const TEMPLATE_START = "template:";
 
 export function starterModel(modelId: string, kind: StarterKind): ModelState {
   if (!isStarterKind(kind)) throw new Error("[mutinybim-web] that model starter is not registered");
@@ -318,6 +322,8 @@ export class ModelStore {
     private readonly db?: Db,
     /** False turns voice off in every project's meetings. */
     private readonly meetingVoice = true,
+    /** Who runs the checks of a branch. Absent: this process. */
+    private readonly runChecks?: ProposalCheckRunner,
   ) {}
 
   private file(modelId: string): string {
@@ -430,7 +436,7 @@ export class ModelStore {
       });
       opened.saving = writing.then(() => {}, () => {});
       return writing;
-    }, records => { opened.records = records; }) : null;
+    }, records => { opened.records = records; }, this.runChecks) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
     const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
@@ -553,6 +559,12 @@ export class ModelStore {
     const branch = await opened.host.open(requested);
     if (branch) return branch.hub;
     return parseBranchModelId(requested) ? null : opened.host.main.hub;
+  }
+
+  /** The hub people may be on now. Null when this model or branch isn't open here, and nothing is opened for it. */
+  async openHub(modelId: string): Promise<SyncHub | null> {
+    const opened = await this.open.get(parseBranchModelId(modelId)?.baseModelId ?? modelId);
+    return (await opened?.host.ifOpen(modelId))?.hub ?? null;
   }
 
   /** The branch may release only an exact revision present in the hosted saved snapshot. */

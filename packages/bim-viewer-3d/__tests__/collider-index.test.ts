@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { interactionHit } from "../src/collider-index";
 import { ColliderSpatialIndex, GameWalkController, resolveGroundHeight, resolveHorizontalSlide } from "../src/game-walk";
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
@@ -41,12 +42,161 @@ function sequence(seed: number) {
 }
 
 describe("walk colliders", () => {
+  it("refreshes a rider's nearby colliders once after a remote model edit", () => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.1), material);
+    rail.position.set(8, 0.5, 0);
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 1.65, 0);
+    const walk = new GameWalkController();
+    walk.start(camera, null, () => [rail]);
+    try {
+      walk.ride(0);
+      expect(walk.collidersNear(8, 0, 1)).toContain(rail);
+      expect(walk.collidersNear(2, 0, 1)).not.toContain(rail);
+      const builds = walk.colliderBuild();
+      rail.position.x = 2;
+      walk.invalidateColliders();
+      walk.step(1 / 60);
+      expect(walk.collidersNear(2, 0, 1)).toContain(rail);
+      expect(walk.collidersNear(8, 0, 1)).not.toContain(rail);
+      expect(walk.colliderBuild()).toBe(builds + 1);
+    } finally {
+      walk.stop();
+    }
+  });
+
   it("reads as many triangles in a storey of 7,000 merged walls as in one of 60", () => {
     const near = (n: number) => trianglesOf(indexed(storey(n)).index.query(12, 12, 0.7));
     const small = near(5);
     expect(small).toBeGreaterThan(0);
     expect(near(60)).toBe(small);
     expect(small).toBeLessThan(400);
+  });
+
+  it("tests few triangles against a machine of thousands, hits just what the whole of it would, and still does once it moves", () => {
+    const machine = new THREE.Mesh(new THREE.TorusKnotGeometry(1.2, 0.35, 160, 24), material);
+    machine.position.set(1.5, 1.6, 1.5);
+    const { index } = indexed(machine);
+    const near = () => index.forRays(machine.position.x, machine.position.z, 2);
+    const next = sequence(11);
+    const same = () => {
+      const ray = new THREE.Raycaster();
+      for (let i = 0; i < 60; i++) {
+        ray.set(new THREE.Vector3(next() - 0.5, next() - 0.5, next() - 0.5).multiplyScalar(8).add(machine.position), new THREE.Vector3());
+        ray.ray.lookAt(new THREE.Vector3(next() - 0.5, next() - 0.5, next() - 0.5).add(machine.position));
+        const [whole] = ray.intersectObject(machine);
+        const read = near().filter((o) => { const g = o instanceof THREE.Mesh ? o.geometry : null; return g?.boundingBox && ray.ray.intersectsBox(g.boundingBox.clone().applyMatrix4(o.matrixWorld)); });
+        expect(trianglesOf(read)).toBeLessThan(trianglesOf([machine]) / 3);
+        const met = interactionHit(ray.intersectObjects(near(), false)[0]);
+        expect(met?.distance ?? -1).toBeCloseTo(whole?.distance ?? -1, 5);
+        // It is still that machine, and that triangle of it.
+        expect(met?.object === whole?.object).toBe(true);
+        expect(met?.faceIndex).toBe(whole?.faceIndex);
+      }
+    };
+    expect(trianglesOf([machine])).toBe(7680);
+    same();
+    // Someone drives it off: it is tested where it is now.
+    index.clear();
+    index.setMovers([machine]);
+    for (const x of [1.5, 9]) {
+      machine.position.x = x;
+      machine.rotation.y += 0.7;
+      machine.updateMatrixWorld(true);
+      same();
+    }
+    expect(near().every((o) => o.userData === machine.userData)).toBe(true);
+    // Whoever asks what stands here, and not what a ray meets, gets the machine itself.
+    expect(index.query(9, 1.5, 2)).toEqual([machine]);
+  });
+
+  it("tracks a mover's drawn triangles, layers and material after the first ray", () => {
+    const geometry = new THREE.PlaneGeometry(2, 2, 10, 10);
+    const mover = new THREE.Mesh(geometry, material);
+    const index = new ColliderSpatialIndex();
+    index.setMovers([mover]);
+    const ray = new THREE.Raycaster(new THREE.Vector3(0.03, 0.07, 1), new THREE.Vector3(0, 0, -1));
+    const check = (hit: boolean) => {
+      expect(ray.intersectObject(mover, false).length > 0).toBe(hit);
+      expect(ray.intersectObjects(index.forRays(0, 0, 1), false).length > 0).toBe(hit);
+    };
+    check(true);
+    geometry.setDrawRange(0, 0);
+    index.rebuild([]);
+    check(false);
+    geometry.setDrawRange(0, Infinity);
+    check(true);
+    mover.layers.set(1);
+    check(false);
+    mover.layers.set(0);
+    mover.material = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
+    check(false);
+    mover.material = material;
+    mover.userData = { bodyId: "deck" };
+    check(true);
+    expect(index.forRays(0, 0, 1)[0]?.userData).toBe(mover.userData);
+  });
+
+  it("refreshes mover bounds and triangle indices after buffer edits", () => {
+    const geometry = new THREE.PlaneGeometry(2, 2, 10, 10);
+    const mover = new THREE.Mesh(geometry, material);
+    const index = new ColliderSpatialIndex();
+    index.setMovers([mover]);
+    const ray = new THREE.Raycaster(new THREE.Vector3(0.03, 0.07, 1), new THREE.Vector3(0, 0, -1));
+    const hit = () => ray.intersectObjects(index.forRays(ray.ray.origin.x, 0, 1), false)[0]?.distance;
+    expect(hit()).toBeCloseTo(1);
+    geometry.translate(3, 0, 0);
+    ray.ray.origin.x += 3;
+    expect(hit()).toBeCloseTo(1);
+    const indices = geometry.getIndex()!;
+    const original = indices.clone();
+    indices.array.fill(0);
+    indices.needsUpdate = true;
+    expect(hit()).toBeUndefined();
+    geometry.setIndex(original);
+    expect(hit()).toBeCloseTo(1);
+  });
+
+  it.each([true, false])("maps a split hit to the original wall triangle (indexed %s)", (useIndex) => {
+    const walls = storey(5);
+    if (!useIndex) walls.geometry = walls.geometry.toNonIndexed();
+    // Drop the first box to keep face indices relative to the full batch, even with a draw range.
+    walls.geometry.setDrawRange(36, Infinity);
+    const { index } = indexed(walls);
+    const eye = new THREE.Vector3(15.8, 1.65, 16.2);
+    const ray = new THREE.Raycaster(eye, new THREE.Vector3(-1, 0, 0), 0, 1);
+    const expected = ray.intersectObject(walls, false)[0];
+    const raw = ray.intersectObjects(index.query(eye.x, eye.z, 1), false)[0];
+    if (!expected || !raw) throw new Error("missing test wall");
+    const proxy = raw.object;
+    const localFace = raw.faceIndex;
+    expect(proxy === walls).toBe(false);
+    expect(localFace).not.toBe(expected.faceIndex);
+    const pick = interactionHit(raw);
+    expect(pick?.object === walls).toBe(true);
+    expect(pick?.faceIndex).toBe(expected.faceIndex);
+    expect(interactionHit(pick)).toBe(pick);
+    expect(raw.object === proxy).toBe(true);
+    expect(raw.faceIndex).toBe(localFace);
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.copy(eye);
+    const walk = new GameWalkController();
+    walk.start(camera, null, () => [walls]);
+    try {
+      const touch = walk.reachHit(new THREE.Vector3(15.1, 1.65, 16.2));
+      expect(touch?.object === walls).toBe(true);
+      expect(touch?.faceIndex).toBe(expected.faceIndex);
+    } finally { walk.stop(); }
+  });
+
+  it("keeps an ordinary hit intact and maps no missing hit", () => {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(2, 2, .1), material);
+    const { index } = indexed(panel);
+    const ray = new THREE.Raycaster(new THREE.Vector3(0, .5, 1), new THREE.Vector3(0, 0, -1));
+    const raw = ray.intersectObjects(index.query(0, 1, 2), false)[0];
+    expect(raw?.object === panel).toBe(true);
+    expect(interactionHit(raw)).toBe(raw);
+    expect(interactionHit(undefined)).toBeUndefined();
   });
 
   it("hits exactly what the whole model would, at every angle", () => {

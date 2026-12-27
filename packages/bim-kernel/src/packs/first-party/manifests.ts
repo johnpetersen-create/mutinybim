@@ -85,6 +85,12 @@ const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPa
 
 /** The first-party pack that owns a stored name (a command type, a diagram kind, a form kind, a block table kind), or null. */
 export function firstPartyStoredOwner(kind: StoredNameKind, name: string): FirstPartyPackId | null {
+  // New catalog types use the contributing pack's reserved namespace.
+  // Bare records predating namespaces still need the explicit table above.
+  if (kind === "catalog") {
+    const [prefix, type, extra] = name.split(".");
+    if (prefix && type && extra === undefined && isFirstPartyPackId(prefix)) return prefix;
+  }
   return STORED_OWNERS[kind].get(name) ?? null;
 }
 

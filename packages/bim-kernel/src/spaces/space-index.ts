@@ -1,5 +1,6 @@
 import { loadPointPosition } from "../load-points/model";
 import { registerRevisionCarry } from "../revision-carry";
+import { readingKinds } from "../elements/reads";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { SpaceLocator } from "../requirements/locator";
@@ -235,7 +236,8 @@ function rebind(state: SpaceIndexState, elements: Elements): void {
   latest = state;
 }
 
-function indexFor(elements: Elements): SpaceIndexState {
+function indexFor(model: Elements): SpaceIndexState {
+  const elements = readingKinds(model, ["space", "zone", "drawing_underlay", "room"]);
   const hit = byElements.get(elements);
   if (hit && hit.bound === elements) return hit;
   const stepped = previewIndex(elements);

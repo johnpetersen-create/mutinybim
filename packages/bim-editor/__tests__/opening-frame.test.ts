@@ -1,3 +1,4 @@
+import * as kernel from '@permitzip/bim-kernel'
 import { createLocalShellHost } from '../src/host/local-shell'
 import { ModelSession } from '../src/editor/model-session'
 
@@ -87,7 +88,7 @@ const mockViewer = jest.fn()
 jest.mock('@permitzip/bim-viewer-3d', () => ({ ModelViewer3D: function () { return mockViewer() } }))
 
 async function openCanvas(live = true, linked = false) {
-  const viewer = { ...opening().viewer, setPaused: jest.fn() }
+  const viewer = { ...opening().viewer, setPaused: jest.fn(), dispose: jest.fn() }
   mockViewer.mockReturnValue(viewer)
   const session = new ModelSession(
     document.createElement('div'), { id: 'eng', name: 'Engineer', kind: 'human' },
@@ -102,8 +103,7 @@ async function openCanvas(live = true, linked = false) {
   await session.open({ authority, references: linked ? [ref] : [], deferReferences: linked })
   expect(session.viewer).toBe(viewer)
   expect(connect).toHaveBeenCalledTimes(live ? 1 : 0)
-  const receive = () => {
-    const model = { elements: {} }
+  const receive = (model: { modelId?: string; elements: kernel.ModelState['elements'] } = { elements: {} }) => {
     Object.assign(session, { accepted: model, view: model })
     Reflect.get(session, 'redraw').call(session)
   }
@@ -150,4 +150,63 @@ it('keeps the starting pause through a branch switch only until the first snapsh
   receive()
   expect(session.reconnect({ modelId: 'main', url: 'ws://localhost' })).toBeNull()
   expect(viewer.setPaused.mock.calls).toEqual([[true], [false]])
+})
+
+describe('imported shapes across a branch switch', () => {
+  const main = 'mesh-owner'
+  const branch = main + '~b1'
+  const { bytes, info } = kernel.meshFileOf({
+    positions: Float64Array.from([0, 0, 0, 900, 0, 0, 0, 900, 0, 0, 0, 900]),
+    indices: Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]),
+  })
+  const record = kernel.meshFileRecord(info)
+  const answer = { ok: true, arrayBuffer: async () => bytes.slice().buffer }
+
+  async function openMesh(meshFile: () => Promise<typeof answer>) {
+    const { session, receive } = await openCanvas()
+    const load = jest.fn(kernel.loadMeshFiles)
+    Object.assign(session, { kernel: { ...kernel, loadMeshFiles: load }, references: { meshFile } })
+    const show = (modelId: string) => {
+      expect(session.reconnect({ modelId, url: 'ws://localhost' })).toBeNull()
+      receive({ modelId, elements: { [record.id]: record } })
+    }
+    show(main)
+    return { session, show, load }
+  }
+
+  it('keeps the loaded mesh until the sole session closes, including a round trip to a branch', async () => {
+    const fetchMesh = jest.fn(async () => answer)
+    const { session, show, load } = await openMesh(fetchMesh)
+    try {
+      await load.mock.results[0]?.value
+      const mesh = kernel.meshFileBodies.exactMesh(main, info.digest)
+      expect(mesh).not.toBeNull()
+      for (const id of [branch, main]) {
+        show(id)
+        expect(kernel.meshFileBodies.exactMesh(id, info.digest)).toBe(mesh)
+      }
+      expect(fetchMesh).toHaveBeenCalledTimes(1)
+    } finally {
+      session.dispose()
+    }
+    expect(kernel.meshFileBodies.has(main, info.digest)).toBe(false)
+  })
+
+  it('retries an outstanding request on the new branch and ignores the previous answer', async () => {
+    let finish!: (result: typeof answer) => void
+    const pending = new Promise<typeof answer>((resolve) => { finish = resolve })
+    const fetchMesh = jest.fn(async () => answer).mockReturnValueOnce(pending)
+    const { session, show, load } = await openMesh(fetchMesh)
+    try {
+      show(branch)
+      expect(fetchMesh).toHaveBeenCalledTimes(2)
+      await load.mock.results[1]?.value
+      expect(kernel.meshFileBodies.has(branch, info.digest)).toBe(true)
+      finish(answer)
+      expect(await load.mock.results[0]?.value).toMatchObject({ loaded: 0 })
+    } finally {
+      session.dispose()
+    }
+    expect(kernel.meshFileBodies.has(main, info.digest)).toBe(false)
+  })
 })

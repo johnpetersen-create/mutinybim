@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { avatarOf, builtinPartType, type Command, type ParamValue } from "@permitzip/bim-kernel";
 import { AVATAR_PART_TYPE_ID } from "@permitzip/bim-pack-architecture";
+import { ladder } from "./showcase-drivable-parts";
 
 const sheetId = "sheet-g442-avatars";
 const planId = "view-g442-avatars-plan";
 const lineUpId = "view-g442-avatars-3d";
-const groupId = "group-g442-avatars";
+/** Samples, so the building's own schedules leave them out. */
+export const EXCLUDE_AVATARS = { path: "group_id", op: "not_equals", value: "group-g442-avatars" } as const;
+const groupId = EXCLUDE_AVATARS.value;
 const origin = { x: 60_000, y: 360_000 };
 const at = (x: number, y: number) => ({ x: origin.x + x, y: origin.y + y });
 
@@ -25,17 +28,20 @@ export function showcaseAvatarsSheet(): readonly Command[] {
     { id: "robot", typeId: robot, x: 1500, y: 600, mark: "AVATAR-2", values: poseOf(robot, "air", "Thrust"), up: 700 },
     { id: "dragon", typeId: dragon, x: 3900, y: 0, mark: "AVATAR-3", values: poseOf(dragon, "still", "Watch") },
     { id: "dragon-flying", typeId: dragon, x: 5200, y: 3600, mark: "AVATAR-4", values: poseOf(dragon, "air", "Downstroke"), up: 1700 },
+    { id: "climbing", typeId: worker, x: 100, y: 3400, mark: "AVATAR-5", values: poseOf(worker, "climb", "Left hand up"), up: 620, facing: 0 },
   ].map((figure) => ({ ...figure, id: `showcase-avatar-${figure.id}` }));
+  const ladderId = "showcase-avatar-ladder";
   const floorId = "showcase-avatar-floor";
   return [
     { type: "create_group", groupId, name: "G-442 Avatars", description: "Synthetic line-up; show on its own views only.", defaultVisibility: "hide" },
     { type: "create_element", elementId: floorId, levelId: "L1", kind: "slab", placement: { kind: "area", outline: [at(-2500, -3000), at(8500, -3000), at(8500, 6500), at(-2500, 6500)] }, size: { thicknessMm: 150 } },
-    ...figures.map(({ id, typeId, x, y, mark, values, up }): Command => {
+    ...figures.map(({ id, typeId, x, y, mark, values, up, facing = -90 }): Command => {
       const partType = builtinPartType(typeId)?.definition;
       if (!partType) throw new Error(`The library has no ${typeId}`);
-      return { type: "place_part", partId: id, typeId, partType, levelId: "L1", position: at(x, y), rotationDeg: -90, mark, values, ...(up ? { offsetMm: up } : {}) };
+      return { type: "place_part", partId: id, typeId, partType, levelId: "L1", position: at(x, y), rotationDeg: facing, mark, values, ...(up ? { offsetMm: up } : {}) };
     }),
-    { type: "assign_elements_to_group", groupId, ids: [floorId, ...figures.map((figure) => figure.id)] },
+    { type: "place_part", partId: ladderId, typeId: "showcase-avatar-ladder-type", partType: ladder(), levelId: "L1", position: at(540, 3400), mark: "LADDER-3", rotationDeg: 0 },
+    { type: "assign_elements_to_group", groupId, ids: [floorId, ladderId, ...figures.map((figure) => figure.id)] },
     {
       type: "create_3d_view", viewId: lineUpId, name: "Avatars", projection: "perspective", showCropBox: false,
       camera: { eye: { ...at(700, -8200), z: 2300 }, target: { ...at(2700, 1500), z: 1500 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 42, orthoHeightMm: 5000 },
@@ -51,7 +57,7 @@ export function showcaseAvatarsSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g442-avatars", ownerId: sheetId, at: { x: 22, y: 20 }, width: 330, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC LINE-UP", bold: true }] },
-        { runs: [{ text: "Start a walk in 3D and choose one under Avatar; others in the walk see you in it. AVATAR-1 walks, AVATAR-2 flies on its jet pack, AVATAR-3 stands and AVATAR-4 is the same dragon in flight. Each is an ordinary part with bodies and joints, built by the avatars script example. Copy it to make your own person, animal or legend." }] },
+        { runs: [{ text: "Start a walk in 3D and choose one under Avatar; others in the walk see you in it, with your feet on the floor and a soft shade under them. AVATAR-1 walks, AVATAR-2 flies on its jet pack, AVATAR-3 stands, AVATAR-4 is the same dragon in flight and AVATAR-5 climbs. Each is an ordinary part with bodies and joints, built by the avatars script example. Copy it to make your own person, animal or legend." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g442-3d", sheetId, viewId: lineUpId, center: { x: 118, y: 150 }, scale: 64 },

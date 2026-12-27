@@ -80,7 +80,7 @@ it("leaves alone a device whose type says something else, and counts one whose t
 
   const rule = activeLintRules().find((r) => r.id === "no-host")!;
   const skipped = ruleNotChecked(rule, m.head);
-  expect(skipped).toMatchObject({ rule: "no-host", count: 2, message: expect.stringMatching(/^not checked for a ceiling: 2 lights or electrical devices, .*hosting to "ceiling"/) });
+  expect(skipped).toMatchObject({ rule: "no-host", count: 2, message: expect.stringMatching(/^not checked for a ceiling: 2 lights, electrical devices or air terminals, .*hosting to "ceiling"/) });
   expect([...(skipped?.elementIds ?? [])].sort()).toEqual(["horn", "light"]);
   expect(ruleNotChecked(rule, m.head, (el) => el.id === "vav")).toBeNull();
   expect(engineFor(m.head).availability(config()).find((r) => r.rule === "no-host")?.notChecked?.count).toBe(2);

@@ -30,7 +30,8 @@ import { roundWireCorners } from "./wire-corners";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
-import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
+import { isLowVoltageControl, switchGroups } from "../controls/switch-groups";
+import { readControlEmergencyMode, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
   HASH_MARK_STYLES,
@@ -1370,15 +1371,6 @@ function legOf(part: PartInstance): string {
   return readSwitchLeg(part);
 }
 
-function controlProtocolOf(part: PartInstance): string {
-  return readControlProtocol(part);
-}
-
-function isLowVoltageControl(part: PartInstance): boolean {
-  const proto = controlProtocolOf(part);
-  return proto === "0-10v" || proto === "dali" || proto === "low_voltage";
-}
-
 function switchLegLabelPoint(model: ModelState, node: Node, scale: number, symbolScale: number, detail: DetailLevel, offset?: Vec2): Vec2 {
   if (offset) return { x: node.point.x + offset.x, y: node.point.y + offset.y };
   // Compute full visual outline radius around `node.point` and clear subscripts like `$3`, `$4`, `$D` on switches (which sit at +1.55 mm right, -0.7 mm down).
@@ -1415,40 +1407,6 @@ function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return false;
   return type.definition.symbol.some((p) => p.kind === "text" && p.uprightOffset !== undefined);
-}
-
-/** A switch letter can repeat on another circuit. Devices without a feed
- * (such as a ceiling sensor) can join a unique branch, but cannot bridge two.
- * Read actual membership even when solid lines and home runs are both off. */
-function switchGroups(model: ModelState, controllers: PartInstance[], loads: PartInstance[], hasHiddenPeer: (branch: string) => boolean) {
-  const groups = new Map<string, { ctrls: PartInstance[]; loads: PartInstance[] }>();
-  const unassigned = { ctrls: [] as PartInstance[], loads: [] as PartInstance[] };
-  function group(part: PartInstance) {
-    const served = part.served ?? {};
-    const branch = served.power ?? Object.entries(served).find(([port, id]) => {
-      const link = model.elements[id];
-      return port !== "unswitched" && link?.kind === "service_link" && link.role === "branch";
-    })?.[1];
-    if (!branch) return unassigned;
-    let g = groups.get(branch);
-    if (!g) {
-      g = { ctrls: [], loads: [] };
-      groups.set(branch, g);
-    }
-    return g;
-  }
-  for (const part of controllers) group(part).ctrls.push(part);
-  for (const part of loads) group(part).loads.push(part);
-  // A separately powered sensor can signal one lighting branch. Only infer
-  // this when there is a controls-only feed and a loads-only feed. Cropping
-  // two independent groups must never make them look like this case.
-  const separateSignal = groups.size === 2 && controllers.every(isLowVoltageControl)
-    && [...groups.values()].some(g => g.ctrls.length && !g.loads.length)
-    && [...groups.values()].some(g => g.loads.length && !g.ctrls.length)
-    && ![...groups.keys()].some(hasHiddenPeer);
-  if (groups.size <= 1 || separateSignal) return [{ ctrls: controllers, loads, split: false }];
-  return [...groups.entries()].sort(([a], [b]) => a < b ? -1 : 1).map(([, g]) => ({ ...g, split: true }))
-    .concat({ ...unassigned, split: true });
 }
 
 /** Dashed switch legs and low-voltage control loops retain the printed letter
@@ -1500,7 +1458,7 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
     return letters.has(leg);
   };
   const groups = [...controllersByLeg.keys()].sort().flatMap(leg =>
-    switchGroups(model, controllersByLeg.get(leg) ?? [], loadsByLeg.get(leg) ?? [], branch => hiddenOn(branch, leg))
+    switchGroups(model.elements, controllersByLeg.get(leg) ?? [], loadsByLeg.get(leg) ?? [], branch => hiddenOn(branch, leg))
       .map(g => ({ ...g, leg })));
   for (const { leg, ctrls, loads, split } of groups) {
     if (!ctrls.length || !loads.length) continue;

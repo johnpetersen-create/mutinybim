@@ -1,8 +1,8 @@
 import { readFootingOutline } from "./footing-outline";
-import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-kernel";
+import { beamSizeComponents, elementsOfKind, kindsWrittenSince, memberSectionOutline, paramValue } from "@permitzip/bim-kernel";
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "@permitzip/bim-kernel/types";
-import { fromCanonical, qty, STANDARD_GRAVITY, type Quantity } from "@permitzip/bim-units";
+import { fromCanonical, qty, STANDARD_GRAVITY, to, type Quantity } from "@permitzip/bim-units";
 import { memberSectionNamed, sectionById, steelSectionNamed, type MemberSection, type SteelSection } from "./sections";
 import { withFlangeWidth } from "./sections-precast";
 import { SECTION_DEFINITION_KEY } from "./sections-stated";
@@ -79,6 +79,8 @@ export interface FrameBeam {
   readonly invalidElasticModulus: boolean;
   /** True when the beam or its type states a deflection limit, so its deflection was asked for. Absent E alone is not a request. */
   readonly deflectionRequested: boolean;
+  /** Its section's or own stated depth, mm; null when it states none. */
+  readonly depthMm: number | null;
   /** Explicit receiving member id, stored on the beam instance; absent means no named girder support. */
   readonly startSupportId: string | null;
   readonly endSupportId: string | null;
@@ -200,6 +202,15 @@ export function sectionNameOf(elements: Elements, el: BimElement): string | null
 export function steelSectionOf(elements: Elements, el: BimElement): SteelSection | null {
   const name = sectionNameOf(elements, el);
   return name ? steelSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
+}
+
+/** A beam's depth, mm, by its section or its own stated size; null when it states none. */
+export function beamDepthMm(elements: Elements, el: Extract<BimElement, { kind: "beam" }>): number | null {
+  if (memberSectionOutline(el)) return el.depthMm ?? null;
+  const section = memberSectionOf(elements, el);
+  if (section) return to(section.depth, "mm");
+  // An unresolved steel section draws no body, so a size left from an earlier section is not its depth.
+  return el.classId === "struct.beam_steel" ? null : (beamSizeComponents(elements, el).depthMm ?? null);
 }
 
 /** The steel or precast section a member is, before any flange width of its own. */
@@ -345,6 +356,7 @@ function read(elements: Elements): Frame {
       startZMm: at.z0 + p.startOffsetMm,
       endZMm: at.z0 + p.endOffsetMm,
       sectionName,
+      depthMm: beamDepthMm(elements, b),
       section: sectionAt(memberSectionOf(elements, b), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
       elasticModulus,
       invalidElasticModulus,

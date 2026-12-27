@@ -4,6 +4,7 @@ import {
   PartModelError,
   executeCommand,
   type BranchBase,
+  parseBranchModelId,
   partConnectorServiceProblems,
   partTypeImportReport,
   partTypeIssues,
@@ -127,7 +128,13 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
     const problems: string[] = [];
     const action = output.branchAction;
     if (action.action === "create" && action.fromRevision !== undefined && action.fromRevision > Number(model.revision)) {
-      problems.push(`fromRevision (${action.fromRevision}) is newer than the model's current revision (${Number(model.revision)}).`);
+      // A raw model only identifies its own line. The host resolves names and checks other histories.
+      const current = parseBranchModelId(model.modelId);
+      if (action.from === undefined || (current
+        ? action.from === current.branchId || action.from === model.modelId
+        : action.from.toLowerCase() === "main")) {
+        problems.push(`fromRevision (${action.fromRevision}) is newer than the model's current revision (${Number(model.revision)}).`);
+      }
     }
     return { kind: "branch_action", ok: problems.length === 0, action, problems };
   }

@@ -9,7 +9,7 @@
  * `building.surfacesAt` reads. The sheet's note says what the check reports;
  * this holds the note to the model.
  */
-import { asElementId, buildViewScene, surfacesAt, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, buildViewScene, hostState, sheetProof, surfacesAt, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -44,6 +44,15 @@ describe("Showcase M-212: rooftop equipment and the modeled footprint", () => {
     ]);
   });
 
+  it("the condenser on a curb stands on the roof it names, at the roof's top plus the curb", () => {
+    expect(on(ROOFTOP_FOOTPRINT_IDS.onCurb)).toEqual([]);
+    const unit = m.elements[ROOFTOP_FOOTPRINT_IDS.onCurb];
+    if (unit?.kind !== "part") throw new Error("no M212-3");
+    expect(unit).toMatchObject({ host: { kind: "slab", elementId: ROOFTOP_FOOTPRINT_IDS.roof }, curbMm: expect.closeTo(14 * 25.4, 3) });
+    expect(unit.offsetMm).toBeCloseTo(24 * 25.4, 0);
+    expect(hostState(m, unit).label).toBe(`Stands on roof ${ROOFTOP_FOOTPRINT_IDS.roof} on Roof on a 1'-2" curb`);
+  });
+
   it("the Showcase's own rooftop equipment is inside the footprint", () => {
     for (const id of ["rtu-1", "gv-1", "vtr-1", "rd-1"]) expect(on(id).filter((f) => f.rule === "outside-building")).toEqual([]);
   });
@@ -57,17 +66,21 @@ describe("Showcase M-212: rooftop equipment and the modeled footprint", () => {
     expect(said("a WARNING that it has no floor, roof or curb under it")).toBe(true);
   });
 
-  it("puts the Roof plan with both units tagged on sheet M-212, and the demo adds no model problems", () => {
+  it("puts the Roof plan with the units tagged on sheet M-212, and the demo adds no model problems", () => {
     expect(m.elements[ROOFTOP_FOOTPRINT_SHEET]).toMatchObject({ kind: "sheet", number: "M-212" });
     const viewports = Object.values(m.elements).filter((e) => e.kind === "viewport" && (e as { sheetId?: string }).sheetId === ROOFTOP_FOOTPRINT_SHEET);
     expect(viewports.map((v) => (v as { viewId?: string }).viewId)).toEqual([ROOFTOP_FOOTPRINT_VIEW]);
     const { scene } = buildViewScene(m, ROOFTOP_FOOTPRINT_VIEW);
     const texts = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
-    for (const mark of ["M212-1", "M212-2"]) expect(texts.some((t) => t.includes(mark))).toBe(true);
+    for (const mark of ["M212-1", "M212-2", "M212-3"]) expect(texts.some((t) => t.includes(mark))).toBe(true);
     expect(validateModel(m).filter((i) => i.elementIds?.some((id) => rooftopIds.has(id)))).toEqual([]);
   });
 
-  it("groups exactly the four rooftop elements, independently of their ID prefixes", () => {
+  it("prints M-212 with nothing overlapping or cut off", () => {
+    expect(sheetProof(m, ROOFTOP_FOOTPRINT_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ collision: 0, note_overhang: 0, viewport_overlap: 0, viewport_overhang: 0 });
+  });
+
+  it("groups exactly the five rooftop elements, independently of their ID prefixes", () => {
     const roof = m.elements[ROOFTOP_FOOTPRINT_IDS.roof];
     const group = roof && "groupId" in roof && roof.groupId;
     expect(group).toBeTruthy();

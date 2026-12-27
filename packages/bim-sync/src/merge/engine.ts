@@ -14,6 +14,7 @@ import {
   modelCoverageContext,
   settingsDeltaDigest,
   sheetMembership,
+  sinceLandings,
   suggestedScopeFor,
   planLanding,
   threeWayMerge,
@@ -52,7 +53,7 @@ import { MERGE_WORDS, type LandedPart, type MergePreview, type PreviewPart, type
  */
 
 export interface MergeSides {
-  readonly branch: Pick<BranchRef, "branchId" | "name" | "baseRevision" | "baseModelId" | "state">;
+  readonly branch: Pick<BranchRef, "branchId" | "modelId" | "name" | "baseRevision" | "baseModelId" | "state">;
   readonly mainHistory: HistoryReader;
   readonly branchHistory: HistoryReader;
   /** The branch head, for coverage (classes, systems) and its topology. */
@@ -238,16 +239,19 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
       if (el && (el.kind === "view" || el.kind === "viewport" || el.kind === "drawing_item")) docs.push(el);
     }
   }
-  const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, {
-    branch: netConnectionChanges(branchChanges, base, branchHead), main: fork ? fork.connections : netConnectionChanges(mainChanges, base, mainHead),
-  }, docs);
+  // A part of this branch that already landed moved where the two sides last agreed.
+  const since = sinceLandings({
+    branchModelId: sides.branch.modelId, baseRevision: base, base: read(atBase), baseSettings, targetChanges: mainChanges, branchChanges,
+    connections: { branch: netConnectionChanges(branchChanges, base, branchHead), main: fork ? fork.connections : netConnectionChanges(mainChanges, base, mainHead) },
+  });
+  const merged = threeWayMerge(since.base, read(atMain), read(atBranch), onBranch, onMain, since.connections, docs);
   const branchSettings = sides.branchHead.settings;
-  const settingsMerged = threeWayMergeSettings(baseSettings, mainSettings, branchSettings);
+  const settingsMerged = threeWayMergeSettings(since.settings, mainSettings, branchSettings);
   const allConflicts = settingsMerged.conflict ? [...merged.conflicts, settingsMerged.conflict] : merged.conflicts;
 
-  // Parts over what the branch brings (writes) and what it can't yet (conflicts): the branch's record, or the base's when it removed it.
+  // Parts over what the branch brings (writes) and what it can't yet (conflicts): the branch's record, or the one it removed.
   const conflictIds = merged.conflicts.map((c) => c.elementId);
-  const recordOf = (id: ElementId) => atBranch[id] ?? atBase[id] ?? atMain[id] ?? null;
+  const recordOf = (id: ElementId) => atBranch[id] ?? since.base(id) ?? atMain[id] ?? null;
   const subjects = [...merged.writes.map((w) => w.elementId), ...conflictIds].flatMap((id) => {
     const r = recordOf(id);
     return r ? [r] : [];
@@ -262,16 +266,11 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
       : null;
   const parts: readonly MergePart[] = settingsPart ? [...elementParts, settingsPart] : elementParts;
   const subjectById = new Map(subjects.map((el) => [el.id, el]));
-  const settingsDigest = settingsPart ? settingsDeltaDigest(base, branchSettings) : null;
-  const digests = new Map<MergePart, string>(
-    parts.map((p) => [
-      p,
-      p === settingsPart && settingsDigest !== null ? settingsDigest : partDeltaDigest(p, base, (id) => atBranch[id] ?? null),
-    ]),
-  );
-  const digestOf = (p: MergePart) =>
-    digests.get(p) ??
-    (p.discipline === MODEL_SETTINGS_DISCIPLINE ? settingsDeltaDigest(base, branchSettings) : partDeltaDigest(p, base, (id) => atBranch[id] ?? null));
+  const digestNow = (p: MergePart) => p.discipline === MODEL_SETTINGS_DISCIPLINE
+    ? settingsDeltaDigest(base, branchSettings, since.settingsLandedAt)
+    : partDeltaDigest(p, base, read(atBranch), since.landedAt);
+  const digests = new Map<MergePart, string>(parts.map((p) => [p, digestNow(p)]));
+  const digestOf = (p: MergePart) => digests.get(p) ?? digestNow(p);
   const evaluator = approvalEvaluator(parts, { ...snapshot, ruleFor: ruleReader(snapshot.rules), changedSince: () => new Set(), digestOf });
   const touched = lastTouched(branchChanges);
   const settingsLastChanged = branchChanges.reduce(
@@ -299,7 +298,7 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
   const removedOpeningHosts = new Set<string>();
   for (const part of elementParts) {
     for (const id of part.elementIds) {
-      const before = atBase[id];
+      const before = since.base(id);
       if (before?.kind !== "opening" || isLiveElement(atBranch[id] ?? undefined)) continue;
       const host = sides.branchHead.elements[before.hostId];
       if (isLiveElement(host)) removedOpeningHosts.add(before.hostId);

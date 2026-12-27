@@ -20,6 +20,8 @@ const FACTORS = {
   size: nds("4.3.6", "size factor"),
   volume: nds("8.3.6", "volume factor, not combined with beam stability when 1.0 or less"),
   sawn: nds("Table 4.3.1", "which factors apply to sawn lumber"),
+  glulamVolume: nds("5.3.6", "glulam volume factor, not combined with beam stability"),
+  glulam: nds("Table 5.3.1", "which factors apply to glued laminated timber"),
   scl: nds("Table 8.3.1", "which factors apply to structural composite lumber"),
   incising: nds("Table 4.3.8", "incising factors"),
   repetitiveSawn: nds("4.3.9", "repetitive member factor, sawn lumber"),
@@ -34,11 +36,15 @@ const LOADING_WORDS = { uniform: "uniform load over one unbraced span", center_p
 /** What the limits and design values rest on when the engineer states them. */
 const stated = (code: string, clause: string, detail: string): Citation => ({ source: "design_criteria", code, edition: null, clause, detail, text: `${code}: ${detail}` });
 
+/** This calc takes no edition; the framed member designs that run it under a recorded one leave this line out. */
+export const WOOD_BEAM_EDITION_NOTE = "Written to the 2018 NDS. Check it against the edition the project's building code adopts.";
+
 export function runWoodBeam(i: WoodBeamParsed): CalcOutput<WoodBeamResult> {
   const r = woodBeam(i);
   const f = r.factors;
   const sawn = i.material === "sawn_lumber";
-  const applies = sawn ? FACTORS.sawn : FACTORS.scl;
+  const glulam = i.material === "glued_laminated_timber";
+  const applies = sawn ? FACTORS.sawn : glulam ? FACTORS.glulam : FACTORS.scl;
   const source = stated("Stated design values", "design_value_source", i.design_value_source);
   const limits = stated("Stated deflection limits", "live_deflection_limit, total_deflection_limit", `L/${i.live_deflection_limit} live, L/${i.total_deflection_limit} total`);
   const deflected = [SIMPLE_BEAM_DEFLECTION_METHOD, limits];
@@ -80,7 +86,7 @@ export function runWoodBeam(i: WoodBeamParsed): CalcOutput<WoodBeamResult> {
     {
       label: "Adjustment factors",
       detail: `CD ${fmt(i.load_duration_factor)} for dead plus live and 0.90 for dead alone (not on Fc-perp, E or Emin); CM Fb ${fmt(f.cmFb)}, Fv ${fmt(f.cmFv)}, Fc-perp ${fmt(f.cmFcPerp)}, E ${fmt(f.cmE)}; Ct ${fmt(f.ctStrength)} on strength, ${fmt(f.ctE)} on E; ${sawn ? `CF ${fmt(f.cf, 3)}; Ci ${fmt(f.ciStrength)} on Fb and Fv, ${fmt(f.ciE)} on E` : `CV ${fmt(f.cv, 3)}`}; Cr ${fmt(f.cr)}; Cb ${fmt(f.cb, 3)}`,
-      cite: [applies, FACTORS.duration, FACTORS.temperature, sawn ? FACTORS.size : FACTORS.volume, ...(i.incised ? [FACTORS.incising] : []), sawn ? FACTORS.repetitiveSawn : FACTORS.repetitiveScl, FACTORS.bearingArea],
+      cite: [applies, FACTORS.duration, FACTORS.temperature, sawn ? FACTORS.size : glulam ? FACTORS.glulamVolume : FACTORS.volume, ...(i.incised ? [FACTORS.incising] : []), sawn ? FACTORS.repetitiveSawn : FACTORS.repetitiveScl, FACTORS.bearingArea],
     },
     {
       label: "Beam stability",
@@ -99,7 +105,7 @@ export function runWoodBeam(i: WoodBeamParsed): CalcOutput<WoodBeamResult> {
   const issues: CalcIssue[] = [
     info(WOOD_BEAM_NOTICE),
     info(WOOD_BEAM_NOT_CHECKED),
-    info("Written to the 2018 NDS. Check it against the edition the project's building code adopts."),
+    info(WOOD_BEAM_EDITION_NOTE),
     info("Shear is taken at the support, with no reduction for load within one depth of it. The dead load must already include the member's own weight, and any sustained part of the live load.", [nds("3.4.3.1", "uniform load near the support may be left out of the shear")]),
     ...failed.map((c): CalcIssue => ({ severity: "error", message: `${r.mark}: ${c.label} is over its limit, ${c.words} (${fmt(c.utilisation * 100, 1)}%)`, cite: c.cite })),
   ];
@@ -107,7 +113,8 @@ export function runWoodBeam(i: WoodBeamParsed): CalcOutput<WoodBeamResult> {
     issues.push(warning(`The ${i.plies} plies are counted as sharing the load equally. Design their fastening separately.${r.stability ? (i.plies_buckle_as_one ? " Their full width is counted against buckling, so the fastening must also make them buckle as one." : " Only one ply's thickness is counted against buckling.") : ""}`));
   }
   if (i.repetitive_member) issues.push(info("The repetitive member factor is used as stated: at least three members, no more than 24 in. apart, joined by a floor, roof or other element that shares the load.", [sawn ? FACTORS.repetitiveSawn : FACTORS.repetitiveScl]));
-  if (!sawn) {
+  if (glulam) issues.push(info("Glulam: Fb is taken as Fbx+ with the tension laminations at the bottom, and Emin as the value about the weak axis. Field notches, tapers and curves are not covered.", [FACTORS.glulam]));
+  if (!sawn && !glulam) {
     issues.push(warning("Some manufacturers publish an E without shear deflection. If this E is one of those, add the shear deflection by the manufacturer's method: it is not in the deflections here."));
     if (i.wet_service) issues.push(warning("Structural composite lumber may be used in wet service only where its manufacturer permits it.", [nds("8.1.4", "service conditions of structural composite lumber")]));
   }
@@ -143,7 +150,7 @@ export const WOOD_BEAM_CALC = defineCalc({
   domain: "struct",
   title: "Wood beam (NDS 2018, allowable stress design)",
   summary:
-    "A simply supported rectangular wood header, joist, beam or girder, sawn lumber (one or more plies) or structural composite lumber, by allowable stress design to the 2018 NDS: bending with beam stability, shear, bearing, and live and total deflection against stated limits. The engineer states Fb, Fv, Fc-perp, E and Emin and their source. A design aid.",
+    "A simply supported rectangular wood header, joist, beam or girder, sawn lumber (one or more plies), structural composite lumber or glued laminated timber, by allowable stress design to the 2018 NDS: bending with beam stability, shear, bearing, and live and total deflection against stated limits. The engineer states Fb, Fv, Fc-perp, E and Emin and their source. A design aid.",
   codeFamily: null,
   needsModel: false,
   input: woodBeamInputSchema,

@@ -63,6 +63,7 @@ export const CIVIL_STORM_SERVICE_ROW: ServiceRow = {
   medium: "liquid",
   regime: "gravity",
   connector: "pipe",
+  arbitraryPipeHeadings: true,
   adapter: CIVIL_STORM_ADAPTER,
   quantities: [CIVIL_RUNOFF],
   asSystem: true,

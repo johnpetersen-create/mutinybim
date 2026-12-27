@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { searchReference } from "../src";
 
-it.each(["G-920", "duct branches"])("finds the imported fitting example for %s", (query) => {
+it.each(["G-925", "duct branches"])("finds the imported fitting example for %s", (query) => {
   expect(searchReference(query, 3).map((hit) => hit.name)).toContain("ifc-fittings");
 });
 

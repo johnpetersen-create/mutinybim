@@ -784,6 +784,19 @@ describe.each(catalogs)("saving the editor's { scope, material } and { scope, as
     expect((await save(ann, "asset", { scope: "personal", asset })).row).toMatchObject({ catalogKind: "item", format: "glb", boundsMm: asset.boundsMm });
   });
 
+  test("keeps what is drawn on a material and no picture file, however it is sent", async () => {
+    const picture = { kind: "picture", picture: { fileId: "private-file", contentHash: `sha384:${"0".repeat(96)}` }, x: 0, y: 0, width: 9, height: 9 };
+    const drawn = { kind: "rect", x: 0, y: 0, width: 9, height: 9, fill: "#ff0000" };
+    const textures = { tileWidthMm: 300, paint: { color: { width: 64, height: 64, marks: [picture, drawn] } } };
+    const wrapped = await save(ann, "material", { scope: "personal", material: { ...input("material", "Flag", "custom.flag"), textures } });
+    expect(wrapped).toMatchObject({ status: 201, row: { textures: { ...textures, paint: { color: { width: 64, height: 64, marks: [drawn] } } } } });
+    expect((await save(ann, "material", { scope: "personal", name: "Flat", color: "#ffffff", metadata: { textures } })).status).toBe(201);
+    expect((await save(ann, "asset", { scope: "personal", asset: { ...input("asset", "Stool", "custom.stool"), textures } })).status).toBe(201);
+    const kept = JSON.stringify([await stored("material"), await stored("asset")]);
+    expect(kept).toContain("#ff0000");
+    expect(kept).not.toContain("private-file");
+  });
+
   test("refuses a definition it can't keep, in words", async () => {
     expect(await save(ann, "material", { scope: "personal", material: { id: "a", name: " ", color: "#123456" } })).toMatchObject({ status: 400, error: "Material name is required." });
     expect(await save(ann, "material", { scope: "personal", material: { name: "Oak", color: "#123456" } })).toMatchObject({ status: 400, error: "Invalid library ID." });

@@ -1,5 +1,5 @@
 import type { BimElement, ElementKind, Sheet } from "@permitzip/bim-kernel";
-import { isQuestion, openQuestionsOnSheet, questionLabel, QUESTION_KIND, type Question } from "../../../../bim-kernel/src/questions";
+import { isQuestion, openQuestionsOnSheet, questionLabel, QUESTION_KIND, type Question } from "@permitzip/bim-kernel/questions";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -14,8 +14,7 @@ import type { RuleContext, RuleDef } from "../registry";
  * When the agent gains `bim_edit_question`, add `fix` here.
  */
 
-/** The element union gains "question" when the kind is registered; until then it is a plain kind key. */
-const QUESTION_KINDS: readonly ElementKind[] = [QUESTION_KIND as string as ElementKind];
+const QUESTION_KINDS: readonly ElementKind[] = [QUESTION_KIND];
 
 const WHERE = "in Coordination › Questions";
 

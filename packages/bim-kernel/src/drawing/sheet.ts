@@ -11,7 +11,7 @@ import { headlineKindValue, storedField } from "../kinds";
 import { elementKindTable } from "../registry/element-kind-point";
 import type { PlanGraphic } from "../registry/kind-row-faces";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
-import { PartLabelIndex, drawPartSymbol, drawRunFitting, drawRunSegment, partPlanOutline } from "./runs";
+import { PartLabelIndex, drawPartSymbol, drawRunFitting, drawRunSegment, partPlanOutline, type UnresolvedPartMark } from "./runs";
 
 /** Paper-space drawing primitives, in millimetres, origin top-left, y down. */
 export type Pen = "thin" | "medium" | "wide" | "heavy";
@@ -71,13 +71,15 @@ export type Primitive =
       readonly pen: Pen;
       readonly dash?: readonly number[];
       readonly tone?: Tone;
+      /** A colour specified for appearance alone does not imply a routed line. */
+      readonly authoredInk?: boolean;
       /** Optional routed-run connectivity group id (system id) for 2D plan crossing line breaks. */
       readonly runGroup?: string;
       /** Optional model elevation (mm) for 2D plan crossing priority (higher stays continuous). */
       readonly runElevationMm?: number;
     } & PrimitiveStyle &
       PrimitiveOwner)
-  | ({ readonly kind: "rect"; readonly at: Vec2; readonly size: Vec2; readonly pen: Pen } & PrimitiveStyle & PrimitiveOwner)
+  | ({ readonly kind: "rect"; readonly at: Vec2; readonly size: Vec2; readonly pen: Pen; readonly tone?: Tone } & PrimitiveStyle & PrimitiveOwner)
   /** A true vector circle outline on paper (center `at`, radius `r` paper mm) so circular plan symbols stay crisp at any zoom or print DPI. */
   | ({ readonly kind: "circle"; readonly at: Vec2; readonly r: number; readonly pen: Pen; readonly dash?: readonly number[]; readonly tone?: Tone } & PrimitiveStyle & PrimitiveOwner)
   /** A filled polygon with no outline (section poche, shaded surfaces). `grey`: 0 black, 1 white; a tone lightens it. `color` replaces the grey in colour; a monochrome print uses the grey. */
@@ -116,6 +118,8 @@ export type Primitive =
       readonly fontFamily?: string;
       /** Opaque paper-white background mask behind the text so crossing linework stays broken and readable. */
       readonly mask?: boolean;
+      /** A masked dimension number paints above rich-text notes as well as linework. */
+      readonly aboveNotes?: boolean;
       /** Vertical alignment of `at.y`: `"baseline"` (default) or `"middle"` (vertically centered on `at.y`, ideal for inline run codes). */
       readonly vAlign?: "baseline" | "middle";
       /** Optional clickable http(s) URL (e.g. a manufacturer cut sheet link in a schedule cell). */
@@ -268,8 +272,24 @@ export interface SheetScene {
    * writers draw the scene's text as it is; Print Proof reads this.
    */
   readonly titleBlockFits?: readonly TitleBlockFitRecord[];
+  /**
+   * Automatic part marks omitted because no permitted candidate fit the view's
+   * annotation crop (`drawPartSymbol` / `placePartMark`). Absent when every
+   * eligible mark placed cleanly.
+   */
+  readonly unresolvedPartMarks?: readonly UnresolvedPartMark[];
   /** True when 2D plan line crossing breaks have already been applied to this scene (prevents redundant work in PDF export). */
   readonly crossingsBroken?: boolean;
+}
+
+/** SVG and PDF paint notes in one pass. Only masked dimension text belongs above that pass. */
+export function sheetPaintOrder({ primitives, textBlocks }: SheetScene) {
+  const raised = (p: Primitive) => p.kind === "text" && p.aboveNotes;
+  if (!textBlocks?.length || !primitives.some(raised)) return { primitives, notesAt: primitives.length };
+  const ordered = primitives.filter((p) => !raised(p));
+  const notesAt = ordered.length;
+  for (const p of primitives) if (raised(p)) ordered.push(p);
+  return { primitives: ordered, notesAt };
 }
 
 const INCH = 25.4;

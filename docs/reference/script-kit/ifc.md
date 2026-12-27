@@ -263,7 +263,7 @@ Search phrases: fittings on an imported duct, end cap from the IFC file, takeoff
 /**
  * Run with npm run example -- ifc-fittings --showcase
  *
- * Lists the fittings an imported duct run came in with. Showcase sheet G-920
+ * Lists the fittings an imported duct run came in with. Showcase sheet G-925
  * has a supply duct from an IFC file that leaves its fittings' kind unsaid, as
  * Revit's IFC2X3 export does: a 25 mm plate on its west end, a takeoff out of
  * its side 60 mm above the centre line, and one up out of its top 150 mm off
@@ -287,7 +287,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     if (!ctx.model.find(TRUNK)) {
-      ctx.report("No imported duct", "This model has no imported supply trunk from G-920. Run with --showcase.");
+      ctx.report("No imported duct", "This model has no imported supply trunk from G-925. Run with --showcase.");
       return;
     }
     const run = ifc.fittings(ctx, TRUNK);

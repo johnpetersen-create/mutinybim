@@ -3,7 +3,7 @@
 import { MeshCache } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { convexPrismMesh } from "../src/drawing/prism-mesh";
-import { singleLoftPrism } from "../src/part-model/engine";
+import { singleDrawingPrism } from "../src/part-model/engine";
 import { exampleFloorDrain, partClashPrisms, partMesh, setPartMeshProvider, type PartTypeDefinition, type Sketch } from "../src";
 
 /**
@@ -53,7 +53,7 @@ afterEach(() => setPartMeshProvider(null));
 
 it("meshes a translated loft as the prism its two proven end rings describe", async () => {
   const def = offsetLoft();
-  const prism = singleLoftPrism(def, {});
+  const prism = singleDrawingPrism(def, {});
   expect(prism).not.toBeNull();
   const [a, b] = prism!;
   expect(partClashPrisms(def)).toEqual([prism]);

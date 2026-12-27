@@ -4,7 +4,8 @@ import type { Command } from "@permitzip/bim-kernel";
 /**
  * A-1097: printed 3D views draw floors, roofs and ceilings. A two-storey
  * pavilion, 32 x 24 ft: walls on Level 1 and Level 2, a Level 2 floor that
- * overhangs the walls by 1 ft with a stair hole, a Level 1 ceiling, a gable
+ * overhangs the walls by 1 ft with a stair hole and a pipe chase in line with
+ * it (still one body, with no joints), a Level 1 ceiling, a gable
  * roof overhanging 2 ft, and an entry ramp rising 1 in 12. Two Level 1
  * partitions stand 10 ft tall: one under the floor, one under the stair hole.
  * The sheet prints the pavilion from the south-west and Level 2 cut 4 ft
@@ -63,6 +64,8 @@ const D = 24;
 const IN_WALL = 4 / 12;
 /** The stair hole in the Level 2 floor, in ft from the pavilion's south-west corner. */
 export const PRINTED_3D_FLOORS_STAIR_HOLE = { x0: 21, y0: 13, x1: 29, y1: 21 } as const;
+/** The pipe chase through the same floor, south of the stair hole and in line with its west side, in ft. */
+export const PRINTED_3D_FLOORS_CHASE = { x0: 21, y0: 4, x1: 23, y1: 6 } as const;
 
 /** The openings in the Level 1 south wall, in ft: along it from its west end to the middle, then width, height and sill. The ramp's top meets the wall 1 ft up, at the entry's sill. */
 export const PRINTED_3D_FLOORS_OPENINGS = {
@@ -80,7 +83,7 @@ export function printed3dFloorsElementIds(): string[] {
 /** The Level 2 vault: its height above Level 2 at the ridge, in ft, and its rise per run (the gable roof's own). */
 export const PRINTED_3D_FLOORS_VAULT = { ridgeFt: 13, pitch: 0.25 } as const;
 
-/** The pavilion: walls and their openings, the Level 2 floor with its stair hole, the Level 1 ceiling, the Level 2 vault, the gable roof, the ramp and two partitions. */
+/** The pavilion: walls and their openings, the Level 2 floor with its stair hole and pipe chase, the Level 1 ceiling, the Level 2 vault, the gable roof, the ramp and two partitions. */
 export function showcasePrinted3dFloors(): readonly Command[] {
   const corners = rect(0, 0, W, D);
   // Level 1's walls run up to Level 2; Level 2's follow the underside of the roof, so its end walls are gables.
@@ -98,6 +101,7 @@ export function showcasePrinted3dFloors(): readonly Command[] {
     };
   });
   const hole = PRINTED_3D_FLOORS_STAIR_HOLE;
+  const chase = PRINTED_3D_FLOORS_CHASE;
   return [
     { type: "create_group", groupId: GROUP, name: "A-1097 Printed 3D Floors", description: "A pavilion whose floors, roof and ceiling print in 3D; shown only on A-1097.", defaultVisibility: "hide" },
     // A gable roof on the Roof level, overhanging 2 ft, its ridge running east-west 3 ft 6 in above the eaves.
@@ -112,7 +116,7 @@ export function showcasePrinted3dFloors(): readonly Command[] {
     ...openings,
     {
       type: "create_element", elementId: PRINTED_3D_FLOORS_IDS.floor, kind: "slab", levelId: "L2", typeId: "type-slab-concrete",
-      placement: { kind: "area", outline: rect(-1, -1, W + 1, D + 1), holes: [rect(hole.x0, hole.y0, hole.x1, hole.y1)] },
+      placement: { kind: "area", outline: rect(-1, -1, W + 1, D + 1), holes: [rect(hole.x0, hole.y0, hole.x1, hole.y1), rect(chase.x0, chase.y0, chase.x1, chase.y1)] },
       size: { thicknessMm: Math.round(8 * IN) },
     },
     { type: "create_ceiling", ceilings: [{ ceilingId: PRINTED_3D_FLOORS_IDS.ceiling, levelId: "L1", heightMm: mm(9), form: "flat", outline: rect(1, 1, 15, D - 1) }] },
@@ -169,11 +173,11 @@ export function showcasePrinted3dFloorsSheet(): readonly Command[] {
       textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: PRINTED 3D VIEWS DRAW FLOORS, ROOFS AND CEILINGS", bold: true }] },
-        { runs: [{ text: "A printed (hidden-line) 3D view draws floor slabs, roofs and ceilings as solids, as the live 3D view does. Their edges print, and they hide what is behind them. A floor with a hole or an L-shaped outline prints as one body, and a ramp prints along its slope." }] },
+        { runs: [{ text: "A printed (hidden-line) 3D view draws floor slabs, roofs and ceilings as solids, as the live 3D view does. Their edges print, and they hide what is behind them. A floor with several holes or an L-shaped outline prints as one body, and a ramp prints along its slope." }] },
         { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
         { runs: [{ text: "1. From the south-west: the Level 2 floor's edge runs 1 ft outside the walls, the gable roof overhangs 2 ft, and the entry ramp rises 1 in 12 to the south wall. Each wall face prints as one: only the outline of an opening shows, and no line runs up from it or down from the gable's ridge." }] },
-        { runs: [{ text: "2. Level 2 cut 4 ft above its floor, from above: the floor and its 8 x 8 ft stair hole print. The Level 1 partition under the hole shows through it; the partition under the floor and the Level 1 ceiling are hidden." }] },
-        { runs: [{ text: "3. Level 2 cut across the ridge: the vaulted ceiling is two sloped halves, 13 ft high at the ridge and falling 3 in 12 to each wall, 6 in below the roof all the way. The live 3D view draws the same slope." }] },
+        { runs: [{ text: "2. Level 2 cut 4 ft above its floor, from above: the floor, its 8 x 8 ft stair hole and the 2 x 2 ft pipe chase in line with it print. The Level 1 partition under the hole shows through it; the partition under the floor and the Level 1 ceiling are hidden." }] },
+        { runs: [{ text: "3. Level 2 cut across the ridge: the vaulted ceiling is two sloped halves, 13 ft high at the ridge and falling 3 in 12 to each wall, 6 in below the roof all the way. The live 3D view draws the same slope. The cut floor is one piece, with no joint in line with an opening." }] },
         { runs: [{ text: "Run it: documents.renderView(ctx, \"view-a1097-level-2-cut\") prints the cut view; documents.view3d makes a 3D view of your own that prints the same way." }] },
       ],
     },

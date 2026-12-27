@@ -2,6 +2,7 @@
 import type { MeetingSignal } from "@permitzip/bim-sync/meetings";
 import { connections } from "../src/mesh";
 import type { VoiceLock } from "../src/voice-lock";
+import { AudioStub } from "./audio-stub";
 
 /** A fresh copy: the page keeps its certificate. */
 const certificateModule = () => {
@@ -56,7 +57,7 @@ class MockConnection {
   static offered = ["audio", "video"];
   ondatachannel?: (e: { channel: MockChannel }) => void;
   static generateCertificate = jest.fn();
-  constructor(readonly config: { iceServers: unknown; certificates: unknown }) {
+  constructor(readonly config: { iceServers: unknown; certificates: unknown; iceTransportPolicy?: string }) {
     MockConnection.all.push(this);
   }
   addTransceiver(kind: string) {
@@ -227,6 +228,25 @@ test("a stuck offer gets one automatic retry, then requires a manual retry", asy
   expect(tracks).toEqual([]);
 });
 
+test("a page that was busy loses no time by it, and nobody is told until the other has had long enough to load", async () => {
+  const { rtc, pcs, warnings, receive } = setup("a");
+  rtc.update([{ id: "b", name: "b" }]);
+  await drain();
+  // However long a page hangs, it wakes to a single tick.
+  jest.advanceTimersToNextTimer();
+  expect(pcs.length).toBe(1);
+  jest.advanceTimersByTime(14_000);
+  expect(pcs.length).toBe(2);
+  jest.advanceTimersByTime(44_000);
+  expect([rtc.state("b"), warnings]).toEqual([pcs[1]?.connectionState, []]);
+  jest.advanceTimersByTime(1000);
+  expect([rtc.state("b"), warnings.length]).toEqual(["failed", 1]);
+  // Even then an answer connects.
+  await receive("b", "answer", 1);
+  pcs[1]?.open();
+  expect([rtc.state("b"), rtc.connected("b")]).toEqual([pcs[1]?.connectionState, true]);
+});
+
 test("answerer requests recovery once per failure and reattaches active tracks to new offers", async () => {
   const { rtc, pc, pcs, receive, signals, tracks } = setup("b");
   rtc.update([{ id: "a", name: "a" }]);
@@ -262,7 +282,7 @@ test("an answerer times out waiting for a replacement and cancels recovery on de
   rtc.update([{ id: "a", name: "a" }]);
   jest.advanceTimersByTime(15_000);
   expect(signals.length).toBe(1);
-  jest.advanceTimersByTime(15_000);
+  jest.advanceTimersByTime(45_000);
   expect(rtc.state("a")).toBe("failed");
   expect(rtc.retry()).toBe(1);
   rtc.update([]);
@@ -319,6 +339,19 @@ test("silences a person here, keeps them silent through a reconnect, and uses fr
   expect(sounds[1]?.muted).toBe(true);
   rtc.silence("a", false);
   expect(sounds[1]?.muted).toBe(false);
+});
+
+test("a relay-only person is only ever reached through the relay, retries included, and starts over when that changes", async () => {
+  const { rtc, pcs, pc, receive } = setup("b");
+  rtc.update([{ id: "a", name: "a", relayOnly: true }, { id: "c", name: "c" }]);
+  await receive("a", "offer", 1);
+  await drain();
+  expect(pcs.map((one) => one.config.iceTransportPolicy)).toEqual(["relay", undefined, "relay"]);
+  rtc.update([{ id: "a", name: "a", relayOnly: true }, { id: "c", name: "c" }]);
+  expect(pcs.length).toBe(3);
+  rtc.update([{ id: "a", name: "a", relayOnly: true }, { id: "c", name: "c", relayOnly: true }]);
+  expect(pc(1).connectionState).toBe("closed");
+  expect(pc(3).config.iceTransportPolicy).toBe("relay");
 });
 
 test("two quick presses open one microphone", async () => {
@@ -428,4 +461,134 @@ test("a voice slot that can't be locked closes the connection instead of going w
   expect(pcs.length).toBeGreaterThan(0);
   for (const made of pcs) expect(made.connectionState).toBe("closed");
   warn.mockRestore();
+});
+
+describe("hearing voices from where people stand", () => {
+  const lock = (seals = true): VoiceLock => ({
+    protect: (slot) => { if (seals) Object.assign(slot.receiver, { transform: {} }); },
+    setKey: jest.fn(),
+    close: jest.fn(),
+  });
+  const people = ["b", "c"].map((id) => ({ id, name: id, voice: `voice-${id}` }));
+
+  /** Two people whose voices have arrived. */
+  function meeting(media: VoiceLock | "open" = lock()) {
+    const made = setup("a", strong, media);
+    AudioStub.all = [];
+    AudioStub.allowed = true;
+    mockGlobal("AudioContext", AudioStub);
+    mockGlobal("MediaStream", class { constructor(readonly tracks: unknown[]) {} });
+    Object.assign(document, { addEventListener: jest.fn(), removeEventListener: jest.fn() });
+    const arrive = (index: number) => {
+      const slot = made.pc(index).media[0];
+      if (!slot) throw new Error("no slot");
+      made.pc(index).ontrack?.({ track: { kind: "audio" }, transceiver: slot });
+    };
+    made.rtc.update(people);
+    for (const sound of made.sounds) Object.assign(sound, { play: () => Promise.resolve() });
+    arrive(0);
+    arrive(1);
+    return { ...made, arrive, muted: () => made.sounds.map((sound) => sound.muted) };
+  }
+
+  test("nothing is made or timed until it is chosen, and choosing full volume again puts all of it away", () => {
+    const { rtc, muted } = meeting();
+    const timers = jest.getTimerCount();
+    rtc.placeVoices(null);
+    expect(AudioStub.all).toHaveLength(0);
+    expect(jest.getTimerCount()).toBe(timers);
+    const places: Record<string, { volume: number; balance: number }> = { b: { volume: 0.5, balance: -0.4 }, c: { volume: 1, balance: 0 } };
+    const asked = jest.fn((id: string) => places[id] ?? { volume: 1, balance: 0 });
+    rtc.placeVoices(asked);
+    // Heard once, not twice: the element holds the voice for Chromium, muted.
+    expect(muted()).toEqual([true, true]);
+    const audio = AudioStub.at(0);
+    expect(audio.voices).toHaveLength(2);
+    expect(audio.heard(0).left).toBeGreaterThan(audio.heard(0).right);
+    places.b = { volume: 0.5, balance: 0.7 };
+    asked.mockClear();
+    jest.advanceTimersByTime(1000);
+    expect(asked).toHaveBeenCalledTimes(20);
+    expect(audio.voices).toHaveLength(2);
+    expect(audio.heard(0).left).toBeLessThan(audio.heard(0).right);
+    expect(audio.voices[0]?.ears[0]?.gain.moves.length).toBe(1);
+    rtc.placeVoices(null);
+    expect(muted()).toEqual([false, false]);
+    expect(audio.connected()).toBe(0);
+    expect(audio.state).toBe("closed");
+    expect(jest.getTimerCount()).toBe(timers);
+  });
+
+  test("a muted person stays muted, and everything of someone who leaves goes with them", () => {
+    const { rtc, muted } = meeting();
+    rtc.placeVoices(() => ({ volume: 1, balance: 0 }));
+    const audio = AudioStub.at(0);
+    expect(audio.connected()).toBe(8);
+    rtc.silence("b", true);
+    jest.advanceTimersByTime(500);
+    expect(audio.connected()).toBe(4);
+    expect(muted()).toEqual([true, true]);
+    rtc.silence("b", false);
+    expect(audio.connected()).toBe(8);
+    rtc.update(people.slice(0, 1));
+    expect(audio.connected()).toBe(4);
+    rtc.close();
+    expect(audio.connected()).toBe(0);
+    expect(audio.state).toBe("closed");
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test("while the browser holds sound back or takes it away, people are heard the ordinary way", () => {
+    const { rtc, muted } = meeting();
+    AudioStub.allowed = false;
+    rtc.placeVoices(() => ({ volume: 0.3, balance: 0 }));
+    expect(muted()).toEqual([false, false]);
+    const audio = AudioStub.at(0);
+    audio.become("running");
+    expect(muted()).toEqual([true, true]);
+    audio.become("interrupted");
+    expect(muted()).toEqual([false, false]);
+    expect(audio.connected()).toBe(0);
+  });
+
+  test("a browser that cannot create another context keeps ordinary playback and respects mute", () => {
+    const { rtc, muted } = meeting();
+    rtc.silence("b", true);
+    const timers = jest.getTimerCount();
+    mockGlobal("AudioContext", class {
+      constructor() { throw new Error("audio context limit reached"); }
+    });
+    const place = jest.fn(() => ({ volume: 0.2, balance: 0.5 }));
+    expect(() => rtc.placeVoices(place)).not.toThrow();
+    expect(muted()).toEqual([true, false]);
+    expect(jest.getTimerCount()).toBe(timers);
+    expect(place).not.toHaveBeenCalled();
+    mockGlobal("AudioContext", AudioStub);
+    rtc.placeVoices(place);
+    expect(muted()).toEqual([true, true]);
+    expect(AudioStub.at(0).voices).toHaveLength(1);
+  });
+
+  test("a voice that can't be placed is heard the ordinary way", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { rtc, muted } = meeting();
+    const make = jest.spyOn(AudioStub.prototype, "createMediaStreamSource").mockImplementation(() => { throw new Error("different sample rates"); });
+    rtc.placeVoices(() => ({ volume: 0.3, balance: 0 }));
+    jest.advanceTimersByTime(500);
+    expect(muted()).toEqual([false, false]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    make.mockRestore();
+    warn.mockRestore();
+  });
+
+  test("a voice that doesn't come through the meeting's own encryption never reaches Web Audio", () => {
+    const unsealed = meeting(lock(false));
+    unsealed.rtc.placeVoices(() => ({ volume: 1, balance: 0 }));
+    jest.advanceTimersByTime(500);
+    expect(AudioStub.at(0).voices).toHaveLength(0);
+    unsealed.rtc.close();
+    const open = meeting("open");
+    open.rtc.placeVoices(() => ({ volume: 1, balance: 0 }));
+    expect(AudioStub.all).toHaveLength(0);
+  });
 });

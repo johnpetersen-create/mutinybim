@@ -3,7 +3,7 @@ import type { BimElement, Wall } from "@permitzip/bim-kernel/types";
 import { infer, nearly, reaches, reachTo, type AnalyticalSupport, type Reach } from "./analytical";
 import { deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementTypeReadIssue, elementTypeValue, engagedInterval, fitInStudSpace, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, studOverrunWords, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef, type StudOverrun } from "@permitzip/bim-pack/runtime";
 import type { FrameSupportColumn } from "./frame";
-import { beamEndColumn, BEARING_SLACK_MM } from "./load-path";
+import { beamEndColumn, beamEndColumnFit, BEARING_SLACK_MM, type ColumnFit } from "./load-path";
 import { memberMaterial, type MemberMaterial } from "./member-material";
 
 /**
@@ -20,7 +20,7 @@ import { memberMaterial, type MemberMaterial } from "./member-material";
  *   bearing pad), measured along the member and compared with the larger of
  *   the clear span / 180 and 3 in. (ACI 318-19 §16.2.6.2 and Table 16.2.6.2:
  *   minimum bearing for beams and stemmed members such as double tees); and a
- *   beam end that stops short of the column the load path counts under it.
+ *   beam end apart from the column at it, or from one tied to its level.
  * - `struct.beam_end_unsupported`: a beam end with no verified support (no seat,
  *   no member it frames into, no column under it). A warning under its own
  *   id, never the bearing rule's: the end may be a cantilever, and a person
@@ -402,8 +402,8 @@ type EndSupport =
   | { readonly kind: "seat"; readonly supportId: string; readonly lengthMm: number; readonly reachMm: number }
   /** Framed into a member that reaches down to its bottom face. */
   | { readonly kind: "framed" }
-  /** No seat and no framed end, but the load path counts a column under it, this far from it. */
-  | { readonly kind: "column"; readonly columnId: string; readonly gapMm: number }
+  /** No seat and no framed end, but a column at it, this far from it. The load path counts it only when it `bears`. */
+  | { readonly kind: "column"; readonly columnId: string; readonly fit: ColumnFit; readonly gapMm: number }
   /** Nothing: no seat, no member it frames into, no column. A nearby structural part is a review lead only: it cannot establish a seat or carry a reaction here. */
   | { readonly kind: "none"; readonly nearbyPartId?: string }
   /** A steel end whose analytical line reaches this support. */
@@ -594,14 +594,14 @@ function analyticalEnd(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" 
     kind: "disconnected", supportId: miss.id, why: missText(ctx, miss, s.connectionMm, units),
     nearbyPartId: mine ? nearbyFramePart(mine, end, frameParts, s) : undefined,
   };
-  // The load path ties a column to this end by its top level however far short
-  // it stops: that was an error for steel before this rule, and stays one.
+  // A column tied to this end by its top level can stop below it or start above it.
+  // The load path gives it nothing, and for steel that stays an error.
   const column = beamEndColumn(ctx.model, el.id, end);
   const post = column ? memberOf(ctx, column.id) : null;
   if (!post || !mine || !sameStructure(ctx, el.id, post.id)) return { kind: "none" };
   if (gapTo(mine, end, post.pieces, s.endZoneMm) <= s.tolMm) return { kind: "connected", supportId: post.id };
   const short = reachOf(post);
-  return { kind: "disconnected", supportId: post.id, why: short && !reaches(short, s.connectionMm) ? missText(ctx, short, s.connectionMm, units) : `stops short of ${nameOf(ctx, post.id)}, which the load path counts under it` };
+  return { kind: "disconnected", supportId: post.id, why: short && !reaches(short, s.connectionMm) ? missText(ctx, short, s.connectionMm, units) : `isn't carried by ${nameOf(ctx, post.id)}, which is tied to its level` };
 }
 
 function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>, s: SeatSettings): BeamEnds | null {
@@ -651,15 +651,25 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
     }
     if (seat) return made({ kind: "seat", ...seat });
     if (supports.some((support) => framedInto(f, end, support, s.tolMm, s.endZoneMm))) return made({ kind: "framed" });
-    const column = beamEndColumn(ctx.model, el.id, end);
-    if (!column || !sameStructure(ctx, el.id, column.id)) {
+    const found = beamEndColumnFit(ctx.model, el.id, end);
+    const column = found?.column;
+    if (!found || !column || !sameStructure(ctx, el.id, column.id)) {
       const nearbyPartId = nearbyFramePart(f, end, frameParts, s);
       return made(nearbyPartId ? { kind: "none", nearbyPartId } : { kind: "none" });
     }
     const columnMember = memberOf(ctx, column.id);
-    return made({ kind: "column", columnId: column.id, gapMm: columnMember ? gapTo(f, end, columnMember.pieces, s.endZoneMm) : 0 });
+    return made({ kind: "column", columnId: column.id, fit: found.fit, gapMm: columnMember ? gapTo(f, end, columnMember.pieces, s.endZoneMm) : 0 });
   };
   return { material, statements, lengthMm: hi0 - lo0, ends: [endOf("start"), endOf("end")] };
+}
+
+/** What keeps a beam end off the column at it, and what to do: beside it, or above or below it. */
+function columnGapWords(fit: ColumnFit, beam: string, column: string, gap: string, end: "start" | "end"): { readonly message: string; readonly hint: string } {
+  switch (fit) {
+    case "bears": return { message: `${beam} stops ${gap} short of ${column} at its ${end}: the load path counts it, but nothing carries it`, hint: `extend ${beam} onto ${column}, or add a corbel or seat under it` };
+    case "too_low": return { message: `${column} is ${gap} from ${beam} at its ${end} but stops too low to carry it: the load path gives it no load`, hint: `raise ${column} to ${beam}, or add a support under ${beam}` };
+    case "too_high": return { message: `${column} is ${gap} from ${beam} at its ${end} but starts too high to carry it: the load path gives it no load`, hint: `add a support under ${beam}, or check ${column}'s base height` };
+  }
 }
 
 function runBearingLength(ctx: RuleContext, el: BimElement): void {
@@ -709,10 +719,11 @@ function runBearingLength(ctx: RuleContext, el: BimElement): void {
     }
     // An end on nothing at all is struct.beam_end_unsupported's warning, under its own id.
     if (support.kind !== "column" || support.gapMm <= tolMm) continue;
+    const words = columnGapWords(support.fit, name, nameOf(ctx, support.columnId), depthText(support.gapMm, units), end);
     ctx.emit({
       rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, support.columnId], at, subject: `support_gap:${end}`,
-      message: clip(`${name} stops ${depthText(support.gapMm, units)} short of ${nameOf(ctx, support.columnId)} at its ${end}: the load path counts it, but nothing carries it`),
-      fix: { tool: "bim_run_script", hint: clip(`extend ${name} onto ${nameOf(ctx, support.columnId)}, or add a corbel or seat under it`, 120) },
+      message: clip(words.message),
+      fix: { tool: "bim_run_script", hint: clip(words.hint, 120) },
     });
   }
 }
@@ -918,7 +929,7 @@ export function bearingLengthRule(pack: string): RuleDef {
     pairsOnly: true,
     pairObstacles: SUPPORT_OBSTACLES,
     severity: "error",
-    title: "Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end short of the column the load path counts under it",
+    title: "Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end apart from a column tied to its level",
     scope: "element",
     kinds: ["beam"],
     reads: ["element_type", "service_catalog"],

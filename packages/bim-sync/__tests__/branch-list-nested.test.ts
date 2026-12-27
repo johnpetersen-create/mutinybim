@@ -28,7 +28,7 @@ async function unifiedSet(parentAware = true) {
   const unavailable = async (): Promise<never> => { throw new Error("Listing must not read or edit branch content."); };
   const service = new BranchService({
     modelId: "site-1", registry, history,
-    ...(parentAware ? { mergeInto: { line: unavailable, land: unavailable } } : {}),
+    ...(parentAware ? { mergeInto: { line: unavailable, decided: unavailable, land: unavailable } } : {}),
   });
   return { registry, unified, plumbing, service };
 }

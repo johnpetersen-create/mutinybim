@@ -3,6 +3,7 @@ import { electricalNodeDisplayReport } from "../fields/rules-registry";
 import { pushTo, elementValues, type ElementId, type ModelState, connectionTypeOf, linkServing } from "@permitzip/bim-kernel";
 import type { ElectricalLoadEngine, FindingKind } from "./engine";
 import { distributionOf, electricalConnectorIds, electricalName, isElectricalCircuitConnector } from "./systems";
+import { circuitThroughHost } from "./host-supply";
 
 /**
  * The Electrical tab's Check list: what needs the engineer's attention across
@@ -71,7 +72,7 @@ function scan(model: Pick<ModelState, "elements">): Scan {
       connectors = electricalConnectorIds(els, el);
     }
     if (connectors.length === 0) continue;
-    if (connectors.every((c) => linkServing(els, el.id, c) === null)) open.push({ id: el.id, name: electricalName(els, el) });
+    if (connectors.every((c) => linkServing(els, el.id, c) === null) && circuitThroughHost(els, el) === null) open.push({ id: el.id, name: electricalName(els, el) });
   }
   open.sort((a, b) => NATURAL.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { open, missing };

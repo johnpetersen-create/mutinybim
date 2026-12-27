@@ -14,7 +14,7 @@ export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDe
   const [solid] = product.geometry.extrusions;
   const prism = solid && !solid.outerBound ? verticalPrism(product.geometry) : null;
   // A rectangular profile's short side; a footprint drawn as an outline (one with ends cut at an angle), the distance between its long sides.
-  const thickness = prism ? (solid?.rectangle ? rectangleAxis(prism.outline) : straightPieceAxis(prism.outline)?.axis)?.thickness : undefined;
+  const thickness = prism ? (solid?.rectangle ? rectangleAxis(prism.outline) : straightPieceAxis(prism.outline, solid)?.axis)?.thickness : undefined;
   if (thickness !== undefined && Number.isFinite(thickness)) {
     const sourceField = solid?.rectangle ? "Short side of the IFC wall's rectangular profile in plan" : "Distance between the long sides of the IFC wall's footprint in plan";
     out.push({ kind: "wall-thickness", label: "Wall thickness", sourceField, sourceValue: lengthValue(thickness) });

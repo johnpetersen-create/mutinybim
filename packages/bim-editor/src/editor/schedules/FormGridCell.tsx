@@ -44,7 +44,8 @@ function activateCell(key: string, writer: FormCellWriter, initial?: string): Ac
 function neighbor(target: HTMLElement, key: string, reverse: boolean) {
   const table = target.closest('table, [data-testid="form-schedule-header"]')
   if (!table) return
-  const coordinate = target.dataset.scheduleCell!
+  const coordinate = target.dataset.scheduleCell
+  if (coordinate === undefined) return
   const column = coordinate.split('-')[1]
   const vertical = key === 'Enter' || key === 'ArrowDown' || key === 'ArrowUp'
   const candidates = Array.from(table.querySelectorAll<HTMLElement>('[data-schedule-cell]'))

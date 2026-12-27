@@ -83,7 +83,7 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
   }),[def,size])
 
   useLayoutEffect(() => {
-    if (!canvas.current || typeof ResizeObserver === 'undefined') return
+    if (!host.current || !canvas.current || typeof ResizeObserver === 'undefined') return
     const gl = typeof WebGL2RenderingContext === 'undefined' ? null : canvas.current.getContext('webgl2',{alpha:true,antialias:true})
     if (gl) renderer.current = new WebGLRenderer({canvas:canvas.current,context:gl,alpha:true,antialias:true})
     else software.current = canvas.current.getContext('2d')
@@ -93,7 +93,7 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
         setSize({width,height})
       }
     })
-    observer.observe(host.current!)
+    observer.observe(host.current)
     return () => { observer.disconnect(); renderer.current?.dispose(); renderer.current = null; software.current = null }
   },[])
   useLayoutEffect(() => {
@@ -119,10 +119,10 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
   useEffect(() => {
     const el = host.current
     if (!el) return
-    function wheel(e: WheelEvent) {
+    const wheel = (e: WheelEvent) => {
       e.preventDefault()
       if (gesture.current) return
-      const rect = el!.getBoundingClientRect()
+      const rect = el.getBoundingClientRect()
       const dy = e.deltaY*(e.deltaMode ? 16 : 1)
       setPose(p => zoomAt(p,size,Math.exp(Math.min(1,Math.max(-1,dy*0.0015))),e.clientX-rect.left,e.clientY-rect.top))
     }
@@ -143,8 +143,12 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
     setPreview(null)
     setCursor('grab')
   }
+  function viewport(): HTMLDivElement {
+    if (!host.current) throw new Error('The 3D view has closed.')
+    return host.current
+  }
   function local(e: {clientX:number;clientY:number}): [number,number] {
-    const rect = host.current!.getBoundingClientRect()
+    const rect = viewport().getBoundingClientRect()
     return [e.clientX-rect.left,e.clientY-rect.top]
   }
   function start(e: PointerEvent, index?: number) {
@@ -154,10 +158,10 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
     const hit = placing ? fittingHit(model,camera,x,y,e.altKey || !snapMm ? 0 : 12) : camera.pick(model.meshes,x,y)
     const mode = e.shiftKey || e.button !== 0 ? 'pan' : index != null ? 'port' :
       hit && solid === hit.index && !e.ctrlKey ? 'move' : 'orbit'
-    host.current!.focus({preventScroll:true})
-    host.current!.setPointerCapture(e.pointerId)
+    viewport().focus({preventScroll:true})
+    viewport().setPointerCapture(e.pointerId)
     gesture.current = {mode,id:e.pointerId,x,y,pose,hit,index}
-    if (mode === 'port') select('port',index!)
+    if (mode === 'port' && index != null) select('port',index)
     setCursor(mode === 'pan' || mode === 'move' ? 'move' : 'grabbing')
   }
   function track(e: PointerEvent, g: Gesture): Preview | null {
@@ -168,7 +172,9 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
     const snap = !e.altKey && snapMm
     if (g.mode === 'port') {
       const hit = fittingHit(model,camera,x,y,snap ? 12 : 0)
-      const destination = hit && placeOnSurface(def,def.connectors[g.index!]!,hit,snap || 0,9*camera.mmPerPixel)
+      // Undo can remove the connection while it is held. The drag then finds no target.
+      const connector = g.index === undefined ? undefined : def.connectors[g.index]
+      const destination = hit && connector && placeOnSurface(def,connector,hit,snap || 0,9*camera.mmPerPixel)
       return {index:hit?.index,destination,label:destination?.label ?? 'Move onto a surface · Release to cancel'}
     }
     if (g.mode === 'move' && g.hit) {
@@ -203,7 +209,8 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
       if (!g.moved) {
         if (g.mode === 'orbit') {
           if (placing && port != null && g.hit) {
-            const dest = placeOnSurface(def,def.connectors[port]!,g.hit,e.altKey ? 0 : snapMm,9*camera.mmPerPixel)
+            const connector = def.connectors[port]
+            const dest = connector && placeOnSurface(def,connector,g.hit,e.altKey ? 0 : snapMm,9*camera.mmPerPixel)
             if (dest) {
               const connectors = def.connectors.slice()
               connectors[port] = dest.connector
@@ -212,11 +219,11 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
           } else if (g.hit) select('solid',g.hit.index)
           else clear()
         }
-      } else if (change?.destination) {
+      } else if (change?.destination && g.index !== undefined) {
         const connectors = def.connectors.slice()
-        connectors[g.index!] = change.destination.connector
+        connectors[g.index] = change.destination.connector
         update({connectors})
-      } else if (change?.delta?.some(Boolean)) update(moveSolid(def,change.index!,change.delta))
+      } else if (change?.delta?.some(Boolean) && change.index !== undefined) update(moveSolid(def,change.index,change.delta))
     }}
     onDrop={e => {
       const data = e.dataTransfer.getData('text/plain')
@@ -236,7 +243,8 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
       const [x,y] = camera.project(target.position)
       const marker = active && preview ? {left:x,top:y} : spotFor({left:x,top:y})
       const shifted = marker.left !== x || marker.top !== y
-      const [nx,ny] = camera.project(target.position.map((v,k) => v+target.direction[k]!*camera.mmPerPixel*34) as Point)
+      const ahead = (k: Axis) => target.position[k]+target.direction[k]*camera.mmPerPixel*34
+      const [nx,ny] = camera.project([ahead(0),ahead(1),ahead(2)])
       return <div key={c.id} className={'group absolute -translate-x-1/2 -translate-y-1/2 '+(active ? 'z-30' : 'z-20 hover:z-40')} style={{...marker,pointerEvents:placing ? 'none' : undefined}}>
         {shifted && <svg className="pointer-events-none absolute left-1/2 top-1/2 size-px overflow-visible">
           <line x2={x-marker.left} y2={y-marker.top} stroke="currentColor" strokeWidth={1.5}/>
@@ -255,7 +263,7 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
         </span>
       </div>
     })}
-    {placing && <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-md bg-slate-900 px-3 py-2 text-white">Click a face to place {def.connectors[port!]?.label} · Esc to cancel</div>}
+    {placing && <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-md bg-slate-900 px-3 py-2 text-white">Click a face to place {port != null && def.connectors[port]?.label} · Esc to cancel</div>}
     {preview?.delta && <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-md bg-slate-900 px-3 py-2 text-white">{preview.label}</div>}
   </div>
 })

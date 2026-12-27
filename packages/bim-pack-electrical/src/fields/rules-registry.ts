@@ -180,7 +180,7 @@ const REFUSED_ENGINES = new WeakMap<ElectricalRules, Map<string, ElectricalLoadE
 const REFUSED_PER_RULES = 64;
 function refusedEngine(rules: ElectricalRules, error: DemandProfileError): ElectricalLoadEngine {
   let byReason = REFUSED_ENGINES.get(rules);
-  if (!byReason) REFUSED_ENGINES.set(rules, (byReason = new Map()));
+  if (!byReason) REFUSED_ENGINES.set(rules, (byReason = new Map<string, ElectricalLoadEngine>()));
   const known = byReason.get(error.message);
   if (known) return known;
   if (byReason.size >= REFUSED_PER_RULES) byReason.clear();

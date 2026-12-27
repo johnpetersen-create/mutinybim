@@ -3,12 +3,12 @@
 import { useCallback, useEffect } from 'react'
 import { GAME_WALK_HELP } from '@permitzip/bim-viewer-3d/startup'
 import { Button } from '@permitzip/bim-ui'
-import { WALK_LETTERS, type WalkProfile } from '@permitzip/bim-kernel'
+import { WALK_LETTERS, WALK_LIGHT_KEY, type WalkProfile } from '@permitzip/bim-kernel'
 import { typingInField } from './input/typing-in-field'
 import { setWalkControlsHidden, useWalkControlsHidden } from './walk-controls-hidden'
 
 /** The walk keys, which a person can put away and call back with H. The choice is kept in this browser. */
-export function WalkControls({ flying, abilities, onPoint }: { readonly flying: boolean; /** Shows everyone in the walk the spot in the middle of the view. */ readonly onPoint: () => void; /** What the open view's walkers may do. Absent: everything. */ readonly abilities?: WalkProfile['abilities'] }) {
+export function WalkControls({ flying, abilities, onPoint, light = 'none' }: { readonly flying: boolean; /** The light the view lets them carry. */ readonly light?: 'none' | 'off' | 'on'; /** Shows everyone in the walk the spot in the middle of the view. */ readonly onPoint: () => void; /** What the open view's walkers may do. Absent: everything. */ readonly abilities?: WalkProfile['abilities'] }) {
   const { fly = true, sprint = true, jump = true, climb = true, changeSpeed = true } = abilities ?? {}
   const space = [jump && (climb ? 'Jump, or climb what you walk into' : 'Jump'), fly && 'Double-tap to fly'].filter(Boolean).join(' · ')
   const hidden = useWalkControlsHidden()
@@ -48,6 +48,7 @@ export function WalkControls({ flying, abilities, onPoint }: { readonly flying: 
           <span><strong>{WALK_LETTERS.up}</strong> Use</span>
           <span><strong>{GAME_WALK_HELP.crouch}</strong> Crouch</span>
           <span><strong>{WALK_LETTERS.point}</strong> Point</span>
+          {light !== 'none' && <span><strong>{WALK_LIGHT_KEY.label}</strong> Flashlight {light}</span>}
           <span><strong>Esc</strong> Exit</span>
         </>
       )}

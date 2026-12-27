@@ -237,6 +237,8 @@ export async function migrateSqliteToSupabase(options: MigrateOptions): Promise<
         name: String(r.name),
         created_at: asIsoOrNull(r.created_at) ?? nowIso,
         updated_at: asIsoOrNull(r.updated_at) ?? nowIso,
+        // A file from before templates has no such column.
+        is_template: r.is_template === 1,
       });
     }
     counts.models = await upsertBatch("models", "id", modelsToInsert);

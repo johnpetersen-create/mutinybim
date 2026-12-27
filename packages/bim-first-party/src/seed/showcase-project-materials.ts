@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   assemblyThermalSummary,
+  layerFitOf,
   projectLayerSetOf,
   projectMaterialOf,
   type Command,
@@ -209,6 +210,32 @@ function insulationR(model: ModelState, set: MaterialLayerSet): number {
   return rSi * 5.678263;
 }
 
+/** Three campus elements whose layers miss their thickness, one of each kind the check reads. */
+const LAYER_MISFITS = [["Level 1 slab", "slab-l1-main"], ["Level 1 wet wall", "w-l1-wet"], ["West shed roof", "roof-west-shed"]] as const;
+
+/** What `architecture.layer_thickness` compares, for the pavilion and three campus elements it flags. */
+function layerThicknessNote(model: ModelState): Command {
+  const fitOf = (id: string) => {
+    const el = model.elements[id];
+    return el ? layerFitOf(model.elements, el) : null;
+  };
+  const pavilion = [...WALLS.map((w) => w.id), "a501-roof", "a501-terrace"].filter((id) => fitOf(id)?.fits);
+  const misfits = LAYER_MISFITS.flatMap(([name, id]) => {
+    const fit = fitOf(id);
+    if (fit?.fits !== false || fit.bodyMm === null || fit.differenceMm === null) return [];
+    return [`${name}: layers ${Math.round(fit.layersMm)} mm, body ${Math.round(fit.bodyMm)} mm, ${Math.round(Math.abs(fit.differenceMm))} mm too ${fit.differenceMm > 0 ? "much" : "little"}.`];
+  });
+  return {
+    type: "create_text_note", itemId: "note-a501-layer-thickness", ownerId: SHEET, at: { x: 19, y: 128 }, width: 165, textSize: 2.5,
+    paragraphs: [
+      { runs: [{ text: "LAYERS AGAINST THICKNESS, FROM THE MODEL", bold: true }] },
+      { runs: [{ text: `Pavilion: ${pavilion.length} of ${WALLS.length + 2} layered elements add up, within 10 mm or 2 %. Flagged elsewhere on the campus:` }] },
+      ...misfits.map((text) => ({ runs: [{ text }] })),
+      { runs: [{ text: "The check, architecture.layer_thickness, only reports, and runs only when a script names it in checks.clashes." }] },
+    ],
+  };
+}
+
 /** The sheet, its note worked out from the model's own records. */
 export function showcaseProjectMaterialsSheet(model: ModelState): readonly Command[] {
   const rows: string[] = [];
@@ -244,5 +271,6 @@ export function showcaseProjectMaterialsSheet(model: ModelState): readonly Comma
     },
     { type: "place_viewport", viewportId: "vp-a501-project-materials-3d", sheetId: SHEET, viewId: VIEW, center: { x: 268, y: 130 }, scale: 160, title: "none" },
     { type: "place_viewport", viewportId: "vp-a501-project-materials-plan", sheetId: SHEET, viewId: PLAN, center: { x: 100, y: 200 }, scale: 192 },
+    layerThicknessNote(model),
   ];
 }

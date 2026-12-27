@@ -5,7 +5,19 @@
  * units and converts through bim-units in SI; a coefficient never converts.
  */
 import { imperialUnitIn, unsupportedCharacters } from "@permitzip/bim-kernel";
-import { measure, metricText, printableCalcText, say, wordsIn } from "../src/calc-words";
+import { inUnitSystem, measure, metricText, printableCalcText, say, wordsIn } from "../src/calc-words";
+
+describe("generated calc text in the model's units", () => {
+  const step = "1 x 1.500 x 9.250 in.: b = 1.500 in., A = 13.88 in², S = bd²/6 = 21.39 in³, I = 98.93 in⁴";
+  it("leaves imperial text as the calc worked it", () => {
+    expect(inUnitSystem(step, "imperial")).toBe(step);
+  });
+  it("restates lengths and areas in SI and keeps the ply count; in³ and in⁴ stay as worked", () => {
+    expect(inUnitSystem(step, "metric")).toBe("1 x 38.1 mm x 235 mm: b = 38.1 mm, A = 8 955 mm², S = bd²/6 = 21.39 in³, I = 98.93 in⁴");
+    // 0.388 in. = 9.86 mm; 13.2297 ft = 4.03 m; forces and moments are left alone.
+    expect(inUnitSystem("Δ vs L/240 = 0.388 in.; L = 13.2297 ft; M = 746.8 lb-ft; w = 34.1 plf", "metric")).toBe("Δ vs L/240 = 9.9 mm; L = 4.03 m; M = 746.8 lb-ft; w = 34.1 plf");
+  });
+});
 
 describe("calc wording", () => {
   const us = wordsIn("imperial");

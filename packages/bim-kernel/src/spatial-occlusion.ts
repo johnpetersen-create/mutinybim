@@ -218,16 +218,24 @@ export function materialDiffuseReflectance(mat: MaterialDef | null | undefined, 
   return Math.max(0.04, Math.min(0.92, Number((base * metalFactor).toFixed(3))));
 }
 
+/** For an entry a loop's own bounds put in the list. Ray loops use this with `??`, which costs less than an iterator. */
+function missing(what: string): never {
+  throw new Error(`The occlusion index is missing ${what}.`);
+}
+
 /** Zero-allocation 2D ray-casting point-in-polygon test. */
 export function pointInPolygon2D(px: number, py: number, poly: readonly Vec2[]): boolean {
   const n = poly.length;
   if (n < 3) return false;
+  let before = poly[n - 1] ?? missing("an outline corner");
   let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
+  for (let i = 0; i < n; i++) {
+    const p = poly[i] ?? missing("an outline corner");
+    const xi = p.x;
+    const yi = p.y;
+    const xj = before.x;
+    const yj = before.y;
+    before = p;
     if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
       inside = !inside;
     }
@@ -338,8 +346,7 @@ function buildGrid2D<T>(
   let maxCx = -Infinity;
   let minCy = Infinity;
   let maxCy = -Infinity;
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i]!;
+  for (const it of items) {
     const cx0 = cellCoord(minXOf(it));
     const cx1 = cellCoord(maxXOf(it));
     const cy0 = cellCoord(minYOf(it));
@@ -353,8 +360,7 @@ function buildGrid2D<T>(
   const height = maxCy - minCy + 1;
   if (width > 0 && height > 0 && width * height <= MAX_DENSE_CELLS) {
     const dense = new Array<T[] | undefined>(width * height);
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i]!;
+    for (const it of items) {
       const cx0 = cellCoord(minXOf(it));
       const cx1 = cellCoord(maxXOf(it));
       const cy0 = cellCoord(minYOf(it));
@@ -376,8 +382,7 @@ function buildGrid2D<T>(
   }
 
   const sparse = new Map<number, T[]>();
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i]!;
+  for (const it of items) {
     const cx0 = cellCoord(minXOf(it));
     const cx1 = cellCoord(maxXOf(it));
     const cy0 = cellCoord(minYOf(it));
@@ -403,7 +408,7 @@ function gridBucket<T>(grid: Grid2D<T>, cx: number, cy: number): T[] | undefined
     if (cx < grid.minCx || cx > grid.maxCx || cy < grid.minCy || cy > grid.maxCy) return undefined;
     return grid.dense[(cx - grid.minCx) * grid.height + (cy - grid.minCy)];
   }
-  return grid.sparse!.get(sparseCellKey(cx, cy));
+  return grid.sparse?.get(sparseCellKey(cx, cy));
 }
 
 function levelElevationMap(elements: Readonly<Record<string, BimElement>>): {
@@ -510,7 +515,7 @@ function wallRayTransmission(
   if (w.openings.length > 0) {
     const s = u * w.lengthMm;
     for (let i = 0; i < w.openings.length; i++) {
-      const op = w.openings[i]!;
+      const op = w.openings[i] ?? missing("an opening");
       if (s >= op.s0 && s <= op.s1 && hitZ >= op.z0 && hitZ <= op.z1) {
         return op.transmittance;
       }
@@ -566,8 +571,7 @@ function affectsSpatialOcclusion(el: BimElement | undefined): boolean {
 registerRevisionCarry("spatial.occlusion", (from, to, changedIds) => {
   const prev = SPATIAL_OCCLUSION_CACHE.get(from);
   if (!prev) return;
-  for (let i = 0; i < changedIds.length; i++) {
-    const id = changedIds[i]!;
+  for (const id of changedIds) {
     if (affectsSpatialOcclusion(from[id]) || affectsSpatialOcclusion(to[id])) {
       return;
     }
@@ -687,8 +691,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < slab.outline.length; i++) {
-      const p = slab.outline[i]!;
+    for (const p of slab.outline) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
@@ -707,8 +710,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < ceil.outline.length; i++) {
-      const p = ceil.outline[i]!;
+    for (const p of ceil.outline) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
@@ -728,7 +730,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     });
   }
   for (const el of Object.values(elements)) {
-    const raw = el as unknown as {
+    const raw = el as {
       kind?: string;
       id?: string;
       levelId?: string;
@@ -745,8 +747,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < raw.outline.length; i++) {
-      const p = raw.outline[i]!;
+    for (const p of raw.outline) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
@@ -804,7 +805,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
       const wBucket = gridBucket(wallGrid, cx, cy);
       if (wBucket) {
         for (let i = 0; i < wBucket.length; i++) {
-          const w = wBucket[i]!;
+          const w = wBucket[i] ?? missing("a wall");
           if (wallStamp[w.idx] === stamp) continue;
           wallStamp[w.idx] = stamp;
           if (w.maxX < minX || w.minX > maxX || w.maxY < minY || w.minY > maxY) continue;
@@ -822,7 +823,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
       const cBucket = gridBucket(colGrid, cx, cy);
       if (cBucket) {
         for (let i = 0; i < cBucket.length; i++) {
-          const c = cBucket[i]!;
+          const c = cBucket[i] ?? missing("a column");
           if (colStamp[c.idx] === stamp) continue;
           colStamp[c.idx] = stamp;
           if (c.maxX < minX || c.minX > maxX || c.maxY < minY || c.minY > maxY) continue;
@@ -859,7 +860,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     if (slabs.length > 0 && Math.abs(rz) > 1) {
       const includeCeilings = options?.includeCeilings ?? false;
       for (let si = 0; si < slabs.length; si++) {
-        const s = slabs[si]!;
+        const s = slabs[si] ?? missing("a slab");
         if (s.isCeiling && !includeCeilings) continue;
         if (s.zTop <= zLo + 20 || s.zBottom >= zHi - 20) continue;
         const zMid = (s.zBottom + s.zTop) * 0.5;
@@ -871,7 +872,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
         if (!pointInPolygon2D(hx, hy, s.outline)) continue;
         let inHole = false;
         for (let hi = 0; hi < s.holes.length; hi++) {
-          if (pointInPolygon2D(hx, hy, s.holes[hi]!)) {
+          if (pointInPolygon2D(hx, hy, s.holes[hi] ?? missing("a slab opening"))) {
             inHole = true;
             break;
           }
@@ -951,7 +952,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     const cBucket = gridBucket(colGrid, cellCoord(x), cellCoord(y));
     if (!cBucket) return false;
     for (let i = 0; i < cBucket.length; i++) {
-      const c = cBucket[i]!;
+      const c = cBucket[i] ?? missing("a column");
       if (x >= c.minX && x <= c.maxX && y >= c.minY && y <= c.maxY && z >= c.zMin && z <= c.zMax) return true;
     }
     return false;
@@ -975,7 +976,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     const wBucket = gridBucket(wallGrid, cx, cy);
     if (!wBucket) return false;
     for (let i = 0; i < wBucket.length; i++) {
-      const w = wBucket[i]!;
+      const w = wBucket[i] ?? missing("a wall");
       if (wallStamp[w.idx] === stamp) continue;
       wallStamp[w.idx] = stamp;
       if (!w.isSolidOpaque) continue;
@@ -1164,8 +1165,7 @@ function affectsSpatialSurfaces(el: BimElement | undefined): boolean {
 registerRevisionCarry("spatial.surfaces", (from, to, changedIds) => {
   const prev = SPATIAL_SURFACE_CACHE.get(from);
   if (!prev) return;
-  for (let i = 0; i < changedIds.length; i++) {
-    const id = changedIds[i]!;
+  for (const id of changedIds) {
     if (affectsSpatialSurfaces(from[id]) || affectsSpatialSurfaces(to[id])) {
       return;
     }
@@ -1187,8 +1187,7 @@ function buildSpatialSurfaceIndex(model: Pick<ModelState, "elements">): SpatialS
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < slab.outline.length; i++) {
-      const p = slab.outline[i]!;
+    for (const p of slab.outline) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
@@ -1214,8 +1213,7 @@ function buildSpatialSurfaceIndex(model: Pick<ModelState, "elements">): SpatialS
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < clg.outline.length; i++) {
-      const p = clg.outline[i]!;
+    for (const p of clg.outline) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
@@ -1290,8 +1288,7 @@ function buildSpatialSurfaceIndex(model: Pick<ModelState, "elements">): SpatialS
       for (let cy = cy0; cy <= cy1; cy++) {
         const bucket = gridBucket(wallGrid, cx, cy);
         if (!bucket) continue;
-        for (let i = 0; i < bucket.length; i++) {
-          const w = bucket[i]!;
+        for (const w of bucket) {
           if (stampArr[w.idx] === stamp) continue;
           stampArr[w.idx] = stamp;
           if (w.maxX < minX || w.minX > maxX || w.maxY < minY || w.minY > maxY) continue;

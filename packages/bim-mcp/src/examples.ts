@@ -7,7 +7,7 @@ import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, elementValues, isReadonlyArray, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
-import { hostDecidedApproval } from "./approvals";
+import { APPROVAL_ANSWER_MS, hostDecidedApproval } from "./approvals";
 import { starterModel } from "./cli";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, type LocalHostOptions } from "./local";
 import { LOCAL_PROJECT_ID, LOCAL_SCHEMAS } from "./schemas";
@@ -99,9 +99,18 @@ export async function callCore(client: Client, name: string, args: Body, timeout
   return body.safeParse(parsed).data ?? unreadable();
 }
 
-/** A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget. */
+/**
+ * A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget.
+ * That budget is for the work. When the person is asked over this connection, their time to answer comes on
+ * top of it: leaving first would close the question, or miss the save after a yes near the end. An approval
+ * on a page (`approval_url`) stays open without us, so it adds nothing.
+ */
 async function applyAndWait(client: Client, args: Body): Promise<Body> {
-  const deadline = performance.now() + CORE_TIMEOUT_MS;
+  const started = performance.now();
+  const workDeadline = started + CORE_TIMEOUT_MS;
+  let deadline = workDeadline;
+  let askingSince: number | undefined;
+  let waitedMs = 0;
   let id: string | undefined;
   const unconfirmed = (): Body => ({
     status: "pending", ...(id ? { apply_id: id } : {}),
@@ -116,7 +125,8 @@ async function applyAndWait(client: Client, args: Body): Promise<Body> {
     try {
       result = await callCore(client, "bim_apply_output", args, remaining);
     } catch (error) {
-      if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) return unconfirmed();
+      // The answer was late or its connection closed. Either way the save may have landed.
+      if (error instanceof McpError && (error.code === ErrorCode.RequestTimeout || error.code === ErrorCode.ConnectionClosed)) return unconfirmed();
       throw error;
     }
     if (result.status !== "pending" && result.status !== "saved") return result;
@@ -126,6 +136,17 @@ async function applyAndWait(client: Client, args: Body): Promise<Body> {
     if (result.status === "saved") return result;
     if (typeof result.apply_id !== "string" || !result.apply_id.trim()) return unconfirmed();
     id = result.apply_id;
+    // Keep polling during the question. Once it closes, credit only the observed
+    // wait, sharing one allowance across all approval intervals for this receipt.
+    const now = performance.now();
+    if (result.waiting_for === "approval" && result.approval_url === undefined) {
+      askingSince ??= now;
+      deadline = workDeadline + APPROVAL_ANSWER_MS;
+    } else if (askingSince !== undefined) {
+      waitedMs = Math.min(APPROVAL_ANSWER_MS, waitedMs + (now - askingSince));
+      askingSince = undefined;
+      deadline = workDeadline + waitedMs;
+    }
   }
 }
 

@@ -32,6 +32,12 @@ export function decisionNote(review: DecisionReview, element: string, text: stri
   }
 }
 
+function frameCount(path: Props['review']['path']): number {
+  const last = path.keyframes.at(-1)
+  if (!last) throw new Error('This decision has no camera path to play.')
+  return Math.round(last.timeSec * path.fps)
+}
+
 export function InspectDecisionPanel({ review, units, stale, onWitness, onPreview, onBack, submit, blocked }: Props) {
   const { decision: d, path } = review
   const [frame, setFrame] = useState(0)
@@ -45,7 +51,7 @@ export function InspectDecisionPanel({ review, units, stale, onWitness, onPrevie
     return () => onWitness(null)
   }, [onWitness, element, stale])
   const [refusal, setRefusal] = useState('')
-  const total = Math.round(path.keyframes[path.keyframes.length - 1]!.timeSec * path.fps)
+  const total = frameCount(path)
   const preview = useRef(onPreview)
   useEffect(() => { preview.current = onPreview }, [onPreview])
   const start = useRef(0)

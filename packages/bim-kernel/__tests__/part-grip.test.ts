@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { exampleFoldingLeaves, gripFromShape, gripOnFace, heldGripKind, interactionGrip, type GripBox, type GripShape, type PartGrip } from "../src";
+import { exampleFoldingLeaves, gripFromShape, gripOnFace, gripStill, heldGripKind, interactionGrip, type GripBox, type GripShape, type PartGrip } from "../src";
 
 type Point = readonly [number, number, number];
 type Move = GripShape["travel"];
@@ -59,6 +59,22 @@ describe("a grip worked out from a shape and the way it goes", () => {
   });
 });
 
+describe("holding on to something that stays put", () => {
+  const eye: Point = [0, 600, 1650];
+  const still = (piece: GripBox, near: Point) => gripStill({ piece, eye, near });
+
+  it("closes round what is slim, level or upright, at the height or the side the hand comes to", () => {
+    expect(still(box([0, 0, 1500], [300, 26, 26]), [130, 0, 1500])).toMatchObject({ kind: "bar", at: [100, 0, 1500], out: [0, 1, 0], along: [1, 0, 0], thicknessMm: 26 });
+    expect(still(box([0, 0, 1500], [40, 40, 3000]), [100, 0, 1900])).toMatchObject({ kind: "bar", at: [0, 0, 1900], along: [0, 0, 1], thicknessMm: 40 });
+  });
+
+  it("puts fingers over a small ledge, and a flat hand on a broad top or a face", () => {
+    expect(still(box([0, 0, 1500], [100, 60, 50]), [0, 0, 1500])).toMatchObject({ kind: "hook", at: [0, 4, 1525], free: [0, 0, 1], out: [0, 1, 0], thicknessMm: 52 });
+    expect(still(box([0, -500, 700], [3000, 1000, 1400]), [200, 0, 1400])).toMatchObject({ kind: "push", at: [200, -65, 1400], out: [0, 0, 1] });
+    expect(still(box([0, -500, 2000], [3000, 1000, 4000]), [200, 0, 1700])).toMatchObject({ kind: "push", at: [200, 0, 1700], out: [0, 1, 0] });
+  });
+});
+
 describe("what is fixed to a tall leaf", () => {
   const leaf = box([0, 0, 1050], [900, 45, 2100]);
   const lever = (side: 1 | -1) => box([360, side * 50, 1000], [120, 40, 25]);
@@ -105,6 +121,18 @@ describe("a grip on an interaction", () => {
     const grip = { kind: "bar", at: [1, 2, 3] as [number, number, number], out: [0, 1, 0] as [number, number, number] };
     expect(interactionGrip(leaves, { fold_q: 0 }, { ...use, body: guess?.body, grip }, { at: 0, eye: [500, 1200, 1650] })).toEqual({ body: guess?.body, grip });
     expect(interactionGrip(leaves, { fold_q: 0 }, { ...use, body: "nothing" }, { at: 0, eye: [500, 1200, 1650] })).toBeNull();
+  });
+
+  it("on something to climb goes anywhere along it, near what the person faces", () => {
+    const climb = { id: "up", name: "Post", trigger: "climb" };
+    const shape = interactionGrip(leaves, { fold_q: 0 }, climb, { at: 0, eye: [0, 1200, 1650], facing: [0, 0, 1500] });
+    expect(shape?.grip.kind).toBe("push");
+    const grip = { kind: "bar", at: [0, 0, 300] as [number, number, number], out: [0, 1, 0] as [number, number, number], along: [0, 0, 2 / 3] as [number, number, number], thicknessMm: 30 };
+    const at = (z: number) => interactionGrip(leaves, { fold_q: 0 }, { ...climb, grip }, { at: 0, eye: [0, 1200, 1650], facing: [100, 0, z] })?.grip;
+    expect(at(1500)).toMatchObject({ kind: "bar", at: [0, 0, 1500], thicknessMm: 30 });
+    // Not past the end of it.
+    expect(at(9000)?.at[2]).toBeLessThan(4000);
+    expect(at(-50)?.at[2]).toBeGreaterThan(0);
   });
 
   it("is held the same while it is still moving", () => {

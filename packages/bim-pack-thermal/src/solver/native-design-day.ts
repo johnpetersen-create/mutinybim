@@ -65,7 +65,10 @@ export function thermalDesignDayBasis(
   const missingFacts: { fact: string; spaceId?: string }[] = [];
   if (!site.location) missingFacts.push({ fact: "site_location" });
   if (designSource === "compiler_default") missingFacts.push({ fact: "site_design_conditions" });
-  const expectedZones = Array.from(compiled.zoneNameToSpaceId, ([zoneName, spaceId]) => ({ zoneName, spaceId }));
+  // EnergyPlus sizes no load for a room its unit only exhausts, so the receipt says so and expects none.
+  const unsized = new Set(compiled.hvacTopology?.zoneEquipments.flatMap((z) => (z.equipmentKind === "exhaust_only" ? [z.spaceId] : [])));
+  for (const spaceId of unsized) missingFacts.push({ fact: "exhaust_only_room", spaceId });
+  const expectedZones = Array.from(compiled.zoneNameToSpaceId, ([zoneName, spaceId]) => ({ zoneName, spaceId })).filter((z) => !unsized.has(z.spaceId));
   const zones: ThermalDesignDayBasis["zones"][number][] = [];
   const boundaryBySpaceId = new Map(compiled.boundaries.spaces.map((s) => [s.spaceId, s]));
   for (const { spaceId } of expectedZones) {

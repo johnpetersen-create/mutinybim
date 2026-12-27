@@ -82,7 +82,12 @@ export const ROOM_LOAD_SAVE_CHECK: LoadSaveCheckDef = {
   refusal: ({ elements, load, roomLoads }) => {
     const anchor = loadAnchorOf(load);
     if (anchor.kind !== "space" || !savedLoadIsQuickEstimate(load)) return null;
-    const kept = roomLoadToKeep(roomLoads);
+    // An estimate can be updated beside a typed load. A direct edit can
+    // instead target that typed load, even when the room has an estimate.
+    const previous = elements[load.id];
+    const kept: KeptRoomLoad | null = previous?.kind === "load_point" && isTypedRoomLoad(previous)
+      ? { kind: "typed", loads: [previous] }
+      : roomLoadToKeep(roomLoads);
     return kept && `${keptLoadReason(elements, anchor.id, kept)} A quick estimate doesn't replace it.`;
   },
 };

@@ -17,6 +17,16 @@ export function disciplineDisplayLabel(raw: string | undefined): string {
   return disciplineLabel(d)
 }
 
+/** In By discipline, only a matching display heading and one named child opt into nesting. */
+export function viewSubfolder(discipline: string | undefined, group: string | undefined): string | undefined {
+  const label = group?.trim()
+  if (!discipline?.trim() || !label?.includes(' / ')) return
+  const prefix = disciplineDisplayLabel(discipline) + ' / '
+  if (!label.startsWith(prefix)) return
+  const child = label.slice(prefix.length).trim()
+  return child && !child.includes(' / ') ? child : undefined
+}
+
 /**
  * Sheets sidebar heading: a browser group wins, then the discipline, then the
  * discipline the sheet number suggests (E-101 reads as Electrical even when

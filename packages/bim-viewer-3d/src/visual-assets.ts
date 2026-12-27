@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { isMaterial, isMesh, isTexture } from "./scene-objects";
+import { laidAtRealSize } from "./procedural-textures";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
@@ -29,7 +30,12 @@ export interface ProceduralGlbMaterial {
   readonly metallicFactor: number;
   readonly roughnessFactor: number;
   readonly doubleSided?: boolean;
+  /** The material the mesh wears in a Realistic view, by id. Written to the file as `extras.finish`. */
+  readonly finish?: string;
 }
+
+/** The material an asset's mesh asks for by id, or undefined to keep the file's own look. */
+export type FinishById = (materialId: string) => THREE.Material | undefined;
 
 export interface ProceduralGlbMesh {
   readonly name: string;
@@ -66,6 +72,10 @@ const DATA_GLB_PREFIX = "data:model/gltf-binary;base64,";
 const DATA_GLTF_PREFIX = "data:model/gltf+json;base64,";
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_DECODE = new Int8Array(128).fill(-1);
+for (let i = 0; i < BASE64_ALPHABET.length; i++) {
+  BASE64_DECODE[BASE64_ALPHABET.charCodeAt(i)] = i;
+}
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -103,6 +113,7 @@ interface GltfMaterialJson {
   };
   readonly doubleSided?: boolean;
   readonly alphaMode?: "OPAQUE" | "BLEND";
+  readonly extras?: { readonly finish: string };
 }
 
 interface GltfPrimitiveJson {
@@ -293,6 +304,7 @@ export function buildProceduralGlb(meshes: ReadonlyArray<ProceduralGlbMesh>): Ui
       },
       ...(m.doubleSided ? { doubleSided: true } : {}),
       ...(baseColorFactor[3] < 0.999 ? { alphaMode: "BLEND" as const } : {}),
+      ...(m.finish ? { extras: { finish: m.finish } } : {}),
     };
     materials.push(matJson);
 
@@ -432,8 +444,9 @@ function decodeBase64ToArrayBuffer(base64: string): ArrayBuffer {
   let buffer = 0;
   let bits = 0;
   for (let i = 0; i < clean.length; i++) {
-    const code = BASE64_ALPHABET.indexOf(clean[i] ?? "");
-    if (code < 0) continue;
+    const character = clean.charCodeAt(i);
+    const code = BASE64_DECODE[character];
+    if (code === undefined || code < 0) continue;
     buffer = (buffer << 6) | code;
     bits += 6;
     if (bits >= 8) {
@@ -511,12 +524,31 @@ function disposeSceneResources(scene: THREE.Object3D): void {
   });
 }
 
+/** Each file's shapes laid at real size, by the scale they are drawn at. A shape goes when the file's own does. */
+const laidShapes = new WeakMap<THREE.BufferGeometry, Map<number, THREE.BufferGeometry>>();
+
+function laidShape(geometry: THREE.BufferGeometry, scale: number): THREE.BufferGeometry {
+  let byScale = laidShapes.get(geometry);
+  if (!byScale) {
+    const made = byScale = new Map<number, THREE.BufferGeometry>();
+    laidShapes.set(geometry, made);
+    geometry.addEventListener("dispose", () => {
+      for (const shape of made.values()) shape.dispose();
+      made.clear();
+    });
+  }
+  let shape = byScale.get(scale);
+  if (!shape) byScale.set(scale, shape = laidAtRealSize(geometry, scale));
+  return shape;
+}
+
 function attachClonedAsset(
   holder: THREE.Group,
   prototypeScene: THREE.Group,
   elementId: string,
   asset: PartVisualAsset,
   overrideMaterial?: THREE.Material,
+  finishById?: FinishById,
 ): void {
   const inner = new THREE.Group();
   inner.name = "visual-asset-frame";
@@ -549,6 +581,13 @@ function attachClonedAsset(
       obj.receiveShadow = true;
       if (overrideMaterial) {
         obj.material = overrideMaterial;
+      } else if (finishById && isMaterial(obj.material)) {
+        const id: unknown = obj.material.userData.finish;
+        const finish = typeof id === "string" ? finishById(id) : undefined;
+        if (finish) {
+          obj.material = finish;
+          obj.geometry = laidShape(obj.geometry, inner.scale.x);
+        }
       }
     }
   });
@@ -643,6 +682,7 @@ export class VisualAssetManager {
     placement: VisualAssetPlacement,
     onLoaded?: () => void,
     overrideMaterial?: THREE.Material,
+    finishById?: FinishById,
   ): THREE.Group {
     const holder = new THREE.Group();
     holder.name = `visual-asset:${elementId}`;
@@ -657,14 +697,14 @@ export class VisualAssetManager {
 
     const cached = this.getCached(asset.uri);
     if (cached) {
-      attachClonedAsset(holder, cached, elementId, asset, overrideMaterial);
+      attachClonedAsset(holder, cached, elementId, asset, overrideMaterial, finishById);
       onLoaded?.();
       return holder;
     }
 
     void this.loadAssetScene(asset.uri).then((scene) => {
       if (this.disposed || !scene || holder.parent === null) return;
-      attachClonedAsset(holder, scene, elementId, asset, overrideMaterial);
+      attachClonedAsset(holder, scene, elementId, asset, overrideMaterial, finishById);
       onLoaded?.();
     });
 

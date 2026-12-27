@@ -23,6 +23,7 @@ import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
 import { schedule } from "./kit-schedule";
 import { sequence } from "./kit-sequence";
+import { effects } from "./kit-effects";
 import { sightlines } from "./kit-sightlines";
 import { charts } from "./kit-charts";
 import { thermal } from "./kit-thermal";
@@ -68,6 +69,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   civil,
   rendering,
   sightlines,
+  effects,
   ifc,
   branches,
   pullRequests,

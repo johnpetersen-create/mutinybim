@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFile, stat } from "node:fs/promises";
-import { drawings } from "@permitzip/bim-mcp-packs";
+import * as drawings from "@permitzip/bim-mcp-packs/drawings/reviewed-title-block";
 
 export async function runTitleBlockReview(originalPath: string, selectionPath: string) {
   const selected = drawings.receivedTitleBlockReviewSchema.parse(JSON.parse(await readFile(selectionPath, "utf8")));

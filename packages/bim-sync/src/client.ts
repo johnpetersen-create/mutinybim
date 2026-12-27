@@ -27,6 +27,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { PointReadsBuilder } from "./point-reads-idle";
+import { ASK_SERVER_TYPES, type AskApproval, type AskClientMessage, type AskReport, type AskServerMessage, type HeardAsks } from "./meetings/ask-agent";
+import { ASKS_FEATURE } from "./meetings/ask-protocol";
 import { MEETINGS_FEATURE, meetingServerMessageSchema, type MeetingAct, type MeetingServerMessage } from "./meetings/protocol";
 import { presenceSchema, type ClientMessage, type Presence, type ServerMessage } from "./protocol";
 import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./protocol-version";
@@ -144,7 +146,8 @@ export interface SyncClientEvents {
   /** Fired whenever the view changes: confirmed head + local predictions. */
   onView?(view: ModelState, info: { confirmedRevision: number; pending: number }): void;
   onOutcome?(request: CommandRequest, outcome: CommitOutcome, recovered?: boolean): void;
-  onPresence?(connectionId: string, presence: Presence | null): void;
+  /** `guest`: let in by a link under a name nobody checked. */
+  onPresence?(connectionId: string, presence: Presence | null, guest?: boolean): void;
   /** The meeting on this model: how many are in, and (once joined) what happens in it. */
   onMeeting?(message: MeetingServerMessage): void;
   onStatus?(status: ConnectionStatus): void;
@@ -191,11 +194,15 @@ export interface SubmitOptions {
 const MERGE_SERVER_TYPES: readonly MergeServerMessage["type"][] = ["merge_preview_result", "merge_apply_result", "merge_refused"];
 const QUANTITY_DELTA_SERVER_TYPES: readonly QuantityDeltaServerMessage["type"][] = ["quantity_delta_result", "quantity_delta_refused"];
 
-const SERVER_TYPES = new Set<string>(["welcome", "welcome_part", "model_access", "changeset", "outcome", "save_receipt", "head", "advance", "area", "presence", "left", "error", "denied", "unsaved", "unavailable", "branch_state", "meeting", "meeting_status", ...SCHEDULE_SERVER_TYPES, ...BRANCH_SERVER_TYPES, ...MERGE_SERVER_TYPES, ...QUANTITY_DELTA_SERVER_TYPES, ...LINEAGE_SERVER_TYPES]);
+const SERVER_TYPES = new Set<string>(["welcome", "welcome_part", "model_access", "changeset", "outcome", "save_receipt", "head", "advance", "area", "presence", "left", "error", "denied", "unsaved", "unavailable", "branch_state", "meeting", "meeting_status", ...SCHEDULE_SERVER_TYPES, ...BRANCH_SERVER_TYPES, ...MERGE_SERVER_TYPES, ...QUANTITY_DELTA_SERVER_TYPES, ...LINEAGE_SERVER_TYPES, ...ASK_SERVER_TYPES]);
 
 /** What this server can pass on. An older one refuses a whole message over an action it can't read, and the walker would vanish. */
 function presenceFor(server: Protocol | undefined, activity: Presence["activity"]): Presence["activity"] {
   if (activity.kind !== "idle" || !activity.walk) return activity;
+  if (activity.walk.round && !peerHas(server, PROTOCOL_FEATURES.walkRound)) {
+    const { round: _round, ...alone } = activity.walk;
+    return presenceFor(server, { ...activity, walk: alone });
+  }
   const { states, action, ...walk } = activity.walk;
   if (!peerHas(server, PROTOCOL_FEATURES.walkUses)) {
     if (action?.kind === undefined) return { ...activity, walk };
@@ -208,8 +215,8 @@ function presenceFor(server: Protocol | undefined, activity: Presence["activity"
 }
 
 /** Every answer that carries the requestId of the request it answers. */
-type RequestAnswer = BranchServerMessage | MergeServerMessage | QuantityDeltaServerMessage | LineageServerMessage;
-type RequestMessage = BranchClientMessage | MergeClientMessage | QuantityDeltaRequest | LineageClientMessage;
+type RequestAnswer = BranchServerMessage | MergeServerMessage | QuantityDeltaServerMessage | LineageServerMessage | AskServerMessage;
+type RequestMessage = BranchClientMessage | MergeClientMessage | QuantityDeltaRequest | LineageClientMessage | AskClientMessage;
 type WithoutRequestId<M> = M extends { readonly requestId: string } ? Omit<M, "requestId"> : never;
 
 function isBranchAnswer(msg: RequestAnswer): msg is BranchServerMessage {
@@ -328,6 +335,8 @@ export class SyncClient implements SyncAdapter {
   private pendingArea: AreaMessage | null = null;
   /** Predictions for one confirmed head + pending list; re-running them per call is O(edits × model). */
   private viewCache: { readonly confirmed: ModelState; readonly pending: readonly CommandRequest[]; readonly view: ModelState } | null = null;
+  /** What `onView` was last given. */
+  private told: { readonly view: ModelState; readonly confirmed: ModelState | null; readonly pending: number } | null = null;
   /** After an edit, the point index its first check skipped is built from an idle callback (on the confirmed head, else the view). */
   private readonly pointReads = new PointReadsBuilder(() => {
     const confirmed = this.confirmed;
@@ -496,6 +505,33 @@ export class SyncClient implements SyncAdapter {
     // Older clients assume every listed branch lands on Main.
     const request = msg.type === "branch_list" && this.mergeIntoAvailable() ? { includeNested: true, ...msg } : msg;
     return this.ask(request, timeoutMs, isBranchAnswer);
+  }
+
+  /** People in a meeting on this server can ask their assistant for a change. */
+  servesAsks(): boolean {
+    return peerHas(this.serverProtocol, ASKS_FEATURE);
+  }
+
+  /** For an assistant: what its person asked for, as soon as there is something or after `waitMs`. */
+  async listenForAsks(waitMs: number): Promise<HeardAsks> {
+    const answer = await this.ask({ type: "asks_listen", waitMs }, waitMs + BRANCH_REQUEST_TIMEOUT_MS, (a): a is Extract<RequestAnswer, { type: "asks_heard" | "request_refused" }> => a.type === "asks_heard" || a.type === "request_refused");
+    if (answer.type === "request_refused") throw new BranchRequestError(answer.reason);
+    return { asks: answer.asks, replaced: answer.replaced === true };
+  }
+
+  /** For an assistant: how the change its person asked for is going. False when they no longer want it. */
+  reportAsk(id: string | null, report: AskReport): Promise<boolean> {
+    return this.tellAsk({ type: "ask_report", ...(id === null ? {} : { id }), ...report });
+  }
+
+  /** For an assistant: where the app waits for its person to approve what it brought. False when no open request matches. */
+  reportApproval(approval: AskApproval): Promise<boolean> {
+    return this.tellAsk({ type: "ask_approval", ...approval });
+  }
+
+  private async tellAsk(msg: WithoutRequestId<Extract<AskClientMessage, { type: "ask_report" | "ask_approval" }>>): Promise<boolean> {
+    const answer = await this.ask(msg, BRANCH_REQUEST_TIMEOUT_MS, (a): a is Extract<RequestAnswer, { type: "ask_reported" | "request_refused" }> => a.type === "ask_reported" || a.type === "request_refused");
+    return answer.type === "ask_reported" && answer.open;
   }
 
   /** The server previews and lands merges of this branch into Main (its welcome advertised `branches:merge`). */
@@ -845,7 +881,7 @@ export class SyncClient implements SyncAdapter {
       }
       case "presence": {
         const parsed = presenceSchema.safeParse(msg.presence);
-        if (parsed.success && typeof msg.connectionId === "string") this.events.onPresence?.(msg.connectionId, parsed.data);
+        if (parsed.success && typeof msg.connectionId === "string") this.events.onPresence?.(msg.connectionId, parsed.data, msg.guest === true);
         return;
       }
       case "meeting":
@@ -889,7 +925,9 @@ export class SyncClient implements SyncAdapter {
       case "lineage_saved":
       case "lineage_compare_result":
       case "lineage_act_recorded":
-      case "lineage_delta_result": {
+      case "lineage_delta_result":
+      case "asks_heard":
+      case "ask_reported": {
         const pending = this.requests.get(msg.requestId);
         if (!pending) {
           console.error("[bim-sync] answer to a request this client is not waiting for", { type: msg.type, requestId: msg.requestId });
@@ -1238,7 +1276,13 @@ export class SyncClient implements SyncAdapter {
     const onView = this.events.onView;
     if (onView) {
       const view = this.view();
-      if (view) onView(view, { confirmedRevision: this.confirmedRevision(), pending: this.pending.length });
+      // The answer that an edit is saved comes after the edit itself. It changes neither model,
+      // and a listener draws the whole building.
+      const { confirmed, told } = this;
+      if (view && !(told && told.view === view && told.confirmed === confirmed && told.pending === this.pending.length)) {
+        this.told = { view, confirmed, pending: this.pending.length };
+        onView(view, { confirmedRevision: this.confirmedRevision(), pending: this.pending.length });
+      }
     }
     this.emitSaveState();
   }

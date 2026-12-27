@@ -4,6 +4,33 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Meet in a project or make a personal meeting lobby
+
+Task: meeting lobby
+
+For a design review, open the project and press Meet. To host a separate gathering, build a lobby in a blank model belonging to the host.
+
+1. A project meeting needs no script. Open the right model and branch and press Meet. The people in the call can walk to the work together.
+2. For a personal lobby, preview the meeting-lobby example in a new blank model. It adds a room and a plan sheet. It never grants access.
+3. After applying the preview, the owner shares that model with the intended participants. Press Meet in it. Each owner's model has its own invitations and meeting.
+
+Uses: `building.floor`, `building.walls`, `building.spaceInWalls`, `documents.planView`
+
+## Make something people can play with
+
+Task: games and characters
+
+Turn what a person says while walking in the model (a character here, a trampoline there, a door that opens by itself) into one script. The building, what people can use, who walks around in it and the sheets that show it are edits of the same model, so they go in the same script and are kept or dropped together.
+
+1. Place it where they mean: a request from a meeting carries where they stand and the ids of what they look at. Read those ids and that level, and nothing else.
+2. Something to use: PartBuilder.interaction on a part of your own, or use.set on a door or part already there. trigger "use" is a key press; a trampoline throws whoever steps on it. Joints (PartBuilder.mechanism) make it move.
+3. A character: any part can be one. Give it a value that moves it and PartBuilder.avatar with a still and a walk motion. People wear it, and a role in a game can look like it. The built-in ones work without making any.
+4. What everyone does: games.save with a role that has npc: true and does (patrol, follow, say, use, pick). Rules make parts react: when someone enters a place, set a part, make a sound, say something. No objectives are needed. It is data on a 3D view, so no script runs while people play.
+5. Drawings: a plan and its sheet are views of the model and show the change by themselves. Add documents.planView, documents.sheet and documents.place only for something that isn't on a sheet yet.
+6. Try it before they do: games.simulate plays it through and its log says what happened. Nobody is stopped by walls there, so give characters aisles that go through the doors.
+
+Uses: `PartBuilder.interaction`, `PartBuilder.mechanism`, `PartBuilder.avatar`, `use.set`, `games.save`, `games.simulate`, `equipment.place`, `documents.planView`, `documents.sheet`
+
 ## Verify a saved edit
 
 Task: verification
@@ -125,7 +152,7 @@ Task: pipe routing
 
 Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.
 
-1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; a vent stays level unless given one); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
+1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 
@@ -300,6 +327,16 @@ Tags on elements in a plan view.
 
 Uses: `documents.planView`, `documents.autoTag`, `documents.tag`
 
+## Dimension a grid and its envelope, safe to rerun
+
+Task: dimensions
+
+One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again and it leaves equivalent saved dimensions alone, adding only what now needs a dimension. Declare drawing_item in reads.kinds to check the saved view.
+
+1. Find the plan by name (make it only when absent); documents.autoDimension with mode chain for the grid lines and mode each for the walls, both with skipExisting: true; report what it added and what was already there, so a rerun that adds nothing still says so.
+
+Uses: `building.grid`, `documents.planView`, `documents.autoDimension`
+
 ## Dimensions
 
 Task: dimensions
@@ -419,7 +456,7 @@ Task: part on its side
 Lay a part on its side (mount: "on_side"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked; a tilted or slanted one, a cylinder lying down, and a beam, column or member lying down stay linked with the reason.
 
 1. ctx.edit({ type: "save_part_types" }) with a definition whose geometry is one { kind: "extrusion", profile, z, height }: on its side, the profile's x is the height above the part's base and its y is across.
-2. equipment.place with mount: "on_side" (and rotationDeg to turn it in plan).
+2. equipment.place with mount: "on_side" (and rotationDeg to turn it in plan). The clearance zones of its type turn with it (example turned-part-clearance).
 3. checks.clashes with ids and involving: true: something in the empty part of the outline's box does not clash; through its material it does.
 
 Uses: `equipment.place`, `checks.clashes`
@@ -756,9 +793,9 @@ Author feature lines, build Constrained Delaunay TIN grading surfaces, compute s
 2. Import existing terrain with `civil.importLandXml`, author proposed pads/curbs/swales/ADA routes with `civil.featureLine`, and triangulate breaklines into a proposed TIN with `civil.buildGradingSurface`.
 3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
 4. Tie project zero to the vertical datum (`building.setSiteCrs` `projectBaseElevation`) and turn a civil plan into the grading plan with `civil.setSitePlanGraphics` (`mode: "grading", elevations: "datum"`). Supply `finishedFloorSlabId` for a verified finished floor.
-5. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
+5. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.designStorm`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.designStorm`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -820,7 +857,7 @@ Use a model input such as measured room area in a project-specific rule, then re
 
 1. Use `bim_script_reference({ command: "add_local_rule" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.
 2. Input keys a rule can name: `space.area`, `space.occupants`, `space.use`, `space.ceiling_height`, `space.name`, `space.number`, a boundary quantity such as `space.qto.boundary.window_area` or `space.qto.boundary.door_count`, or `space.<parameter>`; `ceiling.height_at`, `ceiling.form`, `ceiling.slope`; `zone.name`, `zone.purpose`, `zone.<parameter>`; `class.<classId>` (how many of that class are in the room, in ea); `determination.<key>` and `model.<key>` (a recorded decision's value); `stage.current`. Any other key reads that parameter on the anchored element. In `delivered` only, `class.<classId>:<parameter>` totals the parameter over the room's instances. A key the model can't answer gives no value, and the requirement stays open.
-3. Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
+3. Use `appliesAt.anchors` to name the exact room, or the exact elements with their class in `applies.classes`. A rule with classes and no anchors checks every element of those classes, in a room or not. `ctx.decisions.why({ kind: "rule", id: ruleId })` lists each check the rule makes, met or not (see element-checks-listed). Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
 4. Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: "verified"` and `by`. An override also needs the replacement value and the person's reason.
 
 Uses: `building.space`, `ctx.edit`, `ctx.decisions.why`, `ctx.note`

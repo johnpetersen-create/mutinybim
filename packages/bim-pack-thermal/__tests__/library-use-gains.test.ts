@@ -66,6 +66,26 @@ describe("defaults for a use from another library", () => {
     expect(broken.gains.people.heatW.source).toBe("default");
   });
 
+  it("uses the linked defaults even when the library id for the row is another built-in id", () => {
+    const kitchen = table("prep", "Prep room", { useId: "storage", builtinUseId: "kitchen_cooking" });
+    const linked = loadsOf(kitchen);
+    expect(linked.use).toMatchObject({ builtinUseId: "kitchen_cooking", matchedBy: "link" });
+    // 1,000 ft² × 0.99 W/ft² (ASHRAE 90.1-2019 Table 9.6.1) and 3 W/ft² (COMNET food preparation).
+    expect(linked).toMatchObject({ lightingW: 990, equipmentW: 3000, citations: builtin("kitchen_cooking").citations });
+    const pinned = { ...kitchen, parameterRates: [{ key: "mechanical.lighting_power_density", per: "area", value: 4 }] };
+    const own = loadsOf(pinned);
+    expect(own.lpdWPerM2).toBe(4);
+    expect(own.citations?.lighting).toBeUndefined();
+    expect(own.equipmentW).toBe(3000);
+  });
+
+  it("does not fall back to an unrelated built-in id when the stated link is broken", () => {
+    const broken = loadsOf(table("prep", "Prep room", { useId: "storage", builtinUseId: "missing" }));
+    expect(broken.use).toMatchObject({ problem: expect.stringContaining('"missing"') });
+    expect(broken.sources).toMatchObject({ lighting: "ashrae_default", equipment: "ashrae_default" });
+    expect(builtin("storage")).toMatchObject({ lightingW: 430, equipmentW: 200 });
+  });
+
   it("values stated on the room and rates pinned with the use still win", () => {
     const stated = loadsOf(table("gym", "Office spaces", { occupantsPerM2: 0.2 }), { [SPACE_THERMAL_PARAM.lightingWPerM2]: 5, [SPACE_THERMAL_PARAM.plugLoadWPerM2]: 3, [SPACE_GAIN_PARAM.peopleHeatW]: 150 });
     expect(stated).toMatchObject({ lpdWPerM2: 5, plugLoadWPerM2: 3, sources: { lighting: "authored", equipment: "authored", occupants: "space_use" } });

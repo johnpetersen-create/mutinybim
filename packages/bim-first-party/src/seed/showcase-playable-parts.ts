@@ -12,9 +12,9 @@ const groupId = EXCLUDE_PLAYABLE_PARTS.value;
 const origin = { x: 340_000, y: 780_000 };
 const at = (x: number, y: number) => ({ x: origin.x + x, y: origin.y + y });
 
-const STEEL = "architecture.charcoal_metal";
+export const STEEL = "architecture.charcoal_metal";
 const BRIGHT = "architecture.brushed_stainless";
-const PANEL = "electrical.switchgear_ansi61";
+export const PANEL = "electrical.switchgear_ansi61";
 
 export interface Piece {
   readonly id: string;
@@ -44,13 +44,13 @@ export function pieces(all: readonly Piece[]): Pick<PartModel3, "sketches" | "pr
   };
 }
 
-type Mover = { readonly id: string; readonly name: string; readonly piece: string; readonly joint: Pick<Extract<PartModel3["joints"][number], { kind: "revolute" | "prismatic" }>, "kind" | "axis" | "value"> };
+export type Mover = { readonly id: string; readonly name: string; readonly piece: string; readonly joint: Pick<Extract<PartModel3["joints"][number], { kind: "revolute" | "prismatic" }>, "kind" | "axis" | "value"> };
 type Instance = PartTypeDefinition["instanceParams"][number];
 
-function playable(typeName: string, params: readonly Instance[], solids: readonly Piece[], movers: readonly Mover[], interactions: PartInteraction[]): PartTypeDefinition {
-  return partDefinition("Play yard", {
+export function playable(typeName: string, params: readonly Instance[], solids: readonly Piece[], movers: readonly Mover[], interactions: PartInteraction[], family = "Play yard"): PartTypeDefinition {
+  return partDefinition(family, {
     typeName, category: "generic", typeParams: [], typeValues: {}, instanceParams: [...params], connectors: [], geometry: [], symbol: [],
-    tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "playable-parts-1" }, interactions,
+    tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "playable-parts-1" }, ...(interactions.length > 0 ? { interactions } : {}),
     model: {
       schema: 3, id: typeName.toLowerCase().replaceAll(" ", "_"), referencePlanes: [], ...pieces(solids), symbols: [], planDisplay: "model", types: [],
       bodies: movers.map(({ id, name, piece }) => ({ id, name, features: [`${piece}_solid`] })),

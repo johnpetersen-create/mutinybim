@@ -1,4 +1,4 @@
-import { bounceSpeedMps, exampleFoldingLeaves, interactionAction, levelValue, partInteractions, PartPlay, partTypeDefinitionSchema, partTypeIssues, partTypeProtocolFeatures, PARTS_INTERACTION_GRIPS_FEATURE, PARTS_INTERACTIONS_FEATURE, playInteractions, useStep, type PartTypeDefinition, type PlayablePart } from "../src";
+import { bounceSpeedMps, exampleFoldingLeaves, interactionAction, levelValue, movedByHand, partInteractions, PartPlay, partTypeDefinitionSchema, partTypeIssues, partTypeProtocolFeatures, PARTS_INTERACTION_GRIPS_FEATURE, PARTS_INTERACTIONS_FEATURE, playInteractions, useStep, type PartTypeDefinition, type PlayablePart } from "../src";
 
 const leaves = exampleFoldingLeaves();
 const states = [{ name: "Flat", action: "Close", values: { fold_q: 0 } }, { name: "Folded", action: "Open", values: { fold_q: 1 } }];
@@ -32,6 +32,12 @@ describe("what a part type lets people do in a walk", () => {
     expect(partTypeProtocolFeatures(door([{ id: "door", name: "Door", trigger: "use", states }]))).not.toContain(PARTS_INTERACTION_GRIPS_FEATURE);
     const why = (def: PartTypeDefinition) => partTypeIssues(def).map((i) => i.message).join("\n");
     expect(why(held({}, "stand"))).toMatch(/isn't used by hand/);
+    expect(why(held({ along: [0, 0, 1] }, "climb"))).toBe("");
+    expect(why(held({}, "climb"))).toMatch(/which way its grip runs/);
+    // Carrying it moves nothing, so a grip is all it says, and it has to.
+    const carried = (more: object) => door([{ id: "carry", name: "Handle", trigger: "carry", ...more }] as unknown as PartTypeDefinition["interactions"]);
+    expect(partTypeIssues(carried({ grip }))).toEqual([]);
+    expect(why(carried({}))).toMatch(/where a hand holds it/);
     expect(why(held({ kind: "hook", free: undefined }))).toMatch(/free side/);
     expect(why(held({ at: [0, 0, { param: "nowhere" }] }))).toMatch(/nowhere/);
     // A kind this version doesn't know is still kept; a direction that is none is not.
@@ -114,6 +120,67 @@ describe("PartPlay", () => {
     expect(play.valuesOf("b").fold_q).toBe(1);
     for (let i = 0; i < 10; i++) play.step(0.1);
     expect(play.valuesOf("b").fold_q).toBe(0);
+  });
+
+  it("goes only as far as the way is clear, waits there, and goes on by the same path", () => {
+    const def = door([{ id: "door", name: "Door", trigger: "use", states, seconds: 1 }]);
+    const { play } = playing({ d: { definition: def, values: { fold_q: 0 } } });
+    play.use("d", "door");
+    const free = playing({ d: { definition: def, values: { fold_q: 0 } } }).play;
+    free.use("d", "door");
+    const asked: number[][] = [];
+    let clear = 0.5;
+    const step = () => play.step(0.4, undefined, (id, use, at) => {
+      expect([id, use.id]).toEqual(["d", "door"]);
+      asked.push([0, 0.5, 1].map((share) => Number(at(share).fold_q)));
+      return clear;
+    });
+    step();
+    free.step(0.2);
+    // Asked about where it is, partway and at the end of the step, and it goes the half it may.
+    expect(asked[0]).toEqual([0, free.valuesOf("d").fold_q, expect.any(Number)]);
+    expect(play.valuesOf("d").fold_q).toBe(free.valuesOf("d").fold_q);
+    clear = 0;
+    // Nothing to draw again while it waits.
+    for (let i = 0; i < 10; i++) expect(step()).toEqual({ moved: [], settled: false });
+    expect(play.valuesOf("d").fold_q).toBe(free.valuesOf("d").fold_q);
+    clear = 1;
+    step();
+    free.step(0.4);
+    expect(play.valuesOf("d").fold_q).toBeCloseTo(Number(free.valuesOf("d").fold_q));
+    step();
+    expect(play.valuesOf("d").fold_q).toBe(1);
+  });
+
+  it("asks once for everything one use moves, and not about what a mover draws or where someone else says it stands", () => {
+    const both = [{ name: "Flat", values: { fold_q: 0, tilt: 0 } }, { name: "Folded", values: { fold_q: 1, tilt: 10 } }];
+    const def = door([
+      { id: "door", name: "Door", trigger: "use", states: both, seconds: 1 },
+      { id: "shutter", name: "Shutter", trigger: "use", mover: "shutter", states: [{ name: "Shut", values: { open: 0 } }, { name: "Open", values: { open: 1 } }], seconds: 1 },
+    ]);
+    const { play } = playing({ d: { definition: def, values: { fold_q: 0, tilt: 0 } } });
+    const clear = jest.fn(() => 0);
+    play.use("d", "shutter");
+    play.step(2, undefined, clear);
+    expect(clear).not.toHaveBeenCalled();
+    expect(play.valuesOf("d").open).toBe(1);
+    play.use("d", "door");
+    play.step(0.5, undefined, clear);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(play.valuesOf("d")).toMatchObject({ fold_q: 0, tilt: 0 });
+    const joined = playing({ d: { definition: def, values: { fold_q: 0, tilt: 0 } } }).play;
+    joined.place({ element: "d", use: "door", value: 1 });
+    joined.step(0.02, undefined, clear);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(joined.valuesOf("d")).toMatchObject({ fold_q: 1, tilt: 10 });
+  });
+
+  it("knows a part moved by hand from one worked by a button", () => {
+    const [byHand] = playInteractions(door([{ id: "door", name: "Door", trigger: "use", states }]));
+    const [byLeaf] = playInteractions(door([{ id: "door", name: "Door", trigger: "use", body: "first", states }]));
+    const [still] = playInteractions(door([{ id: "door", name: "Door", trigger: "use", body: "first", states: [{ name: "Off", values: { lit: 0 } }, { name: "On", values: { lit: 1 } }] }]));
+    if (!byHand || !byLeaf || !still) throw new Error("each can be used");
+    expect([byHand, byLeaf, still].map((use) => movedByHand(leaves, {}, use))).toEqual([true, true, false]);
   });
 
   it("turns a level a step at a time to its limit, and says a value below nothing as it is", () => {
@@ -218,4 +285,23 @@ describe("PartPlay", () => {
 it("throws a person to the height it says", () => {
   const speed = bounceSpeedMps(2400);
   expect((speed * speed) / (2 * 9.80665)).toBeCloseTo(2.4);
+});
+
+it("goes to a state by name, says why when it can't, and tells of every change whatever caused it", () => {
+  const button = door([{ id: "press", name: "Button", trigger: "use", states, seconds: 0, returnAfterSeconds: 1, signal: "link" }]);
+  const gate = door([{ id: "gate", name: "Gate", trigger: "signal", states: [...states, { name: "Beyond", values: { fold_q: 9 } }], seconds: 0, signal: "link" }]);
+  const values = { link: "A" };
+  const parts: Record<string, PlayablePart> = { button: { definition: button, values }, gate: { definition: gate, values } };
+  const told: string[] = [];
+  const play = new PartPlay((id) => parts[id] ?? null, () => Object.keys(parts), ({ element, use, state, cause }) => told.push(`${element} ${use} ${state} ${cause}`));
+  expect(play.stateOf("button", "press")).toBe("Flat");
+  expect(play.send("button", "press", "Folded")).toBeNull();
+  // Already there: nothing changes, and nobody is told.
+  expect(play.send("button", "press", "Folded")).toBeNull();
+  for (let i = 0; i < 30; i++) play.step(0.1);
+  expect(told).toEqual(expect.arrayContaining(["button press Folded sent", "gate gate Folded signal", "button press Flat returned"]));
+  expect(told.filter((t) => t.startsWith("button press Folded"))).toHaveLength(1);
+  expect([play.send("shed", "press"), play.send("button", "knob"), play.send("button", "press", "Ajar"), play.send("gate", "gate", "Beyond")]).toEqual([
+    "the model no longer has it", 'it has no "knob" that can be used while walking', 'Button has no state "Ajar"', expect.stringMatching(/can't reach "Beyond": a joint would pass its limit/),
+  ]);
 });

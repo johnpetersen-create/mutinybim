@@ -1,6 +1,7 @@
 import type { CalcDomain, RunRequest, RunResult } from "@permitzip/bim-calc";
 import {
   GRAPH_DETERMINATIONS_FEATURE,
+  isReadonlyArray,
   MAX_STORYBOOK_LIMIT,
   STORYBOOK_CHANGE_NOTE_KEY,
   acceptGhostsCommand,
@@ -58,6 +59,7 @@ import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
   MAX_SCRIPT_ANALYSES,
   MAX_SCRIPT_EXPORTS,
+  MAX_SCRIPT_LAYOUT_POINTS,
   pdfExportIssue,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
@@ -896,6 +898,18 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const render = parsed?.data;
       const issue = renderExportIssue({ target, scope: cleanScope, ...(render ? { render } : {}) }, exportsList.filter((r) => r.render).length);
       if (issue) throw new ScriptRunError(issue);
+      if (request.points !== undefined) {
+        const pts = request.points;
+        if (!isReadonlyArray(pts) || pts.length === 0 || pts.length > MAX_SCRIPT_LAYOUT_POINTS) {
+          throw new ScriptRunError(`ctx.export points is a list of 1 to ${MAX_SCRIPT_LAYOUT_POINTS} layout points { name, code, x, y, z } (documents.layoutPoints).`);
+        }
+        if (pts.some((p) => !p || typeof p.name !== "string" || typeof p.code !== "string" || ![p.x, p.y, p.z].every((v) => typeof v === "number" && Number.isFinite(v)))) {
+          throw new ScriptRunError("ctx.export points: each point needs a name, a code and a finite x, y and z in model millimetres.");
+        }
+      }
+      if (request.columns !== undefined && request.columns !== "northing_easting" && request.columns !== "easting_northing") {
+        throw new ScriptRunError('ctx.export columns is "northing_easting" or "easting_northing".');
+      }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       exportsList.push({
         target,
@@ -909,6 +923,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
         ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
+        ...(request.points !== undefined ? { points: request.points.map(({ name, code, x, y, z }) => ({ name, code, x, y, z })) } : {}),
+        ...(request.columns !== undefined ? { columns: request.columns } : {}),
         ...(render ? { render } : {}),
       });
     },
@@ -930,14 +946,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     calcs() {
-      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel }));
+      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true }));
     },
     calc(asked) {
       const request = withCodeEditionNames(asked);
       // A calc that reads the model answers from all of it or not at all: the slice was made for it
       // (reads.calc), or the script reads every kind it declares. Else the run stops, naming what to add.
       const info = withPackSet(input.packs, () => scriptCalcs.get(request.calc))?.info;
-      const readsModel = info?.needsModel === true;
+      const readsModel = info?.needsModel === true || info?.readsGivenModel === true;
       const incomplete = readsModel ? calcReadIssue(input.slice, info) : null;
       if (incomplete) throw new ScriptReadError(incomplete);
       // Derive project adopted code editions & jurisdiction from active model-level
@@ -1000,7 +1016,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         throw new ScriptRunError(`${words}${missingTradesWords(input.slice)}.`);
       }
       const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, {
-        complete: input.slice.complete === true,
+        complete: input.slice.complete === true && !input.slice.areaOnly,
         holdsAll: (kind) => sliceHoldsAll(input.slice, kind),
       }));
       if (isRefusal(out)) throw new ScriptRunError(`${def.label}: ${out.refused}`);
@@ -1129,6 +1145,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const words = (gone: boolean) => about.filter((el) => (working.elements[el.id] === undefined) === gone).map(describedRecordWords);
         ctx.report(`Step ${n} (delete_elements): records about what it deleted`, { deletedToo: words(true), keptWithoutIt: words(false) });
       }
+      // Values the new type doesn't take are gone from the part; name them.
+      if (step.type === "set_part_type" && result.summary && result.summary.length > 1) {
+        ctx.report(`Step ${n} (set_part_type): values left out`, result.summary.join(". "));
+      }
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
@@ -1185,6 +1205,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
     // Removing a named target can leave a finding on the record that referred to it.
     packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
+    queuedRenderCount: () => renders.length,
     queueAutoCrop(request, crop) {
       const index = renders.length;
       ctx.render(request);

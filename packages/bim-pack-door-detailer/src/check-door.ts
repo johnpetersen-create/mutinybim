@@ -230,7 +230,7 @@ export function orphanedDetailingId(elements: Elements, el: BimElement): string 
   if (el.kind !== "service_catalog") return null;
   const entry = Reflect.get(el, "entry");
   if (typeof entry !== "object" || entry === null || Reflect.get(entry, "type") !== DETAILING_TYPE) return null;
-  const id = Reflect.get(entry, "id");
+  const id: unknown = Reflect.get(entry, "id");
   if (typeof id !== "string") return null;
   return catalogEntryOf(elements, HARDWARE_SET_TYPE, id) ? null : id;
 }

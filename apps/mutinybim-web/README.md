@@ -35,7 +35,7 @@ account in a private window and share the model with it to edit together.
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
 | `/connect` | The address to paste into Claude, ChatGPT, Grok or Cursor (`<this app>/mcp`), the assistants they have signed in (and Sign out), and agent keys for a tool server on their own computer. |
 | `/oauth/authorize` | "Let “<assistant>” use your models?": Allow or Don't allow. |
-| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. |
+| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. Once a newer preview of the same script is saved, its older requests close and say so with the revision. |
 
 ### Bring your own AI
 
@@ -88,14 +88,20 @@ by address and the person signs in; there is no key to paste.
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
-  lands the moment the person approves it. If the hosted script has visible
+  lands the moment the person approves it. Only an explicit no in the box
+  declines a change: a box that is closed or dismissed without an answer
+  leaves it waiting on the page. If the hosted script has visible
   plan linework, approval goes to that page even when the assistant has a
   text approval box. The person can toggle saved, proposed and overlay views
   of affected outlines from the exact checked model or copy revision. This
   view shows only supported 2D plan shapes, not a full model, 3D geometry, or
   every property change. Reading it saves no model change or file. A stale
-  proposal asks for a fresh preview, and a proposal that lost its copy approval
-  permission cannot be reopened. If the original script call timed out, the
+  proposal offers no Approve, names or counts the items a later change
+  touched, and asks for a fresh preview. When the same assistant connection
+  previews the same script again on that model or copy and the newer one is
+  saved, the older request closes as already saved, with the revision.
+  Without a confirmed revision it only reads as out of date. A proposal that
+  lost its copy approval permission cannot be reopened. If the original script call timed out, the
   assistant must send the exact checked apply call again after approval. The
   same page can return the script for changes with a note and one optional
   plan pin. Returning closes that approval without changing the model or
@@ -490,6 +496,10 @@ provider’s own firm, invitation and publication checks in place.
   reads the saved result without submitting again. A differing result
   is shown as a conflict.
 
+An unfinished sketch, summary or confirmation stays in the open page while
+the person uses **Compare in model**, and returning to it sends nothing.
+It is never stored. Closing the review, switching browser tabs or losing access discards it.
+
 ### Quote link (off)
 
 Unset, there is no quote button, page or wording anywhere, and nothing turns
@@ -579,6 +589,7 @@ recipient's share ends the offer.
 - **Who can come in.** Whoever can open the model, checked by the same sign-in and access rules. The link grants nothing: someone without access gets the usual page saying so. A view-only person can join. Taking someone's access away closes their connection, which takes them out of the meeting.
 - **Who hosts.** The person who started it. If they leave, whoever has been in longest hosts until they come back. The host can mute someone, take someone out until the meeting ends, bring everyone to where they stand, and end it. The model's owner can also end it.
 - **Pointing.** P marks the spot in the middle of your view for six seconds. Everyone walking the model sees it with your name, and an arrow to it when they face away. This works in Walk together too. The mark is never saved, and one person can place about one a second.
+- **Changing the building.** Anyone who can edit the model can change it while people walk in it. Someone standing where a new wall goes up is moved to the nearest clear spot. If their floor goes up or down, they stay on it. What people are using or driving stays as it is.
 - **What is kept.** Nothing. The people list, chat and hosting live in memory with the open model and are gone when the last person leaves. Voice and chat are never recorded, and a late arrival sees no earlier chat.
 - **How voice travels.** Voice goes straight between browsers (WebRTC), so a meeting holds eight people. Browsers in a call can see each other's network addresses. Chat and connection details pass through this server.
 - **How voice is protected.** Every audio frame is encrypted with a key this server gives only to the people in the meeting, and changes when someone leaves ([details and limits](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). It needs a browser that supports this (Chrome or Edge 141, Firefox 117, Safari 15.4 or newer) and HTTPS. In others there is no voice, and everything else works. `MUTINYBIM_WEB_MEETING_VOICE=off` turns voice off for everyone.
@@ -620,9 +631,26 @@ expired or revoked token gets 401, and a file outside the grant gets the same
 - Deleting a model deletes its rows and its stored sets. The model's own
   snapshot is still only set aside, as before.
 
+### Imported 3D shapes
+
+The exact shapes of imported objects (mesh files) are named by their sha384
+digest and kept once per model:
+
+- By default under `<data>/assistant-files/model-content/<model>/`. Nothing is
+  written unless 1 GiB of disk stays free.
+- In the same folder of the [private bucket](#private-bucket), when there is one.
+- With the model's uploads, on a host that has [uploads](#optional-hosted-uploads).
+  Shapes stored earlier in one of the two places above stay readable.
+
+A branch uses its model's files. Deleting a part keeps its file, so undo works,
+and deleting the model deletes them. An independent copy, a template
+and a model made from one each get their own files.
+If they don't fit, no copy is made. If storing one fails after that, the copy stays
+in My models without it, and submitting the same form again adds it.
+
 ### Private bucket
 
-Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports and copy receipts. Models still need disk.
+Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports, copy receipts and imported 3D shapes. Models still need disk.
 
 Set `MUTINYBIM_WEB_STORAGE=s3` and configure these variables with the prefix `MUTINYBIM_WEB_STORAGE_`.
 
@@ -643,8 +671,10 @@ retention and removal in its own backend.
 #### Managed storage and IFC references
 
 The hosted Fly configuration sets `MUTINYBIM_WEB_UPLOAD_BACKEND=managed-v1`.
-Apply the web migrations through `20261218000001_ifc_references.sql` before
-deploying. Configure Supabase Postgres and Auth as above. The server uses its
+Apply every web migration, through `20261227000000_model_mesh_files.sql`, before
+deploying. Without the last one everything works except storing imported 3D
+shapes, and the log says so at startup. Configure Supabase Postgres and Auth as
+above. The server uses its
 existing Supabase secret to provision and verify a private `mutinybim-files`
 bucket at startup and retry on first write. No client receives this secret. Do not grant direct
 access through Storage policies. File transfers pass through the authenticated
@@ -765,6 +795,15 @@ hash, with their existing format and size checks. Native models, versions,
 branches, issued sheets and generated exports are outside this allowance.
 These limits do not change the disk-only library policy.
 
+The exact shapes of imported objects ([mesh files](#imported-3d-shapes)) are
+kept with these uploads. They go where the model's owner stores model files:
+their own bucket, or else the included store, where they count against the
+owner's quota, whoever brought them. They aren't listed on the Files page. A
+handover always goes through. Files in the included store count against the new
+owner from then on. If that puts them over their quota, they can't store
+anything more there until there is room. Files in the earlier owner's bucket
+stay there, and are readable only while that person's credentials work.
+
 The browser posts `{name, size}` to `/api/models/<model>/uploads`, PUTs a Blob
 to the returned URL with the returned headers and posts to
 `/api/models/<model>/uploads/<id>/commit`. The signed URL is private and
@@ -788,6 +827,7 @@ applied, from the repository root:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/model-mesh-files.sql
 ```
 
 Run the provider contract with the test endpoint and disposable credentials
@@ -1107,6 +1147,39 @@ memory.
   takes about 3 s. It is given the model for one job and none of the app's
   secrets.
 
+### A branch's checks
+
+The automated checks of a pull request or a proposed branch lay out every sheet
+the branch changes. One sheet can take seconds in one piece, so they run in the
+drawing processes above too (`proposalChecksApart` in the same file, started by
+`src/hosted-checks.ts`). A made-up branch that adds a whole building (7,900
+elements, 75 sheets) takes 70 to 105 s. In the web process, one request in ten
+waited 2 to 6 s meanwhile and the longest 8 to 23 s. With the checks apart,
+half of them take 15 ms or less. Comparing the branch with its parent is still
+the web process's own work, and holds it for up to 3 s on a branch that size.
+
+- **Memory.** Checks add nothing to the 4 GB above. They take the place of a
+  print, so one or the other runs, beside one picture at most. That made-up
+  branch takes 0.9 to 1.2 GB. They also give way: they don't start unless the machine has
+  3 GB free (2 GB for them and 1 GB to spare), and stop if less than 1 GB is
+  left, whatever took it. The answer is then "The server is short of memory,
+  so it couldn't check the branch."
+- **Time.** 10 minutes for one run (`checkTimeoutMs`), not counting its wait
+  for a turn. People who ask about the same branch head share one run. A PDF
+  asked for behind a very long check can run out of time waiting, as it can
+  behind a long set, and says so.
+- **When they can't finish** (short of memory, a crash, a limit, add-ons that
+  differ from the server's) the answer says "The checks could not finish" and
+  why. It never counts as passed. They can run again after a minute if memory
+  was short, otherwise after 5, or as soon as the branch changes. Nothing runs
+  them again by itself for a pull request that already holds the answer: its
+  author or owner chooses **Recheck revisions**, as the answer says.
+- **A save on the branch** stops the run and starts one for the new head. **A
+  restart** stops it as well. Nothing is saved, and whoever waits loses the
+  connection, so they ask again once the server is back.
+- **The log** gets the model's id, its revision and the reason, never what the
+  process printed.
+
 ### Render machine
 
 Presentation renders (`rendering.renderStill`, `rendering.renderFlythrough`)
@@ -1284,7 +1357,10 @@ request and socket behavior.
 
 An embedded host can pass a `storage` factory to `createApp`. It receives
 `{ config, db }` and returns one complete `WebStorage` bundle: `models`,
-`creator`, `files`, `library`, and `close`. The structural contracts live in
+`creator`, `files`, `library`, and `close`. It may add `content`, which keeps
+[imported 3D shapes](#imported-3d-shapes): without it only the sample's are
+there. `ModelContent` in `src/model-content.ts` says what it has to do, and
+`__tests__/model-content.test.ts` checks it. The structural contracts live in
 `src/web-storage.ts`; the model publication capability needs only Main's
 sequencer reads and submit operation, plus confirmation that the model saved.
 
@@ -1444,11 +1520,13 @@ viewports print native geometry only. Keep the original sheet and linked
 sources for coordination. The legacy single-sheet pack tool stores a local
 file and does not use this route.
 
-## Guest walkthroughs
+## Guests
 
-In the hosted editor, the owner can choose **Copy guest link** on Main and paste the URL in a meeting chat. Use **End link** to close it for everyone. A new link then captures a new revision. Guests enter a display name, use WASD or the arrow keys, and move the mouse to look. Holding it near any edge keeps turning. Double-tap Space to fly. Audio stays on the call.
+The owner can let people without an account walk, play and talk in a building. In the editor, choose **Meet**, then **Invite guests** in the meeting panel, and send the link. It opens the session you are in, Main or a branch. A guest types a name and lands in the same 3D model and the same walk as everyone else, in the project's meeting.
 
-- Anyone with the link can enter. Names and avatar positions are visible to others in the room. Names are self-reported. Do not use them to identify someone for approvals.
-- The link shares **all exportable Main geometry**, including areas hidden by view settings. It does not follow later edits. The export omits source element and material names, model IDs, notes, uploads and linked IFC files. Like any downloaded 3D geometry, it can be saved by recipients. Ending access cannot erase copies.
-- The first saved walkthrough camera is used when possible. Give a 3D view the ID `guest-start` to override it, for example with `rendering.walkthroughPreset`. Preparing a camera never publishes the model.
-- One host process holds the room for two hours or until ended. A restart closes all rooms. Multi-instance hosting needs shared room storage or routing to the same host. Each room supports 32 concurrent visitors. The host limits snapshots to one million triangles or 64 MiB per building, with 128 MiB total.
+- **What a guest gets.** A copy of the building made for walking: its 3D shapes and parts, hidden ones too, how they move, and the names shown while walking (on doors and other things people can use, and on avatars). If the view they start in has a game, they get that too, with its rules, roles and words, but no sound at a web address: they hear nothing there, and the panel says how many. It has no sheets, notes, schedules, costs, people or addresses. The only files a guest can have are the exact shapes of imported objects in that copy. Their page asks for each one at `/api/walk/shape` after the building is on screen, and only while they are in it. A painted surface shows without any picture file laid on it. Whatever nobody has said how to share is left out and counted, and the panel tells the owner. A guest can keep their copy. Ending the link can't take it back.
+- **What a guest can do.** Walk, use doors and other things, drive, play the view's game in the same round as everyone else, talk, chat and follow. The model server refuses everything else in one place, `packages/bim-sync/src/guests/protocol.ts`. An edit you make while they walk reaches them.
+- **How long.** Two hours, or two more each time the owner presses **Keep open** or copies the link again while someone who can edit or view the model has it open. Guests stay where they are. **End link** ends it at once, and so does merging or closing the branch, deleting the model or restarting the server. Links are held in memory, so keep one host process for each model. A link holds 32 guests, and up to 6 of them get a place in the meeting at once. The others walk and play without voice until a place is free.
+- **Taking someone out.** Removing a guest from the meeting puts them out of the building too, and the link lets nobody else in. Copy a new one to invite more people. Guests type their own names and nobody checks them, so they always say "guest". Never use one to approve anything.
+- **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. Without one, voice connects browsers directly, and the pages say so.
+- **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it.

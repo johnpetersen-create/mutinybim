@@ -368,14 +368,15 @@ jobs:
             "$RUNNER_TEMP/energyplus/energyplus" --version'
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      # A ducted split as one air loop, a PTAC and a PTHP, the full Showcase export, and CO2 with each outdoor airflow control, simulated on design days: no severe error.
+      # Run the HVAC, Showcase and roof opening exports on design days with the pinned engine.
       - name: EnergyPlus smoke test
         env:
           MUTINYBIM_ENERGYPLUS: required
         run: |
           export MUTINYBIM_ENERGYPLUS_BIN="$RUNNER_TEMP/energyplus/energyplus"
           $REPORT --kind jest --name "EnergyPlus smoke test" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest packages/bim-mcp/__tests__/energyplus-smoke.test.ts packages/bim-mcp/__tests__/energyplus-ventilation.test.ts \
+            npx jest packages/bim-mcp/__tests__/energyplus-smoke.test.ts packages/bim-mcp/__tests__/energyplus-ventilation.test.ts packages/bim-mcp/__tests__/energyplus-staged-units.test.ts \
+              packages/bim-pack-thermal/__tests__/roof-opening-energy.test.ts \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       - name: Upload the full log
         if: failure() || cancelled()

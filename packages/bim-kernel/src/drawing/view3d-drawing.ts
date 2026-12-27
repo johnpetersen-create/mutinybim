@@ -87,15 +87,13 @@ function projectedFace(owner: string, piece: number, poly: ProjPoint[], light: n
   let minV = Infinity;
   let maxU = -Infinity;
   let maxV = -Infinity;
-  let sum = 0;
   for (const q of poly) {
     minU = Math.min(minU, q.u);
     maxU = Math.max(maxU, q.u);
     minV = Math.min(minV, q.v);
     maxV = Math.max(maxV, q.v);
-    sum += q.near;
   }
-  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light, meanNear: sum / poly.length };
+  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light };
 }
 
 /**

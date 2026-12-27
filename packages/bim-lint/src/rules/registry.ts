@@ -112,6 +112,12 @@ export interface RuleDef {
   readonly coordinationGroup?: "junctions" | "structure" | "door_clearance";
   /** The rule reports solids that overlap, so a check for hard clashes (`types: ["hard"]`) runs it too. */
   readonly hardClash?: boolean;
+  /**
+   * The rule whose softer claims these are. They have an id of their own, so accepting one never hides the harder claim
+   * about the same elements. It runs whenever that rule does, or is named in `onlyRules`: a check for the harder claim
+   * never reads as clear because only a softer one was found.
+   */
+  readonly softens?: string;
   /** A cheap element rule to run on touched parts during script preview, even without a requested clash report. */
   readonly previewOnPlacement?: boolean;
   readonly severity: Severity;
@@ -184,6 +190,10 @@ export interface RuleDef {
   /** The slow reads `run` makes, in small steps that keep their answers for it. A run in turns pauses between them. */
   prepare?(ctx: RuleContext, el: BimElement): Steps<unknown>;
   run(ctx: RuleContext, el: BimElement): void;
+  /** Runs once in a check of the whole model, for what no element of ours can speak for (a linked model's own elements). An edit's check skips it. */
+  runOnModel?(ctx: RuleContext): void;
+  /** Runs in every check, for each element whose body couldn't be read and so is in no pair. */
+  onUnreadBody?(ctx: RuleContext, el: BimElement, err: unknown): void;
 }
 
 /** A rule that inherits metadata from its subject's named type only needs
@@ -507,6 +517,8 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
       ...r,
       ...(severityOverride ? { severity: severityOverride } : {}),
       run: (ctx, el) => r.run(contextFor(ctx), el),
+      ...(r.runOnModel ? { runOnModel: (ctx: RuleContext) => r.runOnModel?.(contextFor(ctx)) } : {}),
+      ...(r.onUnreadBody ? { onUnreadBody: (ctx: RuleContext, el: BimElement, err: unknown) => r.onUnreadBody?.(contextFor(ctx), el, err) } : {}),
     });
   }
   return out;
@@ -548,4 +560,16 @@ export function findingId(rule: string, elementIds: readonly string[], linked: r
     h = Math.imul(h, 16777619);
   }
   return `${id.slice(0, MAX_ID - 10)}#${(h >>> 0).toString(16)}`;
+}
+
+/**
+ * Compare clashes without changing the public finding id used by saved references.
+ * A GlobalId can occur in multiple files. Sort model/GlobalId pairs together so a
+ * different link order is harmless but a swap between the files remains visible.
+ */
+export function clashComparisonKey(f: Pick<Finding, "id" | "ruleVersion" | "linked">): string {
+  if (!f.linked?.length) return f.id;
+  const sources = f.linked.map(({ modelId, globalId }) => [modelId, globalId] as const);
+  if (sources.length > 1) sources.sort(([a, b], [c, d]) => a < c ? -1 : a > c ? 1 : b < d ? -1 : b > d ? 1 : 0);
+  return JSON.stringify([f.id, f.ruleVersion ?? "1", sources]);
 }

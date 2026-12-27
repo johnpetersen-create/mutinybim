@@ -2,6 +2,8 @@
 import type { Command } from "@permitzip/bim-kernel";
 
 export const LIVE_CHARTS_SHEET = "sheet-g032-charts";
+/** A second sheet that shows one of the same charts again. */
+export const REPEATED_CHART_SHEET = "sheet-g033-chart-again";
 export const LIVE_CHARTS = { area: "view-g032-area", people: "view-g032-people", density: "view-g032-density", profile: "view-g032-profile" } as const;
 /** Hour of day, sensible and latent cooling, MBH. Made up. */
 const PROFILE = [[0, 30, 8], [3, 28, 8], [6, 34, 10], [9, 72, 24], [12, 110, 36], [15, 138, 40], [18, 96, 30], [21, 48, 14], [24, 30, 8]];
@@ -51,6 +53,15 @@ export function showcaseLiveCharts(): readonly Command[] {
         { runs: [{ text: "Three of these read the Room Schedule. Change a room and they redraw, on screen and in the PDF." }] },
         { runs: [{ text: "The cooling profile was typed into the chart, so it prints TYPED VALUES. Its numbers are made up." }] },
         { runs: [{ text: "Scripts make the same charts with charts.create; see the live-charts example." }] },
+      ],
+    },
+    { type: "create_sheet", sheetId: REPEATED_CHART_SHEET, number: "G-033", name: "ONE CHART ON TWO SHEETS", discipline: "general", group: "Coordination", sortOrder: 817 },
+    { type: "place_viewport", viewportId: "vp-g033-area", sheetId: REPEATED_CHART_SHEET, viewId: LIVE_CHARTS.area, center: { x: 210, y: 145 } },
+    {
+      type: "create_text_note", itemId: "note-g033-charts", ownerId: REPEATED_CHART_SHEET, at: { x: 25, y: 300 }, width: 380,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE: ONE CHART ON TWO SHEETS", bold: true }] },
+        { runs: [{ text: "This is the Room area by use chart from G-032, not a copy. Change it once and both sheets change." }] },
       ],
     },
   ];

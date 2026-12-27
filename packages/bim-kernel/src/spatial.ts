@@ -2,25 +2,27 @@ import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec, tiltedZ } from "./geometry";
 import { supportsPlacement } from "./materials/registry";
+import { partHosting } from "./library/part-hosting";
 import { carryHostedIndex } from "./qto/hosted";
-import { planGapsOf } from "./hosting/voids";
+import { planGapsOf, planHostHoles } from "./hosting/voids";
 import { viewFloorMm } from "./levels";
-import { footprintOverOpening, inSlabOpening, slabTop, type FootprintOverOpening } from "./placement/slab-top";
-import { localBounds, paramValue, partFootprint, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
-import { placeClearance, resolveClearances, resolvePositionEnvelopes, type ClearanceFace, type PlacedClearance, type ResolvedEnvelope } from "./part-model/clearance";
+import { footprintOverHoles, footprintOverOpening, inSlabOpening, slabTop, type FootprintOverOpening } from "./placement/slab-top";
+import { clearanceBounds, localBounds, paramValue, partFootprint, partSweep, resolveDim, resolveGeometry, resolveSymbol, type LocalBox, type PartTypeDefinition } from "./parts";
+import { mountClearance, placeClearance, resolveClearances, resolvePositionEnvelopes, staysOverhead, type ClearanceFace, type PlacedClearance, type ResolvedClearance, type ResolvedEnvelope } from "./part-model/clearance";
 import type { Dim } from "./part-dim";
-import { mountPoint } from "./part-mount";
+import { mountBox } from "./part-mount";
 import { pathLength, profileElevationAt } from "./placement/geometric-math";
 import { pointInOutline } from "./propose/perimeter";
 import { registerRevisionCarry } from "./revision-carry";
-import { elementsOfKind } from "./store";
+import { elementsOfKind, recordsOfKinds } from "./store";
+import { surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./surfaces/faces";
 import type { BimElement, ElementId, ModelState, PartInstance, Slab, Vec2, Wall } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 /**
  * Where equipment sits and the space it needs, read from the model: the
- * surface a placed part stands on (its host: one of our slabs, or a linked
- * slab or roof), its curb, and its clearance zones placed in the world.
+ * surface a placed part stands on (its host: one of our slabs or roofs, or a
+ * linked slab or roof), its curb, and its clearance zones placed in the world.
  *
  * A host is the engineer's statement "this unit stands on that deck". The
  * kernel keeps it and checks it against heights; it never picks a host by
@@ -35,9 +37,23 @@ export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
 const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+const mountFields = {
+  elementId: idSchema,
+  /** Where on the host, in its frame, mm. */
+  at: z.object({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).strict(),
+  /** Its base above the host's base, mm. */
+  heightMm: z.number().finite().min(-100_000).max(100_000),
+  /** Its turn from the host's rotation, degrees. Absent: 0. */
+  turnDeg: z.number().finite().min(-360).max(360).optional(),
+};
 
 export const partHostSchema = z.discriminatedUnion("kind", [
-  /** One of our slabs. Read its face at the part's insertion point. */
+  /**
+   * One of our slabs, or another element whose top a part can stand on
+   * (`standsOnRow`: an add-on's roof or deck). `elementId` says which; the
+   * stored word stays `slab` for all of them, so a server or browser of any
+   * age reads the record. Read its face at the part's insertion point.
+   */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
   // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
   z.object({
@@ -91,8 +107,37 @@ export const partHostSchema = z.discriminatedUnion("kind", [
       faceOffsetMm: z.number().finite().min(-1000).max(1000).optional(),
     })
     .strict(),
+  /**
+   * Mounted on another placed part (a reader on a bollard) at a point in that
+   * part's own frame (+X along its rotation), and moves, turns and rises with
+   * it. Written only to peers advertising `parts:part_host`
+   * (part-model/unit-gate.ts).
+   */
+  z.object({ kind: z.literal("part"), ...mountFields }).strict(),
+  /** Native point component. Requires parts:point_component_host on both peers. */
+  z.object({ kind: z.literal("point_component"), ...mountFields }).strict(),
 ]);
 export type PartHost = z.infer<typeof partHostSchema>;
+export type PartOnPartHost = Extract<PartHost, { kind: "part" }>;
+
+/** The protocol feature for a part mounted on another part (`PartHost` kind `part`). */
+export const PARTS_PART_HOST_FEATURE = "parts:part_host";
+export const PARTS_POINT_COMPONENT_HOST_FEATURE = "parts:point_component_host";
+
+export type PartMountHost = Extract<PartHost, { kind: "part" | "point_component" }>;
+export function isPartMount(ref: PartHost | undefined): ref is PartMountHost {
+  return ref?.kind === "part" || ref?.kind === "point_component";
+}
+
+type MountCarrier = Pick<PartInstance, "id" | "mark" | "position" | "levelId" | "offsetMm" | "rotationDeg" | "host">;
+
+/** Only an explicit point placement supplies the component's level and base. */
+export function mountCarrier(el: BimElement | undefined, kind: PartMountHost["kind"]): MountCarrier | null {
+  if (kind === "part") return el?.kind === "part" && el.planned === undefined ? el : null;
+  if (el?.kind !== "component" || el.placement?.kind !== "point") return null;
+  // Plan edits update the native fields. The placement supplies the vertical datum.
+  return { id: el.id, mark: el.typeName, position: el.position, rotationDeg: el.rotationDeg, levelId: el.placement.levelId, offsetMm: el.placement.offsetMm ?? 0 };
+}
 
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
@@ -387,6 +432,77 @@ export function partsHostedOnWalls(
   return out;
 }
 
+// ── Parts mounted on parts (carried across revisions, like the wall-host index) ──
+
+/** Carrier id to mounted part ids, including point components. */
+const partHostCache = new WeakMap<SpatialElements, Map<string, Set<ElementId>>>();
+
+function guestHostOf(el: BimElement | undefined): string | undefined {
+  return el?.kind === "part" && el.planned === undefined && isPartMount(el.host) ? el.host.elementId : undefined;
+}
+
+function partHostIndexFor(elements: SpatialElements): Map<string, Set<ElementId>> {
+  const cached = partHostCache.get(elements);
+  if (cached) return cached;
+  const idx = new Map<string, Set<ElementId>>();
+  for (const part of elementsOfKind(elements, "part")) {
+    const h = guestHostOf(part);
+    if (h === undefined) continue;
+    let set = idx.get(h);
+    if (!set) idx.set(h, (set = new Set()));
+    set.add(part.id);
+  }
+  partHostCache.set(elements, idx);
+  return idx;
+}
+
+registerRevisionCarry("spatial.part-hosts", (from, to, changedIds) => {
+  const prev = partHostCache.get(from);
+  if (!prev) return;
+  const moved = [...changedIds].filter((id) => guestHostOf(from[id]) !== guestHostOf(to[id]));
+  if (moved.length === 0) {
+    partHostCache.set(to, prev);
+    return;
+  }
+  const next = new Map<string, Set<ElementId>>();
+  for (const [k, s] of prev) next.set(k, new Set(s));
+  for (const id of moved) {
+    const was = guestHostOf(from[id]);
+    const now = guestHostOf(to[id]);
+    if (was !== undefined) {
+      const set = next.get(was);
+      set?.delete(id as ElementId);
+      if (set?.size === 0) next.delete(was);
+    }
+    if (now !== undefined) {
+      let set = next.get(now);
+      if (!set) next.set(now, (set = new Set()));
+      set.add(id as ElementId);
+    }
+  }
+  partHostCache.set(to, next);
+});
+
+/**
+ * Every placed part mounted on a part in `hostIds`, without scanning the
+ * model's parts: the index on `baseElements`, reconciled with `touchedIds`
+ * against `working`.
+ */
+export function partsHostedOnParts(baseElements: SpatialElements, working: SpatialElements, hostIds: ReadonlySet<string>, touchedIds: readonly ElementId[] = []): PartInstance[] {
+  if (hostIds.size === 0) return [];
+  const idx = partHostIndexFor(baseElements);
+  const candidates = new Set<ElementId>();
+  for (const h of hostIds) for (const id of idx.get(h) ?? []) candidates.add(id);
+  for (const id of touchedIds) candidates.add(id);
+  const out: PartInstance[] = [];
+  for (const id of candidates) {
+    const el = working[id];
+    const h = guestHostOf(el);
+    if (el?.kind === "part" && h !== undefined && hostIds.has(h)) out.push(el);
+  }
+  return out;
+}
+
 /**
  * Nearest wall finish face to `point` on `levelId`'s level within `maxDistanceMm`
  * (default 450 mm). Uses the incremental per-level spatial wall grid so lookups
@@ -543,7 +659,7 @@ export function resolveMovedWallFacePart(
   }
   if (opts.wallFaceAllowed && prev.host === undefined) {
     const typeEl = model.elements[prev.typeId];
-    if (typeEl?.kind !== "part_type" || !isWallFaceMountable(typeEl.definition)) {
+    if (typeEl?.kind !== "part_type" || !canAcquireWallHost(typeEl.id, typeEl.definition)) {
       return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     }
     const snap = nearestWallFace(model, prev.levelId, candidatePos, search);
@@ -563,9 +679,26 @@ export function resolveMovedWallFacePart(
   return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
 }
 
+/** Whether someone placing or dragging a part of this type should have it snap to a wall. A category's usual mounting doesn't settle it; the part's shape does. */
+export function snapsToWall(typeId: string, definition: PartTypeDefinition): boolean {
+  if (definition.hosting !== undefined) return isWallFaceMountable(definition);
+  const hosting = partHosting(typeId, definition);
+  return hosting && hosting.from !== "category" ? hosting.mode === "wall_face" : isWallFaceMountable(definition);
+}
+
+/** A move can acquire a host only if the saved copy already permits it. The library may rule out
+ * a misleading one-sided symbol, but never turn a typed move into a new snap. */
+function canAcquireWallHost(typeId: string, definition: PartTypeDefinition): boolean {
+  if (!isWallFaceMountable(definition)) return false;
+  if (definition.hosting !== undefined) return true;
+  const hosting = partHosting(typeId, definition);
+  return hosting?.from !== "library" || hosting.mode === "wall_face";
+}
+
 /**
  * Discipline-neutral check for whether a part type mounts flush onto a wall
- * finish face (local +Y pointing into the room):
+ * finish face (local +Y pointing into the room), by its saved copy alone. Placing and
+ * dragging ask `snapsToWall`, which also reads what the library says today:
  * 1. Explicit `definition.hosting` (`"wall_face"` vs `"ceiling"`/`"floor"`/`"free"`).
  * 2. Explicit `typeValues.mounting` hint (`wall`/`counter` vs `ceiling`/`floor`).
  * 3. Geometric self-description: plan symbol anchored on `y = 0` extending strictly
@@ -630,7 +763,7 @@ export const SEATED_TOLERANCE_MM = 13;
 /**
  * `missing`: the host is gone (deleted, or not that kind of element).
  * `unsupported`: the existing host material cannot support placement.
- * `over_opening`: the host slab is there, but the part is over an opening in
+ * `over_opening`: the host slab or roof is there, but the part is over an opening in
  * it with none of the slab under its footprint.
  */
 export type HostStatus = "seated" | "floating" | "buried" | "missing" | "unsupported" | "over_opening" | "none";
@@ -644,12 +777,12 @@ export interface HostState {
   readonly curbMm: number;
   /** Part base minus (host top + curb); positive floats, negative buries. Null without a usable host. */
   readonly gapMm: number | null;
-  /** How the part's plan bounds overlap openings in its host slab (`footprintOverOpening`). */
+  /** How the part's plan bounds overlap openings in its host slab or roof (`footprintOverOpening`). */
   readonly opening?: FootprintOverOpening;
 }
 
 /** Model elevation of a placed part's base (its insertion point). */
-export function partBaseMm(model: ModelState, part: PartInstance): number {
+export function partBaseMm(model: Pick<ModelState, "elements">, part: Pick<PartInstance, "levelId" | "offsetMm">): number {
   const level = model.elements[part.levelId];
   return (level?.kind === "level" ? level.elevationMm : 0) + part.offsetMm;
 }
@@ -692,10 +825,75 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
   return null;
 }
 
-/** Top of the named host. A sloping slab needs the insertion point to resolve its height. */
+/** A placed part that can carry another: a part, and placed. */
+export function partHostOf(model: ModelState, elementId: string): PartInstance | null {
+  const el = model.elements[elementId];
+  return el?.kind === "part" && el.planned === undefined ? el : null;
+}
+
+/**
+ * Where a part mounted on `host` stands: its plan point and rotation from the
+ * host's position and rotation, and its height above `levelId`'s floor from
+ * the host's base. Plan rounding as every placed position.
+ */
+export function partOnPartFrame(model: Pick<ModelState, "elements">, host: MountCarrier, ref: Pick<PartOnPartHost, "at" | "heightMm" | "turnDeg">, levelId: string): { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number } {
+  const rad = (host.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const position = roundVec({ x: host.position.x + ref.at.x * cos - ref.at.y * sin, y: host.position.y + ref.at.x * sin + ref.at.y * cos });
+  const level = model.elements[levelId];
+  const floor = level?.kind === "level" ? level.elevationMm : 0;
+  return { position, rotationDeg: normalizeAngleDeg(host.rotationDeg + (ref.turnDeg ?? 0)), offsetMm: round(partBaseMm(model, host) + ref.heightMm - floor) };
+}
+
+/** The `part` host a part at `position`, `rotationDeg` and `offsetMm` on `levelId` has on `host`: the inverse of `partOnPartFrame`. */
+export function partOnPartRef(model: ModelState, host: MountCarrier, placed: { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number; readonly levelId: string }): PartOnPartHost {
+  const rad = (-host.rotationDeg * Math.PI) / 180;
+  const dx = placed.position.x - host.position.x;
+  const dy = placed.position.y - host.position.y;
+  const level = model.elements[placed.levelId];
+  const floor = level?.kind === "level" ? level.elevationMm : 0;
+  const turn = round(normalizeAngleDeg(placed.rotationDeg - host.rotationDeg), 6);
+  const at = roundVec({ x: dx * Math.cos(rad) - dy * Math.sin(rad), y: dx * Math.sin(rad) + dy * Math.cos(rad) });
+  return {
+    kind: "part",
+    elementId: host.id,
+    // A quarter turn can round to -0. Keep the same coordinates before and after JSON sync.
+    at: { x: at.x === 0 ? 0 : at.x, y: at.y === 0 ? 0 : at.y },
+    heightMm: round(floor + placed.offsetMm - partBaseMm(model, host)),
+    ...(turn !== 0 ? { turnDeg: turn > 180 ? turn - 360 : turn } : {}),
+  };
+}
+
+/**
+ * The face row of an element whose top a placed part can stand on: a slab, or
+ * an add-on's roof or deck (`kernel.surface_face`). Null for a ceiling, a
+ * support that only a named binding reads, and everything with no face. Every
+ * edit and picker that asks "can a part stand on this" asks here.
+ */
+export function standsOnRow(el: BimElement | undefined): SurfaceFaceRow | null {
+  const row = el ? surfaceFaceRow(el.kind) : null;
+  return row && row.role !== "ceiling" ? row : null;
+}
+
+/** "slab", or an add-on's own word ("roof"): what to call an element a part stands on. */
+export function standsOnWord(el: BimElement | undefined): string {
+  return el?.kind === "slab" ? "slab" : (standsOnRow(el)?.label.toLowerCase() ?? "slab or roof");
+}
+
+/** What a part's `slab` host is called ("slab", "roof"), for a sentence about it. */
+export function hostWord(model: ModelState, host: PartHost): string {
+  return host.kind === "slab" ? standsOnWord(model.elements[host.elementId]) : "host";
+}
+
+/** Top of the named host. A sloping slab, and any roof, needs the insertion point to resolve its height. */
 export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): number | null {
   if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
+  if (isPartMount(host)) {
+    const carrier = mountCarrier(model.elements[host.elementId], host.kind);
+    return carrier ? partBaseMm(model, carrier) + host.heightMm : null;
+  }
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
@@ -704,7 +902,11 @@ export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): numb
     return levelElevation(model, levelId, wall.partition?.level);
   }
   const slab = model.elements[host.elementId];
-  if (slab?.kind !== "slab" || !supportsPlacement(model, slab)) return null;
+  if (!slab || !supportsPlacement(model, slab)) return null;
+  if (slab.kind !== "slab") {
+    if (!point || planHostHoles(model.elements, slab).some((hole) => pointInOutline(point, hole))) return null;
+    return facedTopMm(model, slab, point);
+  }
   if (point && inSlabOpening(slab, point)) return null;
   return slabPlaneMm(model, slab, point);
 }
@@ -717,19 +919,24 @@ function slabPlaneMm(model: ModelState, slab: Slab, point?: Vec2): number | null
   return levelElevation(model, levelId, slab.partition?.level) + tiltedZ(plane.topMm, plane.tilt, point ?? plane.at);
 }
 
+/** The top an add-on's roof or deck offers at a plan point (its pitch, gable, hip or slope zone read there), openings or not. */
+function facedTopMm(model: ModelState, el: BimElement, point: Vec2): number | null {
+  return standsOnRow(el)?.faceAt(el, model.elements, point)?.top ?? null;
+}
+
 /** What a placed part's host gives it to stand on. */
 export interface HostSupport {
   /** The host's top under the part (model elevation, mm); null when the host is gone or the part is wholly over an opening in it. */
   readonly topMm: number | null;
-  /** How the part's plan bounds overlap openings in its host slab. */
+  /** How the part's plan bounds overlap openings in its host slab or roof. */
   readonly opening: FootprintOverOpening | null;
   readonly unsupported?: true;
 }
 
 /**
  * The top a placed part stands on at `host` (its own by default). As
- * `hostTopMm` at the insertion point, but over an opening in a host slab it
- * reads the part's footprint: a curb or base whose edge bears on the slab
+ * `hostTopMm` at the insertion point, but over an opening in a host slab or
+ * roof it reads the part's footprint: a curb or base whose edge bears on the slab
  * round the opening (an exhaust fan over a shaft, a roof hatch) stands on
  * the slab's plane; one with none of the slab under it has no top. Every
  * reader of a part's host (its state, its floor, `set_part_host`, the
@@ -739,12 +946,22 @@ export function hostSupport(model: ModelState, part: PartInstance, host: PartHos
   if (!host) return { topMm: null, opening: null };
   if (host.kind !== "slab") return { topMm: hostTopMm(model, host, part.position), opening: null };
   const slab = model.elements[host.elementId];
-  if (slab?.kind !== "slab") return { topMm: null, opening: null };
+  const row = standsOnRow(slab);
+  if (!slab || !row) return { topMm: null, opening: null };
   if (!supportsPlacement(model, slab)) return { topMm: null, opening: null, unsupported: true };
+  const footprint = () => {
+    const type = model.elements[part.typeId];
+    return type?.kind === "part_type" ? partFootprint(type, part) : [];
+  };
+  if (slab.kind !== "slab") {
+    // A roof's openings: the ones drawn in it and the ones cut by what it hosts (building.roofOpening, a hatch, a skylight).
+    const holes = planHostHoles(model.elements, slab);
+    const opening = holes.length ? footprintOverHoles(row.footprint(slab, model.elements) ?? [], holes, part.position, footprint()) : null;
+    return { topMm: opening === "clear" ? null : facedTopMm(model, slab, part.position), opening };
+  }
   let opening: FootprintOverOpening | null = null;
   if (slab.placement?.kind === "area" && slab.placement.holes?.length) {
-    const type = model.elements[part.typeId];
-    opening = footprintOverOpening(slab, part.position, type?.kind === "part_type" ? partFootprint(type, part) : []);
+    opening = footprintOverOpening(slab, part.position, footprint());
   }
   return { topMm: opening === "clear" ? null : slabPlaneMm(model, slab, part.position), opening };
 }
@@ -752,6 +969,14 @@ export function hostSupport(model: ModelState, part: PartInstance, host: PartHos
 export function hostName(model: ModelState, host: PartHost): string {
   if (host.kind === "linked_wall_face") return `linked wall ${host.globalId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
+  if (host.kind === "point_component") {
+    const carrier = model.elements[host.elementId];
+    return carrier?.kind === "component" ? "component " + (carrier.typeName || carrier.id) : "component " + host.elementId + " (deleted)";
+  }
+  if (host.kind === "part") {
+    const carrier = model.elements[host.elementId];
+    return carrier?.kind === "part" ? `part ${carrier.mark || carrier.id}` : `part ${host.elementId} (deleted)`;
+  }
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
     const station = `${Math.round((host.stationMm / 304.8) * 100) / 100} ft along`;
@@ -764,7 +989,28 @@ export function hostName(model: ModelState, host: PartHost): string {
     return el ? `${el.kind.replace(/_/g, " ")} ${el.id}, ${station}` : `${host.elementId} (deleted)`;
   }
   const slab = model.elements[host.elementId];
-  return slab?.kind === "slab" ? `slab ${slab.id}${slab.partition?.level ? ` on ${slab.partition.level}` : ""}` : `slab ${host.elementId} (deleted)`;
+  if (!slab) return `slab or roof ${host.elementId} (deleted)`;
+  return `${standsOnWord(slab)} ${slab.id}${slab.partition?.level ? ` on ${slab.partition.level}` : ""}`;
+}
+
+/** A mount can be assigned without seating. Geometry, clashes and services must agree on both axes. */
+export function partMountState(model: Pick<ModelState, "elements">, part: PartInstance): {
+  readonly status: "seated" | "floating" | "buried";
+  readonly topMm: number;
+  readonly gapMm: number;
+  readonly direction: "off" | "above" | "below" | null;
+} | null {
+  const ref = part.host;
+  if (part.planned !== undefined || !isPartMount(ref)) return null;
+  const carrier = mountCarrier(model.elements[ref.elementId], ref.kind);
+  if (!carrier) return null;
+  const expected = partOnPartFrame(model, carrier, ref, part.levelId);
+  const off = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
+  const topMm = partBaseMm(model, carrier) + ref.heightMm;
+  if (off > SEATED_TOLERANCE_MM) return { status: "floating", topMm, gapMm: off, direction: "off" };
+  const gapMm = partBaseMm(model, part) - (topMm + (part.curbMm ?? 0));
+  if (Math.abs(gapMm) <= SEATED_TOLERANCE_MM) return { status: "seated", topMm, gapMm, direction: null };
+  return gapMm > 0 ? { status: "floating", topMm, gapMm, direction: "above" } : { status: "buried", topMm, gapMm, direction: "below" };
 }
 
 /** What a placed part stands on, and whether it actually sits there. */
@@ -783,9 +1029,16 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
     if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
   }
+  if (isPartMount(part.host)) {
+    const mount = partMountState(model, part);
+    if (!mount) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
+    const { status, topMm, gapMm, direction } = mount;
+    const label = direction === null ? `Mounted on ${name}` : `${len(Math.abs(gapMm))} ${direction} ${name}`;
+    return { status, label, topMm, curbMm, gapMm };
+  }
   const { topMm: top, opening, unsupported } = hostSupport(model, part);
   if (unsupported) return { status: "unsupported", label: `The material of ${name} cannot support placement`, topMm: null, curbMm, gapMm: null };
-  if (opening === "clear") return { status: "over_opening", label: `Over an opening in ${name}, with none of the slab under it`, topMm: null, curbMm, gapMm: null, opening };
+  if (opening === "clear") return { status: "over_opening", label: `Over an opening in ${name}, with none of the ${hostWord(model, part.host)} under it`, topMm: null, curbMm, gapMm: null, opening };
   if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
   const gap = partBaseMm(model, part) - (top + curbMm);
   const on = `${name}${curbMm > 0 ? ` on a ${len(curbMm)} curb` : ""}`;
@@ -812,6 +1065,8 @@ export function partFloorMm(model: ModelState, part: PartInstance): number {
  * on a 500 mm wide unit) away from an adjacent perpendicular wall, clamped to
  * the box's own depth/width so the footprint still covers the equipment's full
  * width (per working-space width rules). Skipped whenever the engineer set a manual `offset`.
+ * Under a mount a zone's height can lie along the span, all of its spare on one
+ * side of the housing, so each way is limited by the spare on its own side.
  */
 function autoShiftClearanceForWalls(
   model: ModelState,
@@ -827,8 +1082,11 @@ function autoShiftClearanceForWalls(
   const depthIdx: 0 | 1 = alongX ? 1 : 0;
   const equipSpan = box.max[spanIdx] - box.min[spanIdx];
   const zoneSpan = z.max[spanIdx] - z.min[spanIdx];
-  const maxShift = (zoneSpan - equipSpan) / 2;
-  if (maxShift <= 1) return z;
+  const spare = zoneSpan - equipSpan;
+  const onSide = (gap: number) => (part.mount ? Math.min(Math.max(gap, 0), spare) : spare / 2);
+  const maxRight = onSide(box.min[spanIdx] - z.min[spanIdx]);
+  const maxLeft = onSide(z.max[spanIdx] - box.max[spanIdx]);
+  if (Math.max(maxRight, maxLeft) <= 1) return z;
 
   const hostWallId = part.host?.kind === "wall_face" ? part.host.elementId : null;
   const rad = (-part.rotationDeg * Math.PI) / 180;
@@ -876,8 +1134,8 @@ function autoShiftClearanceForWalls(
   }
 
   let shift = 0;
-  if (pushRight > 0 && pushLeft === 0) shift = Math.min(maxShift, pushRight);
-  else if (pushLeft > 0 && pushRight === 0) shift = -Math.min(maxShift, pushLeft);
+  if (pushRight > 0 && pushLeft === 0) shift = Math.min(maxRight, pushRight);
+  else if (pushLeft > 0 && pushRight === 0) shift = -Math.min(maxLeft, pushLeft);
   if (Math.abs(shift) <= 0.5) return z;
 
   const nextMin: [number, number, number] = [z.min[0], z.min[1], z.min[2]];
@@ -899,31 +1157,14 @@ function autoShiftClearanceForWalls(
  * sampling bound can't be shown gives its tested box, marked `uncertified`,
  * with a separate reach when proved.
  */
-function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] }): ResolvedEnvelope[] {
+function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: LocalBox): ResolvedEnvelope[] {
   const out: ResolvedEnvelope[] = [];
-  // A box in the part's frame as drawn, where the part's mount puts it (turned over, on its side): still in its own frame, before its plan turn.
-  const mounted = (min: readonly [number, number, number], max: readonly [number, number, number]): { min: [number, number, number]; max: [number, number, number] } => {
-    const lo: [number, number, number] = [Infinity, Infinity, Infinity];
-    const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    for (const x of [min[0], max[0]]) {
-      for (const y of [min[1], max[1]]) {
-        for (const z of [min[2], max[2]]) {
-          const q = mountPoint(part.mount, [x, y, z]);
-          for (const a of [0, 1, 2] as const) {
-            lo[a] = Math.min(lo[a], q[a]);
-            hi[a] = Math.max(hi[a], q[a]);
-          }
-        }
-      }
-    }
-    return { min: lo, max: hi };
-  };
-  const box = mounted(drawnBox.min, drawnBox.max);
+  const box = mountBox(part.mount, drawnBox);
   for (const p of def.positions ?? []) {
     if (p.role !== "travel" || !p.sweep) continue;
     const result = partSweep(def, part.values, p.sweep);
     if ("refusedAt" in result) continue;
-    const swept = mounted(result.bounds.min, result.bounds.max);
+    const swept = mountBox(part.mount, result.bounds);
     const reach: Array<[ClearanceFace, number]> = [
       ["front", swept.max[0] - box.max[0]],
       ["back", box.min[0] - swept.min[0]],
@@ -937,26 +1178,50 @@ function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: {
       id: `${p.id}.swept`, name: p.name, purpose: p.sweep.purpose ?? "keep_out", face, fromFloor: false, min: swept.min, max: swept.max,
       overridden: false, position: { id: p.id, name: p.name, role: p.role },
       ...(result.uncertified ? { uncertified: result.uncertified } : {}),
-      ...(result.reach ? { reach: mounted(result.reach.min, result.reach.max) } : {}),
+      ...(result.reach ? { reach: mountBox(part.mount, result.reach) } : {}),
     });
   }
   return out;
 }
 
-/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept). Obstacle lint can request only the swept envelopes. */
+/**
+ * A placed part's own zones as local boxes where its mount puts them, before
+ * any wall shift: its clearances, and the envelopes drawn for its current and
+ * travel positions. `drawnBox` is the part's body as its type is drawn, without
+ * its supports (`clearanceBounds`). The zones and the clash check's reach index
+ * both start here, so the index can't miss a zone that turned with its part. A
+ * dedicated zone on top is measured from the part as it stands instead of
+ * turning (`staysOverhead`). Swept space is apart (`sweptEnvelopes`).
+ */
+export function mountedClearances(def: PartTypeDefinition, part: PartInstance, drawnBox: LocalBox): { readonly clearances: ResolvedClearance[]; readonly envelopes: ResolvedEnvelope[] } {
+  const dim = (d: Dim) => resolveDim(def, part.values, d);
+  const from = (box: LocalBox) => resolveClearances(def.clearances, part.clearances, box, dim);
+  const drawn = from(drawnBox);
+  const overhead = part.mount && drawn.some(staysOverhead) ? new Map(from(mountBox(part.mount, drawnBox)).filter(staysOverhead).map((z) => [z.id, z])) : null;
+  return {
+    clearances: drawn.map((z) => overhead?.get(z.id) ?? mountClearance(z, part.mount)),
+    envelopes: resolvePositionEnvelopes(def.positions, part.positionId, drawnBox, dim, (name) => paramValue(def, part.values, name)).map((z) => mountClearance(z, part.mount)),
+  };
+}
+
+/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept), measured from the part's body without its supports (`clearanceBounds`). Obstacle lint can request only the swept envelopes. */
 export function partClearances(model: ModelState, part: PartInstance, scope: "all" | "swept" = "all"): PlacedClearance[] {
   if (part.planned !== undefined) return [];
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return [];
   const def = type.definition;
   if (!def.clearances?.length && !part.clearances && !def.positions?.length) return [];
-  const box = localBounds(resolveGeometry(def, part.values));
-  const dim = (d: Dim) => resolveDim(def, part.values, d);
-  const zones = scope === "swept" ? sweptEnvelopes(def, part, box) : [
-    ...resolveClearances(def.clearances, part.clearances, box, dim).map((z) => autoShiftClearanceForWalls(model, part, box, z)),
-    ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim, (name) => paramValue(def, part.values, name)),
-    ...sweptEnvelopes(def, part, box),
-  ];
+  const solids = resolveGeometry(def, part.values);
+  const box = clearanceBounds(solids);
+  const zones: ResolvedClearance[] = [];
+  if (scope === "all") {
+    const { clearances, envelopes } = mountedClearances(def, part, box);
+    // After the mount: a zone slides along the side it is on now.
+    const mounted = mountBox(part.mount, box);
+    zones.push(...clearances.map((z) => autoShiftClearanceForWalls(model, part, mounted, z)), ...envelopes);
+  }
+  // A travel's sweep covers every solid, supports too, so its face is told against the whole part.
+  zones.push(...sweptEnvelopes(def, part, localBounds(solids)));
   if (zones.length === 0) return [];
   const base = partBaseMm(model, part);
   const floor = scope === "swept" ? base : partFloorMm(model, part);
@@ -964,37 +1229,43 @@ export function partClearances(model: ModelState, part: PartInstance, scope: "al
 }
 
 /**
- * Parts standing on a slab being deleted. They keep their host link (it now
- * names a slab that is gone, which Properties and the coordination lint say);
- * undoing the delete puts the deck back under them. Scans parts only when a
- * slab is among the deleted.
+ * Parts standing on a slab or roof being deleted. They keep their host link (it now
+ * names one that is gone, which Properties and the coordination lint say);
+ * undoing the delete puts the deck back under them. Scans parts only when
+ * something a part can stand on is among the deleted.
  */
 export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): ElementId[] {
   let hostGone = false;
   for (const id of removed) {
-    const k = model.elements[id]?.kind;
-    if (k === "slab" || (k !== undefined && LINE_HOST_KINDS.has(k))) hostGone = true;
+    const el = model.elements[id];
+    if (el && (standsOnRow(el) || el.kind === "part" || el.kind === "component" || LINE_HOST_KINDS.has(el.kind))) hostGone = true;
   }
   if (!hostGone) return [];
   return elementsOfKind(model.elements, "part")
-    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face") && removed.has(el.host.elementId) && !removed.has(el.id))
+    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face" || isPartMount(el.host)) && removed.has(el.host.elementId) && !removed.has(el.id))
     .map((el) => el.id);
 }
 
-/** Candidate slab top at a point or under a part, for both picking and changing a host. */
-export function slabSupportTopMm(model: ModelState, slab: Slab, target: Vec2 | PartInstance): number | null {
+/**
+ * The top a slab or roof offers at a point or under a part, for both picking
+ * and changing a host. Null where the insertion point is outside its outline
+ * or (for a part) wholly over an opening: a face's plane carries on past its
+ * edge, but there is nothing there to stand on.
+ */
+export function surfaceSupportTopMm(model: ModelState, surface: BimElement, target: Vec2 | PartInstance): number | null {
   const point = "position" in target ? target.position : target;
-  if (slab.outline.length < 3 || !pointInOutline(point, slab.outline)) return null;
-  const host: PartHost = { kind: "slab", elementId: slab.id };
+  const outline = standsOnRow(surface)?.footprint(surface, model.elements);
+  if (!outline || !pointInOutline(point, outline)) return null;
+  const host: PartHost = { kind: "slab", elementId: surface.id };
   return "position" in target ? hostSupport(model, target, host).topMm : hostTopMm(model, host, point);
 }
 
-/** Slabs under a point or the footprint of a placed part, highest first. */
-export function slabsUnder(model: ModelState, target: Vec2 | PartInstance): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
-  return elementsOfKind(model.elements, "slab")
+/** Our slabs and roofs under a point or the footprint of a placed part, highest first. */
+export function surfacesUnder(model: ModelState, target: Vec2 | PartInstance): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
+  return recordsOfKinds(model.elements, surfaceFaceKinds())
     .flatMap((s) => {
       const host: PartHost = { kind: "slab", elementId: s.id };
-      const topMm = slabSupportTopMm(model, s, target);
+      const topMm = surfaceSupportTopMm(model, s, target);
       return topMm === null ? [] : [{ id: s.id, name: hostName(model, host), topMm }];
     })
     .sort((a, b) => b.topMm - a.topMm);

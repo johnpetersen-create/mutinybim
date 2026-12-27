@@ -49,7 +49,7 @@ function sides(): MergeSides {
   const demo = createDemoModel("m8-branch");
   const head: ModelState = { ...demo, elements: onBranch, connections: [] };
   return {
-    branch: { branchId: "lobby-b", name: "Lobby option B", baseRevision: 10, baseModelId: "site-1", state: "merge_proposed" },
+    branch: { branchId: "lobby-b", modelId: "site-1~lobby-b", name: "Lobby option B", baseRevision: 10, baseModelId: "site-1", state: "merge_proposed" },
     mainHistory: history({ 10: base }, []),
     branchHistory: history({ 10: base, 12: { ...base, a1: onBranch.a1 }, 13: onBranch }, [cs(12, [onBranch.a1]), cs(13, [onBranch.beam, onBranch.hanger])]),
     branchHead: head,

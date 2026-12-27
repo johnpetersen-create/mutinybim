@@ -3,9 +3,11 @@ import { z } from "zod";
 import {
   asElementId,
   draftElements,
+  elementsOfKind,
   finish,
   guard,
   lengthText,
+  MAX_PITCH_IN_PER_FT,
   partTypeDefinitionSchema,
   refuse,
   TrackedReader,
@@ -20,6 +22,7 @@ import {
   type PackCommand,
   type ParamValue,
   type PartInstance,
+  type PartPrimitive,
   type PartTypeDefinition,
   type PartTypeElement,
   type PipeMaterial,
@@ -64,6 +67,9 @@ const IN_MM = 25.4;
 const DEFAULT_PIPE_Z_MM = 300;
 const PIPE_NAME_KEY = "civil.pipe_name";
 const STRUCTURE_DIAMETER_KEY = "civil.structure_diameter_mm";
+const STRUCTURE_WIDTH_KEY = "civil.structure_width_mm";
+const STRUCTURE_LENGTH_KEY = "civil.structure_length_mm";
+const STRUCTURE_SUMP_KEY = "civil.sump_elevation_mm";
 const STRUCTURE_DESC_KEY = "civil.structure_desc";
 const HAZEN_WILLIAMS_KEY = "civil.hazen_williams_c";
 
@@ -140,7 +146,9 @@ export interface LandXmlStructure {
   readonly yMm: number;
   readonly elevRimMm?: number;
   readonly elevSumpMm?: number;
-  /** Resolved structure invert (lowest pipe invert or elevSump) in mm. */
+  readonly structureKind?: "catchBasin" | "manhole" | "tee" | "chamber" | "outfall";
+  readonly orificeDiameterMm?: number;
+  /** Lowest explicit pipe invert in mm, falling back to elevSump when none is given. */
   readonly invertMm?: number;
   readonly shape?: LandXmlStructShape;
   readonly inverts: readonly LandXmlPipeInvert[];
@@ -905,12 +913,15 @@ function parseStructNode(
     });
   }
 
-  let invertMm = elevSumpMm;
+  let invertMm: number | undefined;
   for (const inv of inverts) {
     if (invertMm === undefined || inv.elevMm < invertMm) {
       invertMm = inv.elevMm;
     }
   }
+
+  // A sump can sit below every pipe. Its floor is not the outlet elevation.
+  invertMm ??= elevSumpMm;
 
   const classId = classifyLandXmlStructure(name, desc, networkType);
   return {
@@ -1963,12 +1974,17 @@ export function exportLandXmlPipeNetworks(
         const desc = stringVal(p.values, STRUCTURE_DESC_KEY) ?? STRUCTURE_CLASS_LABELS[classId] ?? "Manhole";
         const rimMm = finiteVal(p.values, CIVIL_PARAM.rimElevation);
         const invMm = finiteVal(p.values, CIVIL_PARAM.invertElevation);
-        const diaMm = finiteVal(p.values, STRUCTURE_DIAMETER_KEY) ?? 1219.2;
+        const sumpMm = finiteVal(p.values, STRUCTURE_SUMP_KEY) ?? invMm;
+        const widthMm = finiteVal(p.values, STRUCTURE_WIDTH_KEY);
+        const lengthMm = finiteVal(p.values, STRUCTURE_LENGTH_KEY);
+        const shape: LandXmlStructShape = widthMm !== undefined && lengthMm !== undefined
+          ? { kind: "rectangular", widthMm, lengthMm }
+          : { kind: "circular", diameterMm: finiteVal(p.values, STRUCTURE_DIAMETER_KEY) ?? 1219.2 };
         const invs = invertsByPart.get(p.id) ?? [];
 
         const attrs: string[] = [`name="${escapeXml(stName)}"`, `desc="${escapeXml(desc)}"`];
         if (rimMm !== undefined) attrs.push(`elevRim="${fmtNum(rimMm / linearFactorMm)}"`);
-        if (invMm !== undefined) attrs.push(`elevSump="${fmtNum(invMm / linearFactorMm)}"`);
+        if (sumpMm !== undefined) attrs.push(`elevSump="${fmtNum(sumpMm / linearFactorMm)}"`);
         lines.push(`        <Struct ${attrs.join(" ")}>`);
         lines.push(`          <Center>${fmtNum(p.position.y / linearFactorMm)} ${fmtNum(p.position.x / linearFactorMm)}</Center>`);
         for (const inv of invs) {
@@ -1976,7 +1992,9 @@ export function exportLandXmlPipeNetworks(
             `          <Invert elev="${fmtNum(inv.elevMm / linearFactorMm)}" flowDir="${inv.flowDir === "unknown" ? "in" : inv.flowDir}" refPipe="${escapeXml(inv.refPipe)}"/>`,
           );
         }
-        lines.push(`          <CircStruct diameter="${fmtNum(diaMm / diameterFactorMm)}"/>`);
+        lines.push(shape.kind === "rectangular"
+          ? `          <RectStruct width="${fmtNum(shape.widthMm / diameterFactorMm)}" length="${fmtNum(shape.lengthMm / diameterFactorMm)}"/>`
+          : `          <CircStruct diameter="${fmtNum(shape.diameterMm / diameterFactorMm)}"/>`);
         lines.push(`        </Struct>`);
 
         exportedStructs.push({
@@ -1986,8 +2004,9 @@ export function exportLandXmlPipeNetworks(
           xMm: p.position.x,
           yMm: p.position.y,
           ...(rimMm !== undefined ? { elevRimMm: rimMm } : {}),
-          ...(invMm !== undefined ? { elevSumpMm: invMm, invertMm: invMm } : {}),
-          shape: { kind: "circular", diameterMm: diaMm },
+          ...(sumpMm !== undefined ? { elevSumpMm: sumpMm } : {}),
+          ...(invMm !== undefined ? { invertMm: invMm } : {}),
+          shape,
           inverts: invs,
         });
       }
@@ -2082,24 +2101,74 @@ function uniqueId(working: Readonly<Record<string, BimElement>>, base: string): 
   return asElementId(`${base}-${n}`);
 }
 
+interface ReachPort {
+  readonly centre: RunPoint;
+  readonly opposite: RunPoint;
+  readonly diameter: number;
+  readonly direction: "in" | "out";
+}
+
+/** Vertical control plate at the outlet face. Horizontal slices approximate
+ * the circular bore since part extrusions run along Z. */
+function outletPlate(port: ReachPort, bottom: number, bore: number, shape: LandXmlStructShape): PartPrimitive[] {
+  const dx = port.opposite.x - port.centre.x;
+  const dy = port.opposite.y - port.centre.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return [];
+  const ux = dx / length, uy = dy / length;
+  const face = shape.kind === "circular" ? shape.diameterMm / 2
+    : Math.min(shape.widthMm / Math.abs(ux), shape.lengthMm / Math.abs(uy)) / 2;
+  const half = port.diameter / 2 + 25;
+  const r = bore / 2;
+  const z = port.centre.z - bottom + face * (port.opposite.z - port.centre.z) / length;
+  const point = (s: number, t: number): [number, number] => [s * ux - t * uy, s * uy + t * ux];
+  const strip = (a: number, b: number, start: number, height: number): PartPrimitive => ({
+    kind: "extrusion", z: z + start, height,
+    profile: [point(face, a), point(face + 10, a), point(face + 10, b), point(face, b)],
+  });
+  const result = [strip(-half, half, -half, half - r), strip(-half, half, r, half - r)];
+  const step = bore / 12;
+  for (let i = 0; i < 12; i++) {
+    const low = -r + i * step;
+    const edge = Math.sqrt(r ** 2 - (low + step / 2) ** 2);
+    result.push(strip(-half, -edge, low, step), strip(edge, half, low, step));
+  }
+  return result;
+}
+
 function buildStructurePartType(
   classId: string,
   serviceKind: string,
   portCount: number,
   shape: LandXmlStructShape | undefined,
+  ports: readonly ReachPort[],
+  bottom: number,
+  height: number,
+  structure: LandXmlStructure,
 ): PartTypeDefinition {
   const familyName = STRUCTURE_CLASS_LABELS[classId] ?? "Utility structure";
   const count = Math.max(1, portCount);
-  const connectors = Array.from({ length: count }, (_, idx) => ({
-    id: `c${idx + 1}`,
-    label: `Port ${idx + 1}`,
-    domain: "pipe",
-    systemKind: serviceKind,
-    position: [0, 0, DEFAULT_PIPE_Z_MM] as [number, number, number],
-    direction: [1, 0, 0] as [number, number, number],
-    shape: "none" as const,
-    flowDirection: "bidirectional" as const,
-  }));
+  const connectors = Array.from({ length: count }, (_, idx) => {
+    const port = ports[idx];
+    if (port) {
+      const d = unitDir3(port.centre, port.opposite);
+      return {
+        id: `c${idx + 1}`, label: `${port.direction} ${idx + 1}`, domain: "pipe", systemKind: serviceKind,
+        position: [0, 0, round3(port.centre.z - bottom)], direction: [d.x, d.y, d.z],
+        shape: "round", diameter: port.diameter, flowDirection: port.direction,
+      };
+    }
+    return {
+      id: `c${idx + 1}`,
+      label: `Port ${idx + 1}`,
+      domain: "pipe",
+      systemKind: serviceKind,
+      position: [0, 0, DEFAULT_PIPE_Z_MM] as [number, number, number],
+      direction: [1, 0, 0] as [number, number, number],
+      shape: "none" as const,
+      flowDirection: "bidirectional" as const,
+    };
+  });
 
   const body =
     shape?.kind === "rectangular"
@@ -2107,27 +2176,27 @@ function buildStructurePartType(
           geometry: [
             {
               kind: "box" as const,
-              center: [0, 0, 1200] as [number, number, number],
-              size: [Math.max(200, shape.widthMm), Math.max(200, shape.lengthMm), 2400] as [number, number, number],
+              center: [0, 0, height / 2] as [number, number, number],
+              size: [shape.widthMm, shape.lengthMm, height] as [number, number, number],
             },
           ],
           symbol: [
             {
               kind: "rect" as const,
               center: [0, 0] as [number, number],
-              size: [Math.max(200, shape.widthMm), Math.max(200, shape.lengthMm)] as [number, number],
+              size: [shape.widthMm, shape.lengthMm] as [number, number],
             },
           ],
         }
       : (() => {
-          const radius = Math.max(150, (shape?.kind === "circular" ? shape.diameterMm : 1219.2) / 2);
+          const radius = (shape?.kind === "circular" ? shape.diameterMm : 1219.2) / 2;
           return {
             geometry: [
               {
                 kind: "cylinder" as const,
-                center: [0, 0, 0] as [number, number, number],
+                center: [0, 0, height / 2] as [number, number, number],
                 radius,
-                height: 2400,
+                height,
                 axis: "z" as const,
               },
             ],
@@ -2135,15 +2204,19 @@ function buildStructurePartType(
           };
         })();
 
+  const outlet = ports.find(p => p.direction === "out");
+  const plate = outlet && shape && structure.orificeDiameterMm
+    ? outletPlate(outlet, bottom, structure.orificeDiameterMm, shape) : [];
   return partTypeDefinitionSchema.parse({
     familyName,
-    typeName: `${familyName} (${count}-port)`,
+    typeName: `${structure.structureKind ?? familyName} (${count}-port)`,
     category: "pipe_accessory",
     typeParams: [],
     typeValues: {},
     instanceParams: [],
     connectors,
     ...body,
+    geometry: [...body.geometry, ...plate],
     tagFields: [],
     source: { kind: "builtin" as const, libraryVersion: "civil-0.1.0" },
   });
@@ -2235,6 +2308,16 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
     refuse("invalid_value", [...imported.problems, ...imported.notes].join(" "));
   }
 
+  return writePipeNetworks(model, data, imported.networks, imported.notes);
+}
+
+/** Native placement shared by the authored design and exchange paths. */
+export function writePipeNetworks(
+  model: ModelState,
+  data: { levelId?: string; idPrefix?: string; includeAlignments?: boolean; landXml?: string },
+  networks: readonly LandXmlPipeNetwork[],
+  notes: readonly string[],
+): ExecuteResult {
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
   const touched: ElementId[] = [];
@@ -2265,13 +2348,13 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
       touched.push(levelId);
     }
   } else {
-    const existingLevels = Object.values(working).filter((e): e is Level => e.kind === "level");
+    const existingLevels = elementsOfKind(model.elements, "level");
     const chosen = existingLevels.find((l) => l.name.toLowerCase() === "site") ?? existingLevels[0];
     if (chosen) {
       levelId = chosen.id;
       levelName = chosen.name;
     } else {
-      levelId = asElementId("lvl-site");
+      levelId = uniqueId(working, "lvl-site");
       levelName = "Site";
       const lvl: Level = {
         id: levelId,
@@ -2289,7 +2372,9 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
   const partition = { level: levelName, zone: "Z1", discipline: "civil" } as const;
   const summaryNotes: string[] = [];
 
-  for (const net of imported.networks) {
+  const host = reader.find(levelId) ?? working[levelId];
+  const datum = host?.kind === "level" ? host.elevationMm : 0;
+  for (const net of networks) {
     const systemId = uniqueId(working, `${prefix}sys-${slug(net.name)}`);
     const mepSystem: MepSystem = {
       id: systemId,
@@ -2306,9 +2391,36 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
     working[systemId] = mepSystem;
     touched.push(systemId);
 
+    const direct = net.networkType !== "other";
+    const structByName = new Map(net.structures.map((s) => [s.name, s] as const));
+    const ports = new Map<string, ReachPort[]>();
+    const endpoints = new Map<LandXmlPipe, [RunPoint, RunPoint]>();
     // Count how many pipe ends connect to each structure so its part_type carries the exact needed ports.
     const portCountByStruct = new Map<string, number>();
     for (const pipe of net.pipes) {
+      const a = structByName.get(pipe.refStart);
+      const b = structByName.get(pipe.refEnd);
+      if (!a || !b) refuse("invalid_value", "Each pipe needs two known structures.");
+      const diameter = round3(pipe.nominalDiameterMm);
+      const endpoint = (st: LandXmlStructure, invert?: number) => ({
+        x: round3(st.xMm), y: round3(st.yMm),
+        z: direct && invert !== undefined ? round3(invert + diameter / 2 - datum) : DEFAULT_PIPE_Z_MM,
+      });
+      const start = endpoint(a, pipe.startInvertMm ?? pipe.endInvertMm);
+      const end = endpoint(b, pipe.endInvertMm ?? pipe.startInvertMm);
+      if (Math.abs(end.z - start.z) > Math.hypot(end.x - start.x, end.y - start.y) * MAX_PITCH_IN_PER_FT / 12 + 0.001) {
+        refuse("invalid_value", `Pipe "${pipe.name}" exceeds the maximum supported pitch.`);
+      }
+      endpoints.set(pipe, [start, end]);
+      if (direct) {
+        const add = (name: string, port: ReachPort) => {
+          const list = ports.get(name) ?? [];
+          list.push(port);
+          ports.set(name, list);
+        };
+        add(a.name, { centre: start, opposite: end, diameter, direction: "out" });
+        add(b.name, { centre: end, opposite: start, diameter, direction: "in" });
+      }
       portCountByStruct.set(pipe.refStart, (portCountByStruct.get(pipe.refStart) ?? 0) + 1);
       portCountByStruct.set(pipe.refEnd, (portCountByStruct.get(pipe.refEnd) ?? 0) + 1);
     }
@@ -2323,8 +2435,12 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
         st.shape?.kind === "rectangular"
           ? `rect-${Math.round(st.shape.widthMm)}x${Math.round(st.shape.lengthMm)}`
           : `circ-${Math.round(st.shape?.kind === "circular" ? st.shape.diameterMm : 1219)}`;
-      const typeId = asElementId(`pt-landxml-${slug(st.classId)}-${slug(net.serviceKind)}-${shapeTag}-p${neededPorts}`);
+      const defaultTypeId = asElementId(`pt-landxml-${slug(st.classId)}-${slug(net.serviceKind)}-${shapeTag}-p${neededPorts}`);
 
+      const connections = ports.get(st.name) ?? [];
+      const bottom = connections.length ? Math.min(...connections.map(p => p.centre.z - p.diameter / 2), (st.elevSumpMm ?? Infinity) - datum) : 0;
+      const height = st.elevRimMm !== undefined && st.elevRimMm - datum > bottom ? st.elevRimMm - datum - bottom : 2400;
+      const typeId = direct ? uniqueId(working, `${prefix}pt-${slug(net.name)}-${slug(st.name)}`) : defaultTypeId;
       const existingType = working[typeId];
       if (!existingType) {
         const partType: PartTypeElement = {
@@ -2332,7 +2448,7 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
           kind: "part_type",
           version: 0,
           authoredRev: {},
-          definition: buildStructurePartType(st.classId, net.serviceKind, neededPorts, st.shape),
+          definition: buildStructurePartType(st.classId, net.serviceKind, neededPorts, st.shape, connections, bottom, height, st),
         };
         working[typeId] = partType;
         touched.push(typeId);
@@ -2345,6 +2461,16 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
       if (st.elevRimMm !== undefined) values[CIVIL_PARAM.rimElevation] = round3(st.elevRimMm);
       if (st.invertMm !== undefined) values[CIVIL_PARAM.invertElevation] = round3(st.invertMm);
       if (st.shape?.kind === "circular") values[STRUCTURE_DIAMETER_KEY] = round3(st.shape.diameterMm);
+      if (st.shape?.kind === "rectangular") {
+        values[STRUCTURE_WIDTH_KEY] = round3(st.shape.widthMm);
+        values[STRUCTURE_LENGTH_KEY] = round3(st.shape.lengthMm);
+      }
+      if (st.structureKind) values["civil.structure_kind"] = st.structureKind;
+      if (st.elevSumpMm !== undefined) values[STRUCTURE_SUMP_KEY] = st.elevSumpMm;
+      if (st.orificeDiameterMm !== undefined) values["civil.orifice_diameter_mm"] = st.orificeDiameterMm;
+      if (st.structureKind === "chamber" && st.shape?.kind === "rectangular") {
+        values["civil.storage_m3"] = round3(st.shape.widthMm * st.shape.lengthMm * height / 1e9);
+      }
       if (st.desc) values[STRUCTURE_DESC_KEY] = st.desc.slice(0, 400);
 
       const links: Record<string, PortRef> = {};
@@ -2357,7 +2483,7 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
         typeId,
         levelId,
         position: { x: round3(st.xMm), y: round3(st.yMm) },
-        offsetMm: 0,
+        offsetMm: bottom,
         rotationDeg: 0,
         mark: st.name,
         classId: st.classId,
@@ -2371,8 +2497,6 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
       nextPortIdxById.set(partId, 1);
     }
 
-    const structByName = new Map(net.structures.map((s) => [s.name, s] as const));
-
     for (const pipe of net.pipes) {
       const startPartId = partIdByStructName.get(pipe.refStart);
       const endPartId = partIdByStructName.get(pipe.refEnd);
@@ -2380,8 +2504,9 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
       const endStruct = structByName.get(pipe.refEnd);
       if (!startPartId || !endPartId || !startStruct || !endStruct) continue;
 
-      const pStart: RunPoint = { x: round3(startStruct.xMm), y: round3(startStruct.yMm), z: DEFAULT_PIPE_Z_MM };
-      const pEnd: RunPoint = { x: round3(endStruct.xMm), y: round3(endStruct.yMm), z: DEFAULT_PIPE_Z_MM };
+      const ends = endpoints.get(pipe);
+      if (!ends) continue;
+      const [pStart, pEnd] = ends;
       const planDist = Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y);
       if (planDist < model.settings.minStraightMm) {
         const displayUnits = unitSystemOf(model);
@@ -2407,7 +2532,7 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
         materialId: pipe.materialId,
       };
 
-      const waypoints = routePipeWaypoints(pStart, pEnd, model.settings.minStraightMm);
+      const waypoints = direct ? [] : routePipeWaypoints(pStart, pEnd, model.settings.minStraightMm);
       const pts: RunPoint[] = [pStart, ...waypoints.map((w) => w.point), pEnd];
       const legLengths = pts.slice(0, -1).map((a, idx) => Math.hypot(pts[idx + 1]!.x - a.x, pts[idx + 1]!.y - a.y));
       const totalLegLen = legLengths.reduce((acc, v) => acc + v, 0);
@@ -2510,7 +2635,7 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
 
   // Optional Alignment import into `component` elements carrying `classId: "civil.alignment"` + `PathPlacement`.
   let importedAlignmentCount = 0;
-  if (data.includeAlignments === true) {
+  if (data.includeAlignments === true && data.landXml) {
     const alResult = parseLandXmlAlignments(data.landXml);
     if (alResult.problems.length > 0 && !alResult.problems.every((p) => p.includes("no <Alignments>"))) {
       refuse("invalid_value", alResult.problems.join(" "));
@@ -2540,9 +2665,9 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
   }
 
   // Build concise human-readable summary with network names, structure counts, and pipe LF by size & material.
-  const q = imported.quantities;
-  const netNames = imported.networks.map((n) => `${n.name} (${n.networkType}: ${n.structures.length} structures, ${n.pipes.length} pipes)`).join(", ");
-  summaryNotes.push(`Imported ${imported.networks.length} LandXML pipe ${imported.networks.length === 1 ? "network" : "networks"}: ${netNames}.`);
+  const q = computePipeNetworkQuantities(networks);
+  const netNames = networks.map((n) => `${n.name} (${n.networkType}: ${n.structures.length} structures, ${n.pipes.length} pipes)`).join(", ");
+  summaryNotes.push(`${data.landXml ? "Imported" : "Created"} ${networks.length} ${data.landXml ? "LandXML " : ""}pipe ${networks.length === 1 ? "network" : "networks"}: ${netNames}.`);
   for (const row of q.pipesBySizeAndMaterial) {
     summaryNotes.push(
       `${row.networkName}: ${row.diameterIn}" ${row.material} — ${row.count} ${row.count === 1 ? "pipe" : "pipes"}, ${row.totalLengthFt.toFixed(1)} LF.`,
@@ -2551,7 +2676,7 @@ function executeImportPipeNetworks(model: ModelState, command: PackCommand): Exe
   if (importedAlignmentCount > 0) {
     summaryNotes.push(`Imported ${importedAlignmentCount} ${importedAlignmentCount === 1 ? "alignment" : "alignments"}.`);
   }
-  summaryNotes.push(...imported.notes);
+  summaryNotes.push(...notes);
 
   return finish(reader, working, touched, [], () => [], {
     summary: summaryNotes,

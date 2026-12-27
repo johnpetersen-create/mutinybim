@@ -11,6 +11,7 @@
  * belongs in the project's workspace (the editor's Add picture), which a sheet
  * figure points at by its file id instead.
  */
+import { jpegSize, pngSize } from "../picture-bytes";
 
 /** Peers that store and draw pictures kept in the model (`data:` URIs on sheet figures and title block graphic slots). */
 export const SHEET_INLINE_IMAGES_FEATURE = "documents:sheet_inline_images";
@@ -42,47 +43,6 @@ function decodeBase64(b64: string): Uint8Array {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
-}
-
-function pngSize(b: Uint8Array): { readonly w: number; readonly h: number } | null {
-  // Signature, then the IHDR chunk: length (4), "IHDR" (4), width (4), height (4).
-  if (b.length < 24) return null;
-  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (!sig.every((v, i) => b[i] === v)) return null;
-  if (b[12] !== 0x49 || b[13] !== 0x48 || b[14] !== 0x44 || b[15] !== 0x52) return null;
-  const w = ((b[16]! << 24) | (b[17]! << 16) | (b[18]! << 8) | b[19]!) >>> 0;
-  const h = ((b[20]! << 24) | (b[21]! << 16) | (b[22]! << 8) | b[23]!) >>> 0;
-  return w > 0 && h > 0 ? { w, h } : null;
-}
-
-function jpegSize(b: Uint8Array): { readonly w: number; readonly h: number } | null {
-  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
-  let i = 2;
-  while (i + 3 < b.length) {
-    if (b[i] !== 0xff) return null;
-    const marker = b[i + 1]!;
-    // Fill bytes and markers that carry no length.
-    if (marker === 0xff) {
-      i += 1;
-      continue;
-    }
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-      i += 2;
-      continue;
-    }
-    if (marker === 0xd9 || marker === 0xda) return null;
-    const len = (b[i + 2]! << 8) | b[i + 3]!;
-    if (len < 2) return null;
-    // Start of frame (baseline, progressive, …), not DHT (C4), JPG (C8) or DAC (CC).
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      if (i + 8 >= b.length) return null;
-      const h = (b[i + 5]! << 8) | b[i + 6]!;
-      const w = (b[i + 7]! << 8) | b[i + 8]!;
-      return w > 0 && h > 0 ? { w, h } : null;
-    }
-    i += 2 + len;
-  }
-  return null;
 }
 
 /**

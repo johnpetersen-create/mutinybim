@@ -90,6 +90,9 @@ export function checkOptInList(probe: OptInProbe): { readonly carried: readonly 
   return { carried, problems };
 }
 
+const isOptInAddOn = (e: unknown): e is OptInAddOn =>
+  typeof e === "object" && e !== null && "package" in e && typeof e.package === "string" && "id" in e && typeof e.id === "string" && "version" in e && typeof e.version === "string";
+
 /** Reads an `opt-in-addons.json` the runner build wrote; throws, in words, when it isn't one. */
 export function readOptInInventory(text: string): readonly OptInAddOn[] {
   let parsed: unknown;
@@ -98,9 +101,8 @@ export function readOptInInventory(text: string): readonly OptInAddOn[] {
   } catch {
     throw new Error(`${OPT_IN_INVENTORY_FILE} isn't JSON`);
   }
-  const ok = Array.isArray(parsed) && parsed.every((e) => typeof e === "object" && e !== null && ["package", "id", "version"].every((k) => typeof (e as Record<string, unknown>)[k] === "string"));
-  if (!ok) throw new Error(`${OPT_IN_INVENTORY_FILE} isn't a list of { package, id, version }`);
-  return (parsed as OptInAddOn[]).map((e) => ({ package: e.package, id: e.id, version: e.version }));
+  if (!Array.isArray(parsed) || !parsed.every(isOptInAddOn)) throw new Error(`${OPT_IN_INVENTORY_FILE} isn't a list of { package, id, version }`);
+  return parsed.map((e) => ({ package: e.package, id: e.id, version: e.version }));
 }
 
 const words = (a: OptInAddOn): string => `${a.id} ${a.version} (${a.package})`;

@@ -46,6 +46,11 @@ npm run demo:enlarged    # enlarged plans, sections & elevations with live callo
 npm run demo:mechanical  # legacy mechanical-only rooftop unit & duct fixture (f-a-demo)
 ```
 
+To start without a building, run `npm run demo:blank`. It opens an empty model
+with one level at <http://127.0.0.1:3095/m/blank-demo?view=plan>, ready for you
+to link your own IFC file. The model starts empty every time, but linked files
+stay linked until you unlink them.
+
 ## The full stack, with Docker
 
 You need Docker with Compose v2. Stop the in-memory demo with Ctrl+C first.
@@ -154,8 +159,39 @@ Run `npm run soak -- --peers 16 --minutes 5 --seed 1 --out tmp/soak-16` on a qui
 A separate loopback WebSocket hub uses an in-memory store. Every 500 ms one seeded peer
 edits the model and each active peer sends presence. Half reconnect together and one later
 reads slowly. Latencies start at the scheduled tick and end at receipt of a changeset,
-author outcome or another peer's presence. Workers handle up to eight peers each.
+author outcome or another peer's presence. The load comes from two to eight worker processes.
 Inspect `soak.json` for generator lag flags, revision and idempotency checks, snapshot
 catch-up, the stream hash and hub heap and RSS every 10 seconds. Post `soak.md` on
 [#1522](https://github.com/permitzip/mutinybim/issues/1522) with hardware, OS, Node,
 commit, arguments, concurrent work and any lag flag. Compare runs with matching inputs.
+
+### Walkers and agents together
+
+Add `--people 3` to a run, for example
+`npm run soak -- --peers 8 --people 3 --minutes 0.2`. `--peers` counts everyone. The first
+three peers walk and send their position twice a second. The other five are agents. Once a
+second up to eight of them each create or edit a view of their own. Everyone disconnects
+halfway through and reconnects two seconds later. Each walker's first position after
+joining is not counted.
+
+`ok` in `soak.json` is true only if every position and edit reached everyone due to get it,
+once and in order. Each edit also needs one receipt that names its revision in the hub's
+log, and the right author there. The command exits with 1 if `ok` is false.
+
+### The hub and the load in separate processes
+
+Use two terminals, or two machines on the same commit. Give both the same `--peers`,
+`--people`, `--minutes` and `--seed`.
+
+1. Start the hub with `npm run soak -- --hub-only 3941 --peers 8 --people 3 --minutes 0.2`.
+2. On two machines, forward the port privately. For example, run
+   `ssh -N -L 3941:127.0.0.1:3941 <hub machine>` on the machine that sends the load.
+3. Start the load with
+   `npm run soak -- --driver-only 3941 --peers 8 --people 3 --minutes 0.2 --out tmp/soak-split`.
+
+The hub holds an empty model in memory and exits after one run. Both commands use only
+127.0.0.1, and there is no option for another address. The load starts only after a soak
+hub with the same options answers, so it does not start against a normal MutinyBIM server.
+The driver writes the report and times everything on its own clock, so latency includes the
+network. `machine` describes the driver, so note the hub machine's hardware too.
+`--freeze-ms` works only when one command runs both.

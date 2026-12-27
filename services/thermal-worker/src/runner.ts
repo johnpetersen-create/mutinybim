@@ -386,6 +386,25 @@ function classifyExecFailure(
  * Execute an epJSON simulation using the native "EnergyPlus version 26.1.0" software CLI
  * inside an isolated temporary working directory.
  */
+/** A run request from outside, or what is wrong with it. Only what a run reads is checked. */
+export function readRunRequest(value: unknown): { readonly request: ThermalWorkerRunRequest } | { readonly error: string } {
+  if (!isPlainRecord(value) || !isPlainRecord(value.epJson)) return { error: "Request JSON must include an `epJson` object." };
+  const { epJson, epw, options = {} } = value;
+  if (epw !== undefined && typeof epw !== "string") return { error: "Optional `epw` field must be a string." };
+  if (!isPlainRecord(options)) return { error: "Optional `options` field must be an object." };
+  const { designDayOnly, timeoutMs, ...rest } = options;
+  // A design day and a weather file give different loads, so "false" as text must not pick one silently.
+  if (designDayOnly !== undefined && typeof designDayOnly !== "boolean") return { error: "Optional `options.designDayOnly` field must be true or false." };
+  if (timeoutMs !== undefined && typeof timeoutMs !== "number") return { error: "Optional `options.timeoutMs` field must be a number." };
+  return {
+    request: {
+      epJson,
+      ...(epw !== undefined ? { epw } : {}),
+      options: { ...rest, ...(designDayOnly !== undefined ? { designDayOnly } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) },
+    },
+  };
+}
+
 export async function runEnergyPlusEpJson(
   req: ThermalWorkerRunRequest,
   opts?: EnergyPlusRunnerOptions,
@@ -393,7 +412,8 @@ export async function runEnergyPlusEpJson(
   const startMs = Date.now();
   const elapsed = (): number => Math.max(0, Date.now() - startMs);
 
-  if (!isPlainRecord(req) || !isPlainRecord(req.epJson)) {
+  const read = readRunRequest(req);
+  if ("error" in read) {
     return {
       ok: false,
       status: "failed",
@@ -402,20 +422,7 @@ export async function runEnergyPlusEpJson(
       durationMs: elapsed(),
       warnings: [],
       code: "invalid_request",
-      error: "Request must include an `epJson` object.",
-    };
-  }
-
-  if (req.epw !== undefined && typeof req.epw !== "string") {
-    return {
-      ok: false,
-      status: "failed",
-      engine: "energyplus_native",
-      engineVersion: "unknown",
-      durationMs: elapsed(),
-      warnings: [],
-      code: "invalid_request",
-      error: "Optional `epw` field must be a string.",
+      error: read.error,
     };
   }
 

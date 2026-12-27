@@ -180,6 +180,27 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect((ns.functions as { name: string }[]).map((f) => f.name)).toEqual(expect.arrayContaining(["branches.mergeInto", "branches.rebase", "branches.rebaseFromMain"]));
   });
 
+  it("checks fromRevision against the source branch even when Main is behind", async () => {
+    const main = await models.head(model_id);
+    const parent = await apply(script('branches.create(ctx, { name: "Issued plans" });'), { branch: "main" });
+    const id = (parent.branch as { id: string }).id;
+    await apply(level("lvl-issued", "Issued level", 5000), { branch: id });
+    const revision = (await models.head(`${model_id}~${id}`))!.revision;
+    expect(revision).toBeGreaterThan(main!.revision);
+
+    const fork = (from: string, fromRevision: number) =>
+      script(`branches.create(ctx, { name: "Plan review", from: "${from}", fromRevision: ${fromRevision} });`);
+    const blocked = await call("bim_run_script", { model_id, branch: id, script: { source: fork("Issued plans", revision + 1) } });
+    expect(blocked).toMatchObject({ status: "has_issues", message: expect.stringContaining("newer than the current revision") });
+    expect(blocked.apply_with).toBeUndefined();
+
+    const child = await apply(fork(id, revision), { branch: "main" });
+    expect(child).toMatchObject({ status: "saved", branch: { base_revision: revision } });
+    const copy = await models.head(`${model_id}~${(child.branch as { id: string }).id}`);
+    expect(copy?.elements["lvl-issued"]).toBeDefined();
+    expect((await models.head(model_id))?.revision).toBe(main!.revision);
+  }, 120_000);
+
   it("forks B from A, previews the merge, asks every time, and lands one revision on A; Main unchanged", async () => {
     const mainBefore = await models.head(model_id);
     const a = await apply(script('branches.create(ctx, { name: "Unified set" });'));

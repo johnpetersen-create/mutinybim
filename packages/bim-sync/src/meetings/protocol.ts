@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { askActSchemas, askEventSchemas } from "./ask-protocol";
+
+export * from "./ask-protocol";
 
 /** Meetings on the model's own connection: who is in, what they are doing, and the notes two browsers swap to talk directly. */
 export const MEETINGS_FEATURE = "presence:meetings";
@@ -8,6 +11,8 @@ export const MEETINGS_FEATURE = "presence:meetings";
  * person. Past eight, a home connection stops keeping up. More people needs a media server in between.
  */
 export const MEETING_MAX_PEOPLE = 8;
+/** Of those, the most who may be guests, so people with a link never fill the team's own meeting. The rest can still walk. */
+export const MEETING_MAX_GUESTS = 6;
 export const MEETING_CHAT_CHARS = 500;
 
 const generation = z.int().nonnegative().optional();
@@ -42,6 +47,7 @@ export const meetingActSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("flags"), muted: z.boolean(), talking: z.boolean() }),
   z.object({ kind: z.literal("signal"), to: member, data: meetingSignalSchema }),
   z.object({ kind: z.literal("chat"), text: z.string().trim().min(1).max(MEETING_CHAT_CHARS) }),
+  ...askActSchemas,
   // The host's.
   z.object({ kind: z.literal("mute"), id: member }),
   z.object({ kind: z.literal("remove"), id: member }),
@@ -88,6 +94,7 @@ const meetingEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("host"), id: member }),
   z.object({ kind: z.literal("signal"), from: member, data: meetingSignalSchema }),
   z.object({ kind: z.literal("chat"), from: member, text: z.string() }),
+  ...askEventSchemas,
   /** The host turned this person's microphone off. */
   z.object({ kind: z.literal("muted") }),
   z.object({ kind: z.literal("gather"), to: member }),

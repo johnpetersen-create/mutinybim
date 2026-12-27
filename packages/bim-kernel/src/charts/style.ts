@@ -1,7 +1,7 @@
 import { hatchPolygonPrimitives } from "../annotation/survey-primitives";
 import type { Pen, Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
-import type { ChartDash, ChartStyle, ChartSymbol } from "./definition";
+import type { ChartDash, ChartMark, ChartNamed, ChartStyle, ChartSymbol } from "./definition";
 
 /**
  * Inks that stay apart in black and white: lines by dash then by symbol, fills
@@ -37,15 +37,9 @@ export interface LineInk {
 
 const colorOf = (style: ChartStyle | undefined) => (style?.color ? { color: style.color } : {});
 
-/** The `index`th line of a chart. */
-export function lineInk(index: number, style: ChartStyle | undefined): LineInk {
-  const round = Math.floor(index / DASH_ORDER.length);
-  return {
-    pen: style?.pen ?? "medium",
-    dash: DASH_MM[style?.dash ?? DASH_ORDER[index % DASH_ORDER.length] ?? "solid"],
-    symbol: style?.symbol ?? (round === 0 ? null : (SYMBOL_ORDER[(round - 1) % SYMBOL_ORDER.length] ?? null)),
-    ...colorOf(style),
-  };
+/** One line in the ink a style asks for. */
+export function lineInk(style: ChartStyle | undefined): LineInk {
+  return { pen: style?.pen ?? "medium", dash: DASH_MM[style?.dash ?? "solid"], symbol: style?.symbol ?? null, ...colorOf(style) };
 }
 
 export interface PointInk {
@@ -54,18 +48,90 @@ export interface PointInk {
   readonly color?: string;
 }
 
-export function pointInk(index: number, style: ChartStyle | undefined): PointInk {
-  return { symbol: style?.symbol ?? SYMBOL_ORDER[index % SYMBOL_ORDER.length] ?? "circle", solid: Math.floor(index / SYMBOL_ORDER.length) % 2 === 0, ...colorOf(style) };
-}
-
 export interface AreaInk extends FillInk {
   readonly pen: Pen;
   readonly color?: string;
 }
 
-export function areaInk(index: number, style: ChartStyle | undefined): AreaInk {
-  const base = style?.grey === undefined ? (FILL_ORDER[index % FILL_ORDER.length] ?? { grey: 0.86 }) : { grey: style.grey };
-  return { ...base, pen: style?.pen ?? "medium", ...colorOf(style) };
+export type SeriesInk = { readonly kind: "line"; readonly ink: LineInk } | { readonly kind: "point"; readonly ink: PointInk } | { readonly kind: "fill"; readonly ink: AreaInk };
+
+interface Styled {
+  readonly mark: ChartMark;
+  readonly style?: ChartStyle;
+  readonly named?: ChartNamed;
+}
+
+/** The bare dashes, then every dash with every symbol. Both change from one to the next, because a symbol hides much of a short dash in the legend. */
+const LINE_LOOKS = [
+  ...DASH_ORDER.map((dash) => ({ dash, symbol: null })),
+  ...Array.from({ length: DASH_ORDER.length * SYMBOL_ORDER.length }, (_, i) => ({ dash: DASH_ORDER[i % DASH_ORDER.length] ?? "solid", symbol: SYMBOL_ORDER[i % SYMBOL_ORDER.length] ?? "circle" })),
+];
+const POINT_LOOKS = [true, false].flatMap((solid) => SYMBOL_ORDER.map((symbol) => ({ symbol, solid })));
+const chosen = (style: ChartStyle | undefined) => style?.dash !== undefined || style?.symbol !== undefined || style?.grey !== undefined;
+const greyOnly = (grey: number): FillInk => ({ grey });
+
+type Look = { readonly dash: ChartDash; readonly symbol: ChartSymbol | null } | { readonly symbol: ChartSymbol; readonly solid: boolean } | FillInk;
+
+/** Every look a series can have with what a person set on it, the ones it would rather have first. */
+function looksFor({ mark, style }: Styled): readonly Look[] {
+  if (mark === "line" || mark === "step") return LINE_LOOKS.filter((l) => (style?.dash === undefined || l.dash === style.dash) && (style?.symbol === undefined || l.symbol === style.symbol));
+  if (mark === "scatter") return POINT_LOOKS.filter((l) => style?.symbol === undefined || l.symbol === style.symbol);
+  return style?.grey === undefined ? FILL_ORDER : [greyOnly(style.grey)];
+}
+
+/**
+ * An ink for each series that no other series of its kind has, in black and
+ * white, whatever order they are listed in. What a person set is kept, and
+ * those series choose first; the rest of the look is filled in from what is
+ * left. When nothing is left for one, an earlier series moves to another look
+ * that suits it. So two in the legend that a person set to the same dash get
+ * different symbols; one named at its own end, or not at all, keeps just what
+ * was set. Two set the same in full stay alike: that was asked for.
+ */
+export function seriesInks(series: readonly Styled[]): readonly SeriesInk[] {
+  const looks: Look[] = [];
+  /** Which series has a look. Null: one that keeps what was set, so it never moves. */
+  const holders = new Map<string, number | null>();
+  const choices = series.map((s) => looksFor(s).map((look) => ({ look, key: `${s.mark === "step" ? "line" : s.mark === "line" || s.mark === "scatter" ? s.mark : "fill"} ${JSON.stringify(look)}` })));
+  const give = (i: number, asked: Set<string>): boolean => {
+    const own = choices[i] ?? [];
+    const take = ({ look, key }: (typeof own)[number]) => {
+      looks[i] = look;
+      holders.set(key, i);
+      return true;
+    };
+    const free = own.find((c) => !holders.has(c.key));
+    if (free) return take(free);
+    for (const c of own) {
+      const holder = holders.get(c.key);
+      if (asked.has(c.key) || holder === undefined || holder === null) continue;
+      asked.add(c.key);
+      if (give(holder, asked)) return take(c);
+    }
+    return false;
+  };
+  for (const first of [true, false]) {
+    series.forEach(({ style, named }, i) => {
+      if (chosen(style) !== first) return;
+      const plain = choices[i]?.[0];
+      const asSet = first && named !== undefined && named !== "legend";
+      if (!plain || (!asSet && give(i, new Set()))) return;
+      looks[i] = plain.look;
+      if (!holders.has(plain.key)) holders.set(plain.key, null);
+    });
+  }
+  return series.map(({ mark, style }, i): SeriesInk => {
+    const look = looks[i];
+    if (mark === "line" || mark === "step") {
+      const { dash, symbol } = look && "dash" in look ? look : { dash: "solid" as const, symbol: null };
+      return { kind: "line", ink: lineInk({ ...style, dash, ...(symbol ? { symbol } : {}) }) };
+    }
+    if (mark === "scatter") {
+      const { symbol, solid } = look && "solid" in look ? look : { symbol: "circle" as const, solid: true };
+      return { kind: "point", ink: { symbol, solid, ...colorOf(style) } };
+    }
+    return { kind: "fill", ink: { ...(look && "grey" in look ? look : greyOnly(0.86)), pen: style?.pen ?? "medium", ...colorOf(style) } };
+  });
 }
 
 /** A closed shape in an area's ink: paper, hatch, outline. */

@@ -37,7 +37,7 @@ const direction = z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1),
 
 export const partGripSchema = z.looseObject({
   kind: z.string().refine(isRegistryIdShape, "a grip such as lever, bar, push, knob, press, flick, hook or carry, or an add-on's (<pack>.<name>)"),
-  /** The middle of what is held, or the point touched, in the part's own frame as it is drawn (mm). It moves with the interaction's body. */
+  /** The middle of what is held, or the point touched, in the part's own frame as it is drawn (mm). It moves with the interaction's body. What is climbed is held anywhere along `along` from here. */
   at: z.tuple([dimSchema, dimSchema, dimSchema]),
   /** Out of its face, toward the person: [0, 1, 0]. */
   out: direction,

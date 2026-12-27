@@ -1,4 +1,5 @@
 import { measure, type Measure } from "@permitzip/bim-units";
+import { geometryAt } from "../math/geometry-index";
 import type { Vec2 } from "../types";
 import type { DrawingUnderlay, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
 
@@ -45,21 +46,26 @@ export function measureReferencePoints(kind: ReferenceMeasurementKind, points: r
   if (kind === "count") return measure("count", points.length, "ea");
   if (kind === "length") {
     let length = 0;
-    for (let i = 1; i < points.length; i++) length += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);
+    let from = geometryAt(points, 0);
+    for (let i = 1; i < points.length; i++) {
+      const to = geometryAt(points, i);
+      length += Math.hypot(to.x - from.x, to.y - from.y);
+      from = to;
+    }
     const mm = length * mmPerUnit;
     return Number.isFinite(mm) && mm > 0 ? measure("length", mm, "mm") : "The length is not measurable.";
   }
   const size = points.length;
   let twiceArea = 0;
   // Translate to the first point to avoid cancellation for small outlines far from the origin.
-  const origin = points[0]!;
+  const origin = geometryAt(points, 0);
   for (let i = 0; i < size; i++) {
-    const a = points[i]!, b = points[(i + 1) % size]!, prior = points[(i + size - 1) % size]!;
+    const a = geometryAt(points, i), b = geometryAt(points, (i + 1) % size), prior = geometryAt(points, (i + size - 1) % size);
     if (cross(prior, a, b) === 0 && (onSegment(prior, a, b) || onSegment(a, b, prior))) return "The outline doubles back on itself.";
     twiceArea += cross(origin, a, b);
     for (let j = i + 2; j < size; j++) {
       if (i === 0 && j === size - 1) continue;
-      if (intersects(a, b, points[j]!, points[(j + 1) % size]!)) return "The outline crosses or touches itself.";
+      if (intersects(a, b, geometryAt(points, j), geometryAt(points, (j + 1) % size))) return "The outline crosses or touches itself.";
     }
   }
   const area = Math.abs(twiceArea) * 0.5 * mmPerUnit ** 2;

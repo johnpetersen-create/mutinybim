@@ -12,6 +12,8 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY packages/bim-kernel /app/packages/bim-kernel
 COPY packages/bim-sync /app/packages/bim-sync
+# The kernel's signatures, provenance and content digests.
+COPY packages/bim-authorship /app/packages/bim-authorship
 # The kernel's schedule engine evaluates formulas with typed units at runtime.
 COPY packages/bim-units /app/packages/bim-units
 COPY packages/bim-formula /app/packages/bim-formula

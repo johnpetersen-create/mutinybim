@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { availableParallelism } from "node:os";
 import {
+  kindRowOf,
   mergeViewAtmosphere,
   resolveViewElement,
   sampleCameraPath,
@@ -16,6 +17,7 @@ import {
   solarClockLabel,
 } from "@permitzip/bim-kernel";
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
+import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import {
   PRESENTATION_RENDER_LIMITS,
   RENDER_QUALITY_NOTE,
@@ -226,6 +228,14 @@ function stillCamera(model: ModelState, job: Extract<PresentationRenderJob, { ki
   return overviewCamera(bounds, job.width / job.height);
 }
 
+/**
+ * How far below its true height a still draws ground, mm. A ray that meets a slab and
+ * the ground in one plane can hit either, so the slab came out hidden or speckled. The 3D
+ * viewer settles the same tie with a depth offset (`depth-ties.ts`), which rays don't have.
+ * Only the picture's own triangles move: the model, its exports and its bounds don't.
+ */
+const STILL_GROUND_DROP_MM = 3;
+
 /** The saved model's triangles as the trace mesh, on shared memory when threads share it. */
 function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolean, maxTriangles: number): { readonly mesh: TraceMesh; readonly bounds: { readonly min: readonly number[]; readonly max: readonly number[] } | null; readonly warnings: readonly string[]; readonly skippedNoGeometry: number; readonly glowingTriangles: number } {
   // Each part's own surface materials (a light's glowing lens apart from its housing), as the GLB export and the 3D viewer read them.
@@ -239,11 +249,14 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
   const normals = f32(vertexCount * 3);
   const indices = shared ? new Uint32Array(new SharedArrayBuffer(scene.triangleCount * 12)) : new Uint32Array(scene.triangleCount * 3);
   const triMaterials = shared ? new Uint16Array(new SharedArrayBuffer(Math.max(2, scene.triangleCount * 2))) : new Uint16Array(scene.triangleCount);
+  const kinds = new Set(scene.nodes.map((node) => node.kind));
+  const groundKinds = withModelPacks(model.modelId, () => new Set([...kinds].filter((kind) => kindRowOf(kind)?.surfaceQuery)));
   let v = 0;
   let t = 0;
   for (const node of scene.nodes) {
     positions.set(node.positions, v * 3);
     normals.set(node.normals, v * 3);
+    if (groundKinds.has(node.kind)) for (let i = 2; i < node.positions.length; i += 3) positions[v * 3 + i] = (node.positions[i] ?? 0) - STILL_GROUND_DROP_MM;
     for (let i = 0; i < node.indices.length; i += 1) indices[t * 3 + i] = node.indices[i]! + v;
     const tris = node.indices.length / 3;
     triMaterials.fill(node.materialIndex, t, t + tris);

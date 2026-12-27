@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, ChevronDown, Footprints, Home, Users, LayoutTemplate, Scan } from 'lucide-react'
+import { Camera, ChevronDown, Footprints, Home, LayoutTemplate, Scan } from 'lucide-react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import {
   isElevationSide,
@@ -29,62 +29,11 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { PROJECTION_SHORTCUT } from '../building-model-ribbon'
 import { OrientationBall } from './OrientationBall'
-import { WalkAvatarPicker, type AvatarViewer } from './WalkAvatarPicker'
+import type { AvatarViewer } from './WalkAvatarPicker'
+import { SLIDER_ADJUST_KEYS, WalkTools } from '../walk/WalkTools'
+import type { WalkSession } from '../walk/WalkTogetherButton'
 
 const RAD_TO_DEG = 180 / Math.PI
-/** Keys that adjust a slider thumb; stop them from bubbling to the menu's roving focus or the window's geometry nudge, while leaving Escape and Tab alone. */
-const SLIDER_ADJUST_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
-
-interface WalkSession {
-  shareWalk(count: (n: number) => void): (() => void) | undefined
-}
-
-const WALK_ALONE_KEY = 'mutiny.walk.alone'
-
-/** People walking the same branch see each other. Someone who walks alone stays alone in this browser until they turn it back on. */
-function WalkTogetherButton({ session }: { session: WalkSession }) {
-  const [active, setActive] = useState(() => {
-    try {
-      return localStorage.getItem(WALK_ALONE_KEY) !== '1'
-    } catch {
-      return true
-    }
-  })
-  const [others, setOthers] = useState(0)
-  useEffect(() => {
-    return active ? session.shareWalk(setOthers) : undefined
-  }, [active, session])
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          size="sm"
-          variant={active ? 'secondary' : 'outline'}
-          className="mt-2 w-full"
-          aria-pressed={active}
-          aria-label="Walk together"
-          onClick={(event) => {
-            setOthers(0)
-            setActive(!active)
-            try {
-              localStorage.setItem(WALK_ALONE_KEY, active ? '1' : '0')
-            } catch {
-              // Private browsing: the choice lasts for this walk.
-            }
-            if (event.detail > 0) event.currentTarget.blur()
-          }}
-        >
-          <Users data-icon="inline-start" />
-          {active ? (others ? `Walking with ${others}` : 'Together · Just you') : 'Walking alone'}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>
-        {active ? 'Others walking this branch see you, and you see them. Click to walk alone' : 'Nobody sees you, and you see nobody. Click to walk together'}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
 interface Props {
   readonly walkSession?: WalkSession | null
   readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy' | 'frame' | 'camera3dState' | 'setFovDeg' | 'walking' | 'setWalk' | 'onWalkChange' | 'walkSpeed' | 'setWalkSpeed' | 'onWalkSpeedChange'> &
@@ -127,12 +76,9 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
   /** Whether the walk holds: pressed while W A S D walk the camera (it also starts from the keyboard, so the viewer is the one to ask). */
   const [walking, setWalking] = useState(() => viewer.walking())
   const [gameWalking, setGameWalking] = useState(() => viewer.gameWalking?.() ?? false)
-  /** The walk's pace, as the slider shows it (the wheel turns it too, so the viewer is the one to ask). */
-  const [speed, setSpeed] = useState(() => viewer.walkSpeed())
 
   useEffect(() => viewer.onWalkChange(setWalking), [viewer])
   useEffect(() => viewer.onGameWalkChange?.(setGameWalking) ?? undefined, [viewer])
-  useEffect(() => viewer.onWalkSpeedChange(setSpeed), [viewer])
   const anyWalking = walking || gameWalking
 
   const follow = useCallback(() => {
@@ -355,35 +301,7 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {/* Only while walking: the pace, as a multiple of the distance-led speed. The slider works in log terms, so its middle is 100% and every step feels the same. */}
-      {anyWalking && (
-        <div
-          className="w-44 rounded-md border bg-background/95 p-1.5 shadow-sm"
-          data-testid="orientation-walk-speed"
-          onKeyDown={(e) => {
-            if (SLIDER_ADJUST_KEYS.has(e.key)) e.stopPropagation()
-          }}
-        >
-          <div className="flex items-center justify-between gap-2 pb-1">
-            <span className="text-xs font-normal text-muted-foreground">Walk speed</span>
-            <span className="font-mono text-xs text-muted-foreground">{Math.round(speed * 100)}%</span>
-          </div>
-          <Slider
-            value={[Math.log10(speed)]}
-            min={-1}
-            max={1}
-            step={0.05}
-            aria-label="Walk speed"
-            onValueChange={(values) => {
-              const next = values[0]
-              if (next === undefined) return
-              viewer.setWalkSpeed(Math.pow(10, next))
-            }}
-          />
-          {gameWalking && <WalkAvatarPicker viewer={viewer} />}
-          {gameWalking && walkSession && <WalkTogetherButton session={walkSession} />}
-        </div>
-      )}
+      {anyWalking && <WalkTools viewer={viewer} inside={gameWalking} session={walkSession} />}
       {(onTop || side) && (
         <Tooltip>
           <TooltipTrigger asChild>

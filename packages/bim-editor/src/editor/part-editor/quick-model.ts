@@ -158,7 +158,7 @@ export function moveConnectorAt(draft: Draft, id: string, hit: SurfaceHit): Draf
   if (invalid) return draft
   const before = Math.hypot(...port.direction)
   const after = Math.hypot(...frame.direction)
-  const same = before > 0 && port.direction.every((v, i) => Math.abs(v / before - frame.direction[i]! / after) < 1e-6)
+  const same = before > 0 && ([0, 1, 2] as const).every(i => Math.abs(port.direction[i] / before - frame.direction[i] / after) < 1e-6)
   if (same && position.every((value, i) => value === port.position[i])) return draft
   return updateConnector(draft, id, {
     position, direction: same ? port.direction : frame.direction,

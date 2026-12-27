@@ -24,6 +24,8 @@ regexes = [
   '''^el2-2-r0-pl03-8-40379-19568$''',
   # Electrical part value name for the dwelling demand floor area ("electrical." prefix, m2 unit), not a credential.
   '''^electrical\.demand_floor_area_m2$''',
+  # Civil zoning field for stalls per 1,000 square feet, used as a result key and in comparisons.
+  '''^parkingRatioPer1000Sf$''',
   # A function name imported after linkedIndexesFromSources, which reads as "linkedIn" and an ID. Not a credential.
   '''^readLintConfig$''',
 ]

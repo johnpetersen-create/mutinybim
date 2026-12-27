@@ -1,5 +1,5 @@
 import { Budget } from "../budget";
-import { MEETING_MAX_PEOPLE, type MeetingAct, type MeetingEvent, type MeetingKey, type MeetingOver, type MeetingPerson, type MeetingServerMessage } from "./protocol";
+import { MEETING_MAX_GUESTS, MEETING_MAX_PEOPLE, type MeetingAct, type MeetingEvent, type MeetingKey, type MeetingOver, type MeetingPerson, type MeetingServerMessage } from "./protocol";
 
 /** Who a connection is, decided by the server: its sign-in, or a guest it let in. Never by the browser. */
 export interface MeetingActor {
@@ -24,10 +24,17 @@ export interface MeetingPort {
   announce(message: MeetingServerMessage): void;
   /** This connection isn't keeping up, so skip what can be sent again. */
   behind(connectionId: string): boolean;
+  /** The host took this person out. */
+  removed?(connectionId: string): void;
   now(): number;
+  /** Someone came or went, or their page started over. */
+  moved?(): void;
   /** False: no voice on this server. People still meet, chat, follow and gather. */
   voice(): boolean;
 }
+
+/** Handled beside the meeting (asks.ts). */
+type RoomAct = Exclude<MeetingAct, { kind: "ask" | "withdraw" }>;
 
 interface Member extends MeetingPerson {
   readonly verified: boolean;
@@ -72,11 +79,23 @@ export class MeetingRoom {
     return this.live?.people.size ?? 0;
   }
 
+  has(id: string): boolean {
+    return this.live?.people.has(id) ?? false;
+  }
+
+  members(): Iterable<MeetingPerson & { readonly verified: boolean }> {
+    return this.live?.people.values() ?? [];
+  }
+
+  member(id: string): (MeetingPerson & { readonly verified: boolean }) | null {
+    return this.live?.people.get(id) ?? null;
+  }
+
   status(): MeetingServerMessage {
     return { type: "meeting_status", people: this.people() };
   }
 
-  handle(id: string, actor: MeetingActor, act: MeetingAct): void {
+  handle(id: string, actor: MeetingActor, act: RoomAct): void {
     const now = this.port.now();
     let spent = this.spent.get(id);
     if (!spent) this.spent.set(id, spent = budgets(now));
@@ -114,6 +133,7 @@ export class MeetingRoom {
     }
     if (them.verified) live.removed.add(them.actorId);
     this.drop(them.id, "removed");
+    this.port.removed?.(them.id);
   }
 
   /** The connection closed or lost its access. It hears nothing more about the meeting. */
@@ -134,6 +154,7 @@ export class MeetingRoom {
       const renamed = { ...again, voice: crypto.randomUUID() };
       live.people.set(id, renamed);
       for (const to of live.people.keys()) this.tell(to, to === id ? this.state(live, id, actor) : { kind: "person", person: wire(renamed) });
+      this.port.moved?.();
       return;
     }
     if (actor.verified && live.removed.has(actor.actorId)) {
@@ -143,6 +164,9 @@ export class MeetingRoom {
     const before = actor.verified ? [...live.people.values()].find((p) => p.actorId === actor.actorId) : undefined;
     if (!before && live.people.size >= MEETING_MAX_PEOPLE) {
       return this.refuse(id, { kind: "join" }, `This meeting is full. It holds ${MEETING_MAX_PEOPLE} people.`);
+    }
+    if (actor.guest && [...live.people.values()].filter((p) => p.guest).length >= MEETING_MAX_GUESTS) {
+      return this.refuse(id, { kind: "join" }, `All ${MEETING_MAX_GUESTS} places for guests are taken. You can still walk and play, and join when somebody leaves.`);
     }
     const person: Member = { id, actorId: actor.actorId, name: actor.name, muted: true, talking: false, voice: crypto.randomUUID(), verified: actor.verified, ...(actor.guest ? { guest: true } : {}) };
     live.people.set(id, person);
@@ -161,6 +185,7 @@ export class MeetingRoom {
       if (live.host === id) this.tell(to, { kind: "host", id });
     }
     if (!before) this.port.announce(this.status());
+    this.port.moved?.();
   }
 
   private state(live: Live, you: string, actor: MeetingActor): MeetingEvent {
@@ -182,6 +207,7 @@ export class MeetingRoom {
       if (passed) this.tell(to, { kind: "host", id: next });
     }
     this.port.announce(this.status());
+    this.port.moved?.();
   }
 
   /** Somebody is out, so whoever is still in gets a key they never had. `except` gets it with their state. */
@@ -195,6 +221,7 @@ export class MeetingRoom {
     this.live = null;
     for (const id of live.people.keys()) this.tell(id, { kind: "over", reason: "ended" });
     this.port.announce(this.status());
+    this.port.moved?.();
   }
 
   private change(live: Live, person: Member, next: Partial<Pick<MeetingPerson, "muted" | "talking">>): void {

@@ -11,7 +11,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "Opt-in motion checks for MutinyBIM. Read-only straight slide contact and linked inventory evidence.",
+  "description": "Opt-in motion checks for MutinyBIM. Read-only straight slide, hinge and steered vehicle contact, and linked inventory evidence.",
   "exports": {
     ".": "./src/index.ts"
   },

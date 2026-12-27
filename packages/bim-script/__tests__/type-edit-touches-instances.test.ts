@@ -125,6 +125,52 @@ function afterEdits(before: ModelState, output: ScriptOutput): { after: ModelSta
 }
 
 describe("a part type edit touches its placed parts", () => {
+  it("does not count a stored rule change as moving the cabinet away from or into the beam", async () => {
+    const before = model(2200);
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        checks.configureRules(ctx, { rules: { "clash-hard": { enabled: false } } });
+      },
+    });
+    const slice = sliceModel(before, script.manifest.reads, [], serverProtocol().features);
+    const output = await withUpgradePolicy(() => true, () => runScript(script, { slice, values: {}, scriptHash: "sha256:rule-off" }));
+    const { after } = afterEdits(before, output);
+    const options = { scope: "all", types: ["hard"], compare: true } as const;
+    const off = evaluateClashReport(after, options, [], before);
+    expect(off).toMatchObject({ total: 0, turned_off: [{ rule: "clash-hard" }] });
+    expect(off.changes).toBeUndefined();
+    expect(off.warning).toContain("clash-hard did not run on the edited model");
+    const restored = evaluateClashReport(before, options, [], after);
+    expect(restored.total).toBe(1);
+    expect(restored.changes).toBeUndefined();
+    expect(restored.warning).toContain("clash-hard did not run on the input model");
+    expect(evaluateClashReport(before, options, [], before).changes).toMatchObject({ retained: 1, resolved: 0, introduced: 0 });
+  });
+
+  it("does not call a clash resolved or introduced when a severity filter hides it", async () => {
+    const before = model(2200);
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        checks.configureRules(ctx, { rules: { "clash-hard": { severity: "warning" } } });
+      },
+    });
+    const slice = sliceModel(before, script.manifest.reads, [], serverProtocol().features);
+    const output = await withUpgradePolicy(() => true, () => runScript(script, { slice, values: {}, scriptHash: "sha256:severity" }));
+    const { after } = afterEdits(before, output);
+    const options = { scope: "all", types: ["hard"], compare: true, minSeverity: "error" } as const;
+    const hidden = evaluateClashReport(after, options, [], before);
+    expect(hidden.total).toBe(0);
+    expect(hidden.changes).toBeUndefined();
+    expect(hidden.warning).toMatch(/clash-hard.*severity/);
+    const revealed = evaluateClashReport(before, options, [], after);
+    expect(revealed.total).toBe(1);
+    expect(revealed.changes).toBeUndefined();
+    expect(evaluateClashReport(after, { ...options, minSeverity: "warning" }, [], before).changes)
+      .toMatchObject({ retained: 1, resolved: 0, introduced: 0 });
+  });
+
   it("reuses the duplicate index across previews and committed revisions without leaking draft heights", () => {
     const base = apply(model(), [{
       type: "place_part", partId: "above", typeId: TYPE_ID, levelId: "L1", position: { x: 1500, y: 1500 },
@@ -252,5 +298,93 @@ describe("a part type edit touches its placed parts", () => {
     expect(explicit.ids).toEqual({ match: "near", given: 1 });
     expect(explicit.total).toBe(1);
     expect(explicit.findings?.map((f) => [...("elements" in f ? f.elements : f.elementIds)].sort())).toEqual([["beam", "zzz-under"]]);
+  });
+});
+
+describe("preview clash comparison", () => {
+  const base = () => apply(model(2400), [{
+    type: "create_element", kind: "beam", elementId: "other-beam", levelId: "L2", size: { widthMm: 200, depthMm: 400 },
+    placement: { kind: "line", start: { x: 0, y: 6000 }, end: { x: 3000, y: 6000 } },
+  }]).model;
+  const move = (before: ModelState, y: number) => apply(before, [{ type: "move_elements", ids: ["under"], delta: { x: 0, y } }]);
+
+  it("distinguishes a new obstruction from a retained clash even at the same total", () => {
+    const before = base();
+    const preview = (y: number) => {
+      const { model: after, changedIds } = move(before, y);
+      return evaluateClashReport(after, { ...HARD, compare: true }, changedIds, before);
+    };
+    expect(preview(30)).toMatchObject({ total: 1, changes: { introduced: 0, retained: 1, resolved: 0 } });
+    expect(preview(1400)).toMatchObject({ total: 0, changes: { introduced: 0, retained: 0, resolved: 1 } });
+    expect(preview(4500)).toMatchObject({ total: 1, changes: {
+      introduced: 1, retained: 0, resolved: 1,
+      findings: [
+        { change: "introduced", elementIds: expect.arrayContaining(["under", "other-beam"]) },
+        { change: "resolved", elementIds: expect.arrayContaining(["under", "beam"]) },
+      ],
+    } });
+  });
+
+  it("compares before truncating details and never adds a comparison by default", () => {
+    const before = base();
+    const { model: after, changedIds } = move(before, 4500);
+    const options = { ...HARD, compare: true, maxFindings: 1 };
+    const report = evaluateClashReport(after, options, changedIds, before);
+    expect(report.changes).toMatchObject({ introduced: 1, resolved: 1, findings: [{ change: "introduced" }] });
+    expect(evaluateClashReport(after, { ...options, detail: "summary" }, changedIds, before).changes)
+      .toEqual({ introduced: 1, retained: 0, resolved: 1 });
+    expect(evaluateClashReport(after, HARD, changedIds, before)).not.toHaveProperty("changes");
+    expect(evaluateClashReport(after, { ...options, toleranceIn: 12 }, changedIds, before).changes)
+      .toMatchObject({ introduced: 0, retained: 0, resolved: 0 });
+  });
+
+  it("reads the resolved clash on the next page even when the edited model has only one finding", () => {
+    const before = base();
+    const { model: after, changedIds } = move(before, 4500);
+    const options = { ...HARD, compare: true, maxFindings: 1, idPrefix: "under" };
+    const first = evaluateClashReport(after, options, changedIds, before);
+    expect(first.next_offset).toBeUndefined();
+    expect(first.changes).toMatchObject({ next_offset: 1, findings: [{ change: "introduced" }] });
+    expect(first.revision).toBe(after.revision);
+    const second = evaluateClashReport(after, { ...options, offset: 1 }, changedIds, before);
+    expect(second).toMatchObject({ total: 1, shown: 0, changes: {
+      introduced: 1, retained: 0, resolved: 1, findings: [{ change: "resolved", elementIds: expect.arrayContaining(["beam"]) }],
+    } });
+    expect(second.changes).not.toHaveProperty("next_offset");
+    expect(second.warning ?? "").not.toContain("past the last");
+    const past = evaluateClashReport(after, { ...options, offset: 2 }, changedIds, before);
+    expect(past.changes?.findings).toEqual([]);
+    expect(past.warning).toContain("past the last");
+  });
+
+  it("counts every introduced clash before limiting the list and refuses incomplete baselines", () => {
+    const before = apply(model(), [{
+      type: "create_element", kind: "beam", elementId: "over-open", levelId: "L2", size: { widthMm: 200, depthMm: 400 },
+      placement: { kind: "line", start: { x: 12000, y: 1500 }, end: { x: 14000, y: 1500 } },
+    }]).model;
+    const { model: after, changedIds } = apply(before, [SAVE(2400)]);
+    const options = { ...HARD, compare: true, maxFindings: 1 };
+    const report = evaluateClashReport(after, options, changedIds, before);
+    expect(report).toMatchObject({ total: 2, shown: 1, changes: { introduced: 2, resolved: 0, retained: 0 } });
+    expect(report.changes?.findings).toHaveLength(1);
+    const partial = sliceModel(before, { levels: true }, [], serverProtocol().features);
+    expect(() => evaluateClashReport(after, options, changedIds, partial)).toThrow(/complete input model/);
+  });
+
+  it("distinguishes the same GlobalId in two linked files", () => {
+    const before = model(1800);
+    const { model: after, changedIds } = move(before, 4500);
+    const linked = ["A", "B"].map((modelId, index) => ({
+      modelId, label: modelId, revision: "1", discipline: "structure", storeys: [{ name: "Level 1", elevationMm: 0 }],
+      elements: [{ globalId: "shared", name: modelId, ifcClass: "IfcWallStandardCase", kind: "wall", storey: "Level 1",
+        box: [1350, 1300 + index * 4500, 0, 1650, 1700 + index * 4500, 3000] as const }],
+    }));
+    const options = { ...HARD, compare: true };
+    expect(evaluateClashReport(after, options, changedIds, before, linked).changes).toMatchObject({
+      introduced: 1, retained: 0, resolved: 1,
+      findings: [{ change: "introduced", linked: [{ modelId: "B" }] }, { change: "resolved", linked: [{ modelId: "A" }] }],
+    });
+    expect(evaluateClashReport(after, { ...options, includeLinked: false }, changedIds, before, linked).changes)
+      .toMatchObject({ introduced: 0, retained: 0, resolved: 0 });
   });
 });

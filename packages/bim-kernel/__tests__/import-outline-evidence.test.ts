@@ -26,3 +26,11 @@ it("accepts the same boundary in either direction with a different first corner"
     expect(statedOutlineBlock(product, ring, () => 0)).toMatchObject({ block: { depthMm: 500 } });
   }
 });
+
+it("keeps missing corners linked and checks the vertex cap before reading an oversized ring", () => {
+  const tooMany = new Array(201);
+  Object.defineProperty(tooMany, 0, { get: () => { throw new Error("read past the vertex cap"); } });
+  for (const ring of [new Array(3), tooMany]) {
+    expect(statedOutlineBlock(product, ring, () => 0)).toMatchObject({ reason: expect.stringMatching(/3 to 200/) });
+  }
+});

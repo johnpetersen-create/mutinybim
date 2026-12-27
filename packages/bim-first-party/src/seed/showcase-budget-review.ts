@@ -3,6 +3,7 @@ import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import {
   costReportDigest,
   elementValues,
+  isReadonlyArray,
   payloadDigest,
   pricedTakeoffToCostReport,
   priceTakeoff,
@@ -41,7 +42,7 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
   const idsWithCode = (code: string) =>
     active
-      .filter((el) => "classification" in el && Array.isArray(el.classification) && el.classification.some((c) => c.system === "firm:csi_2018" && c.code === code))
+      .filter((el) => "classification" in el && isReadonlyArray(el.classification) && el.classification.some((c) => c.system === "firm:csi_2018" && c.code === code))
       .map((el) => el.id)
       .sort();
 

@@ -71,6 +71,7 @@ for details. To change the code, work in this workspace.
 | `packages/bim-units` | Typed quantities: dimensions, quantity kinds, a unit registry for every trade, explicit conversion, display profiles. No dependencies. |
 | `packages/bim-formula` | A small, pure formula language over fields with units, for schedule columns, tags and library calculations. |
 | `packages/bim-geometry` | Solid programs (profiles, extrude, revolve, join, cut, intersect) turned into triangle meshes with manifold-3d, with a mesh cache. |
+| `packages/bim-authorship` | Signatures and provenance: canonical JSON bytes, content digests (sha256, sha384, sha512), author references, signature envelopes, identity-provider checks, licence claims and signing-key logs. The kernel re-exports all of it. |
 | `packages/bim-cad` | CAD/DXF geometry, layers, blocks, and 2D drawing import/export helpers. |
 
 **Kernel**
@@ -88,7 +89,7 @@ for details. To change the code, work in this workspace.
 | `packages/bim-ifc` | IFC 4.3 export: kernel model to STEP Part 21, reading the add-on registries so anything an add-on defines exports with no exporter change. |
 | `packages/bim-calc` | Calculation plugins: one deterministic, unit-typed interface for every trade, with versioned code and design-criteria packs. Every result names the clause or method it rests on. |
 | `packages/bim-lint` | Coordination checks over a model revision: clashes, equipment placement, nearby elements, document checks. Read-only. |
-| `packages/bim-moves` | Opt-in, read-only motion checks for straight slides and contact with linked geometry. |
+| `packages/bim-moves` | Opt-in, read-only motion checks for straight slides, hinged turns and steered vehicles, and contact with linked geometry. |
 | `packages/bim-library` | The firm library format (classes, fields, calculations, schedule and tag templates, scripts), layering and pinning, the add-on package format, and a file-backed library provider. |
 
 **Add-on contract**
@@ -132,6 +133,7 @@ for details. To change the code, work in this workspace.
 | --- | --- |
 | `packages/bim-ai` | The LLM layer: vendor-neutral messages, OpenAI and Anthropic adapters, retries, routing with budgets and a data policy, and receipts. No dependencies; imports no other MutinyBIM package. |
 | `packages/bim-agent` | The bounded agent loop behind `mutiny agent`: the model writes kit scripts, and the loop checks, previews and applies them through the core tools, with an approval the host owns, budgets and receipts. Adds no MCP tool. |
+| `packages/bim-bench` | MutinyBench, the agent eval runner behind `npm run mutinybench` and `mutinybench`: runs requests through your own agent on fresh models, records every MCP message at the server, and runs diagnostic, kernel-scored checks. No score and gates nothing. Private, not published. Adds no MCP tool. |
 
 **Tools and servers**
 
@@ -144,9 +146,11 @@ for details. To change the code, work in this workspace.
 | `packages/bim-editor` | The Building Model editor: its screens, vendored shadcn/ui primitives, the host provider and a standalone host for this computer. |
 | `packages/bim-editor-host` | The host contract the editor runs on (model server address, identity, storage, optional services) and its conformance check. |
 | `packages/bim-object-store` | Where a host keeps stored files (sets, exports, pictures): one small `ObjectStore` interface, an in-memory store and a disk store (`/disk`). Bucket backends plug in behind it. No dependencies. |
-| `packages/bim-meetings` | Voice between browsers in a meeting, with screens and direct messages for the standalone app (`./mesh`), the AES-256-GCM encryption on project meeting voice (`./voice-lock`, `./voice-worker`), whether a microphone hears talking (`./talking`), and the short-lived relay access a server hands out (`./ice`). The editor and `apps/mutiny-meetings` share it; each carries the connection notes its own way. Who is in a project's meeting lives in `packages/bim-sync/src/meetings`. |
+| `packages/bim-meetings` | Voice between browsers in a meeting, with screens and direct messages for the standalone app (`./mesh`), the AES-256-GCM encryption on project meeting voice (`./voice-lock`, `./voice-worker`), playing each voice from where that person stands (`./voice-stage`, by `heardFrom` in `packages/bim-kernel/src/walk/hearing.ts`), whether a microphone hears talking (`./talking`), and the short-lived relay access a server hands out (`./ice`). The editor and `apps/mutiny-meetings` share it; each carries the connection notes its own way. Who is in a project's meeting lives in `packages/bim-sync/src/meetings`. |
 | `packages/bim-site-context` | The server half of the editor's site context: one `POST /api/site-context` handler for every host (buildings, terrain and aerial imagery around a site, simulated offline or fetched live) and the `DemSource` interface for choosing where elevations come from. |
 | `packages/bim-devserver` | The dev server and demo editor: an in-memory sequencer behind the real sync protocol, seeded working copies, and local Agent Review Queue. Not a production service. |
 | `packages/bim-cli` | The `mutiny` command: work with a model file without the editor (new, info, query, run, check, export IFC, render a sheet, `mcp` and `agent`), each a thin wrapper over the kit, the kernel and the local tool server. Adds no MCP tool. |
+| `packages/bim-formal` | Opt-in formal verification pilots (Alloy, TLA+, Lean, exact geometry, IFC, IDS and SHACL), the claim registry and the evidence reporter. Runs from a checkout; gates no release and adds no MCP tool. Private, not published. |
+| `packages/bim-ifc-witness` | Opt-in, synthetic IFC witnesses read back by an independent IfcOpenShell checker: the structured import and re-export fidelity witness (runs from a checkout) and the standalone IFC4 architecture reviewer. Adds no MCP tool. Private, not published. |
 | `apps/mutinybim-web` | The free hosted web application ([app.mutinybim.com](https://app.mutinybim.com)): accounts, saved models, sharing, editor, bring-your-own AI, and hosted `/mcp` endpoint. |
 | `services/bim-authority` | The model server: sign-in first, one lease-holding owner per model, durable commits in Postgres, live sync and live schedules over WebSocket. |

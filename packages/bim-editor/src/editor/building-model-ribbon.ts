@@ -73,7 +73,6 @@ import GitBranch from 'lucide-react/icons/git-branch'
 import UserCheck from 'lucide-react/icons/user-check'
 import Users from 'lucide-react/icons/users'
 import FilePen from 'lucide-react/icons/file-pen'
-import Sparkles from 'lucide-react/icons/sparkles'
 import CalendarClock from 'lucide-react/icons/calendar-clock'
 import { DRAFTING_VIEW_REASON } from '@permitzip/bim-kernel'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from './ribbon/types'
@@ -234,7 +233,7 @@ export interface BuildingModelRibbonContext {
   /** Model › Build › Ceiling: the ceiling plan's Ceiling tool (`ceilings/`); absent until wired. */
   readonly ceiling?: RibbonCommand
   /** Manage › Groups & phases. */
-  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openConstructionStages?: () => void; readonly openConstructionPlayback?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
+  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openTextStyles?: () => void; readonly openConstructionStages?: () => void; readonly openConstructionPlayback?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
   /** Jump to a section of the open view's properties; null when no saved view is open. `range`: plans only; `linked`: with linked models. */
   readonly viewGraphics: { readonly lines: () => void; readonly range: (() => void) | null; readonly linked: (() => void) | null } | null
   readonly coordinates: CoordinatesRibbon
@@ -636,7 +635,6 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
             { id: 'sheet-arrange', label: 'Arrange views', icon: LayoutGrid, description: "Place the sheet's views and schedules in rows or a grid inside the border", keywords: ['layout', 'auto layout', 'viewports'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to arrange its views.', run: ctx.sheet?.arrange, testId: 'ribbon-sheet-arrange' },
             { id: 'sheet-revisions', label: 'Revisions', icon: ListOrdered, description: "Edit the sheet's revision table", keywords: ['revision table', 'rev', 'title block'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to edit its revisions.', run: ctx.sheet?.revisions, testId: 'ribbon-sheet-revisions' },
             { id: 'sheet-project-info', label: 'Project info', icon: ClipboardList, description: "The project's name, number, address, people, issue date and status, filled in once and printed on every sheet", keywords: ['title block', 'project parameters', 'date', 'status', 'address', 'client', 'engineer of record'], run: () => ctx.request({ kind: 'project_info' }), testId: 'ribbon-sheet-project-info' },
-            { id: 'sheet-agent-make', label: 'With the agent', icon: Sparkles, description: 'Open Cmd+J with a drafted request to make sheets, views and schedules by script: edit it and send it; nothing changes until you approve', keywords: ['agent', 'script', 'sheets per level', 'drawing set', 'automate', 'views', 'schedules'], disabledReason: ctx.editBlocked, run: () => ctx.request({ kind: 'agent_make' }), testId: 'ribbon-sheet-agent-make' },
           ],
         },
         {

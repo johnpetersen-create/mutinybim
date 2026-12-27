@@ -39,14 +39,14 @@ export function boundedList(lists: readonly WordsList[], separator: string, max:
   const present = lists.filter((l) => l.names.length > 0);
   const full = present.map((l) => l.full(naturalList(l.names), l.names.length)).join(separator);
   if (full.length <= max) return full;
-  const shown = present.map((l) => l.names.length);
-  const summary = () => present.map((l, i) => counted(l, shown[i]!)).join(separator);
+  const rows = present.map((list) => ({ list, shown: list.names.length }));
+  const summary = () => rows.map(({ list, shown }) => counted(list, shown)).join(separator);
   let words = summary();
   while (words.length > max) {
-    let at = -1;
-    for (let i = 0; i < shown.length; i++) if (shown[i]! > 0 && (at < 0 || shown[i]! > shown[at]!)) at = i;
-    if (at < 0) break;
-    shown[at]!--;
+    let most: (typeof rows)[number] | undefined;
+    for (const p of rows) if (p.shown > 0 && (!most || p.shown > most.shown)) most = p;
+    if (!most) break;
+    most.shown--;
     words = summary();
   }
   return boundedWords(words, max);

@@ -124,6 +124,24 @@ it("moves both glazed leaves, with their respective pulls, towards the configure
   walk.dispose();
 });
 
+it.each([
+  [false, 2044], // 2100 less the 50 mm frame and 6 mm reveal.
+  [true, 2688.5], // 2100 + (900 - 270) to the track top, less half the 75 mm track and a 4 mm gap.
+] as const)("reports the actual bottom hinge rise in mm (high lift %s)", (sectional, rise) => {
+  const { walk, solids } = fixture("ROLLINGUP", false, 1, sectional);
+  try {
+    const motion = new Set(solids.flatMap(s => s.mesh?.travel?.map(range => range.motion) ?? []));
+    expect([...motion]).toEqual([{ shiftMm: { x: 0, y: 0, z: rise } }]);
+    const hinges = walk.group.children.filter(child => child instanceof THREE.Group);
+    const bottom = () => Math.min(...hinges.map(p => p.position.y));
+    const start = bottom();
+    walk.step(1);
+    expect((bottom() - start) * 1000).toBeCloseTo(rise, 2);
+    walk.step(0);
+    expect(bottom()).toBeCloseTo(start, 5);
+  } finally { walk.dispose(); }
+});
+
 it("lifts the sectional panels and glazing together under the head, then fully restores them", () => {
   const { walk, hit } = fixture("ROLLINGUP");
   const p = new THREE.Vector3(3, 1, 1);

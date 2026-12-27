@@ -131,7 +131,7 @@ export class WalkThermostat {
     this.upIn -= seconds;
   }
 
-  /** World-space spot just over the panel, for the use key. */
+  /** World-space spot just over the panel, for the ring that marks it. */
   key(): THREE.Vector3 {
     return this.group.localToWorld(new THREE.Vector3(0, HEIGHT / WIDTH / 2 + .07, 0));
   }

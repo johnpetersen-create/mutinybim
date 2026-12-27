@@ -38,7 +38,7 @@ function lights() {
 
 const opaque = [
   ...allMaterials().filter((m) => (m.opacity ?? 1) === 1).map((m) => ({ id: m.id, color: parseHexColor(m.color) ?? 0 })),
-  // What a door or a frame shows when its type names no material.
+  // What a frame shows when its type names no material.
   { id: "no material", color: 0x3c3a37 },
   // Too dark for anyone to tell from black in real life.
 ].filter(({ color }) => new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 }).l > 0.02);

@@ -27,6 +27,7 @@ export const REPO_ROOT = path.resolve(PACKAGES_DIR, '..')
 
 const ENTRY = path.join(DEMO_DIR, 'entry.tsx')
 const VOICE_WORKER = path.join(PACKAGES_DIR, 'bim-meetings/src/voice-worker.ts')
+const PATTERN_WORKER = path.join(PACKAGES_DIR, 'bim-viewer-3d/src/pattern-worker.ts')
 const STYLES = path.join(DEMO_DIR, 'styles.css')
 const OPT_IN_MODULE = path.join(DEMO_DIR, 'opt-in-addons.ts')
 /**
@@ -78,6 +79,7 @@ export interface BuildOptions {
   readonly fileWorker?: boolean
   /** Bundle the worker that encrypts meeting voice, for a host whose model server has meetings. */
   readonly voiceWorker?: boolean
+  readonly patternWorker?: boolean
   /** Other host UI sources with Tailwind classes, relative to the build's working directory or absolute. */
   readonly cssSources?: readonly string[]
   /**
@@ -170,7 +172,7 @@ function isBuildReport(value: unknown): value is BuildReport {
 async function stampPageBuild(outDir: string): Promise<void> {
   const app = path.join(outDir, 'app.js')
   const digest = createHash('sha384')
-  for (const name of ['app.js', 'styles.css', 'file-worker.js', 'voice-worker.js']) {
+  for (const name of ['app.js', 'styles.css', 'file-worker.js', 'voice-worker.js', 'pattern-worker.js']) {
     const file = path.join(outDir, name)
     if ((await mtimeMs(file)) !== null) digest.update(name).update('\0').update(await readFile(file)).update('\0')
   }
@@ -196,7 +198,7 @@ export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn
   if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
   for (const out of ['app.js', 'styles.css', PAGE_BUILD_FILE]) if ((await mtimeMs(path.join(outDir, out))) === null) return null
-  for (const [source, out] of [[path.join(DEMO_DIR, 'file-worker.ts'), 'file-worker.js'], [VOICE_WORKER, 'voice-worker.js']] as const) {
+  for (const [source, out] of [[path.join(DEMO_DIR, 'file-worker.ts'), 'file-worker.js'], [VOICE_WORKER, 'voice-worker.js'], [PATTERN_WORKER, 'pattern-worker.js']] as const) {
     if (report.inputs.includes(source) && (await mtimeMs(path.join(outDir, out))) === null) return null
   }
   // A large editor has thousands of inputs. Check a bounded batch per turn
@@ -224,6 +226,7 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
       app: options.entry ?? ENTRY,
       ...(!options.entry || options.fileWorker ? { 'file-worker': path.join(DEMO_DIR, 'file-worker.ts') } : {}),
       ...(!options.entry || options.voiceWorker ? { 'voice-worker': VOICE_WORKER } : {}),
+      ...(!options.entry || options.patternWorker ? { 'pattern-worker': PATTERN_WORKER } : {}),
     },
     absWorkingDir: REPO_ROOT,
     bundle: true,

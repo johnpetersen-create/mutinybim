@@ -1,0 +1,267 @@
+/** @jest-environment node */
+import { DEFAULT_SETTINGS, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { checkStraightMove, checkTurnMove, isMoveAnswerCurrent, linkedMoveBounds, type TurnMove, type TurnMoveAnswer } from "@permitzip/bim-moves";
+import { checks, defineScript, runScript, searchReference, sliceModel, units, type MoveCheckSpec } from "../src";
+
+installFirstPartyAddOns();
+const deg = (v: number) => units.of("angle", v, "deg");
+const turn: TurnMove = { kind: "turn", partId: "leaf", localAxis: [0, 0, 1], fromDeg: 0, toDeg: 90 };
+const box = (center: number[], size: number[]) => ({ kind: "box", center, size });
+const leaf = box([500, 0, 0], [1000, 40, 2100]);
+const bed = box([-40, 1720, 0], [800, 2000, 550]);
+const rail = (y: number) => box([0, y+25, 0], [2400, 50, 100]);
+const row = (id: string, kind: string, data: object) => ({ id, kind, version: 1, authoredRev: {}, ...data } as BimElement);
+
+function scene(obstacles: Record<string, unknown[]>, moving: unknown[] = [leaf], placement = {}): ModelState {
+  const elements = [row("floor", "level", { name: "Floor", elevationMm: 3000 })];
+  for (const [id, geometry] of Object.entries({ leaf: moving, ...obstacles })) {
+    const typeId = id + "-type";
+    elements.push(row(typeId, "part_type", { definition: {
+      familyName: "Hinge", typeName: id, category: "generic", typeParams: [], typeValues: {}, instanceParams: [],
+      geometry, symbol: [], connectors: [], tagFields: [], source: { kind: "builtin", libraryVersion: "1" },
+    } }), row(id, "part", { typeId, levelId: "floor", position: { x: 100, y: 200 }, offsetMm: 1050,
+      rotationDeg: 0, values: {}, mark: id, ...placement }));
+  }
+  return { modelId: "hinge", revision: 1 as ModelState["revision"], connections: [], settings: DEFAULT_SETTINGS,
+    elements: Object.fromEntries(elements.map(e => [e.id, e])) };
+}
+
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("the answer leaves this out");
+  return value;
+}
+
+function brackets(a: TurnMoveAnswer, expected: number) {
+  expect(a.state).toBe("blocked");
+  const { loDeg, hiDeg, widthDeg } = present(a.firstContactDeg);
+  expect(loDeg).toBeLessThanOrEqual(expected);
+  expect(hiDeg).toBeGreaterThanOrEqual(expected);
+  expect(widthDeg).toBeCloseTo(hiDeg-loDeg, 10);
+  expect(widthDeg).toBeLessThanOrEqual(0.001);
+  expect(a.contacts[0]?.overlapMm).toBeGreaterThan(0);
+  expect(a.prefix.includesLimit).toBe(false);
+}
+
+// The bed's near corner touches the long side when 720 cos θ − 360 sin θ = 20.
+const bedAngle = (Math.atan2(720, 360) - Math.asin(20/Math.hypot(360, 720))) * 180/Math.PI;
+it.each([{}, { rotationDeg: 37 }, { rotationDeg: 41, mount: "on_side" }, { mount: "turned_over" }])(
+  "a mounted leaf reaches the bed near 62 degrees through the typed public kit %j", async placement => {
+    const model = scene({ bed: [bed] }, [box([0, 0, 0], [1000, 40, 2100])], placement);
+    // Re-centre the leaf, shifting the bed in the same local frame.
+    const centered = scene({ bed: [box([-540, 1720, 0], bed.size)] }, [box([0, 0, 0], [1000, 40, 2100])], placement);
+    const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+      ctx.report("turn", await checks.move(ctx, { kind: "turn", partId: "leaf", localAxis: [0, 0, 2],
+        localPivot: [units.m(-0.5), units.mm(0), units.mm(0)], from: deg(0), to: deg(90) }));
+    } });
+    const out = await runScript(script, { slice: sliceModel(centered, { all: true }, [], [], {}, { moveLinkInventoryComplete: true }),
+      values: {}, scriptHash: "sha256:turn" });
+    const a = out.report?.[0]?.value as unknown as TurnMoveAnswer;
+    brackets(a, bedAngle);
+    expect(a.contacts[0]).toMatchObject({ partId: "leaf", obstacleId: "bed" });
+    expect(a.basis).toMatchObject({ contact: "closed", toleranceMm: 0 });
+    expect(isMoveAnswerCurrent(a, checkTurnMove(model, turn, []))).toBe(false);
+  });
+
+it("solves a 30 degree stop and bounds an interior minimum, including its measured pose", () => {
+  // Leading corner height = 1000 sin θ + 20 cos θ.
+  brackets(checkTurnMove(scene({ stop: [rail(500 + 10*Math.sqrt(3))] }), turn, []), 30);
+  const clear = checkTurnMove(scene({ stop: [rail(1025)] }), turn, []);
+  expect(clear.state).toBe("clear");
+  expect(clear.prefix).toEqual({ travelDeg: 90, includesLimit: true, limits: [] });
+  const gap = present(clear.minimumClearance), upperMm = present(gap.upperMm), actual = 1025-Math.hypot(1000,20);
+  expect(gap.obstacleId).toBe("stop");
+  expect(gap.lowerMm).toBeLessThanOrEqual(actual);
+  expect(upperMm).toBeGreaterThanOrEqual(actual);
+  expect(upperMm-gap.lowerMm).toBeLessThanOrEqual(0.01);
+  const rad = present(gap.atDeg)*Math.PI/180;
+  expect(gap.upperMm).toBeCloseTo(1025-1000*Math.sin(rad)-20*Math.cos(rad), 6);
+});
+
+it("checks one synthetic bay leaf against an overhead operator from both ends", () => {
+  // Inspired by Station 9, City of Winnipeg tender 543-2022B (CC BY 4.0).
+  // Invented dimensions, one leaf only. No closure or site detail.
+  const m = scene({ operator: [box([550, 550, 1000], [380, 360, 200])] });
+  const forward = checkTurnMove(m, turn, []);
+  const reverse = checkTurnMove(m, { ...turn, fromDeg: 90, toDeg: 0 }, []);
+  brackets(forward, (Math.atan2(370,740)-Math.asin(20/Math.hypot(370,740)))*180/Math.PI);
+  brackets(reverse, (Math.atan2(730,360)+Math.asin(20/Math.hypot(730,360)))*180/Math.PI);
+  expect(forward.contacts[0]?.atDeg).toBeCloseTo(25.18, 2);
+  expect(reverse.contacts[0]?.atDeg).toBeCloseTo(65.16, 2);
+  expect(checkTurnMove(m, { ...turn, fromDeg: 70 }, []).state).toBe("clear");
+  expect(checkTurnMove(m, { ...turn, toDeg: 20 }, []).state).toBe("clear");
+});
+
+it("a door leaf stops at a duct or a column at the angle worked by hand, and clears the slab it stands above", () => {
+  const partition = { level: "Floor" };
+  const plan = [[-2000, -2000], [3000, -2000], [3000, 3000], [-2000, 3000]].map(([x, y]) => ({ x, y }));
+  const slab = row("slab", "slab", { partition, outline: plan, thickness: 200 });
+  // The hinge stands at 100, 200. The duct crosses the leaf's upper part, its near face 500 mm from the hinge.
+  const duct = row("duct", "run_segment", { levelId: "floor", links: {}, branches: [], domain: "duct", size: { shape: "rect", width: 200, height: 150 },
+    start: { x: -1000, y: 800, z: 1950 }, end: { x: 2000, y: 800, z: 1950 } });
+  // Its near face is 450 mm from the hinge, 750 to 1050 mm along: where the leaf's end comes round.
+  const column = row("column", "column", { partition, position: { x: 1000, y: 800 }, size: { x: 300, y: 300 }, height: 3000, material: "concrete" });
+  const bare = scene({}, [leaf], { offsetMm: 1060 });
+  const swing = (...extra: BimElement[]) =>
+    checkTurnMove({ ...bare, elements: { ...bare.elements, ...Object.fromEntries([slab, ...extra].map(e => [e.id, e])) } }, turn, []);
+  const clear = swing();
+  expect(clear).toMatchObject({ state: "clear", unresolved: [], minimumClearance: { obstacleId: "slab" } });
+  expect(clear.minimumClearance?.lowerMm).toBeCloseTo(10, 2);
+  // The leaf's leading corner stands 1000 sin t + 20 cos t out from the hinge.
+  const outAt = (mm: number) => (Math.asin(mm/Math.hypot(1000, 20)) - Math.atan2(20, 1000)) * 180/Math.PI;
+  const atDuct = swing(duct);
+  brackets(atDuct, outAt(500));
+  expect(atDuct.contacts.map(c => c.obstacleId)).toEqual(["duct"]);
+  const atColumn = swing(column);
+  brackets(atColumn, outAt(450));
+  expect(atColumn.contacts.map(c => c.obstacleId)).toEqual(["column"]);
+});
+
+it("clears a slab whose long sides are barely out of parallel, turning or sliding", () => {
+  // The near edge runs `gap` outside the circle the leaf's corner draws. The far edge is square, so the two differ by under 4.5e-5 radians.
+  const len = 1400, tip = Math.hypot(len, 20), wrong: string[] = [];
+  for (const gap of [0.1, 0.3, 1]) for (const [back, front] of [[9000, 19_000], [20_000, 10_000], [5000, 35_000]] as const)
+    for (const skew of [3e-5, -3e-5, 4.2e-5]) for (const quarter of [0, 1, 2, 3]) {
+      const edge = (x: number) => (tip + gap) * Math.hypot(1, skew) + skew * x;
+      const outline = [[-back, edge(-back)], [front, edge(front)], [front, 5400], [-back, 5400]].map(([x = 0, y = 0]) => {
+        const [c, s] = present([[1, 0], [0, 1], [-1, 0], [0, -1]][quarter]);
+        return { x: 100 + x * present(c) - y * present(s), y: 200 + x * present(s) + y * present(c) };
+      });
+      const bare = scene({}, [box([len / 2, 0, 0], [len, 40, 2100])], { offsetMm: 900, rotationDeg: quarter * 90 });
+      const m = { ...bare, elements: { ...bare.elements, slab: row("slab", "slab", { partition: { level: "Floor" }, outline, thickness: 200 }) } };
+      const swing = checkTurnMove(m, { ...turn, fromDeg: 12, toDeg: 138 }, []);
+      if (swing.state !== "clear" || Math.abs((swing.minimumClearance?.lowerMm ?? 0) - gap) > 0.011)
+        wrong.push(`${gap} mm, ${back}, ${skew}, quarter ${quarter}: ${swing.state} ${JSON.stringify(swing.minimumClearance)}`);
+    }
+  expect(wrong).toEqual([]);
+  const outline = [[9066.038626, -5383.949558], [-19209.838615, -5383.949558], [-19209.838615, -1383.454486], [9066.038626, -1384.330402]]
+    .map(([x, y]) => ({ x, y }));
+  const m = scene({}, [box([0, 0, 0], [1000, 40, 2100])], { offsetMm: 900, position: { x: 8000, y: -1363.9 } });
+  const beside = { ...m, elements: { ...m.elements, slab: row("slab", "slab", { partition: { level: "Floor" }, outline, thickness: 200 }) } };
+  // The leaf's lower face stands 0.38 mm above the slab's edge.
+  expect(checkStraightMove(beside, { partId: "leaf", kind: "slide", localAxis: [1, 0, 0], fromMm: 0, toMm: 1 }, [])).toMatchObject({ state: "clear", contacts: [] });
+});
+
+it("still reports the measured gap to an exact body when an enclosing shape is nearer", () => {
+  const near = { id: "outer", bound: { min: { x: 1150, y: 100, z: 4000 }, max: { x: 1200, y: 300, z: 4100 } } };
+  const { minimumClearance } = checkTurnMove(scene({ stop: [rail(1100)] }), turn, [near]);
+  expect(minimumClearance).toMatchObject({ obstacleId: "stop", upperMm: expect.closeTo(1100-Math.hypot(1000, 20), 2) });
+  expect(minimumClearance?.lowerMm).toBeLessThan(50);
+});
+
+it("never skips the first of two disjoint hits, including on a repeated revolution", () => {
+  const blade = box([0, 0, 0], [2000, 40, 100]);
+  const model = scene({ stop: [box([550, 550, 0], [380, 360, 100])] }, [blade]);
+  const a = checkTurnMove(model, { ...turn, toDeg: 810 }, []);
+  expect(a.firstContactDeg?.hiDeg).toBeCloseTo(25.18, 2);
+});
+
+it("touches at the first or last pose, and never clears a tangency between samples", () => {
+  const atStart = scene({ stop: [box([1050, 0, 0], [100, 100, 100])] });
+  expect(checkTurnMove(atStart, turn, []).firstContactDeg).toEqual({ loDeg: 0, hiDeg: 0, widthDeg: 0 });
+  const end = checkTurnMove(scene({ stop: [box([-70, 500, 0], [100, 100, 100])] }), turn, []);
+  expect(end.firstContactDeg?.hiDeg).toBe(90);
+  expect(end.contacts[0]?.overlapMm).toBe(0);
+  const grazing = checkTurnMove(scene({ stop: [rail(Math.hypot(1000,20))] }), turn, []);
+  expect(grazing.state).toBe("not-proven");
+  expect(grazing.unresolvedEvidence[0]?.reason).toMatch(/grazing|budget/);
+  const tangent = checkTurnMove(scene({ stop: [rail(500 + 10*Math.sqrt(3))] }), { ...turn, fromDeg: 30, toDeg: 30 }, []);
+  expect(tangent.state).not.toBe("clear");
+});
+
+it("keeps a narrow global bracket and deterministic ordering for simultaneous contacts", () => {
+  const first = scene({ z: [bed], a: [bed] });
+  const second = scene({ a: [bed], z: [bed] });
+  const result = checkTurnMove(first, turn, []);
+  brackets(result, bedAngle);
+  expect(result.contacts.map(c => c.obstacleId)).toEqual(["a", "z"]);
+  expect(checkTurnMove(second, turn, [])).toEqual(result);
+});
+
+it("keeps earlier uncertainty, outer shapes and compound pieces separate", () => {
+  const m = scene({ bed: [bed], later: [rail(990)] }, [box([0,0,0], [5,5,5]), leaf]);
+  const a = checkTurnMove(m, turn, linkedMoveBounds([]));
+  expect(a.state).toBe("blocked");
+  expect(a.contacts.map(c => c.obstacleId)).toEqual(["bed", "later"]);
+  expect(a.firstContactDeg).toBeNull();
+  expect(a.unresolved).toEqual(["$linked-inventory"]);
+  expect(a.prefix.travelDeg).toBe(0);
+  const near = { id: "outer", bound: { min: { x: 400, y: 500, z: 4000 }, max: { x: 450, y: 550, z: 4100 } } };
+  const uncertain = checkTurnMove(scene({}), turn, [near]);
+  expect(uncertain).toMatchObject({ state: "not-proven", contacts: [], unresolved: ["outer"] });
+  expect(uncertain.prefix.travelDeg).toBeGreaterThan(0);
+  const round = { kind: "cylinder", center: [500, 0, 0], radius: 60, height: 500, axis: "z" };
+  expect(checkTurnMove(scene({}, [round]), turn, [near])).toMatchObject({ state: "not-proven", contacts: [] });
+  const concave = { kind: "extrusion", z: -50, height: 100,
+    profile: [[0,-20], [1000,-20], [1000,20], [50,20], [50,60], [0,60]] };
+  const hull = checkTurnMove(scene({ bed: [bed] }, [concave]), turn, []);
+  expect(hull).toMatchObject({ state: "not-proven", contacts: [], unresolved: ["bed"] });
+  expect(hull.unresolvedEvidence[0]?.reason).toBe("moving-body-is-outer");
+  const far = { id: "outer", bound: { min: { x: 1e4, y: 500, z: 4000 }, max: { x: 2e4, y: 550, z: 4100 } } };
+  expect(checkTurnMove(scene({}), turn, [far])).toMatchObject({ state: "clear", minimumClearance: { upperMm: null, atDeg: null } });
+});
+
+it("refuses invalid frames even in empty space and expires an answer when its pivot moves", () => {
+  const m = scene({});
+  for (const spec of [{ ...turn, localAxis: [0,0,0] as const }, { ...turn, toDeg: NaN }, { ...turn, partId: "missing" }])
+    expect(checkTurnMove(m, spec, []).state).toBe("not-proven");
+  const a = checkTurnMove(m, turn, []);
+  expect(isMoveAnswerCurrent(a, checkTurnMove(m, { ...turn, localPivotMm: [30,0,0] }, []))).toBe(false);
+  expect(checkTurnMove(m, { ...turn, toDeg: 0 }, []).prefix).toMatchObject({ travelDeg: 0, includesLimit: true });
+  expect(searchReference("door swing").slice(0, 10).map(h => h.name)).toContain("checks.move");
+});
+
+it("refuses a pivot it can't read instead of turning about the insertion point", async () => {
+  // Hinged at its end the leaf meets the post near 84 degrees. About its middle it would read clear.
+  const m = scene({ post: [box([-450, 900, 0], [50, 50, 2100])] }, [box([0, 0, 0], [1000, 40, 2100])]);
+  const { mm } = units, hinge = [mm(-500), mm(0), mm(0)] as const;
+  const malformed: object[] = [{ localPivot: [-500, 0, 0] }, { localPivot: hinge.slice(0, 2) }, { localPivot: [...hinge, mm(0)] }, { localPivot: null }, { localPivot: undefined },
+    { localPivot: [deg(1), mm(0), mm(0)] },
+    { localPivot: [{ kind: "length", value: null }, mm(0), mm(0)] }, { localPivot: [{ kind: "length", value: "" }, mm(0), mm(0)] }, { localPivot: { x: hinge[0], y: hinge[1], z: hinge[2] } }, { localPivotMm: [-500, 0, 0] }, { pivot: hinge }];
+  const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+    const spec = { kind: "turn", partId: "leaf", localAxis: [0, 0, 1], from: deg(0), to: deg(90) } as const;
+    const hinged = await checks.move(ctx, { ...spec, localPivot: hinge });
+    const middle = await checks.move(ctx, spec);
+    for (const extra of malformed) await expect(checks.move(ctx, { ...spec, ...extra })).rejects.toThrow(/localPivot/);
+    const badAngles: object[] = [null, "", true, [0]].map(value => ({ to: { kind: "angle", value } }));
+    for (const extra of badAngles) await expect(checks.move(ctx, { ...spec, localPivot: hinge, ...extra })).rejects.toThrow(/angles/);
+    expect((await checks.move(ctx, { ...spec, localPivot: hinge, to: deg(0) })).state).toBe("clear");
+    ctx.report("states", [hinged.state, middle.state]);
+  } });
+  const out = await runScript(script, { slice: sliceModel(m, { all: true }, [], [], {}, { moveLinkInventoryComplete: true }), values: {}, scriptHash: "sha256:pivot" });
+  expect(out.report?.[0]?.value).toEqual(["blocked", "clear"]);
+});
+
+it("does not coerce malformed axes and raw angles to a clear turn", () => {
+  const m = scene({ stop: [rail(600)] });
+  const bad: object[] = [{ fromDeg: null, toDeg: null }, { fromDeg: "0", toDeg: "20" },
+    { localAxis: ["0", "0", "1"], toDeg: 20 }, { localAxis: [false, false, true], toDeg: 20 }];
+  for (const extra of bad) expect(checkTurnMove(m, { ...turn, ...extra }, [])).toMatchObject({
+    state: "not-proven", prefix: { travelDeg: 0, includesLimit: false },
+  });
+  expect(checkTurnMove(m, { ...turn, toDeg: 20, localAxis: [0, 0, 2] }, []).state).toBe("clear");
+  expect(checkTurnMove(m, turn, []).state).toBe("blocked");
+});
+
+it("takes a move whose kind is only known when the script runs", async () => {
+  const { mm } = units;
+  const specs: MoveCheckSpec[] = [{ kind: "slide", partId: "leaf", localAxis: [1, 0, 0], from: mm(0), to: mm(100) },
+    { kind: "turn", partId: "leaf", localAxis: [0, 0, 1], from: deg(0), to: deg(90) }];
+  const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+    const answers: { state: string }[] = [];
+    for (const spec of specs) answers.push(await checks.move(ctx, spec));
+    ctx.report("states", answers.map(a => a.state));
+  } });
+  const out = await runScript(script, { slice: sliceModel(scene({}), { all: true }, [], [], {}, { moveLinkInventoryComplete: true }), values: {}, scriptHash: "sha256:either" });
+  expect(out.report?.[0]?.value).toEqual(["clear", "clear"]);
+});
+
+it("distinguishes lengths from angles at the kit boundary", async () => {
+  const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+    await expect(checks.move(ctx, { kind: "turn", partId: "leaf", localAxis: [0,0,1],
+      from: units.mm(0), to: deg(90) })).rejects.toThrow();
+    ctx.report("checked", true);
+  } });
+  const result = await runScript(script, { slice: sliceModel(scene({}), { all: true }), values: {}, scriptHash: "sha256:turn-units" });
+  expect(result.report?.[0]?.value).toBe(true);
+});

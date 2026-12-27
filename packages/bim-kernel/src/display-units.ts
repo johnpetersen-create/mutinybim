@@ -44,7 +44,13 @@ const FINE: Record<UnitSystem, Formatter> = {
 
 // A supplied dimension can distinguish two catalogue sizes closer than the
 // normal drawing precision. Keep submillimetres without exposing float noise.
+const STOCK_IN = formatter("length", PROFILE_US_FEET_INCHES, { unit: "in", format: "inches_fraction", precision: { kind: "decimals", digits: 4 } });
 const STOCK_MM = formatter("length", PROFILE_METRIC_MM, { precision: { kind: "decimals", digits: 6 }, trimZeros: true });
+
+/** A stock dimension, preserving small differences such as sheet thicknesses. */
+export function stockSizeText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? metricStockSizeText(mm) : STOCK_IN(mm * SI_PER_MM).replace(/\.?0+"$/, '"');
+}
 
 /** A manufacturer dimension in millimetres, retaining fractional size labels. */
 export function metricStockSizeText(mm: number): string {

@@ -1,6 +1,7 @@
 import { declaredConnectorDemand, isSourceNode, isSupplyDeliveryKind, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, parallelSupplyBalance, pipeComponent, pipeNodeId, quantityText, routingIssues, runLoadTree, runNeighbours, runOpenEnds, segmentAxisLengthMm, serviceById, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
+import { emitNotChecked } from "../not-checked";
 import type { RuleContext, RuleDef } from "../registry";
 
 /**
@@ -212,6 +213,7 @@ export const systemRules: readonly RuleDef[] = [
         if (connectors.length === 0 || connectors.some((c) => (declaredConnectorDemand(ctx.model.elements, el, c.id) ?? 0) > 0)) return;
       } catch (err) {
         console.error("[bim-lint] a terminal's connectors could not be resolved", { partId: el.id, err });
+        emitNotChecked(ctx, "zero-flow-terminal", el.id, `${clip(ctx.name(el.id), 60)} not checked for airflow`, err);
         return;
       }
       const name = ctx.name(el.id);

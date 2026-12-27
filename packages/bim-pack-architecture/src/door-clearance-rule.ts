@@ -8,12 +8,19 @@
  * 2. The landing on each side of the doorway: the door's width plus an allowance at each jamb, as deep as the code
  *    basis asks from the wall face (36 in. for an exterior door under IRC R311.3 / VRC, 44 in. under IBC 1010.1.5
  *    / VCC, 36 in. under its exception for Groups R-3 and U and within individual R-2 units), or a depth a firm or
- *    project sets. Both sides are checked for every door.
+ *    project sets. Both sides are checked for every door. The basis is the one a setting or script names, else what
+ *    the model records (`recordedLandingBasis`), else an assumption that every finding states.
  *
  * The landing screen stops at the lower of the door head or 80 in. The leaf sweep extends to the head.
  * The shallow-projection heuristic cannot establish wall attachment or code compliance. A
  * component keeps no height, so a floor-standing component category on the door's level counts; ceilings, finishes,
  * curtain wall pieces and footings never do. An overhead rolling door (ROLLINGUP) has no landing to check.
+ *
+ * A door's own frame, levers or panic bar can be a separate part. The model says so: the part's type is declared an
+ * opening accessory and the part is mounted on the door's wall, at the door (`isAccessoryOfOpening`, which the hard
+ * clash check reads too). Shape alone never clears anything, because a pipe tight to the leaf has the shape of a pull
+ * bar. The statement doesn't clear a part by itself either: each of its solids must keep to what the code lets
+ * hardware take (`keepsToTheDoor`), and one that doesn't is still reported.
  *
  * Severity: a warning (`architecture.door_clearance`); an error under its own rule id
  * (`architecture.exterior_door_landing`) when the door is exterior (IFC IsExternal on the door or its wall; for a
@@ -21,9 +28,10 @@
  * the element in the way, so an edit to that element re-checks it, and the check's scope radius re-checks elements
  * near a door that moved.
  */
-import { elementsOfKind, componentPlanOutline, hostLineOf, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, type BimElement, type Opening, type Vec2 } from "@permitzip/bim-kernel";
-import { clip, convexHull2, feet, UniformGrid, type BodyRecord, type LinkedRef, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { elementsOfKind, componentPlanOutline, hostLineOf, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, readRecordedCode, type BimElement, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
+import { clip, convexHull2, feet, isAccessoryOfOpening, UniformGrid, type BodyRecord, type LinkedRef, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { doorLeafSweeps, resolveDoorOperation, type DoorLeafSweep } from "./graphics";
+import { FRAME_FACE_MM } from "./opening-dimensions";
 import { valueOf } from "./values";
 
 /** A beam, pipe, duct, part or component in a door's leaf swing or landing: a warning. */
@@ -39,13 +47,19 @@ export const DOOR_LANDING_BASES = {
   // 2021 IBC 1010.1.5 Landings at doors, as the VCC (2021 IBC as amended) adopts it: at least 44 in. in the direction of travel.
   "IBC 1010.1.5": { depthIn: 44, cite: "2021 IBC 1010.1.5/VCC" },
   // Its exception: in Groups R-3 and U, and within individual units of Group R-2, the landing length need not exceed 36 in.
-  // The project picks it for those occupancies; the rule can't tell occupancy or whether a door is inside a unit.
+  // Used when the model records Group R-3 or U for the whole building; the rule can't tell whether a door is inside a unit.
   "IBC 1010.1.5 Exception": { depthIn: 36, cite: "2021 IBC 1010.1.5 Exc. (R-3, U, R-2 unit)/VCC" },
   // Keep saved settings and scripts using the earlier section number at their selected depth.
   "IBC 1010.1.6": { depthIn: 44, cite: "IBC 1010.1.6 (legacy preset)" },
 } as const;
 export type DoorLandingBasis = keyof typeof DOOR_LANDING_BASES;
-const DEFAULT_BASIS: DoorLandingBasis = "IRC R311.3";
+/** The `code_basis` default: read the basis from the model. */
+const FROM_PROJECT = "project";
+/**
+ * Assumed when nothing says which code applies. The deeper landing, because an item between 36 and 44 in. out would
+ * otherwise pass with no finding, and so with nothing to say that a basis was assumed.
+ */
+const ASSUMED_BASIS: DoorLandingBasis = "IBC 1010.1.5";
 
 const MM_PER_IN = 25.4;
 /** Overlap below this is a touch, not an obstruction (a pipe set tight against the landing's edge). */
@@ -61,6 +75,10 @@ const HEADROOM_MM = 80 * MM_PER_IN;
 const PROTRUSION_MM = 4 * MM_PER_IN;
 /** ...when its leading edge is at least this high (below it a cane finds it, and it stands in the clear floor). */
 const PROTRUSION_BOTTOM_MM = 27 * MM_PER_IN;
+/** Nothing may stand in a doorway's clear width below this height; hardware above it may project 4 in. (2021 IBC 1010.1.1.1). */
+const CLEAR_WIDTH_BOTTOM_MM = 34 * MM_PER_IN;
+/** Rounding slack on a limit an item may sit exactly at. */
+const FIT_MM = 0.5;
 const EXCLUDED_COMPONENTS = new Set(["ceiling", "floor_finish", "curtain_panel", "mullion", "footing"]);
 const EXTERIOR_NAME = /\b(?:exterior|external)\b/i;
 
@@ -68,9 +86,19 @@ type Zone =
   | { readonly kind: "landing"; readonly side: 1 | -1; readonly poly: readonly Vec2[]; readonly centre: Vec2; readonly n: Vec2; readonly face: number }
   | { readonly kind: "swing"; readonly sweep: DoorLeafSweep };
 
+interface Doorway {
+  readonly door: Opening;
+  /** Along the wall, a unit vector. */
+  readonly u: Vec2;
+  /** From the wall's centerline to its face. */
+  readonly faceMm: number;
+}
+
 /** One door's zones, native or linked, in model millimetres. */
 interface DoorZones {
   readonly doorId: string | null;
+  /** The doorway its own hardware is held to; null for a linked door, which no part can be mounted at. */
+  readonly doorway: Doorway | null;
   readonly linked: LinkedRef | null;
   readonly label: string;
   /** Level name for the finding (native doors), else null. */
@@ -87,6 +115,7 @@ interface DoorZones {
 interface DoorIndex {
   readonly doors: readonly DoorZones[];
   readonly cite: string;
+  readonly assumed: boolean;
   readonly grid: UniformGrid;
 }
 
@@ -95,15 +124,58 @@ const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
 const mul = (a: Vec2, k: number): Vec2 => ({ x: a.x * k, y: a.y * k });
 const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
 
-/** The landing basis and depth in force: the parameters a firm, project or script set over the defaults. */
-export function doorLandingOf(params: Readonly<Record<string, unknown>>): { readonly basis: DoorLandingBasis; readonly depthMm: number; readonly allowanceMm: number; readonly cite: string } {
+/** The one occupancy group recorded for the whole building ("R-3" from "Group R-3"), or null when none or several are. */
+function recordedOccupancy(elements: ModelState["elements"]): string | null {
+  const groups = new Set<string>();
+  for (const { determination: d } of elementsOfKind(elements, "determination")) {
+    if (d?.key === "occupancy" && d.status === "recorded" && d.subject?.kind === "model") groups.add(String(d.value).trim().toUpperCase().replace(/^GROUP\s+/, ""));
+  }
+  const [group] = groups;
+  return groups.size === 1 && group ? group : null;
+}
+
+/**
+ * The landing basis the model records: its building code (Model settings > Codes, `code_of_record.building`) and the
+ * occupancy group decided for the whole building. Null when neither settles it: nothing recorded, competing records,
+ * or a code that is neither the IBC nor the IRC. A room's use or occupancy never decides it, since a dwelling unit
+ * can be in a building under either code.
+ */
+export function recordedLandingBasis(elements: ModelState["elements"]): DoorLandingBasis | null {
+  const recorded = readRecordedCode(elements, "building");
+  const name = recorded ? (recorded.code?.instrument ?? recorded.label) : "";
+  const residential = /\b(?:IRC|VRC)\b|\binternational residential code\b/i.test(name);
+  const building = /\b(?:IBC|VCC)\b|\binternational building code\b/i.test(name);
+  if (residential && building) return null;
+  if (residential) return "IRC R311.3";
+  if (recorded && !building) return null;
+  const group = recordedOccupancy(elements);
+  // Virginia's Group R-5 is the IRC's own scope (13VAC5-63-210, IBC 310.6 as amended).
+  if (group === "R-5") return "IRC R311.3";
+  if (group === "R-3" || group === "U") return "IBC 1010.1.5 Exception";
+  if (building) {
+    const year = Number(/\b(?:19|20)\d{2}\b/.exec(`${recorded?.code?.edition ?? recorded?.edition ?? ""} ${name}`)?.[0] ?? NaN);
+    // Landings at doors was 1010.1.6 in the 2015 and 2018 editions.
+    return year === 2015 || year === 2018 ? "IBC 1010.1.6" : "IBC 1010.1.5";
+  }
+  return group && /^(?:A-[1-5]|B|E|F-[12]|H-[1-5]|I-[1-4]|M|R-[124]|S-[12])$/.test(group) ? "IBC 1010.1.5" : null;
+}
+
+/**
+ * The landing basis and depth in force: the parameters a firm, project or script set, else what the model records,
+ * else the assumed basis. `assumed` is true when a finding's depth rests on that assumption.
+ */
+export function doorLandingOf(
+  params: Readonly<Record<string, unknown>>,
+  elements: ModelState["elements"],
+): { readonly basis: DoorLandingBasis; readonly assumed: boolean; readonly depthMm: number; readonly allowanceMm: number; readonly cite: string } {
   const raw = params.code_basis;
-  const basis: DoorLandingBasis = typeof raw === "string" && Object.hasOwn(DOOR_LANDING_BASES, raw) ? (raw as DoorLandingBasis) : DEFAULT_BASIS;
+  const known = typeof raw === "string" && Object.hasOwn(DOOR_LANDING_BASES, raw) ? (raw as DoorLandingBasis) : recordedLandingBasis(elements);
+  const basis = known ?? ASSUMED_BASIS;
   const set = typeof params.landing_depth_in === "number" && params.landing_depth_in > 0 ? params.landing_depth_in : null;
   const depthIn = set ?? DOOR_LANDING_BASES[basis].depthIn;
   const allowanceIn = typeof params.width_allowance_in === "number" && params.width_allowance_in >= 0 ? params.width_allowance_in : 3;
-  const cite = set === null ? `${DOOR_LANDING_BASES[basis].cite} ${depthIn} in.` : `${depthIn} in. set (basis ${DOOR_LANDING_BASES[basis].cite})`;
-  return { basis, depthMm: depthIn * MM_PER_IN, allowanceMm: allowanceIn * MM_PER_IN, cite };
+  const cite = set === null ? `${DOOR_LANDING_BASES[basis].cite} ${depthIn} in.` : known ? `${depthIn} in. set (basis ${DOOR_LANDING_BASES[basis].cite})` : `${depthIn} in. set`;
+  return { basis, assumed: set === null && known === null, depthMm: depthIn * MM_PER_IN, allowanceMm: allowanceIn * MM_PER_IN, cite };
 }
 
 /** A rectangle along `u` (from `a0` to `a1`) and across `n` (from `n0` to `n1`) about `origin`. */
@@ -153,13 +225,14 @@ function nativeDoor(ctx: RuleContext, door: Opening, depthMm: number, allowanceM
   const level = hostLevel?.name ?? ctx.levelNameOf(door);
   const baseMm = (hostLevel?.elevationMm ?? ctx.elevationOfLevel(level) ?? 0) + openingBottomOffsetMm(door, elements);
   const rolling = resolveDoorOperation(door, elements) === "ROLLINGUP";
-  const zones: Zone[] = rolling ? [] : [...landings(door.position, u, Math.abs(line.widthMm) / 2, door.width, depthMm, allowanceMm)];
+  const faceMm = Math.abs(line.widthMm) / 2;
+  const zones: Zone[] = rolling ? [] : [...landings(door.position, u, faceMm, door.width, depthMm, allowanceMm)];
   for (const sweep of doorLeafSweeps(door, elements) ?? []) zones.push({ kind: "swing", sweep });
   if (zones.length === 0) return null;
   const { min, max } = boundsOf(zones.flatMap(zonePoints));
   const exterior = isExternal(valueOf(door, elements, "architecture.is_external")) || (host !== undefined && isExternal(valueOf(host, elements, "architecture.is_external")));
   const mark = door.mark.trim();
-  return { doorId: door.id, linked: null, label: mark ? `Door ${mark}` : ctx.name(door.id), level, centre: door.position, baseMm, topMm: baseMm + door.height, exterior, zones, min, max };
+  return { doorId: door.id, doorway: { door, u, faceMm }, linked: null, label: mark ? `Door ${mark}` : ctx.name(door.id), level, centre: door.position, baseMm, topMm: baseMm + door.height, exterior, zones, min, max };
 }
 
 /** Exterior by name, or a doorway with a room or space on one side and none on the other at the door's floor. */
@@ -190,6 +263,7 @@ function linkedDoors(ctx: RuleContext, depthMm: number, allowanceMm: number): Do
       const name = el.name || el.ifcClass;
       out.push({
         doorId: null,
+        doorway: null,
         linked: { modelId: model.modelId, globalId: el.globalId, name, ifcClass: el.ifcClass },
         label: `Linked door ${JSON.stringify(name.slice(0, 40))}`,
         level: el.storey,
@@ -208,8 +282,9 @@ function linkedDoors(ctx: RuleContext, depthMm: number, allowanceMm: number): Do
 
 /** Every door's zones once per check run, bucketed on a plan grid so each element looks only at doors near it. */
 function doorIndex(ctx: RuleContext): DoorIndex {
-  const { depthMm, allowanceMm, cite } = doorLandingOf(ctx.params);
-  return ctx.once(`${DOOR_CLEARANCE_RULE}:${depthMm}:${allowanceMm}:${cite}`, () => {
+  const { params } = ctx;
+  return ctx.once(`${DOOR_CLEARANCE_RULE}:${String(params.code_basis)}:${String(params.landing_depth_in)}:${String(params.width_allowance_in)}`, () => {
+    const { depthMm, allowanceMm, cite, assumed } = doorLandingOf(params, ctx.model.elements);
     const doors: DoorZones[] = [];
     for (const o of elementsOfKind(ctx.model.elements, "opening")) {
       if (o.openingType !== "door") continue;
@@ -223,7 +298,7 @@ function doorIndex(ctx: RuleContext): DoorIndex {
     grid.beginBulk();
     doors.forEach((d, slot) => grid.insert(slot, { min: { ...d.min, z: d.baseMm }, max: { ...d.max, z: d.topMm } }));
     grid.endBulk();
-    return { doors, cite, grid };
+    return { doors, cite, assumed, grid };
   });
 }
 
@@ -292,15 +367,41 @@ function inSweep(outline: readonly Vec2[], s: DoorLeafSweep): boolean {
   return near < s.r - TOUCH_MM;
 }
 
+type Piece = ReturnType<BodyRecord["pieces"]>[number];
+
 /**
- * The plan outlines of the body's part between two heights: each convex piece cut by the two planes, then seen
+ * Whether one solid keeps to what a door's own frame and hardware may take: at most 4 in. proud of the wall's faces
+ * (IBC 1003.3.3), and out of the clear width unless it is 34 in. or higher (2021 IBC 1010.1.1.1). Lower solids, such as
+ * jambs and casings, must stay at the frame. The landing itself need only be as wide as the door (IBC 1010.1.5, IRC R311.3).
+ */
+function keepsToTheDoor(piece: Piece, { door, u, faceMm }: Doorway, baseMm: number): boolean {
+  let bottom = Infinity;
+  let left = Infinity;
+  let right = -Infinity;
+  let proud = 0;
+  for (const p of piece.points) {
+    const d = sub(p, door.position);
+    const along = dot(d, u);
+    bottom = Math.min(bottom, p.z);
+    left = Math.min(left, along);
+    right = Math.max(right, along);
+    proud = Math.max(proud, Math.abs(u.x * d.y - u.y * d.x) - faceMm);
+  }
+  if (proud > PROTRUSION_MM + FIT_MM) return false;
+  const clearHalf = door.width / 2 - FRAME_FACE_MM - TOUCH_MM;
+  return bottom >= baseMm + CLEAR_WIDTH_BOTTOM_MM - FIT_MM || left >= clearHalf || right <= -clearHalf;
+}
+
+/**
+ * The plan outlines of the solids' parts between two heights: each convex piece cut by the two planes, then seen
  * from above. A chord between two of a convex piece's points stays inside it, so the hull of the points between the
  * planes and the chords' crossings is exactly the cut piece.
  */
-function outlinesBetween(body: BodyRecord, zLo: number, zHi: number): Vec2[][] {
+function outlinesBetween(pieces: readonly Piece[], zLo: number, zHi: number): Vec2[][] {
   const out: Vec2[][] = [];
-  for (const piece of body.pieces()) {
-    const pts = piece.points;
+  for (const { points: pts } of pieces) {
+    // A piece that only touches a plane (a frame head resting on the door's head) has no part between them.
+    if (pts.every((p) => p.z >= zHi) || pts.every((p) => p.z <= zLo)) continue;
     const kept: Vec2[] = [];
     for (const p of pts) if (p.z >= zLo && p.z <= zHi) kept.push({ x: p.x, y: p.y });
     for (let i = 0; i < pts.length; i++) {
@@ -327,7 +428,7 @@ function describe(ctx: RuleContext, el: BimElement, max = 36): string {
 }
 
 const PARAMS: NonNullable<RuleDef["params"]> = {
-  code_basis: { type: "string", default: DEFAULT_BASIS, options: Object.keys(DOOR_LANDING_BASES), description: "Where the landing depth comes from: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset." },
+  code_basis: { type: "string", default: FROM_PROJECT, options: [FROM_PROJECT, ...Object.keys(DOOR_LANDING_BASES)], description: "Where the landing depth comes from. project reads the model's building code (Model settings > Codes) and the occupancy group recorded for the whole building; when neither settles it, the 2021 IBC's 44 in. is assumed and each finding says so. The others name it: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset." },
   landing_depth_in: { type: "number", default: 0, unit: "in", min: 0, max: 120, description: "Landing depth from the wall face in the direction of travel; 0 uses the code basis's depth." },
   width_allowance_in: { type: "number", default: 3, unit: "in", min: 0, max: 24, description: "How far the landing extends past each jamb beyond the door's width." },
 };
@@ -341,7 +442,7 @@ function doorRule(id: string, exteriorLanding: boolean, title: string): RuleDef 
   return {
     id,
     title,
-    version: 2,
+    version: 4,
     pack: "architecture",
     coordinationGroup: "door_clearance",
     rank: 1296,
@@ -349,7 +450,7 @@ function doorRule(id: string, exteriorLanding: boolean, title: string): RuleDef 
     scope: "element",
     kinds: ["beam", "part", "run_segment", "run_fitting", "component"],
     params: PARAMS,
-    limits: `Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on ${DOOR_CLEARANCE_RULE} and ${EXTERIOR_DOOR_LANDING_RULE} (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id).`,
+    limits: `Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. A part declared opening_accessory and mounted at a native door is its hardware: solids over 4 in. proud of the wall, or in the clear width below 34 in., still count. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on ${DOOR_CLEARANCE_RULE} and ${EXTERIOR_DOOR_LANDING_RULE} (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id).`,
     run(ctx, el) {
       for (const hit of doorHits(ctx, el)) if (hit.exteriorLanding === exteriorLanding) emitHit(ctx, el, id, hit);
     },
@@ -362,8 +463,11 @@ export const exteriorDoorLandingRule = doorRule(EXTERIOR_DOOR_LANDING_RULE, true
 interface DoorHit {
   readonly d: DoorZones;
   readonly cite: string;
+  readonly assumed: boolean;
   readonly where: string;
   readonly exteriorLanding: boolean;
+  /** Undeclared, but shaped as this door's hardware could be: the fix says how to declare it. Never a reason to clear it. */
+  readonly maybeHardware?: boolean;
   readonly singleLanding?: { zone: Extract<Zone, { kind: "landing" }>; outlines: Vec2[][] };
 }
 
@@ -384,10 +488,28 @@ function doorHits(ctx: RuleContext, el: BimElement): DoorHit[] {
   const index = doorIndex(ctx);
   const near = doorsNear(ctx, el, index, body.box.min, body.box.max, body.box.min.z, body.box.max.z)
     .filter((d) => body.box.min.z < d.topMm && body.box.max.z > d.baseMm + FLOOR_MM);
-  return near.length === 0 ? [] : hitsOf(index, near, body.box.min.z, (d, topMm) => outlinesBetween(body, d.baseMm + FLOOR_MM, topMm));
+  const hits: DoorHit[] = [];
+  for (const d of near) {
+    const { doorway } = d;
+    let pieces: readonly Piece[] = body.pieces();
+    let maybeHardware = false;
+    let accessory = false;
+    if (doorway && el.kind === "part") {
+      const beyond = pieces.filter((piece) => !keepsToTheDoor(piece, doorway, d.baseMm));
+      accessory = isAccessoryOfOpening(ctx.model, el, doorway.door);
+      if (accessory) pieces = beyond;
+      else maybeHardware = beyond.length === 0;
+    }
+    if (pieces.length === 0) continue;
+    // Hardware already failed the door-specific limits. The general 27 in. allowance would clear a
+    // shallow bar below 34 in. on the landing opposite the swing.
+    const bottomMm = accessory ? null : pieces.reduce((z, piece) => piece.points.reduce((low, p) => Math.min(low, p.z), z), Infinity);
+    for (const hit of hitsOf(index, [d], bottomMm, (_, topMm) => outlinesBetween(pieces, d.baseMm + FLOOR_MM, topMm))) hits.push({ ...hit, maybeHardware });
+  }
+  return hits;
 }
 
-/** `bottomMm`: the element's lowest point, or null for a component (which keeps no height, so stands on the floor). */
+/** `bottomMm`: the lowest point, or null when the shallow-projection allowance cannot apply (components and screened hardware). */
 function hitsOf(index: DoorIndex, doors: readonly DoorZones[], bottomMm: number | null, outlinesFor: (d: DoorZones, topMm: number) => Vec2[][]): DoorHit[] {
   const out: DoorHit[] = [];
   for (const d of doors) {
@@ -414,7 +536,7 @@ function hitsOf(index: DoorIndex, doors: readonly DoorZones[], bottomMm: number 
     if (swingHit) where.push("leaf swing");
     if (landingsHit > 0) where.push(landingsHit === 2 ? "landings on both sides" : "landing");
     const singleLanding = !swingHit && landingsHit === 1 && sides[0] ? { zone: sides[0], outlines: landing } : undefined;
-    out.push({ d, cite: index.cite, where: where.join(" and "), exteriorLanding: d.exterior && landingsHit > 0, singleLanding });
+    out.push({ d, cite: index.cite, assumed: index.assumed, where: where.join(" and "), exteriorLanding: d.exterior && landingsHit > 0, singleLanding });
   }
   return out;
 }
@@ -449,16 +571,23 @@ function wallAcrossLanding(ctx: RuleContext, el: BimElement, { d, singleLanding 
   return false;
 }
 
+const ASSUMED_HINT = "The model doesn't say which building code applies, so the 2021 IBC's landing was assumed. Record it in Model settings > Codes, or set this rule's code_basis.";
+
+const HARDWARE_HINT = "If it is this door's own hardware, turn on opening_accessory in its part type and mount it on the wall face at this door. Otherwise move it out of the door's swing and landing.";
+
 function emitHit(ctx: RuleContext, el: BimElement, rule: string, hit: DoorHit): void {
-  const { d, cite, where } = hit;
+  const { d, cite, assumed, where } = hit;
   const divided = wallAcrossLanding(ctx, el, hit);
-  const head = `${d.label}${d.exterior ? " (exterior)" : ""}: `;
-  const tail = divided ? ` is beyond a wall across the landing (clear floor: ${cite})` : ` is in its ${where} below the head (clear floor: ${cite})`;
-  // Shorten the element's name, not the citation, so the code basis survives the message limit.
+  const basis = assumed ? `assumed ${cite}; set code_basis` : `clear floor: ${cite}`;
+  const suffix = d.exterior ? " (exterior): " : ": ";
+  const tail = divided ? ` is beyond a wall across the landing (${basis})` : ` is in its ${where} below the head (${basis})`;
+  // Shorten the names, not the citation, so the code basis survives the message limit.
   let room = 36;
   let name = describe(ctx, el, room);
-  while (room > 12 && head.length + name.length + tail.length > MESSAGE_MAX) name = describe(ctx, el, --room);
-  const message = `${head}${name}${tail}`;
+  while (room > 12 && d.label.length + suffix.length + name.length + tail.length > MESSAGE_MAX) name = describe(ctx, el, --room);
+  const label = clip(d.label, Math.max(16, MESSAGE_MAX - suffix.length - name.length - tail.length));
+  const message = `${label}${suffix}${name}${tail}`;
+  const hint = hit.maybeHardware ? HARDWARE_HINT : divided ? "Check the clear depth to the wall with the designer before moving anything. Do not cut framing." : el.kind === "beam" ? "Coordinate framing and supports with the structural designer to clear the doorway. Do not field-cut the beam." : "Move it out of the door's swing and landing, or above the door head.";
   ctx.emit({
     rule,
     severity: rule === EXTERIOR_DOOR_LANDING_RULE ? "error" : "warning",
@@ -466,6 +595,6 @@ function emitHit(ctx: RuleContext, el: BimElement, rule: string, hit: DoorHit): 
     ...(d.linked ? { linked: [d.linked] } : {}),
     at: { level: d.level ?? ctx.levelNameOf(el), x_ft: feet(d.centre.x, 5), y_ft: feet(d.centre.y, 5), z_ft: feet(d.baseMm, 5) },
     message: clip(message, MESSAGE_MAX),
-    fix: { tool: "ctx.edit", hint: divided ? "Check the clear depth to the wall with the designer before moving anything. Do not cut framing." : el.kind === "beam" ? "Coordinate framing and supports with the structural designer to clear the doorway. Do not field-cut the beam." : "Move it out of the door's swing and landing, or above the door head." },
+    fix: { tool: "ctx.edit", hint: assumed ? `${hint} ${ASSUMED_HINT}` : hint },
   });
 }

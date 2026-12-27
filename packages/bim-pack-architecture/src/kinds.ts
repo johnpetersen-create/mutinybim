@@ -517,7 +517,7 @@ export function roofBlocks(outline: readonly Vec2[], holes: readonly (readonly V
 }
 
 /** The stretches of a line that no ring covers. Rings that overlap leave one gap. */
-function outsideRings(a: Vec2, b: Vec2, rings: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
+export function outsideRings(a: Vec2, b: Vec2, rings: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
   const len = Math.hypot(b.x - a.x, b.y - a.y);
   const covered = rings.flatMap((ring) => segmentSpansInOutline(ring, a, b)).sort((p, q) => p[0] - q[0]);
   if (!covered.length) return [[a, b]];
@@ -573,6 +573,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     return { ...el, thicknessMm: size.thicknessMm } as BimElement;
   },
   nature: "physical",
+  play: { fields: ["levelId", "outline", "holes", "thicknessMm", "baseOffsetMm", "form", "slope", "zones"] },
   newForOlderPeers: true,
   hiddenAboveCut: true,
   shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "holes", form: "architecture.rings", optional: true }, { name: "typeId", form: "id", optional: true }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }, { name: "zones", form: "architecture.slope_zones", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
@@ -1000,6 +1001,7 @@ export const STAIR_KIND_ROW: ElementKindItem = {
   kind: STAIR_KIND,
   label: "Stair",
   nature: "physical",
+  play: { fields: ["levelId", "topLevelId", "arrivalSlabId", "start", "end", "widthMm", "risers", "flight1Risers", "form", "turn", "landingDepthMm", "wellGapMm"] },
   newForOlderPeers: true,
   spansLevels: true,
   ifcPredefinedType(el, cls) {

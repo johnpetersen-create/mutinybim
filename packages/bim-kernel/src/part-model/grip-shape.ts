@@ -244,3 +244,62 @@ export function gripFromShape({ pieces, travel, eye, facing: faced }: GripShape)
   const palm = moved(moved(at, outward, -Math.min(110, sizeOf(main, free.axis) / 2)), out, thick / 2);
   return { kind: "push", at: palm, out, along: outward, free: outward };
 }
+
+/** Something that stays where it is, and where on it a hand would go. */
+export interface StillGripShape {
+  readonly piece: GripBox;
+  readonly eye: Vec3Tuple;
+  /** Where the hand would be with nothing there. */
+  readonly near: Vec3Tuple;
+}
+
+/** The middle of a flat hand is this far in from an edge it goes over. */
+const PALM = 65;
+const HALF_HAND = 45;
+
+/**
+ * How a hand holds on to something that doesn't move, to pull the body along
+ * it: round anything slim enough, with the fingers over a small ledge, flat on
+ * the top of anything broad, and otherwise flat against its face.
+ */
+export function gripStill({ piece, eye, near }: StillGripShape): PartGrip {
+  const out = most((axis) => (axis === 2 ? -1 : Math.max(piece.min[axis] - eye[axis], eye[axis] - piece.max[axis])));
+  const side = eye[out] < (piece.min[out] + piece.max[out]) / 2 ? -1 : 1;
+  const front = unit(out, side);
+  const across: Axis = out === 0 ? 1 : 0;
+  const slim = AXES.find((axis) => axis !== out && others(axis).every((a) => sizeOf(piece, a) <= BAR) && sizeOf(piece, axis) > 1.6 * Math.max(...others(axis).map((a) => sizeOf(piece, a))));
+  if (slim !== undefined) return onBar("bar", piece, slim, front, near);
+  const at = middleOf(piece);
+  // The whole width of the hand on it, or its middle.
+  const room = Math.max(0, sizeOf(piece, across) / 2 - HALF_HAND);
+  at[across] = clamp(near[across], at[across] - room, at[across] + room);
+  const deep = sizeOf(piece, out);
+  const edge = side > 0 ? piece.max[out] : piece.min[out];
+  if (deep <= SMALL && sizeOf(piece, 2) <= SMALL) {
+    at[out] = edge - side * Math.min(deep / 2, MAX_RADIUS);
+    at[2] = piece.max[2];
+    return { kind: "hook", at, out: front, along: unit(across, 1), free: [0, 0, 1], thicknessMm: Math.min(deep, 2 * MAX_RADIUS) };
+  }
+  if (near[2] >= piece.max[2] - PALM) {
+    at[out] = edge - side * Math.min(PALM, deep / 2);
+    at[2] = piece.max[2];
+    return { kind: "push", at, out: [0, 0, 1], along: unit(across, 1) };
+  }
+  at[out] = edge;
+  at[2] = Math.max(near[2], piece.min[2]);
+  return { kind: "push", at, out: front, along: unit(across, 1) };
+}
+
+/** Where a hand near a point takes a grip that runs along something: anywhere on that piece, with the whole palm on it. */
+export function gripAlong(grip: PartGrip, piece: GripBox, near: Vec3Tuple, at: Vec3Tuple): Point {
+  if (!grip.along) return [at[0], at[1], at[2]];
+  const way = scaled(grip.along, 1 / length(grip.along));
+  let from = -Infinity, to = Infinity;
+  for (const axis of AXES) {
+    if (Math.abs(way[axis]) < 0.05) continue;
+    const ends = [(piece.min[axis] - at[axis]) / way[axis], (piece.max[axis] - at[axis]) / way[axis]] as const;
+    from = Math.max(from, Math.min(...ends) + 50);
+    to = Math.min(to, Math.max(...ends) - 50);
+  }
+  return moved(at, way, from < to ? clamp(dot(less(near, at), way), from, to) : 0);
+}

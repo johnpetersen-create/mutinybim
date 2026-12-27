@@ -148,6 +148,10 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
         if (pt !== null && pt !== hpt) continue;
         if (pt === null && hint.requiresPredefinedType) continue;
         exact = pt === hpt ? 2 : 0;
+      } else if (hint.objectType) {
+        // Entities such as IfcCivilElement state their specialization only in ObjectType.
+        if (hint.objectType.toLowerCase() !== ot) continue;
+        exact = 2;
       } else exact = 1;
       scored.push({ cls, score: [exact, rank[0], rank[1]] });
     }

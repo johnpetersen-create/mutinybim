@@ -130,3 +130,67 @@ test.each([[0, 20_000_000], [5_840_000_000, 20_000]])("rotated complete ground s
     expect(result.stations[0]?.tractor?.breakOverMarginMm).toBeCloseTo(250, 3);
   }
 });
+
+function gradedSlot(slope: number, gap: boolean, disagree = false, crossSlope = 0, gapStart = 400) {
+  const xy: [number, number][] = [
+    [-12000, -5000], [12000, -5000], [12000, gapStart], [-12000, gapStart],
+    [-12000, gapStart + 2], [12000, gapStart + 2], [12000, 5000], [-12000, 5000],
+  ];
+  const xyz: [number, number, number][] = xy.map(([x, y]) => [x, y, x * slope + y * crossSlope]);
+  const faces = [{ a: 0, b: 1, c: 2 }, { a: 0, b: 2, c: 3 }, { a: 4, b: 5, c: 6 }, { a: 4, b: 6, c: 7 }];
+  if (!gap) faces.push({ a: 3, b: 2, c: 5 }, { a: 3, b: 5, c: 4 });
+  if (disagree) {
+    // Overlap only behind the rear axle, after the axle-to-axle gap in evaluation order.
+    for (const [x, y] of [[-7890, -200], [-7600, -200], [-7600, 200], [-7890, 200]] as const) xyz.push([x, y, x * slope + y * crossSlope + 40]);
+    faces.push({ a: 8, b: 9, c: 10 }, { a: 8, b: 10, c: 11 });
+  }
+  return surface(xyz, faces);
+}
+function checkGrade(drive: ReturnType<typeof gradedSlot>) {
+  return withPackSet(set, () => evaluateSweptPathTerrain(
+    solveVehicleSweptPath([{ x: 0, y: 0 }, { x: 600, y: 0 }], vehicle),
+    { drive }, { surfaceId, maxGradePct: 5, maxCrossSlopePct: 5 },
+  ));
+}
+
+test.each([
+  [0.1, 0, "grade_exceeded", -304.8],
+  [-0.1, 0, "grade_exceeded", -304.8],
+  [0, 0.1, "cross_slope_exceeded", -107.2896],
+  [0, -0.1, "cross_slope_exceeded", -107.2896],
+] as const)("keeps wheel grades (%s along, %s cross) and an off-wheel coverage gap at the same pose", (slope, crossSlope, kind, margin) => {
+  const r = checkGrade(gradedSlot(slope, true, false, crossSlope));
+  const station = r.stations[0];
+  expect(station?.evaluated).toBe(false);
+  expect(r.pass).toBe(false);
+  expect(r.status).toBe("CONFLICT");
+  const samePose = r.conflicts.filter(c => c.stationMm === station?.stationMm && c.body === "tractor");
+  expect(samePose).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind }),
+    expect.objectContaining({ kind: "off_surface", marginMm: null }),
+  ]));
+  expect(samePose.find(c => c.kind === kind)?.marginMm).toBeCloseTo(margin);
+  expect(r.peakGradePct).toBeNull(); // Existing aggregate is over fully evaluated stations only.
+  expect(checkGrade(gradedSlot(0.02, true)).status).toBe("NOT_EVALUATED");
+  const known = checkGrade(gradedSlot(slope, false, false, crossSlope));
+  expect(known.stations[0]?.evaluated).toBe(true);
+  expect(known.status).toBe("CONFLICT");
+  expect(known.conflicts.some(c => c.kind === "off_surface")).toBe(false);
+});
+
+test("does not promote a partial grade when the same footprint also contains conflicting ground", () => {
+  const r = checkGrade(gradedSlot(0.10, true, true));
+  const findings = r.conflicts.filter(c => c.stationMm === r.stations[0]?.stationMm);
+  expect(findings).toEqual([expect.objectContaining({ kind: "ambiguous_surface", marginMm: null })]);
+  expect(r.pass).toBe(false);
+});
+
+test("a slot on the centre probe preserves measured wheel grades but a missing wheel cannot supply one", () => {
+  const between = checkGrade(gradedSlot(0.10, true, false, 0, -1));
+  expect(between.status).toBe("CONFLICT");
+  expect(between.conflicts.filter(c => c.stationMm === 0).map(c => c.kind)).toEqual(["grade_exceeded", "off_surface"]);
+  expect(between.peakGradePct).toBeNull();
+  const wheel = checkGrade(gradedSlot(0.10, true, false, 0, 1072));
+  expect(wheel.status).toBe("NOT_EVALUATED");
+  expect(wheel.conflicts.every(c => c.kind === "off_surface")).toBe(true);
+});

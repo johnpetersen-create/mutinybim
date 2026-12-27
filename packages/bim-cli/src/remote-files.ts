@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { basename } from "node:path";
 import { payloadDigest } from "@permitzip/bim-kernel";
-import { FileRequestError, modelFiles } from "@permitzip/bim-script/model-files";
+import { FileRequestError, ifcPatch, modelFiles } from "@permitzip/bim-script/model-files";
 import type { MutinyIo, Out, Parsed } from "./cli";
 import { failure } from "./login";
 
@@ -10,6 +10,14 @@ const options = {
   list: ["page"], put: [], get: ["out"], link: ["level", "unit", "scale", "page", "apply"],
   reload: ["underlay", "expected", "unit", "page", "apply"],
 } as const;
+
+function readPatch(text: string) {
+  try {
+    return ifcPatch.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+}
 
 // Keep all file I/O here. Only deterministic drawing data enters the checked
 // script, and the same source is used for preview and approved application.
@@ -42,7 +50,9 @@ export async function remoteFiles(origin: string, target: string, token: string,
     if (action === "ifc-update") {
       const patch = get("patch");
       if (!patch) return failure("usage", "Give --patch with JSON placement or version changes.");
-      print(await files.updateIfc(value, JSON.parse(patch)));
+      const change = readPatch(patch);
+      if (!change) return failure("usage", "--patch must be a JSON object with valid adjustment, currentVersionId, disciplines or contributor values.");
+      print(await files.updateIfc(value, change));
       return 0;
     }
     if (action === "ifc-unlink") {

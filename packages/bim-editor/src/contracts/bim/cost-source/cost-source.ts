@@ -50,6 +50,7 @@ export function priceBookCostSource(readable: ReadablePriceBook): CostSourceDef 
       ...(r.stageId !== null ? { stageId: r.stageId } : {}),
       ...(r.typeKey !== null ? { typeId: r.typeKey } : {}),
       ...(r.classId ? { classId: r.classId } : {}),
+      ...(r.work ? { work: r.work } : {}),
       unitRate: { minor: r.unitRateMinor, currency: book.currency },
       ...(r.breakdown ? { breakdown: toKernelBreakdown(r.breakdown, book.currency) } : {}),
       ...(r.description ? { description: r.description } : {}),
@@ -71,14 +72,14 @@ export function priceBookCostSource(readable: ReadablePriceBook): CostSourceDef 
   }
 }
 
-/** Price the model's takeoff with one readable book, as the company the reader reads it as. Nothing is written anywhere. */
-export function priceWithBook(model: ModelState, readable: ReadablePriceBook): PricedTakeoff {
+/** Price the model's takeoff with one readable book, as the company the reader reads it as: one phase's work, or every phase after Existing. Nothing is written anywhere. */
+export function priceWithBook(model: ModelState, readable: ReadablePriceBook, phaseId?: string): PricedTakeoff {
   const source = priceBookCostSource(readable)
-  return priceTakeoff(model, source.id, readable.readerCompany.organizationId, { sources: [source] })
+  return priceTakeoff(model, source.id, readable.readerCompany.organizationId, { sources: [source], phaseId })
 }
 
 /** Hot-swap and level 2+ readable price books (e.g. Engineer's Estimate vs. GC Bid A vs. GC Bid B) against the live model. */
-export function comparePriceBooks(model: ModelState, readables: readonly ReadablePriceBook[], referenceBookId?: string): BidLevelingComparison {
+export function comparePriceBooks(model: ModelState, readables: readonly ReadablePriceBook[], referenceBookId?: string, phaseId?: string): BidLevelingComparison {
   if (readables.length === 0) throw new Error("Select at least one price book to compare.")
   const reader = readables[0]!.readerCompany.organizationId
   const sources = readables.map((r) => {
@@ -88,5 +89,5 @@ export function comparePriceBooks(model: ModelState, readables: readonly Readabl
   })
   const sourceIds = sources.map((s) => s.id)
   const referenceSourceId = referenceBookId ? priceBookSourceId(referenceBookId) : sourceIds[0]
-  return compareCostSources(model, sourceIds, reader, { sources, referenceSourceId })
+  return compareCostSources(model, sourceIds, reader, { sources, referenceSourceId, phaseId })
 }

@@ -25,11 +25,13 @@ import {
   arcPolyline,
   growBox,
   lineEndpoints,
+  PageExtent,
   partPlanOutline,
   resolvePartPlan,
   type PartLabelBox,
   type PlanOutline,
 } from "./part-outline";
+import { boxInModel, pageAxes, pageBoxInWindow, UNTURNED, type PageAxes } from "./page-axes";
 
 export { partPlanOutline, type PartLabelBox, type PlanOutline };
 
@@ -56,12 +58,20 @@ export type TextFn = (at: Vec2, text: string, size: number, anchor?: "start" | "
 export type InlineTextFn = (at: Vec2, text: string, size: number, rotationDeg: number) => boolean;
 export type FillFn = (points: readonly Vec2[], grey: number) => void;
 
-/** Spatial hash index for occupied label/symbol boxes — O(1) average lookup so large plans stay linear. */
-export class PartLabelIndex {
-  private readonly cellSize: number;
-  private readonly cells = new Map<string, PartLabelBox[]>();
+type IndexedObstacle = PartLabelBox & { readonly line?: readonly [Vec2, Vec2] };
 
-  constructor(viewScale = DEFAULT_SYMBOL_SCALE) {
+/**
+ * Spatial hash index for occupied label/symbol boxes — O(1) average lookup so large plans stay linear.
+ * Its boxes are square to the page (`page`), as the words are, not to the model of a turned plan.
+ */
+export class PartLabelIndex {
+  /** The axes every box in here is on. */
+  readonly page: PageAxes;
+  private readonly cellSize: number;
+  private readonly cells = new Map<string, IndexedObstacle[]>();
+
+  constructor(viewScale = DEFAULT_SYMBOL_SCALE, turnDeg = 0) {
+    this.page = pageAxes(turnDeg);
     this.cellSize = Math.max(20 * viewScale, 500);
   }
 
@@ -70,7 +80,24 @@ export class PartLabelIndex {
     return [Math.floor(box.min.x / cs), Math.floor(box.max.x / cs), Math.floor(box.min.y / cs), Math.floor(box.max.y / cs)];
   }
 
-  add(box: PartLabelBox): void {
+  /** Store a leg, its ends on the page, once and test its actual line, rather than filling a diagonal with boxes.
+   * Split long legs only to bound the number of hash cells covered by each piece. */
+  addSegment(a: Vec2, b: Vec2): void {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const count = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / (4 * this.cellSize)));
+    let from = a;
+    for (let i = 1; i <= count; i++) {
+      const to = i === count ? b : { x: a.x + dx * (i / count), y: a.y + dy * (i / count) };
+      this.add({
+        min: { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y) },
+        max: { x: Math.max(from.x, to.x), y: Math.max(from.y, to.y) },
+        line: [from, to],
+      });
+      from = to;
+    }
+  }
+
+  add(box: IndexedObstacle): void {
     const [x0, x1, y0, y1] = this.range(box);
     // Guard against huge boxes (e.g. long perimeter walls) spanning hundreds of cells: clamp cell span.
     const spanX = Math.min(x1 - x0, 64);
@@ -90,11 +117,16 @@ export class PartLabelIndex {
 
   private visitOverlaps(box: PartLabelBox, found: (other: PartLabelBox) => boolean): boolean {
     const [x0, x1, y0, y1] = this.range(box);
+    let inModel: PartLabelBox | undefined;
+    const meets = (other: IndexedObstacle) =>
+      boxesOverlap(box, other) &&
+      (!other.inModel || boxesOverlap((inModel ??= boxInModel(this.page, box)), other.inModel)) &&
+      (!other.line || visibleParamRange(...other.line, box) !== null);
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
         const list = this.cells.get(`${x},${y}`);
         if (!list) continue;
-        for (const other of list) if (boxesOverlap(box, other) && found(other)) return true;
+        for (const other of list) if (meets(other) && found(other)) return true;
       }
     }
     return false;
@@ -127,6 +159,9 @@ export class PartLabelIndex {
 
 export type PartLabelStore = PartLabelIndex | PartLabelBox[];
 
+/** The page a store's boxes are on. A plain list is for a drawing that isn't turned. */
+const pageOf = (store: PartLabelStore | undefined): PageAxes => (store instanceof PartLabelIndex ? store.page : UNTURNED);
+
 function addLabelBox(store: PartLabelStore | undefined, box: PartLabelBox): void {
   if (!store) return;
   if (store instanceof PartLabelIndex) store.add(box);
@@ -146,7 +181,19 @@ function overlapsWordsInStore(store: PartLabelStore, box: PartLabelBox, segment?
 /** The same box, marked as printed words. */
 const asWords = (box: PartLabelBox): PartLabelBox => ({ min: box.min, max: box.max, words: true });
 
+/** Diagnostic emitted when a part's automatic mark could not be placed on any permitted candidate spot. */
+export interface UnresolvedPartMark {
+  readonly partId: string;
+  readonly text: string;
+  readonly reason: "no_fitting_candidate";
+  readonly candidatesTried: number;
+  readonly rejectedByCrop: number;
+  readonly viewId?: string;
+}
+
 export interface DrawPartSymbolOptions {
+  /** Leave out the body seen from above, whose own edges are tested for what hides them. */
+  readonly noHiddenLines?: boolean;
   /** A matching plan already resolved for this draw pass when choosing paint order. */
   readonly resolvedPlan?: ReturnType<typeof resolvePartPlan>;
   /** View scale (model mm per paper mm). Used to size paper-space symbols and smart label offsets. Default 48. */
@@ -159,14 +206,18 @@ export interface DrawPartSymbolOptions {
   readonly fill?: FillFn;
   /** True vector circle outline callback (center and radius in model mm). When omitted, circles fall back to polygon line segments. */
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
-  /** Occupied label/symbol boxes in model mm so auto-placed marks avoid colliding with symbols and each other. */
+  /** Occupied label/symbol boxes in model mm, square to the page, so auto-placed marks avoid colliding with symbols and each other. */
   readonly takenBoxes?: PartLabelStore;
   /** Runs that print over a mark: a mark takes a spot clear of them when it has one. */
   readonly coveringRuns?: PartLabelIndex;
+  /** Lines of single-line runs on the plan: a mark takes a spot clear of them when it has one, as for `coveringRuns`. */
+  readonly runLines?: Pick<PartLabelIndex, "overlaps">;
   /** Whether a candidate baseline and its printed width fit the view's annotation crop. */
   readonly markFits?: (baseline: Vec2, text: string, sizeMm: number, width: number) => boolean;
   /** Optional sink notified whenever an automatic part mark is placed (used for interactive mark picking/dragging). */
   readonly onMarkPlaced?: (mark: { readonly partId: string; readonly text: string; readonly at: Vec2; readonly sizeMm: number }) => void;
+  /** Optional sink notified when an automatic part mark is omitted because no permitted candidate fit. */
+  readonly onMarkUnresolved?: (mark: UnresolvedPartMark) => void;
   /** Skip per-part clearance rendering when the caller batches and merges clearances across all visible parts. */
   readonly skipClearances?: boolean;
 }
@@ -714,7 +765,11 @@ function runLabelHalfExtents(text: string, size: number, scaleMmPerPaperMm: numb
 }
 
 /** Place a run size/flex label avoiding existing marks and symbols in `taken`. */
-function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex, names?: PartLabelIndex): { at: Vec2; size: number } {
+function placeRunLabel(modelBase: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, modelOpposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex, names?: PartLabelIndex): { at: Vec2; size: number } {
+  const { page } = taken;
+  const base = page.to(modelBase);
+  const opposite = modelOpposite && page.to(modelOpposite);
+  const inClip = (box: PartLabelBox) => !clip || pageBoxInWindow(page, box, clip.min, clip.max);
   const { x: halfW, y: halfH } = runLabelHalfExtents(text, sizeMm, scaleMmPerPaperMm);
   // The label prints on its baseline at `c`: its letters and white mask rise a cap height and the mask's
   // padding above it and drop a little below. The box is where it prints, not centred on the baseline,
@@ -750,28 +805,34 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
         continue;
       }
       taken.add(asWords(b));
-      return { at: c, size: sizeMm };
+      return { at: page.from(c), size: sizeMm };
     }
   }
   // The primary side can be occupied across its full width by a mounted part.
   // Try the other side of the run before masking the symbol with a label.
   if (opposite) {
     const box = boxAt(opposite);
-    const inside = !clip || (box.min.x >= clip.min.x && box.max.x <= clip.max.x && box.min.y >= clip.min.y && box.max.y <= clip.max.y);
-    if (inside && !taken.overlaps(box) && !codes?.overlaps(box) && !masksName(opposite)) {
+    if (inClip(box) && !taken.overlaps(box) && !codes?.overlaps(box) && !masksName(opposite)) {
       taken.add(asWords(box));
-      return { at: opposite, size: sizeMm };
+      return { at: page.from(opposite), size: sizeMm };
     }
   }
-  // Crowded on both sides: rather than print across a room's name, go one step further out.
-  if (!fallback && masksName(base)) {
-    for (const [dx, dy] of [[1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2], [1, 2], [-1, 2], [1, -2], [-1, -2]] as const) {
-      const c = { x: base.x + dx * halfW * 1.2, y: base.y + dy * step };
+  // In crowded views, try the outer slots before masking a room name or another label.
+  if (!fallback && (masksName(base) || taken.overlapsWords(boxAt(base)))) {
+    // A long label can skip a narrow clear slot when every horizontal move
+    // scales with its width. Also try one paper step beside each adjacent row.
+    const stride = halfW * 1.2;
+    for (const [dx, dy] of [
+      [stride, -1], [-stride, 1], [2 * stride, 0], [-2 * stride, 0], [0, 2], [0, -2],
+      [stride, 2], [-stride, 2], [stride, -2], [-stride, -2],
+      [-step, 1], [step, 1], [-step, -1], [step, -1],
+    ] as const) {
+      const c = { x: base.x + dx, y: base.y + dy * step };
       const box = boxAt(c);
-      if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
+      if (!inClip(box)) continue;
       if (taken.overlaps(box) || codes?.overlaps(box) || masksName(c)) continue;
       taken.add(asWords(box));
-      return { at: c, size: sizeMm };
+      return { at: page.from(c), size: sizeMm };
     }
   }
   // A large symbol may enclose every candidate. Keep the tag close to
@@ -788,7 +849,7 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
       for (const x of [base.x - shift, base.x + shift]) {
         const c = { x, y: base.y };
         const box = boxAt(c, trial / sizeMm);
-        if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
+        if (!inClip(box)) continue;
         if (codes.overlaps(box) || masksName(c, trial)) continue;
         const area = score(box);
         if (area < least - 1e-6) {
@@ -800,7 +861,7 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
     }
   }
   taken.add(asWords(boxAt(at, size / sizeMm)));
-  return { at, size };
+  return { at: page.from(at), size };
 }
 
 /** Draw a single-line segment with optional crossing-gap breaks where higher runs pass over it. */
@@ -895,11 +956,11 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     if (label) {
       const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)} FLEX`;
       const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
-      const fdx = Math.abs(seg.end.x - seg.start.x);
-      const fdy = Math.abs(seg.end.y - seg.start.y);
+      const page = pageOf(opts?.takenBoxes);
+      const { x: fdx, y: fdy } = page.to(sub(plan(seg.end), plan(seg.start)));
       const pad = (singleLine ? 0 : sizeWidth(seg.size) / 2) + 4.5 * scaleMmPerPaperMm;
-      // Offset label perpendicular to the flex run's dominant plan direction so vertical runs don't collide with horizontal trunks.
-      const baseAt = fdy > fdx ? add(plan(mid), { x: pad + txt.length * 0.45 * tagSz * scaleMmPerPaperMm, y: 0 }) : add(plan(mid), { x: 0, y: pad });
+      // Offset label perpendicular to the flex run's dominant direction on the page so vertical runs don't collide with horizontal trunks.
+      const baseAt = add(plan(mid), page.from(Math.abs(fdy) > Math.abs(fdx) ? { x: pad + txt.length * 0.45 * tagSz * scaleMmPerPaperMm, y: 0 } : { x: 0, y: pad }));
       drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts);
     }
     return;
@@ -947,7 +1008,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       const code = opts?.lineCode ? ` ${opts.lineCode}` : "";
       const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)}${code} ${vertDir}`;
       const tagSz = Math.min(2.2, resolveTextStyle(model, "tag")?.textSizeMm ?? 2.2);
-      const baseAt = add(a, { x: h + (txt.length * 0.34 * tagSz + 2.5) * scaleMmPerPaperMm, y: 2.2 * scaleMmPerPaperMm });
+      const baseAt = add(a, pageOf(opts?.takenBoxes).from({ x: h + (txt.length * 0.34 * tagSz + 2.5) * scaleMmPerPaperMm, y: 2.2 * scaleMmPerPaperMm }));
       drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts);
     }
     return;
@@ -1065,9 +1126,13 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       drawRunLabel(label, add(mid, offset), txt, tagSz, scaleMmPerPaperMm, opts, sub(mid, offset));
       return;
     }
-    // Text stays horizontal. Clear the drawn edges even on a north-south run.
+    // Text stays horizontal on the page. Clear the drawn edges even on a north-south run.
+    const page = pageOf(opts?.takenBoxes);
     const half = runLabelHalfExtents(txt, tagSz, scaleMmPerPaperMm);
-    const extent = (axis: Vec2) => Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y;
+    const extent = (axis: Vec2) => {
+      const d = page.to(axis);
+      return Math.abs(d.x) * half.x + Math.abs(d.y) * half.y;
+    };
     const clearance = Math.max(6 * scaleMmPerPaperMm, extent(n) + 1.5 * scaleMmPerPaperMm);
     const offset = scale(n, w / 2 + clearance);
     const primary = add(mid, offset);
@@ -1087,10 +1152,8 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       }
     }
     const clip = opts?.clipBounds;
-    const flip = primaryBusy && !oppositeBusy && (!clip || (
-      opposite.x - half.x >= clip.min.x && opposite.x + half.x <= clip.max.x &&
-      opposite.y - half.y >= clip.min.y && opposite.y + half.y <= clip.max.y
-    ));
+    const other = page.to(opposite);
+    const flip = primaryBusy && !oppositeBusy && (!clip || pageBoxInWindow(page, { min: sub(other, half), max: add(other, half) }, clip.min, clip.max));
     drawRunLabel(label, flip ? opposite : primary, txt, tagSz, scaleMmPerPaperMm, opts, flip ? primary : opposite);
   }
 }
@@ -1380,39 +1443,47 @@ function fittingSize(model: ModelState, f: RunFitting): RunSegment["size"] | und
   return undefined;
 }
 
+type FittingPlanStyle = "single" | "double" | {
+  singlePort: RunFitting["ports"][number];
+  doublePort: RunFitting["ports"][number];
+};
+
+/** Only single-line symbols move with stacked runs. Mixed transitions stay at the double-line connection. */
+export function fittingPlanStyle(model: ModelState, f: RunFitting, detail: DetailLevel, threshold: number | null): FittingPlanStyle {
+  const single = isSingleLineRun(f.domain, fittingSize(model, f), detail, threshold);
+  const [a, b] = f.ports;
+  if (f.fittingType === "transition" && a && b && flatDir(a.direction) &&
+      single !== isSingleLineRun(f.domain, b.size, detail, threshold)) {
+    return { singlePort: single ? a : b, doublePort: single ? b : a };
+  }
+  return single ? "single" : "double";
+}
+
 export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale" | "showInsulation">): void {
   if (opts?.showInsulation !== false) drawInsulationPlan(model, f, line);
   const detail = opts?.detail ?? (vanes ? "fine" : "medium");
   const threshold = opts?.singleLineBelowMm ?? null;
   const symScaleMm = scaleMmPerPaperMm * (opts?.symbolScale ?? 1);
-  // Transition straddling a singleLineBelowMm threshold: one side is double-line and the other single-line regardless of port order.
-  if (opts !== undefined && f.fittingType === "transition" && f.ports.length >= 2) {
-    const [pa, pb] = f.ports;
-    if (pa && pb) {
-      const aSingle = isSingleLineRun(f.domain, pa.size, detail, threshold);
-      const bSingle = isSingleLineRun(f.domain, pb.size, detail, threshold);
-      if (aSingle !== bSingle && flatDir(pa.direction)) {
-        const p = plan(f.position);
-        const doublePort = aSingle ? pb : pa;
-        const singlePort = aSingle ? pa : pb;
-        const d = unit(plan(doublePort.direction));
-        const n = perp(d);
-        const halfW = (f.domain === "duct" ? sizeWidth(doublePort.size) : drawnWidth(doublePort.size)) / 2;
-        const halfLen = Math.max(halfW, 1.4 * scaleMmPerPaperMm);
-        const pDouble = add(p, scale(d, halfLen));
-        const pSingle = add(p, scale(unit(plan(singlePort.direction)), halfLen));
-        const d1 = add(pDouble, scale(n, halfW));
-        const d2 = add(pDouble, scale(n, -halfW));
-        const pen = opts.singleLinePen ?? (f.domain === "duct" ? "wide" : "medium");
-        line(d1, d2, "medium");
-        line(d1, pSingle, "medium");
-        line(d2, pSingle, "medium");
-        line(p, pSingle, pen);
-        return;
-      }
-    }
+  const style = opts !== undefined ? fittingPlanStyle(model, f, detail, threshold) : f.domain === "duct" ? "double" : "single";
+  if (typeof style === "object") {
+    const { singlePort, doublePort } = style;
+    const p = plan(f.position);
+    const d = unit(plan(doublePort.direction));
+    const n = perp(d);
+    const halfW = (f.domain === "duct" ? sizeWidth(doublePort.size) : drawnWidth(doublePort.size)) / 2;
+    const halfLen = Math.max(halfW, 1.4 * scaleMmPerPaperMm);
+    const pDouble = add(p, scale(d, halfLen));
+    const pSingle = add(p, scale(unit(plan(singlePort.direction)), halfLen));
+    const d1 = add(pDouble, scale(n, halfW));
+    const d2 = add(pDouble, scale(n, -halfW));
+    const pen = opts?.singleLinePen ?? (f.domain === "duct" ? "wide" : "medium");
+    line(d1, d2, "medium");
+    line(d1, pSingle, "medium");
+    line(d2, pSingle, "medium");
+    line(p, pSingle, pen);
+    return;
   }
-  const singleLine = opts !== undefined ? isSingleLineRun(f.domain, fittingSize(model, f), detail, threshold) : f.domain !== "duct";
+  const singleLine = style === "single";
   if (singleLine && opts !== undefined) {
     drawSchematicFitting(model, f, line, symScaleMm, opts.singleLinePen ?? (f.domain === "duct" ? "wide" : "medium"), opts.circle, opts.displayOffset);
     return;
@@ -1503,8 +1574,8 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
 }
 
 /** A modeled part seen from above: its sharp and outline edges, with the ones it hides itself left out. */
-function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn): void {
-  const solid = elementSolid(model, part, 0);
+function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn, detail: DetailLevel): void {
+  const solid = elementSolid(model, part, 0, "display", undefined, detail);
   if (!solid?.mesh) return;
   const projected = projectSolid(solid, planProjector(false));
   if (projected.faces.length === 0) return;
@@ -1600,9 +1671,10 @@ const MARK_LEADER_GAP_MM = 3;
 
 /**
  * Where a part's automatic mark goes (world mm, its centre) and whether it
- * needs a leader back to its part. The first spot beside the symbol clear of
+ * needs a leader back to its part. `bounds` and the search are on the page. The first spot beside the symbol clear of
  * every symbol, wall and printed word in `taken` (other marks, placed tags,
- * size labels, room names) and of the runs printed over marks wins. With none,
+ * size labels, room names), of the runs printed over marks and of the lines
+ * of single-line runs wins. With none,
  * the mark moves further off on a leader to the first clear spot there; only
  * then does it settle under a run, and as a last resort it takes the first
  * spot that covers no other words (a symbol or wall line at worst), never
@@ -1620,19 +1692,27 @@ function placePartMark(
   markSizeMm = MARK_SIZE_MM,
   coveringRuns?: PartLabelIndex,
   fits?: DrawPartSymbolOptions["markFits"],
+  runLines?: Pick<PartLabelIndex, "overlaps">,
 ) {
+  const page = pageOf(taken);
+  const partAt = page.to(part.position);
   const textH = markSizeMm * viewScale;
   const textW = Math.max(textH * 0.75, mark.length * markSizeMm * 0.72 * viewScale);
   const gap = 1.8 * viewScale;
-  const box = bounds ?? { min: { x: part.position.x - 1.5 * viewScale, y: part.position.y - 1.5 * viewScale }, max: { x: part.position.x + 1.5 * viewScale, y: part.position.y + 1.5 * viewScale } };
+  const box = bounds ?? { min: { x: partAt.x - 1.5 * viewScale, y: partAt.y - 1.5 * viewScale }, max: { x: partAt.x + 1.5 * viewScale, y: partAt.y + 1.5 * viewScale } };
   const cx = (box.min.x + box.max.x) / 2;
   const cy = (box.min.y + box.max.y) / 2;
   const bw = box.max.x - box.min.x;
   const bh = box.max.y - box.min.y;
   // Large parts with empty interior (e.g. wide boxes) can keep their mark centered when clear.
-  const canCenter = !hasCenterText && bw >= textW * 1.6 && bh >= textH * 2.2;
+  // Turned off square, a symbol's box on the page is bigger than the room inside the symbol.
+  const symbol = box.inModel && sub(box.inModel.max, box.inModel.min);
+  const sideways = Math.round(page.turnDeg / 90) % 2 !== 0;
+  const roomW = symbol ? Math.min(bw, sideways ? symbol.y : symbol.x) : bw;
+  const roomH = symbol ? Math.min(bh, sideways ? symbol.x : symbol.y) : bh;
+  const canCenter = !hasCenterText && roomW >= textW * 1.6 && roomH >= textH * 2.2;
   // Prefer the room-facing side (+Y in part local coordinates) first so wall-mounted devices never stamp marks onto their host wall.
-  const normal = sub(partToWorld(part, { x: 0, y: 1 }), part.position);
+  const normal = page.to(sub(partToWorld(part, { x: 0, y: 1 }), part.position));
   const nLen = Math.hypot(normal.x, normal.y) || 1;
   const nx = normal.x / nLen;
   const ny = normal.y / nLen;
@@ -1660,22 +1740,28 @@ function placePartMark(
   const { w: width, padX, padY } = worldTextMetrics(mark, markSizeMm, viewScale);
   const halfW = width / 2 + padX;
   const halfH = textH / 2 + padY;
-  const own = bounds ?? { min: part.position, max: part.position };
+  const own = bounds ?? { min: partAt, max: partAt };
   type Candidate = { at: Vec2; baseline: Vec2; head: PartLabelBox; leader?: readonly [Vec2, Vec2] };
   let best: Candidate | undefined;
   let bestCost = Infinity;
+  let candidatesTried = 0;
+  let rejectedByCrop = 0;
   const near = coveringRuns ? MARK_NEAR_RINGS_UNDER_RUNS : MARK_NEAR_RINGS;
   const rings = canCenter ? [0, ...near, ...MARK_LEADER_RINGS] : [...near, ...MARK_LEADER_RINGS];
   search: for (const k of rings) {
     for (const at of k ? ring(k) : [{ x: cx, y: cy }]) {
+      candidatesTried += 1;
       const baseline = { x: at.x, y: at.y - textH * 0.35 };
-      if (fits && !fits(baseline, mark, markSizeMm, width)) continue;
+      if (fits && !fits(page.from(baseline), mark, markSizeMm, width)) {
+        rejectedByCrop += 1;
+        continue;
+      }
       const head = { min: { x: at.x - halfW, y: at.y - halfH }, max: { x: at.x + halfW, y: at.y + halfH } };
       // Prefer unobstructed text to a spot under a run, then linework, then words.
       // Even ranks leave a tie-break for a leader that crosses text.
       let cost = 0;
       if (taken && overlapsLabelStore(taken, head)) cost = overlapsWordsInStore(taken, head) ? 6 : 4;
-      else if (coveringRuns?.overlaps(head)) cost = 2;
+      else if (coveringRuns?.overlaps(head) || runLines?.overlaps(head)) cost = 2;
       if (cost >= bestCost) continue;
       const tail = nearestOnBox(own, at);
       const start = nearestOnBox(head, tail);
@@ -1694,7 +1780,12 @@ function placePartMark(
     }
   }
   if (best) addLabelBox(taken, asWords(best.head));
-  return best;
+  const placed = best && {
+    at: page.from(best.at),
+    baseline: page.from(best.baseline),
+    leader: best.leader && ([page.from(best.leader[0]), page.from(best.leader[1])] as const),
+  };
+  return { placed, candidatesTried, rejectedByCrop };
 }
 
 /** The point of `box` nearest to `p`. */
@@ -1721,10 +1812,13 @@ export function drawPartSymbol(
   const resolved = opts.resolvedPlan === undefined ? resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale) : opts.resolvedPlan;
   if (!resolved) return;
   const w = (q: Vec2) => partToWorld(part, q);
-  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line);
+  if (!opts.noHiddenLines && (resolved.planDisplay === "model" || resolved.planDisplay === "both")) drawPartModelPlan(model, part, line, detail);
   const symbols = resolved.symbols;
   const fill = opts.fill;
-  const bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  // What the symbol takes up on the page: its mark goes beside that.
+  const page = pageOf(opts.takenBoxes);
+  const extent = new PageExtent(page);
+  const grow = (q: Vec2) => extent.grow(q);
   let hasCenterText = false;
 
   // Pass 1: opaque white masks first so background linework and under-parts runs never bleed through.
@@ -1782,7 +1876,7 @@ export function drawPartSymbol(
           const a = corners[i] ?? c;
           const b = corners[(i + 1) % 4] ?? c;
           line(a, b, pen);
-          growBox(bb, a);
+          grow(a);
         }
         break;
       }
@@ -1795,8 +1889,7 @@ export function drawPartSymbol(
           const pts = ringFor(idx, c, s.radius);
           for (let i = 0; i < pts.length; i++) line(pts[i]!, pts[(i + 1) % pts.length]!, pen);
         }
-        growBox(bb, { x: c.x - s.radius, y: c.y - s.radius });
-        growBox(bb, { x: c.x + s.radius, y: c.y + s.radius });
+        extent.grow(c, s.radius);
         break;
       }
       case "arc": {
@@ -1804,16 +1897,16 @@ export function drawPartSymbol(
         const pen = s.pen ?? "medium";
         for (let i = 0; i + 1 < pts.length; i++) {
           line(pts[i]!, pts[i + 1]!, pen);
-          growBox(bb, pts[i]!);
-          growBox(bb, pts[i + 1]!);
+          grow(pts[i]!);
+          grow(pts[i + 1]!);
         }
         break;
       }
       case "line": {
         const [a, b] = lineEndpoints(s, w);
         line(a, b, s.pen ?? "thin");
-        growBox(bb, a);
-        growBox(bb, b);
+        grow(a);
+        grow(b);
         break;
       }
       case "polyline": {
@@ -1821,8 +1914,8 @@ export function drawPartSymbol(
         const pen = s.pen ?? "medium";
         for (let i = 0; i + 1 < pts.length; i++) {
           line(pts[i]!, pts[i + 1]!, pen);
-          growBox(bb, pts[i]!);
-          growBox(bb, pts[i + 1]!);
+          grow(pts[i]!);
+          grow(pts[i + 1]!);
         }
         if (s.closed && pts.length > 2) line(pts[pts.length - 1]!, pts[0]!, pen);
         break;
@@ -1840,10 +1933,10 @@ export function drawPartSymbol(
           } else {
             let ox = s.uprightOffset[0];
             const oy = s.uprightOffset[1];
-            // When a wall-mounted part faces -X (mounted on an east/right wall), a positive
+            // When a wall-mounted part faces left on the page (mounted on an east/right wall), a positive
             // start-anchored uprightOffset (+X) would push the label back into the host wall;
             // mirror it to the room-facing side (-X, end-anchored) so labels stay clear of walls.
-            const normal = sub(w({ x: 0, y: 1 }), part.position);
+            const normal = page.to(sub(w({ x: 0, y: 1 }), part.position));
             if (anchor === "start" && ox > 0 && normal.x < -0.5) {
               ox = -ox;
               anchor = "end";
@@ -1851,37 +1944,35 @@ export function drawPartSymbol(
               ox = -ox;
               anchor = "start";
             }
-            rawAt = { x: baseAt.x + ox * uScale, y: baseAt.y + oy * uScale };
+            rawAt = add(baseAt, page.from({ x: ox * uScale, y: oy * uScale }));
           }
         }
         // Paper-space symbols plot at fixed paper mm (`heightMm * symScale`); model-space symbols plot
         // proportionally to their geometry (`heightMm / viewScale`, already scaled by `minPaperMm` boost in `part-outline.ts`).
         const sizeMm = s.units === "paper" ? s.heightMm * symScale : Math.max(0.65, Math.min(4.5, s.heightMm / viewScale));
-        // SVG/PDF text `y` is the baseline; shift down by 0.35em along local -Y so centered glyphs sit dead-center.
+        // SVG/PDF text `y` is the baseline; shift down the page by 0.35em so centered glyphs sit dead-center.
         const shift = sizeMm * 0.35 * viewScale;
         const rad = (rotDeg * Math.PI) / 180;
-        const at = withPart && rotDeg
-          ? { x: rawAt.x + Math.sin(rad) * shift, y: rawAt.y - Math.cos(rad) * shift }
-          : { x: rawAt.x, y: rawAt.y - shift };
+        const mid = page.to(rawAt);
+        const at = page.from(withPart && rotDeg
+          ? { x: mid.x + Math.sin(rad) * shift, y: mid.y - Math.cos(rad) * shift }
+          : { x: mid.x, y: mid.y - shift });
         const style: TextDrawStyle | undefined =
           s.mask || rotDeg
             ? { ...(s.mask ? { mask: true } : {}), ...(rotDeg ? { rotationDeg: rotDeg } : {}) }
             : undefined;
         text(at, s.text, sizeMm, anchor, style);
-        const tb = worldTextBox(rawAt, s.text, sizeMm, viewScale, anchor ?? "middle", rotDeg);
-        growBox(bb, tb.min);
-        growBox(bb, tb.max);
+        const tb = worldTextBox(mid, s.text, sizeMm, viewScale, anchor ?? "middle", rotDeg);
+        growBox(extent.onPage, tb.min);
+        growBox(extent.onPage, tb.max);
         addLabelBox(opts.takenBoxes, asWords(tb));
         if (Math.hypot(s.at.x, s.at.y) < 1e-3) hasCenterText = true;
         break;
       }
     }
   }
-  if (!Number.isFinite(bb.minX) && resolved.bodyBounds) {
-    growBox(bb, resolved.bodyBounds.min);
-    growBox(bb, resolved.bodyBounds.max);
-  }
-  const symbolBox: PartLabelBox | null = Number.isFinite(bb.minX) ? { min: { x: bb.minX, y: bb.minY }, max: { x: bb.maxX, y: bb.maxY } } : null;
+  if (!extent.box() && resolved.bodyBounds) extent.growAll(resolved.bodyOutline);
+  const symbolBox = extent.box();
   if (symbolBox) addLabelBox(opts.takenBoxes, symbolBox);
   const partType = model.elements[part.typeId];
   const rawMark = part.mark || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
@@ -1889,7 +1980,8 @@ export function drawPartSymbol(
     const markStyle = resolveTextStyle(model, "part_mark");
     const markText = markStyle?.uppercase ? rawMark.toUpperCase() : rawMark;
     const markSize = markStyle?.textSizeMm ?? MARK_SIZE_MM;
-    const placed = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize, opts.coveringRuns, opts.markFits);
+    const attempt = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize, opts.coveringRuns, opts.markFits, opts.runLines);
+    const placed = attempt.placed;
     if (placed) {
       if (placed.leader) line(...placed.leader, "thin");
       text(
@@ -1908,6 +2000,14 @@ export function drawPartSymbol(
           : undefined,
       );
       opts.onMarkPlaced?.({ partId: part.id, text: markText, at: placed.at, sizeMm: markSize });
+    } else {
+      opts.onMarkUnresolved?.({
+        partId: part.id,
+        text: markText,
+        reason: "no_fitting_candidate",
+        candidatesTried: attempt.candidatesTried,
+        rejectedByCrop: attempt.rejectedByCrop,
+      });
     }
   }
   if (!opts.skipClearances) drawPartClearances(model, part, line, text, viewScale, opts.takenBoxes);
@@ -2022,14 +2122,27 @@ export interface BatchedClearanceZone {
   readonly text: TextFn;
 }
 
+function zoneOnPage(zone: BatchedClearanceZone, page: PageAxes): BatchedClearanceZone {
+  const [a, b, c, d] = zone.corners;
+  return {
+    name: zone.name,
+    corners: [page.to(a), page.to(b), page.to(c), page.to(d)],
+    line: (from, to, pen, dash) => zone.line(page.from(from), page.from(to), pen, dash),
+    text: (at, text, size, anchor, style) => zone.text(page.from(at), text, size, anchor, style),
+  };
+}
+
 /** Merge touching or overlapping clearance zones with the same label and alignment into one clean dashed boundary and one centered label. */
 export function drawPartClearancesBatch(
-  zones: readonly BatchedClearanceZone[],
+  modelZones: readonly BatchedClearanceZone[],
   viewScale = DEFAULT_SYMBOL_SCALE,
   takenBoxes?: PartLabelStore,
   coveringRuns?: PartLabelIndex,
 ): void {
-  if (zones.length === 0) return;
+  if (modelZones.length === 0) return;
+  // On the page, where the note prints level: its zone's width there is the room it has.
+  const page = pageOf(takenBoxes);
+  const zones = page.turnDeg ? modelZones.map((z) => zoneOnPage(z, page)) : modelZones;
   const MERGE_TOL_MM = 50;
   // Canonical orientation angle in [0, pi/2) so 0/90/180/270 boxes share one local orthogonal grid.
   const angleOf = (c: readonly [Vec2, Vec2, Vec2, Vec2]): number => {

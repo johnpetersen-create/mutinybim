@@ -60,7 +60,7 @@ export function blockFinding(f: Finding): LintBlockFinding {
   return {
     rule: f.rule,
     sev: f.severity,
-    ids: [...f.elementIds, ...(f.linked ?? []).map((l) => `linked:${l.globalId}`)],
+    ids: [...f.elementIds, ...(f.linked ?? []).slice(0, 20).map((l) => `linked:${l.globalId}`)],
     msg: f.message.length > 160 ? `${f.message.slice(0, 159)}…` : f.message,
     ...(f.fix ? { fix: `${f.fix.tool}: ${f.fix.hint}` } : {}),
     ...(f.severityFrom ? { sev_from: f.severityFrom, set_by: f.setBy ?? [] } : {}),

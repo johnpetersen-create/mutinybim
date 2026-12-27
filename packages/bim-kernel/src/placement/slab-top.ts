@@ -81,16 +81,21 @@ export type FootprintOverOpening = "spans" | "partly" | "clear";
 export function footprintOverOpening(slab: Slab, point: Vec2, footprint: readonly Vec2[]): FootprintOverOpening | null {
   const p = slab.placement;
   if (p?.kind !== "area" || !p.holes?.length) return null;
+  return footprintOverHoles(p.outline.length >= 3 ? p.outline : slab.outline, inspectPlanRings(slab)?.holes ?? [], point, footprint);
+}
+
+/** `footprintOverOpening` for any plan outline and its openings (an add-on's roof as well as a slab). */
+export function footprintOverHoles(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[], point: Vec2, footprint: readonly Vec2[]): FootprintOverOpening | null {
   const signed = signedPolygonArea(footprint);
   const area = Math.abs(signed);
-  if (!area) return inSlabOpening(slab, point) ? "clear" : null;
+  if (!area) return holes.some((hole) => pointInOutline(point, hole)) ? "clear" : null;
   const clip = signed > 0 ? footprint : [...footprint].reverse();
   const overlap = (ring: readonly Vec2[]): number => Math.abs(signedPolygonArea(clipPolygonToConvex(ring, clip)));
   // Numerical noise from clipping, never a minimum area of support.
   const epsilon = Math.max(1e-6, area * 1e-9);
   let voidArea = 0;
   let partial = false;
-  for (const hole of inspectPlanRings(slab)?.holes ?? []) {
+  for (const hole of holes) {
     const cut = overlap(hole);
     if (cut <= epsilon) continue;
     voidArea += cut;
@@ -99,7 +104,7 @@ export function footprintOverOpening(slab: Slab, point: Vec2, footprint: readonl
     if (hole.some((v) => !pointInOutline(v, clip) || distanceToOutline(v, clip) <= 1e-6)) partial = true;
   }
   if (!voidArea) return null;
-  const covered = overlap(p.outline.length >= 3 ? p.outline : slab.outline);
+  const covered = overlap(outline);
   if (covered - voidArea <= epsilon) return "clear";
   return partial || covered < area - epsilon ? "partly" : "spans";
 }

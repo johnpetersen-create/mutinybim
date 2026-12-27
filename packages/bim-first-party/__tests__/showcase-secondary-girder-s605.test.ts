@@ -60,8 +60,12 @@ describe("Showcase S-605: secondary beam reactions into a girder", () => {
 
   it("renders the support evidence and analysis boundary on S-605", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    for (const mark of ["B1", "B2", "G1"]) expect(svg).toContain(`>${mark}</text>`);
-    expect(svg.match(/>W16X26<\/text>/g)).toHaveLength(3);
+    for (const mark of ["B1", "B2", "B3", "G1"]) expect(svg).toContain(`>${mark}</text>`);
+    // One plan tag per beam; the schedule prints the section as W16×26.
+    expect(svg.match(/>W16X26<\/text>/g)).toHaveLength(4);
+    expect(svg).toContain(">INPUT STATUS</text>");
+    expect(svg).toContain(">Live incomplete</text>");
+    expect(svg).toContain(">Modeled</text>");
     expect(svg).toContain("SECONDARY BEAMS FRAME INTO G1");
     expect(svg).toContain("CROSSING ALONE DOES NOT MAKE A SUPPORT.");
     expect(svg).toContain("NO LRFD/ASD COMBINATIONS");

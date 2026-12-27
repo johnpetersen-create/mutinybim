@@ -83,7 +83,7 @@ export interface WalkReadout {
   press(delta: number, seconds: number): HandHold;
   /** Advance one frame, for a key that goes down and comes up. */
   step?(seconds: number): void;
-  /** Where the use key shows so it doesn't cover the value. Absent: on the thing itself. */
+  /** Where the ring that marks it shows, so it doesn't cover the value. Absent: on the thing itself. */
   key?(): THREE.Vector3;
   hide(): void;
   dispose(): void;

@@ -18,6 +18,9 @@ import { PRECAST_GROUP } from "./showcase-precast";
  * section, length and concrete volume (in the model's units, so a metric
  * model reads m³) with a grand total.
  *
+ * One project rule on the two tie beams shows a check on single elements
+ * that stand in no room (`showcaseTieBeamCheck`): TB-2 is over its limit.
+ *
  * Synthetic, in the S-501 group, shown only on S-501 and S-503.
  */
 
@@ -84,6 +87,49 @@ export function showcaseConcreteTieBeams(): readonly Command[] {
   ];
 }
 
+/** The project rule on the two tie beams, and the synthetic ratio recorded on each. */
+export const TIE_BEAM_RULE = "showcase.tie_beam_ratio";
+export const TIE_BEAM_RATIOS: Readonly<Record<string, number>> = { "s501-tb1": 0.82, "s501-tb2": 1.14 };
+
+/**
+ * One rule on two beams, which stand in no room: TB-1 is within the limit and
+ * TB-2 is over it, so the Checklist and the findings list TB-2 as not met. The
+ * ratios are invented to show the check, not worked out from the bay's loads.
+ */
+export function showcaseTieBeamCheck(): readonly Command[] {
+  return [
+    {
+      type: "add_local_rule",
+      rule: {
+        ruleId: TIE_BEAM_RULE,
+        title: "Tie beam demand to capacity ratio",
+        summary: "The ratio of demand to capacity recorded on a tie beam is at most one.",
+        discipline: "structure",
+        citation: { instrument: "Synthetic Showcase brief", edition: "1", section: "S-503" },
+        applies: { classes: ["struct.beam"] },
+        appliesAt: { anchors: TIE_BEAM_IDS.map((id) => ({ kind: "element", id })) },
+        reads: ["determination.demand_capacity_ratio"],
+        parameters: { limit: { value: 1, unit: "1" } },
+        produces: [{ key: "showcase.tie_beam_ratio", anchor: "element", value: "{param.limit}", unit: "1", compare: "at_most", delivered: "determination.demand_capacity_ratio" }],
+        verification: { status: "proposed" },
+      },
+    },
+    ...TIE_BEAM_IDS.map((id): Command => ({
+      type: "record_determination",
+      determinationId: `det-${id}-ratio`,
+      subject: { kind: "element", id },
+      key: "demand_capacity_ratio",
+      value: TIE_BEAM_RATIOS[id] ?? 1,
+      unit: "1",
+      title: "Tie beam demand to capacity ratio",
+      reasoning: "Synthetic ratio that shows a check on a single beam. It is not worked out from this bay's loads.",
+      publicNote: "Synthetic demonstration ratio.",
+      decidedBy: "MutinyBIM Showcase",
+      confidence: "low",
+    })),
+  ];
+}
+
 /** The Level 1 plan, the schedule and sheet S-503. Run after `showcasePrecastSheet`. */
 export function showcaseBeamConcreteSheet(model: ModelState): readonly Command[] {
   const ids = TIE_BEAM_IDS.filter((id) => model.elements[id] !== undefined);
@@ -102,7 +148,7 @@ export function showcaseBeamConcreteSheet(model: ModelState): readonly Command[]
       viewId: BEAM_CONCRETE_SECTION_VIEW,
       name: "Precast bay section across the tie beams",
       viewType: "section",
-      crop: { min: { x: 0, y: -1 * FT }, max: { x: 80 * FT, y: 22 * FT } },
+      crop: { min: { x: 6 * FT, y: -1 * FT }, max: { x: 86 * FT, y: 22 * FT } },
       props: {
         scale: 96,
         discipline: "structure",
@@ -129,6 +175,7 @@ export function showcaseBeamConcreteSheet(model: ModelState): readonly Command[]
         { runs: [{ text: "2. ANY OTHER BEAM WITH A STATED SIZE: WIDTH × VERTICAL DEPTH × PLAN LENGTH, FROM ITS OWN SIZE OR ITS TYPE'S." }] },
         { runs: [{ text: "3. A BEAM WITH NO SIZE AND NO SECTION HAS NO CONCRETE VOLUME: ITS CELL STAYS BLANK, NEVER ZERO OR A GUESS." }] },
         { runs: [{ text: "4. TOTAL INCLUDES PRECAST MATERIAL IN THE BAY AND ON RAMP S-202. SYNTHETIC DEMONSTRATION FRAMING, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: `5. ONE PROJECT RULE CHECKS EACH TIE BEAM'S RECORDED DEMAND TO CAPACITY RATIO, AT MOST 1.0. TB-1 (${TIE_BEAM_RATIOS["s501-tb1"]}) MEETS IT. TB-2 (${TIE_BEAM_RATIOS["s501-tb2"]}) DOES NOT, SO THE CHECKLIST LISTS IT AS NOT MET. THE RATIOS ARE SYNTHETIC, NOT WORKED OUT FROM THIS BAY.` }] },
       ],
     },
   ];

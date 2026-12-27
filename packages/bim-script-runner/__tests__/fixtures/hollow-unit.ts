@@ -1,10 +1,11 @@
 /**
  * A rooftop unit with a hollow curb and two short ducts: `in-casing` runs into
  * the casing (a real clash) and `in-curb` runs in the curb's hollow (clear).
- * Read as its feature boxes the hollow counts as solid, so a process without
- * the solid geometry engine reports both.
+ * The unit is trimmed to its footprint by an intersection, a shape only the
+ * solid geometry engine can give. Read as its feature boxes the hollow counts
+ * as solid, so a process without the engine reports both.
  */
-import { DEFAULT_SETTINGS, asRevision, exampleRooftopUnit, executeCommand, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, exampleRooftopUnit, executeCommand, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 function duct(idPrefix: string, elevationMm: number): Command {
   return {
@@ -13,7 +14,14 @@ function duct(idPrefix: string, elevationMm: number): Command {
   };
 }
 
-const UNIT = { type: "place_part", partId: "rtu", typeId: "rtu-type", partType: exampleRooftopUnit(), levelId: "L1", position: { x: 0, y: 0 }, mark: "RTU-1" } as const satisfies Command;
+function trimmedUnit(): PartTypeDefinition {
+  const unit = exampleRooftopUnit();
+  const { model } = unit;
+  if (!model || "schema" in model) throw new Error("expected the sketch example");
+  return { ...unit, model: { ...model, features: [...model.features, { kind: "extrude", id: "trim", name: "Trim", operation: "intersect", sketch: "footprint", start: 0, end: 5000 }] } };
+}
+
+const UNIT = { type: "place_part", partId: "rtu", typeId: "rtu-type", partType: trimmedUnit(), levelId: "L1", position: { x: 0, y: 0 }, mark: "RTU-1" } as const satisfies Command;
 
 /** Install the first-party add-ons first. */
 export function hollowUnitModel(modelId: string, unit = true): ModelState {
@@ -52,10 +60,10 @@ export interface ReadClash {
 export function hardClashes(report: unknown): string[] {
   const findings = (report as { readonly findings?: readonly ReadClash[] } | undefined)?.findings;
   if (!findings) throw new Error(`No findings in ${JSON.stringify(report)?.slice(0, 500)}`);
-  return findings.filter((f) => f.rule === "clash-hard")
-    .map((f) => `${f.rule}: ${[...f.elementIds].sort().join(" ")} (${/^Approximate \(([^)]*)\)/.exec(f.message)?.[1] ?? "exact"})`).sort();
+  return findings.filter((f) => f.rule === "clash-hard" || f.rule === "clash-outline")
+    .map((f) => `${f.rule}: ${[...f.elementIds].sort().join(" ")} (${/^(?:Approximate|Measured on an outline box) \(([^)]*)\)/.exec(f.message)?.[1] ?? "exact"})`).sort();
 }
 
 export const ONE_ANSWER = ["clash-hard: in-casing-s1 rtu (mesh hulls)"];
-/** What a process without the engine says: more, and marked approximate. */
-export const WITHOUT_ENGINE = ["clash-hard: in-casing-s1 rtu (feature boxes)", "clash-hard: in-curb-s1 rtu (feature boxes)"];
+/** What a process without the engine says when asked for `clash-hard`: more, marked as measured on boxes, under a rule of its own. */
+export const WITHOUT_ENGINE = ["clash-outline: in-casing-s1 rtu (feature boxes)", "clash-outline: in-curb-s1 rtu (feature boxes)"];

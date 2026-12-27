@@ -8,6 +8,7 @@
  */
 import { isReadonlyArray } from "@permitzip/bim-kernel";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import {
   shareRole,
   toAgentKey,
@@ -64,6 +65,16 @@ export interface SupabaseStoreOptions {
   readonly fetchImpl?: Fetch;
 }
 
+/** The database answered with an error. `code` is PostgREST's or Postgres's own, or "" when it gave none. */
+export class RestError extends Error {
+  constructor(message: string, readonly code: string) { super(message); }
+}
+const restFailure = z.looseObject({ code: z.string() });
+function failureCode(text: string): string {
+  try { return restFailure.safeParse(JSON.parse(text)).data?.code ?? ""; }
+  catch { return ""; }
+}
+
 export type WebRest = ReturnType<typeof webRest>;
 export function webRest(options: SupabaseStoreOptions) {
   const baseUrl = options.url.replace(/\/$/, "");
@@ -94,7 +105,7 @@ export function webRest(options: SupabaseStoreOptions) {
       return { response, text: init.method === "HEAD" ? "" : await response.text() };
     });
     if (!response.ok) {
-      throw new Error(`[mutinybim-web supabase-db] ${init.method ?? "GET"} ${pathAndQuery.split("?")[0]} failed (${response.status}): ${text.slice(0, 300)}`);
+      throw new RestError(`[mutinybim-web supabase-db] ${init.method ?? "GET"} ${pathAndQuery.split("?")[0]} failed (${response.status}): ${text.slice(0, 300)}`, failureCode(text));
     }
     let data: unknown = null;
     if (text) {
@@ -410,6 +421,11 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
     async renameModel(id, name, ownerId) {
       const { data } = await request(`/rest/v1/models?${new URLSearchParams({ id: eq(id), owner_id: eq(ownerId), select: "id" })}`,
         { method: "PATCH", body: { name, updated_at: now() }, prefer: "return=representation" });
+      return Array.isArray(data) && data.length === 1;
+    },
+    async markTemplate(id, ownerId) {
+      const { data } = await request(`/rest/v1/models?${new URLSearchParams({ id: eq(id), owner_id: eq(ownerId), select: "id" })}`,
+        { method: "PATCH", body: { is_template: true }, prefer: "return=representation" });
       return Array.isArray(data) && data.length === 1;
     },
     async touchModel(id) {

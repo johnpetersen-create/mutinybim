@@ -99,7 +99,8 @@ export function partAtBranchEnd(find: (id: string) => BimElement | undefined, re
       continue;
     }
     if (el?.kind === "run_fitting" && !el.host && el.ports.length === 2) {
-      at = el.ports.find((p) => p.id !== at!.port)?.link;
+      const { port } = at;
+      at = el.ports.find((p) => p.id !== port)?.link;
       continue;
     }
     return null;

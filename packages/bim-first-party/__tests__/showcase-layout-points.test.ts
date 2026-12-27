@@ -1,0 +1,70 @@
+/** @jest-environment node */
+import { buildSheetSceneFor, evaluateFormSchedule, executeCommand, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
+import { layoutBasisOf, layoutPointFromSite, readLayoutPoints } from "@permitzip/bim-kernel/formats";
+import { createShowcaseDemoModel } from "../src/seed";
+import { LAYOUT_POINTS_SHOWCASE_SHEET, LAYOUT_POINTS_SHOWCASE_VIEW } from "../src/seed/showcase-layout-points";
+
+let model: ModelState;
+beforeAll(() => {
+  model = createShowcaseDemoModel("showcase-layout-points");
+}, 300_000);
+
+function table(m: ModelState) {
+  const view = m.elements[LAYOUT_POINTS_SHOWCASE_VIEW];
+  if (view?.kind !== "view" || !view.props?.formSchedule) throw new Error("Missing layout form.");
+  return evaluateFormSchedule(m, view.props.formSchedule);
+}
+
+function rowsOf(m: ModelState) {
+  const { grid } = table(m);
+  const width = grid.splitAt;
+  if (!width) throw new Error("Expected two columns of layout points.");
+  return [0, width].flatMap(i => grid.rows.filter(row => row[i]).map(row => ({
+    name: row[i], code: row[i + 1], northing: row[i + 2], easting: row[i + 3], elevation: row[i + 4],
+  })));
+}
+
+describe("G-945 layout points", () => {
+  it("puts G-945 in the sheet list once, with both halves of its table on it", () => {
+    expect(model.elements[LAYOUT_POINTS_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-945", title: "LAYOUT POINTS" });
+    expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-945")).toHaveLength(1);
+    const placed = Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === LAYOUT_POINTS_SHOWCASE_SHEET).map((e) => Reflect.get(e, "viewId"));
+    expect(placed).toEqual([LAYOUT_POINTS_SHOWCASE_VIEW]);
+    const svg = sceneToSvg(buildSheetSceneFor(model, LAYOUT_POINTS_SHOWCASE_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("NORTHING");
+    expect(svg).toContain("EPSG:2283");
+  });
+
+  it("lists every Level 1 grid intersection and sleeve with the coordinates the point file writes", () => {
+    const rows = rowsOf(model);
+    const names = rows.map((r) => r.name);
+    for (const n of ["A-1", "A-4", "C-1", "C-4", "wc-core-1-1", "gas-opening-w-l1-core", "SF-WO-1", "SF-WO-2"]) expect(names).toContain(n);
+    expect(new Set(names).size).toBe(names.length);
+    // The main building's corner A-1 is the project base point: site 0, 0 at the saved 102 ft NAVD88.
+    expect(rows.find((r) => r.name === "A-1")).toMatchObject({ code: "grid", northing: "0.0000", easting: "0.0000", elevation: (102 * 304.8 / (1_200_000 / 3937)).toFixed(4) });
+    // Each printed row reads back to its model point within 0.1 mm.
+    const found = layoutBasisOf(model);
+    if ("problem" in found) throw new Error(found.problem);
+    expect(found.basis).toMatchObject({ crsCode: "EPSG:2283", linearUnit: "ftUS", gridScaleFactor: 0.99995 });
+    const { points } = readLayoutPoints(model, { levelId: "L1", gridIntersections: true, sleeves: true });
+    expect(rows).toHaveLength(points.length);
+    const { rowIds } = table(model).grid;
+    expect(rowIds.flat().sort()).toEqual(points.flatMap(p => p.sourceIds).sort());
+    expect(rowIds.flat().every(id => ["grid", "opening"].includes(model.elements[id]?.kind ?? ""))).toBe(true);
+    for (const [i, r] of rows.entries()) {
+      const back = layoutPointFromSite(found.basis, { northing: Number(r.northing), easting: Number(r.easting), elevation: Number(r.elevation) });
+      const p = points[i]!;
+      expect([r.name, r.code]).toEqual([p.name, p.code]);
+      expect(Math.hypot(back.x - p.x, back.y - p.y, back.z - p.z)).toBeLessThan(0.1);
+    }
+  });
+
+  it("updates both the printed basis and coordinates after a survey edit", () => {
+    const moved = executeCommand(model, { type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 304800, northSouth: 0, elevation: 0 } });
+    if (!moved.ok) throw new Error(moved.error.message);
+    const expected = (304800 / (1_200_000 / 3937)).toFixed(4);
+    expect(rowsOf(moved.model).find(r => r.name === "A-1")?.easting).toBe(expected);
+    expect(table(moved.model).footer).not.toBe(table(model).footer);
+    expect(sceneToSvg(buildSheetSceneFor(moved.model, LAYOUT_POINTS_SHOWCASE_SHEET, { projectName: "Showcase" }))).toContain(expected);
+  });
+});

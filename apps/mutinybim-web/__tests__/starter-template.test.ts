@@ -43,7 +43,7 @@ function start(): { name: unknown; revision: number; builds: number; meshLoaded:
     expect(made.modelId).toBe("m-1");
     const { meshFileBodies }: Kernel = require("@permitzip/bim-kernel");
     const level = Object.values(made.elements)[0];
-    out = { name: level && "name" in level ? level.name : undefined, revision: made.revision, builds, meshLoaded: meshFileBodies.has(meshDigest) };
+    out = { name: level && "name" in level ? level.name : undefined, revision: made.revision, builds, meshLoaded: meshFileBodies.has(null, meshDigest) };
   });
   return out;
 }

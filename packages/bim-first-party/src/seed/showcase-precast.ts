@@ -123,7 +123,7 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
       viewId: PRECAST_LONG_SECTION_VIEW,
       name: "Precast bay section along a tee stem",
       viewType: "section",
-      crop: { min: { x: 0, y: -1 * FT }, max: { x: 80 * FT, y: 22 * FT } },
+      crop: { min: { x: 2 * FT, y: -1 * FT }, max: { x: 82 * FT, y: 22 * FT } },
       props: {
         scale: 96,
         discipline: "structure",

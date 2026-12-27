@@ -57,6 +57,18 @@ export interface ScriptRenderRequest {
   readonly maxPx?: number;
 }
 
+/** One point of a layout point file: a name, a code (`grid`, `wall`, `sleeve`, `anchor`...) and its model position in millimetres. */
+export interface ScriptLayoutPoint {
+  readonly name: string;
+  readonly code: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/** At most this many points in one layout point file. */
+export const MAX_SCRIPT_LAYOUT_POINTS = 5000;
+
 /** One 3D, CAD, or file export a script asks the host to run through `EXPORT_TARGET_POINT` (`ctx.export` / `documents.exportModel`). */
 export interface ScriptExportRequest {
   /** Registered export target id (for example `"glb"`, `"obj"`, `"stl"`, `"ifc"`, `"dwg"`, `"dxf"`, or `"<pack>.<name>"`). */
@@ -84,6 +96,10 @@ export interface ScriptExportRequest {
   readonly mode?: "3d" | "2d";
   /** Fraction used for ideal-loads dehumidification in an epJSON export. */
   readonly indoorRelativeHumidity?: number;
+  /** The points of a `layout-points-csv` file, model millimetres (`documents.layoutPoints`). */
+  readonly points?: readonly ScriptLayoutPoint[];
+  /** Coordinate column order of a `layout-points-csv` file (default `"northing_easting"`). */
+  readonly columns?: "northing_easting" | "easting_northing";
   /**
    * A presentation render instead of a model file (`target` `"still"` or `"flythrough"`):
    * the host path traces the saved revision in a render job (`rendering.renderStill`,
@@ -281,6 +297,14 @@ const exportRequestSchema = z
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
     indoorRelativeHumidity: z.number().gt(0).lt(1).optional(),
+    points: z.array(z.object({
+      name: z.string().min(1).max(40),
+      code: z.string().min(1).max(16),
+      x: z.number().finite(),
+      y: z.number().finite(),
+      z: z.number().finite(),
+    }).strict()).min(1).max(MAX_SCRIPT_LAYOUT_POINTS).optional(),
+    columns: z.enum(["northing_easting", "easting_northing"]).optional(),
     render: presentationRenderSchema.optional(),
   })
   .strict();

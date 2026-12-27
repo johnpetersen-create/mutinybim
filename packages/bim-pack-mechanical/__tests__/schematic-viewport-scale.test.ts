@@ -162,12 +162,20 @@ describe("hvac_system_schematic port tags", () => {
     expect(proof.findings.filter((f) => f.kind === "collision" || f.kind === "tight")).toEqual([]);
   });
 
-  it("leaves Showcase M-202's schematics as they print", () => {
+  it("fits M-202 in its narrower frame without losing the air branches or controls", () => {
     const proof = sheetProof(showcase, "sheet-m202", { projectName: "MutinyBIM Showcase" });
     expect(proof.findings).toEqual([]);
     // The air-side view includes the DDC, room sensor, RTU-1's wired points and four return branches.
     const vp = viewport(showcase, "vp-diag-hvac-system");
-    expect(vp.size).toEqual({ x: 514.9, y: 494.972 });
+    // The four returns share one main. They no longer push the control rail
+    // left by four empty lanes of 4.5 mm apiece.
+    const air = view(showcase, vp.viewId);
+    const labels = diagramItemsOf(showcase.elements, air, "imperial")
+      .flatMap((item) => item.note?.paragraphs.map((p) => p.runs.map((r) => r.text).join("")) ?? []);
+    expect(labels.filter((s) => s === "Return grille")).toHaveLength(4);
+    expect(labels.filter((s) => s === "Supply diffuser")).toHaveLength(9);
+    expect(labels).toEqual(expect.arrayContaining(["FD-1", "DDC-1", "ZTS-1", "OA-CFM", "SF-P"]));
+    expect(vp.size).toEqual({ x: 496.9, y: 494.972 });
     expect(vp.size).toEqual(frameForViewport(showcase, vp, view(showcase, vp.viewId)).size);
   });
 });

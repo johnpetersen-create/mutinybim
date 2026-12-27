@@ -1,4 +1,4 @@
-import { ifcLayerCategoryOf, layerToleranceMm, type MaterialLayerSet } from "@permitzip/bim-kernel";
+import { ifcLayerCategoryOf, layerSumAgainst, layerToleranceMm, type MaterialLayerSet } from "@permitzip/bim-kernel";
 import { $, bool, en, list, real, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -30,10 +30,6 @@ export function flatLayerPlace(topMm: number): LayerPlace {
   return { direction: "AXIS3", sense: "NEGATIVE", offsetMm: topMm };
 }
 
-export function layersTotalMm(set: MaterialLayerSet): number {
-  return set.layers.reduce((s, l) => s + l.thicknessMm, 0);
-}
-
 export class MaterialLayerWriter {
   private readonly sets = new Map<string, StepRef>();
   private readonly uses = new Map<string, { readonly set: MaterialLayerSet; readonly place: LayerPlace | null; readonly members: StepRef[] }>();
@@ -56,7 +52,7 @@ export class MaterialLayerWriter {
     let where: LayerPlace | null = null;
     let why: "side" | "shape" | "thickness" | null = null;
     if (place === "side" || place === "shape") why = place;
-    else if (Math.abs(layersTotalMm(set) - thicknessMm) > layerToleranceMm(thicknessMm)) why = "thickness";
+    else if (Math.abs(layerSumAgainst(set.layers, thicknessMm).differenceMm) > layerToleranceMm(thicknessMm)) why = "thickness";
     else where = place;
     if (why && fromIfc) this.unplaced[why] += 1;
     const key = where ? `${set.id}|${where.direction}|${where.sense}|${Math.round(where.offsetMm * 1000) / 1000}` : `${set.id}|`;

@@ -90,6 +90,8 @@ interface Running {
   /** Settles once this call may answer pending (an apply at once; a run once a render or a print starts). */
   readonly pendable: Promise<void>;
   readonly markPendable: () => void;
+  /** It may answer pending whenever it is late, so it can wait long for the person. */
+  readonly pendingAtOnce: boolean;
   /** Calls whose client is still there to read the answer. */
   waiting: number;
   alone: ReturnType<typeof setTimeout> | undefined;
@@ -143,7 +145,7 @@ export function reportLongCallProgress(progress: LongCallProgress): void {
  * Inside an apply: how a gate names where the person approves while it waits,
  * and whether the call already answered pending. Absent outside an apply.
  */
-export function applyApprovalHooks(): { waiting(where: ApprovalWaiting): void; answeredPending(): boolean } | undefined {
+export function applyApprovalHooks(): { waiting(where: ApprovalWaiting): void; answeredPending(): boolean; readonly canAnswerPending: boolean } | undefined {
   const running = current.getStore();
   if (!running) return undefined;
   return {
@@ -151,6 +153,7 @@ export function applyApprovalHooks(): { waiting(where: ApprovalWaiting): void; a
       running.approval = { message: where.message.slice(0, 600), ...(where.url ? { url: where.url.slice(0, 600) } : {}) };
     },
     answeredPending: () => running.answeredPending,
+    canAnswerPending: running.pendingAtOnce,
   };
 }
 
@@ -465,6 +468,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
         listeners: new Set(),
         pendable: pendable.promise,
         markPendable: () => pendable.resolve(),
+        pendingAtOnce: words.pendingAtOnce,
         waiting: 0,
         alone: undefined,
         abandoned: new AbortController(),

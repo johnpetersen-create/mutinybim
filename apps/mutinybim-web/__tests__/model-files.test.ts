@@ -33,6 +33,11 @@ import { openDb, type WebStore } from "../src/db";
 import { createUploads } from "../src/uploads";
 import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
+import { modelPictures } from "../client/model-pictures";
+import { pictureBytes, readProjectPicture } from "@permitzip/bim-editor/host/project-picture";
+import { checkPicture, PICTURE_LIMITS } from "@permitzip/bim-kernel";
+import { AgentSession } from "@permitzip/bim-sync";
+import WebSocket from "ws";
 import { webRest, openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
@@ -264,6 +269,135 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
   onRead = async () => { expect((await post("/logout", {}, owner)).status).toBe(303); };
   expect((await get(url, owner)).status).toBe(404);
 }, 120_000);
+
+test("a picture painted on a part is read only through its own model, by people who can still open it", async () => {
+  const fileId = "00000000-0000-4000-8000-000000000006";
+  const bytes = new Uint8Array(32);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 9, 0, 0, 0, 9]);
+  let modelId = "";
+  let onRead: (() => Promise<void>) | undefined;
+  // A store that holds one file, for one model, and answers only the exact row asked for.
+  const fetchImpl: Fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/uploads/" + fileId + "/0")) {
+      await onRead?.();
+      return new Response(bytes);
+    }
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: bytes.length, reserved: 0, categories: { asset: bytes.length } });
+    const row = url.pathname.endsWith("/storage_uploads") && url.searchParams.get("model_id") === "eq." + modelId && url.searchParams.get("id") === "eq." + fileId;
+    return Response.json(row ? [{ id: fileId, model_id: modelId, size_bytes: bytes.length, name: "logo.png", category: "asset", committed: true, storage_backend_id: "test" }] : []);
+  };
+  const config = { url: "https://example.test", secretKey: "test", fetchImpl };
+  await start(undefined, { uploads: createUploads(webRest(config), { id: "test", managed: managedFiles(config) }) });
+  const owner = await signUp("owner@example.com", "Owner");
+  const viewer = await signUp("reader@example.com", "Reader");
+  const stranger = await signUp("other@example.com", "Other");
+  modelId = await makeModel(owner, "Demo");
+  const elsewhere = await makeModel(owner, "Another");
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "reader@example.com", role: "view" });
+
+  // The editor's own path: the material's mark, the page's port, this server, then the check on the bytes.
+  const ref = { fileId, contentHash: `sha384:${createHash("sha384").update(bytes).digest("hex")}` };
+  const read = async (model: string, cookie: string, id = fileId) => {
+    const got = await readProjectPicture({ ...modelPictures(`/api/models/${model}/uploads/`, (url) => get(url, cookie)), upload: () => Promise.reject(new Error("not here")) }, model, id);
+    return checkPicture(ref, got);
+  };
+  await expect(read(modelId, owner)).resolves.toMatchObject({ mime: "image/png" });
+  await expect(read(modelId, viewer)).resolves.toMatchObject({ mime: "image/png" });
+  expect((await get(`/api/models/${modelId}/uploads/${fileId}`, viewer)).headers.get("cache-control")).toBe("private, no-store");
+
+  const refused = /isn't in this project, or you can't open it/;
+  await expect(read(modelId, stranger)).rejects.toThrow(refused);
+  // A record copied into another model names a file that model doesn't have, whoever opens it.
+  await expect(read(elsewhere, owner)).rejects.toThrow(refused);
+  // Nor can a record reach out of its model by what it calls the file.
+  for (const id of [`../../${modelId}/uploads/${fileId}`, `${fileId}?download`, "https://example.test/x.png"]) {
+    await expect(read(elsewhere, owner, id)).rejects.toThrow("The picture is no longer in the workspace");
+  }
+
+  // Sharing withdrawn while the file is being read holds the answer back, and every later one.
+  onRead = async () => { expect((await post(`/models/${modelId}/share/${userId("reader@example.com")}/delete`, {}, owner)).status).toBe(200); };
+  await expect(read(modelId, viewer)).rejects.toThrow(refused);
+  onRead = undefined;
+  await expect(read(modelId, viewer)).rejects.toThrow(refused);
+  await expect(read(modelId, owner)).resolves.toMatchObject({ mime: "image/png" });
+}, 120_000);
+
+test("a branch's pictures are Main's files, read by whoever can still open Main and by nobody else", async () => {
+  const fileId = "00000000-0000-4000-8000-000000000007";
+  const bytes = new Uint8Array([1, 2, 3]);
+  let modelId = "";
+  const fetchImpl: Fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/uploads/" + fileId + "/0")) return new Response(bytes);
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: 3, reserved: 0, categories: { asset: 3 } });
+    const row = url.pathname.endsWith("/storage_uploads") && url.searchParams.get("model_id") === "eq." + modelId && url.searchParams.get("id") === "eq." + fileId;
+    return Response.json(row ? [{ id: fileId, model_id: modelId, size_bytes: 3, name: "logo.png", category: "asset", committed: true, storage_backend_id: "test" }] : []);
+  };
+  const files = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const { models } = await start(undefined, { uploads: createUploads(webRest(files), { id: "test", managed: managedFiles(files) }) });
+  const maker = await signUp("maker@example.com", "Maker");
+  const guest = await signUp("guest@example.com", "Guest");
+  const viewer = await signUp("reader@example.com", "Reader");
+  const stranger = await signUp("other@example.com", "Other");
+  modelId = await makeModel(maker, "Demo");
+  await shareByInvitation(base, dataDir, { owner: maker, recipient: guest, modelId, email: "guest@example.com", role: "edit" });
+  await shareByInvitation(base, dataDir, { owner: maker, recipient: viewer, modelId, email: "reader@example.com", role: "view" });
+  const main = await AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId, actor: { id: userId("maker@example.com"), kind: "human", name: "Maker" }, timeoutMs: 4000,
+    socketFactory: (url, handles) => {
+      const ws = new WebSocket(url, { headers: { cookie: maker } });
+      ws.on("open", handles.onOpen);
+      ws.on("message", (data) => handles.onMessage(data.toString()));
+      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+      ws.on("error", (error) => handles.onClose(error.message));
+      return ws;
+    },
+  });
+  const made = await main.lineageRequest({ type: "lineage_create", name: "Study", role: "private_option" }).finally(() => main.close());
+  if (made.type !== "lineage_saved") throw new Error(JSON.stringify(made));
+  const branch = made.lineage.id;
+  await expect(models.changeCopyShare(modelId, { copyId: branch, creatorId: userId("maker@example.com"), userId: userId("guest@example.com"), capability: "read" })).resolves.toBe(true);
+
+  // The branch, and a picture from the address the editor on that branch reads it at, which is Main's.
+  const reach = async (cookie: string) => ({
+    branch: (await get(`/api/projects/${modelId}/building-model?branch=${branch}`, cookie)).status,
+    picture: await readProjectPicture({ ...modelPictures(`/api/models/${modelId}/uploads/`, (url) => get(url, cookie)), upload: () => Promise.reject(new Error("not here")) }, modelId, fileId).then((got) => got.length, () => "refused"),
+  });
+  expect(await reach(maker)).toEqual({ branch: 200, picture: 3 });
+  expect(await reach(guest)).toEqual({ branch: 200, picture: 3 });
+  expect(await reach(viewer)).toEqual({ branch: 404, picture: 3 });
+  expect(await reach(stranger)).toEqual({ branch: 404, picture: "refused" });
+  // The branch's own name is no address for files.
+  expect((await get(`/api/models/${encodeURIComponent(`${modelId}~${branch}`)}/uploads/${fileId}`, maker)).status).toBe(404);
+
+  // Left with a grant on the branch alone, a person has neither: a branch opens only for people Main is open to.
+  expect((await post(`/models/${modelId}/share/${userId("guest@example.com")}/delete`, {}, maker)).status).toBe(200);
+  expect(await reach(guest)).toEqual({ branch: 404, picture: "refused" });
+  expect(await reach(maker)).toEqual({ branch: 200, picture: 3 });
+}, 120_000);
+
+test("a painted picture's download stops at its limit, whatever file the mark names", async () => {
+  const port = (answer: Response) => ({ link: async () => Response.json({ download_url: "/x" }), bytes: async () => answer, upload: () => Promise.reject(new Error("not here")) });
+  const over = /over 8 MB, the most a painted one may be/;
+  // A server that says how big the file is: nothing of it is read.
+  let pulled = 0;
+  const endless = () => new ReadableStream<Uint8Array>({ pull: (c) => { pulled++; c.enqueue(new Uint8Array(1024 * 1024)); } }, { highWaterMark: 0 });
+  await expect(readProjectPicture(port(new Response(endless(), { headers: { "content-length": String(500 * 1024 * 1024) } })), "m", "f")).rejects.toThrow(over);
+  expect(pulled).toBe(0);
+  // One that doesn't: reading stops at the limit.
+  await expect(readProjectPicture(port(new Response(endless())), "m", "f")).rejects.toThrow(over);
+  expect(pulled).toBe(PICTURE_LIMITS.bytes / 1024 / 1024 + 1);
+  // Someone who stops waiting stops the request itself, through the page's own port.
+  const asked: (AbortSignal | undefined)[] = [];
+  const signal = new AbortController().signal;
+  await readProjectPicture({ ...modelPictures("/files/", async (_url, given) => { asked.push(given); return new Response(new Uint8Array(1)); }), upload: port(new Response()).upload }, "m", "0".repeat(36), signal);
+  expect(asked).toEqual([signal]);
+  // One at the limit comes whole, and a picture on a sheet keeps the limits it had.
+  const whole = new Uint8Array(PICTURE_LIMITS.bytes).fill(7);
+  await expect(readProjectPicture(port(new Response(whole)), "m", "f")).resolves.toEqual(whole);
+  await expect(pictureBytes(port(new Response(new Uint8Array(PICTURE_LIMITS.bytes + 1))), "/x")).resolves.toHaveLength(PICTURE_LIMITS.bytes + 1);
+});
 
 async function checkSetDownloads(bucket?: ObjectStore) {
   await start(bucket);

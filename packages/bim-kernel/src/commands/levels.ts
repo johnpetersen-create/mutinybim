@@ -263,6 +263,8 @@ function uniqueName(name: string, taken: ReadonlySet<string>): string {
  * are still part of the change, so every view redraws them where they now are.
  */
 function standsOn(el: BimElement, levelId: ElementId): boolean {
+  // A point placement also supplies the base of any parts mounted on this component.
+  if (el.kind === "component" && el.placement?.kind === "point") return el.placement.levelId === levelId;
   return (el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting") && el.levelId === levelId;
 }
 

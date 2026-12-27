@@ -192,8 +192,8 @@ export async function measureIfcWithWebIfc(bytes: Uint8Array): Promise<{ readonl
           const v = api.GetVertexArray(geometry.GetVertexData(), geometry.GetVertexDataSize());
           const ix = api.GetIndexArray(geometry.GetIndexData(), geometry.GetIndexDataSize());
           const n = Math.floor(v.length / 6);
-          const points: number[][] = new Array(n);
-          const keys: string[] = new Array(n);
+          const points = new Array<number[]>(n);
+          const keys = new Array<string>(n);
           for (let i = 0; i < n; i++) {
             const x = v[i * 6]!, y = v[i * 6 + 1]!, z = v[i * 6 + 2]!;
             keys[i] = weldKey(x, y, z);
@@ -283,8 +283,8 @@ export function measureNativeSolids(model: ModelState, solids: readonly Solid[] 
     } else if (s.mesh) {
       const p = s.mesh.positions;
       const n = Math.floor(p.length / 3);
-      const points: number[][] = new Array(n);
-      const keys: string[] = new Array(n);
+      const points = new Array<number[]>(n);
+      const keys = new Array<string>(n);
       for (let i = 0; i < n; i++) {
         points[i] = place(p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!);
         keys[i] = weldKey(p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!);

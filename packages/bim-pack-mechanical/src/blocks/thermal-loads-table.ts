@@ -434,7 +434,11 @@ export function renderHvacLoadsTable(
     deps.add(b.spaceId);
     for (const s of b.surfaces) {
       if (s.sourceElementId) deps.add(s.sourceElementId);
-      for (const sub of s.subSurfaces) deps.add(sub.elementId);
+      for (const sub of s.subSurfaces) {
+        deps.add(sub.elementId);
+        if (sub.inOpeningId) deps.add(sub.inOpeningId);
+      }
+      for (const o of s.roofedOpenings ?? []) deps.add(o.elementId);
     }
 
     const loads = readSpaceThermalLoads(allLoads.get(b.spaceId) ?? []);

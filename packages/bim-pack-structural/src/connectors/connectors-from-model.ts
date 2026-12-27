@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+import { elementsOfKind, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { structuralLoadingStandardOfRecord } from "../governing-loading-standard";
+import type { CaseForces, PostNode, SpanNode, Target } from "../gravity-transfer/transfer-engine";
+import { gravityTransferOf, type GravityTransferRead } from "../gravity-transfer/transfer-from-model";
+import { inputDigest } from "../json-parts";
+import { lateralSystemOf, type LateralSystemRead } from "../lateral/lateral-from-model";
+import { roofFramingOf } from "../wood-roof/roof-framing-from-model";
+import { isRoofFraming } from "../wood-roof/roof-framing-settings";
+import { connectorChecks, gravityCombinations, loadFactorOf, type ConnectionPoint, type ConnectorCheck, type ConnectorDemand } from "./connector-design";
+import { isConnectorSet, readConnectorSettings, type ConnectorConnection, type ConnectorProduct, type ConnectorSettings } from "./connector-settings";
+
+/**
+ * A connector set read against the model: where each connection is, what the
+ * framing makes of it (sizes, hung or seated, skew, slope), its demand from
+ * the gravity transfer's reactions and the lateral system's chords, the checks
+ * against the chosen product, and what still has no connector. Worked out on
+ * every read, so an edit to a support, a load, the framing or the library
+ * shows at once; a product chosen for other conditions reads as stale. It
+ * chooses nothing and changes nothing.
+ */
+
+type Elements = Readonly<Record<string, BimElement>>;
+const LB_N = 4.4482216152605;
+const IN = 25.4;
+
+export interface PlacedPoint extends ConnectionPoint {
+  readonly at: Vec2;
+  readonly z: number;
+  /** Plan direction of the carried member, for drawing. */
+  readonly dir: Vec2;
+}
+
+export interface ConnectionRead {
+  readonly id: string;
+  readonly productId: string | null;
+  readonly product: ConnectorProduct | null;
+  readonly points: readonly PlacedPoint[];
+  readonly checks: readonly (ConnectorCheck & { readonly point: string })[];
+  /** ok: every demand compared and carried. */
+  readonly status: "ok" | "over" | "incomplete" | "not_chosen";
+  readonly worst: number | null;
+  readonly choice: "none" | "unrecorded" | "current" | "stale";
+  /** What the product would be chosen for now: `chosenFor` when it is. */
+  readonly signature: string;
+}
+
+export interface ConnectorFinding {
+  readonly code: string;
+  readonly severity: "error" | "warning" | "info";
+  readonly message: string;
+  readonly ids: readonly string[];
+  readonly at?: Vec2;
+  readonly z?: number;
+}
+
+export interface ConnectorSetRead {
+  readonly id: string;
+  readonly settings: ConnectorSettings;
+  readonly connections: readonly ConnectionRead[];
+  /** Ends that hang and chords that lift, with no connection on them. */
+  readonly unconnected: readonly string[];
+  readonly findings: readonly ConnectorFinding[];
+  readonly complete: boolean;
+  readonly dependsOn: readonly string[];
+}
+
+const toLb = (f: CaseForces) => ({ dead: f.dead / LB_N, floor_live: f.floor_live / LB_N, roof_live: f.roof_live / LB_N, snow: f.snow / LB_N });
+const unit = (v: Vec2): Vec2 => { const l = Math.hypot(v.x, v.y) || 1; return { x: v.x / l, y: v.y / l }; };
+
+/** Everything a set's points are read from, once per read. */
+interface Source {
+  readonly elements: Elements;
+  readonly units: UnitSystem;
+  readonly settings: ConnectorSettings;
+  readonly transfer: GravityTransferRead | null;
+  readonly lateral: LateralSystemRead | null;
+  readonly asce7: "2016" | "2022" | null;
+  readonly byKey: ReadonlyMap<string, SpanNode | PostNode>;
+}
+
+/** Plan direction, width and kind of what an end lands on. */
+function landing(src: Source, t: Target): { readonly to: ConnectionPoint["to"]; readonly dir: Vec2 | null } {
+  if (t.kind === "missing") return { to: { kind: "missing", id: t.why, widthIn: null }, dir: null };
+  if (t.kind === "node") {
+    const n = src.transfer?.nodes.find((x) => x.id === t.id);
+    if (n?.kind === "span") return { to: { kind: "member", id: n.label, widthIn: n.widthMm ? n.widthMm / IN : null }, dir: unit({ x: n.b.x - n.a.x, y: n.b.y - n.a.y }) };
+    if (n) return { to: { kind: "post", id: n.label, widthIn: null }, dir: null };
+    const w = src.elements[t.id];
+    if (w?.kind === "wall") return { to: { kind: "wall", id: w.id, widthIn: null }, dir: unit({ x: w.end.x - w.start.x, y: w.end.y - w.start.y }) };
+  }
+  return { to: { kind: t.kind === "foundation" ? "foundation" : "member", id: t.id, widthIn: null }, dir: null };
+}
+
+function gravity(src: Source, r: CaseForces | undefined): { readonly demands: readonly ConnectorDemand[]; readonly none: string | null } {
+  if (!r) return { demands: [], none: "the gravity transfer gives it no reaction" };
+  const lb = toLb(r);
+  if (lb.dead + lb.floor_live + lb.roof_live + lb.snow <= 0.5) return { demands: [], none: "the gravity transfer's stated loads put no reaction on it" };
+  if (!src.asce7) return { demands: [], none: "the loads are combined only under a confirmed ASCE 7-16 or 7-22 Code of Record" };
+  const d = src.settings.scope.duration;
+  if (!d) return { demands: [], none: "the load duration factors are not stated" };
+  return { demands: gravityCombinations(lb, src.asce7, d), none: null };
+}
+
+function spanEnd(src: Source, n: SpanNode, end: 0 | 1): PlacedPoint {
+  const at = end === 0 ? n.a : n.b;
+  const { to, dir } = landing(src, n.supports[end]);
+  const own = unit({ x: n.b.x - n.a.x, y: n.b.y - n.a.y });
+  const res = src.transfer?.result.spans.find((s) => s.id === n.id);
+  const g = n.allToA && end === 1 ? { demands: [], none: "a ridge board takes no reaction in this transfer" } : gravity(src, end === 0 ? res?.reactionA : res?.reactionB);
+  // A rafter's section depth is square to it, so it comes from the framing, not from its top and bottom.
+  const set = src.elements[n.setId];
+  const m = set && isRoofFraming(set) ? roofFramingOf(src.elements, set, src.units)?.members.find((x) => x.id === n.id) : undefined;
+  const depth = m ? m.depthMm : n.topZ - n.baseZ;
+  return {
+    id: `${n.setId}/${n.keys?.[0] ?? n.id}/${end === 0 ? "a" : "b"}`, kind: "member_end", label: `${n.label} ${end === 0 ? "a" : "b"}`,
+    widthIn: n.widthMm ? n.widthMm / IN : null, depthIn: depth / IN, to, hung: n.vias[end] === "hung",
+    skewDeg: dir ? 90 - (Math.acos(Math.min(1, Math.abs(own.x * dir.x + own.y * dir.y))) * 180) / Math.PI : to.kind === "post" ? 0 : null,
+    slopeDeg: m ? (Math.atan(Math.abs(m.slope)) * 180) / Math.PI : 0,
+    demands: g.demands, noDemand: g.none, at, z: n.baseZ, dir: end === 0 ? own : { x: -own.x, y: -own.y },
+  };
+}
+
+function postEnd(src: Source, n: PostNode, end: "top" | "base"): PlacedPoint {
+  const g = gravity(src, src.transfer?.result.posts.find((p) => p.id === n.id)?.load);
+  const e = src.transfer?.edges.find((x) => x.from === n.id);
+  const to = end === "top" ? { kind: "member", id: "the member it carries", widthIn: null } : { kind: e?.toKind === "foundation" ? "foundation" : e?.toKind ?? "missing", id: e?.to ?? "nothing", widthIn: null };
+  return { id: `${n.setId}/${n.label}/${end}`, kind: end === "top" ? "post_top" : "post_base", label: `${n.label} ${end}`, widthIn: null, depthIn: null, to, hung: false, skewDeg: null, slopeDeg: null, demands: g.demands, noDemand: g.none, at: n.at, z: end === "top" ? n.topZ : n.baseZ, dir: { x: 1, y: 0 } };
+}
+
+function chordPoint(src: Source, lateral: LateralSystemRead, chord: string): PlacedPoint | null {
+  const own = lateral.chords.filter((c) => c.from === chord);
+  const first = own[0];
+  if (!first) return null;
+  const basis = lateral.settings.basis?.basis;
+  const duration = src.settings.scope.duration;
+  const demands = !lateral.codeOfRecord.ok || !basis || (basis === "asd" && !duration) ? [] : own.filter((c) => c.tension > LB_N / 2).map((c): ConnectorDemand => ({
+    name: c.caseId, direction: "up", lb: c.tension / LB_N, basis: basis === "asd" ? "asd" : "lrfd", duration: basis === "asd" ? duration?.lateral ?? null : null,
+    // NDS Table N3: every strength combination with 1.0W or 1.0E has a time effect factor of 1.0.
+    ...(basis === "asd" ? {} : { timeEffect: 1 }), source: `lateral system ${lateral.id}`, combination: c.caseId,
+  }));
+  const seg = lateral.segments.find((s) => chord.startsWith(`${s.id}:`));
+  const dir = seg ? unit(chord.endsWith(":end") ? { x: seg.a.x - seg.b.x, y: seg.a.y - seg.b.y } : { x: seg.b.x - seg.a.x, y: seg.b.y - seg.a.y }) : { x: 1, y: 0 };
+  const why = !lateral.codeOfRecord.ok ? "the lateral system has no confirmed ASCE 7 Code of Record" : !basis ? "the lateral system states no force basis" : basis === "asd" && !duration ? "the load duration factors are not stated" : "no case lifts this chord";
+  return {
+    id: `${lateral.id}/${chord}`, kind: "chord", label: chord, widthIn: null, depthIn: null, hung: false, skewDeg: null, slopeDeg: null,
+    to: first.to.kind === "missing" ? { kind: "missing", id: "nothing", widthIn: null } : { kind: first.to.kind === "foundation" ? "foundation" : "member", id: first.to.id, widthIn: null },
+    demands, noDemand: demands.length ? null : why, at: first.at, z: first.z, dir,
+  };
+}
+
+const cache = new WeakMap<Elements, Map<string, ConnectorSetRead | null>>();
+
+export function connectorSetOf(elements: Elements, el: BimElement, units: UnitSystem = "imperial"): ConnectorSetRead | null {
+  if (!isConnectorSet(el)) return null;
+  let by = cache.get(elements);
+  if (!by) cache.set(elements, (by = new Map<string, ConnectorSetRead | null>()));
+  const key = `${el.id}|${units}`;
+  if (!by.has(key)) by.set(key, readSet(elements, el, units));
+  return by.get(key) ?? null;
+}
+
+export const connectorSets = (elements: Elements): BimElement[] => elementsOfKind(elements, "component").filter(isConnectorSet).sort((a, b) => a.id.localeCompare(b.id));
+
+function sourceOf(elements: Elements, settings: ConnectorSettings, units: UnitSystem): Source {
+  const t = settings.scope.gravityTransfer ? elements[settings.scope.gravityTransfer] : undefined;
+  const l = settings.scope.lateralSystem ? elements[settings.scope.lateralSystem] : undefined;
+  const transfer = t ? gravityTransferOf(elements, t, units) : null;
+  const std = structuralLoadingStandardOfRecord({ elements });
+  const byKey = new Map<string, SpanNode | PostNode>();
+  for (const n of transfer?.nodes ?? []) for (const k of n.kind === "span" ? n.keys ?? [] : [n.label]) byKey.set(`${n.setId}/${k}`, n);
+  return { elements, units, settings, transfer, lateral: l ? lateralSystemOf(elements, l, units) : null, asce7: std.status === "recorded" && (std.edition === "2016" || std.edition === "2022") ? std.edition : null, byKey };
+}
+
+function pointsOf(src: Source, c: Pick<ConnectorConnection, "at">): { readonly points: PlacedPoint[]; readonly lost: string[] } {
+  const points = new Map<string, PlacedPoint>();
+  const lost: string[] = [];
+  if ("lateral" in c.at) {
+    for (const chord of c.at.chords) {
+      const p = src.lateral && src.lateral.id === c.at.lateral ? chordPoint(src, src.lateral, chord) : null;
+      if (p) points.set(p.id, p); else lost.push(chord);
+    }
+    return { points: [...points.values()], lost };
+  }
+  const { framing, members, end } = c.at;
+  for (const key of members) {
+    const n = src.byKey.get(`${framing}/${key}`);
+    const post = end === "top" || end === "base";
+    if (!n || (n.kind === "post") !== post) { lost.push(key); continue; }
+    const found = n.kind === "post" ? [postEnd(src, n, end as "top" | "base")] : (end === "both" ? [0, 1] as const : [end === "a" ? 0 as const : 1 as const]).map((e) => spanEnd(src, n, e));
+    for (const p of found) points.set(p.id, p);
+  }
+  return { points: [...points.values()], lost };
+}
+
+const stated = (c: Pick<ConnectorConnection, "id" | "demands">): ConnectorDemand[] => (c.demands ?? []).map((d, i) => ({ name: d.combination ?? `stated ${d.direction}`, direction: d.direction, lb: d.lb, basis: d.basis, duration: d.basis === "asd" ? d.duration ?? null : null, ...(d.basis === "lrfd" ? { timeEffect: d.timeEffect ?? null } : {}), source: d.source, combination: d.combination ?? `${c.id}:${i}` }));
+
+function signatureOf(c: ConnectorConnection, product: ConnectorProduct | null, points: readonly PlacedPoint[]): string {
+  const r = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
+  return inputDigest([product, c.service ?? null, c.fasteners ?? null, points.map((p) => [p.id, p.kind, r(p.widthIn), r(p.depthIn), p.to.kind, p.to.id, r(p.to.widthIn), p.hung, r(p.skewDeg), r(p.slopeDeg), p.demands.map((d) => [d.name, d.direction, Math.round(d.lb), d.basis, loadFactorOf(d.basis, d)])])]);
+}
+
+function readConnection(src: Source, c: ConnectorConnection, find: (f: ConnectorFinding) => void, setId: string): ConnectionRead {
+  const { points: bare, lost } = pointsOf(src, c);
+  const extra = stated(c);
+  const points = bare.map((p) => (extra.length ? { ...p, demands: [...p.demands, ...extra] } : p));
+  const placeId = "lateral" in c.at ? c.at.lateral : c.at.framing;
+  const ids = [setId, placeId];
+  if (lost.length) find({ code: "connection-lost", severity: "error", ids, message: `Connection ${c.id}: ${lost.slice(0, 4).join(", ")}${lost.length > 4 ? ` and ${lost.length - 4} more` : ""} ${lost.length === 1 ? "is" : "are"} not on the ${"lateral" in c.at ? "lateral system" : "gravity path"} it names: the framing changed, or the key is wrong. Its load is not checked.` });
+  const product = c.product ? src.settings.library[c.product] ?? null : null;
+  // With a product, each check that can't be made says this itself.
+  if (!product) for (const d of extra) if (loadFactorOf(d.basis, d) === null) find({ code: "demand-duration", severity: "error", ids, message: `Connection ${c.id}: the stated ${d.direction} demand is ${d.basis === "asd" ? "ASD and gives no load duration factor (NDS Table 2.3.2)" : "LRFD and gives no time effect factor (NDS Table N3)"}, so no published capacity can be matched to it.` });
+  const signature = signatureOf(c, product, points);
+  const base = { id: c.id, productId: c.product ?? null, product, points, signature };
+  if (!c.product) {
+    find({ code: "not-chosen", severity: "warning", ids, message: `Connection ${c.id} has no product chosen: ${points.length} place${points.length === 1 ? "" : "s"}. Read the products that fit, and choose one.` });
+    return { ...base, checks: [], status: "not_chosen", worst: null, choice: "none" };
+  }
+  if (!product) {
+    find({ code: "product-lost", severity: "error", ids, message: `Connection ${c.id} uses ${c.product}, which is not in the library.` });
+    return { ...base, checks: [], status: "incomplete", worst: null, choice: "none" };
+  }
+  const checks: (ConnectorCheck & { point: string })[] = [];
+  const grouped = new Map<string, { code: string; severity: ConnectorFinding["severity"]; message: string; at: PlacedPoint; labels: string[]; ratio: number }>();
+  let bad = lost.length > 0 || !points.length;
+  for (const p of points) {
+    const r = connectorChecks(product, c, p);
+    checks.push(...r.checks.map((k) => ({ ...k, point: p.id })));
+    if (r.checks.some((k) => k.status !== "ok")) bad = true;
+    const ratio = Math.max(0, ...r.checks.map((k) => k.ratio ?? 0));
+    for (const i of r.issues) {
+      if (i.severity === "error" || i.code === "demand-missing" || i.code === "anchorage-unverified") bad = true;
+      // One finding per connection and kind of problem, told at its worst place.
+      const key = i.code === "over-capacity" ? i.code : `${i.code}|${i.message}`;
+      const had = grouped.get(key);
+      if (!had) grouped.set(key, { ...i, at: p, labels: [p.label], ratio });
+      else { if (!had.labels.includes(p.label)) had.labels.push(p.label); if (ratio > had.ratio) Object.assign(had, { message: i.message, at: p, ratio }); }
+    }
+  }
+  for (const g of grouped.values()) {
+    find({ code: g.code, severity: g.severity, ids, at: g.at.at, z: g.at.z, message: `Connection ${c.id}, ${g.at.label}${g.labels.length > 1 ? ` and ${g.labels.length - 1} more` : ""}: ${product.model} ${g.message}.` });
+  }
+  const choice = !c.chosenFor ? "unrecorded" : c.chosenFor === signature ? "current" : "stale";
+  if (choice === "stale") find({ code: "choice-stale", severity: "warning", ids, message: `Connection ${c.id}: ${product.model} was chosen for other loads, members or product values. Check it again and choose it, or another.` });
+  const over = checks.some((k) => k.status === "over");
+  return { ...base, checks, status: over ? "over" : bad ? "incomplete" : "ok", worst: checks.reduce<number | null>((m, k) => (k.ratio === null ? m : Math.max(m ?? 0, k.ratio)), null), choice };
+}
+
+function readSet(elements: Elements, el: BimElement, units: UnitSystem): ConnectorSetRead {
+  const { settings, problems } = readConnectorSettings(el);
+  const src = sourceOf(elements, settings, units);
+  const findings: ConnectorFinding[] = [];
+  const seen = new Set<string>();
+  const find = (f: ConnectorFinding) => { const k = `${f.code}|${f.message}`; if (!seen.has(k)) { seen.add(k); findings.push(f); } };
+  for (const p of problems) find({ code: "unreadable", severity: "error", ids: [el.id], message: `${el.id}: ${p}. Restate it.` });
+  const { gravityTransfer, lateralSystem } = settings.scope;
+  if (gravityTransfer && !src.transfer) find({ code: "scope-lost", severity: "error", ids: [el.id], message: `${gravityTransfer} is not a gravity load transfer in the model: connectors have no gravity demand to read.` });
+  if (lateralSystem && !src.lateral) find({ code: "scope-lost", severity: "error", ids: [el.id], message: `${lateralSystem} is not a lateral system in the model: connectors have no hold-down demand to read.` });
+  if (src.transfer && !src.asce7) find({ code: "no-loading-standard", severity: "error", ids: [el.id], message: "Gravity reactions are combined only under a confirmed ASCE 7-16 or ASCE 7-22 Code of Record, and the project has none. Connectors are not checked for them." });
+  if ((src.transfer || (src.lateral && src.lateral.settings.basis?.basis !== "strength")) && !settings.scope.duration) find({ code: "no-duration", severity: "error", ids: [el.id], message: "The load duration factors (NDS Table 2.3.2) are not stated, so no published ASD capacity can be matched to a load. State scope.duration with its source." });
+  if (src.transfer && !src.transfer.complete) find({ code: "path-incomplete", severity: "warning", ids: [el.id, src.transfer.id], message: `Gravity transfer ${src.transfer.id} has errors: some reactions its connectors are checked for may be missing load.` });
+
+  const connections = settings.connections.map((c) => readConnection(src, c, find, el.id));
+
+  // What hangs or lifts and has nothing on it.
+  const on = new Set(connections.flatMap((c) => c.points.map((p) => p.id)));
+  const open: PlacedPoint[] = [];
+  for (const n of src.transfer?.nodes ?? []) if (n.kind === "span") for (const e of [0, 1] as const) if (n.vias[e] === "hung") open.push(spanEnd(src, n, e));
+  for (const chord of new Set(src.lateral?.chords.filter((c) => c.tension > LB_N / 2).map((c) => c.from) ?? [])) { const p = src.lateral ? chordPoint(src, src.lateral, chord) : null; if (p) open.push(p); }
+  const unconnected = open.filter((p) => !on.has(p.id));
+  for (const [kind, what] of [["member_end", "member ends hang with no connector on them"], ["chord", "shear wall chords lift with no hold-down chosen"]] as const) {
+    const some = unconnected.filter((p) => p.kind === kind);
+    const first = some[0];
+    if (first) find({ code: "unconnected", severity: "warning", ids: [el.id], at: first.at, z: first.z, message: `${some.length} ${some.length === 1 ? what.replace("ends hang", "end hangs").replace("chords lift", "chord lifts").replace("them", "it") : what}: ${some.slice(0, 2).map((p) => p.label).join(", ")}${some.length > 2 ? ` and ${some.length - 2} more` : ""}.` });
+  }
+
+  const rank = (s: ConnectorFinding["severity"]) => (s === "error" ? 0 : s === "warning" ? 1 : 2);
+  findings.sort((a, b) => rank(a.severity) - rank(b.severity));
+  const std = structuralLoadingStandardOfRecord({ elements });
+  const deps = new Set<string>([...(src.transfer ? [src.transfer.id, ...src.transfer.dependsOn] : []), ...(src.lateral ? [src.lateral.id, ...src.lateral.dependsOn] : []), ...elementsOfKind(elements, "determination").filter((d) => d.kind === "determination" && d.determination.key === std.determinationKey).map((d) => d.id)]);
+  return { id: el.id, settings, connections, unconnected: unconnected.map((p) => p.id), findings, complete: !findings.some((f) => f.severity === "error") && connections.every((c) => c.status === "ok"), dependsOn: [...deps].filter((id) => id !== el.id && elements[id]).sort() };
+}
+
+/** Every member end, post and lifting chord the set's gravity transfer and lateral system give: where a connector can go, and the load there. */
+export function connectorPoints(elements: Elements, el: BimElement, units: UnitSystem = "imperial"): PlacedPoint[] {
+  const src = sourceOf(elements, readConnectorSettings(el).settings, units);
+  const out: PlacedPoint[] = [];
+  for (const n of src.transfer?.nodes ?? []) out.push(...(n.kind === "span" ? [spanEnd(src, n, 0), spanEnd(src, n, 1)] : [postEnd(src, n, "top"), postEnd(src, n, "base")]));
+  const lateral = src.lateral;
+  if (lateral) for (const chord of new Set(lateral.chords.map((c) => c.from))) { const p = chordPoint(src, lateral, chord); if (p) out.push(p); }
+  return out;
+}
+
+export interface ConnectorOption { readonly productId: string; readonly model: string; readonly fits: boolean; readonly worst: number | null; readonly why: readonly string[]; readonly signature: string }
+
+/** Every product of the library tried on a connection, those that pass first. It chooses none. */
+export function connectorOptions(elements: Elements, el: BimElement, connectionId: string, units: UnitSystem = "imperial"): ConnectorOption[] | null {
+  const read = connectorSetOf(elements, el, units);
+  const c = read?.settings.connections.find((x) => x.id === connectionId);
+  if (!read || !c) return null;
+  const src = sourceOf(elements, read.settings, units);
+  return Object.keys(read.settings.library).map((productId): ConnectorOption => {
+    const why: string[] = [];
+    const r = readConnection(src, { id: c.id, at: c.at, product: productId, ...(c.service ? { service: c.service } : {}), ...(c.fasteners ? { fasteners: c.fasteners } : {}), ...(c.demands ? { demands: c.demands } : {}), ...(c.anchorage ? { anchorage: c.anchorage } : {}) }, (f) => { if (f.severity !== "info") why.push(f.message); }, el.id);
+    return { productId, model: r.product?.model ?? productId, fits: r.status === "ok", worst: r.worst, why, signature: r.signature };
+  }).sort((a, b) => Number(b.fits) - Number(a.fits) || (b.worst ?? 0) - (a.worst ?? 0) || a.productId.localeCompare(b.productId));
+}

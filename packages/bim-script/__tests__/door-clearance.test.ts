@@ -50,18 +50,22 @@ const mm = (v: number) => units.mm(Math.round(v));
 const pipe = routes.pipe(units.in(2), "pvc");
 const SAN = { id: "sys-san", kind: "sanitary" as const, name: "Sanitary" };
 
+type Brief = Pick<Finding, "id" | "rule" | "elementIds" | "message">;
+const brief = (found: readonly Finding[]): Brief[] => found.map(({ id, rule, elementIds, message }) => ({ id, rule, elementIds, message }));
+
 interface Run {
   readonly door: string;
   readonly interior: string;
   readonly ids: Readonly<Record<string, string>>;
   readonly found: readonly Finding[];
-  readonly hard: readonly Finding[];
-  readonly ibc: readonly Finding[];
-  readonly kit: readonly Finding[];
-  readonly legacy: readonly Finding[];
-  readonly exception: readonly Finding[];
-  readonly involvingSink: readonly Finding[];
-  readonly kit48: readonly Finding[];
+  readonly hard: readonly Brief[];
+  readonly ibc: readonly Brief[];
+  readonly kit: readonly Brief[];
+  readonly irc: readonly Brief[];
+  readonly legacy: readonly Brief[];
+  readonly exception: readonly Brief[];
+  readonly involvingSink: readonly Brief[];
+  readonly kit48: readonly Brief[];
   readonly rules: readonly CheckRuleInfo[];
   readonly refusals: readonly string[];
 }
@@ -106,6 +110,7 @@ async function run(linked: readonly LinkedSurfaceSource[] = []): Promise<Run> {
       const hard = checks.clashes(ctx, { types: ["hard"], scope: "all", maxFindings: 100 });
       const ibc = checks.clashes(ctx, { onlyRules: RULES, scope: "all", maxFindings: 100, ruleParams: { [RULE]: { code_basis: "IBC 1010.1.5" }, [EXT]: { code_basis: "IBC 1010.1.5" } } });
       const kit = checks.doorClearance(ctx, { codeBasis: "IBC 1010.1.5" });
+      const irc = checks.doorClearance(ctx, { codeBasis: "IRC R311.3" });
       const legacy = checks.doorClearance(ctx, { codeBasis: "IBC 1010.1.6", ids: [deep.id], involving: true });
       const exception = checks.doorClearance(ctx, { codeBasis: "IBC 1010.1.5 Exception" });
       const involvingSink = checks.doorClearance(ctx, { codeBasis: "IBC 1010.1.5", ids: [deep.id], involving: true });
@@ -123,7 +128,9 @@ async function run(linked: readonly LinkedSurfaceSource[] = []): Promise<Run> {
       ctx.report("out", {
         door, interior,
         ids: { high: high.segment(1), switch: wallSwitch.id, rolling: rolling.id, stack1: stack.segment(1), overhead: overhead.segment(1), beside: beside.id, deep: deep.id, swing: swing.id, linkedPart: linkedPart.id },
-        found, hard, ibc, kit, legacy, exception, involvingSink, kit48, rules: checks.rules(ctx, { ids: RULES }), refusals,
+        // A report has a size limit: these lists only need their ids and messages.
+        found, hard: brief(hard), ibc: brief(ibc), kit: brief(kit), irc: brief(irc), legacy: brief(legacy), exception: brief(exception), involvingSink: brief(involvingSink), kit48: brief(kit48),
+        rules: checks.rules(ctx, { ids: RULES }), refusals,
       });
     },
   });
@@ -133,7 +140,7 @@ async function run(linked: readonly LinkedSurfaceSource[] = []): Promise<Run> {
   return output.report?.find((r) => r.label === "out")?.value as Run;
 }
 
-const on = (fs: readonly Finding[], id: string) => fs.filter((f) => f.elementIds.includes(id));
+const on = <F extends Brief>(fs: readonly F[], id: string): F[] => fs.filter((f) => f.elementIds.includes(id));
 
 describe("door clearance: MEP and components in a door's swing or landing", () => {
   beforeAll(() => installFirstPartyAddOns());
@@ -276,7 +283,8 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
     expect(stack[0]!.elementIds).toEqual(expect.arrayContaining([r.door, r.ids.stack1]));
     expect(stack[0]!.message).toMatch(/Door E-1 \(exterior\)/);
     expect(stack[0]!.message).toMatch(/landing/);
-    expect(stack[0]!.message).toMatch(/IRC R311\.3\/VRC 36 in\./);
+    // This model records no building code, so the finding says which basis it assumed and how to set it.
+    expect(stack[0]!.message).toMatch(/assumed 2021 IBC 1010\.1\.5\/VCC 44 in\.; set code_basis/);
     // The gap the live job found: no hard clash, because the pipe never touches the door.
     expect(on(r.hard, r.ids.stack1!).filter((f) => f.elementIds.includes(r.door))).toHaveLength(0);
   });
@@ -304,7 +312,7 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
 
   it("uses the 44 in. IBC landing when ruleParams picks IBC 1010.1.5", async () => {
     const r = await run();
-    expect(on(r.found, r.ids.deep!)).toHaveLength(0);
+    expect(on(r.irc, r.ids.deep!)).toHaveLength(0);
     const deep = on(r.ibc, r.ids.deep!);
     expect(deep).toHaveLength(1);
     // Only the selected sink is named, even with another obstruction at the same door.
@@ -318,7 +326,7 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
     const r = await run();
     // The sink 40 in. out is past a 36 in. landing, as under the IRC preset.
     expect(on(r.exception, r.ids.deep!)).toHaveLength(0);
-    expect(r.exception.map((f) => f.id).sort()).toEqual(r.found.filter((f) => RULES.includes(f.rule)).map((f) => f.id).sort());
+    expect(r.exception.map((f) => f.id).sort()).toEqual(r.irc.map((f) => f.id).sort());
     expect(r.exception.length).toBeGreaterThan(0);
     for (const f of r.exception) expect(f.message).toContain("2021 IBC 1010.1.5 Exc. (R-3, U, R-2 unit)/VCC 36 in.");
   });
@@ -329,7 +337,7 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
     expect(r.kit.map((f) => f.id).sort()).toEqual(r.ibc.map((f) => f.id).sort());
     // A 30 in. landing: the sink 40 in. out is clear, the stack 12 in. out is not; includeLinked: false leaves the linked door out.
     expect(on(r.kit48, r.ids.deep!)).toHaveLength(0);
-    expect(on(r.kit48, r.ids.stack1!)[0]?.message).toMatch(/30 in\. set \(basis IRC R311\.3\/VRC\)/);
+    expect(on(r.kit48, r.ids.stack1!)[0]?.message).toMatch(/clear floor: 30 in\. set\)/);
     expect(on(r.kit48, r.ids.linkedPart!)).toHaveLength(0);
   });
 
@@ -354,7 +362,7 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
     for (const rule of r.rules) {
       expect(rule).toMatchObject({ pack: "architecture", source: "addon" });
       expect(rule.rulesets).toEqual(expect.arrayContaining(["coordination", "default", "issue"]));
-      expect(rule.parameters.map((p) => [p.name, p.value])).toEqual([["code_basis", "IRC R311.3"], ["landing_depth_in", 0], ["width_allowance_in", 3]]);
+      expect(rule.parameters.map((p) => [p.name, p.value])).toEqual([["code_basis", "project"], ["landing_depth_in", 0], ["width_allowance_in", 3]]);
     }
   });
 
