@@ -1703,6 +1703,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report).toEqual([{ label: "Undo exercise", value: expect.objectContaining({ wallPresent: true, mine: [] }) }]);
   }, 120_000);
 
+  it("gutter-coverage finds the break on Showcase A-106 without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["gutter-coverage"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.map(r => r.value)).toMatchObject([
+      { status: "warning", gutterIds: ["gutter-east", "gutter-west"], uncovered: [
+        { from: { value: 5.8 }, to: { value: 6.087 }, length: { kind: "length", value: expect.closeTo(0.287, 10) } },
+      ] },
+      { status: "pass", excludedLength: { value: expect.closeTo(0.287, 10) }, uncovered: [] },
+    ]);
+  }, 120_000);
+
   it("floor-finish-coverage checks the saved pavers on Showcase A-101 without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["floor-finish-coverage"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -1977,6 +1990,14 @@ describe("examples: every showcase script runs through the core tools", () => {
   it("part-on-its-side runs on the Showcase, beside its own parts on their side", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["part-on-its-side"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.report?.find((r) => r.label === "L unit on its side")?.value).toEqual({ "OS-1 in the open corner": 0, "OS-2 through the foot": 1 });
+  }, 120_000);
+
+  it("campus-ifc reads the two Showcase samples and writes nothing until asked", async () => {
+    for (const start of ["starter", "showcase"] as const) {
+      const result = await runExample(KIT_EXAMPLE_SOURCES["campus-ifc"] ?? "", start === "showcase" ? { repoRoot: REPO_ROOT, start: freshShowcase() } : { repoRoot: REPO_ROOT, start });
+      expect(result.steps).toBe(0);
+      expect(result.report).toEqual(["studio", "data-hall"].map((label) => ({ label, value: expect.objectContaining({ ready: start === "showcase" }) })));
+    }
   }, 120_000);
 
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
@@ -3336,7 +3357,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     type Out = { findings?: { severity: string; elements: string[]; message: string }[]; irc?: string[]; landing60in?: string[]; linkedDoors?: number; parameters?: { name: string; value: unknown }[] };
     const r = await run("door-clearance-mep");
     const out = (r.report?.find((x) => x.label === "Door clearance")?.value ?? {}) as Out;
-    expect(r.label).toMatch(/^Door DC-1: [1-9]\d* clearance finding\(s\) on the drain stack and one on the low beam\. Overhead pipe, sink and the door's own hardware clear$/);
+    expect(r.label).toMatch(/^Door DC-1: [1-9]\d* clearance finding\(s\) on the drain stack and one on the low beam\. Overhead pipe, sink, the door's own hardware and the footing clear$/);
     const beam = ofKind(r.model, "beam").find((b) => b.kind === "beam" && b.values?.mark === "DC-B1");
     expect(beam).toBeDefined();
     expect(out.findings?.some(f => f.elements.includes(beam!.id))).toBe(true);
@@ -3348,6 +3369,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
       expect(f.elements).toContain(door?.id);
       expect(f.message).toMatch(/Door DC-1 \(exterior\).*landing.*assumed 2021 IBC 1010\.1\.5\/VCC 44 in\.; set code_basis/);
     }
+    expect(ofKind(r.model, "component").filter((c) => c.kind === "component" && c.category === "rebar")).toHaveLength(8);
     expect(out.irc?.join(" | ")).toMatch(/clear floor: IRC R311\.3\/VRC 36 in\./);
     expect(out.landing60in?.join(" | ")).toMatch(/60 in\. set/);
     expect(out.linkedDoors).toBe(0);

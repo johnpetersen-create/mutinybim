@@ -139,6 +139,11 @@ export function layerSumAgainst(layers: readonly { readonly thicknessMm: number 
 export function layerFitOf(elements: Readonly<Record<string, BimElement>>, el: BimElement): LayerFit | null {
   const set = layerSetOf(elements, el);
   if (!set) return null;
+  return layerFitForSet(el, set);
+}
+
+/** Compare a resolved layer set with its host once, using the same precision in lint and quantities. */
+export function layerFitForSet(el: BimElement, set: MaterialLayerSet): LayerFit {
   const own: unknown = "thickness" in el ? el.thickness : "thicknessMm" in el ? el.thicknessMm : null;
   if (typeof own !== "number" || !Number.isFinite(own) || own <= 0) return { layerSet: set.id, layersMm: layerSetThicknessMm(set), bodyMm: null, differenceMm: null, toleranceMm: null, fits: null };
   const { layersMm, differenceMm } = layerSumAgainst(set.layers, own);

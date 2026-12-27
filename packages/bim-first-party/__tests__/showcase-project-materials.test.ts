@@ -78,7 +78,7 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     if (t.rImperial === null || t.uValueImperial === null) throw new Error("incomplete Showcase wall");
     const note = model.elements["note-a501-project-materials"] as unknown as { note: { paragraphs: { runs: { text: string }[] }[] } };
     const lines = note.note.paragraphs.map((p) => p.runs.map((r) => r.text).join(""));
-    expect(lines).toContain(`White stucco, 1.5 in. XPS ci, 8 in. CMU (project.stucco_cmu_ci): R-${t.rImperial.toFixed(1)} overall, U-${t.uValueImperial.toFixed(3)}, insulation R-7.5, surface SR 0.78 / TE 0.90, 271 mm.`);
+    expect(lines).toContain(`White stucco, 38.1 mm XPS ci, 194 mm CMU (project.stucco_cmu_ci): R-${t.rImperial.toFixed(1)} overall, U-${t.uValueImperial.toFixed(3)}, insulation R-7.5, surface SR 0.78 / TE 0.90, 271 mm.`);
     expect(lines.some((l) => l.includes("no code value is built in"))).toBe(true);
     const svg = sceneToSvg(buildSheetSceneFor(model, sheetId, { projectName: "Showcase" }));
     expect(svg).toContain('data-note-id="note-a501-project-materials"');
@@ -100,5 +100,15 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
       "Level 1 wet wall: layers 124 mm, body 203 mm, 79 mm too little.",
       "West shed roof: layers 361 mm, body 254 mm, 107 mm too much.",
     ]));
+  });
+
+  it("prints each layer's measured quantity, and names the pool as not measured", () => {
+    const note = model.elements["note-a501-layer-quantities"] as unknown as { note: { paragraphs: { runs: { text: string }[] }[] } };
+    const lines = note.note.paragraphs.map((p) => p.runs.map((r) => r.text).join(""));
+    // Two 9 m and two 6 m walls, 12 ft high: 30 × 3.6576 = 109.728 m².
+    expect(lines).toContain("Walls: Concrete Masonry (CMU), 194 mm, 109.7 m², 21.29 m³");
+    // The terrace is 8 × 9 m with no openings.
+    expect(lines).toContain("Terrace: Mortar setting bed, 25 mm, 72.0 m², 1.80 m³");
+    expect(lines[lines.length - 1]).toContain("because no layers are named: reflecting pool. Layers that miss their element's thickness: none.");
   });
 });

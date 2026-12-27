@@ -22,6 +22,7 @@ import {
   mergeIntoPlanHasWrites,
   planBranchMergeInto,
   summarizeChangeset,
+  withUpgradePolicy,
   type BimElement,
   type BranchRef,
   type Changeset,
@@ -30,6 +31,8 @@ import {
   type ElementId,
 } from "../src/index";
 import { serverCommandSchemas } from "../src/commands";
+import { twoLevels } from "./a13a-fixtures";
+import { straightPiece } from "./fixtures/j9-pieces";
 
 function part(id: string, values: Record<string, unknown>, mark = id): BimElement {
   return { id: asElementId(id), kind: "part", typeId: "t-equip", discipline: "discipline_a", mark, values, version: 1 } as unknown as BimElement;
@@ -55,6 +58,82 @@ function landing(revision: number, branchModelId: string, sourceRevision?: numbe
 
 describe("planBranchMergeInto (#1339)", () => {
   const base = [part("p1", { cfm: 100 }), part("p2", { cfm: 200 }), part("p3", { cfm: 300 })];
+
+  test("includeIds carries one roof past 2,100 unrelated notes and preserves the target and settings", () => {
+    const roof = part("roof", { slope: 0.25 });
+    const notes = Array.from({ length: 2100 }, (_, i) =>
+      ({ kind: "drawing_item", id: asElementId("note-" + i), version: 1 }) as BimElement);
+    const source = [roof, ...notes];
+    const input = {
+      base: reader([]), target: reader(base), source: reader(source),
+      changedOnSource: source.map(r => r.id), changedOnTarget: base.map(r => r.id),
+      settings: { base: DEFAULT_SETTINGS, target: DEFAULT_SETTINGS, source: { ...DEFAULT_SETTINGS, minStraightMm: 800 } },
+      includeIds: ids("roof"),
+    };
+    const plan = planBranchMergeInto(input);
+    expect(plan.creates).toEqual(ids("roof"));
+    expect(plan).toMatchObject({ settings: null, edits: [], deletes: [], conflicts: [] });
+    expect(() => planBranchMergeInto({ ...input, includeIds: ids("roof", "typo") })).toThrow(/typo/);
+    expect(() => planBranchMergeInto({ ...input, includeIds: [] })).toThrow(/includeIds/);
+  });
+
+  test("includeIds refuses a wall move that would move an omitted or explicitly kept door", () => {
+    const model = twoLevels();
+    model.ok({
+      type: "create_element", elementId: "w", kind: "wall", levelId: "L1",
+      size: { thicknessMm: 200, heightMm: 3000 },
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    });
+    model.ok({
+      type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", mark: "101",
+      hostId: "w", s: 1500, side: 1, size: { widthMm: 900, heightMm: 2100 },
+    });
+    const target = model.head;
+    const move = model.ok({ type: "move_wall", wallId: "w", delta: { x: 0, y: 1000 } });
+    expect(model.head.elements["d"]).toMatchObject({ position: { y: 1000 } });
+    const atTarget: ElementAt = id => target.elements[id] ?? null;
+    const plan = (includeIds: ElementId[], keepDoor = false) => withUpgradePolicy(() => true, () => planBranchMergeInto({
+      base: atTarget, target: atTarget, targetModel: target, source: id => model.head.elements[id] ?? null,
+      changedOnSource: move.elements.map(el => el.id), changedOnTarget: [], includeIds,
+      ...(keepDoor ? { resolutions: [{ elementId: "d", choose: "ours" as const }] } : {}),
+    }));
+    expect(() => plan(ids("w"))).toThrow(/would also change "d"/);
+    expect(() => plan(ids("w", "d"), true)).toThrow(/would also change "d"/);
+    expect([...plan(ids("w", "d")).edits].sort()).toEqual(ids("d", "w"));
+    expect(target.elements["d"]).toMatchObject({ position: { y: 0 } });
+  });
+
+  test("includeIds can select both ends of a connection without any record edits", () => {
+    const connection: Connection = {
+      id: asConnectionId("p1-p2"),
+      a: { elementId: asElementId("p1"), end: "start" },
+      b: { elementId: asElementId("p2"), end: "end" },
+    };
+    const input = {
+      base: reader(base), source: reader(base), target: reader(base), changedOnSource: [], changedOnTarget: [],
+      connections: { source: { added: [connection], removed: [] }, target: { added: [], removed: [] } },
+      includeIds: ids("p1", "p2"),
+    };
+    expect(() => planBranchMergeInto({ ...input, includeIds: ids("p1") })).toThrow(/both ends/);
+    expect(planBranchMergeInto(input)).toMatchObject({ writes: [], addConnections: [connection] });
+    const removal = { ...input.connections, source: { added: [], removed: [connection] } };
+    expect(planBranchMergeInto({ ...input, connections: removal })).toMatchObject({ writes: [], removeConnections: [connection] });
+  });
+
+  test("includeIds cannot strand a dependent or remove a host without its user", () => {
+    const pair: BimElement[] = [
+      part("new-1", {}),
+      { kind: "part_type", id: asElementId("t-equip"), version: 1, authoredRev: {}, definition: straightPiece("Equipment") },
+    ];
+    const input = {
+      base: reader([]), target: reader([]), source: reader(pair),
+      changedOnSource: pair.map(r => r.id), changedOnTarget: [],
+      includeIds: ids("new-1"),
+    };
+    expect(() => planBranchMergeInto(input)).toThrow(/t-equip/);
+    expect(() => planBranchMergeInto({ ...input, base: reader(pair), target: reader(pair), source: reader([]), includeIds: ids("t-equip") })).toThrow(/new-1/);
+    expect(planBranchMergeInto({ ...input, includeIds: input.changedOnSource }).creates).toEqual(input.changedOnSource);
+  });
 
   test("lists creates, edits and deletes and keeps the source's ids", () => {
     const source = [part("p1", { cfm: 150 }), part("p3", { cfm: 300 }), part("p9", { cfm: 900 })];

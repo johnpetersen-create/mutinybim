@@ -296,6 +296,7 @@ import { showcaseLinkedPropertiesAdviceSheet } from "./showcase-linked-propertie
 import { showcaseLayoutPointsSheet } from "./showcase-layout-points";
 import { showcaseFocusedLayout } from "./showcase-focused-layout";
 import { showcaseLinkedStairsSheet } from "./showcase-linked-stairs";
+import { showcaseIfcChosenSheet } from "./showcase-ifc-chosen";
 import { showcaseIfcMeshParts, showcaseIfcMeshSheet } from "./showcase-ifc-mesh";
 import { showcasePathOfTravel, showcaseStudioBase } from "./showcase-path-of-travel";
 import { showcaseTurningSpace } from "./showcase-turning-space";
@@ -399,7 +400,7 @@ import { CLEANOUT_SYSTEMS, CLEANOUT_VENT_SYSTEM, showcaseCleanoutProposal, showc
 import { showcaseUtilityDemandSheet, showcaseUtilityDemandTemplates } from "./showcase-utility-demand";
 import { showcaseFixtureTagsSheet } from "./showcase-fixture-tags";
 import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
-import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
+import { DOOR_CLEARANCE_GROUP, DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
 import { ROOFTOP_FOOTPRINT_IDS, showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
 import { ROOF_OPENINGS_SYSTEMS, showcaseRoofEdgesNote, showcaseRoofOpenings, showcaseRoofOpeningsSheet } from "./showcase-roof-openings";
 import { RISK_REPORT_SYSTEMS, showcaseRiskReport, showcaseRiskReportSheet } from "./showcase-risk-report";
@@ -1989,6 +1990,15 @@ function buildShowcase(modelId: string): ModelState {
             ? { ...t.definition, visualAsset: { format: "glb" as const, uri: DRACO_COFFEE_TABLE_URI } }
             : t.definition,
         })),
+        // A-106. A straight open channel with its rim centred on the insertion line.
+        { typeId: "showcase-eave-channel", definition: {
+          familyName: "Eave gutter", typeName: "5800 mm channel", category: "generic",
+          typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+          geometry: [{ kind: "oriented_extrusion", axis: [1, 0, 0], z: 0, height: 5800,
+            profile: [[-60, 0], [-60, -80], [60, -80], [60, 0], [55, 0], [55, -75], [-55, -75], [-55, 0]] }],
+          symbol: [{ kind: "rect", center: [2900, 0], size: [5800, 120] }],
+          tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase-1" },
+        } },
         { typeId: "showcase-hinge-stop-type", definition: {
           familyName: "Showcase Hinge Stop", typeName: "600 x 300 x 1200", category: "generic",
           typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
@@ -2032,6 +2042,9 @@ function buildShowcase(modelId: string): ModelState {
         },
       ],
     },
+    // Opposite directions from the south eave corners leave a 287 mm break.
+    { type: "place_part", partId: "gutter-west", typeId: "showcase-eave-channel", levelId: "ROOF", position: pt(-2.5 * FT, -2.5 * FT), offsetMm: 0, mark: "G-W" },
+    { type: "place_part", partId: "gutter-east", typeId: "showcase-eave-channel", levelId: "ROOF", position: pt(W_MAIN + 2.5 * FT, -2.5 * FT), offsetMm: 0, rotationDeg: 180, mark: "G-E" },
   ]);
 
   // =========================================================================
@@ -4259,6 +4272,16 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-a106", number: "A-106", name: "ROOF PLAN", discipline: "architecture", group: "Architectural", sortOrder: 106 },
     { type: "place_viewport", viewportId: "vp-plan-roof", sheetId: "sheet-a106", viewId: "view-plan-roof", center: { x: 410, y: 305 } },
 
+    {
+      type: "create_text_note", itemId: "note-a106-gutters", ownerId: "sheet-a106",
+      at: { x: 65, y: 465 }, width: 120, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "WEST WING — SOUTH EAVE", bold: true }] },
+        { runs: [{ text: "Run gutter-coverage to locate the 287 mm break between G-W and G-E." }] },
+        { runs: [{ text: "Compare the result with a planned exclusion." }] },
+      ],
+    },
+
     // A flat room-hosted finish inside Print 105. The cut crosses its 1800 mm width at y = 7300.
     { type: "create_element_type", typeId: "type-print-cloud", name: "Print room finish", forKinds: ["ceiling"] },
     { type: "create_ceiling", ceilings: [{
@@ -4407,6 +4430,7 @@ function buildShowcase(modelId: string): ModelState {
                 ...EXCLUDE_FRAMING_STUDIES.value,
                 DOUBLE_TEE_TROUGH_GROUP,
                 EXCLUDE_FOUNDATION_ANCHORS.value,
+                DOOR_CLEARANCE_GROUP,
                 RING_GRID_GROUP,
                 EXCLUDE_ANCHORAGE.value,
                 FOUNDATION_TYPES_GROUP,
@@ -9974,6 +9998,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseScanToWallsSheet());
   // Sheet G-924 (#1933): a linked stair's code check at each stage: linked, brought in, and the link updated after that.
   m = runCmds(m, showcaseLinkedStairsSheet(m));
+  // Sheet G-926: an IFC file of chosen slabs and run segments, one per campus building, written by the campus-ifc example.
+  m = runCmds(m, showcaseIfcChosenSheet());
   // Sheet G-914: a wall and a slab from an IFC file whose openings nothing fills, landed as the importer lands them:
   // the wall's openings are its own, the slab's are holes in it.
   m = showcaseIfcHoles(m);

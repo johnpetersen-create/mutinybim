@@ -320,8 +320,8 @@ describe("c6x-lint-order", () => {
     const rules = activeLintRules();
     const door = rules.filter((r) => ADDED_DOOR_CLEARANCE.includes(r.id));
     expect(door.map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
-      ["architecture.door_clearance", "warning", "architecture", 4, 1296],
-      ["architecture.exterior_door_landing", "error", "architecture", 4, 1296],
+      ["architecture.door_clearance", "warning", "architecture", 5, 1296],
+      ["architecture.exterior_door_landing", "error", "architecture", 5, 1296],
     ]);
     expect(rules.findIndex((r) => r.id === "architecture.stair_arrival")).toBeLessThan(rules.indexOf(door[0]!));
   });

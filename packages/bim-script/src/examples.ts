@@ -230,7 +230,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer. A third sits over a riser whose top is an elbow into its trap arm: routes.branch face top on the riser makes that elbow a sanitary tee and rises straight into the valve.",
     topics: ["air admittance valve", "AAV", "trap arm", "vent riser", "riser top", "riser top elbow", "elbow to tee", "sanitary tee", "open top", "lavatory riser", "straight up", "vertically aligned", "reducer", "VPC 918", "give the run a height", "has to be below it", "vent", "island sink", "vent takeoff", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
   { name: "door-clearance-mep", title: "Door clearance for beams, pipes and fixtures",
-    builds: "Draws an exterior entry door with a low beam across one landing, a 2 in. drain stack 12 in. in front of it, a pipe above the door head, a sink beside the door and the door's own frame and levers as a mounted part, then runs the door clearance check (architecture.door_clearance: the leaf swing and a 36 in. IRC R311.3 / 44 in. IBC 1010.1.5 landing on each side) with checks.clashes types and onlyRules, a ruleParams IBC re-check, and linked IFC doors when a link is attached.",
+    builds: "Draws an exterior entry door with a low beam across one landing, a 2 in. drain stack 12 in. in front of it, a pipe above the door head, a sink beside the door, the door's own frame and levers as a mounted part and a reinforced footing under it, then runs the door clearance check (architecture.door_clearance: the leaf swing and a 36 in. IRC R311.3 / 44 in. IBC 1010.1.5 landing on each side) with checks.clashes types and onlyRules, a ruleParams IBC re-check, and linked IFC doors when a link is attached.",
     topics: ["door clearance", "beam across door", "girt blocking door", "low beam", "door landing beam", "door", "doorway", "landing", "clear floor", "door swing", "leaf swing", "blocked door", "in front of a door", "egress", "exterior door", "entry door", "IRC R311.3", "IBC 1010.1.5", "VRC", "VCC", "linked door", "IFC door", "linkedOpenings", "pipe in front of door", "drain stack", "washer box", "P-trap", "standpipe", "door hardware", "door frame", "lever", "panic bar", "opening_accessory", "MEP", "checks.clashes", "door_clearance", "onlyRules", "ruleParams", "checks.rules"] },
   { name: "riser-trap-arm", title: "Riser trap arm",
     builds: "Routes a wall lavatory's 1¼ in. trap arm as a side branch off a vertical 2 in. riser with no height: the arm takes the waste connector's height and falls 1/4 in. per ft back to the riser, where the sanitary tee lands below the waste by that fall.",
@@ -868,6 +868,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["funding", "eligibility", "quantity", "procurement", "report", "cost"],
   },
   {
+    name: "layer-takeoff",
+    title: "Material quantities by layer",
+    builds: "Draws four 6 × 4 m walls with a four-layer cedar assembly and one door, then reports the area and volume of each layer. A fifth wall 60 mm too thick for its layers keeps its areas and loses its volumes, and one with no layers is listed as not measured.",
+    topics: ["layer takeoff", "material layers", "quantity takeoff", "insulation area", "layer set", "thickness mismatch", "cost.layerTakeoff"],
+  },
+  {
     name: "repeating-assembly",
     title: "Slatted soffit takeoff",
     builds: "Compares 100 and 125 mm pitches on one 6 m² soffit, adds a 10% allowance and rounds up to whole 3 m pieces. Shows why an incomplete pattern has no buy quantity.",
@@ -1344,6 +1350,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Inspect the shared coffee table on Showcase A-101 or attach a replacement GLB while retaining its fallback geometry and plan symbol.",
     fixture: "showcase",
     topics: ["coffee table", "draco", "glb", "visual asset", "rendering", "furniture", "showcase"],
+  },
+  {
+    name: "campus-ifc",
+    title: "IFC of chosen slabs and run segments",
+    builds: "Checks the two Showcase G-926 samples, one slab and one run segment per campus building. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.",
+    fixture: "showcase",
+    topics: ["campus", "selected IFC", "scoped IFC", "ifc subset", "export chosen elements", "data hall", "slab", "run segment", "cable tray", "documents.exportModel", "G-926"],
   },
   {
     name: "finish-schedule-join",
@@ -2242,6 +2255,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Walls whose top stops short of the slab or roof over them",
     builds: "Ties three partitions to Level 2, 10 in. under it: reports the 2 in. slot under an 8 in. slab and the 10 in. slot under a flat roof, leaves the wall under a double tee alone, then attaches both tops to the structure above.",
     topics: ["wall stops short of slab", "gap between wall top and ceiling slab", "walls don't meet the floor above", "wall top", "wall head gap", "structure above", "slab underside", "flat roof", "double tee", "junctions", "wall-top-structure-gap"],
+  },
+  {
+    name: "gutter-coverage",
+    title: "Check gutter coverage along one roof eave",
+    builds: "Measures a 287 mm gap between two saved gutter pieces on Showcase A-106. Checks again with the break excluded. Makes no edits.",
+    fixture: "showcase",
+    topics: ["gutter coverage", "gutter gap", "roof eave", "roof drainage", "uncovered edge", "exclusions"],
   },
   {
     name: "ifc-kept",

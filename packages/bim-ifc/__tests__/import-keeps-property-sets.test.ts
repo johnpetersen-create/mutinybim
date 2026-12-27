@@ -192,7 +192,7 @@ describe("a converted element keeps the file's property and quantity sets", () =
     expect(prop(again, "Pset_Units", "DesignTemperature")).toEqual({ kind: "single", value: 294.15, measure: "IFCTHERMODYNAMICTEMPERATUREMEASURE", unit: "K" });
   });
 
-  it("an edited element keeps its sets but no longer writes its quantities", () => {
+  it("an edited element keeps its sets but no longer writes the file's quantities, only its own", () => {
     const plan = importIfc(wallWithEverything(), opts);
     const landed = landImport(opts.model, plan.records);
     const wall = Object.values(landed.model.elements).find((e) => e.kind === "wall");
@@ -204,7 +204,10 @@ describe("a converted element keeps the file's property and quantity sets", () =
     expect(keptSetsCurrent(now, edited.model.elements)).toBe(false);
     expect(keptSetsOf(now, edited.model.elements).map((s) => s.name)).toContain("Qto_WallBaseQuantities");
     const exported = exportIfc({ model: edited.model, project: PROJECT, timeStamp: STAMP });
-    expect(exported.text).not.toContain("'Qto_WallBaseQuantities'");
+    // The file's own two are gone; the set there now is the takeoff's.
+    expect(exported.text).not.toContain("'GrossWeight'");
+    expect(exported.text).not.toContain("'Blocks'");
+    expect(exported.text).toContain("'Qto_WallBaseQuantities'");
     expect(exported.text).toContain("'Pset_Survey'");
     expect(exported.report.warnings.join("\n")).toMatch(/quantity set/);
   });
@@ -266,7 +269,7 @@ describe("kept sets an export can trust", () => {
     expect(exported.report.warnings.join("\n")).not.toMatch(/imported/);
   });
 
-  it("a door added to an imported wall makes its kept quantities out of date: they are left out of an export", () => {
+  it("a door added to an imported wall makes its kept quantities out of date: an export has the takeoff's instead", () => {
     const model = landedFrom(wallWithDoor());
     const wall = only(model, "wall");
     // A peer that takes drawn elements, as the editor is.
@@ -274,7 +277,10 @@ describe("kept sets an export can trust", () => {
     if (!added.ok) throw new Error(JSON.stringify(added.error));
     expect(keptSetsCurrent(added.model.elements[wall.id] as BimElement, added.model.elements)).toBe(false);
     const exported = exportIfc({ model: added.model, project: PROJECT, timeStamp: STAMP });
-    expect(exported.text).not.toContain("'Qto_WallBaseQuantities'");
+    // 5 × 3 m (its ends landed to the mm) less two 0.9 × 2.1 m doors, not the file's 13.11 m² with one.
+    const net = /IFCQUANTITYAREA\('NetSideArea',\$,\$,([0-9.]+),/.exec(exported.text)?.[1];
+    expect(Number(net)).toBeCloseTo(15 - 2 * 1.89, 3);
+    expect(exported.text).not.toContain("'NetSideArea',$,$,13.11");
     expect(exported.text).toContain("'Qto_DoorBaseQuantities'");
     expect(exported.report.warnings.join("\n")).toMatch(/1 quantity set kept from imported files left out/);
   });

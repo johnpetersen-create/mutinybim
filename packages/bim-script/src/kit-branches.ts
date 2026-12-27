@@ -1,7 +1,7 @@
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptBranchMergeIntoResolution, ScriptBranchRebaseResolution } from "./output";
-import { isReadonlyArray, branchApprovalsOf, hasMergeResolutionValue, mergeIntoResolutionsInputSchema, MAX_MERGE_RESOLUTIONS, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
+import { isReadonlyArray, branchApprovalsOf, hasMergeResolutionValue, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, MAX_MERGE_RESOLUTIONS, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
 import type { SliceBranchQuestions } from "./branch-questions";
 import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
 import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } from "./working";
@@ -93,16 +93,18 @@ export interface BranchMergeIntoSpec {
    * Conflict resolutions (`ours` = target, `theirs` = source, `custom` = `value`). `ours` on the whole element also
    * keeps the target's copy of an element without a conflict (an auto-merged or plain incoming change), for example one
    * locked or pinned on the target (`locked_on_target`). The preview reports each as applied, not applied or unmatched.
-   * A single `{ choose: "ours", elementIds: [...] }` keeps those whole target records. A saved merge accepts the
-   * entire source revision, so the omitted changes will not be proposed again on the next merge.
+   * In a full merge, a single `{ choose: "ours", elementIds: [...] }` keeps those whole target records. A full merge
+   * accepts the entire source revision, so changes omitted by those resolutions stay out of the next merge.
    */
   readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
+  /** Merge only these changed element ids, leaving the rest available later. Include dependents that would move. */
+  readonly includeIds?: readonly string[];
   /** Close the source after the merge lands (its history is kept). Requires edit access to the source. */
   readonly closeSource?: boolean;
 }
 
 const MERGE_INTO_OPTIONS = knownOptionKeys<BranchMergeIntoSpec>({
-  source: true, target: true, summary: true, resolutions: true, closeSource: true,
+  source: true, target: true, summary: true, resolutions: true, includeIds: true, closeSource: true,
 });
 
 /** Said when `branches.mergeInto` names Main as its target. */
@@ -366,14 +368,19 @@ export const branches = {
     }
     if (source !== undefined && source === target) throw new ScriptBuildError("A branch can't be merged into itself. Pick a different target branch.");
     const summary = spec.summary !== undefined ? validateBranchText(spec.summary, "Merge summary", 400) : undefined;
+    const ids = "includeIds" in spec ? mergeIncludeIdsSchema.safeParse(spec.includeIds) : null;
+    if (ids && !ids.success) throw new ScriptBuildError("includeIds must contain 1 to 5,000 unique, nonblank element ids.");
+    if (ids && spec.closeSource) throw new ScriptBuildError("Omit closeSource when merging selected elements.");
     if (spec.closeSource !== undefined && typeof spec.closeSource !== "boolean") throw new ScriptBuildError("closeSource must be true or false.");
     const resolutions = validateMergeIntoResolutions(spec.resolutions);
+    if (ids && resolutions?.some(r => "elementIds" in r)) throw new ScriptBuildError("Use individual resolutions with includeIds. Omit grouped choices.");
     recordBranchAction(ctx, "branches.mergeInto", {
       action: "merge_into",
       target,
       ...(source !== undefined ? { source } : {}),
       ...(summary !== undefined ? { summary } : {}),
       ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
+      ...(ids ? { includeIds: ids.data } : {}),
       ...(spec.closeSource ? { closeSource: true } : {}),
     });
   },

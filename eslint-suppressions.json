@@ -809,7 +809,7 @@
   },
   "packages/bim-pack-architecture/src/door-clearance-rule.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/bim-pack-architecture/src/import.ts": {

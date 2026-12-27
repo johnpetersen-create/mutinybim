@@ -291,6 +291,25 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect(again.apply_with).toBeUndefined();
   }, 240_000);
 
+  it("lands only selected changes and preserves unselected work for the next merge", async () => {
+    const target = await apply(script('branches.create(ctx, { name: "Selective set" });'));
+    const id = (target.branch as { id: string }).id;
+    await apply(script('branches.create(ctx, { name: "Design source", from: "Selective set" });'));
+    await apply(script('branches.checkout(ctx, { target: "Design source" });'));
+    await apply(level("chosen", "Chosen", 3000));
+    await apply(level("deferred", "Deferred", 6000));
+    const preview = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Selective set", includeIds: ["chosen"] });') } });
+    expect(preview).toMatchObject({ status: "previewed", merge_into: { creates: ["chosen"] } });
+    const saved = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(saved).toMatchObject({ status: "saved", merge_into: { creates: ["chosen"] } });
+    expect(prompts.at(-1)).toContain('1 selected element ("chosen")');
+    const elements = (await models.head(`${model_id}~${id}`))?.elements;
+    expect(elements?.chosen).toBeDefined();
+    expect(elements?.deferred).toBeUndefined();
+    const next = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Selective set" });') } });
+    expect(next).toMatchObject({ status: "previewed", merge_into: { creates: ["deferred"] } });
+  }, 240_000);
+
   it("reports a conflict with ids and fields, then settles it with resolutions", async () => {
     const a = await apply(script('branches.create(ctx, { name: "Unified 2" });'));
     const aId = (a.branch as { id: string }).id;

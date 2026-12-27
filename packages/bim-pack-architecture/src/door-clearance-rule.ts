@@ -12,9 +12,13 @@
  *    the model records (`recordedLandingBasis`), else an assumption that every finding states.
  *
  * The landing screen stops at the lower of the door head or 80 in. The leaf sweep extends to the head.
- * The shallow-projection heuristic cannot establish wall attachment or code compliance. A
- * component keeps no height, so a floor-standing component category on the door's level counts; ceilings, finishes,
- * curtain wall pieces and footings never do. An overhead rolling door (ROLLINGUP) has no landing to check.
+ * The shallow-projection heuristic cannot establish wall attachment or code compliance. An overhead rolling door
+ * (ROLLINGUP) has no landing to check.
+ *
+ * A component counts where it stands. One whose class draws a body (a footing, pedestal, pile or reinforcing bar) is
+ * tested at that body's heights, so a bar under the floor is clear and one that sticks up through it isn't. Of the rest,
+ * only the categories that stand on their base (furniture, casework) count, over the box the 3D view draws. Any other
+ * has no known height and is built into something else (a ceiling, a finish, a mullion), so it says nothing about a door.
  *
  * A door's own frame, levers or panic bar can be a separate part. The model says so: the part's type is declared an
  * opening accessory and the part is mounted on the door's wall, at the door (`isAccessoryOfOpening`, which the hard
@@ -28,7 +32,7 @@
  * the element in the way, so an edit to that element re-checks it, and the check's scope radius re-checks elements
  * near a door that moved.
  */
-import { elementsOfKind, componentPlanOutline, hostLineOf, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, readRecordedCode, type BimElement, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, componentBoxSpanMm, componentPlanOutline, elementMarkText, hostLineOf, keepsOwnHeight, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, readRecordedCode, type BimElement, type Component, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
 import { clip, convexHull2, feet, isAccessoryOfOpening, UniformGrid, type BodyRecord, type LinkedRef, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { doorLeafSweeps, resolveDoorOperation, type DoorLeafSweep } from "./graphics";
 import { FRAME_FACE_MM } from "./opening-dimensions";
@@ -66,8 +70,6 @@ const MM_PER_IN = 25.4;
 const TOUCH_MM = 5;
 /** What sits within this of the floor's top or lower stands under the floor, not on it. */
 const FLOOR_MM = 25;
-/** A component's level is the door's level when their floors are this close. */
-const LEVEL_MM = 300;
 const CELL_MM = 2000;
 /** Landing screen height. General egress ceiling height and exceptions require separate review. */
 const HEADROOM_MM = 80 * MM_PER_IN;
@@ -79,7 +81,6 @@ const PROTRUSION_BOTTOM_MM = 27 * MM_PER_IN;
 const CLEAR_WIDTH_BOTTOM_MM = 34 * MM_PER_IN;
 /** Rounding slack on a limit an item may sit exactly at. */
 const FIT_MM = 0.5;
-const EXCLUDED_COMPONENTS = new Set(["ceiling", "floor_finish", "curtain_panel", "mullion", "footing"]);
 const EXTERIOR_NAME = /\b(?:exterior|external)\b/i;
 
 type Zone =
@@ -421,9 +422,23 @@ function outlinesBetween(pieces: readonly Piece[], zLo: number, zHi: number): Ve
   return out;
 }
 
-/** The element as a person reads it: a component by its type name (lint's name for one is its id), else lint's name. */
+/** What the kernel calls a component that has no type or label: it says nothing, so the category is named instead. */
+const UNNAMED_COMPONENT = "Component";
+
+/** A component as a person can find it: its type name, else its category ("Rebar"), then its mark. The mark is never cut. */
+function componentName(el: Component, max: number): string {
+  const typed = el.typeName.trim();
+  const category = el.category.replace(/_/g, " ").trim();
+  const noun = typed && typed !== UNNAMED_COMPONENT ? typed : category.charAt(0).toUpperCase() + category.slice(1);
+  const mark = elementMarkText(el);
+  if (!mark || noun.includes(mark)) return noun || mark;
+  const room = max - mark.length - 1;
+  return room < 4 ? mark : `${clip(noun, room)} ${mark}`;
+}
+
+/** The element as a person reads it: a component by `componentName` (lint's name for one is its id), else lint's name. */
 function describe(ctx: RuleContext, el: BimElement, max = 36): string {
-  const name = (el.kind === "component" ? el.typeName.trim() || el.category : ctx.name(el.id).trim()) || el.kind;
+  const name = (el.kind === "component" ? componentName(el, max) : ctx.name(el.id).trim()) || el.kind;
   return JSON.stringify(name.length > max ? `${name.slice(0, max - 1)}…` : name);
 }
 
@@ -442,7 +457,7 @@ function doorRule(id: string, exteriorLanding: boolean, title: string): RuleDef 
   return {
     id,
     title,
-    version: 4,
+    version: 5,
     pack: "architecture",
     coordinationGroup: "door_clearance",
     rank: 1296,
@@ -471,20 +486,27 @@ interface DoorHit {
   readonly singleLanding?: { zone: Extract<Zone, { kind: "landing" }>; outlines: Vec2[][] };
 }
 
+/** A component no class draws a body for: the box it stands in, for a category that stands on its base. */
+function standingHits(ctx: RuleContext, el: Component): DoorHit[] {
+  if (!keepsOwnHeight(el.category)) return [];
+  const level = ctx.levelNameOf(el);
+  const floor = ctx.elevationOfLevel(level);
+  const own = floor === null ? null : componentBoxSpanMm(el, floor);
+  const outline = componentPlanOutline(el);
+  const { min, max } = boundsOf(outline);
+  const index = doorIndex(ctx);
+  const near = doorsNear(ctx, el, index, min, max, own?.bottomMm ?? -Infinity, own?.topMm ?? Infinity);
+  return hitsOf(index, near, null, (d, topMm) => {
+    // A level with no elevation is matched by name, and then the door's floor is its floor.
+    const span = own ?? (floor === null && d.level !== null && d.level === level ? componentBoxSpanMm(el, d.baseMm) : null);
+    return span !== null && span.bottomMm < topMm && span.topMm > d.baseMm + FLOOR_MM ? [outline] : [];
+  });
+}
+
 /** Every door whose swing or landing the element stands in, below the head. */
 function doorHits(ctx: RuleContext, el: BimElement): DoorHit[] {
-  if (el.kind === "component") {
-    if (EXCLUDED_COMPONENTS.has(el.category)) return [];
-    const outlines = [componentPlanOutline(el)];
-    const floor = ctx.elevationOfLevel(ctx.levelNameOf(el));
-    const { min, max } = boundsOf(outlines[0]!);
-    const index = doorIndex(ctx);
-    const near = doorsNear(ctx, el, index, min, max, floor === null ? -Infinity : floor - LEVEL_MM, floor === null ? Infinity : floor + LEVEL_MM).filter((d) =>
-      floor === null ? d.level !== null && d.level === ctx.levelNameOf(el) : Math.abs(floor - d.baseMm) <= LEVEL_MM);
-    return near.length === 0 ? [] : hitsOf(index, near, null, () => outlines);
-  }
   const body = ctx.body(el.id);
-  if (!body) return [];
+  if (!body) return el.kind === "component" ? standingHits(ctx, el) : [];
   const index = doorIndex(ctx);
   const near = doorsNear(ctx, el, index, body.box.min, body.box.max, body.box.min.z, body.box.max.z)
     .filter((d) => body.box.min.z < d.topMm && body.box.max.z > d.baseMm + FLOOR_MM);

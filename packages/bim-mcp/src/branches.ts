@@ -656,6 +656,7 @@ export interface MergeIntoSessionInput {
   readonly target: string;
   readonly summary?: string;
   readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
+  readonly includeIds?: readonly string[];
   readonly closeSource?: boolean;
   /** true: plan only, nothing saved. */
   readonly preview: boolean;
@@ -705,6 +706,7 @@ export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Prom
     ...(input.preview ? { preview: true } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
     ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: input.resolutions.map(r => "elementIds" in r ? { choose: r.choose, elementIds: [...r.elementIds] } : r) } : {}),
+    ...(input.includeIds !== undefined ? { includeIds: [...input.includeIds] } : {}),
     ...(input.closeSource ? { closeSource: true } : {}),
     ...(input.expect ? { expect: input.expect } : {}),
   });
@@ -832,9 +834,7 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
         });
       },
 
-      async mergeInto(input) {
-        return mergeIntoBranchSession(input);
-      },
+      mergeInto: mergeIntoBranchSession,
 
       async close({ session, target, reason }) {
         const result = await closeBranchSession({ session, target, ...(reason !== undefined ? { reason } : {}) });

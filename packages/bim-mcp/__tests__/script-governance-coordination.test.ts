@@ -10,7 +10,7 @@ import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { cutTo, withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
 import { outputHash } from "../src/scripts/change-summary";
@@ -51,9 +51,9 @@ describe("script governance coordination (MCP + bim-script + bim-kernel)", () =>
   });
   afterAll(() => runner.dispose());
 
-  async function openShowcaseClient() {
+  async function openShowcaseClient(only?: readonly string[]) {
     const models = startInMemoryModelServer();
-    const showcase = freshShowcase();
+    const showcase = only ? cutTo(freshShowcase(), only) : freshShowcase();
     await models.seed(showcase);
     const host = createLocalHost({ runner, server: models, repoRoot: process.cwd(), approve: "auto" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
@@ -168,7 +168,7 @@ export default defineScript({
   });
 
   it("previews and applies atomic supersede + linked detail staleness cleanly without privateNote leakage", async () => {
-    const env = await openShowcaseClient();
+    const env = await openShowcaseClient(["fco-1", "view-detail-fco"]);
     try {
       const { text: prevText, body: prev } = await callJson(env.client, "bim_run_script", {
         model_id: env.modelId,

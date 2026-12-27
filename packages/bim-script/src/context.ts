@@ -1265,7 +1265,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     const defaultBranchLabel =
       chosen.action === "pull_comment" ? "Post a model pull request comment"
         : chosen.action === "merge_into"
-        ? `Merge ${chosen.source ? `branch "${chosen.source}"` : "the current branch"} into branch "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
+        ? `Merge ${chosen.includeIds ? "selected elements from " : ""}${chosen.source ? `branch "${chosen.source}"` : "the current branch"} into branch "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
         : chosen.action === "rebase"
           ? `Rebase current branch onto ${chosen.onto === "main" ? "Main" : "its parent"}${chosen.summary ? `: ${chosen.summary}` : ""}`
         : chosen.action === "create"

@@ -123,6 +123,10 @@ export const mergeResolutionInputSchema = z.object({
   value: z.unknown().optional(),
 }).strict().refine(hasMergeResolutionValue, { path: ["value"], message: "A custom resolution requires an explicit value." });
 
+/** Include lists are exact. Rejecting whitespace and duplicates keeps a mistaken selection visible. */
+export const mergeIncludeIdsSchema = z.array(z.string().min(1).max(200).refine(id => id === id.trim() && id !== MODEL_SETTINGS_MERGE_ID)).min(1).max(5000)
+  .refine(ids => new Set(ids).size === ids.length, "includeIds must name each element once.");
+
 export const mergeResolutionsInputSchema = z.array(mergeResolutionInputSchema).max(MAX_MERGE_RESOLUTIONS);
 
 /**

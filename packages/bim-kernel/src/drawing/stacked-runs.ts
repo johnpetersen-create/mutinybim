@@ -72,6 +72,7 @@ export interface StackedRunLayoutInput {
 }
 
 interface SingleRunInfo {
+  readonly gridIndex: number;
   readonly el: RunSegment;
   /** Endpoint with smaller projection along canonical `u`. */
   readonly a: Vec2;
@@ -258,7 +259,7 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
     const minY = Math.min(a.y, b.y) - stackTolMm;
     const maxY = Math.max(a.y, b.y) + stackTolMm;
     const idx = singleRuns.length;
-    singleRuns.push({ el, a, b, u, n, len, z, zRel, minX, maxX, minY, maxY });
+    singleRuns.push({ gridIndex: idx, el, a, b, u, n, len, z, zRel, minX, maxX, minY, maxY });
     addToGrid(runGrid, minX, minY, maxX, maxY, cellSize, idx);
   }
 
@@ -441,10 +442,14 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
         const s = singleRuns[idx]!;
         if (groupSet.has(s.el.id)) continue;
         if (Math.abs(r0.u.x * s.u.x + r0.u.y * s.u.y) < PARALLEL_DOT_MIN) continue;
-        const ta = (s.a.x - r0.a.x) * r0.u.x + (s.a.y - r0.a.y) * r0.u.y;
-        const tb = (s.b.x - r0.a.x) * r0.u.x + (s.b.y - r0.a.y) * r0.u.y;
+        // Earlier groups have already moved on paper. Compare against the visible stroke.
+        const shift = offsets.get(s.el.id);
+        const dx = (shift?.x ?? 0) - r0.a.x;
+        const dy = (shift?.y ?? 0) - r0.a.y;
+        const ta = (s.a.x + dx) * r0.u.x + (s.a.y + dy) * r0.u.y;
+        const tb = (s.b.x + dx) * r0.u.x + (s.b.y + dy) * r0.u.y;
         if (Math.min(r0.len, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)) < MIN_OVERLAP_MM) continue;
-        const pd = fromPrimary(s);
+        const pd = fromPrimary(s) + (shift?.x ?? 0) * r0.n.x + (shift?.y ?? 0) * r0.n.y;
         if (pd > 1 && pd <= bandExpand) {
           plusNeighbors++;
           plusLimit = Math.min(plusLimit, pd);
@@ -492,6 +497,13 @@ export function computePlanRunLayout(input: StackedRunLayoutInput): StackedRunLa
       const anchorDelta = outerSigned * offsetStepMm - fromPrimary(r0);
       calloutAnchor = { x: midPt.x + r0.n.x * anchorDelta, y: midPt.y + r0.n.y * anchorDelta };
       calloutNormal = { x: r0.n.x * firstSign, y: r0.n.y * firstSign };
+    }
+
+    // A shifted line can enter a later group's search area from outside it.
+    // Preserve authored locations for grouping. queryGrid returns each index once.
+    for (const item of group) {
+      const shift = offsets.get(item.el.id);
+      if (shift) addToGrid(runGrid, item.minX + shift.x, item.minY + shift.y, item.maxX + shift.x, item.maxY + shift.y, cellSize, item.gridIndex);
     }
 
     groups.push({
