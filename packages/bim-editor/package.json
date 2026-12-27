@@ -614,6 +614,7 @@
   },
   "peerDependencies": {
     "@permitzip/bim-cad": "*",
+    "@permitzip/bim-editor-contracts": "*",
     "@permitzip/bim-editor-host": "*",
     "@permitzip/bim-formula": "*",
     "@permitzip/bim-kernel": "*",

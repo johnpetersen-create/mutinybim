@@ -5,7 +5,7 @@ import { Socket } from "node:net";
 import { builtinCategoryRegistry, elementEntries, meshFileBodies, meshFileDigestsOf, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
-import { mergeProposalChecksSchema, type MergeProposalChecks, type ProposalCheckInput } from "@permitzip/bim-lint";
+import { changedSheets, mergeProposalChecksSchema, type MergeProposalChecks, type ProposalCheckInput } from "@permitzip/bim-lint";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
 import type { RenderedSheetPdf, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import type { ScriptRenderedImage } from "../host";
@@ -65,8 +65,16 @@ export const VIEW_RENDER_LIMITS = {
    * 75 sheets) takes 70 to 105 s.
    */
   checkTimeoutMs: 600_000,
-  /** Memory the machine keeps free of checks: they don't start without this much beside their own, and stop below it. */
+  /** Memory the machine keeps free of checks: they don't start without this much beside what they need, and stop below it. */
   spareMb: 1024,
+  /**
+   * What checks need free to start, besides `spareMb`, when at most `smallCheckIds` elements and `smallCheckSheets`
+   * sheets changed; more need all of `memoryMb`. In a building of 8,300 elements that much takes 0.65 to 0.8 GB.
+   * The sheets decide: 100 changes that touch all of its 75 sheets take 0.9 GB.
+   */
+  smallCheckIds: 100,
+  smallCheckSheets: 25,
+  smallCheckMb: 1024,
   /** JavaScript memory of one renderer. */
   heapMb: 1536,
   /** All memory of one renderer, native code included (watched on Linux). */
@@ -356,7 +364,9 @@ export class ViewRenderers implements SavedDrawings {
    */
   async proposalChecks(model: ModelState, checks: ProposalCheckInput, opts: ProposalChecksOptions = {}): Promise<MergeProposalChecks> {
     return this.inTurn({ printing: true, timeoutMs: this.limits.checkTimeoutMs, words: CHECKS, signal: opts.signal, approved: true, checks: true, available: opts.available }, async (turn) => {
-      if (this.shortOf(this.limits.memoryMb + this.limits.spareMb, opts.available)) throw new ShortOfMemoryError(SHORT_OF_MEMORY);
+      const { memoryMb, spareMb, smallCheckIds, smallCheckSheets, smallCheckMb } = this.limits;
+      const small = checks.changedIds.length <= smallCheckIds && changedSheets(model, checks.changedIds).length <= smallCheckSheets;
+      if (this.shortOf((small ? smallCheckMb : memoryMb) + spareMb, opts.available)) throw new ShortOfMemoryError(SHORT_OF_MEMORY);
       const [answered] = await this.drawAll<unknown>(model, { checks }, 1, turn, (answer) => "checks" in answer ? answer.checks : undefined).catch((err: unknown) => {
         throw err instanceof RenderJobError && err.message === SHORT_OF_MEMORY ? new ShortOfMemoryError(SHORT_OF_MEMORY) : err;
       });

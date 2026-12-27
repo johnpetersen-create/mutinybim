@@ -1,12 +1,11 @@
 /**
  * @jest-environment node
  *
- * A discovery query shares its memory cap with the kit and the reference it
- * reads. Once those nearly fill it, whether a search passes comes down to when
- * V8 collects garbage. This counts what is still in use after a full
- * collection, which is the same on every run. The child runs with a script's
- * larger cap here: close to its limit, V8 also drops compiled code, which
- * would hide the growth.
+ * A discovery query shares its memory cap with the reference it reads. Once
+ * that nearly fills it, whether a search passes comes down to when V8 collects
+ * garbage. This counts what is still in use after a full collection, which is
+ * the same on every run. The child runs with a script's larger cap here: close
+ * to its limit, V8 also drops compiled code, which would hide the growth.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -16,8 +15,8 @@ import { DISCOVERY_CAPS } from "@permitzip/bim-script";
 import { buildScriptRunner } from "../src/build";
 import { childEnv, childNodeArgs, SCRIPT_RUNNER_CAPS } from "../src/protocol";
 
-/** Leaves a query 24 MB for its answers, their copies and garbage not yet collected. */
-const MOST_USED_AT_START_MB = 104;
+/** The reference and its catalog use about 24 MB. The kernel's commands or one add-on's code would add more than the rest. */
+const MOST_USED_AT_START_MB = 32;
 
 /** Reports the heap in use when the child says it is ready, before any query. */
 const MEASURE = `
@@ -41,7 +40,7 @@ it("starts a discovery query with room to work under its memory cap", async () =
     const usedMb = Number(/used (\d+)/.exec(result.stderr)?.[1]) / 1048576;
     expect(usedMb).toBeGreaterThan(0);
     if (usedMb > MOST_USED_AT_START_MB) {
-      throw new Error(`Discovery starts with ${usedMb.toFixed(1)} of its ${DISCOVERY_CAPS.memoryMb} MB in use, over the ${MOST_USED_AT_START_MB} MB this test allows. Searches will soon fail at random with "Discovery hit the memory limit". Make the script child load or keep less before it is ready (bim-script-runner's child.ts and build.ts). Don't raise either number.`);
+      throw new Error(`Discovery starts with ${usedMb.toFixed(1)} of its ${DISCOVERY_CAPS.memoryMb} MB in use, over the ${MOST_USED_AT_START_MB} MB this test allows. First look for a new import: the reference reads the kernel, bim-calc and the library only through bim-script's reference-source.ts, and lookup-child.ts must not load an add-on. If the reference's own text has grown this much, keep less of it in memory before the ready signal.`);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

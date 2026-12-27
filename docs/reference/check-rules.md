@@ -127,6 +127,16 @@ Built in.
 | `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
 | `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
 | `wall-thickness-differs-from-type` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's thickness differs from its type's |
+| `barrier-reversed-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap that leads water behind the piece below |
+| `barrier-short-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap shorter than the length stated for it |
+| `barrier-gap` | error | 1 | `default`, `coordination`, `issue` | none | A gap in a water, air or vapor barrier |
+| `barrier-edge-no-end` | warning | 1 | `default`, `coordination`, `issue` | none | A barrier edge with no lap and no stated end |
+| `barrier-open-edge-uphill` | error | 1 | `default`, `coordination`, `issue` | none | An open barrier edge that faces uphill |
+| `barrier-lap-not-sealed` | warning | 1 | `default`, `coordination`, `issue` | none | A lap that has to seal and doesn't |
+| `barrier-drawn-other-way` | warning | 1 | `default`, `coordination`, `issue` | none | A lap modelled the other way round from how it is stated |
+| `barrier-not-compatible` | error | 1 | `default`, `coordination`, `issue` | none | Two barrier materials stated not to touch |
+| `barrier-install-loop` | warning | 1 | `default`, `coordination`, `issue` | none | Barrier laps that can't be built in any order |
+| `barrier-piece-missing` | error | 1 | `default`, `coordination`, `issue` | none | A barrier record about something that is gone |
 
 ## documents
 

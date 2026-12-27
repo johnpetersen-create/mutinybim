@@ -121,7 +121,7 @@ const LANE_COLORS = [
 ] as const;
 
 function laneColor(index: number): string {
-  return LANE_COLORS[index % LANE_COLORS.length]!;
+  return LANE_COLORS[index % LANE_COLORS.length] ?? LANE_COLORS[0];
 }
 
 /** Human-readable one-line summary of a kernel `Changeset` without building-discipline coupling. */
@@ -238,7 +238,9 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
 
   const visible = input.branches.filter(b => b.branchId !== rootId);
   const commitsById = new Map(visible.map(b => [b.branchId, ownCommitsOf(b)]));
-  const heads = new Map(visible.map(b => [b.branchId, commitsById.get(b.branchId)?.at(-1)?.revision ?? b.baseRevision]));
+  const commitsOn = (b: BranchRef): readonly HistoryCommitSummary[] => commitsById.get(b.branchId) ?? ownCommitsOf(b);
+  const ownHeads = new Map(visible.map(b => [b.branchId, { revision: commitsById.get(b.branchId)?.at(-1)?.revision ?? b.baseRevision }]));
+  const heads = new Map([...ownHeads].map(([id, { revision }]) => [id, revision]));
   heads.set(rootId, input.mainHead);
   // An older client may supply only the lanes, in which case an unknown parent still falls back to Main.
   const parentLaneOf = (b: BranchRef): string => b.parentBranchId && (heads.has(b.parentBranchId) || input.branchLabels?.has(b.parentBranchId))
@@ -247,32 +249,33 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
     const aOpen = a.state === "open" ? 0 : 1;
     const bOpen = b.state === "open" ? 0 : 1;
     if (aOpen !== bOpen) return aOpen - bOpen;
-    const aLen = commitsById.get(a.branchId)!.length;
-    const bLen = commitsById.get(b.branchId)!.length;
+    const aLen = commitsOn(a).length;
+    const bLen = commitsOn(b).length;
     if (aLen !== bLen) return bLen - aLen;
     return a.name.localeCompare(b.name);
   });
 
-  const lanes: HistoryLane[] = [
-    {
-      lineageId: rootId,
-      modelId: input.mainModelId,
-      label: rootName,
-      laneIndex: 0,
-      colorToken: laneColor(0),
-      state: "open",
-      baseRevision: null,
-      headRevision: input.mainHead,
-      aheadCount: 0,
-      behindCount: 0,
-      isMain: !input.rootBranch,
-    },
-  ];
+  const rootLane: HistoryLane = {
+    lineageId: rootId,
+    modelId: input.mainModelId,
+    label: rootName,
+    laneIndex: 0,
+    colorToken: laneColor(0),
+    state: "open",
+    baseRevision: null,
+    headRevision: input.mainHead,
+    aheadCount: 0,
+    behindCount: 0,
+    isMain: !input.rootBranch,
+  };
+  const lanes: HistoryLane[] = [rootLane];
 
-  const laneById = new Map<string, HistoryLane>([[rootId, lanes[0]!]]);
+  const laneById = new Map<string, HistoryLane>([[rootId, rootLane]]);
 
   sortedBranches.forEach((b, idx) => {
-    const own = commitsById.get(b.branchId)!;
+    const own = commitsOn(b);
+    const head = ownHeads.get(b.branchId);
+    if (!head) throw new Error(`Branch ${b.branchId} has no head in the history graph.`);
     const parent = parentLaneOf(b);
     const lane: HistoryLane = {
       lineageId: b.branchId,
@@ -282,7 +285,7 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
       colorToken: laneColor(idx + 1),
       state: b.state,
       baseRevision: b.baseRevision,
-      headRevision: heads.get(b.branchId)!,
+      headRevision: head.revision,
       aheadCount: own.length,
       behindCount: Math.max(0, (heads.get(parent) ?? b.baseRevision) - b.baseRevision),
       isMain: false,
@@ -349,10 +352,9 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
   };
 
   const rawNodes: RawNode[] = [];
-  const mainRevsAsc = [...mainCommitByRev.keys()].sort((a, b) => a - b);
+  const mainCommitsAsc = [...mainCommitByRev].sort(([a], [b]) => a - b);
 
-  for (const rev of mainRevsAsc) {
-    const commit = mainCommitByRev.get(rev)!;
+  for (const [rev, commit] of mainCommitsAsc) {
     const tips: string[] = [];
     if (rev === input.mainHead) tips.push(rootId);
     rawNodes.push({
@@ -370,8 +372,9 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
 
   const branchChains = new Map<string, RawNode[]>();
   for (const b of sortedBranches) {
-    const lane = laneById.get(b.branchId)!;
-    const own = commitsById.get(b.branchId)!;
+    const lane = laneById.get(b.branchId);
+    if (!lane) throw new Error(`Branch ${b.branchId} has no lane in the history graph.`);
+    const own = commitsOn(b);
     const chain: RawNode[] = [];
     // An untouched branch needs a selectable tip. Keep that same revision
     // as a fork point if a child predates the parent's first actual edit.
@@ -433,7 +436,6 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
   });
 
   const nodes: HistoryGraphNode[] = rawNodes.map((n, rowIndex) => {
-    const lane = laneById.get(n.lineageId)!;
     const isActiveHead = n.lineageId === activeLineageId && n.branchTips.includes(activeLineageId);
     // On a branch lane, only a landing from another branch is a merge (a rebase lands the branch's own records).
     const isMergeCommit = n.lineageId === HISTORY_MAIN_LINEAGE_ID
@@ -443,7 +445,7 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
       id: n.id,
       revision: n.revision,
       lineageId: n.lineageId,
-      laneIndex: lane.laneIndex,
+      laneIndex: n.laneIndex,
       rowIndex,
       commit: n.commit,
       branchTips: n.branchTips,
@@ -457,9 +459,11 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const edges: HistoryGraphEdge[] = [];
   // 1. Main commit chain edges (parent -> child)
-  for (let i = 1; i < mainRevsAsc.length; i++) {
-    const from = nodeById.get(nodeIdOf(rootId, mainRevsAsc[i - 1]!));
-    const to = nodeById.get(nodeIdOf(rootId, mainRevsAsc[i]!));
+  let earlier: HistoryGraphNode | undefined;
+  for (const [rev] of mainCommitsAsc) {
+    const from = earlier;
+    const to = nodeById.get(nodeIdOf(rootId, rev));
+    earlier = to;
     if (from && to) {
       edges.push({
         id: `${from.id}->${to.id}`,
@@ -478,13 +482,13 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
 
   // 2. Branch fork edge (main@baseRevision -> branch first node) + branch commit chain edges
   for (const b of sortedBranches) {
-    const lane = laneById.get(b.branchId)!;
-    const chain = branchChains.get(b.branchId) ?? [];
-    if (chain.length === 0) continue;
+    const lane = laneById.get(b.branchId);
+    const [first, ...later] = branchChains.get(b.branchId) ?? [];
+    if (!lane || !first) continue;
     const parentLane = parentLaneOf(b);
     // A fork outside the visible window must not attach to a later parent commit.
     const baseNode = nodeById.get(nodeIdOf(parentLane, b.baseRevision));
-    const firstBranchNode = nodeById.get(chain[0]!.id);
+    const firstBranchNode = nodeById.get(first.id);
     if (baseNode && firstBranchNode) {
       edges.push({
         id: `fork:${baseNode.id}->${firstBranchNode.id}`,
@@ -499,9 +503,11 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
         colorToken: lane.colorToken,
       });
     }
-    for (let i = 1; i < chain.length; i++) {
-      const from = nodeById.get(chain[i - 1]!.id);
-      const to = nodeById.get(chain[i]!.id);
+    let previous = firstBranchNode;
+    for (const { id } of later) {
+      const from = previous;
+      const to = nodeById.get(id);
+      previous = to;
       if (from && to) {
         edges.push({
           id: `${from.id}->${to.id}`,
@@ -678,7 +684,8 @@ export function collapseHistoryRows(
 
   let i = 0;
   while (i < nodes.length) {
-    const start = nodes[i]!;
+    const start = nodes[i];
+    if (!start) throw new Error(`The history has no node at row ${i}.`);
     if (!isCollapsible(start)) {
       const rowIndex = rows.length;
       rows.push({ kind: "node", id: start.id, rowIndex, node: start });
@@ -688,11 +695,15 @@ export function collapseHistoryRows(
     }
     const key = runKey(start);
     let j = i + 1;
-    while (j < nodes.length && isCollapsible(nodes[j]!) && runKey(nodes[j]!) === key) {
-      j += 1;
+    let last = start;
+    for (; j < nodes.length; j += 1) {
+      const node = nodes[j];
+      if (!node) throw new Error(`The history has no node at row ${j}.`);
+      if (!isCollapsible(node) || runKey(node) !== key) break;
+      last = node;
     }
     const slice = nodes.slice(i, j);
-    const groupId = `group:${start.lineageId}:${slice[slice.length - 1]!.revision}-${start.revision}`;
+    const groupId = `group:${start.lineageId}:${last.revision}-${start.revision}`;
     if (slice.length < minRun || expanded?.has(groupId)) {
       for (const node of slice) {
         const rowIndex = rows.length;

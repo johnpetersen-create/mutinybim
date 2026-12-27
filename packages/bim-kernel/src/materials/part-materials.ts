@@ -111,14 +111,17 @@ export function picturesLeftWords(pictures: number): string {
   return pictures === 1 ? " Its picture stays in this project, so copies elsewhere show the color under it." : ` Its ${pictures} pictures stay in this project, so copies elsewhere show the color under them.`;
 }
 
-/** Every material the part type's solids, and the surfaces and spans of its skins, name now, each once. A stored type can lack its solids. */
+/** A stored list's readable entries: none when it isn't a list. */
+const readable = <L extends readonly object[]>(list: L | undefined): readonly L[number][] => (Array.isArray(list) ? list.filter((entry: L[number]) => isRecord(entry)) : []);
+
+/** Every material the part type's solids, and the surfaces and spans of its skins, name now, each once. A stored type can lack its solids, or hold damaged ones: the rest still count. */
 export function partBodyMaterials({ geometry, model }: MayLack<Pick<PartTypeDefinition, "geometry" | "model">, "geometry">): readonly string[] {
   const names = new Set<string>();
-  const wears = (surface: unknown) => {
-    if (isRecord(surface) && typeof surface.material === "string") names.add(surface.material);
+  const wears = (surface: object) => {
+    if ("material" in surface && typeof surface.material === "string") names.add(surface.material);
   };
-  if (Array.isArray(geometry)) geometry.forEach(wears);
-  for (const f of model?.features ?? []) {
+  readable(geometry).forEach(wears);
+  for (const f of readable(model?.features)) {
     wears(f);
     if (f.kind === "skin") for (const m of skinWears(f)) if (m !== undefined) names.add(m);
   }

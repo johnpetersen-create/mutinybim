@@ -123,6 +123,20 @@ const ADDED_BUILDING_CODE = [
   "architecture.building_code_unverified",
 ];
 
+/** Water, air, vapor and thermal barrier checks: Architecture's add-on rules, run together in this order in the coordination group. */
+const ADDED_BARRIERS = [
+  "barrier-reversed-lap",
+  "barrier-short-lap",
+  "barrier-gap",
+  "barrier-edge-no-end",
+  "barrier-open-edge-uphill",
+  "barrier-lap-not-sealed",
+  "barrier-drawn-other-way",
+  "barrier-not-compatible",
+  "barrier-install-loop",
+  "barrier-piece-missing",
+];
+
 /** Plumbing DWV & venting rules added alongside WS-2/WS-3 (IPC 708, 901, 909, 910, 912, 913, 914, 916). */
 const ADDED_PLUMBING_DWV_VENTS = [
   "cleanout-required-missing",
@@ -175,6 +189,7 @@ describe("c6x-lint-order", () => {
       .filter((r) => r.id !== DUPLICATE_FOOTPRINT && r.id !== CLASH_OUTLINE)
       .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id))
       .filter((r) => !ADDED_TYPE_SIZES.includes(r.id))
+      .filter((r) => !ADDED_BARRIERS.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
     expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
     expect(activeLintRules().filter((r) => r.id === "fire-alarm-connectivity").map(lintRuleRank)).toEqual([720]);
@@ -236,6 +251,15 @@ describe("c6x-lint-order", () => {
     const at = ids.indexOf(ADDED_BUILDING_CODE[0] as string);
     expect(at).toBeGreaterThan(0);
     expect(ids.slice(at, at + ADDED_BUILDING_CODE.length)).toEqual(ADDED_BUILDING_CODE);
+  });
+
+  it("runs the barrier checks together, in their order, each with its own version", () => {
+    const rules = activeLintRules();
+    const at = rules.findIndex((r) => r.id === ADDED_BARRIERS[0]);
+    expect(at).toBeGreaterThan(0);
+    const group = rules.slice(at, at + ADDED_BARRIERS.length);
+    expect(group.map((r) => r.id)).toEqual(ADDED_BARRIERS);
+    expect(group.map((r) => [r.pack, r.version])).toEqual(ADDED_BARRIERS.map(() => ["coordination", 1]));
   });
 
   it("runs the rules added after 5c together, after the typicals' group", () => {

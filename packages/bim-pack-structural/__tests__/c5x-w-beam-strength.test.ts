@@ -129,7 +129,7 @@ const detailOf = (output: ReturnType<typeof run>) => output.detail as {
 
 describe("struct.w_beam_strength on the calc point", () => {
   it("registers an add-on calculation and independently checks compact W flexure and rolled-web shear", () => {
-    expect(W_BEAM_STRENGTH_CALC.info).toMatchObject({ id: "struct.w_beam_strength", domain: "struct", needsModel: false, version: "1.2.1" });
+    expect(W_BEAM_STRENGTH_CALC.info).toMatchObject({ id: "struct.w_beam_strength", domain: "struct", needsModel: false, version: "1.2.2" });
     expect(W_BEAM_STRENGTH_CALC.info.inputSchema).toHaveProperty("oneOf");
 
     // Independent checks: F2-1 gives Mp = 50·100 = 5,000 kip-in = 416.6667 kip-ft,
@@ -372,6 +372,21 @@ describe("struct.w_beam_strength on the calc point", () => {
     expect(detailOf(topFlangeLoad).diagnostics.join(" ")).toContain("destabilizing load-height effects");
   });
 
+  it("checks verified area at printed precision and cites it only when used", () => {
+    const props = { ...SHORT_W, d: 15.7, Sx: 38.4, A: 7.68, Zx: 60.5 };
+    // With three significant digits, at most 7.685 × 15.75 / 2 = 60.519375 in³.
+    const rounded = run(lrfd(props));
+    expect(detailOf(rounded).status).toBe("complete");
+    const area = expect.objectContaining({ code: SOURCE.publication, clause: "W-SYNTH A" });
+    expect(rounded.values.find((v) => v.key === "flexural_available")?.cite).toContainEqual(area);
+    expect(detailOf(run(lrfd({ ...props, Zx: 60.6 }))).status).toBe("incomplete");
+
+    const verified = Object.keys(SHORT_W) as SteelPropertyKey[];
+    const unverified = run(lrfd(props, { catalogue: table({ ...props, A: 1 }, { verified }) }));
+    expect(detailOf(unverified).status).toBe("complete");
+    expect(unverified.values.find((v) => v.key === "flexural_available")?.cite).not.toContainEqual(area);
+  });
+
   it("uses only catalogue keys with identity-bound verification and cites the selected source properties", () => {
     const output = run(lrfd(LONG_W, { unbraced_length_ft: 12, c_b: 1 }));
     expect(output.values.find((value) => value.key === "flexural_available")?.cite).toEqual(expect.arrayContaining([
@@ -414,7 +429,7 @@ function runModelStrength(section: string | null, overrides: Record<string, unkn
 
 describe("struct.w_beam_strength_model", () => {
   it("registers a model-linked calc that resolves the assigned section and delegates to the strength engine", () => {
-    expect(W_BEAM_STRENGTH_MODEL_CALC.info).toMatchObject({ id: "struct.w_beam_strength_model", domain: "struct", needsModel: true, modelKinds: ["beam", "level", "element_type"], version: "1.1.2" });
+    expect(W_BEAM_STRENGTH_MODEL_CALC.info).toMatchObject({ id: "struct.w_beam_strength_model", domain: "struct", needsModel: true, modelKinds: ["beam", "level", "element_type"], version: "1.1.3" });
     expect(W_BEAM_STRENGTH_MODEL_CALC.info.inputSchema).toHaveProperty("oneOf");
     const { designation: _designation, ...inputs } = lrfd(SHORT_W);
     expect(wBeamStrengthModelInputSchema.safeParse({ ...inputs, beam_id: "B2" }).success).toBe(true);

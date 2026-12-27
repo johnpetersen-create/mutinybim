@@ -72,6 +72,11 @@ export const CatalogViewport = forwardRef<ViewCommands, Props>(function CatalogV
     return {...model, scene}
   }, [def])
   const ports = useMemo(() => resolveConnectors(def),[def])
+  // Undo or redo can put a different port or solid at the held index.
+  // Clear the gesture before another pointer event can edit the new draft.
+  useLayoutEffect(() => {
+    if (gesture.current) reset()
+  },[def])
   useEffect(() => () => model.dispose(),[model])
   useImperativeHandle(ref,() => ({
     rotate(step) {

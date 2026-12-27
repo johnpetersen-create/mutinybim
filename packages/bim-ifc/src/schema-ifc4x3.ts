@@ -333,6 +333,20 @@ export function ifcEntityName(entity: string): string | null {
   return CANONICAL.get(entity.toUpperCase()) ?? null;
 }
 
+/** IfcFeatureElement and every subtype: openings, voids, projections and surface features, which modify an element and are not one. */
+const FEATURE_ELEMENTS = words("IfcFeatureElement IfcFeatureElementAddition IfcFeatureElementSubtraction IfcOpeningElement IfcVoidingFeature IfcEarthworksCut IfcProjectionElement IfcSurfaceFeature");
+
+/** An IfcElement subtype (not an element type, not a spatial zone). */
+export function isElementEntity(entity: string): boolean {
+  const name = ifcEntityName(entity);
+  return name !== null && !name.endsWith("Type") && name !== "IfcSpatialZone";
+}
+
+/** IfcFeatureElement or one of its subtypes, such as IfcOpeningElement. */
+export function isFeatureElementEntity(entity: string): boolean {
+  return FEATURE_ELEMENTS.has(entity.toUpperCase());
+}
+
 /** An element, element type or spatial zone entity that may be instantiated. */
 export function isInstantiableEntity(entity: string): boolean {
   const upper = entity.toUpperCase();

@@ -9,5 +9,6 @@ export * from "./registry";
 export * from "./licence";
 export * from "./test-provider";
 export * from "./webauthn";
+export * from "./ml-dsa";
 export * from "./key-log";
 export * from "./checkpoint";

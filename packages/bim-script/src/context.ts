@@ -515,6 +515,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const seed: RunSeed = { scriptHash: input.scriptHash, values: input.values, revision: input.slice.seedRevision ?? input.slice.revision };
   const random = seededRandom(seed);
   let counter = 0;
+  // A shared-only script never runs on a slice that carries private notes, whichever host built it.
+  if (definition.manifest.reads.sharedOnly === true && input.slice.includePrivateNotes === true) {
+    throw new ScriptRunError("This script drafts from the shared view only (reads: { sharedOnly: true }), but its model slice included private notes. Nothing was run. Run it again where the host leaves private notes out.");
+  }
   const hostAllowsPrivateNotes = input.slice.includePrivateNotes === true;
   const allowPrivate = (requested?: boolean): boolean => hostAllowsPrivateNotes && requested !== false;
   const rawInitialModel: ModelState = sliceAsModel(input.slice);

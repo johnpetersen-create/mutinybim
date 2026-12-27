@@ -20,7 +20,7 @@ export interface Filters {
 export const initialFilters: Filters = { state: 'all', search: '', author: '', reviewer: '', target: '', review: '', checks: '', discussions: '' }
 
 function listChecks(p: Pull) {
-  return p.outdated ? 'Verify latest revisions' : checkState(p.checks)
+  return p.outdated ? 'Verify latest revisions' : checkState(p)
 }
 
 function matches(p: Pull, f: Filters) {

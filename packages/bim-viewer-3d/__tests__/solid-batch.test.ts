@@ -120,6 +120,33 @@ describe("one draw of many", () => {
     expect(drawn(batch, all).ids).toHaveLength(12);
   });
 
+  it("reuses partial lists while people walk, until the camera, building or a piece changes", () => {
+    const batch = batchOf(row(12));
+    const camera = eye([9, .5, 0], [30, .5, 0]);
+    const first = drawn(batch, camera);
+    const read = jest.spyOn(batch, "getMatrixAt");
+    const version = () => (batch as unknown as Inner)._indirectTexture.version;
+    const before = version();
+    expect(drawn(batch, camera)).toEqual(first);
+    expect(version()).toBe(before);
+    expect(read).not.toHaveBeenCalled();
+    batch.showPiece(7, false);
+    expect(drawn(batch, camera).ids).toEqual(first.ids.filter(id => id !== "p7"));
+    batch.showAll();
+    expect(drawn(batch, camera)).toEqual(first);
+    batch.setMatrixAt(6, batch.getMatrixAt(1, new THREE.Matrix4()));
+    expect(drawn(batch, camera).ids).not.toContain("p6");
+    camera.near = 5;
+    camera.updateProjectionMatrix();
+    expect(drawn(batch, camera).ids).not.toContain("p5");
+    batch.position.x += 6;
+    batch.updateMatrixWorld();
+    expect(drawn(batch, camera).ids).toContain("p5");
+    camera.lookAt(-20, .5, 0);
+    camera.updateMatrixWorld();
+    expect(drawn(batch, camera).ids).not.toContain("p11");
+  });
+
   it("lists for each shadow map and for the picture on their own, in turn", () => {
     for (const multiDraw of [true, false]) {
       const batch = batchOf(row(40));

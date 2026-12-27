@@ -28,6 +28,7 @@ export {
   ruleSourceOf,
   rulesFor,
   type ExtensibleRuleConfig,
+  type LintElementKind,
   type RuleConfigEntry,
   type RuleContext,
   type RuleDef,
@@ -47,14 +48,18 @@ export { isAccessoryOfOpening, solidInWallOpening, type MissedWallOpening, type 
 export { fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit } from "./stud-space";
 export { pointsInBand, pointsInHeightBand, measurePair, penetration, closestVector, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
 export { convexBoundary, plateSolid, plateSolids, type CutPlate, planarGap, type PlanarPlate, type PlanarGap } from "./geometry/planar-fit";
+export {
+  LEVEL_SLOPE, backedSide, edgeFall, edgeTouches, freeEdges, lappedEdges, leadsBehind, openSide, panelOfBody, partOfEdge, sheetLaps, sheetPanel, sideOfPanel, uncoveredStretches,
+  type EdgeFall, type LappedEdge, type Sheet, type SheetEdge, type SheetLap, type SheetPanel, type Stretch,
+} from "./geometry/sheet-laps";
 export { memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, type MemberFrame, type Ranges as MemberRanges, type Axis as MemberAxis } from "./geometry/member";
 export { wallHeightsAt } from "./shapes";
 export { UniformGrid } from "./spatial/grid";
 export { aabbOfPoints, aabbOverlap, visitConvexEdges } from "./geometry/convex";
 export { p3 } from "./geometry/convex";
-export { classSolidConvexes, partPieces, partPrimitives, placedFloor } from "./shapes";
+export { classSolidConvexes, measuredOnOutline, partPieces, partPrimitives, placedFloor } from "./shapes";
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
-export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, ProposalCheckReuse, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, mergeProposalChecksSchema, unfinishedProposalChecks, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks, type ProposalCheckInput, type ProposalCheckRunner } from "./proposal-checks";
+export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, ProposalCheckReuse, SHEET_PROOF_SEVERITY, changedSheets, keptProposalChecks, mergeProposalChecks, mergeProposalChecksAsync, mergeProposalChecksSchema, proposalChecksNeverRan, unfinishedProposalChecks, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks, type ProposalCheckInput, type ProposalCheckRunner } from "./proposal-checks";
 export { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE } from "./rules/packs/duplicate-proximity";

@@ -36,6 +36,7 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
   { ns: "ctx", file: "ctx", title: "ctx: the script context", about: "What a script's `run(ctx)` gets: reading the model slice it declared, sending edits, running calcs and reads, proposals, labels and reports." },
   { ns: "units", file: "units", title: "units", about: "Typed lengths and other measures. Every length a kit function takes is a `units.*` value, never a bare number." },
   { ns: "building", file: "building", title: "building", about: "Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and spaces." },
+  { ns: "barriers", file: "barriers", title: "barriers", about: "Water, air, vapor and thermal control on the walls, roofs and parts already in a model: which piece keeps out what, which goes over which, how each edge stops, the laps measured from the bodies, and the order they go in." },
   { ns: "routes", file: "routes", title: "routes", about: "Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends, and connecting into a run." },
   { ns: "equipment", file: "equipment", title: "equipment", about: "Placing parts (equipment, fixtures, devices) by type, and their connectors." },
   { ns: "parts", file: "parts", title: "parts", about: "Making part types: a part's bodies, connectors and parameters." },

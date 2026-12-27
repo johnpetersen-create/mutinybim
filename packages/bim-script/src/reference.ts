@@ -1,16 +1,17 @@
 import { indexNames } from "./function-index";
-import { z } from "zod";
-import { scriptParameterSchema } from "@permitzip/bim-library";
-import { isReadonlyArray, MAX_MERGE_RESOLUTIONS, MAX_MERGE_INTO_CHOICES, COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import type { z } from "zod";
+import { SERVICE_LINE_CODE_POINT, activeServiceRegistry, connectorEndTypeTable, editDistance, isReadonlyArray, type ConnectorEndTypeItem } from "@permitzip/bim-kernel/lookup";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { kitExampleSource } from "./example-source";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { namespacePage, type KitNamespaceQueryResult, type NamespacePageOptions } from "./namespace-page";
-import { stepRefusal } from "./output";
 import { KitTypes } from "./kit-types";
+import { BARRIER_DECLARATIONS, BARRIER_ENTRIES } from "./reference-barriers";
 import { CONTROL_DECLARATIONS, CONTROL_ENTRIES } from "./reference-controls";
 import { SEQUENCE_DECLARATIONS, SEQUENCE_ENTRIES } from "./reference-sequence";
+import type { Json } from "./lookup-catalog";
+import { REFERENCE_SOURCE } from "./reference-source";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
 
 /**
@@ -22,6 +23,8 @@ import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_REC
  * markdown (`referenceMarkdown`) and TypeScript declarations
  * (`kitDeclarations`) for agents that run the kit themselves.
  */
+
+const { lockableCategories: LOCKABLE_CATEGORIES, maxMergeResolutions: MAX_MERGE_RESOLUTIONS, maxMergeIntoChoices: MAX_MERGE_INTO_CHOICES, commandPoint: COMMAND_POINT, jsonSchemaOf } = REFERENCE_SOURCE;
 
 const EXTRA_PLUMBING_ENTRIES: readonly KitEntry[] = [
   {
@@ -914,6 +917,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...EXTRA_STRUCTURAL_ENTRIES,
   ...EXTRA_BUILDING_ENTRIES,
   ...EXTRA_MECHANICAL_ENTRIES,
+  ...BARRIER_ENTRIES,
   ...CONTROL_ENTRIES,
   ...SEQUENCE_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
@@ -1012,8 +1016,6 @@ const ANNUAL_EPW_AND_SCENARIO_COMPARISON_RECIPE: KitRecipe = {
 
 export { KIT_RECIPES, type KitEntry, type KitRecipe };
 
-type Json = Record<string, unknown>;
-
 function isJson(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1026,30 +1028,15 @@ export interface CommandEntry {
   readonly schema: z.ZodType;
 }
 
-function typeOf(schema: z.ZodObject): string | null {
-  const t: unknown = schema.shape.type;
-  return t instanceof z.ZodLiteral && typeof t.value === "string" ? t.value : null;
-}
-
 /** Every single-edit command a script may send: the kernel's, then the add-ons' in force (sorted by type). */
 export function scriptCommands(): readonly CommandEntry[] {
-  const out: CommandEntry[] = [];
-  for (const option of commandSchema.options) {
-    const type = typeOf(option);
-    if (type && stepRefusal({ type }) === null) out.push({ type, from: "kernel", schema: option });
-  }
+  const out: CommandEntry[] = REFERENCE_SOURCE.kernelCommands().map(({ type, schema }) => ({ type, from: "kernel", schema }));
   const kernel = new Set(out.map((c) => c.type));
   for (const def of activePackSet().items(COMMAND_POINT)) {
     if (def.claims || kernel.has(def.type)) continue;
     out.push({ type: def.type, from: "add-on", schema: def.schema });
   }
   return out.sort((a, b) => a.type.localeCompare(b.type));
-}
-
-function jsonSchemaOf(schema: z.ZodType): Json {
-  const out = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
-  const { $schema: _drop, ...rest } = out as Json;
-  return rest;
 }
 
 /** A read from a pack active for this model. */
@@ -5247,14 +5234,14 @@ export interface LinkedRef { readonly modelId: string; readonly globalId: string
 export interface Finding { readonly id: string; readonly rule: string; readonly subject?: string; readonly fix?: { readonly tool: string; readonly hint: string }; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
-export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true }
+export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true; sharedOnly?: boolean }
 export interface LinkedPointSample {
   xMm: number; yMm: number;
   status: "hit" | "ambiguous" | "no_hit" | "partial" | "unavailable";
   hits: { modelId: string; revision: string; globalId: string; ifcClass: string; zMm: number[] }[];
 }
 /** The library owns stored parameter shapes. Only quantity bounds also accept authoring measures. */
-type StoredScriptParameter = ${jsonSchemaToTs(jsonSchemaOf(scriptParameterSchema))};
+type StoredScriptParameter = ${jsonSchemaToTs(REFERENCE_SOURCE.scriptParameterSchema)};
 /** A declared parameter: a type (quantity, number, choice, boolean, text, part_type; text for words, never "string") and a label; choices are { value, label } objects. Values arrive as run(ctx, values): values.<name>; ctx has no params or parameters. */
 export type ParameterDecl =
   | (Omit<Extract<StoredScriptParameter, { type: "quantity" }>, "default" | "min" | "max"> & { default?: Measure | number; min?: Measure | number; max?: Measure | number })
@@ -6322,6 +6309,10 @@ export interface FallHazardOpening { readonly tag: string; readonly surfaceId: s
 /** One walked slab or roof: its edge length with a drop over the limit, and how much of that is guarded and by what. */
 export interface FallHazardSurface { readonly id: string; readonly kind: "slab" | "roof"; readonly levelId: string | null; readonly dropEdgeMm: number; readonly guardedMm: number; readonly unguardedMm: number; readonly guardIds: readonly string[]; }
 export interface FallHazardReport { readonly basis: { readonly guardHeightMm: number; readonly minDropMm: number; readonly reachMm: number; readonly bandMm: number; readonly maxGapMm: number; readonly minOpeningMm: number; readonly nearMm?: number }; readonly checked: readonly string[]; readonly surfaces: readonly FallHazardSurface[]; readonly skipped: readonly { readonly id: string; readonly reason: string }[]; readonly summary: { readonly runs: number; readonly unguardedMm: number; readonly noGuardMm: number; readonly lowGuardMm: number; readonly openings: number; readonly openingHazards: number; readonly smallOpenings: number }; readonly edges: readonly FallHazardEdge[]; readonly openings: readonly FallHazardOpening[]; readonly truncated: boolean; readonly note: string; }
+/** checks.disciplinesInUse: one discipline the model draws. discipline: a class registry discipline id; label: its words. */
+export interface DisciplineInUseRow { readonly discipline: string; readonly label: string; readonly elements: number; }
+/** checks.disciplinesInUse: disciplines in registry order; unclassified: elements no class recognizes, by kind, most first; elements: every element read (removed records left out). */
+export interface DisciplinesInUseReport { readonly disciplines: readonly DisciplineInUseRow[]; readonly unclassified: { readonly elements: number; readonly kinds: readonly { readonly kind: string; readonly elements: number }[] }; readonly elements: number; }
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions" | "structure" | "door_clearance" | "drawings" | "duplicates" | "nearby_family";
 /** routes.hostedOn: one fitting hosted on a straight piece. A double fitting (two branches from opposite sides at one station) has openings \`branch\` and \`branch_2\`. */
 export interface HostedFittingInfo { readonly id: string; readonly family: string | null; readonly label: string; readonly stationMm: number; readonly double: boolean; readonly openings: readonly { readonly port: string; readonly joinedTo: { readonly elementId: string; readonly port: string } | null }[]; }
@@ -10641,6 +10632,61 @@ export interface CivilGroundcoverSpec {
   readonly level?: string; readonly points: readonly PlanPoint[]; readonly holes?: readonly (readonly PlanPoint[])[];
   readonly depth?: Measure; readonly top?: Measure; readonly species?: string; readonly mark?: string; readonly id?: string;
 }
+export type CivilPlantSpreadGap =
+  /** No "Mature spread" value. */
+  | "no_spread"
+  /** The value isn't a length greater than zero. */
+  | "bad_spread"
+  /** One element stands for several plants, so where each one stands isn't known. */
+  | "several_plants"
+  /** A clipped hedge is a run, not a circle. */
+  | "not_round"
+  /** Its phase takes it out. */
+  | "demolished";
+
+export interface CivilPlantSpreadPair {
+  readonly a: string;
+  readonly b: string;
+  readonly centresMm: number;
+  /** The two radii added. */
+  readonly radiiMm: number;
+  /** How far the spreads run into each other along the line between centres. Zero or slightly either side when touching. */
+  readonly overlapMm: number;
+}
+
+export interface CivilPlantBoundaryCrossing {
+  readonly plantId: string;
+  readonly parcelId: string;
+  /** False when the plant stands outside the parcel and its spread reaches in. */
+  readonly standsInside: boolean;
+  readonly radiusMm: number;
+  /** From the plant's centre to the nearest point of the parcel line. */
+  readonly toBoundaryMm: number;
+  /** How far the spread reaches past the line. */
+  readonly beyondMm: number;
+  /** The parcel's sides it crosses, counted from 1 at the outline's first corner. */
+  readonly sides: readonly number[];
+}
+
+export interface CivilPlantSpreadReview {
+  /** Plants looked at, assessed or not. */
+  readonly plants: number;
+  readonly assessed: readonly { readonly plantId: string; readonly mark: string | null; readonly spreadMm: number }[];
+  readonly unassessed: readonly { readonly plantId: string; readonly mark: string | null; readonly reason: CivilPlantSpreadGap }[];
+  /** Pairs on one level whose spreads overlap by more than touchMm, widest overlap first. */
+  readonly overlaps: readonly CivilPlantSpreadPair[];
+  readonly touching: readonly CivilPlantSpreadPair[];
+  /** no_parcel: the model has no parcel outline, so no crossing could be looked for. */
+  readonly boundary: { readonly status: "checked" | "no_parcel"; readonly parcelIds: readonly string[]; readonly crossings: readonly CivilPlantBoundaryCrossing[] };
+  readonly touchMm: number;
+}
+
+export interface CivilPlantSpreadSpec {
+  /** Only these plants. Default: every plant. */
+  readonly plantIds?: readonly string[];
+  /** Only these parcels. Default: every parcel with an outline. */
+  readonly parcelIds?: readonly string[];
+}
 export type CivilPlantCategory = "shade_tree" | "ornamental_tree" | "evergreen_tree" | "shrub" | "groundcover";
 
 export interface CivilPlantingLayoutSpec {
@@ -12039,7 +12085,7 @@ export interface LinkMechanicalSystemsResult {
   readonly role?: string;
   readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
 }
-${CONTROL_DECLARATIONS}${SEQUENCE_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+${BARRIER_DECLARATIONS}${CONTROL_DECLARATIONS}${SEQUENCE_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
 export interface CreateMechanicalSchematicViewSpec {
   readonly kind: MechanicalSchematicViewKind;
   readonly name?: string;

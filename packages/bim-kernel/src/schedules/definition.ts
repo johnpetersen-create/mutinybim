@@ -1,4 +1,5 @@
 import { isReadonlyArray } from "../is-readonly-array";
+import { runSizeSchema, type RunSize } from "../routing/types";
 import { lengthLabelSchema, type LengthLabel } from "../length-label";
 import { z } from "zod";
 import { UNITS, type Precision, type UnitCode } from "@permitzip/bim-units";
@@ -137,7 +138,8 @@ export interface ScheduleScope {
 }
 
 export type StaticScheduleAlign = "left" | "center" | "right";
-export type StaticScheduleCellValue = string | number | boolean | LengthLabel | null;
+/** Preserve a catalogue size as data: a trade designation like DN50 is not a measured length. */
+export type StaticScheduleCellValue = string | number | boolean | LengthLabel | { readonly kind: "run_size"; readonly size: RunSize } | null;
 
 export interface StaticScheduleColumn {
   readonly key: string;
@@ -169,6 +171,7 @@ export const staticScheduleColumnSchema = z
 
 export const staticScheduleCellValueSchema = z.union([
   lengthLabelSchema,
+  z.object({ kind: z.literal("run_size"), size: runSizeSchema }).strict(),
   z.string().max(2000),
   z.number().finite(),
   z.boolean(),

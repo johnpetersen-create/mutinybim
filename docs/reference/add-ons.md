@@ -197,19 +197,21 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 2 |
 | Bodies by class | 6 |
 | Built-in part types | 3 |
+| Commands | 1 |
 | Derived-zone rules | 1 |
-| Element classes | 15 |
-| Element kinds | 5 |
+| Element classes | 18 |
+| Element kinds | 8 |
 | Field providers | 1 |
 | Form schedules | 1 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 14 |
+| Lint rules | 24 |
 | Material layer sets | 9 |
 | Materials | 42 |
 | Measure rules | 1 |
-| Parameter sets | 1 |
+| Pack reads | 1 |
+| Parameter sets | 2 |
 | Plan graphics by class | 4 |
 | Starter element types | 7 |
 | Surface faces | 1 |
@@ -285,7 +287,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 35 |
 | Measure rules | 3 |
 | Network adapters | 1 |
-| Pack reads | 13 |
+| Pack reads | 14 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Services | 7 |

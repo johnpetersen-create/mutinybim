@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { GameWalkController } from "../src/game-walk";
 import { PersonFigure } from "../src/walk-person";
+import { Wardrobe } from "../src/walk-avatars";
 import { WalkTogether } from "../src/walk-together";
 import { HAND_ZONES, handShape, type HandZone } from "../src/walk-hand-shape";
 import { WalkHands } from "../src/walk-hands";
@@ -49,6 +50,38 @@ it("tracks motion behind the camera without drawing, then draws entry and clears
   camera.rotation.y = Math.PI;
   expect(move(10, 500)).toBe(true);
   share.dispose();
+});
+
+it("keeps a full model meeting live without waking the view for foot shadows behind it", () => {
+  const camera = new THREE.PerspectiveCamera();
+  const controller = new GameWalkController();
+  const wardrobe = new Wardrobe({
+    definition: () => null, types: () => [], meshes: () => [], skins: () => [], material: () => new THREE.MeshStandardMaterial(),
+  });
+  const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn(), undefined, undefined, wardrobe);
+  const crowd = (now: number) => {
+    for (let i = 0; i < 7; i++) {
+      const id = String(i);
+      share.receive(id, { id, name: id, pose: { x: i - 3, y: 0, z: 8 + now / 1000, yaw: 0, pitch: 0, eyeHeight: 1.65 } }, now);
+    }
+    return share.step(controller, camera, .1, now);
+  };
+  expect(crowd(0)).toBe(true);
+  expect(wardrobe.shadows.group.children).toHaveLength(1);
+  for (let i = 1; i <= 60; i++) expect(crowd(i * 100)).toBe(false);
+  expect(share.people()).toHaveLength(7);
+  expect(share.poseOf("2")?.z).toBe(14);
+  camera.rotation.y = Math.PI;
+  expect(crowd(6100)).toBe(true);
+  expect(crowd(6200)).toBe(true);
+  camera.rotation.y = 0;
+  expect(crowd(6300)).toBe(true); // erase the last visible poses
+  expect(crowd(6400)).toBe(false);
+  expect(share.step(controller, camera, .1, 6500, true)).toBe(true); // reflected in the model
+  share.receive("0", null);
+  expect(share.step(controller, camera, .1, 6600)).toBe(true);
+  share.dispose();
+  wardrobe.shadows.dispose();
 });
 
 it("keeps drawing a moving peer behind the camera while their sun shadow can reach the view", () => {

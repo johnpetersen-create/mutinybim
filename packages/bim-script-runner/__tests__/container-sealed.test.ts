@@ -7,7 +7,7 @@
  * its process and memory caps; the check catches a container with a
  * network, one that sees settings, one with a writable root, one with
  * /dev/shm and one without a system-call filter; a part script runs end
- * to end; and the runner passes the kit's conformance suite.
+ * to end; a script-reference lookup answers; and the runner passes the kit's conformance suite.
  *
  * Runs on Linux when `docker info` works and the image is built
  * (`docker build -f packages/bim-script-runner/Dockerfile -t mutinybim-script-runner .`);
@@ -21,7 +21,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
-import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_ENTRIES, RUNNER_CONTRACT, SLICE_FORMAT, parseScriptOutput, runRunnerConformance, sliceModel, type ModelSlice } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { CONTAINER_PROBE_REPORT_SCHEMA, CONTAINER_PROBE_SOURCE, ContainerScriptRunner, DEFAULT_SCRIPT_RUNNER_IMAGE, containerArgs, containerMemoryMb, containerProbeProblem, type ContainerProbeReport } from "@permitzip/bim-script-runner/container";
@@ -122,6 +122,13 @@ describe("container-sealed", () => {
       expect(PART).toContain("defineScript");
       const result = await runner.run({ source: PART, scriptHash: "sha256:container-sealed", values: {}, slice: EMPTY });
       expect(result).toMatchObject({ ok: true, output: { kind: "part_types" } });
+    }, 120_000);
+
+    it("answers a script-reference lookup, with the model's add-ons", async () => {
+      const runner = new ContainerScriptRunner({ image: IMAGE, workDir: join(dir, "requests") });
+      const addOns = FIRST_PARTY_ADDONS.map(({ manifest: { id, version } }) => ({ id, version }));
+      const discover = 'kit => [kit.signature("building.grid") !== null, kit.search("door").length > 0, kit.lines("create_level").length > 0, kit.topic("electrical.catalog")?.addOn ?? null]';
+      expect(await runner.discover({ discover, offset: 0, addOns })).toMatchObject({ ok: true, output: JSON.stringify({ result: [true, true, true, "electrical"] }) });
     }, 120_000);
 
     it("reads a modeled part's solid in the container, as the host does", async () => {

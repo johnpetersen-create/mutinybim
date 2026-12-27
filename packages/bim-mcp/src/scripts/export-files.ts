@@ -316,6 +316,8 @@ export async function exportScriptRequests(
       metadata: {
         summary: artifact.row.summary,
         counts: artifact.row.counts,
+        // The same, by the file's own entity names (IFC: "IfcWall": 12), so a reader can check the counts against the file.
+        ...(artifact.row.byEntity ? { by_entity: artifact.row.byEntity } : {}),
         ...(render ? render.metadata : {}),
         ...(artifact.row.meshManifest ? { mesh_manifest: artifact.row.meshManifest } : {}),
         ...(artifact.row.warnings.length > 0 ? { warnings: artifact.row.warnings } : {}),

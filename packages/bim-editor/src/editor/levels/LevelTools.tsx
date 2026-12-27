@@ -62,6 +62,7 @@ export function LevelTools({
   useLevelPlanes({
     viewer,
     levels: useMemo(() => levels.map((l) => ({ id: l.id, name: l.name, elevationMm: l.elevationMm })), [levels]),
+    units: unitSystemOf(model),
     show: showPlanes && live3d,
     highlightedId,
     extentKey,

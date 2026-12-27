@@ -250,16 +250,26 @@ function mergeObjectThreeWay(
 }
 
 function setFieldAtPath(obj: Record<string, unknown>, path: string, value: unknown): Record<string, unknown> {
-  const parts = path.split(".");
-  if (parts.length === 1) {
+  const dot = path.indexOf(".");
+  if (dot < 0) {
     const next = { ...obj };
-    if (value === undefined) delete next[parts[0]!];
-    else next[parts[0]!] = value;
+    if (value === undefined) delete next[path];
+    else next[path] = value;
     return next;
   }
-  const [head, ...rest] = parts;
-  const child = isPlainRecord(obj[head!]) ? (obj[head!] as Record<string, unknown>) : {};
-  return { ...obj, [head!]: setFieldAtPath(child, rest.join("."), value) };
+  const head = path.slice(0, dot);
+  const held = obj[head];
+  const child = isPlainRecord(held) ? held : {};
+  return { ...obj, [head]: setFieldAtPath(child, path.slice(dot + 1), value) };
+}
+
+/** Take the matching rows out of `list` itself, keeping the order of the rest. */
+function removeFrom<T>(list: T[], goes: (row: T) => boolean): void {
+  let kept = 0;
+  for (const row of list) {
+    if (!goes(row)) list[kept++] = row;
+  }
+  list.length = kept;
 }
 
 function getFieldAtPath(obj: StoredFields | null, path: string): unknown {
@@ -996,8 +1006,8 @@ export function threeWayMerge(
     if (mixed.length) {
       const blocked = new Set(mixed.map((c) => c.elementId));
       conflicts.push(...mixed);
-      for (let i = writes.length - 1; i >= 0; i--) if (blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
-      for (let i = autoMerged.length - 1; i >= 0; i--) if (blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+      removeFrom(writes, (w) => blocked.has(w.elementId));
+      removeFrom(autoMerged, (id) => blocked.has(id));
     }
   }
   // #1402: a removal one side makes must not strand records the other side still uses.
@@ -1010,8 +1020,8 @@ export function threeWayMerge(
       conflicts.push(c);
       blocked.add(c.elementId);
     }
-    for (let i = writes.length - 1; i >= 0; i--) if (blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
-    for (let i = autoMerged.length - 1; i >= 0; i--) if (blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+    removeFrom(writes, (w) => blocked.has(w.elementId));
+    removeFrom(autoMerged, (id) => blocked.has(id));
   }
   const merged = connections ? mergeConnections(base, main, connections.branch, connections.main, conflicts, sides) : { add: [], remove: [] };
   return {
@@ -1221,17 +1231,15 @@ export function resolveMergeConflicts(
         : " Keeping the branch copy still creates a duplicate. Choose Main or change the branch document first.";
       remainingConflicts.push({ ...c, words: c.words + still });
     }
-    for (let i = writes.length - 1; i >= 0; i--) {
-      if (blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
-    }
+    removeFrom(writes, (w) => blocked.has(w.elementId));
   }
 
   // A resolution that takes a removal back ("theirs") still can't strand what the receiving side uses (#1402).
   const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: changedOnMain, writes, alreadyConflicting: new Set(remainingConflicts.map((c) => c.elementId)), ...(sides ? { sides } : {}) });
   if (refs.conflicts.length > 0) {
     remainingConflicts.push(...refs.conflicts);
-    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
-    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+    removeFrom(writes, (w) => refs.blocked.has(w.elementId));
+    removeFrom(autoMerged, (id) => refs.blocked.has(id));
   }
   // A move that looked certain can itself conflict (for example with a
   // legacy table). Compare added schedules against the actual positions

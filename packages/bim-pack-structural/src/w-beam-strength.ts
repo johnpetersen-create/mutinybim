@@ -50,9 +50,9 @@ export const wBeamStrengthModelInputSchema = z.discriminatedUnion("design_basis"
 export type WBeamStrengthModelInput = z.output<typeof wBeamStrengthModelInputSchema>;
 
 export const W_BEAM_STRENGTH_CALC_ID = "struct.w_beam_strength";
-export const W_BEAM_STRENGTH_CALC_VERSION = "1.2.1";
+export const W_BEAM_STRENGTH_CALC_VERSION = "1.2.2";
 export const W_BEAM_STRENGTH_MODEL_CALC_ID = "struct.w_beam_strength_model";
-export const W_BEAM_STRENGTH_MODEL_CALC_VERSION = "1.1.2";
+export const W_BEAM_STRENGTH_MODEL_CALC_VERSION = "1.1.3";
 
 export type WBeamStrengthStatus = "complete" | "incomplete" | "unsupported";
 export type WBeamStrengthOutcome = "pass" | "fail" | "incomplete" | "unsupported";
@@ -382,6 +382,16 @@ export function evaluateWBeamStrength(input: WBeamStrengthInput, prepared: Steel
     const Zx = sectionModulus(catalogue, shape, "Zx");
     const Sx = sectionModulus(catalogue, shape, "Sx");
     if (!(Number.isFinite(Zx) && Number.isFinite(Sx) && Number.isFinite(d) && Zx >= Sx && Sx > 0 && d > 0)) return incomplete(input, `${shape.id} has invalid verified flexural or depth properties (Zx must be at least Sx, and Sx and d must be finite and positive).`);
+    // For a doubly symmetric W, Zx = ∫ |y| dA and every fibre lies within d/2.
+    // Compare the lowest printed Zx with the highest A × d/2 allowed by rounding.
+    if (catalogue.value(shape, "A")?.verified) {
+      required.add("A");
+      const area = catalogue.valueIn(shape, "A", "in2");
+      const maxZx = area !== null && area > 0 ? (area + halfSourceStep(area)) * (d + halfSourceStep(d)) / 2 : 0;
+      if (!agreesWithDimensions(Zx, 0, maxZx)) {
+        return incomplete(input, `${shape.id} has conflicting Zx evidence. Check the plastic section modulus against the upper bound A × d/2.`);
+      }
+    }
     // The same doubly symmetric shape must govern strength and deflection.
     if (catalogue.value(shape, "Ix")?.verified) {
       required.add("Ix");

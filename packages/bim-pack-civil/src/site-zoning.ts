@@ -15,7 +15,7 @@ import {
   type Zone,
 } from "@permitzip/bim-kernel";
 import { defineCalc, type CalcOutput, type CalcValue, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { buildingSlabs } from "./building-floors";
+import { buildingSlabs, hasCoordinates } from "./building-floors";
 import { CIVIL_PACK_ID } from "./ids";
 import { containsOutline } from "./site-containment";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
@@ -81,17 +81,20 @@ export interface IteLandUseRate {
   readonly pmEnterPct: number;
 }
 
+/** The rate used when a site names no land use, or one this table lacks. */
+const GENERAL_OFFICE_RATE: IteLandUseRate = {
+  code: "710",
+  name: "General Office Building",
+  basis: "per_1000sf",
+  weekdayAdtRate: 10.84,
+  amPeakRate: 1.52,
+  amEnterPct: 0.88,
+  pmPeakRate: 1.44,
+  pmEnterPct: 0.17,
+};
+
 export const ITE_LAND_USE_RATES: Readonly<Record<string, IteLandUseRate>> = {
-  "710": {
-    code: "710",
-    name: "General Office Building",
-    basis: "per_1000sf",
-    weekdayAdtRate: 10.84,
-    amPeakRate: 1.52,
-    amEnterPct: 0.88,
-    pmPeakRate: 1.44,
-    pmEnterPct: 0.17,
-  },
+  "710": GENERAL_OFFICE_RATE,
   "720": {
     code: "720",
     name: "Medical-Dental Office Building",
@@ -201,13 +204,13 @@ export function isZoneOfCivilClass(zone: Zone, classId: string): boolean {
 }
 
 export function pointInPolygon(pt: Vec2, poly: readonly Vec2[]): boolean {
-  if (poly.length < 3) return false;
+  let last = poly.at(-1);
+  if (!last || poly.length < 3) return false;
   let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
+  for (const corner of poly) {
+    const { x: xi, y: yi } = corner;
+    const { x: xj, y: yj } = last;
+    last = corner;
     // Boundary points count as inside
     if (pointOnSegment(pt, { x: xi, y: yi }, { x: xj, y: yj }, 1.0)) return true;
     const intersect = yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi;
@@ -261,12 +264,13 @@ export function polygonsOverlap(polyA: readonly Vec2[], polyB: readonly Vec2[]):
 
   // Edge crossing
   for (let i = 0; i < polyA.length; i++) {
-    const a1 = polyA[i]!;
-    const a2 = polyA[(i + 1) % polyA.length]!;
-    for (let j = 0; j < polyB.length; j++) {
-      const b1 = polyB[j]!;
-      const b2 = polyB[(j + 1) % polyB.length]!;
+    const a1 = polyA[i];
+    const a2 = polyA[i + 1] ?? polyA[0];
+    let b1 = polyB.at(-1);
+    if (!a1 || !a2 || !b1) break;
+    for (const b2 of polyB) {
       if (segmentsIntersectStrict(a1, a2, b1, b2)) return true;
+      b1 = b2;
     }
   }
   // Containment via interior centroids & vertices
@@ -295,14 +299,37 @@ export function polygonCentroid(poly: readonly Vec2[]): Vec2 {
 }
 
 export function polygonPerimeterFt(poly: readonly Vec2[]): number {
-  if (poly.length < 2) return 0;
+  const [first] = poly;
+  if (!first || poly.length < 2) return 0;
   let sumMm = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
+  for (const [i, a] of poly.entries()) {
+    const b = poly[i + 1] ?? first;
     sumMm += Math.hypot(b.x - a.x, b.y - a.y);
   }
   return sumMm / MM_PER_FT;
+}
+
+/** An outline left out of the areas because one of its corners has no coordinates. */
+export interface UnmeasuredOutline {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "slab" | "pad" | "space" | "room" | "zone";
+}
+
+/**
+ * An outline's area, or null when a corner has no coordinates. Adding such an area to a total would
+ * turn the whole total into NaN, so the caller leaves it out and names the outline instead.
+ */
+function measuredAreaSqFt(outline: readonly Vec2[]): number | null {
+  return outline.every(hasCoordinates) ? outlineAreaMm2(outline) / SQMM_PER_SQFT : null;
+}
+
+/**
+ * The building of an outline that can't be measured. The setback, easement and vehicle checks still use
+ * its other corners: it adds no area, but it is still in the way.
+ */
+function unmeasuredFootprint(footprint: Omit<BuildingFootprintSummary, "areaSqFt">): BuildingFootprintSummary {
+  return { ...footprint, outline: footprint.outline.filter(hasCoordinates), areaSqFt: 0 };
 }
 
 // ── Building Footprint & GFA Discovery (Live from Model Elements) ────────────
@@ -312,6 +339,7 @@ export interface BuildingFootprintSummary {
   readonly name: string;
   readonly levelId: string;
   readonly outline: readonly Vec2[];
+  /** Zero when the outline can't be measured. It is named in `unmeasured` then. */
   readonly areaSqFt: number;
 }
 
@@ -329,6 +357,8 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
   readonly totalGfaSqFt: number;
   /** Hard pads on the ground outside the building (door landings, stoops): impervious, but no floor area. */
   readonly padSqFt: number;
+  /** Floors, pads, spaces and rooms these areas leave out. */
+  readonly unmeasured: readonly UnmeasuredOutline[];
 } {
   const groundLevel = groundLevelOf(model.elements);
   const groundLevelId = groundLevel?.id;
@@ -341,6 +371,7 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
 
   // Ground-level building footprints: prefer floor slabs on ground level (excluding exterior site slabs if any)
   const groundFootprints: BuildingFootprintSummary[] = [];
+  const unmeasured: UnmeasuredOutline[] = [];
   let groundSlabSqFt = 0;
   let allSlabSqFt = 0;
   // Scope the same contributors that supply GFA without a second model scan.
@@ -348,10 +379,20 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
   let footprintWithinParcel = !!parcel;
 
   for (const slab of floors) {
-    const areaSqFt = outlineAreaMm2(slab.outline) / SQMM_PER_SQFT;
+    const areaSqFt = measuredAreaSqFt(slab.outline);
+    const isGroundSlab = isOnGround(slab);
+    const footprint = { elementId: slab.id, name: slab.id, levelId: slab.partition?.level ?? groundLevelId ?? "", outline: slab.outline };
+    if (areaSqFt === null) {
+      unmeasured.push({ id: slab.id, name: slab.id, kind: "slab" });
+      floorsWithinParcel = false;
+      if (isGroundSlab) {
+        footprintWithinParcel = false;
+        groundFootprints.push(unmeasuredFootprint(footprint));
+      }
+      continue;
+    }
     if (areaSqFt <= 1) continue;
     allSlabSqFt += areaSqFt;
-    const isGroundSlab = isOnGround(slab);
     // A previous upper floor can invalidate the floor total while the ground
     // footprints still need checking. Clip each contributing slab at most once.
     if (parcel && (floorsWithinParcel || (isGroundSlab && footprintWithinParcel)) && !containsOutline(parcel, slab.outline)) {
@@ -360,28 +401,28 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
     }
     if (isGroundSlab) {
       groundSlabSqFt += areaSqFt;
-      groundFootprints.push({
-        elementId: slab.id,
-        name: slab.id,
-        levelId: slab.partition?.level ?? groundLevelId ?? "",
-        outline: slab.outline,
-        areaSqFt,
-      });
+      groundFootprints.push({ ...footprint, areaSqFt });
     }
   }
 
   let padSqFt = 0;
   for (const pad of pads) {
     if (!isOnGround(pad)) continue;
-    padSqFt += outlineAreaMm2(pad.outline) / SQMM_PER_SQFT;
+    const areaSqFt = measuredAreaSqFt(pad.outline);
+    if (areaSqFt === null) {
+      unmeasured.push({ id: pad.id, name: pad.id, kind: "pad" });
+      footprintWithinParcel = false;
+      continue;
+    }
+    padSqFt += areaSqFt;
     // Pads are in the impervious cover, which reads whether the footprint is all on the parcel.
     if (parcel && footprintWithinParcel && !containsOutline(parcel, pad.outline)) footprintWithinParcel = false;
   }
 
   // Fallback to rooms/spaces if no floor slabs are modeled. Decide before the
   // loops add to the list: every ground room and space is a footprint, not
-  // only the first.
-  const noGroundSlab = groundFootprints.length === 0;
+  // only the first. A ground slab that can't be measured leaves the rooms to give the area.
+  const noGroundSlab = groundSlabSqFt === 0;
   const rooms = noGroundSlab ? elementsOfKind(model.elements, "room") : [];
   const spaces = noGroundSlab ? elementsOfKind(model.elements, "space") : [];
   let roomGroundSqFt = 0;
@@ -391,7 +432,7 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
   const drawnSpaces = spaces.flatMap((sp) => {
     if (sp.bounds.kind !== "outline") return [];
     const { outline } = sp.bounds;
-    const bounds = polygonBounds(outline);
+    const bounds = measuredAreaSqFt(outline) === null ? null : polygonBounds(outline);
     if (!bounds) return [];
     const { min, max } = bounds;
     return [{ levelId: sp.levelId, outline, west: min.x - 1, east: max.x + 1, south: min.y - 1, north: max.y + 1 }];
@@ -399,14 +440,22 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
   const levelOfLinkedRoom = new Map<string, Space["levelId"]>();
   for (const sp of spaces) {
     if (sp.bounds.kind === "rooms") for (const rid of sp.bounds.roomIds) levelOfLinkedRoom.set(rid, sp.levelId);
-    if (sp.bounds.kind === "rooms" && ancestorsOf(model.elements, sp).some((a) => a.kind === "space" && a.bounds.kind === "outline")) {
+    if (sp.bounds.kind === "rooms" && ancestorsOf(model.elements, sp).some((a) => a.kind === "space" && a.bounds.kind === "outline" && measuredAreaSqFt(a.bounds.outline) !== null)) {
       for (const rid of sp.bounds.roomIds) nestedRooms.add(rid);
     }
-    const areaMm2 = sp.bounds.kind === "outline" ? outlineAreaMm2(sp.bounds.outline) : 0;
-    const sf = areaMm2 / SQMM_PER_SQFT;
+    const sf = sp.bounds.kind === "outline" ? measuredAreaSqFt(sp.bounds.outline) : 0;
+    const onGround = !groundLevelId || sp.levelId === groundLevelId;
+    if (sf === null) {
+      unmeasured.push({ id: sp.id, name: sp.name || sp.id, kind: "space" });
+      if (!allSlabSqFt) floorsWithinParcel = false;
+      if (onGround) {
+        footprintWithinParcel = false;
+        if (sp.bounds.kind === "outline") groundFootprints.push(unmeasuredFootprint({ elementId: sp.id, name: sp.name || sp.id, levelId: sp.levelId ?? "", outline: sp.bounds.outline }));
+      }
+      continue;
+    }
     if (sf > 1) {
       roomAllSqFt += sf;
-      const onGround = !groundLevelId || sp.levelId === groundLevelId;
       if ((!allSlabSqFt || (onGround && !groundSlabSqFt)) && parcel &&
           (sp.bounds.kind !== "outline" || !containsOutline(parcel, sp.bounds.outline))) {
         if (!allSlabSqFt) floorsWithinParcel = false;
@@ -431,8 +480,20 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
       typeof rm.areaSqM === "number" && rm.areaSqM > 0
         ? rm.areaSqM * 10.763910416709722
         : Array.isArray(rm.outline) && rm.outline.length >= 3
-          ? outlineAreaMm2(rm.outline) / SQMM_PER_SQFT
+          ? measuredAreaSqFt(rm.outline)
           : 0;
+    const lvlName = rm.partition?.level;
+    const isGround = !groundLevel || !lvlName || lvlName === groundLevelId || lvlName.toLowerCase() === groundLevel.name.toLowerCase();
+    if (sf === null) {
+      if (isGround) groundFootprints.push(unmeasuredFootprint({ elementId: rm.id, name: rm.name || rm.id, levelId: groundLevelId ?? "", outline: rm.outline }));
+      // A room in a counted suite adds no area of its own, so nothing is missing. A room that only lies
+      // inside a drawn space is named: without all its corners, nothing shows that it lies wholly inside.
+      if (nestedRooms.has(rm.id)) continue;
+      unmeasured.push({ id: rm.id, name: rm.name || rm.id, kind: "room" });
+      if (!allSlabSqFt) floorsWithinParcel = false;
+      if (isGround) footprintWithinParcel = false;
+      continue;
+    }
     if (sf > 1) {
       // Nor does a room with a space of its own that lies inside a drawn space on that level.
       // The box around the space rules out nearly all of them before the exact test.
@@ -442,8 +503,6 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
         && sp.levelId === spaceLevel && containsOutline(sp.outline, rm.outline));
       const addedSqFt = nestedRooms.has(rm.id) || insideDrawnSpace ? 0 : sf;
       roomAllSqFt += addedSqFt;
-      const lvlName = rm.partition?.level;
-      const isGround = !groundLevel || !lvlName || lvlName === groundLevelId || lvlName.toLowerCase() === groundLevel.name.toLowerCase();
       if ((!allSlabSqFt || (isGround && !groundSlabSqFt)) && parcel &&
           (!rm.outline || rm.outline.length < 3 || !containsOutline(parcel, rm.outline))) {
         if (!allSlabSqFt) floorsWithinParcel = false;
@@ -474,6 +533,7 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, pa
     buildingFootprintSqFt: round(buildingFootprintSqFt, 1),
     totalGfaSqFt: round(totalGfaSqFt, 1),
     padSqFt: round(padSqFt, 1),
+    unmeasured,
   };
 }
 
@@ -683,6 +743,8 @@ export interface SiteStatisticsResult {
   };
   /** False with no parcel, or one with no area. FAR, impervious coverage and open space are then 0 because nothing was measured. */
   readonly parcelMeasured: boolean;
+  /** Outlines the areas leave out because a corner has no coordinates. Absent when there are none. */
+  readonly unmeasured?: readonly UnmeasuredOutline[];
   /** Only supplied limits and quantities verified for the parcel can return an overall pass. */
   readonly overallPass: boolean;
 }
@@ -722,9 +784,9 @@ export function evaluateSiteStatistics(
 
   const metesAndBounds: MetesAndBoundsCourse[] = [];
   if (parcelOutline && parcelOutline.length >= 3) {
-    for (let i = 0; i < parcelOutline.length; i++) {
-      const from = parcelOutline[i]!;
-      const to = parcelOutline[(i + 1) % parcelOutline.length]!;
+    for (const [i, from] of parcelOutline.entries()) {
+      const to = parcelOutline[i + 1] ?? parcelOutline[0];
+      if (!to) break;
       const bd = formatBearingDistance(from, to);
       metesAndBounds.push({
         course: `L${i + 1}`,
@@ -737,6 +799,14 @@ export function evaluateSiteStatistics(
   }
 
   const building = discoverBuildingGeometry(model, parcelOutline);
+  const unmeasured = new Map(building.unmeasured.map((o) => [o.id, o]));
+  /** What a zone adds to a total: nothing when it has no outline, or one that can't be measured. */
+  const zoneAreaSqFt = (z: Zone, outline: readonly Vec2[] | null): number => {
+    if (!outline) return 0;
+    const areaSqFt = measuredAreaSqFt(outline);
+    if (areaSqFt === null) unmeasured.set(z.id, { id: z.id, name: z.name || z.id, kind: "zone" });
+    return areaSqFt ?? 0;
+  };
 
   // Parking bays
   const bays: SiteParkingBaySummary[] = [];
@@ -752,7 +822,7 @@ export function evaluateSiteStatistics(
   for (const z of zones) {
     if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parkingBay)) continue;
     const out = zoneOutlineOf(z);
-    const areaSqFt = out ? outlineAreaMm2(out) / SQMM_PER_SQFT : 0;
+    const areaSqFt = zoneAreaSqFt(z, out);
     if (!out || !parcelOutline || !(areaSqFt > 0) || !containsOutline(parcelOutline, out)) parkingWithinParcel = false;
     parkingBayAreaSqFt += areaSqFt;
     const stallType = strVal(z.values, SITE_LAYOUT_PARAM.stallType) ?? "standard";
@@ -780,6 +850,7 @@ export function evaluateSiteStatistics(
   let coverageWithinParcel = building.footprintWithinParcel && building.floorsWithinParcel && parkingWithinParcel;
   let drivePavementSqFt = 0;
   let dumpsterPadSqFt = 0;
+  let damagedDumpsterPad = false;
   // A door landing or a stoop is paving, not building.
   let sidewalkSqFt = building.padSqFt;
 
@@ -787,15 +858,17 @@ export function evaluateSiteStatistics(
     const out = zoneOutlineOf(z);
     const pavement = isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.pavementArea);
     if (!pavement && !isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.sidewalk)) continue;
-    const sf = out ? outlineAreaMm2(out) / SQMM_PER_SQFT : 0;
+    const sf = zoneAreaSqFt(z, out);
     if (!out || !parcelOutline || !(sf > 0) || !containsOutline(parcelOutline, out)) coverageWithinParcel = false;
     if (!out) continue;
     if (pavement) {
       const role = strVal(z.values, SITE_LAYOUT_PARAM.pavementRole) ?? "drive_aisle";
       const loading = Math.max(0, Math.round(numVal(z.values, SITE_LAYOUT_PARAM.loadingSpaceCount) ?? 0));
       providedLoading += loading;
-      if (role === "dumpster_pad") dumpsterPadSqFt += sf;
-      else drivePavementSqFt += sf;
+      if (role === "dumpster_pad") {
+        dumpsterPadSqFt += sf;
+        damagedDumpsterPad ||= unmeasured.has(z.id);
+      } else drivePavementSqFt += sf;
     } else {
       sidewalkSqFt += sf;
     }
@@ -803,7 +876,7 @@ export function evaluateSiteStatistics(
 
   // Count placed dumpster enclosure parts (12' x 12' = 144 SF pad each if no explicit dumpster_pad zone)
   const dumpsterParts = parts.filter((p) => p.classId === SITE_LAYOUT_CLASS.dumpsterEnclosure);
-  if (dumpsterPadSqFt === 0 && dumpsterParts.length > 0) {
+  if (dumpsterPadSqFt === 0 && !damagedDumpsterPad && dumpsterParts.length > 0) {
     // A count-based allowance has no traced pad to locate on a particular parcel.
     coverageWithinParcel = false;
     dumpsterPadSqFt = dumpsterParts.length * 144;
@@ -819,7 +892,7 @@ export function evaluateSiteStatistics(
   for (const z of zones) {
     if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.openSpace) && !isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.landscapeBed)) continue;
     const out = zoneOutlineOf(z);
-    const areaSqFt = out ? outlineAreaMm2(out) / SQMM_PER_SQFT : 0;
+    const areaSqFt = zoneAreaSqFt(z, out);
     dedicatedOpenSpaceSqFt += areaSqFt;
     if (!out || !parcelOutline || !(areaSqFt > 0) || !containsOutline(parcelOutline, out)) openSpaceOutsideParcel = true;
   }
@@ -832,8 +905,7 @@ export function evaluateSiteStatistics(
   let lodAreaSqFt = 0;
   for (const z of zones) {
     if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.escLod)) continue;
-    const out = zoneOutlineOf(z);
-    if (out) lodAreaSqFt += outlineAreaMm2(out) / SQMM_PER_SQFT;
+    lodAreaSqFt += zoneAreaSqFt(z, zoneOutlineOf(z));
   }
 
   // Zoning limits
@@ -908,7 +980,7 @@ export function evaluateSiteStatistics(
 
   // ITE Trip Generation (11th Ed.)
   const iteCode = options.iteLandUseCode ?? strVal(parcel?.values, SITE_LAYOUT_PARAM.iteLandUseCode) ?? "710";
-  const rate = ITE_LAND_USE_RATES[iteCode] ?? ITE_LAND_USE_RATES["710"]!;
+  const rate = ITE_LAND_USE_RATES[iteCode] ?? GENERAL_OFFICE_RATE;
   const basisQty =
     rate.basis === "per_du"
       ? (options.dwellingUnits ?? Math.max(1, Math.round(building.totalGfaSqFt / 1000)))
@@ -951,7 +1023,7 @@ export function evaluateSiteStatistics(
     accessible: parkingWithinParcel,
     loading: parcelMeasured && coverageWithinParcel,
   };
-  const overallPass = allLimitsSet && Object.values(scope).every(Boolean)
+  const overallPass = unmeasured.size === 0 && allLimitsSet && Object.values(scope).every(Boolean)
     && passFar && passImpervious && passOpenSpace && passParking && passAda && passLoading && passSetbacks && passEasements;
 
   // The room fallback retains only one outline, so it cannot prove a site-wide check.
@@ -1045,6 +1117,7 @@ export function evaluateSiteStatistics(
     scope,
     allLimitsSet,
     parcelMeasured,
+    ...(unmeasured.size > 0 ? { unmeasured: [...unmeasured.values()] } : {}),
     overallPass,
   };
 }
@@ -1066,7 +1139,7 @@ export const siteStatisticsInput = z
 
 export const SITE_STATISTICS_CALC = defineCalc({
   id: "civil.site_statistics",
-  version: "1.1.2",
+  version: "1.1.3",
   domain: "civil",
   title: "Live site statistics, zoning compliance, open space, parking/ADA & ITE trip generation",
   summary:
@@ -1097,6 +1170,15 @@ export const SITE_STATISTICS_CALC = defineCalc({
     const { scope } = r;
     if (r.parcelMeasured && !Object.values(scope).every(Boolean)) {
       issues.push({ severity: "warning", message: "The model totals cannot be verified for this parcel. Check the boundary, building floors, parking and site areas before comparing zoning limits.", cite: [CITE_ZONING] });
+    }
+    if (r.unmeasured) {
+      const named = r.unmeasured.slice(0, 5).map((o) => `${o.kind} "${o.name}"${o.name === o.id ? "" : ` (${o.id})`}`).join(", ");
+      const more = r.unmeasured.length - 5;
+      issues.push({
+        severity: "warning",
+        message: `The areas leave out ${named}${more > 0 ? ` and ${more} more` : ""}, because a corner has no coordinates. The totals count only the other outlines. Redraw ${r.unmeasured.length === 1 ? "this outline" : "these outlines"} and run this again.`,
+        cite: [CITE_ZONING],
+      });
     }
     const unset = r.limits.filter((l) => l.source === "built_in");
     if (unset.length > 0) {

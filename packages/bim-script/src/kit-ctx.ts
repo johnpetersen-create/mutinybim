@@ -4,6 +4,7 @@ import { acoustics } from "./kit-acoustics";
 import { anchorage } from "./kit-anchorage";
 import { pullRequests } from "./kit-pull-requests";
 import { branches } from "./kit-branches";
+import { barriers } from "./kit-barriers";
 import { building, equipment } from "./kit-building";
 import { checks } from "./kit-checks";
 import { civil } from "./kit-civil";
@@ -49,6 +50,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   parts,
   acoustics,
   anchorage,
+  barriers,
   building,
   equipment,
   documents,

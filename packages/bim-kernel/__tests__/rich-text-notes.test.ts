@@ -108,6 +108,14 @@ describe("text note commands", () => {
     expect(canonicalJson(n)).not.toMatch(/<\w+>/);
   });
 
+  test("Central European letters are printable text, each with its own width", () => {
+    const text = "PŘÍČKA č. 3, ŁAZIENKA, FŐBEJÁRAT";
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-ce", ownerId: "s-m101", at: { x: 60, y: 80 }, width: 90, paragraphs: [p(text)] });
+    expect(noteText(note(m, "n-ce").note?.paragraphs ?? [])).toBe(text);
+    expect(textWidth("regular", "ř", 10)).toBeCloseTo(textWidth("regular", "r", 10), 6);
+    expect(textWidth("bold", "Ł", 10)).toBeGreaterThan(0);
+  });
+
   test("a detail view note is model space; other owners and empty or unprintable text are refused", () => {
     let m = withSheet();
     m = commit(m, { type: "create_text_note", itemId: "n-d", ownerId: "v-detail", at: { x: 100, y: 200 }, width: 40, paragraphs: [p("1/2\" ROD")] });

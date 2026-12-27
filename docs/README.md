@@ -12,6 +12,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 
 - [Run MutinyBIM on your computer](RUNNING-LOCALLY.md): the demo, Docker, sign-in and the other commands
 - [Connect an AI assistant](CONNECT-AN-AGENT.md): the tool server and its options
+- [Why the local CLI or a model file won't open](LOCAL-CLI.md): `mutiny doctor`, read only
 
 ## Building on it
 
@@ -26,6 +27,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 - [Decisions: portal frames and narrow braced panels](structural-decisions/portal-frames.md)
 - [Decisions: concealed spaces and the space under a stair](structural-decisions/concealed-spaces.md)
 - [Writing an add-on](ADD-ON-CONTRACT.md) and [your first add-on](YOUR-FIRST-ADD-ON.md)
+- [Release a data pack](PACK-SDK.md): scaffold, test, build, sign and publish with `mutiny pack`
 - [Conformance suite](CONFORMANCE.md): show a pack, a build or an IFC export behaves
 - [Charts](CHARTS.md): how a chart follows the model, and adding a source or an axis system
 - [Performance](PERFORMANCE.md): the budgets and how they are measured

@@ -19,6 +19,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`align_elements`](#align_elements) | kernel |
 | [`answer_question`](#answer_question) | kernel |
 | [`apply_construction_stage_date_rebase`](#apply_construction_stage_date_rebase) | kernel |
+| [`architecture.state_barriers`](#architecturestate_barriers) | add-on |
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
@@ -393,6 +394,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - input: { modelId: string; mappingSource: { id: string; revision: string; digest: string }; approved: unknown; proposed: unknown; targetAnchor: unknown; logic?: unknown; stages: { stageId: string; laneId: string; bandId: string }[] }
 - reviewedDigest: string
+
+## architecture.state_barriers
+
+- pieces?: { id: string; element: string; layer?: string; body?: string[]; controls: "water"|"air"|"vapor"|"thermal"[]; substrate?: string; name?: string }[]
+- laps?: { id: string; over: string; under: string; requiredMm?: number; basis?: string; bond?: "adhered"|"welded"|"sealed"|"fastened"|"loose"; foldedBack?: boolean; compatible?: boolean; compatibleBasis?: string }[]
+- ends?: { id: string; piece: string; edges: "top"|"bottom"|"start"|"end"|"out"|"in"|"north"|"south"|"east"|"west"[]; opening?: string; end: "sealed"|"welded"|"termination_bar"|"reglet"|"under_cap"|"end_dam"|"continuous"|"drip_edge"|"open_to_drain"; to?: string; basis?: string }[]
 
 ## assign_elements_to_group
 

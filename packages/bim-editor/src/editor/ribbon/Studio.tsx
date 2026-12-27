@@ -1,36 +1,29 @@
 'use client'
 
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import Box from 'lucide-react/icons/box'
 import Boxes from 'lucide-react/icons/boxes'
 import Check from 'lucide-react/icons/check'
 import Ellipsis from 'lucide-react/icons/ellipsis'
-import FileStack from 'lucide-react/icons/file-stack'
 import Layers from 'lucide-react/icons/layers'
 import Maximize2 from 'lucide-react/icons/maximize-2'
 import Minimize2 from 'lucide-react/icons/minimize-2'
-import Move from 'lucide-react/icons/move'
-import PanelsTopLeft from 'lucide-react/icons/panels-top-left'
-import PencilRuler from 'lucide-react/icons/pencil-ruler'
-import Settings2 from 'lucide-react/icons/settings-2'
 import SlidersHorizontal from 'lucide-react/icons/sliders-horizontal'
 import Wrench from 'lucide-react/icons/wrench'
-import type { LucideIcon } from 'lucide-react'
 import { MutinyIcon, ScrollStrip, useStudioAppearance, useMutinyTheme } from '@permitzip/bim-ui'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../ui/dropdown-menu'
 import { Popover, PopoverTrigger, PopoverContent } from '../../ui/popover'
 import { TooltipHint } from '../../ui/tooltip'
+import { useFocusedRibbon, type RibbonFocus } from '../layout/use-focused-ribbon'
 import { FocusButton, useWorkspace } from '../layout/Workspace'
 import { Appearance } from './Appearance'
+import { MoreTabs, TAB_ICONS } from './MoreTabs'
 import { CommandButton, CommandSearch, GroupControls } from './Ribbon'
 import { isTradeTab } from './trade-tab'
 import type { RibbonCommand, RibbonTab } from './types'
 
-const modes: Record<string, LucideIcon> = {
-  model: Box, annotate: PencilRuler, modify: Move, views: PanelsTopLeft, sheets: FileStack, manage: Settings2,
-}
+const modes = TAB_ICONS
 
 function Masthead() {
   const { brand } = useMutinyTheme()
@@ -93,12 +86,14 @@ interface Tools {
 const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent)! aria-pressed:text-(--mutiny-accent-foreground)!'
 
 /** All jobs are derived from the registered tabs, including transient selections and add-ons. */
-export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen }: Tools & { openLibrary: () => void; libraryOpen?: boolean }) {
+export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen, focus = null }: Tools & { openLibrary: () => void; libraryOpen?: boolean; focus?: RibbonFocus | null }) {
   const studio = useStudioAppearance()
   const workspace = useWorkspace()
   const [searchOpen, setSearchOpen] = useState(false)
   const active = useRef<HTMLButtonElement>(null)
-  const trades = tabs.filter(isTradeTab)
+  // Focused layout: the tabs the model uses; the rest under More tabs. Tool search keeps every tab.
+  const focused = useFocusedRibbon(tabs, value, focus, onValueChange)
+  const trades = focused.shown.filter(isTradeTab)
   const trade = trades.find(t => t.id === value)
   useEffect(() => {
     active.current?.scrollIntoView?.({ block: 'nearest' })
@@ -117,10 +112,10 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
   }, [workspace])
   return (
     <nav aria-label="Tool groups" style={studio?.headerVars} className={cn(studio?.darkChrome && 'dark', 'flex w-16 shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-(--mutiny-border) bg-(--mutiny-panel) px-1.5 py-2 text-(--mutiny-text) [scrollbar-width:none] max-sm:w-12 [&>*]:shrink-0', workspace?.focused && 'hidden')}>
-      <CommandSearch compact tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={onValueChange} />
+      <CommandSearch compact tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={focused.open} />
       <div ref={workspace?.setBrowser} className="flex items-center justify-center" />
       <div className="flex w-full flex-col gap-1 border-y py-2">
-        {tabs.filter(tab => !isTradeTab(tab)).map(tab => {
+        {focused.shown.filter(tab => !isTradeTab(tab)).map(tab => {
           const Icon = modes[tab.id] ?? Wrench
           return (
             <TooltipHint key={tab.id} text={tab.label}>
@@ -135,10 +130,10 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
           <Boxes className="size-5" />
           <span className="max-sm:hidden">Library</span>
         </Button>
-        {trades.length > 0 && (
+        {(trades.length > 0 || focused.more.length > 0) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
+              <Button variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'} data-testid="ribbon-trades">
                 <Layers className="size-5" />
                 <span className="max-w-full truncate max-sm:hidden">{trade?.label ?? 'Trades'}</span>
               </Button>
@@ -148,6 +143,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
                 const Icon = tab.groups.find(g => g.section === 'create')?.commands[0]?.icon ?? Layers
                 return <DropdownMenuItem key={tab.id} onSelect={() => onValueChange(tab.id)}><Icon />{tab.label}{trade === tab && <Check className="ml-auto" />}</DropdownMenuItem>
               })}
+              <MoreTabs tabs={focused.more} separated={trades.length > 0} onOpen={focused.open} />
             </DropdownMenuContent>
           </DropdownMenu>
         )}

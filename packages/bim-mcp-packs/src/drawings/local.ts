@@ -1,6 +1,6 @@
 import path from "node:path";
 import { savedDrawingsApart } from "@permitzip/bim-mcp";
-import type { LinkedModelStoreys } from "@permitzip/bim-editor/contracts/building-model/linked-levels-contract";
+import type { LinkedModelStoreys } from "@permitzip/bim-editor-contracts/building-model/linked-levels-contract";
 import { localFirmClasses, localSheetTitle, localSheetImages, localSheetPdfStore } from "../views/local";
 import { memoryBlockSnapshotStore, type BlockSnapshotStore } from "./block-snapshots";
 import {

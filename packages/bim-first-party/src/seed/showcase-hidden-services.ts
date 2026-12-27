@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command } from "@permitzip/bim-kernel";
+import { measuredRuns, type Command, type LengthLabel, type ModelState } from "@permitzip/bim-kernel";
 import { RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED } from "./showcase-hidden-services.recorded";
 
 /**
@@ -21,7 +21,7 @@ export interface HiddenServiceRow {
   readonly kind: string;
   readonly what: string;
   readonly size: string;
-  readonly depth: string;
+  readonly depthMm: number | null;
   readonly circuit: string;
 }
 
@@ -41,9 +41,17 @@ const COLUMNS = [
 ];
 
 /** Sheet G-950: the wet wall seen from its north face with the wall left out, the planned cut's services, and how to read them. */
-export function showcaseHiddenServicesSheet(): Command[] {
+export function showcaseHiddenServicesSheet(model: ModelState): Command[] {
   const rows = RECORDED_HIDDEN_SERVICES;
   const r = HIDDEN_SERVICES_REGION;
+  const depth = (mm: number | null): LengthLabel | null => mm === null ? null : {
+    kind: "length", format: "size", mm, units: "imperial", prefix: "", suffix: "",
+  };
+  const cells = rows.map(({ depthMm, ...row }) => {
+    const el = model.elements[row.id];
+    const size = el?.kind === "run_segment" ? el.size : el?.kind === "run_fitting" ? el.ports[0]?.size : undefined;
+    return { ...row, size: size ? { kind: "run_size" as const, size } : row.size, depth: depth(depthMm) };
+  });
   const circuits = [...new Set(rows.map((row) => row.circuit).filter(Boolean))];
   return [
     {
@@ -62,7 +70,7 @@ export function showcaseHiddenServicesSheet(): Command[] {
         discipline: "plumbing",
         scheduleV2: {
           name: "SERVICES IN THE PLANNED CUT",
-          source: { kind: "static", columns: COLUMNS.map((c) => ({ key: c.key, label: c.label })), rows: rows.map((row) => ({ ...row })) },
+          source: { kind: "static", columns: COLUMNS.map((c) => ({ key: c.key, label: c.label })), rows: cells },
           columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label, widthMm: c.widthMm })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
@@ -81,7 +89,7 @@ export function showcaseHiddenServicesSheet(): Command[] {
     {
       type: "create_text_note", itemId: "note-g950-hidden-services", ownerId: HIDDEN_SERVICES_SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: `BEFORE CUTTING THE WET WALL: ${rows.length} ITEMS IN A ${r.to - r.from} FT BY ${r.top - r.bottom} FT CUT, ${r.from} TO ${r.to} FT ALONG, ${r.bottom} TO ${r.top} FT UP, FROM THE RESTROOM 102 FACE.`, bold: true }] },
+        { runs: [{ text: `BEFORE CUTTING THE WET WALL: ${rows.length} ITEMS IN A ` }, ...measuredRuns`${(r.to - r.from) * FT} BY ${(r.top - r.bottom) * FT} CUT, ${r.from * FT} TO ${r.to * FT} ALONG, ${r.bottom * FT} TO ${r.top * FT} UP, FROM THE RESTROOM 102 FACE.`].map((run) => ({ ...run, bold: true })) },
         { runs: [{ text: `checks.servicesIn(ctx, { wall: "${HIDDEN_SERVICES_WALL}", face: "left", region: { from: units.ft(${r.from}), to: units.ft(${r.to}), bottom: units.ft(${r.bottom}), top: units.ft(${r.top}) } }) lists every pipe, duct, conduit, fitting and service part whose body passes through the cut, with what it carries, its size, its depth from the face and the panel circuit it is on${circuits.length ? ` (${circuits.join(", ")})` : ""}.` }] },
         { runs: [{ text: "Give { opening: id } to check a wall opening planned in the same script before it is approved: the services-in-wall example cuts one and lists what it would hit." }] },
         { runs: [{ text: "The read never says a circuit is off. That is a site fact. Linked models are not read yet." }] },

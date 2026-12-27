@@ -30,6 +30,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "generic-import-category", title: "Generic imported geometry visibility",
     builds: "Places synthetic generic IFC-proxy geometry beside explicitly categorized equipment. A Structural 3D view hides Equipment while keeping the generic proxy; a second view hides it through the gen.generic_model category override. No structural member is inferred.",
     topics: ["generic models", "imported geometry", "IFC", "category visibility", "equipment", "structural 3D", "categoryOverrides"] },
+  { name: "central-european-letters", title: "Czech, Polish and Hungarian text on a sheet",
+    builds: "Three small rooms named in Czech, Polish and Hungarian on a plan, and a note below it on sheet G-920. The names and the note keep every letter in the printed PDF.",
+    topics: ["letters", "Central European letters", "diacritics", "accented letters", "special characters", "Latin Extended-A", "language", "Czech letters", "Polish letters", "Hungarian letters", "letters on a sheet", "text note", "sheet note", "Czech sheet note", "room name", "print", "pdf", "G-920"] },
   { name: "walk-doors", title: "Open and close doors in Walk",
     builds: "Reports both hinge pivots and rotations of the D101 pair in Showcase, or creates a sample pair on an empty model.",
     topics: ["doorTravel", "open door", "close door", "walk mode", "walkthrough", "D101"] },
@@ -526,6 +529,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "A synthetic incoming-evidence board and portable brief, with an optional notes sheet showing confirmed and missing inputs.",
     topics: ["discipline", "intake board", "portable brief", "evidence", "missing items"],
   },
+  { name: "keep-some-changes", title: "Keep some of a proposal's changes", fixture: "showcase",
+    builds: "Stages the Showcase phone room proposal in memory: keeping door D108 without its new partition is refused, naming the partition; keeping three independent edits passes; keeping all is the same as applying it. Saves nothing.",
+    topics: ["review", "proposal", "keep", "drop", "partial apply", "partialApplyPlan", "dependency", "hosted door", "assistant changes"] },
   {
     name: "blocking-input",
     title: "Ask for the input every option waits on",
@@ -719,6 +725,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Mount a reader on a site bollard",
     builds: "Move the post and carry its reader at a fixed offset with equipment.place and onPart.",
     topics: ["onPart", "part host", "hosted device", "card reader", "bollard", "mount on part", "equipment.place", "move host"],
+  },
+  {
+    name: "shared-only-draft",
+    title: "Draft from the shared view only",
+    builds: "A report-only draft for an outside reader: public-note excerpts by page, and a count of the private notes it could not see. Showcase G-925 shows it for RPZ-1.",
+    topics: ["sharedOnly", "shared view", "private notes", "outside reader", "owner", "permit reviewer", "draft", "privacy"],
   },
   {
     name: "duct-dogleg",
@@ -1418,6 +1430,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Landscape amenity deck at dusk",
     builds: "A pool deck with royal, sabal, foxtail and Medjool date palms in a groundcover bed, a clipped hedge, ornamental grass and a tropical shrub, chaise lounges, a market umbrella open and one furled, a cabana, a fire pit in a curved bench, standing and seated scale figures, 2700K and 3000K uplights, string lights and a pool light glowing with emissive materials, a plan and a dusk view.",
     topics: ["landscape", "planting", "palm", "royal palm", "sabal palm", "foxtail palm", "date palm", "hedge", "shrub", "ornamental grass", "groundcover", "pool deck", "amenity deck", "chaise lounge", "umbrella", "cabana", "fire pit", "scale figure", "people", "uplight", "string lights", "pool light", "emissive", "dusk", "civil.plant", "civil.amenity", "civil.siteLight"],
+  },
+  {
+    name: "plant-spread",
+    title: "Find plants whose mature spreads overlap or cross the parcel line",
+    builds: "A parcel with five trees: two whose spreads overlap, two that just touch, one that reaches over the property line, and a palm with no stored spread, reported as unassessed.",
+    topics: ["landscape", "planting", "plant spread", "canopy", "mature spread", "overlap", "parcel boundary", "property line", "civil.plantSpread"],
   },
   {
     name: "planting-layout",
@@ -2452,10 +2470,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["fall hazard", "unguarded edge", "slab edge", "roof edge", "parapet", "guard", "railing", "floor opening", "roof hatch", "rooftop unit", "safety review"],
   },
   {
+    name: "disciplines-in-use",
+    title: "Which disciplines the model draws",
+    builds: "Reads the disciplines a blank model draws (none yet), draws one wall (and a level if there is none) and reads again: Architecture joins the list. Counts come from each element's class; elements no class covers are counted by kind. The editor's Focused layout reads the same thing to choose its trade tabs.",
+    topics: ["disciplines", "trades", "disciplines in use", "which trades", "element classes", "focused layout", "trade tabs", "model summary"],
+  },
+  {
     name: "prestressed-double-tee",
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee.",
     topics: ["structural", "precast", "prestressed", "pretensioned", "double tee", "12DT34", "inverted tee", "parking garage", "strand", "camber", "transfer stress", "ACI 318", "PCI", "flexural strength", "phi Mn", "calc block", "struct.prestressed_member"],
+  },
+  {
+    name: "barrier-laps",
+    title: "Window flashing laps",
+    builds: "Flashes a sample window with real sill, jamb and head pieces, says which goes over which, measures every lap, works out the install order and names a lap that would lead water in.",
+    topics: ["barriers", "waterproofing", "flashing", "window flashing", "air barrier", "water-resistive barrier", "vapor retarder", "control layer", "lap", "reverse lap", "sill pan", "head flashing", "membrane", "installation sequence", "building enclosure"],
   },
   {
     name: "control-points",

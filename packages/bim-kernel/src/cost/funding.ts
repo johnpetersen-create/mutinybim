@@ -94,10 +94,11 @@ export function reviewFundingScope(model: ModelState, estimatePin: PinnedCostRep
     }
     const expected = [...basis.objects].sort((a, b) => byText(a.id, b.id));
     const ordered = expected.map((object) => object.id);
-    if (!row.objectIds?.length || [...row.objectIds].sort(byText).join("\u0000") !== ordered.join("\u0000")) {
+    const [firstId] = ordered;
+    if (firstId === undefined || !row.objectIds?.length || [...row.objectIds].sort(byText).join("\u0000") !== ordered.join("\u0000")) {
       throw new Error(`The estimate and funding map give different native objects at ${row.sourceLine}.`);
     }
-    const type = takeoffContribution(model.elements, ordered[0]!, basis.key, takeoffOptions);
+    const type = takeoffContribution(model.elements, firstId, basis.key, takeoffOptions);
     const contributors = expected.map(({ id, version }) => {
       const object = live(model, id), value = takeoffContribution(model.elements, id, basis.key, takeoffOptions)?.value;
       if (!object || object.version !== version || value === undefined) throw new Error(`The saved version or measured quantity for ${id} is not available in ${row.sourceLine}.`);
@@ -126,7 +127,8 @@ export function reviewFundingScope(model: ModelState, estimatePin: PinnedCostRep
     overall: reconciliation.overall,
     lines: reconciliation.lines.map(({ category, line, status, budget, estimate: detail, difference }) => {
       const detailRows = detail?.rows.map(({ sourceLine }) => {
-        const row = bySourceLine.get(sourceLine)!;
+        const row = bySourceLine.get(sourceLine);
+        if (!row) throw new Error(`The budget comparison names ${sourceLine}, which is not a row of the estimate.`);
         return { sourceLine, classification: statusOf(row) };
       }) ?? [];
       return { category, line, status, budget, detailedAmount: detail?.amount ?? null, difference, detailRows,

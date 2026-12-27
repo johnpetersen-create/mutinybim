@@ -355,13 +355,15 @@ export const CIVIL_FIELD_PROVIDER: FieldProvider = {
       const d = decodeFeatureLineRecord(el);
       if (!d.ok) return null;
       const pts = resolveFeatureLinePoints(d.featureLine, els);
+      const [first, ...rest] = pts;
+      if (!first) return 0;
       let len = 0;
-      for (let i = 1; i < pts.length; i++) {
-        len += Math.hypot(pts[i]!.xMm - pts[i - 1]!.xMm, pts[i]!.yMm - pts[i - 1]!.yMm);
+      let prev = first;
+      for (const p of rest) {
+        len += Math.hypot(p.xMm - prev.xMm, p.yMm - prev.yMm);
+        prev = p;
       }
-      if (d.featureLine.closed && pts.length >= 3) {
-        len += Math.hypot(pts[0]!.xMm - pts[pts.length - 1]!.xMm, pts[0]!.yMm - pts[pts.length - 1]!.yMm);
-      }
+      if (d.featureLine.closed && pts.length >= 3) len += Math.hypot(first.xMm - prev.xMm, first.yMm - prev.yMm);
       return len;
     }),
 

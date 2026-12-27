@@ -1,8 +1,9 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { asRevision, DEFAULT_SETTINGS, executeCommand, type Command, type ModelState, type PaintMark, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type PaintMark, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { bareLook } from '@permitzip/bim-viewer-3d/paint'
+import { useState } from 'react'
 import { PaintWindow } from '../src/editor/part-editor/PaintWindow'
 
 jest.mock('../src/contracts/bim/part-geometry', () => ({ initPartGeometry: () => Promise.resolve() }))
@@ -43,10 +44,10 @@ afterEach(() => jest.restoreAllMocks())
 
 const box = { familyName: 'Locker', typeName: '300 wide', category: 'generic', source: { kind: 'builtin', libraryVersion: '1.0.0' }, typeParams: [], typeValues: {}, instanceParams: [], connectors: [], symbol: [{ kind: 'rect', center: [0, 0], size: [300, 1800] }], tagFields: ['mark'], geometry: [{ kind: 'box', center: [0, 0, 900], size: [300, 1800, 1800] }] } satisfies PartTypeDefinition
 
-function hall(copies: number): ModelState {
+function hall(copies: number, definition: PartTypeDefinition = box): ModelState {
   const commands = [
     { type: 'create_level', levelId: 'l1', name: 'Level 1', elevationMm: 0 },
-    { type: 'save_part_types', types: [{ typeId: 'locker', definition: box }] },
+    { type: 'save_part_types', types: [{ typeId: 'locker', definition }] },
     ...Array.from({ length: copies }, (_, i) => ({ type: 'place_part', partId: `p${i}`, typeId: 'locker', levelId: 'l1', position: { x: i * 2000, y: 0 }, mark: `K-${i}` })),
   ] as unknown as Command[]
   return commands.reduce<ModelState>((model, command) => {
@@ -170,6 +171,61 @@ test('a refused save keeps the drawing and says why, and it can be saved again',
   press('Save drawing')
   await waitFor(() => expect(onClose).toHaveBeenCalled())
   expect(save.mock.calls[1]?.[0]).toEqual(save.mock.calls[0]?.[0])
+})
+
+test('a late save cannot close a new drawing after the first window was closed', async () => {
+  const model = hall(2)
+  let accept!: () => void
+  const pending = new Promise<null>((resolve) => { accept = () => resolve(null) })
+  function Editor() {
+    const [part, setPart] = useState<string | null>('p0')
+    return part
+      ? <PaintWindow key={part} partId={part} model={model} now={() => model} save={() => pending} onClose={() => setPart(null)} />
+      : <button type="button" onClick={() => setPart('p1')}>Draw on next part</button>
+  }
+  render(<Editor />)
+  await act(async () => { await Promise.resolve() })
+  press('Fill')
+  jest.useFakeTimers()
+  try {
+    press('Save drawing')
+    act(() => { jest.advanceTimersByTime(8000) })
+  } finally {
+    jest.useRealTimers()
+  }
+  press('Cancel')
+  press(/Close anyway|Throw away/)
+  press('Draw on next part')
+  await act(async () => { await Promise.resolve() })
+  press('Fill')
+  await act(async () => { accept(); await pending })
+  expect(screen.getByRole('dialog', { name: 'Draw on K-1' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+})
+
+test('undoing Start over on one finish cannot clear another finish with Redo', async () => {
+  const painting = { width: 128, height: 128, marks: [{ kind: 'rect' as const, x: 0, y: 0, width: 20, height: 20, fill: '#123456' }] }
+  const model = withUpgradePolicy(() => true, () => hall(1, {
+    ...box,
+    geometry: [
+      { ...box.geometry[0]!, material: 'part.door' },
+      { kind: 'box', center: [160, 0, 900], size: [20, 20, 120], material: 'part.handle' },
+    ],
+    materials: [
+      { id: 'part.door', name: 'Door', color: '#ffffff', textures: { fit: 'once', paint: { color: painting } } },
+      { id: 'part.handle', name: 'Handle', color: '#222222', textures: { fit: 'once', paint: { color: painting } } },
+    ],
+  }))
+  render(<PaintWindow partId="p0" model={model} now={() => model} save={async () => null} onClose={jest.fn()} />)
+  await act(async () => { await Promise.resolve() })
+  press('Start over')
+  press('Undo')
+  expect(screen.getByRole('button', { name: 'Redo' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('radio', { name: 'Handle' }))
+  expect(screen.getByRole('radio', { name: 'Handle' })).toBeChecked()
+  expect(screen.getByRole('button', { name: 'Redo' })).toBeDisabled()
+  fireEvent.keyDown(screen.getByTestId('paint-sheet'), { key: 'z', ctrlKey: true, shiftKey: true })
+  expect(screen.getByRole('button', { name: 'Save drawing' })).toBeDisabled()
 })
 
 test('closing with a drawing asks first', async () => {

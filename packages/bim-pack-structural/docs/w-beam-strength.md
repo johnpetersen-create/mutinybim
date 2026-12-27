@@ -64,7 +64,10 @@ Where both flange dimensions have verified evidence, the tabulated
 `bf/(2tf)` must agree with them. A verified `kdes` also requires `h/tw`
 to agree with `(d − 2kdes)/tw`, even within a single web class. Verified
 `Ix` must agree with `Sx × d/2` so strength and service checks refer to the
-same doubly symmetric profile. These cross-checks do not add required
+same doubly symmetric profile. When the row also verifies area `A`, the
+plastic modulus must satisfy `Zx ≤ A × d/2`. This follows from
+`Zx = ∫ |y| dA` because every fibre lies within half the depth of the
+plastic neutral axis. These cross-checks do not add required
 columns to sparse strength tables. In F4 the total weak-axis inertia must
 also cover the contributions of both equal flanges. These checks allow
 for rounding to three significant digits. A conflict withholds the result.

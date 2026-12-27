@@ -69,9 +69,14 @@ export const LAYOUT_POINTS_CSV_TARGET: ExportTargetDef = {
     const points = pointsOption(input.options?.points);
     const order = orderOption(input.options?.columns);
     const { text, rows } = writeLayoutPointsCsv(found.basis, points, order);
-    const counts: Record<string, number> = { points: rows.length };
-    for (const r of rows) counts[r.code] = (counts[r.code] ?? 0) + 1;
-    const byCode = Object.entries(counts).filter(([k]) => k !== "points").map(([k, v]) => `${v} ${k}`).join(", ");
+    const codeCounts = new Map<string, number>();
+    for (const r of rows) codeCounts.set(r.code, (codeCounts.get(r.code) ?? 0) + 1);
+    // The total owns "points". A colon is outside the code alphabet, so this alias is unique.
+    const counts = Object.fromEntries([
+      ["points", rows.length] as const,
+      ...Array.from(codeCounts, ([code, count]) => [code === "points" ? "code:points" : code, count] as const),
+    ]);
+    const byCode = Array.from(codeCounts, ([code, count]) => `${count} ${code}`).join(", ");
     const warnings: string[] = [];
     if (!found.basis.crsCode) warnings.push("The saved coordinate system has a name but no authority code (EPSG:...). Check it with the surveyor.");
     if (!found.basis.verticalDatum) warnings.push("No vertical datum is saved; elevations are from the project base point's saved elevation.");

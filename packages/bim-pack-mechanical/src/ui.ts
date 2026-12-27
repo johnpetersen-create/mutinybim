@@ -6,8 +6,8 @@
 export const ADDON_UI = {
   addon: "mechanical",
   name: "Mechanical",
-  tabs: [{ id: "mechanical", label: "Mechanical", placement: "ribbon", plan: "mechanical", scheduleStart: "mechanical_equipment" },
-    { id: "mechanical.automation", label: "Building Automation", placement: "ribbon", inheritAnalyze: false }],
+  tabs: [{ id: "mechanical", label: "Mechanical", placement: "ribbon", plan: "mechanical", scheduleStart: "mechanical_equipment", discipline: "mechanical" },
+    { id: "mechanical.automation", label: "Building Automation", placement: "ribbon", inheritAnalyze: false, discipline: "mechanical" }],
   // New schedule… names these while the add-on is off (schedules/templates.ts; keys and names kept in step by m15-air-device-schedule).
   scheduleTemplates: [
     { key: "air_device_schedule", name: "Air device schedule" },

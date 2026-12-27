@@ -1,4 +1,4 @@
-import { SHEET_FIRM_NAME, type SheetTitle } from "@permitzip/bim-editor/contracts/building-model/sheet-title";
+import { SHEET_FIRM_NAME, type SheetTitle } from "@permitzip/bim-editor-contracts/building-model/sheet-title";
 import type { Extra } from "../runtime";
 
 /**

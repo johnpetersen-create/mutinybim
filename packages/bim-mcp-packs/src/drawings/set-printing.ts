@@ -16,8 +16,8 @@ import {
 } from "@permitzip/bim-sheets";
 import { RenderJobError, SET_CHECK_STOPPED, SET_PRINT_STOPPED, savedDrawingsHere, type SavedDrawings } from "@permitzip/bim-mcp";
 import type { AgentSession } from "@permitzip/bim-sync";
-import { addRevisionCommand, nextRevisionNumber, sheetWithRevision } from "@permitzip/bim-editor/contracts/building-model/sheet-commands";
-import { issueSummarySchema, type IssueCheckResult, type IssueSetInput, type IssueSetResult, type IssueSummary, type PrintSetResult, type SetHistory } from "@permitzip/bim-editor/contracts/bim/drawing-set-results";
+import { addRevisionCommand, nextRevisionNumber, sheetWithRevision } from "@permitzip/bim-editor-contracts/building-model/sheet-commands";
+import { issueSummarySchema, type IssueCheckResult, type IssueSetInput, type IssueSetResult, type IssueSummary, type PrintSetResult, type SetHistory } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
 import { issueHoldsForSheets } from "@permitzip/bim-kernel/questions";
 import { editIdempotencyKey, type BimCaller, type Extra } from "../runtime";
 import { sessionImages } from "../views/capabilities";
@@ -68,7 +68,7 @@ export interface DrawingSetContext {
   readonly verify?: IssuedSheetRecorder;
 }
 
-export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary, IssueSummary, PrintSetResult, SetHistory, SetSheetPage } from "@permitzip/bim-editor/contracts/bim/drawing-set-results";
+export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary, IssueSummary, PrintSetResult, SetHistory, SetSheetPage } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
 
 export type OpenSession = <T>(work: (session: AgentSession) => Promise<T>) => Promise<T>;
 /** A preflight needs only the committed model. In-process hosts can supply their own head. */

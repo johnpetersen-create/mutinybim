@@ -51,6 +51,8 @@ const proposalSchema: z.ZodType<QueuedAgentProposal> = z.looseObject({
   status: z.enum(['pending', 'approved', 'returned', 'declined']),
   landedRevision: revision.optional(),
   feedback: z.looseObject({ note: z.string(), elementId: id.optional(), at: z.string() }).optional(),
+  keptIds: ids.optional(),
+  droppedIds: ids.optional(),
   stepCount: count,
   diff: z.looseObject({
     added: rows('added'),
@@ -88,16 +90,39 @@ export const proposalQueueSchema = z.looseObject({ proposals: z.array(proposalSc
   { path: ['proposals'], message: 'duplicate proposal id' },
 )
 
-const refusal = z.looseObject({ ok: z.literal(false), message: z.string() })
-export function actionReply(proposal: QueuedAgentProposal, action: 'approve' | 'return' | 'decline' | 'rebase') {
-  const status = { approve: 'approved', return: 'returned', decline: 'declined', rebase: 'pending' }[action]
+const dependency = z.looseObject({ kept: id, needs: id })
+const refusal = z.looseObject({ ok: z.literal(false), message: z.string(), missingDependencies: z.array(dependency).optional() })
+export type ProposalAction = 'approve' | 'keep' | 'return' | 'decline' | 'rebase'
+export function actionReply(proposal: QueuedAgentProposal, action: ProposalAction) {
+  const status = { approve: 'approved', keep: 'approved', return: 'returned', decline: 'declined', rebase: 'pending' }[action]
   const success = z.looseObject({ ok: z.literal(true), proposal: proposalSchema, revision: revision.optional() }).refine(
     reply => reply.proposal.id === proposal.id && reply.proposal.modelId === proposal.modelId &&
       (action === 'rebase' ? !!reply.proposal.reviewVersion && reply.proposal.reviewVersion !== proposal.reviewVersion :
         reply.proposal.reviewVersion === proposal.reviewVersion) &&
-      reply.proposal.status === status && (action !== 'approve' ||
+      reply.proposal.status === status && ((action !== 'approve' && action !== 'keep') ||
         (reply.revision !== undefined && reply.proposal.landedRevision === reply.revision)),
     { message: 'the proposal decision was not confirmed' },
+  )
+  return { schema: z.union([success, refusal]), refusal }
+}
+
+/** The server's check of keeping only some changes (#2267). Nothing lands. */
+export const keepPlanSchema = z.looseObject({
+  ok: z.boolean(),
+  same: z.boolean(),
+  kept: ids,
+  dropped: ids,
+  unknown: ids,
+  missingDependencies: z.array(dependency),
+  problem: z.string().optional(),
+})
+export type KeepPlan = z.infer<typeof keepPlanSchema>
+
+export function keepPlanReply(keep: readonly string[]) {
+  const wanted = new Set(keep)
+  const success = z.looseObject({ ok: z.literal(true), plan: keepPlanSchema }).refine(
+    reply => reply.plan.kept.length === wanted.size && reply.plan.kept.every(k => wanted.has(k)),
+    { message: 'the check was for other changes than the ones kept' },
   )
   return { schema: z.union([success, refusal]), refusal }
 }

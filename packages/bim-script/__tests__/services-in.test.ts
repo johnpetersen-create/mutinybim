@@ -7,8 +7,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel, HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_WALL, RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED, type HiddenServiceRow } from "@permitzip/bim-first-party/seed";
-import { asElementId, DEFAULT_SETTINGS, executeCommand, planReferenceViews, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel, showcaseInUnits, HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED, type HiddenServiceRow } from "@permitzip/bim-first-party/seed";
+import { asElementId, DEFAULT_SETTINGS, executeCommand, planReferenceViews, sheetProof, buildSheetSceneFor, sceneToSvg, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, equipment, routes, runScript, sliceModel, units, type ScriptContext, type ServiceInZone } from "@permitzip/bim-script";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { measureIn } from "@permitzip/bim-units";
@@ -228,7 +228,7 @@ it("measures a diagonal run's depth inside the region, not where it meets the fa
 function sheetRows(items: readonly ServiceInZone[]): HiddenServiceRow[] {
   return items.map((i) => ({
     id: i.id, kind: i.kind.replaceAll("_", " "), what: i.carries ?? i.name, size: i.size ?? "",
-    depth: i.depthFromFace ? `${(measureIn(i.depthFromFace, "mm") / 25.4).toFixed(1)} in` : "",
+    depthMm: i.depthFromFace ? measureIn(i.depthFromFace, "mm") : null,
     circuit: i.circuits.map((c) => c.circuit).join(", "),
   }));
 }
@@ -265,4 +265,13 @@ it("matches the Showcase G-950 table: the read on the finished Showcase", async 
   expect(rows.some((row) => row.circuit)).toBe(true);
   expect(RECORDED_HIDDEN_SERVICES).toEqual(rows);
   expect(RECORDED_HIDDEN_SERVICES_NOT_CHECKED).toEqual(notChecked);
+  const metric = showcaseInUnits(model, "metric");
+  const options = { projectName: "Showcase" };
+  const page = sceneToSvg(buildSheetSceneFor(metric, HIDDEN_SERVICES_SHEET, options)).replace(/\u00a0/g, " ");
+  expect(page).toContain("914 mm");
+  expect(page).toContain("71 mm");
+  expect(page).toContain("DN40");
+  expect(page).toContain("DN50");
+  expect(page).toContain("LP-1-1");
+  expect(sheetProof(metric, HIDDEN_SERVICES_SHEET, options).counts).toMatchObject({ unit_leak: 0, collision: 0, note_overhang: 0 });
 }, 180_000);

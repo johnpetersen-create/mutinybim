@@ -101,7 +101,7 @@ import type { SheetRevision } from "../documents";
 import type { RunFitting } from "../routing/types";
 import { paddedLabelBox, PageExtent, resolvePartPlan } from "./part-outline";
 import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
-import { halfInModel, pageAxes, pageBoxInWindow, pageCornersInModel, UNTURNED, type PageAxes } from "./page-axes";
+import { boxAround, boxCorners, halfInModel, pageAxes, pageBoxInWindow, pageCornersInModel, pageIsSquare, UNTURNED, type PageAxes } from "./page-axes";
 import { partClearances } from "../spatial";
 import { clearanceLabel, type PlacedClearance } from "../part-model/clearance";
 import { importedBodiesEpoch } from "../part-model/bodies";
@@ -390,6 +390,18 @@ function partAnchorVisible(p: Painter, at: Vec2): boolean {
 
 function inside(p: Painter, at: Vec2): boolean {
   return inAnnotationWindow(p, at);
+}
+
+/** Whether all of a box on the page lies where notes may sit, clear of every edge of the window and of the crop polygon. */
+function pageBoxFits(p: Painter, box: Rect): boolean {
+  const { page, clipPoly } = p;
+  if (!pageCornersInModel(page, box).every((q) => inside(p, q))) return false;
+  if (!clipPoly) return true;
+  // A notch can cut in between the corners.
+  const reach = Math.max(p.annotationCropReach, 1e-3);
+  const min = { x: box.min.x + reach, y: box.min.y + reach };
+  const max = { x: box.max.x - reach, y: box.max.y - reach };
+  return min.x >= max.x || min.y >= max.y || !clipPoly.some((q, i) => clipSegment(page.to(clipPoly.at(i - 1) ?? q), page.to(q), min, max));
 }
 
 /** The whole printed text (not just where it starts) lies where notes may sit, so nothing prints past the crop. */
@@ -1285,7 +1297,7 @@ function drawPlan(
   p.runLayout = runLayout;
   const runLines = marksShown ? planLineObstacles(model, view, p, frame, display, shownAs, candidates, runLayout) : undefined;
   const runOffsets = runLayout.offsets;
-  const stackedCalloutsOn = view.props?.stackedRunCallout === true && runsLabeled && runLayout.groups.length > 0;
+  const callouts = stackedCallouts(model, p, view, runLayout.groups);
   const fittingOffsetOf = (f: RunFitting): Vec2 | undefined => runLayout.fittingOffsets.get(f.id);
   const cutZ = floor + planCutHeightMm(view);
   const rcpBottomZ =
@@ -1502,7 +1514,7 @@ function drawPlan(
         break;
       }
       case "run_segment": {
-        const suppressIndividualLabel = stackedCalloutsOn && runLayout.groupedSegmentIds.has(el.id);
+        const suppressIndividualLabel = callouts.runIds.has(el.id);
         const runLabelText = runsLabeled && !suppressIndividualLabel && !taggedHere.has(el.id) ? autoRunLabel(model, el) : undefined;
         const label = runsLabeled && !suppressIndividualLabel && !taggedHere.has(el.id)
           ? (at: Vec2, text: string, size: number, anchor?: "start" | "middle" | "end", style?: TextDrawStyle) => {
@@ -1611,7 +1623,7 @@ function drawPlan(
   };
   const emitRunLabels = () => {
     for (const rl of pendingRunLabels) textIn(p, rl.at, rl.text, rl.size, rl.anchor, rl.tone, rl.style);
-    if (stackedCalloutsOn) {
+    if (callouts.fitting.length > 0) {
       // Seed explicit placed tags and run sizes into `takenPartBoxes` so stacked callout frames never collide with them.
       for (const item of documentIndex(model).itemsByOwner.get(view.id) ?? []) {
         if (!item.tag || item.deleted || !item.points[0] || hiddenById(view.props, item.id)) continue;
@@ -1622,7 +1634,7 @@ function drawPlan(
         const hh = (rl.size * 0.7 + 0.7) * frame.scale;
         takenPartBoxes.add(around(p.page.to(rl.at), hw, hh));
       }
-      drawStackedRunCallouts(model, p, frame.scale, runLayout.groups, takenPartBoxes, ceiling ? "halftone" : "ink");
+      drawStackedRunCallouts(model, p, frame.scale, callouts.fitting, takenPartBoxes, ceiling ? "halftone" : "ink");
     }
   };
   if (!hidesEdges(style) && !fillsFaces(style)) {
@@ -1928,9 +1940,7 @@ function drawPlanConnections(
       takenBoxes: takenPartBoxes,
     });
   }
-  const lo = p.toPaper({ x: p.min.x, y: p.max.y });
-  const hi = p.toPaper({ x: p.max.x, y: p.min.y });
-  const window = { min: { x: Math.min(lo.x, hi.x), y: Math.min(lo.y, hi.y) }, max: { x: Math.max(lo.x, hi.x), y: Math.max(lo.y, hi.y) } };
+  const window = boxAround(boxCorners(p).map(p.toPaper));
   const underPrims: Primitive[] = [];
   drawViewGraphics({ model, view, shown: shownParts, toPaper: p.toPaper, scale: p.scale, detail: display.detail, window, prims: underPrims }, "under_parts");
   if (underPrims.length > 0) {
@@ -3509,9 +3519,7 @@ export function planTagAnnotationFilter(model: ModelState, view: ViewElement): (
 function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement, hostsDrawn: ReadonlySet<string> | null = null): void {
   const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims, runLayout: p.runLayout };
   // Detailing linework clips to the view's window on paper, like the model's own.
-  const lo = p.toPaper({ x: p.min.x, y: p.max.y });
-  const hi = p.toPaper({ x: p.max.x, y: p.min.y });
-  const window = { min: { x: Math.min(lo.x, hi.x), y: Math.min(lo.y, hi.y) }, max: { x: Math.max(lo.x, hi.x), y: Math.max(lo.y, hi.y) } };
+  const window = boxAround(boxCorners(p).map(p.toPaper));
   const tagPrints = placedTagFilter(model, view, p);
   const aboveCut = hostsDrawn ? planCutLeavesOut(model, view) : null;
   // A tag on an element hidden by id still takes the tone the view gives its category.
@@ -3623,9 +3631,10 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
       // Plans/sections require the whole note box inside the annotation crop window when annotation crop is active.
       // When annotationCrop is explicitly false, explicit annotations are not cropped by noteMin/noteMax.
       // Detail views keep notes whose box or leader target intersects the view window so callouts beside tight geometry crops never vanish on exit.
-      const lo = p.toPaper({ x: p.noteMin.x, y: p.noteMax.y });
-      const hi = p.toPaper({ x: p.noteMax.x, y: p.noteMin.y });
-      const inBox = (pt: Vec2) => pt.x >= lo.x - 1e-6 && pt.x <= hi.x + 1e-6 && pt.y >= lo.y - 1e-6 && pt.y <= hi.y + 1e-6;
+      const ring = boxCorners({ min: p.noteMin, max: p.noteMax }).map(p.toPaper);
+      const { min: lo, max: hi } = boxAround(ring);
+      // On a plan turned off square the window is a turned rectangle on paper, not the box around it.
+      const inBox = (pt: Vec2) => pt.x >= lo.x - 1e-6 && pt.x <= hi.x + 1e-6 && pt.y >= lo.y - 1e-6 && pt.y <= hi.y + 1e-6 && (pageIsSquare(p.page) || pointInPolygon(pt, ring, 1e-6));
       const fits =
         !cropEnabled || annotCrop === false
           ? () => true
@@ -5219,82 +5228,78 @@ function computeViewRunLayout(
  * Draw combined multi-line callout boxes (leader + framed masked stack of
  * `<size> <code> @ <elevation>`) for vertically stacked single-line run groups.
  */
+/** A stacked group's combined callout, on the page: its rows, the box they take and the places the whole box fits, best first. */
+interface StackedCallout {
+  readonly group: StackedRunGroup;
+  readonly lines: readonly string[];
+  readonly anchor: Vec2;
+  readonly boxAt: (c: Vec2) => PartLabelBox;
+  readonly spots: readonly Vec2[];
+}
+
+const stackedCalloutTextMm = (model: ModelState): number => Math.min(1.75, resolveTextStyle(model, "tag")?.textSizeMm ?? 1.75);
+
+/**
+ * The combined callouts a plan has room for. A callout stands in for its runs'
+ * own size labels, so the runs of a stack that isn't here print their own.
+ */
+function stackedCallouts(model: ModelState, p: Painter, view: ViewElement, groups: readonly StackedRunGroup[]): { readonly fitting: readonly StackedCallout[]; readonly runIds: ReadonlySet<string> } {
+  const fitting = view.props?.stackedRunCallout === true && runLabelsShown(view) ? groups.flatMap((group) => stackedCallout(model, p, group) ?? []) : [];
+  return { fitting, runIds: new Set(fitting.flatMap((c) => c.group.members.map((m) => m.el.id))) };
+}
+
+function stackedCallout(model: ModelState, p: Painter, group: StackedRunGroup): StackedCallout | null {
+  const lines = buildStackedRunCalloutLines(model, group);
+  if (lines.length === 0 || !inside(p, group.calloutAnchor)) return null;
+  const tagSz = stackedCalloutTextMm(model);
+  const cropMargin = 0.8 * p.scale;
+  // Laid out on the page, where its rows are level.
+  const { page } = p;
+  const anchor = page.to(group.calloutAnchor);
+  const halfW = Math.max(...lines.map((l) => l.length)) * 0.34 * tagSz * p.scale + 1.2 * p.scale;
+  const halfH = (lines.length * tagSz * 1.65 * p.scale) / 2 + 0.85 * p.scale;
+  const boxAt = (c: Vec2): PartLabelBox => around(c, halfW, halfH);
+  const fits = (c: Vec2) => pageBoxFits(p, around(c, halfW + cropMargin, halfH + cropMargin));
+
+  const n = page.to(group.calloutNormal);
+  const u = page.to(group.axis);
+  const baseDist = 4.5 * p.scale + Math.abs(n.x) * halfW + Math.abs(n.y) * halfH;
+  const candidates: Vec2[] = [];
+  for (const ns of [0, 3.5, 7.5, 12, 18]) {
+    for (const as of [0, 0.75, -0.75, 1.5, -1.5, 2.4, -2.4, 3.4, -3.4]) candidates.push(add(add(anchor, scale(n, baseDist + ns * p.scale)), scale(u, as * halfW)));
+  }
+  for (const ns of [0, 4, 9]) {
+    for (const as of [0, 0.9, -0.9, 1.8, -1.8]) candidates.push(add(add(anchor, scale(n, -(baseDist + ns * p.scale))), scale(u, as * halfW)));
+  }
+  const spots = candidates.filter(fits);
+  if (spots.length === 0) {
+    // In a tight crop the regular leader lengths may all overshoot.
+    // Shorten the first leader before giving up on a complete callout.
+    const h = halfInModel(page, halfW + cropMargin, halfH + cropMargin);
+    const target = page.from(candidates[0] ?? anchor);
+    spots.push(...[page.to({
+      x: Math.min(p.noteMax.x - h.x, Math.max(p.noteMin.x + h.x, target.x)),
+      y: Math.min(p.noteMax.y - h.y, Math.max(p.noteMin.y + h.y, target.y)),
+    })].filter(fits));
+  }
+  return spots.length > 0 ? { group, lines, anchor, boxAt, spots } : null;
+}
+
 function drawStackedRunCallouts(
   model: ModelState,
   p: Painter,
   scaleMmPerPaperMm: number,
-  groups: readonly StackedRunGroup[],
+  callouts: readonly StackedCallout[],
   taken: PartLabelIndex,
   tone: Tone,
 ): void {
-  const tagSz = Math.min(1.75, resolveTextStyle(model, "tag")?.textSizeMm ?? 1.75);
+  const tagSz = stackedCalloutTextMm(model);
   const lineStepMm = tagSz * 1.65 * scaleMmPerPaperMm;
-  const padX = 1.2 * scaleMmPerPaperMm;
-  const padY = 0.85 * scaleMmPerPaperMm;
-  const baseLead = 4.5 * scaleMmPerPaperMm;
-  const cropMargin = 0.8 * scaleMmPerPaperMm;
-
-  // Laid out on the page, where its rows are level.
   const { page } = taken;
-  const boxFitsCrop = (box: PartLabelBox): boolean =>
-    pageCornersInModel(page, grown(box, cropMargin, cropMargin)).every((q) => inside(p, q));
 
-  for (const group of groups) {
-    const lines = buildStackedRunCalloutLines(model, group);
-    if (lines.length === 0) continue;
-    if (!inside(p, group.calloutAnchor)) continue;
-    const anchor = page.to(group.calloutAnchor);
-
-    const maxChars = Math.max(...lines.map((l) => l.length));
-    const halfW = (maxChars * 0.34 * tagSz) * scaleMmPerPaperMm + padX;
-    const halfH = (lines.length * lineStepMm) / 2 + padY;
-
-    const boxAt = (c: Vec2): PartLabelBox => ({
-      min: { x: c.x - halfW, y: c.y - halfH },
-      max: { x: c.x + halfW, y: c.y + halfH },
-    });
-
-    const n = page.to(group.calloutNormal);
-    const u = page.to(group.axis);
-    const baseDist = baseLead + Math.abs(n.x) * halfW + Math.abs(n.y) * halfH;
-    const normalSteps = [0, 3.5, 7.5, 12, 18];
-    const axisSteps = [0, 0.75, -0.75, 1.5, -1.5, 2.4, -2.4, 3.4, -3.4];
-    const candidates: Vec2[] = [];
-    for (const ns of normalSteps) {
-      const d = baseDist + ns * scaleMmPerPaperMm;
-      for (const as of axisSteps) {
-        candidates.push(add(add(anchor, scale(n, d)), scale(u, as * halfW)));
-      }
-    }
-    for (const ns of [0, 4, 9]) {
-      const d = -(baseDist + ns * scaleMmPerPaperMm);
-      for (const as of [0, 0.9, -0.9, 1.8, -1.8]) {
-        candidates.push(add(add(anchor, scale(n, d)), scale(u, as * halfW)));
-      }
-    }
-
-    let chosen: Vec2 | null = null;
-    let firstInside: Vec2 | undefined;
-    for (const c of candidates) {
-      const box = boxAt(c);
-      if (!boxFitsCrop(box)) continue;
-      firstInside ??= c;
-      if (!taken.overlaps(box)) {
-        chosen = c;
-        break;
-      }
-    }
-    if (!chosen) {
-      // In a tight crop the regular leader lengths may all overshoot.
-      // Shorten the first leader before giving up on a complete callout.
-      const h = halfInModel(page, halfW + cropMargin, halfH + cropMargin);
-      const target = page.from(candidates[0]!);
-      chosen = firstInside ?? page.to({
-        x: Math.min(p.noteMax.x - h.x, Math.max(p.noteMin.x + h.x, target.x)),
-        y: Math.min(p.noteMax.y - h.y, Math.max(p.noteMin.y + h.y, target.y)),
-      });
-      if (!boxFitsCrop(boxAt(chosen))) continue;
-    }
+  for (const { group, lines, anchor, boxAt, spots } of callouts) {
+    const chosen = spots.find((c) => !taken.overlaps(boxAt(c))) ?? spots[0];
+    if (!chosen) continue;
     const chosenBox = boxAt(chosen);
     taken.add(chosenBox);
 
@@ -5375,7 +5380,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   const runLayout = computeViewRunLayout(model, view, frame, display, shownAs, candidates, ceilingView, floor, reached);
   const runLines = marksShown ? planLineObstacles(model, view, p, frame, display, shownAs, candidates, runLayout) : undefined;
   const runOffsets = runLayout.offsets;
-  const stackedCalloutsOn = view.props?.stackedRunCallout === true && runsLabeled && runLayout.groups.length > 0;
+  const callouts = stackedCallouts(model, p, view, runLayout.groups);
   const showCodes = view.props?.showLineCodes !== false;
   const hits: AutoPartMarkHit[] = [];
   const noop = () => {};
@@ -5407,7 +5412,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
     const labels = planRunLabels(p, taken);
     for (const el of candidates) {
       if (el.kind !== "run_segment" || leftOutOfDisciplineView(view, el)) continue;
-      const withSize = runsLabeled && !taggedHere.has(el.id) && !(stackedCalloutsOn && runLayout.groupedSegmentIds.has(el.id));
+      const withSize = runsLabeled && !taggedHere.has(el.id) && !callouts.runIds.has(el.id);
       const look = elementLook(model, view, el);
       if (!look.visible || !shownAs(el).visible) continue;
       const effectiveDetail = look.detailLevel ?? display.detail;

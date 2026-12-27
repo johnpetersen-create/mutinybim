@@ -5,9 +5,11 @@
  * count the floors people use: not the roof deck over them, and not the pads at
  * the doors. The model is synthetic: a 10 m x 5 m building on a 20 m x 20 m lot.
  */
+import { discoverBuildingGeometry } from "../src/site-zoning";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ElementId, type ModelState, type Primitive, type Revision, type ViewElement, type ViewGraphicsContext } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-pack";
 import { CIVIL_PACK, CIVIL_SITE_GRAPHICS_ROW, SITE_LAYOUT_CLASS, evaluateSiteStatistics } from "../src";
+import { buildingSlabs } from "../src/building-floors";
 
 const SQFT_PER_M2 = 1e6 / (304.8 * 304.8);
 const SET = PackSet.create([CIVIL_PACK]);
@@ -141,6 +143,52 @@ describe("the building area of a site plan", () => {
     const wing = slab("wing", [0, 5000], [6000, 8000]);
     const other = slab("other", [12000, 0], [14000, 2000]);
     expect(areas(build(FLOOR, ...SHELL, wing, other, PAD))).toMatchObject({ floor: 72, footprint: 72, walks: 1 });
+  });
+
+  // `stored` is a slab's outline as a damaged file holds it. The commands refuse such a corner.
+  function damage(m: ModelState, id: string, stored: string): ModelState {
+    const sound = m.elements[id];
+    if (sound?.kind !== "slab") throw new Error(`no slab ${id}`);
+    return { ...m, elements: Object.assign({ ...m.elements }, { [id]: { ...sound, outline: JSON.parse(stored) } }) };
+  }
+  const statistics = (m: ModelState) => withPackSet(SET, () => evaluateSiteStatistics(m));
+
+  describe.each([["without coordinates", "[1]"], ["stored as null", "null"], ["with one coordinate", '{"x":2000,"y":null}']])("a slab with a corner %s", (_, corner) => {
+    const m = damage(build(FLOOR, DECK, ...SHELL, slab("damaged", [2000, 1000], [6000, 3000])), "damaged", `[{"x":2000,"y":1000},{"x":6000,"y":1000},{"x":6000,"y":3000},${corner}]`);
+
+    it("leaves the sound floor's area as the least there is, still tells the deck from the floor, and passes nothing", () => {
+      expect(withPackSet(SET, () => buildingSlabs(m)).floors.map((s) => s.id)).toEqual(["floor", "damaged"]);
+      expect(areas(m)).toMatchObject({ floor: 50, footprint: 50, far: 0.125 });
+      const geometry = withPackSet(SET, () => discoverBuildingGeometry(m));
+      expect(geometry.groundFootprints.find((fp) => fp.elementId === "damaged")?.outline).toEqual([
+        { x: 2000, y: 1000 }, { x: 6000, y: 1000 }, { x: 6000, y: 3000 },
+      ]);
+      const s = statistics(m);
+      expect(s.unmeasured).toEqual([{ id: "damaged", name: "damaged", kind: "slab" }]);
+      expect(s.scope).toMatchObject({ far: false, impervious: false });
+      expect(s.overallPass).toBe(false);
+    });
+
+    it("draws the sound floor on the site plan and says the area is incomplete", () => {
+      const { texts, masks } = sitePlan(m);
+      expect(texts.filter((t) => t.includes("GFA"))).toEqual([expect.stringMatching(/538(\.\d+)? .*GFA \(INCOMPLETE\)/)]);
+      expect(masks).toBe(1);
+    });
+  });
+
+  it("still leaves out the roof deck when the floor under it is the damaged one", () => {
+    const m = damage(build(FLOOR, DECK, ...SHELL), "floor", '[{"x":0,"y":0},{"x":10000,"y":0},{"x":10000,"y":5000},null]');
+    expect(areas(m)).toMatchObject({ floor: 0, footprint: 0 });
+    expect(statistics(m).unmeasured).toEqual([{ id: "floor", name: "floor", kind: "slab" }]);
+  });
+
+  it("names a damaged roof deck, since its shape isn't known, and a slab with too few corners left to sort", () => {
+    const deck = damage(build(FLOOR, DECK, ...SHELL), "deck", '[{"x":0,"y":0},{"x":10000,"y":0},{"x":10000,"y":5000},null]');
+    expect(areas(deck).floor).toBe(50);
+    expect(statistics(deck).unmeasured).toEqual([{ id: "deck", name: "deck", kind: "slab" }]);
+    const lost = damage(build(FLOOR, DECK, ...SHELL, slab("lost", [2000, 1000], [6000, 3000])), "lost", '[{"x":2000,"y":1000},null,null,null]');
+    expect(areas(lost).floor).toBe(50);
+    expect(statistics(lost).unmeasured).toEqual([{ id: "lost", name: "lost", kind: "slab" }]);
   });
 
   it("counts every slab of a model that has only slabs so far (control)", () => {

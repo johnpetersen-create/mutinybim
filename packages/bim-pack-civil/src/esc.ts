@@ -69,14 +69,15 @@ function strVal(values: Readonly<Record<string, unknown>> | undefined, key: stri
 }
 
 function polylineLengthFt(pts: readonly Vec2[], closed: boolean): number {
-  if (pts.length < 2) return 0;
+  const [first, ...rest] = pts;
+  if (!first) return 0;
   let sumMm = 0;
-  for (let i = 1; i < pts.length; i++) {
-    sumMm += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+  let prev = first;
+  for (const p of rest) {
+    sumMm += Math.hypot(p.x - prev.x, p.y - prev.y);
+    prev = p;
   }
-  if (closed && pts.length >= 3) {
-    sumMm += Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y);
-  }
+  if (closed && pts.length >= 3) sumMm += Math.hypot(first.x - prev.x, first.y - prev.y);
   return sumMm / MM_PER_FT;
 }
 

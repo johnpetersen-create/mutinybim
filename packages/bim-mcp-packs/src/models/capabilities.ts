@@ -1,6 +1,6 @@
 import type { IntakeProposal } from "@permitzip/bim-kernel/intake";
-import type { RouteDefaultDomain, RouteDefaults } from "@permitzip/bim-editor/contracts/building-model/route-defaults";
-import type { DocsAddItem, DocsAddResult, DocsBrowseResponse, LinkedModelsResponse } from "@permitzip/bim-editor/contracts/building-model/linked-contract";
+import type { RouteDefaultDomain, RouteDefaults } from "@permitzip/bim-editor-contracts/building-model/route-defaults";
+import type { DocsAddItem, DocsAddResult, DocsBrowseResponse, LinkedModelsResponse } from "@permitzip/bim-editor-contracts/building-model/linked-contract";
 import type { Extra } from "../runtime";
 import type { LinkedModelUpdateArgs } from "./linked-models";
 

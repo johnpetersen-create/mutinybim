@@ -11,7 +11,7 @@ import {
   type ModelState,
   type SheetRevision,
 } from "@permitzip/bim-kernel";
-import { revisionTableProblem, sheetLayoutCommand } from "@permitzip/bim-editor/contracts/building-model/sheet-commands";
+import { revisionTableProblem, sheetLayoutCommand } from "@permitzip/bim-editor-contracts/building-model/sheet-commands";
 import { baseRevision, explain, failure, runEdit, target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import {
   NOTE_FONTS_DIR,

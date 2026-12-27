@@ -758,6 +758,9 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
     const raised = Object.fromEntries(Object.entries(s.head.elements).map(([id, el]) => [id, el.kind === "level" && el.name === "Level 2" ? { ...el, elevationMm: el.elevationMm + 0.375 * 25.4 } : el]));
     const raisedWords = evalTexts(evaluateDiagram(raised, makeIsoView("v-iso-raised", { azimuth: "se", showFloorDatums: true }), "imperial")!);
     expect(raisedWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0 3/8\""))).toBe(true);
+    // A metric model's heights are in millimetres, as its pipe sizes are. They printed in feet before.
+    const metricWords = evalTexts(evaluateDiagram(s.head.elements, makeIsoView("v-iso-metric", { azimuth: "se", showFloorDatums: true }), "metric")!);
+    expect(metricWords.filter((w) => w.startsWith("LEVEL")).map((w) => w.replace(/\s/g, " "))).toEqual(["LEVEL 1 (0 mm)", "LEVEL 2 (3 658 mm)", "LEVEL 3 (7 315 mm)"]);
     // Floor datum lines are light dashed lines ordered strictly upward (L3 > L2 > L1)
     const datumLines = datumEv.items.filter(
       (i) => i.shape === "line" && i.lineStyle?.weight === "thin" && i.lineStyle?.pattern === "dashed" && Math.abs(i.points[0]!.y - i.points[1]!.y) < 0.05,

@@ -91,6 +91,7 @@ function nextDrawOf(batch: object): NextDraw {
 
 const counters = new WeakMap<WebGLProgram, { readonly first: WebGLUniformLocation | null; readonly draw: WebGLUniformLocation | null }>();
 const frustum = new THREE.Frustum();
+const clipMatrix = new THREE.Matrix4();
 const matrix = new THREE.Matrix4();
 const sphere = new THREE.Sphere();
 
@@ -105,6 +106,9 @@ class PieceBatch extends THREE.BatchedMesh {
   protected least = 0;
   /** What the list was last made for, when it holds every piece. */
   private whole = 0;
+  /** A partial list can also be reused, but only for exactly the same clip space. */
+  private readonly clip = new THREE.Matrix4();
+  private partial = 0;
   private listed = 0;
   /** Start, length, first piece and number of pieces of each instanced draw. */
   private runs: number[] | null = null;
@@ -139,11 +143,17 @@ class PieceBatch extends THREE.BatchedMesh {
     return shape;
   }
 
+  override setMatrixAt(piece: number, placement: THREE.Matrix4): this {
+    // Three marks the matrix texture, but not the visibility list, on a move.
+    this.partial = 0;
+    return super.setMatrixAt(piece, placement);
+  }
+
   /** Whether all of it is in this camera's view. */
-  private inside(camera: THREE.Camera): boolean {
+  private inside(camera: THREE.Camera, projectionView: THREE.Matrix4): boolean {
     if (!this.boundingSphere || camera instanceof THREE.ArrayCamera) return false;
     const { center, radius } = sphere.copy(this.boundingSphere).applyMatrix4(this.matrixWorld);
-    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
+    frustum.setFromProjectionMatrix(projectionView, camera.coordinateSystem, camera.reversedDepth);
     return frustum.planes.every((plane) => plane.distanceToPoint(center) >= radius);
   }
 
@@ -165,7 +175,20 @@ class PieceBatch extends THREE.BatchedMesh {
   /** Have three list what this camera sees, or keep the list where it still holds. */
   private see(renderer: THREE.WebGLRenderer, camera: THREE.Camera, material: THREE.Material, list: () => void): void {
     const { next } = this;
-    const whole = this.least === 0 && this.inside(camera) ? ("wireframe" in material && material.wireframe ? 2 : 1) : 0;
+    const format = "wireframe" in material && material.wireframe ? 2 : 1;
+    // A moving person leaves the building still. Glass also draws it twice
+    // from the same eye. Keep Three's ordered indices and their GPU texture.
+    const projectionView = matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const reuse = !(material.transparent && material.side === THREE.DoubleSide && !material.forceSinglePass)
+      && !this.sortObjects && !(camera instanceof THREE.ArrayCamera)
+      && camera.coordinateSystem === THREE.WebGLCoordinateSystem && !camera.reversedDepth;
+    if (reuse) {
+      clipMatrix.multiplyMatrices(projectionView, this.matrixWorld);
+      if (!next._visibilityChanged && this.partial === format && this.clip.equals(clipMatrix)) return;
+    }
+    this.partial = 0;
+    const whole = this.least === 0 && this.inside(camera, projectionView) ? format : 0;
+    if (reuse && !whole) this.clip.copy(clipMatrix);
     this.perObjectFrustumCulled = whole === 0;
     if (whole !== this.whole) next._visibilityChanged = true;
     this.whole = whole;
@@ -176,6 +199,7 @@ class PieceBatch extends THREE.BatchedMesh {
     if (again) this.runs = this.inRuns(renderer, material);
     // three then sets everything up and draws nothing, and `drawRuns` follows.
     if (this.runs) next._multiDrawCount = 0;
+    if (reuse && !whole) this.partial = format;
   }
 
   override onBeforeRender(...args: Parameters<THREE.BatchedMesh["onBeforeRender"]>): void {

@@ -8,7 +8,7 @@ export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = [
     "kind": "electrical device",
     "what": "GFCI-R1",
     "size": "",
-    "depth": "0.0 in",
+    "depthMm": 0,
     "circuit": "LP-1-1"
   },
   {
@@ -16,7 +16,7 @@ export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = [
     "kind": "pipe",
     "what": "Vent",
     "size": "1½\" PVC",
-    "depth": "0.0 in",
+    "depthMm": 0,
     "circuit": ""
   },
   {
@@ -24,7 +24,7 @@ export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = [
     "kind": "pipe",
     "what": "Vent",
     "size": "1½\" PVC",
-    "depth": "0.0 in",
+    "depthMm": 0,
     "circuit": ""
   },
   {
@@ -32,7 +32,7 @@ export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = [
     "kind": "pipe",
     "what": "Vent",
     "size": "1½\" PVC",
-    "depth": "0.0 in",
+    "depthMm": 0,
     "circuit": ""
   },
   {
@@ -40,7 +40,7 @@ export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = [
     "kind": "pipe",
     "what": "Vent",
     "size": "2\" PVC",
-    "depth": "2.8 in",
+    "depthMm": 71.3,
     "circuit": ""
   }
 ];
