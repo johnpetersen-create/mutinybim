@@ -17,7 +17,12 @@ export default defineScript({
     const part = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(8, 8), mark: "KEYNOTE-DEMO" });
     const tableId = "synthetic-cross-sheet-keynotes";
     const key = "KS1";
-    const sheetIds = ["G-946", "G-947"].map((number, i) => {
+    // Keep the example independent of the host's numbering, including Showcase G-940.
+    const used = new Set(ctx.model.ofKind("sheet").map(sheet => typeof sheet.number === "string" ? sheet.number.trim().toLowerCase() : ""));
+    let next = 940;
+    const sheetIds = [0, 1].map(i => {
+      while (used.has("g-" + next)) next++;
+      const number = "G-" + next++;
       const plan = documents.planView(ctx, { level, name: number + " Keynote Review", scale: 48, discipline: "mechanical" });
       const sheet = documents.sheet(ctx, { number, name: "Synthetic Keynote Review " + (i + 1), discipline: "mechanical" });
       documents.keynoteTag(ctx, { view: plan, element: part.id, key, at: at(11, 10) });

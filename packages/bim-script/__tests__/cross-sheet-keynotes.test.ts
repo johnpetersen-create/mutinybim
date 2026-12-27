@@ -112,3 +112,16 @@ it("skips an empty filtered block without claiming it printed a missing-descript
   const head = update(model, blocks[1]!, { omit: true, keyScope: "visible_defined" });
   expect(await report(head)).toMatchObject({ keysCompared: 0, notChecked: [{ reason: "no_rendered_keys" }] });
 });
+
+it("previews two new sheets without changing existing numbers, including Showcase G-940", async () => {
+  let existing = modelOf([], "occupied-keynote-numbers");
+  for (const number of ["G-940", "g-941", "G-943"]) {
+    existing = commit(existing, { type: "create_sheet", sheetId: "existing-" + number, number, name: "Existing " + number });
+  }
+  const staged = await runScript(example, { slice: sliceModel(existing, example.manifest.reads, [], Object.values(PROTOCOL_FEATURES)), values: {}, scriptHash: "occupied-keynotes" });
+  if (staged.kind !== "edits") throw new Error("Missing synthetic sheet preview");
+  const after = staged.batches.reduce((head, batch) => commit(head, batch), existing);
+  const added = Object.values(after.elements).filter((item): item is Sheet => item.kind === "sheet" && !existing.elements[item.id]);
+  expect(added.map(sheet => sheet.number).sort()).toEqual(["G-942", "G-944"]);
+  for (const sheet of Object.values(existing.elements)) expect(after.elements[sheet.id]).toEqual(sheet);
+});
