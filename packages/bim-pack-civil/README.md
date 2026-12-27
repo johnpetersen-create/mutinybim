@@ -115,6 +115,27 @@ Nothing is assumed. The surface keeps each bite. The `civil.grading_surfaces` re
 label, phase and truck, in `haul`. Loads are rounded up after the bites are added together.
 Building the surface again under the same id starts from uncut ground, with no bites on it.
 
+**Rebuilding ground.** Keep the original uncut proposed surface record. Each new receipt
+stores its centre, width, length and depth in model millimetres under `replay`. Its version 1
+id uses the surface id and version, cut number, resolved phase and geometry. Two passes in
+the same spot each remove their full depth, even in one batch.
+
+In BIMScript, save `const original = ctx.model.get(surfaceId)` before the first cut.
+After digging, `civil.replayBucketCuts(ctx, original)` reads the live receipts and
+returns terrain points in `linearUnit` and zero-based triangles. The original has to
+match the first recorded surface version. C-109 checks this reconstruction against
+every point and triangle in the excavated pad.
+
+From this package, call `replayBucketCuts(originalRecord, bucketReceipts(savedRecord))`.
+It returns `{ ok: true, surface }` with a decoded grading surface. It applies a complete
+history or prefix in saved cut-number order, even when the rows were shuffled. The order
+matters because different triangle splits can reach the mesh limit at different times.
+An invalid, repeated or missing intermediate receipt stops the whole rebuild. Older receipts
+without geometry still count toward haul. The grading read includes a `replayWarning` for
+them, and replay returns `{ ok: false, legacy: true, reason }` explaining why they can't be
+replayed. Reconstruction makes no model edits. New cuts still need the current surface
+version and all the checks below.
+
 **What stops a bite.**
 
 - Any part of it has no ground under it.

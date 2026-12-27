@@ -26,6 +26,15 @@ export function floorFramingSheetSpec(model: ModelState, request: CalcSheetBuild
   const len = (mm: number): string => lengthText(mm, units);
   const schedule = floorSchedule(read.members);
   const cuts = floorCutList(read.members);
+  // Each end that runs past a support, by the support: how many members, and the worst of each length.
+  const past = new Map<string, { count: number; over: number; back: number }>();
+  for (const m of read.members) m.overhangMm?.forEach((over, end) => {
+    const on = m.bearsOn?.[end];
+    if (!over || !on) return;
+    const had = past.get(on) ?? { count: 0, over: 0, back: Infinity };
+    past.set(on, { count: had.count + 1, over: Math.max(had.over, over), back: Math.min(had.back, m.spanMm ?? Infinity) });
+  });
+  const cantilevers = [...past].map(([on, c]) => [on, String(c.count), len(c.over), len(c.back)]);
   const state = read.complete ? (read.stale ? "SAVED AND STALE: save it again" : read.saved ? "saved as parts" : "derived from the floor") : "INCOMPLETE: not every joist is framed";
   return {
     template: FLOOR_FRAMING_SHEET_ID,
@@ -40,6 +49,7 @@ export function floorFramingSheetSpec(model: ModelState, request: CalcSheetBuild
       { title: "Member schedule", headers: ["Role", "Size", "Count", "Total length"], rows: schedule.map((r) => [r.role.replace("_", " "), r.size, String(r.count), len(r.totalLengthMm)]) },
       { title: units === "metric" ? "Cut list (to the nearest millimetre)" : "Cut list (to the nearest 1/8 in.)", headers: ["Size", "Role", "Length", "Count"], rows: cuts.map((c) => [c.size, c.role.replace("_", " "), len(c.lengthMm), String(c.count)]) },
       { title: "Openings", headers: ["Hole", "Header plies", "Trimmer plies"], rows: read.openings.map((o) => [o.id, String(o.headerPlies), String(o.trimmerPlies)]) },
+      ...(cantilevers.length ? [{ title: "Cantilevers", headers: ["Over", "Joists", "Longest overhang", "Shortest backspan"], rows: cantilevers }] : []),
       ...(read.findings.length ? [{ title: "Reported by the framing", headers: ["Severity", "Finding"], rows: read.findings.slice(0, 30).map((f) => [f.severity, printableCalcText(f.message)]) }] : []),
     ],
     result: { key: "members", label: "Framing members (layout only; not designed)" },

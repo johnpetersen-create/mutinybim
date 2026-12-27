@@ -99,7 +99,7 @@ function runClash(ctx: RuleContext, el: BimElement): void {
   if (!read || read.saved || read.duplicateOf || read.members.length === 0) return;
   const tol = ctx.config.tolerance_in * 25.4;
   // Its own roof, the walls it bears on and its own saved parts are where it is meant to be.
-  const own = new Set<string>([el.id, ...(read.roofId ? [read.roofId] : []), ...read.settings.settings.supports, ...savedRoofPartIds(ctx.model.elements, el.id)]);
+  const own = new Set<string>([el.id, ...(read.roofId ? [read.roofId] : []), ...read.settings.settings.joined, ...read.settings.settings.supports, ...savedRoofPartIds(ctx.model.elements, el.id)]);
   const contact = wallContactOf(ctx.model.elements, read.settings.settings.supports);
   const reported = new Set<string>();
   for (const m of read.members) {

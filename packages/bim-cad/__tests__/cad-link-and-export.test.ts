@@ -576,6 +576,8 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       ["group-s622-portal-frames", 4],
       ["group-s623-concealed-spaces", 5],
       ["group-s624-load-path", 2],
+      ["group-s625-house-setup", 12],
+      ["group-s628-floor-openings", 5],
       ["group-s631-steel-framing", 4],
       ["group-s632-masonry", 6],
     ] as const) {

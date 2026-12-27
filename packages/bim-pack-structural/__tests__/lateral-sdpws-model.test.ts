@@ -96,6 +96,23 @@ describe("SDPWS design of a modeled house", () => {
     expect(r.findings.some((f) => f.code === "over-capacity" && /unit shear/.test(f.message))).toBe(true);
     expect(r.complete).toBe(false);
   });
+  it("two faces: the model's capacity is Kmin x Ga(c) on each segment, and both faces' sources are kept", async () => {
+    // 1000/15 = 66.7 and 600/10 = 60 on SPF: 60 x 25 x 0.92 / 2 = 690 plf in wind.
+    const otherFace = { kind: "wood_structural_panel", panel: "WSP inside", thicknessIn: 15 / 32, nail: { size: "8d common", edgeIn: 6, fieldIn: 12 }, blocked: true, nominal: { plf: 600, source: "test: other face" }, ga: { kipsPerIn: 10, source: T }, jointsOffset: true };
+    const m = apply(await rewrite(stated, () => ({ wall: { otherFace } })), [record("2021")]);
+    const r = read(m);
+    const wide = r.segments.filter((s) => s.counted && s.aspect <= 2).map((s) => s.id);
+    const wind = r.capacity.filter((c) => c.what === "unit_shear" && c.kind === "wind" && wide.includes(c.subject));
+    expect(wind.length).toBeGreaterThan(2);
+    for (const c of wind) { expect(c.capacity).toBeCloseTo(690, 6); expect(c.source).toContain("test: other face"); }
+    expect(r.findings.filter((f) => f.code === "sdpws-anchor-washer").every((f) => f.severity === "info" && /state anchorBolts/.test(f.message))).toBe(true);
+    // Gypsum opposite, where walls share a line: refused, with no ratio.
+    const g = read(apply(await rewrite(stated, () => ({ wall: { otherFace: { kind: "gypsum_wallboard", panel: "1/2 in gypsum", blocked: true, nominal: { plf: 200, source: "test: Table 4.3C" } } } })), [record("2021")]));
+    const shared = g.capacity.filter((c) => c.what === "unit_shear" && /faces are unlike/.test(c.how ?? ""));
+    expect(shared.length).toBeGreaterThan(0);
+    expect(shared.every((c) => c.status === "refused" && c.capacity === null && c.ratio === null)).toBe(true);
+    expect(g.complete).toBe(false);
+  });
   it("an assembly outside the standard's conditions gets no capacity, whatever its demand", async () => {
     const deckOf = async (deck: object) => read(apply(await rewrite(stated, () => ({ deck })), [record("2021")]));
     const shear = (r: ReturnType<typeof read>) => r.capacity.filter((c) => c.what === "diaphragm" || c.what === "diaphragm_deflection");

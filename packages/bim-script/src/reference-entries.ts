@@ -6200,6 +6200,14 @@ export default defineScript({
     searchPhrases: ["excavate a pad", "cut dirt", "trips of soil"],
   },
   {
+    name: "civil.replayBucketCuts",
+    summary: "Rebuilds the terrain from the original proposed surface (save ctx.model.get before digging) and receipts on the current surface. Returns points in linearUnit and zero-based triangle indices. Rejects mismatched starting versions, legacy haul-only rows and incomplete sequences. Leaves the model unchanged.",
+    signature: "replayBucketCuts(ctx: ScriptContext, original: object): CivilBucketReplay",
+    example: layout(`    const corner = (x: number, y: number) => ({ x: units.m(x), y: units.m(y), elevation: units.m(6) });\n    const pad = civil.buildGradingSurface(ctx, { id: "gs-pad", name: "Pad", role: "proposed", level: "L1", featureLineIds: [], spotPoints: [corner(500, 500), corner(520, 500), corner(520, 520), corner(500, 520)] });\n    const original = ctx.model.get(pad);\n    const haul = { swellLow: 1.1, swellHigh: 1.35, bankKgPerM3: 1600, payloadKg: 9000, bodyM3: 5 };\n    for (const x of [506, 507.5, 509]) civil.bucketCut(ctx, { surfaceId: pad, at: { x: units.m(x), y: units.m(510) }, width: units.m(2), length: units.m(3), depth: units.m(0.5), label: "North pad", haul });\n    const mesh = civil.replayBucketCuts(ctx, original);\n    ctx.report("Rebuilt triangles", mesh.faces.length);`, '{ levels: true, kinds: ["civil.grading_surface", "run_segment", "run_fitting", "part"] }'),
+    topics: ["civil", "reconstruct", "replay", "receipts", "terrain"],
+    searchPhrases: ["rebuild saved bucket cuts", "reconstruct terrain"],
+  },
+  {
     name: "civil.terrainWallContact",
     summary: "Declares which terrain must reach the left or right face of a straight wall, between two plan points along it. The points stay where they are in plan when the wall is later lengthened, moved or turned end for end. Supply an open design feature line with its own elevations, drawn within 5 mm of that face, to also check grade along it.",
     signature: "terrainWallContact(ctx: ScriptContext, spec: CivilTerrainWallContactSpec): string",

@@ -80,7 +80,7 @@ export default defineScript({
       },
     };
     const line = (id: string, direction: "x" | "y", walls: Line["walls"], tableFt: number, spacingFt: number): Line =>
-      ({ id, direction, walls, wind: { ft: tableFt, spacingFt, source: SAMPLE }, gypsumInside: true, blocked: true, ends: { as: "hold_down", source: SAMPLE } });
+      ({ id, direction, walls, wind: { ft: tableFt, spacingFt, source: SAMPLE }, gypsumInside: true, blocked: true, ends: { as: "hold_down", holdDownLb: 1800, source: SAMPLE } });
     let set: string | undefined;
     const brace = (method: string, built: PanelConstruction = PORTAL) => {
       set = structural.wallBracing(ctx, {

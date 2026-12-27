@@ -118,6 +118,7 @@ describe("civil pack contract", () => {
       "civil.terrain_wall_findings",
       "civil.storm_network",
       "civil.grading_surfaces",
+      "civil.replay_bucket_cuts",
       "civil.site_diagnostics",
       "civil.site_constraints",
       "civil.site_evidence_pins",

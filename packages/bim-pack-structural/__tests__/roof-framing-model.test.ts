@@ -233,7 +233,7 @@ describe("roof framing from the model", () => {
         zones: [zone(0, 4000, 180), zone(4000, 8000, 0)] });
       structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x8", spacing: inch(16), supports: ["wS-1"], id: "RFF" });
     })).model;
-    expect(errors(m).join(" ")).toMatch(/slope zones: they meet in valleys, which this release does not frame/);
+    expect(errors(m).join(" ")).toMatch(/slope zones: they meet in valleys, which are not framed here/);
     expect(read(m).members).toHaveLength(0);
   });
 

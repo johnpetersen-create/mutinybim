@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { areaRingsProblem, beamTopZ, elementsOfKind, lengthText, levelOf, memberSectionHoleOutline, memberSectionOutline, planHostHoles, quantityText, surfaceFaceRow, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, beamTopZ, clipPolygonToConvex, elementsOfKind, lengthText, levelOf, memberSectionHoleOutline, memberSectionOutline, planHostHoles, quantityText, signedPolygonArea, surfaceFaceRow, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { wallCornerReach } from "../wood-framing/wall-corner";
 import { frameSupportsOf, type FrameSupports } from "../frame";
 import { foundationPad, foundationsUnder } from "../load-path";
 import { beamSectionBox, floorFramingOf, type PlacedFloorMember } from "../wood-floor/floor-framing-from-model";
 import { isFloorFraming, readFloorSettings } from "../wood-floor/floor-framing-settings";
 import { openingsOf } from "../wood-framing/wall-framing-from-model";
-import { roofFramingOf, type PlacedRoofMember, type RoofTrussFit } from "../wood-roof/roof-framing-from-model";
+import { roofFramingOf, type PlacedRoofMember, type RoofLoadedArea, type RoofTrussFit } from "../wood-roof/roof-framing-from-model";
 import { isRoofFraming, readRoofSettings } from "../wood-roof/roof-framing-settings";
 import {
-  byCase, NO_FORCE, scaleForces, solveTransfer, TRANSFER_CASES,
+  addForces, byCase, NO_FORCE, scaleForces, solveTransfer, TRANSFER_CASES,
   type AddedLoad, type BelowResolver, type CaseForces, type PostNode, type SpanNode, type Target, type TrussNode, type TransferCase, type TransferEdge, type TransferNode, type TransferResult, type TransferVia, type WallNode,
 } from "./transfer-engine";
 import { framingSetsByWall } from "../wall-material";
@@ -42,17 +42,21 @@ import { GRAVITY_TRANSFER_CLASS, isGravityTransfer, readTransferSettings, type G
  *   no section size, or rolled, is refused as a support with the reason.
  *   Otherwise it bears on nothing: a missing support.
  * - The plies of a built-up member are one member. A rafter over interior walls
- *   is one continuous member on all of them.
+ *   is one continuous member on all of them. So is a floor joist cantilevered
+ *   over its last support: what lands past that support acts on the overhang.
  * - A truss carries the reactions its supplier states, case by case, and none
  *   of the roof's area loads.
  * - A stud pack in a wall's framing takes the concentrated load over it.
  * - A joist's or rafter's own load is its stated area loads over its net
  *   tributary area: a strip to half way to the next parallel member each side
  *   (to the floor's or roof's edge at the outside), over the member's length,
- *   less the floor's drawn holes, or the roof's drawn holes and the voids of
- *   what it hosts (skylights). A roof whose openings overlap or leave it gives
- *   no net area and carries nothing (an error). Headers, girders, hips and
- *   ridge beams carry only what bears on them.
+ *   less the holes drawn in the floor or roof and the voids of what it hosts
+ *   (stairs, shafts, skylights). A roof whose openings overlap or leave it gives
+ *   no net area and carries nothing (an error). Headers, girders, hips,
+ *   valleys, purlins and ridge beams carry only what bears on them.
+ * - Roofs framed together: each plane's rafters carry what shows of it. Where
+ *   a smaller roof is built over the main one, the main rafters underneath
+ *   keep the dead load and get the rest through the valley plates.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -66,6 +70,8 @@ const DECK_SPREAD_MM = 900;
 /** psf in N/mm². */
 const LBF = 4.4482216152605;
 const PSF = LBF / (304.8 * 304.8);
+/** A strip that narrows beside an angled edge is carried as stretches no longer than this. */
+const TAPER_STEP_MM = 300;
 /** An added line load is carried as stretches no longer than this. */
 const ADDED_LOAD_STEP_MM = 400;
 
@@ -193,11 +199,12 @@ interface Group {
   readonly topZ: number;
   readonly ends: readonly [EndSupport, EndSupport];
   readonly between?: readonly { readonly on: string; readonly atMm: number }[];
+  readonly overhang?: readonly [number, number];
 }
 
 const FLOOR_AREA_ROLES = new Set(["joist", "tail_joist", "trimmer"]);
 const ROOF_AREA_ROLES = new Set(["rafter", "jack_rafter", "tail_rafter", "trimmer"]);
-const CONCENTRATED_ROLES = new Set(["girder", "header", "ridge_beam", "hip_rafter"]);
+const CONCENTRATED_ROLES = new Set(["girder", "header", "ridge_beam", "hip_rafter", "valley_rafter", "purlin"]);
 
 interface Ply {
   readonly id: string;
@@ -216,6 +223,9 @@ interface Ply {
   readonly ends: readonly [EndSupport, EndSupport];
   readonly assembly?: string;
   readonly between?: readonly { readonly on: string; readonly atMm: number }[];
+  readonly overhang?: readonly [number, number];
+  /** What its plies share, where an angled cut ends each at a different place. */
+  readonly pack?: string;
 }
 
 /** The plies of one built-up piece: same role, bearings and ends, side by side. */
@@ -223,7 +233,7 @@ function groupPlies(setId: string, set: "floor" | "roof", plies: readonly Ply[])
   const buckets = new Map<string, Ply[]>();
   for (const p of plies) {
     const d = unit(sub(p.p1, p.p0));
-    const key = [p.role, p.openingId ?? "", p.girderId ?? "", p.facetId ?? "", p.bearsOn.join("|"), p.ends.join("|"), Math.round(dot(p.p0, d) / 5), Math.round(dot(p.p1, d) / 5), Math.round(d.x * 100), Math.round(d.y * 100)].join(":");
+    const key = [p.role, p.openingId ?? "", p.girderId ?? "", p.facetId ?? "", p.bearsOn.join("|"), p.ends.join("|"), ...(p.pack ? [p.pack] : [Math.round(dot(p.p0, d) / 5), Math.round(dot(p.p1, d) / 5)]), Math.round(d.x * 100), Math.round(d.y * 100)].join(":");
     const list = buckets.get(key);
     if (list) list.push(p);
     else buckets.set(key, [p]);
@@ -245,7 +255,7 @@ function groupPlies(setId: string, set: "floor" | "roof", plies: readonly Ply[])
         id: lead.id, label: run.length > 1 ? `${lead.key} (${lead.assembly ?? `${run.length} plies`})` : lead.key, setId, set, role: lead.role, keys: run.map((p) => p.key), bearsOn: lead.bearsOn,
         ...(lead.openingId ? { openingId: lead.openingId } : {}), ...(lead.girderId ? { girderId: lead.girderId } : {}), ...(lead.facetId ? { facetId: lead.facetId } : {}),
         p0: c0, p1: c1, widthMm: width, outline: run.flatMap((p) => p.outline), baseZ: Math.min(...run.map((p) => p.baseZ)), topZ: Math.max(...run.map((p) => p.topZ)), ends: lead.ends,
-        ...(lead.between ? { between: lead.between } : {}),
+        ...(lead.between ? { between: lead.between } : {}), ...(lead.overhang ? { overhang: lead.overhang } : {}),
       });
       run = [];
     };
@@ -279,7 +289,8 @@ function floorPlies(m: readonly PlacedFloorMember[], levelZ: number): Ply[] {
     out.push({
       id: x.id, key: x.key, role: x.role, bearsOn: x.bearsOn, ...(x.openingId ? { openingId: x.openingId } : {}), ...(x.girderId ? { girderId: x.girderId } : {}),
       p0, p1, width: alongU ? x.v1 - x.v0 : x.u1 - x.u0, outline: x.outline, baseZ: levelZ + x.zBottom, topZ: levelZ + x.zTop,
-      ends: [support(0), support(1)], ...(x.assembly ? { assembly: x.assembly } : {}),
+      ends: [support(0), support(1)], ...(x.assembly ? { assembly: x.assembly } : {}), ...(x.between ? { between: x.between } : {}), ...(x.overhangMm ? { overhang: x.overhangMm } : {}),
+      ...(x.corners ? { pack: x.key.replace(/^(J\d+)b:/, "$1:").replace(/(-trimmer-[ab])\d+:/, "$1:") } : {}),
     });
   }
   return out;
@@ -407,6 +418,9 @@ function terminalGeometry(elements: Elements, supports: FrameSupports, result: T
   });
 }
 
+/** How much a covered part counts in where a rafter's load acts, against a part in the open: its share of the load. */
+const coveredWeight = (q: CaseForces): number => { const all = TRANSFER_CASES.reduce((s, c) => s + Math.abs(q[c]), 0); return all > 0 ? Math.abs(q.dead) / all : 0; };
+
 /** Where `p` is on segment a-b: station, and distance off its line. */
 function onSegment(a: Vec2, b: Vec2, p: Vec2): { readonly s: number; readonly off: number; readonly length: number } {
   const d = sub(b, a);
@@ -476,7 +490,8 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
   const posts: PostNode[] = [];
   const trusses: TrussNode[] = [];
   const trussSets: { readonly id: string; readonly fits: readonly RoofTrussFit[] }[] = [];
-  const outlines = new Map<string, { readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[] }>();
+  const ridgeBoards = new Map<string, readonly PlacedRoofMember[]>();
+  const outlines = new Map<string, { readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[]; readonly areas?: ReadonlyMap<string, RoofLoadedArea> }>();
   const dependsOn = new Set<string>();
   const others = gravityTransferSets(elements).filter((t) => t.id !== el.id);
   for (const o of others) dependsOn.add(o.id);
@@ -505,7 +520,11 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
       }
       if (!read.complete) findings.push({ code: "framing-incomplete", severity: "warning", ids: [el.id, id], message: `Floor framing ${id} is incomplete: the part of the floor it could not frame carries no load here, so the path is incomplete. Fix the framing's own findings first.` });
       const slab = read.floorId ? elements[read.floorId] : undefined;
-      if (slab?.kind === "slab") outlines.set(id, { outline: slab.outline, holes: slab.placement?.kind === "area" ? (slab.placement.holes ?? []) : [] });
+      if (slab?.kind === "slab") {
+        // The floor's net area: less its drawn holes and the voids of what it hosts (stairs, shafts), as the framing frames them.
+        // Openings that overlap are the framing's own error, and it then has no members to carry a load.
+        outlines.set(id, { outline: slab.outline, holes: planHostHoles(elements, slab) });
+      }
       groups.push(...groupPlies(id, "floor", floorPlies(read.members, levelZ)));
       for (const m of read.members) {
         if (m.role !== "post") continue;
@@ -531,6 +550,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
       }
       const roof = read.roofId ? elements[read.roofId] : undefined;
       const outline = roof ? (surfaceFaceRow(roof.kind)?.footprint(roof, elements) ?? []) : [];
+      const areas = read.areas ? new Map(read.areas.map((a) => [a.facetId, a])) : undefined;
       // The roof's net area: less its drawn holes and the voids of what it hosts (skylights), as the framing frames them.
       const holes = roof ? planHostHoles(elements, roof) : [];
       const ringsProblem = roof && holes.length > 0 && outline.length >= 3 ? areaRingsProblem(outline, holes) : null;
@@ -540,14 +560,21 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
         continue;
       }
       if (!read.complete) findings.push({ code: "framing-incomplete", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} is incomplete: the part of the roof it could not frame carries no load here, so the path is incomplete. Fix the framing's own findings first.` });
-      outlines.set(id, { outline, holes });
+      outlines.set(id, { outline, holes, ...(areas ? { areas } : {}) });
       const plies = roofPlies(read.members);
       groups.push(...groupPlies(id, "roof", plies));
       for (const m of read.members) {
         if (m.role !== "post") continue;
         posts.push({ kind: "post", id: m.id, label: m.key, setId: id, at: m.a, baseZ: m.zBottom ?? m.zMin, topZ: m.zTop ?? m.zMax, size: m.assembly ?? m.size, widthMm: m.widthMm, depthMm: m.depthMm });
       }
-      if (read.members.some((m) => m.role === "ridge_board")) findings.push({ code: "ridge-board-ties", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has a ridge board: each rafter's load is put on its low wall, which holds only if ties (ceiling joists or rafter ties) take the thrust. The ties are not checked here.` });
+      if (read.members.some((m) => m.role === "ridge_board") && read.members.some((m) => m.role === "purlin")) findings.push({ code: "purlin-ridge-board", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has purlins and a ridge board: how much each purlin takes depends on the ties, so none is given to it here and the rafters' whole load is on their low walls. Use a ridge beam, or work the purlins out by hand.` });
+      const boards = read.members.filter((m) => m.role === "ridge_board");
+      if (boards.length) ridgeBoards.set(id, boards);
+      for (const board of boards) {
+        const runs = read.members.filter((m) => m.role === "rafter" && m.bearsOn?.[1] === board.key && m.spanMm).map((m) => m.spanMm ?? 0);
+        if (runs.length && Math.max(...runs) > 1.1 * Math.min(...runs)) findings.push({ code: "ridge-board-uneven", severity: "warning", ids: [el.id, id], message: `The rafters each side of ridge board ${board.key} have different runs, so they share their load through it and each wall's reaction is not just its own side's, as taken here. structural.designRafterTies gives the reactions of a pair.` });
+      }
+      if (read.members.some((m) => m.role === "ridge_board")) findings.push({ code: "ridge-board-ties", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has a ridge board: each rafter's load is put on its low wall, which holds only if ties (ceiling joists or rafter ties) take the thrust. ${read.members.some((m) => m.role === "rafter_tie") ? "It has rafter ties: structural.designRafterTies gives their force." : "None are framed here."} The ties are not checked here.` });
       framing.push({ id, kind: "roof", levelId: levelOf(elements, set)?.id ?? null, members: read.members.length, carried: true });
     } else {
       findings.push({ code: "not-framing", severity: "error", ids: [el.id, id], message: `${id} is not a floor or roof framing set in the model, so it carries nothing. Remove it from the transfer, or frame it first.` });
@@ -571,7 +598,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
   for (const p of posts) (postsBySet.get(p.setId) ?? postsBySet.set(p.setId, []).get(p.setId) as PostNode[]).push(p);
   const nameMatches = (g: Group, name: string): boolean =>
     g.keys.some((k) => k === name || k.startsWith(`${name}:`) || (k.startsWith(name) && /^[0-9-]/.test(k.slice(name.length)))) ||
-    (name === `H-${g.openingId ?? "\u0000"}` && g.role === "header") || (g.role === "girder" && g.girderId === name) || (g.role === name && (name === "ridge_beam" || name === "ridge_board"));
+    (name === `H-${g.openingId ?? "\u0000"}` && g.role === "header") || (g.role === "girder" && g.girderId === name) || (g.role === name && name === "ridge_beam");
   // Distance to the piece itself, not its line: collinear pieces of one girder or ridge are told apart by where they are.
   const distToGroup = (g: Group, p: Vec2) => {
     const o = onSegment(g.p0, g.p1, p);
@@ -633,8 +660,10 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
     if (keyed) return { target: { kind: "node", id: keyed.id }, via: "post", centre: [keyed.at, { x: keyed.at.x + 1, y: keyed.at.y }] };
     const cands = (bySet.get(g.setId) ?? []).filter((c) => c !== g && nameMatches(c, name)).map((c) => ({ c, d: distToGroup(c, at) })).sort((a, b) => a.d - b.d);
     const best = cands[0];
+    const board = best ? undefined : ridgeBoards.get(g.setId)?.find((m) => m.key === name);
+    // A ridge board carries nothing: the two rafters lean on each other through it.
+    if (board) return { target: { kind: "node", id: `${g.setId}~${name}` }, via: "ridge_board", centre: [board.a, board.b], allToA: true };
     if (!best) return { target: { kind: "missing", why: `it names ${name}, which is not a member of ${g.setId}` }, via, centre: null };
-    if (best.c.role === "ridge_board") return { target: { kind: "node", id: best.c.id }, via: "ridge_board", centre: [best.c.p0, best.c.p1], allToA: true };
     return { target: { kind: "node", id: best.c.id }, via, centre: [best.c.p0, best.c.p1] };
   };
 
@@ -660,6 +689,10 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
     return { g, d, n, s1, c: dot(g.p0, n), sMin: dot(g.p0, d), t0, t1, ridgeBoard, sa, sb, s0r: 0, s1r: s1 };
   });
   const parallel = (a: Pre, b: Pre) => Math.abs(a.d.x * b.d.y - a.d.y * b.d.x) <= 0.02;
+  /** Roofs framed together overlap in plan: only rafters of one plane share its area. */
+  const sameLayer = (a: Pre, b: Pre) => !outlines.get(a.g.setId)?.areas || a.g.facetId === b.g.facetId;
+  /** Where a joined roof's rafter ends on a hip, valley or ridge, its plane's own edge ends its load. */
+  const atPlaneEdge = (p: Pre, t: Pre["t0"]) => !!outlines.get(p.g.setId)?.areas && t.target.kind === "node" && (t.allToA === true || ["hip_rafter", "valley_rafter", "valley_plate", "ridge_beam"].includes(groupById0.get(t.target.id)?.role ?? ""));
   const areaMember = (p: Pre) => (p.g.set === "floor" ? FLOOR_AREA_ROLES : ROOF_AREA_ROLES).has(p.g.role);
   const bySetPre = new Map<string, Pre[]>();
   for (const p of pres) if (areaMember(p)) (bySetPre.get(p.g.setId) ?? bySetPre.set(p.g.setId, []).get(p.g.setId) as Pre[]).push(p);
@@ -668,23 +701,24 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
   for (const p of bySetPre.values()) {
     for (const x of p) {
       const continues = (end: 0 | 1) => p.some((o) => {
-        if (o === x || !parallel(o, x) || Math.abs(dot(o.g.p0, x.n) - x.c) > (o.g.widthMm + x.g.widthMm) / 2 + PLAN_SLACK_MM) return false;
+        if (o === x || !parallel(o, x) || !sameLayer(o, x) || Math.abs(dot(o.g.p0, x.n) - x.c) > (o.g.widthMm + x.g.widthMm) / 2 + PLAN_SLACK_MM) return false;
         const os0 = Math.min(dot(o.g.p0, x.d), dot(o.g.p1, x.d)) - x.sMin;
         const os1 = Math.max(dot(o.g.p0, x.d), dot(o.g.p1, x.d)) - x.sMin;
         return end === 0 ? os1 <= 300 && os0 < 0 : os0 >= x.s1 - 300 && os1 > x.s1;
       });
       const reach = (end: 0 | 1, t: Pre["t0"]): number => {
         const free = end === 0 ? -1e7 : x.s1 + 1e7;
+        if (x.g.overhang?.[end] || atPlaneEdge(x, t)) return free;
         if (!t.centre) return t.target.kind === "missing" ? (end === 0 ? 0 : x.s1) : free;
         const centre = bearingPoint(x.g.p0, x.d, -1e7, x.s1 + 1e7, t.centre[0], t.centre[1]);
-        return (t.target.kind === "node" && groupById0.has(t.target.id)) || continues(end) ? centre : free;
+        return t.allToA || (t.target.kind === "node" && groupById0.has(t.target.id)) || continues(end) ? centre : free;
       };
       x.s0r = reach(0, x.t0);
-      x.s1r = x.ridgeBoard ? x.s1 : reach(1, x.t1);
+      x.s1r = reach(1, x.t1);
     }
   }
   for (const pre of pres) {
-    const { g, d, n, t0, t1, ridgeBoard, sa, sb, c, sMin } = pre;
+    const { g, d, n, s1, t0, t1, ridgeBoard, sa, sb, c, sMin } = pre;
     const a = along(g.p0, d, sa);
     const b = along(g.p0, d, sb);
     let own: CaseForces = NO_FORCE;
@@ -696,14 +730,23 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
       // covers that stretch (a trimmer beside a hole reaches the tails beyond it, not the far trimmer).
       const lo0 = sMin + pre.s0r;
       const hi0 = sMin + pre.s1r;
-      const others = (bySetPre.get(g.setId) ?? []).filter((o) => o !== pre && parallel(o, pre)).map((o) => {
+      const others = (bySetPre.get(g.setId) ?? []).filter((o) => o !== pre && parallel(o, pre) && sameLayer(o, pre)).map((o) => {
         const e0 = dot(along(o.g.p0, o.d, o.s0r), d);
         const e1 = dot(along(o.g.p0, o.d, o.s1r), d);
         return { c: dot(o.g.p0, n), s0: Math.min(e0, e1), s1: Math.max(e0, e1) };
       }).filter((o) => o.s1 > lo0 && o.s0 < hi0);
-      const cuts = [...new Set([lo0, hi0, ...others.flatMap((o) => [o.s0, o.s1]).filter((v) => v > lo0 && v < hi0)])].sort((x, y) => x - y);
+      const cuts = [...new Set([lo0, hi0, ...[...others.flatMap((o) => [o.s0, o.s1]), ...(g.overhang ? [sa, sb, ...(g.between ?? []).map((x) => x.atMm)].map((s) => sMin + s) : [])].filter((v) => v > lo0 && v < hi0)])].sort((x, y) => x - y);
+      // The plane's own part of a roof framed with others, and what of it lies under another roof: that keeps its dead load only.
+      const qa = q(g.set);
+      const mine = shape.areas?.get(g.facetId ?? "");
+      const cutBy = (ring: readonly Vec2[]) => shape.holes.flatMap((h) => { const c = clipPolygonToConvex(ring, signedPolygonArea(h) < 0 ? [...h].reverse() : h); return c.length > 2 ? [c] : []; });
+      const parts = mine
+        ? [...mine.loaded.map((ring) => ({ ring, holes: cutBy(ring), q: qa, counts: true, weight: 1 })), ...mine.covered.map((ring) => ({ ring, holes: cutBy(ring), q: { ...NO_FORCE, dead: qa.dead }, counts: false, weight: coveredWeight(qa) }))]
+        : [{ ring: shape.outline, holes: shape.holes, q: qa, counts: true, weight: 1 }];
       let area = 0;
       let moment = 0;
+      let weight = 0;
+      let total: CaseForces = NO_FORCE;
       for (let i = 0; i + 1 < cuts.length; i++) {
         const u = cuts[i] as number;
         const v = cuts[i + 1] as number;
@@ -719,27 +762,51 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
         const tLo = Number.isFinite(lo) ? (c + lo) / 2 : c - 1e7;
         const tHi = Number.isFinite(hi) ? (c + hi) / 2 : c + 1e7;
         const strip = (poly: readonly Vec2[]) => areaMoment(inStrip(poly, d, n, u, v, tLo, tHi));
-        const whole = strip(shape.outline);
-        let net = whole.area;
-        area += whole.area;
-        moment += whole.area * dot({ x: whole.cx, y: whole.cy }, d);
-        for (const h of shape.holes) {
-          const cut = strip(h);
-          area -= cut.area;
-          net -= cut.area;
-          moment -= cut.area * dot({ x: cut.cx, y: cut.cy }, d);
-        }
-        // Where the stretch's area really is along the member: the strip runs on past the roof's edge, and is clipped to it.
-        if (net > 1) {
-          const at = inStrip(shape.outline, d, n, u, v, tLo, tHi).map((p) => dot(p, d) - sMin - sa);
-          pieces.push({ from: Math.min(...at), to: Math.max(...at), load: scaleForces(q(g.set), net) });
+        for (const part of parts) {
+          const whole = strip(part.ring);
+          let net = whole.area;
+          if (part.counts) area += whole.area;
+          moment += part.weight * whole.area * dot({ x: whole.cx, y: whole.cy }, d);
+          weight += part.weight * whole.area;
+          for (const h of part.holes) {
+            const cut = strip(h);
+            if (part.counts) area -= cut.area;
+            net -= cut.area;
+            moment -= part.weight * cut.area * dot({ x: cut.cx, y: cut.cy }, d);
+            weight -= part.weight * cut.area;
+          }
+          // Where the stretch's area really is along the member: the strip runs on past the roof's edge, and is clipped to it.
+          if (net > 1) {
+            const ring = inStrip(part.ring, d, n, u, v, tLo, tHi);
+            const at = ring.map((p) => dot(p, d) - sMin - sa);
+            const load = scaleForces(part.q, net);
+            total = addForces(total, load);
+            // Beside a floor's angled edge the strip narrows along the member: short stretches keep the load where it is.
+            const wide = ring.map((p) => dot(p, n));
+            const [f0, f1] = [Math.min(...at), Math.max(...at)];
+            if (g.set === "floor" && whole.area < (f1 - f0) * (Math.max(...wide) - Math.min(...wide)) * 0.99) {
+              const steps = Math.max(1, Math.ceil((f1 - f0) / TAPER_STEP_MM));
+              for (let k = 0; k < steps; k++) {
+                const [f, t] = [f0 + ((f1 - f0) * k) / steps, f0 + ((f1 - f0) * (k + 1)) / steps];
+                const within = (poly: readonly Vec2[]) => areaMoment(inStrip(poly, d, n, sMin + sa + f, sMin + sa + t, tLo, tHi)).area;
+                const step = within(part.ring) - part.holes.reduce((sum, h) => sum + within(h), 0);
+                if (step > 1) pieces.push({ from: f, to: t, load: scaleForces(part.q, step) });
+              }
+              continue;
+            }
+            // At a valley or hip the plane's edge is askew: what lies past the end is on the end.
+            const [lo1, hi1] = [atPlaneEdge(pre, t0) ? 0 : -Infinity, atPlaneEdge(pre, t1) ? sb - sa : Infinity];
+            const from = Math.min(Math.max(f0, lo1), hi1 - 1);
+            pieces.push({ from, to: Math.max(from + 1, Math.min(f1, hi1)), load });
+          }
         }
       }
-      if (area > 1) {
+      if (weight > 1) {
         areas.set(g.id, area);
-        const qa = q(g.set);
-        own = scaleForces(qa, area);
-        ownAt = moment / area - sMin - sa;
+        own = mine ? total : scaleForces(qa, area);
+        // Beside a valley, hip or ridge the strip runs askew past a short jack's end: the deck there bears on that member, at the jack's end.
+        const centre = moment / weight - sMin - sa;
+        ownAt = Math.min(Math.max(centre, atPlaneEdge(pre, t0) ? 0 : -Infinity), atPlaneEdge(pre, t1) ? sb - sa : Infinity);
       }
     }
     spans.push({
@@ -747,8 +814,18 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
       supports: [t0.target, ridgeBoard ? t0.target : t1.target], vias: [t0.via, t1.via], ownLoad: own, ownAt, loadIds: TRANSFER_CASES.some((k) => own[k] !== 0) ? loadIds(g.set) : [],
       ...(ridgeBoard ? { allToA: true } : {}), ...(CONCENTRATED_ROLES.has(g.role) ? { concentrated: true } : {}),
       keys: g.keys, widthMm: g.widthMm, ...(pieces.length ? { ownPieces: pieces } : {}),
-      ...(g.between && !ridgeBoard ? { continuous: { pieces, between: g.between.map((b) => {
+      ...(g.overhang ? { overhang: [g.overhang[0] ? sa : 0, g.overhang[1] ? s1 - sb : 0] as const } : {}),
+      ...((g.between ?? g.overhang) && !ridgeBoard ? { continuous: { pieces, between: (g.between ?? []).map((b) => {
         const named = elements[b.on];
+        // A floor joist can run over a girder of its own framing: found by name where it crosses, as an end's support is.
+        if (!named && g.set === "floor") {
+          const under = targetOf({ ...g, bearsOn: [b.on, b.on], ends: ["bearing", "bearing"] }, 0, along(g.p0, d, b.atMm));
+          return { station: b.atMm - sa, target: under.target, via: under.via };
+        }
+        // A purlin, or a rafter under a valley plate: a member of the same framing.
+        const at = along(g.p0, d, b.atMm);
+        const member = named ? undefined : (bySet.get(g.setId) ?? []).filter((c) => c !== g && nameMatches(c, b.on)).sort((x, y) => distToGroup(x, at) - distToGroup(y, at))[0];
+        if (member) return { station: b.atMm - sa, target: { kind: "node", id: member.id }, via: "bearing" as TransferVia };
         const target: Target = named?.kind === "wall" && wallNode(b.on) ? { kind: "node", id: b.on } : named?.kind === "beam" ? { kind: "handoff", id: b.on } : { kind: "missing", why: `it names ${b.on}, which carries no load in this transfer` };
         if (named) dependsOn.add(b.on);
         return { station: b.atMm - sa, target, via: "bearing" as TransferVia };
@@ -904,7 +981,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
     id: el.id, settings, loads, framing, result, nodes: [...spans, ...posts], edges, findings,
     signatures: { geometry, loads: loadSig, supports: supportSig },
     review: { state, changed, by: rv?.by ?? null, date: rv?.date ?? null, source: rv?.source ?? null },
-    complete: !findings.some((f) => f.severity === "error"),
+    complete: !findings.some((f) => f.severity === "error" || f.code === "framing-incomplete"),
     dependsOn: [...dependsOn].filter((id) => id !== el.id && elements[id]).sort(),
   };
 }

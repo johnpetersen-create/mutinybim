@@ -471,6 +471,13 @@ export interface CivilSpotElevationSpec {
   readonly level?: string;
 }
 
+export interface CivilBucketReplay {
+  readonly surfaceId: string;
+  /** Length unit for all returned coordinates. Face corners index points from zero. */
+  readonly linearUnit: string;
+  readonly points: readonly { readonly id: string; readonly easting: number; readonly northing: number; readonly elevation: number }[];
+  readonly faces: readonly { readonly a: number; readonly b: number; readonly c: number }[];
+}
 export interface CivilBucketCutSpec {
   /** A grading surface with the role `proposed`. */
   readonly surfaceId: string;
@@ -1103,6 +1110,11 @@ export const civil = {
       ...(levelId !== undefined ? { levelId } : {}),
     } as unknown as Command);
     return id;
+  },
+
+  /** Rebuild the terrain from an uncut snapshot and the saved cuts on its current grading surface. */
+  replayBucketCuts(ctx: ScriptContext, original: object): CivilBucketReplay {
+    return ctx.read<CivilBucketReplay>("civil.replay_bucket_cuts", original);
   },
 
   /** Cuts one bucket bite out of a proposed grading surface (`civil.bucket_cut`). Refused over missing ground, a pipe, a pipe fitting or a part that takes a pipe. */

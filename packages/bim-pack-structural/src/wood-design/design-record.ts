@@ -280,6 +280,7 @@ export function floorMemberGeometryOf(elements: Elements, framing: BimElement, m
   const kind = product ? ENGINEERED_KINDS.find((x) => x === product.kind) : undefined;
   if (product && !kind) return { refused: `${memberKey} is ${product.label}, a ${product.kind.replace("_", " ")}: it is not designed as a floor member here.` };
   if (m.spanMm === undefined || !(m.spanMm > 0)) return { refused: `${memberKey} has no span between bearings.` };
+  if (m.overhangMm || m.between) return { refused: `${memberKey} ${m.overhangMm ? "cantilevers past its support" : "runs over more than two supports"}: this design is for a simple span. Carry the floor in a gravity path and design it there with structural.designPathMember, which takes the overhang and every support.` };
   const plies = m.assembly ? Number(/^(\d+)-/.exec(m.assembly)?.[1] ?? 1) : 1;
   const ends = endBearingsOf(m, statedBearingIn);
   if (isRefused(ends)) return ends;
@@ -312,9 +313,10 @@ export function roofMemberGeometryOf(elements: Elements, framing: BimElement, me
   if (!m) return { refused: `Roof framing ${framing.id} has no member ${memberKey} now.` };
   const rafter = read.settings.settings.rafter;
   if (rafter?.kind === "cfs" && m.role !== "ridge_beam") return { refused: `${memberKey} is ${rafter.label}, cold-formed steel: check it with struct.cfs_member.` };
-  if (m.role === "hip_rafter" || m.role === "jack_rafter") return { refused: `${memberKey} is a ${m.role.replace("_", " ")}: hips and jacks are not designed here (a hip carries the jacks' point loads on a skew).` };
+  if (m.role === "hip_rafter" || m.role === "jack_rafter" || m.role === "valley_rafter" || m.role === "purlin") return { refused: `${memberKey} is a ${m.role.replace("_", " ")}: its load comes from the members on it, so it is not designed here from a stated line load. Carry the roof with structural.gravityTransfer and design it with structural.designPathMember.` };
+  if (m.role === "rafter_tie") return { refused: `${memberKey} is a rafter tie: structural.designRafterTies gives its force.` };
   if (!(ROOF_DESIGN_ROLES as readonly string[]).includes(m.role)) return { refused: `${memberKey} is a ${m.role.replace("_", " ")}: only rafters, tail rafters, trimmers, headers and ridge beam pieces are designed here.` };
-  if (m.bearsOn?.some((on) => /^RG\d/.test(on))) return { refused: `${memberKey} leans on a ridge board: its thrust needs rafter ties or ceiling joists, which are not framed, so it is not designed here. Make the ridge a beam to design the rafters as beams.` };
+  if (m.bearsOn?.some((on) => /^RG\d/.test(on))) return { refused: `${memberKey} leans on a ridge board: it pushes out on its wall, which rafter ties must hold (structural.designRafterTies), so it is not a beam on two supports. Make the ridge a beam to design the rafters as beams.` };
   if (m.bearsOn?.includes("nothing") || m.bearsOn?.includes("apex")) return { refused: `${memberKey} has an end on nothing that carries it.` };
   if ((m.supportCount ?? 2) > 2) return { refused: `${memberKey} runs over ${m.supportCount} supports: continuous members are not designed here. Cut it over the interior support, or design it by hand.` };
   if (m.spanMm === undefined || !(m.spanMm > 0)) return { refused: `${memberKey} has no span between bearings.` };

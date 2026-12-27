@@ -4,7 +4,7 @@ import { LB_N, PLF_N_PER_MM } from "./lateral-demand";
 import { notRectangular, type LateralDirection } from "./lateral-geometry";
 import type { CapacityCheck, ForceKind, LateralFinding, LateralLine, LateralSegment, LateralSystemRead } from "./lateral-from-model";
 import type { LateralDiaphragmSpec, LateralSettings, LateralWallType } from "./lateral-settings";
-import { conditionsRefusal, diaphragmAspectLimit, diaphragmCapacity, diaphragmConditions, diaphragmDeflection, SDPWS_PERFORATED, wallAdjustments, wallCapacity, wallConditions, type SdpwsDiaphragm } from "./sdpws";
+import { anchorConditions, conditionsRefusal, diaphragmAspectLimit, diaphragmCapacity, diaphragmConditions, diaphragmDeflection, SDPWS_PERFORATED, tabulatedNominal, wallAdjustments, wallCapacity, wallConditions, type SdpwsDiaphragm } from "./sdpws";
 
 /**
  * The SDPWS part of a lateral system's read: how a line's force is shared by
@@ -25,7 +25,7 @@ export function lineShares(line: Pick<LateralLine, "segments" | "countedLengthMm
   // §4.3.5.5.1 exception 1: in proportion to capacity, a wall over 2:1 reduced by 2b/h.
   const weights = counted.map((s) => {
     const wall = typeOf(s.typeId)?.sdpws;
-    const adj = wall ? wallAdjustments(wall, s.whole ? 1 : s.aspect, counted.length > 1) : null;
+    const adj = wall ? wallAdjustments(wall, s.whole ? 1 : s.aspect, counted.length > 1, { whole: !!s.whole }) : null;
     return adj?.ok ? adj.nominal * s.effectiveMm : null;
   });
   if (weights.some((w) => w === null)) return byLength;
@@ -101,14 +101,21 @@ export function sdpwsDesign(input: Pick<LateralSystemRead, "id" | "settings" | "
       for (const c of conditions) {
         find({ code: `sdpws-${c.code}`, severity: c.severity, ids: [input.id, s.wallId], message: `Shear wall ${type}: ${c.message} (SDPWS ${c.section}).` });
       }
+      // §4.3.6.4.3, where the wall stands on its foundation.
+      if (s.base.some((x) => x.on.kind === "foundation")) {
+        const bolts = settings.wallTypes[s.typeId]?.anchorBolts;
+        if (!bolts) find({ code: "sdpws-anchor-washer", severity: "info", ids: [input.id, s.wallId], message: `Shear wall ${type}: state anchorBolts to check their washers (SDPWS 4.3.6.4.3).` });
+        else for (const c of anchorConditions(bolts, w, { aspect: s.aspect, segmented: !s.whole })) find({ code: `sdpws-${c.code}`, severity: c.severity, ids: [input.id, s.wallId], message: `Shear wall ${type}: ${c.message} (SDPWS ${c.section}).` });
+      }
       for (const kind of kinds) {
         const v = most(demands.filter((d) => d.segmentId === s.id && kindOf(d.caseId) === kind).map((d) => d.unitShear)) / PLF_N_PER_MM;
-        const cap = wallCapacity(w, { basis: basis ?? "asd", kind, aspect: s.whole ? 1 : s.aspect, sharesLine: counted.length > 1 });
-        const high = s.whole?.method === "perforated" && w.nominal.plf > SDPWS_PERFORATED.maxNominalPlf ? `vn of ${w.nominal.plf} plf is over the ${SDPWS_PERFORATED.maxNominalPlf} plf a perforated wall may use (SDPWS 4.3.2.3(4))` : null;
+        const cap = wallCapacity(w, { basis: basis ?? "asd", kind, aspect: s.whole ? 1 : s.aspect, sharesLine: counted.length > 1, whole: !!s.whole, sdc: settings.options.seismicDesignCategory?.sdc ?? null });
+        const vn = tabulatedNominal(w, kind);
+        const high = s.whole?.method === "perforated" && vn > SDPWS_PERFORATED.maxNominalPlf ? `vn of ${Math.round(vn)} plf is over the ${SDPWS_PERFORATED.maxNominalPlf} plf a perforated wall may use (SDPWS 4.3.2.3(4))` : null;
         const why = mixed ? "its line mixes SDPWS walls with walls of a stated allowable" : crowded ? "its line shares its force between a wall with openings taken whole and another" : high ?? (cap.ok ? unfit ?? undefined : cap.why);
         if (high) find({ code: "sdpws-perforated-vn", severity: "error", ids: [input.id, s.wallId], message: `Shear wall ${type}: ${high}.` });
         if (!cap.ok) find({ code: "sdpws-incomplete", severity: "error", ids: [input.id, s.wallId], message: `Shear wall ${type} is not checked: ${cap.why}.` });
-        push({ what: "unit_shear", subject: s.id, elementId: s.wallId, kind, demand: v, capacity: cap.ok ? cap.plf : null, unit: "plf", source: `SDPWS-2021; vn: ${w.nominal.source}`, how: cap.ok ? `${cap.how}${wholeText(s)}` : null }, why);
+        push({ what: "unit_shear", subject: s.id, elementId: s.wallId, kind, demand: v, capacity: cap.ok ? cap.plf : null, unit: "plf", source: `SDPWS-2021; vn: ${w.nominal.source}${w.otherFace ? `; other face: ${w.otherFace.nominal.source}` : ""}`, how: cap.ok ? `${cap.how}${wholeText(s)}` : null }, why);
         if (s.whole) wholeChecks(s, kind, v, why);
 
         // Deflection (Eq. 4.3-1) and drift.

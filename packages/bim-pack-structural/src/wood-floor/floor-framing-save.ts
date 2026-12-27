@@ -32,15 +32,33 @@ export function savedFloorPartIds(elements: Elements, framingId: string): string
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
+/** The middle of its plan box in the floor's frame, and its corners from there: mm. */
+function shapeOf(m: PlacedFloorMember) {
+  const mid = { x: (m.u0 + m.u1) / 2, y: (m.v0 + m.v1) / 2 };
+  return m.corners?.map((p) => [r1(p.x - mid.x), r1(p.y - mid.y)] as [number, number]) ?? null;
+}
+
+/** World position of the middle of a member's plan box: an angled end moves its corners, never this. */
+function middleOf(m: PlacedFloorMember, deg: number) {
+  const a = (deg * Math.PI) / 180;
+  const [u, v] = [(m.u0 + m.u1) / 2, (m.v0 + m.v1) / 2];
+  return { x: u * Math.cos(a) - v * Math.sin(a), y: u * Math.sin(a) + v * Math.cos(a) };
+}
+
 function typeOf(framingId: string, m: PlacedFloorMember): { readonly typeId: string; readonly definition: PartTypeDefinition } {
   const du = r1(m.u1 - m.u0);
   const dv = r1(m.v1 - m.v0);
   const dz = r1(m.z1 - m.z0);
+  const ring = shapeOf(m);
+  // Turned so the corners run counter-clockwise, as a profile does.
+  const turn = ring ? ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length] as [number, number]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) : 0;
+  const profile = ring ? (turn < 0 ? [...ring].reverse() : ring) : null;
+  const cut = profile ? `-cut-${profile.flat().join("_")}` : "";
   return {
-    typeId: derivedId(`${framingId}~type~${m.size}-${du}x${dv}x${dz}`),
+    typeId: derivedId(`${framingId}~type~${m.size}-${du}x${dv}x${dz}${cut}`),
     definition: {
       familyName: "Floor framing member",
-      typeName: `${m.size} ${du}x${dv}x${dz}`,
+      typeName: `${m.size} ${du}x${dv}x${dz}${profile ? " angled" : ""}`,
       category: "generic",
       hosting: "free",
       description: `A ${m.size} wood floor framing member saved from floor framing.`,
@@ -48,7 +66,7 @@ function typeOf(framingId: string, m: PlacedFloorMember): { readonly typeId: str
       typeValues: {},
       instanceParams: [],
       connectors: [],
-      geometry: [{ kind: "extrusion", profile: [[-du / 2, -dv / 2], [du / 2, -dv / 2], [du / 2, dv / 2], [-du / 2, dv / 2]], z: 0, height: dz, material: STRUCTURAL_MATERIAL.framingLumber }],
+      geometry: [{ kind: "extrusion", profile: profile ?? [[-du / 2, -dv / 2], [du / 2, -dv / 2], [du / 2, dv / 2], [-du / 2, dv / 2]], z: 0, height: dz, material: STRUCTURAL_MATERIAL.framingLumber }],
       symbol: [{ kind: "rect", pen: "thin", center: [0, 0], size: [du, dv] }],
       tagFields: [],
       source: { kind: "script" },
@@ -75,7 +93,7 @@ export function planFloorFramingSave(elements: Elements, framing: BimElement, le
     const t = typeOf(framing.id, m);
     const first = !types.has(t.typeId) && elements[t.typeId] === undefined;
     types.add(t.typeId);
-    const c = m.outline.reduce((a, p) => ({ x: a.x + p.x / 4, y: a.y + p.y / 4 }), { x: 0, y: 0 });
+    const c = middleOf(m, deg);
     commands.push({
       type: "place_part", partId: m.id, typeId: t.typeId, ...(first ? { partType: t.definition } : {}), levelId,
       position: { x: r1(c.x), y: r1(c.y) }, rotationDeg: Math.round(deg * 1e6) / 1e6, offsetMm: r1(m.zBottom), mark: m.key.slice(0, 40),

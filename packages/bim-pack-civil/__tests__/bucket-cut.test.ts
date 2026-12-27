@@ -108,7 +108,9 @@ test("an exactly full swollen bite still fits one body", () => {
 test("leaves the survey alone and stops at 2,000 bites", () => {
   const using = (over: object) => ({ ...site, elements: { ...site.elements, [surfaceId]: Object.assign({}, site.elements[surfaceId], over) } });
   expect(() => commit(using({ role: "existing" }), bite)).toThrow(/Dig a proposed surface/);
-  const row = receipts(commit(site, bite).elements[surfaceId]!)[0];
+  // Legacy haul rows may repeat. Copying a modern cut would repeat its id.
+  const row = { ...receipts(commit(site, bite).elements[surfaceId]!)[0]! };
+  delete row.replay;
   const held = (count: number) => using({ bucketReceipts: Array.from({ length: count }, () => row) });
   expect(receipts(commit(held(1999), bite).elements[surfaceId]!)).toHaveLength(2000);
   expect(() => commit(held(2000), bite)).toThrow(/already holds 2,000 bites/);

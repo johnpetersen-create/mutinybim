@@ -6,7 +6,8 @@ import { analyseBeam, BeamAnalysisError } from "../wood-member/beam-analysis";
  * Residential gravity load transfer: the pure engine.
  *
  * The graph is spans (joists, rafters, headers, girders, ridge beams: each
- * simply supported between two bearings, or continuous over more), trusses
+ * simply supported between two bearings, or continuous over more, and running
+ * past an end bearing where it cantilevers), trusses
  * (with the reactions their supplier states), walls (bearing walls, with their
  * openings), posts and the foundations, steel or concrete members and the
  * nothing that loads end on. Each span carries the load the
@@ -92,6 +93,8 @@ export interface SpanNode {
     readonly between: readonly { readonly station: number; readonly target: Target; readonly via: TransferVia }[];
     readonly pieces: readonly { readonly from: number; readonly to: number; readonly load: CaseForces }[];
   };
+  /** How far the member itself runs past `a` and `b`, mm, where it cantilevers: what lands there acts there, not at the bearing. */
+  readonly overhang?: readonly [number, number];
   /** Its plies' framing keys, and their width together, for what connects to it. */
   readonly keys?: readonly string[];
   readonly widthMm?: number;
@@ -376,6 +379,8 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   const spanIn = new Map<string, PointLoadIn[]>();
   const spanR = new Map<string, { a: CaseForces; b: CaseForces }>();
   const betweenR = new Map<string, CaseForces[]>();
+  /** What each support of a cantilevered member is lifted by: only the loads whose share there is up, so live load is on the overhang and not behind it. */
+  const liftR = new Map<string, CaseForces[]>();
   const packIn = new Map<string, { wallId: string; pack: WallPack; load: CaseForces; from: Set<string>; offset: number; width: number | null }>();
   const wallIn = new Map<string, PointLoadIn[]>();
   const wallReceived = new Map<string, CaseForces>();
@@ -458,8 +463,10 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   function share(n: SpanNode, k: readonly number[], load: CaseForces, hops: number, through: readonly WallPass[]) {
     const r = spanR.get(n.id) as { a: CaseForces; b: CaseForces };
     const between = n.continuous?.between ?? [];
+    const lift = n.overhang ? (liftR.get(n.id) ?? liftR.set(n.id, k.map(() => NO_FORCE)).get(n.id) as CaseForces[]) : null;
     k.forEach((f, i) => {
       const part = scaleForces(load, f);
+      if (lift) lift[i] = addForces(lift[i] as CaseForces, byCase((c) => Math.min(part[c], 0)));
       if (i === 0) { r.a = addForces(r.a, part); send(n, 0, part, hops, through); return; }
       const mid = between[i - 1];
       if (!mid) { r.b = addForces(r.b, part); send(n, 1, part, hops, through); return; }
@@ -546,7 +553,8 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
 
   function landOnSpan(n: SpanNode, p: Packet) {
     const { s, length } = stationOn(n.a, n.b, p.at);
-    const station = Math.min(Math.max(s, 0), length);
+    const [before, past] = n.overhang ?? [0, 0];
+    const station = Math.min(Math.max(s, -before), length + past);
     (spanIn.get(n.id) as PointLoadIn[]).push({ from: p.from, station, load: p.load, via: p.via });
     const r = spanR.get(n.id) as { a: CaseForces; b: CaseForces };
     if (n.allToA || length < 1e-9) {
@@ -671,7 +679,17 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
       const length = Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y);
       const r = spanR.get(n.id) as { a: CaseForces; b: CaseForces };
       spans.push({ id: n.id, label: n.label, setId: n.setId, role: n.role, spanMm: length, applied: n.ownLoad, uniform: length > 0 ? scaleForces(n.ownLoad, 1 / length) : NO_FORCE, pointLoads: spanIn.get(n.id) ?? [], reactionA: r.a, reactionB: r.b, supports: n.supports, between: (n.continuous?.between ?? []).map((b, i) => ({ station: b.station, target: b.target, reaction: betweenR.get(n.id)?.[i] ?? NO_FORCE })) });
-      const ends: readonly (readonly [string, CaseForces])[] = [["start", r.a], ["end", r.b], ...(betweenR.get(n.id) ?? []).map((x, i) => [`interior support ${i + 1}`, x] as const)];
+      const lifts = liftR.get(n.id);
+      if (lifts) {
+        const at = (i: number) => (i === 0 ? 0 : i === lifts.length - 1 ? length : (n.continuous?.between[i - 1]?.station ?? 0));
+        const total = [r.a, ...(betweenR.get(n.id) ?? []), r.b];
+        lifts.forEach((up, i) => {
+          const net = (total[i] as CaseForces).dead + up.floor_live + Math.min(up.roof_live, up.snow);
+          const target = i === 0 ? n.supports[0] : i === lifts.length - 1 ? n.supports[1] : n.continuous?.between[i - 1]?.target;
+          if (net < -1) find(`lift:${n.id}:${i}`, { code: "end-lifts", severity: "warning", ids: [n.id], at: lerp(n.a, n.b, length > 0 ? at(i) / length : 0), z: n.baseZ, message: `${n.label} lifts off ${target && target.kind !== "missing" ? labelOf(target.id) : "its support"} when live load is on its cantilever only (${fmt.force(-net)} net, with its dead load on): it needs a connection there that holds it down, and what is under it must have that weight.` });
+        });
+      }
+      const ends: readonly (readonly [string, CaseForces])[] = lifts ? [] : [["start", r.a], ["end", r.b], ...(betweenR.get(n.id) ?? []).map((x, i) => [`interior support ${i + 1}`, x] as const)];
       for (const [which, x] of ends) {
         const live = Math.min(x.floor_live, 0) + Math.min(x.roof_live, x.snow, 0);
         if (x.dead + live < -1) find(`lift:${n.id}:${which}`, { code: "end-lifts", severity: "warning", ids: [n.id], at: which === "end" ? n.b : n.a, z: n.baseZ, message: `${n.label} lifts at its ${which} under its stated loads (${fmt.force(-(x.dead + live))} net): it needs a connection that holds it down, and what is under it must have that weight.` });

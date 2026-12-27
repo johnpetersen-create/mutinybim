@@ -166,6 +166,15 @@ function storedPoint(unit: UnitFor<"length">, p: TinVertex): StoredTinPoint {
   return { id: p.id, easting: to(p.easting, unit), northing: to(p.northing, unit), elevation: to(p.elevation, unit) };
 }
 
+/** Plain TIN geometry in the declared surface unit for storage and script reads. */
+export function storedTinGeometry(surface: GradingSurface) {
+  return {
+    linearUnit: surface.linearUnit,
+    points: surface.points.map((p) => storedPoint(surface.linearUnit, p)),
+    faces: surface.faces.map((f) => ({ a: f.a, b: f.b, c: f.c })),
+  };
+}
+
 /**
  * The element a host stores. Lengths are in `surface.linearUnit`, not millimetres.
  *
@@ -180,7 +189,6 @@ export function gradingSurfaceRecord(
   surface: GradingSurface,
   level?: { readonly levelId: string; readonly levelName: string },
 ): BimElement {
-  const unit = surface.linearUnit;
   const record = {
     id,
     kind: GRADING_SURFACE_KIND,
@@ -190,11 +198,9 @@ export function gradingSurfaceRecord(
     classId: CIVIL_CLASS.gradingSurface,
     name: surface.name,
     role: surface.role,
-    linearUnit: unit,
     sourceLinearUnit: surface.sourceLinearUnit,
     ...(surface.sourceNotice ? { sourceNotice: surface.sourceNotice } : {}),
-    points: surface.points.map((p) => storedPoint(unit, p)),
-    faces: surface.faces.map((f) => ({ a: f.a, b: f.b, c: f.c })),
+    ...storedTinGeometry(surface),
   };
   return record as unknown as BimElement;
 }

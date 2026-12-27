@@ -15,6 +15,9 @@ export const isSdcD = (sdc: Sdc): boolean => sdc === "D0" || sdc === "D1" || sdc
 /** Over this, bracing is not by R602.10 (Table R602.10.1.3). */
 export const MAX_WIND_MPH = 140;
 export const MAX_OFFSET_FT = 4;
+/** R602.10.2.2.1 exception 1: what stands at the corner where a line's end panel doesn't. */
+export const CORNER_PANEL_IN = 24;
+export const CORNER_HOLD_DOWN_LB = 1800;
 export const MAX_FROM_END_FT = 10;
 export const MAX_BETWEEN_PANELS_FT = 20;
 export const MIN_TOTAL_IN = 48;

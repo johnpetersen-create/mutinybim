@@ -25,11 +25,14 @@
  * - Every opening's rough opening stays clear of common studs, whether it is framed, skipped or refused, and a door's
  *   cuts the bottom plate. An opening that is not framed makes the result incomplete, and incomplete framing is never
  *   saved as complete framing.
+ * - Corner and tee details, plate splices, fixture backing and beam pockets are framed only where stated: see
+ *   wall-framing-details.ts.
  * - A header of several plies is that many members, one per ply, so a cut list counts the pieces to cut.
  */
 
 /** Dressed lumber in mm: thickness (the narrow face) and depth (the wide face). */
 import { lengthText, type UnitSystem } from "@permitzip/bim-kernel";
+import type { FramingDetails } from "./wall-framing-details";
 
 export interface Lumber {
   readonly label: string;
@@ -49,7 +52,9 @@ export type FramingRole =
   | "pack_stud"
   | "header"
   | "sill"
-  | "cripple";
+  | "cripple"
+  | "backing"
+  | "pocket_stud";
 
 export interface FramingMember {
   /** Stable within one wall: built from roles, layout index and opening ids, never from list order. */
@@ -166,7 +171,12 @@ export interface FramingSettings {
   readonly openings: Readonly<Record<string, OpeningOverride>>;
   /** Stud packs under concentrated loads. Left out when there are none. */
   readonly packs?: readonly StudPack[];
+  /** Stated corner, tee, splice, backing and pocket details. Left out when there are none. */
+  readonly details?: FramingDetails;
 }
+
+/** Which side of the wall (1 left, -1 right, looking from its start) each wall it meets is on. */
+export interface MeetingSides { readonly start?: 1 | -1; readonly end?: 1 | -1; readonly tees: Readonly<Record<string, 1 | -1>> }
 
 export interface FramingInput {
   readonly lengthMm: number;
@@ -177,6 +187,8 @@ export interface FramingInput {
   readonly end: FramingEnd;
   readonly tees: readonly FramingTee[];
   readonly settings: FramingSettings;
+  /** Read only by the stated corner and tee details that lie against one face. */
+  readonly sides?: MeetingSides;
   /** The model's units, for lengths in findings and assumptions. Imperial when absent, as the kernel defaults. */
   readonly unitSystem?: UnitSystem;
 }
@@ -250,6 +262,7 @@ export function frameWall(input: FramingInput): FramingResult {
   const len = (mm: number) => lengthText(mm, input.unitSystem);
   const findings: FramingFinding[] = [];
   const members: FramingMember[] = [];
+  const details = s.details ?? {};
   const assumptions = [
     "Framing is centred on the wall's centre line.",
     "Each opening's size in the model is its rough opening.",
@@ -302,13 +315,14 @@ export function frameWall(input: FramingInput): FramingResult {
     return done();
   }
 
-  // How much of each end the end assemblies take: the end stud, and at a through corner the corner stud too.
-  const endTake = (e: FramingEnd) => (e.kind === "through" ? 2 * t : t);
+  // How much of each end the end assemblies take: the end stud, and at a through corner the corner studs too.
+  const cornerTake = details.corner === "three_stud" ? 3 * t : details.corner === "california" ? t + stud.depthMm : 2 * t;
+  const endTake = (e: FramingEnd) => (e.kind === "through" ? cornerTake : t);
   const clearLo = uStart + endTake(input.start);
   const clearHi = uEnd - endTake(input.end);
   const put = (key: string, role: FramingRole, size: string, b: Box, v0: number, v1: number, openingId?: string, built?: { readonly assembly: string; readonly ply: number }) => {
     if (b.u1 - b.u0 < EPS || b.z1 - b.z0 < EPS) return;
-    const vertical = role === "stud" || role === "end_stud" || role === "corner_stud" || role === "tee_backing" || role === "king_stud" || role === "jack_stud" || role === "pack_stud" || role === "cripple";
+    const vertical = role === "stud" || role === "end_stud" || role === "corner_stud" || role === "tee_backing" || role === "king_stud" || role === "jack_stud" || role === "pack_stud" || role === "pocket_stud" || role === "cripple";
     members.push({
       key, role, size, ...(openingId ? { openingId } : {}), ...(built ?? {}),
       lengthMm: r1(vertical ? b.z1 - b.z0 : b.u1 - b.u0),
@@ -317,6 +331,8 @@ export function frameWall(input: FramingInput): FramingResult {
   };
   const vStud = (key: string, role: FramingRole, uCenter: number, z0: number, z1: number, openingId?: string) =>
     put(key, role, stud.label, { u0: uCenter - t / 2, u1: uCenter + t / 2, z0, z1 }, -halfV, halfV, openingId);
+  /** Across the wall for a piece laid flat against one face. */
+  const against = (side: 1 | -1, thick: number): [number, number] => (side > 0 ? [halfV - thick, halfV] : [-halfV, thick - halfV]);
 
   // ---- openings: zones along the wall that common studs keep out of ----
   interface Zone { readonly id: string; readonly lo: number; readonly hi: number }
@@ -372,6 +388,7 @@ export function frameWall(input: FramingInput): FramingResult {
         findings.push({ code: "header-too-deep", severity: "error", openingId: o.id, message: `The ${name}'s ${header.label} header (${len(header.lumber.depthMm)} deep) does not fit between its head at ${len(head)} and the top plates at ${len(plateZ1)}. Framed without a header.` });
       } else {
         headerTop = head + header.lumber.depthMm;
+        if (jacks === 0) findings.push({ code: "header-no-bearing", severity: s.bearing === "bearing" ? "warning" : "info", openingId: o.id, message: `The ${name}'s ${header.label} header has no jack studs to bear on: it hangs between the kings. State jacks, or what holds each end.` });
         // One member per ply, side by side across the wall, so a cut list counts each piece.
         const pt = header.lumber.thicknessMm;
         for (let p = 0; p < header.plies; p++) {
@@ -431,15 +448,28 @@ export function frameWall(input: FramingInput): FramingResult {
     vStud(`end-${which}`, "end_stud", u, plateZ0, plateZ1);
     keepOut.push([u - t / 2, u + t / 2]);
     if (e.kind === "through") {
-      const u2 = atStart ? u + t : u - t;
-      vStud(`corner-${which}`, "corner_stud", u2, plateZ0, plateZ1);
-      keepOut.push([u2 - t / 2, u2 + t / 2]);
+      const dir = atStart ? 1 : -1;
+      const inner = u + dir * (t / 2);
+      if (details.corner === "california") {
+        const far = inner + dir * stud.depthMm;
+        const [v0, v1] = against(input.sides?.[which] ?? 1, t);
+        put(`corner-${which}`, "corner_stud", stud.label, { u0: Math.min(inner, far), u1: Math.max(inner, far), z0: plateZ0, z1: plateZ1 }, v0, v1);
+      } else {
+        vStud(`corner-${which}`, "corner_stud", u + dir * t, plateZ0, plateZ1);
+        if (details.corner === "three_stud") vStud(`corner-${which}-2`, "corner_stud", u + dir * 2 * t, plateZ0, plateZ1);
+      }
+      const last = u + dir * (cornerTake - t / 2);
+      keepOut.push([Math.min(inner, last), Math.max(inner, last)]);
+      if (details.corner && cornerTake < e.lapGapMm + EPS) findings.push({ code: "corner-no-backing", severity: "warning", subject: which, message: `The stated corner's studs end ${len(cornerTake)} from the wall's ${which}, behind ${e.otherId}'s framing (${len(e.lapGapMm)} deep): nothing there takes the inside finish. State another corner detail.` });
     }
   };
   endStud("start", input.start);
   endStud("end", input.end);
+  const ladders: FramingTee[] = [];
   for (const tee of input.tees) {
-    if (tee.atMm - tee.otherDepthMm / 2 - t < clearLo || tee.atMm + tee.otherDepthMm / 2 + t > clearHi) {
+    // Half the length of wall its backing takes.
+    const reach = details.tee === "flat_stud" ? stud.depthMm / 2 : tee.otherDepthMm / 2 + (details.tee === "ladder" ? 0 : t);
+    if (tee.atMm - reach < clearLo || tee.atMm + reach > clearHi) {
       findings.push({ code: "tee-near-end", severity: "warning", incomplete: true, subject: `tee:${tee.otherId}`, message: `Wall ${tee.otherId} meets this wall too near its end for backing studs: not modelled; detail it by hand.` });
       continue;
     }
@@ -453,10 +483,18 @@ export function frameWall(input: FramingInput): FramingResult {
     }
     const a = tee.atMm - tee.otherDepthMm / 2 - t / 2;
     const b = tee.atMm + tee.otherDepthMm / 2 + t / 2;
-    const inZone = zones.find((z) => b + t / 2 > z.lo && a - t / 2 < z.hi);
-    const inRough = roughOpenings.some(([lo, hi]) => b + t / 2 > lo && a - t / 2 < hi);
+    const inZone = zones.find((z) => tee.atMm + reach > z.lo && tee.atMm - reach < z.hi);
+    const inRough = roughOpenings.some(([lo, hi]) => tee.atMm + reach > lo && tee.atMm - reach < hi);
     if (inZone || inRough) {
       findings.push({ code: "tee-at-opening", severity: "warning", incomplete: true, subject: `tee:${tee.otherId}`, message: `Wall ${tee.otherId} meets this wall at ${inZone ? `opening ${inZone.id}'s framing` : "an opening"}: no backing modelled; detail it by hand.` });
+      continue;
+    }
+    if (details.tee === "ladder") { ladders.push(tee); continue; } // its blocks go in once the studs are placed
+    if (details.tee === "flat_stud") {
+      const [v0, v1] = against(input.sides?.tees[tee.otherId] ?? 1, t);
+      put(`tee-${tee.otherId}`, "tee_backing", stud.label, { u0: tee.atMm - reach, u1: tee.atMm + reach, z0: plateZ0, z1: plateZ1 }, v0, v1);
+      keepOut.push([tee.atMm - reach, tee.atMm + reach]);
+      if (reach < tee.otherDepthMm / 2 + EPS) findings.push({ code: "tee-no-backing", severity: "warning", subject: `tee:${tee.otherId}`, message: `The flat ${stud.label} behind ${tee.otherId} is ${len(stud.depthMm)} wide, no wider than that wall's framing (${len(tee.otherDepthMm)}): nothing takes the finish each side. State another tee detail.` });
       continue;
     }
     vStud(`tee-${tee.otherId}-a`, "tee_backing", a, plateZ0, plateZ1);
@@ -464,29 +502,46 @@ export function frameWall(input: FramingInput): FramingResult {
     keepOut.push([a - t / 2, a + t / 2], [b - t / 2, b + t / 2]);
   }
 
-  // ---- stud packs under concentrated loads ----
+  // ---- stud packs and beam pockets ----
+  /** Whether studs from lo to hi have the wall to themselves: they take no wood that is already there. */
+  const hasRoom = (kind: "pack" | "pocket", id: string, where: string, lo: number, hi: number): boolean => {
+    const refuse = (code: string, message: string) => { findings.push({ code: `${kind}-${code}`, severity: "error", subject: `${kind}:${id}`, message: `${where} ${message}` }); return false; };
+    if (lo < uStart - EPS || hi > uEnd + EPS) return refuse("off-wall", `runs past the wall's framing, which is from ${len(uStart)} to ${len(uEnd)}: not framed. Move it in, or carry the load on the wall it meets.`);
+    const inOpening = roughOpenings.some(([a, b]) => hi > a + EPS && lo < b - EPS);
+    const zone = zones.find((z) => hi > z.lo + EPS && lo < z.hi - EPS);
+    if (inOpening || zone) return refuse("at-opening", `is ${inOpening ? "over an opening" : `in opening ${zone?.id}'s kings and jacks`}: not framed. ${inOpening ? "Design the header for the load" : `Give that opening the kings and jacks the load needs, or move the ${kind} clear`}.`);
+    const other = keepOut.find(([a, b]) => hi > a + EPS && lo < b - EPS);
+    if (other) return refuse("overlaps", `overlaps the studs already between ${len(other[0])} and ${len(other[1])} (an end, corner, tee or another ${kind === "pack" ? "pack" : "pack or pocket"}): not framed. Move it ${len(Math.min(hi - other[0], other[1] - lo))} clear.`);
+    return true;
+  };
   for (const p of s.packs ?? []) {
     const lo = p.atMm - (p.plies * t) / 2;
     const hi = p.atMm + (p.plies * t) / 2;
-    const where = `Stud pack ${p.id} (${p.plies}-${stud.label} at ${len(p.atMm)})`;
-    if (lo < uStart - EPS || hi > uEnd + EPS) {
-      findings.push({ code: "pack-off-wall", severity: "error", subject: `pack:${p.id}`, message: `${where} runs past the wall's framing, which is from ${len(uStart)} to ${len(uEnd)}: not framed. Move it in, or carry the load on the wall it meets.` });
-      continue;
-    }
-    const inOpening = roughOpenings.some(([a, b]) => hi > a + EPS && lo < b - EPS);
-    const zone = zones.find((z) => hi > z.lo + EPS && lo < z.hi - EPS);
-    if (inOpening || zone) {
-      findings.push({ code: "pack-at-opening", severity: "error", subject: `pack:${p.id}`, message: `${where} is ${inOpening ? "over an opening" : `in opening ${zone?.id}'s kings and jacks`}: not framed. ${inOpening ? "Design the header for the load" : "Give that opening the kings and jacks the load needs, or move the pack clear"}.` });
-      continue;
-    }
-    const other = keepOut.find(([a, b]) => hi > a + EPS && lo < b - EPS);
-    if (other) {
-      // An end stud, corner, tee backing or another pack is in the way: the pack takes no wood that is already there.
-      findings.push({ code: "pack-overlaps", severity: "error", subject: `pack:${p.id}`, message: `${where} overlaps the studs already between ${len(other[0])} and ${len(other[1])} (an end, corner, tee or another pack): not framed. Move it ${len(Math.min(hi - other[0], other[1] - lo))} clear.` });
-      continue;
-    }
+    if (!hasRoom("pack", p.id, `Stud pack ${p.id} (${p.plies}-${stud.label} at ${len(p.atMm)})`, lo, hi)) continue;
     for (let k = 0; k < p.plies; k++) put(`pack-${p.id}-${k + 1}`, "pack_stud", stud.label, { u0: lo + k * t, u1: lo + (k + 1) * t, z0: plateZ0, z1: plateZ1 }, -halfV, halfV, undefined, p.plies > 1 ? { assembly: `${p.plies}-${stud.label}`, ply: k + 1 } : undefined);
     keepOut.push([lo, hi]);
+  }
+  /** Where a pocket's beam cuts a top plate: from, to, and the beam's underside and top. */
+  const pocketCuts: { lo: number; hi: number; id: string; top: number }[] = [];
+  for (const p of details.pockets ?? []) {
+    const where = `Beam pocket ${p.id} (at ${len(p.atMm)})`;
+    if (p.bearingMm >= plateZ1 - EPS || p.bearingMm <= plateZ0 + EPS) {
+      findings.push({ code: "pocket-height", severity: "error", subject: `pocket:${p.id}`, message: `${where} has the beam's underside at ${len(p.bearingMm)}, not between the plates (${len(plateZ0)} to ${len(plateZ1)}): not framed. A beam that sits on the plates needs a stud pack, not a pocket.` });
+      continue;
+    }
+    const pack = (p.plies * t) / 2;
+    const half = Math.max(p.widthMm / 2, pack);
+    if (!hasRoom("pocket", p.id, where, p.atMm - half - t, p.atMm + half + t)) continue;
+    for (let k = 0; k < p.plies; k++) vStud(`pocket-${p.id}-${k + 1}`, "pocket_stud", p.atMm - pack + (k + 0.5) * t, plateZ0, p.bearingMm);
+    vStud(`pocket-${p.id}-l`, "pocket_stud", p.atMm - half - t / 2, plateZ0, plateZ1);
+    vStud(`pocket-${p.id}-r`, "pocket_stud", p.atMm + half + t / 2, plateZ0, plateZ1);
+    keepOut.push([p.atMm - half - t, p.atMm + half + t]);
+    if (pack * 2 < p.widthMm - EPS) findings.push({ code: "pocket-narrow", severity: "warning", subject: `pocket:${p.id}`, message: `${where}: the ${p.plies} stud(s) under the beam are ${len(pack * 2)} wide and the beam is ${len(p.widthMm)}. It bears on part of its width.` });
+    const top = p.bearingMm + p.depthMm;
+    if (top > plateZ1 + EPS) {
+      pocketCuts.push({ lo: p.atMm - half, hi: p.atMm + half, id: `pocket-${p.id}`, top });
+      findings.push({ code: "pocket-cuts-plate", severity: "warning", subject: `pocket:${p.id}`, message: `${where} cuts ${nTop === 1 || top <= plateZ1 + t + EPS ? "a top plate" : "both top plates"}. Detail the tie across it: none is modelled.` });
+    }
   }
 
   // ---- common studs ----
@@ -503,36 +558,113 @@ export function frameWall(input: FramingInput): FramingResult {
     for (const st of studsAt) vStud(st.key, "stud", st.u, plateZ0, plateZ1);
   }
 
+  // ---- blocks between studs: tee ladders and fixture backing ----
+  /** Blocks laid flat against one face, filling every bay from one stud to the next that [lo, hi] touches. Returns why not, or null. */
+  const blocks = (key: string, role: FramingRole, lumber: Lumber, lo: number, hi: number, mid: number, side: 1 | -1): string | null => {
+    const [z0, z1] = [mid - lumber.depthMm / 2, mid + lumber.depthMm / 2];
+    if (z0 < plateZ0 - EPS || z1 > plateZ1 + EPS) return `is not between the plates (${len(plateZ0)} to ${len(plateZ1)})`;
+    if (lo < uStart - EPS || hi > uEnd + EPS) return `runs past the wall's framing, which is from ${len(uStart)} to ${len(uEnd)}`;
+    const [v0, v1] = against(side, lumber.thicknessMm);
+    const inWay = members.filter((m) => m.z1 > z0 + EPS && m.z0 < z1 - EPS && m.v1 > v0 + EPS && m.v0 < v1 - EPS).sort((a, b) => a.u0 - b.u0);
+    const bays: [number, number][] = [];
+    let from = uStart;
+    for (const m of inWay) {
+      if (m.role === "backing") { if (m.u1 > lo + EPS && m.u0 < hi - EPS) return "overlaps other blocking on that face"; continue; }
+      if (m.u0 > from + EPS) bays.push([from, m.u0]);
+      from = Math.max(from, m.u1);
+    }
+    const touched = bays.filter(([a, b]) => b > lo + EPS && a < hi - EPS);
+    const cut = input.openings.find((o) => touched.some(([a, b]) => o.centerMm + o.widthMm / 2 > a + EPS && o.centerMm - o.widthMm / 2 < b - EPS) && o.sillMm < z1 - EPS && o.sillMm + o.heightMm > z0 + EPS);
+    if (cut) return `crosses the opening ${cut.mark || cut.id}`;
+    if (!touched.length) return "falls where there is already solid framing";
+    touched.forEach(([a, b], i) => put(`${key}-${i + 1}`, role, lumber.label, { u0: a, u1: b, z0, z1 }, v0, v1));
+    return null;
+  };
+  if (ladders.length && !details.ladderSpacingMm) findings.push({ code: "ladder-spacing", severity: "error", message: "A ladder tee needs the spacing of its blocks up the wall (struct.framing_ladder_spacing_mm): not framed." });
+  else for (const tee of ladders) {
+    const step = Math.max(details.ladderSpacingMm ?? 0, stud.depthMm);
+    for (let k = 1; k * step + stud.depthMm / 2 <= plateZ1 - plateZ0 + EPS; k++) {
+      const why = blocks(`tee-${tee.otherId}-block${k}`, "backing", stud, tee.atMm - tee.otherDepthMm / 2, tee.atMm + tee.otherDepthMm / 2, plateZ0 + k * step, input.sides?.tees[tee.otherId] ?? 1);
+      if (!why) continue;
+      findings.push({ code: "ladder-blocked", severity: "warning", incomplete: true, subject: `tee:${tee.otherId}`, message: `The ladder behind ${tee.otherId} ${why}: detail it by hand.` });
+      break;
+    }
+  }
+  for (const b of details.backing ?? []) {
+    const lumber = lumberOf(b.size);
+    const why = !lumber ? `states a size (${b.size}) that is not a sawn size this framing reads` : lumber.thicknessMm > stud.depthMm + EPS ? "is thicker than the studs are deep" : blocks(`backing-${b.id}`, "backing", lumber, b.fromMm, b.toMm, b.heightMm, b.side === "left" ? 1 : -1);
+    if (why) findings.push({ code: "backing-refused", severity: "error", subject: `backing:${b.id}`, message: `Backing ${b.id} (${len(b.fromMm)} to ${len(b.toMm)}, ${len(b.heightMm)} up) ${why}: not framed.` });
+  }
+
   // ---- plates ----
+  const splices = details.splices ?? { lower: [], upper: [], bottom: [] };
+  const used = new Set<string>();
+  type Course = "lower" | "upper" | "bottom";
+  /** One run of a plate, cut at the splices stated in it. A piece is keyed by the splice it starts from. */
+  const plate = (course: Course, key: string, u0: number, u1: number, z0: number) => {
+    let from = u0;
+    let name = key;
+    for (const at of splices[course]) {
+      if (at <= u0 + EPS || at >= u1 - EPS) continue;
+      used.add(`${course}:${at}`);
+      put(name, course === "bottom" ? "bottom_plate" : "top_plate", stud.label, { u0: from, u1: at, z0, z1: z0 + t }, -halfV, halfV);
+      from = at;
+      name = `${key}-at-${Math.round(at)}`;
+    }
+    put(name, course === "bottom" ? "bottom_plate" : "top_plate", stud.label, { u0: from, u1, z0, z1: z0 + t }, -halfV, halfV);
+  };
+  /** A top plate less what cuts it. Returns where it ends: its joints with nothing over them but the other plate. */
+  const topCourse = (course: "lower" | "upper", first: string, base: string, a0: number, b: number, z0: number, cuts: readonly (readonly [number, number, string])[]): number[] => {
+    let a = a0;
+    let name = first;
+    const ends: number[] = [];
+    for (const [lo, hi, id] of [...cuts].sort((x, y) => x[0] - y[0])) {
+      if (lo > a + EPS) { plate(course, name, a, lo, z0); ends.push(lo); }
+      if (hi > a) { a = hi; name = `${base}-after-${id}`; if (hi < b - EPS) ends.push(hi); }
+    }
+    if (b > a + EPS) plate(course, name, a, b, z0);
+    return ends;
+  };
+  const beamCuts = (z0: number) => pocketCuts.filter((c) => c.top > z0 + EPS).map((c) => [c.lo, c.hi, c.id] as const);
   const gaps = doorGaps.sort((a, b) => a[0] - b[0]);
   // Each piece is keyed by what it starts from (the wall's start, or the door it follows), so adding a door
   // elsewhere does not rename the pieces it doesn't touch.
   let from = uStart;
   let after = "start";
   for (const [lo, hi, id] of gaps) {
-    if (lo > from + EPS) put(`bottom-${after}`, "bottom_plate", stud.label, { u0: from, u1: lo, z0: 0, z1: plateZ0 }, -halfV, halfV);
+    if (lo > from + EPS) plate("bottom", `bottom-${after}`, from, lo, 0);
     if (hi > from) { from = hi; after = `after-${id}`; }
   }
-  put(`bottom-${after}`, "bottom_plate", stud.label, { u0: from, u1: uEnd, z0: 0, z1: plateZ0 }, -halfV, halfV);
+  plate("bottom", `bottom-${after}`, from, uEnd, 0);
   // Lower top plate runs the framing's length. The upper one (two plates) leaves a gap where a butting wall's
   // upper plate laps over this wall, and runs on past this wall's butt ends to lap over the other.
-  put("top-1", "top_plate", stud.label, { u0: uStart, u1: uEnd, z0: plateZ1, z1: plateZ1 + t }, -halfV, halfV);
+  topCourse("lower", "top-1", "top-1", uStart, uEnd, plateZ1, beamCuts(plateZ1));
   if (nTop === 2) {
-    let a = input.start.kind === "butt" ? uStart - input.start.lapMm : uStart;
+    const a = input.start.kind === "butt" ? uStart - input.start.lapMm : uStart;
     const b = input.end.kind === "butt" ? uEnd + input.end.lapMm : uEnd;
-    const cuts: [number, number, string][] = [];
+    const cuts: (readonly [number, number, string])[] = beamCuts(H - t);
     if (input.start.kind === "through") cuts.push([uStart, uStart + input.start.lapGapMm, input.start.otherId]);
     if (input.end.kind === "through") cuts.push([uEnd - input.end.lapGapMm, uEnd, input.end.otherId]);
     for (const tee of input.tees) if (tee.otherFramed && !tee.noLap && !tee.unsupported && tee.atMm > uStart && tee.atMm < uEnd) cuts.push([tee.atMm - tee.otherDepthMm / 2, tee.atMm + tee.otherDepthMm / 2, tee.otherId]);
-    cuts.sort((x, y) => x[0] - y[0]);
-    let after = "start";
-    for (const [lo, hi, id] of cuts) {
-      if (lo > a + EPS) put(`top-2-${after}`, "top_plate", stud.label, { u0: a, u1: lo, z0: H - t, z1: H }, -halfV, halfV);
-      if (hi > a) { a = hi; after = `after-${id}`; }
+    // Every joint in one top plate against every joint in the other. A pocket cuts both: it has its own finding.
+    const ends = topCourse("upper", "top-2-start", "top-2", a, b, H - t, cuts).filter((u) => !pocketCuts.some((c) => Math.abs(u - c.lo) < EPS || Math.abs(u - c.hi) < EPS));
+    const upper = [...splices.upper.filter((u) => used.has(`upper:${u}`)), ...ends];
+    const lower = splices.lower.filter((u) => used.has(`lower:${u}`));
+    if ((lower.length || splices.upper.length) && splices.lapMm === undefined) findings.push({ code: "splice-no-lap", severity: "error", message: "The top plate splices have no stated minimum lap (lap_mm), so they can't be checked against each other." });
+    else for (const l of lower) {
+      const near = upper.length ? upper.reduce((x, u) => (Math.abs(u - l) < Math.abs(x - l) ? u : x)) : null;
+      if (near !== null && Math.abs(near - l) < (splices.lapMm ?? 0) - EPS) findings.push({ code: "splice-short-lap", severity: "error", subject: `splice:lower:${Math.round(l)}`, message: `The lower top plate's joint at ${len(l)} is ${len(Math.abs(near - l))} from the upper one's at ${len(near)}, less than the stated ${len(splices.lapMm ?? 0)} lap. Move one.` });
     }
-    if (b > a + EPS) put(`top-2-${after}`, "top_plate", stud.label, { u0: a, u1: b, z0: H - t, z1: H }, -halfV, halfV);
   } else if (input.start.kind !== "free" || input.end.kind !== "free" || input.tees.length > 0) {
     findings.push({ code: "single-top-plate-joints", severity: "info", message: "One top plate: the ties across corners and tees are not modelled; detail them." });
+  }
+
+  if (nTop === 1 && splices.lower.length) findings.push({ code: "splice-one-plate", severity: "info", message: "One top plate: nothing laps its splices. Detail the tie across each." });
+  for (const course of ["lower", "upper", "bottom"] as const) for (const at of splices[course]) {
+    const what = course === "bottom" ? "bottom plate" : `${course} top plate`;
+    const subject = `splice:${course}:${Math.round(at)}`;
+    if (!used.has(`${course}:${at}`)) findings.push({ code: "splice-off-plate", severity: "error", subject, message: `The ${what}'s splice at ${len(at)} is not on it${course === "upper" && nTop === 1 ? ": this wall has one top plate, and it is the lower" : ""}. Move it, or take it out.` });
+    else if (course !== "bottom" && roughOpenings.some(([lo, hi]) => at > lo - EPS && at < hi + EPS)) findings.push({ code: "splice-over-opening", severity: "warning", subject, message: `The ${what} is spliced over an opening, at ${len(at)}. Move the joint onto the studs beside it, or detail the tie.` });
   }
 
   return done();

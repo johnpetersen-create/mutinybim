@@ -5,7 +5,7 @@
  * (2x10 dressed 1.5 x 9.25 in., 16 in. on centre), not read back from the code.
  */
 import { describe, expect, it } from "@jest/globals";
-import { floorCutList, floorSchedule, frameFloor, type FloorFramingInput, type FloorStock } from "../src/wood-floor/floor-framing-members";
+import { floorCutList, floorSchedule, frameFloor, memberCorners, type FloorFramingInput, type FloorStock } from "../src/wood-floor/floor-framing-members";
 
 const IN = 25.4;
 const FT = 304.8;
@@ -23,6 +23,7 @@ const base = (over: Partial<FloorFramingInput> = {}): FloorFramingInput => ({
   girders: [], openings: [], blockingAtSupports: false, blockingRows: [], bridgingRows: [], overrides: {},
   ...over,
 });
+const r1 = (v: number) => Math.round(v * 10) / 10;
 const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(0.11);
 
 describe("a plain 16 x 12 ft floor", () => {
@@ -169,10 +170,16 @@ describe("what is refused or reported", () => {
     expect(r.findings.some((x) => x.code === "missing-support")).toBe(true);
   });
 
-  it("an edge at an angle to the joists is refused, not guessed", () => {
-    const r = frameFloor(base({ outline: [{ x: 0, y: 0 }, { x: 16 * FT, y: 0 }, { x: 14 * FT, y: 12 * FT }, { x: 0, y: 12 * FT }] }));
-    expect(r.members).toEqual([]);
-    expect(r.findings[0]?.code).toBe("angled-edge");
+  it("an edge nearly along the joists, or shorter than a joist space, is refused with the reason", () => {
+    // tan = 1/3 off the joists: a 1.5 in. joist's cut would run 4.5 in. (114 mm) along it.
+    const slim = frameFloor(base({ outline: [{ x: 0, y: 0 }, { x: 16 * FT, y: 0 }, { x: 16 * FT, y: 8 * FT }, { x: 4 * FT, y: 12 * FT }, { x: 0, y: 12 * FT }] }));
+    expect(slim.members).toEqual([]);
+    expect(slim.findings).toEqual([expect.objectContaining({ code: "angled-edge", severity: "error", incomplete: true, message: expect.stringMatching(/^Edge 2 of the floor is so close to the joists' direction/) })]);
+    // A 5 ft radius corner in 15 degree facets, each 15.7 in.: under the 16 in. joist space.
+    const arc = Array.from({ length: 7 }, (_, i) => ({ x: 11 * FT + 5 * FT * Math.cos((i * Math.PI) / 12), y: 7 * FT + 5 * FT * Math.sin((i * Math.PI) / 12) }));
+    const curved = frameFloor(base({ outline: [{ x: 0, y: 0 }, { x: 16 * FT, y: 0 }, ...arc, { x: 0, y: 12 * FT }] }));
+    expect(curved.members).toEqual([]);
+    expect(curved.findings[0]?.message).toMatch(/6 angled edge\(s\) shorter than a joist space.*a curved edge or a small chamfer/);
   });
 
   it.each([
@@ -245,5 +252,108 @@ describe("an L-shaped floor", () => {
       const overlap = p.u0 < q.u1 - 0.5 && q.u0 < p.u1 - 0.5 && p.v0 < q.v1 - 0.5 && q.v0 < p.v1 - 0.5;
       expect(overlap ? `${p.key} overlaps ${q.key}` : "").toBe("");
     }
+  });
+});
+
+describe("an edge at an angle to the joists", () => {
+  // The far edge runs from 16 ft to 14 ft over the 12 ft width: 1 in. in every 6. The wall under it follows it.
+  const k = Math.sqrt(1 + 1 / 36);
+  const w = 5.5 * k * IN;
+  const outline = [{ x: 0, y: 0 }, { x: 16 * FT, y: 0 }, { x: 14 * FT, y: 12 * FT }, { x: 0, y: 12 * FT }];
+  const east = { id: "wE", bears: true, footprint: [{ x: 16 * FT - w, y: 0 }, { x: 16 * FT, y: 0 }, { x: 14 * FT, y: 12 * FT }, { x: 14 * FT - w, y: 12 * FT }] };
+  const angled = (over: Partial<FloorFramingInput> = {}) => frameFloor(base({ outline, supports: [wall("wW", 0, 5.5 * IN, 0, 12 * FT), east], ...over }));
+  const r = angled();
+  const at = (key: string, of = r) => of.members.find((m) => m.key === key)!;
+
+  it("lays the rim along the edge and cuts each joist to it", () => {
+    expect(r.findings.filter((f) => f.severity !== "info")).toEqual([]);
+    // Along the edge: sqrt(24^2 + 144^2) = 145.986 in.
+    near(at("rim1").lengthMm, 145.986 * IN);
+    // J1 is centred 16 in. up. The rim's inside face there is 192 - 16/6 - 1.5 k = 187.813 in.; 1/8 in. further out at the joist's low side.
+    const j1 = at("J1:wW>wE");
+    const far = (v: number) => (192 - v / 6 - 1.5 * k) * IN;
+    near(j1.corners![1].x, far(15.25));
+    near(j1.corners![2].x, far(16.75));
+    near(j1.lengthMm, far(15.25) - 1.5 * IN);
+    // It bears from the west wall's middle (2.75 in.) to the angled wall's: 5.5 k / 2 in from the edge.
+    near(j1.spanMm!, (192 - 16 / 6 - 2.75 * k - 2.75) * IN);
+    expect(j1.ends).toEqual(["seat", "seat"]);
+    // J8, 112 in. further up, is 112/6 in. shorter.
+    near(j1.lengthMm - at("J8:wW>wE").lengthMm, (112 / 6) * IN);
+  });
+
+  it("mitres the rims, and nothing leaves the floor or overlaps a joist", () => {
+    const area = (p: readonly { x: number; y: number }[]) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]!; return s + a.x * b.y - b.x * a.y; }, 0)) / 2;
+    // The rims cover the floor less the same shape 1.5 in. in from every edge: a trapezoid between v = 1.5 and 142.5 in.
+    const inner = ((192 - 1.5 / 6 - 1.5 * k - 1.5 + (192 - 142.5 / 6 - 1.5 * k - 1.5)) / 2) * 141;
+    const ring = r.members.filter((m) => m.role === "rim_joist" || m.role === "band_joist").reduce((s, m) => s + area(memberCorners(m)), 0);
+    expect(ring / (IN * IN)).toBeCloseTo(((192 + 168) / 2) * 144 - inner, 1);
+    for (const m of r.members) for (const p of memberCorners(m)) expect(p.x + p.y / 6).toBeLessThanOrEqual(16 * FT + 0.01);
+  });
+
+  it("stops a girder and blocking at the edge, and refuses an opening that reaches the angled rim", () => {
+    const g = angled({ outline: [{ x: 0, y: 0 }, { x: 16 * FT, y: 0 }, { x: 16 * FT, y: 6 * FT }, { x: 6 * FT, y: 12 * FT }, { x: 0, y: 12 * FT }], supports: [wall("wW", 0, 5.5 * IN, 0, 12 * FT), wall("wE", 16 * FT - 5.5 * IN, 16 * FT, 0, 6 * FT)], joist: { ...x2x10, widthMm: 38.1 }, girders: [{ id: "G1", atU: 11 * FT, stock: g3x2x10, postsAt: [0, 8 * FT], post: post4x4, postBaseZ: -8 * FT }] });
+    // The edge falls 6 ft in 10: at the girder's far side, 11 ft + 2.25 in., it is 72 + (192 - 134.25) x 0.6 = 106.65 in. up.
+    const top = Math.max(...g.members.filter((m) => m.girderId === "G1" && m.role === "girder").map((m) => m.v1));
+    near(top, 106.65 * IN);
+    const hit = angled({ openings: [{ id: "hole1", u0: 11 * FT, u1: 14 * FT, v0: 8 * FT, v1: 10 * FT, headerPlies: 2, trimmerPlies: 2 }] });
+    expect(hit.findings.find((f) => f.code === "invalid-opening")?.message).toMatch(/reaches the rim or band joists/);
+    const rows = angled({ blockingRows: [14.2 * FT] });
+    // 14.2 ft along, the rim is past the row only while 192 - v/6 - 1.5 k > 170.4 + 0.75: v < 116 in.
+    expect(Math.max(...rows.members.filter((m) => m.role === "blocking").map((m) => m.v1))).toBeLessThan(117 * IN);
+    expect(rows.members.filter((m) => m.role === "blocking").length).toBeGreaterThan(5);
+  });
+});
+
+describe("joists that cantilever", () => {
+  // 14 ft of floor over a wall centred at 11 ft: joists run from the west rim's face (1.5 in.) to the east one's (166.5 in.).
+  const outline = rect(14 * FT, 12 * FT);
+  const supports = [wall("wW", 0, 5.5 * IN, 0, 12 * FT), wall("wC", 11 * FT - 2.75 * IN, 11 * FT + 2.75 * IN, 0, 12 * FT)];
+  const g1 = { id: "G1", atU: 66 * IN, stock: g3x2x10, postsAt: [0, 12 * FT], post: post4x4, postBaseZ: -8 * FT };
+  const over = (backIn: number, more: Partial<FloorFramingInput> = {}) => frameFloor(base({ outline, supports, cantilevers: { wC: backIn * IN }, ...more }));
+
+  it("is one uncut joist over its support, with its backspan, overhang and blocking", () => {
+    const r = over(120);
+    expect(r.findings.filter((f) => f.severity !== "info")).toEqual([]);
+    const j = r.members.filter((m) => m.role === "joist");
+    expect(j).toHaveLength(8);
+    expect(j[0]).toMatchObject({ key: "J1:wW>wC>free", bearsOn: ["wW", "wC"], ends: ["seat", "seat"] });
+    near(j[0]!.lengthMm, 165 * IN);
+    // From 2.75 in. to 132 in.; then to 166.5 in.
+    near(j[0]!.spanMm!, 129.25 * IN);
+    near(j[0]!.overhangMm![1], 34.5 * IN);
+    expect(j[0]!.overhangMm![0]).toBe(0);
+    // Both sides of the support bear on it: its whole 5.5 in.
+    near(j[0]!.bearingMm![1], 5.5 * IN);
+    // Eight joists and two bands: nine bays, blocked over wC though blocking at supports is not asked for.
+    expect(r.members.filter((m) => m.role === "blocking").map((m) => m.key)).toEqual(Array.from({ length: 9 }, (_, i) => `BwC-${i + 1}`));
+  });
+
+  it("runs over a support nearer than the stated backspan, and is cut at the first one past it", () => {
+    // G1 is 66 in. behind wC: a 5 ft backspan ends there, a 10 ft one runs over it to the wall.
+    const near5 = over(60, { girders: [g1] }).members.filter((m) => m.key.startsWith("J1:"));
+    expect(near5.map((m) => m.key)).toEqual(["J1:wW>G1", "J1:G1>wC>free"]);
+    near(near5[1]!.spanMm!, 66 * IN);
+    const far = over(120, { girders: [g1] }).members.filter((m) => m.key.startsWith("J1:"));
+    expect(far.map((m) => m.key)).toEqual(["J1:wW>wC>free"]);
+    expect(far[0]!.between).toEqual([{ on: "G1", atMm: r1(64.5 * IN) }]);
+  });
+
+  it("refuses a backspan the floor doesn't have, and a free end nobody stated", () => {
+    const short = over(144);
+    expect(short.findings.find((f) => f.code === "cantilever-backspan")).toMatchObject({ severity: "error", incomplete: true, message: expect.stringMatching(/over wC can't run back the 12'-0" stated: their last support behind it is 10'-9 1\/4" back \(J1, J2/) });
+    const silent = frameFloor(base({ outline, supports }));
+    expect(silent.findings.find((f) => f.code === "missing-support")?.message).toMatch(/at 14'-0" along the joists.*state the support they run over and their backspan/);
+  });
+
+  it("warns when it reaches further than it runs back, and when a stated one does nothing", () => {
+    const r = over(20, { supports: [wall("wW", 0, 5.5 * IN, 0, 12 * FT), wall("wC", 5 * FT, 5 * FT + 5.5 * IN, 0, 12 * FT)] });
+    expect(r.findings.find((f) => f.code === "cantilever-long")?.severity).toBe("warning");
+    expect(frameFloor(base({ cantilevers: { wW: 1000 } })).findings.find((f) => f.code === "cantilever-unused")?.severity).toBe("warning");
+  });
+
+  it("does not run a joist through a flush beam", () => {
+    const beam = { ...wall("wC", 11 * FT - 2.75 * IN, 11 * FT + 2.75 * IN, 0, 12 * FT), hangs: true };
+    expect(over(120, { supports: [supports[0]!, beam] }).findings.some((f) => f.code === "missing-support")).toBe(true);
   });
 });

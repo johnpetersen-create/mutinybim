@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets.
 - [`civil.spotElevation`](#civilspotelevation): Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default).
 - [`civil.bucketCut`](#civilbucketcut): Cuts one bucket bite out of a proposed grading surface (`civil.bucket_cut`): a rectangle square to the model axes, tapering from its rim to `depth` at its centre, so it holds width × length × depth / 3.
+- [`civil.replayBucketCuts`](#civilreplaybucketcuts): Rebuilds the terrain from the original proposed surface (save ctx.model.get before digging) and receipts on the current surface.
 - [`civil.terrainWallContact`](#civilterrainwallcontact): Declares which terrain must reach the left or right face of a straight wall, between two plan points along it.
 - [`civil.terrainWallFindings`](#civilterrainwallfindings): Checks one saved terrain-to-wall contact with a length tolerance.
 - [`civil.buildGradingSurface`](#civilbuildgradingsurface): Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing.
@@ -159,6 +160,40 @@ export default defineScript({
     const haul = { swellLow: 1.1, swellHigh: 1.35, bankKgPerM3: 1600, payloadKg: 9000, bodyM3: 5 };
     for (const x of [506, 507.5, 509]) civil.bucketCut(ctx, { surfaceId: pad, at: { x: units.m(x), y: units.m(510) }, width: units.m(2), length: units.m(3), depth: units.m(0.5), label: "North pad", haul });
     ctx.report("Haul", ctx.read("civil.grading_surfaces"));
+  },
+});
+```
+
+</details>
+
+## civil.replayBucketCuts
+
+Rebuilds the terrain from the original proposed surface (save ctx.model.get before digging) and receipts on the current surface. Returns points in linearUnit and zero-based triangle indices. Rejects mismatched starting versions, legacy haul-only rows and incomplete sequences. Leaves the model unchanged.
+
+```ts
+replayBucketCuts(ctx: ScriptContext, original: object): CivilBucketReplay
+```
+
+Topics: civil, reconstruct, replay, receipts, terrain
+
+Search phrases: rebuild saved bucket cuts, reconstruct terrain
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["civil.grading_surface", "run_segment", "run_fitting", "part"] },
+  parameters: {},
+  run(ctx) {
+    const corner = (x: number, y: number) => ({ x: units.m(x), y: units.m(y), elevation: units.m(6) });
+    const pad = civil.buildGradingSurface(ctx, { id: "gs-pad", name: "Pad", role: "proposed", level: "L1", featureLineIds: [], spotPoints: [corner(500, 500), corner(520, 500), corner(520, 520), corner(500, 520)] });
+    const original = ctx.model.get(pad);
+    const haul = { swellLow: 1.1, swellHigh: 1.35, bankKgPerM3: 1600, payloadKg: 9000, bodyM3: 5 };
+    for (const x of [506, 507.5, 509]) civil.bucketCut(ctx, { surfaceId: pad, at: { x: units.m(x), y: units.m(510) }, width: units.m(2), length: units.m(3), depth: units.m(0.5), label: "North pad", haul });
+    const mesh = civil.replayBucketCuts(ctx, original);
+    ctx.report("Rebuilt triangles", mesh.faces.length);
   },
 });
 ```

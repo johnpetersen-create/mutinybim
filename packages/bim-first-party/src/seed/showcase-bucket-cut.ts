@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { commandSchema, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { bucketHaulSummary, IMPORT_LANDXML_SURFACES } from "@permitzip/bim-pack-civil";
+import { bucketHaulSummary, decodeGradingRecord, IMPORT_LANDXML_SURFACES, readSavedBucketCuts, storedTinGeometry } from "@permitzip/bim-pack-civil";
 import { convert } from "@permitzip/bim-units";
 
 // C-109 is its own test pad, south of C-107's ramps. The pad is 12 m by 9 m
@@ -27,7 +27,14 @@ export function showcaseBucketCuts(m: ModelState): readonly Command[] {
   return [...[-1.5, -0.5, 0.5, 1.5].map((column) => bite("First pass", column)), ...[-0.5, 0.5].map((column) => bite("Second pass", column))];
 }
 
-export function showcaseBucketCutSheet(m: ModelState): readonly Command[] {
+export function showcaseBucketCutSheet(m: ModelState, original: ModelState): readonly Command[] {
+  const replay = readSavedBucketCuts(m, original.elements[surfaceId]);
+  if ("refused" in replay) throw new Error(`C-109: ${replay.refused}`);
+  const live = decodeGradingRecord(m.elements[surfaceId] ?? {});
+  if (!live.ok) throw new Error(live.reason);
+  const stored = storedTinGeometry(live.surface);
+  if (replay.linearUnit !== stored.linearUnit || JSON.stringify(replay.points) !== JSON.stringify(stored.points) ||
+      JSON.stringify(replay.faces) !== JSON.stringify(stored.faces)) throw new Error("C-109 replay differs from the excavated pad.");
   const groupId = "group-c109", viewId = "view-c109", sheetId = "sheet-c109";
   const note = (id: string, y: number, text: string, title = false): Command => ({
     type: "create_text_note", itemId: "c109-" + id, ownerId: sheetId, at: { x: 45, y }, width: 700,
@@ -51,6 +58,7 @@ export function showcaseBucketCutSheet(m: ModelState): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-c109", sheetId, viewId, center: { x: 385, y: 275 }, scale: 25, title: "none" },
     note("title", 42, "Six bucket bites   /   Haul at creation", true),
     ...totals.map((text, i) => note(`haul-${i + 1}`, 62 + 14 * i, text)),
+    note("replay", 475, `Rebuilt from six saved cuts   /   All ${replay.points.length} points and ${replay.faces.length} triangles match the excavated pad.`),
     note("method", 534, "Each bite is cut into the terrain surface, so the contours above are the ground that is left, drawn with softened corners. It tapers to its full depth at the centre and holds width x length x depth / 3."),
     note("scope", 554, "Synthetic ground, soil and truck figures. A quantity study only: no soil strength, trench or machine check. A bite over a pipe is refused."),
   ];

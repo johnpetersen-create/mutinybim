@@ -28,10 +28,13 @@ async function dig(modelId: string, reads: { levels: boolean; kinds: string[] },
     kind: "layout", reads, parameters: {},
     run(ctx) {
       civil.importLandXml(ctx, { landXml, roles: { Pad: "proposed" } });
+      const original = ctx.model.get("gs-pad");
       for (const x of [506, 507.5, 509]) {
         civil.bucketCut(ctx, { surfaceId, at: { x: units.m(x), y: units.m(510) }, width: units.m(2), length: units.m(3), depth: units.m(0.5), label: "North pad", haul, ...extra });
       }
       ctx.report("Haul", ctx.read("civil.grading_surfaces"));
+      const mesh = civil.replayBucketCuts(ctx, original);
+      ctx.report("Rebuilt", { id: mesh.surfaceId, unit: mesh.linearUnit, triangles: mesh.faces.length });
       ctx.label("Cut three bites");
     },
   });
@@ -40,12 +43,15 @@ async function dig(modelId: string, reads: { levels: boolean; kinds: string[] },
   const out = await runScript(script, { slice: areaOnly ? { ...slice, areaOnly: true } : slice, scriptHash: modelId, values: {}, packs: set });
   if (out.kind !== "edits") throw new Error("expected edits");
   const checked = withPackSet(set, () => checkScriptOutput(base, out, { features }));
-  return { ok: checked.ok, read: out.report?.[0]?.value };
+  return { ok: checked.ok, read: out.report?.[0]?.value, rebuilt: out.report?.[1]?.value };
 }
 
 test("a script cuts several bites in one run and reads back what they hauled", async () => {
-  const { ok, read } = await dig("script-bucket", { levels: true, kinds: wholeSite });
+  const { ok, read, rebuilt } = await dig("script-bucket", { levels: true, kinds: wholeSite });
   expect(ok).toBe(true);
+  expect(rebuilt).toMatchObject({ id: "gs-pad", unit: "m" });
+  expect((rebuilt as { triangles: number }).triangles).toBeGreaterThan(2);
+  expect(searchReference("rebuild saved bucket cuts", 3).map(hit => hit.name)).toContain("civil.replayBucketCuts");
   expect(read).toMatchObject({ surfaces: [{ id: "gs-pad", haul: [{ label: "North pad", bites: 3, massKg: 4800, loadsLow: 1, loadsHigh: 1 }] }] });
 });
 

@@ -10,7 +10,8 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ClashReport, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
-import { FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, readFloorSettings, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
+import { shaftCommand, withShafts } from "./fixtures/floor-shaft-pack";
+import { FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, memberConvex, readFloorSettings, floorFramingSheetSpec, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
 
 installFirstPartyAddOns();
 
@@ -166,17 +167,91 @@ describe("floor framing from the model", () => {
     expect(r.complete).toBe(false);
   });
 
-  it("refuses a hole that is not square to the joists, and an angled floor edge", async () => {
+  it("frames the smallest square opening round a skewed hole, says so, and refuses one that then meets the girder", async () => {
     const m = await framed();
-    const skew = (await run(m, (ctx) => {
+    const holed = async (dx: number) => (await run(m, (ctx) => {
       ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
-      building.floor(ctx, FLOOR_SPEC([[{ x: ft(10), y: ft(4) }, { x: ft(11), y: ft(7) }, { x: ft(14), y: ft(6) }, { x: ft(13), y: ft(3) }]]));
+      building.floor(ctx, FLOOR_SPEC([[{ x: ft(10 + dx), y: ft(4) }, { x: ft(11 + dx), y: ft(7) }, { x: ft(14 + dx), y: ft(6) }, { x: ft(13 + dx), y: ft(3) }]]));
     })).model;
-    expect(read(skew).findings.find((f) => f.code === "invalid-opening")?.message).toMatch(/hole1 is not framed: it is not a rectangle square to the joists/);
-    expect(read(skew).complete).toBe(false);
-    const turned = (await run(m, (ctx) => { structural.frameFloor(ctx, { ...FRAME, direction: 30 }); })).model;
-    expect(read(turned).findings.some((f) => f.code === "angled-edge")).toBe(true);
-    expect(read(turned).members).toEqual([]);
+    const skew = await holed(0);
+    // Round (10, 4), (11, 7), (14, 6), (13, 3): 4 ft along the joists by 4 ft across.
+    expect(read(skew).findings.find((f) => f.code === "opening-squared")).toMatchObject({ severity: "info", message: expect.stringMatching(/hole1 is not a rectangle square to the joists.*4'-0" along the joists by 4'-0" across/) });
+    expect(read(skew).complete).toBe(true);
+    expect(read(skew).members.filter((x) => x.role === "header").map((x) => Math.round(x.lengthMm))).toEqual([1219, 1219, 1219, 1219]);
+    const met = await holed(-2);
+    expect(read(met).findings.find((f) => f.code === "invalid-opening")?.message).toMatch(/hole1 is not framed: it crosses girder G1/);
+    expect(read(met).complete).toBe(false);
+  });
+
+  it("frames a hosted shaft as it frames a drawn hole, follows it, and refuses openings that overlap", async () => {
+    const drawn = await framed();
+    const plain = (await run(drawn, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
+      building.floor(ctx, FLOOR_SPEC([]));
+    })).model;
+    withShafts(() => {
+      expect(read(plain).openings).toEqual([]);
+      const m = apply(plain, [shaftCommand("SH1", "FL2", "L2", { x: 144 * 25.4, y: 66 * 25.4 }, 48 * 25.4, 36 * 25.4)]);
+      const shape = (of: ModelState) => read(of).members.map((x) => [x.key, x.outline.map((p) => [Math.round(p.x), Math.round(p.y)])]);
+      expect(shape(m)).toEqual(shape(drawn));
+      expect(read(m).dependsOn).toContain("SH1");
+      const moved = apply(m, [{ type: "delete_elements", ids: ["SH1"], policy: "disconnect" } as Command, shaftCommand("SH1", "FL2", "L2", { x: 144 * 25.4, y: 78 * 25.4 }, 48 * 25.4, 36 * 25.4)]);
+      expect(read(moved).signature).not.toBe(read(m).signature);
+      const twice = apply(m, [shaftCommand("SH2", "FL2", "L2", { x: 150 * 25.4, y: 66 * 25.4 }, 48 * 25.4, 36 * 25.4)]);
+      expect(read(twice).findings.find((f) => f.code === "openings-overlap")?.message).toMatch(/^Floor FL2's openings can't be framed as drawn \(its holes and the voids of SH1, SH2\): holes 1 and 2 overlap/);
+      expect(read(twice).members).toEqual([]);
+    });
+  });
+
+  it("frames a floor turned under its joists, saves its angled parts where they are drawn, and clashes as cut", async () => {
+    // The east wall and edge run from 16 ft at the south to 14 ft at the north.
+    const m = (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      building.level(ctx, { id: "L2", name: "Level 2", elevation: ft(10) });
+      const in5 = 2.75 * Math.sqrt(1 + 1 / 36);
+      building.wall(ctx, { id: "wW", level: "L1", from: { x: inch(2.75), y: ft(0) }, to: { x: inch(2.75), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+      building.wall(ctx, { id: "wE", level: "L1", from: { x: inch(192 - in5), y: ft(0) }, to: { x: inch(168 - in5), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+      building.floor(ctx, { ...FLOOR_SPEC([]), points: [{ x: ft(0), y: ft(0) }, { x: ft(16), y: ft(0) }, { x: ft(14), y: ft(12) }, { x: ft(0), y: ft(12) }] });
+      structural.frameFloor(ctx, { ...FRAME, girders: [] });
+    })).model;
+    expect(errors(m)).toEqual([]);
+    const j1 = read(m).members.find((x) => x.key === "J1:wW-1>wE-1")!;
+    const solid = memberConvex(j1, 0);
+    // The cut end, both sides and the square end: three directions and up.
+    expect(solid.normals).toHaveLength(4);
+    const saved = (await run(m, (ctx) => { structural.saveFloorFraming(ctx, "FF1"); })).model;
+    expect(read(saved).stale).toBe(false);
+    for (const x of read(m).members) {
+      const el = saved.elements[x.id] as unknown as { typeId: string; position: { x: number; y: number } };
+      const type = saved.elements[el.typeId] as unknown as { definition: { geometry: { profile: [number, number][] }[] } };
+      const body = type.definition.geometry[0]!.profile.map(([px, py]) => ({ x: px + el.position.x, y: py + el.position.y }));
+      const box = (p: readonly { x: number; y: number }[]) => [Math.min(...p.map((q) => q.x)), Math.max(...p.map((q) => q.x)), Math.min(...p.map((q) => q.y)), Math.max(...p.map((q) => q.y))];
+      box(body).forEach((v, i) => expect(Math.abs(v - box(x.outline)[i]!)).toBeLessThan(0.2));
+    }
+  });
+
+  it("schedules a cantilever by its support, in either unit system", async () => {
+    // The east wall moves in to 12 ft: from its middle at 144 in. to the rim's face at 190.5 in. is 46.5 in.
+    const m = (await run(await framed(), (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["wE-1"], policy: "disconnect" } as Command);
+      building.wall(ctx, { id: "wC", level: "L1", from: { x: ft(12), y: ft(0) }, to: { x: ft(12), y: ft(12) }, thickness: inch(5.5), height: inch(110) });
+    })).model;
+    const over = (await run(m, (ctx) => { structural.frameFloor(ctx, { ...FRAME, girders: [], headerPlies: 2, supports: ["wW-1", "wC-1"], cantilevers: [{ over: "wC-1", backspan: ft(11) }] }); })).model;
+    // The 4 ft x 3 ft hole stands over the wall, so the joists it cuts have no support past it: refused, not guessed.
+    expect(errors(over).join(" ")).toMatch(/No support under the joist ends/);
+    const clear = (await run(over, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
+      building.floor(ctx, FLOOR_SPEC([]));
+    })).model;
+    expect(errors(clear)).toEqual([]);
+    const rows = (mm: ModelState) => {
+      const spec = floorFramingSheetSpec(mm, { subjectId: "FF1" } as Parameters<typeof floorFramingSheetSpec>[1]);
+      if ("refused" in spec) throw new Error(spec.refused);
+      return spec.sections?.find((s) => s.title === "Cantilevers")?.rows;
+    };
+    expect(rows(clear)).toEqual([["wC-1", "8", "3'-10 1/2\"", "11'-9 1/4\""]]);
+    expect(rows({ ...clear, settings: { ...clear.settings, unitSystem: "metric" } } as ModelState)?.[0]?.[2]).toMatch(/^1.181 mm$/);
+    await expect(run(clear, (ctx) => { structural.frameFloor(ctx, { ...FRAME, girders: [], supports: ["wW-1", "wC-1"], cantilevers: [{ over: "wX", backspan: ft(8) }] }); })).rejects.toThrow(/wX is not one of this floor's supports or girders/);
   });
 
   it("states nothing it was not given: a missing spacing or plies at a hole is an input error", async () => {
@@ -458,12 +533,12 @@ describe("floor member design under the NDS Code of Record", () => {
   it("keeps every finding on one framing set visible: two bad holes, and two designs stale at once, one also failing", async () => {
     type Found = { readonly id: string; readonly severity: string; readonly message: string };
     const found = async (mm: ModelState, rule: string) => report<readonly Found[]>((await run(mm, (ctx) => ctx.report("f", checks.clashes(ctx, { onlyRules: [rule] })))).output, "f");
-    const skew = (x: number) => [{ x: ft(x), y: ft(4) }, { x: ft(x + 1), y: ft(7) }, { x: ft(x + 3), y: ft(6) }, { x: ft(x + 2), y: ft(3) }];
+    const skew = (x: number, y = 0) => [{ x: ft(x), y: ft(4 + y) }, { x: ft(x + 1), y: ft(7 + y) }, { x: ft(x + 3), y: ft(6 + y) }, { x: ft(x + 2), y: ft(3 + y) }];
     const holes = (await run(await framed(), (ctx) => {
       ctx.edit({ type: "delete_elements", ids: ["FL2"], policy: "disconnect" } as Command);
-      building.floor(ctx, FLOOR_SPEC([skew(2), skew(10)]));
+      building.floor(ctx, FLOOR_SPEC([skew(6), skew(7, 4.2)]));
     })).model;
-    expect((await found(holes, "struct.floor_framing_inputs")).filter((f) => /is not framed: it is not a rectangle/.test(f.message)).map((f) => f.message.slice(0, 19)).sort())
+    expect((await found(holes, "struct.floor_framing_inputs")).filter((f) => /is not framed: it crosses girder/.test(f.message)).map((f) => f.message.slice(0, 19)).sort())
       .toEqual(["Floor opening hole1", "Floor opening hole2"]);
     const m = recordNds(await framed(), "2018");
     const saved = (await run(m, (ctx) => {
@@ -514,6 +589,8 @@ describe("floor framing in a guest's copy", () => {
     ["as stated", {}, true],
     ["an engineered joist", { [K.joistSize]: null, [K.joistProduct]: product, [K.rimSize]: "2x8" }, true],
     ["overrides and rows", { [K.joists]: '{"3":{"double":true},"5":{"skip":true}}', [K.openings]: '{"hole1":{"header_plies":3}}', [K.blockingRows]: "[1200]", [K.bridgingRows]: "[1800]", [K.blockingAtSupports]: "yes", [K.layoutFrom]: "max" }, true],
+    ["a cantilever over a named girder", { [K.girders]: girder("3-2x10", "4x4"), [K.supports]: JSON.stringify(["wW-1"]), [K.cantilevers]: '{"Private":1200}' }, true],
+    ["a cantilever it can't read", { [K.cantilevers]: SECRET }, false],
     ["a named girder", { [K.girders]: girder("3-2x10", "4x4") }, true],
     ["a girder size it can't read", { [K.girders]: girder(SECRET, "4x4") }, true],
     ["a post size it can't read", { [K.girders]: girder("3-2x10", SECRET) }, true],

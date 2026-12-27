@@ -280,7 +280,7 @@ export function storyDesign(input: Input): { readonly capacity: readonly Capacit
         const w = wallOf(s);
         if (!w) return `line ${l.id} states an allowable, not an SDPWS assembly`;
         const unfit = conditionsRefusal(wallConditions(w, { heightFt: s.heightMm / FT, sdc }));
-        const cap = wallCapacity(w, { basis: basis ?? "asd", kind: "seismic", aspect: s.whole ? 1 : s.aspect, sharesLine: l.segments.filter((x) => x.counted).length > 1 });
+        const cap = wallCapacity(w, { basis: basis ?? "asd", kind: "seismic", aspect: s.whole ? 1 : s.aspect, sharesLine: l.segments.filter((x) => x.counted).length > 1, whole: !!s.whole, sdc });
         if (unfit || !cap.ok) return `line ${l.id}: ${unfit ?? (cap.ok ? "" : cap.why)}`;
         sum += (cap.plf * s.effectiveMm) / FT;
       }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lengthText, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { lengthText, pointInPolygon, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { postSeats } from "../wood-framing/post-seats";
 import type { FindingSeverity, FramingFinding } from "../wood-framing/wall-framing-members";
 import type { FloorStock } from "../wood-floor/floor-framing-members";
@@ -28,14 +28,22 @@ import type { FloorStock } from "../wood-floor/floor-framing-members";
  *   from the geometry; a wall whose top misses the rafters, or would cut
  *   through them, bears nothing and says by how much.
  * - Hips run along the shared sloped edges of two facets, from the eave
- *   corner to the ridge. Valleys (a shared edge both facets slope down to) are
- *   refused: this release does not frame them.
+ *   corner to the ridge.
+ * - Valleys (a sloped edge both facets fall to) come from roofs framed together
+ *   (joined-roofs.ts), in the way the engineer states. With valley rafters, a
+ *   rafter runs along the valley from the inside corner of the walls to the
+ *   ridge and carries the jacks of both sides. Overbuilt, the main roof is
+ *   framed whole and the other roof's rafters land on a plate laid flat on it
+ *   along the valley, which the main rafters it crosses carry.
  * - A ridge board takes no load: the rafters on it push out at the walls and
- *   need rafter ties or ceiling joists, which are reported and not framed. A
+ *   need rafter ties or ceiling joists at the plates, framed where stated. A
  *   ridge beam is carried by listed walls under it and stated posts, cut at
  *   each interior support, and its rafters hang off it.
  * - A roof opening (a hole in a shed roof) gets trimmers either side, headers
  *   across its ends and tail rafters below and above it.
+ * - Rafter ties and collar ties join the rafters of a pair where the engineer
+ *   states their height. A purlin runs level under the rafters of one plane, on
+ *   walls and upright posts, and cuts their span.
  * - Blocking only where the engineer asks for it: between rafters over each
  *   wall they bear on.
  *
@@ -43,7 +51,7 @@ import type { FloorStock } from "../wood-floor/floor-framing-members";
  * (`R7-f0`, `J3-f2`, `H1`, `RB1-2`), never from list order.
  */
 
-export type RoofRole = "rafter" | "jack_rafter" | "tail_rafter" | "trimmer" | "header" | "hip_rafter" | "ridge_board" | "ridge_beam" | "post" | "blocking";
+export type RoofRole = "rafter" | "jack_rafter" | "tail_rafter" | "trimmer" | "header" | "hip_rafter" | "valley_rafter" | "valley_plate" | "purlin" | "rafter_tie" | "collar_tie" | "ridge_board" | "ridge_beam" | "post" | "blocking";
 export type RoofStock = FloorStock;
 
 /** A plane: `z` at `at`, rising by `rise` (mm per mm, x and y) across plan. */
@@ -56,10 +64,12 @@ export const planeZ = (pl: RoofPlane, p: Vec2): number => pl.z + pl.rise.x * (p.
 
 export interface RoofFacetInput {
   readonly id: string;
-  /** Its plan outline: convex. */
+  /** Its plan outline: convex, unless roofs are framed together. */
   readonly outline: readonly Vec2[];
   /** The underside of the roof deck over it: the top of its rafters. */
   readonly plane: RoofPlane;
+  /** Plumb thickness of the roof on it, mm: a valley plate lies on top. */
+  readonly deckMm?: number;
 }
 
 export interface RoofSupportInput {
@@ -76,6 +86,8 @@ export interface RoofRidgeInput {
   /** Beam only: post centres along the ridge, mm from its start (its end nearer the model's origin, by x then y). */
   readonly postsAt: readonly number[];
   readonly post: RoofStock | null;
+  /** Post centres for a ridge by its key (RB2), where a roof has more than one. */
+  readonly postsBy?: Readonly<Record<string, readonly number[]>>;
   /** World z of the posts' base. */
   readonly postBaseZ: number | null;
 }
@@ -85,6 +97,25 @@ export interface RoofOpeningInput {
   readonly outline: readonly Vec2[];
   readonly headerPlies: number;
   readonly trimmerPlies: number;
+  /** The planes it can be in, where roofs overlap in plan. */
+  readonly facetIds?: readonly string[];
+}
+
+/** How two roofs that meet in a valley are framed: rafters along it, or one roof built over the other on plates. */
+export interface RoofValleyInput { readonly kind: "rafters" | "overbuilt"; readonly stock: RoofStock }
+
+/** Ties across a rafter pair, on every nth pair. A rafter tie's underside is above the plate; a collar tie's top is below the ridge. */
+export interface RoofTieInput { readonly stock: RoofStock; readonly atMm: number; readonly every: number }
+
+export interface RoofPurlinInput {
+  readonly facetId: string;
+  /** Plan distance up the slope from the plane's low edge to the purlin's centre. */
+  readonly upMm: number;
+  readonly stock: RoofStock;
+  /** Post centres along it from its start (its end nearer the model's origin, by x then y). */
+  readonly postsAt: readonly number[];
+  readonly post: RoofStock | null;
+  readonly postBaseZ: number | null;
 }
 
 export interface RoofRafterOverride {
@@ -108,6 +139,11 @@ export interface RoofFramingInput {
   readonly overrides: Readonly<Record<string, RoofRafterOverride>>;
   /** Within this, a wall's top meets the rafters. */
   readonly toleranceMm: number;
+  /** Roofs framed together: how their valleys are framed. */
+  readonly valley?: RoofValleyInput | null;
+  readonly rafterTies?: RoofTieInput | null;
+  readonly collarTies?: RoofTieInput | null;
+  readonly purlins?: readonly RoofPurlinInput[];
 }
 
 export interface RoofMember {
@@ -147,6 +183,8 @@ export interface RoofMember {
   readonly supportCount?: number;
   /** Continuous members: the supports between its ends, and how far each bearing's centre is from `a` in plan, mm. */
   readonly between?: readonly { readonly on: string; readonly atMm: number }[];
+  /** Ties: the two rafters it joins, each one's plan run from its seat's centre to the ridge, and heights above the plates to the ridge (the middle of the rafters' plumb cut) and to the tie's centre. */
+  readonly pair?: { readonly rafters: readonly [string, string]; readonly runsMm: readonly [number, number]; readonly ridgeAbovePlateMm: number; readonly tieAbovePlateMm: number };
   /** Posts: world z of the base and top. */
   readonly zBottom?: number;
   readonly zTop?: number;
@@ -166,6 +204,8 @@ const MIN_SEAT_MM = 12.7;
 /** How far in from a ridge beam's end a support may start and still be under it. */
 const BEARING_REACH = 100;
 const NEAR = 2;
+/** Planes this close in height at an edge meet there; further apart, one stands above the other. */
+const STEP_MM = 5;
 
 const finding = (code: string, severity: FindingSeverity, message: string, extra: { openingId?: string; incomplete?: boolean } = {}): FramingFinding => ({ code, severity, message, ...extra });
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -221,10 +261,11 @@ function segmentIn(poly: readonly Vec2[], a: Vec2, dir: Vec2, L: number): readon
   return s1 - s0 > 1e-6 ? [s0, s1] : null;
 }
 
-/** Where the line {p · c = t} crosses a convex polygon: its u = p · d range, with the edges it enters and leaves by. */
-function chord(poly: readonly Vec2[], c: Vec2, d: Vec2, t: number): { readonly u0: number; readonly u1: number; readonly e0: number; readonly e1: number } | null {
-  let lo: { u: number; e: number } | null = null;
-  let hi: { u: number; e: number } | null = null;
+interface Chord { readonly u0: number; readonly u1: number; readonly e0: number; readonly e1: number }
+
+/** Where the line {p · c = t} crosses a polygon: each stretch's u = p · d range, low to high, with the edges it enters and leaves by. */
+function chords(poly: readonly Vec2[], c: Vec2, d: Vec2, t: number): Chord[] {
+  const hits: { u: number; e: number }[] = [];
   for (let i = 0; i < poly.length; i++) {
     const p = poly[i] as Vec2; const q = poly[(i + 1) % poly.length] as Vec2;
     const fp = dot(p, c) - t; const fq = dot(q, c) - t;
@@ -232,16 +273,24 @@ function chord(poly: readonly Vec2[], c: Vec2, d: Vec2, t: number): { readonly u
     if ((fp > 0 && fq > 0) || (fp < 0 && fq < 0)) continue;
     const lam = fp / (fp - fq);
     const u = dot(add(p, mul(sub(q, p), lam)), d);
-    if (!lo || u < lo.u - 1e-6) lo = { u, e: i };
-    if (!hi || u > hi.u + 1e-6) hi = { u, e: i };
+    if (!hits.some((h) => Math.abs(h.u - u) < 1e-6)) hits.push({ u, e: i });
   }
-  if (!lo || !hi || hi.u - lo.u < 1e-6) return null;
-  return { u0: lo.u, u1: hi.u, e0: lo.e, e1: hi.e };
+  hits.sort((x, y) => x.u - y.u);
+  const convex = isConvex(poly);
+  const out: Chord[] = [];
+  for (let i = 0; i + 1 < hits.length; i++) {
+    const lo = hits[i] as (typeof hits)[number]; const hi = hits[i + 1] as (typeof hits)[number];
+    if (!convex && !pointInPolygon(add(mul(c, t), mul(d, (lo.u + hi.u) / 2)), poly)) continue;
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.u1 - lo.u) < 1e-6) out[out.length - 1] = { ...last, u1: hi.u, e1: hi.e };
+    else out.push({ u0: lo.u, u1: hi.u, e0: lo.e, e1: hi.e });
+  }
+  return out;
 }
 
 type EdgeKind = "eave" | "ridge" | "hip" | "valley" | "rake" | "high" | "angled";
-interface FacetEdge { readonly p: Vec2; readonly q: Vec2; readonly kind: EdgeKind; readonly other?: string }
-interface Facet { readonly id: string; readonly outline: readonly Vec2[]; readonly plane: RoofPlane; readonly d: Vec2; readonly c: Vec2; readonly slope: number; readonly edges: readonly FacetEdge[] }
+interface FacetEdge { readonly p: Vec2; readonly q: Vec2; readonly kind: EdgeKind; readonly other?: string; /** The plane this valley is laid on, where one roof is built over another. */ readonly host?: string }
+interface Facet { readonly id: string; readonly outline: readonly Vec2[]; readonly plane: RoofPlane; readonly deckMm?: number; readonly d: Vec2; readonly c: Vec2; readonly slope: number; readonly edges: readonly FacetEdge[] }
 
 /** The layout axis for a facet: square to its slope, pointing the same way for opposite facets. */
 function layoutAxis(d: Vec2): Vec2 {
@@ -250,7 +299,7 @@ function layoutAxis(d: Vec2): Vec2 {
 }
 const axisKey = (c: Vec2) => `${Math.round((Math.atan2(c.y, c.x) * 180) / Math.PI * 10) / 10}`;
 
-function classify(facets: readonly { id: string; outline: readonly Vec2[]; plane: RoofPlane; d: Vec2 }[]): Facet[] {
+function classify(facets: readonly { id: string; outline: readonly Vec2[]; plane: RoofPlane; d: Vec2 }[], overbuilt: boolean): Facet[] {
   return facets.map((f) => {
     const zs = f.outline.map((p) => planeZ(f.plane, p));
     const zmin = Math.min(...zs);
@@ -262,7 +311,7 @@ function classify(facets: readonly { id: string; outline: readonly Vec2[]; plane
       const zq = planeZ(f.plane, q);
       const other = facets.find((g) => g.id !== f.id && g.outline.some((a, j) => {
         const b = g.outline[(j + 1) % g.outline.length] as Vec2;
-        return (near(a, p) && near(b, q)) || (near(a, q) && near(b, p));
+        return ((near(a, p) && near(b, q)) || (near(a, q) && near(b, p))) && Math.abs(planeZ(g.plane, p) - zp) < STEP_MM && Math.abs(planeZ(g.plane, q) - zq) < STEP_MM;
       }));
       const level = Math.abs(zp - zq) < NEAR;
       // The facet falls away from a ridge or hip (its inward normal runs downhill); it rises from a valley.
@@ -270,6 +319,8 @@ function classify(facets: readonly { id: string; outline: readonly Vec2[]; plane
       const inward = ccw ? { x: -e.y, y: e.x } : { x: e.y, y: -e.x };
       const away = dot(inward, f.plane.rise) < 0;
       if (other) return { p, q, kind: level ? (away ? "ridge" : "valley") : away ? "hip" : "valley", other: other.id };
+      const host = overbuilt && !away ? facets.find((g) => g.id !== f.id && [p, q].every((v) => insideConvex(g.outline, v, -NEAR) && Math.abs(planeZ(g.plane, v) - planeZ(f.plane, v)) < STEP_MM)) : undefined;
+      if (host) return { p, q, kind: "valley", other: host.id, host: host.id };
       if (level) return { p, q, kind: Math.abs(zp - zmin) < NEAR ? "eave" : Math.abs(zp - zmax) < NEAR ? "high" : "angled" };
       return { p, q, kind: Math.abs(cross(unit(sub(q, p)), f.d)) < 0.01 ? "rake" : "angled" };
     });
@@ -287,18 +338,18 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
 
   if (input.facets.length === 0) return { members, findings: [finding("no-facets", "error", "The roof has no planes to frame.", { incomplete: true })] };
   for (const f of input.facets) {
-    if (!isConvex(f.outline)) return { members, findings: [finding("unsupported-geometry", "error", `Roof plane ${f.id} is not convex: a roof with an inside corner needs valleys, which this release does not frame. Frame it by hand.`, { incomplete: true })] };
+    if (!input.valley && !isConvex(f.outline)) return { members, findings: [finding("unsupported-geometry", "error", `Roof plane ${f.id} is not convex: a roof with an inside corner needs valleys, drawn as two roofs framed together. Frame it by hand.`, { incomplete: true })] };
     if (len(f.plane.rise) < 1e-4) return { members, findings: [finding("flat-roof", "error", `Roof plane ${f.id} is flat: frame a flat roof as joists by hand, or give the roof a slope. Rafters need a slope to run up.`, { incomplete: true })] };
   }
-  const facets = classify(input.facets.map((f) => ({ ...f, d: unit(f.plane.rise) })));
+  const facets = classify(input.facets.map((f) => ({ ...f, d: unit(f.plane.rise) })), input.valley?.kind === "overbuilt");
   for (const f of facets) {
-    if (f.edges.some((e) => e.kind === "valley")) {
-      findings.push(finding("valley", "error", `Roof plane ${f.id} meets another in a valley: this release does not frame valleys. Frame them by hand.`, { incomplete: true }));
+    if (!input.valley && f.edges.some((e) => e.kind === "valley")) {
+      findings.push(finding("valley", "error", `Roof plane ${f.id} meets another in a valley: state how it is framed (struct.roof_valley and struct.roof_valley_size).`, { incomplete: true }));
     }
     if (f.edges.some((e) => e.kind === "angled")) {
-      findings.push(finding("angled-edge", "error", `Roof plane ${f.id} has an edge that is neither level nor square to its slope: its rafters would need bevel cuts, which are framed by hand.`, { incomplete: true }));
+      findings.push(finding("angled-edge", "error", `Roof plane ${f.id} has an edge that is neither level nor square to its slope: its rafters would need bevel cuts, or it stops against the side of another roof. Frame it by hand${input.valley?.kind === "rafters" ? ", or build the smaller roof over the other (valley overbuilt)" : ""}.`, { incomplete: true }));
     }
-    if (!f.edges.some((e) => e.kind === "eave")) findings.push(finding("no-eave", "error", `Roof plane ${f.id} has no eave: its rafters have no low end to bear on.`, { incomplete: true }));
+    if (!f.edges.some((e) => e.kind === "eave" || e.kind === "valley")) findings.push(finding("no-eave", "error", `Roof plane ${f.id} has no eave: its rafters have no low end to bear on.`, { incomplete: true }));
   }
   if (findings.some((x) => x.severity === "error")) return { members, findings };
 
@@ -320,6 +371,20 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     .map((h, i) => ({ ...h, id: `H${i + 1}` }));
 
   // Ridges, start nearer the origin.
+  // Valleys, low to high. Pieces of one line are one valley.
+  const valleyHalf = input.valley?.kind === "rafters" ? (input.valley.stock.widthMm * input.valley.stock.plies) / 2 : 0;
+  const plate: RoofStock | null = input.valley?.kind === "overbuilt" ? { ...input.valley.stock, plies: 1, widthMm: input.valley.stock.depthMm, depthMm: input.valley.stock.widthMm } : null;
+  const zOn = (from: string, p: Vec2) => { const f = facets.find((x) => x.id === from); return f ? planeZ(f.plane, p) : planeZOn(facets, p); };
+  const valleys = facets.flatMap((f) => f.edges.filter((e) => e.kind === "valley").map((e) => ({ e, f })))
+    .reduce<{ readonly host: string | null; readonly from: string; readonly edges: FacetEdge[] }[]>((groups, { e, f }) => {
+      const from = e.host ? f.id : "";
+      const g = groups.find((x) => x.host === (e.host ?? null) && x.from === from);
+      if (g) g.edges.push(e); else groups.push({ host: e.host ?? null, from, edges: [e] });
+      return groups;
+    }, [])
+    .flatMap((g) => mergeRidges(dedupe(g.edges)).map((e) => ({ host: g.host, from: g.from, ...(zOn(g.from, e.p) <= zOn(g.from, e.q) ? { a: e.p, b: e.q } : { a: e.q, b: e.p }) })))
+    .sort((x, y) => lex(x.a, y.a) || lex(x.b, y.b))
+    .map((v, i) => ({ ...v, id: v.host ? `VP${i + 1}` : `V${i + 1}` }));
   const ridges = ridgeEdges.map((e, i) => ({ ...(lex(e.p, e.q) <= 0 ? { a: e.p, b: e.q } : { a: e.q, b: e.p }), id: `ridge${i + 1}` }));
   const ridgeMemberId = (i: number) => (input.ridge?.kind === "beam" ? `RB${i + 1}` : `RG${i + 1}`);
 
@@ -344,6 +409,24 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     return out;
   };
 
+  /** The rafters that reach a ridge, for the ties across each pair. */
+  const atRidge: { readonly n: number; readonly t: number; readonly f: Facet; readonly ridge: string; readonly m: RoofMember }[] = [];
+  // Purlins: level under one plane's rafters. A rafter is cut level onto one, so it bears across its width.
+  const purlins = (input.purlins ?? []).flatMap((pu, i) => {
+    const id = `PU${i + 1}`;
+    const f = facets.find((x) => x.id === pu.facetId);
+    if (!f) { findings.push(finding("bad-purlin", "error", `Purlin ${id} names ${pu.facetId}, which is not a plane of this roof (${facets.map((x) => x.id).join(", ")}).`, { incomplete: true })); return []; }
+    const u = Math.min(...f.outline.map((p) => dot(p, f.d))) + pu.upMm;
+    const [ch, ...more] = chords(f.outline, f.d, f.c, u);
+    if (!ch || more.length) { findings.push(finding("bad-purlin", "error", `Purlin ${id}: a level line ${say(pu.upMm)} up plane ${f.id} ${ch ? "is cut by another roof" : "misses it"}.`, { incomplete: true })); return []; }
+    const half = (pu.stock.widthMm * pu.stock.plies) / 2;
+    const ends = [ch.u0, ch.u1].map((v) => pt(add(mul(f.c, v), mul(f.d, u)))).sort(lex) as [Vec2, Vec2];
+    const drop = input.rafter.depthMm * Math.sqrt(1 + f.slope * f.slope);
+    const z = planeZ(f.plane, add(ends[0], mul(f.d, half))) - drop;
+    const n = mul(f.d, half);
+    return [{ id, f, pu, a: ends[0], b: ends[1], z, footprint: [sub(ends[0], n), sub(ends[1], n), add(ends[1], n), add(ends[0], n)] }];
+  });
+
   /** A sloped piece in a facet from u0 to u1 at t: its member, with bearings found later. */
   const along = (f: Facet, t: number, u0: number, u1: number): { a: Vec2; b: Vec2 } => ({ a: pt(add(mul(f.c, t), mul(f.d, u0))), b: pt(add(mul(f.c, t), mul(f.d, u1))) });
 
@@ -362,7 +445,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
 
   /** The walls a sloped member bears on, low to high, and why the others it crosses carry nothing. */
   const why = new Map<string, Set<string>>();
-  const bearingsOf = (a: Vec2, b: Vec2, top: RoofPlane, drop: number, key: string): Bearing[] => {
+  const bearingsOf = (a: Vec2, b: Vec2, top: RoofPlane, drop: number, key: string, facetId?: string): Bearing[] => {
     const L = len(sub(b, a));
     if (L <= 0) return [];
     const dir = unit(sub(b, a));
@@ -383,13 +466,18 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       if (seat < MIN_SEAT_MM) { note(`${s.id} only touches the rafters at its edge (${key}): lower the rafters onto it with a seat cut, or raise its top`); continue; }
       out.push({ support: s.id, s0, seat, heel, centre: s0 + seat / 2 });
     }
+    for (const pu of purlins) {
+      if (pu.f.id !== facetId) continue;
+      const span = segmentIn(pu.footprint, a, dir, L);
+      if (span && span[1] - span[0] >= MIN_SEAT_MM) out.push({ support: pu.id, s0: span[0], seat: span[1] - span[0], heel: Math.max(0, pu.z - (planeZ(top, add(a, mul(dir, span[0]))) - drop)), centre: (span[0] + span[1]) / 2 });
+    }
     return out.sort((x, y) => x.s0 - y.s0);
   };
 
   const missing: string[] = [];
   /** Bearings for a sloped member: the low seat, the upper end (hung, or a seat), span and overhang. */
-  const supported = (m: RoofMember, upper: { kind: "hung"; on: string; atS: number } | { kind: "seat" }, lower: { kind: "hung"; on: string; atS: number } | { kind: "seat" } = { kind: "seat" }): RoofMember => {
-    const bs = bearingsOf(m.a, m.b, m.top, m.dropMm, m.key);
+  const supported = (m: RoofMember, upper: { kind: "hung"; on: string; atS: number } | { kind: "seat" }, lower: { kind: "hung"; on: string; atS: number; seat?: number } | { kind: "seat" } = { kind: "seat" }): RoofMember => {
+    const bs = bearingsOf(m.a, m.b, m.top, m.dropMm, m.key, m.facetId);
     const low = lower.kind === "hung" ? null : bs[0];
     const high = upper.kind === "hung" ? null : bs.length > (lower.kind === "hung" ? 0 : 1) ? bs[bs.length - 1] : undefined;
     if ((lower.kind === "seat" && !low) || (upper.kind === "seat" && !high)) { missing.push(m.key); return m; }
@@ -399,7 +487,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       ...m,
       bearsOn: [lower.kind === "hung" ? lower.on : (low as Bearing).support, upper.kind === "hung" ? upper.on : (high as Bearing).support],
       spanMm: r1(highAt - lowAt),
-      bearingMm: [lower.kind === "hung" ? 0 : r1((low as Bearing).seat), upper.kind === "hung" ? 0 : r1((high as Bearing).seat)],
+      bearingMm: [lower.kind === "hung" ? r1(lower.seat ?? 0) : r1((low as Bearing).seat), upper.kind === "hung" ? 0 : r1((high as Bearing).seat)],
       ...(low ? { heelMm: r1(low.heel), overhangMm: r1(Math.max(0, low.s0)) } : {}),
       ...((): Pick<RoofMember, "between"> => {
         const mids = bs.filter((b) => b !== low && b !== high && b.centre > lowAt + 1 && b.centre < highAt - 1);
@@ -411,7 +499,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
 
   const openingsByFacet = new Map<string, { o: RoofOpeningInput; t0: number; t1: number; ua: number; ub: number }[]>();
   for (const o of input.openings) {
-    const f = facets.find((x) => o.outline.every((p) => insideConvex(x.outline, p)));
+    const f = facets.find((x) => (!o.facetIds || o.facetIds.includes(x.id)) && o.outline.every((p) => within(x.outline, p)));
     if (!f) { findings.push(finding("invalid-opening", "error", `Roof opening ${o.id} is not framed: it is not inside one plane of the roof. Frame it by hand.`, { openingId: o.id, incomplete: true })); continue; }
     const ts = o.outline.map((p) => dot(p, f.c));
     const us = o.outline.map((p) => dot(p, f.d));
@@ -421,7 +509,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const tw = o.trimmerPlies * w;
     const hw = o.headerPlies * w;
     const box = [{ x: t0 - tw, y: ua - hw }, { x: t1 + tw, y: ua - hw }, { x: t1 + tw, y: ub + hw }, { x: t0 - tw, y: ub + hw }].map((q) => add(mul(f.c, q.x), mul(f.d, q.y)));
-    if (!box.every((p) => insideConvex(f.outline, p, SHORT_MM))) { findings.push(finding("opening-reaches-edge", "error", `Roof opening ${o.id} with its trimmers and headers reaches the edge of the roof: frame it by hand.`, { openingId: o.id, incomplete: true })); continue; }
+    if (!box.every((p) => within(f.outline, p, SHORT_MM)) || f.outline.some((p) => insideConvex(box, p, 1))) { findings.push(finding("opening-reaches-edge", "error", `Roof opening ${o.id} with its trimmers and headers reaches the edge of the roof: frame it by hand.`, { openingId: o.id, incomplete: true })); continue; }
     const list = openingsByFacet.get(f.id) ?? [];
     if (list.some((x) => x.t0 - x.o.trimmerPlies * w < t1 + tw && t0 - tw < x.t1 + x.o.trimmerPlies * w)) { findings.push(finding("invalid-opening", "error", `Roof opening ${o.id} overlaps the framing of another opening: frame them by hand.`, { openingId: o.id, incomplete: true })); continue; }
     list.push({ o, t0, t1, ua, ub });
@@ -439,18 +527,22 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
         const at = opens.find((x) => tt + w / 2 > x.t0 - x.o.trimmerPlies * w && tt - w / 2 < x.t1 + x.o.trimmerPlies * w);
         const inHole = at && tt - w / 2 >= at.t0 - 1e-6 && tt + w / 2 <= at.t1 + 1e-6;
         if (at && !inHole) continue; // a trimmer stands there
-        const ch = chord(f.outline, f.c, f.d, tt);
-        if (!ch) continue;
+        for (const [part, ch] of chords(f.outline, f.c, f.d, tt).entries()) {
         const lowEdge = f.edges[ch.e0];
         const highEdge = f.edges[ch.e1];
-        if (!lowEdge || !highEdge || lowEdge.kind !== "eave") continue;
+        if (!lowEdge || !highEdge || (lowEdge.kind !== "eave" && lowEdge.kind !== "valley")) continue;
         const top = f.plane;
-        const suffix = ply ? `.${ply + 1}` : "";
+        const suffix = `${ply ? `.${ply + 1}` : ""}${part ? `${String.fromCharCode(97 + part)}` : ""}`;
         const ends = upperEnd(highEdge, f);
         if (!ends) continue;
+        const foot = lowEdge.kind === "valley" ? valleyFoot(lowEdge, f) : null;
+        const u0 = ch.u0 + (foot?.pull ?? 0);
         const u1 = ch.u1 - ends.pull;
-        if (u1 - ch.u0 < SHORT_MM) continue;
-        const role: RoofRole = ends.kind === "hip" ? "jack_rafter" : "rafter";
+        if (u1 - u0 < SHORT_MM) continue;
+        const role: RoofRole = ends.kind === "hip" || foot ? "jack_rafter" : "rafter";
+        // Past the wall a valley is only a tail: a jack that starts there bears on the wall it crosses and overhangs it.
+        const start = along(f, tt, u0, u1).a;
+        const lower = foot && !(onValleyTail(foot.on, start) && bearingsOf(start, along(f, tt, u0, u1).b, top, input.rafter.depthMm * Math.sqrt(1 + dot(top.rise, top.rise)), f.id, f.id).length) ? { kind: "hung" as const, on: foot.on, atS: foot.seat / 2, ...(foot.seat ? { seat: foot.seat } : {}) } : { kind: "seat" as const };
         const prefix = role === "jack_rafter" ? "J" : "R";
         // A hung upper end bears at the ridge's or hip's centreline, measured along the piece from its low end.
         const hungAt = (from: number) => (ends.on ? { kind: "hung" as const, on: ends.on, atS: ch.u1 - from } : { kind: "seat" as const });
@@ -458,9 +550,9 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
           const lowTop = at.ua - at.o.headerPlies * w;
           const highBottom = at.ub + at.o.headerPlies * w;
           const header = `${at.o.id}-header`;
-          if (lowTop - ch.u0 >= SHORT_MM) {
-            const p = along(f, tt, ch.u0, lowTop);
-            members.push(supported(memberOf({ key: `T${n}${suffix}-${f.id}-lo`, role: "tail_rafter", stock: input.rafter, ...p, top, extra: { facetId: f.id, openingId: at.o.id } }), { kind: "hung", on: `${header}-lo`, atS: lowTop - ch.u0 }));
+          if (lowTop - u0 >= SHORT_MM) {
+            const p = along(f, tt, u0, lowTop);
+            members.push(supported(memberOf({ key: `T${n}${suffix}-${f.id}-lo`, role: "tail_rafter", stock: input.rafter, ...p, top, extra: { facetId: f.id, openingId: at.o.id } }), { kind: "hung", on: `${header}-lo`, atS: lowTop - u0 }, lower));
           }
           if (u1 - highBottom >= SHORT_MM) {
             const p = along(f, tt, highBottom, u1);
@@ -468,8 +560,11 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
           }
           continue;
         }
-        const p = along(f, tt, ch.u0, u1);
-        members.push(supported(memberOf({ key: `${prefix}${n}${suffix}-${f.id}`, role, stock: input.rafter, ...p, top, extra: { facetId: f.id } }), hungAt(ch.u0)));
+        const p = along(f, tt, u0, u1);
+        const m = supported(memberOf({ key: `${prefix}${n}${suffix}-${f.id}`, role, stock: input.rafter, ...p, top, extra: { facetId: f.id } }), hungAt(u0), lower);
+        members.push(m);
+        if (ends.kind === "ridge" && ends.on && !foot && !ply) atRidge.push({ n, t: tt, f, ridge: ends.on, m });
+        }
       }
     }
     // Each opening: trimmers either side (full length), headers across its ends.
@@ -478,10 +573,10 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       for (const side of ["a", "b"] as const) {
         for (let i = 0; i < x.o.trimmerPlies; i++) {
           const tt = side === "a" ? x.t0 - w / 2 - i * w : x.t1 + w / 2 + i * w;
-          const ch = chord(f.outline, f.c, f.d, tt);
+          const ch = chords(f.outline, f.c, f.d, tt).find((k) => k.u0 <= x.ua && k.u1 >= x.ub);
           const highEdge = ch ? f.edges[ch.e1] : undefined;
           const ends = ch && highEdge ? upperEnd(highEdge, f) : null;
-          if (!ch || !ends) { findings.push(finding("invalid-opening", "error", `Roof opening ${x.o.id}: its trimmer ${side}${i + 1} does not run from the eave to the top of the roof.`, { openingId: x.o.id, incomplete: true })); continue; }
+          if (!ch || !ends || (ch && f.edges[ch.e0]?.kind !== "eave")) { findings.push(finding("invalid-opening", "error", `Roof opening ${x.o.id}: its trimmer ${side}${i + 1} does not run from the eave to the top of the roof.`, { openingId: x.o.id, incomplete: true })); continue; }
           const p = along(f, tt, ch.u0, ch.u1 - ends.pull);
           const upper = ends.on ? { kind: "hung" as const, on: ends.on, atS: ch.u1 - ch.u0 } : { kind: "seat" as const };
           members.push(supported(memberOf({ key: `${x.o.id}-trimmer-${side}${i + 1}`, role: "trimmer", stock: one, ...p, top: f.plane, extra: { facetId: f.id, openingId: x.o.id, assembly: `${x.o.trimmerPlies}-${label}`, ply: i + 1 } }), upper));
@@ -517,31 +612,149 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     if (!r && h === hips[0]) findings.push(finding("hip-apex", "warning", "The hips meet at a point with no ridge: they lean on each other there. Their thrust needs ties at the plates, which are not framed or checked here."));
   }
 
+  // Valley rafters: from the inside corner of the walls up to the ridge.
+  if (input.valley?.kind === "rafters") {
+    const { stock } = input.valley;
+    for (const v of valleys) {
+      const dir = unit(sub(v.b, v.a));
+      const there = ridges.flatMap((o, k) => (onSegment(o.a, o.b, v.b) ? [k] : []));
+      // The top of a valley needs a ridge running through it, or another ridge or a hip meeting there: the end of the smaller roof's own ridge holds nothing up.
+      const at = there.find((k) => { const o = ridges[k]; return o && !near(o.a, v.b) && !near(o.b, v.b); }) ?? (there.length > 1 || hips.some((h) => near(h.b, v.b)) ? there[0] : undefined);
+      const r = at === undefined ? undefined : ridges[at];
+      if (!r || at === undefined) {
+        findings.push(finding("valley-top", "error", `Valley ${v.id}'s top meets no ridge: the two roofs' ridges are at different heights. Build the smaller roof over the other (valley overbuilt), or frame it by hand.`, { incomplete: true }));
+        continue;
+      }
+      const pull = ridgeHalf / Math.max(Math.abs(cross(dir, unit(sub(r.b, r.a)))), 0.2);
+      const L = len(sub(v.b, v.a));
+      const za = planeZOn(facets, v.a);
+      const top: RoofPlane = { at: v.a, z: za, rise: mul(dir, (planeZOn(facets, v.b) - za) / L) };
+      const m = memberOf({ key: v.id, role: "valley_rafter", stock: { ...stock, plies: 1 }, a: pt(v.a), b: pt(sub(v.b, mul(dir, pull))), top, widthMm: stock.widthMm * stock.plies, extra: stock.plies > 1 ? { assembly: stock.label } : {} });
+      members.push(supported(m, { kind: "hung", on: ridgeMemberId(at), atS: L }));
+    }
+  }
+  // Valley plates: laid flat on the main roof, carried by each of its rafters they cross.
+  if (plate && input.valley) for (const v of valleys) {
+    const f = facets.find((x) => x.id === v.from);
+    const host = facets.find((x) => x.id === v.host);
+    if (!f || !host) continue;
+    const dir = unit(sub(v.b, v.a));
+    const inward = Math.sign(cross(dir, f.d)) || 1;
+    const off = mul({ x: -dir.y, y: dir.x }, inward * (plateFoot(f, host) * Math.abs(cross(dir, f.d)) + plate.widthMm / 2));
+    const along0 = add(v.a, off);
+    // Moved onto the smaller roof's side, it runs from that roof's low edge to its ridge.
+    const c = { x: -dir.y, y: dir.x };
+    const run = chords(f.outline, c, dir, dot(along0, c))[0];
+    if (!run || run.u1 - run.u0 < SHORT_MM) { findings.push(finding("valley-plate", "error", `Valley plate ${v.id} is too short to lay: frame it by hand.`, { incomplete: true })); continue; }
+    const at0 = dot(along0, dir);
+    const [a, b] = [add(along0, mul(dir, run.u0 - at0)), add(along0, mul(dir, run.u1 - at0))];
+    const lift = (host.deckMm ?? 0) + plate.depthMm * Math.sqrt(1 + host.slope * host.slope);
+    const m = memberOf({ key: v.id, role: "valley_plate", stock: plate, a: pt(a), b: pt(b), top: { ...host.plane, z: host.plane.z + lift }, extra: { facetId: f.id } });
+    const L = len(sub(b, a));
+    const on = members.filter((x) => x.facetId === host.id && x.bearsOn && ["rafter", "jack_rafter", "tail_rafter", "trimmer"].includes(x.role)).flatMap((x) => {
+      const e = sub(x.b, x.a);
+      const k = cross(dir, e);
+      if (Math.abs(k) < 1e-6 * len(e)) return [];
+      const s = cross(sub(x.a, a), e) / k;
+      const u = cross(sub(x.a, a), dir) / k;
+      return s >= 0 && s <= L && u >= 0 && u <= 1 ? [{ on: x.key, s, seat: x.widthMm / Math.max(Math.abs(cross(dir, unit(e))), 0.2) }] : [];
+    }).sort((x, y) => x.s - y.s).filter((x, i, all) => i === 0 || x.s - (all[i - 1] as { s: number }).s > 1.5 * x.seat);
+    const [first, last] = [on[0], on[on.length - 1]];
+    if (!first || !last || first === last) {
+      findings.push(finding("valley-plate", "error", `Valley plate ${v.id} crosses ${on.length ? "one rafter" : "no rafter"} of the roof it lies on: it needs two. Frame it by hand.`, { incomplete: true }));
+      members.push(m);
+      continue;
+    }
+    members.push({ ...m, bearsOn: [first.on, last.on], spanMm: r1(last.s - first.s), bearingMm: [r1(first.seat), r1(last.seat)], supportCount: on.length, ...(on.length > 2 ? { between: on.slice(1, -1).map((x) => ({ on: x.on, atMm: r1(x.s) })) } : {}) });
+  }
+
   // Ridges.
   ridges.forEach((r, i) => {
     const ridge = input.ridge as RoofRidgeInput;
     const stock = ridge.stock;
     const z = planeZOn(facets, r.a);
     const top: RoofPlane = { at: r.a, z, rise: { x: 0, y: 0 } };
-    const dir = unit(sub(r.b, r.a));
     const L = len(sub(r.b, r.a));
     const id = ridgeMemberId(i);
     const width = stock.widthMm * stock.plies;
     const one = { ...stock, plies: 1 };
     if (ridge.kind === "board") {
-      findings.push(finding("ridge-board-thrust", "warning", `The rafters meet ridge board ${id}: a ridge board carries nothing, so they push out at the walls. They need rafter ties or ceiling joists at the plates, which are not framed or checked here.`));
+      findings.push(finding("ridge-board-thrust", "warning", `The rafters meet ridge board ${id}: a ridge board carries nothing, so they push out at the walls. ${input.rafterTies ? "The rafter ties framed here must hold that push: structural.designRafterTies gives their force." : "They need rafter ties or ceiling joists at the plates, which are not framed or checked here."}${input.collarTies && !input.rafterTies ? " Collar ties don't hold it: they are too near the ridge." : ""}`));
       members.push(memberOf({ key: id, role: "ridge_board", stock: one, a: pt(r.a), b: pt(r.b), top, widthMm: width, ...(stock.plies > 1 ? { extra: { assembly: stock.label } } : {}) }));
       return;
     }
-    const bottom = z - stock.depthMm;
-    const sups: { id: string; s0: number; s1: number }[] = [];
+    // Where it ends against another roof it hangs on that roof's ridge, or sits on the plates laid there.
+    const meets = ([[r.a, 0], [r.b, L]] as const).flatMap(([p, s]) => {
+      const j = ridges.findIndex((o, k) => k !== i && onSegment(o.a, o.b, p));
+      if (j >= 0) return [{ id: ridgeMemberId(j), s0: s, s1: s }];
+      const v = plate ? valleys.find((x) => near(x.b, p)) : undefined;
+      return v && plate ? [{ id: v.id, s0: s === 0 ? 0 : s - plate.widthMm, s1: s === 0 ? plate.widthMm : s }] : [];
+    });
+    levelBeam({ id, name: "Ridge beam", role: "ridge_beam", a: r.a, b: r.b, top, stock, postsAt: ridge.postsBy?.[id] ?? ridge.postsAt, post: ridge.post, postBaseZ: ridge.postBaseZ, meets });
+  });
+
+  for (const pu of purlins) {
+    const { stock, postsAt, post, postBaseZ } = pu.pu;
+    levelBeam({ id: pu.id, name: "Purlin", role: "purlin", a: pu.a, b: pu.b, top: { at: pu.a, z: pu.z, rise: { x: 0, y: 0 } }, stock, postsAt, post, postBaseZ, meets: [] });
+    if (stock.depthMm + 0.5 < input.rafter.depthMm) findings.push(finding("purlin-shallow", "warning", `Purlin ${pu.id} (${stock.label}) is shallower than the ${label} rafters it carries: use one at least as deep.`));
+  }
+
+  // Ties across each rafter pair that meets at a ridge.
+  for (const [ties, role, prefix] of [[input.rafterTies, "rafter_tie", "RT"], [input.collarTies, "collar_tie", "CT"]] as const) {
+    if (!ties) continue;
+    if (!ridges.length) { findings.push(finding("no-pairs", "error", "Ties are stated, but no two rafters meet at a ridge here.", { incomplete: true })); continue; }
+    const pairs = atRidge.flatMap((x, i) => atRidge.slice(i + 1).filter((y) => y.ridge === x.ridge && y.f !== x.f && dot(x.f.d, y.f.d) < -0.999 && Math.abs(y.t - x.t) < w).map((y) => ({ x, y })))
+      .sort((p, q) => p.x.ridge.localeCompare(q.x.ridge) || p.x.t - q.x.t);
+    const nth = new Map<string, number>();
+    let low = 0;
+    for (const { x, y } of pairs) {
+      const k = nth.get(x.ridge) ?? 0;
+      nth.set(x.ridge, k + 1);
+      if (k % ties.every !== 0) continue;
+      const depth = ties.stock.depthMm;
+      const seats = [x, y].map((r) => { const seat = bearingsOf(r.m.a, r.m.b, r.m.top, r.m.dropMm, r.m.key)[0]; return seat ? { s: seat.s0, mid: seat.centre, z: planeZ(r.m.top, add(r.m.a, mul(r.f.d, seat.s0))) - r.m.dropMm + seat.heel } : null; });
+      const [sx, sy] = seats;
+      const peak = planeZ(x.f.plane, x.m.b);
+      const zTop = role === "collar_tie" ? peak - ties.atMm : sx && sy ? Math.max(sx.z, sy.z) + ties.atMm + depth : null;
+      if (zTop === null) continue;
+      // It runs to where its top corner meets the top of each rafter, and no further than the outside of the wall.
+      const end = (r: typeof x, seat: typeof sx) => add(r.m.a, mul(r.f.d, Math.max(seat?.s ?? 0, (zTop - planeZ(r.m.top, r.m.a)) / r.f.slope)));
+      const side = mul(x.f.c, (w + ties.stock.widthMm) / 2);
+      const [a, b] = [add(end(x, sx), side), add(end(y, sy), side)].sort(lex) as [Vec2, Vec2];
+      const floor = Math.max(sx?.z ?? -Infinity, sy?.z ?? -Infinity);
+      if (zTop - depth < floor - 1 || zTop > peak || len(sub(b, a)) < SHORT_MM || dot(sub(b, a), sub(end(y, sy), end(x, sx))) * (lex(end(x, sx), end(y, sy)) <= 0 ? 1 : -1) <= 0) { low++; continue; }
+      // To the ridge's own line: a rafter stops at the face of its board.
+      const line = ridges.find((_, i) => ridgeMemberId(i) === x.ridge);
+      const run = (r: typeof x, seat: typeof sx) => dot(sub(line?.a ?? r.m.b, r.m.a), r.f.d) - (seat?.mid ?? 0);
+      const plate = Math.max(sx?.z ?? 0, sy?.z ?? 0);
+      members.push({
+        ...memberOf({ key: `${prefix}${x.n}-${x.ridge}`, role, stock: { ...ties.stock, plies: 1 }, a: pt(a), b: pt(b), top: { at: pt(a), z: zTop, rise: { x: 0, y: 0 } } }),
+        ...(sx && sy ? { pair: { rafters: [x.m.key, y.m.key] as const, runsMm: [run(x, sx), run(y, sy)] as const, ridgeAbovePlateMm: peak - x.m.dropMm / 2 - plate, tieAbovePlateMm: zTop - depth / 2 - plate } } : {}),
+      });
+    }
+    if (low) findings.push(finding("tie-height", "error", `${low} ${role.replace("_", " ")}${low === 1 ? "" : "s"} would be below the plates or above the ridge: change the height.`, { incomplete: true }));
+    if (!pairs.length) findings.push(finding("no-pairs", "error", `The ${role.replace("_", " ")}s have no rafter pairs to join: ties need a rafter from each side at the same place along the ridge.`, { incomplete: true }));
+  }
+
+  /** A level beam on the listed walls and posts under it, cut at each one. */
+  function levelBeam(x: { readonly id: string; readonly name: string; readonly role: "ridge_beam" | "purlin"; readonly a: Vec2; readonly b: Vec2; readonly top: RoofPlane; readonly stock: RoofStock; readonly postsAt: readonly number[]; readonly post: RoofStock | null; readonly postBaseZ: number | null; readonly meets: readonly { id: string; s0: number; s1: number }[] }): void {
+    const { id, top, stock } = x;
+    const r = x;
+    const ridge = x;
+    const dir = unit(sub(r.b, r.a));
+    const L = len(sub(r.b, r.a));
+    const width = stock.widthMm * stock.plies;
+    const one = { ...stock, plies: 1 };
+    const code = x.role === "purlin" ? "purlin" : "ridge";
+    const bottom = top.z - stock.depthMm;
+    const sups: { id: string; s0: number; s1: number }[] = [...x.meets];
     for (const s of input.supports) {
       const span = segmentIn(s.footprint, r.a, dir, L);
       if (!span) continue;
       const zw = s.topAt(add(r.a, mul(dir, (span[0] + span[1]) / 2)));
       if (zw === null) continue;
       if (Math.abs(zw - bottom) > tol) {
-        findings.push(finding("support-not-bearing", "warning", `Ridge beam ${id} carries nothing to ${s.id}: its top is ${say(Math.abs(zw - bottom))} ${zw > bottom ? "above" : "below"} the underside of the beam.`));
+        findings.push(finding("support-not-bearing", "warning", `${x.name} ${id} carries nothing to ${s.id}: its top is ${say(Math.abs(zw - bottom))} ${zw > bottom ? "above" : "below"} the underside of the beam.`));
         continue;
       }
       sups.push({ id: s.id, s0: span[0], s1: span[1] });
@@ -549,16 +762,16 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const post = ridge.post;
     const place = postSeats(L, post ? post.widthMm * post.plies : 0);
     ridge.postsAt.forEach((at, n) => {
-      if (at < -1 || at > L + 1) { findings.push(finding("post-off-ridge", "error", `Ridge beam ${id}: the post at ${say(at)} is past its ${say(L)} length.`, { incomplete: true })); return; }
-      if (!post || ridge.postBaseZ === null) { findings.push(finding("bad-ridge", "error", `Ridge beam ${id}: state the post size and where the posts stand (post_base_z_mm).`, { incomplete: true })); return; }
+      if (at < -1 || at > L + 1) { findings.push(finding(`post-off-${code}`, "error", `${x.name} ${id}: the post at ${say(at)} is past its ${say(L)} length.`, { incomplete: true })); return; }
+      if (!post || ridge.postBaseZ === null) { findings.push(finding(`bad-${code}`, "error", `${x.name} ${id}: state the post size and where the posts stand (post_base_z_mm).`, { incomplete: true })); return; }
       const height = r1(bottom - ridge.postBaseZ);
       if (!(height > 0)) {
-        findings.push(finding("bad-ridge", "error", `Ridge beam ${id}: set the base of the post at ${say(at)} below the underside of the beam.`, { incomplete: true }));
+        findings.push(finding(`bad-${code}`, "error", `${x.name} ${id}: set the base of the post at ${say(at)} below the underside of the beam.`, { incomplete: true }));
         return;
       }
       const centre = place(at);
       if (centre === null) {
-        findings.push(finding("post-overlap", "error", `Ridge beam ${id}: the post at ${say(at)} overlaps another post or does not fit under the beam.`, { incomplete: true }));
+        findings.push(finding("post-overlap", "error", `${x.name} ${id}: the post at ${say(at)} overlaps another post or does not fit under the beam.`, { incomplete: true }));
         return;
       }
       const c = pt(add(r.a, mul(dir, centre)));
@@ -574,10 +787,10 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const first = sups[0];
     const last = sups[sups.length - 1];
     if (!first || !last || sups.length < 2) {
-      findings.push(finding("ridge-unsupported", "error", `Ridge beam ${id} needs a listed wall or a post under each end: state its posts, or list the walls under its ends as supports.`, { incomplete: true }));
+      findings.push(finding(`${code}-unsupported`, "error", `${x.name} ${id} needs a listed wall or a post under each end: state its posts, or list the walls under its ends as supports.`, { incomplete: true }));
     } else {
       const over = Math.max(first.s0, L - last.s1);
-      if (over > BEARING_REACH) findings.push(finding("ridge-overhang", "warning", `Ridge beam ${id} runs ${say(over)} past its end support: the overhang is not checked here.`));
+      if (over > BEARING_REACH) findings.push(finding(`${code}-overhang`, "warning", `${x.name} ${id} runs ${say(over)} past its end support: the overhang is not checked here.`));
     }
     // Cut at each interior support: simple spans between support centres.
     const centres = sups.map((s) => (s.s0 + s.s1) / 2);
@@ -594,12 +807,12 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       for (let p = 0; p < stock.plies; p++) {
         const off = mul({ x: -dir.y, y: dir.x }, -width / 2 + stock.widthMm * (p + 0.5));
         members.push(memberOf({
-          key: `${id}-${k + 1}${stock.plies > 1 ? `p${p + 1}` : ""}`, role: "ridge_beam", stock: one, a: pt(add(add(r.a, mul(dir, s0)), off)), b: pt(add(add(r.a, mul(dir, s1)), off)), top,
+          key: `${id}-${k + 1}${stock.plies > 1 ? `p${p + 1}` : ""}`, role: x.role, stock: one, a: pt(add(add(r.a, mul(dir, s0)), off)), b: pt(add(add(r.a, mul(dir, s1)), off)), top,
           extra: { ...(stock.plies > 1 ? { assembly: stock.label, ply: p + 1 } : {}), bearsOn: [left?.id ?? "nothing", right?.id ?? "nothing"], spanMm: r1(rc - lc), bearingMm: [r1(leftBear), r1(rightBear)] },
         }));
       }
     }
-  });
+  }
 
   // IRC R802.3: a ridge, and a hip, is no shallower than the plumb cut of the rafters that frame into it.
   const cut = Math.max(0, ...members.filter((m) => m.role === "rafter" || m.role === "jack_rafter" || m.role === "tail_rafter" || m.role === "trimmer").map((m) => m.dropMm));
@@ -650,6 +863,32 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
   members.sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
   return { members, findings };
 
+  /** Along the slope of `f`, how far up from the valley a rafter starts so its low end lands on the plate laid on `host`. */
+  function plateFoot(f: Facet, host: Facet): number {
+    const lift = (host.deckMm ?? 0) + (plate?.depthMm ?? 0) * Math.sqrt(1 + host.slope * host.slope);
+    return lift / Math.max(0.05, f.slope - dot(host.plane.rise, f.d));
+  }
+
+  /** Is this point on a valley rafter's tail, out past the first wall it bears on? */
+  function onValleyTail(id: string, p: Vec2): boolean {
+    const v = valleys.find((x) => x.id === id && x.host === null);
+    if (!v) return false;
+    const dir = unit(sub(v.b, v.a));
+    const walls = input.supports.flatMap((s) => { const span = segmentIn(s.footprint, v.a, dir, len(sub(v.b, v.a))); return span ? [span[0]] : []; });
+    return walls.length > 0 && dot(sub(p, v.a), dir) < Math.min(...walls);
+  }
+
+  /** Where a rafter's low end starts at a valley, and what carries it: the valley rafter's face, or the plate. */
+  function valleyFoot(e: FacetEdge, f: Facet): { pull: number; on: string; seat: number } {
+    const v = valleys.find((x) => x.host === (e.host ?? null) && (!e.host || x.from === f.id) && onSegment(x.a, x.b, e.p) && onSegment(x.a, x.b, e.q));
+    const vd = unit(sub(e.q, e.p));
+    const sin = Math.max(Math.abs(cross(f.d, vd)), 0.2);
+    const cos = Math.abs(dot(f.d, vd));
+    const host = e.host ? facets.find((g) => g.id === e.host) : undefined;
+    if (host && plate) return { pull: plateFoot(f, host), on: v?.id ?? "nothing", seat: plate.widthMm / sin };
+    return { pull: valleyHalf / sin + (w / 2) * (cos / sin), on: v?.id ?? "nothing", seat: 0 };
+  }
+
   /** Where a rafter's high end stops and what carries it: the ridge (hung on a beam, against a board), a hip, or a seat on the top wall. */
   function upperEnd(e: FacetEdge, f: Facet): { kind: "ridge" | "hip" | "high"; pull: number; on: string | null } | null {
     if (e.kind === "ridge") {
@@ -679,6 +918,13 @@ function insideConvex(poly: readonly Vec2[], p: Vec2, margin = -1): boolean {
   return true;
 }
 
+/** Inside a polygon that may have inside corners, at least `margin` from its edges. */
+function within(poly: readonly Vec2[], p: Vec2, margin = -1): boolean {
+  if (isConvex(poly)) return insideConvex(poly, p, margin);
+  const off = Math.min(...poly.map((a, i) => { const b = poly[(i + 1) % poly.length] as Vec2; const e = sub(b, a); const k = Math.min(1, Math.max(0, dot(sub(p, a), e) / (dot(e, e) || 1))); return len(sub(p, add(a, mul(e, k)))); }));
+  return pointInPolygon(p, poly) ? off >= margin : off <= -margin;
+}
+
 function onSegment(a: Vec2, b: Vec2, p: Vec2): boolean {
   const ab = sub(b, a);
   const l = len(ab);
@@ -703,7 +949,7 @@ function mergeRidges(edges: readonly FacetEdge[]): FacetEdge[] {
         const a = out[i] as FacetEdge; const b = out[j] as FacetEdge;
         if (!(onSegment(a.p, a.q, b.p) || onSegment(a.p, a.q, b.q) || onSegment(b.p, b.q, a.p))) continue;
         const d = unit(sub(a.q, a.p));
-        if (Math.abs(cross(d, sub(b.q, b.p))) > NEAR * len(sub(b.q, b.p))) continue;
+        if (Math.abs(cross(d, sub(b.q, b.p))) > 0.01 * len(sub(b.q, b.p))) continue;
         const pts = [a.p, a.q, b.p, b.q].sort((x, y) => dot(sub(x, a.p), d) - dot(sub(y, a.p), d));
         out.splice(j, 1);
         out[i] = { p: pts[0] as Vec2, q: pts[3] as Vec2, kind: "ridge" };
@@ -716,7 +962,10 @@ function mergeRidges(edges: readonly FacetEdge[]): FacetEdge[] {
 
 /** A point's height on whichever facet has it on its outline. */
 function planeZOn(facets: readonly Facet[], p: Vec2): number {
-  const f = facets.find((x) => x.outline.some((q) => near(q, p))) ?? facets.find((x) => insideConvex(x.outline, p, -NEAR)) ?? facets[0];
+  // Roofs framed together overlap in plan: the one on top is meant.
+  const at = facets.filter((x) => x.outline.some((q) => near(q, p)));
+  if (at.length) return Math.max(...at.map((x) => planeZ(x.plane, p)));
+  const f = facets.find((x) => within(x.outline, p, -NEAR)) ?? facets[0];
   return f ? planeZ(f.plane, p) : 0;
 }
 
@@ -729,7 +978,7 @@ export function roofSchedule(members: readonly RoofMember[]): RoofScheduleRow[] 
     const row = map.get(k);
     map.set(k, { role: m.role, size: m.size, count: (row?.count ?? 0) + 1, totalLengthMm: r1((row?.totalLengthMm ?? 0) + m.lengthMm) });
   }
-  const order: RoofRole[] = ["rafter", "jack_rafter", "tail_rafter", "trimmer", "header", "hip_rafter", "ridge_board", "ridge_beam", "post", "blocking"];
+  const order: RoofRole[] = ["rafter", "jack_rafter", "tail_rafter", "trimmer", "header", "hip_rafter", "valley_rafter", "valley_plate", "ridge_board", "ridge_beam", "purlin", "rafter_tie", "collar_tie", "post", "blocking"];
   return [...map.values()].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || (a.size < b.size ? -1 : 1));
 }
 

@@ -957,8 +957,8 @@ describe("createShowcaseDemoModel", () => {
     // Three building roofs plus the P-001 vent detail, M-212 wing, A-202 partition,
     // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable, the M-307 stand-in roof, A-203's five bays, the one A-204's
     // sloped wall follows, A-205's three, the A-1109 gable roof with openings
-    // S-610's framed gable, S-611's two-story house, S-612's, S-613's, S-615's and S-624's.
-    expect(count("architecture.roof")).toBe(25);
+    // S-610's framed gable, S-611's two-story house, S-612's, S-613's, S-615's and S-624's, and S-625's four.
+    expect(count("architecture.roof")).toBe(29);
     // The building's own, and the one in S-623's framed bay.
     expect(count("architecture.stair")).toBe(2);
     expect(count("part")).toBeGreaterThanOrEqual(70);
@@ -1623,6 +1623,8 @@ describe("createShowcaseDemoModel", () => {
       "S-622",
       "S-623",
       "S-624",
+      "S-625",
+      "S-628",
       "S-631",
       "S-632",
       doorHoleSheet,
@@ -2596,6 +2598,11 @@ describe("createShowcaseDemoModel", () => {
         const plain = svg.replace(/\u00a0/g, " ");
         // The pad runs from 0.98 to 1.97 ft. Every lower contour is ground the bucket took.
         for (const label of ["FG 0'", "FG -1'", "FG -2'"]) expect(plain).toContain(">" + label + "<");
+        const replay = scene.textBlocks?.find(block => block.itemId === "c109-replay");
+        const north = scene.primitives.find(p => p.kind === "text" && p.text === "N");
+        if (!replay || north?.kind !== "text") throw new Error("Missing C-109 replay note or north arrow.");
+        expect(replay.origin.y + replay.layout.height).toBeLessThan(north.at.y - north.size);
+        expect(plain).toContain("Rebuilt from six saved cuts   /   All 24 points and 42 triangles match the excavated pad.");
         expect(plain).toContain("First pass   /   4 bites, 12.0 yd³ in place, 2 truck loads   /   9.17 m³ in place");
         expect(plain).toContain("Second pass   /   2 bites, 6.0 yd³ in place, 1 truck load   /   4.59 m³ in place");
       }
@@ -2952,6 +2959,8 @@ describe("createShowcaseDemoModel", () => {
     const bay = new Set<string>([...movedBays.flatMap(ids => Object.values(ids)), ...studySupports, ...Object.values(SHOWCASE_STEEL_BAY_IDS).flat(), ...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS, ...PEDESTAL_IDS, ...PEDESTAL_PAD_IDS, ...Object.values(SECTION_OUTLINE_IDS), ...Object.values(HSS_TUBE_IDS), ...Object.values(POST_ON_BEAM_IDS).flat(), ...STRUCTURAL_ANNOTATION_COLUMNS, ...STRUCTURAL_ANNOTATION_FOOTINGS, ...Object.values(FOUNDATION_ANCHORS_IDS).flat(), DOOR_CLEARANCE_IDS.footing, ...RING_GRID_IDS.footings, ...ANCHORAGE_SUPPORT_IDS, ...ANCHORAGE_PLATE_IDS, PAD_DESIGN_COLUMN, PAD_DESIGN_FOOTING, PAD_HSS_COLUMN, PAD_HSS_FOOTING]);
     // Isolated S-605 checks bearing separately. Preserve the campus count below.
     const study = Object.values(model.elements).filter((el) => el.groupId === "group-s605-secondary-girder");
+    // S-625's footings carry wood walls, which its own gravity path loads.
+    for (const el of Object.values(model.elements)) if (el.groupId === "group-s625-loads") bay.add(el.id);
     const studyIds = new Set<string>(study.map(el => el.id));
     expect(lp.columns.filter(c => studyIds.has(c.id))).toHaveLength(6);
     const studyPads = lp.footings.filter(f => studyIds.has(f.id));

@@ -8,7 +8,8 @@ import {
   type ModelState,
   type PackReadDef,
 } from "@permitzip/bim-pack/runtime";
-import { bucketHaulSummary } from "./bucket-cut";
+import { readSavedBucketCuts } from "./bucket-replay";
+import { readBucketHaul } from "./bucket-receipts";
 import { inletOverloadFindings, slopeFindings } from "./checks";
 import { unitSystemOf } from "@permitzip/bim-kernel";
 import { CIVIL_STORM_SERVICE } from "./ids";
@@ -174,6 +175,12 @@ export const CIVIL_STORM_NETWORK_READ: PackReadDef = {
   },
 };
 
+export const CIVIL_REPLAY_BUCKET_CUTS_READ: PackReadDef = {
+  id: "civil.replay_bucket_cuts",
+  label: "Rebuild proposed terrain from the original uncut surface and its saved cuts",
+  run: readSavedBucketCuts,
+};
+
 export const CIVIL_GRADING_SURFACES_READ: PackReadDef = {
   id: "civil.grading_surfaces",
   label: "Civil LandXML grading TIN surfaces (metadata, bounds, plan area, and what bucket cuts hauled)",
@@ -183,8 +190,8 @@ export const CIVIL_GRADING_SURFACES_READ: PackReadDef = {
     return {
       surfaces: surfaces.map((s) => {
         const stats = gradingSurfaceStats(s);
-        const haul = bucketHaulSummary(model.elements[s.id] ?? {});
-        if (!haul) damaged.push(`${s.name}: the bites saved on this surface can't be read, so its haul isn't totalled.`);
+        const bucket = readBucketHaul(model.elements[s.id] ?? {});
+        if (!bucket) damaged.push(`${s.name}: the bites saved on this surface can't be read, so its haul isn't totalled.`);
         return {
           id: s.id,
           name: s.name,
@@ -196,7 +203,7 @@ export const CIVIL_GRADING_SURFACES_READ: PackReadDef = {
           plan_area_ft2: stats ? round(stats.planAreaM2 * 10.763910416709722, 1) : 0,
           min_elevation_ft: stats ? round(stats.minElevationMm / 304.8, 2) : null,
           max_elevation_ft: stats ? round(stats.maxElevationMm / 304.8, 2) : null,
-          ...(haul?.length ? { haul } : {}),
+          ...(bucket?.haul.length ? bucket : {}),
         };
       }),
       problems: [...problems, ...damaged],
@@ -574,6 +581,7 @@ export const CIVIL_PACK_READS: readonly PackReadDef[] = [
   CIVIL_TERRAIN_WALL_FINDINGS_READ,
   CIVIL_STORM_NETWORK_READ,
   CIVIL_GRADING_SURFACES_READ,
+  CIVIL_REPLAY_BUCKET_CUTS_READ,
   CIVIL_SITE_DIAGNOSTICS_READ,
   CIVIL_SITE_CONSTRAINTS_READ,
   CIVIL_SITE_EVIDENCE_PINS_READ,

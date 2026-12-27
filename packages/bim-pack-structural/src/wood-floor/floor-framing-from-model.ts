@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { beamTopZ, derivedId, elementsOfKind, levelOf, memberSectionOutline, sectionOutlineBox, slabIsSloped, slabTop, lengthText, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, beamTopZ, derivedId, elementsOfKind, hostVoidsOf, levelOf, memberSectionOutline, planHostHoles, sectionOutlineBox, slabIsSloped, slabTop, lengthText, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
-import { frameFloor, type FloorFramingInput, type FloorGirderInput, type FloorMember, type FloorOpeningInput, type FloorSupportInput } from "./floor-framing-members";
+import { frameFloor, memberCorners, type FloorFramingInput, type FloorGirderInput, type FloorMember, type FloorOpeningInput, type FloorSupportInput } from "./floor-framing-members";
 import { isFloorFraming, missingFloorSettings, readFloorSettings, sawnStock, type ReadFloorSettings } from "./floor-framing-settings";
 
 /**
  * A floor framing set read against its model: the floor (a slab) and its
- * holes, the walls and beams it is said to bear on, and the members
+ * holes (drawn, or cut by what it hosts), the walls and beams it is said to bear on, and the members
  * `frameFloor` works out from them, each with a stable id and its corners in
  * plan. Every reader (3D, plan, schedule, cut list, checks, save, design)
  * goes through `floorFramingOf`, so they all see the same members.
@@ -34,7 +34,7 @@ export interface FloorFramingRead {
   readonly stale: boolean;
   /** The floor, the listed supports and the other sets on the floor: a change to one can change the members. */
   readonly dependsOn: readonly string[];
-  /** The hole numbers framed as openings, in the slab's order. */
+  /** The hole numbers framed as openings: the slab's drawn holes in order, then the voids of what it hosts. */
   readonly openings: readonly { readonly id: string; readonly headerPlies: number; readonly trimmerPlies: number }[];
   /** World mm of the top of the joists (the floor's underside). */
   readonly joistTopMm: number | null;
@@ -161,17 +161,21 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   const twins = setsOf(elements).get(slab.id) ?? [];
   const first = twins[0];
   if (first && first.id !== el.id) return fail("duplicate-set", `Floor ${slab.id} is already framed by ${first.id}. This set (${el.id}) frames nothing: delete it, or move its settings onto ${first.id}.`, [slab.id, first.id], first.id);
-  if (slabIsSloped(slab)) return fail("unsupported-floor", `Floor ${slab.id} slopes: a sloped wood floor is not framed here. Frame it by hand.`);
+  if (slabIsSloped(slab)) return fail("unsupported-floor", `Floor ${slab.id} slopes: its joists would not be level, and every bearing here is read as level. Frame it by hand.`);
   if (slab.edgeThickenings?.length) return fail("unsupported-floor", `Floor ${slab.id} has thickened edges, which a wood floor does not: not framed.`);
-  const holes = slab.placement?.kind === "area" ? (slab.placement.holes ?? []) : [];
+  // Every hole in the floor: drawn, or cut by something it hosts (a stair opening, a shaft), as the kernel resolves them.
+  const holes = planHostHoles(elements, slab);
+  const hosted = hostVoidsOf(elements, slab.id).map((v) => v.elementId);
   const findings: FramingFinding[] = settings.problems.map((p) => ({ code: "bad-setting", severity: "error" as const, message: `A stored floor framing setting can't be read: ${p}.`, incomplete: true }));
+  const ringsProblem = hosted.length > 0 ? areaRingsProblem(slab.outline, holes) : null;
+  if (ringsProblem) findings.push({ code: "openings-overlap", severity: "error", message: `Floor ${slab.id}'s openings can't be framed as drawn (its holes and the voids of ${hosted.join(", ")}): ${ringsProblem}.`, incomplete: true });
   const missing = missingFloorSettings(s, holes.length > 0);
   if (missing.length) findings.push({ code: "missing-settings", severity: "error", message: `State ${missing.join("; ")}. Nothing is assumed.`, incomplete: true });
   const joist = s.joist;
   const rim = s.rim;
   if (!joist || !rim || s.spacingMm === null || s.directionDeg === null || findings.length) {
     const signature = digest(JSON.stringify([slab.outline, holes, settings.problems, missing]));
-    return { ...base, members: [], findings, complete: false, duplicateOf: null, stale: settings.saved !== null && settings.saved.signature !== signature, dependsOn: [slab.id, ...s.supports], signature };
+    return { ...base, members: [], findings, complete: false, duplicateOf: null, stale: settings.saved !== null && settings.saved.signature !== signature, dependsOn: [slab.id, ...hosted, ...s.supports], signature };
   }
   const rad = (s.directionDeg * Math.PI) / 180;
   const frame: Frame = { d: { x: Math.cos(rad), y: Math.sin(rad) }, n: { x: -Math.sin(rad), y: Math.cos(rad) } };
@@ -213,7 +217,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
       const q = pts[(k + 1) % 4];
       return !!q && (Math.abs(p.x - q.x) < 0.5 || Math.abs(p.y - q.y) < 0.5);
     });
-    if (!square) { findings.push({ code: "invalid-opening", severity: "error", openingId: id, message: `Floor opening ${id} is not framed: it is not a rectangle square to the joists. Frame it by hand, or redraw the hole.`, incomplete: true }); return; }
+    if (!square) findings.push({ code: "opening-squared", severity: "info", openingId: id, message: `Floor opening ${id} is not a rectangle square to the joists: its headers and trimmers frame the smallest one around it, ${lengthText(box.u1 - box.u0, units)} along the joists by ${lengthText(box.v1 - box.v0, units)} across. Framing to the hole's own edges is by hand.` });
     const headerPlies = ov.headerPlies ?? s.headerPlies ?? 2;
     const trimmerPlies = ov.trimmerPlies ?? s.trimmerPlies ?? 2;
     openings.push({ id, ...box, headerPlies, trimmerPlies });
@@ -222,14 +226,14 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   for (const id of Object.keys(s.openings)) if (!/^hole(\d+)$/.test(id) || Number(id.slice(4)) > holes.length) findings.push({ code: "orphan-override", severity: "warning", openingId: id, message: `The override for ${id} names a hole floor ${slab.id} no longer has.` });
   const input: FloorFramingInput = {
     unitSystem: units, outline, joist, rim, spacingMm: s.spacingMm, layoutFrom: s.layoutFrom, supports, girders, openings,
-    blockingAtSupports: s.blockingAtSupports, blockingRows: s.blockingRows, bridgingRows: s.bridgingRows, overrides: s.joists,
+    blockingAtSupports: s.blockingAtSupports, blockingRows: s.blockingRows, bridgingRows: s.bridgingRows, overrides: s.joists, ...(s.cantilevers ? { cantilevers: s.cantilevers } : {}),
   };
   const result = frameFloor(input);
   const zOff = joistTop - levelMm(elements, el);
   const members: PlacedFloorMember[] = result.members.map((m) => ({
     ...m,
     id: floorMemberId(el.id, m.key),
-    outline: [toWorld(frame, m.u0, m.v0), toWorld(frame, m.u1, m.v0), toWorld(frame, m.u1, m.v1), toWorld(frame, m.u0, m.v1)],
+    outline: memberCorners(m).map((p) => toWorld(frame, p.x, p.y)),
     zBottom: zOff + m.z0,
     zTop: zOff + m.z1,
   }));
@@ -239,6 +243,6 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   if (settings.savedDamaged) all.push({ code: "saved-damaged", severity: "warning", message: "The floor framing's saved-as-parts record can't be read. Save the framing again to replace its parts." });
   else if (stale) all.push({ code: "saved-stale", severity: "warning", message: "The floor framing was saved as parts, and the floor, its openings, its supports or the settings have changed since. Save the framing again to replace the parts." });
   if (twins.length > 1) all.push({ code: "framed-twice", severity: "warning", message: `Floor ${slab.id} also has floor framing set(s) ${twins.slice(1).map((t) => t.id).join(", ")}, which frame nothing. Delete them.` });
-  const dependsOn = [...new Set([slab.id, ...s.supports, ...twins.map((t) => t.id)])].filter((id) => id !== el.id && !!elements[id]);
+  const dependsOn = [...new Set([slab.id, ...hosted, ...s.supports, ...twins.map((t) => t.id)])].filter((id) => id !== el.id && !!elements[id]);
   return { ...base, openings: framedOpenings, joistTopMm: joistTop, members, findings: all, complete: isComplete(all), duplicateOf: null, stale, dependsOn, signature };
 }

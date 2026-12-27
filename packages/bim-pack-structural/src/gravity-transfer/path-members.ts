@@ -22,7 +22,10 @@ import { gravityTransferOf, type GravityTransferRead } from "./transfer-from-mod
  *   king:<wall>/<opening>/<end>   the kings at one jamb
  *   stud:<wall>                   the wall's most loaded common stud
  *   post:<id>                     a post of the floor or roof framing
- *   beam:<id>                     a joist, header, girder or ridge beam
+ *   beam:<id>                     a joist, header, girder, rafter, hip, valley, purlin or ridge beam
+ *
+ * A sloped member is given along its own axis: each plan distance over cos θ, a line load w per plan foot as w cos² θ
+ * and a point load as P cos θ, square to the member. Its moments are then those of the plan span under the plumb load.
  */
 
 const LBF = 4.4482216152605;
@@ -129,14 +132,16 @@ export function studLoads(wall: Pick<WallResult, "packs" | "pointLoads">, spacin
   return [...windows.values()].sort((a, b) => down(b) - down(a));
 }
 
-function sectionOf(elements: Elements, n: SpanNode, units?: UnitSystem): { readonly plies: number; readonly thicknessMm: number; readonly depthMm: number } | Refused {
+function sectionOf(elements: Elements, n: SpanNode, units?: UnitSystem): { readonly plies: number; readonly thicknessMm: number; readonly depthMm: number; readonly slope?: number } | Refused {
   const set = elements[n.setId];
   const key = n.keys?.[0] ?? "";
   if (set && isRoofFraming(set)) {
     const m = roofFramingOf(elements, set, units)?.members.find((x) => x.key === key);
     if (!m) return { refused: `${n.label} is not in roof framing ${n.setId} now.` };
-    if (Math.abs(m.slope) > 1e-3) return { refused: `${n.label} slopes: design it with structural.designRoofMember, which works along the slope.` };
-    return { plies: n.keys?.length ?? 1, thicknessMm: m.widthMm, depthMm: m.depthMm };
+    if (m.role === "valley_plate") return { refused: `${n.label} lies flat on the rafters it crosses: it spreads load to them and is not designed as a beam.` };
+    // A hip or valley is one member in the framing, whatever its plies.
+    const built = m.assembly && !m.ply ? Number(/^(\d+)-/.exec(m.assembly)?.[1] ?? 1) : 1;
+    return { plies: (n.keys?.length ?? 1) * built, thicknessMm: m.widthMm / built, depthMm: m.depthMm, slope: Math.abs(m.slope) };
   }
   if (set && isFloorFraming(set)) {
     const m = floorFramingOf(elements, set)?.members.find((x) => x.key === key);
@@ -150,7 +155,7 @@ function beam(elements: Elements, read: GravityTransferRead, id: string, units?:
   const n = read.nodes.find((x): x is SpanNode => x.kind === "span" && x.id === id);
   const res = read.result.spans.find((s) => s.id === id);
   if (!n || !res) return { refused: `${id} is not a member on this path.` };
-  if (n.allToA) return { refused: `${n.label} leans on a ridge board: it is not a beam on two supports.` };
+  if (n.allToA) return { refused: `${n.label} leans on a ridge board: it is not a beam on two supports. structural.designRafterTies gives the tie force of its pair.` };
   if (res.supports.some((t) => t.kind === "missing")) return { refused: `${n.label} has an end on nothing, so it is not designed.` };
   const size = sectionOf(elements, n, units);
   if ("refused" in size) return size;
@@ -160,9 +165,13 @@ function beam(elements: Elements, read: GravityTransferRead, id: string, units?:
   // The member's own ends, from its framing: the load can run past them onto a rim or a tail, and is kept at the end.
   // Inside the bearing itself there is no overhang: that load goes straight into the support.
   const reach = (past: number) => (past > BEARING_REACH_MM ? past : 0);
-  const start = -reach(-Math.min(0, ...pieces.map((p) => p.from)));
-  const end = res.spanMm + reach(Math.max(res.spanMm, ...pieces.map((p) => p.to)) - res.spanMm);
-  const ft = (mm: number) => r3((mm - start) / FT);
+  // A cantilever's own length is the framing's: a wall can stand past the last of its area load.
+  const [before, past] = n.overhang ?? [0, 0];
+  const start = -reach(Math.max(before, -Math.min(0, ...pieces.map((p) => p.from))));
+  const end = res.spanMm + reach(Math.max(past, Math.max(res.spanMm, ...pieces.map((p) => p.to)) - res.spanMm));
+  // 1 / cos θ.
+  const k = Math.sqrt(1 + (size.slope ?? 0) ** 2);
+  const ft = (mm: number) => r3(((mm - start) * k) / FT);
   const loads: BeamPathGeometry["geometry"]["loads"][number][] = [];
   const onBearing = [{ station: start, load: NO_FORCE }, { station: end, load: NO_FORCE }];
   for (const p of pieces) {
@@ -170,15 +179,18 @@ function beam(elements: Elements, read: GravityTransferRead, id: string, units?:
     if (length < 1e-6) continue;
     const [from, to] = [Math.max(p.from, start), Math.min(p.to, end)];
     onBearing.forEach((b, i) => { b.load = addForces(b.load, scaleForces(p.load, Math.max(0, Math.min(length, i === 0 ? start - p.from : p.to - end)) / length)); });
-    if (to - from > 1) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "line", case: PATH_CASE[c], from_ft: ft(from), to_ft: ft(to), plf: r3(p.load[c] / LBF / (length / FT)) });
+    if (to - from > 1) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "line", case: PATH_CASE[c], from_ft: ft(from), to_ft: ft(to), plf: r3(p.load[c] / LBF / (length / FT) / (k * k)) });
   }
-  for (const b of onBearing) for (const c of TRANSFER_CASES) if (Math.abs(b.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: ft(b.station), lb: r1(b.load[c] / LBF) });
-  for (const p of res.pointLoads) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: ft(Math.max(start, Math.min(end, p.station))), lb: r1(p.load[c] / LBF) });
+  for (const b of onBearing) for (const c of TRANSFER_CASES) if (Math.abs(b.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: ft(b.station), lb: r1(b.load[c] / LBF / k) });
+  for (const p of res.pointLoads) for (const c of TRANSFER_CASES) if (Math.abs(p.load[c]) > 0.5) loads.push({ kind: "point", case: PATH_CASE[c], at_ft: ft(Math.max(start, Math.min(end, p.station))), lb: r1(p.load[c] / LBF / k) });
   if (loads.length === 0) return { refused: `The path puts no load on ${n.label}.` };
   return {
     kind: "beam",
     geometry: { mark: n.label.slice(0, 80), length_ft: ft(end), plies: size.plies, thickness_in: r3(size.thicknessMm / IN), depth_in: r3(size.depthMm / IN), supports: stations.map((s, i) => ({ at_ft: ft(s), name: (names[i] ?? "support").slice(0, 80) })), loads },
-    notes: start < -1 || end > res.spanMm + 1 ? ["Loads past the end bearings are taken as an overhang of this member: check that the framing really runs that far."] : [],
+    notes: [
+      ...(n.overhang ? ["Cantilevered: the load past the last bearing acts on the overhang, which the framing draws."] : start < -1 || end > res.spanMm + 1 ? ["Loads past the end bearings are taken as an overhang of this member: check that the framing really runs that far."] : []),
+      ...(k > 1.0001 ? [`Lengths and loads are along the slope and square to the member. State bearing_length_in as each level seat times ${r3(1 / k)}, which gives the plumb reaction over the seat. The force along the slope is not checked.`] : []),
+    ],
   };
 }
 

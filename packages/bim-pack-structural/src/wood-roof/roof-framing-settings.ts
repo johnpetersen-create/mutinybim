@@ -2,8 +2,9 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { lumberOf } from "../wood-framing/wall-framing-members";
 import { memberStock, sawnStock } from "../wood-floor/floor-framing-settings";
-import type { RoofRafterOverride, RoofStock } from "./roof-framing-members";
+import type { RoofRafterOverride, RoofStock, RoofTieInput } from "./roof-framing-members";
 
 /**
  * Where a roof's framing settings are stored, and how they are read back.
@@ -12,7 +13,8 @@ import type { RoofRafterOverride, RoofStock } from "./roof-framing-members";
  * and class `struct.roof_framing`, naming its roof. It stores only what the
  * engineer chose: rafters or trusses, the rafter stock and spacing, the walls
  * they bear on, the ridge (a board or a beam on posts), the hip stock, plies
- * at openings, blocking and overrides. The rafters, jacks, hips, ridge and
+ * at openings, blocking and overrides, the other roofs framed with it and how
+ * their valleys are framed, ties and purlins. The rafters, jacks, hips, ridge and
  * opening framing are worked out from the roof every time they are read, and
  * a shed roof's holes are its openings, so an edit to the roof reframes it.
  * The roof is never touched.
@@ -42,6 +44,12 @@ export const ROOF_KEYS = {
   blockingAtSupports: "struct.roof_blocking_at_supports",
   rafters: "struct.roof_rafter_overrides",
   trusses: "struct.roof_trusses",
+  joined: "struct.roof_joined",
+  valley: "struct.roof_valley",
+  valleySize: "struct.roof_valley_size",
+  rafterTies: "struct.roof_rafter_ties",
+  collarTies: "struct.roof_collar_ties",
+  purlins: "struct.roof_purlins",
   saved: "struct.roof_framing_saved",
 } as const;
 export const ROOF_TEXT_MAX = 400;
@@ -68,7 +76,7 @@ export function roofFramingParameters(): PackParameterSet["parameters"] {
     text(ROOF_KEYS.supports, "Supports", "The walls the rafters (and a ridge beam) bear on, as a JSON list of element ids. Never inferred: a rafter over nothing listed is a missing support.", "Supports"),
     choice(ROOF_KEYS.ridge, "Ridge", ["board", "beam"], "A ridge board (the rafters lean on each other; needs ties) or a structural ridge beam carried by walls and posts.", "Ridge"),
     text(ROOF_KEYS.ridgeSize, "Ridge size", "The ridge board or beam size (2x10, or built up: 3-2x12).", "RidgeSize", 20),
-    text(ROOF_KEYS.ridgePosts, "Ridge posts", "Posts under a ridge beam, JSON: posts_mm (post centres along the ridge from its start), post_size (4x4, 6x6), post_base_z_mm (world z of their base).", "RidgePosts"),
+    text(ROOF_KEYS.ridgePosts, "Ridge posts", "Posts under a ridge beam, JSON: posts_mm (post centres along the ridge from its start), by_ridge (post centres for one ridge by its key, RB2), post_size (4x4, 6x6), post_base_z_mm (world z of their base).", "RidgePosts"),
     text(ROOF_KEYS.hipSize, "Hip size", "The hip rafter size (2x10, or built up: 2-2x10).", "HipSize", 20),
     count(ROOF_KEYS.headerPlies, "Header plies", "Plies of rafter stock in each header across a roof opening, as the engineer states it.", "HeaderPlies"),
     count(ROOF_KEYS.trimmerPlies, "Trimmer plies", "Plies of rafter stock in each trimmer beside a roof opening, as the engineer states it.", "TrimmerPlies"),
@@ -76,6 +84,12 @@ export function roofFramingParameters(): PackParameterSet["parameters"] {
     choice(ROOF_KEYS.blockingAtSupports, "Blocking at supports", ["yes", "no"], "Solid blocking between rafters over each wall they bear on, where the engineer specifies it. Unset: no.", "BlockingAtSupports"),
     text(ROOF_KEYS.rafters, "Rafter overrides", "Per-rafter changes, JSON keyed by layout number (R5 is 5): double, skip.", "RafterOverrides"),
     text(ROOF_KEYS.trusses, "Trusses", "Roof system trusses: the placed truss parts, as a JSON list of element ids. Checked for fit only; the truss supplier designs them.", "Trusses"),
+    text(ROOF_KEYS.joined, "Joined roofs", "Other roofs framed with this one where they meet in valleys (a cross gable, a dormer), as a JSON list of element ids. This roof is the main one.", "JoinedRoofs"),
+    choice(ROOF_KEYS.valley, "Valleys", ["rafters", "overbuilt"], "How joined roofs meet: valley rafters that carry the jacks of both, or the joined roof built over the main one on plates laid along the valleys.", "Valleys"),
+    text(ROOF_KEYS.valleySize, "Valley size", "The valley rafter size (2x10, or built up: 2-2x10), or the size of the plate laid flat along an overbuilt valley (2x8).", "ValleySize", 20),
+    text(ROOF_KEYS.rafterTies, "Rafter ties", "Ties across each rafter pair near the plates, JSON: size (2x6), above_plate_mm (underside above the wall plate), every (1 is every pair).", "RafterTies"),
+    text(ROOF_KEYS.collarTies, "Collar ties", "Ties across each rafter pair near the ridge, JSON: size (2x4), below_ridge_mm (top below the rafters' peak), every. They hold the ridge together under uplift and are no rafter tie.", "CollarTies"),
+    text(ROOF_KEYS.purlins, "Purlins", "Level members under one plane's rafters, JSON list: facet, up_mm (plan distance up the slope from the plane's low edge), size, posts_mm, post_size, post_base_z_mm.", "Purlins"),
     text(ROOF_KEYS.saved, "Saved as parts", "Written when the framing is saved as parts: a digest of what it was worked out from and how many parts were saved.", "SavedAsParts"),
   ];
 }
@@ -88,7 +102,7 @@ export function roofPartParameters(partClassId: string): PackParameterSet["param
   ];
 }
 
-export interface RoofRidgePosts { readonly postsMm: readonly number[]; readonly postSize: string | null; readonly postBaseZMm: number | null }
+export interface RoofRidgePosts { readonly postsMm: readonly number[]; /** Where there is more than one ridge: post centres by ridge key (RB2). */ readonly byRidge?: Readonly<Record<string, readonly number[]>>; readonly postSize: string | null; readonly postBaseZMm: number | null }
 export interface RoofOpeningOverride { readonly headerPlies?: number; readonly trimmerPlies?: number }
 
 export interface RoofFramingSettings {
@@ -107,7 +121,15 @@ export interface RoofFramingSettings {
   readonly blockingAtSupports: boolean;
   readonly rafters: Readonly<Record<string, RoofRafterOverride>>;
   readonly trusses: readonly string[];
+  readonly joined: readonly string[];
+  readonly valley: "rafters" | "overbuilt" | null;
+  readonly valleyStock: RoofStock | null;
+  readonly rafterTies: RoofTieInput | null;
+  readonly collarTies: RoofTieInput | null;
+  readonly purlins: readonly RoofPurlinSetting[];
 }
+
+export interface RoofPurlinSetting { readonly facetId: string; readonly upMm: number; readonly size: string; readonly posts: RoofRidgePosts }
 
 export interface SavedRoofFraming { readonly signature: string; readonly count: number }
 
@@ -131,11 +153,17 @@ export function isRoofFraming(el: BimElement | undefined): boolean {
 const finite = z.number().finite();
 const IDS = z.array(z.string().min(1).max(80)).max(16);
 const TRUSSES = z.array(z.string().min(1).max(80)).max(60);
-const POSTS = z.strictObject({ posts_mm: z.array(finite.nonnegative()).max(12), post_size: z.string().min(1).max(20).optional(), post_base_z_mm: finite.optional() });
+const POST_CENTRES = z.array(finite.nonnegative()).max(12);
+const POSTS = z.strictObject({ posts_mm: POST_CENTRES, by_ridge: z.record(z.string().regex(/^RB[1-9]$/, "keys are ridge keys: RB1, RB2, …"), POST_CENTRES).optional(), post_size: z.string().min(1).max(20).optional(), post_base_z_mm: finite.optional() });
 const OPENING = z.strictObject({ header_plies: z.number().int().min(1).max(4).optional(), trimmer_plies: z.number().int().min(1).max(4).optional() });
 const OPENINGS = z.record(z.string().regex(/^hole[1-9][0-9]*$/, "keys are hole1, hole2, …"), OPENING);
 const RAFTER = z.strictObject({ double: z.boolean().optional(), skip: z.boolean().optional() });
 const RAFTERS = z.record(z.string().regex(/^[1-9][0-9]*$/, "keys are rafter layout numbers"), RAFTER);
+const JOINED = z.array(z.string().min(1).max(80)).max(6);
+const EVERY = z.number().int().min(1).max(12);
+const RAFTER_TIES = z.strictObject({ size: z.string().min(1).max(20), above_plate_mm: finite.nonnegative().max(6000), every: EVERY });
+const COLLAR_TIES = z.strictObject({ size: z.string().min(1).max(20), below_ridge_mm: finite.nonnegative().max(6000), every: EVERY });
+const PURLINS = z.array(POSTS.omit({ by_ridge: true }).extend({ facet: z.string().min(1).max(20), up_mm: finite.positive(), size: z.string().min(1).max(20) })).max(4);
 const SAVED = z.looseObject({ signature: z.string(), count: z.number().int().nonnegative() });
 
 function readJson<T>(raw: unknown, schema: z.ZodType<T>, field: string, problems: string[]): T | null {
@@ -193,6 +221,16 @@ export function readRoofSettings(el: BimElement): ReadRoofSettings {
   for (const [id, o] of Object.entries(readJson(v[ROOF_KEYS.openings], OPENINGS, "the opening overrides", problems) ?? {})) {
     openings[id] = { ...(o.header_plies !== undefined ? { headerPlies: o.header_plies } : {}), ...(o.trimmer_plies !== undefined ? { trimmerPlies: o.trimmer_plies } : {}) };
   }
+  const tie = (raw: { size: string; every: number } | null, atMm: number | undefined, what: string): RoofTieInput | null => {
+    if (!raw || atMm === undefined) return null;
+    const l = lumberOf(raw.size);
+    if (!l) { problems.push(`the ${what} size "${raw.size}" is not a sawn size this framing reads (2x4 to 2x12)`); return null; }
+    return { stock: { label: l.label, widthMm: l.thicknessMm, depthMm: l.depthMm, plies: 1, kind: "sawn" }, atMm, every: raw.every };
+  };
+  const rafterTies = readJson(v[ROOF_KEYS.rafterTies], RAFTER_TIES, "the rafter ties", problems);
+  const collarTies = readJson(v[ROOF_KEYS.collarTies], COLLAR_TIES, "the collar ties", problems);
+  const purlins = readJson(v[ROOF_KEYS.purlins], PURLINS, "the purlins", problems) ?? [];
+  for (const p of purlins) if (!sawnStock(p.size)) problems.push(`the purlin size "${p.size}" is not a sawn or built-up size this framing reads (2x8, 2-2x8)`);
   const posts = readJson(v[ROOF_KEYS.ridgePosts], POSTS, "the ridge posts", problems);
   const blocking = oneOf(ROOF_KEYS.blockingAtSupports, "blocking at supports", ["yes", "no"] as const);
   const savedRaw = str(v[ROOF_KEYS.saved]);
@@ -209,7 +247,7 @@ export function readRoofSettings(el: BimElement): ReadRoofSettings {
       supports: readJson(v[ROOF_KEYS.supports], IDS, "the supports", problems) ?? [],
       ridge: oneOf(ROOF_KEYS.ridge, "the ridge", ["board", "beam"] as const),
       ridgeStock: built(ROOF_KEYS.ridgeSize, "ridge size"),
-      ridgePosts: { postsMm: posts?.posts_mm ?? [], postSize: posts?.post_size ?? null, postBaseZMm: posts?.post_base_z_mm ?? null },
+      ridgePosts: { postsMm: posts?.posts_mm ?? [], ...(posts?.by_ridge ? { byRidge: posts.by_ridge } : {}), postSize: posts?.post_size ?? null, postBaseZMm: posts?.post_base_z_mm ?? null },
       hip: built(ROOF_KEYS.hipSize, "hip size"),
       headerPlies: plies(ROOF_KEYS.headerPlies, "header plies"),
       trimmerPlies: plies(ROOF_KEYS.trimmerPlies, "trimmer plies"),
@@ -217,6 +255,12 @@ export function readRoofSettings(el: BimElement): ReadRoofSettings {
       blockingAtSupports: blocking === "yes",
       rafters: readJson(v[ROOF_KEYS.rafters], RAFTERS, "the rafter overrides", problems) ?? {},
       trusses: readJson(v[ROOF_KEYS.trusses], TRUSSES, "the trusses", problems) ?? [],
+      joined: readJson(v[ROOF_KEYS.joined], JOINED, "the joined roofs", problems) ?? [],
+      valley: oneOf(ROOF_KEYS.valley, "the valleys", ["rafters", "overbuilt"] as const),
+      valleyStock: built(ROOF_KEYS.valleySize, "valley size"),
+      rafterTies: tie(rafterTies, rafterTies?.above_plate_mm, "rafter tie"),
+      collarTies: tie(collarTies, collarTies?.below_ridge_mm, "collar tie"),
+      purlins: purlins.map((p) => ({ facetId: p.facet, upMm: p.up_mm, size: p.size, posts: { postsMm: p.posts_mm, postSize: p.post_size ?? null, postBaseZMm: p.post_base_z_mm ?? null } })),
     },
     problems,
     saved,
@@ -225,7 +269,7 @@ export function readRoofSettings(el: BimElement): ReadRoofSettings {
 }
 
 /** The required settings not stated, in words (empty when framing can run). */
-export function missingRoofSettings(s: RoofFramingSettings, needs: { readonly openings: boolean; readonly ridge: boolean; readonly hips: boolean }): string[] {
+export function missingRoofSettings(s: RoofFramingSettings, needs: { readonly openings: boolean; readonly ridge: boolean; readonly hips: boolean; readonly valleys?: boolean }): string[] {
   const out: string[] = [];
   if (s.system === "trusses") {
     if (s.trusses.length === 0) out.push("the placed trusses (struct.roof_trusses)");
@@ -238,6 +282,8 @@ export function missingRoofSettings(s: RoofFramingSettings, needs: { readonly op
   if (needs.ridge && !s.ridge) out.push("the ridge: a board or a beam (struct.roof_ridge)");
   if (needs.ridge && !s.ridgeStock) out.push("the ridge size (struct.roof_ridge_size)");
   if (needs.hips && !s.hip) out.push("the hip rafter size (struct.roof_hip_size)");
+  if (needs.valleys && !s.valley) out.push("how the valleys are framed: rafters or overbuilt (struct.roof_valley)");
+  if (needs.valleys && !s.valleyStock) out.push("the valley rafter or plate size (struct.roof_valley_size)");
   if (needs.openings && s.headerPlies === null) out.push("header plies at the roof's openings (struct.roof_header_plies)");
   if (needs.openings && s.trimmerPlies === null) out.push("trimmer plies at the roof's openings (struct.roof_trimmer_plies)");
   return out;
@@ -263,11 +309,18 @@ export function roofSettingValues(input: {
   readonly blockingAtSupports?: boolean;
   readonly rafters?: Readonly<Record<string, RoofRafterOverride>>;
   readonly trusses?: readonly string[];
+  readonly joined?: readonly string[];
+  readonly valley?: "rafters" | "overbuilt" | null;
+  readonly valleySize?: string | null;
+  readonly rafterTies?: { readonly size: string; readonly abovePlateMm: number; readonly every?: number } | null;
+  readonly collarTies?: { readonly size: string; readonly belowRidgeMm: number; readonly every?: number } | null;
+  readonly purlins?: readonly RoofPurlinSetting[];
 }): { readonly values: Record<string, string | number | null> } | { readonly refused: string } {
   const sorted = <T>(o: Readonly<Record<string, T>>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const r = (n: number) => Math.round(n * 10) / 10;
   const openings = Object.fromEntries(Object.entries(sorted(input.openings ?? {})).map(([k, o]) => [k, { ...(o.headerPlies !== undefined ? { header_plies: o.headerPlies } : {}), ...(o.trimmerPlies !== undefined ? { trimmer_plies: o.trimmerPlies } : {}) }]));
   const p = input.ridgePosts;
+  const postsJson = (x: RoofRidgePosts) => ({ posts_mm: x.postsMm.map(r), ...(x.byRidge && Object.keys(x.byRidge).length ? { by_ridge: Object.fromEntries(Object.entries(x.byRidge).map(([k, v]) => [k, v.map(r)])) } : {}), ...(x.postSize ? { post_size: x.postSize } : {}), ...(x.postBaseZMm !== null ? { post_base_z_mm: r(x.postBaseZMm) } : {}) });
   const values: Record<string, string | number | null> = {
     [ROOF_KEYS.roof]: input.roofId,
     [ROOF_KEYS.system]: input.system ?? null,
@@ -277,7 +330,7 @@ export function roofSettingValues(input: {
     [ROOF_KEYS.supports]: JSON.stringify(input.supports),
     [ROOF_KEYS.ridge]: input.ridge ?? null,
     [ROOF_KEYS.ridgeSize]: input.ridgeSize ?? null,
-    [ROOF_KEYS.ridgePosts]: p && (p.postsMm.length || p.postSize || p.postBaseZMm !== null) ? JSON.stringify({ posts_mm: p.postsMm.map(r), ...(p.postSize ? { post_size: p.postSize } : {}), ...(p.postBaseZMm !== null ? { post_base_z_mm: r(p.postBaseZMm) } : {}) }) : null,
+    [ROOF_KEYS.ridgePosts]: p && (p.postsMm.length || Object.keys(p.byRidge ?? {}).length || p.postSize || p.postBaseZMm !== null) ? JSON.stringify(postsJson(p)) : null,
     [ROOF_KEYS.hipSize]: input.hipSize ?? null,
     [ROOF_KEYS.headerPlies]: input.headerPlies ?? null,
     [ROOF_KEYS.trimmerPlies]: input.trimmerPlies ?? null,
@@ -285,6 +338,12 @@ export function roofSettingValues(input: {
     [ROOF_KEYS.blockingAtSupports]: input.blockingAtSupports === undefined ? null : input.blockingAtSupports ? "yes" : "no",
     [ROOF_KEYS.rafters]: input.rafters && Object.keys(input.rafters).length ? JSON.stringify(sorted(input.rafters)) : null,
     [ROOF_KEYS.trusses]: input.trusses?.length ? JSON.stringify(input.trusses) : null,
+    [ROOF_KEYS.joined]: input.joined?.length ? JSON.stringify(input.joined) : null,
+    [ROOF_KEYS.valley]: input.valley ?? null,
+    [ROOF_KEYS.valleySize]: input.valleySize ?? null,
+    [ROOF_KEYS.rafterTies]: input.rafterTies ? JSON.stringify({ size: input.rafterTies.size, above_plate_mm: r(input.rafterTies.abovePlateMm), every: input.rafterTies.every ?? 1 }) : null,
+    [ROOF_KEYS.collarTies]: input.collarTies ? JSON.stringify({ size: input.collarTies.size, below_ridge_mm: r(input.collarTies.belowRidgeMm), every: input.collarTies.every ?? 1 }) : null,
+    [ROOF_KEYS.purlins]: input.purlins?.length ? JSON.stringify(input.purlins.map((x) => ({ facet: x.facetId, up_mm: r(x.upMm), size: x.size, ...postsJson(x.posts) }))) : null,
   };
   for (const [k, val] of Object.entries(values)) if (typeof val === "string" && val.length > ROOF_TEXT_MAX) return { refused: `${k} is ${val.length} characters, over the ${ROOF_TEXT_MAX}-character limit` };
   return { values };

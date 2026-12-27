@@ -18,7 +18,8 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * states: joist stock, spacing and direction, the walls and beams the joists bear on, girders and their
  * posts, header and trimmer plies, blocking rows, and overrides. Joists, rims, bands, headers,
  * trimmers, tail joists, girders and posts are worked out from the floor on every read, and the
- * floor's holes are its openings. Nothing is sized here. designFloorMember checks one member with
+ * floor's holes (drawn, or cut by what it hosts) are its openings. An edge at an angle to the joists
+ * gets a rim along it and joists cut to it; joists cantilever only where their backspan is stated. Nothing is sized here. designFloorMember checks one member with
  * struct.wood_floor_member under the project's NDS Code of Record (2018 or 2024), from loads and design
  * values the engineer states.
  */
@@ -35,6 +36,13 @@ export interface FloorGirderSpec {
   readonly postSize?: string;
   /** How far below the top of the joists the posts stand (positive). */
   readonly postBaseBelowJoists?: Measure;
+}
+
+export interface FloorCantileverSpec {
+  /** The wall, beam or girder the joists run over to a free end. */
+  readonly over: string;
+  /** The least distance each joist runs back from it, uncut, to the support that carries its other end. */
+  readonly backspan: Measure;
 }
 
 export interface FrameFloorSpec {
@@ -61,6 +69,8 @@ export interface FrameFloorSpec {
   /** Distances along the joists from the floor's start edge. */
   readonly blockingRows?: readonly Measure[];
   readonly bridgingRows?: readonly Measure[];
+  /** Supports the joists cantilever over. Blocking is framed over each. Without one, an end over no support is refused. */
+  readonly cantilevers?: readonly FloorCantileverSpec[];
   /** Per-joist changes by layout number: { 5: { double: true } }. */
   readonly joists?: Readonly<Record<string, { readonly double?: boolean; readonly skip?: boolean }>>;
   readonly id?: string;
@@ -83,6 +93,10 @@ export interface FloorMemberInfo {
   readonly ends?: readonly [FloorMemberEnd, FloorMemberEnd];
   /** Between bearing centres. */
   readonly span?: Measure;
+  /** How far each end runs past the bearing centre of its last support, for a cantilevered joist. */
+  readonly overhang?: readonly [Measure, Measure];
+  /** Supports an uncut joist runs over between the two it bears on. */
+  readonly runsOver?: readonly string[];
 }
 
 export interface FloorFramingInfo {
@@ -121,9 +135,11 @@ export interface FloorMemberDesignInfo {
 
 const FRAME_OPTIONS = knownOptionKeys<FrameFloorSpec>({
   floor: true, joistSize: true, joistProduct: true, rimSize: true, spacing: true, direction: true, layoutFrom: true, supports: true, girders: true, headerPlies: true, trimmerPlies: true,
-  openings: true, blockingAtSupports: true, blockingRows: true, bridgingRows: true, joists: true, id: true,
+  openings: true, blockingAtSupports: true, blockingRows: true, bridgingRows: true, cantilevers: true, joists: true, id: true,
 });
 const GIRDER_OPTIONS = knownOptionKeys<FloorGirderSpec>({ id: true, through: true, size: true, posts: true, postSize: true, postBaseBelowJoists: true });
+
+const CANTILEVER_OPTIONS = knownOptionKeys<FloorCantileverSpec>({ over: true, backspan: true });
 
 const fail = (call: string, message: string): never => { throw new ScriptRunError(`${call}: ${message}`); };
 const len = (mm: number): Measure => measure("length", mm, "mm");
@@ -161,6 +177,7 @@ function info(call: string, elements: Readonly<Record<string, BimElement>>, el: 
       id: m.id, key: m.key, role: m.role, size: m.size, length: len(m.lengthMm),
       ...(m.assembly ? { assembly: m.assembly } : {}), ...(m.ply ? { ply: m.ply } : {}), ...(m.ends ? { ends: m.ends } : {}), ...(m.openingId ? { openingId: m.openingId } : {}), ...(m.girderId ? { girderId: m.girderId } : {}),
       ...(m.bearsOn ? { bearsOn: m.bearsOn } : {}), ...(m.spanMm !== undefined ? { span: len(m.spanMm) } : {}),
+      ...(m.overhangMm ? { overhang: [len(m.overhangMm[0]), len(m.overhangMm[1])] as const } : {}), ...(m.between ? { runsOver: m.between.map((b) => b.on) } : {}),
     })),
     schedule: floorSchedule(read.members).map((r) => ({ role: r.role, size: r.size, count: r.count, totalLength: len(r.totalLengthMm) })),
     cutList: floorCutList(read.members).map((r) => ({ size: r.size, role: r.role, length: len(r.lengthMm), count: r.count })),
@@ -172,7 +189,7 @@ function info(call: string, elements: Readonly<Record<string, BimElement>>, el: 
 export const floorFraming = {
   /**
    * Frame a floor, or change its framing: one framing set per floor. State the joist stock, spacing and direction,
-   * and the walls or beams it bears on; girders, plies at openings, blocking and overrides as the engineer specifies.
+   * and the walls or beams it bears on; girders, plies at openings, blocking, cantilevers and overrides as the engineer specifies.
    * Calling it again for a framed floor rewrites that set's settings in place (its id stays). Returns its id.
    */
   frameFloor(ctx: ScriptContext, spec: FrameFloorSpec): string {
@@ -198,6 +215,15 @@ export const floorFraming = {
         postBaseMm: g.postBaseBelowJoists === undefined ? null : -Math.abs(mm(call, `girder ${g.id} postBaseBelowJoists`, g.postBaseBelowJoists)),
       };
     });
+    const cantilevers: Record<string, number> = {};
+    for (const c of spec.cantilevers ?? []) {
+      assertKnownOptions(c, CANTILEVER_OPTIONS, `${call} cantilevers`);
+      if (!spec.supports.includes(c.over) && !girders.some((g) => g.id === c.over)) fail(call, `cantilevers: ${c.over} is not one of this floor's supports or girders.`);
+      if (cantilevers[c.over] !== undefined) fail(call, `cantilevers: ${c.over} is given twice.`);
+      const back = mm(call, `cantilevers ${c.over} backspan`, c.backspan);
+      if (!(back > 0)) fail(call, `cantilevers: the backspan behind ${c.over} must be over zero.`);
+      cantilevers[c.over] = back;
+    }
     const p = spec.joistProduct;
     const encoded = floorSettingValues({
       floorId: slab.id,
@@ -216,6 +242,7 @@ export const floorFraming = {
       blockingRows: (spec.blockingRows ?? []).map((m, i) => mm(call, `blockingRows[${i}]`, m)),
       bridgingRows: (spec.bridgingRows ?? []).map((m, i) => mm(call, `bridgingRows[${i}]`, m)),
       joists: spec.joists ?? {},
+      cantilevers,
     });
     if ("refused" in encoded) return fail(call, encoded.refused);
     const values = encoded.values;
@@ -277,7 +304,7 @@ export const floorFraming = {
    * with design_value_source, size_factor, repetitive_member, compression_edge and the deflection limits. A built-up
    * member is designed whole from any of its plies, so its loads are the whole member's. Where the framing gives an end no
    * bearing length (hung in a hanger, or a girder on a wall or beam), state bearing_length_in: the shorter of it and the
-   * framing's own seat governs. A member with an end on nothing is refused. The NDS edition is the project's confirmed
+   * framing's own seat governs. A member with an end on nothing, or a cantilevered one, is refused. The NDS edition is the project's confirmed
    * Code of Record (2018 or 2024). Changes nothing in the model.
    */
   designFloorMember(ctx: ScriptContext, spec: FloorMemberDesignSpec): FloorMemberDesignInfo {

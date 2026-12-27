@@ -429,7 +429,8 @@ export class HostedMerges {
 
   private async checkRefresh(r: Review, viewerId: string, owner: string, scope: Parameters<typeof targetMoved>[1]) {
     if (r.proposedBy !== viewerId && owner !== viewerId) throw new MergeRefusal(403, "Only the author or owner can refresh this pull request.");
-    if (r.pull?.state !== "open" || statusOf(r) !== "open") throw new MergeRefusal(409, "Choose an open pull request.");
+    // Some approved parts may have merged already. What is left can still be fixed and sent for review again.
+    if (r.pull?.state !== "open" || statusOf(r) === "merged") throw new MergeRefusal(409, "Choose an open pull request.");
     // Checks that never ran can be asked for again on the same revisions, as Recheck revisions does.
     if (!(r.pull.checks && proposalChecksNeverRan(r.pull.checks)) && !targetMoved(r, scope) && await this.currentHeads(r.preview, scope.targetId)) throw new MergeRefusal(409, "This pull request already has the latest revisions.", r.pull.id);
   }

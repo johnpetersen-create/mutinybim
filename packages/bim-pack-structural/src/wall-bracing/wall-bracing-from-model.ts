@@ -8,7 +8,7 @@ import { framingSetsByWall } from "../wall-material";
 import { openingsOf, wallFramingOf } from "../wood-framing/wall-framing-from-model";
 import { headerOf, type FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { alternatePanel, isAlternate, isContinuous, type AlternatePanel } from "./alternate-panels";
-import { crippleFactors, isSdcD, isTownhouseC, MAX_BETWEEN_PANELS_FT, MAX_FROM_END_FT, MAX_OFFSET_FT, MAX_WIND_MPH, MIN_TOTAL_IN, panelCredit, seismicFactors, seismicTableApplies, spacingLimit, veneerRule, windFactors, type Factor } from "./bracing-rules";
+import { CORNER_HOLD_DOWN_LB, CORNER_PANEL_IN, crippleFactors, isSdcD, isTownhouseC, MAX_BETWEEN_PANELS_FT, MAX_FROM_END_FT, MAX_OFFSET_FT, MAX_WIND_MPH, MIN_TOTAL_IN, panelCredit, seismicFactors, seismicTableApplies, spacingLimit, veneerRule, windFactors, type Factor } from "./bracing-rules";
 import { isPortal, needsConstruction, notVerified, panelConstruction, type FramedBeside, type PanelCheck } from "./panel-construction";
 import { panelDetails, type FootingUnder } from "./panel-details";
 import { anchorRead, footingFinder, headerDesignOf, NO_ANCHOR, wallBelow } from "./panel-model";
@@ -88,7 +88,7 @@ export function wallBracingOf(elements: Elements, el: BimElement, units: UnitSys
   return made;
 }
 
-interface Laid { readonly frame: LineFrame; readonly spec: WallBracingLine; readonly levelId: string; readonly at: number; readonly lo: number; readonly hi: number; readonly panels: readonly BracedPanel[]; readonly perp: readonly number[]; readonly methods: readonly BracingMethod[]; readonly thick: number; readonly topFt: number }
+interface Laid { readonly frame: LineFrame; readonly spec: WallBracingLine; readonly levelId: string; readonly at: number; readonly lo: number; readonly hi: number; readonly panels: readonly BracedPanel[]; readonly perp: readonly number[]; readonly methods: readonly BracingMethod[]; readonly thick: number; /** Full-height wall on the line, along it. */ readonly solid: readonly (readonly [number, number])[]; readonly topFt: number }
 
 function read(elements: Elements, el: BimElement, units: UnitSystem): WallBracingRead {
   const { settings, problems } = readWallBracingSettings(el);
@@ -111,6 +111,7 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WallBracin
   const outside = (code: string, message: string) => { covered = false; find("error", code, message); };
   if (b.wind.mph >= MAX_WIND_MPH) outside("wind-scope", `${b.wind.mph} mph: R602.10 bracing is for ultimate wind speeds under ${MAX_WIND_MPH} mph. Design the walls (structural.lateralSystem)`);
   if (b.seismic.sdc === "E") outside("sdc-scope", "Seismic Design Category E is outside R602.10: design the walls (R301.2.2)");
+  if (b.veneer.kind === "first_story" && isSdcD(b.seismic.sdc)) find("warning", "veneer-first-story", "First-story stone or masonry veneer in SDC D: Table R602.10.3(4) note f sends it to R602.10.6.5, whose first-story rules aren't checked here. Read them");
   if (b.veneer.kind === "above" && isSdcD(b.seismic.sdc) && b.dwelling.kind === "townhouse") outside("veneer-scope", "A townhouse in SDC D0 to D2 with veneer above the first story is designed, not braced by the tables (R602.10.6.5)");
   // A cripple wall that isn't counted as a story takes the wall above's, so its entry speaks for no story of its own.
   const storied = settings.stories.filter((s) => !s.cripple || s.cripple.asStory);
@@ -147,11 +148,12 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WallBracin
       if (o.levelId !== l.levelId || Math.abs(turn) < 0.3) return [];
       const t = (o.at - l.at * (l.frame.v.x * o.frame.v.x + l.frame.v.y * o.frame.v.y)) / turn;
       const on = along(o.frame, onLine(l.frame, t, l.at));
-      return o.lo - 1 <= on + MAX_OFFSET_FT * FT && o.hi + 1 >= on - MAX_OFFSET_FT * FT ? [t] : [];
+      return o.lo - 1 <= on + MAX_OFFSET_FT * FT && o.hi + 1 >= on - MAX_OFFSET_FT * FT ? [{ t, line: o, on }] : [];
     });
-    const near = (end: number) => crossings.filter((c) => Math.abs(c - end) <= MAX_OFFSET_FT * FT).sort((p, q) => Math.abs(p - end) - Math.abs(q - end))[0] ?? end;
-    const from = near(l.lo);
-    const to = near(l.hi);
+    const near = (end: number) => crossings.filter((c) => Math.abs(c.t - end) <= MAX_OFFSET_FT * FT).sort((p, q) => Math.abs(p.t - end) - Math.abs(q.t - end))[0];
+    const [first, last] = [near(l.lo), near(l.hi)];
+    const from = first?.t ?? l.lo;
+    const to = last?.t ?? l.hi;
     const at = (t: number): Vec2 => onLine(l.frame, t, l.at);
     const say = (severity: "error" | "warning" | "info", code: string, message: string, t = (from + to) / 2) => find(severity, code, `Line ${l.spec.id}: ${message}`, l.spec.walls.map((w) => w.wall), { at: at(t), line: l.spec.id });
     const base = { id: l.spec.id, levelId: l.levelId, dir, frame: l.frame, at: l.at, from, to, spacingMm, panels: l.panels };
@@ -163,7 +165,7 @@ function read(elements: Elements, el: BimElement, units: UnitSystem): WallBracin
     const story = settings.stories.find((s) => s.level === l.levelId);
     const strict = b.seismic.sdc === "D0" || b.seismic.sdc === "D1" || isTownhouseC(b);
     const cripple = story?.cripple && !story.cripple.asStory ? story.cripple : null;
-    locations(l, from, to, b.seismic.sdc, cripple && strict ? 14 : MAX_BETWEEN_PANELS_FT, say, dist);
+    locations(l, from, to, b.seismic.sdc, cripple && strict ? 14 : MAX_BETWEEN_PANELS_FT, say, dist, [first, last]);
     const cs = l.methods.some(isContinuous);
     const plain = l.methods.filter((m) => !isContinuous(m) && !isAlternate(m));
     const noMixing = isSdcD(b.seismic.sdc) || isTownhouseC(b);
@@ -241,6 +243,7 @@ function lay(elements: Elements, spec: WallBracingLine, settings: WallBracingSet
   const unstated = new Set<BracingMethod>();
   const portals: { readonly at: number; readonly layout: "single" | "double"; readonly source: string | undefined; readonly far: readonly number[] }[] = [];
   const perp: number[] = [];
+  const solid: [number, number][] = [];
   const methods = new Set<BracingMethod>();
   let lo = Infinity, hi = -Infinity, thick = 0, topFt = 0;
   let levelId: string | null = null;
@@ -276,6 +279,7 @@ function lay(elements: Elements, spec: WallBracingLine, settings: WallBracingSet
     const pieces = fullHeightPieces(len, openings.map((o) => ({ u0: o.centerMm - o.widthMm / 2, u1: o.centerMm + o.widthMm / 2 })));
     const mid = { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 };
     if (straight) perp.push(across(frame, mid));
+    if (straight) for (const q of pieces) solid.push([q.s0, q.s1].map((u) => along(frame, { x: w.start.x + d.x * u, y: w.start.y + d.y * u })).sort((x, y) => x - y) as [number, number]);
     const ends = [along(frame, w.start), along(frame, w.end)];
     lo = Math.min(lo, ...ends);
     hi = Math.max(hi, ...ends);
@@ -364,7 +368,7 @@ function lay(elements: Elements, spec: WallBracingLine, settings: WallBracingSet
   if (!perp.length || !levelId) return { laid: null, reads };
   if ((methods.has("CS-WSP") || methods.has("CS-SFB")) && !spec.minPanelIn && !spec.designed) bad("continuous-least", "state minPanelIn: a continuously sheathed panel's least length turns on the opening beside it (Table R602.10.5)", []);
   panels.sort((a, b) => a.t0 - b.t0);
-  return { laid: { spec, frame, levelId, at: place(perp), lo, hi, panels, perp, methods: [...methods], thick, topFt }, reads };
+  return { laid: { spec, frame, levelId, at: place(perp), lo, hi, panels, perp, methods: [...methods], thick, solid, topFt }, reads };
 }
 
 interface Shared { readonly unstated: { readonly line: string; readonly methods: readonly BracingMethod[] }[]; readonly framing: ReadonlyMap<string, readonly BimElement[]>; readonly footings: ReturnType<typeof footingFinder>; readonly stories: number; readonly claimed: { readonly wallId: string; readonly u0: number; readonly u1: number; readonly line: string }[]; readonly engineered: readonly { readonly wallId: string; readonly u0: number; readonly u1: number; readonly system: string }[] }
@@ -513,21 +517,39 @@ function offLine(l: Laid, requiredFt: number, say: Say, dist: (mm: number) => st
   }
 }
 
+/** The line crossing at an end, and where along it the corner is. */
+interface Corner { readonly line: Laid; readonly on: number }
+/** Full-height wall standing at a corner, on one side of it. */
+const wallAt = (own: Laid, corner: number): number => Math.max(0, ...own.solid.filter(([p, q]) => Math.min(Math.abs(p - corner), Math.abs(q - corner)) <= own.thick + 25 || (p < corner && q > corner)).map(([p, q]) => q - p));
+/** R602.10.2.2.1 exception 1 at a corner whose panel stands back from it: the 24 in panel each side as the walls are drawn, or the stated hold-down. */
+function heldCorner(l: Laid, t: number, round: Corner | undefined, ends: NonNullable<WallBracingLine["ends"]>, say: Say, dist: (mm: number) => string): void {
+  if (ends.as === "hold_down") {
+    if (ends.holdDownLb === undefined) say("warning", "end-hold-down", `state its end hold-downs' allowable load (holdDownLb): R602.10.2.2.1 exception 1 asks for ${CORNER_HOLD_DOWN_LB} lb`, t);
+    else if (ends.holdDownLb < CORNER_HOLD_DOWN_LB) say("error", "end-hold-down", `its end hold-downs are ${ends.holdDownLb} lb, under the ${CORNER_HOLD_DOWN_LB} lb of R602.10.2.2.1 exception 1`, t);
+    return;
+  }
+  const here = wallAt(l, t);
+  const there = round ? wallAt(round.line, round.on) : null;
+  if (here < CORNER_PANEL_IN * IN - 1 || (there !== null && there < CORNER_PANEL_IN * IN - 1)) say("error", "corner-return", `its corner has ${dist(here)} of full-height wall on this side and ${there === null ? "none read" : dist(there)} round it. The panel each side is 24 in at least (R602.10.2.2.1 exception 1)`, t);
+  else if (there === null) say("warning", "corner-return", "no braced wall line is stated round its corner, so the 24 in panel there wasn't checked (R602.10.2.2.1 exception 1)", t);
+}
+
 /** R602.10.2.2 and R602.10.2.3: how many panels, how far from the ends and from each other. */
-function locations(l: Laid, from: number, to: number, sdc: Parameters<typeof panelCredit>[0]["sdc"], mostBetweenFt: number, say: Say, dist: (mm: number) => string): void {
+function locations(l: Laid, from: number, to: number, sdc: Parameters<typeof panelCredit>[0]["sdc"], mostBetweenFt: number, say: Say, dist: (mm: number) => string, round: readonly [Corner?, Corner?]): void {
   const on = l.panels.filter((p) => p.counted);
   const first = on[0];
   if (!first) { say("error", "no-panels", `no panel counts${l.panels[0]?.why ? `: ${l.panels[0].why}` : ""}`); return; }
   if (on.reduce((n, p) => n + p.holds, 0) < 2 && ((to - from) / FT > 16 + 0.01 || first.lengthMm < 48 * IN - 1)) say("error", "panel-count", (to - from) / FT > 16.01 ? "a line over 16 ft has at least two panels (R602.10.2.3)" : "one panel does only if it is 48 in or longer (R602.10.2.3)");
   const last = on.reduce((m, p) => (p.t1 > m.t1 ? p : m), first);
-  const gaps: readonly (readonly [number, number, BracingMethod])[] = [[first.t0 - from, from, first.method], [to - last.t1, to, last.method]];
+  const gaps: readonly (readonly [number, number, BracingMethod, Corner?])[] = [[first.t0 - from, from, first.method, round[0]], [to - last.t1, to, last.method, round[1]]];
   const atEnd = l.thick + 25;
-  for (const [gap, t, method] of gaps) {
+  for (const [gap, t, method, corner] of gaps) {
     if (gap > MAX_FROM_END_FT * FT + 1) say("error", "end-distance", `its nearest panel starts ${dist(gap)} from the end, over the 10 ft of R602.10.2.2`, t);
     // R602.10.2.2.1 exception 2: these may stand back from the end as they are.
     else if (gap > atEnd && isSdcD(sdc) && method !== "ABW" && method !== "PFH" && !(method === "BV-WSP" && l.spec.walls.some((w) => w.alternate?.holdDown))) {
       if (method !== "WSP" && method !== "BV-WSP" && !isContinuous(method)) say("error", "end-panel", `no panel at its end, ${dist(gap)} short: this seismic design category wants one there (R602.10.2.2.1)`, t);
       else if (!l.spec.ends) say("error", "end-panel", `its nearest panel is ${dist(gap)} from the end. In SDC D that needs a 24 in panel each side of the corner, or an 1,800 lb hold-down (R602.10.2.2.1 exception 1): state which`, t);
+      else heldCorner(l, t, corner, l.spec.ends, say, dist);
     }
   }
   let reach = first.t1;

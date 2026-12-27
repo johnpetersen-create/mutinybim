@@ -30,7 +30,7 @@ export const WALL_FRAMING_BODY: ClassSolidsRow = {
   },
 };
 
-const VERTICAL = new Set(["stud", "end_stud", "corner_stud", "tee_backing", "king_stud", "jack_stud", "pack_stud", "cripple"]);
+const VERTICAL = new Set(["stud", "end_stud", "corner_stud", "tee_backing", "king_stud", "jack_stud", "pack_stud", "pocket_stud", "cripple"]);
 
 export const WALL_FRAMING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: WALL_FRAMING_CLASS,

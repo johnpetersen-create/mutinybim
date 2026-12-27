@@ -26,12 +26,12 @@ recorded.
 
 | Capability | What there is, and its tests | Status | Limits | Decision and why |
 | --- | --- | --- | --- | --- |
-| Whole-house setup | None | Not started | Each wall, floor and roof is framed by its own call | |
-| Wall details | `wood-framing/`; `wall-framing` | Partial | Beam pockets, laps | |
-| Floor openings | `wood-floor/`; `floor-framing` | Partial | Openings hosted in the slab; cantilevers | |
-| Roof shapes | `wood-roof/`; `roof-framing` | Partial | Valleys and dormers | |
-| Hips, ties and purlins | None beyond geometry | Not started | | |
-| Prescriptive bracing | `wall-bracing/`; `wall-bracing`, `alternate-panels` | Partial | Veneer above the first story, cripple walls, angled walls | |
+| Whole-house setup | `house-framing/`; `house-framing`, `house-framing-dialog`, `showcase-house-setup-s625` | Complete | Sawn stock at the stated sizes; the longest joist is the engineer's number. A post that stands in no wall needs a footing, which is named and not added. Corners drawn face to face are left to frame by hand | It tries arrangements with the readers that draw and check framing, so a proposal can't pass and then fail to frame. What is framed already is kept |
+| Wall details | `wood-framing/`; `wall-framing`, `wall-framing-details` | Partial | Rake walls; a pocket's beam load isn't in the gravity path (use a stud pack) | Corner, tee, splice, backing and pocket details are framed only as stated |
+| Floor openings | `wood-floor/`; `floor-framing`, `gravity-cantilever` | Partial | Curved edges, sloped floors, edges nearly along the joists; framing to a skewed hole's own edges | |
+| Roof shapes | `wood-roof/`; `roof-framing-members`, `joined-roofs`, `joined-roofs-model` | Partial | One gable, hip or shed per roof element, joined where they cross. Dormer walls standing on rafters aren't carried and are reported. A valley rafter and jacks go into the gravity path; the skew in their hangers isn't checked | Crossing roofs are framed as one set, by valley rafters or built over on plates |
+| Hips, ties and purlins | `rafter-ties.ts`, `gravity-transfer/`; `rafter-ties`, `joined-roofs-model` | Partial | Tie force leaves out the overhang's relief, so it is high. A tie check isn't saved as a design record. Axial force in a sloped member isn't checked. A purlin under a roof on a ridge board isn't split, with a warning | Collar ties are never counted as rafter ties |
+| Prescriptive bracing | `wall-bracing/`; `wall-bracing`, `alternate-panels` | Partial | Panel connections (R602.10.8) and supports (R602.10.9), SDC E, wind of 140 mph or more, a townhouse in SDC D with veneer above the first story | Portal frames, veneer, cripple walls and angled walls come from the portal frame branch |
 
 ## Connections, spaces and services
 

@@ -25,15 +25,21 @@ export const FLOOR_FRAMING_PLAY_VALUES: PlayValuesRow = {
       if (saved) return { ...named, [FLOOR_KEYS.saved]: "saved" };
       if (problems.length || !s.joist || s.spacingMm === null || s.directionDeg === null) return named;
       const { joist, rim } = s;
+      const letter = (i: number) => String.fromCharCode(65 + i);
+      // Named as the guest's own copy names them: a wall or beam by its id, a girder by its letter.
+      const cantilevers = Object.fromEntries(Object.entries(s.cantilevers ?? {}).flatMap(([id, back]) => {
+        const g = s.girders.findIndex((x) => x.id === id);
+        return g >= 0 ? [[letter(g), back] as const] : ["wall", "beam"].includes(elements[id]?.kind ?? "") ? [[id, back] as const] : [];
+      }));
       const out = floorSettingValues({
         floorId, spacingMm: s.spacingMm, directionDeg: s.directionDeg, layoutFrom: s.layoutFrom,
         ...(joist.kind === "sawn" || joist.kind === "cfs" ? { joistSize: joist.label } : { joistProduct: { kind: joist.kind, label: WITHHELD, manufacturer: WITHHELD, widthMm: joist.widthMm, depthMm: joist.depthMm } }),
         rimSize: rim && rim !== joist ? rim.label : null,
         supports: s.supports.map((id) => (["wall", "beam"].includes(elements[id]?.kind ?? "") ? id : WITHHELD)),
         // At most 24 fit in the two fields, so a letter names each.
-        girders: s.girders.map((g, i) => ({ ...g, id: String.fromCharCode(65 + i), size: sawnStock(g.size)?.label ?? WITHHELD, postSize: g.postSize && (sawnStock(g.postSize)?.label ?? WITHHELD) })),
+        girders: s.girders.map((g, i) => ({ ...g, id: letter(i), size: sawnStock(g.size)?.label ?? WITHHELD, postSize: g.postSize && (sawnStock(g.postSize)?.label ?? WITHHELD) })),
         headerPlies: s.headerPlies, trimmerPlies: s.trimmerPlies, openings: s.openings,
-        blockingAtSupports: s.blockingAtSupports, blockingRows: s.blockingRows, bridgingRows: s.bridgingRows, joists: s.joists,
+        blockingAtSupports: s.blockingAtSupports, blockingRows: s.blockingRows, bridgingRows: s.bridgingRows, joists: s.joists, cantilevers,
       });
       if ("refused" in out) return named;
       return Object.fromEntries(Object.entries(out.values).flatMap(([key, value]) => (value === null ? [] : [[key, value] as const])));

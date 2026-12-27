@@ -180,3 +180,4 @@ export {
   type FootingRun, type PerimeterInput, type Plan, type PlannedWall, type StemWallInput, type StructuralWallKind, type SupportState, type SupportStatus, type WallAlignment, type WallSupportMode,
 } from "./stem-walls";
 export { FOOTING_SURFACE_FACE_ROW, STEM_WALL_SUPPORT_RULE_ID, stemWallSupportRule } from "./stem-wall-rules";
+export * from "./house-framing";

@@ -4,7 +4,7 @@
  * SDPWS 2021 wood structural panel shear walls and diaphragms, by hand. Nominal unit shears here are the figures of
  * AWC's published worked example or plain test numbers; no table of the standard is held in the code.
  */
-import { aspectFactor, notRectangular, designFactor, diaphragmCapacity, diaphragmConditions, diaphragmDeflection, lineShares, unblockedFactor, wallCapacity, wallConditions, wallDeflection, type SdpwsDiaphragm, type SdpwsWall } from "../src/lateral";
+import { anchorConditions, aspectFactor, combineFaces, notRectangular, designFactor, diaphragmCapacity, diaphragmConditions, diaphragmDeflection, lineShares, unblockedFactor, wallCapacity, wallConditions, wallDeflection, tabulatedNominal, type SdpwsAnchorBolts, type SdpwsDiaphragm, type SdpwsWall } from "../src/lateral";
 
 const src = "test: SDPWS-2021 Table 4.3A";
 const wall = (o: Partial<SdpwsWall> = {}): SdpwsWall => ({
@@ -65,6 +65,101 @@ describe("shear wall capacity", () => {
     expect((by.get("a") ?? 0) * 6325).toBeCloseTo(1659.0, 0);
     // Without the SDPWS record it falls back to length.
     expect(lineShares(line, () => ({ sdpws: wall() }), false).get("a")).toBeCloseTo(4 / 13, 9);
+  });
+});
+
+describe("sheathed on both faces (4.3.5.4)", () => {
+  const G5 = { value: 0.5, source: "test G" };
+  const ga = (kipsPerIn: number) => ({ kipsPerIn, source: src });
+  const one = (o: Partial<SdpwsWall> = {}) => wall({ g: G5, nominal: { plf: 1000, source: src }, ga: ga(15), ...o });
+  const panels = (plf: number, k: number | null, o: object = {}): SdpwsWall["otherFace"] => ({ kind: "wood_structural_panel", panel: "WSP sheathing", thicknessIn: 15 / 32, nail: { size: "8d common", edgeIn: 6, fieldIn: 12 }, blocked: true, nominal: { plf, source: src }, ...(k ? { ga: ga(k) } : {}), ...o });
+  const gypsum = (plf: number, o: object = {}): SdpwsWall["otherFace"] => ({ kind: "gypsum_wallboard", panel: "1/2 in gypsum wallboard", blocked: true, nominal: { plf, source: "test: Table 4.3C" }, ga: ga(6), ...o });
+
+  it("the same face twice is twice one face", () => {
+    expect(cap(one({ otherFace: panels(1000, 15) }))).toBeCloseTo(1000, 9);
+  });
+  it("like faces rack together: Kmin x Ga(c), not the plain sum", () => {
+    // 1000/15 = 66.67, 600/10 = 60: 60 x 25 = 1500, not 1600. ASD wind: 750.
+    const w = one({ otherFace: panels(600, 10) });
+    expect(combineFaces(w, 1000, 600, "wind")).toMatchObject({ plf: 1500, ga: 25, alike: true });
+    expect(cap(w)).toBeCloseTo(750, 9);
+    expect(cap(w, { kind: "seismic" })).toBeCloseTo(1500 / 2.8, 9);
+    // SPF takes each face to 0.92: 1380 / 2.
+    expect(cap({ ...w, g: { value: 0.42, source: "test G" } })).toBeCloseTo(690, 9);
+  });
+  it("like faces with no Ga have no capacity, and it says what to state", () => {
+    expect(wallCapacity(one({ otherFace: panels(600, null) }), { basis: "asd", kind: "wind", aspect: 1, sharesLine: false })).toEqual({ ok: false, why: expect.stringContaining("state ga for each face") });
+  });
+  it("blocked one side, unblocked the other: twice the weaker or the stronger alone", () => {
+    const thin = (plf: number) => one({ studSpacingIn: 16, otherFace: panels(plf, 8, { blocked: false, nail: { size: "8d common", edgeIn: 6, fieldIn: 6 } }) });
+    // Unblocked, studs at 16 in, field nails at 6 in: 0.8. 600 x 0.8 = 480, twice is 960: the 1000 alone governs.
+    expect(cap(thin(600))).toBeCloseTo(500, 9);
+    // 900 x 0.8 = 720, twice is 1440.
+    expect(cap(thin(900))).toBeCloseTo(720, 9);
+    // The wall is no more slender than its unblocked face may be.
+    expect(wallCapacity(thin(900), { basis: "asd", kind: "wind", aspect: 2.5, sharesLine: false }).ok).toBe(false);
+  });
+  it("gypsum opposite panels adds in wind only", () => {
+    const w = one({ otherFace: gypsum(200) });
+    expect(cap(w)).toBeCloseTo(600, 9);
+    expect(cap(w, { kind: "seismic" })).toBeCloseTo(1000 / 2.8, 9);
+    // In E and F gypsum resists no seismic force; a strong gypsum face still can't govern there.
+    const strong = one({ nominal: { plf: 300, source: src }, otherFace: gypsum(200) });
+    expect(cap(strong, { kind: "seismic", sdc: "D" })).toBeCloseTo(400 / 2.8, 9);
+    expect(cap(strong, { kind: "seismic", sdc: "E" })).toBeCloseTo(300 / 2.8, 9);
+    // Past gypsum's 2:1 in seismic only the panels are counted, at 1.25 - 0.125 x 3.
+    expect(cap(strong, { kind: "seismic", sdc: "D", aspect: 3 })).toBeCloseTo((300 * 0.875) / 2.8, 9);
+  });
+  it("unlike faces can't share a line by strength, and gypsum isn't counted in a wall taken whole", () => {
+    const w = one({ otherFace: gypsum(200) });
+    const at = { basis: "asd", kind: "wind", aspect: 1 } as const;
+    expect(wallCapacity(w, { ...at, sharesLine: true })).toEqual({ ok: false, why: expect.stringContaining("4.3.5.5.1") });
+    expect(wallCapacity(w, { ...at, sharesLine: false, whole: true }).ok).toBe(false);
+    expect(wallCapacity(one({ otherFace: panels(600, 10) }), { ...at, sharesLine: true }).ok).toBe(true);
+  });
+  it("deflects on the two faces' stiffness together", () => {
+    const stiff = { chord: { areaIn2: 16.5, ePsi: 1_600_000, source: src }, anchorSlip: { in: 0.1, source: src } };
+    const at = { vPlf: 400, hFt: 8, bFt: 8 };
+    const [single, both] = [wallDeflection(one(stiff), at), wallDeflection(one({ ...stiff, otherFace: panels(600, 10) }), at)];
+    if (!single.ok || !both.ok) throw new Error("expected both");
+    // v h / 1000 Ga: 400 x 8 / 15000 and / 25000.
+    expect(single.shear).toBeCloseTo(0.21333, 4);
+    expect(both.shear).toBeCloseTo(0.128, 6);
+  });
+  it("close nailing on both faces needs the joints apart (Table 4.3A footnote 6)", () => {
+    const w = (jointsOffset?: boolean, edgeFramingIn = 2) => wallConditions(one({ nail: { size: "8d common", edgeIn: 4, fieldIn: 12 }, edgeFramingIn, otherFace: panels(600, 10, jointsOffset === undefined ? {} : { jointsOffset }) }), { heightFt: 9, sdc: "B" }).map((c) => c.code);
+    expect(w()).toEqual(["face-joints-unstated"]);
+    expect(w(false)).toEqual(["face-joints"]);
+    expect(w(true)).toEqual([]);
+    expect(w(false, 3)).toEqual([]);
+  });
+});
+
+describe("washers at the foundation (4.3.6.4.3)", () => {
+  const at = { aspect: 1, segmented: true };
+  const plate = (o: object = {}): SdpwsAnchorBolts => ({ diameterIn: 0.625, source: "test", washer: { kind: "plate", thicknessIn: 0.229, widthIn: 3, lengthIn: 3, toEdgeIn: { first: 0.5 }, ...o } });
+  const says = (b: SdpwsAnchorBolts, w = wall(), a = at) => anchorConditions(b, w, a).map((c) => c.message).join(" | ");
+  it("a 3 x 3 x 0.229 in plate within 1/2 in of the sheathed edge passes", () => expect(says(plate())).toBe(""));
+  it("a small, distant or badly slotted plate doesn't", () => {
+    expect(says(plate({ thicknessIn: 0.1875 }))).toMatch(/under 0.229 x 3 x 3/);
+    expect(says(plate({ toEdgeIn: { first: 0.75 } }))).toMatch(/over 1\/2 in/);
+    // The edge matters only over 400 plf.
+    expect(says(plate({ toEdgeIn: { first: 0.75 } }), wall({ nominal: { plf: 400, source: src } }))).toBe("");
+    expect(says(plate({ slot: { widthIn: 13 / 16, lengthIn: 1.75, cutWasher: true } }))).toBe("");
+    expect(says(plate({ slot: { widthIn: 0.875, lengthIn: 1.75, cutWasher: true } }))).toMatch(/slotted/);
+  });
+  it("asks for the other edge where that face is over 400 plf", () => {
+    const both = wall({ ga: { kipsPerIn: 15, source: src }, otherFace: { kind: "wood_structural_panel", panel: "WSP", thicknessIn: 15 / 32, nail: { size: "8d common", edgeIn: 6, fieldIn: 12 }, blocked: true, nominal: { plf: 600, source: src }, ga: { kipsPerIn: 10, source: src } } });
+    expect(tabulatedNominal(both)).toBeCloseTo(1500, 9);
+    expect(says(plate(), both)).toMatch(/other sheathed edge/);
+    expect(says(plate({ toEdgeIn: { first: 0.5, other: 0.5 } }), both)).toBe("");
+  });
+  it("cut washers only under every condition of the exception", () => {
+    const cut = (o: object = {}): SdpwsAnchorBolts => ({ diameterIn: 0.625, source: "test", washer: { kind: "cut", shearOnly: true, upliftIgnoresDead: true, ...o } });
+    expect(says(cut())).toBe("");
+    expect(says(cut({ upliftIgnoresDead: false }))).toMatch(/dead load/);
+    expect(says(cut(), wall(), { aspect: 2.5, segmented: false })).toMatch(/taken whole.*over 2:1/);
+    expect(says(cut(), wall({ nominal: { plf: 1371, source: src } }))).toMatch(/over 1370/);
   });
 });
 

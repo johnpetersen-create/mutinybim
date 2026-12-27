@@ -5,13 +5,14 @@ import { FOOTING_OUTLINE_KEY, FOOTING_STEPS_KEY } from "./footing-outline";
 import { FND_THICKNESS_KEY } from "./foundation-types";
 import { STRUCT_KEYS } from "./frame";
 import { sectionWithoutSource } from "./sections-stated";
-import { headerOf, type OpeningOverride } from "./wood-framing/wall-framing-members";
+import { beamPocketValue, fixtureBackingValue, plateSpliceValue } from "./wood-framing/wall-framing-details";
+import { headerOf, lumberOf, type OpeningOverride } from "./wood-framing/wall-framing-members";
 import { FRAMING_KEYS as F, FRAMING_OPENINGS_KEYS, isWallFraming, openingOverrideValues, readFramingSettings, studPackValue, WALL_FRAMING_CLASS } from "./wood-framing/wall-framing-settings";
 
 /** Only values needed to regenerate a framing set's solids. Never copy stored text, signatures or unverified ids. */
 const framing: NonNullable<PlayValuesRow["forClass"]> = {
   classId: WALL_FRAMING_CLASS,
-  keys: [F.wall, F.studSize, F.studSpacing, F.topPlates, F.bearing, F.headerSize, F.jacksPerSide, F.kingsPerSide, F.sillPlies, F.layoutFrom, F.packs, F.saved, ...FRAMING_OPENINGS_KEYS],
+  keys: [F.wall, F.studSize, F.studSpacing, F.topPlates, F.bearing, F.headerSize, F.jacksPerSide, F.kingsPerSide, F.sillPlies, F.layoutFrom, F.packs, F.cornerDetail, F.teeDetail, F.ladderSpacing, F.splices, F.backing, F.pockets, F.saved, ...FRAMING_OPENINGS_KEYS],
   read(el, elements): Record<string, string | number> {
     if (!isWallFraming(el)) return {};
     const { wallId, settings: s, saved } = readFramingSettings(el);
@@ -28,6 +29,17 @@ const framing: NonNullable<PlayValuesRow["forClass"]> = {
     // A pack's own name can say what it carries: a guest's packs are numbered.
     const packs = studPackValue((s.packs ?? []).map((p, i) => ({ ...p, id: `P${i + 1}` })));
     if ("value" in packs && packs.value) out[F.packs] = packs.value;
+    // The same for a pocket's beam and what a backing is for.
+    const d = s.details ?? {};
+    const details = {
+      [F.splices]: plateSpliceValue(d.splices ?? null),
+      [F.backing]: fixtureBackingValue((d.backing ?? []).filter((b) => lumberOf(b.size)).map((b, i) => ({ ...b, id: `B${i + 1}` }))),
+      [F.pockets]: beamPocketValue((d.pockets ?? []).map((p, i) => ({ ...p, id: `K${i + 1}` }))),
+    };
+    for (const [key, r] of Object.entries(details)) if ("value" in r && r.value) out[key] = r.value;
+    if (d.corner) out[F.cornerDetail] = d.corner;
+    if (d.tee) out[F.teeDetail] = d.tee;
+    if (d.ladderSpacingMm !== undefined) out[F.ladderSpacing] = d.ladderSpacingMm;
     out[F.kingsPerSide] = s.kingsPerSide;
     out[F.sillPlies] = s.sillPlies;
     out[F.layoutFrom] = s.layoutFrom;

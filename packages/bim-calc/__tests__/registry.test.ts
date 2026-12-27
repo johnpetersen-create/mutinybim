@@ -192,6 +192,7 @@ describe("the catalogue", () => {
       "struct.masonry_wall_allowable",
       "struct.pad_footing_assembly",
       "struct.prestressed_member",
+      "struct.rafter_ties",
       "struct.rc_column",
       "struct.simple_beam",
       "struct.spread_footing",

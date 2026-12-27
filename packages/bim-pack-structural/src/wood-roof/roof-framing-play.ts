@@ -26,13 +26,17 @@ export const ROOF_FRAMING_PLAY_VALUES: PlayValuesRow = {
       const named = { [ROOF_KEYS.roof]: roofId };
       if (saved) return { ...named, [ROOF_KEYS.saved]: "saved" };
       if (problems.length || s.system === "trusses" || !s.rafter || s.spacingMm === null) return named;
-      const post = s.ridgePosts.postSize;
+      const postSize = (post: string | null) => post && (/^\s*\d{1,2}\s*[x×]\s*\d{1,2}\s*$/i.test(post) ? post.trim() : WITHHELD);
       const out = roofSettingValues({
         roofId, rafterSize: s.rafter.label, spacingMm: s.spacingMm, layoutFrom: s.layoutFrom,
         supports: s.supports.map((id) => (elements[id]?.kind === "wall" ? id : WITHHELD)),
         ridge: s.ridge, ridgeSize: s.ridgeStock?.label ?? null, hipSize: s.hip?.label ?? null,
-        ridgePosts: { ...s.ridgePosts, postSize: post && (/^\s*\d{1,2}\s*[x×]\s*\d{1,2}\s*$/i.test(post) ? post.trim() : WITHHELD) },
+        ridgePosts: { ...s.ridgePosts, postSize: postSize(s.ridgePosts.postSize) },
         headerPlies: s.headerPlies, trimmerPlies: s.trimmerPlies, openings: s.openings, blockingAtSupports: s.blockingAtSupports, rafters: s.rafters,
+        joined: s.joined.map((id) => { const el = elements[id]; return el && surfaceFaceRow(el.kind)?.role === "roof" ? id : WITHHELD; }), valley: s.valley, valleySize: s.valleyStock?.label ?? null,
+        rafterTies: s.rafterTies && { size: s.rafterTies.stock.label, abovePlateMm: s.rafterTies.atMm, every: s.rafterTies.every },
+        collarTies: s.collarTies && { size: s.collarTies.stock.label, belowRidgeMm: s.collarTies.atMm, every: s.collarTies.every },
+        purlins: s.purlins.map((x) => ({ ...x, facetId: /^(?:r\d+)?f\d+[a-z]?$/.test(x.facetId) ? x.facetId : WITHHELD, posts: { ...x.posts, postSize: postSize(x.posts.postSize) } })),
       });
       if ("refused" in out) return named;
       return Object.fromEntries(Object.entries(out.values).flatMap(([key, value]) => (value === null ? [] : [[key, value] as const])));

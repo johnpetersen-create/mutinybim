@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { unitSystemOf, type BimElement, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import {
-  cutList, FRAMING_KEYS, openingOverrideValues, framingSetsByWall, headerOf, otherWallMaterial, lumberOf, planWallFramingSave, planWallFramingUnsave, readFramingSettings, savedFramingPartIds,
+  beamPocketValue, cutList, fixtureBackingValue, FRAMING_KEYS, plateSpliceValue, openingOverrideValues, framingSetsByWall, headerOf, lumberOf, otherWallMaterial, planWallFramingSave, planWallFramingUnsave, readFramingSettings, savedFramingPartIds,
   WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS, wallFramingOf, type FramingRole, type OpeningOverride,
 } from "@permitzip/bim-pack-structural";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -51,8 +51,57 @@ export interface FrameWallSpec {
   readonly layoutFrom?: "start" | "end";
   /** Per-opening changes, keyed by opening id. Replaces the stored overrides when given; null clears them. */
   readonly openings?: Readonly<Record<string, WallFramingOpeningOverride>> | null;
+  /**
+   * The through wall's end at a corner: `doubled` (two studs; the default), `three_stud`, or `california` (an end stud
+   * and one laid flat on the inside face). A stated detail that leaves nothing for the inside finish is reported.
+   */
+  readonly cornerDetail?: "doubled" | "three_stud" | "california";
+  /** What backs a wall that meets this one's face: `two_stud` (the default), `flat_stud`, or `ladder` (blocks between the studs; state ladderSpacing). */
+  readonly teeDetail?: "two_stud" | "flat_stud" | "ladder";
+  /** Up the wall between a ladder tee's blocks, centre to centre. */
+  readonly ladderSpacing?: Measure;
+  /** Where the plates are joined, or null to clear. */
+  readonly plateSplices?: WallPlateSplices | null;
+  /** Flat blocking between the studs behind something fixed to the wall. Replaces what is stored; null clears it. */
+  readonly backing?: readonly WallBackingSpec[] | null;
+  /** Where a beam ends in the wall. Replaces what is stored; null clears them. The load it brings is not taken from here: use a stud pack in the gravity path. */
+  readonly beamPockets?: readonly WallBeamPocketSpec[] | null;
   /** The framing set's id, for a new one. */
   readonly id?: string;
+}
+
+/** Joints in the plates, measured from the wall's start. */
+export interface WallPlateSplices {
+  /** The least a joint in one top plate may be from a joint in the other, as the engineer states it. Needed for any top plate splice. */
+  readonly lap?: Measure;
+  readonly lower?: readonly Measure[];
+  readonly upper?: readonly Measure[];
+  readonly bottom?: readonly Measure[];
+}
+
+export interface WallBackingSpec {
+  readonly id: string;
+  /** From and to, along the wall from its start. Every bay it touches is filled from stud to stud. */
+  readonly from: Measure;
+  readonly to: Measure;
+  /** Its middle, above the wall's base. */
+  readonly height: Measure;
+  /** Nominal sawn size, laid with its wide face to the room ("2x8"). */
+  readonly size: string;
+  /** The face it is flush with, looking from the wall's start to its end. */
+  readonly side: "left" | "right";
+}
+
+export interface WallBeamPocketSpec {
+  readonly id: string;
+  /** The beam's centre along the wall from its start. */
+  readonly at: Measure;
+  readonly beamWidth: Measure;
+  readonly beamDepth: Measure;
+  /** The beam's underside above the wall's base. */
+  readonly bearing: Measure;
+  /** Studs under it, side by side. */
+  readonly plies: number;
 }
 
 export interface WallFramingMemberInfo {
@@ -107,8 +156,12 @@ export interface WallFramingInfo {
 }
 
 const FRAME_OPTIONS = knownOptionKeys<FrameWallSpec>({
-  wall: true, studSize: true, studSpacing: true, topPlates: true, bearing: true, headerSize: true, jacksPerSide: true, kingsPerSide: true, sillPlies: true, layoutFrom: true, openings: true, id: true,
+  wall: true, studSize: true, studSpacing: true, topPlates: true, bearing: true, headerSize: true, jacksPerSide: true, kingsPerSide: true, sillPlies: true, layoutFrom: true, openings: true,
+  cornerDetail: true, teeDetail: true, ladderSpacing: true, plateSplices: true, backing: true, beamPockets: true, id: true,
 });
+const SPLICE_OPTIONS = knownOptionKeys<WallPlateSplices>({ lap: true, lower: true, upper: true, bottom: true });
+const BACKING_OPTIONS = knownOptionKeys<WallBackingSpec>({ id: true, from: true, to: true, height: true, size: true, side: true });
+const POCKET_OPTIONS = knownOptionKeys<WallBeamPocketSpec>({ id: true, at: true, beamWidth: true, beamDepth: true, bearing: true, plies: true });
 const OVERRIDE_OPTIONS = knownOptionKeys<WallFramingOpeningOverride>({ headerSize: true, jacksPerSide: true, kingsPerSide: true, sillPlies: true, skip: true });
 
 const fail = (call: string, message: string): never => { throw new ScriptRunError(`${call}: ${message}`); };
@@ -165,6 +218,39 @@ function overridesOf(call: string, raw: Readonly<Record<string, WallFramingOpeni
       ...(o.skip !== undefined ? { skip: o.skip === true } : {}),
     };
   }
+  return out;
+}
+
+/** The stated details as stored values; a detail left out stays as it is. */
+function detailValues(call: string, spec: FrameWallSpec): Record<string, string | number | null> {
+  const mm = (m: Measure, what: string): number => {
+    if (m?.kind !== "length") fail(call, `${what} is a length such as units.ft(4).`);
+    return measureIn(m, "mm");
+  };
+  const put = (r: { readonly value: string | null } | { readonly refused: string }): string | null => ("refused" in r ? fail(call, `${r.refused}.`) : r.value);
+  const out: Record<string, string | number | null> = {};
+  if (spec.cornerDetail !== undefined) out[FRAMING_KEYS.cornerDetail] = ["doubled", "three_stud", "california"].includes(spec.cornerDetail) ? spec.cornerDetail : fail(call, 'cornerDetail is "doubled", "three_stud" or "california".');
+  if (spec.teeDetail !== undefined) out[FRAMING_KEYS.teeDetail] = ["two_stud", "flat_stud", "ladder"].includes(spec.teeDetail) ? spec.teeDetail : fail(call, 'teeDetail is "two_stud", "flat_stud" or "ladder".');
+  if (spec.ladderSpacing !== undefined) {
+    const v = mm(spec.ladderSpacing, "ladderSpacing");
+    out[FRAMING_KEYS.ladderSpacing] = v > 0 ? Math.round(v * 1000) / 1000 : fail(call, "ladderSpacing must be more than 0.");
+  }
+  if (spec.plateSplices !== undefined) {
+    const s = spec.plateSplices;
+    if (s) assertKnownOptions(s, SPLICE_OPTIONS, `${call} plateSplices`);
+    if (s && !s.lap && (s.lower?.length || s.upper?.length)) fail(call, "plateSplices.lap is needed with a top plate splice: the least one joint may be from a joint in the other plate.");
+    const list = (v: readonly Measure[] | undefined, what: string) => (v ?? []).map((m) => mm(m, `plateSplices.${what}`));
+    out[FRAMING_KEYS.splices] = put(plateSpliceValue(s && { ...(s.lap ? { lapMm: mm(s.lap, "plateSplices.lap") } : {}), lower: list(s.lower, "lower"), upper: list(s.upper, "upper"), bottom: list(s.bottom, "bottom") }));
+  }
+  if (spec.backing !== undefined) out[FRAMING_KEYS.backing] = put(fixtureBackingValue((spec.backing ?? []).map((b) => {
+    assertKnownOptions(b, BACKING_OPTIONS, `${call} backing`);
+    if (!lumberOf(b.size)) fail(call, `backing ${b.id}: "${b.size}" is not a sawn size this framing reads (for example 2x8).`);
+    return { id: b.id, fromMm: mm(b.from, "backing.from"), toMm: mm(b.to, "backing.to"), heightMm: mm(b.height, "backing.height"), size: b.size.replace(/\s/g, "").toLowerCase(), side: b.side };
+  })));
+  if (spec.beamPockets !== undefined) out[FRAMING_KEYS.pockets] = put(beamPocketValue((spec.beamPockets ?? []).map((p) => {
+    assertKnownOptions(p, POCKET_OPTIONS, `${call} beamPockets`);
+    return { id: p.id, atMm: mm(p.at, "beamPockets.at"), widthMm: mm(p.beamWidth, "beamPockets.beamWidth"), depthMm: mm(p.beamDepth, "beamPockets.beamDepth"), bearingMm: mm(p.bearing, "beamPockets.bearing"), plies: p.plies };
+  })));
   return out;
 }
 
@@ -251,6 +337,7 @@ export const wallFraming = {
       ...(sill !== undefined ? { [FRAMING_KEYS.sillPlies]: sill } : {}),
       ...(spec.layoutFrom !== undefined ? { [FRAMING_KEYS.layoutFrom]: spec.layoutFrom } : {}),
       ...(overrides ?? {}),
+      ...detailValues(call, spec),
     };
     const other = otherWallMaterial(elements, wall.id, "wood");
     if (other) fail(call, `${other.words}.`);

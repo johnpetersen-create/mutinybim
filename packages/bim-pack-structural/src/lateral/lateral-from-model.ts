@@ -16,7 +16,7 @@ import { collectorAlong, OUTER_SLACK_MM, solveStoryCase, type DiaphragmSpan, typ
 import { lineShares, sdpwsDesign, usesSdpws, type DiaphragmDeflectionRead, type SegmentDeflection } from "./lateral-design";
 import { alongOf, extentAlong, fullHeightPieces, perpOf, perpRange, type DiaphragmShape, type LateralDirection } from "./lateral-geometry";
 import { isLateralSystem, LATERAL_SYSTEM_CLASS, readLateralSettings, type LateralSettings, type LateralWallType } from "./lateral-settings";
-import { SDPWS_RULE, SDPWS_RULES, wallAspectLimit } from "./sdpws";
+import { SDPWS_RULE, SDPWS_RULES, wallAspectLimit, wallBlocked } from "./sdpws";
 
 /**
  * A lateral system read from the model: the diaphragms, lines and segments
@@ -508,7 +508,7 @@ function readSystem(elements: Elements, el: BimElement, units: UnitSystem): Late
       for (const o of openings) dependsOn.add(o.id);
       const height = g.topZ - g.baseZ;
       if (method) {
-        const s = wholeWall({ line: spec.id, wallId: wid, type, method, dir, start: w.start, d, length: g.length, baseZ: g.baseZ, topZ: g.topZ, blocked: t?.sdpws?.blocked ?? null, openings: openings.map((o) => ({ u0: o.centerMm - o.widthMm / 2, u1: o.centerMm + o.widthMm / 2, z0: o.sillMm, z1: o.sillMm + o.heightMm })) , levelZ: levelOf(elements, w)?.elevationMm ?? 0 });
+        const s = wholeWall({ line: spec.id, wallId: wid, type, method, dir, start: w.start, d, length: g.length, baseZ: g.baseZ, topZ: g.topZ, blocked: t?.sdpws ? wallBlocked(t.sdpws) : null, openings: openings.map((o) => ({ u0: o.centerMm - o.widthMm / 2, u1: o.centerMm + o.widthMm / 2, z0: o.sillMm, z1: o.sillMm + o.heightMm })) , levelZ: levelOf(elements, w)?.elevationMm ?? 0 });
         segs.push(s);
         continue;
       }
@@ -517,7 +517,7 @@ function readSystem(elements: Elements, el: BimElement, units: UnitSystem): Late
         const b = { x: w.start.x + d.x * p.s1, y: w.start.y + d.y * p.s1 };
         const len = p.s1 - p.s0;
         const aspect = height / len;
-        const table = t?.sdpws ? wallAspectLimit(t.sdpws.blocked) : undefined;
+        const table = t?.sdpws ? wallAspectLimit(wallBlocked(t.sdpws)) : undefined;
         const stated = t?.maxAspect?.ratio;
         const limit = table === undefined ? stated : Math.min(table, stated ?? table);
         const counted = limit === undefined || aspect <= limit + 1e-9;

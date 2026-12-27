@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { areaConvexPieces, ceilingHeightAtPoint, derivedId, elementsOfKind, recordsOfKinds, lengthText, layerBandsMm, levelOf, materialIn, pointInPolygon, sampleWallProfileMm, convexIntersectionArea, type BimElement, type Command, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, ceilingHeightAtPoint, derivedId, elementsOfKind, recordsOfKinds, lengthText, layerBandsMm, levelOf, materialIn, planHostHoles, pointInPolygon, sampleWallProfileMm, convexIntersectionArea, type BimElement, type Command, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
 import { codeRecordFor, codeRecordIds, type CodeRecordRead } from "../code-record";
 import { inputDigest } from "../json-parts";
 import { STRUCTURAL_MATERIAL } from "../materials";
@@ -241,7 +241,7 @@ function readSet(elements: Elements, el: BimElement): FireBlockingRead {
         for (const d of read.dependsOn) deps.add(d);
         const joists = read.members.filter((m) => /joist/.test(m.role));
         structuralBlocking += read.members.filter((m) => m.role === "blocking" || m.role === "bridging").length;
-        floors.push({ set, read, outline: slab.outline, holes: (slab.placement?.kind === "area" ? slab.placement.holes : undefined) ?? [], top: read.joistTopMm, under: Math.min(read.joistTopMm, ...joists.map((m) => z + m.zBottom)) });
+        floors.push({ set, read, outline: slab.outline, holes: planHostHoles(elements, slab), top: read.joistTopMm, under: Math.min(read.joistTopMm, ...joists.map((m) => z + m.zBottom)) });
       } else if (set && isRoofFraming(set)) { const read = roofFramingOf(elements, set); for (const d of read?.dependsOn ?? []) deps.add(d); if (read) roofs.push({ id, read }); }
       else find({ code: "framing-lost", severity: "error", ids: [el.id], message: `${id} is not a wall, floor or roof framing set in the model: nothing is checked for it.` });
     }

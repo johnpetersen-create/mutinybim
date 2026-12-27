@@ -43,6 +43,7 @@ export const FLOOR_KEYS = {
   blockingRows: "struct.floor_blocking_rows_mm",
   bridgingRows: "struct.floor_bridging_rows_mm",
   joists: "struct.floor_joist_overrides",
+  cantilevers: "struct.floor_cantilevers",
   saved: "struct.floor_framing_saved",
 } as const;
 export const FLOOR_TEXT_MAX = 400;
@@ -77,6 +78,7 @@ export function floorFramingParameters(): PackParameterSet["parameters"] {
     text(FLOOR_KEYS.blockingRows, "Blocking rows", "Rows of solid blocking, JSON list of distances along the joists (mm) from the floor's start edge.", "BlockingRows"),
     text(FLOOR_KEYS.bridgingRows, "Bridging rows", "Rows of bridging, JSON list of distances along the joists (mm) from the floor's start edge.", "BridgingRows"),
     text(FLOOR_KEYS.joists, "Joist overrides", "Per-joist changes, JSON keyed by layout number (J5 is 5): double, skip.", "JoistOverrides"),
+    text(FLOOR_KEYS.cantilevers, "Cantilevers", "Supports the joists run over to a free end, JSON keyed by the wall, beam or girder id: the least distance (mm) each joist runs back from it uncut (its backspan). Unset: an end over no support is a missing support.", "Cantilevers"),
     text(FLOOR_KEYS.saved, "Saved as parts", "Written when the framing is saved as parts: a digest of what it was worked out from and how many parts were saved.", "SavedAsParts"),
   ];
 }
@@ -115,6 +117,8 @@ export interface FloorFramingSettings {
   readonly blockingRows: readonly number[];
   readonly bridgingRows: readonly number[];
   readonly joists: Readonly<Record<string, FloorJoistOverride>>;
+  /** Least backspan by support or girder id. Left out when none is stated, so framing saved before still matches. */
+  readonly cantilevers?: Readonly<Record<string, number>>;
 }
 
 export interface SavedFloorFraming { readonly signature: string; readonly count: number }
@@ -158,6 +162,7 @@ const OPENING = z.strictObject({ header_plies: z.number().int().min(1).max(4).op
 const OPENINGS = z.record(z.string().regex(/^hole[1-9][0-9]*$/, "keys are hole1, hole2, …"), OPENING);
 const JOIST = z.strictObject({ double: z.boolean().optional(), skip: z.boolean().optional() });
 const JOISTS = z.record(z.string().regex(/^[1-9][0-9]*$/, "keys are joist layout numbers"), JOIST);
+const CANTILEVERS = z.record(z.string().min(1).max(80), finite.positive().max(20_000));
 const SAVED = z.looseObject({ signature: z.string(), count: z.number().int().nonnegative() });
 
 /** Parse one stored JSON text value with its schema; the problem in words, naming the field. */
@@ -246,6 +251,9 @@ export function readFloorSettings(el: BimElement): ReadFloorSettings {
   }
   const blockingRaw = str(v[FLOOR_KEYS.blockingAtSupports]);
   if (blockingRaw && blockingRaw !== "yes" && blockingRaw !== "no") problems.push(`blocking at supports "${blockingRaw}" must be yes or no`);
+  const cantilevers = readJson(v[FLOOR_KEYS.cantilevers], CANTILEVERS, "the cantilevers", problems) ?? {};
+  const supports = readJson(v[FLOOR_KEYS.supports], SUPPORTS, "the supports", problems) ?? [];
+  for (const id of Object.keys(cantilevers)) if (!supports.includes(id) && !girders.some((g) => g.id === id)) problems.push(`the cantilevers name ${id}, which is not a listed support or girder`);
   const savedRaw = str(v[FLOOR_KEYS.saved]);
   const savedProblems: string[] = [];
   let saved: SavedFloorFraming | null = readJson(savedRaw, SAVED, "the saved record", savedProblems);
@@ -259,7 +267,7 @@ export function readFloorSettings(el: BimElement): ReadFloorSettings {
       spacingMm: spacing !== null && spacing >= 100 && spacing <= 1220 ? spacing : null,
       directionDeg: dir,
       layoutFrom: layout === "max" ? "max" : "min",
-      supports: readJson(v[FLOOR_KEYS.supports], SUPPORTS, "the supports", problems) ?? [],
+      supports,
       girders,
       headerPlies: plies(FLOOR_KEYS.headerPlies, "header plies"),
       trimmerPlies: plies(FLOOR_KEYS.trimmerPlies, "trimmer plies"),
@@ -268,6 +276,7 @@ export function readFloorSettings(el: BimElement): ReadFloorSettings {
       blockingRows: readJson(v[FLOOR_KEYS.blockingRows], ROWS, "the blocking rows", problems) ?? [],
       bridgingRows: readJson(v[FLOOR_KEYS.bridgingRows], ROWS, "the bridging rows", problems) ?? [],
       joists: readJson(v[FLOOR_KEYS.joists], JOISTS, "the joist overrides", problems) ?? {},
+      ...(Object.keys(cantilevers).length ? { cantilevers } : {}),
     },
     problems,
     saved,
@@ -307,6 +316,7 @@ export function floorSettingValues(input: {
   readonly blockingRows?: readonly number[];
   readonly bridgingRows?: readonly number[];
   readonly joists?: Readonly<Record<string, FloorJoistOverride>>;
+  readonly cantilevers?: Readonly<Record<string, number>>;
 }): { readonly values: Record<string, string | number | null> } | { readonly refused: string } {
   const sorted = <T>(o: Readonly<Record<string, T>>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const r = (n: number) => Math.round(n * 10) / 10;
@@ -343,6 +353,7 @@ export function floorSettingValues(input: {
     [FLOOR_KEYS.blockingRows]: input.blockingRows?.length ? JSON.stringify(input.blockingRows.map(r)) : null,
     [FLOOR_KEYS.bridgingRows]: input.bridgingRows?.length ? JSON.stringify(input.bridgingRows.map(r)) : null,
     [FLOOR_KEYS.joists]: input.joists && Object.keys(input.joists).length ? JSON.stringify(sorted(input.joists)) : null,
+    [FLOOR_KEYS.cantilevers]: input.cantilevers && Object.keys(input.cantilevers).length ? JSON.stringify(Object.fromEntries(Object.entries(sorted(input.cantilevers)).map(([k, x]) => [k, r(x)]))) : null,
   };
   for (const [k, val] of Object.entries(values)) if (typeof val === "string" && val.length > FLOOR_TEXT_MAX) return { refused: `${k} is ${val.length} characters, over the ${FLOOR_TEXT_MAX}-character limit` };
   return { values };

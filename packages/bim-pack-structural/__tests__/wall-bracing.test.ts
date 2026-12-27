@@ -203,3 +203,26 @@ describe("a house's braced wall lines", () => {
     expect(said(apply(short, [{ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" } as Command]))).toMatch(/6\D858 mm of bracing, 8\D534 mm needed/);
   });
 });
+
+describe("corners and hold-downs in SDC D, R602.10.2.2.1", () => {
+  const d = { seismic: { sdc: "D1" as const, source } };
+  const inset = (ends: WallBracingLine["ends"]) => ({ walls: [{ wall: id.south!, method: "WSP", panels: [{ from: 2, to: 6 }, { from: 16.5, to: 30 }] }], seismic: { ft: 12, lineLengthFt: 30, source }, ends });
+  const south = (m: ModelState) => read(m).findings.filter((f) => f.line === "S" && f.severity !== "info").map((f) => `${f.severity}:${f.code}`);
+  it("reads the 24 in panel each side of a corner from the walls", async () => {
+    const m = await restate({ basis: d, south: inset({ as: "panel_each_side", source }) });
+    expect(south(m)).toEqual([]);
+    // A door 1 ft from the corner, round it on the west wall.
+    const door = await run(m, (ctx) => { building.door(ctx, { wall: id.west!, along: ft(2.5), width: ft(3), height: inch(80) }); });
+    expect(south(door)).toEqual(["error:corner-return"]);
+    expect(read(door).findings.find((f) => f.code === "corner-return")?.message).toMatch(/6.0 ft of full-height wall on this side and 1.0 ft round it/);
+  });
+  it("holds a stated hold-down to 1,800 lb", async () => {
+    const held = async (holdDownLb?: number) => south(await restate({ basis: d, south: inset({ as: "hold_down", source, ...(holdDownLb ? { holdDownLb } : {}) }) }));
+    expect([await held(), await held(1799), await held(1800)]).toEqual([["warning:end-hold-down"], ["error:end-hold-down"], []]);
+  });
+  it("points first-story veneer in SDC D at R602.10.6.5", async () => {
+    const codes = async (over: Partial<WallBracingBasis>) => read(await restate({ basis: { ...over, veneer: { kind: "first_story", source } } })).findings.map((f) => f.code);
+    expect(await codes(d)).toContain("veneer-first-story");
+    expect(await codes({})).not.toContain("veneer-first-story");
+  });
+});

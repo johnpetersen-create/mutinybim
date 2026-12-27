@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalBytes, derivedId, elementsOfKind, elementTypeValue, lineMeetingsOf, OPENING_SILL_KEY, openingSillMm, sha384Digest, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
-import { frameWall, isComplete, type FramingEnd, type FramingFinding, type FramingMember, type FramingOpeningInput, type FramingResult, type FramingTee } from "./wall-framing-members";
+import { frameWall, isComplete, type FramingEnd, type FramingFinding, type FramingMember, type FramingOpeningInput, type FramingResult, type FramingTee, type MeetingSides } from "./wall-framing-members";
 import { isWallFraming, readFramingSettings, type ReadFramingSettings } from "./wall-framing-settings";
 import { cfsWallFramingIndex } from "../cfs/cfs-wall-settings";
 import { framingSetsByWall, otherWallMaterial } from "../wall-material";
@@ -164,6 +164,19 @@ export function joinsOf(elements: Elements, wall: BimElement & { kind: "wall" })
   return { start: ends.start, end: ends.end, tees, met };
 }
 
+/** Which side of `wall` each wall it meets runs off to, for a detail that lies against one face. */
+function sidesOf(elements: Elements, wall: BimElement & { kind: "wall" }): MeetingSides {
+  const met = lineMeetingsOf(elements, wall.id);
+  const side = (otherId: string, otherEnd: "start" | "end" | null): 1 | -1 => {
+    const o = wallOf(elements, otherId);
+    if (!o) return 1;
+    const far = otherEnd === "end" ? o.start : o.end;
+    return (wall.end.x - wall.start.x) * (far.y - wall.start.y) - (wall.end.y - wall.start.y) * (far.x - wall.start.x) < 0 ? -1 : 1;
+  };
+  const ends = Object.fromEntries((met?.atEnds ?? []).map((m) => [m.end, side(m.otherId, m.otherEnd)])) as { start?: 1 | -1; end?: 1 | -1 };
+  return { ...ends, tees: Object.fromEntries((met?.onFace ?? []).map((m) => [m.otherId, side(m.otherId, m.otherEnd)])) };
+}
+
 /** The openings in a wall, from its start, as the framing reads them. */
 export function openingsOf(elements: Elements, wall: BimElement & { kind: "wall" }): FramingOpeningInput[] {
   const out: FramingOpeningInput[] = [];
@@ -245,7 +258,9 @@ function computeWallFraming(elements: Elements, el: BimElement, units: UnitSyste
     if (!known.has(id)) findings.push({ code: "orphan-override", severity: "warning", openingId: id, message: `The override for opening ${id} names an opening that is no longer in wall ${wall.id}. Remove it or point it at the opening that replaced it.` });
   }
   const joins = joinsOf(elements, wall);
-  const input = { lengthMm: dir.l, heightMm, thicknessMm: wall.thickness, openings, start: joins.start, end: joins.end, tees: joins.tees, settings: settings.settings, ...(units ? { unitSystem: units } : {}) };
+  // Only when a stated detail reads them, so framing saved before details existed still matches its signature.
+  const sides = settings.settings.details ? sidesOf(elements, wall) : null;
+  const input = { ...(sides ? { sides } : {}), lengthMm: dir.l, heightMm, thicknessMm: wall.thickness, openings, start: joins.start, end: joins.end, tees: joins.tees, settings: settings.settings, ...(units ? { unitSystem: units } : {}) };
   const result: FramingResult = frameWall(input);
   const n = { x: -dir.y, y: dir.x };
   const at = (u: number, v: number): Vec2 => ({ x: wall.start.x + dir.x * u + n.x * v, y: wall.start.y + dir.y * u + n.y * v });
@@ -256,7 +271,7 @@ function computeWallFraming(elements: Elements, el: BimElement, units: UnitSyste
     zBottom: baseMm + m.z0,
     zTop: baseMm + m.z1,
   }));
-  const signature = digest([wall.start, wall.end, wall.thickness, heightMm, baseMm, openings, joins.start, joins.end, joins.tees, settings.settings, settings.problems]);
+  const signature = digest([wall.start, wall.end, wall.thickness, heightMm, baseMm, openings, joins.start, joins.end, joins.tees, settings.settings, settings.problems, ...(sides ? [sides] : [])]);
   const all = [...findings, ...result.findings];
   const stale = settings.saved !== null && settings.saved.signature !== signature;
   if (settings.saved?.legacy) all.push({ code: "saved-legacy", severity: "warning", message: "The framing was saved as parts with an older record that can't be checked against the wall. Save the framing again to replace its parts and record it as current." });

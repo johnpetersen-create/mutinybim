@@ -2,7 +2,7 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { sdpwsDiaphragmSchema, sdpwsWallSchema } from "./sdpws";
+import { sdpwsAnchorBoltsSchema, sdpwsDiaphragmSchema, sdpwsWallSchema } from "./sdpws";
 
 /**
  * Where a lateral system's inputs are stored, and how they are read back.
@@ -111,7 +111,7 @@ export function lateralSystemParameters(): PackParameterSet["parameters"] {
     text(LATERAL_KEYS.basis, "Force basis", "JSON { basis: \"asd\" | \"strength\", source }: the level every stated force and capacity in this system is at. Nothing is converted between them.", "ForceBasis"),
     text(LATERAL_KEYS.diaphragms, "Diaphragms", "JSON list: each { id (a slab or roof), distribution (flexible | rigid), forces: { x?, y? } each { wind?, seismic? } as { lb, source }, eccentricity?: { ratio, source }, allowable?: { wind?, seismic? } as { plf, source } or sdpws?: the assembly, with its nominal unit shear by direction from SDPWS; chordCapacity?, collectorCapacity?: { lb, source } }.", "Diaphragms"),
     text(LATERAL_KEYS.lines, "Shear wall lines", "JSON list: each { id, direction (x | y), supports (a diaphragm id), walls: [{ wall, type, method? (perforated | ftao: the whole wall as one, by SDPWS; left out, each full-height piece on its own) }] }. Engineer-defined: nothing is inferred.", "ShearWallLines"),
-    text(LATERAL_KEYS.wallTypes, "Shear wall types", "JSON object of types: { unitShear?: { wind?, seismic? } as { plf, source }, maxAspect?: { ratio, source }, holdDown?: { lb, source, product? }, sillAnchorage?: { plf, source }, wallDead?: { psf, source }, sdpws?: a wood structural panel assembly with its nominal unit shear from SDPWS Table 4.3A, in place of unitShear }. Never looked up.", "ShearWallTypes"),
+    text(LATERAL_KEYS.wallTypes, "Shear wall types", "JSON object of types: { unitShear?: { wind?, seismic? } as { plf, source }, maxAspect?: { ratio, source }, holdDown?: { lb, source, product? }, sillAnchorage?: { plf, source }, wallDead?: { psf, source }, sdpws?: a wood structural panel assembly with its nominal unit shear from SDPWS Table 4.3A, in place of unitShear, and otherFace? for sheathing on both; anchorBolts?: { diameterIn, washer, source } }. Never looked up.", "ShearWallTypes"),
     text(LATERAL_KEYS.options, "Lateral options", "JSON: deadFactor?: { factor, source }, holdDownOffsetIn?: { in, source }, collectorFactor?: { factor, source }, gravityTransfer?: an id, seismicDesignCategory?: { sdc, source }, drift?: { wind?: { maxRatio, source }, seismic?: { maxRatio, cd, ie, source } }.", "LateralOptions"),
     text(LATERAL_KEYS.review, "Engineer's review", "Written when an engineer reviews the system, JSON: by, date, source, and digests of the geometry (diaphragm outlines and holes included), forces (with the Code of Record's edition and source) and capacities (with each wall's type) reviewed. A change to any of them makes the review stale.", "Review"),
     text(LATERAL_KEYS.verified, "Verified connections", "The connections (hold-downs, anchorage, collectors, foundations) an engineer verified, as a JSON list of ids from the system's read, or [\"*\"].", "VerifiedConnections"),
@@ -157,6 +157,8 @@ const wallType = z.strictObject({
   wallDead: z.strictObject({ psf: z.number().finite().nonnegative().max(500), source }).optional(),
   /** A wood structural panel wall by SDPWS, in place of `unitShear`. */
   sdpws: sdpwsWallSchema.optional(),
+  /** Its bolts to the foundation, for the washers SDPWS 4.3.6.4.3 asks for. Their shear is `sillAnchorage`. */
+  anchorBolts: sdpwsAnchorBoltsSchema.optional(),
   /** A perforated wall's bottom plate anchorage against uplift along its full-height sheathing (SDPWS 4.3.6.4.2.1). */
   plateUplift: plf.optional(),
   /** The strap or blocking at an opening's corners in a force transfer wall. */

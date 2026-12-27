@@ -2,6 +2,7 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { CORNER_DETAILS, readBeamPockets, readFixtureBacking, readPlateSplices, TEE_DETAILS, type FramingDetails } from "./wall-framing-details";
 import { lumberOf, type FramingSettings, type OpeningOverride, type StudPack } from "./wall-framing-members";
 
 /**
@@ -35,6 +36,12 @@ export const FRAMING_KEYS = {
   layoutFrom: "struct.framing_layout_from",
   openings: "struct.framing_openings",
   packs: "struct.framing_stud_packs",
+  cornerDetail: "struct.framing_corner_detail",
+  teeDetail: "struct.framing_tee_detail",
+  ladderSpacing: "struct.framing_ladder_spacing_mm",
+  splices: "struct.framing_plate_splices",
+  backing: "struct.framing_backing",
+  pockets: "struct.framing_beam_pockets",
   saved: "struct.framing_saved",
 } as const;
 
@@ -76,6 +83,12 @@ export function wallFramingParameters(): PackParameterSet["parameters"] {
     { key: FRAMING_KEYS.layoutFrom, label: "Layout from", classes: CLASSES, valueType: "choice", choices: ["start", "end"], group: "Wall framing", description: "Which end of the wall the common stud layout is counted from. Unset: start.", ifc: pset("LayoutFrom") },
     ...FRAMING_OPENINGS_KEYS.map((key, i) => text(key, i === 0 ? "Opening overrides" : `Opening overrides (${i + 1})`, i === 0 ? "Per-opening changes as compact JSON keyed by opening id: header_size, jacks_per_side, kings_per_side, sill_plies, skip. Overrides that don't fit continue in the next opening overrides field." : "More per-opening changes, as in the first opening overrides field.", i === 0 ? "OpeningOverrides" : `OpeningOverrides${i + 1}`, FRAMING_OPENINGS_MAX_LENGTH)),
     text(FRAMING_KEYS.packs, "Stud packs", "Stud packs under concentrated loads, as a JSON list: id, at_mm (centre from the wall's start) and plies. Put there by the engineer; each stud is the wall's stud size.", "StudPacks", 400),
+    { key: FRAMING_KEYS.cornerDetail, label: "Corner detail", classes: CLASSES, valueType: "choice", choices: [...CORNER_DETAILS], group: "Wall framing", description: "The through wall's end at a corner, as stated: doubled (two studs), three_stud, or california (an end stud and one laid flat on the inside face). Unset: doubled.", ifc: pset("CornerDetail") },
+    { key: FRAMING_KEYS.teeDetail, label: "Tee detail", classes: CLASSES, valueType: "choice", choices: [...TEE_DETAILS], group: "Wall framing", description: "What backs a wall that meets this one's face, as stated: two_stud (one each side), flat_stud (one laid flat behind it) or ladder (blocks between the studs). Unset: two_stud.", ifc: pset("TeeDetail") },
+    { key: FRAMING_KEYS.ladderSpacing, label: "Ladder block spacing", classes: CLASSES, valueType: "quantity", kind: "length", unit: "mm", group: "Wall framing", description: "Up the wall between a ladder tee's blocks, centre to centre, as stated.", ifc: pset("LadderBlockSpacing") },
+    text(FRAMING_KEYS.splices, "Plate splices", "Where the plates are joined, as JSON: lap_mm (the least between a joint in one top plate and in the other, as stated) and lists lower, upper and bottom of distances from the wall's start in mm.", "PlateSplices", 400),
+    text(FRAMING_KEYS.backing, "Fixture backing", "Flat blocking between the studs, as a JSON list: id, from_mm, to_mm, z_mm (its middle above the wall's base), size and side (left or right, looking from the wall's start).", "FixtureBacking", 400),
+    text(FRAMING_KEYS.pockets, "Beam pockets", "Where beams end in the wall, as a JSON list: id, at_mm, width_mm, depth_mm, bearing_mm (the beam's underside above the wall's base) and plies (studs under it).", "BeamPockets", 400),
     text(FRAMING_KEYS.saved, "Saved as parts", "Written when the framing is saved as parts: a digest of what it was worked out from and how many parts were saved. The parts are then the framing.", "SavedAsParts", FRAMING_SAVED_MAX_LENGTH),
   ];
 }
@@ -304,6 +317,22 @@ export function readFramingSettings(el: BimElement): ReadFramingSettings {
   }
   const packs = readStudPacks(v[FRAMING_KEYS.packs]);
   if (packs.problem) problem(FRAMING_KEYS.packs, packs.problem);
+  const choice = <T extends string>(key: string, what: string, of: readonly T[]): T | undefined => {
+    const raw = str(v[key]);
+    const hit = of.find((x) => x === raw);
+    if (raw && !hit) problem(key, `the ${what} detail "${raw}" must be ${of.join(", ")}`);
+    return hit;
+  };
+  const corner = choice(FRAMING_KEYS.cornerDetail, "corner", CORNER_DETAILS);
+  const tee = choice(FRAMING_KEYS.teeDetail, "tee", TEE_DETAILS);
+  const ladder = num(v[FRAMING_KEYS.ladderSpacing]);
+  if (ladder !== null && !(ladder > 0)) problem(FRAMING_KEYS.ladderSpacing, "the ladder block spacing must be more than 0");
+  const [splices, backing, pockets] = [readPlateSplices(v[FRAMING_KEYS.splices]), readFixtureBacking(v[FRAMING_KEYS.backing]), readBeamPockets(v[FRAMING_KEYS.pockets])];
+  for (const [key, r] of [[FRAMING_KEYS.splices, splices], [FRAMING_KEYS.backing, backing], [FRAMING_KEYS.pockets, pockets]] as const) if (r.problem) problem(key, r.problem);
+  const details: FramingDetails = {
+    ...(corner ? { corner } : {}), ...(tee ? { tee } : {}), ...(ladder !== null && ladder > 0 ? { ladderSpacingMm: ladder } : {}),
+    ...(splices.value ? { splices: splices.value } : {}), ...(backing.value?.length ? { backing: backing.value } : {}), ...(pockets.value?.length ? { pockets: pockets.value } : {}),
+  };
   const ov = { overrides: merged };
   // A saved record that can't be read still means the framing was saved: read it as saved and out of date, so the
   // derived members are never drawn over saved parts, and say so.
@@ -327,6 +356,7 @@ export function readFramingSettings(el: BimElement): ReadFramingSettings {
       openings: ov.overrides,
       // Only when there are some, so framing saved before packs existed still matches its signature.
       ...(packs.packs.length ? { packs: packs.packs } : {}),
+      ...(Object.keys(details).length ? { details } : {}),
     },
     problems: problemDetails.map((p) => p.message),
     problemDetails,

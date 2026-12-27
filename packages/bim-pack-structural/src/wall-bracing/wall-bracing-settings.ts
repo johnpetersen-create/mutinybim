@@ -126,8 +126,8 @@ const line = z.strictObject({
   holdDown800: z.boolean().optional(),
   /** Gypsum board fastened at 4 in. with its joints blocked (item 7). */
   gypsumAt4In: z.boolean().optional(),
-  /** How the line's ends are built, where the code turns on it: R602.10.2.2.1 in SDC D, R602.10.7 for continuous sheathing. */
-  ends: z.strictObject({ as: z.enum(["panel_each_side", "hold_down"]), source }).optional(),
+  /** How the line's ends are built, where the code turns on it: R602.10.2.2.1 in SDC D, R602.10.7 for continuous sheathing. holdDownLb: the end hold-downs' allowable load. */
+  ends: z.strictObject({ as: z.enum(["panel_each_side", "hold_down"]), holdDownLb: z.number().positive().max(50000).optional(), source }).optional(),
   /** Designed instead (R602.10, R301.1): the lateral system that has it, or where the design is. Then nothing here is worked out for it. */
   designed: z.strictObject({ lateral: ident.optional(), source }).optional(),
 });

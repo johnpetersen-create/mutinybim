@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { areaConvexPieces, unitSystemOf, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, planHostHoles, unitSystemOf, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { penetration, type Convex, type P3, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { floorFramingOf } from "../wood-floor/floor-framing-from-model";
 import { fireBlockingOf } from "./fire-blocking-from-model";
@@ -135,7 +135,7 @@ function runServices(ctx: RuleContext, el: BimElement): void {
     const slab = slabId ? elements[slabId] : undefined;
     if (slab?.kind !== "slab") continue;
     const under = floorFramingOf(elements, set as BimElement, unitSystemOf(ctx.model))?.joistTopMm ?? 0;
-    const holes = slab.placement?.kind === "area" ? slab.placement.holes ?? [] : [];
+    const holes = planHostHoles(ctx.model.elements, slab);
     for (const p of areaConvexPieces(slab.outline, holes) ?? []) through(slab.id, "a framed floor", slab.id, p, under, under + slab.thickness);
   }
 }
