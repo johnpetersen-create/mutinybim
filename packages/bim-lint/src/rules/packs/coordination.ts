@@ -16,7 +16,7 @@ import { finish, type Steps } from "../../turns";
 import { linkedDrawingRules } from "./linked-drawings";
 import { bearsOnThisWall } from "./footprint";
 import { bearingContact } from "./bearing-contact";
-import { CLASH_OUTLINE, framingThroughShell } from "./shell-crossings";
+import { CLASH_OUTLINE, framingThroughShell, crossesRoofFace } from "./shell-crossings";
 
 /**
  * Clashes between solids: ours against ours, ours against linked models.
@@ -34,7 +34,8 @@ import { CLASH_OUTLINE, framingThroughShell } from "./shell-crossings";
  * A body can also intersect a linked roof or slab away from its base.
  * A part that comes up through one of our roofs (a connector, a sleeve, a
  * support) is clash-hard unless it fits an opening there. One that stands on
- * the roof is not (`comesThroughRoof`).
+ * the roof is not, nor is one that lies along its slope
+ * and stays above its underside, such as a valley flashing (`crossesRoofFace`).
  * An analytical stand-in (`analytical.stand_in`, the kernel's
  * `isAnalyticalStandIn`) repeats a linked model's element so loads can read
  * it: it is in no pair, on either side. The linked element is the solid.
@@ -228,20 +229,41 @@ function underOpening(ctx: RuleContext, body: BodyRecord, host: BimElement): boo
 }
 
 /**
- * Whether a part comes up through this roof, read at the part's middle. One that stands on the roof, by the rule
- * placement reads (`faceHoldsUp`: from the roof's underside up), doesn't. A curb or a sleeve that starts below the roof
- * does, however high it goes. A solid part must reach the roof's top too: what stops short of it (a hanger, a joist, an
- * attic unit) is fixed to the roof or under it, not through it.
+ * At a support or sleeve's center, apply the same seating test as placement.
+ * This can establish that the part spans the roof, but cannot rule a crossing
+ * out: on a slope a different leg may pierce both faces away from the center.
  */
-function comesThroughRoof(ctx: RuleContext, part: Extract<BimElement, { kind: "part" }>, body: BodyRecord, roofId: string): boolean {
-  const roof = ctx.model.elements[roofId];
-  const row = roof ? surfaceFaceRow(roof.kind) : null;
-  if (!roof || !row) return false;
+function spansAtCenter(ctx: RuleContext, body: BodyRecord, roof: BimElement): boolean {
+  const row = surfaceFaceRow(roof.kind);
+  if (!row) return false;
   const { min, max } = body.box;
   const tolMm = ctx.config.tolerance_in * MM_PER_IN;
   const face = row.faceAt(roof, ctx.model.elements, { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 });
-  if (face === null || faceHoldsUp(row.role, face, min.z, tolMm)) return false;
-  return max.z >= face.top - tolMm || isHollowPart(ctx.model.elements, part);
+  return face !== null && !faceHoldsUp(row.role, face, min.z, tolMm) && max.z >= face.top - tolMm;
+}
+
+/**
+ * A part's solids that don't stand on this roof. Solids that start at one height (a curb's four sides, a unit's legs)
+ * stand together, read at the middle of them all as placement reads a unit: on a slope a flat curb seated in the roof
+ * has its uphill side under the roof's underside, and is no crossing. A leg that starts at a height of its own is read
+ * where it is.
+ */
+function offTheRoof(ctx: RuleContext, solids: readonly Convex[], roof: BimElement): Convex[] {
+  const row = surfaceFaceRow(roof.kind);
+  if (!row) return [...solids];
+  const tolMm = ctx.config.tolerance_in * MM_PER_IN;
+  const groups: { readonly base: number; readonly solids: Convex[] }[] = [];
+  for (const { solid, base } of solids.map((solid) => ({ solid, base: Math.min(...solid.points.map((v) => v.z)) })).sort((a, b) => a.base - b.base)) {
+    const last = groups[groups.length - 1];
+    if (last && base - last.base <= tolMm) last.solids.push(solid);
+    else groups.push({ base, solids: [solid] });
+  }
+  return groups.flatMap(({ base, solids }) => {
+    const xs = solids.flatMap((s) => s.points.map((v) => v.x)), ys = solids.flatMap((s) => s.points.map((v) => v.y));
+    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    const face = row.faceAt(roof, ctx.model.elements, middle);
+    return face !== null && faceHoldsUp(row.role, face, base, tolMm) ? [] : solids;
+  });
 }
 
 interface WallFootprint {
@@ -608,7 +630,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
       // part (a curb, a connector, a support) that comes up through it, but not equipment or a curb seated on the roof.
       if (other.kind === "roof") {
         if (el.kind !== "run_segment" && el.kind !== "run_fitting" && el.kind !== "duct_segment" &&
-          !(el.kind === "part" && comesThroughRoof(ctx, el, body, other.elementId))) continue;
+          !(isPart && body.box.min.z < other.box.max.z && body.box.max.z >= other.box.min.z)) continue;
       } else if (!OUR_OBSTACLES.has(other.kind)) continue;
       if (isAnalyticalStandIn(ctx.model.elements[other.elementId])) continue;
       if (ctx.joined(el.id, other.elementId)) continue;
@@ -648,6 +670,11 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
       ? linkedFaceCrossing(body.pieces(), other.box, other.trianglesMm, ctx.config.tolerance_in * MM_PER_IN)
       : undefined;
     if (!linkedFace && measure.kind === "gap" && measure.gapMm >= clearanceMm) continue;
+    // Keep what stands on the roof, and a flashing in the thickness, clear. An offset leg can still cross a sloped roof on its own.
+    if (isPart && other.kind === "roof" && obstacle) {
+      const spans = spansAtCenter(ctx, body, obstacle) || isHollowPart(ctx.model.elements, el);
+      if (!crossesRoofFace(ctx, offTheRoof(ctx, body.pieces(), obstacle), obstacle, spans)) continue;
+    }
     const shell = isPart && isHollowBody(body.pieces());
     // A part in a wall opening (a unit's wall plenum in its louver opening, a sleeve in its bore) never meets the wall.
     // Cache the opening result with the measured pair so hard, soft and
@@ -1069,7 +1096,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-hard",
-    version: 9,
+    version: 10,
     pack: "coordination",
     pairsOnly: true,
     severity: "error",
@@ -1089,7 +1116,7 @@ export const coordinationRules: readonly RuleDef[] = [
     // overlap with those may be with a hole. It is a place to look, with an id of its own: accepted here, the same
     // pair still comes up under clash-hard once its real shape is measured.
     id: CLASH_OUTLINE,
-    version: 1,
+    version: 2,
     pack: "coordination",
     hardClash: true,
     softens: "clash-hard",
@@ -1150,7 +1177,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 8,
+    version: 9,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

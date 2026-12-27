@@ -47,7 +47,7 @@ describe("b8-closed-branch-refuses-writes", () => {
     if (!served) throw new Error("branch not served");
     const editor = attach(served.hub, avery, "branch-avery", { modelId: made.branch.modelId });
     await settle();
-    host.registry.markMerged(made.branch.modelId);
+    await host.registry.markMerged(made.branch.modelId);
     editor.client.submit({ type: "set_terminal_cfm", terminalId: "sd-2", cfm: 200 });
     await settle();
     const refused = editor.outcomes[0];

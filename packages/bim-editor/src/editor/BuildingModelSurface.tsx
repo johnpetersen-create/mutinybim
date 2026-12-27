@@ -70,6 +70,8 @@ import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
+import { useContributionsVersion } from './contributions/AddonComponent'
+import { useRibbonFocus } from './layout/use-focused-ribbon'
 import { ModelFromStore } from './state/model-from-store'
 import { reloadPage, STALE_CHUNK_RELOAD_ACTION } from './contributions/chunk-error'
 import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
@@ -293,7 +295,6 @@ import { TopDownPlanMemory, openWholeModel } from './open-whole-model'
 import { groupSelectionKeys } from './selection-keys'
 import { deleteKeyTarget } from './delete-key'
 import { heightAfterChoosingPart, type TypedPlaceHeight } from './place-height'
-import { useContributionsVersion } from './contributions/AddonComponent'
 import { sharedValue, useAddonWorkflows } from './contributions/host-slots'
 import type { WorkflowServices } from './contributions/types'
 import { useAutoSize, useRoutePipeTypes } from './plumbing/surface'
@@ -406,6 +407,18 @@ function RibbonTrailing({ targetId, children }: { targetId: string; children: Re
 
 /** The project's black-only printing choice (Sheets › Black only), re-read only when the model changes. */
 const printBlackOnlySelector: ModelSelector<boolean> = (snapshot) => (snapshot.model ? organizationOf(snapshot.model).printBlackOnly : false)
+
+// Resolve the model's disciplines below LayoutPrefsProviderFrom, and only for the mounted
+// controls. A panel width or collapse change need not render the whole model surface.
+function ModelRibbon({ store, ...props }: Omit<ComponentProps<typeof MemoRibbon>, 'focus'> & { store: ModelStore }) {
+  const focus = useRibbonFocus(store)
+  return <MemoRibbon {...props} focus={focus} />
+}
+
+function ModelToolDock({ store, ...props }: Omit<ComponentProps<typeof ToolDock>, 'focus'> & { store: ModelStore }) {
+  const focus = useRibbonFocus(store)
+  return <ToolDock {...props} focus={focus} />
+}
 
 export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
@@ -3107,10 +3120,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         if (!refusal) openItem({ kind: 'view', id })
         return refusal
       }
-      // A level that already has a plan: the same crop, so a ceiling plan lines up with its floor plan on sheets.
-      // Otherwise the new work and a few metres around it, so the view fits a sheet at its scale.
+      // Let create_view match an existing plan or fit the new plan to its visible floor.
+      // Only the viewer knows the extent of linked models.
       const shown = currentModel()
-      const crop = viewType === 'detail' ? undefined : ((shown ? matchingPlanCrop(shown, viewType, input.level) : null) ?? (await viewer?.workRectMm(3)) ?? undefined)
+      const linkedPlan = currentReferences.length > 0 && (viewType === 'floor_plan' || viewType === 'ceiling_plan')
+      const crop = linkedPlan ? ((shown ? matchingPlanCrop(shown, viewType, input.level) : null) ?? (await viewer?.workRectMm(3)) ?? undefined) : undefined
       const levelElevationMm = input.level ? await elevationOf(input.level) : undefined
       const id = newId('view')
       const refusal = submitWithUndo(
@@ -3138,7 +3152,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       openItem({ kind: 'view', id }, display)
       return null
     },
-    [elevationOf, submitWithUndo, openItem, projection, currentModel, viewDisplayPrefs],
+    [elevationOf, submitWithUndo, openItem, projection, currentModel, currentReferences.length, viewDisplayPrefs],
   )
 
   const createSection = useCallback(
@@ -3156,7 +3170,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           props: {
             section: cut,
             scale: props.scale ?? 48,
-            ...(props.level ? { level: props.level } : {}),
+            // The plan supplies a height datum. Its level filter would hide every other storey.
             ...(props.levelElevationMm !== undefined ? { levelElevationMm: props.levelElevationMm } : levelElevations[props.level ?? ''] !== undefined ? { levelElevationMm: levelElevations[props.level ?? ''] } : {}),
           },
         },
@@ -4465,7 +4479,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     >
       <div className={partEditor || shapeEditor ? 'hidden' : 'contents'} inert={!!partEditor || !!shapeEditor}>
       {hosted && HostHeaderTrailing ? <HostHeaderTrailing>{headerStatus}</HostHeaderTrailing> : null}
-      {!studio && <MemoRibbon showBrand={presentation === 'standalone'} tabs={ribbonTabs} quick={ribbonQuick} value={ribbonTab} onValueChange={onRibbonTab} trailingSlotId={hosted ? undefined : ribbonTrailingId} />}
+      {!studio && <ModelRibbon store={modelStore} showBrand={presentation === 'standalone'} tabs={ribbonTabs} quick={ribbonQuick} value={ribbonTab} onValueChange={onRibbonTab} trailingSlotId={hosted ? undefined : ribbonTrailingId} />}
       {hosted || studio ? null : (
         <RibbonTrailing targetId={ribbonTrailingId}>
           <div className="flex min-w-0 items-center">
@@ -4488,7 +4502,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
       <Workspace className="relative flex min-h-0 flex-1">
         <NewVersionNotice port={host.data.pageBuild} connected={socketLive || status === 'read_only'} sendPaused={() => sessionRef.current?.flushNudge()} waitReason={reloadWait} />
-        {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
+        {studio && <ModelToolDock store={modelStore} libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
             section={librarySection}

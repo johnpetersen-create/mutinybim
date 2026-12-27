@@ -12,6 +12,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [ctx: the script context](script-kit/ctx.md): What a script's `run(ctx)` gets: reading the model slice it declared, sending edits, running calcs and reads, proposals, labels and reports.
   - [units](script-kit/units.md): Typed lengths and other measures. Every length a kit function takes is a `units.*` value, never a bare number.
   - [building](script-kit/building.md): Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and spaces.
+  - [barriers](script-kit/barriers.md): Water, air, vapor and thermal control on the walls, roofs and parts already in a model: which piece keeps out what, which goes over which, how each edge stops, the laps measured from the bodies, and the order they go in.
   - [routes](script-kit/routes.md): Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends, and connecting into a run.
   - [equipment](script-kit/equipment.md): Placing parts (equipment, fixtures, devices) by type, and their connectors.
   - [parts](script-kit/parts.md): Making part types: a part's bodies, connectors and parameters.

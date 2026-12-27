@@ -68,6 +68,7 @@ export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-workcells";
 export * from "./kit-games";
+export type { FindingGame, FindingGameSpec, GameCheckSpec, GameFind, GameFindStatus, GameStandSpec, OwnFindSpec } from "./kit-finding-games";
 export type { ViewAtmosphere, WalkGame, WalkGameEffect, WalkGameLogEntry, WalkGameObjectiveStatus, WalkGameRoleReport, WalkGameSimulation, WalkGameStatus } from "@permitzip/bim-kernel";
 export type { StraightSliderAttachment, SavedSliderStatus } from "@permitzip/bim-kernel";
 export { inTurns, type Steps } from "@permitzip/bim-lint";
@@ -76,6 +77,7 @@ export type { CompareRegistersSpec, RegisterCell, RegisterComparison, RegisterDi
 export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export { readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
+export { disciplinesInUseRead, type DisciplineInUseRow, type DisciplinesInUseReport } from "./kit-disciplines";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "@permitzip/bim-kernel";
 export type { DuctBlankRow, DuctCutListReport, DuctCutListSettings, ExportDuctBlanksSpec, SavedDuctCutList } from "./kit-duct-blanks";
@@ -112,6 +114,7 @@ export type { NdsCodeOfRecordInfo, WallHeaderDesignInfo, WallHeaderDesignSpec, W
 export type { ServiceAmenityKind, ServiceAmenitySpec, ServiceDemandReport, ServiceDemandRow, ServiceDemandSpec, ServiceSewerRatesSpec, ServiceUnitTypeSpec, SewerRateBasis } from "./kit-service-demand";
 export * from "./kit-mechanical";
 export type { ProvisionSet, ProvisionSetInput } from "@permitzip/bim-calc";
+export * from "./kit-barriers";
 export * from "./kit-controls";
 export * from "./kit-sequence";
 export * from "./kit-automation";

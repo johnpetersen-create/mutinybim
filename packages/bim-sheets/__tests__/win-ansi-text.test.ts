@@ -8,6 +8,7 @@
  */
 import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { layoutMarkupLabels, type DrawingItem, sceneToSvg, markupToPrimitives, asElementId, type Primitive, type SheetScene } from "@permitzip/bim-kernel";
+import { nodeNoteFonts } from "../src/pdf";
 import { renderSheetPdfWith } from "../src/pdf-core";
 import { winAnsiText } from "../src/text/win-ansi";
 
@@ -116,6 +117,42 @@ describe("standard-font text in a sheet PDF", () => {
       { text: '⅜" HW', printed: '3/8" HW' },
       { text: "480V Δ − 208Y/120V", printed: "480V DELTA - 208Y/120V" },
     ]);
+  });
+
+  it("honors an explicit sans-serif family without changing serif or fixed-width faces", async () => {
+    const labels = scene(["PŘÍČKA", "ŁAZIENKA", "ÁRVÍZTŰRŐ", "KUCHYNĚ"]);
+    const families = ["sans-serif", "Arial, sans-serif", "serif", "monospace"];
+    const primitives = labels.primitives.map((p, i) => ({ ...p, fontFamily: families[i] }));
+    const pdf = await renderSheetPdfWith({ ...labels, primitives }, META, null, nodeNoteFonts());
+    expect(pdf.substitutedText).toEqual([{ text: "ÁRVÍZTŰRŐ", printed: "ÁRVÍZT?R?" }, { text: "KUCHYNĚ", printed: "KUCHYN?" }]);
+    // Ordinary text with the same explicit family retains its original face.
+    const plain = scene(["OFFICE 101"]);
+    const legacy = await renderSheetPdfWith({ ...plain, primitives: plain.primitives.map((p) => ({ ...p, fontFamily: "sans-serif" })) }, META, null, nodeNoteFonts());
+    expect(Buffer.from(legacy.bytes).toString("latin1")).toContain("/BaseFont /Times-Roman");
+  });
+
+  it("prints plan text with Central European letters in the note face, and leaves every other sheet's bytes alone", async () => {
+    const pdf = await renderSheetPdfWith(scene(["LOŽNICE PŘÍZEMÍ", "ŁAZIENKA", "OFFICE 101"]), META, null, nodeNoteFonts());
+    expect(pdf.substitutedText).toEqual([]);
+    expect(Buffer.from(pdf.bytes).toString("latin1")).toMatch(/\/BaseFont \/[A-Z]{6}\+MutinyBIMText-regular/);
+    // A character neither face draws keeps the stand-ins, and so does a print without the note fonts.
+    expect((await renderSheetPdfWith(scene(["PŘÍČKA 漢"]), META, null, nodeNoteFonts())).substitutedText).toEqual([{ text: "PŘÍČKA 漢", printed: "P?Í?KA ?" }]);
+    expect((await renderSheetPdfWith(scene(["PŘÍČKA"]), META, null)).substitutedText).toEqual([{ text: "PŘÍČKA", printed: "P?Í?KA" }]);
+    const plain = scene(["OFFICE 101", 'Ø25 1⅜"']);
+    expect(Buffer.from((await renderSheetPdfWith(plain, META, null, nodeNoteFonts())).bytes).equals(Buffer.from((await renderSheetPdfWith(plain, META, null)).bytes))).toBe(true);
+  });
+
+  it("keeps the stand-ins and the bytes of a sheet whose only unusual characters are symbols", async () => {
+    // The note faces draw these symbols too, but only letters call for them.
+    const symbols = ["480V Δ − 208Y/120V", "Ø25 ≤ 50", "50 Ω"];
+    const without = await renderSheetPdfWith(scene(symbols), META, null);
+    const withFonts = await renderSheetPdfWith(scene(symbols), META, null, nodeNoteFonts());
+    expect(without.substitutedText.map((s) => s.text)).toEqual(symbols);
+    expect(withFonts.substitutedText).toEqual(without.substitutedText);
+    expect(Buffer.from(withFonts.bytes).equals(Buffer.from(without.bytes))).toBe(true);
+    // A symbol in the same text as such a letter prints with it. On the same sheet, a text of its own keeps its stand-in.
+    const mixed = await renderSheetPdfWith(scene(["PŘÍČKA ≥ 2 m, 50 Ω", "Ø25 ≤ 50"]), META, null, nodeNoteFonts());
+    expect(mixed.substitutedText).toEqual([{ text: "Ø25 ≤ 50", printed: "Ø25 <= 50" }]);
   });
 
   it("maps every vulgar fraction to ASCII, hyphenated after a whole number, and anything else unknown to ?", () => {

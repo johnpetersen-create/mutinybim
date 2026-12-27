@@ -40,7 +40,11 @@ export function parseModelFile(text: string, path: string): ModelState {
   return { ...read.data, settings };
 }
 
-/** A model as its file holds it: indented JSON and a final newline, as `npm run example` writes it. */
+/**
+ * A model as its file holds it: indented JSON and a final newline, as `npm run
+ * example` writes it. Settings go through the kernel's settings writer, so
+ * add-on pins keep their fields flat and settings from a newer release stay.
+ */
 export function modelFileText(model: ModelState): string {
   return `${JSON.stringify({ ...model, settings: writeModelSettings(model.settings) }, null, 2)}\n`;
 }

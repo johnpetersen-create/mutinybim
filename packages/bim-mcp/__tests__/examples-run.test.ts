@@ -166,6 +166,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   });
 
+  // #2275: the read the editor's Focused layout uses to choose its trade tabs.
+  it("disciplines-in-use reads no Architecture before the wall and one Architecture element after it", async () => {
+    const { report, model } = await run("disciplines-in-use");
+    expect(ofKind(model, "wall")).toHaveLength(1);
+    const before = report?.find((r) => r.label === "Disciplines before the wall")?.value as { disciplines: string[]; unclassified: { elements: number } };
+    const after = report?.find((r) => r.label === "Disciplines after the wall")?.value as { disciplines: string[] };
+    expect(before.disciplines.some((d) => d.startsWith("Architecture"))).toBe(false);
+    expect(after.disciplines).toContain("Architecture: 1");
+    // A blank model has no level yet: the level the script adds is a datum (General).
+    expect(report?.find((r) => r.label === "Newly drawn disciplines")?.value).toEqual(["Architecture", "General"]);
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     requireCurrentExamples(DIR, files, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES.map((x) => x.name));
@@ -242,6 +254,16 @@ describe("examples: every showcase script runs through the core tools", () => {
   // which the kernel refuses ("There is already a level named Level 1").
   it.each(KIT_EXAMPLES.map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
     const { model: m, savedPartIds } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
+    if (name === "view-default-crops") {
+      const views = ofKind(m, "view");
+      const plan = views.find(v => v.kind === "view" && v.viewType === "floor_plan");
+      const section = views.find(v => v.kind === "view" && v.viewType === "section");
+      if (plan?.kind !== "view" || section?.kind !== "view") throw new Error("Expected a plan and section");
+      // Level 6 has no slab. The 100 ft grid plus the margins should fill the plan.
+      expect((plan.cropMax.x - plan.cropMin.x) / 304.8).toBeCloseTo(120, 2);
+      // Six 13 ft storeys, the 12 ft penthouse added after creation and 10 ft of headroom.
+      expect(section.cropMax.y / 304.8).toBeCloseTo(100, 2);
+    }
     if (name === "equipment-assembly") {
       expect(savedPartIds).toEqual(["example.supply-cabinet"]);
       expect(ofKind(m, "part_type")).toHaveLength(0);
@@ -283,13 +305,6 @@ describe("examples: every showcase script runs through the core tools", () => {
     "live-charts": "New model only: it builds its own room 101, which the Showcase has.",
     "pipe-iso-in-context": "New model only: it draws its own grid line 1, which the Showcase has.",
     "register-crosswalk": "New model only: it names its view \"Door Schedule\", a Showcase view name.",
-    // Follow-ups: no ctx.note yet, so the Showcase's strict provenance stops it before any edit.
-    "resize-door": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "schematic-sheet-fit": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "demand-profile": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "structural-load-path": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "duct-through-wall-opening": "No ctx.note yet: refused by the Showcase's strict provenance.",
-    "wall-top-structure-gap": "No ctx.note yet: refused by the Showcase's strict provenance.",
   };
   /** Examples a Showcase sheet's notes name. One-word names (`phasing`, `avatars`) read as ordinary words there, so only hyphenated names count. */
   function examplesNamedOnShowcaseSheets(model: ModelState): string[] {
@@ -306,11 +321,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(Object.keys(SHOWCASE_SKIPS).filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it.each(NAMED_ON_SHOWCASE.filter((name) => !(name in SHOWCASE_SKIPS)))("%s, named on a Showcase sheet, previews on the Showcase", async (name) => {
+  // Keep testing these public notes even if a sheet stops naming the example.
+  // A script named by both lists only needs one preview.
+  const publicNotes = new Set(["resize-door", "schematic-sheet-fit", "demand-profile", "structural-load-path", "duct-through-wall-opening", "wall-top-structure-gap"]);
+  const previews = new Set([...NAMED_ON_SHOWCASE.filter((name) => !(name in SHOWCASE_SKIPS)), ...publicNotes]);
+  it.each([...previews])("%s, named on a Showcase sheet, previews on the Showcase", async (name) => {
     const { checked, preview } = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, apply: false });
     expect(checked.findings ?? []).toEqual([]);
     // A report may quote a refusal on purpose (follow-next-step, refusal-repair-hints); the run itself is not refused.
-    expect(preview?.kernel_code).not.toBe("already_exists");
+    if (publicNotes.has(name)) expect(preview?.kernel_code).toBeUndefined();
+    else expect(preview?.kernel_code).not.toBe("already_exists");
     expect(["previewed", "reported"]).toContain(preview?.status);
   }, 120_000);
 
@@ -2705,6 +2725,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     const { model, report } = await run("roof-opening");
     expect(model.elements["courtyard-roof"]).toMatchObject({ typeId: "courtyard-r2", thicknessMm: 240 });
     expect(report).toEqual([{ label: "Roof coverage", value: { courtyardOpen: true, deckPresent: true, openings: 3 } }]);
+  }, 120_000);
+
+  it("valley-flashing clears the flashing in the roofs' thickness and reports the tube that dips out of it", async () => {
+    const { report } = await run("valley-flashing");
+    expect(report?.find((r) => r.label === "Hard clashes")?.value).toEqual({ "VF-1 in the roofs' thickness": [], "ST-9 out of the underside at its low end": ["valley-east", "valley-north"] });
   }, 120_000);
 
   it("skylight-energy reads a skylight, a hatch, a duct and an empty opening in the energy model", async () => {

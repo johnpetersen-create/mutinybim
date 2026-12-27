@@ -332,11 +332,11 @@ export function resolveGradingSurfaceEvaluator(elements: Elements): {
     })
     .filter((row): row is { readonly surface: (typeof chosen)[number]; readonly ev: NonNullable<ReturnType<typeof gradingSurfaceQuery>> } => row !== null);
 
-  if (evaluators.length === 0) {
+  const [primary] = evaluators;
+  if (!primary) {
     return { proposedIds, surfaceId: null, surfaceRole: null, elevationAt: null };
   }
 
-  const primary = evaluators[0]!;
   const terrain = evaluators.map(({ ev }) => ev);
   return {
     proposedIds,

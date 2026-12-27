@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm";
-import { DISCOVERY_LIMIT, KIT_ENTRIES, KIT_EXAMPLES, allKitRecipes, discoveryTopic, kitDeclarationBlocks, kitFunctionIndex, searchHits, searchReference } from "@permitzip/bim-script";
+import { DISCOVERY_LIMIT, KIT_ENTRIES, KIT_EXAMPLES, allKitRecipes, discoveryTopic, kitDeclarationBlocks, kitFunctionIndex, searchHits, searchReference } from "@permitzip/bim-script/lookup";
 
 function isList(value: unknown): value is unknown[] {
   return Array.isArray(value);

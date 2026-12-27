@@ -23,6 +23,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Place an HVAC system schematic and an empty hydronic schematic on a sheet at their printed size, and proof the frames." });
     // A one-room building with a rooftop unit ducted down into it.
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     building.walls(ctx, { level, points: [at(0, 0), at(40, 0), at(40, 30), at(0, 30)], closed: true, thickness: units.in(8), height: ft(14) });
@@ -37,9 +38,10 @@ export default defineScript({
     routes.along(ctx, { level, domain: "duct", size: duct, system: { id: "sa-1", kind: "supply_air", name: "Supply air" }, height: ft(11), from: unit.connector("supply"), points: [at(10, 15), at(4, 15)] });
     routes.along(ctx, { level, domain: "duct", size: duct, system: { id: "ra-1", kind: "return_air", name: "Return air" }, height: ft(11), from: unit.connector("return"), points: [at(30, 15), at(36, 15)] });
 
-    // The schematic of what RTU-1 serves, and a hydronic schematic with nothing to draw yet.
-    const air = mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "RTU-1 HVAC System Schematic", systemScope: "RTU-1" });
-    const water = mechanical.createSchematicView(ctx, { kind: "hydronic_schematic", name: "Hydronic Schematic" });
+    // The schematic of what this RTU-1 serves, and a hydronic schematic of it with nothing to draw yet. Both are scoped
+    // by the unit's id: a model may already have another RTU-1 and its own hydronic systems (the Showcase has both).
+    const air = mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "RTU-1 HVAC System Schematic", systemScope: unit.id });
+    const water = mechanical.createSchematicView(ctx, { kind: "hydronic_schematic", name: "Hydronic Schematic", systemScope: unit.id });
 
     // Its printed size (scale: null, not to scale) places it: the centre is half a frame in from the margin.
     const airSize = documents.printedSize(ctx, air.viewId);

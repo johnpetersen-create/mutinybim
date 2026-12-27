@@ -335,8 +335,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     // A conflict still open on a locked element: the source's record can't land there either.
     const open = conflicts.filter((c) => c.kind !== "connection" && c.elementId !== MODEL_SETTINGS_MERGE_ID);
     const onConflicts = new Map(mergeTargetLocks(target, open.map((c) => ({ elementId: c.elementId, record: input.source(c.elementId) }))).map((h) => [h.elementId, h] as const));
-    for (let i = 0; i < conflicts.length; i++) {
-      const c = conflicts[i]!;
+    for (const [i, c] of conflicts.entries()) {
       const hit = c.kind !== "connection" ? onConflicts.get(c.elementId) : undefined;
       if (hit) conflicts[i] = { ...c, words: `${c.words} ${hit.words}`, lock: hit.lock };
     }

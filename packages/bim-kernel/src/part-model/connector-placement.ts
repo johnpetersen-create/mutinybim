@@ -129,14 +129,18 @@ function onExteriorFace(mesh: ReturnType<typeof partMesh>, c: PlacedConnectorFra
   const [x = 0, y = 0, z = 0] = c.position;
   const [dx = 0, dy = 0, dz = 0] = c.direction;
   for (let t = 0; t < indices.length; t += 3) {
-    const a = indices[t]! * 3, b = indices[t + 1]! * 3, k = indices[t + 2]! * 3;
-    const ux = v[b]! - v[a]!, uy = v[b + 1]! - v[a + 1]!, uz = v[b + 2]! - v[a + 2]!;
-    const vx = v[k]! - v[a]!, vy = v[k + 1]! - v[a + 1]!, vz = v[k + 2]! - v[a + 2]!;
+    const ia = indices[t], ib = indices[t + 1], ic = indices[t + 2];
+    if (ia === undefined || ib === undefined || ic === undefined) continue;
+    const a = ia * 3, b = ib * 3, k = ic * 3;
+    // A corner the mesh hasn't got is NaN, which no test below takes for a face.
+    const ax = v[a] ?? NaN, ay = v[a + 1] ?? NaN, az = v[a + 2] ?? NaN;
+    const ux = (v[b] ?? NaN) - ax, uy = (v[b + 1] ?? NaN) - ay, uz = (v[b + 2] ?? NaN) - az;
+    const vx = (v[k] ?? NaN) - ax, vy = (v[k + 1] ?? NaN) - ay, vz = (v[k + 2] ?? NaN) - az;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const area2 = nx * nx + ny * ny + nz * nz;
     const facing = nx * dx + ny * dy + nz * dz;
     if (area2 === 0 || facing <= 0 || facing * facing < 1e-8 * area2) continue;
-    const px = x - v[a]!, py = y - v[a + 1]!, pz = z - v[a + 2]!;
+    const px = x - ax, py = y - ay, pz = z - az;
     const distance = nx * px + ny * py + nz * pz;
     if (distance * distance > SLACK_MM * SLACK_MM * area2) continue;
     // Barycentric coordinates of the perpendicular projection onto the face.

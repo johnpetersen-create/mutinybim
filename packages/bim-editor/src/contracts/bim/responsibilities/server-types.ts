@@ -1,9 +1,2 @@
-/** What the viewer may do on this project's model (from the host's project permissions). */
-export interface ResponsibilityPowers {
-  /** Name, change and remove responsible professionals (the project lead). */
-  readonly canName: boolean
-  /** Approve a part their accepted responsibility covers. */
-  readonly canApprove: boolean
-  /** Edit the model, so propose and land merges. */
-  readonly canPropose: boolean
-}
+// Moved to the bim-editor-contracts package. This path re-exports it so existing imports keep working.
+export * from "@permitzip/bim-editor-contracts/bim/responsibilities/server-types"

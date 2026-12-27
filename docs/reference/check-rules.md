@@ -102,11 +102,11 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 9 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
-| `clash-outline` | warning | 1 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
+| `clash-hard` | error | 10 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-outline` | warning | 2 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 2 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 8 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 9 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 1 | `default`, `coordination`, `issue` | none | Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
@@ -127,6 +127,16 @@ Built in.
 | `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
 | `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
 | `wall-thickness-differs-from-type` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's thickness differs from its type's |
+| `barrier-reversed-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap that leads water behind the piece below |
+| `barrier-short-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap shorter than the length stated for it |
+| `barrier-gap` | error | 1 | `default`, `coordination`, `issue` | none | A gap in a water, air or vapor barrier |
+| `barrier-edge-no-end` | warning | 1 | `default`, `coordination`, `issue` | none | A barrier edge with no lap and no stated end |
+| `barrier-open-edge-uphill` | error | 1 | `default`, `coordination`, `issue` | none | An open barrier edge that faces uphill |
+| `barrier-lap-not-sealed` | warning | 1 | `default`, `coordination`, `issue` | none | A lap that has to seal and doesn't |
+| `barrier-drawn-other-way` | warning | 1 | `default`, `coordination`, `issue` | none | A lap modelled the other way round from how it is stated |
+| `barrier-not-compatible` | error | 1 | `default`, `coordination`, `issue` | none | Two barrier materials stated not to touch |
+| `barrier-install-loop` | warning | 1 | `default`, `coordination`, `issue` | none | Barrier laps that can't be built in any order |
+| `barrier-piece-missing` | error | 1 | `default`, `coordination`, `issue` | none | A barrier record about something that is gone |
 
 ## documents
 

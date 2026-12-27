@@ -7,7 +7,7 @@
 export const ADDON_UI = {
   addon: "civil",
   name: "Civil",
-  tabs: [{ id: "civil", label: "Civil", placement: "ribbon", plan: "civil", scheduleStart: "generic" }],
+  tabs: [{ id: "civil", label: "Civil", placement: "ribbon", plan: "civil", scheduleStart: "generic", discipline: "civil" }],
   commands: [],
   slots: [{ slot: "workflow-host", id: "civil-workflow", label: "Civil tools", subject: "civil" }],
   scheduleTemplates: [

@@ -25,6 +25,10 @@ it("prints every word upright and clear of the others", () => {
   expect(ink.flatMap((a, i) => ink.slice(i + 1).filter((b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1).map((b) => `${a.text} | ${b.text}`))).toEqual([]);
 });
 
+it("prints the note placed on the plan", () => {
+  expect(buildViewScene(m, TURNED_PLAN).scene.textBlocks?.map((b) => b.itemId)).toEqual(["note-m206-on-the-plan"]);
+});
+
 it("prints each diffuser's mark beside its symbol, not inside it", () => {
   const { frame } = buildViewScene(m, TURNED_PLAN);
   const view = m.elements[TURNED_PLAN];

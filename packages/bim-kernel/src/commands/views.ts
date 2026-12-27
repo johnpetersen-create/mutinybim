@@ -78,11 +78,11 @@ import { ALIGNMENT_GUIDES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE, titleBlockNeedsI
 import { viewAtmosphereSchema } from "../view-atmosphere";
 import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
 import { VIEW_WALK_GAME_FEATURE, walkGameSchema } from "../walk/game";
-import { cropForWindow, effectiveCrop, fitCrop, rectCenter, sectionDefaultCrop, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
+import { cropForWindow, effectiveCrop, fitCrop, rectCenter, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
 import { KernelError, TrackedReader, isKind } from "../model";
 import { markKnownIssues } from "../network";
-import { disciplineSchema, isStoredDiscipline, partitionMembers, sharePartitionIndex } from "../partition";
+import { DOCUMENT_ZONE, disciplineSchema, isStoredDiscipline, partitionMembers, sharePartitionIndex } from "../partition";
 import { checkStoredDisciplines } from "../elements/discipline-gate";
 import { disciplineWriteProblem } from "../disciplines/registry";
 import { draftElements } from "../store";
@@ -146,8 +146,6 @@ import { derivedId } from "../derived-id";
  * everything that pointed at it.
  */
 
-/** Zone every view, sheet and sheet item lives in, so an area load can include or skip documents. */
-export const DOCUMENT_ZONE = "documents";
 /** Level for documents not tied to a level (sheets, 3D and detail views). */
 export const PROJECT_DOCUMENT_LEVEL = "project";
 /** Shortest section cut, and the smallest viewport frame. */
@@ -2305,10 +2303,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           cropMax = roundVec(command.crop.max);
           authored.push({ elementId: view.id, field: F.crop, value: canonicalJson({ min: cropMin, max: cropMax }) });
         } else if ((view.viewType === "section" || view.viewType === "elevation") && command.props.section) {
-          // A moved cut line re-crops along its new length.
-          const c = sectionDefaultCrop({ props });
-          cropMin = c.min;
-          cropMax = { x: c.max.x, y: view.cropMax.y };
+          // A moved cut line re-crops along its new length and keeps its heights.
+          cropMin = { x: 0, y: view.cropMin.y };
+          cropMax = { x: round(distance(command.props.section.start, command.props.section.end)), y: view.cropMax.y };
         }
         const level = props.level ?? view.partition?.level;
         const cropped: ViewElement = { ...view, props, cropMin, cropMax, partition: documentPartition(level === PROJECT_DOCUMENT_LEVEL ? undefined : level, props.discipline) };
@@ -2341,7 +2338,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const view = live(reader, command.viewId, "view", "The view");
         if (view.viewType === "schedule") fail("A schedule is always as big as its rows; it has no crop box. Change its columns or filters instead.", [view.id]);
         if (view.viewType === "chart") fail(CHART_NO_CROP, [view.id]);
-        if (command.crop && command.fit) fail("Send a crop box or ask to fit it to the content, not both.", [view.id]);
+        if ((command.crop || command.cropPolygon) && command.fit) fail("Send a crop box or ask to fit it to the content, not both.", [view.id]);
         if (command.farClipMm !== undefined && view.viewType !== "section" && view.viewType !== "elevation") fail("Only sections and elevations have a far clip depth.", [view.id]);
         if (command.crop || command.fit || command.cropPolygon !== undefined || (command.cropView !== undefined && command.cropView !== (view.props?.cropView !== false))) refuseLockedView(docs(), view, "crop box");
         const items = viewContentItems(model, view);
@@ -2383,7 +2380,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             if (command.cropView === undefined && props.cropView === false) setProp("cropView", true);
           }
         }
-        const wanted = command.crop ?? polyBounds ?? (command.fit ? fitCrop(model, view, items) : null);
+        const wanted = command.crop ?? polyBounds ?? (command.fit ? fitCrop(model, { viewType: view.viewType, props }, items) : null);
         let cropMin = view.cropMin;
         let cropMax = view.cropMax;
         if (wanted) {

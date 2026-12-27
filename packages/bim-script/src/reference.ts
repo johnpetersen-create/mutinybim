@@ -1,16 +1,17 @@
 import { indexNames } from "./function-index";
-import { z } from "zod";
-import { scriptParameterSchema } from "@permitzip/bim-library";
-import { isReadonlyArray, MAX_MERGE_RESOLUTIONS, MAX_MERGE_INTO_CHOICES, COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import type { z } from "zod";
+import { SERVICE_LINE_CODE_POINT, activeServiceRegistry, connectorEndTypeTable, editDistance, isReadonlyArray, type ConnectorEndTypeItem } from "@permitzip/bim-kernel/lookup";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { kitExampleSource } from "./example-source";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { namespacePage, type KitNamespaceQueryResult, type NamespacePageOptions } from "./namespace-page";
-import { stepRefusal } from "./output";
 import { KitTypes } from "./kit-types";
+import { BARRIER_DECLARATIONS, BARRIER_ENTRIES } from "./reference-barriers";
 import { CONTROL_DECLARATIONS, CONTROL_ENTRIES } from "./reference-controls";
 import { SEQUENCE_DECLARATIONS, SEQUENCE_ENTRIES } from "./reference-sequence";
+import type { Json } from "./lookup-catalog";
+import { REFERENCE_SOURCE } from "./reference-source";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
 
 /**
@@ -22,6 +23,8 @@ import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_REC
  * markdown (`referenceMarkdown`) and TypeScript declarations
  * (`kitDeclarations`) for agents that run the kit themselves.
  */
+
+const { lockableCategories: LOCKABLE_CATEGORIES, maxMergeResolutions: MAX_MERGE_RESOLUTIONS, maxMergeIntoChoices: MAX_MERGE_INTO_CHOICES, commandPoint: COMMAND_POINT, jsonSchemaOf } = REFERENCE_SOURCE;
 
 const EXTRA_PLUMBING_ENTRIES: readonly KitEntry[] = [
   {
@@ -812,7 +815,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.stagedRunResult",
-    summary: "Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: \"auto\"`, `stagedUnits: [mark or id]` and `writeback: true`. The run follows the unit's operating model (`thermal.unitOperatingModel`): each compressor stage is on or off at its own airflow, with minimum run and off times and the stage-up delay; free cooling comes before compressors; a humid room gets subcooling on a cooling call and hot gas reheat without one; outdoor air stays at its stated minimum. Capacity is read from the published tables, so sensible can be below zero. Each design day has `values` (hours in each mode as `hours_<mode>`, starts per hour, the shortest run and off time, supply air, outdoor air against the need, hours held at a table's edge), `rooms` (least and most temperature and humidity, unmet hours) and `hours` (minutes in each mode). A missing differential, minimum time, stage delay, humidity release or economizer limit refuses the run and is named; other gaps and what the simulation leaves out are in `notes`. A room's furniture and finishes slow its swings, and compressor starts depend on them most: `roomCapacitance` states how much heat and moisture a room holds, as multiples of its air's. Left out, a staged run assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and `notes` say so with the source. Compare two values before relying on starts. Takes a unit with published tables and electric or gas heat, on design days. In one-minute steps a small building takes under a second a day, a large one a few seconds, and the results grow about 0.4 MB a day, so a longer run is refused. Not with `ventilation`. A screening check: compare it with the manufacturer's selection or the unit's trend data.",
+    summary: "Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: \"auto\"`, `stagedUnits: [mark or id]` and `writeback: true`. The run follows the unit's operating model (`thermal.unitOperatingModel`): each compressor stage is on or off at its own airflow, with minimum run and off times and the stage-up delay; free cooling comes before compressors; a humid room gets subcooling on a cooling call and hot gas reheat without one, and a unit whose subcooling table starts at stage 2 runs both stages for it; outdoor air stays at its stated minimum. Capacity is read from the published tables, so sensible can be below zero. Each design day has `values` (hours in each mode as `hours_<mode>`, starts per hour, the shortest run and off time, supply air, outdoor air against the need, hours held at a table's edge), `rooms` (least and most temperature and humidity, unmet hours) and `hours` (minutes in each mode). A missing differential, minimum time, stage delay, humidity release or economizer limit refuses the run and is named; other gaps and what the simulation leaves out are in `notes`. A room's furniture and finishes slow its swings, and compressor starts depend on them most: `roomCapacitance` states how much heat and moisture a room holds, as multiples of its air's. Left out, a staged run assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and `notes` say so with the source. Compare two values before relying on starts. Takes a unit with published tables and electric or gas heat, on design days. In one-minute steps a small building takes under a second a day, a large one a few seconds, and the results grow about 0.4 MB a day, so a longer run is refused. Not with `ventilation`. A screening check: compare it with the manufacturer's selection or the unit's trend data.",
     topics: ["thermal", "energyplus", "staged run", "compressor stages", "minimum run time", "minimum off time", "short cycling", "starts per hour", "hot gas reheat", "subcooling", "dehumidification", "economizer", "part load", "unmet hours", "stagedUnits", "roomCapacitance", "zone capacitance multiplier", "runEnergyPlus"],
     searchPhrases: ["run a rooftop unit in whole stages", "does the compressor short cycle", "hours in reheat", "simulate the unit's controls", "part load humidity with a two stage unit", "room heat and moisture capacity", "furniture in the energy model"],
     signature: "stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedRun",
@@ -914,6 +917,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...EXTRA_STRUCTURAL_ENTRIES,
   ...EXTRA_BUILDING_ENTRIES,
   ...EXTRA_MECHANICAL_ENTRIES,
+  ...BARRIER_ENTRIES,
   ...CONTROL_ENTRIES,
   ...SEQUENCE_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
@@ -1012,8 +1016,6 @@ const ANNUAL_EPW_AND_SCENARIO_COMPARISON_RECIPE: KitRecipe = {
 
 export { KIT_RECIPES, type KitEntry, type KitRecipe };
 
-type Json = Record<string, unknown>;
-
 function isJson(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1026,30 +1028,15 @@ export interface CommandEntry {
   readonly schema: z.ZodType;
 }
 
-function typeOf(schema: z.ZodObject): string | null {
-  const t: unknown = schema.shape.type;
-  return t instanceof z.ZodLiteral && typeof t.value === "string" ? t.value : null;
-}
-
 /** Every single-edit command a script may send: the kernel's, then the add-ons' in force (sorted by type). */
 export function scriptCommands(): readonly CommandEntry[] {
-  const out: CommandEntry[] = [];
-  for (const option of commandSchema.options) {
-    const type = typeOf(option);
-    if (type && stepRefusal({ type }) === null) out.push({ type, from: "kernel", schema: option });
-  }
+  const out: CommandEntry[] = REFERENCE_SOURCE.kernelCommands().map(({ type, schema }) => ({ type, from: "kernel", schema }));
   const kernel = new Set(out.map((c) => c.type));
   for (const def of activePackSet().items(COMMAND_POINT)) {
     if (def.claims || kernel.has(def.type)) continue;
     out.push({ type: def.type, from: "add-on", schema: def.schema });
   }
   return out.sort((a, b) => a.type.localeCompare(b.type));
-}
-
-function jsonSchemaOf(schema: z.ZodType): Json {
-  const out = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
-  const { $schema: _drop, ...rest } = out as Json;
-  return rest;
 }
 
 /** A read from a pack active for this model. */
@@ -5247,14 +5234,14 @@ export interface LinkedRef { readonly modelId: string; readonly globalId: string
 export interface Finding { readonly id: string; readonly rule: string; readonly subject?: string; readonly fix?: { readonly tool: string; readonly hint: string }; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
-export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true }
+export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; branchQuestions?: true | string[]; linkedPoints?: { xMm: number; yMm: number }[]; pointClouds?: true | string[]; undo?: number | true; sharedOnly?: boolean }
 export interface LinkedPointSample {
   xMm: number; yMm: number;
   status: "hit" | "ambiguous" | "no_hit" | "partial" | "unavailable";
   hits: { modelId: string; revision: string; globalId: string; ifcClass: string; zMm: number[] }[];
 }
 /** The library owns stored parameter shapes. Only quantity bounds also accept authoring measures. */
-type StoredScriptParameter = ${jsonSchemaToTs(jsonSchemaOf(scriptParameterSchema))};
+type StoredScriptParameter = ${jsonSchemaToTs(REFERENCE_SOURCE.scriptParameterSchema)};
 /** A declared parameter: a type (quantity, number, choice, boolean, text, part_type; text for words, never "string") and a label; choices are { value, label } objects. Values arrive as run(ctx, values): values.<name>; ctx has no params or parameters. */
 export type ParameterDecl =
   | (Omit<Extract<StoredScriptParameter, { type: "quantity" }>, "default" | "min" | "max"> & { default?: Measure | number; min?: Measure | number; max?: Measure | number })
@@ -5430,7 +5417,7 @@ export interface RouteSelectionReview {
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   insulation?: Extract<EditCommand, { type: "route_run" }>["insulation"] | null;
-  height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
+  height?: Measure; points: { x: Measure; y: Measure; height?: Measure; /** This point's elbow: { family, params? }, or the family id alone. */ fitting?: { family: string; params?: Record<string, number | string> } | string }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; /** Per slot { family, params? }, or the family id alone as shorthand for { family }. */ fittings?: { [slot in keyof NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>]?: NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>[slot] | string }; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
@@ -5632,6 +5619,8 @@ export interface CategoryOverrideSpec {
   singleLineBelow?: Measure;
 }
 export interface CropBoxSpec {
+  /** Fit to the visible work. Omit from, to and any polygon outline. */
+  fit?: true;
   from?: PlanPoint; to?: PlanPoint;
   cropView?: boolean; showCropBox?: boolean;
   annotationCrop?: boolean; annotationCropOffsetMm?: number;
@@ -5659,6 +5648,7 @@ export interface PlanViewSpec {
   /** Drafting categories hidden on this view. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); enlarged-plan callouts stay until callouts is listed. */
   hideDrafting?: readonly ("detail_lines" | "hatching" | "masking" | "components" | "insulation" | "text" | "dimensions" | "tags" | "callouts" | "clouds" | "run_labels" | "run_insulation" | "part_marks" | "space_labels" | "explicit_tags" | "pipe_labels" | "room_labels")[];
   categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
+  /** Without a crop, match an existing plan of this level or fit the visible work. */
   crop?: { from: PlanPoint; to: PlanPoint };
   cropPolygon?: readonly PlanPoint[];
   id?: string;
@@ -5759,7 +5749,7 @@ export interface ViewTemplateSpec {
 }
 export interface VerticalViewSpec {
   name: string; from: PlanPoint; to: PlanPoint; direction?: 1 | -1; depth?: Measure;
-  /** Section frame, lengths: x along the cut from the drawing's left end (the from point, or the to point when direction is -1), y elevation above project zero. */
+  /** Section frame, lengths: x along the cut from the drawing's left end (the from point, or the to point when direction is -1), y elevation above project zero. Without a crop, the frame expands vertically for tall or deep work. */
   crop?: { from: PlanPoint; to: PlanPoint };
   headExt?: Measure; tailExt?: Measure; splitGap?: boolean;
   levelLeftExtMm?: number; levelRightExtMm?: number;
@@ -6322,6 +6312,10 @@ export interface FallHazardOpening { readonly tag: string; readonly surfaceId: s
 /** One walked slab or roof: its edge length with a drop over the limit, and how much of that is guarded and by what. */
 export interface FallHazardSurface { readonly id: string; readonly kind: "slab" | "roof"; readonly levelId: string | null; readonly dropEdgeMm: number; readonly guardedMm: number; readonly unguardedMm: number; readonly guardIds: readonly string[]; }
 export interface FallHazardReport { readonly basis: { readonly guardHeightMm: number; readonly minDropMm: number; readonly reachMm: number; readonly bandMm: number; readonly maxGapMm: number; readonly minOpeningMm: number; readonly nearMm?: number }; readonly checked: readonly string[]; readonly surfaces: readonly FallHazardSurface[]; readonly skipped: readonly { readonly id: string; readonly reason: string }[]; readonly summary: { readonly runs: number; readonly unguardedMm: number; readonly noGuardMm: number; readonly lowGuardMm: number; readonly openings: number; readonly openingHazards: number; readonly smallOpenings: number }; readonly edges: readonly FallHazardEdge[]; readonly openings: readonly FallHazardOpening[]; readonly truncated: boolean; readonly note: string; }
+/** checks.disciplinesInUse: one discipline the model draws. discipline: a class registry discipline id; label: its words. */
+export interface DisciplineInUseRow { readonly discipline: string; readonly label: string; readonly elements: number; }
+/** checks.disciplinesInUse: disciplines in registry order; unclassified: elements no class recognizes, by kind, most first; elements: every element read (removed records left out). */
+export interface DisciplinesInUseReport { readonly disciplines: readonly DisciplineInUseRow[]; readonly unclassified: { readonly elements: number; readonly kinds: readonly { readonly kind: string; readonly elements: number }[] }; readonly elements: number; }
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions" | "structure" | "door_clearance" | "drawings" | "duplicates" | "nearby_family";
 /** routes.hostedOn: one fitting hosted on a straight piece. A double fitting (two branches from opposite sides at one station) has openings \`branch\` and \`branch_2\`. */
 export interface HostedFittingInfo { readonly id: string; readonly family: string | null; readonly label: string; readonly stationMm: number; readonly double: boolean; readonly openings: readonly { readonly port: string; readonly joinedTo: { readonly elementId: string; readonly port: string } | null }[]; }
@@ -7102,6 +7096,105 @@ export interface GameReuseSpec {
   readonly levels?: Readonly<Record<string, string>>;
   readonly parts?: Readonly<Record<string, string | PlacedPart>>;
   readonly places?: Readonly<Record<string, GamePlace>>;
+}
+/** The part people use to make a call. Default: a post with a flag. */
+export interface GameStandSpec {
+  /** A part type's id. */
+  readonly type: string;
+  /** Its interaction, and the state that means it was called. It starts in another. */
+  readonly interaction: string;
+  readonly state: string;
+}
+/** What \`games.fromFindings\` checks with: a \`checks.clashes\` spec without its reach, which is always the game's whole level. */
+export type GameCheckSpec = Omit<ClashCheckSpec, "scope" | "level" | "ids" | "involving" | "idPrefix" | "maxFindings" | "types">;
+/** A mistake of your own for the game: something you saw that no check looks for. */
+export interface OwnFindSpec {
+  /** Stays the same from run to run, and so does its number. Default: made from \`about\`, or else from where it is. */
+  readonly id?: string;
+  /** What it is about: an element's id, or a mark. With several of that name, the one on the game's level. */
+  readonly about?: string;
+  /** Where it is seen from. The stand goes as near there as it can. Default: beside the thing, in sight of it. */
+  readonly at?: PlanPoint;
+  /** One sentence: what is wrong. A right call reads it. At most 160 characters. */
+  readonly why: string;
+}
+export interface FindingGameSpec {
+  /** The 3D view that holds the game. Default: made from the name, so the same name brings the same game up to date. */
+  readonly id?: string;
+  readonly name: string;
+  readonly title?: string;
+  readonly intro?: string;
+  readonly level: string;
+  /** How many mistakes to look for, your own among them. Default 8, at most 20. */
+  readonly finds?: number;
+  /** Mistakes of your own. They come first, and stay in the game until you take them out of the list or what they are about is gone. */
+  readonly own?: readonly OwnFindSpec[];
+  /** How many stands go by things no finding names. Default 4, at most 10. */
+  readonly decoys?: number;
+  /** Which findings to use. Default: hard clashes, clearances, dedicated space and door clearance. */
+  readonly types?: readonly ClashType[];
+  /** Only findings about something of one of these disciplines ("plumbing"). */
+  readonly disciplines?: readonly string[];
+  /** Only the findings this says yes to. */
+  readonly pick?: (finding: Finding) => boolean;
+  /** What a right call reads. Default: the finding's own words. */
+  readonly say?: (finding: Finding) => string;
+  readonly check?: GameCheckSpec;
+  /** Where people begin. Default: the most open place in the level's largest space. */
+  readonly start?: PlanPoint;
+  /** The width that stays open round every stand, and that must reach it. Default 36 in. */
+  readonly passage?: Measure;
+  /** The same through a doorway. Default 32 in. */
+  readonly doorway?: Measure;
+  /** How far apart two finds are. Default 2.5 m. */
+  readonly apart?: Measure;
+  readonly stand?: GameStandSpec;
+  /** Default 10 for a right call. */
+  readonly points?: number;
+  /** What a wrong call costs. Default 5. */
+  readonly wrongPoints?: number;
+  /** Default 600. */
+  readonly timeLimitSeconds?: number;
+}
+export interface GameFind {
+  /** The stand's mark, and first in what a call reads. It stays the same for as long as the finding does. */
+  readonly number: number;
+  readonly stand: string;
+  /** Made from the finding's id, for an id of your own that must come from it. */
+  readonly key: string;
+  /** What is wrong, in the words a right call reads. */
+  readonly says: string;
+  /** What it is about. */
+  readonly elementIds: readonly string[];
+  /** Absent: one of your own. */
+  readonly finding?: Finding;
+}
+export interface FindingGame {
+  /** The 3D view with the game. Null: there was nothing to find, and no game to bring up to date. */
+  readonly view: string | null;
+  readonly finds: readonly GameFind[];
+  readonly decoys: readonly { readonly number: number; readonly stand: string; readonly element: string }[];
+  /** Numbers the game had that nothing stands behind any more. */
+  readonly gone: readonly number[];
+  /** Findings that fit what was asked for. */
+  readonly findings: number;
+  /** Findings looked at and left out, by why. */
+  readonly leftOut: { readonly hidden: number; readonly near_another: number; readonly no_room: number; readonly not_reached: number };
+  /** Your own that got no stand, by their place in the list, and why. \`not_there\`: nothing has that id or mark. \`taken\`: something else has its stand's id. */
+  readonly ownLeftOut: readonly { readonly index: number; readonly why: "hidden" | "near_another" | "no_room" | "not_reached" | "not_there" | "taken" }[];
+  /** Things the game named as stands that weren't made for it, or no longer look it. They were left as they are, and the game no longer names them. */
+  readonly leftAlone: readonly string[];
+}
+export interface GameFindStatus {
+  readonly number: number;
+  readonly stand: string;
+  readonly key: string;
+  /** False: the checks no longer find it, or what one of your own is about is gone. */
+  readonly wrong: boolean;
+  readonly says: string;
+  readonly elementIds: readonly string[];
+  /** Absent: it is fixed, or one of your own. */
+  readonly finding?: Finding;
 }
 export interface GameInfo {
   /** The 3D view's id. */
@@ -10641,6 +10734,61 @@ export interface CivilGroundcoverSpec {
   readonly level?: string; readonly points: readonly PlanPoint[]; readonly holes?: readonly (readonly PlanPoint[])[];
   readonly depth?: Measure; readonly top?: Measure; readonly species?: string; readonly mark?: string; readonly id?: string;
 }
+export type CivilPlantSpreadGap =
+  /** No "Mature spread" value. */
+  | "no_spread"
+  /** The value isn't a length greater than zero. */
+  | "bad_spread"
+  /** One element stands for several plants, so where each one stands isn't known. */
+  | "several_plants"
+  /** A clipped hedge is a run, not a circle. */
+  | "not_round"
+  /** Its phase takes it out. */
+  | "demolished";
+
+export interface CivilPlantSpreadPair {
+  readonly a: string;
+  readonly b: string;
+  readonly centresMm: number;
+  /** The two radii added. */
+  readonly radiiMm: number;
+  /** How far the spreads run into each other along the line between centres. Zero or slightly either side when touching. */
+  readonly overlapMm: number;
+}
+
+export interface CivilPlantBoundaryCrossing {
+  readonly plantId: string;
+  readonly parcelId: string;
+  /** False when the plant stands outside the parcel and its spread reaches in. */
+  readonly standsInside: boolean;
+  readonly radiusMm: number;
+  /** From the plant's centre to the nearest point of the parcel line. */
+  readonly toBoundaryMm: number;
+  /** How far the spread reaches past the line. */
+  readonly beyondMm: number;
+  /** The parcel's sides it crosses, counted from 1 at the outline's first corner. */
+  readonly sides: readonly number[];
+}
+
+export interface CivilPlantSpreadReview {
+  /** Plants looked at, assessed or not. */
+  readonly plants: number;
+  readonly assessed: readonly { readonly plantId: string; readonly mark: string | null; readonly spreadMm: number }[];
+  readonly unassessed: readonly { readonly plantId: string; readonly mark: string | null; readonly reason: CivilPlantSpreadGap }[];
+  /** Pairs on one level whose spreads overlap by more than touchMm, widest overlap first. */
+  readonly overlaps: readonly CivilPlantSpreadPair[];
+  readonly touching: readonly CivilPlantSpreadPair[];
+  /** no_parcel: the model has no parcel outline, so no crossing could be looked for. */
+  readonly boundary: { readonly status: "checked" | "no_parcel"; readonly parcelIds: readonly string[]; readonly crossings: readonly CivilPlantBoundaryCrossing[] };
+  readonly touchMm: number;
+}
+
+export interface CivilPlantSpreadSpec {
+  /** Only these plants. Default: every plant. */
+  readonly plantIds?: readonly string[];
+  /** Only these parcels. Default: every parcel with an outline. */
+  readonly parcelIds?: readonly string[];
+}
 export type CivilPlantCategory = "shade_tree" | "ornamental_tree" | "evergreen_tree" | "shrub" | "groundcover";
 
 export interface CivilPlantingLayoutSpec {
@@ -12039,7 +12187,7 @@ export interface LinkMechanicalSystemsResult {
   readonly role?: string;
   readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
 }
-${CONTROL_DECLARATIONS}${SEQUENCE_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+${BARRIER_DECLARATIONS}${CONTROL_DECLARATIONS}${SEQUENCE_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
 export interface CreateMechanicalSchematicViewSpec {
   readonly kind: MechanicalSchematicViewKind;
   readonly name?: string;

@@ -24,6 +24,10 @@ type Definition = { readonly scheduleKey?: string; readonly typeValues?: Readonl
 export const withType = (model: ModelState, edit: (definition: Definition) => Definition): ModelState =>
   change(model, (e) => (e.kind === "part_type" && String(e.id) === "example.staged-rtu" ? ({ ...e, definition: edit(e.definition as unknown as Definition) } as unknown as BimElement) : e));
 
+/** A unit that dries with both compressors only: its table has no subcooling or hot gas reheat at stage 1. */
+export const driesAtStage2 = (model: ModelState): ModelState =>
+  withType(model, (d) => ({ ...d, curves: Object.fromEntries(Object.entries(d.curves ?? {}).filter(([id]) => !/^(subcooling|hot_gas_reheat)_.*_stage_1$/.test(id))) }));
+
 /**
  * With a wall module in the meeting room (S101) on the unit's own controller. Its type has a temperature and a
  * humidity section, and doesn't say "thermostat". Without it the office, the larger room, runs the unit.

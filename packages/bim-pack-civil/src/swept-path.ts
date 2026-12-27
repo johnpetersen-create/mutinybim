@@ -282,9 +282,10 @@ function resamplePolyline(pts: readonly Vec2[], stepMm: number): (Vec2 & { stati
   const out = [{ x: first.x, y: first.y, stationMm: 0 }];
   let startMm = 0;
   let carry = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1]!;
-    const b = pts[i]!;
+  let last = first;
+  for (const b of pts.slice(1)) {
+    const a = last;
+    last = b;
     const segLen = Math.hypot(b.x - a.x, b.y - a.y);
     if (segLen < 1e-6) continue;
     let dist = stepMm - carry;
@@ -296,9 +297,8 @@ function resamplePolyline(pts: readonly Vec2[], stepMm: number): (Vec2 & { stati
     carry = segLen - (dist - stepMm);
     startMm += segLen;
   }
-  const last = pts[pts.length - 1]!;
-  const tail = out[out.length - 1]!;
-  if (startMm - tail.stationMm > 1e-6) out.push({ x: last.x, y: last.y, stationMm: startMm });
+  const tail = out.at(-1);
+  if (tail && startMm - tail.stationMm > 1e-6) out.push({ x: last.x, y: last.y, stationMm: startMm });
   return out;
 }
 
@@ -325,19 +325,24 @@ function bodyBoxCorners(
 }
 
 function rectIntersectsPolyline(rect: readonly Vec2[], line: readonly Vec2[]): Vec2 | null {
-  for (let i = 0; i < line.length; i++) {
-    if (pointInPolygon(line[i]!, rect)) return line[i]!;
+  for (const p of line) {
+    if (pointInPolygon(p, rect)) return p;
   }
-  for (let i = 0; i < line.length - 1; i++) {
-    const a1 = line[i]!;
-    const a2 = line[i + 1]!;
-    for (let j = 0; j < rect.length; j++) {
-      const b1 = rect[j]!;
-      const b2 = rect[(j + 1) % rect.length]!;
+  // Runs for every pose against every curb, so it reads the line in place and copies nothing.
+  const lastCorner = rect.at(-1);
+  let a1 = line[0];
+  if (!a1 || !lastCorner) return null;
+  for (let i = 1; i < line.length; i++) {
+    const a2 = line[i];
+    if (!a2) break;
+    let b1 = lastCorner;
+    for (const b2 of rect) {
       if (segmentsIntersectStrict(a1, a2, b1, b2)) {
         return { x: (a1.x + a2.x) * 0.5, y: (a1.y + a2.y) * 0.5 };
       }
+      b1 = b2;
     }
+    a1 = a2;
   }
   return null;
 }
@@ -375,7 +380,8 @@ export function solveVehicleSweptPath(
   const theoreticalMinRadiusFt = vehicle.wheelbaseFt / Math.max(0.05, Math.tan(maxSteerRad));
 
   const samples = resamplePolyline(centerlineMm, stepMm);
-  if (samples.length < 2) {
+  const [start, second] = samples;
+  if (!start || !second) {
     return {
       vehicle,
       centerlineMm,
@@ -402,8 +408,8 @@ export function solveVehicleSweptPath(
   }
 
   // Initial heading from first segment; front axle tracks the centerline, rear axle trails by wheelbase
-  let theta = Math.atan2(samples[1]!.y - samples[0]!.y, samples[1]!.x - samples[0]!.x);
-  let frontPos: Vec2 = { x: samples[0]!.x, y: samples[0]!.y };
+  let theta = Math.atan2(second.y - start.y, second.x - start.x);
+  let frontPos: Vec2 = { x: start.x, y: start.y };
   let rearPos: Vec2 = { x: frontPos.x - wbMm * Math.cos(theta), y: frontPos.y - wbMm * Math.sin(theta) };
   let trailerTheta = theta;
 
@@ -419,13 +425,13 @@ export function solveVehicleSweptPath(
   let steerSaturated = false;
   let minRadiusMm = Infinity;
 
-  for (let i = 0; i < samples.length; i++) {
-    const target = samples[i]!;
+  for (const [i, target] of samples.entries()) {
     let steerDeg = 0;
 
-    if (i > 0) {
+    const before = samples[i - 1];
+    if (before) {
       // Steering follows the chord between samples. At a bend this is shorter than the station interval.
-      const ds = Math.hypot(target.x - samples[i - 1]!.x, target.y - samples[i - 1]!.y);
+      const ds = Math.hypot(target.x - before.x, target.y - before.y);
       if (ds > 1e-3) {
         // Desired steering angle for front axle to pursue the next centerline sample
         const desiredHeading = Math.atan2(target.y - frontPos.y, target.x - frontPos.x);
@@ -516,16 +522,16 @@ export function solveVehicleSweptPath(
     const ty = Math.sin(theta);
     const nx = -ty;
     const ny = tx;
-    const allBodyPts = trailerCorners ? [...tractorCorners, ...trailerCorners] : [...tractorCorners];
+    type Corners = readonly [Vec2, ...Vec2[]];
+    const allBodyPts: Corners = trailerCorners ? [...tractorCorners, ...trailerCorners] : [...tractorCorners];
     clear.push(tractorClear);
     if (trailerClear) trailerBuffer.push(trailerClear);
 
-    const pickExtreme = (pts: readonly Vec2[], side: "left" | "right"): Vec2 => {
-      let best = pts[0]!;
+    const pickExtreme = (pts: Corners, side: "left" | "right"): Vec2 => {
+      let best = pts[0];
       let bestLat = (best.x - rearPos.x) * nx + (best.y - rearPos.y) * ny;
       let bestFwd = (best.x - rearPos.x) * tx + (best.y - rearPos.y) * ty;
-      for (let k = 1; k < pts.length; k++) {
-        const pt = pts[k]!;
+      for (const pt of pts) {
         const lat = (pt.x - rearPos.x) * nx + (pt.y - rearPos.y) * ny;
         const fwd = (pt.x - rearPos.x) * tx + (pt.y - rearPos.y) * ty;
         const betterLat = side === "left" ? lat > bestLat + 1.0 : lat < bestLat - 1.0;
@@ -541,16 +547,16 @@ export function solveVehicleSweptPath(
 
     if (i === 0) {
       const rearCorners = trailerCorners ?? tractorCorners;
-      leftBody.push(rearCorners[3]!);
-      rightBody.push(rearCorners[2]!);
+      leftBody.push(rearCorners[3]);
+      rightBody.push(rearCorners[2]);
     }
 
     leftBody.push(pickExtreme(allBodyPts, "left"));
     rightBody.push(pickExtreme(allBodyPts, "right"));
 
     if (i === samples.length - 1) {
-      leftBody.push(tractorCorners[0]!);
-      rightBody.push(tractorCorners[1]!);
+      leftBody.push(tractorCorners[0]);
+      rightBody.push(tractorCorners[1]);
     }
 
     // Front-outer & rear-inner tire tracks
@@ -620,7 +626,7 @@ export function solveVehicleSweptPath(
             obstacleId: fp.elementId,
             obstacleName: fp.name,
             obstacleKind: "building",
-            contactPointMm: rect[0]!,
+            contactPointMm: rect[0],
             message: `${vehicle.name} swept envelope intersects building footprint "${fp.name}".`,
           });
           break;
@@ -633,9 +639,10 @@ export function solveVehicleSweptPath(
     for (const fl of fls) {
       if (fl.role !== "curb_top" || ignore.has(fl.id) || seenObstacles.has(fl.id)) continue;
       const pts = resolveFeatureLinePoints(fl, options.model.elements).map((p) => ({ x: p.xMm, y: p.yMm }));
-      if (pts.length < 2) continue;
+      const [curbStart] = pts;
+      if (!curbStart || pts.length < 2) continue;
       if (nearPath(pts)) curbLines++;
-      const linePts = fl.closed ? [...pts, pts[0]!] : pts;
+      const linePts = fl.closed ? [...pts, curbStart] : pts;
       for (const rect of checkRects) {
         const hit = rectIntersectsPolyline(rect, linePts);
         if (hit) {
@@ -671,7 +678,7 @@ export function solveVehicleSweptPath(
             obstacleId: z.id,
             obstacleName: z.name || z.id,
             obstacleKind: isIsland ? "island" : "parking_stall",
-            contactPointMm: rect[0]!,
+            contactPointMm: rect[0],
             message: `${vehicle.name} swept envelope encroaches on ${isIsland ? "landscape island" : "parking bay"} "${z.name || z.id}".`,
           });
           break;
@@ -708,7 +715,7 @@ export function solveVehicleSweptPath(
   return {
     vehicle,
     centerlineMm,
-    totalLengthFt: round(samples.at(-1)!.stationMm / MM_PER_FT, 1),
+    totalLengthFt: round((samples.at(-1) ?? second).stationMm / MM_PER_FT, 1),
     hasTurn: Number.isFinite(minRadiusMm),
     minTurningRadiusFt: Number.isFinite(minRadiusMm) ? round(minRadiusMm / MM_PER_FT, 1) : 999,
     theoreticalMinRadiusFt: round(theoreticalMinRadiusFt, 1),
@@ -1121,7 +1128,8 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
       if (!decoded.ok || decoded.featureLine.role !== "swept_path") return;
       const fl = decoded.featureLine;
       const pts = sweptCenterline(fl);
-      if (pts.length < 2) return;
+      const middle = pts[Math.floor(pts.length / 2)];
+      if (!middle || pts.length < 2) return;
       const vid = vehicleIdOfFeatureLine(el, fl);
       const res = solveVehicleSweptPath(pts, DESIGN_VEHICLES[vid], {
         model: ctx.model,
@@ -1132,7 +1140,7 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
       });
       if (res.pass) return;
       const firstConflict = res.conflicts[0];
-      const atPt = firstConflict?.contactPointMm ?? pts[Math.floor(pts.length / 2)]!;
+      const atPt = firstConflict?.contactPointMm ?? middle;
       const detailMsg = firstConflict
         ? firstConflict.message
         : `${res.vehicle.name} turning radius exceeded lock limit (${res.theoreticalMinRadiusFt} ft min).`;
@@ -1168,7 +1176,8 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
       const { plan, terrain } = checked;
       const causes = terrainSummary(terrain.conflicts);
       for (const c of causes.length ? causes : [null]) {
-        const p = plan.poses.find(pose => pose.stationMm === c?.stationMm)?.frontAxle ?? plan.centerlineMm[0]!;
+        const p = plan.poses.find(pose => pose.stationMm === c?.stationMm)?.frontAxle ?? plan.centerlineMm[0];
+        if (!p) return;
         ctx.emit({
           rule: "civil.swept_path_terrain", severity: "error", elementIds: [el.id, terrain.surfaceId],
           subject: c ? `${c.body}:${c.kind}` : "not_evaluated",

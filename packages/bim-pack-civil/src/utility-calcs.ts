@@ -575,9 +575,9 @@ export function computeUtilityDemand(
           let areaM2 = typeof rm.areaSqM === "number" && Number.isFinite(rm.areaSqM) && rm.areaSqM > 0 ? rm.areaSqM : 0;
           if (areaM2 <= 0 && isReadonlyArray(rm.outline) && rm.outline.length >= 3) {
             let areaMm2 = 0;
-            for (let i = 0; i < rm.outline.length; i++) {
-              const a = rm.outline[i]!;
-              const b = rm.outline[(i + 1) % rm.outline.length]!;
+            for (const [i, a] of rm.outline.entries()) {
+              const b = rm.outline[i + 1] ?? rm.outline[0];
+              if (!b) break;
               areaMm2 += a.x * b.y - b.x * a.y;
             }
             areaM2 = Math.abs(areaMm2) * 0.5 / 1e6;

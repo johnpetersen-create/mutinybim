@@ -47,7 +47,7 @@ export interface RiskBucket {
   readonly roomId?: string;
   readonly roomName?: string;
   readonly roomNumber?: string;
-  /** Floor area in the report's units (sf or m²): the room's outline, or the rooms drawn on the level. Null when there is none to measure. */
+  /** Floor area in the report's units (sf or m²): the room's outline, or the union of the selected rooms and spaces on the level. Null when there is none to measure. */
   readonly area: number | null;
   /** Findings per source. */
   readonly counts: Readonly<Record<string, number>>;
@@ -273,9 +273,24 @@ export function evaluateRiskReport(
     if (acc.findingIds.length < MAX_IDS) acc.findingIds.push(item.id);
   }
 
+  // Filter the denominator independently of the findings. Selected rooms
+  // with zero findings still contribute area, including grouped spaces
+  // that are indexed by id but do not participate in point location.
+  const selected = new Map<string, RoomLike[]>();
+  if (roomFilter && bucketKind === "level") {
+    for (const id of roomFilter) {
+      const row = byId.get(id);
+      const el = elements[id];
+      const level = row && el && levelOf(elements, el);
+      if (!row || !level) continue;
+      const list = selected.get(level.id) ?? [];
+      list.push(row);
+      selected.set(level.id, list);
+    }
+  }
   const areaOf = (acc: Acc): number | null => {
     const footprints = acc.room?.footprints ?? (bucketKind === "level"
-      ? rooms.get(acc.level.id)?.flatMap(r => r.footprints) : undefined);
+      ? (roomFilter ? selected : rooms).get(acc.level.id)?.flatMap(r => r.footprints) : undefined);
     if (!footprints?.length) return null;
     const mm2 = planUnionAreaMm2(footprints);
     return typeof mm2 === "number" && mm2 > 0 ? mm2 / mm2PerUnit : null;

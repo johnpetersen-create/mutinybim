@@ -619,7 +619,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     if (inCall) inCall.add(item.id);
     else {
       console.warn("[mutinybim-web] a change was approved outside a tool call, so its end can't be followed", { userId: person.id });
-      await approvals.settle(person.id, item.id, true, "Approved. Your assistant went on to apply it.");
+      await approvals.settle(person.id, item.id, false, "Approved. The save could not be confirmed. Check the model before asking again.");
     }
     return { answer: "approved", item };
   }
@@ -809,7 +809,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (prior) return prior;
         // Enabling unattended work does not overturn an explicit return for changes.
         if (found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
-        const inCall = proposal.previewBinding ? approvedInCall.getStore() : undefined;
+        const inCall = approvedInCall.getStore();
         const retry = await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key, inCall !== undefined));
         if (retry) {
           inCall?.add(retry.id);

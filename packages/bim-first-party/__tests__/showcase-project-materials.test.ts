@@ -34,7 +34,7 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     const a501 = ["project.cement_tile_terrace", "project.cool_roof_polyiso", "project.cypress_cmu_ci", "project.shellstone_cmu_ci", "project.stucco_cmu_ci"];
     // G-917's two came in from a synthetic IFC file, with no thermal data (an IFC layer set gives none).
     const sets = projectLayerSets(model).map((s) => s.id).sort();
-    expect(sets).toEqual([...a501, "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
+    expect(sets).toEqual([...a501, "project.a207_wall", "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
     for (const set of projectLayerSets(model).filter((s) => a501.includes(s.id))) expect(assemblyThermalSummary(set, { elements: model.elements }).missingThermalMaterials).toEqual([]);
   });
 

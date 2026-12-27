@@ -54,6 +54,7 @@ import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, re
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { joinedBoxes, solidFromPiece } from "./piece-evidence";
 import { unevenLayers } from "./uneven-layers";
+import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
 import { cutBody, cutFoot, cutTop, footSpan, withoutTopCuts, type CutBody } from "./wall-top";
@@ -1692,9 +1693,10 @@ const runSegment: ImportRuleDef = {
     // A utility class can serve several run domains. Its explicit trade size disambiguates a round raceway.
     const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : p.runSizing?.tradeSize?.shape);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
-    const sweep = runSweep(p.geometry, p.runLength);
-    if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
-    if (typeof sweep === "string") return fail(sweep);
+    const read = runSweep(p.geometry, p.runLength);
+    if (!read) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    if (typeof read === "string") return fail(read);
+    const sweep = namedAsJoined(read, p, ctx);
     const trade = p.runSizing?.tradeSize;
     if (trade && (sweep.section.shape !== "round" || Math.abs(drawnWidth(trade) - sweep.section.diameter) > 0.1)) {
       return fail("the run section doesn't match the envelope for its stated trade size and type");
@@ -1713,6 +1715,8 @@ const runSegment: ImportRuleDef = {
     const z = level.elevationMm;
     const start = trade ? trimmedRunEnd(ctx, p, sweep.start, sweep.end) : sweep.start;
     const end = trade ? trimmedRunEnd(ctx, p, sweep.end, sweep.start) : sweep.end;
+    const widthAxis = uprightWidthAxis(sweep, size);
+    if (typeof widthAxis === "string") return fail(widthAxis);
     const record: RunSegment = {
       ...base(ctx, p, level),
       kind: "run_segment",
@@ -1725,6 +1729,7 @@ const runSegment: ImportRuleDef = {
       links: {},
       branches: [],
       flow: 0,
+      ...(widthAxis ? { widthAxis } : {}),
     };
     return { ok: true, records: [record] };
   },
@@ -1960,6 +1965,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     if (shape === BEND_SHAPE) {
       if (180 - between < 0.5) return fail("it is written as a bend, but the runs it joins run straight through");
       if (!same && !sameSize(onItsSide(a.size), b.size)) return fail("it is written as a bend, but the runs it joins differ in size");
+      if (a.run && b.run && turnedFromEachOther(a.run.segment, b.run.segment)) return fail(TURNED_APART);
       const turn = 180 - between;
       // A fitting made for set angles (a quarter or an eighth bend) keeps the angle it is made for; laid to a pitch it turns a little off that.
       const made = a.size.shape === "pipe" ? pipeTurnAngles(system.systemKind, a.size).filter((deg) => Math.abs(deg - turn) <= PIPE_TURN_TOLERANCE_DEG).sort((x, y) => Math.abs(x - turn) - Math.abs(y - turn))[0] : undefined;
@@ -1967,6 +1973,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     } else {
       if (between < 179.5) return fail("it is written as a transition, but the runs it joins turn there");
       if (same) return fail("it is written as a transition, but the runs it joins are the same size");
+      if (a.run && b.run && turnedFromEachOther(a.run.segment, b.run.segment)) return fail(TURNED_APART);
       if (transitionReason(a.size, b.size)) return fail("one transition here can't join the two sizes it is between");
     }
   }

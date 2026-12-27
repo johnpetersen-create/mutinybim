@@ -84,6 +84,14 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "concrete",
     planCutFill: "#525861",
     planCutHatch: "solid",
+    textures: {
+      albedo: "/mutinybim/finishes/asphalt-color.13136222cc.webp",
+      normal: "/mutinybim/finishes/asphalt-normal.6435396e11.webp",
+      roughness: "/mutinybim/finishes/asphalt-roughness.4880a346ba.webp",
+      tileWidthMm: 2100,
+      tileHeightMm: 2100,
+      scan: true,
+    },
   },
   {
     id: CIVIL_MATERIAL.concreteSidewalk,
@@ -95,6 +103,14 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "concrete",
     planCutFill: "#d6d4ce",
     planCutHatch: "diagonal",
+    textures: {
+      albedo: "/mutinybim/finishes/concrete-color.d783aafe2b.webp",
+      normal: "/mutinybim/finishes/concrete-normal.0f10a9103d.webp",
+      roughness: "/mutinybim/finishes/concrete-roughness.8fdfb2f02e.webp",
+      tileWidthMm: 3000,
+      tileHeightMm: 3000,
+      scan: true,
+    },
   },
   {
     id: CIVIL_MATERIAL.turfLawn,

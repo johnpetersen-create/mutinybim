@@ -89,14 +89,15 @@ type OpenMat4 = { -readonly [K in keyof Mat4Tuple]: Mat4Tuple[K] };
 
 export const translation = (t: Vec3Tuple): Mat4Tuple => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t[0], t[1], t[2], 1];
 
+/** Each axis, then the two square to it in right-handed order. */
+const TURN_AXES = [[0, 1, 2], [1, 2, 0], [2, 0, 1]] as const;
+
 /** Turn by `deg` about an axis through `center`. */
 export function rotation(axis: Vec3Tuple, deg: number, center: Vec3Tuple = [0, 0, 0]): Mat4Tuple {
   const k = unit(axis);
   const rad = (deg * Math.PI) / 180;
   // Preserve the invariant coordinate exactly. A point anywhere along this axis defines the same turn.
-  for (const i of [0, 1, 2] as const) {
-    const j = (i + 1) % 3;
-    const h = (i + 2) % 3;
+  for (const [i, j, h] of TURN_AXES) {
     if (Math.abs(k[i]) !== 1 || k[j] !== 0 || k[h] !== 0) continue;
     const c = Math.cos(rad);
     const s = k[i] * Math.sin(rad);
@@ -104,8 +105,8 @@ export function rotation(axis: Vec3Tuple, deg: number, center: Vec3Tuple = [0, 0
     r[5 * j] = r[5 * h] = c;
     r[4 * j + h] = s;
     r[4 * h + j] = -s;
-    const u = center[j]!;
-    const v = center[h]!;
+    const u = center[j];
+    const v = center[h];
     r[12 + j] = u - (c * u - s * v);
     r[12 + h] = v - (s * u + c * v);
     return r;

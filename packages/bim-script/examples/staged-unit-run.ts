@@ -10,7 +10,9 @@
  *   off for its minimum times;
  * - free cooling comes first, and the compressors wait for it;
  * - on a cooling call in a humid room the unit runs subcooling. With no cooling
- *   call it dries the room in hot gas reheat, which adds heat;
+ *   call it dries the room in hot gas reheat, which adds heat. A unit that
+ *   publishes subcooling only at stage 2 runs both compressors for it: give
+ *   the tables for the stages it dries with, and no others;
  * - outdoor air stays at its stated minimum at every stage.
  *
  * Everything comes from `thermal.unitOperatingModel`: the unit's data, its

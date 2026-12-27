@@ -25,11 +25,12 @@ const FACES = [
   { key: "boldItalic", file: "LiberationSans-BoldItalic.ttf" },
 ] as const;
 
-/** Characters a drafting note may use: printable ASCII, Latin-1, and drafting punctuation and symbols. */
+/** Characters a drafting note may use: printable ASCII, Latin-1, Latin Extended-A, and drafting punctuation and symbols. */
 function wantedCodepoints(): number[] {
   const out: number[] = [];
   for (let c = 0x20; c <= 0x7e; c++) out.push(c);
   for (let c = 0xa0; c <= 0xff; c++) out.push(c);
+  for (let c = 0x100; c <= 0x17f; c++) out.push(c); // Latin Extended-A: Central European letters such as ř, ł, ő
   out.push(0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026, 0x2032, 0x2033, 0x2212, 0x2248, 0x2260, 0x2264, 0x2265, 0x0394, 0x03a9, 0x03bc, 0x2190, 0x2191, 0x2192, 0x2193, 0x25e6, 0x2116, 0x2300);
   return out;
 }

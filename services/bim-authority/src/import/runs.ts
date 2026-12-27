@@ -38,7 +38,8 @@ export class InMemoryImportRuns implements ImportRunStore {
 
   async update(id: string, patch: Partial<Pick<ImportRunRow, "branchModelId" | "status" | "total" | "landed" | "report" | "error">>): Promise<void> {
     const row = this.rows.get(id);
-    if (row) this.rows.set(id, { ...row, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
+    if (!row) throw new Error("Import run missing");
+    this.rows.set(id, { ...row, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
   }
 
   async get(id: string): Promise<ImportRunRow | null> {

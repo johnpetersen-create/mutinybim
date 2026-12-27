@@ -19,12 +19,11 @@ import type { BigIntStats } from "node:fs";
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Db } from "./db";
-import { HostedMerges, type MergeRecords } from "./hosted-merges";
+import { HostedMerges, type BranchChecks, type MergeRecords } from "./hosted-merges";
 import { ModelFileBytes, writeParts } from "./model-file-bytes";
 import { adoptStarterTemplate } from "./starter-template";
 import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState } from "@permitzip/bim-kernel";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
-import type { ProposalCheckRunner } from "@permitzip/bim-lint";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
@@ -301,7 +300,6 @@ interface WrittenFile {
 interface Open {
   readonly host: InMemoryBranchHost;
   readonly saver: Saver;
-  readonly stopSaving: () => void;
   copyShares: readonly CopyShare[];
   records: MergeRecords;
   readonly merges: HostedMerges | null;
@@ -322,8 +320,8 @@ export class ModelStore {
     private readonly db?: Db,
     /** False turns voice off in every project's meetings. */
     private readonly meetingVoice = true,
-    /** Who runs the checks of a branch. Absent: this process. */
-    private readonly runChecks?: ProposalCheckRunner,
+    /** How the checks of a branch run. Absent: in this process. */
+    private readonly checks?: BranchChecks,
   ) {}
 
   private file(modelId: string): string {
@@ -436,15 +434,12 @@ export class ModelStore {
       });
       opened.saving = writing.then(() => {}, () => {});
       return writing;
-    }, records => { opened.records = records; }, this.runChecks) : null;
+    }, records => { opened.records = records; }, this.checks) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
     const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
     }, saved.host ?? undefined, { save: () => saver.save() });
-    const stopSaving = host.onChange((what) => {
-      if (what === "records") void saver.save().catch(() => {});
-    });
-    const opened: Open = { host, saver, stopSaving, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
+    const opened: Open = { host, saver, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
     started.opened = opened;
     if (this.stopping) saver.stop("stopping");
     return opened;
@@ -616,7 +611,6 @@ export class ModelStore {
       this.open.delete(modelId);
       if (pending) {
         const opened = await pending;
-        opened.stopSaving();
         // A page still connected can no longer save: its edits are refused as not saved, and the file is not written again.
         opened.saver.stop("deleted");
         await opened.saver.idle();

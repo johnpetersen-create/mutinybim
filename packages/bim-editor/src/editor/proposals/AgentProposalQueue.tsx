@@ -4,13 +4,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import { createPortal } from 'react-dom'
 import {
   findImpactedSheets,
+  type ElementRecordDiff,
   type ImpactedSheet,
   type ModelState,
 } from '@permitzip/bim-kernel'
 import { Check, Eye, FileText, Focus, GitBranch, Inbox, MessageSquareWarning, RefreshCw, X, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { readAnswer } from '../../contracts/read-answer'
-import { actionReply } from './schemas'
+import { actionReply, keepPlanReply, type ProposalAction } from './schemas'
+import { ProposalChangeReview, type KeepPlanAnswer } from './ProposalChangeReview'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -160,7 +162,7 @@ export function AgentProposalQueueDrawer({
   }
 
   const act = useCallback(
-    async (id: string, action: 'approve' | 'rebase' | 'return' | 'decline', payload?: Record<string, unknown>) => {
+    async (id: string, action: ProposalAction, payload?: Record<string, unknown>) => {
       if (readOnly || busyId || queue.error || !queue.isCurrent()) return
       const proposal = queue.proposals.find(item => item.id === id && item.status === 'pending')
       if (!proposal?.reviewVersion) return
@@ -181,6 +183,12 @@ export function AgentProposalQueueDrawer({
         }
         setActiveSheetId(null)
         if (action === 'approve') toast.success(`Applied to model at Rev ${data.revision ?? 'head'}.`)
+        else if (action === 'keep') {
+          const dropped = data.proposal.droppedIds?.length ?? 0
+          toast.success(dropped > 0
+            ? `Applied ${data.proposal.keptIds?.length ?? 0} kept changes at Rev ${data.revision ?? 'head'}. ${dropped} dropped went back to the agent.`
+            : `Applied to model at Rev ${data.revision ?? 'head'}.`)
+        }
         else if (action === 'rebase') toast.success('Updated from Main cleanly onto current head.')
         else if (action === 'return') {
           toast.info('Returned proposal to agent with your note.')
@@ -203,7 +211,39 @@ export function AgentProposalQueueDrawer({
     [queue, readOnly, busyId, reviewKey],
   )
 
+  /** Ask the server what keeping only these changes would do (#2267). Nothing lands. */
+  const checkKept = useCallback(async (id: string, keep: readonly string[]): Promise<KeepPlanAnswer> => {
+    const proposal = queue.proposals.find(item => item.id === id && item.status === 'pending')
+    if (!proposal?.reviewVersion) return { ok: false, message: 'Reload the review queue with an updated server before deciding.' }
+    try {
+      const res = await fetch(`/api/dev/proposals/${encodeURIComponent(id)}/plan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ keep, reviewVersion: proposal.reviewVersion }),
+      })
+      const { schema, refusal } = keepPlanReply(keep)
+      const data = await readAnswer(res, schema, 'check the kept changes', { refusal })
+      return data.ok ? { ok: true, plan: data.plan } : { ok: false, message: data.message }
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Could not check the kept changes.' }
+    }
+  }, [queue.proposals])
+
   if (!open) return null
+
+  const focusChange = (row: ElementRecordDiff) => {
+    setPin({ key: reviewKey, id: row.id })
+    if (activeSheetId) {
+      setFocusRequest((prev) => ({ elementId: row.id, nonce: (prev?.nonce ?? 0) + 1 }))
+      return
+    }
+    onShowInModel([row.id], `${row.label} (${row.status})`)
+    if (!viewer) return
+    // A new element is only in the proposal's outline, not in the saved model yet.
+    void viewer.frameElements([row.id], true)
+      .then(found => found ? true : viewer.frameRedlineComparison?.([row.id]))
+      .catch(() => {})
+  }
 
   const diffRows = active ? [...active.diff.added, ...active.diff.modified, ...active.diff.removed] : []
   const effectivePin = pinnedId ?? selectedIds[0] ?? diffRows[0]?.id ?? null
@@ -498,7 +538,16 @@ export function AgentProposalQueueDrawer({
                           )}
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        {!readOnly && active.reviewVersion ? (
+                          <ProposalChangeReview
+                            key={reviewKey}
+                            proposal={active}
+                            busy={busyId !== null}
+                            onFocusChange={focusChange}
+                            onCheck={(keep) => checkKept(active.id, keep)}
+                            onApplyKept={(keep, keptNote) => void act(active.id, 'keep', { keep, ...(keptNote.trim() ? { note: keptNote.trim() } : {}) })}
+                          />
+                        ) : <div className="flex flex-col gap-1.5">
                           {diffRows.map((row) => (
                             <div key={row.id} className="rounded border border-border p-1.5">
                               <div className="flex items-center justify-between gap-1">
@@ -542,7 +591,7 @@ export function AgentProposalQueueDrawer({
                               ) : null}
                             </div>
                           ))}
-                        </div>
+                        </div>}
 
                         {readOnly ? <p className="border-t border-border pt-2 text-xs text-muted-foreground">Comparison only. The saved model is unchanged.</p> : !active.reviewVersion ? (
                           <p className="text-xs text-muted-foreground">Reload the review queue with an updated server before deciding.</p>
@@ -613,8 +662,8 @@ export function AgentProposalQueueDrawer({
                         )}
                       </>
                     ) : active.feedback ? (
-                      <Alert>
-                        <AlertTitle>Returned for changes</AlertTitle>
+                      <Alert data-testid="proposal-feedback">
+                        <AlertTitle>{active.status === 'approved' && active.droppedIds?.length ? `Applied in part at Rev ${active.landedRevision ?? 'head'}` : 'Returned for changes'}</AlertTitle>
                         <AlertDescription>
                           {active.feedback.note}
                           {active.feedback.elementId ? <> (pinned <code>{active.feedback.elementId}</code>)</> : null}

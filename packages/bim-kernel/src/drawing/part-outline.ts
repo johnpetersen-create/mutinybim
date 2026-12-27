@@ -1,12 +1,13 @@
 import { localBounds, partToWorld, type ResolvedSymbol } from "../parts";
 import { placedGeometry, placedSymbol } from "../part-placed";
-import { elementSymbolId } from "../categories/element";
+import { elementLook, elementSymbolId } from "../categories/element";
+import { resolveViewElement } from "../documents";
 import { symbolById } from "../categories/symbol-registry";
 import { planDisplayFor } from "../categories/symbols";
 import { DETAIL_LEVELS, type DetailLevel } from "../part-model/schema";
 import { isSolidProgramModel } from "../part-model/schema-3";
 import { partSymbolLines } from "../part-model/symbols";
-import type { ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
+import type { ModelState, PartInstance, PartTypeElement, Vec2, ViewElement } from "../types";
 import { pageIsSquare, UNTURNED, type PageAxes } from "./page-axes";
 
 /**
@@ -220,7 +221,7 @@ export function growBox(box: { minX: number; minY: number; maxX: number; maxY: n
 }
 
 /** Shared class, detail and instance lines for drawing and symbol checks. */
-function planLines(model: ModelState, part: PartInstance, type: PartTypeElement, detail: DetailLevel) {
+function planLines(model: Pick<ModelState, "elements">, part: PartInstance, type: PartTypeElement, detail: DetailLevel) {
   const classSymbolId = elementSymbolId(model.elements, part);
   const classSymbol = classSymbolId === null ? null : symbolById(classSymbolId);
   const solidProgram = type.definition.model !== undefined && isSolidProgramModel(type.definition.model);
@@ -264,7 +265,7 @@ export function hasPartPlanSymbol(model: ModelState, part: PartInstance): boolea
 }
 
 export function resolvePartPlan(
-  model: ModelState,
+  model: Pick<ModelState, "elements">,
   part: PartInstance,
   planSymbol: boolean | null,
   detail: DetailLevel,
@@ -327,9 +328,9 @@ export function resolvePartPlan(
  * drawing, view-graphics line trimming, and label/tag collision avoidance.
  */
 export function partPlanOutline(
-  model: ModelState,
+  model: Pick<ModelState, "elements">,
   part: PartInstance,
-  opts: { readonly detail?: DetailLevel; readonly scale?: number; readonly symbolScale?: number; readonly planSymbol?: boolean | null; /** The page `bounds` is square to (default: a plan that isn't turned). */ readonly page?: PageAxes } = {},
+  opts: { readonly detail?: DetailLevel; readonly scale?: number; readonly symbolScale?: number; readonly planSymbol?: boolean | null; /** The page `bounds` is square to (default: a plan that isn't turned). */ readonly page?: PageAxes; readonly includeTextBounds?: boolean } = {},
 ): { readonly outline: PlanOutline[]; readonly bounds: PartLabelBox | null } {
   const viewScale = opts.scale ?? DEFAULT_SYMBOL_SCALE;
   const symScale = opts.symbolScale ?? 1;
@@ -394,7 +395,7 @@ export function partPlanOutline(
     outline.push(...resolved.bodyOutline);
     if (resolved.bodyBounds) extent.growAll(resolved.bodyOutline);
   }
-  if (outline.length === 0) {
+  if (outline.length === 0 && opts.includeTextBounds !== false) {
     for (const s of resolved.symbols) {
       if (s.kind !== "text") continue;
       const half = 0.6 * (s.units === "paper" ? s.heightMm : 2) * viewScale;
@@ -402,4 +403,18 @@ export function partPlanOutline(
     }
   }
   return { outline, bounds: extent.box() };
+}
+
+/** Leaders and attachment grips follow the same category overrides as the drawn part.
+ * Text bounds can anchor an ordinary leader, but have no face to snap to. */
+export function partTagOutline(model: Pick<ModelState, "elements">, view: ViewElement, part: PartInstance, mode: "attachment" | "face" = "attachment") {
+  const plan = view === model.elements[view.id] ? resolveViewElement(model.elements, view) : view;
+  const look = elementLook(model, plan, part);
+  return partPlanOutline(model, part, {
+    detail: look.detailLevel ?? plan.props?.detailLevel,
+    planSymbol: look.planSymbol,
+    scale: plan.props?.scale,
+    symbolScale: plan.props?.symbolScale,
+    includeTextBounds: mode === "attachment",
+  });
 }

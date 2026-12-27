@@ -9,7 +9,10 @@ const port: PartTypeDefinition['connectors'][number] = {
   shape: 'round', diameter: 20, position: [50, 0, 0], direction: [1, 0, 0],
 }
 
-test('undoing a connection while it is being dragged leaves the part alone', () => {
+test.each([
+  { change: 'removes it', connectors: [] },
+  { change: 'replaces it at the same index', connectors: [{ ...port, id: 'p2', label: 'Outlet' }] },
+])('a held connection cannot edit the draft after undo $change', ({ connectors }) => {
   HTMLElement.prototype.setPointerCapture ??= () => undefined
   jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   const errors = jest.fn((e: ErrorEvent) => e.preventDefault())
@@ -30,7 +33,8 @@ test('undoing a connection while it is being dragged leaves the part alone', () 
   pointer(host, 'pointermove', 400, 270)
   expect(screen.getByText(/^Inlet · (?!Move onto)/)).toBeInTheDocument()
 
-  rerender(view({ ...def, connectors: [] }))
+  rerender(view({ ...def, connectors }))
+  expect(screen.queryByText(/^Outlet ·/)).not.toBeInTheDocument()
   pointer(host, 'pointermove', 405, 275)
   pointer(host, 'pointerup', 405, 275)
   expect(errors).not.toHaveBeenCalled()

@@ -5,7 +5,11 @@
  * element with its parameters.
  *
  * The answer's `exported_files[0].metadata` says what is in the file
- * (`counts`, `summary`) and what is not: `skipped` lists each kind of record
+ * (`counts`, `summary`) and what is not. `counts.elements` is every IfcElement
+ * except feature elements and typical-layout assemblies. It includes model records and the parts written for them
+ * (a roof's body slab, a stair's flights); `counts.openings` is every
+ * IfcOpeningElement. `by_entity` gives the same by IFC entity ("IfcWall": 12),
+ * so a reader can check the counts against the file. `skipped` lists each kind of record
  * left out (views, sheets, types, decisions...), how many and why, and
  * `warnings` names elements written as generic proxies. The editor's Export IFC
  * (Sheets rail › Issue) shows the same list before the download.

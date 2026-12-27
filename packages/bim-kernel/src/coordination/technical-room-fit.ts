@@ -31,8 +31,9 @@ const goodKeys = (keys: readonly string[], min: number, max: number) => isReadon
 
 function inside(outline: readonly Vec2[], envelope: readonly Vec2[]): boolean {
   return envelope.every((point, i) => {
-    const next = envelope[(i + 1) % envelope.length]!;
+    const next = envelope[(i + 1) % envelope.length];
     if (!pointInPolygon(point, outline, EPS_MM)) return false;
+    if (!next) throw new Error("The room's envelope has a corner with no position.");
     const measured = clipSegmentToPolygon(point, next, outline).reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0);
     return Math.hypot(next.x - point.x, next.y - point.y) - measured <= EPS_MM;
   });

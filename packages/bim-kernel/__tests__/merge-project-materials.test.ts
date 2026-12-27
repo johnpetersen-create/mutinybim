@@ -28,6 +28,7 @@ const wall = (id: string, values: object) => record(id, "wall", { values });
 
 const BRASS = asElementId("etype:material:PROJECT.BRASS");
 const LINING = asElementId("etype:layer_set:PROJECT.LINING");
+const materialsOf = (el: BimElement) => mergeReferencedIds(el).filter((id) => id.startsWith("etype:"));
 const at = (records: readonly BimElement[]): ElementAt => {
   const byId = new Map(records.map((r) => [r.id, r] as const));
   return (id: ElementId) => byId.get(id) ?? null;
@@ -64,7 +65,23 @@ describe("a merge and the project materials its records name", () => {
       wall("w", { "material.id": "arch.brick", "material.layer_set": 7, note: "project.brass" }),
       record("etype:layer_set:PROJECT.ODD", "service_catalog", { trade: "general", entry: { type: "material_layer_set", id: "project.odd", layers: [null, { materialId: 3 }] } }),
     ];
-    for (const el of quiet) expect(mergeReferencedIds(el).filter((id) => id.startsWith("etype:"))).toEqual([]);
+    for (const el of quiet) expect(materialsOf(el)).toEqual([]);
+  });
+
+  it.each([
+    ["none", undefined],
+    ["null", null],
+    ["not a list", { 0: { material: "project.steel" } }],
+    ["text", "project.steel"],
+    ["a list with damaged entries", [null, 7, "project.steel", { material: 3 }, []]],
+  ])("still reads a part type's modeled features when its stored solids are damaged: %s", (_what, geometry) => {
+    const features = [null, { id: "f", kind: "box", material: "project.brass" }];
+    expect(materialsOf(partType("damaged", { geometry, model: { features } }))).toEqual([BRASS]);
+    expect(materialsOf(partType("damaged", { geometry, model: { features: "none" } }))).toEqual([]);
+  });
+
+  it("still reads the good solids beside a damaged one", () => {
+    expect(materialsOf(partType("damaged", { geometry: [null, { kind: "box", material: "project.brass" }] }))).toEqual([BRASS]);
   });
 
   it("holds nothing back for a material the receiving side already has", () => {
@@ -82,6 +99,17 @@ describe("a merge and the project materials its records name", () => {
     const merged = threeWayMerge(at(base), at([...base, user]), at([]), [names], [user.id]);
     expect(merged.writes).toEqual([]);
     expect(merged.conflicts).toMatchObject([{ elementId: names, kind: "deleted_on_branch", dependentIds: [user.id], words: expect.stringMatching(names === BRASS ? /removes The brass, / : /removes The lining, /) }]);
+  });
+
+  it("lets an edit through when Main's own copy already names the material Main lost, and stops one that newly names it", () => {
+    const door = (mark: string, id = "project.brass") => record("d1", "door", { version: mark === "D-1" ? 1 : 2, mark, values: { "material.id": id } });
+    const lost = threeWayMerge(at([material("brass"), door("D-1")]), at([door("D-1")]), at([material("brass"), door("D-2")]), [asElementId("d1")], [BRASS]);
+    expect(lost.conflicts).toEqual([]);
+    expect(lost.writes).toMatchObject([{ elementId: "d1", record: { mark: "D-2" } }]);
+    const plain = door("D-1", "arch.brick");
+    const newly = threeWayMerge(at([material("brass"), plain]), at([plain]), at([material("brass"), door("D-2")]), [asElementId("d1")], [BRASS]);
+    expect(newly.writes).toEqual([]);
+    expect(newly.conflicts).toMatchObject([{ elementId: "d1", kind: "deleted_on_main", dependentIds: [BRASS] }]);
   });
 
   it("stops a branch-to-branch merge bringing a part type whose material the target removed", () => {

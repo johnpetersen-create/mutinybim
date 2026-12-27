@@ -749,8 +749,8 @@ export class SceneLightingController {
   private emitterDimmer = 1.0;
   private emitterColorHexOverride: number | null = null;
   private emitters: readonly SceneLightEmitter[] = [];
-  /** What switches have done to the lights while someone walks. Null: every light is on. */
-  private stateOf: ((elementId: string) => EmitterState) | null = null;
+  /** Switches as of the last light beat. Rebuilding the scene must not show a queued switch early. */
+  private readonly switched = new Map<string, EmitterState>();
   private maxSpotShadows = 0;
   private maxIesSpotMaps = 0;
   private iesProjection = false;
@@ -869,7 +869,20 @@ export class SceneLightingController {
     is3d: boolean,
     renderQuality: "draft" | "standard" | "high",
   ): boolean {
-    this.stateOf = stateOf;
+    if (!stateOf) this.switched.clear();
+    else {
+      const remember = (id: string) => {
+        const state = stateOf(id);
+        if (state === "on") this.switched.delete(id);
+        else this.switched.set(id, state);
+      };
+      if (changed) {
+        for (const id of changed) remember(id);
+      } else {
+        this.switched.clear();
+        for (const { elementId } of this.emitters) if (elementId !== undefined) remember(elementId);
+      }
+    }
     if (changed && !this.emitters.some((e) => e.elementId !== undefined && changed.has(e.elementId))) return false;
     this.rebuildEmitters(is3d, renderQuality);
     return true;
@@ -983,7 +996,8 @@ export class SceneLightingController {
 
     // 3. Tone mapping exposure scaled cleanly by render quality
     const qBoost = options.renderQuality === "high" ? 0.05 : options.renderQuality === "draft" ? -0.04 : 0;
-    this.exposure = active.exposure + qBoost;
+    // Keep black at zero in high quality and prevent a negative exposure in draft.
+    this.exposure = active.exposure > 0 ? Math.max(0, active.exposure + qBoost) : 0;
     this.eyes.see(active.eyesOpen ?? 1, !this.walking);
     this.expose();
 
@@ -1364,12 +1378,11 @@ export class SceneLightingController {
 
   /** What shines with some lights switched off or without power; null when every light is on. */
   private litEmitters(emitters: readonly SceneLightEmitter[], cfg: ScenePresetConfig): ReturnType<typeof prepareActiveEmitters> | null {
-    const { stateOf } = this;
-    if (!stateOf) return null;
+    if (!this.switched.size) return null;
     const on: SceneLightEmitter[] = [];
     const lost: SceneLightEmitter[] = [];
     for (const e of emitters) {
-      const state = e.elementId === undefined ? "on" : stateOf(e.elementId);
+      const state = e.elementId === undefined ? "on" : this.switched.get(e.elementId) ?? "on";
       if (state === "on") on.push(e);
       else if (state === "lost") lost.push(e);
     }

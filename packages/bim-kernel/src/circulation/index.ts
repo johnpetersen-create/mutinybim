@@ -5,4 +5,5 @@ export {
   findPathsOfTravel, openingThroat, pointOutlineDistance, segmentOutlineDistance, standingPoint,
   type PathOfTravel, type PathOfTravelInput, type PathOfTravelNarrowest, type PathOfTravelPoint, type PathOfTravelThroat, type PathsOfTravel,
 } from "./path-of-travel";
+export { standingSpots, STANDING_SPOTS_BAND, type LookPoint, type StandingSpot, type StandingSpotRefusal, type StandingSpots, type StandingSpotsInput } from "./standing-spots";
 export { largestClearCircle, turningSpace, type ClearCircle, type TurningSpace, type TurningSpaceLimit, type TurningSpaceQuery } from "./turning-space";

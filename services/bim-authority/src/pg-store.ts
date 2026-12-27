@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { toJson } from "./pg-json";
+import { settingsJson, toJson } from "./pg-json";
 import {
   applyChangeset,
   branchAcceptsEdits,
@@ -644,7 +644,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         where exists (select 1 from guard)
         returning 1
       ), advance as (
-        update bim.models set revision = ${last}${nextSettings ? this.sql`, settings = ${this.sql.json(toJson(writeModelSettings(nextSettings)))}` : this.sql``}
+        update bim.models set revision = ${last}${nextSettings ? this.sql`, settings = ${this.sql.json(settingsJson(nextSettings))}` : this.sql``}
         where id = ${id} and revision = ${expected} and exists (select 1 from guard)
         returning 1
       ), answer as (
@@ -783,7 +783,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         where exists (select 1 from guard)
         returning 1
       ), advance as (
-        update bim.models set revision = ${cs.revision}${cs.settings ? this.sql`, settings = ${this.sql.json(toJson(writeModelSettings(cs.settings)))}` : this.sql``}
+        update bim.models set revision = ${cs.revision}${cs.settings ? this.sql`, settings = ${this.sql.json(settingsJson(cs.settings))}` : this.sql``}
         where id = ${id} and revision = ${expected} and exists (select 1 from guard)
         returning 1
       ), answer as (
@@ -918,7 +918,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
 
       await tx`
         update bim.models
-        set base_revision = ${newBaseRevision}, revision = ${model.revision}, settings = ${tx.json(toJson(writeModelSettings(model.settings)))}
+        set base_revision = ${newBaseRevision}, revision = ${model.revision}, settings = ${tx.json(settingsJson(model.settings))}
         where id = ${id}`;
 
       await tx`
@@ -1129,7 +1129,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
           where exists (select 1 from fence)
           returning 1
         ), advance as (
-          update bim.models set revision = ${cs.revision}${cs.settings ? tx`, settings = ${tx.json(toJson(writeModelSettings(cs.settings)))}` : tx``} where id = ${id} and exists (select 1 from fence) returning 1
+          update bim.models set revision = ${cs.revision}${cs.settings ? tx`, settings = ${tx.json(settingsJson(cs.settings))}` : tx``} where id = ${id} and exists (select 1 from fence) returning 1
         ), answer as (
           insert into bim.command_outcomes (model_id, idempotency_key, actor_id, outcome)
           select ${id}, ${idempotencyKey}, ${cs.actor.id}, ${tx.json(toJson(outcome))}

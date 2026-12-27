@@ -113,6 +113,12 @@ export const scriptReadsSchema = z
      * The host reads it on the script's branch; the slice also holds every element it touched.
      */
     undo: z.union([z.number().int().min(1), z.literal(true)]).optional(),
+    /**
+     * Draft from the shared view only: the host leaves every private note out
+     * of what the script reads, as an outside reader would see the model, even
+     * when the person running it may read them.
+     */
+    sharedOnly: z.boolean().optional(),
   })
   .strict();
 export type ScriptReads = z.infer<typeof scriptReadsSchema>;

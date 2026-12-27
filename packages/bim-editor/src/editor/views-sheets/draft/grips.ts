@@ -171,7 +171,11 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
     corners.forEach((c, index) => out.push({ key: `corner${index}`, kind: 'frame-corner', index, at: toPaper(c), follows: false, label: 'Drag to resize; the opposite corner stays put' }))
     return out
   }
-  if (item.tag && item.points[0]) out.push({ key: 'head', kind: 'tag-head', index: 0, at: toPaper(item.points[0]), follows: false, label: 'Drag to move the tag; its words stay with the element' })
+  if (item.tag && item.points[0]) {
+    const planPart = (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan') && model.elements[item.tag.elementId]?.kind === 'part'
+    const label = planPart ? 'Drag to move the tag. Shift-drag for a straight leader perpendicular to a rectangular face.' : 'Drag to move the tag; its words stay with the element'
+    out.push({ key: 'head', kind: 'tag-head', index: 0, at: toPaper(item.points[0]), follows: false, label })
+  }
   if (item.shape === 'text' && item.note) {
     const block = textBlockFor(item, toPaper)
     noteLeaders(item).forEach((l, index) => {

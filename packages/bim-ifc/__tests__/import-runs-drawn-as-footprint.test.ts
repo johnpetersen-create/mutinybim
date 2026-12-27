@@ -105,6 +105,25 @@ function dimension(t: IfcText, id: number, mm: number, name = "Dimensions"): voi
   t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${lengthSet(t, name, mm)}`);
 }
 
+it.each(["Pset_DuctSegmentTypeCommon", "Pset_FlowSegmentDuctSegment", "Pset_FlowSegmentPipeSegment"])(
+  "reads a level footprint from Revit IFC2X3 %s even without a Dimensions set", (name) => {
+    const t = start();
+    const duct = boxDuct(t, "Level duct", [1000, 0], 3000, 2000, 400, 300);
+    const prop = t.add("IFCPROPERTYSINGLEVALUE", "'Length',$,IFCPOSITIVELENGTHMEASURE(2000.),$");
+    const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'${name}',$,(#${prop})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${duct}),#${set}`);
+    expect(runs(plan(t))).toEqual([{ start: { x: 0, y: 0, z: 3150 }, end: { x: 2000, y: 0, z: 3150 }, size: { shape: "rect", width: 400, height: 300 } }]);
+  },
+);
+
+it("keeps a duct linked when IFC2X3 segment sets disagree on its axis", () => {
+  const t = start();
+  const duct = boxDuct(t, "Contradictory", [1000, 0], 3000, 2000, 400, 300);
+  dimension(t, duct, 2000, "Pset_DuctSegmentTypeCommon");
+  dimension(t, duct, 300, "Pset_FlowSegmentDuctSegment");
+  expect(linkedReasons(plan(t))).toEqual(["its shape is a run with conflicting lengths in the file"]);
+});
+
 it.each([false, true])("keeps contradictory peer lengths linked regardless of order (reversed %s)", (reverse) => {
   const t = start();
   const metres = t.add("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE.");

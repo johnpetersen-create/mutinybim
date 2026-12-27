@@ -234,6 +234,8 @@ one.
   installs a **data** add-on only after the checks pass and a person approves
   that exact version. **Code** add-ons are refused by default by the host's
   trust policy; an operator who trusts one installs it as ordinary software.
+  [Release a data pack](PACK-SDK.md) walks a data add-on from `mutiny pack init`
+  to a signed package in a static registry.
 
 The demo server loads only the first-party add-ons today. Use the test
 harness above to exercise your pack.

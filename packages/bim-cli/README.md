@@ -270,6 +270,21 @@ gets one line and exit 2. `--no-shapes` skips web-ifc. Run one file per process,
 between files. The score is `scoreIfcImport` in `@permitzip/bim-ifc` (pure
 TypeScript); shapes reach it through the `IfcImportShapes` port.
 
+## Release a data pack
+
+```sh
+mutiny pack init acme-retention --author-id acme-jane
+cd acme-retention
+mutiny pack test
+mutiny pack build
+mutiny pack key --out ~/keys/acme-jane.mldsa87.key
+mutiny pack sign dist/acme-retention-0.1.0.tgz --key ~/keys/acme-jane.mldsa87.key
+mutiny pack publish dist/acme-retention-0.1.0.tgz --registry ../registry
+```
+
+Signing uses ML-DSA-87 and needs Node 24.7 or later. See
+[Release a data pack](../../docs/PACK-SDK.md) for each step.
+
 ## Run the conformance suite
 
 ```sh
