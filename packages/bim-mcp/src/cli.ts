@@ -1,11 +1,11 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, executeCommand, type ModelState } from "@permitzip/bim-kernel";
 import { RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { ContainerScriptRunner } from "@permitzip/bim-script-runner/container";
 import { CONTAINER_RUNS_WHERE, createLocalHost, LOCAL_RUNS_WHERE, type LocalHost, type LocalHostOptions } from "./local/host";
 import { installLocalOptInAddOns } from "./local/opt-in";
 import { devServerLinkedSurfaces } from "./local/linked-surfaces";
 import { remoteModelServer, startInMemoryModelServer, type LocalModelServer } from "./local/model-server";
+import { starterModel } from "./local/starter-model";
 import { renderServiceRenderer } from "./render/service";
 import { LOCAL_SCHEMAS } from "./schemas";
 import { createBimToolServer, familySlug, TOOL_FAMILIES, type BimToolPack } from "./server";
@@ -117,13 +117,7 @@ export function parseArgs(argv: readonly string[]): CliOptions | { readonly erro
   return { transport, port, host, modelServer, models: models.length > 0 ? models : ["demo"], approve, readOnly, scripts, runner, runnerImage, packs, files, renderUrl };
 }
 
-/** An empty model with one level, so a first script has somewhere to put things. */
-export function starterModel(modelId: string): ModelState {
-  const empty: ModelState = { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
-  const made = executeCommand(empty, { type: "create_level", levelId: "level-1", name: "Level 1", elevationMm: 0 });
-  if (!made.ok) throw new Error(`The starter model couldn't be made: ${made.error.message}`);
-  return { ...made.model, revision: 0 as ModelState["revision"] };
-}
+export { starterModel };
 
 export interface CliScriptRunner {
   /** The runner for the host; undefined keeps the host's local process runner. */
@@ -168,11 +162,14 @@ export interface CliTransportOverrides {
 
 /**
  * Where a script's linked IFC reads come from: the launcher's own links, else the local dev server's (the files a
- * person linked in its editor) when the model server is on this computer, else none.
+ * person linked in its editor) when the model server is on this computer, else none. The in-memory server this
+ * command starts has nowhere to register a link, so it can say there are none; a launcher that gave its own server
+ * without links hasn't said so.
  */
 export function cliLinkedSurfaces(options: Pick<CliOptions, "modelServer">, given?: GivenModelServer): LocalHostOptions["linkedSurfaces"] {
   if (given) return given.linkedSurfaces;
-  return options.modelServer ? devServerLinkedSurfaces(options.modelServer) : undefined;
+  if (options.modelServer) return devServerLinkedSurfaces(options.modelServer);
+  return async () => ({ sources: [], note: null, registrationEmpty: true });
 }
 
 export async function startCli(

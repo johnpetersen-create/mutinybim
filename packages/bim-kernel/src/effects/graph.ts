@@ -1,3 +1,4 @@
+import { opaqueName } from "../authorship/content-digest";
 import { defineExtensionPoint } from "../packs/contract";
 import type { BimElement, ElementId } from "../types";
 
@@ -122,6 +123,16 @@ const RUNNING = "running:";
 /** The node that is on while an element runs. One nothing turns on or off has none, and what follows it is always on. */
 export const runningNode = (elementId: string): string => `${RUNNING}${elementId}`;
 
+const SENT = /^sent:[0-9a-f]{24}$/;
+
+/**
+ * What a node goes by where its own id may not be seen: that is made from the
+ * ids of records, and a script can call a record anything. One that has such a
+ * name keeps it, so both sides of a link and both sides of a walk come to the
+ * same one. The node of an element that runs says only which element.
+ */
+export const sentNode = (id: string): string => (SENT.test(id) || id.startsWith(RUNNING) ? id : `sent:${opaqueName(id)}`);
+
 /** One thing that is on or off, joined to what it follows and what follows it. An element's own node is on while it runs. */
 export interface EffectItem {
   readonly id: string;
@@ -183,8 +194,10 @@ function placed<T>(all: Piece<T>[], piece: string, stated: T): Piece<T>[] {
 
 const taken = <T>(all: Piece<T>[], piece: string): Piece<T>[] => (all.some(([of]) => of === piece) ? all.filter(([of]) => of !== piece) : all);
 
-/** Main handles first, then by position. */
-const handleOrder = (a: EffectHandle, b: EffectHandle) => (a.positions?.[0] ?? -1) - (b.positions?.[0] ?? -1) || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0);
+const nodeOrder = (a: string, b: string) => (a === b ? 0 : sentNode(a) < sentNode(b) ? -1 : 1);
+
+/** Main handles first, then by position. Two in one place come in the same order for a guest, who has other names for the nodes. */
+const handleOrder = (a: EffectHandle, b: EffectHandle) => (a.positions?.[0] ?? -1) - (b.positions?.[0] ?? -1) || nodeOrder(a.node, b.node);
 
 /**
  * What a model's links join, in pieces that are stated and taken back one at a

@@ -1,6 +1,6 @@
 import { canonicalJson, isLiveElement, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { finish, inTurns, LintDeadline, stepsWithin, type Finding, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashComparisonKey, finish, inTurns, LintDeadline, stepsWithin, type Finding, type Severity, type Steps } from "@permitzip/bim-lint";
 import { clashChecksRead, clashSteps, type RawClashReportOptions } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 
@@ -14,8 +14,8 @@ import { touchedScopeWarning } from "./touched-scope";
  *   sides, and the ids on one side only;
  * - findings: model checks and touched-scope clash findings on the landed
  *   records (and the placed parts of a landed part type), before and after;
- *   only the ones this change introduced (by
- *   stable finding id) are listed, the ones already there are only counted;
+ *   only the ones this change introduced (by stable finding id and linked
+ *   source) are listed, the ones already there are only counted;
  * - preservation: records outside the previewed set that changed (should be
  *   none);
  * - one verdict: "verified", "verified with new findings" or "mismatch".
@@ -210,7 +210,7 @@ function* clashFindingsOn(model: ModelState, ids: readonly string[], clashes: Ra
   const present = ids.filter((id) => id in model.elements);
   if (present.length === 0) return new Map();
   const steps = stepsWithin((run) => withModelStatePacks(model, run), clashSteps(model, clashes, present, undefined, linked));
-  return new Map((yield* limit ? withinTime(steps, limit) : steps).map((f) => [f.id, clashFinding(f)]));
+  return new Map((yield* limit ? withinTime(steps, limit) : steps).map((f) => [clashComparisonKey(f), clashFinding(f)]));
 }
 
 /** The steps, stopped with an error past `endsAt` or once they have run for `clashStepMs` themselves. Time others take in the pauses is not theirs. */
@@ -399,8 +399,10 @@ function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptio
       }
     }
   }
-  const introduced = [...has.values()].filter((f) => !had.has(f.id)).sort(byWorst);
-  const alreadyPresent = [...has.keys()].filter((id) => had.has(id)).length;
+  const introduced: LandedFinding[] = [];
+  for (const [key, finding] of has) if (!had.has(key)) introduced.push(finding);
+  introduced.sort(byWorst);
+  const alreadyPresent = has.size - introduced.length;
   const resolved = [...had.keys()].filter((id) => !has.has(id)).length;
   const findings: LandedFindings = {
     introduced: introduced.slice(0, LANDED_MAX_FINDINGS),

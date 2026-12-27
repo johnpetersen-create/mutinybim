@@ -32,8 +32,6 @@ import {
   type MainLander,
   parseClientMessage,
   percentiles,
-  PROTOCOL_FEATURES,
-  serverProtocol,
   type BranchRegistry,
   type ConnectionPrincipal,
   type MergeApprovalSource,
@@ -49,6 +47,7 @@ import {
 import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
 import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
+import { authorityProtocol } from "./authority-protocol";
 import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, touchesModelSetup } from "./packs";
 import { loadOptInAddOns } from "./opt-in";
 import { loadConfig, servedModelId, type ServedModels } from "./config";
@@ -445,7 +444,27 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   // #1339: branch-to-branch merges read each copy's line and land on the target's own runtime (one revision, recording the source's head).
   const mergeInto: BranchMergeIntoHost = {
     line: (branchId) => copyLine(pgLineages, baseModelId, branchId, lineageSourceFor),
-    land: async ({ target, source, actor, plan, sourceRevision, targetHead, label }) => {
+    // A branch served elsewhere is read from the database, where a rebase is one transaction.
+    decided: async (branchId) => models.get(branchModelId(baseModelId, branchId))?.sequencer.decided(),
+    closeSource: async (source, revision, mayClose) => {
+      let opened;
+      try {
+        opened = await runtimeFor(source.modelId);
+      } catch (err) {
+        if (err instanceof LeaseHeldError) return null;
+        throw err;
+      }
+      const { runtime } = opened;
+      return runtime.sequencer.serialize(async () => {
+        if ((await runtime.sequencer.head()).revision !== revision) return null;
+        const latest = await pgLineages.rows(baseModelId);
+        const term = runtime.store.leaseTerm();
+        if (!term || !mayClose(latest)) return null;
+        const closed = await pgBranches.closeSource(source, revision, term);
+        return closed && branchChanged(closed);
+      });
+    },
+    land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
       let opened;
       try {
         opened = await runtimeFor(target.modelId);
@@ -454,7 +473,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
         console.error("[bim-authority] opening a branch to merge into it failed", { target: target.modelId, source: source.modelId, err });
         return { ok: false, message: STORAGE_UNAVAILABLE };
       }
-      return sequencerLander({ sequencer: opened.runtime.sequencer, actor, branchModelId: source.modelId }).land({
+      return sequencerLander({ sequencer: opened.runtime.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
         writes: plan.writes,
         add: plan.addConnections,
         remove: plan.removeConnections,
@@ -662,7 +681,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
       },
     schedules: scheduleEvaluator,
     // Storage features ride in welcome so clients and drills can see what this database holds; none changes the wire.
-    protocol: serverProtocol([PROTOCOL_FEATURES.pagedBoot, PROTOCOL_FEATURES.branchesImport, ...(storage.changesetPatch ? [PROTOCOL_FEATURES.changesetPatch] : [])]),
+    protocol: authorityProtocol(storage),
     onLeaseLost: (err: StaleLeaseError) => retire(modelId, "stale_lease_on_write", err),
     onReport: ({ actorId, report }) => {
       const actorKind = actorId.startsWith("agent:") ? "agent" : "human";

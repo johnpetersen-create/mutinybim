@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { isInstancedMesh, isMesh } from "./scene-objects";
+import { SolidBatch } from "./solid-batch";
 
-const CELL_M = 4;
+export const CELL_M = 4;
 /** A collider over more cells than this is tested by its bounds on every query instead of being listed in each cell. */
 const MAX_CELLS = 4096;
 /** Meshes with more triangles than this are split, so a ray near one wall never reads the rest of its storey. */
@@ -10,21 +11,27 @@ const SPLIT_TRIANGLES = 96;
 const AXIS = 2 ** 21;
 const MAX_CHUNK_LEVEL = 20;
 
-const cellKey = (cx: number, cz: number) => (cx + AXIS / 2) * AXIS + (cz + AXIS / 2);
+export const cellKey = (cx: number, cz: number) => (cx + AXIS / 2) * AXIS + (cz + AXIS / 2);
 
-// Only interaction picks need an instance's owner. Keep the stand-in and its
+// Only interaction picks need the mesh and triangle that were drawn. Keep the stand-in and its
 // world transform intact for motion sweeps, which use its local face normals.
-const instanceOwners = new WeakMap<THREE.Object3D, { object: THREE.InstancedMesh; instanceId: number }>();
+const instanceOwners = new WeakMap<THREE.Object3D, { object: THREE.InstancedMesh | SolidBatch; piece: number }>();
+/** The mesh a piece was cut from, and that mesh's number for each of the piece's triangles. */
+const pieceOwners = new WeakMap<THREE.Object3D, { object: THREE.Mesh; faces: readonly number[] }>();
 
 export function interactionHit(hit: THREE.Intersection | undefined): THREE.Intersection | undefined {
   if (!hit) return;
-  const owner = instanceOwners.get(hit.object);
-  return owner ? { ...hit, ...owner } : hit;
+  const cut = pieceOwners.get(hit.object);
+  const whole = cut ? { ...hit, object: cut.object, faceIndex: cut.faces[hit.faceIndex ?? -1] ?? null } : hit;
+  const owner = instanceOwners.get(whole.object);
+  if (!owner) return whole;
+  const { object, piece } = owner;
+  return { ...whole, object, ...(object instanceof SolidBatch ? { batchId: piece } : { instanceId: piece }) };
 }
 
-/** What a target from `ColliderSpatialIndex.query` was drawn as: the instanced mesh and its slot, or the mesh itself. */
-export function colliderSource(target: THREE.Object3D): { readonly object: THREE.Object3D; readonly instanceId?: number } {
-  return instanceOwners.get(target) ?? { object: target };
+/** What a target from `ColliderSpatialIndex.query` was drawn as: one of many in a draw and its place there, or the mesh itself. */
+export function colliderSource(target: THREE.Object3D): { readonly object: THREE.Object3D; readonly piece?: number } {
+  return instanceOwners.get(pieceOwners.get(target)?.object ?? target) ?? { object: target };
 }
 
 /** One collider's plan bounds. Its raycast target is only made when a walker comes near it. */
@@ -34,7 +41,7 @@ class Entry {
   minZ = Infinity;
   maxZ = -Infinity;
   stamp = 0;
-  private target: THREE.Object3D | null = null;
+  private targets: readonly THREE.Object3D[] | null = null;
 
   constructor(
     private readonly source: THREE.Mesh,
@@ -42,6 +49,8 @@ class Entry {
     /** Vertex indices of the triangles this chunk holds. Null: the whole mesh. */
     readonly corners: number[] | null = null,
     private readonly material: THREE.Material | THREE.Material[] = source.material,
+    /** The mesh's own number for each triangle in `corners`. */
+    readonly faces: number[] = [],
   ) {}
 
   include(x: number, z: number): void {
@@ -59,6 +68,9 @@ class Entry {
   shown(): boolean {
     const { source, instance } = this;
     if (!source.visible) return false;
+    const owner = instanceOwners.get(source);
+    if (owner?.object instanceof SolidBatch) return owner.object.visible && owner.object.getVisibleAt(owner.piece);
+    if (source instanceof SolidBatch) return source.getVisibleAt(instance);
     if (instance < 0 || !isInstancedMesh(source)) return true;
     // One instance is hidden by shrinking it to nothing.
     const { array } = source.instanceMatrix;
@@ -66,33 +78,22 @@ class Entry {
     return array[at] !== 0 || array[at + 1] !== 0 || array[at + 2] !== 0;
   }
 
-  collider(): THREE.Object3D {
-    return (this.target ??= this.build());
+  colliders(): readonly THREE.Object3D[] {
+    return (this.targets ??= this.build());
   }
 
-  private build(): THREE.Object3D {
-    const { source, instance, corners } = this;
-    if (corners) {
-      // The chunk reads the mesh's own vertices. Its bounds must be its own, or three would test the whole storey's.
-      const position = source.geometry.getAttribute("position");
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", position);
-      geometry.setIndex(corners);
-      const box = new THREE.Box3();
-      const point = new THREE.Vector3();
-      for (const corner of corners) box.expandByPoint(point.fromBufferAttribute(position, corner));
-      geometry.boundingBox = box;
-      geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      return standIn(source, geometry, this.material, source.matrixWorld);
-    }
+  private build(): readonly THREE.Object3D[] {
+    const { source, instance, corners, faces } = this;
+    if (corners) return pieces(source, this.material, corners, faces);
+    if (source instanceof SolidBatch) return [standInFor(source, instance)];
     if (instance >= 0 && isInstancedMesh(source)) {
       const world = new THREE.Matrix4();
       source.getMatrixAt(instance, world);
       const collider = standIn(source, source.geometry, source.material, world.premultiply(source.matrixWorld));
-      instanceOwners.set(collider, { object: source, instanceId: instance });
-      return collider;
+      instanceOwners.set(collider, { object: source, piece: instance });
+      return [collider];
     }
-    return source;
+    return [source];
   }
 }
 
@@ -106,14 +107,71 @@ function standIn(source: THREE.Mesh, geometry: THREE.BufferGeometry, material: T
   return mesh;
 }
 
+/** Ranges a mesh raycast checks. A single material covers the draw range.
+ * With an array, only the assigned groups inside that range contribute. */
+export function forEachColliderRange(mesh: THREE.Mesh, count: number, visit: (first: number, last: number, material: THREE.Material) => void): void {
+  const { geometry, material } = mesh;
+  const first = Math.max(0, geometry.drawRange.start);
+  const last = Math.min(count, first + geometry.drawRange.count);
+  if (!Array.isArray(material)) {
+    if (material) visit(first, last, material);
+    return;
+  }
+  for (const group of geometry.groups) {
+    const assigned = material[group.materialIndex ?? 0];
+    const from = Math.max(first, group.start), to = Math.min(last, group.start + group.count);
+    if (assigned && from < to) visit(from, to, assigned);
+  }
+}
+
+/** One piece of a batch as a mesh of its own. */
+function standInFor(batch: SolidBatch, piece: number): THREE.Mesh {
+  const mesh = standIn(batch, batch.shapeOf(piece), batch.material, batch.worldOf(piece, new THREE.Matrix4()));
+  instanceOwners.set(mesh, { object: batch, piece });
+  return mesh;
+}
+
+/**
+ * These triangles in lots of `SPLIT_TRIANGLES` at most, each with bounds of its own, or three would test the whole
+ * mesh's. A machine has thousands of them in one plan cell, and a ray at knee height needs few. They read the mesh's own vertices.
+ * `faces` is the mesh's own number for each triangle.
+ */
+function pieces(source: THREE.Mesh, material: THREE.Material | THREE.Material[], corners: readonly number[], faces: readonly number[]): THREE.Mesh[] {
+  const position = source.geometry.getAttribute("position");
+  const out: THREE.Mesh[] = [];
+  const point = new THREE.Vector3(), size = new THREE.Vector3();
+  /** `lot` holds places in `faces`. */
+  const halve = (lot: readonly number[]) => {
+    const own = lot.flatMap((at) => corners.slice(3 * at, 3 * at + 3));
+    const box = new THREE.Box3();
+    for (const corner of own) box.expandByPoint(point.fromBufferAttribute(position, corner));
+    if (lot.length > SPLIT_TRIANGLES) {
+      box.getSize(size);
+      const axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+      const middle = (at: number) => [0, 1, 2].reduce((sum, i) => sum + position.getComponent(corners[3 * at + i] ?? 0, axis), 0);
+      const order = lot.map((at) => ({ at, middle: middle(at) })).sort((a, b) => a.middle - b.middle).map(({ at }) => at);
+      halve(order.slice(0, order.length >> 1));
+      halve(order.slice(order.length >> 1));
+      return;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", position);
+    geometry.setIndex(own);
+    geometry.boundingBox = box;
+    geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const piece = standIn(source, geometry, material, source.matrixWorld);
+    pieceOwners.set(piece, { object: source, faces: lot.map((at) => faces[at] ?? -1) });
+    out.push(piece);
+  };
+  halve(faces.map((_, at) => at));
+  return out;
+}
+
 /** Triangles of one mesh grouped by plan cell. A bigger triangle goes in a bigger cell, so every chunk stays near its triangles. */
 function split(mesh: THREE.Mesh): Entry[] {
   const { geometry, matrixWorld } = mesh;
   const position = geometry.getAttribute("position");
   const index = geometry.getIndex();
-  const count = index?.count ?? position.count;
-  const first = Math.max(0, geometry.drawRange.start);
-  const last = Math.min(count, first + geometry.drawRange.count);
   const x = new Float64Array(position.count);
   const z = new Float64Array(position.count);
   // Plan coordinates only: a storey can hold a million vertices, and this runs again after each edit.
@@ -126,13 +184,7 @@ function split(mesh: THREE.Mesh): Entry[] {
     z[i] = m2 * px + m6 * py + m10 * pz + m14;
   }
   const out: Entry[] = [];
-  const materials = mesh.material;
-  // As three draws it: with several materials, only the triangles in a group exist.
-  const groups = Array.isArray(materials)
-    ? geometry.groups.map((g) => ({ from: Math.max(first, g.start), to: Math.min(last, g.start + g.count), material: materials[g.materialIndex ?? 0] }))
-    : [{ from: first, to: last, material: materials }];
-  for (const { from, to, material } of groups) {
-    if (!material) continue;
+  forEachColliderRange(mesh, index?.count ?? position.count, (from, to, material) => {
     const chunks = new Map<number, Entry>();
     for (let i = from; i + 2 < to; i += 3) {
       const a = index ? index.getX(i) : i;
@@ -154,10 +206,11 @@ function split(mesh: THREE.Mesh): Entry[] {
         out.push(chunk);
       }
       chunk.corners?.push(a, b, c);
+      chunk.faces.push(Math.floor(i / 3));
       chunk.include(minX, minZ);
       chunk.include(maxX, maxZ);
     }
-  }
+  });
   return out;
 }
 
@@ -167,6 +220,17 @@ function splits(mesh: THREE.Mesh): boolean {
   if (!position || (geometry.getIndex()?.count ?? position.count) <= SPLIT_TRIANGLES * 3) return false;
   // Deformed or specially picked meshes know their own shape. Leave them whole.
   return mesh.raycast === THREE.Mesh.prototype.raycast && !(mesh instanceof THREE.SkinnedMesh) && !geometry.morphAttributes.position?.length;
+}
+
+interface MoverPieces {
+  readonly of: THREE.BufferGeometry;
+  readonly position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  readonly positionVersion: number;
+  readonly index: THREE.BufferAttribute | null;
+  readonly indexVersion: number | undefined;
+  readonly start: number;
+  readonly count: number;
+  readonly pieces: readonly THREE.Mesh[];
 }
 
 /**
@@ -185,6 +249,8 @@ export class ColliderSpatialIndex {
   builds = 0;
   /** Meshes that move between rebuilds. Few: the parts someone has used in this walk. */
   private movers: readonly THREE.Mesh[] = [];
+  /** What stands in for a mover of many triangles. It goes wherever the mover goes. */
+  private readonly moverPieces = new WeakMap<THREE.Mesh, MoverPieces>();
   private readonly sphere = new THREE.Sphere();
 
   /** Test these where they are now, on every query. Keep their `matrixWorld` current. They outlive `rebuild`. */
@@ -201,6 +267,39 @@ export class ColliderSpatialIndex {
   /** Meshes and instances indexed, and movers. */
   size(): number {
     return this.meshCount + this.movers.length;
+  }
+
+  private moverPiecesOf(mover: THREE.Mesh): readonly THREE.Object3D[] {
+    const { geometry, material } = mover;
+    // A mesh of several materials draws by its groups. Few machines have one, so it is read whole.
+    if (Array.isArray(material) || !splits(mover)) return [mover];
+    // Movers outlive a rebuild. The same geometry can draw a different range or have new vertices or indices.
+    const { start, count } = geometry.drawRange;
+    const position = geometry.getAttribute("position");
+    const positionVersion = "data" in position ? position.data.version : position.version;
+    const index = geometry.getIndex();
+    const indexVersion = index?.version;
+    let held = this.moverPieces.get(mover);
+    if (held?.of !== geometry || held.start !== start || held.count !== count ||
+        held.position !== position || held.positionVersion !== positionVersion || held.index !== index || held.indexVersion !== indexVersion) {
+      const from = Math.max(0, start), to = Math.min(index?.count ?? position.count, from + count);
+      const corners = Array.from({ length: 3 * Math.floor((to - from) / 3) }, (_, i) => index?.getX(from + i) ?? from + i);
+      const faces = Array.from({ length: corners.length / 3 }, (_, i) => Math.floor(from / 3) + i);
+      const targets = corners.length ? pieces(mover, material, corners, faces) : [];
+      held = { of: geometry, position, positionVersion, index, indexVersion, start, count, pieces: targets };
+      this.moverPieces.set(mover, held);
+    }
+    // All pieces share these properties. Switching sides or layers doesn't require sorting the triangles again.
+    const first = held.pieces[0];
+    if (first && (first.matrixWorld !== mover.matrixWorld || first.material !== material || first.layers.mask !== mover.layers.mask || first.userData !== mover.userData)) {
+      for (const mesh of held.pieces) {
+        mesh.matrixWorld = mover.matrixWorld;
+        mesh.material = material;
+        mesh.layers.mask = mover.layers.mask;
+        mesh.userData = mover.userData;
+      }
+    }
+    return held.pieces;
   }
 
   private insert(entry: Entry): boolean {
@@ -230,6 +329,7 @@ export class ColliderSpatialIndex {
     this.clear();
     this.builds++;
     const box = new THREE.Box3();
+    const pieceBox = new THREE.Box3();
     const instance = new THREE.Matrix4();
     const whole = (mesh: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4) => {
       box.copy(bounds).applyMatrix4(world);
@@ -241,6 +341,21 @@ export class ColliderSpatialIndex {
     const visit = (obj: THREE.Object3D) => {
       if (!obj.visible || obj.userData?.nonPickable === true) return;
       if (isMesh(obj) && obj.geometry) {
+        if (obj instanceof SolidBatch) {
+          obj.solids.forEach((_, piece) => {
+            const id = obj.getGeometryIdAt(piece);
+            const long = obj.getGeometryRangeAt(id).count > SPLIT_TRIANGLES * 3;
+            if (!long) {
+              const bounds = obj.getBoundingBoxAt(id, pieceBox);
+              if (bounds) whole(obj, piece, bounds, obj.worldOf(piece, instance));
+              return;
+            }
+            let added = false;
+            for (const chunk of split(standInFor(obj, piece))) added = this.insert(chunk) || added;
+            if (added) this.meshCount++;
+          });
+          return;
+        }
         if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
         const bounds = obj.geometry.boundingBox;
         if (!bounds) return;
@@ -267,13 +382,22 @@ export class ColliderSpatialIndex {
 
   /** Raycast targets whose plan bounds come within `radius` of a point, each once. A target can stand in for part of a mesh, so read `userData`, never identity. */
   query(x: number, z: number, radius: number, out: THREE.Object3D[] = []): THREE.Object3D[] {
+    return this.collect(x, z, radius, out, false);
+  }
+
+  /** `query` for a ray that reads only what it hits: a mover of many triangles comes in pieces too, where `query` gives the mover itself. */
+  forRays(x: number, z: number, radius: number): THREE.Object3D[] {
+    return this.collect(x, z, radius, [], true);
+  }
+
+  private collect(x: number, z: number, radius: number, out: THREE.Object3D[], inPieces: boolean): THREE.Object3D[] {
     out.length = 0;
     for (const mover of this.movers) {
       if (!mover.geometry.boundingSphere) mover.geometry.computeBoundingSphere();
       const bounds = mover.geometry.boundingSphere;
       if (!bounds) continue;
       const { center, radius: r } = this.sphere.copy(bounds).applyMatrix4(mover.matrixWorld);
-      if (Math.abs(center.x - x) <= radius + r && Math.abs(center.z - z) <= radius + r) out.push(mover);
+      if (Math.abs(center.x - x) <= radius + r && Math.abs(center.z - z) <= radius + r) out.push(...(inPieces ? this.moverPiecesOf(mover) : [mover]));
     }
     if (this.meshCount === 0) return out;
     const minX = x - radius;
@@ -281,13 +405,13 @@ export class ColliderSpatialIndex {
     const minZ = z - radius;
     const maxZ = z + radius;
     const mark = ++this.stamp;
-    for (const entry of this.wide) if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(entry.collider());
+    for (const entry of this.wide) if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(...entry.colliders());
     for (let cx = Math.floor(minX / CELL_M); cx <= Math.floor(maxX / CELL_M); cx++) {
       for (let cz = Math.floor(minZ / CELL_M); cz <= Math.floor(maxZ / CELL_M); cz++) {
         for (const entry of this.cells.get(cellKey(cx, cz)) ?? []) {
           if (entry.stamp === mark) continue;
           entry.stamp = mark;
-          if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(entry.collider());
+          if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(...entry.colliders());
         }
       }
     }

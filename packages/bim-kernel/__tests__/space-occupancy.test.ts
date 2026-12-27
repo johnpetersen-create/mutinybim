@@ -120,10 +120,25 @@ describe("the table's count beside the design count", () => {
     // Anyone counted there still has to be explained, and so does a 0 with no table row to agree with.
     expect(departsFromTable(read(model(room("k", 20, 20, { use: LOCKER, occupants: 1 })), "k"))).toBe(true);
     expect(departsFromTable(zero(undefined))).toBe(true);
+    for (const use of [{ ...LOCKER, libraryId: "lib:offline" }, { ...LOCKER, useId: "deleted" }]) {
+      const unavailable = zero(use);
+      expect(unavailable).toMatchObject({ relation: "unknown", designPeople: 0, unknownReason: expect.stringMatching(/no table row/) });
+      expect(departsFromTable(unavailable)).toBe(true);
+    }
     expect(zero(GYM)).toMatchObject({ relation: "below", needsApproval: true });
     // Set without the density its row on file has: the table does count people there.
     const { occupantsPerM2: _density, ...bare } = GYM;
     expect(zero(bare)).toMatchObject({ relation: "unknown", unknownReason: expect.stringMatching(/no occupant density/) });
+  });
+
+  it.each(["gym", "locker"])("keeps an unpinned %s reference distinct from a missing library row", (useId) => {
+    const use = { libraryId: "lib:a", useId };
+    const result = read(model(room("k", 20, 20, { use, occupants: 0 })), "k");
+    expect(result).toMatchObject({
+      relation: "unknown", tablePeople: null, designPeople: 0,
+      unknownReason: `The use "${useId}" has no pinned occupant-density record. Set the use again to check the table count.`,
+    });
+    expect(departsFromTable(result)).toBe(true);
   });
 
   it("a zero density is a table count of 0, so any typed count is above it", () => {

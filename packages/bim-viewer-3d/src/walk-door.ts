@@ -30,6 +30,8 @@ interface Piece {
   bounds: THREE.Box3;
   /** Drawn by another part that is said to be put on the door. */
   putOn?: boolean;
+  /** Drawn as what moves to close the opening. */
+  closes?: boolean;
   /** How something drawn by another part goes along. */
   ride?: RideOf;
 }
@@ -62,7 +64,7 @@ function pieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4): Piec
     geometry.computeVertexNormals();
     const mesh = new THREE.Mesh(geometry, finish);
     mesh.position.fromArray(solid.center);
-    return { mesh, bounds };
+    return { mesh, bounds, closes: solid.group === "closure" };
   });
 }
 
@@ -188,16 +190,13 @@ export class WalkDoor {
     this.fittings = fittingPieces(fittings, project);
     const piecesInOpening = [...all, ...this.fittings];
     for (const piece of piecesInOpening) this.group.add(piece.mesh);
-    const track = all.at(-1)?.bounds;
-    const panel = all.at(-5)?.bounds;
+    const panels = all.filter(p => p.closes);
+    const panel = panels[0]?.bounds;
+    const track = all.findLast(p => !p.closes)?.bounds;
     if (spec.sectional && panel && track) {
-      // SECTIONAL_DOOR_BODY emits optional lining, equal-height sections,
-      // then the vertical and horizontal tracks on each side. The tracks
-      // remain fixed. Take their actual elevation and inside face.
-      const height = panel.max.y - panel.min.y;
-      const panels = all.slice(0, -4).filter(({ bounds }) =>
-        Math.abs(bounds.min.x - panel.min.x) < MM && Math.abs(bounds.max.x - panel.max.x) < MM &&
-        Math.abs(bounds.max.y - bounds.min.y - height) < MM);
+      // SECTIONAL_DOOR_BODY emits its lining, if any, then the vertical and
+      // horizontal track on each side. They stay where they are: the sections
+      // follow the last one's elevation, on its side of the wall.
       const side = Math.sign(track.min.z + track.max.z - panel.min.z - panel.max.z);
       this.roll(panels, axes, along, normal, side, (track.min.y + track.max.y) / 2);
     } else if (moving.length && spec.operation === "ROLLINGUP") {
@@ -249,6 +248,7 @@ export class WalkDoor {
       geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
       const collider = new THREE.Mesh(geometry, this.hardware);
       for (const { mesh } of piecesInOpening) mesh.userData.walkDoorId = collision.id;
+      collider.userData.pieces = piecesInOpening.map(({ mesh }) => mesh);
       collider.raycast = (ray, hits) => {
         for (const { mesh } of piecesInOpening) mesh.raycast(ray, hits);
       };

@@ -16,7 +16,8 @@ import { CEILINGS_FEATURE, gatedRecordFeatures } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
-import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
+import { modelSliceSchema } from "@permitzip/bim-script";
+import { MAX_PROTOCOL_FEATURES, PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { sliceFeatures } from "../src/scripts/tools";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -75,6 +76,14 @@ describe("n9-script-kit-gaps", () => {
     expect(Object.values(PROTOCOL_FEATURES)).toContain(CEILINGS_FEATURE);
     // A server that doesn't store ceilings still gets none.
     expect(sliceFeatures((f) => f !== CEILINGS_FEATURE)).not.toContain(CEILINGS_FEATURE);
+  });
+
+  it("a script's slice has room for every feature a model server may list, and still has a limit", () => {
+    const listed = (count: number) => Array.from({ length: count }, (_, i) => `future:${i}`);
+    const { features } = modelSliceSchema.shape;
+    expect(features.safeParse(listed(MAX_PROTOCOL_FEATURES)).success).toBe(true);
+    expect(features.safeParse(listed(MAX_PROTOCOL_FEATURES + 1)).success).toBe(false);
+    expect(features.safeParse(listed(100_000)).success).toBe(false);
   });
 
   it("building.ceiling previews on a server that stores ceilings, and its report comes back", async () => {

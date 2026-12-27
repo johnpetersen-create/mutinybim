@@ -2,7 +2,7 @@ import { z } from "zod";
 import { isRegistryIdShape } from "../ids";
 import type { RunPoint } from "../routing/types";
 import { WALK_ROLE_MAX_PEOPLE, type WalkGame } from "./game";
-import type { WalkGameEffect, WalkGamePlay } from "./game-play";
+import type { WalkFoot, WalkGameEffect, WalkGamePlay } from "./game-play";
 import { readWalkState, walkSoundMark, walkSoundsOf, WalkStateSent, WALK_STATE_MAX_ENTRIES, WALK_STATE_MAX_KEY_CHARS, type WalkGameState, type WalkStateValue } from "./round";
 import { walkRoleOf, WALK_GAME_MAX_SECONDS, WALK_SAY_MAX_CHARS } from "./words";
 
@@ -38,9 +38,14 @@ const seat = z.string().max(48);
 /**
  * Something said, by an NPC or at a place or to everyone; with no seconds, a sound. The words themselves, since pages
  * can hold different versions of a game for a moment while someone changes it. A sound goes by its `walkSoundMark`.
+ * Last, when it is only for some: whether for those who asked for a gentle game.
  */
 const words = z.string().min(1).max(MAX_SAID_CHARS);
-const saidSchema = z.union([z.tuple([words, forSeconds, seat]), z.tuple([words, forSeconds, seat, spot, spot, spot])]);
+const some = z.union([z.literal(0), z.literal(1)]);
+const saidSchema = z.union([
+  z.tuple([words, forSeconds, seat]), z.tuple([words, forSeconds, seat, some]),
+  z.tuple([words, forSeconds, seat, spot, spot, spot]), z.tuple([words, forSeconds, seat, spot, spot, spot, some]),
+]);
 type Said = z.infer<typeof saidSchema>;
 /** Someone in the round: their page, their connection ("" for the sender), who they are in the play, the last thing they asked that was done, and whether they only want to watch. */
 const personSchema = z.tuple([token, z.string().max(200), seat, count, z.union([z.literal(0), z.literal(1)])]);
@@ -353,7 +358,7 @@ export class WalkRound {
   }
 
   /** Time passes. `feet`: where everyone in the walk stands, by connection, and this person by "". */
-  step(seconds: number, feet: ReadonlyMap<string, RunPoint>, now: number): readonly WalkGameEffect[] {
+  step(seconds: number, feet: ReadonlyMap<string, WalkFoot>, now: number): readonly WalkGameEffect[] {
     this.here = feet;
     this.beginWhenReady(now);
     if (!this.runs) {
@@ -373,7 +378,7 @@ export class WalkRound {
     const heard = this.heard.splice(0);
     const { play } = this;
     if (!play) return heard;
-    const at = new Map<string, RunPoint>();
+    const at = new Map<string, WalkFoot>();
     for (const { conn, seat: who } of this.people.values()) {
       const stands = who ? feet.get(conn) : undefined;
       if (stands) at.set(who, stands);
@@ -541,7 +546,10 @@ export class WalkRound {
       const text = effect.type === "say" ? effect.text.slice(0, WALK_SAY_MAX_CHARS) : this.markOf(effect.sound);
       if (text.length + this.said.reduce((n, [said]) => n + said.length, 0) > MAX_SAID_CHARS) continue;
       const head: [string, number, string] = [text, effect.type === "say" ? effect.seconds : 0, (effect.type === "say" && effect.role) || ""];
-      this.said.push(effect.at ? [...head, ...whole(effect.at)] : head);
+      const { gentle } = effect;
+      const only: 0 | 1 = gentle ? 1 : 0;
+      if (effect.at) this.said.push(gentle === undefined ? [...head, ...whole(effect.at)] : [...head, ...whole(effect.at), only]);
+      else this.said.push(gentle === undefined ? head : [...head, only]);
     }
   }
 
@@ -665,11 +673,14 @@ export class WalkRound {
     for (const [page, conn, is, heard, out] of rows) this.people.set(page, { conn: page === this.me ? "" : conn || from, seat: is, heard, out: out === 1, wants: is && walkRoleOf(is) });
   }
 
-  private effectOf([text, seconds, role, x, y, z]: Said): WalkGameEffect[] {
+  private effectOf([text, seconds, role, ...more]: Said): WalkGameEffect[] {
+    const only = more.length === 1 ? more[0] : more[3];
+    const [x, y, z] = more.length > 1 ? more : [];
+    const some = only === undefined ? {} : { gentle: only === 1 };
     const at = x !== undefined && y !== undefined && z !== undefined ? { at: { x, y, z } } : {};
-    if (seconds > 0) return [{ type: "say", text: text.slice(0, WALK_SAY_MAX_CHARS), seconds, ...(role ? { role } : {}), ...at }];
+    if (seconds > 0) return [{ type: "say", text: text.slice(0, WALK_SAY_MAX_CHARS), seconds, ...(role ? { role } : {}), ...at, ...some }];
     const sound = isRegistryIdShape(text) ? text : this.sounds.get(text);
-    return sound === undefined ? [] : [{ type: "sound", sound, ...at }];
+    return sound === undefined ? [] : [{ type: "sound", sound, ...at, ...some }];
   }
 
   private markOf(sound: string): string {

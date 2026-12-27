@@ -1,3 +1,4 @@
+import { hostIdOf, readingHost } from "../elements/reads";
 import { registerRevisionCarry } from "../revision-carry";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
@@ -27,12 +28,7 @@ interface Layer {
 
 const cache = new WeakMap<Elements, Layer>();
 
-/** The host an element names, or null. */
-export function hostIdOf(el: BimElement | undefined): string | null {
-  if (!el || !("hostId" in el)) return null;
-  const host: unknown = el.hostId;
-  return typeof host === "string" && host !== "" ? host : null;
-}
+export { hostIdOf };
 
 function lookup(layer: Layer, hostId: string): readonly string[] {
   for (let l: Layer | null = layer; l; l = l.parent) {
@@ -93,7 +89,8 @@ function derive(base: Layer, from: Elements, to: Elements, changedIds: Iterable<
 }
 
 /** The ids of the elements hosted on `hostId` in this record, in no particular order. */
-export function hostedIds(elements: Elements, hostId: string): readonly string[] {
+export function hostedIds(source: Elements, hostId: string): readonly string[] {
+  const elements = readingHost(source, hostId);
   let layer = cache.get(elements);
   if (!layer) {
     layer = build(elements);

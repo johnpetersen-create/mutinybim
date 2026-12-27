@@ -7,7 +7,8 @@ import { takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { CostBasisLevel, Money } from "../qto/types";
 import { elementValues } from "../store";
 import type { ModelState } from "../types";
-import { evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
+import { phaseWorkReader } from "./phase-work";
+import { codeAndStage, elementsOfWork, evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, pricingTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
 import { convertPinnedMajorQuote } from "./currency-evidence";
 
@@ -42,6 +43,8 @@ export interface BidLevelingSourceCell {
 }
 
 export interface BidLevelingLine {
+  /** "demolition": taking it out, at the list's demolition rate. Absent: new work. */
+  readonly work?: "demolition";
   readonly system: string;
   readonly code: string;
   readonly stageId: string | null;
@@ -60,6 +63,8 @@ export interface BidLevelingLine {
 }
 
 export interface BidScopeGap {
+  /** "demolition": taking it out, at the list's demolition rate. Absent: new work. */
+  readonly work?: "demolition";
   readonly system: string;
   readonly code: string;
   readonly stageId: string | null;
@@ -84,10 +89,10 @@ export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
   readonly referenceSourceId?: string;
 }
 
-type ScopeLine = Pick<BidLevelingLine, "system" | "code" | "stageId">;
+type ScopeLine = Pick<BidLevelingLine, "system" | "code" | "stageId" | "work">;
 
-function scopeKey({ system, code, stageId }: ScopeLine): string {
-  return `${system}\u0000${code}\u0000${stageId ?? ""}`;
+function scopeKey({ system, code, stageId, work }: ScopeLine): string {
+  return codeAndStage(system, code, stageId, work);
 }
 
 function rowKey(line: ScopeLine, measure: string): string {
@@ -114,8 +119,8 @@ export function compareCostSources(
 ): BidLevelingComparison {
   if (sourceIds.length === 0) throw new Error("Name at least one price book to compare.");
   const uniqueIds = [...new Set(sourceIds)];
-  const takeoffBySystem = new Map<string, readonly TakeoffTotal[]>();
-  const pricedById = new Map(uniqueIds.map((id) => [id, evaluatePriceTakeoff(model, id, reader, options, takeoffBySystem)] as const));
+  const takeoff = pricingTakeoff(model, options);
+  const pricedById = new Map(uniqueIds.map((id) => [id, evaluatePriceTakeoff(model, id, reader, options)] as const));
 
   const referenceSourceId = options.referenceSourceId ?? uniqueIds[0]!;
   const refPriced = pricedById.get(referenceSourceId)?.priced;
@@ -131,25 +136,31 @@ export function compareCostSources(
   };
 
   const scopeBySystem = new Map<string, Map<string, ScopeLine>>();
-  for (const [system, totals] of takeoffBySystem) {
-    const scope = new Map<string, ScopeLine>();
-    for (const total of totals) {
-      if (!total.group.classification) continue;
-      const line = { system, code: total.group.classification.code, stageId: total.stageId };
-      scope.set(scopeKey(line), line);
-      addModelled(line, total);
+  const works = [["new", {}], ["demolition", { work: "demolition" }]] as const;
+  for (const [work, tag] of works) {
+    for (const [system, totals] of takeoff.bySystem[work]) {
+      const scope = scopeBySystem.get(system) ?? new Map<string, ScopeLine>();
+      for (const total of totals) {
+        if (!total.group.classification) continue;
+        const line: ScopeLine = { ...tag, system, code: total.group.classification.code, stageId: total.stageId };
+        scope.set(scopeKey(line), line);
+        addModelled(line, total);
+      }
+      scopeBySystem.set(system, scope);
     }
-    scopeBySystem.set(system, scope);
   }
   const anyNativeScope = [...pricedById.values()].some((r) => r.usesNativeScope);
   const nativeScope = new Map<string, ScopeLine>();
   if (anyNativeScope) {
-    for (const row of takeoffTotals(model.elements)) {
-      if (row.group.classification && scopeBySystem.has(row.group.classification.system)) continue;
-      const id = nativeLineIdentity(row);
-      const line: ScopeLine = { system: id.system, code: id.code, stageId: row.stageId };
-      nativeScope.set(scopeKey(line), line);
-      addModelled(line, row);
+    for (const [work, tag] of works) {
+      const only = elementsOfWork(takeoff.scope, work);
+      for (const row of takeoffTotals(model.elements, only ? { only } : {})) {
+        if (row.group.classification && scopeBySystem.has(row.group.classification.system)) continue;
+        const id = nativeLineIdentity(row);
+        const line: ScopeLine = { ...tag, system: id.system, code: id.code, stageId: row.stageId };
+        nativeScope.set(scopeKey(line), line);
+        addModelled(line, row);
+      }
     }
   }
   const gapMap = new Map<string, ScopeLine & { missingInSources: string[]; partialInSources: string[] }>();
@@ -160,8 +171,8 @@ export function compareCostSources(
     const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
     const pricedKeys = new Set(p.lines.map(scopeKey));
     const unpricedKeys = new Set<string>();
-    for (const u of p.unpriced) if (u.system !== undefined && u.code !== undefined) unpricedKeys.add(scopeKey({ system: u.system, code: u.code, stageId: u.stageId ?? null }));
-    for (const u of p.unpriced) for (const c of u.alsoCoded ?? []) unpricedKeys.add(scopeKey({ ...c, stageId: u.stageId ?? null }));
+    for (const u of p.unpriced) if (u.system !== undefined && u.code !== undefined) unpricedKeys.add(scopeKey({ work: u.work, system: u.system, code: u.code, stageId: u.stageId ?? null }));
+    for (const u of p.unpriced) for (const c of u.alsoCoded ?? []) unpricedKeys.add(scopeKey({ ...c, work: u.work, stageId: u.stageId ?? null }));
     for (const n of p.noRate) unpricedKeys.add(scopeKey(n));
     const missingCodes = new Set<string>();
     const partialCodes = new Set<string>();
@@ -170,7 +181,7 @@ export function compareCostSources(
       if (partial && !unpricedKeys.has(key)) return;
       // Everything under this code was priced through its code in another of the book's systems.
       if (!partial && !unpricedKeys.has(key) && pricedElsewhere.has(key)) return;
-      (partial ? partialCodes : missingCodes).add(`${line.system}:${line.code}`);
+      (partial ? partialCodes : missingCodes).add(`${line.system}:${line.code}${line.work ? ` (${line.work})` : ""}`);
       let gap = gapMap.get(key);
       if (!gap) gapMap.set(key, (gap = { ...line, missingInSources: [], partialInSources: [] }));
       (partial ? gap.partialInSources : gap.missingInSources).push(id);
@@ -211,6 +222,7 @@ export function compareCostSources(
     unitConverted: boolean;
   };
   type Bucket = {
+    work?: "demolition";
     system: string;
     code: string;
     stageId: string | null;
@@ -229,6 +241,7 @@ export function compareCostSources(
       let b = buckets.get(key);
       if (!b) {
         b = {
+          ...(line.work ? { work: line.work } : {}),
           system: line.system,
           code: line.code,
           stageId: line.stageId,
@@ -282,7 +295,7 @@ export function compareCostSources(
   };
 
   const lines: BidLevelingLine[] = [...buckets.values()]
-    .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? "") || a.measure.localeCompare(b.measure))
+    .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? "") || a.measure.localeCompare(b.measure) || (a.work ?? "").localeCompare(b.work ?? ""))
     .map((b) => {
       const finalized: Record<string, BidLevelingSourceCell | null> = {};
       for (const id of uniqueIds) {
@@ -319,6 +332,7 @@ export function compareCostSources(
         spread = { minor: diff, currency: sorted[0]!.val.amount.currency };
       }
       return {
+        ...(b.work ? { work: b.work } : {}),
         system: b.system,
         code: b.code,
         stageId: b.stageId,
@@ -338,7 +352,7 @@ export function compareCostSources(
       missingInSources: missingInSources.sort(),
       ...(partialInSources.length > 0 ? { partialInSources: partialInSources.sort() } : {}),
     }))
-    .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? ""));
+    .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? "") || (a.work ?? "").localeCompare(b.work ?? ""));
 
   return {
     modelId: model.modelId,
@@ -357,6 +371,8 @@ export interface PricedElementSnapshot {
   readonly kind: string;
   readonly classificationKey: string | null;
   readonly stageId: string | null;
+  /** What its phases make of it in a price ("demolished"). Absent: plain new work. */
+  readonly phaseWork?: string;
   readonly measures: Readonly<Record<string, number>>;
   readonly digest: string;
 }
@@ -367,6 +383,8 @@ export interface PricedElementSnapshot {
  * that a priced estimate, contractor bid, or Schedule of Values relied on.
  */
 export interface PricingBaseline {
+  /** Absent on whole-job estimates, including older baselines. */
+  readonly phaseId?: string;
   readonly schema: "mutiny.pricing-baseline/1";
   readonly modelId: string;
   readonly capturedRevision: number;
@@ -426,7 +444,7 @@ export interface PricingIntegrityAudit {
   };
 }
 
-function elementSnapshot(model: ModelState, el: ReturnType<typeof elementValues>[number], systems: ReadonlySet<string>): PricedElementSnapshot | null {
+function elementSnapshot(model: ModelState, el: ReturnType<typeof elementValues>[number], systems: ReadonlySet<string>, phaseWorkOf: ReturnType<typeof phaseWorkReader>): PricedElementSnapshot | null {
   if ("deleted" in el && el.deleted) return null;
   const measured = measureElement(model.elements, el);
   if (!measured) return null;
@@ -446,7 +464,8 @@ function elementSnapshot(model: ModelState, el: ReturnType<typeof elementValues>
   for (const [k, v] of Object.entries(measured.values).sort(([a], [b]) => a.localeCompare(b))) {
     if (typeof v === "number" && Number.isFinite(v)) measures[k] = Math.round(v * 1e6) / 1e6;
   }
-  const core = { elementId: el.id, kind: el.kind, classificationKey, stageId, measures };
+  const phaseWork = phaseWorkOf(el);
+  const core = { elementId: el.id, kind: el.kind, classificationKey, stageId, ...(phaseWork ? { phaseWork } : {}), measures };
   return { ...core, digest: payloadDigest(canonicalBytes(core)) };
 }
 
@@ -458,14 +477,16 @@ export function capturePricingBaseline(model: ModelState, priced: PricedTakeoff)
   const systems = [...new Set(priced.lines.map((l) => l.system))].sort();
   const sysSet = new Set(systems);
   const elements: Record<string, PricedElementSnapshot> = {};
+  const phaseWorkOf = phaseWorkReader(model, priced.phaseId);
   for (const el of elementValues(model.elements)) {
-    const snap = elementSnapshot(model, el, sysSet);
+    const snap = elementSnapshot(model, el, sysSet, phaseWorkOf);
     if (snap) elements[el.id] = snap;
   }
   const body = {
     schema: "mutiny.pricing-baseline/1" as const,
     modelId: model.modelId,
     capturedRevision: Number(model.revision),
+    ...(priced.phaseId !== undefined ? { phaseId: priced.phaseId } : {}),
     sourceId: priced.source.id,
     sourceParty: priced.source.party.id,
     currency: priced.total.currency,
@@ -495,8 +516,14 @@ export function auditPricingIntegrity(
 ): PricingIntegrityAudit {
   const sysSet = new Set(baseline.systems);
   const currentMap = new Map<string, PricedElementSnapshot>();
+  // A wall can move between phases with no change in whole-job cost.
+  // Compare both its standing and the price against the pinned scope.
+  if (options.phaseId !== undefined && options.phaseId !== baseline.phaseId) {
+    throw new Error("A pricing audit must cover the same phase as its baseline. Omit phaseId to use the pinned scope.");
+  }
+  const phaseWorkOf = phaseWorkReader(model, baseline.phaseId);
   for (const el of elementValues(model.elements)) {
-    const snap = elementSnapshot(model, el, sysSet);
+    const snap = elementSnapshot(model, el, sysSet, phaseWorkOf);
     if (snap) currentMap.set(el.id, snap);
   }
 
@@ -552,10 +579,11 @@ export function auditPricingIntegrity(
         changeKind = "modified";
         counts.modified++;
         modifiedIds.push(id);
-        const summary = Object.entries(measureDeltas)
-          .map(([k, d]) => `${k}: ${d.delta >= 0 ? "+" : ""}${d.delta}`)
+        const rephased = b.phaseWork === a.phaseWork ? [] : [`${b.phaseWork ?? "new work"} -> ${a.phaseWork ?? "new work"}`];
+        const summary = [...rephased, ...Object.entries(measureDeltas)
+          .map(([k, d]) => `${k}: ${d.delta >= 0 ? "+" : ""}${d.delta}`)]
           .join(", ");
-        message = `${a.kind} ${id} geometry/quantities changed (${summary || "properties updated"}) since Rev ${baseline.capturedRevision}.`;
+        message = `${a.kind} ${id} ${rephased.length > 0 && Object.keys(measureDeltas).length === 0 ? "phase" : "geometry/quantities"} changed (${summary || "properties updated"}) since Rev ${baseline.capturedRevision}.`;
       }
     }
 
@@ -576,7 +604,7 @@ export function auditPricingIntegrity(
 
   let repriced: PricingIntegrityAudit["repriced"];
   if (options.reader) {
-    const currentPriced = priceTakeoff(model, options.sourceId ?? baseline.sourceId, options.reader, options);
+    const currentPriced = priceTakeoff(model, options.sourceId ?? baseline.sourceId, options.reader, { ...options, phaseId: baseline.phaseId });
     if (currentPriced.total.currency === baseline.pricedTotal.currency) {
       repriced = {
         previousTotal: baseline.pricedTotal,

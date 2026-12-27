@@ -9,25 +9,38 @@ import { readAnswer } from '@permitzip/bim-editor/contracts/read-answer'
 import GuestWalk from '@permitzip/bim-editor/editor/walk/GuestWalk'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
-import { meetingVoiceWorker } from '../../../packages/bim-editor/demo/browser-exports'
+import { meetingVoiceWorker, paintPatternsBesidePage } from '../../../packages/bim-editor/demo/browser-exports'
 import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
 import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
 import { GUEST_CLOSED, GUEST_LINE, guestName, joined, walkKey } from '../src/walk-contract'
 import { relayAnswer } from './meeting-relay'
 
 registerOptInAddOns()
+paintPatternsBesidePage()
 
 const invite = walkKey.safeParse(location.hash.slice(1))
 const page = z.looseObject({ direct: z.boolean().catch(false) }).parse(JSON.parse(document.getElementById('mutinybim-page')?.textContent ?? '{}'))
 
 /** The key and the session go in the body, so no address or log holds them, and no cookie goes along. */
-const post = (action: 'join' | 'ice', body: object, signal: AbortSignal = AbortSignal.timeout(30_000)) => fetch(`/api/walk/${action}`, {
+const post = (action: 'join' | 'ice' | 'shape', body: object, signal: AbortSignal = AbortSignal.timeout(30_000)) => fetch(`/api/walk/${action}`, {
   method: 'POST', credentials: 'omit', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
 })
 
+/** One imported object's exact shape. When many guests ask at once the server says so, and a moment later there is room. */
+async function meshFile(session: string, digest: string, signal: AbortSignal): Promise<Response> {
+  for (let again = 0; ; again++) {
+    const answer = await post('shape', { session, digest }, AbortSignal.any([signal, AbortSignal.timeout(120_000)]))
+    if (answer.status !== 429 || again === 20) return answer
+    await new Promise((resolve) => setTimeout(resolve, 1000 + Math.random() * 1000))
+  }
+}
+
 function admitted(session: string) {
   return {
-    line: { url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, protocols: [GUEST_LINE, session], closedCode: GUEST_CLOSED },
+    line: {
+      meshFile: (digest: string, signal: AbortSignal) => meshFile(session, digest, signal),
+      url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, protocols: [GUEST_LINE, session], closedCode: GUEST_CLOSED,
+    },
     relay: (signal: AbortSignal) => readAnswer(post('ice', { session }, signal), relayAnswer, 'set up voice'),
   }
 }

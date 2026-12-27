@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import type { ViewElement } from '@permitzip/bim-kernel'
+import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { useMeet, type Meet, type MeetInput } from '../meet/use-meet'
 
 /** The saved view people walk: how they move and what there is to play. */
 export type WalkView = Pick<ViewElement, 'id' | 'viewType' | 'props'>
 
-export interface WalkInput extends Omit<MeetInput, 'walking' | 'goWalk'> {
+export interface WalkInput extends Omit<MeetInput, 'walking' | 'goWalk' | 'onChange'> {
   readonly viewer: ModelViewer3D | null
   readonly me: { readonly id: string; readonly name: string }
   /** The open 3D view. Null while something else is open: the free model walks as itself. */
@@ -28,7 +29,8 @@ export interface Walk {
   /** Start walking here, or stop. */
   readonly toggle: () => void
   readonly panelOpen: boolean
-  readonly setPanelOpen: (open: boolean) => void
+  readonly openPanel: () => void
+  readonly closePanel: () => void
 }
 
 export function useWalking(viewer: ModelViewer3D | null): boolean {
@@ -54,6 +56,32 @@ export function useWalk({ viewer, me, view, ready, showModel, ...meeting }: Walk
     return () => viewer.setGameWalkProfile()
   }, [viewer, profile])
 
+  // Moves is optional: without it a walk drives by its own look around. Fetched once someone is on their feet.
+  useEffect(() => {
+    if (!viewer?.setDriveGuard || !walking) return
+    let current = true
+    void import('@permitzip/bim-moves').then(({ openDrive }) => {
+      if (!current) return
+      viewer.setDriveGuard((model, partId) => withModelStatePacks(model, () => {
+        const drive = openDrive(model, partId)
+        const forks = drive?.forks
+        return drive && {
+          step: (...asked) => withModelStatePacks(model, () => drive.step(...asked)),
+          forks: forks && {
+            reads: (loadId) => withModelStatePacks(model, () => forks.reads(loadId)),
+            under: (scene) => withModelStatePacks(model, () => forks.under(scene)),
+            shift: (scene, loadId) => withModelStatePacks(model, () => forks.shift(scene, loadId)),
+            vouches: (scene, loadId) => withModelStatePacks(model, () => forks.vouches(scene, loadId)),
+          },
+        }
+      }))
+    }).catch(() => undefined)
+    return () => {
+      current = false
+      viewer.setDriveGuard(null)
+    }
+  }, [viewer, walking])
+
   // A meeting puts people in Walk wherever they were: the 3D model first, then on their feet once it shows.
   const [wanted, setWanted] = useState<number | null>(null)
   useEffect(() => {
@@ -63,8 +91,10 @@ export function useWalk({ viewer, me, view, ready, showModel, ...meeting }: Walk
     viewer.enterWalk(wanted)
   }, [wanted, viewer, ready, showModel])
 
-  const meet = useMeet({ ...meeting, walking, goWalk: setWanted })
   const [panelOpen, setPanelOpen] = useState(true)
+  const openPanel = useCallback(() => setPanelOpen(true), [])
+  const meet = useMeet({ ...meeting, walking, goWalk: setWanted, onChange: openPanel })
+  const closePanel = useCallback(() => setPanelOpen(false), [])
   const toggle = useCallback(() => {
     if (!viewer) return
     if (viewer.gameWalking?.()) viewer.setGameWalk(false)
@@ -72,6 +102,6 @@ export function useWalk({ viewer, me, view, ready, showModel, ...meeting }: Walk
     else viewer.enterWalk()
   }, [viewer])
   const together = online && !meet.room ? session : null
-  return useMemo(() => ({ viewer, me, view, walking, meet, together, toggle, panelOpen, setPanelOpen }),
-    [viewer, me, view, walking, meet, together, toggle, panelOpen])
+  return useMemo(() => ({ viewer, me, view, walking, meet, together, toggle, panelOpen, openPanel, closePanel }),
+    [viewer, me, view, walking, meet, together, toggle, panelOpen, openPanel, closePanel])
 }

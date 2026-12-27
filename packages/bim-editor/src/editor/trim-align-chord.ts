@@ -254,6 +254,9 @@ export class AlignSession {
       if (model && !isValidAlignReference(el)) {
         return { status: 'refused', reason: 'Reference must be a straight run, wall, grid, part, column, or reference plane.' }
       }
+      if (el?.kind === 'level' && this.axis !== 'elevation') {
+        return { status: 'refused', reason: `${el.name} is a level, so it only sets a height. Click a run, wall, grid, column or part to line up with.` }
+      }
       this._referenceId = elementId
       return {
         status: 'need_target',

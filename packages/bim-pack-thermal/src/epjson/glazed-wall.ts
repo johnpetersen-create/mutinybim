@@ -4,9 +4,12 @@ import {
   layerSetIn,
   materialIn,
   parseThermalTextValue,
+  unfilledExteriorOpenings,
+  type AnalyticalSubSurface,
   type AnalyticalSurface,
   type BimElement,
   type ModelState,
+  type SpaceAnalyticalBoundaries,
 } from "@permitzip/bim-kernel";
 import { R_AIR_FILMS_SI, resolveSurfaceAuthoredMaterialId } from "./thermal-mass";
 
@@ -31,6 +34,9 @@ export interface GlazedWallFenestration {
   readonly shgcSource: "authored" | "material" | "default";
 }
 
+/** What a glass wall's ratings are read from: the wall and what is authored on it. */
+type GlassWallSource = Pick<AnalyticalSurface, "sourceElementId" | "uValue" | "rValue" | "materialLayerSetId">;
+
 function valuesOf(el: BimElement | undefined): Readonly<Record<string, unknown>> | undefined {
   if (!el || !("values" in el)) return undefined;
   const v = (el as { readonly values?: unknown }).values;
@@ -42,7 +48,7 @@ function typeOf(model: Pick<ModelState, "elements">, el: BimElement | undefined)
   return typeof typeId === "string" ? model.elements[typeId] : undefined;
 }
 
-function glazingMaterialShgc(model: Pick<ModelState, "elements">, surface: AnalyticalSurface): { shgc?: number; vt?: number } {
+function glazingMaterialShgc(model: Pick<ModelState, "elements">, surface: GlassWallSource): { shgc?: number; vt?: number } {
   const matId = resolveSurfaceAuthoredMaterialId(model, surface);
   const mat = matId ? materialIn(model.elements, matId) : null;
   if (mat?.category === "glazing" && typeof mat.shgc === "number") return { shgc: mat.shgc, ...(mat.visibleTransmittance !== undefined ? { vt: mat.visibleTransmittance } : {}) };
@@ -60,7 +66,7 @@ function glazingMaterialShgc(model: Pick<ModelState, "elements">, surface: Analy
  * turned into U with air films), else the default fixed-glazing U; the SHGC is
  * the authored one, else its glazing material's, else the default.
  */
-export function glazedWallFenestration(model: Pick<ModelState, "elements">, surface: AnalyticalSurface): GlazedWallFenestration {
+export function glazedWallFenestration(model: Pick<ModelState, "elements">, surface: GlassWallSource): GlazedWallFenestration {
   let uSi = GLAZED_WALL_DEFAULT_U_SI;
   let uSource: GlazedWallFenestration["uSource"] = "default";
   if (surface.uValue?.parsedNumericSi !== undefined && surface.uValue.parsedNumericSi > 0) {
@@ -102,4 +108,24 @@ export function glazedWallFenestration(model: Pick<ModelState, "elements">, surf
     ...(invalidShgc !== undefined ? { invalidShgc } : {}),
     ...(invalidVt !== undefined ? { invalidVt } : {}),
   };
+}
+
+/** The same ratings for the glass of a storefront set in an opening of another wall, or null for any other sub-surface. */
+export function storefrontFenestration(model: Pick<ModelState, "elements">, sub: AnalyticalSubSurface): GlazedWallFenestration | null {
+  if (!sub.glazedWall) return null;
+  return glazedWallFenestration(model, {
+    sourceElementId: sub.elementId,
+    uValue: sub.uValue,
+    ...(sub.rValue ? { rValue: sub.rValue } : {}),
+    ...(sub.materialLayerSetId ? { materialLayerSetId: sub.materialLayerSetId } : {}),
+  });
+}
+
+/** One message for each opening to outdoors with no door, window or storefront in all or part of it. The loads count that part as the wall around it. */
+export function unfilledOpeningWarnings(model: Pick<ModelState, "elements">, spaces: readonly Pick<SpaceAnalyticalBoundaries, "spaceId" | "surfaces">[]): readonly string[] {
+  return unfilledExteriorOpenings(spaces).map(({ elementId, hostSurfaceId, areaM2 }) => {
+    const el = model.elements[elementId];
+    const mark = el && "mark" in el && typeof el.mark === "string" ? el.mark.trim() : "";
+    return `Opening ${mark ? `${mark} (${elementId})` : elementId} is a hole to outdoors with no door, window or storefront in ${Math.round(areaM2 * 100) / 100} m² of it, in wall face ${hostSurfaceId}. That part counts as the wall around it, not as glass, so the sun, air and extra heat through it are not in the loads. Put its window, door or storefront in it, unless a duct or louver fills it. If the room goes on past it, draw the room out to the real exterior wall, so the doors and windows there count.`;
+  });
 }

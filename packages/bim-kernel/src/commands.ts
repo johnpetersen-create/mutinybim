@@ -34,6 +34,7 @@ import { executeOrganizationCommand, isOrganizationCommand, organizationCommandS
 import { executeSiteCommand, isSiteCommand, siteCommandSchemas } from "./commands/site";
 import { storedViewportOverhangs } from "./layout/sheet-layout";
 import { batchCommandSchemas, executeBatchCommand, executeSteps, isBatchCommand, type StepRuns } from "./commands/batch";
+import { refuseWrittenMeshFiles } from "./part-model/mesh-file";
 import { executePartModelCommand, isPartModelCommand, partModelCommandSchemas } from "./part-model/commands";
 import { executeLevelCommand, isLevelCommand, levelCommandSchemas } from "./commands/levels";
 import { executeServiceLinkCommand, isServiceLinkCommand, serviceLinkCommandSchemas } from "./connections/commands";
@@ -418,6 +419,11 @@ export const serverCommandSchemas = strictCommands([
     label: z.string().trim().min(1).max(160),
     /** Branch-to-branch merges (#1339): the source branch's head this landing carried, so the next merge between the two starts from it. */
     sourceRevision: z.number().int().min(0).optional(),
+    /** A rebase can reuse a source revision number on a different line. Older receipts lack this pin. */
+    sourceFork: z.strictObject({
+      baseRevision: z.number().int().min(0),
+      parentBranchId: z.string().min(1).max(64).optional(),
+    }).optional(),
   }),
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({
@@ -585,7 +591,9 @@ registerConnectIntoExecutor((model, command) => executeCommand(model, command));
  * when the host bound none.
  */
 export function executeCommand(model: ModelState, command: Command | PackCommand, context: CommandContext = {}): ExecuteResult {
-  return executeCommandInternal(model, command, context, true, true);
+  const result = executeCommandInternal(model, command, context, true, true);
+  const refused = result.ok ? refuseWrittenMeshFiles(model, command.type, result.model, result.changedIds) : null;
+  return refused ? { ok: false, error: { code: "forbidden", message: refused, elementIds: [] } } : result;
 }
 
 function executeCommandInternal(

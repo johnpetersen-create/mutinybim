@@ -58,7 +58,7 @@ export interface OneLineTextLine {
 }
 
 /** What a label says: the equipment's own text block, its feed's device, or its line's tag. */
-export type OneLineTextRole = "equipment" | "device" | "conductor" | "note";
+export type OneLineTextRole = "equipment" | "device" | "conductor" | "note" | "mark";
 
 export type OneLineItem =
   | { readonly shape: "component"; readonly symbolId: string; readonly at: Vec2; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly rotationDeg?: number; readonly dashed?: boolean }

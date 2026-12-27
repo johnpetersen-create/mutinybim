@@ -49,7 +49,7 @@ export function withElementIdAlias(server: McpServer): McpServer {
     });
   };
   return new Proxy(server, {
-    get: (target, prop) => {
+    get: (target, prop): unknown => {
       if (prop === "registerTool") return registerTool;
       const value: unknown = Reflect.get(target, prop, target);
       return typeof value === "function" ? value.bind(target) : value;

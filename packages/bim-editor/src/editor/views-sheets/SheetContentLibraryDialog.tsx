@@ -25,6 +25,8 @@ import {
   sheetViewports,
   textBlockCorners,
   viewportHasTitle,
+  viewScaleText,
+  viewTitleLook,
   viewportTitleLayout,
   withUpgradePolicy,
   type Command,
@@ -250,12 +252,13 @@ function contentBoxes(model: ModelState, sheet: Sheet): Map<string, SheetItemBox
     const y = Math.min(...ys)
     boxes.set(item.id, { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y })
   }
+  const titleLook = viewTitleLook(model)
   for (const { viewport, view } of sheetViewports(model, sheet)) {
     const frame = frameForViewport(model, viewport, view)
     const left = frame.center.x - frame.size.x / 2
     const top = frame.center.y - frame.size.y / 2
     const title = view.viewType !== 'schedule' && viewportHasTitle(viewport.title)
-      ? viewportTitleLayout(frame, viewport, view.name, !!referencingSheet(model, view)).hitRect
+      ? viewportTitleLayout(frame, viewport, view.name, !!referencingSheet(model, view), titleLook, viewScaleText(model, viewport, view)).hitRect
       : null
     const x = Math.min(left, title?.x ?? left)
     const y = Math.min(top, title?.y ?? top)

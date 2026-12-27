@@ -20,6 +20,7 @@ export function leftOutWords({ leftOut, linkedModels = 0 }: Pick<EditorGuestLink
   ]
   const words = [
     ...(parts.length > 0 ? [`Guests don't see ${parts.join(' or ')}.`] : []),
+    ...(leftOut.lamps ? [`${some(leftOut.lamps, 'light shines', 'lights shine')} for guests as ${leftOut.lamps === 1 ? 'a plain one' : 'plain ones'}, because the shape of ${leftOut.lamps === 1 ? 'its' : 'their'} light is in a file.`] : []),
     ...(leftOut.sounds ? [`Guests don't hear ${some(leftOut.sounds, "of the game's sounds", "of the game's sounds")}, because ${leftOut.sounds === 1 ? 'it comes' : 'they come'} from a web address.`] : []),
   ]
   return words.length > 0 ? words.join(' ') : null

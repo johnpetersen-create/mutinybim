@@ -38,6 +38,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Swap a terminal for a different neck size": { stage: "model", packs: ["mechanical"] },
   "Tags": { stage: "document" },
   "Dimensions": { stage: "document" },
+  "Dimension a grid and its envelope, safe to rerun": { stage: "document" },
   "Checks and lint": { stage: "check" },
   "Open ends and connector dispositions": { stage: "check" },
   "Imports": { stage: "exchange" },

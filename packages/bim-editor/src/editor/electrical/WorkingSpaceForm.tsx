@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { noTablesForCode } from '@permitzip/bim-calc'
 import { useEditorHost } from '@permitzip/bim-editor/host'
-import { clearanceFaceWidth, localBounds, resolveGeometry, type Command, type ModelState, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { clearanceBounds, clearanceFaceWidth, resolveGeometry, type Command, type ModelState, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { modelElectricalCodeContext, workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
@@ -42,7 +42,7 @@ export function WorkingSpaceForm({ projectId, model, part, type, disabledReason,
       setError(nec.outsideNec ? `Choose an NEC edition first. ${noTablesForCode(nec.outsideNec)}` : 'Choose the NEC edition first: the Code Study has none.')
       return
     }
-    const b = localBounds(resolveGeometry(type, part.values))
+    const b = clearanceBounds(resolveGeometry(type, part.values))
     const depthMultiplier = Number(multiplier)
     const made = workingSpaceZone(nec.necEdition, {
       voltageToGround: v, condition: Number(condition) as 1 | 2 | 3,

@@ -235,6 +235,8 @@ export async function exportScriptRequests(
       ...(req.version !== undefined ? { version: req.version } : {}),
       ...(req.mode !== undefined ? { mode: req.mode } : {}),
       ...(req.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: req.indoorRelativeHumidity } : {}),
+      ...(req.points !== undefined ? { points: req.points } : {}),
+      ...(req.columns !== undefined ? { columns: req.columns } : {}),
     },
   });
   /** The batch's PDFs, drawn together at the first one so a renderer is sent the model once. */

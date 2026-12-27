@@ -332,6 +332,11 @@ export interface ScriptToolHost {
     readonly verify?: () => Promise<boolean>;
     /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
     readonly currentRevisions?: readonly string[];
+    /**
+     * The host read its own list of links and it is empty. Never set it for a list that is unread, refused, failed or
+     * still loading: a travel check can only answer "clear" on this word.
+     */
+    readonly registrationEmpty?: true;
     readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null; readonly samples?: readonly LinkedPointSample[];
   }>;
   now?(): Date;

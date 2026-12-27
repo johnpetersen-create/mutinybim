@@ -1,4 +1,5 @@
-import { tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { parseHexColor, tiltedZ, type ClassSolidPart, type MaterialDef, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { transparencyFromOpacity } from "./material-opacity";
 import { $, bool, en, int, list, real, realExact, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -286,8 +287,8 @@ export class GeometryWriter {
     return solids.length ? this.shape(...solids) : null;
   }
 
-  /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+  /** Registered rectangular frame and glass parts in the opening's local coordinates. `glassLook`: the glass's own material, when one is named. */
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number, glassLook: MaterialDef | null = null): StepRef | null {
     if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     // Along an axis exactly, a half turn's 1e-16 would put noise in every size.
@@ -313,7 +314,10 @@ export class GeometryWriter {
       const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
       return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
     };
-    const glass = glazed ? style([0.55, 0.8, 0.92], 0.72) : null;
+    const named = glassLook && parseHexColor(glassLook.color);
+    const glass = !glazed ? null
+      : glassLook && typeof named === "number" ? style([16, 8, 0].map((shift) => ((named >> shift) & 0xff) / 255), transparencyFromOpacity(glassLook.opacity ?? 1))
+        : style([0.55, 0.8, 0.92], 0.72);
     const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
     const items: StepRef[] = [];
     for (const box of boxes) {

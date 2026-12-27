@@ -217,6 +217,8 @@ export interface CostProvenance {
 }
 
 export interface CostRate {
+  /** "demolition": the price of taking it out, used only for demolished elements. Absent: the price of new work. */
+  readonly work?: "demolition";
   /** Classification code this rate targets; omit when targeting by native selector (`classId`, `groupKey`, `typeId`, etc.). */
   readonly classification?: ClassificationAssignment;
   /** Native class id selector (e.g. `"acme.partition"`). Matches lines whose `classId` or `group.key` (`"class:<id>"`) matches. */

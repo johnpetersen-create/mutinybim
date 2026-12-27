@@ -176,17 +176,18 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis",
+  "untouched", "turned", "window-as-drawn", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
-  const turned = variant === "turned-window" || variant === "upper-storey";
+  const drawn = variant === "window-as-drawn";
+  const turned = variant === "turned" || drawn || variant === "upper-storey";
   const expected = turned ? { x: 0, y: 1500 } : { x: 1500, y: 0 };
   const native = twoLevels("opening-fidelity");
   native.ok({ type: "create_element", elementId: "w1", levelId: variant === "upper-storey" ? "L2" : "L1", kind: "wall", size: { thicknessMm: variant === "width-not-longer" ? 1200 : 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: turned ? { x: 0, y: 6000 } : { x: 6000, y: 0 } } });
-  native.ok({ type: "create_hosted", elementId: "fill1", kind: "opening", openingType: turned ? "window" : "door", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 } });
+  native.ok({ type: "create_hosted", elementId: "fill1", kind: "opening", openingType: drawn ? "window" : "door", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 }, values: turned ? { "opening.sill_mm": 900 } : {} });
   const exported = exportIfc({ model: native.head, project: { id: "opening-fidelity", name: "Synthetic opening" }, timeStamp: "2026-11-25T00:00:00" });
   const file = readStep(exported.text);
-  const [opening] = ofType(file, turned ? "IFCWINDOW" : "IFCDOOR");
+  const [opening] = ofType(file, drawn ? "IFCWINDOW" : "IFCDOOR");
   const [fill] = ofType(file, "IFCRELFILLSELEMENT");
   const [voidLink] = ofType(file, "IFCRELVOIDSELEMENT");
   if (!opening || !fill || !voidLink) throw new Error("the fixture must export the filler and its relationship");
@@ -258,13 +259,15 @@ it.each([
   expect(onBranch).toMatchObject({ kind: "opening", position: expected, provenance: { ifcGlobalId: openingGuid } });
   if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
+  // A window is written as the solids it is drawn with, and none of them alone is a rectangle to measure it by.
+  const centreUnread = variant === "unmeasured-axis" || drawn;
   expect(row.fieldChecks).toEqual([
     expect.objectContaining({ label: "Host wall", outcome: hostUnread ? "unread" : "preserved", sourceValue: hostUnread ? null : guid, branchValue: guid }),
-    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unmeasured-axis" ? "unread" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(expected.x), branchValue: mm(expected.x) }),
-    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unmeasured-axis" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
+    expect.objectContaining({ label: "Plan centre X", outcome: centreUnread ? "unread" : "preserved", sourceValue: centreUnread ? null : mm(expected.x), branchValue: mm(expected.x) }),
+    expect.objectContaining({ label: "Plan centre Y", outcome: centreUnread ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: centreUnread ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
   ]);
   const bottom = variant === "upper-storey" ? 4900 : turned ? 900 : 0;
-  const unreadGeometry = variant === "unmeasured-axis" || variant === "unread-body";
+  const unreadGeometry = centreUnread || variant === "unread-body";
   const axisUnread = unreadGeometry || variant === "square-body";
   const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
   const nativeAngle = turned ? 90 : 0;
@@ -335,6 +338,63 @@ describe("i9 proposal owner (product decision answer 7)", () => {
 });
 
 describe("i9 import service", () => {
+  it.each(["saved", "rejected"])("waits for the terminal receipt before offering a size review (%s)", async (outcome) => {
+    const t = start();
+    const pipe = segment(t, "IFCPIPESEGMENT", "Pipe", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+    t.pset("Dimensions", [pipe.id], { Size: "15 mmø" });
+    material(t, "Copper", [pipe.id]);
+    t.pset("Mechanical", [pipe.id], { "System Classification": "Domestic Cold Water", "System Name": "Cold Water 1" });
+    const text = t.text();
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const update = runs.update.bind(runs);
+    const saving = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    runs.update = async (id, patch) => {
+      if (patch.report) {
+        saving.resolve();
+        await release.promise;
+        if (outcome === "rejected") throw new Error("Test receipt unavailable");
+      }
+      await update(id, patch);
+    };
+    const service = new ImportService({
+      runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
+      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
+      convert: ({ read }) => ({ result: Promise.resolve(readIfcSource(text, read)), cancel: () => undefined }),
+      allowedSource: () => true,
+    });
+    const login = { userId: rao.id };
+    const body = {
+      name: "Water", personName: rao.name, referenceId: "ref-water", versionId: "ver-water-1",
+      label: "Synthetic water", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/water.ifc",
+      sha256: createHash("sha256").update(text).digest("hex"),
+    };
+    const runId = await service.start("site-1", login, body, "test");
+    try {
+      await saving.promise;
+      expect(await runs.get(runId)).toMatchObject({ status: "landing", report: null });
+      expect(await service.progress(runId, login, "site-1")).toMatchObject({ status: "landing", report: null });
+    } finally {
+      release.resolve();
+    }
+    await settle();
+    const finished = await service.progress(runId, login, "site-1");
+    if (outcome === "rejected") {
+      expect(finished).toMatchObject({ status: "failed", report: null, branch: null, error: expect.stringContaining("couldn't confirm") });
+      expect((await runs.get(runId))?.report).toBeNull();
+      return;
+    }
+    const group = finished?.report?.pipeSizeReview?.groups.find((g) => !g.reviewed);
+    if (!group) throw new Error("Expected the stored review group");
+    expect(finished?.status).toBe((await runs.get(runId))?.status);
+    const retry = await service.start("site-1", login, {
+      ...body, name: "Reviewed water", reviewPipeSizesFromRun: { runId, groupIds: [group.id] },
+    }, "test");
+    await settle();
+    expect(await service.progress(retry, login, "site-1")).toMatchObject({ status: "done" });
+  });
+
   it("uses only the starter's finished review for the same source bytes and exact selected groups", async () => {
     const seed = new Log({ modelId: "kitchen", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
     const output = await runScript(commercialKitchen, {

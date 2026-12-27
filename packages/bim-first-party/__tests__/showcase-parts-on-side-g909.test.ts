@@ -43,6 +43,10 @@ it("draws the L unit on its side as its L: its solid holds the L's area along it
   expect([box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z].map(Math.round)).toEqual([2000, 600, 600]);
 });
 
+it("turns the pipe out of the corner with a continuous PEX field bend", () => {
+  expect(model.elements["g909-pipe-f1"]).toMatchObject({ kind: "run_fitting", family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } });
+});
+
 it("reports no clash for the pipe in the L's open corner", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);

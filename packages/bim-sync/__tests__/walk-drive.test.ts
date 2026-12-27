@@ -5,11 +5,12 @@
  */
 import type { Actor } from "@permitzip/bim-kernel";
 import { presenceSchema, PROTOCOL_FEATURES, SERVER_FEATURES, SyncClient, WALKER_GONE_MS, type ClientMessage, type Presence, type SyncHub, type WalkState } from "../src";
+import { walkOnly } from "../src/guests/protocol";
 import { WalkDrivers } from "../src/walk-drivers";
 import { avery, jordan, settle, startHost } from "./support/b8-branch-host";
 
 const pose = { x: 4, y: 0, z: -8, yaw: 1.6, pitch: -0.2, eyeHeight: 1.65 };
-const truck = (value: 0 | 1, xMm = 0, id = "truck-1"): WalkState => ({ id, use: "drive", value, drive: { pose: { xMm, yMm: 0, headingDeg: 0 }, floor: { backMm: 0, frontMm: 0 }, controls: { lift: 300 } } });
+const truck = (value: 0 | 1, xMm = 0, id = "truck-1"): WalkState => ({ id, use: "drive", value, drive: { pose: { xMm, yMm: 0, headingDeg: 0 }, floor: { backMm: 0, frontMm: 0 }, controls: { lift: 300 }, steer: -1 } });
 const door: WalkState = { id: "door-1", use: "door", value: 1 };
 
 describe("who has the wheel", () => {
@@ -37,6 +38,19 @@ describe("who has the wheel", () => {
   });
 });
 
+it("passes on where a part someone else drives set loads down, and nothing else of it", () => {
+  const drivers = new WalkDrivers();
+  const load = (id: string, on?: true) => ({ id, ...(on ? { on } : {}), at: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], when: 5 });
+  const says = (value: 0 | 1, ...loads: ReturnType<typeof load>[]): WalkState => { const state = truck(value); return { ...state, ...(state.drive ? { drive: { ...state.drive, loads } } : {}) }; };
+  drivers.admit("a", [says(1, load("mine", true))], 0);
+  expect(drivers.admit("b", [says(0, load("down"), load("ghost", true)), door], 10)).toEqual([says(0, load("down")), door]);
+  expect(drivers.admit("b", [says(0, load("ghost", true))], 20)).toEqual([]);
+  expect(drivers.admit("b", [says(0)], 20)).toEqual([]);
+  expect(drivers.admit("b", [says(1, load("down"))], 20)).toEqual([]);
+  // The seat stays with who has it.
+  expect(drivers.admit("a", [says(1, load("mine", true))], 30)).toHaveLength(1);
+});
+
 function walker(hub: SyncHub, actor: Actor) {
   const heard: WalkState[][] = [];
   const conn = { id: actor.id, send: (data: string) => client.receive(data) };
@@ -47,6 +61,10 @@ function walker(hub: SyncHub, actor: Actor) {
   client.opened();
   return { heard, client, say: async (...states: WalkState[]) => { client.publishPresence({ kind: "idle", walk: { ...pose, ...(states.length > 0 ? { states } : {}) } }); await settle(); } };
 }
+
+it("tells guests all a driver says of what they drive, with how they steer", () => {
+  expect(walkOnly({ actor: avery, activity: { kind: "idle", walk: { ...pose, states: [truck(1, 100)] } } })).toEqual({ kind: "idle", walk: { ...pose, states: [truck(1, 100)] } });
+});
 
 it("passes on only the driver, frees the seat when they stop walking or disconnect, and saves nothing", async () => {
   const { hub, store } = (await startHost()).main;

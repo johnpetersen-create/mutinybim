@@ -91,7 +91,7 @@ export default defineScript({
     ctx.report("Circuit 3 off", outcome.changed);
     if (outcome.changed.length !== 1 || outcome.changed[0]?.part !== powerDoor.id) throw new Error("Only the door should have lost its power.");
     // The same with the things people use: the door stays shut without its circuit, and opens with it.
-    const played = use.play(ctx, [{ element: panel, use: "electrical:way:wired-door", to: "Off" }, { element: powerDoor }, { element: panel, use: "electrical:way:wired-door", to: "On" }, { element: powerDoor, wait: 2 }]);
+    const played = use.play(ctx, [{ element: panel, use: "way:3", to: "Off" }, { element: powerDoor }, { element: panel, use: "way:3", to: "On" }, { element: powerDoor, wait: 2 }]);
     ctx.report("Tried in order", played);
     if (played.stopped.length !== 1 || played.events.length !== 3) throw new Error("The door should have opened only once its circuit was back on.");
     ctx.label("Place a wired room: press W in 3D, then E at the switch, the panel or the door");
@@ -182,7 +182,7 @@ export default defineScript({
     ctx.report("Circuit 3 off", outcome.changed);
     if (outcome.changed.length !== 1 || outcome.changed[0]?.part !== powerDoor.id) throw new Error("Only the door should have lost its power.");
     // The same with the things people use: the door stays shut without its circuit, and opens with it.
-    const played = use.play(ctx, [{ element: panel, use: "electrical:way:wired-door", to: "Off" }, { element: powerDoor }, { element: panel, use: "electrical:way:wired-door", to: "On" }, { element: powerDoor, wait: 2 }]);
+    const played = use.play(ctx, [{ element: panel, use: "way:3", to: "Off" }, { element: powerDoor }, { element: panel, use: "way:3", to: "On" }, { element: powerDoor, wait: 2 }]);
     ctx.report("Tried in order", played);
     if (played.stopped.length !== 1 || played.events.length !== 3) throw new Error("The door should have opened only once its circuit was back on.");
     ctx.label("Place a wired room: press W in 3D, then E at the switch, the panel or the door");
@@ -271,7 +271,7 @@ export default defineScript({
     ctx.report("Circuit 3 off", outcome.changed);
     if (outcome.changed.length !== 1 || outcome.changed[0]?.part !== powerDoor.id) throw new Error("Only the door should have lost its power.");
     // The same with the things people use: the door stays shut without its circuit, and opens with it.
-    const played = use.play(ctx, [{ element: panel, use: "electrical:way:wired-door", to: "Off" }, { element: powerDoor }, { element: panel, use: "electrical:way:wired-door", to: "On" }, { element: powerDoor, wait: 2 }]);
+    const played = use.play(ctx, [{ element: panel, use: "way:3", to: "Off" }, { element: powerDoor }, { element: panel, use: "way:3", to: "On" }, { element: powerDoor, wait: 2 }]);
     ctx.report("Tried in order", played);
     if (played.stopped.length !== 1 || played.events.length !== 3) throw new Error("The door should have opened only once its circuit was back on.");
     ctx.label("Place a wired room: press W in 3D, then E at the switch, the panel or the door");

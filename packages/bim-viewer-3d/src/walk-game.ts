@@ -3,11 +3,13 @@ import {
   bindWalkGame,
   DEFAULT_WALKER_BODY,
   DEFAULT_WALK_RADIUS_MM,
+  DRIVE_USE_ID,
   GAME_SOUND_RANGE,
   heardFrom,
   hearingAt,
   hearingRange,
   WALK_LOCKED,
+  walkIsFor,
   WalkGamePlay,
   walkRoleOf,
   WalkRound,
@@ -16,6 +18,8 @@ import {
   type Heard,
   type RunPoint,
   type UseEvent,
+  type ViewAtmosphere,
+  type WalkFoot,
   type WalkGame,
   type WalkGameEffect,
   type WalkGameStatus,
@@ -89,6 +93,10 @@ export interface WalkGameHost {
   pose(): WalkPose | null;
   /** Dress the walker as this part type; null for what they chose themselves. */
   dress(typeId: string | null): void;
+  /** Light the view like this, over how it is saved. Null: as it was before the game. */
+  light(atmosphere: ViewAtmosphere | null): void;
+  /** Hold the light steady and change it slowly, for a gentle play. The host keeps every change slow enough not to flash. */
+  steady(on: boolean): void;
   /** Say something of this game to everyone in the walk. `runs`: as the one who plays it for them all. */
   tell?(said: string, runs: boolean): void;
   /** Everyone else in the walk now. */
@@ -102,6 +110,8 @@ export interface WalkGameControls {
   readonly missing: readonly string[];
   /** Play in this role, with NPCs in the ones nobody takes. Null watches. It begins a round when there is none, or the last one is over. */
   begin(role: string | null): void;
+  /** Nothing sudden, loud or flashing on this screen. Everyone in the round chooses for themselves, at any time. */
+  gentle(on: boolean): void;
   /** Stop playing: watch while others in the walk play, else leave the game and go on walking. */
   end(): void;
   /** Someone changed the game. A round that is on goes on in the new one. Returns what `missing` says of it. */
@@ -111,6 +121,8 @@ export interface WalkGameControls {
 
 const standing = ({ parts, places, aisles }: BoundWalkGame) => JSON.stringify([[...parts], [...places], aisles]);
 const feetOf = (at: Place): RunPoint => ({ ...sceneToKernel(at), z: at.y / MM });
+/** Which way someone turned like this in the scene looks, in plan. */
+const facing = (yaw: number) => ({ x: -Math.sin(yaw), y: Math.cos(yaw) });
 /** Names a page or a round for as long as it lasts. Nothing is kept under it. */
 const shortId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => (byte % 36).toString(36)).join("");
 
@@ -143,7 +155,12 @@ export class WalkGameRun {
   private readonly npcs = new Map<string, ReturnType<typeof avatar>>();
   private readonly beacons: WalkBeacon[] = [];
   private readonly carried = new Map<string, CarriedPart>();
-  private readonly feet = new Map<string, RunPoint>();
+  private readonly feet = new Map<string, WalkFoot>();
+  /** The game changed how the walk is lit. */
+  private lit = false;
+  private calm = false;
+  /** NPCs this person doesn't see now. */
+  private readonly unseen = new Set<string>();
   private readonly spare = new THREE.Vector3();
   private readonly toItem = new THREE.Vector3();
   private camera: THREE.Camera | null = null;
@@ -158,6 +175,8 @@ export class WalkGameRun {
   private readonly drawing: WalkPlayHost;
   private readonly parts: WalkPlay;
   private readonly unhear: () => void;
+  /** Gives up what the game's people wear, which is made and kept from when the game is here to play. */
+  private costumes: readonly (() => void)[] = [];
 
   constructor(private readonly host: WalkGameHost, private game: WalkGame, private readonly report: (view: WalkGameView | null) => void) {
     this.drawing = host.drawing;
@@ -173,7 +192,7 @@ export class WalkGameRun {
     this.round = new WalkRound(game, {
       fresh: () => {
         this.clear();
-        this.sounds = new WalkSounds();
+        this.sounds = new WalkSounds(this.calm);
         const bound = bindWalkGame(this.game, host.elements());
         this.bound = bound;
         this.stands = standing(bound);
@@ -190,6 +209,15 @@ export class WalkGameRun {
     }, shortId(), shortId);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.looked);
     parts.allows = (id, useId) => !this.locked(id, useId, true);
+    this.costumes = this.claimed(game);
+  }
+
+  private claimed({ roles }: WalkGame): (() => void)[] {
+    const { wardrobe } = this.host;
+    return [...new Set(roles.map((role) => role.avatar))].flatMap((worn) => {
+      const type = wardrobe?.wearable(worn);
+      return wardrobe && type ? [wardrobe.claim(type)] : [];
+    });
   }
 
   private get play(): WalkGamePlay | null {
@@ -215,7 +243,22 @@ export class WalkGameRun {
   /** Someone changed the game. A round that is on goes on in the new one. */
   change(game: WalkGame): void {
     this.game = game;
+    // The new game's first: most are the same.
+    const before = this.costumes;
+    this.costumes = this.claimed(game);
+    for (const giveUp of before) giveUp();
     this.round.change(game, performance.now());
+  }
+
+  /** This person's own choice: nobody else's game changes with it. */
+  gentle(on: boolean): void {
+    if (on === this.calm) return;
+    this.calm = on;
+    this.host.steady(on);
+    if (!this.play) return;
+    this.sounds?.dispose();
+    this.sounds = new WalkSounds(on);
+    if (this.lit) this.host.light(this.play.lighting(on));
   }
 
   /** What someone else in the walk says of this game. */
@@ -252,17 +295,19 @@ export class WalkGameRun {
     this.cast = { play, revision };
     const here = new Set<string>();
     for (const one of play.players()) {
+      if (!one.npc) continue;
       const npc = play.npc(one.id);
-      if (!npc) continue;
       here.add(one.id);
       if (this.npcs.has(one.id)) continue;
       const look = this.game.roles.find((r) => r.id === one.role)?.avatar;
-      const [x, y, z] = kernelToScene(npc.at.x, npc.at.y, npc.at.z);
+      const [x, y, z] = npc ? kernelToScene(npc.at.x, npc.at.y, npc.at.z) : [0, 0, 0];
       const body = avatar({
         id: `npc-${one.id}`, name: `NPC · ${one.name}`,
-        pose: { x, y, z, yaw: yawTo(npc.heading), pitch: 0, eyeHeight: NPC_EYE_M, ...(look !== undefined ? { avatar: look } : {}) },
+        pose: { x, y, z, yaw: npc ? yawTo(npc.heading) : 0, pitch: 0, eyeHeight: NPC_EYE_M, ...(look !== undefined ? { avatar: look } : {}) },
       }, 0, this.host.wardrobe);
       body.root.name = `${one.name} (NPC)`;
+      // Here already, so it is dressed when a rule brings it in.
+      body.root.visible = npc !== null;
       this.npcs.set(one.id, body);
       this.group.add(body.root);
     }
@@ -333,8 +378,8 @@ export class WalkGameRun {
     this.pose = pose;
     const was = this.play?.playing() ?? false;
     this.feet.clear();
-    if (pose) this.feet.set("", feetOf(pose));
-    for (const { connection, feet } of this.host.others?.() ?? []) this.feet.set(connection, feetOf(feet));
+    if (pose) this.feet.set("", { ...feetOf(pose), facing: facing(pose.yaw), air: pose.stance === "air" });
+    for (const { connection, feet, root } of this.host.others?.() ?? []) this.feet.set(connection, { ...feetOf(feet), facing: facing(root.rotation.y) });
     const effects = this.round.step(dt, this.feet, performance.now());
     const { play } = this;
     if (!play) {
@@ -343,11 +388,12 @@ export class WalkGameRun {
       return was;
     }
     this.draft(play);
+    const mine = effects.filter((effect) => walkIsFor(effect, this.calm));
     const heard = ({ type }: WalkGameEffect) => type === "sound" || type === "say";
-    for (const effect of effects) if (!heard(effect)) this.draw(effect);
+    for (const effect of mine) if (!heard(effect)) this.draw(effect);
     this.sit(play);
     // Heard from where the walker is once this moment has moved them. Another page's words and sounds come before its moves.
-    for (const effect of effects) if (heard(effect)) this.draw(effect);
+    for (const effect of mine) if (heard(effect)) this.draw(effect);
     this.sounds?.follow();
     const talking = this.said.length > 0 || this.signs.length > 0;
     if (this.hush(dt, camera)) this.shownSecond = -1;
@@ -360,6 +406,8 @@ export class WalkGameRun {
 
   /** The prompt for a part the walker faces, saying so when a lock keeps it shut. */
   prompted(prompt: WalkPrompt | null): WalkPrompt | null {
+    // A lock can prevent boarding, but must never prevent getting off.
+    if (prompt?.interactionId === DRIVE_USE_ID && this.parts.driving() !== null) return prompt;
     if (!prompt || !this.locked(prompt.partId, prompt.interactionId, false)) return prompt;
     const { text: _shown, ...rest } = prompt;
     return { ...rest, action: WALK_LOCKED };
@@ -376,7 +424,9 @@ export class WalkGameRun {
     }
     const near = play.reachable(seat);
     if (!near) return null;
-    const { center } = this.thing(near.partId);
+    const thing = this.thing(near.partId);
+    // One with nothing to see is taken from the spot it lies on.
+    const center = thing.drawn() ? thing.center : new THREE.Vector3(...kernelToScene(near.at.x, near.at.y, near.at.z));
     this.toItem.subVectors(center, camera.position);
     const depth = camera.getWorldDirection(this.spare).dot(this.toItem);
     if (depth <= 0 || this.toItem.addScaledVector(this.spare, -depth).length() > AIM_M) return null;
@@ -397,7 +447,8 @@ export class WalkGameRun {
   holding(pose: WalkPose | null): Held | null {
     const { play, seat } = this;
     const carried = play && seat !== null ? play.carriedBy(seat) : null;
-    return carried && pose && this.thing(carried.partId).carry(pose);
+    const thing = carried && this.carried.get(carried.partId);
+    return pose && thing?.drawn() ? thing.carry(pose) : null;
   }
 
   /** How far the game says voices carry to someone standing here. Undefined when it doesn't say, or the round is over. */
@@ -422,11 +473,18 @@ export class WalkGameRun {
       this.change(this.game);
       if (held && !this.host.elements()[held.partId]) this.say(`${held.name} is no longer visible in the model.`, null, 4);
     }
+    const carried = this.seat === null ? null : this.play?.carriedBy(this.seat);
     for (const [id, before] of this.carried) {
       const away = before.away();
-      const next = away ? new CarriedPart(this.drawing, id) : null;
+      const inHand = carried?.partId === id;
+      const next = away || inHand ? new CarriedPart(this.drawing, id) : null;
       if (next?.drawn()) {
-        next.follow(before, this.group);
+        if (away) next.follow(before, this.group);
+        else next.lift(this.group, this.pose?.yaw ?? 0);
+        this.carried.set(id, next);
+      } else if (next && inHand) {
+        // Keep the round intact. An undo can restore the drawing and its grip on the next redraw.
+        if (away) this.say(`${carried.name} is no longer visible in the model.`, null, 4);
         this.carried.set(id, next);
       } else {
         next?.dispose(false);
@@ -440,6 +498,9 @@ export class WalkGameRun {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.looked);
     this.round.hide(true, performance.now());
     this.clear();
+    for (const giveUp of this.costumes) giveUp();
+    this.costumes = [];
+    if (this.calm) this.host.steady(false);
     this.host.dress(null);
     this.unhear();
     this.parts.allows = null;
@@ -458,6 +519,9 @@ export class WalkGameRun {
     this.signs = [];
     this.sounds?.dispose();
     this.sounds = null;
+    if (this.lit) this.host.light(null);
+    this.lit = false;
+    this.unseen.clear();
     for (const body of this.npcs.values()) body.dispose();
     this.npcs.clear();
     for (const beacon of this.beacons) beacon.dispose();
@@ -506,6 +570,7 @@ export class WalkGameRun {
   }
 
   private speak(effect: Extract<WalkGameEffect, { type: "say" }>): void {
+    if (effect.role !== undefined && this.unseen.has(effect.role)) return;
     const speaker = effect.role === undefined ? undefined : this.npcs.get(effect.role);
     const at = effect.at ? kernelToScene(effect.at.x, effect.at.y, effect.at.z) : null;
     const where = at ? { x: at[0], y: at[1] + SIGN_AT_M, z: at[2] } : speaker ? speaker.root.position : null;
@@ -532,6 +597,16 @@ export class WalkGameRun {
       }
       case "move":
         if (effect.role === this.seat) this.stand(effect.at, effect.turnDeg === undefined ? null : yawOf(effect.turnDeg));
+        else {
+          // There at once, not gliding across the room.
+          const body = this.npcs.get(effect.role)?.root;
+          body?.position.set(...kernelToScene(effect.at.x, effect.at.y, effect.at.z));
+          if (body && effect.turnDeg !== undefined) body.rotation.y = yawOf(effect.turnDeg);
+        }
+        return;
+      case "look":
+        this.host.light(effect.atmosphere);
+        this.lit = true;
         return;
       case "pick":
         this.thing(effect.partId).lift(this.group, this.yawOf(effect.role));
@@ -554,8 +629,11 @@ export class WalkGameRun {
   }
 
   private thing(partId: string): CarriedPart {
-    let thing = this.carried.get(partId);
-    if (!thing) this.carried.set(partId, (thing = new CarriedPart(this.drawing, partId)));
+    const known = this.carried.get(partId);
+    if (known) return known;
+    // Not drawn yet: ask again next time.
+    const thing = new CarriedPart(this.drawing, partId);
+    if (thing.drawn()) this.carried.set(partId, thing);
     return thing;
   }
 
@@ -573,10 +651,16 @@ export class WalkGameRun {
 
   private pace(play: WalkGamePlay, id: string, body: ReturnType<typeof avatar>, camera: THREE.Camera, dt: number): void {
     const npc = play.npc(id);
-    if (npc) {
-      const [x, y, z] = kernelToScene(npc.at.x, npc.at.y, npc.at.z);
-      body.target = { ...body.target, x, y, z, yaw: yawTo(npc.heading) };
+    if (!npc || !walkIsFor(npc, this.calm)) {
+      this.unseen.add(id);
+      body.hide();
+      body.dress(dt);
+      return;
     }
+    const [x, y, z] = kernelToScene(npc.at.x, npc.at.y, npc.at.z);
+    body.target = { ...body.target, x, y, z, yaw: yawTo(npc.heading) };
+    // Back in the game: there at once.
+    if (this.unseen.delete(id)) body.root.position.set(x, y, z);
     body.step(dt, camera);
   }
 
@@ -598,7 +682,7 @@ export class WalkGameRun {
 
   /** A marker on each thing the walker can do now: on the thing to fetch until they have it, then on where it goes. */
   private mark(play: WalkGamePlay, dt: number): void {
-    const { seat } = this;
+    const { seat, pose } = this;
     if (seat === null) return;
     let used = 0;
     for (const { at, radiusMm, sizeMm } of play.marks(seat)) {
@@ -611,7 +695,8 @@ export class WalkGameRun {
       used++;
       beacon.size(sizeMm ? Math.min(sizeMm.x, sizeMm.y) / 2 : radiusMm ?? DEFAULT_WALK_RADIUS_MM);
       beacon.group.position.set(...kernelToScene(at.x, at.y, at.z));
-      beacon.step(dt, 1.35);
+      const { x, z } = beacon.group.position;
+      beacon.step(dt, 1.35, pose ? Math.hypot(pose.x - x, pose.z - z) : undefined);
     }
     this.beacons.forEach((beacon, i) => { beacon.group.visible = i < used; });
   }

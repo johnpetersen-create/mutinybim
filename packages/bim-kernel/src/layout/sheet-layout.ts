@@ -3,6 +3,7 @@ import { documentIndex, viewportAnchorSize, viewportFrameSize } from "../command
 import { STANDARD_SCALES, PAPER_SIZES, sheetPaperSize, viewportHasTitle } from "../documents";
 import { DEFAULT_ALIGNMENT_GUIDES, titleBlockDrawingArea } from "../drawing/title-block-definition";
 import type { ModelState, Sheet, Vec2, ViewElement } from "../types";
+import { viewTitleInk, viewTitleLook, viewTitleNeedsRoom } from "../annotation/callouts";
 import type { BatchCommand } from "../commands/batch";
 import type { ViewCommand } from "../commands/views";
 import type { Rect } from "../crop";
@@ -21,11 +22,20 @@ const BORDER_MM = 12.7;
 export const VIEW_TITLE_BAND_MM = 16;
 const DEFAULT_GAP_MM = 12;
 
+interface SheetReach {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
 export interface LayoutItem {
   readonly viewportId: string;
   readonly viewId: string;
   readonly name: string;
   readonly isSchedule: boolean;
+  /** How far its title and north arrow print past each side of the frame; absent means the standard band under it. */
+  readonly reach?: SheetReach;
   /** False when the viewport prints no title (`title: "none"` or schedule); absent means true for non-schedules. */
   readonly hasTitle?: boolean;
   readonly scale: number;
@@ -167,23 +177,46 @@ export function storedViewportOverhangs(model: Pick<ModelState, "elements"> & { 
   return out;
 }
 
-function band(item: Pick<LayoutItem, "isSchedule" | "hasTitle">): number {
-  return item.isSchedule || item.hasTitle === false ? 0 : VIEW_TITLE_BAND_MM;
+function reachOf(item: Pick<LayoutItem, "isSchedule" | "hasTitle" | "reach">): SheetReach {
+  if (item.reach) return item.reach;
+  return { left: 0, right: 0, top: 0, bottom: item.isSchedule || item.hasTitle === false ? 0 : VIEW_TITLE_BAND_MM };
 }
 
-/** The largest standard drawing (smallest scale number, not larger than `current`) whose frame fits `room`. */
+/** Paper an item takes: its frame, and what its title and north arrow print past it. */
+function footprint(item: LayoutItem): Vec2 {
+  const reach = reachOf(item);
+  return { x: reach.left + item.size.x + reach.right, y: reach.top + item.size.y + reach.bottom };
+}
+
+/** Measures a title that can take more room than the standard one. Others keep the standard band, so their sheets arrange as before. */
+function titleReach(model: ModelState, sheet: Sheet, viewportId: string, scale: number, size: Vec2): Pick<LayoutItem, "reach"> {
+  const viewport = model.elements[viewportId];
+  const view = viewport?.kind === "viewport" ? model.elements[viewport.viewId] : undefined;
+  if (viewport?.kind !== "viewport" || view?.kind !== "view" || view.viewType === "schedule" || !viewportHasTitle(viewport.title) || !viewTitleNeedsRoom(viewTitleLook(model))) return {};
+  const ink = viewTitleInk(model, { ...viewport, scale }, view, sheet.viewIds.indexOf(view.id) + 1, { center: { x: size.x / 2, y: size.y / 2 }, size });
+  return {
+    reach: {
+      left: Math.max(0, ...ink.map((box) => -box.min.x)),
+      right: Math.max(0, ...ink.map((box) => box.max.x - size.x)),
+      top: Math.max(0, ...ink.map((box) => -box.min.y)),
+      bottom: Math.max(0, ...ink.map((box) => box.max.y - size.y)),
+    },
+  };
+}
+
+/** The largest standard drawing (smallest scale number, not larger than `current`) that fits `room`. `needs` is the paper it takes at a scale: its frame and the standard title band unless given. */
 export function fitScale(
   model: ModelState,
   view: ViewElement,
   current: number,
   room: Vec2,
   minScale = 192,
-  titleBandMm = VIEW_TITLE_BAND_MM,
+  needs: (scale: number, frame: Vec2) => Vec2 = (_scale, frame) => ({ x: frame.x, y: frame.y + VIEW_TITLE_BAND_MM }),
 ): number | null {
   const candidates = STANDARD_SCALES.map((s) => s.scale).filter((s) => s >= current && s <= Math.max(minScale, current)).sort((a, b) => a - b);
   for (const s of candidates) {
-    const size = viewportFrameSize(model, view, s);
-    if (size.x <= room.x && size.y + titleBandMm <= room.y) return s;
+    const size = needs(s, viewportFrameSize(model, view, s));
+    if (size.x <= room.x && size.y <= room.y) return s;
   }
   return null;
 }
@@ -195,14 +228,16 @@ function items(model: ModelState, sheet: Sheet, order: readonly string[] | undef
     const view = model.elements[vp.viewId];
     if (view?.kind !== "view" || view.deleted) continue;
     const isSchedule = view.viewType === "schedule";
+    const size = viewportFrameSize(model, view, vp.scale);
     out.push({
       viewportId: vp.id,
       viewId: view.id,
       name: view.name,
       isSchedule,
       hasTitle: !isSchedule && viewportHasTitle(vp.title),
+      ...titleReach(model, sheet, vp.id, vp.scale, size),
       scale: vp.scale,
-      size: viewportFrameSize(model, view, vp.scale),
+      size,
     });
   }
   const rank = (i: LayoutItem) => {
@@ -225,15 +260,21 @@ export function layoutSheet(model: ModelState, sheetId: string, opts: SheetLayou
   const originalScale = new Map(all.map((i) => [i.viewportId, i.scale]));
   for (const item of all) {
     let it = item;
-    const tooBig = it.size.x > room.x || it.size.y + band(it) > room.y;
+    const fits = (i: LayoutItem) => footprint(i).x <= room.x && footprint(i).y <= room.y;
     const view = model.elements[it.viewId];
     // A live diagram, like a schedule, prints at its own size: no scale to fit.
     const ownSize = it.isSchedule || (view?.kind === "view" && Boolean(view.props?.diagram));
-    if (tooBig && opts.fitScales && !ownSize && view?.kind === "view") {
-      const s = fitScale(model, view, it.scale, room, opts.minScale, band(it));
-      if (s !== null) it = { ...it, scale: s, size: viewportFrameSize(model, view, s) };
+    if (!fits(it) && opts.fitScales && !ownSize && view?.kind === "view") {
+      const at = (scale: number, size: Vec2): LayoutItem => ({ ...item, scale, size, ...titleReach(model, sheet, item.viewportId, scale, size) });
+      const s = fitScale(model, view, it.scale, room, opts.minScale, (scale, frame) => footprint(at(scale, frame)));
+      if (s !== null) it = at(s, viewportFrameSize(model, view, s));
     }
-    if (it.size.x > room.x || it.size.y + band(it) > room.y) {
+    if (!fits(it)) {
+      const needs = footprint(it);
+      if (it.size.x <= room.x && needs.x > room.x) {
+        unplaced.push({ viewportId: it.viewportId, viewName: it.name, reason: `With its title it is wider (${paperSizeText(needs.x, needs.y, unitSystemOf(model))}) than the sheet's drawing area (${paperSizeText(room.x, room.y, unitSystemOf(model))}). Shorten the view's name, choose smaller lettering for view titles in Text styles, or use a bigger title block.` });
+        continue;
+      }
       const remedy = ownSize && !it.isSchedule ? "A live diagram prints at its own size: change what it draws (hints: orientation, hidden, roots), or use a bigger title block." : "Use a smaller scale, crop it tighter, or a bigger title block.";
       unplaced.push({ viewportId: it.viewportId, viewName: it.name, reason: `Its frame (${paperSizeText(it.size.x, it.size.y, unitSystemOf(model))}) is bigger than the sheet's drawing area (${paperSizeText(room.x, room.y, unitSystemOf(model))}). ${remedy}` });
       continue;
@@ -259,27 +300,33 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 function pack(list: readonly LayoutItem[], area: Rect, gap: number): Array<Vec2 | null> {
   const only = list.length === 1 ? list[0] : undefined;
   if (only) {
-    // One drawing on a sheet sits in the middle of the drawing area, its title under it.
-    const h = only.size.y + band(only);
-    return [{ x: round2((area.min.x + area.max.x) / 2), y: round2((area.min.y + area.max.y) / 2 - h / 2 + only.size.y / 2) }];
+    // One drawing on a sheet sits in the middle of the drawing area, its title under it and on the sheet.
+    const reach = reachOf(only);
+    const half = only.size.x / 2;
+    const middle = (area.min.x + area.max.x) / 2;
+    return [{
+      x: round2(Math.max(area.min.x + reach.left + half, Math.min(middle, area.max.x - reach.right - half))),
+      y: round2((area.min.y + area.max.y) / 2 - footprint(only).y / 2 + reach.top + only.size.y / 2),
+    }];
   }
   const out: Array<Vec2 | null> = [];
   let x = area.min.x;
   let y = area.min.y;
   let shelf = 0;
   for (const it of list) {
-    const h = it.size.y + band(it);
-    if (x > area.min.x && x + it.size.x > area.max.x) {
+    const { x: w, y: h } = footprint(it);
+    const reach = reachOf(it);
+    if (x > area.min.x && x + w > area.max.x) {
       x = area.min.x;
       y += shelf + gap;
       shelf = 0;
     }
-    if (y + h > area.max.y || x + it.size.x > area.max.x) {
+    if (y + h > area.max.y || x + w > area.max.x) {
       out.push(null);
       continue;
     }
-    out.push({ x: round2(x + it.size.x / 2), y: round2(y + it.size.y / 2) });
-    x += it.size.x + gap;
+    out.push({ x: round2(x + reach.left + it.size.x / 2), y: round2(y + reach.top + it.size.y / 2) });
+    x += w + gap;
     shelf = Math.max(shelf, h);
   }
   return out;
@@ -288,8 +335,8 @@ function pack(list: readonly LayoutItem[], area: Rect, gap: number): Array<Vec2 
 /** An aligned grid: equal column widths and row heights (the largest frame in each), frames centred in their cells. */
 function grid(list: readonly LayoutItem[], area: Rect, gap: number, wantColumns: number | undefined): Array<Vec2 | null> {
   if (list.length === 0) return [];
-  const cellW = Math.max(...list.map((i) => i.size.x));
-  const cellH = Math.max(...list.map((i) => i.size.y + band(i)));
+  const cellW = Math.max(...list.map((i) => footprint(i).x));
+  const cellH = Math.max(...list.map((i) => footprint(i).y));
   const fitColumns = Math.max(1, Math.floor((area.max.x - area.min.x + gap) / (cellW + gap)));
   const columns = Math.max(1, Math.min(wantColumns ?? fitColumns, fitColumns, list.length));
   return list.map((it, i) => {
@@ -298,7 +345,8 @@ function grid(list: readonly LayoutItem[], area: Rect, gap: number, wantColumns:
     const top = area.min.y + row * (cellH + gap);
     if (top + cellH > area.max.y + 1e-6) return null;
     const left = area.min.x + col * (cellW + gap);
-    return { x: round2(left + cellW / 2), y: round2(top + (cellH - band(it)) / 2) };
+    const reach = reachOf(it);
+    return { x: round2(left + (cellW + reach.left - reach.right) / 2), y: round2(top + (cellH + reach.top - reach.bottom) / 2) };
   });
 }
 

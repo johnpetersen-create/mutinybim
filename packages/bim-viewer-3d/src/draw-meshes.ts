@@ -1,6 +1,6 @@
-import type { BufferGeometry } from "three";
+import { BufferAttribute, BufferGeometry } from "three";
+import { cleanEdgesGeometry } from "./feature-edges";
 import type { Solid } from "./native-geometry";
-import { cleanEdgesGeometry } from "./procedural-textures";
 
 type Mesh = NonNullable<Solid["mesh"]>;
 
@@ -12,9 +12,16 @@ function same(a?: Float32Array | Uint32Array, b?: Float32Array | Uint32Array): b
 }
 
 /**
+ * The outline of each shape, as plain numbers. A solid keeps its shape while its
+ * element is unchanged, so an edit works out only what it touched, and the
+ * numbers go when the shape does. No view, finish or paint moves an outline.
+ */
+const outlines = new WeakMap<Mesh, BufferAttribute["array"]>();
+
+/**
  * Reuse local vertex buffers and feature edges only within one authored draw.
  * Each placement still owns its scene objects, transforms, visibility, material
- * and pick id. No cached model or GPU resources survive the draw's disposal.
+ * and pick id. No GPU resources survive the draw's disposal.
  */
 export class DrawMeshes {
   private readonly bodies = new Map<number, { mesh: Mesh; laying: string; body: BufferGeometry }>();
@@ -36,11 +43,16 @@ export class DrawMeshes {
     return body;
   }
 
-  outline(body: BufferGeometry): BufferGeometry {
-    const prior = this.edges.get(body);
-    if (prior) return prior;
-    const edge = cleanEdgesGeometry(body, 30);
-    this.edges.set(body, edge);
+  /** The outline of `mesh`, which this draws as `body`. */
+  outline(body: BufferGeometry, mesh: Mesh): BufferGeometry {
+    let edge = this.edges.get(body);
+    if (!edge) {
+      const known = outlines.get(mesh);
+      edge = known ? new BufferGeometry().setAttribute("position", new BufferAttribute(known, 3)) : cleanEdgesGeometry(body, 30);
+      this.edges.set(body, edge);
+    }
+    // Also for a shape that only shares this one's body: it may be the first drawn next time.
+    outlines.set(mesh, edge.getAttribute("position").array);
     return edge;
   }
 }

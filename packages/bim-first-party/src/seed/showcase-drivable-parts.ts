@@ -14,10 +14,10 @@ const at = (x: number, y: number) => ({ x: origin.x + x, y: origin.y + y });
 const STEEL = "architecture.charcoal_metal";
 const TRUCK = "electrical.switchgear_ansi61";
 
-type Parts = Pick<PartModel3, "sketches" | "profiles" | "features">;
+export type Parts = Pick<PartModel3, "sketches" | "profiles" | "features">;
 
 /** Wheels: circles seen from the side, extruded across. */
-function wheels(all: readonly { readonly id: string; readonly x: number; readonly y: number; readonly radius: number; readonly width: number }[]): Parts {
+export function wheels(all: readonly { readonly id: string; readonly x: number; readonly y: number; readonly radius: number; readonly width: number }[]): Parts {
   return {
     sketches: all.map(({ id, y, radius }) => ({
       id, name: id, plane: "center_lr", points: [{ id: `${id}_c`, u: y, v: radius }],
@@ -29,11 +29,11 @@ function wheels(all: readonly { readonly id: string; readonly x: number; readonl
   };
 }
 
-const WHEEL = { y: 170, z: [1166, 1194], radius: 165, grip: 107 } as const;
+export interface SteeringWheel { readonly y: number; readonly z: readonly [number, number]; readonly radius: number; readonly grip: number }
+const WHEEL: SteeringWheel = { y: 170, z: [1166, 1194], radius: 165, grip: 107 };
 
 /** A wheel to steer by, lying flat: a ring as thick as fingers close round. */
-function steeringWheel(): Parts {
-  const { y, z: [start, end], radius } = WHEEL;
+export function steeringWheel({ y, z: [start, end], radius }: SteeringWheel = WHEEL): Parts {
   const id = "steering_wheel";
   const circle = (edge: string, r: number) => ({ kind: "circle", id: edge, center: `${id}_c`, radius: r }) as const;
   return {
@@ -61,7 +61,7 @@ function part(typeName: string, solids: readonly Piece[], more: { readonly round
   });
 }
 
-const joined = (a: Parts, b: Parts): Parts => ({ sketches: [...a.sketches, ...b.sketches], profiles: [...a.profiles, ...b.profiles], features: [...a.features, ...b.features] });
+export const joined = (a: Parts, b: Parts): Parts => ({ sketches: [...a.sketches, ...b.sketches], profiles: [...a.profiles, ...b.profiles], features: [...a.features, ...b.features] });
 
 const SIDES = [["left", -1], ["right", 1]] as const;
 const rail = { at: { x: 0, y: 800, z: 0 }, along: "z" } as const;
@@ -74,7 +74,7 @@ const WHEELS = [
 const WHOLE_TURNS_MM = 2 * Math.PI * 10 * 31 * 23;
 
 /** A hand over the far side of the wheel, left or right of its middle, closed round its rim. */
-const wheelGrip = (side: -1 | 1): DrivenGrip => ({ kind: "bar", body: "steering", at: [side * WHEEL.grip, WHEEL.y + WHEEL.grip, 1180], out: [0, -0.45, 0.89], along: [0.71, side * -0.71, 0], thicknessMm: 28 });
+export const wheelGrip = (side: -1 | 1, { y, z: [low, high], grip }: SteeringWheel = WHEEL): DrivenGrip => ({ kind: "bar", body: "steering", at: [side * grip, y + grip, (low + high) / 2], out: [0, -0.45, 0.89], along: [0.71, side * -0.71, 0], thicknessMm: 28 });
 
 /** Its front is toward +y. The mast tilts, the inner rails rise half as far as the carriage, and the forks go with the carriage. */
 function forklift(): PartTypeDefinition {
@@ -140,6 +140,7 @@ function forklift(): PartTypeDefinition {
       kind: "drive", name: "Forklift", seat: { x: 0, y: -400, z: 930 }, topSpeedMmPerSec: 6000, accelerationMmPerSec2: 3000, turnDegPerSec: 95, rolled: "rolled", steered: "steer",
       controls: [{ name: "Forks", param: "lift", perSecond: 700 }, { name: "Mast", param: "tilt", perSecond: 8 }],
       grips: { left: wheelGrip(-1), right: wheelGrip(1) },
+      forks: { body: "forks", capacityKg: 2000 },
     }],
   });
 }
@@ -158,7 +159,11 @@ function load(): PartTypeDefinition {
   return part("Loaded pallet", [
     ...[-450, 0, 450].map((x, i): Piece => ({ id: `runner_${i + 1}`, plan: [x - 50, -500, x + 50, 500], z: [0, 110] })),
     { id: "goods", plan: [-600, -500, 600, 500], z: [110, 1010] },
-  ]);
+  ], {
+    // One body, which is what Moves reads exactly.
+    moves: { bodies: [{ id: "pallet", name: "Pallet", features: ["runner_1_solid", "runner_2_solid", "runner_3_solid", "goods_solid"] }], joints: [] },
+    behaviors: [{ kind: "load", massKg: 600 }],
+  });
 }
 
 const DECK = 2900;
@@ -181,7 +186,7 @@ function mezzanine(): PartTypeDefinition {
 }
 
 /** Rungs every 300 mm. A walker climbs any run of rungs, so it needs nothing that says so. */
-function ladder(): PartTypeDefinition {
+export function ladder(): PartTypeDefinition {
   return part("Fixed ladder", [
     ...SIDES.map(([side, s]): Piece => ({ id: `rail_${side}`, plan: [-30, s * 230 - 10, 30, s * 230 + 10], z: [0, DECK + 1070], material: STEEL })),
     ...Array.from({ length: Math.floor(DECK / 300) }, (_, i): Piece => ({ id: `rung_${i + 1}`, plan: [-13, -220, 13, 220], z: [300 * (i + 1) - 25, 300 * (i + 1)], material: STEEL })),
@@ -241,7 +246,7 @@ export function showcaseDrivablePartsSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g444-drivable-parts", ownerId: sheetId, at: { x: 22, y: 20 }, width: 330, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC WAREHOUSE", bold: true }] },
-        { runs: [{ text: "Open the 3D view, start a walk, face TRUCK-1 and press E. W A S D drives it, Space brakes, R and F raise and lower the forks, T and G tilt the mast, and E gets off beside it. Its wheels turn as it goes, and the rear ones steer. Your hands turn its wheel, and hold whatever you climb. It stops at the racks, the loads and the edge of the floor. One person drives it at a time, and others in the walk see it move with them in the seat. Driving never edits the model. Leaving the walk puts it back. Walk into LADDER-1, WALL-1 or POLE-1 to climb, and off the open edge above the ladder to climb down. Script your own with PartBuilder.drive and interaction." }] },
+        { runs: [{ text: "Open the 3D view, start a walk, face TRUCK-1 and press E. W A S D drives it, Space brakes, R and F raise and lower the forks, which lift LOAD-1 and LOAD-2, T and G tilt the mast, and E gets off beside it. Its wheels turn as it goes, and the rear ones steer. Your hands turn its wheel, and hold whatever you climb. It stops at the racks, the loads and the edge of the floor. One person drives it at a time, and others in the walk see it move with them in the seat. Driving never edits the model. Leaving the walk puts it back. Walk into LADDER-1, WALL-1 or POLE-1 to climb, and off the open edge above the ladder to climb down. Script your own with PartBuilder.drive and interaction." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g444-walk", sheetId, viewId: walkId, center: { x: 98, y: 145 }, scale: 192 },

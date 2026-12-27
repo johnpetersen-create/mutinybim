@@ -40,6 +40,7 @@ import {
   type RenderBackendProgress,
 } from "./render-backend";
 import type { SceneLightingPreset, ScenePresetConfig } from "./scene-lighting";
+import { SolidBatch } from "./solid-batch";
 
 /**
  * Physically based atmospheric sky, PMREM reflection environment caching,
@@ -1173,15 +1174,22 @@ export async function exportThreeSceneToGlb(
   const binary = options?.binary ?? true;
   const hiddenRestore: Array<{ readonly obj: THREE.Object3D; readonly prevVisible: boolean }> = [];
 
+  const batches: SolidBatch[] = [];
+  root.traverseVisible((obj) => {
+    if (obj instanceof SolidBatch) batches.push(obj);
+  });
   root.traverse((obj) => {
     if (obj === root) return;
-    if (obj.visible && shouldExcludeFromGlbExport(obj)) {
+    if (obj.visible && (obj instanceof SolidBatch || shouldExcludeFromGlbExport(obj))) {
       hiddenRestore.push({ obj, prevVisible: obj.visible });
       obj.visible = false;
     }
   });
 
+  // The exporter knows no batches, so what each holds stands in for it.
+  const parts = batches.map((batch) => ({ parent: batch.parent, meshes: batch.apart() }));
   try {
+    for (const { parent, meshes } of parts) if (meshes.length) parent?.add(...meshes);
     const exporter = new GLTFExporter();
     const result = await exporter.parseAsync(root, {
       binary,
@@ -1196,6 +1204,7 @@ export async function exportThreeSceneToGlb(
     }
     return Uint8Array.from(Buffer.from(json, "utf8"));
   } finally {
+    for (const { parent, meshes } of parts) parent?.remove(...meshes);
     for (const entry of hiddenRestore) {
       entry.obj.visible = entry.prevVisible;
     }

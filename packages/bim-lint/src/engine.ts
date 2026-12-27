@@ -3,7 +3,7 @@ import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surface } from "./index-state";
-import { findingId, ruleNotChecked, rulesFor, type RuleContext, type RuleDef, type RuleNotChecked } from "./rules/registry";
+import { clashComparisonKey, findingId, ruleNotChecked, rulesFor, type RuleContext, type RuleDef, type RuleNotChecked } from "./rules/registry";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
 import { elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
@@ -243,7 +243,7 @@ export class LintEngine {
     });
     const levelChange = ids.some(id => before.elements[id]?.kind === "level" || after.elements[id]?.kind === "level");
     if (!this.state) return ids;
-    if (!types.length && !levelChange) return this.state.withHostedOpenings(ids, before.elements, after.elements);
+    if (!types.length && !levelChange) return this.state.withBodyDependents(ids, before.elements, after.elements);
     const out = new Set(ids);
     if (levelChange) {
       for (const el of this.state.levelDependents(before.elements, after.elements, ids)) out.add(el.id);
@@ -251,7 +251,7 @@ export class LintEngine {
     for (const typeId of types) {
       for (const instId of this.state.instancesOfType(typeId)) out.add(instId);
     }
-    return this.state.withHostedOpenings([...out], before.elements, after.elements);
+    return this.state.withBodyDependents([...out], before.elements, after.elements);
   }
 
   /**
@@ -375,6 +375,20 @@ export class LintEngine {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
 
+    if (scope.all) {
+      for (const r of rules) r.runOnModel?.(ctx);
+      tick();
+    }
+    // An unread body has no box, so it can't be shown to be outside an edit's scope: every run reports it.
+    if (state.unread.size) {
+      const readers = rules.filter((r) => r.onUnreadBody);
+      for (const [id, err] of state.unread) {
+        const el = model.elements[id];
+        if (el) for (const r of readers) r.onUnreadBody?.(ctx, el, err);
+        tick();
+        yield;
+      }
+    }
     const elementRules = rules.filter((r) => r.scope === "element");
     const systemRules = rules.filter((r) => r.scope === "system");
     const pairsFrom = ctx.pairsFrom;
@@ -525,7 +539,12 @@ export class LintEngine {
       const sources = ruleSettingSources(model, given.config);
       out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config)) }));
     }
-    out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    out.sort((a, b) => {
+      const order = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      if (order) return order;
+      const left = clashComparisonKey(a), right = clashComparisonKey(b);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
     return out;
   }
 
@@ -711,6 +730,8 @@ export class LintEngine {
           const ev = evaluateDiagram(model.elements, el, unitSystemOf(model));
           if (ev?.reads.some((r) => changed.has(r))) targets.add(el.id);
         } catch (err) {
+          // not skipped: what it reads isn't known, so its own rules check it again and say what failed
+          targets.add(el.id);
           console.error("[bim-lint] a diagram could not be evaluated for scope", { viewId: el.id, err });
         }
       }
@@ -832,8 +853,9 @@ export class LintEngine {
         const { subject: said, ...rest } = f;
         const subject = said?.trim();
         const id = findingId(f.rule, elementIds, linked ?? [], subject);
-        if (found.has(id)) return;
-        found.set(id, { ...rest, id, elementIds, ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
+        const key = linked?.length ? clashComparisonKey({ id, linked, ruleVersion: f.ruleVersion }) : id;
+        if (found.has(key)) return;
+        found.set(key, { ...rest, id, elementIds, ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
       },
     };
   }

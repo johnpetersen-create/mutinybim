@@ -137,6 +137,15 @@ export class PlayCopies {
     return (await this.made()).leftOut;
   }
 
+  /** Whether the building guests have now is drawn from this mesh file. Never once the link is closed. */
+  async names(digest: string): Promise<boolean> {
+    try { return (await this.made()).meshFiles.has(digest); }
+    catch (err) {
+      if (err instanceof GuestsClosed) return false;
+      throw err;
+    }
+  }
+
   /** Nobody may come in. What was under way ends unfinished, and whoever waits for it gets `GuestsClosed`. */
   close(): void {
     this.opened = false;

@@ -6,8 +6,11 @@
  * when asked, and these two never asked.
  */
 import * as THREE from "three";
+import { asElementId } from "@permitzip/bim-kernel";
 import type { FlythroughHost } from "../src/camera-path";
+import type { Solid } from "../src/native-geometry";
 import { DEFAULT_REALISTIC_RENDER_STYLE } from "../src/render-style-point";
+import { SolidBatch } from "../src/solid-batch";
 import { ModelViewer3D } from "../src/viewer";
 
 type Films = { withFlythroughHost(record: (host: FlythroughHost) => Promise<void>): Promise<void> };
@@ -48,14 +51,18 @@ it("draws the sun's shadows again for a frame of a video, once the camera has le
 });
 
 it("has solids drawn many at a time cast and take shadows in a realistic picture or a walk, and not in a plain 3D view", () => {
-  const box = () => new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2);
-  const paving = box(), glass = box();
+  const drawn = (group: Solid["group"], shape: Solid["shape"] = "box") => {
+    const solid: Solid = { shape, group, elementId: asElementId(group), version: 1, center: [0, 0, 0], size: [1, 1, 1], yaw: 0, pitch: 0 };
+    return new SolidBatch([{ solid, shape: new THREE.BoxGeometry(), matrix: new THREE.Matrix4() }], new THREE.MeshStandardMaterial(), new THREE.LineBasicMaterial());
+  };
+  const paving = drawn("slab"), glass = drawn("glazing"), shaped = drawn("equipment", "mesh");
+  shaped.castShadow = shaped.receiveShadow = true;
   const shadowMap = { needsUpdate: false };
   const viewer = Object.assign(Object.create(ModelViewer3D.prototype) as { aimLights(cam: THREE.Camera, realistic: boolean): void; gameWalkOn: boolean }, {
     mode: "3d",
     gameWalkOn: false,
-    instancesShaded: false,
-    nativeEntries: [{ object: paving, solids: [{ group: "slab" }] }, { object: glass, solids: [{ group: "glazing" }] }],
+    batchesShaded: false,
+    nativeEntries: [paving, glass, shaped].map((object) => ({ object, solids: object.solids })),
     controls: { getTarget: (out: THREE.Vector3) => out },
     lightFocusScratch: new THREE.Vector3(),
     renderer: { shadowMap },
@@ -65,6 +72,11 @@ it("has solids drawn many at a time cast and take shadows in a realistic picture
   const seen = (realistic: boolean) => {
     shadowMap.needsUpdate = false;
     viewer.aimLights(camera, realistic);
+    // Shaped pieces always did.
+    expect([shaped.castShadow, shaped.receiveShadow]).toEqual([true, true]);
+    // Nothing changes in a plain 3D view, so there the thin ones stay in too.
+    const shaded = realistic || viewer.gameWalkOn;
+    expect([paving.leaveOutThin, shaped.leaveOutThin]).toEqual([shaded, shaded]);
     return [paving.castShadow, paving.receiveShadow, glass.castShadow, glass.receiveShadow, shadowMap.needsUpdate];
   };
   expect(seen(false)).toEqual([false, false, false, false, false]);

@@ -61,7 +61,7 @@ function rig(readNow = true) {
   const scene = new THREE.Scene();
   Object.assign(viewer, {
     scene, perspective, renderer: { domElement: document.createElement("canvas") }, gameWalkOn: true, walkEyesSet: true, gameWalk, gameRun: null,
-    avatars: new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], material: () => new THREE.MeshBasicMaterial() }),
+    avatars: new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], skins: () => [], material: () => new THREE.MeshBasicMaterial() }),
     walkPlayHost, walkPlay: new WalkPlay(walkPlayHost), usables, useListeners, walkEffects: new WalkEffects({ changed: () => {}, linked: () => {}, near: () => [], nameOf: (id) => id }), lastAuthored: { view: model },
     solidsById: new Map([["d", elementSolids(el, DEFAULT_ELEVATIONS, model)]]), nativeEntriesByElement: new Map([["d", [{ object: { visible: true } }]]]), instanceSlotsByElement: new Map(),
     takeOverDrawing: () => ({ door: { step() {} }, restore: restored }),

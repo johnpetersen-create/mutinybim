@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { unitSystemOf } from '@permitzip/bim-kernel'
 import { Progress } from '../../ui/progress'
+import { useModelLamps } from '../lighting/use-model-lamps'
 import type { MeetInput } from '../meet/use-meet'
 import { GuestSession, type GuestLine, type GuestState } from './guest-session'
 import { clockTime, useEndsSoon } from './link-end'
@@ -48,6 +49,7 @@ function Inside({ session, relay, voiceWorker }: Pick<Props, 'relay' | 'voiceWor
     ...(voiceWorker ? { voiceWorker } : {}),
     joinOnly: true, joinOnOpen: true, onJoined: nothing,
   })
+  useModelLamps(viewer, model)
   // On their feet even when no meeting is on.
   useEffect(() => { if (ready) viewer?.enterWalk() }, [ready, viewer])
   return (

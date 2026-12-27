@@ -1,6 +1,6 @@
 import { ArrowDownToLine, ArrowUpFromLine, Check, ChartSpline, CircleDot, CirclePlus, Droplet, Droplets, Flame, Gauge, Layers, Library, Link2, ListTree, MapPin, Network, PackagePlus, Palette, RefreshCw, Route, Square, Wand2, Wind } from 'lucide-react'
 import { type PipeSizingMode } from '@permitzip/bim-kernel'
-import { BUILDING_TYPE_LABEL, CLEANOUT_PROPOSAL_WORDS, DEMAND_CURVE_LABEL, FIXTURE_CONNECT_TARGETS, FIXTURE_CONNECT_WORDS, type FixtureConnectTarget, OUTFALL_CONNECTION_WORDS, PLUMBING_DEMAND_CURVES, type PlumbingBuildingType, type PlumbingDemandCurve } from '@permitzip/bim-pack-plumbing'
+import { STACK_SYSTEM_KINDS, BUILDING_TYPE_LABEL, CLEANOUT_PROPOSAL_WORDS, DEMAND_CURVE_LABEL, FIXTURE_CONNECT_TARGETS, FIXTURE_CONNECT_WORDS, type FixtureConnectTarget, OUTFALL_CONNECTION_WORDS, PLUMBING_DEMAND_CURVES, type PlumbingBuildingType, type PlumbingDemandCurve } from '@permitzip/bim-pack-plumbing'
 import { tradeTab } from '../ribbon/trade-tab'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from '../ribbon/types'
 
@@ -151,7 +151,7 @@ export function plumbingTab(p: PlumbingRibbon, select: RibbonGroup): RibbonTab {
         cmd('systems', 'Systems', Palette, 'Name each pipe system, its colour and line pattern (vents dashed in print), and whether it sizes itself', p.systems, ['system', 'rename', 'colour', 'color', 'line style', 'dashed', 'line weight', 'graphics', 'visibility']),
         ...(p.outfallConnection ? [cmd('outfall-connection', OUTFALL_CONNECTION_WORDS.label, CircleDot, OUTFALL_CONNECTION_WORDS.description, p.outfallConnection, [...OUTFALL_CONNECTION_WORDS.keywords])] : []),
         ...(p.proposeCleanouts ? [cmd('propose-cleanouts', CLEANOUT_PROPOSAL_WORDS.label, CirclePlus, CLEANOUT_PROPOSAL_WORDS.description, p.proposeCleanouts, [...CLEANOUT_PROPOSAL_WORDS.keywords])] : []),
-        ...(p.stacks ? [cmd('stacks', 'Stacks', Layers, 'Every sanitary, vent and storm stack: number them, see each floor’s size, DFU and offsets, and the tag they print (4"//S/K/L//19)', p.stacks, ['stack', 'stacks', 'riser', 'stack number', 'stack tag', 'offset', 'base of stack', '3 diameter', 'waste stack', 'vent stack'])] : []),
+        ...(p.stacks ? [cmd('stacks', 'Stacks', Layers, 'Number sanitary, vent, storm and condensate stacks. Review sizes, offsets and printed tags.', p.stacks, ['stack', 'stacks', 'riser', 'stack number', 'stack tag', 'offset', 'base of stack', '3 diameter', 'waste stack', 'CD stack', ...STACK_SYSTEM_KINDS.flatMap((kind) => [kind + ' stack', kind + ' stacks'])])] : []),
       ],
     },
     analyze: sizingGroup(p.sizing),

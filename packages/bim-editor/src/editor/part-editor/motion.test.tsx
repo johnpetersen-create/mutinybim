@@ -45,6 +45,22 @@ test('slide applies in millimeters and parent selector excludes descendants and 
   expect(motionIssue(addGroup(first.next, 'Repeated', ['first_leaf'], 'fixed').next)).toMatch(/one body/)
 })
 
+test('rename an empty carrier without claiming its child’s solids or changing its joints', () => {
+  const carrier = addGroup(panels(), 'Carrier', [], 'revolute')
+  const leaf = addGroup(carrier.next, 'Leaf', ['first_leaf'], 'fixed')
+  const model = mechanism(leaf.next)!
+  model.joints[1]!.parent = carrier.id
+  expect(motionIssue(leaf.next)).toBeUndefined()
+  const change = jest.fn()
+  render(<MotionTools def={leaf.next} change={change} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit group' }))
+  fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Pivot' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Update group' }))
+  expect(change).toHaveBeenCalledWith({
+    ...leaf.next, model: { ...model, bodies: [{ ...model.bodies[0], name: 'Pivot' }, model.bodies[1]] },
+  })
+})
+
 test('closed-loop controls preserve solved joints and report travel through the free driver', () => {
   const def = exampleFoldingLeaves()
   expect(setJointKind(def,'second','prismatic')).toBe(def)

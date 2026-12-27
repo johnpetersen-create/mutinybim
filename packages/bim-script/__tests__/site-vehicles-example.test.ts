@@ -8,15 +8,16 @@
  */
 import { join } from "node:path";
 import { showcaseVehicleType } from "@permitzip/bim-first-party/seed";
-import { asElementId, driveControls, driveFollowers, driveOf, driveSeat, elementsOfKind, partDrawnMeshes, partPoser, partTypeDefinitionSchema, partTypeIssues, playInteractions, type ModelState, type ParamValue, type PartTypeDefinition, type ResolvedBody } from "@permitzip/bim-kernel";
+import { asElementId, driveControls, driveFollowers, driveOf, driveSeat, elementsOfKind, GROUND_BODY, partDrawnMeshes, partPoser, partTypeDefinitionSchema, partTypeIssues, playInteractions, type ModelState, type ParamValue, type PartTypeDefinition, type ResolvedBody } from "@permitzip/bim-kernel";
+import { openDrive } from "@permitzip/bim-moves";
 import forklift from "../examples/drivable-forklift";
 import example from "../examples/site-vehicles";
 import { commandsOf, madeBy, modelMadeBy, modelOf, must, plain, record, writeRecording } from "./support/record-part";
 
 const RECORDING = join(__dirname, "../../bim-first-party/src/seed/showcase-site-vehicles.recorded.ts");
-const NAMES = ["lift", "mezzanine", "button", "dock", "truck"] as const;
+const NAMES = ["lift", "mezzanine", "button", "dock", "truck", "jack", "pallet"] as const;
 type Name = (typeof NAMES)[number];
-const MOVING = ["lift", "button", "dock", "truck"] as const;
+const MOVING = ["lift", "button", "dock", "truck", "jack"] as const;
 
 const made = new Map<Name, PartTypeDefinition>();
 const madeOf = (name: Name) => must(made.get(name), name);
@@ -49,6 +50,7 @@ function posesOf(definition: PartTypeDefinition): Record<string, ParamValue>[] {
   return [
     ...params.flatMap((param) => steps(...range(param), 24).map((value) => ({ [param]: value }))),
     ...[right, 0, left].flatMap((steer) => [all(([min]) => min), all(([, max]) => max)].map((at) => ({ ...at, steer }))),
+    ...driveControls(drive).flatMap(({ param, stroke }) => (stroke ? steps(...range(stroke.param), 12).map((value) => ({ [stroke.param]: value, [param]: range(param)[1] / 2 })) : [])),
     ...steps(0, turn, 8).map((rolled) => ({ rolled, steer: left / 2 })),
   ];
 }
@@ -97,15 +99,18 @@ it.each(MOVING)("the %s holds together and stays on the floor through all its tr
       return pair.includes(child) ? pair.filter((id) => id !== child) : [];
     })],
   }));
+  // A jack has nothing that stands still, so what rests on its floor is held by the rest of it.
+  const drawn = [...new Set(partDrawnMeshes(definition).map(({ bodyId }) => bodyId))];
+  const heldBy = ({ child, by }: (typeof carriers)[number]) => (by.some((id) => drawn.includes(id)) ? by.filter((id) => drawn.includes(id)) : drawn.filter((id) => id !== child));
   const poses = posesOf(definition);
   expect(poses.length).toBeGreaterThan(35);
   for (const values of poses) {
     const posed = must(pose(values), `pose at ${JSON.stringify(values)}`);
     const boxes = boxesOf(definition, posed);
-    expect(boxes.size).toBe(bodies.length + 1);
+    expect(boxes.size).toBe(bodies.length + (drawn.includes(GROUND_BODY) ? 1 : 0));
     const lowest = Math.min(...[...boxes.values()].map(({ lo }) => lo[2] ?? 0));
     expect([values, lowest > -1 && lowest < 1 ? "on the floor" : lowest]).toEqual([values, "on the floor"]);
-    const apart = carriers.filter(({ child, by }) => !by.some((id) => touch(must(boxes.get(id), id), must(boxes.get(child), child)))).map(({ child }) => child);
+    const apart = carriers.filter((carried) => !heldBy(carried).some((id) => touch(must(boxes.get(id), id), must(boxes.get(carried.child), carried.child)))).map(({ child }) => child);
     expect([values, apart]).toEqual([values, []]);
   }
 }, 60_000);
@@ -156,8 +161,50 @@ it("carries the driver up with the platform, standing on its deck", () => {
   }
 });
 
+it("slides the jack's forks into the pallet when they are down, and stands them higher than its deck when they are pumped up", () => {
+  const jack = madeOf("jack");
+  const drive = must(driveOf(jack), "drive");
+  const pose = must(partPoser(jack), "poser");
+  const forks = (raise: number) => must(boxesOf(jack, must(pose({ raise }), "pose")).get("forks"), "forks");
+  const { lo: [, , bottom = 0], hi: [, , top = 0] } = forks(0);
+  // Each face the pallet has at the height of the lowered forks is a stringer's: beside a fork, never in its way.
+  const inTheWay = partDrawnMeshes(madeOf("pallet")).flatMap(({ mesh: { positions, indices } }) => Array.from({ length: indices.length / 3 }, (_, i) => {
+    const corners = [0, 1, 2].map((k) => 3 * (indices[3 * i + k] ?? 0));
+    const [ys, zs] = [1, 2].map((axis) => corners.map((c) => positions[c + axis] ?? 0));
+    return { from: Math.min(...ys ?? []), to: Math.max(...ys ?? []), low: Math.min(...zs ?? []), high: Math.max(...zs ?? []) };
+  })).filter(({ low, high }) => high > bottom && low < top);
+  expect(inTheWay.length).toBeGreaterThan(10);
+  for (const { from, to } of inTheWay) for (const [near, far] of [[180, 342], [-342, -180]] as const) expect(to < near || from > far).toBe(true);
+  expect(forks(120).hi[2]).toBeGreaterThan(124);
+  // Whoever walks with it is on the floor behind the handle, with both hands on it all through a stroke.
+  expect(drive).toMatchObject({ onFoot: true, seat: { z: 0 } });
+  for (const pump of [0, 90, 180, 270]) for (const grip of [must(drive.grips?.left, "left"), must(drive.grips?.right, "right")]) {
+    const [x, y, z] = grip.at;
+    const hand = driveSeat({ ...drive, seat: { x, y, z }, seatBody: must(grip.body, "body") }, must(pose({ pump }), "pose"));
+    expect(Math.hypot(drive.seat.x - hand.x, 1400 - hand.z)).toBeLessThan(650);
+    expect(drive.seat.x - hand.x).toBeGreaterThan(200);
+  }
+});
+
+it.each(["as the example makes them", "as the Showcase has them"])("lifts the pallet with the jack %s, by the check a walk asks, once its forks are two thirds of the way under", async (which) => {
+  const made = await modelMadeBy(example);
+  const swapped = (["jack", "pallet"] as const).map((name) => [`example.site-${name}`, { ...must(made.elements[asElementId(`example.site-${name}`)], name), definition: showcaseVehicleType(name) }] as const);
+  const model = which.includes("Showcase") ? { ...made, elements: { ...made.elements, ...Object.fromEntries(swapped) } as ModelState["elements"] } : made;
+  const byMark = (mark: string) => must(elementsOfKind(model.elements, "part").find((part) => part.mark === mark), mark).id;
+  const [jack, load] = [byMark("JACK-1"), byMark("LOAD-1")];
+  const forks = must(must(openDrive(model, jack), "drive").forks, "forks");
+  expect(forks.reads(load)).toBe(true);
+  const under = (ahead: number) => forks.under({ pose: { xMm: ahead, yMm: 0, headingDeg: 0 }, upMm: 0, nearIds: [load], loads: new Map(), valuesAt: (share) => ({ raise: 120 * share }) });
+  // The pallet's near face is at x = 3,010 and the jack's middle at 3,600, with its tips 176 past that. So 1,220 of pallet is two thirds covered 1,228 on.
+  expect(under(1220)).toMatchObject({ refused: "short" });
+  const met = must(under(1640), "a load");
+  expect(met).toMatchObject({ loadId: load, refused: null, place: { on: jack } });
+  // From 84 high to the straps under the deck, at 104.
+  expect(met.share * 120).toBeCloseTo(20, 2);
+}, 60_000);
+
 it("turns and steers its own wheels as it goes", () => {
-  for (const name of ["lift", "truck"] as const) {
+  for (const name of ["lift", "truck", "jack"] as const) {
     const definition = madeOf(name);
     const followers = driveFollowers(definition, must(driveOf(definition), "drive"));
     expect([name, followers?.rolled?.param, followers?.steered?.param]).toEqual([name, "rolled", "steer"]);
@@ -171,7 +218,7 @@ it("turns and steers its own wheels as it goes", () => {
   }
 });
 
-it.each(["lift", "dock", "truck"] as const)("the %s drops its bolts and treads below fine detail, and has an outline for a plan", (name) => {
+it.each(["lift", "dock", "truck", "jack"] as const)("the %s drops its bolts and treads below fine detail, and has an outline for a plan", (name) => {
   const definition = madeOf(name);
   const triangles = (detail: "medium" | "fine") => partDrawnMeshes(definition, {}, detail).reduce((sum, { mesh }) => sum + mesh.triangleCount, 0);
   expect(triangles("medium")).toBeGreaterThan(0);

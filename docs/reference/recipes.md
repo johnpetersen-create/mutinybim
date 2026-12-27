@@ -140,7 +140,7 @@ Task: pipe routing
 
 Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.
 
-1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; a vent stays level unless given one); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
+1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 
@@ -314,6 +314,16 @@ Tags on elements in a plan view.
 2. Structural framing: documents.autoTag with categories ["beam", "column", "slab"] (or "wall", "footing") prints each member's piece mark (values.mark), beams at midspan; dedupeBy: "mark" gives one tag per piece, so a double tee's flange and stems get one tag. See the precast-framing-tags example.
 
 Uses: `documents.planView`, `documents.autoTag`, `documents.tag`
+
+## Dimension a grid and its envelope, safe to rerun
+
+Task: dimensions
+
+One named set of dimensions: a chain across the grid lines and one along each wall, all tied to the elements they measure. Run it again and it leaves equivalent saved dimensions alone, adding only what now needs a dimension. Declare drawing_item in reads.kinds to check the saved view.
+
+1. Find the plan by name (make it only when absent); documents.autoDimension with mode chain for the grid lines and mode each for the walls, both with skipExisting: true; report what it added and what was already there, so a rerun that adds nothing still says so.
+
+Uses: `building.grid`, `documents.planView`, `documents.autoDimension`
 
 ## Dimensions
 
@@ -771,9 +781,9 @@ Author feature lines, build Constrained Delaunay TIN grading surfaces, compute s
 2. Import existing terrain with `civil.importLandXml`, author proposed pads/curbs/swales/ADA routes with `civil.featureLine`, and triangulate breaklines into a proposed TIN with `civil.buildGradingSurface`.
 3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
 4. Tie project zero to the vertical datum (`building.setSiteCrs` `projectBaseElevation`) and turn a civil plan into the grading plan with `civil.setSitePlanGraphics` (`mode: "grading", elevations: "datum"`). Supply `finishedFloorSlabId` for a verified finished floor.
-5. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
+5. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.designStorm`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.designStorm`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -835,7 +845,7 @@ Use a model input such as measured room area in a project-specific rule, then re
 
 1. Use `bim_script_reference({ command: "add_local_rule" })` for the whole rule shape. The script's `reads` loads model records. The rule's `reads` names input keys such as `space.area`, `space.occupants` and `space.use`. Formulas write these as `{space.area}`; a `delivered` field takes the bare key.
 2. Input keys a rule can name: `space.area`, `space.occupants`, `space.use`, `space.ceiling_height`, `space.name`, `space.number`, a boundary quantity such as `space.qto.boundary.window_area` or `space.qto.boundary.door_count`, or `space.<parameter>`; `ceiling.height_at`, `ceiling.form`, `ceiling.slope`; `zone.name`, `zone.purpose`, `zone.<parameter>`; `class.<classId>` (how many of that class are in the room, in ea); `determination.<key>` and `model.<key>` (a recorded decision's value); `stage.current`. Any other key reads that parameter on the anchored element. In `delivered` only, `class.<classId>:<parameter>` totals the parameter over the room's instances. A key the model can't answer gives no value, and the requirement stays open.
-3. Use `appliesAt.anchors` to name the exact room. Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
+3. Use `appliesAt.anchors` to name the exact room, or the exact elements with their class in `applies.classes`. A rule with classes and no anchors checks every element of those classes, in a room or not. `ctx.decisions.why({ kind: "rule", id: ruleId })` lists each check the rule makes, met or not (see element-checks-listed). Put your own project basis in `citation` and type every quantity in `parameters` or `produces` with its unit.
 4. Find the derived requirement's id in `ctx.decisions.why(roomId).requirements.items`. After a named person confirms the check, use `set_requirement_state` with that id, `status: "verified"` and `by`. An override also needs the replacement value and the person's reason.
 
 Uses: `building.space`, `ctx.edit`, `ctx.decisions.why`, `ctx.note`

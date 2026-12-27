@@ -538,9 +538,27 @@ function buildProgram(wasm: ManifoldToplevel, scope: Scope, program: SolidProgra
 const DEFAULT_CELL_MM = 450;
 const DEFAULT_MAX_CELLS_PER_AXIS = 5;
 
-function hullPiece(solid: Manifold): { positions: Float32Array; indices: Uint32Array } {
-  const m = toMesh(solid);
-  return { positions: m.positions, indices: m.indices };
+/** Choose corners as if the piece filled a unit box, but keep their original coordinates. */
+function farthestPoints({ positions, bounds }: TriangleMesh, count: number): Float32Array {
+  // Divide each direction by the axis spans once. Otherwise a wide rim wins even
+  // near the pole and the clash shape can lose most of a shallow dome.
+  const span = (axis: 0 | 1 | 2) => bounds.max[axis] - bounds.min[axis] || 1;
+  const [width, depth, height] = [span(0), span(1), span(2)];
+  const directions: Vec3Tuple[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  for (let i = 0; i < count; i++) {
+    const z = 1 - (2 * i + 1) / count;
+    const [across, turn] = [Math.sqrt(1 - z * z), i * Math.PI * (3 - Math.sqrt(5))];
+    directions.push([across * Math.cos(turn) / width, across * Math.sin(turn) / depth, z / height]);
+  }
+  const kept = new Set(directions.map(([x, y, z]) => {
+    let [best, most] = [0, -Infinity];
+    for (let i = 0; i + 2 < positions.length; i += 3) {
+      const along = (positions[i] ?? 0) * x + (positions[i + 1] ?? 0) * y + (positions[i + 2] ?? 0) * z;
+      if (along > most) [best, most] = [i, along];
+    }
+    return best;
+  }));
+  return Float32Array.from([...kept].flatMap((i) => Array.from(positions.subarray(i, i + 3))));
 }
 
 /** Slice a solid along one axis into `n` equal slabs between `lo` and `hi`. */
@@ -580,6 +598,13 @@ export function createManifoldEngine(wasm: ManifoldToplevel): SolidEngine {
       const maxCells = options.maxCellsPerAxis ?? DEFAULT_MAX_CELLS_PER_AXIS;
       if (program.steps.length === 0) return { pieces: [], cellMm };
       const scope = new Scope();
+      const { mostCorners = Infinity } = options;
+      const hullOf = (positions: Float32Array) => scope.keep(wasm.Manifold.hull(Array.from({ length: positions.length / 3 }, (_, i) => ({ x: positions[i * 3] ?? 0, y: positions[i * 3 + 1] ?? 0, z: positions[i * 3 + 2] ?? 0 }) as unknown as Vec3)));
+      const piece = (hull: Manifold) => {
+        const whole = toMesh(hull);
+        const { positions, indices } = whole.positions.length / 3 > mostCorners ? toMesh(hullOf(farthestPoints(whole, mostCorners))) : whole;
+        return { positions, indices };
+      };
       try {
         const { solid, open } = buildProgram(wasm, scope, program);
         const pieces: Array<{ positions: Float32Array; indices: Uint32Array }> = [];
@@ -593,12 +618,12 @@ export function createManifoldEngine(wasm: ManifoldToplevel): SolidEngine {
             for (const part of cell.decompose()) {
               scope.keep(part);
               if (part.isEmpty()) continue;
-              pieces.push(hullPiece(scope.keep(part.hull())));
+              pieces.push(piece(scope.keep(part.hull())));
             }
           }
         }
         // An open body has no inside to slice; its hull stands in for it.
-        for (const m of open) pieces.push(hullPiece(scope.keep(wasm.Manifold.hull(Array.from({ length: m.positions.length / 3 }, (_, i) => ({ x: m.positions[i * 3] ?? 0, y: m.positions[i * 3 + 1] ?? 0, z: m.positions[i * 3 + 2] ?? 0 }) as unknown as Vec3)))));
+        for (const m of open) pieces.push(piece(hullOf(m.positions)));
         return { pieces, cellMm };
       } finally {
         scope.dispose();

@@ -9,7 +9,7 @@
  * resolution from the Code Map and the kernel accepting the pack's design.
  */
 import { pipeDesignSchema } from "@permitzip/bim-kernel";
-import { builtinCalcRegistry, bundledGasTables, findGasTable, lowPressureCfh, ipcEdition, parseGasCapacityTable, proposeCodeTableFromCsv, VFGC_2021_GAS_TABLES, type CalcRun } from "@permitzip/bim-calc";
+import { GAS_IN_WC_PER_PSI, gasPressurePair, builtinCalcRegistry, bundledGasTables, findGasTable, lowPressureCfh, ipcEdition, parseGasCapacityTable, proposeCodeTableFromCsv, VFGC_2021_GAS_TABLES, type CalcRun } from "@permitzip/bim-calc";
 import { ASHRAE_CURVES, plumbingDesignFromPack, readCurve, resolveDemandCurve, resolveSizingMode } from "../src";
 
 const registry = builtinCalcRegistry();
@@ -21,6 +21,47 @@ function run(calc: string, inputs: unknown, extra: Record<string, unknown> = { s
 }
 const value = (r: CalcRun, key: string) => r.values.find((v) => v.key === key)?.value;
 const errors = (r: CalcRun) => r.issues.filter((i) => i.severity === "error");
+
+describe("fuel gas pressure inputs", () => {
+  const input = {
+    gas: "natural", material: "sch40", basis: "equation", inlet: { value: 2, unit: "psi" },
+    segments: [{ id: "sample", parent: null, length_ft: 80, load_mbh: 150 }],
+  };
+  const calculate = (drop: number, extra: Record<string, unknown> = {}) =>
+    registry.run({ calc: "plumbing.size_gas", state: "VA", inputs: { ...input, drop: { value: drop, unit: "psi" }, ...extra } });
+
+  it.each([16.7, 20, 40])("refuses a %i psi drop before the equation can square a non-positive pressure", drop => {
+    const result = calculate(drop);
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/drop: .*non-positive absolute outlet pressure/) });
+  });
+
+  it.each([[17.6, 32.3], [32.2, 46.9]])("refuses a decimal zero absolute outlet with %s psig and %s psi drop", (gauge, value) => {
+    const inlet = { value: gauge, unit: "psi" } as const;
+    for (const drop of [{ value, unit: "psi" }, { value: value * GAS_IN_WC_PER_PSI, unit: "in_wc" }] as const) {
+      expect(gasPressurePair(inlet, drop)).toMatchObject({ ok: false, input: "drop" });
+      expect(calculate(value, { inlet, drop })).toMatchObject({ ok: false, reason: expect.stringMatching(/drop: .*absolute outlet/) });
+    }
+    expect(gasPressurePair(inlet, { value: value - 0.000001, unit: "psi" })).toMatchObject({ ok: true });
+  });
+
+  it("checks mixed units before table lookup and rejects numerically indistinguishable pressures", () => {
+    const inlet = { value: 2 * GAS_IN_WC_PER_PSI, unit: "in_wc" };
+    for (const basis of ["table", "equation", "both"]) {
+      expect(calculate(20, { inlet, basis })).toMatchObject({ ok: false, reason: expect.stringMatching(/drop: .*absolute outlet/) });
+    }
+    expect(calculate(1e-20)).toMatchObject({ ok: false, reason: expect.stringMatching(/drop: .*too small/) });
+  });
+
+  it("keeps the 1 psi control finite with an equivalent drop in inches of water", () => {
+    const control = calculate(1);
+    const mixed = calculate(1, { drop: { value: GAS_IN_WC_PER_PSI, unit: "in_wc" } });
+    if (!control.ok || !mixed.ok) throw new Error("Expected both controls to calculate");
+    const size = value(control.run, "size:sample");
+    expect(size).toEqual(expect.stringMatching(/^[0-9]/));
+    expect(value(mixed.run, "size:sample")).toBe(size);
+    expect(errors(control.run)).toEqual([]);
+  });
+});
 
 describe("which plumbing / fuel gas edition", () => {
   it("a Virginia project resolves to the VPC 2021 (2021 IPC) with a cited step", () => {

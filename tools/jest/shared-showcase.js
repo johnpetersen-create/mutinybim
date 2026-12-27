@@ -71,7 +71,7 @@ if (folder && !buildsForReal(testPath)) {
       // The two things a build does besides returning the model.
       installFirstPartyAddOns();
       for (const [digest, file] of meshFiles) {
-        const refused = meshFileBodies.add(digest, Buffer.from(file, "base64"));
+        const refused = meshFileBodies.share(digest, Buffer.from(file, "base64"));
         if (refused) throw new Error(`The shared Showcase's mesh file ${digest} wasn't loaded: ${refused}`);
       }
       return copy;

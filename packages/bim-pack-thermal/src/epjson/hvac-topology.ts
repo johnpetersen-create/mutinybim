@@ -144,6 +144,8 @@ export interface HvacTopologyScope {
   readonly indoorRelativeHumidity?: number;
   /** Ceiling return plenums and the rooms under each. */
   readonly returnPlenums?: readonly ReturnPlenumInput[];
+  /** The units run in whole stages, by mark or id. Their own control holds the heating outdoor airflow, so nothing is said of it. */
+  readonly stagedUnits?: readonly string[];
 }
 
 export type AirLoopKind = "ahu" | "rtu" | "doas" | "vav_ahu";
@@ -163,8 +165,8 @@ export interface HvacTopologyAirLoopSummary {
   readonly kind: AirLoopKind;
   readonly servedZoneNames: readonly string[];
   readonly cascadeFromAirLoop?: string;
-  /** `Coil:Cooling:DX` holds a unit whose part type carries published capacity tables, one `CurveFit` speed per stage. */
-  readonly coolingCoilType?: "Coil:Cooling:Water" | "Coil:Cooling:DX" | "Coil:Cooling:DX:TwoSpeed" | "Coil:Cooling:DX:SingleSpeed";
+  /** `Coil:Cooling:DX` holds a unit whose part type carries published capacity tables, one `CurveFit` speed per stage. `Coil:UserDefined` holds one in a staged run (`staged-unit-export.ts`). */
+  readonly coolingCoilType?: "Coil:UserDefined" | "Coil:Cooling:Water" | "Coil:Cooling:DX" | "Coil:Cooling:DX:TwoSpeed" | "Coil:Cooling:DX:SingleSpeed";
   readonly heatingCoilType?: "Coil:Heating:Water" | "Coil:Heating:Electric" | "Coil:Heating:Fuel" | "Coil:Heating:DX:SingleSpeed";
   /** A heat pump's supplemental (strip) heater. */
   readonly supplementalHeatingCoilType?: "Coil:Heating:Electric";
@@ -1249,6 +1251,18 @@ export function compileHvacTopologyToEpJson(
     return undefined;
   };
 
+  const hasSupply = (rp: ResolvedPart): boolean =>
+    rp.def.connectors.some((c) => c.systemKind?.toLowerCase() === "supply_air");
+  // A shared link or duct can also reach the return path and outdoor intake.
+  // An outdoor-air diffuser can serve a room, but a hood feeding the duct cannot.
+  // Keep legacy terminals of unknown stream and mixed terminals with a supply.
+  const nonSupplyTerminal = (rp: ResolvedPart): boolean =>
+    rp.kind === "air_terminal" && !hasSupply(rp) && rp.def.connectors.some((c) => {
+      const stream = c.systemKind?.toLowerCase();
+      return stream === "return_air" || stream === "exhaust_air" || stream === "relief_air" ||
+        (stream === "outside_air" && (c.role === "source" || c.endType === "mechanical.atmosphere"));
+    });
+
   /** The supply diffusers each unit reaches, by space. */
   const diffusersOf = new Map<ElementId, Map<ElementId, Set<ElementId>>>();
   // Keep evidence of authored service even when its targets are missing or
@@ -1262,7 +1276,7 @@ export function compileHvacTopologyToEpJson(
     diffusersOf.set(rp.part.id, diffusers);
     // Supply diffusers only: a return grille's airflow is not supply.
     const noteTerminal = (childRp: ResolvedPart, sp: ElementId): void => {
-      if (childRp.kind !== "air_terminal" || !childRp.def.connectors.some((c) => String(c.systemKind ?? "").toLowerCase() === "supply_air")) return;
+      if (childRp.kind !== "air_terminal" || !hasSupply(childRp)) return;
       diffusers.set(sp, (diffusers.get(sp) ?? new Set<ElementId>()).add(childRp.part.id));
       const cfm = readNum(childRp.part.values.airflow) ?? readNum(paramValue(childRp.def, childRp.part.values, "airflow"));
       if (cfm !== undefined && cfm > 0) terminalCfm.set(sp, (terminalCfm.get(sp) ?? 0) + cfm);
@@ -1295,7 +1309,7 @@ export function compileHvacTopologyToEpJson(
           }
         } else if (el.kind === "part") {
           const childRp = resolvedParts.get(el.id);
-          if (childRp && !PLANT_EQUIP_KINDS.has(childRp.kind)) {
+          if (childRp && !PLANT_EQUIP_KINDS.has(childRp.kind) && !nonSupplyTerminal(childRp)) {
             const sp = directSpaceOfPart(childRp);
             if (sp) {
               result.add(sp);
@@ -1321,6 +1335,7 @@ export function compileHvacTopologyToEpJson(
       if (!childRp) continue;
       if (childRp.kind === "air_terminal" || childRp.kind === "vav_box") {
         linked = true;
+        if (nonSupplyTerminal(childRp)) continue;
         const sp = directSpaceOfPart(childRp);
         if (sp) {
           result.add(sp);
@@ -1426,6 +1441,7 @@ export function compileHvacTopologyToEpJson(
   };
 
   // Track per-zone equipment entries so multi-system (e.g. DOAS + VAV/FCU/PTHP) composes cleanly
+  const diffuserCfmByAdu = new Map<string, number>();
   const zoneEquipmentRecords = new Map<
     string,
     Array<{
@@ -1938,7 +1954,8 @@ export function compileHvacTopologyToEpJson(
       if (folded) recordUnmapped(folded, "doas", `it feeds ${rp.part.mark || rp.part.id}'s outdoor air, and that unit is not in the simulation`);
       return;
     }
-    warnings.push(...heatingOutdoorAirflowWarnings(operation.model.unitMark, productDataOf(rp).heatingOutdoorAirM3s, oaFlow));
+    const staged = scope.stagedUnits?.some((name) => name === rp.part.id || name === rp.part.mark) ?? false;
+    if (!staged) warnings.push(...heatingOutdoorAirflowWarnings(operation.model.unitMark, productDataOf(rp).heatingOutdoorAirM3s, oaFlow));
     const loopName = makeUnique(`${rp.kind === "rtu" ? "RTU" : "AHU"}_${rp.part.mark || rp.part.id}`, usedNames);
     airLoopNameByPartId.set(rp.part.id, loopName);
     const usName = `${loopName}_UnitarySystem`;
@@ -2271,7 +2288,7 @@ export function compileHvacTopologyToEpJson(
     putObj(objects, "BranchList", `${loopName}_BranchList`, { branches: [{ branch_name: `${loopName}_SupplyBranch` }] });
     putObj(objects, "AvailabilityManager:Scheduled", `${loopName}_AvailMgr`, { schedule_name: schedName });
     putObj(objects, "AvailabilityManagerAssignmentList", `${loopName}_AvailMgrList`, {
-      availability_managers: [{ availability_manager_object_type: "AvailabilityManager:Scheduled", availability_manager_name: `${loopName}_AvailMgr` }],
+      managers: [{ availability_manager_object_type: "AvailabilityManager:Scheduled", availability_manager_name: `${loopName}_AvailMgr` }],
     });
 
     // A constant-volume terminal in every zone, its airflow from the diffusers there, else a floor-area share of a stated system airflow, else autosized.
@@ -2323,6 +2340,7 @@ export function compileHvacTopologyToEpJson(
               };
       const termName = `${loopName}_${z.zoneName}_CVTerminal`;
       const aduName = `${loopName}_${z.zoneName}_ADU`;
+      if (diffuserCfm !== undefined) diffuserCfmByAdu.set(aduName, diffuserCfm);
       putObj(objects, "AirTerminal:SingleDuct:ConstantVolume:NoReheat", termName, {
         availability_schedule_name: schedName,
         air_inlet_node_name: termIn,
@@ -2554,7 +2572,7 @@ export function compileHvacTopologyToEpJson(
       schedule_name: schedName,
     });
     putObj(objects, "AvailabilityManagerAssignmentList", availListName, {
-      availability_managers: [
+      managers: [
         {
           availability_manager_object_type: "AvailabilityManager:Scheduled",
           availability_manager_name: availMgrName,
@@ -4229,6 +4247,41 @@ export function compileHvacTopologyToEpJson(
         }
       }
       continue;
+    }
+
+    // EnergyPlus 26.1 assigns the entire zone design load to each air terminal by
+    // default. Size parallel ducted units separately from their runtime sequence.
+    const terminals = assigned.filter((e) => e.epObjectType === "ZoneHVAC:AirDistributionUnit");
+    const primaryTerminals = terminals.filter((e) => !e.isDoas);
+    if (primaryTerminals.length > 1) {
+      const outdoor = terminals.filter((e) => e.isDoas);
+      const total = primaryTerminals.reduce((sum, e) => sum + (diffuserCfmByAdu.get(e.epObjectName) ?? 0), 0);
+      const complete = primaryTerminals.every((e) => diffuserCfmByAdu.has(e.epObjectName));
+      if (!complete || !Number.isFinite(total) || outdoor.length > 1 || assigned.length !== terminals.length) {
+        warnings.push(
+          `Zone "${z.zoneName}" has several air handlers with no reliable sizing split. Each may count the full zone load. Check the equipment connections and supply airflow at every diffuser before combining system sizes.`,
+        );
+      } else {
+        // As in the EnergyPlus House-2FurnaceAC and 5ZoneAirCooledWithDOASAirLoop
+        // examples, the split belongs to the ADU. A separate DOAS owns ventilation.
+        const shares: string[] = [];
+        for (const e of terminals) {
+          const fraction = (diffuserCfmByAdu.get(e.epObjectName) ?? 0) / total;
+          const name = `${e.epObjectName}_Sizing`;
+          putObj(objects, "DesignSpecification:AirTerminal:Sizing", name, {
+            fraction_of_design_cooling_load: fraction,
+            fraction_of_design_heating_load: fraction,
+            fraction_of_minimum_outdoor_air_flow: outdoor.length === 0 ? fraction : e.isDoas ? 1 : 0,
+          });
+          const adu = objects["ZoneHVAC:AirDistributionUnit"]?.[e.epObjectName];
+          if (!adu) throw new Error(`Missing air distribution unit "${e.epObjectName}" for zone "${z.zoneName}".`);
+          adu.design_specification_air_terminal_sizing_object_name = name;
+          if (!e.isDoas) shares.push(`${e.equipmentMark || e.airLoopName || e.epObjectName} ${roundN(100 * fraction, 1)}%`);
+        }
+        warnings.push(
+          `Zone "${z.zoneName}" shares its heating and cooling design loads by stated supply airflow (${shares.join(", ")}). This assumes equal supply temperature differences. Verify the split before selecting equipment. Operating sequences are unchanged.`,
+        );
+      }
     }
 
     // Order DOAS ventilation unit first (sequence 1), primary heating/cooling equipment second

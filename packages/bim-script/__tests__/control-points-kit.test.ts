@@ -8,11 +8,16 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asRevision, DEFAULT_SETTINGS, evaluateDiagram, executeCommand, withUpgradePolicy, type Command, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
-import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { serverProtocol } from "@permitzip/bim-sync";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+
+/** What a current model server reads, schematic hints included: the example scopes its schematic to its relay panel. */
+const SERVER_FEATURES = serverProtocol().features;
 import { controls, defineScript, documents, mechanical, runScript, sliceModel, type ControlPointsReport, type ScriptContext } from "../src";
 import example from "../examples/control-points";
 
 installFirstPartyAddOns();
+const freshShowcase = withShowcaseFixture();
 
 function commit(start: ModelState, commands: readonly Command[]): ModelState {
   return commands.reduce((model, command) => {
@@ -52,6 +57,28 @@ describe("controls kit", () => {
     expect(r.devicesWithoutPoints).toEqual([]);
     expect(byTag(r, "EF1-C")[0]).toMatchObject({ system: "EF-1", controller: "RP-1", interlock: "Any of RTU-1 SF1-R, RTU-2 SF2-R" });
   });
+
+  it("M-702 lists and reports only its own points beside the Showcase controls", async () => {
+    const start = freshShowcase("controls-on-showcase");
+    const prior = new Set((await report(start)).points.map((p) => p.id));
+    expect(prior.size).toBeGreaterThan(0);
+    const out = await runScript(example, { slice: sliceModel(start, example.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "control-points-example" });
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    expect(out.report?.find((r) => r.label === "Control points")?.value).toMatchObject({
+      points: 41, byController: { "RTU-1": 18, "RTU-2": 18, "RP-1": 5 }, problems: [], devicesWithoutPoints: [],
+    });
+    expect(out.report?.find((r) => r.label === "Printed")?.value).toMatchObject({ sheetFindings: [] });
+    const model = commit(start, out.batches.flatMap((b) => ("commands" in b ? (b.commands as readonly Command[]) : [b as unknown as Command])));
+    await run(model, (ctx) => {
+      const { points } = controls.points(ctx);
+      const added = points.filter((p) => !prior.has(p.id));
+      expect(points).toHaveLength(prior.size + 41);
+      expect(added).toHaveLength(41);
+      const view = ctx.model.ofKind("view").find((v) => v.name === "Rooftop unit control points")!;
+      const listed = documents.scheduleRows(ctx, view.id).rows.flatMap((row) => row.element ? [row.element] : []);
+      expect(listed.sort()).toEqual(added.map((p) => p.id).sort());
+    });
+  }, 60_000);
 
   it("a script that deletes a device says in its preview which points went or stayed, and never stops to ask", async () => {
     const sensor = byTag(await report(base), "OCC-T")[0]!.hostId;

@@ -30,9 +30,11 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   R_AIR_FILMS_SI,
+  compareScenarios,
   compileModelToEpJson,
   extractThermalEnvelopeAndAssumptions,
   iecc2021EnvelopeLimits,
+  resolveAnnualStarterWeather,
   resolveSiteClimate,
   validateEpJsonDocument,
 } from "../src";
@@ -322,6 +324,31 @@ describe("site climate is never silently 4A", () => {
   it("an authored zone wins and carries no warning", () => {
     const climate = resolveSiteClimate(makeRoom({ site: { climateZone: "2a" } }));
     expect(climate).toEqual({ climateZone: "2A", source: "authored" });
+  });
+
+  it.each([
+    { zone: "1A - Very Hot", code: "1A", city: "Miami" },
+    { zone: "Climate Zone 4A (mixed humid)", code: "4A", city: "New York" },
+    { zone: "4C - Marine", code: "4C", city: "Seattle" },
+    { zone: "5B - Cool Dry", code: "5B", city: "Chicago" },
+  ])("reads the zone code from the authored text $zone", ({ zone, code, city }) => {
+    const described = makeRoom({ site: { climateZone: zone } });
+    const plain = makeRoom({ site: { climateZone: code } });
+    const report = compareScenarios(described, []);
+    expect(report.baseline.annualEnergy).toEqual(compareScenarios(plain, []).baseline.annualEnergy);
+    expect(report.warnings.join(" ")).not.toMatch(/degree days/);
+
+    const starter = resolveAnnualStarterWeather(described);
+    expect(starter?.station.city).toBe(city);
+    // Only 5B has no station of its own. The description is not a different zone.
+    if (code === "5B") expect(starter?.warning).toMatch(/"5B" matches no built-in station exactly.*differs from the site's configured zone/);
+    else expect(starter?.warning).not.toMatch(/differs|substitute/);
+  });
+
+  it.each(["0A", "12", "6C", "2024-berlin.epw"])("says when no station matches the authored zone %s", (zone) => {
+    const model = makeRoom({ site: { climateZone: zone } });
+    expect(resolveAnnualStarterWeather(model)).toBeNull();
+    expect(compareScenarios(model, []).warnings.join(" ")).toContain(`matches climate zone "${zone.toUpperCase()}"`);
   });
 });
 

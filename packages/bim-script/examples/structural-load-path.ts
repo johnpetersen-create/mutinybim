@@ -5,7 +5,8 @@
  * and 5 ft pad footings, under a 14 x 20 ft office floor deck that spans
  * between the beams. Then it reads the Structural add-on's gravity load path
  * with ctx.read("struct.load_path") and reports each beam's end reactions
- * and deflection and each footing's load, the same numbers the beam, column
+ * and deflection, lists any beam whose live load is incomplete, and reports
+ * each footing's load, the same numbers the beam, column
  * and footing fields show. A member with no counted load reports null, not a
  * zero nobody calculated. One service-level case (dead + live + equipment,
  * unfactored): check it before relying on it.
@@ -23,7 +24,7 @@ const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
 
 interface Loads { readonly total: number }
 interface LoadPath {
-  readonly beams: readonly { readonly id: string; readonly label: string; readonly loadCounted: boolean; readonly startReaction: Loads; readonly endReaction: Loads; readonly maxDeflection?: number }[];
+  readonly beams: readonly { readonly id: string; readonly label: string; readonly loadCounted: boolean; readonly startReaction: Loads; readonly endReaction: Loads; readonly maxDeflection?: number; readonly deflectionInputStatus: string }[];
   /** `load` is null when no column bears on the footing, or none that does carries a counted load. */
   readonly footings: readonly { readonly id: string; readonly label: string; readonly columnIds: readonly string[]; readonly load: Loads | null }[];
   readonly unsupportedBeamEnds: readonly unknown[];
@@ -41,7 +42,10 @@ export default defineScript({
   reads: { levels: true, kinds: ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type"] },
   parameters: { showcase: { type: "boolean", label: "Read the Showcase frame (S-301) instead of building a bay", default: false } },
   run(ctx, { showcase }) {
-    if (!showcase) buildBay(ctx);
+    if (!showcase) {
+      ctx.note({ publicNote: "Build a sample office bay to trace the floor load through its beams and columns to the footings." });
+      buildBay(ctx);
+    }
 
     // The gravity load path of the working model: the Showcase as saved, or the bay the script just built.
     const lp = ctx.read<LoadPath>("struct.load_path");
@@ -52,6 +56,8 @@ export default defineScript({
       end: b.loadCounted ? kips(b.endReaction.total) : null,
       ...(b.maxDeflection === undefined ? {} : { maxDeflectionIn: Math.round((b.maxDeflection / 0.0254) * 1000) / 1000 }),
     })));
+    // "Live incomplete": the deflection covers only the loads that are known.
+    ctx.report("Beams with incomplete live load", lp.beams.filter((b) => b.deflectionInputStatus === "Live incomplete").map((b) => ({ beam: b.label, id: b.id })));
     ctx.report("Footing loads (kips)", lp.footings.flatMap((f) => f.load === null ? [] : [{ footing: f.label, id: f.id, total: kips(f.load.total) }]));
     // One run's reports share 16 KB and those past it are left out, so list these once by id and show only the first problems.
     const unloaded = lp.footings.filter((f) => f.load === null);

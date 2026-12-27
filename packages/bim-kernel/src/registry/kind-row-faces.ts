@@ -58,8 +58,8 @@ export type PlanTextAnchor = "start" | "middle" | "end";
  * tags or the record carries a tag of its own.
  */
 export type PlanGraphic =
-  | { readonly form: "line"; readonly a: Vec2; readonly b: Vec2; readonly pen: PlanPen; readonly dash?: string; readonly tone?: PlanTone }
-  | { readonly form: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly pen: PlanPen | "none"; readonly dash?: string; readonly fill?: string; readonly tone?: PlanTone }
+  | { readonly form: "line"; readonly a: Vec2; readonly b: Vec2; readonly pen: PlanPen; readonly dash?: string; readonly tone?: PlanTone; readonly colour?: string }
+  | { readonly form: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly pen: PlanPen | "none"; readonly dash?: string; readonly fill?: string; readonly tone?: PlanTone; readonly colour?: string }
   /** An axis-aligned box about `center`, `size` across (a unit's outline). */
   | { readonly form: "rect"; readonly center: Vec2; readonly size: Vec2; readonly pen: PlanPen }
   | { readonly form: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly pen: PlanPen; readonly dash?: string }

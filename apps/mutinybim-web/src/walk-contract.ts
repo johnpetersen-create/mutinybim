@@ -9,6 +9,9 @@ export const GUEST_LINE = "mutinybim-guest";
 /** The line closed for good: the link ended, or this guest was taken out. */
 export const GUEST_CLOSED = 4410;
 
+/** What a guest's page asks for one mesh file with. */
+export const shapeAsked = z.strictObject({ session: walkKey, digest: z.string().max(200) });
+
 export const joined = z.looseObject({ session: walkKey, expires: z.number() });
 export const linkStatus = z.looseObject({
   active: z.looseObject({
@@ -16,7 +19,7 @@ export const linkStatus = z.looseObject({
     /** False: it lets nobody else in. Whoever is in stays. */
     open: z.boolean(),
     guests: z.number(),
-    leftOut: z.looseObject({ kinds: z.record(z.string(), z.number()), fileParts: z.number(), pictures: z.number(), sounds: z.number() }),
+    leftOut: z.looseObject({ kinds: z.record(z.string(), z.number()), fileParts: z.number(), pictures: z.number(), sounds: z.number(), lamps: z.number() }),
     linkedModels: z.number().optional(),
     /** No relay here: people who talk can see each other's internet address. */
     direct: z.boolean().optional(),

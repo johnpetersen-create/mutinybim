@@ -9,6 +9,7 @@ import {
   SHEET_TABLE_HEADER_FILLS,
   SHEET_TABLE_TITLE_ALIGNS,
   type KeynoteBadgeShape,
+  type KeynotesTableSpec,
   type SheetTableBorder,
   type SheetTableDivider,
   type SheetTableGraphics,
@@ -22,11 +23,13 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { CLOSES_AT_ONCE } from '../menu-close'
 
 export interface SheetTableKeynoteOptions {
+  readonly keyScope?: KeynotesTableSpec['keyScope']
   readonly keyBadge?: KeynoteBadgeShape
   readonly showGroups?: boolean
   readonly showColumnHeaders?: boolean
   readonly onChange: (
     patch: {
+      readonly keyScope?: KeynotesTableSpec['keyScope']
       readonly keyBadge?: KeynoteBadgeShape
       readonly showGroups?: boolean
       readonly showColumnHeaders?: boolean
@@ -399,6 +402,31 @@ export function SheetTableGraphicsSection({
                       {KEYNOTE_BADGE_LABELS[shape]}
                     </SelectItem>
                   ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${uid}-key-scope`} className="text-xs font-normal text-muted-foreground">
+              Keys to list
+            </Label>
+            <Select
+              disabled={!canEdit}
+              value={keynoteOptions.keyScope ?? 'visible'}
+              onValueChange={(value) => {
+                if (value === 'visible' || value === 'visible_defined' || value === 'all_defined') {
+                  keynoteOptions.onChange({ keyScope: value }, 'set keynote list scope')
+                }
+              }}
+            >
+              <SelectTrigger id={`${uid}-key-scope`} data-testid="table-graphics-key-scope" size="sm" className="h-7 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className={CLOSES_AT_ONCE}>
+                <SelectGroup>
+                  <SelectItem value="visible">All visible keys</SelectItem>
+                  <SelectItem value="visible_defined">Visible keys in this list</SelectItem>
+                  <SelectItem value="all_defined">All keys in this list</SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>

@@ -15,6 +15,7 @@ import {
   type ModelState,
   type Revision,
 } from "../src/index";
+import { sectionProjector } from "../src/drawing/projection";
 
 /**
  * Line of sight from an eye at 5'-6" to a unit on a flat roof behind a 3'-0"
@@ -216,6 +217,25 @@ describe("sightline drawings", () => {
     expect(line[0]!.y).toBeCloseTo(SIGHTLINE_EYE_HEIGHT_MM, 3);
     expect(line[1]!.x).toBeCloseTo(pts[0]!.x, 3);
     expect(line[1]!.y).toBeCloseTo(unit.critical.target.z, 3);
+  });
+
+  it("draws the eye at the right when the unit bulks to the right of the sightline, with every note still inside the crop", () => {
+    // From the south-west the line meets the unit's near corner and the rest of it lies to the right.
+    const r = sightlineVisibility(m, { eye: { x: -20 * FT, y: -30 * FT, z: SIGHTLINE_EYE_HEIGHT_MM }, targets: ["unit"] });
+    const target = r.targets[0]!;
+    const after = runCmds(m, sightlineSectionCommands(r, target, { viewId: "sec-right", name: "From the south-west" }));
+    const view = after.elements["sec-right"];
+    if (view?.kind !== "view" || !view.props?.section) throw new Error("no section");
+    const { start, end, direction, depthMm } = view.props.section;
+    expect(direction).toBe(-1);
+    const sightline = after.elements["sec-right-sightline"];
+    const [eyeAt, targetAt] = sightline?.kind === "drawing_item" ? sightline.points : [];
+    const projector = sectionProjector(start, end, direction, depthMm);
+    expect(eyeAt!.x).toBeCloseTo(projector.project(r.eye).u, 0);
+    expect(targetAt!.x).toBeCloseTo(projector.project(target.critical.target).u, 0);
+    expect(eyeAt!.x).toBeGreaterThan(targetAt!.x);
+    const printed = (buildViewScene(after, "sec-right").scene.textBlocks ?? []).map((b) => b.itemId);
+    expect(printed.sort()).toEqual(["sec-right-eye-label", "sec-right-grazing-label", "sec-right-verdict"]);
   });
 
   it("refuses a mismatched length caption and preserves a later text edit in either display system", () => {

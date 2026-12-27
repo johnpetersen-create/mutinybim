@@ -15,6 +15,7 @@ import { isGravity } from "./pipe/design";
 import type { PortRef, RunFitting, RunPoint } from "./types";
 import { drainSystemKinds, serviceById } from "../services/registry";
 import { packConnectorLoad } from "../fields/pack-parameters";
+import { outfallOf } from "../networks/gravity-outfall";
 
 type Elements = Record<string, BimElement>;
 
@@ -584,8 +585,35 @@ function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], 
   return root;
 }
 
-/** Prefer the lowest open end in project coordinates, then the lowest segment end. Sorted nodes break ties within 0.5 mm. */
+/** The node of a record that `outfallOf` reads as a gravity outfall: lowest invert, then sort order; an unset invert comes last. */
+function registeredOutfallNode(elements: Readonly<Elements>, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
+  let best: { n: RunGraphNode; invert: number } | undefined;
+  const seen = new Map<string, number | null>();
+  for (const n of nodes) {
+    const hash = n.indexOf("#");
+    const id = hash < 0 ? n : n.slice(0, hash);
+    let invert = seen.get(id);
+    if (invert === undefined) {
+      const el = elements[id];
+      const o = el ? outfallOf(el, elements) : null;
+      invert = o ? o.invertMm ?? Number.POSITIVE_INFINITY : null;
+      seen.set(id, invert);
+    }
+    if (invert !== null && (!best || invert < best.invert || (invert === best.invert && n < best.n))) best = { n, invert };
+  }
+  return best?.n;
+}
+
+/**
+ * Where a gravity run drains to. Prefer a record a gravity outfall row reads (an
+ * add-on's outfall part or structure), lowest invert first, so finishing a run at
+ * its outfall never turns the count toward a high open end. Otherwise the lowest open end in
+ * project coordinates, then the lowest segment end. Ties go to the first node
+ * in sort order; segment ends tie within 0.5 mm.
+ */
 export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
+  const outfall = registeredOutfallNode(elements, nodes);
+  if (outfall !== undefined) return outfall;
   let best: { n: RunGraphNode; z: number; open: boolean } | undefined;
   for (const n of nodes) {
     const el = elements[n];

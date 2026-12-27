@@ -104,6 +104,17 @@ it("answers others while a report on the whole model runs, with the answer it gi
   expect(clashes?.findings).toMatchObject(JSON.parse(JSON.stringify(once.findings)) as object);
 }, 60_000);
 
+it("lets others run during both passes of a clash comparison", async () => {
+  const client = await connect();
+  const turns = watchTurns();
+  const { clashes } = await preview(client, NOTHING, { scope: "all", compare: true });
+  turns.stop();
+  expect(turns.checks()).toHaveLength(2 * MEMBERS);
+  expect(turns.longest()).toBeLessThanOrEqual(PER_TURN);
+  expect(clashes?.total).toBeGreaterThan(0);
+  expect(clashes).toMatchObject({ changes: { introduced: 0, retained: clashes?.total, resolved: 0 } });
+}, 60_000);
+
 it("answers others while a preview checks its own edits", async () => {
   const client = await connect();
   const turns = watchTurns();

@@ -122,6 +122,42 @@ it.each(['door', 'window'] as const)('names the finish a storefront %s is drawn 
   expect(box()).toHaveTextContent('Oak')
 })
 
+it.each(['door', 'window'] as const)('gives the glass in a %s a glass material, and shows where it comes from', (openingType) => {
+  installFirstPartyAddOns()
+  const GLASS = 'material.glazing_id'
+  const m = twoLevels('glass-finish')
+  m.ok({ type: 'create_element', kind: 'wall', elementId: 'w', levelId: 'L1', size: { thicknessMm: 127, heightMm: 3000 },
+    placement: { kind: 'line', start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, values: { 'architecture.wall_function': 'CURTAIN' } })
+  m.ok({ type: 'create_hosted', elementId: 'd', kind: 'opening', openingType, hostId: 'w', s: 2500, side: 1, size: { widthMm: 1000, heightMm: 2100 } })
+  const panel = () => <ArchitectureProperties model={m.head} selectedIds={['d']} editBlocked={null} submit={command => { m.ok({ ...command }); return null }} notify={jest.fn()} />
+  const ui = render(panel())
+  fireEvent.click(screen.getByTestId('material-face-overrides-trigger'))
+  const field = () => screen.getByTestId('material-face-overrides')
+  const own = () => (m.head.elements.d as { values?: Record<string, unknown> }).values?.[GLASS]
+  expect(field()).toHaveTextContent('Usual glass')
+  m.ok({ type: 'set_element_values', elementIds: ['w'], values: { [GLASS]: 'architecture.curtain_wall_glass' } })
+  ui.rerender(panel())
+  expect(field()).toHaveTextContent('Inherited')
+  expect(own()).toBeUndefined()
+  fireEvent.keyDown(screen.getByTestId('material-face-select-glazing'), { key: 'Enter' })
+  // Only glass is offered.
+  expect(screen.queryByRole('option', { name: /oak/i })).toBeNull()
+  fireEvent.keyDown(screen.getByRole('option', { name: /^Clear/ }), { key: 'Enter' })
+  expect(own()).toBe('architecture.clear_glazing')
+  ui.rerender(panel())
+  expect(field()).toHaveTextContent('Override')
+  fireEvent.click(screen.getByTestId('material-face-reset-glazing'))
+  expect(own()).toBeUndefined()
+})
+
+it('offers no glass where nothing is drawn as glass', () => {
+  const { m, ui, panel } = glazedDoor()
+  expect(screen.getByTestId('material-face-overrides')).toBeInTheDocument()
+  m.ok({ type: 'set_element_values', elementIds: ['d'], values: { 'architecture.glazed_leaf': false } })
+  ui.rerender(panel())
+  expect(screen.queryByTestId('material-face-overrides')).toBeNull()
+})
+
 it.each([
   ['imperial', `0'-0 13/16"`, `0'-1 3/16"`],
   ['metric', '20 mm', '30 mm'],

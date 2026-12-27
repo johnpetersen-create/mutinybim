@@ -188,7 +188,7 @@ process.on("message", (message: ViewRenderInput) => {
     for (const el of message.linkedElements) linked[message.source]?.push(el);
   } else if ("meshFile" in message) {
     // One it can't read is drawn as any other that isn't loaded: the part says so.
-    const why = meshFileBodies.add(message.digest, message.meshFile);
+    const why = job ? meshFileBodies.add(job.model.modelId, message.digest, message.meshFile) : "no drawing was asked for";
     if (why) console.error(`[bim-mcp] the view renderer can't read mesh file ${message.digest}: ${why}`);
   } else if ("picture" in message) {
     const waiting = pictures.get(message.picture);

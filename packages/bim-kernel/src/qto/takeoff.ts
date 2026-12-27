@@ -204,6 +204,8 @@ interface TakeoffOptions {
   readonly system?: string;
   /** Keep contributors of different classes separate for these codes in the selected system. */
   readonly splitByClass?: ReadonlySet<string>;
+  /** Total only these elements. Absent: the whole model. */
+  readonly only?: ReadonlySet<string>;
 }
 
 function splitContribution(c: Contribution | null, codes: ReadonlySet<string> | undefined): Contribution | null {
@@ -217,6 +219,11 @@ function splitContribution(c: Contribution | null, codes: ReadonlySet<string> | 
 export function takeoffTotals(elements: Elements, options: TakeoffOptions = {}): readonly TakeoffTotal[] {
   const index = indexFor(elements, options.system);
   const codes = options.splitByClass;
+  if (options.only) {
+    const some = new Map<string, TakeoffTotal>();
+    for (const id of options.only) apply(some, splitContribution(contributionOf(index.lines, id), codes), 1);
+    return [...some.values()];
+  }
   if (!codes?.size) return [...index.totals.values()];
   // Reuse the measured contributions. A class filter in one book must not change the shared totals.
   const totals = new Map(index.totals);

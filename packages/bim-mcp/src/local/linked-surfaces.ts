@@ -18,9 +18,9 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The note a copy gets when its read is refused, as the hosted app words it. */
 export const LOCAL_COPY_LINKS_UNVERIFIED = "Linked models are read on Main or on a copy of it. Linked clashes on this copy are unverified.";
 /** An older dev server, or another model server on this computer, without the linked read. */
-export const NO_LOCAL_LINKS = "This model server keeps no linked IFC files. Linked obstacles were not checked. Verify references in the editor.";
+export const NO_LOCAL_LINKS = "This model server keeps no linked IFC files. Linked objects were not checked. Verify references in the editor.";
 /** The dev server is reached but serves another model: its links were not read. */
-export const LOCAL_MODEL_NOT_SERVED = "The local dev server doesn't serve this model, so its linked IFC files were not read. Linked obstacles were not checked.";
+export const LOCAL_MODEL_NOT_SERVED = "The local dev server doesn't serve this model, so its linked IFC files were not read. Linked objects were not checked.";
 
 /** The dev server's own address for a model server URL on this computer (ws → http), else null. */
 export function devServerOrigin(modelServer: string): string | null {
@@ -36,6 +36,7 @@ interface Answer {
   readonly note: string | null;
   readonly samples?: readonly LinkedPointSample[];
   readonly currentRevisions?: readonly string[];
+  readonly registrationEmpty?: true;
   readonly guarded: boolean;
 }
 
@@ -54,6 +55,7 @@ function answerOf(body: unknown): Answer | null {
     sources, note: body.note, guarded: body.guarded === true,
     ...(Array.isArray(body.samples) ? { samples: body.samples as LinkedPointSample[] } : {}),
     ...(strings(body.currentRevisions) ? { currentRevisions: body.currentRevisions } : {}),
+    ...(body.registrationEmpty === true ? { registrationEmpty: true as const } : {}),
   };
 }
 

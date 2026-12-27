@@ -42,6 +42,7 @@
       "@permitzip/bim-kernel/schedules": ["../../packages/bim-kernel/src/schedules/engine/index.ts"],
       "@permitzip/bim-kernel/intake": ["../../packages/bim-kernel/src/propose/intake.ts"],
       "@permitzip/bim-kernel/rated-routes": ["../../packages/bim-kernel/src/routing/rated-routes.ts"],
+      "@permitzip/bim-kernel/stored-zip": ["../../packages/bim-kernel/src/export/stored-zip.ts"],
       "@permitzip/bim-kernel/typicals": ["../../packages/bim-kernel/src/organization/typicals-extras.ts"],
       "@permitzip/bim-sync": ["../../packages/bim-sync/src/index.ts"],
       "@permitzip/bim-sync/note-locks": ["../../packages/bim-sync/src/note-locks.ts"],

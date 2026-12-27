@@ -378,6 +378,28 @@ describe('MaterialFinishPanel', () => {
     )
   })
 
+  it('opens the drawing window for a part, and says why it cannot', () => {
+    const partType = makePartType()
+    const part = makePartInstance(partType.id)
+    const onDraw = jest.fn()
+    const panel = (el: PartInstance, type: PartTypeElement, editBlocked: string | null) => (
+      <MaterialFinishPanel model={makeModel({ [type.id]: type, [el.id]: el })} el={el} what="part" submit={() => null} editBlocked={editBlocked} notify={() => {}} onDraw={onDraw} />
+    )
+    const { rerender } = render(panel(part, partType, null))
+    fireEvent.click(screen.getByRole('button', { name: 'Draw on it' }))
+    expect(onDraw).toHaveBeenCalledTimes(1)
+    const blocked: readonly [PartInstance, PartTypeElement, string | null, RegExp][] = [
+      [part, partType, 'You can only view this model.', /You can only view/],
+      [part, makePartType({ format: 'glb', uri: 'https://assets.example.com/chair.glb' }), null, /has its own look/],
+      [{ ...part, values: { [MATERIAL_ID_KEY]: 'finish.wood_oak' } }, partType, null, /wears one material all over/],
+    ]
+    for (const [el, type, why, words] of blocked) {
+      rerender(panel(el, type, why))
+      expect(screen.getByRole('button', { name: 'Draw on it' })).toBeDisabled()
+      expect(document.getElementById('draw-on-part-why')?.textContent).toMatch(words)
+    }
+  })
+
   it('attaches via URL or local .glb upload and removes a visual asset on a part type via save_part_types', async () => {
     const partType = makePartType()
     const part = makePartInstance(partType.id)

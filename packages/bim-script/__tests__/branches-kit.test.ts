@@ -63,6 +63,19 @@ describe("bim-script branches kit (#672)", () => {
     ]);
   });
 
+  it("only checks a fork revision against a model it starts from", () => {
+    const check = (modelId: string, from: string) => checkScriptOutput({ ...baseModel(2), modelId }, {
+      kind: "branch_action", label: "Start review",
+      branchAction: { action: "create", name: "Review", from, fromRevision: 3 },
+    }).ok;
+    expect(check("demo", "Main")).toBe(false);
+    expect(check("demo~br-opt-a", "br-opt-a")).toBe(false);
+    expect(check("demo~br-opt-a", "demo~br-opt-a")).toBe(false);
+    expect(check("demo", "br-opt-a")).toBe(true);
+    expect(check("demo~br-opt-a", "main")).toBe(true);
+    expect(check("demo~br-opt-a", "br-opt-b")).toBe(true);
+  });
+
   it("emits kind: branch_action for create, checkout, and proposeMerge and passes parse + check", async () => {
     const createScript = defineScript({
       kind: "layout",

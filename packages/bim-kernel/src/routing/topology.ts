@@ -1,4 +1,5 @@
 import { loadPointAt } from "../load-points/model";
+import type { ValidationCoverage } from "../validate";
 import type { BimElement, ElementId } from "../types";
 import { isPlumbRiserSegment, linksOf } from "./geometry";
 import { RUN_FACE_PORT, TAP_FITTING, type PortRef, type RunFitting, type RunSegment } from "./types";
@@ -44,6 +45,7 @@ function portHasLiveLoadPoint(
 interface FittingComponentAnalysis {
   readonly component: RunFitting[];
   readonly anchored: boolean;
+  readonly incomplete: boolean;
 }
 
 /**
@@ -69,11 +71,13 @@ function analyzeFittingComponent(
   const seen = new Set<ElementId>([seed.id]);
   const queue: RunFitting[] = [seed];
   let hasRunOrLoadAnchor = false;
+  let incomplete = false;
   const partConnectorAnchors = new Set<string>();
 
   while (queue.length > 0) {
     const cur = queue.shift() as RunFitting;
     component.push(cur);
+    if (cur.host && !elements[cur.host.segmentId]) incomplete = true;
     if (isHostedAccessory(elements, cur, excluded)) {
       hasRunOrLoadAnchor = true;
     }
@@ -84,7 +88,10 @@ function analyzeFittingComponent(
       const link = p.link;
       if (!link || excluded?.has(link.elementId)) continue;
       const target = elements[link.elementId];
-      if (!target) continue;
+      if (!target) {
+        incomplete = true;
+        continue;
+      }
       if (target.kind === "run_segment" || target.kind === "load_point") {
         hasRunOrLoadAnchor = true;
       } else if (target.kind === "part") {
@@ -102,7 +109,7 @@ function analyzeFittingComponent(
     partConnectorAnchors.size >= 2 ||
     (partConnectorAnchors.size === 1 && component.length === 1 && component[0]!.fittingType === "cap");
 
-  return { component, anchored };
+  return { component, anchored, incomplete };
 }
 
 /**
@@ -116,11 +123,13 @@ export function orphanedFittingReason(
   elements: Elements,
   el: RunFitting,
   excluded?: ReadonlySet<ElementId>,
+  coverage: ValidationCoverage = "whole-model",
 ): OrphanedFittingReason | null {
   if (isHostedAccessory(elements, el, excluded)) return null;
 
   const liveLinks: PortRef[] = [];
   for (const p of el.ports) {
+    if (coverage === "visible-slice" && p.link && !elements[p.link.elementId]) return null;
     if (p.link && !excluded?.has(p.link.elementId) && elements[p.link.elementId]) {
       liveLinks.push(p.link);
     } else if (portHasLiveLoadPoint(elements, el, p.id, excluded)) {
@@ -135,7 +144,9 @@ export function orphanedFittingReason(
     return "zero_links";
   }
 
-  const { anchored } = analyzeFittingComponent(elements, el, excluded);
+  const { anchored, incomplete } = analyzeFittingComponent(elements, el, excluded);
+  // The only segment anchoring a chain of fittings can be on the next floor.
+  if (incomplete && coverage === "visible-slice") return null;
   return anchored ? null : "fitting_only_island";
 }
 

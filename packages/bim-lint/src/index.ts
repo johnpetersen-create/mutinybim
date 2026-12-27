@@ -13,6 +13,7 @@ export {
   elementTypeReadIssue,
   ruleNotChecked,
   type RuleNotChecked,
+  clashComparisonKey,
   findingId,
   inspectLintRules,
   mergeRuleOverrides,
@@ -43,7 +44,7 @@ export { emitNotChecked, isNotChecked, notCheckedWords } from "./rules/not-check
 export { isSiteSlabName, mountingOf, type Mounting } from "./rules/packs/placement";
 export { isAccessoryOfOpening, solidInWallOpening, type MissedWallOpening, type WallOpeningMatch } from "./rules/packs/coordination";
 export { fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit } from "./stud-space";
-export { measurePair, penetration, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
+export { pointsInBand, measurePair, penetration, closestVector, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
 export { convexBoundary, plateSolid, plateSolids, type CutPlate, planarGap, type PlanarPlate, type PlanarGap } from "./geometry/planar-fit";
 export { memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, type MemberFrame, type Ranges as MemberRanges, type Axis as MemberAxis } from "./geometry/member";
 export { wallHeightsAt } from "./shapes";

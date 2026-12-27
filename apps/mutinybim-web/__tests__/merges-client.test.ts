@@ -1,12 +1,14 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
 import { createElement } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, type ModelState } from '@permitzip/bim-kernel'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
 import { createLocalEditorHost, historyRouter, jsonAnswer } from '@permitzip/bim-editor/host/local'
 import { proposalView } from '@permitzip/bim-editor/contracts/bim/merge/model'
 import { ProposeMergeDialog } from '@permitzip/bim-editor/editor/merge/ProposeMergeDialog'
+import { useBranchProposals } from '../../../packages/bim-editor/src/editor/branches/useBranchProposals'
+import { usePendingMergeApprovals } from '../../../packages/bim-editor/src/editor/checklist/usePendingMergeApprovals'
 import { MergesWaiting } from '@permitzip/bim-editor/editor/checklist/MergesWaiting'
 import { proposeMergeFrom, recordLandedFrom } from '@permitzip/bim-editor/contracts/bim/responsibilities/client'
 import { hostedResponsibilities } from '../client/merges'
@@ -249,4 +251,38 @@ test('preview identifies a removed roof on the exact parent before proposing and
   expect(screen.getByTestId('propose-merge-merge')).toBeEnabled()
   expect(request).toHaveBeenCalledTimes(3)
   expect(request).toHaveBeenLastCalledWith({ type: 'state_at', model: { branchId: 'renovation' }, revision: 3, ids: ['level'] })
+})
+
+test('the page of someone who can only view asks for no merges, and says why there are none', async () => {
+  const send = jest.fn().mockImplementation(async (_url, init) => reply(JSON.parse(init.body).request.action === 'list' ? { ...merges, proposals: [] } : people))
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  const channel = {}
+  const Badges = () => {
+    usePendingMergeApprovals(modelId, true)
+    useBranchProposals(modelId, true, channel)
+    return null
+  }
+  const show = (reviews: boolean) => {
+    const base = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', userId: viewerId })
+    const host = { ...base, data: { ...base.data, responsibilities: hostedResponsibilities(modelId, viewerId, send, reviews) } }
+    return render(createElement(EditorHostProvider, { host, children: [createElement(Badges, { key: 'badges' }), createElement(MergesWaiting, { key: 'waiting', projectId: modelId, labelOf: (d: string) => d })] }))
+  }
+  try {
+    const viewer = show(false)
+    expect(await screen.findByTestId('merges-not-for-you')).toHaveTextContent('Only people who can edit this model')
+    fireEvent.focus(window)
+    await Promise.resolve()
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('merges-waiting-error')).not.toBeInTheDocument()
+    expect(errors).not.toHaveBeenCalled()
+    expect(warnings).not.toHaveBeenCalled()
+    viewer.unmount()
+    show(true)
+    await waitFor(() => expect(send.mock.calls.map(([, init]) => JSON.parse(init.body).request.action)).toEqual(expect.arrayContaining(['list', 'responsibilities'])))
+    expect(screen.queryByTestId('merges-not-for-you')).not.toBeInTheDocument()
+  } finally {
+    errors.mockRestore()
+    warnings.mockRestore()
+  }
 })

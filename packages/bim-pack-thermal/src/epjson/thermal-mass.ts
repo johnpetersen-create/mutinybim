@@ -241,7 +241,7 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
  */
 export function resolveSurfaceAuthoredMaterialId(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: Pick<AnalyticalSurface, "sourceElementId">,
 ): string | null {
   const directSurfaceMat = (surface as { readonly materialId?: unknown }).materialId;
   if (typeof directSurfaceMat === "string" && directSurfaceMat.trim().length > 0) {

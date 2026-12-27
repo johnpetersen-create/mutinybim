@@ -1,6 +1,7 @@
-import { signedPolygonArea } from "../drawing/polygon-clip";
-import { planRings } from "../placement/plan-rings";
+import { pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
+import { planRings, type PlanRings } from "../placement/plan-rings";
 import { areaConvexPieces } from "../placement/area-pieces";
+import { joinPlanPieces } from "../placement/join-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
 import { wallBaseAtMm, wallBodyProfile } from "../placement/wall-span";
@@ -165,10 +166,9 @@ export interface HostBlock {
   readonly tilt1?: Tilt;
 }
 
-/** Decompose the elevation along station, keeping both edges of every chord.
- * The section coordinates here are (height, station), so each convex piece
- * is a pair of vertical ends joined by two planes along the host axis. */
-function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: number, min: number, max: number, profile?: readonly WallBodyPoint[] | null): Vec2[][] {
+/** The host's face from `min` to `max` along it, and its voids on it. The
+ * section coordinates here are (height, station). */
+function elevationRings(host: BimElement, voids: readonly HostVoid[], height: number, min: number, max: number, profile?: readonly WallBodyPoint[] | null): PlanRings {
   const holes = voids.map((v) => {
     const span = spanOf(v);
     const base = profile ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0;
@@ -185,7 +185,14 @@ function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: n
       high.push({ x: st.top + (y - st.ref) * st.topRise, y });
     }
   }
-  return areaConvexPieces([...low, ...high.reverse()], holes);
+  return { outline: [...low, ...high.reverse()], holes };
+}
+
+/** Decompose the elevation along station, keeping both edges of every chord.
+ * Each convex piece is a pair of vertical ends joined by two planes along the host axis. */
+function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: number, min: number, max: number, profile?: readonly WallBodyPoint[] | null): Vec2[][] {
+  const { outline, holes } = elevationRings(host, voids, height, min, max, profile);
+  return areaConvexPieces(outline, holes);
 }
 
 /** Net centreline face, without the solid's extensions into joined corners.
@@ -269,6 +276,80 @@ export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: 
   }
   block(from, Infinity, 0, heightMm);
   return out;
+}
+
+/** A line-placed host's face, uncut: what `hostSolidBlocks` divides into blocks. */
+export interface HostElevation {
+  readonly joins: LineJoins;
+  /** Areas of wall with the holes in them, x along the host and y up as the blocks measure it. Outlines are counter-clockwise, holes clockwise. */
+  readonly areas: readonly PlanRings[];
+}
+
+/** A void this far from every other edge (mm) is a hole of its own, and needs no cutting. */
+const CLEAR_MM = 0.1;
+
+/**
+ * The same body as `hostSolidBlocks`, as whole faces with holes, for a caller that draws its outside: blocks have a
+ * side wherever two of them touch, inside the wall, and a round hole makes dozens. A void clear of every other edge is
+ * a hole as drawn, so a wall of windows or sleeves costs its corners. Only voids that meet the outline (a door) or each
+ * other are cut and joined again.
+ *
+ * Null where the blocks are the answer: nothing cuts or bends the host, the areas don't join, or a cut or bend falls
+ * within a mitred end, where the two faces differ.
+ */
+export function hostElevation(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null, standing: PhaseStanding | null = null): HostElevation | null {
+  const joins = lineJoinsOf(elements, host.id, undefined, standing);
+  if (!joins) return null;
+  const voids = hostVoidsOf(elements, host.id, standing);
+  const bends = profile && profile.length > 2 ? profile.slice(1, -1).map((p) => p.atMm) : [];
+  if (voids.length === 0 && bends.length === 0) return null;
+  const { startLeft, startRight, endLeft, endRight } = joins.faces;
+  const min = Math.min(startLeft, startRight), max = Math.max(endLeft, endRight);
+  if (max - min < 1e-6) return null;
+  const from = Math.max(startLeft, startRight), to = Math.min(endLeft, endRight);
+  const inMitre = (a: number, b: number) => (from > min && a < from + 1 && b > min) || (to < max && b > to - 1 && a < max);
+  // Heights from where the profile's are, as the rings have them.
+  const spans = voids.map(spanOf).map((s) => {
+    const base = profile ? wallBaseAtMm(host, (s.a + s.b) / 2) : 0;
+    return { ...s, lo: base + s.lo, hi: base + s.hi };
+  });
+  if (from > to || spans.some((s) => inMitre(s.a, s.b)) || bends.some((at) => inMitre(at, at))) return null;
+
+  const rings = elevationRings(host, voids, heightMm, min, max, profile);
+  const stretches = profile && profile.length >= 2 ? stretchesOf(profile) : null;
+  const heights = (y: number): readonly [number, number] => {
+    const st = stretches?.find((r) => y >= r.a && y <= r.b);
+    return st ? [st.base + (y - st.ref) * st.baseRise, st.top + (y - st.ref) * st.topRise] : [0, heightMm];
+  };
+  // Sorted by where they start, so only voids over one stretch of the host are compared.
+  const order = spans.map((span, i) => ({ span, i })).sort((p, q) => p.span.a - q.span.a);
+  const meets = new Set<number>();
+  for (const [n, { span: s, i }] of order.entries()) {
+    for (let k = n + 1; k < order.length; k++) {
+      const other = order[k];
+      if (!other || other.span.a > s.b + CLEAR_MM) break;
+      if (s.lo <= other.span.hi + CLEAR_MM && other.span.lo <= s.hi + CLEAR_MM) meets.add(i).add(other.i);
+    }
+    const inside = s.a > min + CLEAR_MM && s.b < max - CLEAR_MM && !bends.some((at) => at > s.a - CLEAR_MM && at < s.b + CLEAR_MM) &&
+      rings.holes[i]?.every((p) => { const [lo, hi] = heights(p.y); return p.x > lo + CLEAR_MM && p.x < hi - CLEAR_MM; });
+    if (!inside) meets.add(i);
+  }
+  const joined = joinPlanPieces(areaConvexPieces(rings.outline, rings.holes.filter((_, i) => meets.has(i))));
+  if (!joined) return null;
+  const areas = joined.map((r) => ({ outline: r.outline, holes: [...r.holes] }));
+  for (const [i, hole] of rings.holes.entries()) {
+    if (meets.has(i)) continue;
+    const [corner] = hole;
+    const area = corner && areas.find((r) => pointInPolygon(corner, r.outline, 0));
+    if (!area) return null;
+    area.holes.push(hole);
+  }
+  // From (height, station) to (station, height). That mirrors a ring, so turn each to the winding promised.
+  const faced = (ring: readonly Vec2[], ccw: boolean): Vec2[] => {
+    const out = ring.map((p) => ({ x: p.y, y: p.x }));
+    return signedPolygonArea(out) > 0 === ccw ? out : out.reverse();
+  };
+  return { joins, areas: areas.map((r) => ({ outline: faced(r.outline, true), holes: r.holes.map((h) => faced(h, false)) })) };
 }
 
 /** A straight stretch of a body profile, from `a` to `b` along the host: base and top at `ref`, rising linearly. */

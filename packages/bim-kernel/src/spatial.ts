@@ -3,24 +3,25 @@ import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec, tiltedZ } from "./geometry";
 import { supportsPlacement } from "./materials/registry";
 import { carryHostedIndex } from "./qto/hosted";
-import { planGapsOf } from "./hosting/voids";
+import { planGapsOf, planHostHoles } from "./hosting/voids";
 import { viewFloorMm } from "./levels";
-import { footprintOverOpening, inSlabOpening, slabTop, type FootprintOverOpening } from "./placement/slab-top";
-import { localBounds, paramValue, partFootprint, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
+import { footprintOverHoles, footprintOverOpening, inSlabOpening, slabTop, type FootprintOverOpening } from "./placement/slab-top";
+import { clearanceBounds, localBounds, paramValue, partFootprint, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
 import { placeClearance, resolveClearances, resolvePositionEnvelopes, type ClearanceFace, type PlacedClearance, type ResolvedEnvelope } from "./part-model/clearance";
 import type { Dim } from "./part-dim";
 import { mountPoint } from "./part-mount";
 import { pathLength, profileElevationAt } from "./placement/geometric-math";
 import { pointInOutline } from "./propose/perimeter";
 import { registerRevisionCarry } from "./revision-carry";
-import { elementsOfKind } from "./store";
+import { elementsOfKind, recordsOfKinds } from "./store";
+import { surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./surfaces/faces";
 import type { BimElement, ElementId, ModelState, PartInstance, Slab, Vec2, Wall } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 /**
  * Where equipment sits and the space it needs, read from the model: the
- * surface a placed part stands on (its host: one of our slabs, or a linked
- * slab or roof), its curb, and its clearance zones placed in the world.
+ * surface a placed part stands on (its host: one of our slabs or roofs, or a
+ * linked slab or roof), its curb, and its clearance zones placed in the world.
  *
  * A host is the engineer's statement "this unit stands on that deck". The
  * kernel keeps it and checks it against heights; it never picks a host by
@@ -37,7 +38,12 @@ export type HostSurface = (typeof HOST_SURFACES)[number];
 const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 
 export const partHostSchema = z.discriminatedUnion("kind", [
-  /** One of our slabs. Read its face at the part's insertion point. */
+  /**
+   * One of our slabs, or another element whose top a part can stand on
+   * (`standsOnRow`: an add-on's roof or deck). `elementId` says which; the
+   * stored word stays `slab` for all of them, so a server or browser of any
+   * age reads the record. Read its face at the part's insertion point.
+   */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
   // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
   z.object({
@@ -630,7 +636,7 @@ export const SEATED_TOLERANCE_MM = 13;
 /**
  * `missing`: the host is gone (deleted, or not that kind of element).
  * `unsupported`: the existing host material cannot support placement.
- * `over_opening`: the host slab is there, but the part is over an opening in
+ * `over_opening`: the host slab or roof is there, but the part is over an opening in
  * it with none of the slab under its footprint.
  */
 export type HostStatus = "seated" | "floating" | "buried" | "missing" | "unsupported" | "over_opening" | "none";
@@ -644,7 +650,7 @@ export interface HostState {
   readonly curbMm: number;
   /** Part base minus (host top + curb); positive floats, negative buries. Null without a usable host. */
   readonly gapMm: number | null;
-  /** How the part's plan bounds overlap openings in its host slab (`footprintOverOpening`). */
+  /** How the part's plan bounds overlap openings in its host slab or roof (`footprintOverOpening`). */
   readonly opening?: FootprintOverOpening;
 }
 
@@ -692,7 +698,28 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
   return null;
 }
 
-/** Top of the named host. A sloping slab needs the insertion point to resolve its height. */
+/**
+ * The face row of an element whose top a placed part can stand on: a slab, or
+ * an add-on's roof or deck (`kernel.surface_face`). Null for a ceiling, a
+ * support that only a named binding reads, and everything with no face. Every
+ * edit and picker that asks "can a part stand on this" asks here.
+ */
+export function standsOnRow(el: BimElement | undefined): SurfaceFaceRow | null {
+  const row = el ? surfaceFaceRow(el.kind) : null;
+  return row && row.role !== "ceiling" ? row : null;
+}
+
+/** "slab", or an add-on's own word ("roof"): what to call an element a part stands on. */
+export function standsOnWord(el: BimElement | undefined): string {
+  return el?.kind === "slab" ? "slab" : (standsOnRow(el)?.label.toLowerCase() ?? "slab or roof");
+}
+
+/** What a part's `slab` host is called ("slab", "roof"), for a sentence about it. */
+export function hostWord(model: ModelState, host: PartHost): string {
+  return host.kind === "slab" ? standsOnWord(model.elements[host.elementId]) : "host";
+}
+
+/** Top of the named host. A sloping slab, and any roof, needs the insertion point to resolve its height. */
 export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): number | null {
   if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
@@ -704,7 +731,11 @@ export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): numb
     return levelElevation(model, levelId, wall.partition?.level);
   }
   const slab = model.elements[host.elementId];
-  if (slab?.kind !== "slab" || !supportsPlacement(model, slab)) return null;
+  if (!slab || !supportsPlacement(model, slab)) return null;
+  if (slab.kind !== "slab") {
+    if (!point || planHostHoles(model.elements, slab).some((hole) => pointInOutline(point, hole))) return null;
+    return facedTopMm(model, slab, point);
+  }
   if (point && inSlabOpening(slab, point)) return null;
   return slabPlaneMm(model, slab, point);
 }
@@ -717,19 +748,24 @@ function slabPlaneMm(model: ModelState, slab: Slab, point?: Vec2): number | null
   return levelElevation(model, levelId, slab.partition?.level) + tiltedZ(plane.topMm, plane.tilt, point ?? plane.at);
 }
 
+/** The top an add-on's roof or deck offers at a plan point (its pitch, gable, hip or slope zone read there), openings or not. */
+function facedTopMm(model: ModelState, el: BimElement, point: Vec2): number | null {
+  return standsOnRow(el)?.faceAt(el, model.elements, point)?.top ?? null;
+}
+
 /** What a placed part's host gives it to stand on. */
 export interface HostSupport {
   /** The host's top under the part (model elevation, mm); null when the host is gone or the part is wholly over an opening in it. */
   readonly topMm: number | null;
-  /** How the part's plan bounds overlap openings in its host slab. */
+  /** How the part's plan bounds overlap openings in its host slab or roof. */
   readonly opening: FootprintOverOpening | null;
   readonly unsupported?: true;
 }
 
 /**
  * The top a placed part stands on at `host` (its own by default). As
- * `hostTopMm` at the insertion point, but over an opening in a host slab it
- * reads the part's footprint: a curb or base whose edge bears on the slab
+ * `hostTopMm` at the insertion point, but over an opening in a host slab or
+ * roof it reads the part's footprint: a curb or base whose edge bears on the slab
  * round the opening (an exhaust fan over a shaft, a roof hatch) stands on
  * the slab's plane; one with none of the slab under it has no top. Every
  * reader of a part's host (its state, its floor, `set_part_host`, the
@@ -739,12 +775,22 @@ export function hostSupport(model: ModelState, part: PartInstance, host: PartHos
   if (!host) return { topMm: null, opening: null };
   if (host.kind !== "slab") return { topMm: hostTopMm(model, host, part.position), opening: null };
   const slab = model.elements[host.elementId];
-  if (slab?.kind !== "slab") return { topMm: null, opening: null };
+  const row = standsOnRow(slab);
+  if (!slab || !row) return { topMm: null, opening: null };
   if (!supportsPlacement(model, slab)) return { topMm: null, opening: null, unsupported: true };
+  const footprint = () => {
+    const type = model.elements[part.typeId];
+    return type?.kind === "part_type" ? partFootprint(type, part) : [];
+  };
+  if (slab.kind !== "slab") {
+    // A roof's openings: the ones drawn in it and the ones cut by what it hosts (building.roofOpening, a hatch, a skylight).
+    const holes = planHostHoles(model.elements, slab);
+    const opening = holes.length ? footprintOverHoles(row.footprint(slab, model.elements) ?? [], holes, part.position, footprint()) : null;
+    return { topMm: opening === "clear" ? null : facedTopMm(model, slab, part.position), opening };
+  }
   let opening: FootprintOverOpening | null = null;
   if (slab.placement?.kind === "area" && slab.placement.holes?.length) {
-    const type = model.elements[part.typeId];
-    opening = footprintOverOpening(slab, part.position, type?.kind === "part_type" ? partFootprint(type, part) : []);
+    opening = footprintOverOpening(slab, part.position, footprint());
   }
   return { topMm: opening === "clear" ? null : slabPlaneMm(model, slab, part.position), opening };
 }
@@ -764,7 +810,8 @@ export function hostName(model: ModelState, host: PartHost): string {
     return el ? `${el.kind.replace(/_/g, " ")} ${el.id}, ${station}` : `${host.elementId} (deleted)`;
   }
   const slab = model.elements[host.elementId];
-  return slab?.kind === "slab" ? `slab ${slab.id}${slab.partition?.level ? ` on ${slab.partition.level}` : ""}` : `slab ${host.elementId} (deleted)`;
+  if (!slab) return `slab or roof ${host.elementId} (deleted)`;
+  return `${standsOnWord(slab)} ${slab.id}${slab.partition?.level ? ` on ${slab.partition.level}` : ""}`;
 }
 
 /** What a placed part stands on, and whether it actually sits there. */
@@ -785,7 +832,7 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   }
   const { topMm: top, opening, unsupported } = hostSupport(model, part);
   if (unsupported) return { status: "unsupported", label: `The material of ${name} cannot support placement`, topMm: null, curbMm, gapMm: null };
-  if (opening === "clear") return { status: "over_opening", label: `Over an opening in ${name}, with none of the slab under it`, topMm: null, curbMm, gapMm: null, opening };
+  if (opening === "clear") return { status: "over_opening", label: `Over an opening in ${name}, with none of the ${hostWord(model, part.host)} under it`, topMm: null, curbMm, gapMm: null, opening };
   if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
   const gap = partBaseMm(model, part) - (top + curbMm);
   const on = `${name}${curbMm > 0 ? ` on a ${len(curbMm)} curb` : ""}`;
@@ -943,19 +990,22 @@ function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: {
   return out;
 }
 
-/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept). Obstacle lint can request only the swept envelopes. */
+/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept), measured from the part's body without its supports (`clearanceBounds`). Obstacle lint can request only the swept envelopes. */
 export function partClearances(model: ModelState, part: PartInstance, scope: "all" | "swept" = "all"): PlacedClearance[] {
   if (part.planned !== undefined) return [];
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return [];
   const def = type.definition;
   if (!def.clearances?.length && !part.clearances && !def.positions?.length) return [];
-  const box = localBounds(resolveGeometry(def, part.values));
+  const solids = resolveGeometry(def, part.values);
+  const box = clearanceBounds(solids);
+  // A travel's sweep covers every solid, supports too, so its face is told against the whole part.
+  const whole = localBounds(solids);
   const dim = (d: Dim) => resolveDim(def, part.values, d);
-  const zones = scope === "swept" ? sweptEnvelopes(def, part, box) : [
+  const zones = scope === "swept" ? sweptEnvelopes(def, part, whole) : [
     ...resolveClearances(def.clearances, part.clearances, box, dim).map((z) => autoShiftClearanceForWalls(model, part, box, z)),
     ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim, (name) => paramValue(def, part.values, name)),
-    ...sweptEnvelopes(def, part, box),
+    ...sweptEnvelopes(def, part, whole),
   ];
   if (zones.length === 0) return [];
   const base = partBaseMm(model, part);
@@ -964,16 +1014,16 @@ export function partClearances(model: ModelState, part: PartInstance, scope: "al
 }
 
 /**
- * Parts standing on a slab being deleted. They keep their host link (it now
- * names a slab that is gone, which Properties and the coordination lint say);
- * undoing the delete puts the deck back under them. Scans parts only when a
- * slab is among the deleted.
+ * Parts standing on a slab or roof being deleted. They keep their host link (it now
+ * names one that is gone, which Properties and the coordination lint say);
+ * undoing the delete puts the deck back under them. Scans parts only when
+ * something a part can stand on is among the deleted.
  */
 export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): ElementId[] {
   let hostGone = false;
   for (const id of removed) {
-    const k = model.elements[id]?.kind;
-    if (k === "slab" || (k !== undefined && LINE_HOST_KINDS.has(k))) hostGone = true;
+    const el = model.elements[id];
+    if (el && (standsOnRow(el) || LINE_HOST_KINDS.has(el.kind))) hostGone = true;
   }
   if (!hostGone) return [];
   return elementsOfKind(model.elements, "part")
@@ -981,20 +1031,26 @@ export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): 
     .map((el) => el.id);
 }
 
-/** Candidate slab top at a point or under a part, for both picking and changing a host. */
-export function slabSupportTopMm(model: ModelState, slab: Slab, target: Vec2 | PartInstance): number | null {
+/**
+ * The top a slab or roof offers at a point or under a part, for both picking
+ * and changing a host. Null where the insertion point is outside its outline
+ * or (for a part) wholly over an opening: a face's plane carries on past its
+ * edge, but there is nothing there to stand on.
+ */
+export function surfaceSupportTopMm(model: ModelState, surface: BimElement, target: Vec2 | PartInstance): number | null {
   const point = "position" in target ? target.position : target;
-  if (slab.outline.length < 3 || !pointInOutline(point, slab.outline)) return null;
-  const host: PartHost = { kind: "slab", elementId: slab.id };
+  const outline = standsOnRow(surface)?.footprint(surface, model.elements);
+  if (!outline || !pointInOutline(point, outline)) return null;
+  const host: PartHost = { kind: "slab", elementId: surface.id };
   return "position" in target ? hostSupport(model, target, host).topMm : hostTopMm(model, host, point);
 }
 
-/** Slabs under a point or the footprint of a placed part, highest first. */
-export function slabsUnder(model: ModelState, target: Vec2 | PartInstance): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
-  return elementsOfKind(model.elements, "slab")
+/** Our slabs and roofs under a point or the footprint of a placed part, highest first. */
+export function surfacesUnder(model: ModelState, target: Vec2 | PartInstance): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
+  return recordsOfKinds(model.elements, surfaceFaceKinds())
     .flatMap((s) => {
       const host: PartHost = { kind: "slab", elementId: s.id };
-      const topMm = slabSupportTopMm(model, s, target);
+      const topMm = surfaceSupportTopMm(model, s, target);
       return topMm === null ? [] : [{ id: s.id, name: hostName(model, host), topMm }];
     })
     .sort((a, b) => b.topMm - a.topMm);

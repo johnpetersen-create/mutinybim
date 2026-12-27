@@ -30,6 +30,7 @@ export interface ChecklistPaneProps {
   readonly blockedReason: string
   /** Why the check rule settings are read-only for this person (not a model manager); null or absent when they may change them. */
   readonly manageBlocked?: string | null
+  readonly privateNotesVisible?: boolean
   readonly actorName: string
   readonly submit: (command: Command, undoLabel: string) => string | null
   readonly onSelect: (ids: readonly string[]) => void
@@ -76,7 +77,7 @@ export function useCanVerify(projectId: string): boolean | null {
   return codeStudy ? canVerify : false
 }
 
-export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReason, manageBlocked = null, actorName, submit, onSelect, onClose, onReviewMerge, questions, submittals, branchChannel = null, onWitness, onPreviewDecision }: ChecklistPaneProps) {
+export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReason, manageBlocked = null, privateNotesVisible = true, actorName, submit, onSelect, onClose, onReviewMerge, questions, submittals, branchChannel = null, onWitness, onPreviewDecision }: ChecklistPaneProps) {
   const [attempt, setAttempt] = useState(0)
   const { requirements, problem } = useModelRequirements(model, attempt)
   const canVerify = useCanVerify(projectId)
@@ -87,6 +88,7 @@ export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReaso
       model={model}
       acceptBlocked={canEdit ? null : blockedReason}
       manageBlocked={manageBlocked}
+      privateNotesVisible={privateNotesVisible}
       onSelect={onSelect}
       onClose={onClose}
       {...(questions ? { questions } : {})}

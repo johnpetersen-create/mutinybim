@@ -12,19 +12,11 @@ import { calcSheetTemplate } from "../calc-sheets/point";
 import { peerReads } from "../elements/feature";
 import { BLOCKS_CALC_FEATURE } from "./calc-block";
 import { calcBlockInputSchema } from "./schema";
-import { blockTableInputSchema, blockTableProblem, blockTableSpec } from "./table-spec";
+import { blockTableInputSchema, blockTableProblem, blockTableSpec, keynoteEntrySchema } from "./table-spec";
 import type { CalcBlockSpec, FieldBlockSpec } from "./types";
 import { cleanSheetTableGraphics, sheetTableGraphicsSchema } from "../drawing/table-graphics";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
-
-const keynoteEntrySchema = z
-  .object({
-    key: z.string().trim().min(1).max(24),
-    text: z.string().trim().min(1).max(1000),
-    group: z.string().trim().min(1).max(120).optional(),
-  })
-  .strict();
 
 export const keynotePatchSchema = z
   .object({
@@ -219,7 +211,13 @@ export function executeBlockCommand(model: ModelState, command: BlockCommand): E
             {
               keyOf: (k) => k.key,
               textOf: (k) => k.text,
-              withText: (k, text) => ({ ...k, text }),
+              withText: (k, text) => {
+                const description = keynoteEntrySchema.shape.text.safeParse(text);
+                if (!description.success) {
+                  refuse("invalid_value", `Keynote "${k.key}" cannot have a blank description. Enter text or remove the row.`, [item.id]);
+                }
+                return { ...k, text: description.data };
+              },
               label: `keynote list "${item.id}"`,
               keyLabel: "keynote",
               maxLength: 1000,
@@ -240,6 +238,12 @@ export function executeBlockCommand(model: ModelState, command: BlockCommand): E
               : current.template;
         const subjectId: ElementId | undefined = command.subjectId === null ? undefined : command.subjectId !== undefined ? asElementId(command.subjectId) : current.subjectId;
         const graphics = command.graphics === null ? undefined : command.graphics !== undefined ? cleanSheetTableGraphics(command.graphics) : current.graphics;
+        if (hasKeynotePatch && table?.kind === "keynotes" && command.graphics !== undefined) {
+          // The table overrides block graphics in the editor and on paper. Keep
+          // both in sync when a keyed edit changes the style without a full table.
+          const { graphics: _previous, ...unstyled } = table;
+          table = graphics ? { ...unstyled, graphics } : unstyled;
+        }
         const next: FieldBlockSpec = {
           template,
           ...(subjectId !== undefined ? { subjectId } : {}),

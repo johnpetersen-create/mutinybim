@@ -118,7 +118,7 @@ import {
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
-import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
+import { firstIssue, glazingMaterialValue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
 import { wornTypeId } from "./kit-parts";
 import { ScriptRunError, type ScriptContext } from "./context";
 import {
@@ -287,6 +287,8 @@ export interface FaceMaterialsSpec {
   readonly top?: string;
   /** Bottom / soffit finish face for horizontal hosts (`values["material.bottom_id"]`). */
   readonly bottom?: string;
+  /** Glass of a window, a glazed door or a storefront (`values["material.glazing_id"]`): a material of category `glazing`. */
+  readonly glazing?: string;
   /** Explicit wall exterior face override (`values["material.exterior_side"]`). */
   readonly exteriorSide?: "left" | "right";
 }
@@ -1050,6 +1052,7 @@ const FACE_MATERIALS_OPTIONS = knownOptionKeys<FaceMaterialsSpec>({
   interior: true,
   top: true,
   bottom: true,
+  glazing: true,
   exteriorSide: true,
 });
 
@@ -1759,6 +1762,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (faces.bottom !== undefined) {
       values[MATERIAL_BOTTOM_ID_KEY] = requireMaterial(ctx, faces.bottom, "rendering.setFaceMaterials.bottom").id;
     }
+    if (faces.glazing !== undefined) {
+      Object.assign(values, glazingMaterialValue(ctx, faces.glazing, "rendering.setFaceMaterials.glazing"));
+    }
     if (faces.exteriorSide !== undefined) {
       if (faces.exteriorSide !== "left" && faces.exteriorSide !== "right") {
         throw new ScriptRunError(
@@ -1770,7 +1776,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 
     if (Object.keys(values).length === 0) {
       throw new ScriptRunError(
-        "rendering.setFaceMaterials requires at least one of primary, exterior, interior, top, bottom, or exteriorSide.",
+        "rendering.setFaceMaterials requires at least one of primary, exterior, interior, top, bottom, glazing, or exteriorSide.",
       );
     }
 

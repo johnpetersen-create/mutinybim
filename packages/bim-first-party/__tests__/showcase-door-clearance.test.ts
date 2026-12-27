@@ -26,12 +26,12 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
   });
   const on = (id: string) => found.filter((f) => f.elementIds.includes(id));
 
-  it("reports the drain stack in the exterior entry door's landing as an error, citing IRC R311.3", () => {
+  it("reports the drain stack in the exterior entry door's landing as an error, citing the 2021 IBC the Showcase records as its building code", () => {
     const stack = on(DOOR_CLEARANCE_IDS.stack);
     expect(stack).toHaveLength(1);
     expect(stack[0]).toMatchObject({ rule: EXTERIOR_DOOR_LANDING_RULE, severity: "error" });
     expect(stack[0]!.elementIds).toContain(DOOR_CLEARANCE_ENTRY);
-    expect(stack[0]!.message).toMatch(/^Door P109-1 \(exterior\): .* is in its leaf swing and landing below the head \(clear floor: IRC R311\.3\/VRC 36 in\.\)$/);
+    expect(stack[0]!.message).toMatch(/^Door P109-1 \(exterior\): .* is in its leaf swing and landing below the head \(clear floor: 2021 IBC 1010\.1\.5\/VCC 44 in\.\)$/);
     // No hard clash with the door or its wall: the gap this check closes.
     expect(all.filter((f) => f.rule === "clash-hard" && f.elementIds.includes(DOOR_CLEARANCE_IDS.stack))).toEqual([]);
   });

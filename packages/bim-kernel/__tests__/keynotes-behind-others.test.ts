@@ -219,6 +219,7 @@ describe("a keynote tag on a hidden box, and the list", () => {
     ["in the corner a crop polygon cuts away", { x: 8000, y: 4600 }, cropped(0, { cropPolygon: NOTCHED }), gone],
     ["inside the crop polygon", { x: 8000, y: 3500 }, cropped(0, { cropPolygon: NOTCHED }), shown],
     ["within the offset past the crop polygon", { x: 8000, y: 4400 }, cropped(10, { cropPolygon: NOTCHED }), shown],
+    ["hidden by its own ID", { x: 4000, y: 3500 }, { hiddenElementIds: ["t"] }, gone],
     ["with placed tags switched off", { x: 4000, y: 3500 }, { hiddenCategories: ["explicit_tags"] }, gone],
   ] as const)("agree when the tag is %s", (_what, at, props, expected) => {
     expect(printedAndListed(at, props)).toEqual(expected);

@@ -14,6 +14,7 @@ import { clientOnly } from '../../client-only'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
 import { typingInField } from '../input/typing-in-field'
+import type { AssistantTarget } from '../meet/Asks'
 import { MeetButton } from '../meet/MeetButton'
 import type { GuestInvite } from '../meet/use-guest-link'
 import { WalkControls } from '../WalkControls'
@@ -35,12 +36,14 @@ interface Props {
   readonly link?: () => string
   /** Set for whoever may let guests in. */
   readonly invite?: GuestInvite | null
+  /** The model as this person's assistant names it, for asking it for changes from inside the walk. */
+  readonly assistant?: AssistantTarget
   /** Walking is all this page does, so the walk brings its own meeting button, tools and way back in. An editor has places for them. */
   readonly alone?: boolean
 }
 
 /** Everything drawn over a walk: what you can use, the course, the meeting and the keys. */
-export function WalkShell({ walk, views, shown, units, link, invite, alone = false }: Props) {
+export function WalkShell({ walk, views, shown, units, link, invite, assistant, alone = false }: Props) {
   const { viewer, walking, meet } = walk
   return (
     <>
@@ -48,12 +51,12 @@ export function WalkShell({ walk, views, shown, units, link, invite, alone = fal
       {/* One column between the walk's own controls, so the meeting never lies over the game. In a short window the meeting shrinks and scrolls first. */}
       <div className={cn('pointer-events-none absolute bottom-26 left-1 top-12 z-30 flex max-w-[calc(100%-0.5rem)] flex-col items-start gap-2 overflow-y-auto p-2 pointer-coarse:bottom-48', alone && 'max-sm:top-32')} data-testid="walk-panels">
         {walking && viewer && shown && <WalkGames viewer={viewer} view={walk.view} views={views ?? NO_VIEWS} units={units} />}
-        {meet.room && walk.panelOpen && <MeetPanel meet={meet} room={meet.room} link={link} invite={invite} onClose={() => walk.setPanelOpen(false)} />}
+        {meet.room && <MeetPanel meet={meet} room={meet.room} link={link} invite={invite} assistant={assistant} open={walk.panelOpen} onOpen={walk.openPanel} onClose={walk.closePanel} />}
       </div>
       {alone && viewer && (
         <div className="absolute right-3 top-3 z-30 flex flex-col items-end gap-1.5">
           <div className="flex gap-1.5">
-            <MeetButton meet={meet} panelOpen={walk.panelOpen} onTogglePanel={() => walk.setPanelOpen(!walk.panelOpen)} />
+            <MeetButton meet={meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
             {!walking && <Button size="sm" className="h-7 px-2 text-xs" onClick={(e) => { if (e.detail > 0) e.currentTarget.blur(); walk.toggle() }}><Footprints data-icon="inline-start" />Walk</Button>}
           </div>
           {meet.turnedAway && !meet.room && <p role="status" className="w-56 rounded-lg border bg-background/95 px-3 py-2 text-xs text-foreground shadow-md">{meet.turnedAway}</p>}

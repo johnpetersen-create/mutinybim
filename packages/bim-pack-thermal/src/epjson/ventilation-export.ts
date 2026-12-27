@@ -2,6 +2,7 @@
 import { spaceLabel, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-pack/runtime";
 import { cfmWords, floorAreaBounds, OCCUPANT_DIVERSITY_POINT, readVentilationControl, roomOutdoorAirNeed, roomOutdoorAirRates, type FloorAreaBounds, type RoomOutdoorAirRates, type StatedVentilationControl, type UnitVentilationControlInput, type VentilationControl } from "../ventilation-control";
+import { byMembership } from "./air-loop-membership";
 import type { HvacTopologyAirLoopSummary, HvacTopologySummary } from "./hvac-topology";
 
 /**
@@ -235,6 +236,7 @@ export function applyVentilation(input: VentilationExportInput): VentilationExpo
     return space?.kind === "space" ? spaceLabel(space) : String(id);
   };
   const loops = topology?.airLoops ?? [];
+  const loopsByZone = byMembership(loops, (loop) => loop.servedZoneNames);
 
   // A unit named for this run must be one the document simulates.
   const given = new Map<ElementId, UnitVentilationControlInput>();
@@ -255,7 +257,7 @@ export function applyVentilation(input: VentilationExportInput): VentilationExpo
   const markOf = (loop: HvacTopologyAirLoopSummary): string => loop.equipmentMark || String(loop.equipmentId);
   /** How much of a room's need is this unit's, and the words for it when the room is shared. */
   const shareOf = (loop: HvacTopologyAirLoopSummary, zoneName: string): { readonly share: number; readonly note?: string } => {
-    const bringing = loops.filter((l) => l.servedZoneNames.includes(zoneName) && controllers[`${l.name}_OAController`]);
+    const bringing = (loopsByZone.get(zoneName) ?? []).filter((l) => controllers[`${l.name}_OAController`]);
     const list = doc["ZoneHVAC:EquipmentList"]?.[`EquipList_${zoneName}`]?.equipment;
     const zoneUnit = (Array.isArray(list) ? list : []).map(record).some((e) => text(doc[text(e.zone_equipment_object_type)]?.[text(e.zone_equipment_name)]?.outdoor_air_mixer_name) !== "");
     if (bringing.length < 2 && !zoneUnit) return { share: 1 };
@@ -578,7 +580,7 @@ export function applyVentilation(input: VentilationExportInput): VentilationExpo
 
   // ---- What the run reports.
   const peopled = new Set(Object.values(people).map((p) => p.zone_or_zonelist_or_space_or_spacelist_name));
-  const rooms = [...zoneNameToSpaceId].map(([zoneName, spaceId]) => ({ spaceId, zoneName, label: labelOf(spaceId), airLoopNames: loops.filter((l) => l.servedZoneNames.includes(zoneName)).map((l) => l.name), hasPeople: peopled.has(zoneName) }));
+  const rooms = [...zoneNameToSpaceId].map(([zoneName, spaceId]) => ({ spaceId, zoneName, label: labelOf(spaceId), airLoopNames: (loopsByZone.get(zoneName) ?? []).map((l) => l.name), hasPeople: peopled.has(zoneName) }));
   if (!input.weatherFileRun) {
     const pair = (key: string, variable: string): readonly [string, string] => [key, variable];
     const series = [

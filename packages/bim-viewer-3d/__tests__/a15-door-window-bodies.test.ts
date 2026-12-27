@@ -18,11 +18,13 @@
  */
 import * as THREE from "three";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { phaseStandingOf, planGapsOf, type ModelState, type Wall } from "@permitzip/bim-kernel";
+import { registeredMaterialById, phaseStandingOf, planGapsOf, type ModelState, type Wall } from "@permitzip/bim-kernel";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { elementSolid } from "../../bim-kernel/src/drawing/solids";
 import { MM } from "../src/coords";
 import { changedElements, elementSolids, type Solid } from "../src/native-geometry";
+import { ModelViewer3D } from "../src/viewer";
+import { ViewerPalette } from "../src/viewer-colors";
 
 installFirstPartyAddOns();
 
@@ -63,8 +65,8 @@ function wallWith(openingType: "door" | "window", extra: Record<string, unknown>
 describe("a15-door-window-bodies", () => {
   it("a door draws a frame and a closed leaf that fill the hole the wall leaves", () => {
     const solids = solidsOf(wallWith("door"), "o");
-    expect(solids.map((s) => s.group).sort()).toEqual(["filler"]);
-    const pts = corners(solids[0] as Solid);
+    expect(solids.map((s) => s.group).sort()).toEqual(["closure", "filler"]);
+    const pts = solids.flatMap(corners);
     // Exactly the void: 900 wide about 3000, floor to 2100, as deep as the 200 wall.
     expect(bounds(pts)).toEqual({ min: { x: 2550, y: -100, z: 0 }, max: { x: 3450, y: 100, z: 2100 } });
     // Jamb inner faces, the head's underside and the leaf's 45 mm on the face it opens to (+y).
@@ -72,6 +74,35 @@ describe("a15-door-window-bodies", () => {
     expect(pts.some((p) => p.y === 55 && p.x === 2600 && p.z === 0)).toBe(true);
     // Four boxes (two jambs, head, leaf): six faces of four corners each.
     expect(pts.length).toBe(4 * 24);
+  });
+
+  it.each([
+    ["SINGLE_SWING_LEFT", 1], ["DOUBLE_DOOR_SINGLE_SWING", 2], ["SLIDING_TO_LEFT", 8], ["FOLDING_TO_LEFT", 2], ["ROLLINGUP", 7], ["SWING_FIXED_LEFT", 1],
+  ])("tells what moves in a %s door from the frame round it", (operation, boxes) => {
+    const solids = solidsOf(wallWith("door", { values: { "architecture.door_operation": operation } }), "o");
+    const panels = corners(solids.find((s) => s.group === "closure") as Solid);
+    expect(panels.length).toBe(boxes * 24);
+    const frame = bounds(corners(solids.find((s) => s.group === "filler") as Solid)), leaf = bounds(panels);
+    expect(frame).toMatchObject({ min: { x: 2550, z: 0 }, max: { x: 3450, z: 2100 } });
+    expect(leaf.min.x).toBeGreaterThan(frame.min.x);
+    expect(leaf.max.z).toBeLessThan(frame.max.z);
+  });
+
+  it("paints a leaf with no finish plain and light, and leaves its frame and any finish of its own alone", () => {
+    const viewer = Object.assign(Object.create(ModelViewer3D.prototype) as { material(g: Solid["group"], tint?: number, of?: { materialId?: string }): THREE.MeshStandardMaterial }, {
+      visualStyle: "shaded", tieStep: 1, materials: new Map(), palette: new ViewerPalette(), finishOf: ({ materialId }: { materialId?: string }) => registeredMaterialById(materialId ?? "") ?? null,
+    });
+    const look = ({ color, metalness, map }: THREE.MeshStandardMaterial) => ({ color: `#${color.getHexString()}`, metalness, plain: map === null });
+    expect(look(viewer.material("closure"))).toEqual({ color: "#b7b1a6", metalness: 0, plain: true });
+    expect(look(viewer.material("filler"))).toMatchObject({ color: "#3c3a37" });
+    const wood = { materialId: "architecture.wood_door" };
+    expect(look(viewer.material("closure", undefined, wood))).toEqual(look(viewer.material("filler", undefined, wood)));
+  });
+
+  it("prints a door in the lines it had before its leaf had a look of its own", () => {
+    const m = wallWith("door");
+    const body = elementSolid(m.head as ModelState, m.head.elements.o!, 0)!;
+    expect(new Set(body.pieces.map((p) => p.finish))).toEqual(new Set([undefined]));
   });
 
   it.each(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT"])("leaves a transparent pane in the closed %s leaf", (operation) => {
@@ -88,6 +119,7 @@ describe("a15-door-window-bodies", () => {
     const solids = solidsOf(m, "o");
     expect(solids.filter((s) => hits(s, 3)).map((s) => s.group)).toEqual(["glazing"]);
     expect(solids.filter((s) => hits(s, 2.58))).toMatchObject([{ group: "filler", materialId: "architecture.wood_door" }]);
+    expect(solids.filter((s) => hits(s, 2.65))).toMatchObject([{ group: "closure", materialId: "architecture.wood_door" }]);
     expect(solids.find((s) => s.group === "glazing")!.materialId).toBeUndefined();
   });
 
@@ -109,13 +141,13 @@ describe("a15-door-window-bodies", () => {
   });
 
   it("a double door has two leaves; flipped, its leaf is on the other face", () => {
-    const double = corners(solidsOf(wallWith("door", { values: { "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING" } }), "o")[0] as Solid);
+    const double = solidsOf(wallWith("door", { values: { "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING" } }), "o").flatMap(corners);
     expect(double.length).toBe(5 * 24);
     // The 3 mm gap between the leaves at the middle.
     expect(double.some((p) => Math.abs(p.x - 2998.5) <= 1)).toBe(true);
     expect(double.some((p) => Math.abs(p.x - 3001.5) <= 1)).toBe(true);
     expect(double.some((p) => p.x === 3000)).toBe(false);
-    const flipped = corners(solidsOf(wallWith("door", { side: -1 }), "o")[0] as Solid);
+    const flipped = solidsOf(wallWith("door", { side: -1 }), "o").flatMap(corners);
     expect(flipped.some((p) => p.y === -55 && p.x === 2600)).toBe(true);
     expect(flipped.some((p) => p.y === 55)).toBe(false);
   });
@@ -190,7 +222,7 @@ describe("a15-door-window-bodies", () => {
       const type = el.kind === "opening" ? el.openingType : el.kind;
       workByType.set(type, (workByType.get(type) ?? new Set<string>()).add(`${bodies.length} solids, ${triangles} triangles`));
     }
-    expect(Object.fromEntries([...workByType].map(([type, shapes]) => [type, [...shapes]]))).toEqual({ door: ["1 solids, 48 triangles"], window: ["2 solids, 72 triangles"] });
+    expect(Object.fromEntries([...workByType].map(([type, shapes]) => [type, [...shapes]]))).toEqual({ door: ["2 solids, 48 triangles"], window: ["2 solids, 72 triangles"] });
   });
 
   it("window and door 3D/section bodies follow a host wall's startOffsetMm (matching the wall boolean cutout)", () => {

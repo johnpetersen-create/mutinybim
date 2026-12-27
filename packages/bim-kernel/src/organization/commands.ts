@@ -56,7 +56,7 @@ import {
 import { MAX_TYPICAL_COPIES, arrayCopies } from "./typicals";
 import { ORG_FIELDS, organizationFieldValue } from "./fields";
 import { keepFallbackLine, unresolvableTagStyleFields } from "../annotation/tag-types";
-import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
+import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, VIEW_TITLE_TEXT_STYLE_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
 import { lockOf } from "../elements/read";
@@ -161,6 +161,13 @@ function tagStyleKindsStored(kinds: readonly TagStyleCategory[]): void {
 function tagStyleStructuralKindsStored(kinds: readonly TagStyleCategory[]): void {
   if (kinds.some((k) => TAG_STYLE_CATEGORIES_STRUCTURAL.includes(k)) && !peerReads(TAGS_STRUCTURAL_STYLES_FEATURE)) {
     refuse("invalid_value", "Beam, column and footing tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** View titles take a text style only on peers that read the role; say so before an older one refuses the shape. */
+function textStyleRolesStored(roles: readonly TextStyleRole[] | undefined): void {
+  if (roles?.includes("view_title") && !peerReads(VIEW_TITLE_TEXT_STYLE_FEATURE)) {
+    refuse("invalid_value", "A text style for view titles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
   }
 }
 
@@ -811,10 +818,10 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles and masks on tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         if (command.textStyleId && !org.textStyleById.has(command.textStyleId)) {
-          refuse("element_not_found", `There is no text type "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
+          refuse("element_not_found", `There is no text style "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
         }
         mustBeNewId(edit, command.styleId);
         uniqueName(org.tagStyles, command.name, null, "tag style");
@@ -842,10 +849,10 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles and masks on tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         if (command.textStyleId && !org.textStyleById.has(command.textStyleId)) {
-          refuse("element_not_found", `There is no text type "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
+          refuse("element_not_found", `There is no text style "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
         }
         const s = liveTagStyle(org, command.styleId);
         if (command.name !== undefined) uniqueName(org.tagStyles, command.name, s.id, "tag style");
@@ -874,10 +881,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "create_text_style": {
         if (!peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Text types can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
+        textStyleRolesStored(command.defaultFor);
         mustBeNewId(edit, command.styleId);
-        uniqueName(org.textStyles, command.name, null, "text type");
+        uniqueName(org.textStyles, command.name, null, "text style");
         const defaultFor = command.defaultFor ?? [];
         const summary = takeTextDefaults(edit, org, command.styleId, defaultFor);
         const last = org.textStyles[org.textStyles.length - 1]?.entry.order;
@@ -898,10 +906,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "update_text_style": {
         if (!peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Text types can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         const s = liveTextStyle(org, command.styleId);
-        if (command.name !== undefined) uniqueName(org.textStyles, command.name, s.id, "text type");
+        textStyleRolesStored(command.defaultFor ?? s.entry.defaultFor);
+        if (command.name !== undefined) uniqueName(org.textStyles, command.name, s.id, "text style");
         const summary = command.defaultFor ? takeTextDefaults(edit, org, s.id, command.defaultFor) : [];
         const fontFamily = command.fontFamily !== undefined ? command.fontFamily : s.entry.fontFamily;
         const colorVal = command.color !== undefined ? command.color : s.entry.color;
@@ -925,10 +934,10 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "delete_text_style": {
         if (!peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Text types can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         const s = liveTextStyle(org, command.styleId);
-        if (org.textStyles.length <= 1) refuse("invalid_value", "Keep at least one text type in the model.", [asElementId(s.id)]);
+        if (org.textStyles.length <= 1) refuse("invalid_value", "Keep at least one text style in the model.", [asElementId(s.id)]);
         const tagUsers = org.tagStyles.filter((ts) => ts.entry.textStyleId === s.id).length;
         if (tagUsers > 0) refuse("in_use", `${plural(tagUsers, "tag style")} ${tagUsers === 1 ? "uses" : "use"} "${s.entry.name}". Switch them first.`, [asElementId(s.id)]);
         edit.putEntry(s.id, s.entry, true);
@@ -1234,11 +1243,11 @@ function tagStyleExtrasFrom(was: TagStyleEntry | undefined, c: TagStyleExtrasInp
 
 function liveTextStyle(org: Organization, styleId: string): Resolved<TextStyleEntry> {
   const s = org.textStyleById.get(styleId);
-  if (!s) refuse("element_not_found", `There is no text type "${styleId}". It may have been deleted; reopen Text types.`, [asElementId(styleId)]);
+  if (!s) refuse("element_not_found", `There is no text style "${styleId}". It may have been deleted; reopen Text styles.`, [asElementId(styleId)]);
   return s;
 }
 
-/** A role is the default of one text type: the roles `styleId` now takes come off every other text type. */
+/** A role is the default of one text style: the roles `styleId` now takes come off every other text style. */
 function takeTextDefaults(edit: Edit, org: Organization, styleId: string, roles: readonly TextStyleRole[]): string[] {
   const taking = new Set(roles);
   const summary: string[] = [];
@@ -1246,6 +1255,7 @@ function takeTextDefaults(edit: Edit, org: Organization, styleId: string, roles:
     if (other.id === styleId) continue;
     const kept = other.entry.defaultFor.filter((r) => !taking.has(r));
     if (kept.length === other.entry.defaultFor.length) continue;
+    textStyleRolesStored(kept);
     edit.putEntry(other.id, { ...other.entry, defaultFor: kept });
     summary.push(`"${other.entry.name}" is no longer the default for ${other.entry.defaultFor.filter((r) => taking.has(r)).map((r) => r.replace(/_/g, " ")).join(", ")}`);
   }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import {
-  builtinPartType, elementsOfKind, executeCommand, linkAdapterId, linkDesign, serviceHasMember,
+  builtinPartType, elementsOfKind, executeCommand, linkAdapterId, linkDesign, serviceHasMember, serviceLinkName,
   type Command, type ModelState, type PartInstance, type ServiceLink,
 } from "@permitzip/bim-kernel";
 import { disconnectStarter, distributionOf } from "./systems";
@@ -76,7 +76,9 @@ function insert(model: ModelState, part: PartInstance, feed: ReturnType<typeof e
   const breakerA = upstream && breakerRating(upstream);
   const ratingA = spec.ratingA ?? breakerA ?? 30;
   const dedicated = upstream?.members.length === 1;
-  const switchA = dedicated ? Math.max(ratingA, breakerA ?? 0) : ratingA;
+  // A rating asked for sizes the switch. It never changes the breaker the equipment already has.
+  const circuitA = breakerA ?? ratingA;
+  const switchA = Math.max(ratingA, circuitA);
   const sourceId = upstream?.source.elementId ?? spec.sourceId;
   let typeId = spec.typeId;
   if (typeId === undefined) {
@@ -107,6 +109,12 @@ function insert(model: ModelState, part: PartInstance, feed: ReturnType<typeof e
   if (info?.kind !== "disconnect") throw new DisconnectProblem(`"${typeId}" is not a disconnect switch. Choose a disconnect part type.`);
   if (info.busA === null || info.busA < switchA) throw new DisconnectProblem(`Choose a disconnect switch rated at least ${switchA} A. Check the selected type's switch rating.`);
 
+  const notes: string[] = [];
+  if (info.ocpdRole === "integral_ocpd" && info.mainA !== null && info.mainA !== ratingA) {
+    const device = info.fused ? "fuses" : "breaker";
+    notes.push(`${mark} has ${info.mainA} A ${device}, ${info.mainA > ratingA ? "above" : "below"} the ${ratingA} A for ${name}. Check them against its nameplate, or pass typeId with the ${device} it needs.`);
+  }
+
   const commands: Step[] = [place];
   const member = feed?.member;
   if (upstream) commands.push({ type: "remove_link_members", linkId: upstream.id, elementIds: [part.id] });
@@ -119,13 +127,14 @@ function insert(model: ModelState, part: PartInstance, feed: ReturnType<typeof e
     upstreamLinkId = freeId(model, `ckt-${sourceId}-to-${disconnectId}`);
     commands.push({ type: "create_service_link", linkId: upstreamLinkId, sourceId,
       ...(spec.positions ? { positions: spec.positions } : {}), members: [{ elementId: disconnectId }],
-      description: `${name} (via ${mark})`, electrical: { ratingA } });
+      description: `${name} (via ${mark})`, electrical: { ratingA: circuitA } });
+    if (upstream) notes.push(`${name} shared circuit ${serviceLinkName(model.elements, upstream)}. It is now on its own ${circuitA} A circuit through ${mark}.`);
   }
   const downstreamLinkId = spec.downstreamLinkId ?? freeId(model, `ckt-${disconnectId}-to-${slug}`);
   commands.push({ type: "create_service_link", linkId: downstreamLinkId, sourceId: disconnectId,
     members: [member ?? { elementId: part.id }], description: `${name} local feed`, electrical: { ratingA } });
   const command: Batch = { type: "batch_edits", label: `Add local disconnect ${mark}`, commands };
-  return { command, result: { disconnectId, mark, typeId, upstreamLinkId, downstreamLinkId } };
+  return { command, result: { disconnectId, mark, typeId, upstreamLinkId, downstreamLinkId, notes } };
 }
 
 function remove(model: ModelState, feed: ReturnType<typeof electricalFeed>) {

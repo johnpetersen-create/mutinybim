@@ -1,5 +1,6 @@
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
+import { seenCut } from "../section-cut";
 import type { Vec2 } from "../types";
 import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
@@ -45,12 +46,13 @@ export function planProjector(ceiling: boolean, cutZMm?: number): Projector {
   return { toViewer: p3(0, 0, k), nearMin: -Infinity, nearMax: cutZMm === undefined ? Infinity : k * cutZMm, project: (p) => ({ u: p.x, v: p.y, near: k * p.z }) };
 }
 
-/** Section frame: u along the cut from its start, v elevation, near = minus the distance beyond the cut plane. */
-export function sectionProjector(start: Vec2, end: Vec2, direction: 1 | -1, depthMm: number): Projector {
+/** Section frame: u along the cut from the end at the viewer's left (`seenCut`), v elevation, near = minus the distance beyond the cut plane. */
+export function sectionProjector(from: Vec2, to: Vec2, direction: 1 | -1, depthMm: number): Projector {
+  const { start, end } = seenCut({ start: from, end: to, direction, depthMm });
   const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
   const ax = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
-  // perp(axis) = (-y, x); the section looks along direction * perp.
-  const look = { x: -ax.y * direction, y: ax.x * direction };
+  // The section looks along perp(axis) = (-y, x).
+  const look = { x: -ax.y, y: ax.x };
   return {
     toViewer: p3(-look.x, -look.y, 0),
     nearMin: -depthMm,

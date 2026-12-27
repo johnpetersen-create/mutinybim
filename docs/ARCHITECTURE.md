@@ -16,6 +16,7 @@ known debts; that list may only shrink.
  6  bim-devserver · services/bim-authority            run models, serve clients
     bim-mcp · bim-mcp-packs · bim-script-runner       serve agents, run their scripts
     bim-agent · bim-cli                              the agent loop and the `mutiny` command
+    bim-bench                                        MutinyBench, the agent eval runner
  5  bim-viewer · bim-viewer-3d · bim-ui · bim-grid    browser screens
     bim-schedules-ui
  4  bim-pack-* · bim-first-party                      trades, through bim-pack only

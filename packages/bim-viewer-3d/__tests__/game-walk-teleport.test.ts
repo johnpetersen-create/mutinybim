@@ -12,6 +12,8 @@ import { WalkMarks } from "../src/walk-marks";
 import { SiteContextRenderer } from "../src/site-context";
 import { ModelViewer3D } from "../src/viewer";
 import { WalkMotion } from "../src/walk";
+import { KeptDraws } from "../src/kept-draws";
+import { drawSolids } from "./draw-solids";
 
 function makeFloorMesh(w: number, d: number, cx: number, cy: number, cz: number): THREE.Mesh {
   const geo = new THREE.BoxGeometry(w, 0.2, d);
@@ -57,7 +59,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
     walkPlay,
     walkEffects: { stop: () => false },
     gameWalkOn: false,
-    avatars: new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], material: () => new THREE.MeshBasicMaterial() }),
+    avatars: new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], skins: () => [], material: () => new THREE.MeshBasicMaterial() }),
     marks: new WalkMarks(),
     walkEyesSet: false,
     pendingTeleport: null,
@@ -193,13 +195,13 @@ describe("walk mode teleportCamera (#903)", () => {
     const mount = jest.fn((_root: unknown, _id: string, _asset: unknown, _pose: unknown, loaded: () => void) => loaded());
     Object.assign(viewer, {
       siteContextRenderer: site,
-      nativeEntries: [], nativeEntriesByElement: new Map(),
+      keptDraws: new KeptDraws(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
       visualFallbackMeshes: new Map(), visualAssetRoot: new THREE.Group(),
       visualAssetModulePromise: Promise.resolve({}), visualAssetManager: { mount },
       visualStyle: "shaded", materials: new Map(), toneMaterials: new Map(),
       palette: { edge: new THREE.LineBasicMaterial() },
     });
-    viewer["drawSolid"]({
+    drawSolids(viewer).solid({
       elementId: asElementId("platform"), version: 1, shape: "box", group: "structure",
       center: [3, 0.2, -2], size: [4, 0.2, 4], yaw: 0,
       visualAsset: { format: "glb", uri: "/platform.glb" },
@@ -239,7 +241,7 @@ describe("walk mode teleportCamera (#903)", () => {
     };
     Object.assign(viewer, {
       siteContextRenderer: site,
-      nativeEntries: [], nativeEntriesByElement: new Map(),
+      keptDraws: new KeptDraws(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
       visualFallbackMeshes: new Map(), visualAssetRoot: new THREE.Group(),
       visualAssetModulePromise: Promise.resolve({}), visualAssetManager: { mount },
       visualStyle: "shaded", materials: new Map(), toneMaterials: new Map(),
@@ -247,17 +249,18 @@ describe("walk mode teleportCamera (#903)", () => {
     });
     const id = asElementId("platform");
     const material = new THREE.MeshBasicMaterial();
+    const drawn = drawSolids(viewer);
     const draw = (uri: string) => {
-      viewer["drawSolid"]({
+      drawn.solid({
         elementId: id, version: 1, shape: "box", group: "structure",
         center: [3, 0.2, -2], size: [4, 0.2, 4], yaw: 0,
         visualAsset: { format: "glb", uri }, visualAnchor: { position: [3, 0.2, -2], yaw: 0 },
       }, material, false);
       // Only the first solid carries the asset. Its sibling must follow the same visibility.
-      viewer["drawSolid"]({
+      drawn.solid({
         elementId: id, version: 1, shape: "box", group: "structure",
         center: [7, 0.2, -2], size: [3, 0.2, 4], yaw: 0,
-      }, material, false);
+      }, material, false, true);
     };
     const land = (eyeY: number) => {
       for (const x of [3000, 7000]) {
@@ -272,9 +275,7 @@ describe("walk mode teleportCamera (#903)", () => {
       await Promise.resolve();
       land(1.95);
       // Replace the authored solids under the same ID while the old mount is pending.
-      for (const { object } of viewer["nativeEntries"]) viewer["nativeRoot"].remove(object);
-      viewer["nativeEntries"] = [];
-      viewer["nativeEntriesByElement"].clear();
+      drawn.clear();
       viewer["visualFallbackMeshes"].clear();
       gameWalk.invalidateColliders();
       draw("/new.glb");

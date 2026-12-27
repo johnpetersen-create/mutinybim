@@ -6,7 +6,7 @@
 // (`@permitzip/bim-mcp/linked-ifc`) and the tool server asks it over the model server's loopback address.
 // The fixture is synthetic (scripts/bim/rooms.ifc, written by scripts/bim/write-rooms-ifc.mjs).
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -191,6 +191,7 @@ describe('linked IFC files on the local demo, read by a script through the local
 });
 
 describe('a link the dev server has not converted, and a server without the linked read', () => {
+  const NONE = { sources: [], note: null, registrationEmpty: true };
   const IFC = Buffer.from('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
   let dir: string;
   let http: Server | undefined;
@@ -217,11 +218,19 @@ describe('a link the dev server has not converted, and a server without the link
     const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert });
     const origin = await serve(store.handler());
     const ports = createDemoLinkedModels('Priya', (href, init) => fetch(new URL(String(href), origin), init)).linkedModels;
+    // Before anything is linked, the project's list is read and empty: Main and a copy may both say so.
+    const read = devServerLinkedSurfaces(`${origin.replace('http:', 'ws:')}/sync`)!;
+    expect(await read(undefined, projectId, projectId)).toEqual(NONE);
+    const copy = await read(undefined, projectId, `${projectId}~copy`);
+    expect(copy).toMatchObject(NONE);
+    expect(await copy.verify?.()).toBe(true);
     const started = await (await ports.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } })).json() as { versionId: string; sourcePath: string };
+    // Its file hasn't arrived, and it already counts.
+    expect(await copy.verify?.()).toBe(false);
+    expect(await read(undefined, projectId, projectId)).toMatchObject({ note: expect.stringMatching(/unverified/) });
     await (await ports.putFile!({ sourcePath: started.sourcePath, file: new Blob([new Uint8Array(IFC)]) }, () => undefined)).done;
     await ports.convert!({ projectId, versionId: started.versionId });
     const status = async () => ((await (await ports.list({ projectId }, {})).json()) as { references: { versions: { status: string }[] }[] }).references[0]?.versions[0]?.status;
-    const read = devServerLinkedSurfaces(`${origin.replace('http:', 'ws:')}/sync`)!;
     return { store, status, read: () => read(undefined, projectId, projectId), readCopy: () => read(undefined, projectId, `${projectId}~copy`) };
   }
 
@@ -244,6 +253,7 @@ describe('a link the dev server has not converted, and a server without the link
       for (const read of [await link.read(), await link.readCopy()]) {
         expect(read.sources).toEqual([]);
         expect(read.note).toMatch(/unavailable.*unverified/);
+        expect(read).not.toHaveProperty('registrationEmpty');
       }
     } finally {
       release();
@@ -260,6 +270,7 @@ describe('a link the dev server has not converted, and a server without the link
     for (const read of [await link.read(), await link.readCopy()]) {
       expect(read.sources).toEqual([]);
       expect(read.note).toMatch(/unavailable.*unverified/);
+      expect(read).not.toHaveProperty('registrationEmpty');
     }
   }, 60_000);
 
@@ -267,5 +278,63 @@ describe('a link the dev server has not converted, and a server without the link
     const origin = await serve(async () => false);
     const read = devServerLinkedSurfaces(`${origin.replace('http:', 'ws:')}/sync`)!;
     expect(await read(undefined, projectId, projectId)).toMatchObject({ sources: [], note: expect.stringContaining('keeps no linked IFC files') });
+  });
+
+  it.each([
+    { versions: [] },
+    { projectId: ' ', versions: [] },
+    { projectId, versions: [], unlinkedAt: true },
+    { projectId, versions: [], unlinkedAt: 'not a date' },
+  ])('cannot prove an empty inventory from a malformed link row %j', async (row) => {
+    await writeFile(path.join(dir, 'linked-models.json'), JSON.stringify({ version: 2, references: [row] }));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId });
+      const read = await store.surfaces(projectId, async () => true);
+      expect(read).toMatchObject({ sources: [], note: expect.stringMatching(/unverified/) });
+      expect(read).not.toHaveProperty('registrationEmpty');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('cannot certify an empty inventory until the final unlink persists', async () => {
+    const store = new LocalLinkedModels({ dir, servesProject: () => true });
+    const started = await store.startUpload({ projectId, request: {
+      fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture',
+    } });
+    expect(started.status).toBe(200);
+    const { referenceId } = started.body as { referenceId: string };
+    const allow = async () => true;
+    // Both operations enter the already loaded store before the filesystem can finish the save.
+    const [removed, during, other] = await Promise.all([
+      store.unlink(projectId, referenceId),
+      store.surfaces(projectId, allow),
+      store.surfaces('other-project', allow),
+    ]);
+    expect(removed.status).toBe(200);
+    expect(during).toMatchObject({ sources: [], note: expect.stringMatching(/unverified/) });
+    expect(during).not.toHaveProperty('registrationEmpty');
+    expect(other).toEqual(NONE);
+    expect(await store.surfaces(projectId, allow)).toEqual(NONE);
+    const reopened = new LocalLinkedModels({ dir, servesProject: () => true });
+    expect(await reopened.surfaces(projectId, allow)).toEqual(NONE);
+  });
+
+  it('says there are no links only when the list was read: not for a damaged list, another model or an older server', async () => {
+    await writeFile(path.join(dir, 'linked-models.json'), '{ "version": 2, "references": [');
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const store = (folder: string) => new LocalLinkedModels({ dir: folder, servesProject: (id) => id === projectId });
+    const good = store(path.join(dir, 'good'));
+    const allow = async () => true;
+    expect(await good.surfaces(projectId, allow)).toEqual(NONE);
+    for (const unread of [await store(dir).surfaces(projectId, allow), await good.surfaces('another-model', allow)]) {
+      expect(unread).toMatchObject({ sources: [], note: expect.stringMatching(/unverified/) });
+      expect(unread).not.toHaveProperty('registrationEmpty');
+    }
+    const answers: unknown[] = [{ sources: [], note: null }, { sources: [], note: null, registrationEmpty: 'yes' }];
+    const origin = await serve(async (_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers.shift())); return true; });
+    const read = devServerLinkedSurfaces(`${origin.replace('http:', 'ws:')}/sync`)!;
+    for (let i = 0; i < 2; i++) expect(await read(undefined, projectId, projectId)).toEqual({ sources: [], note: null });
   });
 });

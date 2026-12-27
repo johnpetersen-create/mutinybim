@@ -75,7 +75,7 @@ export class WalkCourseRun {
       const [next] = play.marks(WALK_COURSE_WALKER);
       if (!next) {
         this.beacon.visible = false;
-        if (this.guide) this.guide.root.visible = false;
+        this.guide?.hide();
         return true;
       }
       this.mark(next.at);

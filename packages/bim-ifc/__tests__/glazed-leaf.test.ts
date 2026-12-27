@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { activeClassRegistry, classSolidsOf, landImport, withUpgradePolicy, type ClassSolidPart } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classSolidsOf, landImport, MATERIAL_GLAZING_ID_KEY, withUpgradePolicy, type ClassSolidPart } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { importIfc, type StepFile } from "../src";
 import { exported, num, ofType, ref, refs, text } from "./a13a-ifc-support";
@@ -248,4 +248,29 @@ it.each(["covered", "sidelight", "detached", "duplicate", "unrelated", "override
   const { door, parts } = convert(source(0.72, variant));
   expect(door.values?.[KEY]).toBe(variant === "override" ? false : undefined);
   expect(parts.some((p) => p.look === "glazing")).toBe(false);
+});
+
+it("a door's glass goes out in the colour and transparency of the material it names, its frame unchanged", () => {
+  const m = twoLevels("glass-material");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", s: 1900, side: 1,
+    size: { widthMm: 1000, heightMm: 2100 }, values: { [KEY]: true, "architecture.door_operation": "SINGLE_SWING_LEFT" } });
+  const colours = (file: StepFile) => ofType(file, "IFCSURFACESTYLE").flatMap((style) => refs(style, 2).map((id) => {
+    const shade = file.entities.get(id)!;
+    const rgb = file.entities.get(ref(shade, 0))!;
+    return [num(rgb, 1), num(rgb, 2), num(rgb, 3), num(shade, 1)].map((v) => Math.round((v ?? NaN) * 1000) / 1000);
+  }));
+  const frame = [0.12, 0.12, 0.12, 0];
+  // Control: glass with no material keeps the look it always had.
+  expect(colours(exported(m.head).file)).toEqual(expect.arrayContaining([[0.55, 0.8, 0.92, 0.72], frame]));
+  m.ok({ type: "set_element_values", elementIds: ["door"], values: { [MATERIAL_GLAZING_ID_KEY]: "architecture.clear_glazing" } });
+  const { file, text: output } = exported(m.head);
+  const named = colours(file);
+  // #c8e0ee at 0.32 opacity.
+  expect(named).toEqual(expect.arrayContaining([[0.784, 0.878, 0.933, 0.68], frame]));
+  expect(named).not.toContainEqual([0.55, 0.8, 0.92, 0.72]);
+  // The file names the material, and the door still reads back as glazed.
+  expect(output).toContain("'material.glazing_id'");
+  expect(convert(output).parts.filter((p) => p.look === "glazing")).toHaveLength(1);
 });

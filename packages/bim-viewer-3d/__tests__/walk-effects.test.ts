@@ -70,9 +70,9 @@ describe("what a walker can throw", () => {
       // The other light has the same letter on another circuit, which is another leg.
       expect([at.effects.light("lt1"), at.effects.light("lt2")]).toEqual(["off", "on"]);
       expect([...at.changed.mock.calls[0][0]]).toEqual(["lt1"]);
-      expect(use.pending).toMatchObject({ id: "s1", use: "electrical:switch:s1", value: 1 });
-      expect(at.events).toEqual([{ element: "s1", use: "electrical:switch:s1", value: 1, state: "Off", cause: "used" }]);
-      expect(use.states()).toEqual([{ id: "s1", use: "electrical:switch:s1", value: 1 }]);
+      expect(use.pending).toMatchObject({ id: "s1", use: "way:main", value: 1 });
+      expect(at.events).toEqual([{ element: "s1", use: "way:main", value: 1, state: "Off", cause: "used" }]);
+      expect(use.states()).toEqual([{ id: "s1", use: "way:main", value: 1 }]);
     } finally { use.dispose(); }
   });
 
@@ -96,14 +96,31 @@ describe("what a walker can throw", () => {
       key("KeyE");
       expect([at.effects.light("lt1"), at.effects.light("lt2")]).toEqual(["lost", "on"]);
       // Someone else in the walk closes it again, once they are near enough to reach it.
-      const peer = { id: "lp1", use: "electrical:way:c1", value: 0, seq: 1 };
+      const peer = { id: "lp1", use: "way:1", value: 0, seq: 1 };
       use.receive(peer, { ...pose, z: 9 });
       expect(at.effects.light("lt1")).toBe("lost");
       use.receive(peer, pose);
       expect(at.effects.light("lt1")).toBe("on");
-      use.receive({ ...peer, use: "electrical:way:gone", value: 1 }, pose);
+      use.receive({ ...peer, use: "way:9", value: 1 }, pose);
       expect(at.effects.light("lt1")).toBe("on");
     } finally { use.dispose(); }
+  });
+
+  it("keeps a circuit that is moved as somebody left it, at its new breaker", () => {
+    const at = office();
+    at.start();
+    const lit = () => ["lt1", "lt2"].map((id) => at.effects.light(id));
+    at.play.use("lp1", "way:1");
+    at.b.ok({ type: "edit_service_link", linkId: "c1", positions: [5] });
+    at.follow();
+    expect([lit(), at.uses.usesOf("lp1").map((use) => use.id)]).toEqual([["lost", "on"], ["way:3", "way:5"]]);
+    expect(at.play.states()).toEqual([{ element: "lp1", use: "way:5", value: 1 }]);
+    // The other one comes to breaker 1, which was off for the first. Nobody has thrown it for this one.
+    at.b.ok({ type: "edit_service_link", linkId: "c2", positions: [1] });
+    at.follow();
+    expect(lit()).toEqual(["lost", "on"]);
+    at.play.use("lp1", "way:5");
+    expect(lit()).toEqual(["on", "on"]);
   });
 
   it("leaves everything as it is drawn until its links are read, and reads what the walker is near first", () => {
@@ -116,7 +133,7 @@ describe("what a walker can throw", () => {
     for (let i = 0; i < 1000 && at.uses.usesOf("s1").length === 0; i++) at.step(1);
     expect([at.effects.reading, at.uses.usesOf("lp1")]).toEqual([true, []]);
     // The switch works its light already, and still does once the rest is read.
-    at.play.use("s1", "electrical:switch:s1");
+    at.play.use("s1", "way:main");
     expect(at.effects.light("lt1")).toBe("off");
     at.step();
     expect([at.effects.reading, at.effects.light("lt1"), at.uses.usesOf("lp1").length]).toEqual([false, "off", 22]);
@@ -128,10 +145,10 @@ describe("what a walker can throw", () => {
     const { use } = facing(at, "lp1");
     try {
       expect(at.uses.usesOf("lp1")).toHaveLength(0);
-      use.join([{ id: "lp1", use: "electrical:way:c1", value: 1 }, { id: "lp1", use: "electrical:way:c2", value: 1 }]);
+      use.join([{ id: "lp1", use: "way:1", value: 1 }, { id: "lp1", use: "way:3", value: 1 }]);
       use.step(0.1);
       at.step();
-      expect(at.play.use("lp1", "electrical:way:c2", 0)).toBe(true);
+      expect(at.play.use("lp1", "way:3", 0)).toBe(true);
       use.relink(["lp1"], []);
       expect([at.effects.light("lt1"), at.effects.light("lt2")]).toEqual(["lost", "on"]);
     } finally { use.dispose(); }
@@ -142,7 +159,7 @@ describe("what a walker can throw", () => {
     at.enter();
     const { use } = facing(at, "lp1");
     try {
-      use.join([{ id: "lp1", use: "electrical:way:c1", value: 1 }]);
+      use.join([{ id: "lp1", use: "way:1", value: 1 }]);
       use.startOver();
       at.step();
       use.relink(["lp1"], []);
@@ -155,7 +172,7 @@ describe("what a walker can throw", () => {
     at.start();
     const { use, said } = facing(at, "lp1");
     try {
-      use.join([{ id: "lp1", use: "electrical:way:c1", value: 1 }]);
+      use.join([{ id: "lp1", use: "way:1", value: 1 }]);
       expect(at.effects.light("lt1")).toBe("lost");
       use.step(0.1);
       expect(said()).toContain("Turn on · Circuit 1");
@@ -167,24 +184,24 @@ describe("what a walker can throw", () => {
     at.follow();
     expect([at.uses.usesOf("lp1"), at.effects.light("lt1"), at.effects.stop()]).toEqual([[], "on", false]);
     at.start();
-    at.play.use("lp1", "electrical:way:c1");
+    at.play.use("lp1", "way:1");
     at.b.place("lt3", "light", { voltage: 277, load_va: 40 }, "lt3", { x: 5000, y: 0 });
     at.b.ok({ type: "create_service_link", linkId: "c3", sourceId: "lp1", positions: [5], members: [{ elementId: "lt3" }] });
     at.follow();
     at.play.modelChanged();
     expect(at.uses.usesOf("lp1")).toHaveLength(3);
-    expect([at.effects.light("lt1"), at.play.states()]).toEqual(["lost", [{ element: "lp1", use: "electrical:way:c1", value: 1 }]]);
+    expect([at.effects.light("lt1"), at.play.states()]).toEqual(["lost", [{ element: "lp1", use: "way:1", value: 1 }]]);
     expect(at.effects.stop()).toBe(true);
     expect(at.effects.light("lt1")).toBe("on");
   });
 });
 
 describe("a breaker in a round two people play", () => {
-  const KEY = "part:panel:electrical:way:c1";
+  const KEY = "part:panel:way:1";
   const game = walkGameSchema.parse({
     version: 1, title: "Lights out", roles: [{ id: "player", name: "Player", start: "start", many: 2 }],
     bindings: { levels: { floor: "lvl-1" }, parts: { panel: "lp1" }, places: { start: { level: "floor", x: 0, y: 0 } } },
-    rules: [{ id: "out", when: [{ kind: "timer", seconds: 1 }], do: [{ kind: "set", part: "panel", interaction: "electrical:way:c1", state: "Off" }] }],
+    rules: [{ id: "out", when: [{ kind: "timer", seconds: 1 }], do: [{ kind: "set", part: "panel", interaction: "way:1", state: "Off" }] }],
   });
 
   /** People in one walk, each on a page of their own, over what the hub reads and who it lets run the round. */
@@ -235,7 +252,7 @@ describe("a breaker in a round two people play", () => {
   const lights = ({ at }: { readonly at: ReturnType<typeof office> }) => ["lt1", "lt2", "lt3"].filter((id) => at.effects.light(id) !== "on");
 
   it("stands the same for someone who comes late and is still reading, after an edit to its circuit, and when they go on alone", () => {
-    expect(readWalkStateKey(KEY)).toEqual({ kind: "part", name: "panel", more: "electrical:way:c1" });
+    expect(readWalkStateKey(KEY)).toEqual({ kind: "part", name: "panel", more: "way:1" });
     const w = walk();
     const a = w.enter("a");
     w.begin(a);
@@ -254,20 +271,30 @@ describe("a breaker in a round two people play", () => {
     expect(lights(b)).toEqual(["lt1"]);
     expect(w.said.some((text) => text.includes(KEY))).toBe(true);
 
-    for (const { at } of [a, b]) {
+    const addLight = ({ at }: { readonly at: ReturnType<typeof office> }) => {
       at.b.place("lt3", "light", { voltage: 277, load_va: 40 }, "lt3", { x: 5000, y: 0 });
       at.b.ok({ type: "add_link_members", linkId: "c1", members: [{ elementId: "lt3" }] });
       at.change();
       at.play.modelChanged();
-    }
+    };
+    [a, b].forEach(addLight);
     w.run(0.5);
     for (const { at } of [a, b]) at.step();
     w.run(0.5);
-    expect([lights(a), lights(b)]).toEqual([["lt1", "lt3"], ["lt1", "lt3"]]);
+    // A third person comes in after the edit.
+    const c = w.enter("c");
+    addLight(c);
+    c.at.step();
+    w.run(1);
+    expect([a, b, c].map(lights)).toEqual([["lt1", "lt3"], ["lt1", "lt3"], ["lt1", "lt3"]]);
 
     w.leave("a");
     w.run(4);
     expect([b.round.running(), lights(b), b.round.now()?.save()[KEY]]).toEqual([true, ["lt1", "lt3"], "Off"]);
+    // Whoever goes on can put it back for everyone.
+    expect(b.at.play.send("lp1", "way:1", "On")).toBeNull();
+    w.run(1);
+    expect([lights(b), lights(c)]).toEqual([[], []]);
   });
 });
 
@@ -289,13 +316,24 @@ describe("lights that follow", () => {
     const total = () => spots().reduce((sum, s) => sum + s.intensity, 0);
     const [count, full] = [spots().length, total()];
     expect(count).toBeGreaterThan(0);
+    /** The faces of the lamps, and the material each is drawn with. */
+    const faces = () => {
+      const out: THREE.Material[] = [];
+      root.traverse((o) => { if (o instanceof THREE.Mesh && !Array.isArray(o.material)) out.push(o.material as THREE.Material); });
+      return out;
+    };
+    const glowing = () => faces().map((m) => m instanceof THREE.MeshBasicMaterial);
+    expect(glowing()).toEqual([true, true]);
     const all = new Set(["plain", "battery"]);
     lights.setEmitterStates(() => "off", all, true, "standard");
+    // Both faces are still there, in one dull material: the body behind one can glow by itself.
+    expect([glowing(), new Set(faces()).size]).toEqual([[false, false], 1]);
     expect([spots().length, total()]).toEqual([count, 0]);
     // A flicker brings a lamp back to its own level, so one switched off must not count as a lamp.
     lights.setLampLevels(new Float32Array(FLICKER_GROUPS).fill(1));
     expect(total()).toBe(0);
     lights.setEmitterStates(() => "lost", all, true, "standard");
+    expect(glowing()).toEqual([true, false]);
     expect(spots().length).toBe(count);
     expect(total()).toBeGreaterThan(0);
     expect(total()).toBeLessThan(full / 2);
@@ -304,5 +342,26 @@ describe("lights that follow", () => {
     expect(root.children[0]).toBe(drawn);
     lights.setEmitterStates(null, null, true, "standard");
     expect(total()).toBeCloseTo(full);
+  });
+
+  it("covers what glows on a lamp that is off, and leaves one that shines on its battery alone", () => {
+    const root = new THREE.Group();
+    const piece = (material: THREE.Material) => new THREE.Mesh(new THREE.BoxGeometry(), material);
+    const asked: string[] = [];
+    const lights = new SceneLightingController({ toneMappingExposure: 1 } as unknown as THREE.WebGLRenderer, new THREE.Scene(), new THREE.HemisphereLight(), new THREE.DirectionalLight(), new THREE.DirectionalLight(), root, null, new THREE.Color(),
+      (id, material) => { asked.push(id); return id === "bare" ? [] : [piece(material), piece(material)]; });
+    lights.setEmitters([emitter("wall", 0), emitter("bare", 3000), emitter("battery", 6000, { activeInBlackout: true, blackoutScale: 0.3 })], true, "standard");
+    const drawn = () => {
+      const out = { faces: 0, pieces: 0 };
+      root.traverse((o) => { if (o instanceof THREE.Mesh) out[o.geometry instanceof THREE.BoxGeometry ? "pieces" : "faces"]++; });
+      return out;
+    };
+    // Nothing is asked while every lamp is on.
+    expect([asked, drawn()]).toEqual([[], { faces: 3, pieces: 0 }]);
+    lights.setEmitterStates(() => "lost", null, true, "standard");
+    // The one with nothing to cover still gets a dull face.
+    expect([asked, drawn()]).toEqual([["wall", "bare"], { faces: 2, pieces: 2 }]);
+    lights.setEmitterStates(null, null, true, "standard");
+    expect(drawn()).toEqual({ faces: 3, pieces: 0 });
   });
 });

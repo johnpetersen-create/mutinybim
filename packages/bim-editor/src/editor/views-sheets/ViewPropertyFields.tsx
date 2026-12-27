@@ -2,13 +2,16 @@
 
 import { useState, type ReactNode } from 'react'
 import {
+  CUT_FILLS,
   DEFAULT_CUT_HEIGHT_MM,
   DRAFTING_CATEGORIES,
+  LAYER_JOINT_MAX_SCALE,
   VISUAL_STYLES,
   disciplineLabel,
   isBuildingStoryLevel,
   isRoofDatumLevel,
   listDisciplines,
+  type CutFill,
   type CutPattern,
   type DetailLevel,
   type DraftingCategory,
@@ -44,6 +47,7 @@ export const DETAIL_HINT: Record<DetailLevel, string> = {
 }
 
 export const CUT_PATTERN_LABEL: Record<CutPattern, string> = { cross: 'Cross', solid: 'Solid', hatch: 'Hatch' }
+export const CUT_FILL_LABEL: Record<CutFill, string> = { solid: 'Solid', material: 'By material' }
 
 export const DRAFTING_LABEL: Record<DraftingCategory, string> = {
   detail_lines: 'Detail lines',
@@ -137,6 +141,7 @@ export function LinesFields({
   const isDefaultPrefix = idPrefix === 'vp'
   const planDetails = showPlanDetailOptions ?? (view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan')
   const cutPatternVisible = showCutPattern ?? view.viewType === 'section'
+  const cutFillVisible = showCutPattern ?? (view.viewType === 'section' || view.viewType === 'elevation')
 
   const openVisibilityGraphics = () => {
     const section = document.querySelector('[data-testid="panel-section-vp-visibility-graphics"]')
@@ -248,11 +253,11 @@ export function LinesFields({
             </Field>
             {onOpenTextStyles && (
               <Field>
-                <FieldLabel>Text types</FieldLabel>
+                <FieldLabel>Text styles</FieldLabel>
                 <Button variant="outline" size="sm" className="w-full" onClick={onOpenTextStyles} data-testid="view-open-text-styles">
-                  Edit text types &amp; opaque masks…
+                  Edit text styles…
                 </Button>
-                <FieldDescription className="text-xs">Unified fonts, paper sizes and white backgrounds for device marks, circuit labels and tags.</FieldDescription>
+                <FieldDescription className="text-xs">Fonts, heights and backgrounds for marks, circuit labels, tags, room names and view titles.</FieldDescription>
               </Field>
             )}
             <Field orientation="horizontal">
@@ -414,6 +419,33 @@ export function LinesFields({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
+          </Field>
+        )}
+        {showDetail && cutFillVisible && (
+          <Field>
+            <FieldLabel>Cut walls, slabs and roofs</FieldLabel>
+            <ToggleGroup
+              type="single"
+              size="sm"
+              variant="outline"
+              value={props.cutFill ?? 'solid'}
+              disabled={!canEditDetail}
+              aria-label="How cut walls, slabs and roofs are filled"
+              data-testid={`${idPrefix}-cut-fill`}
+              onValueChange={(v) => {
+                const picked = CUT_FILLS.find((c) => c === v)
+                if (picked) set({ cutFill: picked }, 'change the cut fill')
+              }}
+            >
+              {CUT_FILLS.map((c) => (
+                <ToggleGroupItem key={c} value={c}>
+                  {CUT_FILL_LABEL[c]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {props.cutFill === 'material' && (detail !== 'fine' || (props.scale ?? 0) > LAYER_JOINT_MAX_SCALE) && (
+              <FieldDescription className="text-xs">Materials draw at fine detail and 1:50 (1/4&quot; = 1&apos;-0&quot;) or larger. This view prints one grey.</FieldDescription>
+            )}
           </Field>
         )}
         {children}

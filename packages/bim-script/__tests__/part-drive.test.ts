@@ -19,7 +19,47 @@ function lift() {
 
 const how = { name: "Lift table", seat: { y: units.ft(-2), z: mm(900) }, topSpeed: units.ft(5), acceleration: mm(1200), turnDegPerSec: 60 };
 
+/** The lift table again, raised by a lever that turns a whole round for each stroke. */
+function pumped(more: object = {}, lever: object = {}) {
+  const b = parts.part("Lift table", { type: "1500 raised", category: "generic" });
+  b.instanceParam("raise", { label: "Height raised", kind: "length", min: 0, max: 1500, default: 0 });
+  b.instanceParam("pump", { label: "Lever", kind: "angle", min: 0, max: 360, default: 0, ...lever });
+  b.box({ length: mm(800), width: mm(1600), height: mm(500) }, { base: mm(130), id: "base" });
+  b.box({ length: mm(800), width: mm(1600), height: mm(80) }, { base: mm(650), id: "deck" });
+  b.box({ length: mm(40), width: mm(40), height: mm(900) }, { y: mm(1000), base: mm(130), id: "lever" });
+  b.mechanism({
+    bodies: [{ id: "deck", name: "Deck", features: ["deck"] }, { id: "lever", name: "Lever", features: ["lever"] }],
+    joints: [
+      { kind: "prismatic", id: "lift", name: "Lift", parent: "ground", child: "deck", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { param: "raise" } },
+      { kind: "revolute", id: "hinge", name: "Hinge", parent: "ground", child: "lever", axis: { at: { x: 0, y: 1000, z: 130 }, along: "x" }, value: { formula: "15 * (1 - cos(pump))" } },
+    ],
+    closures: [],
+  });
+  return b.drive({
+    name: "Lift table", seat: { y: units.ft(5), z: mm(0) }, onFoot: true, topSpeed: units.ft(4), acceleration: mm(1200), turnDegPerSec: 60,
+    controls: [{ name: "Deck", param: "raise", perSecond: mm(100), stroke: { param: "pump", per: mm(50) } }], ...more,
+  });
+}
+
 describe("PartBuilder.drive", () => {
+  it("stores someone who walks with it and the strokes that raise it", () => {
+    const def = pumped().build();
+    expect(partTypeIssues(def)).toEqual([]);
+    expect(driveOf(def)).toMatchObject({ onFoot: true, seat: { y: 1524, z: 0 }, controls: [{ param: "raise", stroke: { param: "pump", per: 50 } }] });
+    const drive = driveOf(def);
+    // Two strokes a second at this speed, from the lever's rest.
+    expect(drive && driveFollowers(def, drive)).toEqual({ strokes: [{ param: "pump", min: 0, max: 360, start: 0, raises: "raise", raisesFrom: 0, roundsPerSecond: 2, raisesPerSecond: 100 }] });
+    const control = (stroke: object) => ({ controls: [{ name: "Deck", param: "raise", perSecond: mm(100), stroke }] });
+    expect(() => pumped(control({ param: "pump", per: mm(0) })).build()).toThrow(/how far one stroke raises it/);
+    expect(() => pumped(control({ param: "pump", per: mm(1600) })).build()).toThrow(/raises Deck by 1600 mm, further than it goes \(0 to 1500 mm\)/);
+    expect(() => pumped(control({ param: "raise", per: mm(50) })).build()).toThrow(/the drive already moves/);
+    expect(() => pumped(control({ param: "handle", per: mm(50) })).build()).toThrow(/isn't a number, length or angle/);
+    expect(() => pumped({}, { default: 90 }).build()).toThrow(/make its default 0/);
+    expect(() => pumped({ standing: false }).build()).toThrow(/leave standing out/);
+    expect(() => pumped({ seat: { y: units.ft(5), z: mm(200) } }).build()).toThrow(/height of the seat 0/);
+    expect(() => pumped({ seat: { y: units.ft(5), z: mm(0), body: "deck" } }).build()).toThrow(/no body of it can carry them/);
+  });
+
   it("stores a part to drive in millimetres, whatever units the script used", () => {
     const def = lift().drive({ ...how, turnsInPlace: true, controls: [{ name: "Deck", param: "raise", perSecond: units.ft(1), keys: ["U", "J"] }] }).build();
     expect(def.behaviors).toEqual([{

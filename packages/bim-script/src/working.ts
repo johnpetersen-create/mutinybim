@@ -20,6 +20,7 @@ interface Working {
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
   readonly slice?: ModelSlice;
+  readonly queuedRenderCount?: () => number;
   readonly queueAutoCrop?: (request: ScriptRenderRequest, crop: () => ScriptRenderRequest["regionMm"]) => void;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
   /**
@@ -72,6 +73,11 @@ export class ScriptBuildError extends Error {
 function runInWorkingScope<T>(w: Working, fn: () => T): T {
   const run = w.features ? () => withUpgradePolicy((f) => w.features!.has(f), fn) : fn;
   return withPackSet(w.packs, run);
+}
+
+/** Include direct ctx.render calls and earlier batches in the same run. */
+export function queuedRenderCount(ctx: ScriptContext): number {
+  return WORKING.get(ctx)?.queuedRenderCount?.() ?? 0;
 }
 
 /** Keep the framing rule inside the kit. Pass only data to the render host, never the crop callback. */

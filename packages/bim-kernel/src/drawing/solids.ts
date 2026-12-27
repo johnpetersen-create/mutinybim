@@ -21,7 +21,7 @@ import { elementDrawsJoints, elementViewCategory } from "../categories/element";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
-import { partMesh, partModelReady, singleLoftPrism } from "../part-model/engine";
+import { partMesh, partModelReady, singleDrawingPrism } from "../part-model/engine";
 import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
@@ -34,6 +34,7 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
+import { modelInForce, withModelInForce } from "../packs/scope";
 import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
 /**
@@ -54,6 +55,8 @@ export interface Piece {
   readonly edge1: boolean;
   /** Its own material and look, when a body has more than one (a frame beside its glass). Pieces that differ keep the line where they meet flush. */
   readonly finish?: string;
+  /** This upright piece is the hull of an outline with a notch or a hole, which it fills: the outline itself. Drawings use the piece; what measures the body reads this. */
+  readonly notched?: readonly Vec2[];
 }
 
 const EQUIPMENT_CATEGORY = "equipment" as const;
@@ -147,6 +150,8 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
  * that view shows the element at, fine when nothing says (a clash, a route).
  */
 export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display", standing?: PhaseStanding, detail?: DetailLevel): ElementSolid | null {
+  // A part may be drawn from a mesh file this host holds for its model.
+  if (el.kind === "part" && model.modelId && model.modelId !== modelInForce()) return withModelInForce(model.modelId, () => elementSolid(model, el, floorMm, purpose, standing, detail));
   const ctx: KindSolidContext = { elements: model.elements, floorMm, ...(standing ? { standing } : {}), ...(detail ? { detail } : {}) };
   const byClass = hasClassSolids() ? classSolidsOf(el, ctx, activeClassRegistry(), purpose) : null;
   if (byClass) return solidOfParts(el.id, byClass);
@@ -240,8 +245,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         curb.push(prism(outline, z + b.min[2] - el.curbMm, z + b.min[2]));
       }
       const ready = partModelReady(type.definition);
-      const loftRings = ready ? null : singleLoftPrism(type.definition, el.values);
-      const modeled = ready || loftRings !== null;
+      const prismRings = ready ? null : singleDrawingPrism(type.definition, el.values);
+      const modeled = ready || prismRings !== null;
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
       let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
@@ -290,15 +295,15 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
           // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
           const shape: ReturnType<typeof prismMesh> = modeled || mesh || isConvexRing(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
           if (shape) mesh = shape;
-          else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
+          else pieces.push({ ...prism(hull2(outline), z + prim.z, z + prim.z + prim.height), ...(isConvexRing(outline) ? {} : { notched: outline }) });
         }
       }
       const joints = pieces.length > 1 && elementDrawsJoints(model.elements, el) ? { joints: true } : {};
       if (mesh) return { owner: el.id, category, role, pieces, ...joints, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
-      if (modeled && !loftRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
+      if (modeled && !prismRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
       if (modeled) {
-        const local = loftRings ? convexPrismMesh(loftRings) : partMesh(type.definition, el.values, detail);
+        const local = prismRings ? convexPrismMesh(prismRings) : partMesh(type.definition, el.values, detail);
         const mounted = mountedPositions(local.positions, el.mount);
         const positions = new Float64Array(mounted.length);
         for (let i = 0; i < mounted.length; i += 3) {
@@ -426,7 +431,8 @@ export function drawnSolid(solid: ElementSolid): ElementSolid {
 function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementSolid | null {
   const first = parts[0];
   if (!first) return null;
-  const finishOf = (part: ClassSolidPart) => `${part.look ?? "solid"}:${part.materialId ?? ""}`;
+  // A closure differs from what is round it in colour alone, which a drawing of lines doesn't show.
+  const finishOf = (part: ClassSolidPart) => `${part.look === "glazing" ? "glazing" : "solid"}:${part.materialId ?? ""}`;
   const several = parts.some((part) => finishOf(part) !== finishOf(first));
   const pieces: Piece[] = [];
   let mesh: WorldMesh | undefined;

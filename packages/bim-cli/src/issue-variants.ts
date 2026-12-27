@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import type { IssueVariantSelection } from "@permitzip/bim-kernel";
 import type { MutinyIo } from "./cli";
 
@@ -8,6 +9,21 @@ export const ISSUE_VARIANTS_USAGE = `mutiny variants pin <model.json>
 mutiny variants prepare <model.json> --spec <variants.json> --snapshot <digest> --out <new-directory>
   Prepare two review PDFs and exact receipts locally. No issue or signature is made.
 `;
+
+const ids = z.array(z.string());
+const selectionsSchema: z.ZodType<readonly IssueVariantSelection[]> = z.array(z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  projectLabel: z.string(),
+  monochrome: z.boolean(),
+  sheets: z.array(z.looseObject({
+    sheetId: z.string(),
+    title: z.string(),
+    number: z.string(),
+    views: z.array(z.looseObject({ viewportId: z.string(), title: z.string(), wallIds: ids })),
+    noteIds: ids,
+  })),
+}));
 
 const decode = new TextDecoder("utf-8", { fatal: true });
 
@@ -39,8 +55,10 @@ export async function runIssueVariantsCommand(args: readonly string[], io: Pick<
   if (pin !== expected) throw new Error("The saved model no longer matches the retained snapshot. Review both variants again.");
   const selections: unknown = JSON.parse(decode.decode(await io.readFile(spec)));
   if (!Array.isArray(selections) || selections.length !== 2) throw new Error("Give two variant selection objects in one JSON array.");
+  const read = selectionsSchema.safeParse(selections);
+  if (!read.success) throw new Error(`${spec} can't be used: ${read.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}.`);
   const { prepareIssueVariants } = await import("@permitzip/bim-sheets");
-  const prepared = await prepareIssueVariants(model, expected, selections as readonly IssueVariantSelection[]);
+  const prepared = await prepareIssueVariants(model, expected, read.data);
   await mkdir(output, { mode: 0o700 });
   for (const artifact of prepared) {
     const destination = join(output, artifact.receipt.id);

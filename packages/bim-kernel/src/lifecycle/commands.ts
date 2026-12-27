@@ -83,13 +83,10 @@ export function isLifecycleCommand(command: { readonly type: string }): command 
 
 const SERVER_OLD = "can't be saved yet: the model server this model is open on is an older version that doesn't store stages and gates. Try again once the server is updated";
 
-function fingerprint(el: BimElement | GateElement | StagePlanElement): string {
+function fingerprint(el: BimElement): string {
   const { id: _id, version: _version, authoredRev: _rev, ...rest } = el;
   return canonicalJson(rest);
 }
-
-/** The edit's records: lifecycle records sit outside the element union until K11's `UnknownRecord` lands (as submittals do). */
-type Working = Record<string, BimElement | GateElement | StagePlanElement>;
 
 function planElement(prior: BimElement | undefined, plan: StagePlanElement["plan"]): StagePlanElement {
   return { id: asElementId(STAGE_PLAN_ID), kind: STAGE_PLAN_KIND, version: (prior?.version ?? 0) + 1, authoredRev: prior?.authoredRev ?? {}, plan };
@@ -101,13 +98,13 @@ function setStagePlan(model: ModelState, c: Extract<LifecycleCommand, { type: "s
   if (list.problem) refuse("invalid_value", list.problem);
   if (c.currentStageId !== undefined && !stageIn(list, c.currentStageId)) refuse("invalid_value", `"${c.currentStageId}" isn't a stage in ${list.label}`);
   const reader = new TrackedReader(model);
-  const working: Working = draftElements(model.elements);
+  const working = draftElements(model.elements);
   const key = asElementId(STAGE_PLAN_ID);
   const prior = reader.find(key);
   const el = planElement(prior, { stageSet: { id: list.id, version: list.version }, ...(c.currentStageId !== undefined ? { currentStageId: c.currentStageId } : {}), ...(c.setBy ? { setBy: c.setBy } : {}), ...(c.setAt ? { setAt: c.setAt } : {}) });
   working[key] = el;
   const authored: AuthoredWrite[] = [{ elementId: key, field: "plan", value: fingerprint(el) }];
-  return finish(reader, working as Record<string, BimElement>, [key], authored, () => [], { summary: [`Stage list set to ${list.label}${c.currentStageId ? `, at ${stageIn(list, c.currentStageId)?.label ?? c.currentStageId}` : ""}`] });
+  return finish(reader, working, [key], authored, () => [], { summary: [`Stage list set to ${list.label}${c.currentStageId ? `, at ${stageIn(list, c.currentStageId)?.label ?? c.currentStageId}` : ""}`] });
 }
 
 function freezeStage(model: ModelState, c: Extract<LifecycleCommand, { type: "freeze_stage" }>): ExecuteResult {
@@ -130,7 +127,7 @@ function freezeStage(model: ModelState, c: Extract<LifecycleCommand, { type: "fr
     ...(c.openFindings ? { openFindings: c.openFindings } : {}),
   });
   if (!out.ok) refuse("invalid_value", out.message, (out.blockers ?? []).map((b) => asElementId(b.id)));
-  const working: Working = draftElements(model.elements);
+  const working = draftElements(model.elements);
   const gate: GateElement = { id: gateKey, kind: GATE_KIND, version: 1, authoredRev: {}, gate: out.body, digest: out.digest };
   working[gateKey] = gate;
   const touched: ElementId[] = [gateKey];
@@ -144,7 +141,7 @@ function freezeStage(model: ModelState, c: Extract<LifecycleCommand, { type: "fr
     touched.push(planKey);
     authored.push({ elementId: planKey, field: "plan", value: fingerprint(el) });
   }
-  return finish(reader, working as Record<string, BimElement>, touched, authored, () => [], { summary: [`${out.body.label} frozen at revision ${out.body.revision}${out.next ? `; now in ${out.next.label}` : ""}`] });
+  return finish(reader, working, touched, authored, () => [], { summary: [`${out.body.label} frozen at revision ${out.body.revision}${out.next ? `; now in ${out.next.label}` : ""}`] });
 }
 
 export function executeLifecycleCommand(model: ModelState, command: LifecycleCommand): ExecuteResult {

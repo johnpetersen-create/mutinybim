@@ -89,7 +89,7 @@ function attachOverrides(cmd: Command, overrideIds: readonly string[]): Command 
     ? ((cmd as Record<string, unknown>).overrideDeterminationIds as readonly string[])
     : [];
   const merged = [...new Set([...existing, ...overrideIds])];
-  return { ...(cmd as Record<string, unknown>), overrideDeterminationIds: merged } as unknown as Command;
+  return { ...(cmd as Record<string, unknown>), overrideDeterminationIds: merged } as Command;
 }
 
 function extractBlockingDeterminations(code: string, message: string, elementIds: readonly string[]): readonly string[] {
@@ -219,7 +219,7 @@ function rebaseCommandsInner(
         cmd = {
           ...(cmd as Record<string, unknown>),
           expectedContent: noteContentFingerprint(liveItem),
-        } as unknown as Command;
+        } as Command;
       }
     }
 

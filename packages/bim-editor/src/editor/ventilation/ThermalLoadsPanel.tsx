@@ -35,6 +35,9 @@ import {
   type SiteDesignCondition,
   type Space,
   type SpaceAnalyticalBoundaries,
+  type UnfilledExteriorOpening,
+  isUnfilledOpening,
+  unfilledExteriorOpenings,
 } from '@permitzip/bim-kernel'
 import {
   THERMAL_LOAD_CHANNELS,
@@ -48,11 +51,13 @@ import {
 } from '@permitzip/bim-pack-mechanical'
 import {
   extractThermalEnvelopeAndAssumptions,
+  glazedWallFenestration,
   outOfDateAirflowMessage,
   personSensibleW,
   resolveRoomGainInputs,
   resolveSpaceInternalLoads,
   roomSupplyAirflow,
+  storefrontFenestration,
   savedAirflowIsOutOfDate,
   thermalLoadBag,
   isCalculatedRoomLoad,
@@ -76,6 +81,7 @@ import { Skeleton } from '../../ui/skeleton'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { SiteOrientationControl } from '../site/SiteOrientationControl'
+import { loadRunSchema, solved } from './load-run-answer'
 import { ventilationEngine } from './pack'
 
 const LazyScenarioComparePanel = lazy(() =>
@@ -225,6 +231,8 @@ export interface EnvelopeAuditSummary {
   readonly ambiguousHeightSpaces: readonly AmbiguousHeightFinding[]
   readonly legacyThermalValues: readonly LegacyThermalFinding[]
   readonly openingGeometryIssues: readonly OpeningGeometryFinding[]
+  /** Openings to outdoors with nothing in all or part of them. The loads count no glass there. */
+  readonly unfilledOpenings: readonly UnfilledExteriorOpening[]
   readonly totalIssueCount: number
   readonly ready: boolean
 }
@@ -593,10 +601,16 @@ function computeSpaceDesignDayLoads(
       surf.uValue?.parsedNumericSi ??
       (surf.rValue?.parsedNumericSi && surf.rValue.parsedNumericSi > 0 ? 1 / surf.rValue.parsedNumericSi : undefined)
 
-    if (surf.category === 'exterior_wall') {
+    // A hole with nothing in it conducts like the wall around it and lets no sun in.
+    const wallAreaM2 = surf.subSurfaces.reduce((sum, sub) => sum + (isUnfilledOpening(sub) ? sub.grossAreaM2 : 0), surf.netAreaM2)
+    if (surf.category === 'exterior_wall' && surf.glazedWall) {
+      const glass = glazedWallFenestration(model, surf)
+      envCoolSensibleW += glass.uSi * wallAreaM2 * deltaTCoolK + surf.netAreaM2 * glass.shgc * peakSolarIrradianceWPerM2(surf.azimuthDeg)
+      envHeatW += glass.uSi * wallAreaM2 * deltaTHeatK
+    } else if (surf.category === 'exterior_wall') {
       const u = uFromSurface ?? DEFAULT_EXTERIOR_WALL_U_SI
-      envCoolSensibleW += u * surf.netAreaM2 * (deltaTCoolK + 4)
-      envHeatW += u * surf.netAreaM2 * deltaTHeatK
+      envCoolSensibleW += u * wallAreaM2 * (deltaTCoolK + 4)
+      envHeatW += u * wallAreaM2 * deltaTHeatK
     } else if (surf.category === 'roof') {
       const u = uFromSurface ?? DEFAULT_ROOF_U_SI
       envCoolSensibleW += u * surf.netAreaM2 * (deltaTCoolK + 10)
@@ -617,8 +631,9 @@ function computeSpaceDesignDayLoads(
         envCoolSensibleW += uDoor * sub.grossAreaM2 * deltaTCoolK
         envHeatW += uDoor * sub.grossAreaM2 * deltaTHeatK
       } else {
-        const uWin = sub.uValue.parsedNumericSi ?? DEFAULT_WINDOW_U_SI
-        const shgc = sub.shgc.parsedNumericSi ?? DEFAULT_WINDOW_SHGC
+        const storefront = storefrontFenestration(model, sub)
+        const uWin = storefront?.uSi ?? sub.uValue.parsedNumericSi ?? DEFAULT_WINDOW_U_SI
+        const shgc = storefront?.shgc ?? sub.shgc.parsedNumericSi ?? DEFAULT_WINDOW_SHGC
         const solarWPerM2 = peakSolarIrradianceWPerM2(surf.azimuthDeg)
         envCoolSensibleW += uWin * sub.grossAreaM2 * deltaTCoolK + sub.grossAreaM2 * shgc * solarWPerM2
         envHeatW += uWin * sub.grossAreaM2 * deltaTHeatK
@@ -878,12 +893,14 @@ export function computeThermalPanelSnapshot(
     }
   }
 
+  const unfilledOpenings = unfilledExteriorOpenings(scopedExtractedSpaces)
   const totalIssueCount =
     nonConvexSpaces.length +
     unclosedSpaces.length +
     ambiguousHeightSpaces.length +
     legacyThermalValues.length +
-    openingGeometryIssues.length
+    openingGeometryIssues.length +
+    unfilledOpenings.length
 
   const floorAreaFt2 = convert(floorAreaM2, 'm2', 'ft2')
   const exteriorWallGrossAreaFt2 = convert(exteriorWallGrossAreaM2, 'm2', 'ft2')
@@ -905,6 +922,7 @@ export function computeThermalPanelSnapshot(
     ambiguousHeightSpaces,
     legacyThermalValues,
     openingGeometryIssues,
+    unfilledOpenings,
     totalIssueCount,
     ready: scopedExtractedSpaces.length > 0 && totalIssueCount === 0,
   }
@@ -1342,30 +1360,13 @@ export function ThermalLoadsPanel({
           if (!resp.ok) {
             setLastRun({ source: baseSnapshot, failure: `Load calculation failed (HTTP ${resp.status}).` })
           } else {
-            const payload = (await resp.json()) as {
-              ok?: boolean
-              mode?: string
-              engineVersion?: string
-              counts?: { zones?: number; surfaces?: number; fenestrations?: number; designDays?: number }
-              result?: {
-                status?: string
-                engine?: string
-                engineVersion?: string
-                durationMs?: number
-                spaces?: {
-                  spaceId: string
-                  coolingSensibleW: number
-                  // null: the solver did not report it. Never filled in here.
-                  coolingLatentW: number | null
-                  coolingTotalW: number | null
-                  heatingTotalW: number
-                  supplyAirflowM3PerS: number
-                  airflowBasis?: ThermalAirflowBasis
-                  outdoorAirM3PerS: number | null
-                  loadBasis?: 'coil_with_ventilation' | 'zone'
-                }[]
-              }
+            const read = loadRunSchema.safeParse(await resp.json())
+            if (!read.success) {
+              console.error('[ThermalLoadsPanel] unexpected load calculation answer', read.error.issues.slice(0, 3))
+              setLastRun({ source: baseSnapshot, failure: 'Could not read the load calculation from the server.' })
+              return
             }
+            const payload = read.data
             const native = payload.mode === 'energyplus_native' || payload.mode === 'http_worker'
             if (payload.ok === false || (payload.result?.status !== undefined && payload.result.status !== 'succeeded') ||
                 (!native && payload.mode !== 'ashrae_design_day_reference') || !Array.isArray(payload.result?.spaces)) {
@@ -1380,13 +1381,8 @@ export function ThermalLoadsPanel({
             const bySpaceId = new Map<string, SpaceThermalLoads>()
             if (Array.isArray(payload.result?.spaces)) {
               for (const s of payload.result.spaces) {
-                if (
-                  s.loadBasis !== 'coil_with_ventilation' ||
-                  typeof s.coolingLatentW !== 'number' ||
-                  typeof s.coolingTotalW !== 'number' ||
-                  ![s.coolingSensibleW, s.coolingLatentW, s.coolingTotalW, s.heatingTotalW, s.supplyAirflowM3PerS, s.outdoorAirM3PerS]
-                    .every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
-                ) {
+                if (s.loadBasis !== 'coil_with_ventilation' || !solved(s.coolingSensibleW) || !solved(s.coolingLatentW) || !solved(s.coolingTotalW) ||
+                  !solved(s.heatingTotalW) || !solved(s.supplyAirflowM3PerS) || !solved(s.outdoorAirM3PerS)) {
                   continue
                 }
                 const coolingSensibleBtuh = Math.round(convert(Math.max(0, s.coolingSensibleW), 'W', 'Btu/h'))
@@ -1869,6 +1865,29 @@ export function ThermalLoadsPanel({
                   </Badge>
                 </Button>
               ))}
+
+              {snapshot.envelope.unfilledOpenings.map((item) => (
+                <Button
+                  key={`unfilled:${item.hostSurfaceId}:${item.elementId}`}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => selectElement(item.elementId)}
+                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
+                  data-testid={`thermal-finding-unfilled-${item.elementId}`}
+                >
+                  <span className="min-w-0 truncate">
+                    <span className="font-medium">{item.elementId}</span>
+                    <span className="text-muted-foreground">
+                      {' '}
+                      — {FMT_DEC1.format(convert(item.areaM2, 'm2', 'ft2'))} ft² open to outdoors, counted as wall
+                    </span>
+                  </span>
+                  <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">
+                    Empty opening
+                  </Badge>
+                </Button>
+              ))}
             </div>
           ) : null}
         </CardContent>
@@ -2157,9 +2176,11 @@ export function ThermalLoadsPanel({
                           ? 'OA meets Vot'
                           : result.unitComparison === 'short'
                             ? 'OA short'
-                            : result.ev !== null
-                              ? `Ev ${FMT_RATIO.format(result.ev)}`
-                              : 'Needs airflow'}
+                            : result.unitComparison === 'insufficient_data'
+                              ? 'Insufficient zone data'
+                              : result.ev !== null
+                                ? `Ev ${FMT_RATIO.format(result.ev)}`
+                                : 'Needs airflow'}
                       </Badge>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">

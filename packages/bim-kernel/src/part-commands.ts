@@ -70,6 +70,7 @@ import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { elementCoreWritable, peerReads } from "./elements/feature";
 import { sheetsWithoutViews } from "./commands/sheet-placements";
+import { standingHost } from "./commands/standing-host";
 import { documentIndex, documentRestoreRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
@@ -494,7 +495,7 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
     ...(Object.keys(connectorDispositions).length > 0 ? { connectorDispositions } : {}),
     ...(command.planeId !== undefined ? { planeId: asElementId(command.planeId) } : {}),
   };
-  if (command.host?.kind === "slab" && reader.find(asElementId(command.host.elementId))?.kind !== "slab") refuse("element_not_found", `There is no slab ${command.host.elementId} to stand ${command.mark || "the part"} on`, [partId]);
+  if (command.host?.kind === "slab") standingHost(reader, command.host, command.mark || "the part", [partId]);
   working[partId] = part;
   const authored: AuthoredWrite[] = [{ elementId: partId, field: "position", value: part.position }];
   const adopted = adoptPartStarterConnectionType(reader, working, touched, authored, type.definition.typeValues, values);
@@ -1109,7 +1110,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     working[zone.id] = next;
     unservedZones.push(zone.id);
   }
-  // Parts that stood on a deleted slab stay where they are; their host now names a slab that is gone.
+  // Parts that stood on a deleted slab or roof stay where they are; their host now names one that is gone.
   const stranded = partsHostedOn(model, plan.removed);
   const recordsGone = described.filter((el) => plan.removed.has(el.id));
   const summary = [
@@ -1416,7 +1417,7 @@ function placePlannedPart(model: ModelState, command: Extract<PartCommand, { typ
     rotationDeg = frame.rotationDeg;
   }
   const offsetMm = placedHeight(reader, level, position, command.offsetMm, command.planeId);
-  if (command.host?.kind === "slab" && reader.find(asElementId(command.host.elementId))?.kind !== "slab") refuse("element_not_found", `There is no slab ${command.host.elementId} to stand ${part.mark || "the part"} on`, [part.id]);
+  if (command.host?.kind === "slab") standingHost(reader, command.host, part.mark || "the part", [part.id]);
   // Everything that points at it (circuits, served-from links, schedules) keeps working: same id, same links.
   const { planned: _planned, host: _host, planeId: _plane, curbMm: _curb, ...kept } = part;
   const curbMm = command.curbMm ?? part.curbMm;

@@ -8,9 +8,9 @@ Run the commands below from the repository root with its locked dependencies.
 ## MutinyBench outcome oracle (formal backlog #109)
 
 ```bash
-node --import tsx tools/mutinybench/cli.ts --agent reference --only CK-01,SH-04 --jobs 1 --time-limit 120 --out .mutinybench/formal-outcomes --run-id reference
-node --import tsx tools/mutinybench/cli.ts --agent noop --only CK-01,SH-04 --jobs 1 --time-limit 120 --out .mutinybench/formal-outcomes --run-id noop
-node --import tsx tools/mutinybench/cli.ts --agent echo --only CK-01,SH-04 --jobs 1 --time-limit 120 --out .mutinybench/formal-outcomes --run-id echo
+npm run mutinybench -- --agent reference --only CK-01,SH-04 --jobs 1 --time-limit 120 --out .mutinybench/formal-outcomes --run-id reference
+npm run mutinybench -- --agent noop --only CK-01,SH-04 --jobs 1 --time-limit 120 --out .mutinybench/formal-outcomes --run-id noop
+npm run mutinybench -- --agent echo --only CK-01,SH-04 --jobs 1 --time-limit 120 --out .mutinybench/formal-outcomes --run-id echo
 node --import tsx tools/formal-verification/benchmarks/mutinybench-outcomes.mts .mutinybench/formal-outcomes
 ```
 

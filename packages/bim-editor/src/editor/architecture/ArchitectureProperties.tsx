@@ -551,9 +551,6 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
         </Field>
       ) : null}
       <MaterialField key={`mat-${el.id}`} model={model} el={el} what="stair" submit={submit} editBlocked={editBlocked} notify={notify} />
-      <FieldDescription>
-        IBC/IRC code-compliant stair (min 11&quot; treads, waisted 3D steps + steel guardrails, intermediate landing platforms, AIA cut-break plan graphics).
-      </FieldDescription>
     </FieldGroup>
   )
 }

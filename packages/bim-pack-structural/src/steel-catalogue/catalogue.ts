@@ -269,7 +269,10 @@ export class SteelCatalogue {
     Unit extends UnitFor<SteelPropertyKindFor<Key>>,
   >(shape: SteelShape | string, key: Key, unit: Unit): InUnit<Unit> | null {
     const v = this.value(shape, key);
-    return v ? (to(v.quantity, unit) as InUnit<Unit>) : null;
+    if (!v) return null;
+    // Keep the source number exact in its own unit. An unnecessary round trip
+    // through SI can change a demand exactly equal to the available strength.
+    return (v.unit === unit ? Number(v.raw) : to(v.quantity, unit)) as InUnit<Unit>;
   }
 }
 

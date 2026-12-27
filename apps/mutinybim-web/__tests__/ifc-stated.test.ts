@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import type { ItemData } from "@thatopen/fragments";
-import { readStated, statesSiThermalUnit, type ReadItems } from "@permitzip/bim-mcp/linked-ifc";
+import { STATED_DETAIL_LIMIT, readSlabs, readStated, statesSiThermalUnit, type ReadItems } from "@permitzip/bim-mcp/linked-ifc";
 
 /** A tiny item store that answers like Fragments' getItemsData and records which ids each ask opened with which relations. */
 function store(items: Record<number, ItemData>) {
@@ -119,5 +119,30 @@ describe("what is read, and what is never opened", () => {
     expect(opened("HasProperties").sort((a, b) => a - b)).toEqual([10, 21, 24, 27, 30, 70, 80]);
     // The manufacturer's set, the quantity set that shares a wanted name, and the room's free-text comment stay behind.
     expect(JSON.stringify([...facts])).not.toMatch(/Example Glass Co|private note|Manufacturer/);
+  });
+});
+
+describe("which slabs are roofs", () => {
+  const enumerated = (type: string): ItemData => ({ PredefinedType: { value: type, type: "IFCLABEL" } });
+
+  it("a slab's own type wins, its type's fills in when it says nothing, and the element it is part of comes with its class", () => {
+    const { read, asked } = store({
+      1: row(1, "IFCSLAB", "Deck", { ...enumerated("ROOF"), IsDefinedBy: [row(10, "IFCSLABTYPE", "T", enumerated("FLOOR"))] }),
+      2: row(2, "IFCSLAB", "Deck", { ...enumerated("NOTDEFINED"), IsDefinedBy: [row(11, "IFCPROPERTYSET", "P", enumerated("FLOOR")), row(10, "IFCSLABTYPE", "T", enumerated("ROOF"))] }),
+      3: row(3, "IFCSLAB", "Slope", { Decomposes: [row(20, "IFCROOF", "Roof")] }),
+      4: row(4, "IFCSLAB", "Floor"),
+      5: row(5, "IFCWALL", "Wall", enumerated("STANDARD")),
+    });
+    const items = [1, 2, 3, 4, 5].map((id) => ({ id, ifcClass: id === 5 ? "IFCWALL" : "IFCSLAB" }));
+    expect([...readSlabs(read, items)]).toEqual([
+      [1, { predefinedType: "ROOF" }], [2, { predefinedType: "ROOF" }], [3, { whole: { id: 20, ifcClass: "IFCROOF" } }], [4, {}],
+    ]);
+    expect(asked.flatMap((ask) => ask.ids)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("a slab listed after more elements than have their details read is still read", () => {
+    const { read } = store({ 0: row(0, "IFCSLAB", "Deck", enumerated("ROOF")) });
+    const walls = Array.from({ length: STATED_DETAIL_LIMIT }, (_, i) => ({ id: i + 1, ifcClass: "IFCWALL" }));
+    expect(readSlabs(read, [...walls, { id: 0, ifcClass: "IFCSLAB" }]).get(0)).toEqual({ predefinedType: "ROOF" });
   });
 });

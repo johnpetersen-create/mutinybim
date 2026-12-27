@@ -2,7 +2,7 @@ import { queryOptions } from "./options";
 import { z } from "zod";
 import type { ModelState } from "@permitzip/bim-kernel";
 import type { MutinyIo, Out, Parsed } from "./cli";
-import { credential, failure, hosted, openBrowser, serverOrigin } from "./login";
+import { credential, failure, hosted, lastOnConnection, openBrowser, serverOrigin } from "./login";
 
 type Script = { source: string; values?: Record<string, string | number | boolean>; apply: boolean };
 
@@ -75,7 +75,7 @@ export async function runRemote(command: string, p: Parsed, io: MutinyIo, print:
     return 0;
   }
   const headers = { authorization: "Bearer " + token };
-  const response = await fetch(origin + "/cli/account", { headers, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const response = await fetch(origin + "/cli/account", { headers: { ...headers, ...lastOnConnection }, redirect: "error", signal: AbortSignal.timeout(15000) });
   if (!response.ok) return failure("denied", `Cannot read the CLI account (${response.status}). Check the server and sign in again.`);
   const account = z.object({
     name: z.string(), scope: z.string(), project_id: z.string().optional(),
@@ -122,12 +122,14 @@ export async function runRemote(command: string, p: Parsed, io: MutinyIo, print:
   const client = new Client({ name: "mutiny-cli", version: "1" }, { capabilities: native ? { elicitation: {} } : {} });
   const transport = standalone ? null : new StreamableHTTPClientTransport(new URL("/mcp", origin), { requestInit: { headers, redirect: "error" } });
   const args = { project_id: native ? LOCAL_PROJECT_ID : account.project_id, model_id: target };
+  // Read the script before connecting, so no connection waits while it loads.
+  const script = prepared ?? (command === "run" ? await readScript() : undefined);
   let dispose: (() => void) | undefined;
   try {
     if (standalone) dispose = await standalone.connect(client, io.repoRoot, p.on.has("apply"));
     if (transport) await client.connect(transport);
-    if (command === "run" || prepared) {
-      const { source, values, apply } = prepared ?? await readScript();
+    if (script) {
+      const { source, values, apply } = script;
       const run = await runConnectedScript(client, args, source, {
         values, apply, acceptReports: true,
         beforeApply: () => { if (!native) io.stderr("Review the proposed change at " + origin + "/approvals"); },

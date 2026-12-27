@@ -5,6 +5,7 @@
  * gives some of that light back to whoever stands in it.
  */
 import * as THREE from "three";
+import { luminance } from "../src/adaptive-ink";
 import { LampGrid } from "../src/room-lamps";
 import { SCENE_LIGHTING_PRESETS, SceneLightingController, type SceneLightEmitter, type ScenePresetConfig } from "../src/scene-lighting";
 import { moodLight } from "../src/walk-light";
@@ -73,9 +74,12 @@ describe("a lamp in a room", () => {
     const night = new THREE.Color(NIGHT.hemiGroundHex).g * NIGHT.hemiIntensity;
     hall.standAt(200, 200);
     expect(fromBelow(hall.hemi)).toBeCloseTo(night, 6);
+    const dark = hall.controller.evenLight();
+    expect(dark).toBeCloseTo(luminance(new THREE.Color(NIGHT.hemiSkyHex)) * NIGHT.hemiIntensity, 6);
     hall.standAt(6, 4);
     const near = fromBelow(hall.hemi);
     expect(near).toBeGreaterThan(night + 0.05);
+    expect(hall.controller.evenLight()).toBeGreaterThan(dark + 0.05);
     hall.standAt(6, 4, Math.PI);
     expect(fromBelow(hall.hemi)).toBeCloseTo(near, 6);
   });

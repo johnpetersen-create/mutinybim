@@ -34,6 +34,8 @@ export interface CodeSolid {
   pieces(): readonly Convex[];
   /** Guard infill that lets air through (cable, picket or bar railing): open for ventilation, still a guard. */
   readonly airy?: boolean;
+  /** Guard run in plan. Its ends divide the edge into intervals of distinct coverage. */
+  readonly guardPath?: readonly Vec2[];
   /** A wall's line and its hosted openings, so a probe through a window or opening finds air. */
   readonly wall?: { readonly start: Vec2; readonly end: Vec2; readonly holes: readonly WallHole[] };
 }
@@ -183,7 +185,7 @@ function railingSolid(elements: Elements, el: BimElement): CodeSolid | null {
     pieces.push(prismConvex([{ x: a.x + nx, y: a.y + ny }, { x: b.x + nx, y: b.y + ny }, { x: b.x - nx, y: b.y - ny }, { x: a.x - nx, y: a.y - ny }], z0, z1));
   }
   if (pieces.length === 0 || !(spec.heightMm > 0)) return null;
-  return { id: el.id, kind: RAILING_KIND, box: boxOf(pieces.flatMap((p) => p.points)), pieces: () => pieces, airy: AIRY_RAILINGS.has(spec.style) };
+  return { id: el.id, kind: RAILING_KIND, guardPath: spec.path, box: boxOf(pieces.flatMap((p) => p.points)), pieces: () => pieces, airy: AIRY_RAILINGS.has(spec.style) };
 }
 
 /**
@@ -210,10 +212,10 @@ function wallHoles(elements: Elements): Map<string, WallHole[]> {
 function withHoles(solid: CodeSolid, el: BimElement | undefined, holes: Map<string, WallHole[]>): CodeSolid {
   if (el?.kind !== "wall") return solid;
   const list = holes.get(el.id);
-  if (!list || list.length === 0) return solid;
+  if (!list || list.length === 0) return { ...solid, guardPath: [el.start, el.end] };
   const base = solid.box.min.z;
   const moved = list.map((h) => ({ ...h, zLo: h.zLo + base, zHi: h.zHi + base }));
-  return { ...solid, wall: { start: el.start, end: el.end, holes: moved } };
+  return { ...solid, guardPath: [el.start, el.end], wall: { start: el.start, end: el.end, holes: moved } };
 }
 
 /** Stairs and railings: the add-on solids the lint index holds no body for. */
@@ -238,26 +240,35 @@ function sceneOf(model: ModelState, kernelNear: (box: Aabb) => readonly CodeSoli
   };
 }
 
+/** An element whose body couldn't be read, so nothing near it was measured against it. */
+export interface UnreadSolid {
+  readonly el: BimElement;
+  readonly err: unknown;
+}
+
 /** The whole model as a scene, for a script's read. */
-export function modelScene(model: ModelState): CodeScene {
+export function modelScene(model: ModelState): { readonly scene: CodeScene; readonly unread: readonly UnreadSolid[] } {
   const elements = model.elements;
   const holes = wallHoles(elements);
   const levelZ = new Map<string, number>();
   for (const l of levelsOf(elements)) levelZ.set(l.name.trim().toLowerCase(), l.elevationMm);
   const grid = new PlanGrid();
+  const unread: UnreadSolid[] = [];
   for (const el of recordsOfKinds(elements, SHAPED_KINDS)) {
     let shape;
     try {
-      shape = elementShape(elements, el, (name) => levelZ.get(name.trim().toLowerCase()) ?? null);
-    } catch {
-      shape = null;
+      shape = elementShape(elements, el, (name) => levelZ.get(name.trim().toLowerCase()) ?? null, (err) => unread.push({ el, err }));
+    } catch (err) {
+      // not skipped: the review lists it as unverified
+      unread.push({ el, err });
+      continue;
     }
     if (!shape) continue;
     const pieces = shape.pieces;
     let cached: readonly Convex[] | null = null;
-    grid.add(withHoles({ id: el.id, kind: el.kind, box: shape.box, pieces: () => (cached ??= safePieces(pieces)) }, el, holes));
+    grid.add(withHoles({ id: el.id, kind: el.kind, box: shape.box, pieces: () => (cached ??= pieces()) }, el, holes));
   }
-  return sceneOf(model, (box) => grid.query(box));
+  return { scene: sceneOf(model, (box) => grid.query(box)), unread };
 }
 
 /** A lint run's scene: the engine's own index for kernel bodies and linked obstacles. */
@@ -272,19 +283,11 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
     const el = b.elementId ? elements[b.elementId] : undefined;
     const kind = el?.kind ?? b.linkedKind ?? "other";
     let cached: readonly Convex[] | null = null;
-    const base: CodeSolid = { id, kind, box: b.box, pieces: () => (cached ??= safePieces(() => b.pieces())) };
+    const base: CodeSolid = { id, kind, box: b.box, pieces: () => (cached ??= b.pieces()) };
     const solid = el?.kind === "wall" ? withHoles(base, el, (holes ??= wallHoles(elements))) : base;
     solids.set(id, solid);
     return [solid];
   }));
-}
-
-function safePieces(read: () => readonly Convex[]): readonly Convex[] {
-  try {
-    return read();
-  } catch {
-    return [];
-  }
 }
 
 /** Where a vertical line at (x, y) passes through a solid, as intervals (a wall's opening splits its span). */
@@ -357,11 +360,26 @@ export function signedArea(ring: readonly Vec2[]): number {
   return s / 2;
 }
 
+/** One edge of a plan ring, with the unit normal pointing away from the material. */
+export interface RingEdge {
+  readonly a: Vec2;
+  readonly b: Vec2;
+  readonly out: Vec2;
+  readonly ring: "outline" | "hole";
+  readonly index: number;
+  /** Which hole the edge is on (0 for the first), on a hole's edges only. */
+  readonly hole?: number;
+}
+
 /** The edges of a slab's rings, each with the unit normal pointing away from the slab's material. */
-export function slabEdges(slab: Slab): { readonly a: Vec2; readonly b: Vec2; readonly out: Vec2; readonly ring: "outline" | "hole"; readonly index: number }[] {
-  const { outline, holes } = slabRings(slab);
-  const edges: { a: Vec2; b: Vec2; out: Vec2; ring: "outline" | "hole"; index: number }[] = [];
-  const add = (ring: readonly Vec2[], kind: "outline" | "hole") => {
+export function slabEdges(slab: Slab): RingEdge[] {
+  return ringEdges(slabRings(slab));
+}
+
+/** The edges of an outline and its holes (a slab's, a roof's), each with the unit normal pointing away from the material. Edges under 50 mm are left out. */
+export function ringEdges({ outline, holes }: { readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[] }): RingEdge[] {
+  const edges: RingEdge[] = [];
+  const add = (ring: readonly Vec2[], kind: "outline" | "hole", hole?: number) => {
     // Counter-clockwise outline: material is on the left, so away is the right-hand normal. A hole is the reverse.
     const ccw = signedArea(ring) > 0;
     const sign = (kind === "outline") === ccw ? 1 : -1;
@@ -369,10 +387,10 @@ export function slabEdges(slab: Slab): { readonly a: Vec2; readonly b: Vec2; rea
       const a = ring[i] as Vec2, b = ring[(i + 1) % ring.length] as Vec2;
       const len = Math.hypot(b.x - a.x, b.y - a.y);
       if (len < 50) continue;
-      edges.push({ a, b, out: { x: (sign * (b.y - a.y)) / len, y: (sign * -(b.x - a.x)) / len }, ring: kind, index: edges.length });
+      edges.push({ a, b, out: { x: (sign * (b.y - a.y)) / len, y: (sign * -(b.x - a.x)) / len }, ring: kind, index: edges.length, ...(hole === undefined ? {} : { hole }) });
     }
   };
   add(outline, "outline");
-  for (const h of holes) add(h, "hole");
+  holes.forEach((h, i) => add(h, "hole", i));
   return edges;
 }

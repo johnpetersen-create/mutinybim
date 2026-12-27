@@ -6,6 +6,7 @@ import {
   oneLineArcPoints,
   oneLineCirclePoints,
   layoutOneLine,
+  measureOneLineText,
   ONE_LINE_TEXT_MM,
   oneLineItemsExtent,
   oneLineTextHeight,
@@ -15,6 +16,7 @@ import {
   type OneLineLayout,
   type OneLineNode,
   type OneLineSpec,
+  type OneLineTextLine,
 } from "../layout/one-line";
 import type { DiagramDefinition, DiagramHints, DiagramSection } from "./definition";
 import { DIAGRAM_GRAPH_POINT, diagramNodes, type DiagramBuildContext, type DiagramGraph, type DiagramGraphDef, type DiagramNode, type DiagramWarning } from "./graph";
@@ -329,6 +331,8 @@ function sectionsFor(roots: readonly DiagramNode[], hints: DiagramHints): Diagra
 interface SectionCap {
   readonly entries: OneLineLayout["entries"];
   readonly orientation: "vertical" | "horizontal" | null;
+  /** Print each box's label along its top (a riser's lines all leave from under its boxes). */
+  readonly labelOnTop: boolean;
 }
 
 function drawSections(items: OneLineItem[], sections: readonly DiagramSection[], layoutItems: number, ranges: OneLineLayout["ranges"], cap: SectionCap): void {
@@ -343,14 +347,22 @@ function drawSections(items: OneLineItem[], sections: readonly DiagramSection[],
       if (b && box) box = { min: { x: Math.min(box.min.x, b.min.x), y: Math.min(box.min.y, b.min.y) }, max: { x: Math.max(box.max.x, b.max.x), y: Math.max(box.max.y, b.max.y) } };
     }
     if (!box) continue;
-    let min = round({ x: box.min.x - SECTION_PAD, y: box.min.y - SECTION_PAD });
-    let max = round({ x: box.max.x + SECTION_PAD, y: box.max.y + SECTION_PAD });
+    // A riser's columns stand close: a wider margin would run through the next one's ratings.
+    const side = cap.labelOnTop ? 2 : SECTION_PAD;
+    let min = round({ x: box.min.x - side, y: box.min.y - SECTION_PAD });
+    let max = round({ x: box.max.x + side, y: box.max.y + SECTION_PAD * (cap.labelOnTop ? 1.5 : 1) });
+    if (cap.labelOnTop) {
+      // A feed's label hangs under the box it serves: take it in, and stop short of the lines below it.
+      const feeds = new Set(s.elementIds.map((id) => `${id}#feed`));
+      const labels = items.slice(0, layoutItems).filter((it) => (it.shape === "text" || it.shape === "oval") && feeds.has(it.nodeId));
+      if (labels.length > 0) min = { x: min.x, y: Math.min(min.y, round({ x: 0, y: oneLineItemsExtent(labels).min.y - 0.6 }).y) };
+    }
     const entry = s.id.startsWith("service:") ? cap.entries?.[s.id.slice("service:".length)] : undefined;
     if (entry && cap.orientation === "vertical") max = { x: max.x, y: Math.min(max.y, round({ x: 0, y: entry.y - 1.5 }).y) };
     if (entry && cap.orientation === "horizontal") min = { x: Math.max(min.x, round({ x: entry.x + 1.5, y: 0 }).x), y: min.y };
     items.push({ shape: "polyline", points: [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }, min], weight: "thin", dashed: true, nodeId: s.id });
-    // The label sits in the box's bottom margin, clear of the equipment and its feeder labels.
-    items.push({ shape: "text", at: round({ x: min.x + 2, y: min.y + SECTION_PAD - 0.6 }), widthMm: Math.max(30, max.x - min.x - 4), lines: [{ text: s.label.toUpperCase(), bold: true }], nodeId: s.id, role: "note" });
+    // The label sits in the box's bottom (or top) margin, clear of the equipment and its feeder labels.
+    items.push({ shape: "text", at: round({ x: min.x + 2, y: cap.labelOnTop ? max.y - 1.5 : min.y + SECTION_PAD - 0.6 }), widthMm: Math.max(30, max.x - min.x - 4), lines: [{ text: s.label.toUpperCase(), bold: true }], nodeId: s.id, role: "note" });
   }
 }
 
@@ -739,21 +751,28 @@ function drawBoxes(items: OneLineItem[]): void {
   }
 }
 
+/** From a text block to the first warning under it, and the least room one warning takes. */
+const WARNING_GAP_MM = 2;
+const WARNING_ROW_MM = 5;
+/** A warning's words, inside the width the layout gave the text block, so they wrap instead of running over the next line. */
+const warningWidth = (blockWidthMm: number) => Math.max(20, blockWidthMm - 6);
+const warningLines = (w: DiagramWarning, blockWidthMm: number): OneLineTextLine[] => measureOneLineText([{ text: `! ${w.short}`, bold: true }], warningWidth(blockWidthMm));
+const warningHeight = (w: DiagramWarning, blockWidthMm: number) => Math.max(WARNING_ROW_MM, oneLineTextHeight(warningLines(w, blockWidthMm), warningWidth(blockWidthMm)));
+
 /** A warning triangle and its words under the equipment's text block. */
 function drawWarnings(items: OneLineItem[], warnings: readonly DiagramWarning[]): void {
   const blockOf = new Map<string, Extract<OneLineItem, { shape: "text" }>>();
   for (const i of items) if (i.shape === "text" && i.role === "equipment" && !blockOf.has(i.nodeId)) blockOf.set(i.nodeId, i);
-  const count = new Map<string, number>();
+  const used = new Map<string, number>();
   for (const w of warnings) {
     const t = blockOf.get(w.elementId);
     if (!t) continue;
-    const k = count.get(w.elementId) ?? 0;
-    count.set(w.elementId, k + 1);
-    const top = t.at.y - oneLineTextHeight(t.lines, t.widthMm, t.textSizeMm) - 2 - k * 5;
+    const above = used.get(w.elementId) ?? 0;
+    used.set(w.elementId, above + warningHeight(w, t.widthMm));
+    const top = t.at.y - oneLineTextHeight(t.lines, t.widthMm, t.textSizeMm) - WARNING_GAP_MM - above;
     const a = round({ x: t.at.x, y: top - 3.2 });
     items.push({ shape: "polyline", points: [a, { x: a.x + 3.6, y: a.y }, { x: a.x + 1.8, y: a.y + 3.2 }, a].map(round), weight: "medium", nodeId: `warning:${w.elementId}` });
-    // Inside the width the layout gave the text block, so it wraps instead of running over the next line.
-    items.push({ shape: "text", at: round({ x: t.at.x + 4.5, y: top }), widthMm: Math.max(20, t.widthMm - 6), lines: [{ text: `! ${w.short}`, bold: true }], nodeId: `warning:${w.elementId}`, role: "note" });
+    items.push({ shape: "text", at: round({ x: t.at.x + 4.5, y: top }), widthMm: warningWidth(t.widthMm), lines: warningLines(w, t.widthMm), nodeId: `warning:${w.elementId}`, role: "note" });
   }
 }
 
@@ -891,6 +910,8 @@ interface Laid {
   readonly pieces: Readonly<Record<string, DiagramPieceRef>>;
   /** False: only the engineer's own section boxes (the row draws one line across services). */
   readonly serviceSections: boolean;
+  /** Section labels print along the top of their boxes. */
+  readonly sectionLabelsOnTop?: true;
 }
 
 function laidFrom(result: DiagramGraphLayoutResult, row: DiagramLayoutRow): Laid {
@@ -925,7 +946,14 @@ function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGra
       serviceSections: true,
     };
   }
-  return { layout: layoutRiser(roots, riserLevels(elements)), pieces: {}, serviceSections: true };
+  const warnings = hints.showWarnings === false ? [] : graph.warnings;
+  const layout = layoutRiser(roots, riserLevels(elements), {
+    ...(hints.compact !== undefined ? { compact: hints.compact } : {}),
+    ...(hints.maxWidthMm !== undefined ? { maxWidthMm: hints.maxWidthMm } : {}),
+    // A warning prints under the name, inside the box.
+    underNameMm: (id, width) => warnings.reduce((sum, w) => (w.elementId === id ? (sum || WARNING_GAP_MM) + warningHeight(w, width) : sum), 0),
+  });
+  return { layout, pieces: {}, serviceSections: true, sectionLabelsOnTop: true };
 }
 
 /** One box per drawn piece (each line and its label on its own), padded so a thin line is easy to click. */
@@ -982,7 +1010,7 @@ function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefini
   const items = applyPins(layout, roots, hints.pins);
   const laidOut = items.length;
   // A row that draws one line across services (hot water off the heater on the cold line): only the engineer's own boxes.
-  drawSections(items, laid.serviceSections ? sectionsFor(roots, hints) : (hints.sections ?? []), laidOut, layout.ranges, { entries: layout.entries, orientation: def.kind === "one_line" ? (hints.orientation ?? "vertical") : null });
+  drawSections(items, laid.serviceSections ? sectionsFor(roots, hints) : (hints.sections ?? []), laidOut, layout.ranges, { entries: layout.entries, orientation: def.kind === "one_line" ? (hints.orientation ?? "vertical") : null, labelOnTop: laid.sectionLabelsOnTop === true });
   const all = diagramNodes({ roots });
   const nodeElement = new Map(all.flatMap((n) => (n.elementId ? [[n.id, n.elementId] as const] : [])));
   const nodeCenters = new Map<string, Vec2>();

@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { fingerFrames, graspFor, REST_POSE, thumbFrames, type GripKind, type HandGrip, type HandHold, type HandPose } from "../src/walk-grip";
 import { BONES, fingerBone, FINGERS, FOREARM, FOREARM_M, HAND_ZONES, handShape, PALM, THUMB, UPPER_ARM, UPPER_ARM_M, type HandZone } from "../src/walk-hand-shape";
 import { HandBones } from "../src/walk-hand-rig";
-import { CONTACT_SECONDS, WalkHands } from "../src/walk-hands";
+import { ARM_REACH_M, CONTACT_SECONDS, WalkHands } from "../src/walk-hands";
 
 const EYE = 1.65;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -502,16 +502,197 @@ test("a sleeve never comes so near the eye that the view cuts it open", () => {
   }
 });
 
-test("a hand goes no further than an arm does, and stops in line with what is further off", () => {
-  const bones = (z: number) => {
-    const { hands, camera, bone } = rig();
-    const frame = new THREE.Object3D();
-    frame.position.set(0, 1.1, z);
-    hands.take({ grip: { kind: "bar", at: v(0, 0, 0), out: v(0, 0, 1), along: v(1, 0, 0), radius: 0.011 }, frame, seconds: 1 }, camera);
-    for (let i = 0; i < 20; i++) hands.step(camera, 0.02, false);
-    return v(0, 0, 0).setFromMatrixPosition(bone(1, PALM)).sub(v(0, EYE, 0));
+/** The arm of a hand, from the shoulder to the wrist (m), and where its elbow and its knuckles are in the view, 1 at the top of it. */
+function limb(camera: THREE.PerspectiveCamera, bone: (side: number, index: number) => THREE.Matrix4, side: number) {
+  const wrist = v(0, 0, 0).setFromMatrixPosition(bone(side, FOREARM));
+  const upper = bone(side, UPPER_ARM);
+  const seen = (at: THREE.Vector3) => { const p = at.clone().applyMatrix4(camera.matrixWorldInverse); return Math.hypot(p.x, p.y) / -p.z / Math.tan(Math.PI / 8); };
+  return {
+    length: v(0, -UPPER_ARM_M, 0).applyMatrix4(upper).distanceTo(wrist),
+    elbow: seen(v(0, 0, 0).setFromMatrixPosition(upper)),
+    hand: seen(v(0, 0.08, 0).applyMatrix4(bone(side, PALM))),
+    /** How far a fingertip is bent round from the palm (degrees). */
+    curl: THREE.MathUtils.radToDeg(v(0, 0, 0).setFromMatrixColumn(bone(side, fingerBone(1) + 2), 1).angleTo(v(0, 0, 0).setFromMatrixColumn(bone(side, PALM), 1))),
   };
-  expect(bones(-2.2).length()).toBeCloseTo(1.45, 2);
-  expect(bones(-2.2).angleTo(v(0, 1.1 - EYE, -2.2))).toBeLessThan(0.09);
-  expect(bones(-0.8).length()).toBeLessThan(1.1);
+}
+
+test("a hand goes no further than an arm does, and stops in line with what is further off", () => {
+  const reach = (z: number) => {
+    const { hands, camera, bone } = rig();
+    const far = hold("bar", v(0, 1.1, z), {}, 1);
+    hands.take(far, camera);
+    for (let i = 0; i < 20; i++) hands.step(camera, 0.02, false);
+    const arm = limb(camera, bone, 1);
+    const wrist = v(0, 0, 0).setFromMatrixPosition(bone(1, FOREARM));
+    const elbow = v(0, 0, 0).setFromMatrixPosition(bone(1, UPPER_ARM));
+    return { ...arm, off: wrist.clone().sub(elbow).angleTo(heldAt(far).sub(wrist)) };
+  };
+  expect(reach(-2.2).length).toBeCloseTo(ARM_REACH_M, 2);
+  expect(reach(-2.2).off).toBeLessThan(0.15);
+  expect(reach(-0.8).length).toBeLessThan(1.1);
+});
+
+test("a hand held out toward what no arm reaches stays open, and comes back", () => {
+  const { hands, camera, step, bone } = rig();
+  hands.take(hold("bar", v(0.1, 1.1, -2.2), {}, 5), camera);
+  step(0.05);
+  let furthest = 0;
+  let curl = 0;
+  step(0.4, () => {
+    const arm = limb(camera, bone, 1);
+    furthest = Math.max(furthest, arm.length);
+    curl = Math.max(curl, arm.curl);
+    expect(arm.elbow).toBeGreaterThan(arm.hand);
+  });
+  expect(furthest).toBeCloseTo(ARM_REACH_M, 2);
+  expect(curl).toBeLessThan(60);
+  // Nothing to wait for: it comes back long before the use is over.
+  step(0.6);
+  expect(step(0.02)).toBe(false);
+});
+
+test("a hand waits, held out, for what comes to it, and closes on it once an arm reaches it", () => {
+  const { hands, camera, step, bone, palm } = rig();
+  const pull = hold("bar", v(0.1, 1.1, -2), {}, 1.6);
+  hands.take(pull, camera);
+  hands.step(camera, 0.001, false);
+  const curls: number[] = [];
+  const last = { at: v(0, 0, 0), length: 0 };
+  step(1.3, (t) => {
+    pull.frame.position.z = Math.min(-0.8, -2 + t * 1.2);
+    const at = v(0, 0, 0).setFromMatrixPosition(bone(1, PALM));
+    // Nothing jumps as it closes.
+    if (t > 0.25) expect(at.distanceTo(last.at)).toBeLessThan(0.04);
+    last.at.copy(at);
+    const arm = limb(camera, bone, 1);
+    curls.push(arm.curl);
+    expect(arm.length).toBeLessThan(ARM_REACH_M + 0.05);
+    if (t > 0.05) expect(arm.elbow).toBeGreaterThan(arm.hand);
+  });
+  // A resting hand is half closed, and opens on its way out.
+  expect(Math.max(...curls.slice(10, 40))).toBeLessThan(60);
+  expect(curls.at(-1)).toBeGreaterThan(90);
+  expect(palm(1, pull).distanceTo(heldAt(pull))).toBeLessThan(0.012);
+});
+
+test("a hand lets go at arm's length of what goes away from it, and doesn't go after it", () => {
+  const { hands, camera, step, bone } = rig();
+  const push = hold("bar", v(0.1, 1.1, -0.8), {}, 5);
+  hands.take(push, camera);
+  step(0.4);
+  expect(limb(camera, bone, 1).curl).toBeGreaterThan(90);
+  let open = 180;
+  step(0.7, (t) => {
+    push.frame.position.z = -0.8 - t * 2;
+    const arm = limb(camera, bone, 1);
+    expect(arm.length).toBeLessThan(ARM_REACH_M + 0.05);
+    if (arm.length > 1.1) open = Math.min(open, arm.curl);
+  });
+  // It ends on a push of the open hand, before it comes back.
+  expect(open).toBeLessThan(60);
+  step(0.4);
+  expect(step(0.02)).toBe(false);
+});
+
+test("a hand lets go of what goes up over the walker's head", () => {
+  const { hands, camera, step, bone } = rig();
+  const door = hold("bar", v(0.1, 1.1, -0.6), {}, 5);
+  hands.take(door, camera);
+  step(0.4);
+  let highest = 0;
+  step(1, (t) => {
+    door.frame.position.y = 1.1 + t * 2;
+    highest = Math.max(highest, v(0, 0, 0).setFromMatrixPosition(bone(1, FOREARM)).y);
+  });
+  expect(highest).toBeGreaterThan(EYE + 0.3);
+  expect(highest).toBeLessThan(EYE + 0.65);
+  step(0.3);
+  expect(step(0.02)).toBe(false);
+});
+
+test("a hand doesn't go after what it has let go of", () => {
+  const { hands, camera, step, bone } = rig();
+  const cart = hold("bar", v(0.1, 1.1, -0.6), {}, 0.5);
+  hands.take(cart, camera);
+  step(0.5);
+  let left = Infinity;
+  step(0.4, (t) => {
+    cart.frame.position.x = 0.1 - t * 4;
+    left = Math.min(left, v(0, 0, 0).setFromMatrixPosition(bone(1, FOREARM)).x);
+  });
+  expect(left).toBeGreaterThan(0.05);
+});
+
+test("the elbow stays out of the view while a hand sends something up past the face", () => {
+  const { hands, camera, step, bone } = rig();
+  camera.rotation.x = -0.56;
+  camera.updateMatrixWorld();
+  const door = hold("bar", v(0, 1, -0.8), {}, 5);
+  hands.take(door, camera);
+  step(0.1);
+  let seen = 0;
+  step(0.9, (t) => {
+    door.frame.position.y = 1 + THREE.MathUtils.smoothstep(t, 0.1, 0.8) * 1.3;
+    const arm = limb(camera, bone, 1);
+    if (arm.hand > 1.2) return;
+    seen++;
+    expect(arm.elbow).toBeGreaterThan(1.2);
+  });
+  expect(seen).toBeGreaterThan(20);
+});
+
+test("what someone keeps hold of is held however high it is, and a single use is not", () => {
+  const { hands, camera, step, bone } = rig();
+  // Higher than a hand goes for a single use.
+  const rung = hold("bar", v(0.1, EYE + 0.62, -0.4), {}, Infinity);
+  step(0.4, () => hands.keep([null, rung], camera));
+  expect(limb(camera, bone, 1).curl).toBeGreaterThan(90);
+  step(1, () => hands.keep([null, rung], camera));
+  expect(limb(camera, bone, 1).curl).toBeGreaterThan(90);
+
+  const once = rig();
+  once.hands.take(hold("bar", v(0.1, EYE + 0.62, -0.4), {}, 5), once.camera);
+  once.step(0.4);
+  expect(limb(once.camera, once.bone, 1).curl).toBeLessThan(60);
+});
+
+test.each([-1, 1])("closing a wide-open door keeps the elbow out of the view and the arm its own length, hinged on side %i", (hinge) => {
+  const { hands, camera, step, bone, palm } = rig();
+  camera.rotation.x = -0.56;
+  camera.updateMatrixWorld();
+  const leaf = new THREE.Object3D();
+  leaf.position.set(hinge * 0.45, 0, -0.8);
+  leaf.rotation.y = (-hinge * Math.PI) / 2;
+  const lever: HandHold = { grip: { kind: "lever", at: v(-hinge * 0.8, 1.01, 0.065), out: v(0, 0, 1), along: v(1, 0, 0), free: v(-hinge, 0, 0), radius: 0.011 }, frame: leaf, seconds: 1.2 };
+  hands.take(lever, camera);
+  let held = 0;
+  step(1.2, (t) => {
+    // The door doesn't wait for the hand.
+    leaf.rotation.y = (-hinge * Math.PI) / 2 * (1 - THREE.MathUtils.smoothstep(t, 0, 1));
+    const side = Math.abs(palm(1, lever).distanceTo(heldAt(lever))) < Math.abs(palm(-1, lever).distanceTo(heldAt(lever))) ? 1 : -1;
+    const arm = limb(camera, bone, side);
+    expect(arm.length).toBeLessThan(ARM_REACH_M + 0.05);
+    // Out of the view, below it and to the side.
+    if (t > 0.05) expect(arm.elbow).toBeGreaterThan(Math.max(arm.hand, 1.15));
+    if (palm(side, lever).distanceTo(heldAt(lever)) < 0.02) held++;
+  });
+  // It is out of reach to begin with, and in hand by the end.
+  expect(held).toBeGreaterThan(8);
+  expect(held).toBeLessThan(90);
+});
+
+test.each([["y", 1], ["y", -1], ["z", 1], ["z", -1]] as const)("a hand goes round what turns in it and never flips over (%s %i)", (axis, way) => {
+  const { hands, camera, step, bone } = rig();
+  const lever = hold("lever", v(0.1, 1.2, -0.7), {}, 5);
+  hands.take(lever, camera);
+  step(0.3);
+  // A hand on its way to rest is drawn smaller, which is no turn.
+  const facing = () => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(bone(1, PALM)));
+  const last = facing();
+  step(1, (t) => {
+    lever.frame.rotation[axis] = way * t * 3;
+    const turned = facing();
+    expect(THREE.MathUtils.radToDeg(last.angleTo(turned))).toBeLessThan(8);
+    last.copy(turned);
+  });
 });

@@ -1,5 +1,6 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceProfilePiece, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
+import { categoryLook } from "@permitzip/bim-kernel";
+import type { ViewProps, BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceProfilePiece, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
@@ -632,10 +633,13 @@ function gradingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): readonly
   if (!decoded.ok) return null;
   // Choose contour levels in the same frame used for the view's spot elevations.
   const frame = civilViewElevationFrame(ctx.elements, ctx.viewHints?.civilSite);
-  return extractGradingContours(decoded.surface, {
+  const graphics = extractGradingContours(decoded.surface, {
     ...(ctx.unitSystem !== undefined ? { units: ctx.unitSystem } : {}),
     ...(frame.offsetMm !== 0 ? { elevationOffsetMm: frame.offsetMm } : {}),
   });
+  // The view's category colour for grading surfaces inks the contour lines. Visibility and pens are the kernel's.
+  const colour = categoryLook({ props: ctx.viewHints as ViewProps | undefined }, CIVIL_CLASS.gradingSurface).colour;
+  return colour ? graphics.map((g) => (g.form === "line" || g.form === "polyline" ? { ...g, colour } : g)) : graphics;
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {

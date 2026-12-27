@@ -11,7 +11,7 @@ import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
-  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
+  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import type { Presence } from '@permitzip/bim-sync'
 import { NOTE_LOCK_REFRESH_MS, PresenceClock, editingNoteActivity, lockMessage, noteLocks, type NoteLock } from '@permitzip/bim-sync/note-locks'
@@ -192,6 +192,8 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  /** Which imported shapes are loaded (`ModelFromStore`): the drawing is drawn again when it changes. */
+  readonly shapes?: string
   readonly modelCoverage?: "whole-model" | "visible-slice"
   /** A local inspector pose used only to draw this sheet and its on-screen PDF preview. */
   readonly privatePartPositionPreview?: Pick<PrivatePartPositionPreview, 'partId' | 'preview'>
@@ -374,7 +376,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -443,6 +445,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   const drawn = useDrawnScene(drawingModel, target, sheetTitle, backgrounds, undefined, {
     includeMarkups: false,
     includeResolvedMarkups: false,
+    ...(shapes === undefined ? {} : { shapes }),
   })
   const blocks = useMemo(() => new Map<string, TextBlock>((drawn.scene?.textBlocks ?? []).map((b) => [b.itemId, b])), [drawn.scene])
   /** The note or dimension drawn live in the overlay (editing, resizing, moving, or dragging a grip) instead of the static base SVG. */
@@ -4343,7 +4346,7 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
     const rendered = renderFieldBlock(model, block)
     const effectiveGraphics = cleanSheetTableGraphics({ ...(block.graphics ?? {}), ...(kn.graphics ?? {}) })
     const updateKeynotes = (
-      patch: Partial<Pick<typeof kn, 'keyBadge' | 'showGroups' | 'showColumnHeaders' | 'graphics'>>,
+      patch: Partial<Pick<typeof kn, 'keyScope' | 'keyBadge' | 'showGroups' | 'showColumnHeaders' | 'graphics'>>,
       label: string,
     ) => {
       const merged = { ...kn, ...patch }
@@ -4361,6 +4364,7 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
             ...(row.group !== undefined ? { group: row.group } : {}),
           })),
         },
+        ...(merged.keyScope !== undefined ? { keyScope: merged.keyScope } : {}),
         ...(merged.keyBadge !== undefined ? { keyBadge: merged.keyBadge } : {}),
         ...(merged.showGroups !== undefined ? { showGroups: merged.showGroups } : {}),
         ...(merged.showColumnHeaders !== undefined ? { showColumnHeaders: merged.showColumnHeaders } : {}),
@@ -4397,6 +4401,7 @@ function FieldBlockPanel({ item, block, model, canEdit, blockedReason, send, fre
           }}
           onChange={(next, label) => updateKeynotes({ graphics: next }, label)}
           keynoteOptions={{
+            keyScope: kn.keyScope,
             keyBadge: kn.keyBadge,
             showGroups: kn.showGroups,
             showColumnHeaders: kn.showColumnHeaders,
@@ -5258,10 +5263,11 @@ function SectionMarkerLinks({
       readonly backLabel: string | null
       readonly northCenter: Vec2 | null
     }> = []
+    const titleLook = viewTitleLook(model)
     for (const { view, frame, viewport } of views) {
       if (!viewport || view.viewType === 'schedule') continue
       const backRef = referencingSheet(model, view)
-      const layout = viewportTitleLayout(frame, viewport, view.name, !!backRef)
+      const layout = viewportTitleLayout(frame, viewport, view.name, !!backRef, titleLook, viewScaleText(model, viewport, view))
       const srcView = backRef ? model.elements[backRef.sourceViewId] : undefined
       const srcName = srcView?.kind === 'view' ? ` — ${srcView.name}` : ''
       const arrow = viewportNorthArrow(model, viewport, view)

@@ -35,7 +35,7 @@ account in a private window and share the model with it to edit together.
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
 | `/connect` | The address to paste into Claude, ChatGPT, Grok or Cursor (`<this app>/mcp`), the assistants they have signed in (and Sign out), and agent keys for a tool server on their own computer. |
 | `/oauth/authorize` | "Let “<assistant>” use your models?": Allow or Don't allow. |
-| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. |
+| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. Once a newer preview of the same script is saved, its older requests close and say so with the revision. |
 
 ### Bring your own AI
 
@@ -88,14 +88,20 @@ by address and the person signs in; there is no key to paste.
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
-  lands the moment the person approves it. If the hosted script has visible
+  lands the moment the person approves it. Only an explicit no in the box
+  declines a change: a box that is closed or dismissed without an answer
+  leaves it waiting on the page. If the hosted script has visible
   plan linework, approval goes to that page even when the assistant has a
   text approval box. The person can toggle saved, proposed and overlay views
   of affected outlines from the exact checked model or copy revision. This
   view shows only supported 2D plan shapes, not a full model, 3D geometry, or
   every property change. Reading it saves no model change or file. A stale
-  proposal asks for a fresh preview, and a proposal that lost its copy approval
-  permission cannot be reopened. If the original script call timed out, the
+  proposal offers no Approve, names or counts the items a later change
+  touched, and asks for a fresh preview. When the same assistant connection
+  previews the same script again on that model or copy and the newer one is
+  saved, the older request closes as already saved, with the revision.
+  Without a confirmed revision it only reads as out of date. A proposal that
+  lost its copy approval permission cannot be reopened. If the original script call timed out, the
   assistant must send the exact checked apply call again after approval. The
   same page can return the script for changes with a note and one optional
   plan pin. Returning closes that approval without changing the model or
@@ -489,6 +495,10 @@ provider’s own firm, invitation and publication checks in place.
   alternative. Make retries safe. If the reply is lost, **Check submission**
   reads the saved result without submitting again. A differing result
   is shown as a conflict.
+
+An unfinished sketch, summary or confirmation stays in the open page while
+the person uses **Compare in model**, and returning to it sends nothing.
+It is never stored. Closing the review, switching browser tabs or losing access discards it.
 
 ### Quote link (off)
 
@@ -1449,7 +1459,7 @@ file and does not use this route.
 
 The owner can let people without an account walk, play and talk in a building. In the editor, choose **Meet**, then **Invite guests** in the meeting panel, and send the link. It opens the session you are in, Main or a branch. A guest types a name and lands in the same 3D model and the same walk as everyone else, in the project's meeting.
 
-- **What a guest gets.** A copy of the building made for walking: its 3D shapes and parts, hidden ones too, how they move, and the names shown while walking (on doors and other things people can use, and on avatars). If the view they start in has a game, they get that too, with its rules, roles and words, but no sound at a web address: they hear nothing there, and the panel says how many. It has no sheets, notes, schedules, costs, people, addresses or files. A painted surface shows without any picture file laid on it. Whatever nobody has said how to share is left out and counted, and the panel tells the owner. A guest can keep their copy. Ending the link can't take it back.
+- **What a guest gets.** A copy of the building made for walking: its 3D shapes and parts, hidden ones too, how they move, and the names shown while walking (on doors and other things people can use, and on avatars). If the view they start in has a game, they get that too, with its rules, roles and words, but no sound at a web address: they hear nothing there, and the panel says how many. It has no sheets, notes, schedules, costs, people or addresses. The only files a guest can have are the exact shapes of imported objects in that copy. Their page asks for each one at `/api/walk/shape` after the building is on screen, and only while they are in it. A painted surface shows without any picture file laid on it. Whatever nobody has said how to share is left out and counted, and the panel tells the owner. A guest can keep their copy. Ending the link can't take it back.
 - **What a guest can do.** Walk, use doors and other things, drive, play the view's game in the same round as everyone else, talk, chat and follow. The model server refuses everything else in one place, `packages/bim-sync/src/guests/protocol.ts`. An edit you make while they walk reaches them.
 - **How long.** Two hours, or two more each time the owner presses **Keep open** or copies the link again while someone who can edit or view the model has it open. Guests stay where they are. **End link** ends it at once, and so does merging or closing the branch, deleting the model or restarting the server. Links are held in memory, so keep one host process for each model. A link holds 32 guests, and up to 6 of them get a place in the meeting at once. The others walk and play without voice until a place is free.
 - **Taking someone out.** Removing a guest from the meeting puts them out of the building too, and the link lets nobody else in. Copy a new one to invite more people. Guests type their own names and nobody checks them, so they always say "guest". Never use one to approve anything.

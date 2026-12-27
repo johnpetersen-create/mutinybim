@@ -1,0 +1,150 @@
+/**
+ * @jest-environment node
+ *
+ * Gross floor area, the floor area ratio and the site plan's building label
+ * count the floors people use: not the roof deck over them, and not the pads at
+ * the doors. The model is synthetic: a 10 m x 5 m building on a 20 m x 20 m lot.
+ */
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ElementId, type ModelState, type Primitive, type Revision, type ViewElement, type ViewGraphicsContext } from "@permitzip/bim-kernel";
+import { PackSet, withPackSet } from "@permitzip/bim-pack";
+import { CIVIL_PACK, CIVIL_SITE_GRAPHICS_ROW, SITE_LAYOUT_CLASS, evaluateSiteStatistics } from "../src";
+
+const SQFT_PER_M2 = 1e6 / (304.8 * 304.8);
+const SET = PackSet.create([CIVIL_PACK]);
+
+type Pt = readonly [number, number];
+const box = ([x0, y0]: Pt, [x1, y1]: Pt) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+const slab = (elementId: string, min: Pt, max: Pt, more: { readonly offsetMm?: number; readonly levelId?: string; readonly discipline?: string } = {}): Command =>
+  ({
+    type: "create_element",
+    elementId,
+    levelId: more.levelId ?? "L1",
+    kind: "slab",
+    ...(more.discipline ? { discipline: more.discipline } : {}),
+    placement: { kind: "area", outline: box(min, max) },
+    ...(more.offsetMm ? { baseOffsetMm: more.offsetMm } : {}),
+    size: { thicknessMm: 150 },
+  }) as Command;
+const walls = (prefix: string, [x0, y0]: Pt, [x1, y1]: Pt, height: number, levelId = "L1", offsetMm = 0): Command[] => {
+  const c = box([x0, y0], [x1, y1]);
+  return c.map((start, i) => ({
+    type: "create_element", elementId: `${prefix}-${i}`, levelId, kind: "wall",
+    placement: { kind: "line", start, end: c[(i + 1) % 4]! },
+    size: { heightMm: height, thicknessMm: 200 },
+    ...(offsetMm ? { baseOffsetMm: offsetMm } : {}),
+  }) as Command);
+};
+const space = (spaceId: string, levelId: string, min: Pt, max: Pt): Command =>
+  ({ type: "create_space", spaces: [{ spaceId, number: spaceId, name: "Open floor", levelId, outline: box(min, max) }] }) as Command;
+
+function build(...cmds: Command[]): ModelState {
+  let m: ModelState = { modelId: "floor-area", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const lot: Command[] = [
+    { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+    { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 4000 },
+    { type: "create_zone", zoneId: "lot", name: "Lot", purpose: SITE_LAYOUT_CLASS.parcel, outline: { levelId: "L1", outline: box([-5000, -10000], [15000, 10000]) } },
+  ];
+  withPackSet(SET, () => withUpgradePolicy(() => true, () => {
+    for (const cmd of [...lot, ...cmds]) {
+      const res = executeCommand(m, cmd);
+      if (!res.ok) throw new Error(`${cmd.type}: ${res.error.code} ${res.error.message}`);
+      m = res.model;
+    }
+  }));
+  return m;
+}
+
+const areas = (m: ModelState) => withPackSet(SET, () => {
+  const s = evaluateSiteStatistics(m);
+  const m2 = (sf: number): number => Math.round((sf / SQFT_PER_M2) * 10) / 10;
+  return { floor: m2(s.totalGfaSqFt), footprint: m2(s.buildingFootprintSqFt), walks: m2(s.imperviousBreakdown.sidewalkSqFt), impervious: m2(s.imperviousBreakdown.totalImperviousSqFt), far: Math.round(s.providedFar * 1000) / 1000 };
+});
+
+function sitePlan(m: ModelState): { readonly texts: string[]; readonly masks: number } {
+  const hints = { mode: "site_plan" as const, showLegend: false, showMetesAndBounds: false };
+  const view: ViewElement = {
+    id: "v" as ElementId, version: 1, authoredRev: {}, kind: "view", name: "Site", viewType: "floor_plan",
+    cropMin: { x: -5000, y: -10000 }, cropMax: { x: 15000, y: 10000 },
+    props: { level: "L1", discipline: "civil", civilSite: hints },
+  };
+  const prims: Primitive[] = [];
+  const ctx: ViewGraphicsContext = { model: m, view, shown: new Map(), toPaper: (p) => ({ x: 200 + p.x / 100, y: 150 - p.y / 100 }), scale: 100, window: { min: { x: 0, y: 0 }, max: { x: 400, y: 300 } }, prims };
+  withPackSet(SET, () => CIVIL_SITE_GRAPHICS_ROW.draw(ctx, hints));
+  return {
+    texts: prims.flatMap((p) => (p.kind === "text" ? [p.text] : [])),
+    masks: prims.filter((p) => p.kind === "fill" && p.color === "#f8fafc").length,
+  };
+}
+
+const FLOOR = slab("floor", [0, 0], [10000, 5000]);
+const DECK = slab("deck", [0, 0], [10000, 5000], { offsetMm: 4000, discipline: "structure" });
+const PAD = slab("pad", [4000, -1100], [5000, -100]);
+const SHELL = walls("w", [0, 0], [10000, 5000], 3500);
+
+describe("the building area of a site plan", () => {
+  it("counts one plain floor slab (control)", () => {
+    expect(areas(build(FLOOR))).toMatchObject({ floor: 50, footprint: 50, far: 0.125 });
+  });
+
+  it("leaves out a roof deck drawn high above the same level", () => {
+    expect(areas(build(FLOOR, DECK))).toMatchObject({ floor: 50, footprint: 50, far: 0.125 });
+  });
+
+  it("leaves out the deck and a door pad, keeps the pad as paving, and prints the floor's area", () => {
+    const m = build(FLOOR, DECK, PAD, ...SHELL);
+    expect(areas(m)).toEqual({ floor: 50, footprint: 50, walks: 1, impervious: 51, far: 0.125 });
+    const { texts, masks } = sitePlan(m);
+    expect(texts).toContain("PROPOSED BUILDING");
+    expect(texts.filter((t) => t.includes("GFA"))).toEqual([expect.stringMatching(/^538(\.\d+)? .*GFA/)]);
+    expect(masks).toBe(1);
+  });
+
+  it("distinguishes a pad with isolated walls in all four directions from an enclosed bay", () => {
+    const wall = (elementId: string, [x, y]: Pt, [x1, y1]: Pt): Command => ({
+      type: "create_element", elementId, levelId: "L1", kind: "wall",
+      placement: { kind: "line", start: { x, y }, end: { x: x1, y: y1 } },
+      size: { heightMm: 3500, thicknessMm: 200 },
+    });
+    const outside = build(FLOOR, DECK, PAD, ...SHELL,
+      wall("west", [0, -1100], [0, -100]),
+      wall("east", [10000, -1100], [10000, -100]),
+      wall("south", [4000, -6000], [5000, -6000]));
+    expect(areas(outside)).toEqual({ floor: 50, footprint: 50, walks: 1, impervious: 51, far: 0.125 });
+    expect(sitePlan(outside).masks).toBe(1);
+
+    const inside = build(FLOOR, DECK, PAD, ...SHELL, ...walls("bay", [3500, -1600], [5500, -100], 3500));
+    expect(areas(inside)).toMatchObject({ floor: 51, footprint: 51, walks: 0, impervious: 51 });
+    expect(sitePlan(inside).masks).toBe(2);
+  });
+
+  it("leaves out a roof deck on a level of its own, even with a parapet around it", () => {
+    const deck = slab("deck", [0, 0], [10000, 5000], { levelId: "L2" });
+    expect(areas(build(FLOOR, ...SHELL, deck)).floor).toBe(50);
+    expect(areas(build(FLOOR, ...SHELL, deck, ...walls("p", [0, 0], [10000, 5000], 900, "L2"))).floor).toBe(50);
+  });
+
+  it("still counts upper floors in use, and one with a roof or another floor over it (control)", () => {
+    const second = slab("second", [0, 0], [10000, 5000], { levelId: "L2" });
+    expect(areas(build(FLOOR, ...SHELL, second, ...walls("u", [0, 0], [10000, 5000], 3500, "L2")))).toMatchObject({ floor: 100, footprint: 50, far: 0.25 });
+    expect(areas(build(FLOOR, ...SHELL, second, space("open", "L2", [200, 200], [9800, 4800]))).floor).toBe(100);
+    expect(areas(build(FLOOR, ...SHELL, second, slab("deck", [0, 0], [10000, 5000], { levelId: "L2", offsetMm: 4000 }))).floor).toBe(100);
+  });
+
+  it("counts a mezzanine with a room on it, and every bay of a floor poured in strips (control)", () => {
+    const mezzanine = slab("mezzanine", [0, 0], [4000, 5000], { offsetMm: 2800 });
+    expect(areas(build(FLOOR, ...SHELL, mezzanine, ...walls("m", [0, 0], [4000, 5000], 2400, "L1", 2800))).floor).toBe(70);
+    const strips = [0, 1, 2, 3, 4].map((i) => slab(`strip-${i}`, [i * 2000, 1000], [(i + 1) * 2000, 4000]));
+    expect(areas(build(...strips, ...SHELL)).floor).toBe(30);
+  });
+
+  it("counts a wing or another building drawn only as slabs beside one with walls (control)", () => {
+    const wing = slab("wing", [0, 5000], [6000, 8000]);
+    const other = slab("other", [12000, 0], [14000, 2000]);
+    expect(areas(build(FLOOR, ...SHELL, wing, other, PAD))).toMatchObject({ floor: 72, footprint: 72, walks: 1 });
+  });
+
+  it("counts every slab of a model that has only slabs so far (control)", () => {
+    expect(areas(build(FLOOR, PAD, slab("wing", [12000, 0], [15000, 5000]))).floor).toBe(66);
+    expect(areas(build(slab("raised", [0, 0], [10000, 5000], { offsetMm: 1300 }))).floor).toBe(50);
+  });
+});

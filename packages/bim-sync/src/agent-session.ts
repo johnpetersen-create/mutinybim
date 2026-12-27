@@ -3,6 +3,7 @@ import { SyncClient, type BranchRequest, type LineageRequest, type MergeRequest 
 import type { BranchServerMessage } from "./branches/protocol";
 import type { LineageServerMessage } from "./lineages/protocol";
 import type { MergeServerMessage } from "./merge/messages";
+import type { AskApproval, AskReport, HeardAsks } from "./meetings/ask-agent";
 import { peerHas, PROTOCOL_FEATURES } from "./protocol-version";
 import { decideWithUpgrades } from "./upgrade-policy";
 import type { CommitOutcome } from "./store";
@@ -310,6 +311,23 @@ export class AgentSession {
   lineageRequest(msg: LineageRequest): Promise<LineageServerMessage> {
     if (this.closedReason) return Promise.reject(new AgentSessionError("closed", `The model server closed the connection: ${this.closedReason}`));
     return this.client.lineageRequest(msg);
+  }
+
+  /** What the person this agent acts for asked for while walking. Waits up to `waitMs` for something. */
+  listenForAsks(waitMs: number): Promise<HeardAsks> {
+    if (this.closedReason) return Promise.reject(new AgentSessionError("closed", `The model server closed the connection: ${this.closedReason}`));
+    if (!this.client.servesAsks()) return Promise.reject(new AgentSessionError("denied", "This model server is older and can't pass on requests from a meeting yet."));
+    return this.client.listenForAsks(waitMs);
+  }
+
+  /** Tell the meeting how a request is going. False when nobody is waiting for it any more. */
+  async reportAsk(id: string | null, report: AskReport): Promise<boolean> {
+    return !this.closedReason && this.client.servesAsks() && this.client.reportAsk(id, report);
+  }
+
+  /** Tell the person where the app waits for them to approve what this agent brought. False when no open request matches. */
+  async reportApproval(approval: AskApproval): Promise<boolean> {
+    return !this.closedReason && this.client.servesAsks() && this.client.reportApproval(approval);
   }
 
   /** The model server previews and lands merges of this branch (see SyncClient.mergeRequest). */

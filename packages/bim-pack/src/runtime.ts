@@ -139,11 +139,13 @@ export { type QuestionForward, questionForwards, questionAddresseePeople, QUESTI
 export { LINT_RULE_POINT, elementTypeReadIssue, emitNotChecked, type RuleContext, type RuleDef, type RuleScope, type Finding, type Severity } from "@permitzip/bim-lint";
 // A rule's parameters in force (declared defaults, then the settings over them), for a rule that reads a sibling rule's settings (`RuleDef.limits`).
 export { effectiveRuleParams } from "@permitzip/bim-lint";
-// Lint geometry an add-on rule measures with: a body's convex pieces, the separating-axis overlap, a member's oriented box, and whether a solid passes a wall through an opening nothing fills.
-export { penetration, distance, growAabb, memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, solidInWallOpening, type MissedWallOpening, type WallOpeningMatch, fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit, type Aabb, type Convex, type P3, type BodyRecord, type MemberFrame, type MemberRanges, type MemberAxis } from "@permitzip/bim-lint";
+// Lint geometry an add-on rule measures with: a body's convex pieces, the separating-axis overlap, a member's oriented box, whether a solid passes a wall through an opening nothing fills, an element's body and its heights at a plan point.
+export { elementShape, verticalSpan, penetration, distance, growAabb, memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, solidInWallOpening, type MissedWallOpening, type WallOpeningMatch, fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit, type Aabb, type Convex, type P3, type BodyRecord, type MemberFrame, type MemberRanges, type MemberAxis } from "@permitzip/bim-lint";
 
 // Calcs and code editions.
 export { CALC_POINT, CODE_EDITION_POINT, defineCalc, isCalcUnit, type CalcUnit, type CalcValue, type RunRequest, type RunResult, type CalcContext, type CalcOutput, type CalcPlugin, type CodeEdition, type CodeFamilyDef, type CodeRequest, type CodeResolution, type RegisteredCalc } from "@permitzip/bim-calc";
+// Structural editions: a confirmed Code of Record resolves to one edition, and a calc runs a rule only for an edition it implements.
+export { STRUCTURAL_CODE_EDITIONS, STRUCTURAL_CODE_IDENTITIES, resolveStructuralEdition, requireStructuralRule, type StructuralCodeFamily, type StructuralEditionResolution } from "@permitzip/bim-calc";
 
 // Library. `matchBuiltinUse`: the built-in use a use from any library stands for, for an add-on that keeps defaults by use.
 export { SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, matchBuiltinUse, type BuiltinUseMatch, type SpaceUseRateTarget, type SpaceUseRateValue, type SpaceUseRow } from "@permitzip/bim-library";
@@ -268,6 +270,9 @@ export {
   type EffectRule,
   type EffectUse,
   type EffectHandle,
+  LAMP_SOURCE_POINT,
+  type LampSourceRow,
+  type Lamp,
   CHART_KIND_POINT,
   chartKind,
   chartKinds,

@@ -10,7 +10,7 @@ import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeD
  * Level 1:
  *
  * - LU-1: an L-shaped precast unit (a 600 mm foot and upstand, 150 mm
- *   thick, 2 m long) on its side, with a 2 in. pipe running along its open
+ *   thick, 2 m long) on its side, with 1 in. PEX running along its open
  *   corner. The pipe is inside the unit's box but clear of the unit, so no
  *   clash is reported (before, its box clashed).
  * - SL-1, SL-2: a timber sleeper as an IFC prism lying level comes in: a
@@ -163,15 +163,18 @@ function hollowBlock(): PartTypeDefinition {
   };
 }
 
-/** A demonstration length of pipe along x, both ends capped so it has no open end to report. */
-function cappedPipe(idPrefix: string, elevationMm: number, from: Vec2, to: Vec2): Command[] {
+/** Cap both ends of a straight copper pipe or a PEX pipe with a continuous turn. */
+function cappedPipe(idPrefix: string, elevationMm: number, from: Vec2, to: Vec2, pexTurn?: Vec2): Command[] {
+  const points = pexTurn ? [from, pexTurn, to] : [from, to];
   return [
     {
-      type: "route_run", idPrefix, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 2 * IN, material: "copper" }, elevationMm,
-      system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" }, points: [from, to],
+      type: "route_run", idPrefix, levelId: "L1", domain: "pipe", elevationMm,
+      size: { shape: "pipe", nominalMm: pexTurn ? IN : 2 * IN, material: pexTurn ? "pex" : "copper" },
+      fittings: pexTurn ? { pipe_elbow_90: { family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } } } : undefined,
+      system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" }, points,
     },
     { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s1`, end: "start", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-start` },
-    { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s1`, end: "end", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-end` },
+    { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s${points.length - 1}`, end: "end", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-end` },
   ];
 }
 
@@ -185,7 +188,7 @@ export function showcasePartsOnSide(): readonly Command[] {
     { type: "place_part", partId: "g909-sleeper-1", typeId: "g909-sleeper-type", partType: PARTS_ON_SIDE_SLEEPER_TYPE, levelId: "L1", position: at(2600, 1500), mount: "on_side", mark: "SL-1" },
     { type: "place_part", partId: "g909-sleeper-2", typeId: "g909-sleeper-type", levelId: "L1", position: at(2600, 3500), rotationDeg: 30, mount: "on_side", mark: "SL-2" },
     // In the L's open corner: on its middle line, 400 mm up; inside its box, clear of its foot and upstand.
-    ...cappedPipe(PIPE, 400, at(200, 0), at(1800, 0)),
+    ...cappedPipe(PIPE, 400, at(200, 0), at(1800, -550), at(1800, 0)),
     { type: "place_part", partId: PARTS_ON_SIDE_HOLLOW, typeId: "g909-hollow-type", partType: hollowBlock(), levelId: "L1", position: at(4300, 2400), mark: "HB-1" },
     // Through the middle of the block's opening. Past the end of the section along the parts, which would cut the block's top off.
     ...cappedPipe("g909-hollow-pipe", 450, at(3800, 2400), at(4800, 2400)),
@@ -270,7 +273,7 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
       paragraphs: [
         { runs: [{ text: "PARTS ON THEIR SIDE", bold: true }] },
         { runs: [{ text: "1. A PART'S EXTRUSION LAID ON ITS SIDE LIES ALONG THE PART, ITS OUTLINE THE CROSS-SECTION. 3D, SECTIONS, CLASH AND EXPORTS USE THAT SHAPE, NOT ITS BOX." }] },
-        { runs: [{ text: "2. LU-1: THE PIPE IN THE L'S OPEN CORNER IS INSIDE THE UNIT'S BOX BUT CLEAR OF THE UNIT, SO NO CLASH IS REPORTED." }] },
+        { runs: [{ text: "2. LU-1: THE PEX PIPE CLEARS THE L INSIDE ITS BOX AND TURNS IN A CONTINUOUS 90° BEND AT 8 TIMES ITS OUTSIDE DIAMETER." }] },
         { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED." }] },
         { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
         { runs: [{ text: innerFaceCheck() }] },

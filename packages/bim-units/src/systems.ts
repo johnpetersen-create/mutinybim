@@ -38,6 +38,7 @@ const PAIRS: readonly (readonly [UnitCode, UnitCode])[] = [
   ["ksf", "kPa"],
   ["plf", "kN/m"],
   ["klf", "kN/m"],
+  ["lbf/in", "N/mm"],
   ["in_wc", "Pa"],
   ["lb/ft3", "kg/m3"],
   ["ft/ft", "m/m"],

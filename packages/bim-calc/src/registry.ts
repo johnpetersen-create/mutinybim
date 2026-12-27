@@ -17,6 +17,8 @@ export interface CalcInfo {
   readonly summary: string;
   readonly codeFamily: string | null;
   readonly needsModel: boolean;
+  /** Runs without a model, but reads one it is given. */
+  readonly readsGivenModel?: true;
   /** All the element kinds it reads from the model, when it declares a complete list. */
   readonly modelKinds?: readonly string[];
   readonly example: unknown;
@@ -46,7 +48,8 @@ export function defineCalc<S extends z.ZodType, D>(plugin: CalcPlugin<S, D>): Re
       summary: plugin.summary,
       codeFamily: plugin.codeFamily,
       needsModel: plugin.needsModel,
-      ...(plugin.needsModel && plugin.modelKinds ? { modelKinds: [...plugin.modelKinds] } : {}),
+      ...(plugin.readsGivenModel ? { readsGivenModel: true } : {}),
+      ...((plugin.needsModel || plugin.readsGivenModel) && plugin.modelKinds ? { modelKinds: [...plugin.modelKinds] } : {}),
       example: plugin.example,
       inputSchema: schema,
     },

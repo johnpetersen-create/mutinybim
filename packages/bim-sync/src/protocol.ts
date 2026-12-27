@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
+import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, saidLoadsSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
 import { protocolSchema, type Protocol } from "./protocol-version";
 import { scheduleClientMessageSchemas, type ScheduleServerMessage } from "./schedules/protocol";
 import { branchClientMessageSchemas, type BranchServerMessage } from "./branches/protocol";
 import { mergeClientMessageSchemas, type MergeServerMessage } from "./merge/messages";
 import { quantityDeltaRequestSchema, type QuantityDeltaServerMessage } from "./delta/messages";
 import { lineageClientMessageSchemas, type LineageServerMessage } from "./lineages/protocol";
+import { askClientMessageSchemas, type AskServerMessage } from "./meetings/ask-agent";
 import { meetingClientMessageSchema, type MeetingServerMessage } from "./meetings/protocol";
 
 /** The names a walk action had before anything could be used by any add-on. A new reader still takes them, with the limits they had. */
@@ -21,10 +22,18 @@ const walkStateSchema = z.object({
   ...walkUse,
   /**
    * A part to drive: where it is, measured from where the model has it, the
-   * floor its driver has under it there, and its controls. Its `value` is 1 while the sender is at the wheel, else 0.
+   * floor its driver has under it there, its controls, and the steering they hold, 1 left to -1 right. Its `value` is 1 while the sender is at the wheel, else 0.
    * The hub lets one walker at a time be there (walk-leases.ts).
    */
-  drive: z.object({ pose: drivePoseSchema, floor: driveFloorSchema, controls: driveControlValuesSchema.optional() }).optional(),
+  drive: z.object({ pose: drivePoseSchema, floor: driveFloorSchema, controls: driveControlValuesSchema.optional(),
+    steer: z.number().min(-1).max(1).optional(),
+    /**
+     * Loads its forks have moved. Someone at the wheel of a truck with forks always says this, so an empty list means
+     * nothing is on them. An older server or page drops it and shows loads where the model has them, and an older page
+     * never says it: absent means nothing is known. Anyone may say where a truck set loads down, also of one that
+     * someone else drives. What is on its forks is its driver's to say.
+     */
+    loads: saidLoadsSchema.optional().catch(undefined) }).optional(),
 });
 export type WalkState = z.infer<typeof walkStateSchema>;
 export const MAX_WALK_STATES = 256;
@@ -86,6 +95,11 @@ const walkRoundSchema = z.object({
 }).refine((r) => r.runs || r.said.length <= MAX_WALK_ROUND_ASK_CHARS);
 export type WalkRoundMessage = z.infer<typeof walkRoundSchema>;
 
+const walkSpotSchema = z.object({ x: walkPointSchema.shape.x, y: walkPointSchema.shape.y, z: walkPointSchema.shape.z });
+/** What someone climbing holds on to, scene metres: left hand, then right. A hand between holds has none. */
+const walkClimbSchema = z.object({ hands: z.tuple([walkSpotSchema.nullable(), walkSpotSchema.nullable()]) });
+export type WalkClimb = z.infer<typeof walkClimbSchema>;
+
 /** Ephemeral activity: never persisted, never a model edit. */
 export const presenceSchema = z.object({
   actor: actorSchema,
@@ -105,6 +119,8 @@ export const presenceSchema = z.object({
       point: walkPointSchema.optional().catch(undefined),
       /** One that is too long or can't be read costs the round's update, never the position. */
       round: walkRoundSchema.optional().catch(undefined),
+      /** Sent as a hand takes another hold, and now and then while they hang there; null once they are off. */
+      climb: walkClimbSchema.nullable().optional().catch(undefined),
       /** Where everything used so far stands, sent when someone joins. A driver sends the one thing they drive each time. */
       states: z.array(walkStateSchema).max(MAX_WALK_STATES).optional(),
     }).optional() }),
@@ -149,6 +165,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("presence"), presence: presenceSchema }),
   /** The meeting on this model (meetings/protocol.ts): never persisted, never a model edit. */
   meetingClientMessageSchema,
+  /** An assistant hearing what its person asked for in a meeting (meetings/ask-agent.ts). */
+  ...askClientMessageSchemas,
   /** What this session measured (regional sessions); the server logs it and shows totals on /metrics. */
   z.object({ type: z.literal("report"), report: z.lazy(() => sessionReportSchema) }),
   /** Schedule subscriptions and cell holds (schedules/protocol.ts). */
@@ -266,7 +284,8 @@ export type ServerMessage =
   /** Round 11 W11: answers to the lineage messages. */
   | LineageServerMessage
   /** The meeting on this model (servers advertising `presence:meetings`, to people whose page reads it). */
-  | MeetingServerMessage;
+  | MeetingServerMessage
+  | AskServerMessage;
 
 export type UnsavedReason = "storage_unavailable" | "not_owner";
 

@@ -191,11 +191,17 @@ function rawPointBounds(points: readonly Vec2[]): RawPointBounds | null {
   return computed;
 }
 
+/** The addressed highlight's painted width also determines its paper bounds. */
+function addressedWidthMm(widthMm: number): number {
+  return Math.min(36, Math.max(widthMm * 2.8, 6.5));
+}
+
 /** Paper-mm bounding box of a sheet markup item (expanded by stroke half-width). Cached per points array. */
 export function markupBounds(item: Pick<DrawingItem, "points" | "markup">): MarkupBounds | null {
   const raw = rawPointBounds(item.points);
   if (!raw) return null;
-  const pad = Math.max(1, (item.markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM) * (item.markup?.status === "addressed" ? 1.4 : 0.6));
+  const widthMm = item.markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM;
+  const pad = item.markup?.status === "addressed" ? addressedWidthMm(widthMm) / 2 : Math.max(1, widthMm * 0.6);
   return {
     min: { x: raw.minX - pad, y: raw.minY - pad },
     max: { x: raw.maxX + pad, y: raw.maxY + pad },
@@ -560,6 +566,13 @@ export function layoutMarkupLabels(
           at(near.x0, near.y0 + d), at(near.x0, near.y0 - d)].find(clear);
         if (candidate) return candidate;
       }
+      // A row and a column can block both axes while leaving open corners.
+      // Preserve existing placements by trying diagonals only after the axes fail.
+      for (let d = step; d <= Math.min(paper.x, paper.y); d += step) {
+        const candidate = [at(near.x0 + d, near.y0 + d), at(near.x0 - d, near.y0 + d),
+          at(near.x0 + d, near.y0 - d), at(near.x0 - d, near.y0 - d)].find(clear);
+        if (candidate) return candidate;
+      }
       return undefined;
     };
     const local = spots.find(clear);
@@ -614,7 +627,7 @@ export function markupToPrimitives(
     out.push({
       kind: "stroke",
       points: item.points,
-      widthMm: Math.min(36, Math.max(spec.widthMm * 2.8, 6.5)),
+      widthMm: addressedWidthMm(spec.widthMm),
       color: spec.addressedColor ?? DEFAULT_ADDRESSED_HIGHLIGHT_COLOR,
       opacity: 0.48,
       closed,

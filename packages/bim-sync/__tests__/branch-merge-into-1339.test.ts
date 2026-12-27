@@ -139,7 +139,10 @@ describe("merge a branch into another branch (#1339)", () => {
     // The landing records the source and its head: the next merge starts there.
     const servedA = await host.open(aModel);
     const [landing] = await servedA!.store.changesSince(aBefore.revision);
-    expect(mergeIntoRecordOf(landing!)).toEqual({ sourceModelId: bModel, sourceRevision: bHead, targetRevision: aAfter.revision });
+    expect(mergeIntoRecordOf(landing!)).toEqual({
+      sourceModelId: bModel, sourceRevision: bHead, targetRevision: aAfter.revision,
+      sourceFork: { parentBranchId: aId, baseRevision: aBefore.revision - 1 },
+    });
     expect(landing!.command).toMatchObject({ type: "merge_branch_part", label: 'Merge "Plumbing" into "Unified construction set": Condensate interface' });
     // Nothing reached Main.
     expect((await host.main.store.head()).revision).toBe(mainBefore);
@@ -311,13 +314,26 @@ describe("merge a branch into another branch (#1339)", () => {
     expect(merged).toMatchObject({ status: "merged", sourceClosed: true, source: { branchId: bId, state: "closed", parentBranchId: aId } });
   });
 
+  it("can close a nested source from its own session, releasing only the child pin", async () => {
+    const { host, aModel, bModel, b, aId, bId } = await unifiedSet();
+    const parentPins = host.registry.pinnedRevisions("site-1");
+    expect(host.registry.pinnedRevisions(aModel)).toEqual([(await headOf(host, aModel)).revision]);
+    b.client.submit({ type: "set_terminal_cfm", terminalId: "sd-2", cfm: 430 });
+    await settle();
+    const merged = expectAnswer(await b.client.request({ type: "branch_merge_into", source: bId, target: aId, closeSource: true }), "branch_merge_into_result");
+    expect(merged).toMatchObject({ status: "merged", sourceClosed: true, source: { state: "closed", parentBranchId: aId } });
+    expect((await host.registry.get(bModel))?.state).toBe("closed");
+    expect(host.registry.pinnedRevisions(aModel)).toEqual([]);
+    expect(host.registry.pinnedRevisions("site-1")).toEqual(parentPins);
+  });
+
   it("requires edit access on the source before a merge that closes it", async () => {
     const { host, aId, bId, aModel, bModel } = await unifiedSet();
     const history = storeHistory(host.main.store);
     const before = await headOf(host, aModel);
     const line = jest.fn(async (): Promise<never> => { throw new Error("must refuse before planning writes"); });
     const service = new BranchService({
-      modelId: "site-1", registry: host.registry, history, mergeInto: { line, land: jest.fn() },
+      modelId: "site-1", registry: host.registry, history, mergeInto: { line, decided: jest.fn(), land: jest.fn() },
       historyOfBranch: async () => ({ branch: (await host.registry.get(bModel))!, history }),
     });
     const rights = new Map([[aId, new Set(["read", "edit"])], [bId, new Set(["read"])]]);

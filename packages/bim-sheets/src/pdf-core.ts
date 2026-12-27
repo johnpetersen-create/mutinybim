@@ -475,7 +475,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         y: y(p.at.y + p.size.y),
         width: p.size.x * MM_TO_PT,
         height: p.size.y * MM_TO_PT,
-        borderColor: toneColor(undefined, p.color),
+        borderColor: toneColor(p.tone, p.color),
         borderWidth: lineWidthMm(p) * MM_TO_PT,
         borderLineCap: LineCapStyle.Round,
       });

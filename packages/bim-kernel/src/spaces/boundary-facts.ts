@@ -12,6 +12,7 @@ import { parseEdgeBoundaryOverrides, resolveEdgeBoundaryOverride, resolveWallEdg
 import { containsPoint } from "./space-geometry";
 import { spaceAt } from "./space-index";
 import type { Space } from "./types";
+import { storedField } from "../stored-record";
 
 /**
  * Space boundary facts (contract 1.11.0). Each bounded space publishes its
@@ -81,7 +82,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 const PROBES_MM = [60, 160, 320, 640] as const;
 
 function numberField(el: BimElement | undefined, key: string): number | null {
-  const v = el ? (el as unknown as Readonly<Record<string, unknown>>)[key] : undefined;
+  const v = el ? storedField(el, key) : undefined;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 

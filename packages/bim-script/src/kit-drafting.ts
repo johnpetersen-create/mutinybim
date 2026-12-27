@@ -95,6 +95,8 @@ export interface DraftStyleSpec {
   readonly pattern?: LinePattern;
   /** Line ink for background and foreground details. For regions this controls the fill only. */
   readonly tone?: RegionTone;
+  /** `#rrggbb` line colour. A halftone or screened `tone` still prints grey; a black-only print prints black. */
+  readonly colour?: string;
   readonly category?: DraftingCategory;
   readonly group?: string;
 }
@@ -600,6 +602,7 @@ function styleProps(spec: DraftStyleSpec): {
     ...(spec.weight ? { weight: spec.weight } : {}),
     ...(spec.pattern ? { pattern: spec.pattern } : {}),
     ...(spec.tone !== undefined ? { tone: spec.tone } : {}),
+    ...(spec.colour !== undefined ? { colour: spec.colour } : {}),
   };
   return {
     ...(Object.keys(lineStyle).length > 0 ? { lineStyle } : {}),

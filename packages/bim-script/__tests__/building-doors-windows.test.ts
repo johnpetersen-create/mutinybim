@@ -17,7 +17,7 @@ import {
   type Revision,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { building, defineScript, runScript, sliceModel, units } from "../src";
+import { building, defineScript, rendering, runScript, sliceModel, units } from "../src";
 
 describe("building.door, building.flipDoor, and building.window script ergonomics", () => {
   beforeAll(() => {
@@ -77,6 +77,51 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
     const out = await runScript(script, {
       slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
       values: {}, scriptHash: "sha256:divided",
+    });
+    expect(out.kind).toBe("edits");
+  });
+
+  it("names the glass of a window, a door, a storefront and a type, and refuses in words what isn't glass", async () => {
+    const GLASS = "material.glazing_id", CLEAR = "architecture.clear_glazing";
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+      parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+        const line = { level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(6000), y: units.mm(0) }, height: units.mm(3000), thickness: units.mm(127) };
+        const size = { width: units.mm(900), height: units.mm(1200) };
+        const values = (id: string) => {
+          const el = ctx.model.get(id);
+          return ("values" in el ? el.values : undefined) ?? {};
+        };
+        const front = building.curtainWall(ctx, { ...line, glazingMaterial: CLEAR });
+        expect(values(front)).toMatchObject({ [GLASS]: CLEAR, "material.id": "architecture.curtain_wall_glass" });
+        const bronze = rendering.defineMaterial(ctx, { id: "project.bronze", name: "Bronze glass", category: "glazing", color: "#6b4a2f", opacity: 0.5 });
+        const window = building.window(ctx, { wall: front, along: units.mm(1500), ...size, material: "architecture.wood_oak", glazingMaterial: bronze });
+        expect(values(window)).toMatchObject({ [GLASS]: bronze, "material.id": "architecture.wood_oak" });
+        const door = building.door(ctx, { wall: front, along: units.mm(4000), width: units.mm(900), height: units.mm(2100), glazingMaterial: CLEAR });
+        expect(values(door)).toMatchObject({ [GLASS]: CLEAR });
+        // Control: a window given no glass stores none.
+        const plain = building.window(ctx, { wall: front, along: units.mm(2800), ...size });
+        expect(values(plain)).not.toHaveProperty([GLASS]);
+        ctx.edit({ type: "create_element_type", typeId: "clear", name: "Clear", forKinds: ["opening"], values: {} });
+        rendering.setFaceMaterials(ctx, ["clear", plain], { glazing: CLEAR });
+        expect(values("clear")).toEqual({ [GLASS]: CLEAR });
+        expect(values(plain)).toMatchObject({ [GLASS]: CLEAR });
+
+        const count = ctx.model.ofKind("opening").length;
+        expect(() => building.window(ctx, { wall: front, along: units.mm(5300), ...size, glazingMaterial: "no.such" })).toThrow(/^building\.window: There is no material "no\.such" to use as the glass\. Choose one of category "glazing": /);
+        expect(() => building.door(ctx, { wall: front, along: units.mm(5300), glazingMaterial: "architecture.wood_oak" })).toThrow(/^building\.door: .*can't be the glass: its category is/);
+        expect(() => building.curtainWall(ctx, { ...line, glazingMaterial: "architecture.aluminum_frame" })).toThrow(/^building\.curtainWall: .*can't be the glass/);
+        expect(() => rendering.setFaceMaterials(ctx, "clear", { glazing: "architecture.wood_oak" })).toThrow(/^rendering\.setFaceMaterials\.glazing: .*can't be the glass/);
+        expect(ctx.model.ofKind("opening")).toHaveLength(count);
+      },
+    });
+    const empty: ModelState = { modelId: "glass", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const out = await runScript(script, {
+      slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+      values: {}, scriptHash: "sha256:glass",
     });
     expect(out.kind).toBe("edits");
   });

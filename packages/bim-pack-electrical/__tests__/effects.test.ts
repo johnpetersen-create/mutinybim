@@ -5,7 +5,7 @@
  * switch legs: the same answer the outage report gives, and nothing the model
  * doesn't say.
  */
-import { asElementId, draftElements, EffectGraph, EffectIndex, effectReads, EffectRun, elementsOfKind, freezeElements, UsableIndex, walkUseSchema, withUpgradePolicy, type PartTypeDefinition, type Room } from "@permitzip/bim-kernel";
+import { asElementId, draftElements, EffectGraph, EffectIndex, effectLinksOf, effectReads, EffectRun, elementsOfKind, freezeElements, UsableIndex, walkUseSchema, withUpgradePolicy, type PartTypeDefinition, type Room } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ELECTRICAL_EFFECTS, ELECTRICAL_PACK, outageFrom } from "@permitzip/bim-pack-electrical";
 import { Building, loadType } from "../../bim-kernel/__tests__/fixtures/electrical-building";
@@ -55,14 +55,15 @@ describe("circuits", () => {
     expect([run.isRunning("spare"), run.isSupplied("spare")]).toEqual([null, true]);
   });
 
-  it("gives a circuit an id short enough to tell others of, however long the link's own is", () => {
+  it("calls a circuit by its place, so what people say of it never holds the link's own id", () => {
     const b = station();
     const long = "c".repeat(199);
     b.place("more", "light", { voltage: 277, load_va: 40 });
     for (const [i, elementId] of ["spare", "more"].entries()) b.ok({ type: "create_service_link", linkId: `${long}${i}`, sourceId: "h1", positions: [11 + 2 * i], members: [{ elementId }] });
-    const nodes = graphOf(b).graph.handlesOf("h1").filter((h) => h.positions).map((h) => h.node);
-    expect(nodes.every((node) => walkUseSchema.safeParse(node).success)).toBe(true);
-    expect(new Set(nodes).size).toBe(4);
+    const uses = withPackSet(PackSet.create([ELECTRICAL_PACK]), () => effectLinksOf(b.head.elements)).uses.usesOf("h1").map((use) => use.id);
+    expect(uses.every((use) => walkUseSchema.safeParse(use).success)).toBe(true);
+    expect(uses).toEqual(expect.arrayContaining(["way:11", "way:13"]));
+    expect(new Set(uses).size).toBe(uses.length);
   });
 
   it("carries on down through a panel, as the outage report does", () => {

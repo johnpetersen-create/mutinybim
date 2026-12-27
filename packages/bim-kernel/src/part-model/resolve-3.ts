@@ -2,8 +2,9 @@ import type { Mat4Tuple, SolidStep, Vec3Tuple } from "@permitzip/bim-geometry";
 import { fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import type { Dim } from "../part-dim";
 import { IDENTITY_MAT4 as IDENTITY } from "./mat4";
-import { AXIS, apply, boxCorners, modelDims2, mul, resolveSolidFeatures, rotation, solidModelIssues, translation, type Bounds } from "./resolve-2";
+import { AXIS, apply, boxCorners, modelDims2, mul, resolveSkins, resolveSolidFeatures, rotation, solidModelIssues, translation, type Bounds } from "./resolve-2";
 import { boundsOf, safeNum, type ModelIssue, type ResolvedBody, type ResolvedClosure, type ResolvedJoint, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
+import type { ResolvedSkin, SkinBody } from "./skin";
 import { fixedTrackFoldAngle, solveTurnToLine, solveTwoLinks, type SolveRefusal } from "./closure-solve";
 import { DEFAULT_CLOSURE_TOLERANCE_MM, GROUND_BODY, type BodyPoint, type LineDirection, type PartClosure, type PartJoint, type PartModel3 } from "./schema-3";
 
@@ -68,6 +69,7 @@ export interface PreparedPartModel3 {
   readonly solverOf: ReadonlyMap<string, PartClosure>;
   readonly solvers: ReadonlySet<string>;
   readonly baseBodies: ReadonlyArray<Omit<ResolvedBody, "transform">>;
+  readonly skins: readonly ResolvedSkin[];
   readonly prePlaceIssues: readonly ModelIssue[];
   readonly postPlaceIssues: readonly ModelIssue[];
 }
@@ -189,6 +191,7 @@ export function preparePartModel3(model: PartModel3, num: (d: Dim, field: string
     drawnOf.set(body, drawn);
     drawn.push(...(boundsBy.get(id) ?? []));
   }
+  for (const id of bodyNames.keys()) if (!drawnOf.has(id)) drawnOf.set(id, []);
   const postPlaceIssues: ModelIssue[] = [];
   const baseBodies: Array<Omit<ResolvedBody, "transform">> = [];
   for (const [id, name] of bodyNames) {
@@ -198,13 +201,61 @@ export function preparePartModel3(model: PartModel3, num: (d: Dim, field: string
     baseBodies.push({ id, name: id === GROUND_BODY ? GROUND_BODY : name, program: { steps, circularSegments: segments }, drawnBounds: drawnOf.get(id) ?? [] });
   }
   solidModelIssues(model, sketches, postPlaceIssues);
+  const skins = model.features.some((f) => f.kind === "skin") ? resolveSkins(model, num, options, skinBodies(baseBodies, jointOfBody, num), prePlaceIssues) : [];
+  for (const { id, boxes } of skins) {
+    const listed = bodyOfFeature.get(id);
+    if (listed !== undefined) prePlaceIssues.push({ field: id, message: `Body "${bodyNames.get(listed) ?? listed}" lists ${id}, a skin. A skin says which bodies it follows; leave it out of the body's features` });
+    for (const { body, min, max } of boxes) drawnOf.get(body)?.push({ id, min, max });
+  }
 
-  return { model, sketches, boundsBy, order, segments, notes, unloaded, bodyNames, bodyOfFeature, jointOfBody, jointById, closureList, solverOf, solvers, baseBodies, prePlaceIssues, postPlaceIssues };
+  return { model, sketches, boundsBy, order, segments, notes, unloaded, bodyNames, bodyOfFeature, jointOfBody, jointById, closureList, solverOf, solvers, baseBodies, skins, prePlaceIssues, postPlaceIssues };
 }
 
-/** Pose a prepared schema 3 mechanism at the parameter values read by `num`, without re-solving sketches or solid features. */
-export function posePreparedPartModel3(prepared: PreparedPartModel3, num: (d: Dim, field: string) => number, options: ResolveOptions = {}, computeFeatureBounds = true): ResolvedPartModel {
-  const { model, sketches, boundsBy, order, notes, unloaded, bodyNames, bodyOfFeature, jointOfBody, jointById, closureList, solverOf, solvers, baseBodies, prePlaceIssues, postPlaceIssues } = prepared;
+/**
+ * The line of each body as drawn, for a skin's points to follow the nearest:
+ * from its joint to the joint of each body it carries, or, where it carries
+ * none, on through the middle of what it draws. A body that only passes a turn on (its
+ * joint and its children's in one place) has no line of its own.
+ */
+function skinBodies(bodies: PreparedPartModel3["baseBodies"], jointOfBody: ReadonlyMap<string, PartJoint>, num: (d: Dim, field: string) => number): Map<string, SkinBody> {
+  const joints = new Map<string, Vec3Tuple>();
+  const carried = new Map<string, Vec3Tuple[]>();
+  for (const [body, j] of jointOfBody) {
+    if (j.kind === "fixed") continue;
+    const { x, y, z } = j.axis.at;
+    let at: Vec3Tuple;
+    try {
+      at = [num(x, j.name), num(y, j.name), num(z, j.name)];
+    } catch {
+      // Said where the joint is placed.
+      continue;
+    }
+    joints.set(body, at);
+    carried.set(j.parent, [...(carried.get(j.parent) ?? []), at]);
+  }
+  return new Map(bodies.map(({ id, name, drawnBounds }) => {
+    const from = joints.get(id);
+    const box = drawnBounds.length > 0 ? boundsOf(drawnBounds.flatMap(boxCorners)) : null;
+    const middle: Vec3Tuple | null = box && [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2];
+    const start = from ?? middle;
+    if (!start) return [id, { name, lines: [] }];
+    const ends = (carried.get(id) ?? []).filter((at) => len(sub(at, start)) > 1);
+    if (ends.length > 0) return [id, { name, lines: ends.map((at) => [start, at] as const) }];
+    if (carried.has(id) && !middle) return [id, { name, lines: [] }];
+    const before = from && joints.get(jointOfBody.get(id)?.parent ?? "");
+    // Through the middle of what it draws to the far side. With nothing drawn, it goes on as far again as the body it hangs from.
+    const end: Vec3Tuple = middle ? [2 * middle[0] - start[0], 2 * middle[1] - start[1], 2 * middle[2] - start[2]] : (before && len(sub(start, before)) > 1 ? [2 * start[0] - before[0], 2 * start[1] - before[1], 2 * start[2] - before[2]] : start);
+    return [id, { name, lines: [[start, end] as const] }];
+  }));
+}
+
+/**
+ * Pose a prepared schema 3 mechanism at the parameter values read by `num`, without re-solving sketches or solid features.
+ * With `only`, just those bodies and the ones they ride on are placed, and nothing else is worked out or checked: for a
+ * search that tries many poses of one limb.
+ */
+export function posePreparedPartModel3(prepared: PreparedPartModel3, num: (d: Dim, field: string) => number, options: ResolveOptions = {}, computeFeatureBounds = true, only?: ReadonlySet<string>): ResolvedPartModel {
+  const { model, sketches, boundsBy, order, notes, unloaded, bodyNames, bodyOfFeature, jointOfBody, jointById, closureList, solverOf, solvers, baseBodies, skins, prePlaceIssues, postPlaceIssues } = prepared;
   const issues: ModelIssue[] = [...prePlaceIssues];
   const safe = safeNum(num, issues);
 
@@ -400,6 +451,10 @@ export function posePreparedPartModel3(prepared: PreparedPartModel3, num: (d: Di
     places.set(body, place);
     return place;
   };
+  if (only) {
+    const bodies = baseBodies.filter((b) => only.has(b.id)).map((b) => ({ ...b, transform: placeOf(b.id) }));
+    return { sketches, program: { steps: [], circularSegments: prepared.segments }, bodies, joints: [], closures: [], featureBounds: [], issues, notes, unloaded };
+  }
   for (const b of model.bodies) if (bodyNames.has(b.id) && b.id !== GROUND_BODY) placeOf(b.id);
 
   const featureBounds: Bounds[] = [];
@@ -411,6 +466,9 @@ export function posePreparedPartModel3(prepared: PreparedPartModel3, num: (d: Di
         const corners = boxCorners(b).flatMap((p) => [apply(place, p), roundedPoint(apply(place, roundedPoint(p)))]);
         featureBounds.push({ id: b.id, ...boundsOf(corners) });
       }
+      const skin = skins.find((s) => s.id === id);
+      // Each of its points is a mean of where its bodies would put it, so it is inside the box round them all.
+      if (skin) featureBounds.push({ id, ...boundsOf(skin.boxes.flatMap((b) => boxCorners(b).map((p) => apply(places.get(b.body) ?? IDENTITY, p)))) });
     }
   }
   const bodies: ResolvedBody[] = baseBodies.map((b) => ({ ...b, transform: places.get(b.id) ?? IDENTITY }));
@@ -465,7 +523,7 @@ export function posePreparedPartModel3(prepared: PreparedPartModel3, num: (d: Di
     joints.push({ id: j.id, kind: j.kind, parent: j.parent, child: j.child, value: values.get(j.id) ?? null, ...(solver ? { solvedBy: solver.id } : {}), ...(fixedTrackFold !== undefined ? { fixedTrackFold } : {}), ...axis });
   }
   const ground = bodies[0];
-  return { sketches, program: ground ? ground.program : { steps: [], circularSegments: prepared.segments }, bodies, joints, closures, featureBounds, issues, notes, unloaded };
+  return { sketches, program: ground ? ground.program : { steps: [], circularSegments: prepared.segments }, bodies, ...(skins.length > 0 ? { skins } : {}), joints, closures, featureBounds, issues, notes, unloaded };
 }
 
 export function resolvePartModel3(model: PartModel3, num: (d: Dim, field: string) => number, options: ResolveOptions = {}, computeFeatureBounds = true): ResolvedPartModel {

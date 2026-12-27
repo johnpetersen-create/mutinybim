@@ -15,7 +15,7 @@ import { openLineageHead } from "@permitzip/bim-sync/lineages";
 import { PgLineageCheckpointStore } from "./lineages/checkpoints";
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
-import type { Sql } from "./pg-store";
+import type { LeaseTerm, Sql } from "./pg-store";
 
 type Tx = postgres.TransactionSql;
 
@@ -139,21 +139,35 @@ export class PgBranchRegistry implements BranchRegistry {
     return this.setState(id, "merged");
   }
 
+  /** A later edit, rebase or lease handoff must leave the source and its parent pin alone. */
+  async closeSource(source: BranchRef, revision: number, term: LeaseTerm): Promise<BranchRef | null> {
+    return this.changeState(source.modelId, "closed", { source, revision, term });
+  }
+
   private async setState(id: string, state: "closed" | "merged"): Promise<BranchRef> {
+    const changed = await this.changeState(id, state);
+    if (changed) return changed;
+    const existing = await this.get(id);
+    throw new BranchRefusal(existing ? BRANCH_NOT_OPEN : NO_SUCH_BRANCH);
+  }
+
+  private async changeState(id: string, state: "closed" | "merged", guard?: { source: BranchRef; revision: number; term: LeaseTerm }): Promise<BranchRef | null> {
+    const expected = guard ? this.sql`
+      and base_model_id = ${guard.source.baseModelId} and base_revision = ${guard.source.baseRevision} and revision = ${guard.revision}
+      and lease_owner = ${guard.term.owner} and lease_generation = ${guard.term.generation} and lease_expires_at > clock_timestamp()` : this.sql``;
+    const parent = guard?.source.parentBranchId ? this.sql`${branchModelId(guard.source.baseModelId, guard.source.parentBranchId)}` : this.sql`c.base_model_id`;
     const [row] = await this.sql<BranchRow[]>`
       with changed as (
         update bim.models set branch_state = ${state}
-        where id = ${id} and base_model_id is not null and branch_state in ('open', 'merge_proposed')
+        where id = ${id} and base_model_id is not null and branch_state in ('open', 'merge_proposed') ${expected}
         returning ${branchColumns(this.sql)}
       ), unpinned as (
         delete from bim.history_pins p using changed c
-        where p.model_id = c.base_model_id and p.pinned_by = 'branch:' || c.id
+        where p.model_id = ${parent} and p.pinned_by = 'branch:' || c.id
         returning 1
       )
       select * from changed`;
-    if (row) return toRef(row);
-    const existing = await this.get(id);
-    throw new BranchRefusal(existing ? BRANCH_NOT_OPEN : NO_SUCH_BRANCH);
+    return row ? toRef(row) : null;
   }
 
   async versions(modelId: string): Promise<readonly SavedVersion[]> {

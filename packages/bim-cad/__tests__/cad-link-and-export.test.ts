@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { ACadVersion, BlockRecord, CadDocument, DwgWriter, DxfWriter, Insert, Line, XYZ } from "@node-projects/acad-ts";
 import {
   asElementId,
+  levelOf,
   asRevision,
   buildSheetSceneFor,
   buildViewScene,
@@ -449,6 +450,16 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(oneText.warnings).toEqual([]);
   });
 
+  it("reads pdf.js flat path buffers and skips a path without one", () => {
+    const OPS = { save: 10, restore: 11, transform: 12, moveTo: 13, lineTo: 14, curveTo: 15, curveTo2: 16, curveTo3: 17, closePath: 18, rectangle: 19, constructPath: 91 };
+    const path = [0, 72, 72, 1, 288, 72, 1, 288, 144, 4];
+    const read = (buffer: unknown) => extractPdfVectorsFromOps({ fnArray: [OPS.constructPath], argsArray: [[20, [buffer], null]] }, OPS, [], 612, 792).vectors.segments;
+    const expected = [[72, 72, 288, 72, 0], [288, 72, 288, 144, 0], [288, 144, 72, 72, 0]];
+    expect(read(new Float32Array(path))).toEqual(expected);
+    expect(read(path)).toEqual(expected);
+    for (const missing of [null, undefined, 7, {}]) expect(read(missing)).toEqual([]);
+  });
+
   it("keeps a pinned PDF on empty or text-only scan reload, but accepts linework without labels", () => {
     const expectedDigest = "sha256:" + "c".repeat(64);
     const source = { provider: "model.files", ref: "original", format: "pdf" as const, page: 2, name: "Plan.pdf", sourceFileDigest: expectedDigest };
@@ -525,14 +536,24 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     if (campus?.kind !== "drawing_underlay") throw new Error("Missing campus plan link");
     const extents = underlayWorldGeometry(showcase.elements, campus)?.bounds3d;
     if (!extents) throw new Error("Missing campus plan extents");
-    for (const id of eastWalls) {
+    // Storefront studies share one group. Verify each wall by identity and
+    // check it against the real DWG bounds just like the other east walls.
+    const storefrontWalls = [
+      "showcase-storefront-wall", "showcase-mullions-wall",
+      "showcase-glass-wall", "showcase-glass-backdrop",
+      "a1114-south", "a1114-east", "a1114-north", "a1114-west", "a1114-storefront",
+    ];
+    expect(Object.values(showcase.elements)
+      .filter((el) => el.kind === "wall" && el.groupId === "group-a1111-storefront")
+      .map((wall) => wall.id).sort()).toEqual([...storefrontWalls].sort());
+    for (const id of [...eastWalls, ...storefrontWalls]) {
       const wall = showcase.elements[id];
       if (wall?.kind !== "wall") throw new Error(`Missing off-campus wall ${id}`);
       expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     }
-    offCampus.push(...eastWalls);
+    offCampus.push(...eastWalls, ...storefrontWalls);
     // These isolated studies sit east of the campus DWG, including the G-058 device host. Check each wall’s actual location before counting it.
-    for (const [groupId, count] of [["group-g058-trial", 1], ["group-g441-playable-parts", 2], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1103-renovation", 10], ["group-a203-shell", 5], ["group-a204-studs", 4], ["group-a205-indoor-decks", 14], ["group-a1104-furniture-plans", 4], ["group-a1105-headers", 3], ["group-a1110-mediterranean", 4], ["group-a1111-storefront", 2], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-s604-frame-parts", 2], ["group-s531-stem-walls", 6], ["group-s606-wood-trusses", 2]] as const) {
+    for (const [groupId, count] of [["group-g058-trial", 1], ["group-g441-playable-parts", 2], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1103-renovation", 10], ["group-a203-shell", 5], ["group-a204-studs", 4], ["group-a205-indoor-decks", 14], ["group-a1104-furniture-plans", 4], ["group-a1105-headers", 3], ["group-a1108-wall-type-thickness", 2], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-s604-frame-parts", 2], ["group-s531-stem-walls", 6], ["group-s606-wood-trusses", 2]] as const) {
       const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
       expect(exampleWalls).toHaveLength(count);
       for (const wall of exampleWalls) {
@@ -541,8 +562,29 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
         offCampus.push(wall.id);
       }
     }
-    // G-443's walk game is played in a shell north of the plan, and G-447's powered room stands further north.
-    for (const [groupId, count] of [["group-g443-walk-game", 1], ["group-g447-powered-room", 4]] as const) {
+    // The wood framing studies (S-607 on) sit east of the campus DWG too, one to a line so each phase adds its own.
+    for (const [groupId, count] of [
+      ["group-s607-wall-framing", 4],
+      ["group-s608-wood-design", 1],
+      ["group-s609-floor-framing", 2],
+      ["group-s610-roof-framing", 2],
+      ["group-s611-gravity-transfer", 4],
+      ["group-s612-lateral", 4],
+      ["group-s613-residential-design", 5],
+      ["group-s615-house", 5],
+      ["group-s631-steel-framing", 4],
+    ] as const) {
+      // The Level 1 plan is checked against Level 1 walls: a two-story study's upper walls aren't compared with it.
+      const studyWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId && levelOf(showcase.elements, el)?.id === "L1");
+      expect(studyWalls).toHaveLength(count);
+      for (const wall of studyWalls) {
+        if (wall.kind !== "wall") throw new Error(`Missing wall in ${groupId}`);
+        expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+        offCampus.push(wall.id);
+      }
+    }
+    // G-443's walk game and G-448's chase are each played in a shell north of the plan, and G-447's powered room stands further north.
+    for (const [groupId, count] of [["group-g443-walk-game", 1], ["group-g447-powered-room", 4], ["group-g448-chase-game", 2]] as const) {
       const northWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
       expect(northWalls).toHaveLength(count);
       for (const wall of northWalls) {
@@ -569,6 +611,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       if (leaf?.kind !== "wall") throw new Error(`Missing G-914 imported leaf ${id}`);
       expect(Math.max(leaf.start.x, leaf.end.x) + leaf.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
       offCampus.push(leaf.id);
+    }
+    // G-451's door stands in its own two walls, drawn twice, far north of the building.
+    for (const id of ["hinge", "strike", "hinge-stopped", "strike-stopped"].map((name) => `showcase-moves-wall-${name}`)) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall") throw new Error(`Missing G-451 wall ${id}`);
+      expect(Math.min(wall.start.y, wall.end.y) - wall.thickness / 2).toBeGreaterThan(extents.max.y + searchRadiusMm);
+      offCampus.push(wall.id);
     }
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))

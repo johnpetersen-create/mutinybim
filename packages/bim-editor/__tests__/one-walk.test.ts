@@ -5,7 +5,7 @@
  * `WalkShell`. A page that opens a walk may only mount those two. This fails
  * when one of them starts to bring its own hands, hints, panels or games.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 const ROOT = path.join(__dirname, '../../..')
@@ -53,6 +53,12 @@ test('neither page tells the 3D view about anything a walk does', () => {
     const used = [...text(file).matchAll(/viewer\??\.(\w+)/gi)].map(([, name = '']) => name)
     expect([file, used.filter((name) => asked.has(name))]).toEqual([file, []])
   }
+})
+
+test("a guest's page has no assistant to ask, and doesn't load the part of the panel that asks one", () => {
+  expect(text(`${EDITOR}/walk/GuestWalk.tsx`)).not.toMatch(/asker|assistant/)
+  const users = PARTS.map((part) => `${EDITOR}/${part}`).flatMap((file) => ['.ts', '.tsx'].map((end) => `${file}${end}`)).filter((file) => existsSync(path.join(ROOT, file)))
+  for (const file of users) expect([file, text(file).match(/^import (?!type ).*\/Asks'$/m)]).toEqual([file, null])
 })
 
 test('the hosted page knows how to get in and nothing about walking', () => {

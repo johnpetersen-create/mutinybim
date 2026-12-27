@@ -321,6 +321,7 @@ export const FORMULA_SOURCE: CoefficientSource = {
         const fT = q.turbulentFrictionFactor ?? 0.02;
         return formulaValue(lOverD * fT, "own", `Typical equivalent length ${lOverD} diameters x turbulent friction factor ${fT.toFixed(4)}`);
       }
+      case "coefficient_required":
       case "not_calculated":
         return null;
     }

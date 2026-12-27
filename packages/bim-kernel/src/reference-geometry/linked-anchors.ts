@@ -182,7 +182,8 @@ export function linkedAnchorItem(key: string): { readonly kind: "item"; readonly
 /**
  * Where an anchor on a linked element lands in a section, in the section's
  * frame (along the cut, height): a face or centre line where it crosses the
- * cut line, a point projected onto it; the height stays the stored one.
+ * cut line, a point projected onto it; the height stays the stored one. `cut`
+ * runs from the drawing's left to its right (`seenCut`).
  */
 export function linkedAnchorInSection(item: ReferenceItem, anchor: string, cut: { readonly start: Vec2; readonly end: Vec2 }, stored: Vec2): Vec2 {
   const dx = cut.end.x - cut.start.x;

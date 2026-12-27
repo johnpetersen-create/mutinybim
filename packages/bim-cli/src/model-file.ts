@@ -1,4 +1,4 @@
-import { asRevision, readModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { modelEnvelopeSchema, readModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { PlainError } from "./options";
 
 /**
@@ -28,21 +28,16 @@ export function parseModelFile(text: string, path: string): ModelState {
   if (isRecord(raw.main) && isRecord(raw.main.head)) {
     throw new ModelFileError(`${path} is a saved model server (with its history and branches), not one model. Save the head as its own file first.`);
   }
-  const missing = [
-    typeof raw.modelId === "string" && raw.modelId.length > 0 ? null : "modelId",
-    typeof raw.revision === "number" && Number.isInteger(raw.revision) && raw.revision >= 0 ? null : "revision",
-    isRecord(raw.elements) ? null : "elements",
-    Array.isArray(raw.connections) ? null : "connections",
-    isRecord(raw.settings) ? null : "settings",
-  ].filter((k): k is string => k !== null);
-  if (missing.length > 0) throw new ModelFileError(`${path} isn't a model: it has no ${missing.join(", ")}. Make one with \`mutiny new ${path}\`.`);
+  const read = modelEnvelopeSchema.safeParse(raw);
+  const missing = read.success ? (read.data.modelId ? [] : ["modelId"]) : [...new Set(read.error.issues.map((i) => String(i.path[0])))];
+  if (!read.success || missing.length > 0) throw new ModelFileError(`${path} isn't a model: it has no ${missing.join(", ")}. Make one with \`mutiny new ${path}\`.`);
   let settings: ModelState["settings"];
   try {
     settings = readModelSettings(raw.settings);
   } catch (err) {
     throw new ModelFileError(`${path}: ${err instanceof Error ? err.message : String(err)}.`);
   }
-  return { ...(raw as unknown as ModelState), revision: asRevision(raw.revision as number), settings };
+  return { ...read.data, settings };
 }
 
 /** A model as its file holds it: indented JSON and a final newline, as `npm run example` writes it. */

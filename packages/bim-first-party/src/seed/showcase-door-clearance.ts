@@ -151,7 +151,7 @@ export function showcaseDoorClearanceSheet(model: ModelState): readonly Command[
       width: 520,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: PIPES AND FIXTURES IN FRONT OF DOORS (PLAN BELOW)", bold: true }] },
-        { runs: [{ text: "A pipe can block a door without touching it. This coordination check screens the native leaf swing to the head and landings on both sides to the lower of the head or 80 in. The example uses a 36 in. depth and 3 in. beyond each jamb. Linked doors use an estimated landing frame only. Verify the adopted code, occupancy and accessibility requirements separately." }] },
+        { runs: [{ text: "A pipe can block a door without touching it. This coordination check screens the native leaf swing to the head and landings on both sides to the lower of the head or 80 in. Landings are 44 in. deep (2021 IBC 1010.1.5) because this model records the IBC as its building code, and 3 in. wider than the door at each jamb. A model that records the IRC gets 36 in. (R311.3). With no code recorded, 44 in. is used and each finding says it is assumed. Linked doors use an estimated landing frame only. Verify the adopted code, occupancy and accessibility requirements separately." }] },
         { runs: [{ text: "READ IT ON THE PLAN", bold: true }] },
         { runs: [{ text: "1. P109-1, an exterior entry door: the 2\" drain stack 12\" in front of it is an ERROR (in its leaf swing and in the landing of an exterior door)." }] },
         { runs: [{ text: "2. The 2\" pipe at 8'-6\" crossing in front of P109-1 is above the 6'-8\" head, and the cabinet P109-C1 is 4 ft along the wall from the door: neither is reported." }] },

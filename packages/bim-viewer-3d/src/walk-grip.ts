@@ -173,14 +173,30 @@ function settle(pose: HandPose, joints: readonly { readonly at: number; readonly
   }
 }
 
-function placeThumb(pose: HandPose, goal: THREE.Vector3, solids: readonly Solid[]): void {
-  settle(pose, [
-    { at: THUMB_AT, min: 0, max: 1.15 }, { at: THUMB_AT + 1, min: 0, max: 1.25 },
-    { at: THUMB_AT + 2, min: -0.1, max: 0.95 }, { at: THUMB_AT + 3, min: -0.15, max: 1.25 },
-  ], () => {
-    thumbFrames(pose, frames);
-    return miss(THUMB.bones, THUMB.radii, goal, solids);
-  });
+/** Close enough to where it was meant to go (m). */
+const LANDS_M = 0.004;
+
+/** Bend the thumb to the first of these points it reaches, or as near one as it gets. */
+function placeThumb(pose: HandPose, goals: readonly THREE.Vector3[], solids: readonly Solid[]): void {
+  const start = pose.slice();
+  let best = pose.slice(), off = Infinity;
+  for (const goal of goals) {
+    pose.set(start);
+    const cost = () => {
+      thumbFrames(pose, frames);
+      return miss(THUMB.bones, THUMB.radii, goal, solids);
+    };
+    settle(pose, [
+      { at: THUMB_AT, min: 0, max: 1.15 }, { at: THUMB_AT + 1, min: 0, max: 1.25 },
+      { at: THUMB_AT + 2, min: -0.1, max: 0.95 }, { at: THUMB_AT + 3, min: -0.15, max: 1.25 },
+    ], cost);
+    const now = Math.sqrt(cost());
+    if (now >= off) continue;
+    off = now;
+    best = pose.slice();
+    if (off < LANDS_M) break;
+  }
+  pose.set(best);
 }
 
 function placeFinger(i: number, pose: HandPose, goal: THREE.Vector3): void {
@@ -260,14 +276,18 @@ function shape(kind: HandShapeKind, r: number, slope = 0, start: HandPose = OPEN
         closed[4 * i] = degToRad(2 - 1.5 * i);
         wrap(finger, closed, 4 * i, centre.y + slope * finger.at[0], centre.z, r, Math.hypot(1, slope));
       });
-      const bar = { a: new THREE.Vector3(-0.2, centre.y - 0.2 * slope, centre.z), b: new THREE.Vector3(0.2, centre.y + 0.2 * slope, centre.z), radius: r };
-      // The thumb goes round the other way and shuts over the ends of the first two fingers.
+      // How high the bar is where a finger or the thumb crosses it.
+      const barAt = (x: number) => centre.y + slope * x;
+      const bar = { a: new THREE.Vector3(-0.2, barAt(-0.2), centre.z), b: new THREE.Vector3(0.2, barAt(0.2), centre.z), radius: r };
+      // The thumb goes round the other way and shuts over the ends of the first two fingers. Round something too thick for that it lies on the bar, as far round as it gets.
       const fingers = fingerSolids(closed, [0, 1]);
-      const over = fingers[2]?.b.clone().setX(0) ?? centre.clone();
-      const from = new THREE.Vector3(0, centre.y, centre.z);
-      const goal = over.add(over.clone().sub(from).setLength(FINGERS[0].radii[3] + THUMB.radii[3])).setX(-0.024);
-      goal.y -= 0.024 * slope;
-      placeThumb(closed, goal, [bar, ...fingers]);
+      const end = fingers[2]?.b ?? centre;
+      const up = end.y - barAt(end.x);
+      const round = Math.atan2(up, centre.z - end.z);
+      const about = (angle: number, away: number) => new THREE.Vector3(-0.024, barAt(-0.024) + away * Math.sin(angle), centre.z - away * Math.cos(angle));
+      const goals = [about(round, Math.hypot(up, end.z - centre.z) + FINGERS[0].radii[3] + THUMB.radii[3])];
+      for (let angle = round - 0.6; angle > -1.5; angle -= 0.15) goals.push(about(angle, r + THUMB.radii[3]));
+      placeThumb(closed, goals, [bar, ...fingers]);
       return { open: OPEN_POSE, closed, centre, beside: 0 };
     }
     case "hook": {
@@ -279,14 +299,14 @@ function shape(kind: HandShapeKind, r: number, slope = 0, start: HandPose = OPEN
         const gap = finger.at[1] + first - finger.radii[1] - (centre.y + slope * finger.at[0] + r);
         closed.set([degToRad(2 - 1.5 * i), 0, Math.PI / 2 + Math.asin(clamp(gap / (second + third), -0.2, 0.75)), degToRad(4)], 4 * i);
       });
-      placeThumb(closed, new THREE.Vector3(-0.024, centre.y - 0.024 * slope - r - THUMB.radii[3], centre.z - 0.03), []);
+      placeThumb(closed, [new THREE.Vector3(-0.024, centre.y - 0.024 * slope - r - THUMB.radii[3], centre.z - 0.03)], []);
       return { open: OPEN_POSE, closed, centre, beside: 0 };
     }
     case "lift": {
       const centre = new THREE.Vector3(0, 0.1, -(r + 0.0112));
       const closed = LIFT_POSE.slice();
       const top = { a: new THREE.Vector3(-0.2, centre.y - 0.2 * slope + r, centre.z), b: new THREE.Vector3(0.2, centre.y + 0.2 * slope + r, centre.z), radius: r };
-      placeThumb(closed, new THREE.Vector3(-0.045, centre.y - 0.045 * slope + 0.012, centre.z - r - THUMB.radii[3]), [top]);
+      placeThumb(closed, [new THREE.Vector3(-0.045, centre.y - 0.045 * slope + 0.012, centre.z - r - THUMB.radii[3])], [top]);
       return { open: OPEN_POSE, closed, centre, beside: 0 };
     }
     case "knob": {
@@ -294,13 +314,13 @@ function shape(kind: HandShapeKind, r: number, slope = 0, start: HandPose = OPEN
       const rim = (angle: number, tip: number) => new THREE.Vector3(centre.x + (r + tip) * Math.sin(degToRad(angle)), centre.y, centre.z + (r + tip) * Math.cos(degToRad(angle)));
       const closed = CUP_POSE.slice();
       [-32, 8, 48, 88].forEach((angle, i) => { placeFinger(i, closed, rim(angle, FINGERS[i]?.radii[3] ?? 0)); });
-      placeThumb(closed, rim(-118, THUMB.radii[3]), []);
+      placeThumb(closed, [rim(-118, THUMB.radii[3])], []);
       return { open: CUP_POSE, closed, centre, beside: 0 };
     }
     case "press":
     case "flick": {
       const closed = POINT_POSE.slice();
-      placeThumb(closed, new THREE.Vector3(-0.04, 0.096, -0.031), fingerSolids(closed, [0, 1]));
+      placeThumb(closed, [new THREE.Vector3(-0.04, 0.096, -0.031)], fingerSolids(closed, [0, 1]));
       const [index] = FINGERS;
       fingerFrames(index, closed, 0, frames);
       // A press meets it with the end of the finger, and a flick with the side of the round tip.
@@ -420,6 +440,17 @@ export function seat(result: THREE.Quaternion, kind: HandShapeKind, now: GripNow
       break;
     }
   }
+  X.crossVectors(Y, Z).normalize();
+  Z.crossVectors(X, Y);
+  return result.setFromRotationMatrix(basis.makeBasis(X, Y, Z));
+}
+
+/** Which way an open hand sits on an arm held out toward something it isn't on: fingers along the arm, bent back by this much for each metre of it, the back of the hand up and out. */
+export function openHand(result: THREE.Quaternion, forearm: THREE.Vector3, up: THREE.Vector3, side: number, back: number): THREE.Quaternion {
+  over.copy(up);
+  over.x += side * 0.5;
+  square(Z, over, forearm, up);
+  Y.copy(forearm).addScaledVector(Z, back).normalize();
   X.crossVectors(Y, Z).normalize();
   Z.crossVectors(X, Y);
   return result.setFromRotationMatrix(basis.makeBasis(X, Y, Z));

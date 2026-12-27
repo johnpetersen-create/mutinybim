@@ -1,4 +1,7 @@
 import { STRUCTURAL_PLAY_VALUES } from "./play";
+import { FLOOR_FRAMING_PLAY_VALUES } from "./wood-floor/floor-framing-play";
+import { ROOF_FRAMING_PLAY_VALUES } from "./wood-roof/roof-framing-play";
+import { LATERAL_PLAY_VALUES } from "./lateral/lateral-play";
 import { SLAB_TAG_FIELD_RESOLVER } from "./slab-types";
 import { FOUNDATION_TAG_FIELD_RESOLVER } from "./foundation-types";
 import {
@@ -44,10 +47,47 @@ import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
 import { ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_FIELD_PROVIDER, ANCHOR_SCHEDULE_TEMPLATES } from "./anchorage-fields";
 import { anchorGeometryRule, anchorReviewRule } from "./anchorage-lint";
+import { wallFramingInputsRule, wallFramingReviewRule } from "./wood-framing/wall-framing-checks";
+import { WALL_FRAMING_BODY, WALL_FRAMING_PLAN_GRAPHICS } from "./wood-framing/wall-framing-views";
+import { floorFramingClashRule, floorFramingInputsRule, floorFramingReviewRule } from "./wood-floor/floor-framing-checks";
+import { FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS } from "./wood-floor/floor-framing-views";
+import { roofFramingClashRule, roofFramingInputsRule, roofFramingReviewRule } from "./wood-roof/roof-framing-checks";
+import { ROOF_FRAMING_BODY, ROOF_FRAMING_PLAN_GRAPHICS } from "./wood-roof/roof-framing-views";
+import { ROOF_FRAMING_BLOCK_DEPENDENCY, ROOF_FRAMING_SHEET } from "./wood-roof/roof-framing-sheet";
+import { WOOD_ROOF_MEMBER_CALC } from "./wood-design/roof-member-design";
+import { gravityTransferClashRule, gravityTransferPathRule, gravityTransferReviewRule } from "./gravity-transfer/transfer-checks";
+import { GRAVITY_TRANSFER_PLAN_GRAPHICS } from "./gravity-transfer/transfer-views";
+import { GRAVITY_TRANSFER_BLOCK_DEPENDENCY, GRAVITY_TRANSFER_SHEET } from "./gravity-transfer/transfer-sheet";
+import { connectorCheckRule, connectorReviewRule } from "./connectors/connector-lint";
+import { CONNECTOR_BLOCK_DEPENDENCY, CONNECTOR_SHEET } from "./connectors/connector-sheet";
+import { CONNECTOR_BODY, CONNECTOR_PLAN_GRAPHICS, CONNECTOR_PLAY_VALUES } from "./connectors/connector-views";
+import { framingCutLimitsRule, framingCutReviewRule } from "./framing-cuts/framing-cuts-lint";
+import { FRAMING_CUTS_BLOCK_DEPENDENCY, FRAMING_CUTS_SHEET } from "./framing-cuts/framing-cuts-sheet";
+import { WOOD_ORDER_BLOCK_DEPENDENCY, WOOD_ORDER_SHEET } from "./wood-order/wood-order-sheet";
+import { wallBracingInputsRule, wallBracingLengthRule } from "./wall-bracing/wall-bracing-lint";
+import { WALL_BRACING_BLOCK_DEPENDENCY, WALL_BRACING_BODY, WALL_BRACING_PLAN_GRAPHICS, WALL_BRACING_SHEET } from "./wall-bracing/wall-bracing-views";
+import { fireBlockingInputsRule, fireBlockingReviewRule, fireBlockingServicesRule } from "./fire-blocking/fire-blocking-lint";
+import { FIRE_BLOCKING_BLOCK_DEPENDENCY, FIRE_BLOCKING_BODY, FIRE_BLOCKING_PLAN_GRAPHICS, FIRE_BLOCKING_PLAY_VALUES, FIRE_BLOCKING_SHEET } from "./fire-blocking/fire-blocking-views";
+import { CFS_MEMBER_CALC, CFS_PRESCRIPTIVE_CALC, CFS_SELECT_CALC, CFS_STRAP_WALL_CALC } from "./cfs/cfs-calcs";
+import { CFS_SYSTEM_CALCS } from "./cfs/cfs-system-calcs";
+import { cfsWallInputsRule, cfsWallClashRule, cfsWallReviewRule } from "./cfs/cfs-wall-lint";
+import { CFS_WALL_BLOCK_DEPENDENCY, CFS_WALL_BODY, CFS_WALL_PLAN_GRAPHICS, CFS_WALL_PLAY_VALUES, CFS_WALL_SHEET } from "./cfs/cfs-wall-views";
+import { lateralClashRule, lateralPathRule, lateralReviewRule } from "./lateral/lateral-checks";
+import { LATERAL_SYSTEM_BODY, LATERAL_SYSTEM_PLAN_GRAPHICS } from "./lateral/lateral-views";
+import { LATERAL_BLOCK_DEPENDENCY, LATERAL_SHEET } from "./lateral/lateral-sheet";
+import { DELETE_WOOD_DESIGN_COMMAND, SAVE_WOOD_DESIGN_COMMAND, WOOD_DESIGN_RECORD_ROW } from "./wood-design/design-record";
+import { WOOD_HEADER_DESIGN_CALC, WOOD_STUD_CALC } from "./wood-design/wood-design-calc";
+import { WOOD_FLOOR_MEMBER_CALC } from "./wood-design/floor-member-design";
+import { woodDesignReviewRule } from "./wood-design/wood-design-checks";
+import { WOOD_DESIGN_BLOCK_DEPENDENCY, WOOD_DESIGN_SHEET } from "./wood-design/wood-design-sheet";
+import { FLOOR_FRAMING_BLOCK_DEPENDENCY, FLOOR_FRAMING_SHEET } from "./wood-floor/floor-framing-sheet";
 import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
 import { STRUCTURAL_PLAN_SYMBOLS, STRUCTURAL_PLAN_SYMBOL_FORMS } from "./plan-symbols";
 import { SIMPLE_BEAM_CALC } from "./calc";
+import { W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_MODEL_CALC } from "./w-beam-strength";
+import { W_BEAM_DESIGN_CALC } from "./w-beam-design";
+import { SET_W_BEAM_SECTION_COMMAND_DEF } from "./w-beam-sizing";
 import { GRAVITY_LOAD_PATH_CALC } from "./gravity-load-path-calc";
 import { readFootingOutline, readFootingSteps } from "./footing-outline";
 import { readFootingButts } from "./footing-butt";
@@ -59,6 +99,7 @@ import { SPREAD_FOOTING_CALC } from "./spread-footing";
 import { PAD_ASSEMBLY_CALC } from "./pad-assembly";
 import { WALL_FOOTING_CALC } from "./wall-footing";
 import { WOOD_BEAM_CALC } from "./wood-beam-calc";
+import { WOOD_BEARING_CALC, WOOD_CONNECTION_CALC } from "./wood-connection";
 import { BEAM_TYPE_BLOCK_DEPENDENCY, WOOD_BEAM_SHEET } from "./wood-beam-sheet";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
 import { STRUCTURAL_CLASSES } from "./classes";
@@ -255,6 +296,38 @@ export const ANCHOR_GEOMETRY_RULE: RuleDef = anchorGeometryRule(STRUCT_PACK_ID);
 /** The same assemblies' reviewable states, such as a plate wider than its pedestal (warnings, under their own id). */
 export const ANCHOR_REVIEW_RULE: RuleDef = anchorReviewRule(STRUCT_PACK_ID);
 
+/** Wood wall framing that cannot be framed from what is stated (errors). */
+export const WALL_FRAMING_INPUTS_RULE: RuleDef = wallFramingInputsRule(STRUCT_PACK_ID);
+/** Wood wall framing to review: incomplete or out-of-date framing (warnings, under their own id). */
+export const WALL_FRAMING_REVIEW_RULE: RuleDef = wallFramingReviewRule(STRUCT_PACK_ID);
+/** Stored wood header and stud designs to review: stale, failing, or not applied to the framing. */
+export const WOOD_DESIGN_REVIEW_RULE: RuleDef = woodDesignReviewRule(STRUCT_PACK_ID);
+export const FLOOR_FRAMING_INPUTS_RULE: RuleDef = floorFramingInputsRule(STRUCT_PACK_ID);
+export const FLOOR_FRAMING_REVIEW_RULE: RuleDef = floorFramingReviewRule(STRUCT_PACK_ID);
+export const FLOOR_FRAMING_CLASH_RULE: RuleDef = floorFramingClashRule(STRUCT_PACK_ID);
+export const ROOF_FRAMING_INPUTS_RULE: RuleDef = roofFramingInputsRule(STRUCT_PACK_ID);
+export const ROOF_FRAMING_REVIEW_RULE: RuleDef = roofFramingReviewRule(STRUCT_PACK_ID);
+export const ROOF_FRAMING_CLASH_RULE: RuleDef = roofFramingClashRule(STRUCT_PACK_ID);
+export const GRAVITY_TRANSFER_PATH_RULE: RuleDef = gravityTransferPathRule(STRUCT_PACK_ID);
+export const GRAVITY_TRANSFER_REVIEW_RULE: RuleDef = gravityTransferReviewRule(STRUCT_PACK_ID);
+export const GRAVITY_TRANSFER_CLASH_RULE: RuleDef = gravityTransferClashRule(STRUCT_PACK_ID);
+export const LATERAL_PATH_RULE: RuleDef = lateralPathRule(STRUCT_PACK_ID);
+export const LATERAL_REVIEW_RULE: RuleDef = lateralReviewRule(STRUCT_PACK_ID);
+export const LATERAL_CLASH_RULE: RuleDef = lateralClashRule(STRUCT_PACK_ID);
+export const CONNECTOR_CHECK_RULE: RuleDef = connectorCheckRule(STRUCT_PACK_ID);
+export const CONNECTOR_REVIEW_RULE: RuleDef = connectorReviewRule(STRUCT_PACK_ID);
+export const FIRE_BLOCKING_INPUTS_RULE: RuleDef = fireBlockingInputsRule(STRUCT_PACK_ID);
+export const FIRE_BLOCKING_REVIEW_RULE: RuleDef = fireBlockingReviewRule(STRUCT_PACK_ID);
+export const FIRE_BLOCKING_SERVICES_RULE: RuleDef = fireBlockingServicesRule(STRUCT_PACK_ID);
+export const FRAMING_CUT_LIMITS_RULE: RuleDef = framingCutLimitsRule(STRUCT_PACK_ID);
+export const CFS_WALL_INPUTS_RULE: RuleDef = cfsWallInputsRule(STRUCT_PACK_ID);
+export const FRAMING_CUT_REVIEW_RULE: RuleDef = framingCutReviewRule(STRUCT_PACK_ID);
+export const CFS_WALL_REVIEW_RULE: RuleDef = cfsWallReviewRule(STRUCT_PACK_ID);
+export const WALL_BRACING_INPUTS_RULE: RuleDef = wallBracingInputsRule(STRUCT_PACK_ID);
+/** A pipe, duct, part, beam or column through a steel wall's framing. */
+export const WALL_BRACING_LENGTH_RULE: RuleDef = wallBracingLengthRule(STRUCT_PACK_ID);
+export const CFS_WALL_CLASH_RULE: RuleDef = cfsWallClashRule(STRUCT_PACK_ID);
+
 /**
  * The Structural add-on, first-party since round 14: installed in every host
  * and on in every model (it was a Preview add-on a model switched on). Its
@@ -277,18 +350,18 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SPACE_USE_RATE_POINT, [LIVE_LOAD_RATE_TARGET]),
   contribute(SPACE_USE_POINT, STRUCT_SPACE_USES),
   contribute(SPACE_USE_RATE_VALUE_POINT, STRUCT_RATE_VALUES),
-  contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW, PAD_CALC_RECORD_ROW]),
-  contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND, SAVE_PAD_CALC_COMMAND, DELETE_PAD_CALC_COMMAND]),
+  contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW, PAD_CALC_RECORD_ROW, WOOD_DESIGN_RECORD_ROW]),
+  contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND, SET_W_BEAM_SECTION_COMMAND_DEF, SAVE_PAD_CALC_COMMAND, DELETE_PAD_CALC_COMMAND, SAVE_WOOD_DESIGN_COMMAND, DELETE_WOOD_DESIGN_COMMAND]),
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
   contribute(SURFACE_FACE_POINT, [FOOTING_SURFACE_FACE_ROW]),
-  contribute(LINT_RULE_POINT, [STEM_WALL_SUPPORT_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, STEEL_CONNECTIVITY_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE, BEAM_SECTION_UNRESOLVED_RULE]),
-  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, GRAVITY_LOAD_PATH_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC, PAD_ASSEMBLY_CALC, WOOD_BEAM_CALC]),
-  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET, PAD_ASSEMBLY_SHEET, WOOD_BEAM_SHEET]),
-  contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY, BEAM_TYPE_BLOCK_DEPENDENCY]),
+  contribute(LINT_RULE_POINT, [STEM_WALL_SUPPORT_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, STEEL_CONNECTIVITY_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, WALL_FRAMING_INPUTS_RULE, WALL_FRAMING_REVIEW_RULE, WOOD_DESIGN_REVIEW_RULE, FLOOR_FRAMING_INPUTS_RULE, FLOOR_FRAMING_REVIEW_RULE, FLOOR_FRAMING_CLASH_RULE, ROOF_FRAMING_INPUTS_RULE, ROOF_FRAMING_REVIEW_RULE, ROOF_FRAMING_CLASH_RULE, GRAVITY_TRANSFER_PATH_RULE, GRAVITY_TRANSFER_REVIEW_RULE, GRAVITY_TRANSFER_CLASH_RULE, LATERAL_PATH_RULE, LATERAL_REVIEW_RULE, LATERAL_CLASH_RULE, CONNECTOR_CHECK_RULE, CONNECTOR_REVIEW_RULE, FIRE_BLOCKING_INPUTS_RULE, FIRE_BLOCKING_REVIEW_RULE, FIRE_BLOCKING_SERVICES_RULE, WALL_BRACING_INPUTS_RULE, WALL_BRACING_LENGTH_RULE, FRAMING_CUT_LIMITS_RULE, FRAMING_CUT_REVIEW_RULE, CFS_WALL_INPUTS_RULE, CFS_WALL_REVIEW_RULE, CFS_WALL_CLASH_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE, BEAM_SECTION_UNRESOLVED_RULE]),
+  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_DESIGN_CALC, GRAVITY_LOAD_PATH_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC, PAD_ASSEMBLY_CALC, WOOD_BEAM_CALC, WOOD_HEADER_DESIGN_CALC, WOOD_STUD_CALC, WOOD_FLOOR_MEMBER_CALC, WOOD_ROOF_MEMBER_CALC, WOOD_CONNECTION_CALC, WOOD_BEARING_CALC, CFS_MEMBER_CALC, CFS_SELECT_CALC, CFS_STRAP_WALL_CALC, CFS_PRESCRIPTIVE_CALC, ...CFS_SYSTEM_CALCS]),
+  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET, PAD_ASSEMBLY_SHEET, WOOD_BEAM_SHEET, WOOD_DESIGN_SHEET, FLOOR_FRAMING_SHEET, ROOF_FRAMING_SHEET, GRAVITY_TRANSFER_SHEET, LATERAL_SHEET, CONNECTOR_SHEET, FIRE_BLOCKING_SHEET, WALL_BRACING_SHEET, WOOD_ORDER_SHEET, FRAMING_CUTS_SHEET, CFS_WALL_SHEET]),
+  contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY, BEAM_TYPE_BLOCK_DEPENDENCY, WOOD_DESIGN_BLOCK_DEPENDENCY, FLOOR_FRAMING_BLOCK_DEPENDENCY, ROOF_FRAMING_BLOCK_DEPENDENCY, GRAVITY_TRANSFER_BLOCK_DEPENDENCY, LATERAL_BLOCK_DEPENDENCY, CONNECTOR_BLOCK_DEPENDENCY, FIRE_BLOCKING_BLOCK_DEPENDENCY, WALL_BRACING_BLOCK_DEPENDENCY, WOOD_ORDER_BLOCK_DEPENDENCY, FRAMING_CUTS_BLOCK_DEPENDENCY, CFS_WALL_BLOCK_DEPENDENCY]),
   contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES, ...ANCHOR_SCHEDULE_TEMPLATES]),
-  contribute(CLASS_PLAN_GRAPHICS_POINT, [...STRUCTURAL_PLAN_GRAPHICS, ANCHOR_ASSEMBLY_PLAN_GRAPHICS]),
-  contribute(PLAY_VALUES_POINT, [STRUCTURAL_PLAY_VALUES]),
-  contribute(CLASS_SOLIDS_POINT, [...STRUCTURAL_BODIES, ANCHOR_ASSEMBLY_BODY]),
+  contribute(CLASS_PLAN_GRAPHICS_POINT, [...STRUCTURAL_PLAN_GRAPHICS, ANCHOR_ASSEMBLY_PLAN_GRAPHICS, WALL_FRAMING_PLAN_GRAPHICS, FLOOR_FRAMING_PLAN_GRAPHICS, ROOF_FRAMING_PLAN_GRAPHICS, GRAVITY_TRANSFER_PLAN_GRAPHICS, LATERAL_SYSTEM_PLAN_GRAPHICS, CONNECTOR_PLAN_GRAPHICS, FIRE_BLOCKING_PLAN_GRAPHICS, WALL_BRACING_PLAN_GRAPHICS, CFS_WALL_PLAN_GRAPHICS]),
+  contribute(PLAY_VALUES_POINT, [STRUCTURAL_PLAY_VALUES, FLOOR_FRAMING_PLAY_VALUES, ROOF_FRAMING_PLAY_VALUES, LATERAL_PLAY_VALUES, CONNECTOR_PLAY_VALUES, FIRE_BLOCKING_PLAY_VALUES, CFS_WALL_PLAY_VALUES]),
+  contribute(CLASS_SOLIDS_POINT, [...STRUCTURAL_BODIES, ANCHOR_ASSEMBLY_BODY, WALL_FRAMING_BODY, FLOOR_FRAMING_BODY, ROOF_FRAMING_BODY, LATERAL_SYSTEM_BODY, CONNECTOR_BODY, FIRE_BLOCKING_BODY, WALL_BRACING_BODY, CFS_WALL_BODY]),
   contribute(LINKED_PLAN_DISPLAY_POINT, STRUCTURAL_LINKED_PLAN_DISPLAY),
   contribute(LINKED_REFERENCE_POINT, STRUCTURAL_LINKED_REFERENCE),
   contribute(PACK_READ_POINT, STRUCTURAL_READS),

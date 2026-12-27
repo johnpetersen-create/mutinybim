@@ -52,6 +52,34 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I or E with a verified catalogue `Ix`, the largest elastic deflection
   and where it is).
+- **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
+  LRFD or ASD moment and shear demands, material properties, restraint inputs
+  and a property-verified section catalogue are required. It applies AISC
+  360-22 flexure Sections F2/F3/F4 and web shear Section G2.1 to intact,
+  noncomposite W shapes under major-axis bending. Slender webs (F5), stiffened
+  webs, other simultaneous actions, composite action and destabilizing load
+  height effects are refused. The check does not analyze a model or derive
+  demands, bracing, Cb or material grades. See
+  [the W-beam strength scope and architectural boundary](docs/w-beam-strength.md)
+  and the synthetic `w-beam-strength-example` script.
+- **An assigned W-beam check** (`struct.w_beam_strength_model`) requires
+  a horizontal unrolled member, its assigned section and a stated length that
+  matches its modeled axis. Check separate analytical lengths with the standalone
+  calculation. Both require explicit unbraced length. A stored outline or custom
+  section definition requires separate review before replacement.
+- **A model-linked W-beam design calc** (`struct.w_beam_design`): evaluates
+  explicit LRFD/ASD demands, candidate self-weight, service cases, stated
+  restraint inputs and caller-selected live/total deflection limits for a
+  placed beam's span. It distinguishes verified passes/failures from
+  unevaluable candidates, and reports a provisional recommendation when an
+  unevaluable candidate could be lighter. Only a proven lightest passing
+  candidate can be staged by `struct.set_w_beam_section`. Section edits pass
+  through the normal approval transaction and the design rechecks its explicit
+  inputs; sizing is not triggered automatically on beam edits. Required
+  demands, library resolution, change triggers, and Inspector/schedule/sheet
+  integration remain architecture limits. See the
+  [W-beam scope and architecture questions](docs/w-beam-strength.md) and run
+  the fabricated `w-beam-design-workflow` script example.
 - **A prestressed member calc** (`struct.prestressed_member`, #1224): a
   simply supported pretensioned member (double tee, inverted tee, rectangular
   or L beam) with or without a composite topping, to ACI 318-19: strand
@@ -136,8 +164,8 @@ beam end.
 
 | Rule | Applies to | Reports |
 | --- | --- | --- |
-| `struct.bearing_length` | precast beams; beams that state no material; steel ends said to be seated | error: a seat shorter than max(3 in., clear span/180), or (non-steel) a gap to the column under it |
-| `struct.steel_connectivity` | other steel ends | error: the end misses a support it was meant for, including a column the load path counts under it however far short it stops; warning: rival supports, conflicting material, or a top overlap that stops short of the support axis |
+| `struct.bearing_length` | precast beams; beams that state no material; steel ends said to be seated | error: a seat shorter than max(3 in., clear span/180), or (non-steel) a gap to the column at it, saying whether that column is beside the end, too low or too high |
+| `struct.steel_connectivity` | other steel ends | error: the end misses a support it was meant for, including a column tied to its level that doesn't carry it; warning: rival supports, conflicting material, or a top overlap that stops short of the support axis |
 | `struct.beam_end_unsupported` | all beams | warning: nothing at this end at all |
 
 **Material** is read from the class (`struct.beam_steel`, `struct.beam_precast`),
@@ -362,7 +390,24 @@ and criteria records.
   Missing stiffness omits deflection values. A beam carrying no live-loaded deck
   reports zero live deflection; a beam carrying a deck with missing or unknown
   occupancy omits live deflection and reports incomplete live loading rather
-  than reporting zero. No deflection limit is checked.
+  than reporting zero. A girder carrying such a beam is incomplete too. No
+  deflection limit is checked.
+- Each beam's `deflection_input_status` (the Beam Schedule's INPUT STATUS
+  column, and `deflectionInputStatus` in the load path read) says how far its
+  deflections can be read. `Modeled`: both came from the modeled inputs.
+  `Live incomplete`: part of the live load is unknown, so the total covers only
+  the known loads and there is no live value. `Live unavailable` and `Total
+  unavailable`: that one couldn't be calculated. `Unavailable`: neither could,
+  or no load was counted. `Modeled` does not mean the loads are complete: deck
+  self-weight is never counted.
+- A beam end bears on a column whose top, with its offsets, is within 600 mm of
+  the beam end's height (or the beam's depth below it, where that is more), or a
+  column that runs on past it. The column's base also has to be at least 100 mm
+  below the beam end's height (exactly 100 mm counts), so a post standing on the
+  beam doesn't carry it. The 100 mm is a modelling guard, not a code requirement,
+  and passing it says nothing of the connection's capacity. A shared level alone
+  is not a bearing: the end is reported in `unsupportedBeamEnds` and no load
+  passes down.
 - One-way rectangular decks; beams square to the span; simple spans only.
 - Footing and deck self-weight are not counted.
 - A post standing on a beam: the load path carries none of its load into the

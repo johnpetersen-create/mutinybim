@@ -19,6 +19,7 @@ import {
   type ModelState,
   type SiteElement,
 } from "@permitzip/bim-kernel";
+import type { ScriptReads } from "@permitzip/bim-library";
 import { exportTo } from "@permitzip/bim-kernel/formats";
 import {
   ENERGYPLUS_NATIVE_ENGINE,
@@ -28,7 +29,7 @@ import {
   exportScriptRequests,
   type AnalysisEngineHandler,
 } from "@permitzip/bim-mcp";
-import { EPJSON_EXPORT_TARGET, registerEpJsonExportTarget } from "@permitzip/bim-pack-thermal";
+import { EPJSON_EXPORT_TARGET, registerEpJsonExportTarget, resolveBuiltInWeatherStation } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, defineScript, runScript, searchReference, sliceModel, thermal, type CompileEpJsonResult } from "../src";
 
 beforeAll(() => {
@@ -110,6 +111,201 @@ function buildSampleOfficeModel(trueNorthDeg = 30): ModelState {
   return model;
 }
 
+describe("thermal.compileEpJson weather diagnostics (#1422)", () => {
+  const berlin = { location: { label: "Berlin", latitudeDeg: 52.52, longitudeDeg: 13.405 } };
+  const asset = { climate: { weatherAssetRef: "tmyx:4C:seattle", climateZone: "4A" } };
+  const missingAsset = { climate: { weatherAssetRef: "unknown.epw", climateZone: "4C" } };
+  const denver = { "Default Site": { latitude: 39.7392, longitude: -104.9903 } };
+  const newYork = { "New York, NY": { latitude: 40.78, longitude: -73.88 } };
+  const seattle = { "Seattle, WA": { latitude: 47.45, longitude: -122.31 } };
+  const chicago = { "Chicago, IL": { latitude: 41.98, longitude: -87.9 } };
+  // jsdom has no global Response.
+  const workerReply = (payload: unknown) =>
+    ({ ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) }) as unknown as Response;
+
+  it("substitutes only whole climate-zone codes after looking up actual station IDs", () => {
+    for (const ref of ["2024-berlin.epw", "722999", "4A.epw", "5B-alt", "zone:5Bath", "8C"]) {
+      expect(resolveBuiltInWeatherStation(ref)).toBeNull();
+    }
+    expect(resolveBuiltInWeatherStation("722020")).toMatchObject({ station: { city: "Miami" }, exact: true });
+    expect(resolveBuiltInWeatherStation("climate:4c")).toMatchObject({ station: { city: "Seattle" }, exact: true });
+    expect(resolveBuiltInWeatherStation("zone:5B")).toMatchObject({ station: { city: "Chicago" }, exact: false });
+    expect(resolveBuiltInWeatherStation("7")).toMatchObject({ station: { city: "Minneapolis" }, exact: false });
+  });
+
+  it("sends the station reported by the script to the worker and honors explicit weather files", async () => {
+    const base = buildSampleOfficeModel();
+    const id = asElementId(SITE_ID);
+    const site: SiteElement = {
+      ...DEFAULT_SITE, id, version: 1, authoredRev: {},
+      location: { label: "Seattle", latitudeDeg: 47.6, longitudeDeg: -122.33 },
+      climate: { weatherAssetRef: "2024-berlin.epw" },
+    };
+    const model = { ...base, elements: { ...base.elements, [id]: site } };
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const r = thermal.compileEpJson(ctx, { annual: true, includeEpJson: true });
+        ctx.report("Weather", { location: r.epJson?.["Site:Location"], warning: r.warnings[0] });
+      },
+    });
+    const out = await runScript(script, {
+      slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "weather-parity",
+    });
+    expect(out).toMatchObject({ kind: "edits", report: [{ value: { location: seattle } }] });
+    if (out.kind !== "edits") return;
+    const { warning } = out.report?.[0]?.value as { warning: string };
+    const sent: { epJson: Record<string, unknown>; epw?: string }[] = [];
+    const ids: (string | null)[] = [];
+    const handler = createEnergyPlusAnalysisHandler({
+      workerUrl: "https://thermal-worker.example.test",
+      fetchImpl: async (_url, init) => {
+        ids.push(new Headers(init?.headers).get("x-weather-id"));
+        sent.push(JSON.parse(String(init?.body)));
+        // This worker finds a file for every weather id, so each annual run gets one.
+        return workerReply({ engineVersion: "26.1.0", summaryJson: { spaces: [] }, runMode: "weather_file" });
+      },
+    });
+    const simulate = (options: Record<string, unknown>) => handler.execute({
+      extra: {}, projectId: "weather", model, dryRun: true,
+      request: { engine: ENERGYPLUS_NATIVE_ENGINE, options },
+    });
+    const result = await simulate({ annual: true });
+    expect(sent[0]?.epJson["Site:Location"]).toMatchObject(seattle);
+    expect(sent[0]?.epw).toMatch(/^LOCATION,Seattle,/);
+    expect(result.summary?.syntheticWeatherRef).toBe("tmyx:4C:seattle");
+    expect(result.warnings).toContain(warning);
+
+    const selected = await simulate({ annual: { weatherRef: "4A" } });
+    expect(sent[1]?.epJson["Site:Location"]).toMatchObject(newYork);
+    expect(selected.warnings?.join(" ")).toContain("annual.weatherRef");
+
+    const supplied = sent[1]?.epw;
+    if (!supplied) throw new Error("Expected a complete weather file");
+    const inline = await simulate({ annual: true, epwText: supplied, weatherId: "custom" });
+    expect(sent[2]?.epw).toBe(supplied);
+    expect(ids[2]).toBe("custom");
+    expect(inline.summary?.syntheticWeatherRef).toBeUndefined();
+    expect(inline.warnings?.join(" ") ?? "").not.toMatch(/synthesized starter/);
+
+    const remote = await simulate({ annual: true, weatherId: "2024-project.epw" });
+    expect(ids[3]).toBe("2024-project.epw");
+    expect(sent[3]?.epw).toBeUndefined();
+    expect(remote.summary?.syntheticWeatherRef).toBeUndefined();
+    expect(remote.warnings?.join(" ") ?? "").not.toMatch(/synthesized starter/);
+    // A failed run also keeps its weather summary and warnings, so check that the mock worker was really read.
+    for (const run of [result, selected, inline, remote]) expect(run).toMatchObject({ status: "completed" });
+    await expect(simulate({ annual: { weatherRef: "722999" } })).rejects.toThrow(/unknown built-in/i);
+    expect(sent).toHaveLength(4);
+  });
+
+  it("fails an annual run without a confirmed weather file and leaves an unknown station unsubstituted", async () => {
+    const base = buildSampleOfficeModel();
+    const id = asElementId(SITE_ID);
+    const simulate = async (climateZone: string, options: Record<string, unknown>, reportsMode = true) => {
+      const site: SiteElement = { ...DEFAULT_SITE, id, version: 1, authoredRev: {}, climate: { climateZone } };
+      const handler = createEnergyPlusAnalysisHandler({
+        workerUrl: "https://thermal-worker.example.test",
+        fetchImpl: async (_url, init) => {
+          // Like services/thermal-worker: without a weather file EnergyPlus runs --design-day and succeeds.
+          const { epw } = JSON.parse(String(init?.body)) as { epw?: string };
+          return workerReply({
+            engineVersion: "26.1.0", summaryJson: { spaces: [] },
+            ...(reportsMode ? { runMode: epw ? "weather_file" : "design_day" } : {}),
+          });
+        },
+      });
+      return handler.execute({
+        extra: {}, projectId: "weather", model: { ...base, elements: { ...base.elements, [id]: site } }, dryRun: false,
+        request: { engine: ENERGYPLUS_NATIVE_ENGINE, options, writeback: true },
+      });
+    };
+
+    // A date range also requires actual weather, even without an annual flag.
+    const period = { weatherId: "my-project.epw", runPeriod: { beginMonth: 2, beginDay: 1, endMonth: 2, endDay: 28 } };
+    // The mock sizes on design days only when no weather file was sent, so these also show that none was substituted.
+    for (const unknown of [
+      await simulate("5A", period),
+      await simulate("5A", { annual: true, weatherId: "my-project.epw" }),
+      await simulate("0A", { annual: true }),
+    ]) {
+      expect(unknown).toMatchObject({ status: "failed", error: expect.stringMatching(/weather-file run.*design-day sizing/) });
+      expect(unknown.summary?.syntheticWeatherRef).toBeUndefined();
+      expect(unknown.writebackCommands).toBeUndefined();
+    }
+
+    expect(await simulate("5A", { annual: true })).toMatchObject({ status: "completed", summary: { annual: true } });
+    expect(await simulate("4A - Mixed Humid", { annual: true })).toMatchObject({
+      status: "completed", summary: { syntheticWeatherRef: "tmyx:4A:new_york" },
+    });
+    expect(await simulate("5A", { weatherId: "my-project.epw", designDayOnly: true })).toMatchObject({ status: "completed" });
+
+    // A worker that does not say which mode it ran fails too, with or without a weather file.
+    for (const options of [period, { annual: true }, { annual: true, weatherId: "my-project.epw" }]) {
+      const unstated = await simulate("5A", options, false);
+      expect(unstated).toMatchObject({ status: "failed", error: expect.stringMatching(/no run mode/) });
+      expect(unstated.writebackCommands).toBeUndefined();
+    }
+  });
+
+  it.each([
+    { name: "standard without a site", site: null, annual: false, location: denver, source: "default Site:Location" },
+    { name: "annual without a site", site: null, annual: true, location: newYork, source: "default" },
+    { name: "coordinates alone", site: berlin, annual: true, location: newYork, source: "default" },
+    { name: "nearby coordinates", site: { location: { label: "Downtown Seattle", latitudeDeg: 47.6, longitudeDeg: -122.33 } }, annual: true, location: seattle, source: "nearest reference station" },
+    { name: "nearby station before city alias", site: { location: { latitudeDeg: 47.6, longitudeDeg: -122.33 }, climate: { weatherAssetRef: "chicago" } }, annual: true, location: seattle, source: "nearest reference station", ignoredCity: "Chicago" },
+    { name: "explicit station", site: null, annual: { weatherRef: "4C" }, location: seattle, source: "annual.weatherRef" },
+    { name: "configured zone", site: { climate: { climateZone: "4A" } }, annual: true, location: newYork, source: "site climate" },
+    { name: "described zone", site: { climate: { climateZone: "4A - Mixed Humid" } }, annual: true, location: newYork, source: "site climate" },
+    { name: "asset before zone", site: asset, annual: true, location: seattle, source: "site climate" },
+    { name: "explicit override", site: asset, annual: { weatherRef: "4A" }, location: newYork, source: "annual.weatherRef" },
+    { name: "unresolved site asset", site: missingAsset, annual: true, location: seattle, source: "site climate" },
+    { name: "zone without its own station", site: { climate: { climateZone: "5B" } }, annual: true, location: chicago, source: "site climate", substituted: "5B" },
+    { name: "asset name with a leading digit", site: { climate: { weatherAssetRef: "2024-berlin.epw" } }, annual: true, location: newYork, source: "default" },
+    { name: "explicit zone without its own station", site: null, annual: { weatherRef: "4B" }, location: newYork, source: "annual.weatherRef", substituted: "4B" },
+  ])("reports the emitted location for $name", async ({ site, annual, location, source, substituted, ignoredCity }) => {
+    const model = buildSampleOfficeModel();
+    const oneWarning = site === berlin;
+    const elements = { ...model.elements };
+    const id = asElementId(SITE_ID);
+    if (site) elements[id] = { ...DEFAULT_SITE, id, version: 1, authoredRev: {}, ...site };
+    else delete elements[id];
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const r = thermal.compileEpJson(ctx, { annual, includeEpJson: true, ...(oneWarning ? { maxWarnings: 1 } : {}) });
+        ctx.report("Weather", { valid: r.summary.valid, location: r.epJson?.["Site:Location"], warnings: r.warnings });
+      },
+    });
+    const out = await runScript(script, {
+      slice: sliceModel({ ...model, elements }, script.manifest.reads), values: {}, scriptHash: "weather-diagnostics",
+    });
+    expect(out).toMatchObject({ kind: "edits", steps: 0, report: [{ value: { valid: true, location } }] });
+    if (out.kind !== "edits") return;
+    const { warnings } = out.report?.[0]?.value as { warnings: string[] };
+    if (oneWarning) {
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("additional warning(s) omitted");
+    }
+    const warning = warnings.find((w) => w.includes("Site:Location"));
+    expect(warning).toContain(source);
+    if (annual) {
+      expect(warning).toMatch(/synthesized starter weather/i);
+      expect(warning).toContain(Object.keys(location)[0]);
+      expect(warnings.join(" ")).not.toMatch(/39\.7392|-104\.9903|Denver/);
+      if (source !== "default") expect(warning).not.toMatch(/default|fallback/i);
+      else expect(warning).toMatch(/annual\.weatherRef.*weatherId/);
+      if (ignoredCity) expect(warning).toContain(`site weather asset for ${ignoredCity} was not used`);
+      if (site === missingAsset) expect(warning).toContain("asset could not be matched");
+      if (site === asset && annual === true) expect(warning).toContain("configured zone (4A)");
+      if (substituted) expect(warning).toContain(`"${substituted}" matches no built-in station exactly`);
+      else expect(warning).not.toMatch(/substituted/i);
+    } else {
+      expect(warning).toContain("39.7392, -104.9903");
+    }
+  });
+});
+
 describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
   it.each(["interzone wall", "interzone walls"])("finds the EnergyPlus compiler first for %s", query => {
     expect(searchReference(query)[0]).toMatchObject({ kind: "function", name: "thermal.compileEpJson" });
@@ -161,6 +357,49 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
     expect(capturedCompact?.epJson).toBeUndefined();
     expect(Object.keys(capturedCompact?.surfaceThermalAssemblies ?? {}).length).toBeLessThanOrEqual(2);
     expect(capturedCompact?.summary.truncatedAssemblies).toBe(true);
+  });
+
+  it("distinguishes a valid annual document from complete model coverage", async () => {
+    const model = buildSampleOfficeModel();
+    async function compile(reads: ScriptReads, areaOnly = false, maxWarnings = 50) {
+      const results: CompileEpJsonResult[] = [];
+      const script = defineScript({
+        kind: "layout", reads, parameters: {},
+        run(ctx) {
+          const result = thermal.compileEpJson(ctx, { annual: { weatherRef: "4A" }, includeEpJson: false, maxWarnings });
+          results.push(result);
+          ctx.report("Zones", result.summary.counts.zones);
+        },
+      });
+      const slice = sliceModel(model, reads, [], [], {}, { areaOnly });
+      await runScript(script, { slice, values: {}, scriptHash: "annual-coverage" });
+      if (!results[0]) throw new Error("Expected an epJSON compilation");
+      return results[0];
+    }
+
+    const partial = await compile({ levels: true, kinds: ["site", "wall", "space"] });
+    expect(partial.summary.valid).toBe(true);
+    expect(partial.summary.counts.fenestrations).toBe(0);
+    expect(partial.warnings[0]).toContain("reads: { all: true }");
+
+    const selective = await compile({ levels: true, kinds: ["site", "wall", "space", "opening"] });
+    expect(selective.summary.counts.fenestrations).toBe(1);
+    expect(selective.warnings.join(" ")).not.toContain("partial model");
+
+    const full = await compile({ all: true });
+    expect(full.summary.counts.fenestrations).toBe(1);
+    expect(full.warnings.join(" ")).not.toContain("partial model");
+    const area = await compile({ all: true }, true, 1);
+    expect(area.warnings).toHaveLength(1);
+    expect(area.warnings[0]).toContain("level or zone");
+    expect(area.warnings[0]).toContain("New York");
+    expect(area.warnings[0]).toContain("synthesized starter weather");
+    expect(area.warnings[0]).toContain(`${full.warnings.length - 1} additional warning(s) omitted.`);
+    const limited = await compile({ levels: true, kinds: ["site", "wall", "space"] }, false, 2);
+    expect(limited.warnings).toHaveLength(2);
+    expect(limited.warnings[0]).toContain("reads: { all: true }");
+    expect(limited.warnings[1]).toContain("New York");
+    expect(limited.warnings[1]).toContain(`${partial.warnings.length - 2} additional warning(s) omitted.`);
   });
 
   it("thermal.exportEpJson queues epjson export requests and EXPORT_TARGET_POINT writes deterministic epJSON bytes", async () => {

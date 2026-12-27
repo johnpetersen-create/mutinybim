@@ -64,6 +64,16 @@ export interface Admission {
   receive(conn: HubConnection, raw: string): Promise<void>;
 }
 
+/** A guest who has the building now, and what they may be given of it besides. */
+export interface GuestInside {
+  readonly guest: string;
+  readonly base: string;
+  /** Main or the branch the link is for. */
+  readonly model: string;
+  /** Whether the building guests have now is drawn from this mesh file. */
+  names(digest: string): Promise<boolean>;
+}
+
 export interface OpenLink {
   readonly base: string;
   readonly model: string;
@@ -260,6 +270,20 @@ export class GuestLinks {
         if (guest.line?.connectionId === conn.id && isIn()) await link.hub.handle(conn, raw);
       },
     };
+  }
+
+  /**
+   * The guest this proves to be, when they may have the building now: let in, on a link that is still open and still its
+   * owner's, with their page on the line, which is how the building reaches them. Null for anybody else. Any of that can
+   * end while a file is read, so ask again before sending it.
+   */
+  async inside(session: string): Promise<GuestInside | null> {
+    const found = walkKey.safeParse(session).success ? this.find(session) : null;
+    if (!found?.guest.line || !await this.owned(found.link)) return null;
+    const { link, guest } = found;
+    // They may have left, or been taken out, while the database answered.
+    if (!guest.line || this.find(session)?.guest !== guest) return null;
+    return { guest: guest.id, base: link.base, model: link.model, names: async (digest) => await link.hub.namedForGuests?.(digest) ?? false };
   }
 
   /** Who may use the relay: a guest who has a place in the meeting now. Answers them and their link, to count how often each asks. */

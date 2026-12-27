@@ -153,6 +153,9 @@ describe('SheetTableGraphicsSection', () => {
       'toggle keynote column headers',
     )
 
+    await chooseSelectOption('table-graphics-key-scope', 'All keys in this list')
+    expect(onKeynoteChange).toHaveBeenLastCalledWith({ keyScope: 'all_defined' }, 'set keynote list scope')
+
     fireEvent.click(screen.getByTestId('table-graphics-show-groups'))
     expect(onKeynoteChange).toHaveBeenLastCalledWith({ showGroups: false }, 'toggle keynote group headers')
   })

@@ -84,6 +84,7 @@ export function catalogSketchCopy(def: PartTypeDefinition): PartTypeDefinition |
       model.features.push({
         id: 'solid' + n, sketch: sketch.id, kind: 'extrude', name, operation: 'join', start, end,
         ...(g.material && { material: g.material }),
+        ...(g.support && { support: true }),
       })
     }
     const copy = partTypeDefinitionSchema.safeParse({ ...def, geometry: [], model })

@@ -9,8 +9,10 @@ import type { RenderGroup } from "./native-geometry";
 /**
  * A wall's face shows over a flush column, and both show over a flush floor edge, roof or
  * ceiling. The first step counts double, for two flush faces that each round the wrong way.
+ * Everything shows over flush ground. A slab built to a grade is stored to a tenth of a
+ * millimetre, so ground stands a few steps farther back than two faces drawn from one number need.
  */
-const TIE_STEPS: Partial<Readonly<Record<RenderGroup, number>>> = { structure: 2, slab: 3 };
+const TIE_STEPS: Partial<Readonly<Record<RenderGroup, number>>> = { structure: 2, slab: 3, ground: 8 };
 
 /**
  * One step, in pixels of the surface's own slope. A corner is rounded to a fraction of a

@@ -5,6 +5,7 @@
  * up the same as reading all of it at once.
  */
 import {
+  sentNode,
   asElementId, draftElements, EFFECT_SOURCE_POINT, EffectIndex, EffectRun, exampleFoldingLeaves, freezeElements, UsableIndex,
   type BimElement, type EffectNode, type EffectSourceRow, type EffectUse, type ModelState,
 } from "../src";
@@ -177,7 +178,9 @@ describe("reading the links of a model a little at a time", () => {
       now.index.near(["b250"]);
       while (now.index.reading && now.uses.usesOf("b250").length === 0) step(now);
       expect(Object.keys(many).filter((id) => now.index.graph.answers(id)).sort()).toEqual(["b250", "lamp250-0", "lamp250-1", "lamp250-2", "lamp250-3", "lamp250-4", "main"]);
-      expect(now.uses.usesOf("b250").map((use) => use.id)).toEqual(["out:b250", "way:way250"]);
+      expect(now.uses.usesOf("b250").map((use) => use.works?.node).sort()).toEqual(["out:b250", "way:way250"]);
+      // Two handles with no number: told apart, and the same for whoever has other names for the nodes.
+      expect(now.uses.usesOf("b250").map((use) => use.id)).toEqual(now.uses.usesOf("b250").map((use) => `way:main:${sentNode(use.works?.node ?? "").slice(-8)}`));
       expect([now.run.without("lamp250-0"), now.run.isRunning("lamp7-0")]).toEqual(["Nothing here", null]);
       expect(told.flat()).toEqual(expect.arrayContaining(["lamp250-0", "lamp250-4"]));
       expect([...now.index.takeLinked()]).toEqual(["b250"]);
@@ -225,6 +228,30 @@ describe("reading the links of a model a little at a time", () => {
       expect([...seen]).toEqual([null]);
       expect(now.run.because("lamp0-0")).toEqual([]);
       expect(now.run.isRunning("lamp0-1")).toBeNull();
+    });
+  });
+
+  it.each([0, 7, 5000])("goes from one model to the next, whose records have the same ids and are something else (%i answers in)", (steps) => {
+    withPackSet(PACKS, () => {
+      const pick = numbers(4242 + steps);
+      const model = (swap: boolean) => edited(start, Object.fromEntries([
+        ...ids.map((id) => [id, randomPart(pick, id)] as const),
+        ...Array.from({ length: LINKS }, (_, i) => [`l${i}`, randomLink(pick, `l${i}`)] as const),
+        // A link in one is a part in the other.
+        swap ? ["p1", randomLink(pick, "p1")] : ["l1", randomPart(pick, "l1")],
+      ]));
+      const [one, two] = [model(false), model(true)];
+      const now = reader([]);
+      now.uses.read(one);
+      now.index.change(one, now.uses);
+      for (let i = 0; i < steps && now.index.reading; i++) step(now);
+      now.uses.read(two);
+      now.index.change(two, now.uses);
+      step(now, () => true);
+      const fresh = whole(two, []);
+      expect(answers(now.run, ids)).toEqual(answers(fresh.run, ids));
+      expect(ids.map((id) => now.uses.usesOf(id).map((use) => use.id))).toEqual(ids.map((id) => fresh.uses.usesOf(id).map((use) => use.id)));
+      expect(now.index.graph.unstated).toEqual(fresh.index.graph.unstated);
     });
   });
 

@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { DEFAULT_WALKER_BODY } from "@permitzip/bim-kernel";
-import type { Figure, FigureStep } from "./walk-figure";
+import { DEFAULT_WALKER_BODY, groundTouch, type GroundTouch } from "@permitzip/bim-kernel";
+import type { Figure, FigureClimb, FigureHold, FigureStep } from "./walk-figure";
+import { reachWith, type Limb } from "./walk-limb";
 
 /**
  * Whoever has not chosen an avatar: a person dressed for site, whose face is
@@ -18,6 +19,37 @@ const SHIN_M = 0.42;
 const FACE_PX = 256;
 /** How far each joint turns to sit at a wheel, radians. */
 const SIT = { thigh: 1.45, shin: -1.3, upperArm: 0.7, foreArm: 0.6 } as const;
+
+const SHOULDER = { x: 0.222, y: 0.462 } as const;
+const UPPER_ARM_M = 0.27;
+const FORE_ARM_M = 0.262;
+/** From the wrist to the middle of a closed hand. */
+const FIST_M = 0.02;
+const ARM_M = UPPER_ARM_M + FORE_ARM_M + FIST_M;
+/** Someone climbing keeps their middle this far from what they hold, and comes up at most this much for a high one. */
+const HANG_M = 0.3;
+const TIPTOE_M = 0.16;
+/** Someone this much in the air or in a seat has no foot on the ground. */
+const OFF_GROUND = 0.05;
+/** At most how far over someone else leans to what their arms don't reach (radians). */
+const LEAN = 0.6;
+/** A hand is this long on its way to the next hold, and so is a foot (s). */
+const HAND_OVER_SECONDS = 0.13;
+/** How far above the ground they would stand on a foot takes and leaves its rung, and how much longer it stays with none to take. */
+const FOOT_LOW_M = 0.08;
+const FOOT_HIGH_M = 0.48;
+const FOOT_STRETCH_M = 0.16;
+/** Both feet on one rung are this close. */
+const SAME_M = 0.1;
+/** With nothing to say how far apart the rungs are, feet go this far at a time. */
+const STEP_M = 0.2;
+/** Where the round front and back edges of a sole are from its ankle: the middle of the rounding, up and forward (-z), and how round. */
+const SOLE_EDGE = { y: -0.066, z: [-0.188, 0.058], radius: 0.012 } as const;
+/** Half as wide as a sole, and how far out from the middle its leg is. */
+const SOLE_HALF_M = 0.056;
+const LEG_OUT_M = 0.092;
+/** The ankle over whatever the ball of the foot stands on, and how far behind it. */
+const ANKLE = { up: 0.085, back: 0.1 } as const;
 
 const NAVY = 0x27364d;
 const BOOT = 0x4a3526;
@@ -197,12 +229,67 @@ export interface Person {
   readonly picture?: CanvasImageSource | undefined;
 }
 
+/** What a foot stands on, or a hand holds, whichever way it faces. */
+type Foothold = Pick<FigureHold, "at">;
+
+/** Where a hand or a foot is that holds or stands on something: it goes from one hold to the next, and moves with the one it has. */
+class Grasp {
+  readonly at = new THREE.Vector3();
+  private hold: Foothold | null = null;
+  /** How far from the hold it set out. */
+  private readonly off = new THREE.Vector3();
+  private time = Infinity;
+  /** 0 while it goes about its own business, 1 when it is where a hold puts it. */
+  weight = 0;
+
+  /** `own`: where it would be otherwise. */
+  step(seconds: number, hold: Foothold | null, own: THREE.Vector3): void {
+    if (hold && (this.weight === 0 || hold !== this.hold)) {
+      this.off.copy(this.weight === 0 ? own : this.at).sub(hold.at);
+      this.hold = hold;
+      this.time = 0;
+    }
+    this.time += seconds;
+    if (hold) this.at.copy(hold.at).addScaledVector(this.off, 1 - THREE.MathUtils.smoothstep(this.time, 0, HAND_OVER_SECONDS));
+    this.weight = THREE.MathUtils.clamp(this.weight + (hold ? 1 : -1) * seconds / HAND_OVER_SECONDS, 0, 1);
+  }
+}
+
+/** Where a foot goes next: it stays while it can, then takes the furthest rung in reach the other foot isn't on. Heights are the scene's. */
+function footing(at: number, other: number, ground: number, rung: number, pitch: number, down: boolean): number {
+  const low = ground + FOOT_LOW_M, high = ground + FOOT_HIGH_M;
+  if (at >= low && at <= high) return at;
+  const top = rung - Math.ceil((rung - high) / pitch) * pitch;
+  const bottom = rung - Math.floor((rung - low) / pitch) * pitch;
+  const way = down ? pitch : -pitch;
+  for (let y = down ? bottom : top; y >= low && y <= high; y += way) if (!(Math.abs(y - other) < SAME_M)) return y;
+  if (at >= low - FOOT_STRETCH_M && at <= high + FOOT_STRETCH_M) return at;
+  return top >= low ? top : ground + (FOOT_LOW_M + FOOT_HIGH_M) / 2;
+}
+
+/** How far the shoulders go forward from over the hips for this arm to reach `at`, which is in the hips' frame. 0 when it does anyway. */
+function leanTo(at: THREE.Vector3, side: number): number {
+  const aside = at.x - side * SHOULDER.x;
+  const far = Math.hypot(at.y, at.z);
+  // The law of cosines, for the shoulder's way round the hips.
+  const near = (aside * aside + far * far + SHOULDER.y * SHOULDER.y - ARM_M * ARM_M) / (2 * SHOULDER.y * far);
+  return THREE.MathUtils.clamp(Math.atan2(-at.z, at.y) - Math.acos(THREE.MathUtils.clamp(near, -1, 1)), 0, LEAN);
+}
+
+const POINT = new THREE.Vector3();
+const SPOT = new THREE.Vector3();
+const POLE = new THREE.Vector3();
+const LEVEL = new THREE.Quaternion();
+
 export class PersonFigure implements Figure {
   readonly root = new THREE.Group();
   readonly topM = 1.84;
+  readonly spread = { across: 0.58, along: 0.46, ahead: 0 } as const;
+  touches: readonly GroundTouch[] = [];
   private readonly hips = new THREE.Group();
   private readonly head: THREE.Group;
-  private readonly limbs: readonly { readonly side: number; readonly upperArm: THREE.Group; readonly foreArm: THREE.Group; readonly thigh: THREE.Group; readonly shin: THREE.Group; readonly foot: THREE.Group }[];
+  private readonly torso: THREE.Group;
+  private readonly limbs: readonly { readonly side: number; readonly upperArm: THREE.Group; readonly foreArm: THREE.Group; readonly thigh: THREE.Group; readonly shin: THREE.Group; readonly foot: THREE.Group; readonly arm: Limb; readonly leg: Limb; readonly hand: Grasp; readonly step: Grasp }[];
   private readonly fixed = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
   private readonly own: THREE.MeshStandardMaterial;
   private readonly face: ReturnType<typeof faceOf>;
@@ -211,6 +298,19 @@ export class PersonFigure implements Figure {
   private stride = 0;
   private air = 0;
   private sit = 0;
+  private climbing = 0;
+  /** Either hand is on something, or on its way back from it. */
+  private holding = false;
+  /** How far ahead of them what they climb is, and how far up they come for a high hold. */
+  private ahead = HANG_M;
+  private tiptoe = 0;
+  /** How far over they lean to what they hold, radians. */
+  private lean = 0;
+  /** How far apart the rungs seem to be. */
+  private pitch = Infinity;
+  /** Where each foot stands, scene metres up. */
+  private readonly stood: [number, number] = [NaN, NaN];
+  private readonly stands: [Foothold, Foothold] = [{ at: new THREE.Vector3() }, { at: new THREE.Vector3() }];
 
   constructor({ name, color, picture }: Person) {
     this.own = new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 0.55 });
@@ -222,7 +322,7 @@ export class PersonFigure implements Figure {
         if (!geometry) continue;
         const mesh = new THREE.Mesh(geometry, material);
         mesh.raycast = () => {};
-        if (material === this.own) mesh.name = ownName;
+        if (material === this.own || !from[shape].own) mesh.name = ownName;
         group.add(mesh);
       }
       parent.add(group);
@@ -230,22 +330,27 @@ export class PersonFigure implements Figure {
     };
     this.root.add(this.hips);
     this.hips.position.y = HIP_M;
-    const torso = joint(this.hips, "torso", 0, 0, 0, "Vest");
+    const torso = this.torso = joint(this.hips, "torso", 0, 0, 0, "Vest");
     this.head = joint(torso, "head", 0, STANDING_EYE_M - HIP_M - 0.105);
     this.face = faceOf(name, color, picture);
     if (this.face) this.head.add(this.face);
     this.limbs = [-1, 1].map((side) => {
-      const upperArm = joint(torso, "upperArm", side * 0.222, 0.462);
-      const thigh = joint(this.hips, "thigh", side * 0.092, 0);
+      const upperArm = joint(torso, "upperArm", side * SHOULDER.x, SHOULDER.y);
+      const thigh = joint(this.hips, "thigh", side * LEG_OUT_M, 0);
       const shin = joint(thigh, "shin", 0, -THIGH_M);
-      const foreArm = joint(upperArm, "foreArm", 0, -0.27);
-      joint(foreArm, "hand", 0, -0.262, 0, side > 0 ? "Right glove" : "Left glove");
-      return { side, upperArm, foreArm, thigh, shin, foot: joint(shin, "foot", 0, -SHIN_M) };
+      const foreArm = joint(upperArm, "foreArm", 0, -UPPER_ARM_M);
+      joint(foreArm, "hand", 0, -FORE_ARM_M, 0, side > 0 ? "Right glove" : "Left glove");
+      return {
+        side, upperArm, foreArm, thigh, shin, foot: joint(shin, "foot", 0, -SHIN_M, 0, side > 0 ? "Right boot" : "Left boot"),
+        arm: { upper: upperArm, lower: foreArm, upperM: UPPER_ARM_M, lowerM: FORE_ARM_M + FIST_M, bends: 1 },
+        leg: { upper: thigh, lower: shin, upperM: THIGH_M, lowerM: SHIN_M, bends: -1 },
+        hand: new Grasp(), step: new Grasp(),
+      };
     });
     this.step({ seconds: 0, movedM: 0, pitch: 0, eyeHeightM: STANDING_EYE_M, crouched: false, airborne: false, seated: false, reach: 0 });
   }
 
-  step({ seconds, movedM, pitch, eyeHeightM, airborne, seated, reach }: FigureStep): void {
+  step({ seconds, movedM, pitch, eyeHeightM, airborne, seated, reach, holds, climb }: FigureStep): void {
     const ease = 1 - Math.exp(-10 * seconds);
     const speed = seconds > 0 ? movedM / seconds : 0;
     this.clock += seconds;
@@ -264,6 +369,7 @@ export class PersonFigure implements Figure {
     this.root.scale.y = THREE.MathUtils.clamp(eyeHeightM / (STANDING_EYE_M - CROUCH_DROP_M * crouch), 0.5, 1.2);
     this.head.rotation.x = pitch - this.hips.rotation.x;
     for (const { side, upperArm, foreArm, thigh, shin, foot } of this.limbs) {
+      if (this.climbing > 0 || this.holding) for (const joint of [upperArm, foreArm, thigh, shin, foot]) joint.rotation.set(0, 0, 0);
       const swing = side * Math.sin(this.phase);
       const lift = Math.max(0, side * Math.cos(this.phase));
       thigh.rotation.x = (swing * 0.62 + 0.12) * stride + bend - this.hips.rotation.x + 0.35 * air * (side > 0 ? 1 : 0.2);
@@ -283,6 +389,101 @@ export class PersonFigure implements Figure {
       upperArm.rotation.x = THREE.MathUtils.lerp(upperArm.rotation.x, out, reach);
       foreArm.rotation.x = THREE.MathUtils.lerp(foreArm.rotation.x, 0.05, reach);
     }
+    // Whichever foot is lower stays on the ground.
+    this.hips.position.y += (this.standing() - this.hips.position.y) * (1 - air) * (1 - sit) * (1 - this.climbing);
+    const free = air > OFF_GROUND || sit > OFF_GROUND || climb !== undefined || this.climbing > 0;
+    this.touches = free ? [] : this.limbs.flatMap((leg) => this.soleOf(leg) ?? []);
+    if (climb || this.climbing > 0) this.hang(seconds, climb, holds);
+    if (holds || this.holding) this.hold(seconds, holds, pitch);
+  }
+
+  /** How high the hips are when the lower sole is on the ground. */
+  private standing(): number {
+    let lowest = 0;
+    for (const leg of this.limbs) for (const [, y] of this.edges(leg)) lowest = Math.min(lowest, y);
+    return -lowest;
+  }
+
+  /** The front and the back edge of a sole: how far behind the hips and how high over them. */
+  private edges({ thigh, shin, foot }: Record<"thigh" | "shin" | "foot", THREE.Object3D>): [z: number, y: number][] {
+    const upper = this.hips.rotation.x + thigh.rotation.x;
+    const lower = upper + shin.rotation.x;
+    const sole = lower + foot.rotation.x;
+    const [cos, sin] = [Math.cos(sole), Math.sin(sole)];
+    const up = -THIGH_M * Math.cos(upper) - SHIN_M * Math.cos(lower);
+    const back = -THIGH_M * Math.sin(upper) - SHIN_M * Math.sin(lower);
+    return SOLE_EDGE.z.map((z) => [back + SOLE_EDGE.y * sin + z * cos, up + SOLE_EDGE.y * cos - z * sin - SOLE_EDGE.radius]);
+  }
+
+  private soleOf(leg: Record<"thigh" | "shin" | "foot", THREE.Object3D> & { readonly side: number }): GroundTouch | null {
+    const corners = this.edges(leg).flatMap(([z, y]) => [-1, 1].map((edge) => [leg.side * LEG_OUT_M + edge * SOLE_HALF_M, z, (y + this.hips.position.y) * 1000] as const));
+    return groundTouch(corners);
+  }
+
+  /** Each hand on what it holds, over the pose of the moment. Only someone who holds something pays for it. */
+  private hold(seconds: number, holds: FigureStep["holds"], pitch: number): void {
+    const { torso, hips } = this;
+    // A climber's whole body comes closer (`hang`).
+    let over = 0;
+    if (holds && this.climbing === 0) for (const [i, { side }] of this.limbs.entries()) {
+      const hold = holds[i];
+      if (hold) over = Math.max(over, leanTo(hips.worldToLocal(SPOT.copy(hold.at)), side));
+    }
+    this.lean += (over - this.lean) * (1 - Math.exp(-10 * seconds));
+    torso.rotation.x = -this.lean;
+    this.head.rotation.x = pitch - hips.rotation.x + this.lean;
+    this.holding = this.lean > 1e-3;
+    for (const [i, { side, arm, hand }] of this.limbs.entries()) {
+      arm.lower.localToWorld(POINT.set(0, -arm.lowerM, 0));
+      hand.step(seconds, holds?.[i] ?? null, POINT);
+      if (hand.weight === 0) continue;
+      this.holding = true;
+      reachWith(arm, torso.worldToLocal(SPOT.copy(hand.at)), POLE.set(side * 0.7, -1, 0.25), hand.weight);
+    }
+  }
+
+  /** Close to what they climb with both feet under them, over the pose of the moment. Only someone climbing pays for it. */
+  private hang(seconds: number, climb: FigureClimb | undefined, holds: FigureStep["holds"]): void {
+    const { root, hips, limbs, stood, stands } = this;
+    this.climbing = THREE.MathUtils.clamp(this.climbing + (climb ? 1 : -1) * seconds / HAND_OVER_SECONDS, 0, 1);
+    const ease = 1 - Math.exp(-14 * seconds);
+    const [left, right] = (climb && holds)?.map((hold) => hold?.at) ?? [];
+    const held = [left, right].filter((hand) => hand !== undefined);
+    let high = 0;
+    if (held.length > 0) {
+      let ahead = 0;
+      for (const hand of held) ahead -= root.worldToLocal(POINT.copy(hand)).z / held.length;
+      this.ahead = THREE.MathUtils.clamp(ahead, HANG_M, 0.8);
+      const level = Math.sqrt(ARM_M * ARM_M - HANG_M * HANG_M);
+      for (const hand of held) high = Math.max(high, root.worldToLocal(POINT.copy(hand)).y - hips.position.y - SHOULDER.y - level);
+    }
+    this.tiptoe += (Math.min(TIPTOE_M, high) - this.tiptoe) * ease;
+    hips.position.y += this.tiptoe * this.climbing;
+    hips.position.z = -(this.ahead - HANG_M) * this.climbing;
+    // Rungs go on below the hands as far apart as the hands were at their closest.
+    const apart = left && right ? Math.abs(left.y - right.y) : 0;
+    if (apart > 0.15) this.pitch = Math.min(this.pitch, apart);
+    const rung = (left ?? right)?.y ?? 0;
+    const down = climb !== undefined && climb.risenM < 0;
+    const feet = root.getWorldPosition(POINT).y;
+    for (const [i, { side, leg, foot, step }] of limbs.entries()) {
+      const next = climb ? footing(stood[i] ?? NaN, stood[1 - i] ?? NaN, feet, rung, Number.isFinite(this.pitch) ? this.pitch : STEP_M, down) : NaN;
+      if (climb && next !== stood[i]) stands[i] = { at: new THREE.Vector3() };
+      stood[i] = next;
+      const under = (climb && stands[i]) || null;
+      if (under) root.localToWorld(under.at.set(side * 0.11, next - feet + ANKLE.up, ANKLE.back - this.ahead));
+      leg.lower.localToWorld(POINT.set(0, -leg.lowerM, 0));
+      step.step(seconds, under, POINT);
+      if (step.weight === 0) continue;
+      reachWith(leg, hips.worldToLocal(SPOT.copy(step.at)), POLE.set(side, 0.2, -0.5), step.weight);
+      // Its sole stays level.
+      LEVEL.copy(hips.quaternion).multiply(leg.upper.quaternion).multiply(leg.lower.quaternion).invert();
+      foot.quaternion.slerp(LEVEL, step.weight);
+    }
+    if (this.climbing > 0) return;
+    stood.fill(NaN);
+    this.pitch = Infinity;
+    hips.position.z = 0;
   }
 
   dispose(): void {

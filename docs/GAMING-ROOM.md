@@ -17,6 +17,9 @@ Talking to each other is the point of being there.
 - **One walk.** Hosts, teammates, guests and games use the same viewer, hands,
   doors, vehicles and voice. A guest link is another way into the same room. It
   may show less of the project, but it never opens a different app.
+  Imported objects have their exact shape for guests too: their page fetches each
+  one after the building is on screen, and only a shape the guests' own copy of
+  the building uses.
 - **One change path.** A change made in the room is a normal edit: checked,
   previewed, approved, saved, undoable and visible on the sheets.
 

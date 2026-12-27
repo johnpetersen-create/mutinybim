@@ -136,6 +136,7 @@ const CHECK_ORDER: Readonly<Record<MergeCheckKind, number>> = { clash: 0, valida
 export const SHEET_PROOF_SEVERITY: Readonly<Record<SheetProofKind, Severity>> = {
   title_block_overflow: "error",
   value_mismatch: "error",
+  part_mark_omitted: "warning",
   collision: "warning",
   label_off_host: "warning",
   unit_leak: "warning",

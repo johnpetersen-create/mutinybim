@@ -1,9 +1,8 @@
 import { refuse, registerEditHook } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
-import type { PartTypeDefinition } from "../parts";
 import type { BimElement, ElementId } from "../types";
 import { MATERIALS_PAINT_FEATURE } from "./painting";
-import { partOwnMaterial } from "./part-materials";
+import { partBodyMaterials, partOwnMaterial } from "./part-materials";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "./project";
 import { allMaterials, materialIn } from "./registry";
 
@@ -27,18 +26,6 @@ import { allMaterials, materialIn } from "./registry";
 type Elements = Readonly<Record<string, BimElement>>;
 
 const NO_REFS: readonly string[] = [];
-
-function partBodyMaterials(def: PartTypeDefinition): readonly string[] {
-  const out: string[] = [];
-  for (const g of def.geometry) if (typeof g.material === "string") out.push(g.material);
-  const model = def.model;
-  if (model && "features" in model && Array.isArray(model.features)) {
-    for (const f of model.features as readonly unknown[]) {
-      if (typeof f === "object" && f !== null && "material" in f && typeof f.material === "string") out.push(f.material);
-    }
-  }
-  return out.length > 0 ? out : NO_REFS;
-}
 
 function layerMaterials(el: BimElement | undefined): readonly string[] {
   if (el?.kind !== "service_catalog") return NO_REFS;

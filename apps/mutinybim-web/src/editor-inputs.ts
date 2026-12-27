@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 export const hostedEditorInputs = {
   fileWorker: true,
   voiceWorker: true,
+  patternWorker: true,
   entry: fileURLToPath(new URL("../client/bootstrap.ts", import.meta.url)),
   cssSources: [
     fileURLToPath(new URL("../client/entry.tsx", import.meta.url)),

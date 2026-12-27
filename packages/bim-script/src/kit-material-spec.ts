@@ -1,6 +1,7 @@
-import type { ClearanceFace, MaterialDef, MaterialPaint, MaterialPattern, MaterialTextureMaps, PaintFit } from "@permitzip/bim-kernel";
+import { glazingMaterialProblem, MATERIAL_GLAZING_ID_KEY, materialIn, type ClearanceFace, type MaterialDef, type MaterialPaint, type MaterialPattern, type MaterialTextureMaps, type PaintFit } from "@permitzip/bim-kernel";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
-import { ScriptRunError } from "./context";
+import { ScriptRunError, type ScriptContext } from "./context";
+import { onWorking } from "./working";
 
 /**
  * What a script says of a material, wherever it is kept: in the model
@@ -172,4 +173,13 @@ export function materialFields(spec: MaterialSpec, helper: string): Record<strin
   if (textures) out.textures = textures;
   if (conductivity !== undefined) out.thermalConductivityWPerMK = conductivity;
   return out;
+}
+
+/** The value that gives an element's or a type's glass this material. Refuses, in words, one the model doesn't have or that isn't glass. */
+export function glazingMaterialValue(ctx: ScriptContext, ref: string, helper: string): { readonly [MATERIAL_GLAZING_ID_KEY]: string } {
+  return onWorking(ctx, helper, ({ elements }) => {
+    const why = glazingMaterialProblem(elements, { [MATERIAL_GLAZING_ID_KEY]: ref });
+    if (why) throw new ScriptRunError(`${helper}: ${why}.`);
+    return { [MATERIAL_GLAZING_ID_KEY]: materialIn(elements, ref)?.id ?? ref };
+  });
 }

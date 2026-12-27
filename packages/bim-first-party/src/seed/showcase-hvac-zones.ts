@@ -33,6 +33,8 @@ export interface ShowcaseHvacZones {
   readonly zoneCount: number;
   /** Rooms split into sub-rooms: held by their sub-rooms' zones, never a zone of their own. */
   readonly splitRooms: readonly EpJsonSplitRoom[];
+  /** Roofs, slabs and canopies past the rooms, written as shade, and the site walls left out of it. */
+  readonly shade: { readonly surfaces: number; readonly areaFt2: number; readonly elements: number; readonly wallsLeftOut: number };
   /** Design outdoor air written per zone: how many zones take the governing ventilation result (Voz), and the sum. */
   readonly outdoorAir: { readonly fromVentilationCalc: number; readonly totalCfm: number };
 }
@@ -52,7 +54,14 @@ export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
     fromVentilationCalc: designOutdoorAir.filter((oa) => oa.source === "ventilation_calc").length,
     totalCfm: Math.round(convert(designOutdoorAir.reduce((sum, oa) => sum + oa.m3PerS, 0), "m3/s", "cfm")),
   };
-  return { outdoorAir, infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
+  const { shadingSurfaces, shadingOmissions } = compiled.boundaries;
+  const shade = {
+    surfaces: compiled.counts.shadings,
+    areaFt2: Math.round(convert(shadingSurfaces.reduce((sum, s) => sum + s.grossAreaM2, 0), "m2", "ft2")),
+    elements: new Set(shadingSurfaces.map((s) => s.sourceElementId)).size,
+    wallsLeftOut: shadingOmissions.filter((o) => o.reason === "freestanding_wall").length,
+  };
+  return { shade, outdoorAir, infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
 }
 
 const SOURCE_WORDS: Record<HvacSizingSource, string> = {
@@ -118,7 +127,7 @@ function joinWords(items: readonly string[]): string {
 
 /** The M-305 sheet and its note. Run on the finished model. */
 export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
-  const { mapped, unmapped, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms, outdoorAir } = showcaseHvacZones(model);
+  const { mapped, unmapped, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms, outdoorAir, shade } = showcaseHvacZones(model);
   const room = (z: string): string => roomOfZone.get(z) ?? z;
   const rooms = (zones: readonly string[]): string => {
     const named = zones.map(room);
@@ -161,6 +170,8 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
         { runs: [{ bold: true, text: `ROOMS SPLIT INTO SUB-ROOMS (${splitRooms.length})` }] },
         { runs: [{ text: `The export writes ${zoneCount} zones. Of these, ${roomOfZone.size} represent rooms or sub-rooms. Plenums are separate zones without their own ventilation demand. A room split into sub-rooms keeps its record (number, name, whole area) but is not a zone beside them: its volume, people, lights, infiltration and windows are written once, in its sub-rooms. thermal.compileEpJson's summary.splitRooms lists each with the zones that hold it; run the split-room-energy-zones example.` }] },
         ...(splitRooms.length === 0 ? [{ runs: [{ text: "None." }] }] : splitRooms.map((r) => ({ runs: [{ text: `${r.label}: zones of ${joinWords(r.zoneNames.map(room))}; not a zone of its own.` }] }))),
+        { runs: [{ bold: true, text: `SHADE FROM CANOPIES AND EAVES (${shade.surfaces})` }] },
+        { runs: [{ text: `The parts of ${shade.elements} roofs, slabs and canopies past the rooms are written as shade, ${shade.areaFt2.toLocaleString("en-US")} ft² in all. Nothing else on the site changes it. ${shade.wallsLeftOut} walls that bound no room but stand near enough to shade one cast no shade in the export, and its warnings say so. Run the canopy-shade-with-site-walls example.` }] },
         { runs: [{ text: "Ratings come from each unit's part type (heating_type, cooling_capacity_btuh, supply_airflow_cfm, seer2, eer2, hspf2; PartBuilder.hvacRatings in a script). A unit whose heating is not stated is left out, never guessed. Run the hvac-zone-map example: a ducted split heat pump serving two rooms (one air loop, two terminals), a PTAC with electric heat and a heat-pump VPAK." }] },
         { runs: [{ text: `Envelope infiltration applies in ${infiltrationCount} zones. Compare a 0 ACH run with the thermal-design-day-receipt example. Outdoor ventilation remains in both cases.` }] },
         { runs: [{ bold: true, text: "LOADS FROM A NATIVE ENERGYPLUS RUN" }] },

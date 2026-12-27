@@ -8,7 +8,7 @@
 import {
   MATERIALS_PAINT_FEATURE, PAINT_LIMITS, PART_MATERIAL_LIMITS, PARTS_MATERIALS_FEATURE, checkPicture, contentKey, exampleFoldingLeaves, materialIn,
   materialPaintSchema, paintPart, paintPictures, paintingCost, paintingSchema, partMaterial, partMaterialSchema, partOwnMaterial, partTypeDefinitionSchema, partTypeIssues,
-  partTypeProtocolFeatures, libraryMaterialBody, libraryRowWithoutPictures, projectMaterials, readPictureFile, PICTURE_LIMITS,
+  partTypeProtocolFeatures, isLibraryPicture, libraryMaterialBody, libraryPicture, libraryRowWithoutPictures, partPictures, partWithoutPictures, projectMaterials, readPictureFile, PICTURE_LIMITS,
   type Painting, type PartMaterial, type PartTypeDefinition,
 } from "../src";
 import { sha384Digest } from "../src/authorship/sha384";
@@ -146,6 +146,27 @@ describe("a painted project material", () => {
     expect(row).toEqual({ id: "a", textures: { ...textures, paint: { color: star } }, metadata: { textures: { ...textures, paint: { color: star } }, other: 1 } });
     expect(libraryRowWithoutPictures({ textures: { ...textures, paint: { color: { ...star, marks: [picture] } } } })).toEqual({ textures: { tileWidthMm: 300 } });
     expect(libraryRowWithoutPictures({ textures: { ...textures, paint: { newer: picture } } })).toEqual({ textures: { tileWidthMm: 300 } });
+  });
+});
+
+describe("a part type painted with pictures", () => {
+  const digest = (of: string) => `sha384:${of.repeat(96)}`;
+  const picture = (fileId: string, of: string) => ({ kind: "picture" as const, picture: { fileId, contentHash: digest(of) }, x: 0, y: 0, width: 9, height: 9 });
+  const part = { materials: [{ id: "part.badge", name: "Badge", color: "#ffffff", textures: { paint: { color: { width: 64, height: 64, marks: [picture("private-a", "a"), { kind: "repeat" as const, marks: [picture("private-b", "b")], dx: 9, dy: 9, columns: 2, rows: 2 }] } } } }] };
+
+  it("names only the library's own copies in a library, and says how many stayed behind", () => {
+    const all = partWithoutPictures(part, ({ contentHash }) => contentHash);
+    expect(all.pictures).toBe(0);
+    expect(JSON.stringify(all.definition)).not.toContain("private");
+    expect(partPictures(all.definition)).toEqual([libraryPicture(digest("a")), libraryPicture(digest("b"))]);
+    expect(partPictures(all.definition).every(({ fileId }) => isLibraryPicture(fileId))).toBe(true);
+    // Once more, as when somebody else saves it again: nothing changes.
+    expect(partWithoutPictures(all.definition, ({ contentHash }) => contentHash).definition).toEqual(all.definition);
+
+    const one = partWithoutPictures(part, ({ contentHash }) => (contentHash === digest("a") ? contentHash : null));
+    expect(one.pictures).toBe(1);
+    expect(partPictures(one.definition)).toEqual([libraryPicture(digest("a"))]);
+    expect(partWithoutPictures(part)).toMatchObject({ pictures: 2, definition: { materials: [{ textures: {} }] } });
   });
 });
 

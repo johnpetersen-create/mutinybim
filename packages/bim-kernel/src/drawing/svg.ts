@@ -1,3 +1,4 @@
+import { textMaskReach } from "./printed-text";
 import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
 import { baselineDropMm } from "../annotation/text-layout";
 import { textBlockToSvg } from "../annotation/text-note";
@@ -141,7 +142,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       }
     } else if (p.kind === "rect") {
       parts.push(
-        `<rect x="${p.at.x.toFixed(2)}" y="${p.at.y.toFixed(2)}" width="${p.size.x.toFixed(2)}" height="${p.size.y.toFixed(2)}" fill="none" stroke="${ink(p.color) ?? "#000"}" stroke-width="${lineWidthMm(p)}"/>`,
+        `<rect x="${p.at.x.toFixed(2)}" y="${p.at.y.toFixed(2)}" width="${p.size.x.toFixed(2)}" height="${p.size.y.toFixed(2)}" fill="none" stroke="${stroke(p.tone, ink(p.color))}" stroke-width="${lineWidthMm(p)}"/>`,
       );
     } else if (p.kind === "circle") {
       const dash = p.dash ? ` stroke-dasharray="${p.dash.join(" ")}"` : "";
@@ -167,8 +168,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       const baselineY = p.at.y + baselineDropMm(p);
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {
-        const padX = Math.max(0.45, p.size * 0.22);
-        const padY = Math.max(0.32, p.size * 0.16);
+        const { side: padX, above: padY } = textMaskReach(p.size);
         const w = Math.max(p.size * 0.65, p.text.length * p.size * 0.64) + padX * 2;
         const h = p.size * 1.24 + padY * 2;
         const rx = p.anchor === "start" ? p.at.x - padX : p.anchor === "end" ? p.at.x - w + padX : p.at.x - w / 2;

@@ -8,7 +8,7 @@ import {
   linkedReferenceItem,
   resolveLinkedWallHost,
   partClearances,
-  slabsUnder,
+  surfacesUnder,
   unitSystemOf,
   type ClearanceFace,
   type ClearanceOverride,
@@ -31,7 +31,7 @@ import { indexedWall, MM_PER_FT, MM_PER_IN, feetInches } from './placement'
 
 /**
  * Where a placed part stands and the space it needs, in the Properties
- * panel: its host (our slab or a linked roof) with the curb, and its
+ * panel: its host (our slab or roof, or a linked one) with the curb, and its
  * clearance zones, each changeable for this part only. Every button sends the
  * same kernel command the agent's tools send (set_part_host,
  * set_part_clearances).
@@ -64,7 +64,7 @@ export function PartSpaceProperties({ projectId, backgrounds, model, part, type,
   const host = hostState(model, part)
   const zones = partClearances(model, part)
   const needsDeck = !part.host || host.status === 'missing' || host.status === 'unsupported' || host.status === 'over_opening'
-  const decks = needsDeck && !wallHost ? slabsUnder(model, part) : []
+  const decks = needsDeck && !wallHost ? surfacesUnder(model, part) : []
   const [curbIn, setCurbIn] = useState(String(round((part.curbMm ?? 0) / MM_PER_IN, 2)))
   const [pickedDeck, setDeck] = useState<string>('')
   const deck = decks.find((d) => d.id === pickedDeck)?.id ?? decks[0]?.id
@@ -85,11 +85,11 @@ export function PartSpaceProperties({ projectId, backgrounds, model, part, type,
     }
     const c = curbMm()
     if (c === undefined) return
-    // A host that is gone, or one the part is wholly over an opening in, is replaced by the slab picked below.
+    // A host that is gone, or one the part is wholly over an opening in, is replaced by the slab or roof picked below.
     if (part.host && !needsDeck) send({ type: 'set_part_host', ids: [part.id], host: part.host, curbMm: c })
     else if (deck) send({ type: 'set_part_host', ids: [part.id], host: { kind: 'slab', elementId: deck }, curbMm: c })
   }
-  const sitDisabled = !canEdit ? NO_EDIT : wallHost && !updated ? (wall ? 'No finish face remains at this station. Choose a new mounting point.' : 'The linked wall is unavailable') : needsDeck && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
+  const sitDisabled = !canEdit ? NO_EDIT : wallHost && !updated ? (wall ? 'No finish face remains at this station. Choose a new mounting point.' : 'The linked wall is unavailable') : needsDeck && !deck ? 'None of our slabs or roofs is under it; place it again by pointing at the roof or floor in 3D' : null
 
   return (
     <div className="flex flex-col gap-3" data-testid="part-space-properties">
@@ -105,10 +105,10 @@ export function PartSpaceProperties({ projectId, backgrounds, model, part, type,
         </div>
         {needsDeck && decks.length > 0 && (
           <Field>
-            <FieldLabel htmlFor="bm-part-deck">Our slab under it</FieldLabel>
+            <FieldLabel htmlFor="bm-part-deck">Our slab or roof under it</FieldLabel>
             <Select value={deck || undefined} onValueChange={setDeck} disabled={!canEdit}>
               <SelectTrigger id="bm-part-deck" size="sm">
-                <SelectValue placeholder="Choose a slab" />
+                <SelectValue placeholder="Choose a slab or roof" />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>

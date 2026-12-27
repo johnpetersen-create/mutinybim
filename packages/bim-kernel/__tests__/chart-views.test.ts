@@ -360,6 +360,13 @@ describe("chart views on a sheet", () => {
     expect(refused(m, { type: "set_view_crop", viewId: "c1", fit: true })).toMatch(/no crop box/);
   });
 
+  it("prints its title in the model's view title style, still with no scale", () => {
+    const m = run(sheeted(bars), { type: "create_text_style", styleId: "titles", name: "Titles", textSizeMm: 10, defaultFor: ["view_title"] });
+    const printed = buildSheetSceneFor(m, "s1", OPTS).primitives.filter((p) => p.kind === "text");
+    expect(printed.filter((p) => p.size === 10)).toHaveLength(1);
+    expect(printed.filter((p) => p.text === "" || p.text.startsWith("SCALE"))).toEqual([]);
+  });
+
   it("is only a chart with a definition, and only a chart has one", () => {
     expect(refused(emptyModel(), { type: "create_view", viewId: "c", name: "C", viewType: "chart" })).toMatch(/source and at least one layer/);
     expect(refused(emptyModel(), { type: "create_view", viewId: "c", name: "C", viewType: "detail", props: { chart: bars } })).toMatch(/Only chart views/);

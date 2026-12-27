@@ -8,7 +8,7 @@ jest.mock('sonner', () => ({ toast: Object.assign(jest.fn(() => 7), { error: jes
 
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 const writeText = jest.fn()
-const on: EditorGuestLink = { expires: Date.now() + 7_200_000, open: true, guests: 0, leftOut: { kinds: {}, fileParts: 0, pictures: 0, sounds: 0 } }
+const on: EditorGuestLink = { expires: Date.now() + 7_200_000, open: true, guests: 0, leftOut: { kinds: {}, fileParts: 0, pictures: 0, sounds: 0, lamps: 0 } }
 const made = { ...on, url: 'https://bim.example/walk#key' }
 const port = () => ({ status: jest.fn(async (): Promise<EditorGuestLink | null> => null), copy: jest.fn(async () => made), keep: jest.fn(async (): Promise<EditorGuestLink | null> => on), end: jest.fn(async () => undefined) })
 
@@ -33,7 +33,7 @@ afterAll(() => {
 
 test('the link opens the branch and view the owner is in, and the panel says who is on it and what they miss', async () => {
   const link = port()
-  link.copy.mockResolvedValue({ ...made, guests: 2, linkedModels: 1, direct: true, leftOut: { kinds: { 'acme.thing': 4 }, fileParts: 3, pictures: 2, sounds: 1 } })
+  link.copy.mockResolvedValue({ ...made, guests: 2, linkedModels: 1, direct: true, leftOut: { kinds: { 'acme.thing': 4 }, fileParts: 3, pictures: 2, sounds: 1, lamps: 0 } })
   render(<Panel link={link} branch="play-1" view="view-lobby" />)
   await settled()
   expect(screen.getByTestId('meet-invite')).toHaveTextContent(/for two hours, without an account/)
@@ -53,6 +53,8 @@ test('the link opens the branch and view the owner is in, and the panel says who
 
 test('nothing is said about missing things when nothing is missing, and a closed link says so', async () => {
   expect(leftOutWords(on)).toBeNull()
+  expect(leftOutWords({ ...on, leftOut: { ...on.leftOut, lamps: 1 } })).toBe('1 light shines for guests as a plain one, because the shape of its light is in a file.')
+  expect(leftOutWords({ ...on, leftOut: { ...on.leftOut, lamps: 2 } })).toBe('2 lights shine for guests as plain ones, because the shape of their light is in a file.')
   const link = port()
   link.status.mockResolvedValue({ ...on, open: false, guests: 1 })
   render(<Panel link={link} />)

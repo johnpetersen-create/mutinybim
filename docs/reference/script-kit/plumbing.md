@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.moveStack`](#plumbingmovestack): Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name.
 - [`plumbing.manageStack`](#plumbingmanagestack): Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensate `CD`): name/create stacks (`name_stacks`), edit or reassign stack tags/rooms/pipes (`edit_stack`; the rooms code `serves` takes up to 60 characters, such as `K/L/B1/B2/MBR/PWD/LAUND`, and `null` goes back to the rooms its branches reach), remove stack names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`), or list stacks (`bim_plumbing_catalog`).
 - [`plumbing.setInsulationSchedule`](#plumbingsetinsulationschedule): Saves the project pipe insulation schedule (`plumbing_settings` catalog entry) with typed nominal size bands and wrap thicknesses, and optionally applies `set_pipe_insulation` to routed pipe systems.
+- [`plumbing.gasPressurePair`](#plumbinggaspressurepair): Check a gauge inlet and allowable pressure drop before running plumbing.size_gas.
 - [`plumbing.gasReport`](#plumbinggasreport): Runs `plumbing.gas_system` (IFGC 402.4 zone-by-zone sizing) on a fuel gas system and returns total MBH, pressure zones, pipe size proposals, and findings.
 - [`plumbing.waterReport`](#plumbingwaterreport): Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.
 - [`plumbing.drainFall`](#plumbingdrainfall): Read signed downstream pipe fall using explicit upstream and downstream ends.
@@ -359,19 +360,33 @@ Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensat
 manageStack(ctx: ScriptContext, spec: ManageStackSpec): ManageStackResult
 ```
 
-Topics: plumbing, stack, vertical stack, riser, name stack, edit stack, soil stack, vent stack, condensate, condensate stack
+Topics: plumbing, stack, vertical stack, riser, name stack, edit stack, soil stack, vent stack, storm stack, sanitary stack, CD stack, condensate, condensate stack
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+/** Compare Stacks on Showcase P-001 or name a condensate stack in a new model. */
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
 export default defineScript({
   kind: "route",
-  reads: { levels: true },
+  // Reading all runs and parts includes the load points and catalog entries used to total DFU.
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "mep_system", "vertical_run", "space", "room"] },
   parameters: {},
   run(ctx) {
-    const stack = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "cast_iron"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.ft(-1), points: [{ x: units.ft(5), y: units.ft(5), height: units.ft(-1) }, { x: units.ft(5), y: units.ft(5), height: units.ft(14) }] });
-    plumbing.manageStack(ctx, { action: "name", pipeId: stack.segment(1), number: "S-1", name: "Core Soil Stack", serves: "Restrooms" });
+    if (ctx.model.revision === 0 && ctx.model.ofKind("run_segment").length === 0) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const stack = routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(units.in(1.5), "copper"),
+        system: { id: "sys-cd", kind: "condensate", name: "Condensate drain" },
+        height: units.ft(2),
+        points: [2, 16].map((z) => ({ x: units.ft(5), y: units.ft(8), height: units.ft(z) })),
+      });
+      plumbing.manageStack(ctx, { action: "name", pipeId: stack.segment(1), number: "CD-1", name: "AHU condensate" });
+      ctx.note({ publicNote: "Demonstrate the CD tag on a synthetic condensate stack." });
+    }
+    const result = plumbing.manageStack(ctx, { action: "list" });
+    ctx.report("Plumbing stacks", result.stacks ?? []);
   },
 });
 ```
@@ -399,6 +414,47 @@ export default defineScript({
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "dhw-1", kind: "domestic_hot_water", name: "Domestic Hot Water" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(25), y: units.ft(0) }] });
     plumbing.setInsulationSchedule(ctx, { rows: [{ systemKinds: ["domestic_hot_water", "domestic_hot_water_return"], belowNominal: units.in(1.5), thickness: units.in(1), material: "fiberglass" }, { systemKinds: ["domestic_hot_water", "domestic_hot_water_return"], belowNominal: units.in(48), thickness: units.in(1.5), material: "fiberglass" }], source: "IECC 2021 Table C403.12.3", applyToSystems: true });
+  },
+});
+```
+
+</details>
+
+## plumbing.gasPressurePair
+
+Check a gauge inlet and allowable pressure drop before running plumbing.size_gas. Each pressure has value and unit (psi or in_wc). Returns inlet and outlet in gauge psi, or names the invalid input when the absolute outlet is non-positive or the difference cannot be resolved. This checks only the pressure domain. Supply separate appliance criteria and have the sizing reviewed.
+
+```ts
+gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair
+```
+
+Topics: gas pressure pair, gas sizing, allowable drop, absolute pressure, outlet pressure, inlet pressure, pressure drop, size_gas
+
+Search phrases: fuel gas sizing, inches of water, inches of water column
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic input validation only. Run with npm run example -- gas-pressure-pair. */
+import { defineScript, plumbing } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["plumbing.size_gas"] },
+  parameters: {},
+  run(ctx) {
+    const inlet = { value: 2, unit: "psi" } as const;
+    for (const value of [1, 20, 40]) {
+      const drop = { value, unit: "psi" } as const;
+      const pair = plumbing.gasPressurePair(inlet, drop);
+      // Exercise the calculation independently, including its own input refusal.
+      const result = ctx.calc({ calc: "plumbing.size_gas", state: "VA", inputs: {
+        gas: "natural", material: "sch40", basis: "equation", inlet, drop,
+        segments: [{ id: "sample", parent: null, length_ft: 80, load_mbh: 150 }],
+      } });
+      ctx.report(value + " psi drop", { pair, sizing: result.ok ? "calculated" : "refused",
+        reason: result.ok ? null : result.reason });
+    }
   },
 });
 ```

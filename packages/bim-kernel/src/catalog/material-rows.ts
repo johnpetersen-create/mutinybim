@@ -1,11 +1,12 @@
 import { canonicalJson } from "../canonical";
-import { MATERIAL_BOTTOM_ID_KEY, MATERIAL_EXTERIOR_ID_KEY, MATERIAL_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_LAYER_SET_KEY, MATERIAL_TOP_ID_KEY } from "../materials/contract";
+import { GLAZING_CATEGORY, MATERIAL_BOTTOM_ID_KEY, MATERIAL_EXTERIOR_ID_KEY, MATERIAL_GLAZING_ID_KEY, MATERIAL_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_LAYER_SET_KEY, MATERIAL_TOP_ID_KEY } from "../materials/contract";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_LAYER_SET_ID_PREFIX, PROJECT_MATERIAL_ENTRY_TYPE, PROJECT_MATERIAL_ID_PREFIX, projectLayerSetEntrySchema, projectMaterialEntrySchema } from "../materials/project";
 import type { PartTypeDefinition } from "../parts";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
 import type { CatalogEntryTypeRow, CatalogEntryUse } from "./entry-point";
 import { catalogKey } from "./key";
+import { isRecord } from "../stored-record";
 
 /**
  * Catalog rows for a model's own materials and layer sets
@@ -16,14 +17,13 @@ import { catalogKey } from "./key";
  * the same edit, so no reference is left pointing at nothing.
  */
 
-/** Value keys naming a material (`material.id`, the per-face keys and the older `material_id`). */
-const MATERIAL_VALUE_KEYS: readonly string[] = [MATERIAL_ID_KEY, "material_id", MATERIAL_EXTERIOR_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_TOP_ID_KEY, MATERIAL_BOTTOM_ID_KEY];
+/** Value keys naming a material (`material.id`, the per-face keys, the glass and the older `material_id`). */
+const MATERIAL_VALUE_KEYS: readonly string[] = [MATERIAL_ID_KEY, "material_id", MATERIAL_EXTERIOR_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_TOP_ID_KEY, MATERIAL_BOTTOM_ID_KEY, MATERIAL_GLAZING_ID_KEY];
 const LAYER_SET_VALUE_KEYS: readonly string[] = [MATERIAL_LAYER_SET_KEY];
 
 type Values = Readonly<Record<string, unknown>>;
 type Rename = { readonly element: BimElement; readonly authored?: { readonly field: string; readonly value: string } } | null;
 
-const isRecord = (v: unknown): v is Values => typeof v === "object" && v !== null && !Array.isArray(v);
 const names = (ref: unknown, key: string): ref is string => typeof ref === "string" && catalogKey(ref) === key;
 
 function valuesOf(el: BimElement): Values | undefined {
@@ -59,11 +59,10 @@ function partTypeNames(def: PartTypeDefinition, keys: readonly string[], key: st
   return namedKeys(def.typeValues, keys, key).length > 0 || (body && bodyNames(def, key));
 }
 
-function layerSetEntryNames(el: BimElement, key: string): boolean {
-  if (el.kind !== "service_catalog") return false;
-  const entry: object = el.entry;
+function layerSetEntryNames(entry: object, key: string): entry is { readonly layers: readonly unknown[] } {
+  // `in` throws on a damaged entry: a material must never look unused because a record couldn't be read.
   if (!("type" in entry) || entry.type !== PROJECT_LAYER_SET_ENTRY_TYPE || !("layers" in entry) || !Array.isArray(entry.layers)) return false;
-  return (entry.layers as readonly unknown[]).some((l) => isRecord(l) && names(l.materialId, key));
+  return entry.layers.some((l: unknown) => isRecord(l) && names(l.materialId, key));
 }
 
 function finder(keys: readonly string[], body: boolean) {
@@ -73,7 +72,7 @@ function finder(keys: readonly string[], body: boolean) {
       const used =
         namedKeys(valuesOf(el), keys, key).length > 0 ||
         (el.kind === "part_type" && partTypeNames(el.definition, keys, key, body)) ||
-        (body && layerSetEntryNames(el, key));
+        (body && el.kind === "service_catalog" && layerSetEntryNames(el.entry, key));
       if (used) out.push({ id: el.id, name: useName(el) });
     }
     return out;
@@ -105,10 +104,10 @@ function renamer(keys: readonly string[], body: boolean) {
       const definition = renamedDefinition(el.definition, keys, key, name, body);
       return definition === el.definition ? null : { element: { ...el, definition } };
     }
-    if (body && el.kind === "service_catalog" && layerSetEntryNames(el, key)) {
-      const entry = el.entry as unknown as Values & { readonly layers: readonly unknown[] };
+    if (body && el.kind === "service_catalog" && layerSetEntryNames(el.entry, key)) {
+      const entry = el.entry;
       const next = { ...entry, layers: entry.layers.map((l) => (isRecord(l) && names(l.materialId, key) ? { ...l, materialId: name } : l)) };
-      return { element: { ...el, entry: next as unknown as typeof el.entry }, authored: { field: "catalog", value: canonicalJson(next) } };
+      return { element: { ...el, entry: next }, authored: { field: "catalog", value: canonicalJson(next) } };
     }
     const values = valuesOf(el);
     const hit = namedKeys(values, keys, key);
@@ -136,6 +135,8 @@ function references(plural: string, keys: readonly string[], body: boolean): Non
   };
 }
 
+const glazingUses = finder([MATERIAL_GLAZING_ID_KEY], false);
+
 export const MATERIAL_CATALOG_ROWS: readonly CatalogEntryTypeRow[] = [
   {
     type: PROJECT_MATERIAL_ENTRY_TYPE,
@@ -144,7 +145,15 @@ export const MATERIAL_CATALOG_ROWS: readonly CatalogEntryTypeRow[] = [
     schema: projectMaterialEntrySchema,
     nameOf: idOf,
     summary: nameAndId,
-    references: references("elements, types, part bodies and layer sets", MATERIAL_VALUE_KEYS, true),
+    references: {
+      ...references("elements, types, part bodies and layer sets", MATERIAL_VALUE_KEYS, true),
+      editConflict(elements, key, prior, next) {
+        if (!("category" in prior) || prior.category !== GLAZING_CATEGORY) return null;
+        if ("category" in next && next.category === GLAZING_CATEGORY) return null;
+        const uses = glazingUses(elements, key);
+        return uses.length ? { uses, reason: `must keep the "${GLAZING_CATEGORY}" category while used as glass by` } : null;
+      },
+    },
   },
   {
     type: PROJECT_LAYER_SET_ENTRY_TYPE,

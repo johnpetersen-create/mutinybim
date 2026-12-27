@@ -1,5 +1,6 @@
 import {
   BLOCKS_CALC_FEATURE,
+  VIEW_RANGE_AND_BROWSER_FEATURE,
   buildSheetSceneFor,
   elementsOfKind,
   evaluateDiagram,
@@ -120,7 +121,11 @@ describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bi
     });
     const basePlaceSlice = sliceModel(model, placeDef.manifest.reads);
     const placeRes = await dryRunScript(placeDef, {
-      slice: { ...basePlaceSlice, features: [...(basePlaceSlice.features ?? []), BLOCKS_CALC_FEATURE] },
+      // Editing a label validates the entire riser view, including its saved browser group.
+      slice: {
+        ...basePlaceSlice,
+        features: [...(basePlaceSlice.features ?? []), BLOCKS_CALC_FEATURE, VIEW_RANGE_AND_BROWSER_FEATURE],
+      },
       values: {},
       scriptHash: "unify-place-charts",
     });

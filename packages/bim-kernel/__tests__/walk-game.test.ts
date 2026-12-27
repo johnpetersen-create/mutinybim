@@ -153,7 +153,7 @@ describe("a person playing", () => {
       { bindings: { parts: { plate: "plate", cup: "cup" }, places: places(0, 1000, 1200, 9000) }, items: [{ part: "plate", name: "Plate", at: "x1000" }, { part: "cup", name: "Cup", at: "x1200" }] }), { people: ["me"] });
     expect(play.pickUp("me")).toBe(false);
     play.step(0.1, feet("me", 0));
-    expect(play.reachable("me")).toEqual({ partId: "plate", name: "Plate" });
+    expect(play.reachable("me")).toEqual({ partId: "plate", name: "Plate", at: at(1000) });
     expect(play.pickUp("me")).toBe(true);
     expect(play.pickUp("me")).toBe(false);
     expect(play.itemAt("plate")).toBeNull();

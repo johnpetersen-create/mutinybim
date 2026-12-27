@@ -36,17 +36,18 @@ function playing(missing: readonly string[] = [], said: WalkGameView['said'] = [
     show()
   })
   const dispose = jest.fn()
+  const gentle = jest.fn()
   const change = jest.fn((_game: WalkGame): readonly string[] => ['part "ghost"'])
   const end = jest.fn(() => { if (!together.others) report(null) })
   const played: { tell: ((id: string) => void) | null } = { tell: null }
-  const startWalkGame = jest.fn((_game: WalkGame, to: typeof report, _id?: string) => { report = to; return { missing, begin, end, change, dispose } })
+  const startWalkGame = jest.fn((_game: WalkGame, to: typeof report, _id?: string) => { report = to; return { missing, begin, gentle, end, change, dispose } })
   const viewer = { startWalkGame, onWalkRound: (tell: (id: string) => void) => { played.tell = tell; return () => { played.tell = null } } }
   const step = (seconds: number, x: number) => act(() => { play?.step(seconds, new Map([['chef', at(x)]])); show() })
-  return { viewer: viewer as unknown as ModelViewer3D, begin, end, change, dispose, step, startWalkGame, played }
+  return { viewer: viewer as unknown as ModelViewer3D, begin, gentle, end, change, dispose, step, startWalkGame, played }
 }
 
-const hud = (viewer: ModelViewer3D, theme = mutinyDefaultTheme) => render(
-  <MutinyThemeProvider theme={theme}><WalkGameHud viewer={viewer} game={game} units="metric" /></MutinyThemeProvider>,
+const hud = (viewer: ModelViewer3D, theme = mutinyDefaultTheme, played = game) => render(
+  <MutinyThemeProvider theme={theme}><WalkGameHud viewer={viewer} game={played} units="metric" /></MutinyThemeProvider>,
 )
 
 it.each([['light', mutinyDefaultTheme], ['dark', mutinyDarkTheme]])('plays a role from the picker to the summary and again (%s)', (_name, theme) => {
@@ -130,6 +131,56 @@ it('says who else is in the round, and lets someone sit out and come back in', (
   expect(screen.getByTestId('walk-game-playing')).toBeTruthy()
 })
 
+it('ends a race with who came first and what each person did', () => {
+  // Two drivers, a lap for each time through the gate.
+  const race: WalkGame = {
+    version: 1, title: 'Race', scoreEach: true, timeLimitSeconds: 5, bindings: { places: { start: start(0), gate: { ...start(5000), radiusMm: 500 } } },
+    counters: [{ id: 'laps', label: 'Laps', each: true }, { id: 'quiet', each: true }], roles: [{ id: 'driver', name: 'Driver', start: 'start', many: 2 }],
+    rules: [
+      { id: 'lap', when: [{ kind: 'enter', place: 'gate' }], do: [{ kind: 'count', counter: 'laps', by: 1 }, { kind: 'count', counter: 'score', by: 100 }] },
+      { id: 'won', when: [{ kind: 'counter', counter: 'laps', atLeast: 2 }], do: [{ kind: 'end', won: true }] },
+    ],
+  }
+  const startRace = () => new WalkGamePlay(race, bindWalkGame(race, {}), { people: ['driver', 'driver'] })
+  let play = startRace()
+  const go = (first: number, second: number) => play.step(1, new Map([['driver~1', at(first)], ['driver~2', at(second)]]))
+  const shown = (seat: string | null) => {
+    const viewer = { startWalkGame: (_game: WalkGame, to: (view: WalkGameView | null) => void) => ({ missing: [], begin: () => to({ status: play.status(), role: seat && 'driver', seat, lastPenalty: null, others: 1, waits: false, said: [] }), gentle: jest.fn(), end: jest.fn(), change: jest.fn(), dispose: jest.fn() }) } as unknown as ModelViewer3D
+    const { unmount } = render(<MutinyThemeProvider theme={mutinyDefaultTheme}><WalkGameHud viewer={viewer} game={race} units="metric" /></MutinyThemeProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Watch' }))
+    const card = screen.getByTestId('walk-game-summary')
+    const read = [card.textContent, within(card).getAllByRole('row').map((row) => [...row.children].map((c) => c.textContent))] as const
+    unmount()
+    return read
+  }
+  go(0, 0)
+  go(0, 5000)
+  go(5000, 0)
+  go(5000, 5000)
+  const [mine, rows] = shown('driver~1')
+  expect(mine).toContain('Driver 2 came first. You got 100 points in 0:04')
+  expect(rows).toEqual([['Player', 'Laps', 'Points'], ['Driver 2', '2', '200'], ['You', '1', '100']])
+  const [theirs, theirRows] = shown('driver~2')
+  expect(theirs).toContain('You came first. You got 200 points in 0:04')
+  expect(theirRows.slice(1)).toEqual([['You', '2', '200'], ['Driver 1', '1', '100']])
+  // Whoever only watched gets the total.
+  expect(shown(null)[0]).toContain('Driver 2 came first. Together they got 300 points in 0:04')
+
+  // A lead when time expires is not a finish. Keep the standings without declaring a winner.
+  play = startRace()
+  go(0, 0)
+  go(0, 5000)
+  go(0, 0)
+  go(0, 0)
+  go(0, 0)
+  expect(play.status().phase).toBe('time_up')
+  const [timeout, standings] = shown('driver~2')
+  expect(timeout).not.toContain('came first')
+  expect(timeout).toContain('100 points in 0:05')
+  expect(standings.slice(1)).toEqual([['You', '1', '100'], ['Driver 1', '0', '0']])
+  expect(shown(null)[0]).not.toContain('came first')
+})
+
 it('says so when every role is taken', () => {
   const full = playing([], [], { others: 4, waits: true })
   hud(full.viewer)
@@ -170,4 +221,64 @@ it('prints times and distances short', () => {
   expect([0, 7.9, 60, 750].map(clockText)).toEqual(['0:00', '0:07', '1:00', '12:30'])
   expect(walkedText(214_400, 'metric')).toBe('214 m')
   expect(walkedText(30_480, 'imperial')).toBe('100 ft')
+})
+
+/** One that changes the light, which can startle. */
+const spooky: WalkGame = { ...game, rules: [{ id: 'dark', when: [{ kind: 'begin' }], do: [{ kind: 'look', atmosphere: { darkness: 0.9 } }] }] }
+
+it.each([['light', mutinyDefaultTheme], ['dark', mutinyDarkTheme]])('offers a gentle game where one can startle (%s)', (_name, theme) => {
+  const { viewer, gentle } = playing()
+  hud(viewer, theme, spooky)
+  expect(gentle).toHaveBeenLastCalledWith(false)
+  fireEvent.click(screen.getByRole('switch', { name: 'Gentle: soft sounds, no sudden surprises' }))
+  expect(gentle).toHaveBeenLastCalledWith(true)
+  // Someone who comes into a round already on gets a role without this card, so they can still choose while they play.
+  fireEvent.click(screen.getByRole('button', { name: 'Play Chef' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Gentle: soft sounds, no sudden surprises' }))
+  expect(gentle).toHaveBeenLastCalledWith(false)
+})
+
+it('is gentle from the start for whoever asks for less motion, and never asks where nothing startles', () => {
+  const before = window.matchMedia
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+  try {
+    const { viewer, gentle } = playing()
+    const { unmount } = hud(viewer, mutinyDefaultTheme, spooky)
+    expect(gentle).toHaveBeenLastCalledWith(true)
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
+    unmount()
+    hud(playing().viewer)
+    expect(screen.queryByRole('switch')).toBeNull()
+  } finally {
+    window.matchMedia = before
+  }
+})
+
+it('shrinks to the clock and what to do now while nothing happens, and grows back', () => {
+  jest.useFakeTimers()
+  try {
+    const { viewer, step } = playing()
+    hud(viewer)
+    fireEvent.click(screen.getByRole('button', { name: 'Play Chef' }))
+    const card = screen.getByTestId('walk-game-playing')
+    const whole = () => card.textContent?.includes('You are the Chef')
+    const wait = (ms: number) => act(() => { jest.advanceTimersByTime(ms) })
+    expect(whole()).toBe(true)
+    wait(6100)
+    expect([whole(), card.textContent]).toEqual([false, expect.stringContaining('Heat the pan')])
+    // Something new shows it all.
+    step(5, 5000)
+    expect(whole()).toBe(true)
+    wait(6100)
+    expect(whole()).toBe(false)
+    // So does pointing at it or tabbing to it, for as long as they stay.
+    fireEvent.pointerEnter(card)
+    wait(20_000)
+    expect(whole()).toBe(true)
+    fireEvent.pointerLeave(card)
+    wait(6100)
+    expect(whole()).toBe(false)
+    fireEvent.focus(screen.getByRole('button', { name: 'Stop game' }))
+    expect(whole()).toBe(true)
+  } finally { jest.useRealTimers() }
 })

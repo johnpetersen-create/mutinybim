@@ -123,7 +123,7 @@ export default [
     files: ["packages/bim-kernel/src/**/*.ts", "packages/bim-kernel/src/**/*.tsx"],
     plugins: { "@typescript-eslint": tseslint },
     rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-agent", "@permitzip/bim-agent/*", "@permitzip/bim-ai", "@permitzip/bim-ai/*", "@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party", "@permitzip/bim-site-context", "@permitzip/bim-meetings", "@permitzip/bim-meetings/*"], message: "The kernel imports no package built on it." }] }],
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-agent", "@permitzip/bim-agent/*", "@permitzip/bim-ai", "@permitzip/bim-ai/*", "@permitzip/bim-bench", "@permitzip/bim-bench/*", "@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party", "@permitzip/bim-site-context", "@permitzip/bim-meetings", "@permitzip/bim-meetings/*"], message: "The kernel imports no package built on it." }] }],
     },
   },
   {
@@ -152,10 +152,8 @@ export default [
   },
   {
     // Packages and the model server reach the kernel through its public entries only.
-    // Today's debts (baseline): bim-lint/src/rules/packs/questions.ts, bim-sheets/src/blocks.ts.
-    // Each has a subpath to switch to (/questions, /blocks). The drainage debts left with the plumbing add-on (round 6).
     files: ["packages/bim-*/src/**/*.{ts,tsx}", "services/bim-authority/src/**/*.ts"],
-    ignores: ["packages/bim-kernel/**", "packages/bim-lint/src/rules/packs/questions.ts", "packages/bim-sheets/src/blocks.ts"],
+    ignores: ["packages/bim-kernel/**"],
     plugins: { "@typescript-eslint": tseslint },
     rules: {
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["**/bim-kernel/src/**"], message: "Import @permitzip/bim-kernel or a subpath in its package.json exports, never its src." }] }],
@@ -163,9 +161,9 @@ export default [
   },
   {
     // Shared MutinyBIM packages import no add-on (round 6; CI half: packages/bim-lint/__tests__/c6x-no-addon-cycle.test.ts).
-    // After the public-entry block above, which it replaces on these files, so it repeats that block's pattern and debts.
+    // After the public-entry block above, which it replaces on these files, so it repeats that block's pattern.
     files: ["packages/bim-{lint,calc,library,sheets,pack,sync,units,formula,geometry}/src/**/*.{ts,tsx}"],
-    ignores: ["**/__tests__/**", "packages/bim-lint/src/rules/packs/questions.ts", "packages/bim-sheets/src/blocks.ts"],
+    ignores: ["**/__tests__/**"],
     plugins: { "@typescript-eslint": tseslint },
     rules: {
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["**/bim-kernel/src/**"], message: "Import @permitzip/bim-kernel or a subpath in its package.json exports, never its src." }, { group: ["@permitzip/bim-pack-electrical", "@permitzip/bim-pack-electrical/*", "@permitzip/bim-pack-plumbing", "@permitzip/bim-pack-plumbing/*", "@permitzip/bim-pack-mechanical", "@permitzip/bim-pack-mechanical/*", "@permitzip/bim-pack-structural", "@permitzip/bim-pack-structural/*", "@permitzip/bim-pack-civil", "@permitzip/bim-pack-civil/*", "@permitzip/bim-pack-architecture", "@permitzip/bim-pack-architecture/*", "@permitzip/bim-first-party", "**/bim-pack-electrical/**", "**/bim-pack-plumbing/**", "**/bim-pack-mechanical/**", "**/bim-pack-structural/**", "**/bim-pack-civil/**", "**/bim-pack-architecture/**", "**/bim-first-party/**"], message: "Shared MutinyBIM packages import no add-on; add-ons contribute rows instead." }] }],

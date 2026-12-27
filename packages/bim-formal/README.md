@@ -1,0 +1,56 @@
+# Formal verification pilots
+
+These are opt-in developer checks. They do not change the editor, add MCP tools, gate a release, grade an agent, or certify a building. Use Station 9 for checks against a known building and MutinyBench for agent evaluations.
+
+This is the bim-formal workspace package. It runs from a MutinyBIM checkout: some checks read the kernel, the editor, the IFC package and the model server's import code from the repository. The old `tools/formal-verification` paths still work through shims. The EnergyPlus and MutinyBench benchmarks stay in [tools/formal-verification/benchmarks](../../tools/formal-verification/benchmarks/README.md).
+
+## Relational checks (#4 and #9)
+
+Get the standalone [Alloy 6.2.0 release jar](https://github.com/AlloyTools/org.alloytools.alloy/releases/tag/v6.2.0) and Java 17 or newer. The checkout does not install or include either. The runner checks the release jar's SHA-256 and uses its SAT4J solver. No network is needed for a run.
+
+```text
+node packages/bim-formal/run-alloy.mjs --jar path/to/org.alloytools.alloy.dist.jar --out path/to/new-evidence-directory
+node packages/bim-formal/report.mjs --json path/to/new-evidence-directory/evidence.json
+node --test packages/bim-formal/report.test.mjs
+```
+
+The output directory must not already exist. Each model gets a copy of the exact spec that ran, the raw solver receipts, and any satisfying examples. Checks expecting no counterexample are separate from witnesses of reachable behaviors and tests that deliberately weaken a rule. The tool exits nonzero for an unexpected result or a runner error.
+
+- **Opening hosts.** In a pair of finite snapshots, three edit contracts require remaining editable openings to have one active host wall. Cascade deletion removes the dependants, a split may rehost them on either replacement, and an editable import must resolve the host. A linked or refused opening does not count as editable. A separate witness exercises each transition and each deliberately broken version. The model says nothing about where the opening should sit geometrically. Compare `packages/bim-kernel/src/hosting` and `packages/bim-kernel/src/import/rules.ts` for the live code.
+- **Sharing.** The model checks listing of model and note data at the editor, history, and assistant projection boundary. Model rights require an owner, direct grant, or team grant scoped to the exact model. A branch relation or linked reference does not itself grant anything. Two hypothetical private-note policies are explicit model inputs, one based on named recipients and one based on the model's organization. A named recipient or organization member still needs model access. The model does **not** make either policy the product default. It checks a single atomic change of grants, not session caches or eventual revocation in deployed code. The separate hosted sharing test in #440 can help validate the model-grant assumption, but does not check note visibility.
+
+## Claim registry and positive controls (#96 and #100)
+
+The eleven pilot claims are registered in [claims.json](claims.json), with stable IDs, responsible product areas, intended code boundaries, and expected methods. Each listed assertion has a positive witness requirement. The registry rejects duplicate IDs, missing scope and boundaries, and an assertion with no witness definition. A named owner is the responsible area for review, not an assignment.
+
+The reporter checks the witness artifact bytes after checking their declared hashes. A bounded Alloy assertion needs a satisfying run from the same model, packet, and scope. A TLC witness needs the corresponding reached predicate and matching model and configuration, apart from the checked invariants. Test and fixture assertions need their named positive outcomes, such as a parsed replay, an executed TAP subtest, or a passing IDS case with at least one applicable occurrence. Passing mutation controls are not witnesses. The sharing model includes explicit nonempty witnesses for isolation of branch and linked references, and for identical visible results on two surfaces.
+
+A missing, skipped, empty, or mismatched witness leaves the registered assertion **not checked**. The report lists the missing controls. The original sharing packet predates two witnesses and must be replaced with a fresh Alloy packet to pass the stricter report. A positive control makes the claim non-vacuous in the checked scope. It does not authenticate the producer or broaden that scope.
+## Evidence report (#11)
+
+Supply any number of `mutinybim-verification/v1` JSON packets from actual runs. Each packet names the source Git revision and contains one or more check rows. It may be from a different branch than another packet. The reporter records the full revision, packet digest, declared scope and assumptions, and the name and version of the verifier. It also checks the SHA-256 of every attached artifact against the bytes in the packet directory. Use fail or not checked if a verifier did not establish the claim. An artifact hash is not a signature and the reporter does not interpret arbitrary tool output as a proof.
+
+```json
+{
+  "format": "mutinybim-verification/v1",
+  "sourceRevision": "0123456789abcdef0123456789abcdef01234567",
+  "checks": [{
+    "item": 4,
+    "id": "DeleteKeepsHosts",
+    "method": "model-checked",
+    "role": "assertion",
+    "outcome": "pass",
+    "scope": "Two snapshots, at most five walls and five openings per top-level scope.",
+    "assumptions": ["One edit and no geometry in this model."],
+    "tool": { "name": "Alloy / SAT4J", "version": "6.2.0" },
+    "artifacts": [{
+      "path": "relationships/DeleteKeepsHosts/receipt.json",
+      "sha256": "<the 64 lowercase hex characters of the digest>"
+    }]
+  }]
+}
+```
+
+This example is illustrative, not evidence. Artifact paths are relative to the packet, with no parent traversal. Check IDs must be unique within an item across packets. A report that omits a registered assertion, provides a different kind of evidence, or omits a matching positive witness leaves that item **not checked**. A failed check is never hidden by a pass. Proof, bounded model checking, tests of the implementation, and validation of one fixture stay separate. `--require-all` checks that all registered assertions for the eleven items have appropriately labeled evidence and their listed positive witnesses. It does not check that every possible claim for any item has been verified.
+
+The reporter returns 1 for a reported failure, 2 for missing evidence when `--require-all` is used, and 3 for unusable input. It never gives a percentage or a formal-verification seal.

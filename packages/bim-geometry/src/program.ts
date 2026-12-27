@@ -122,6 +122,15 @@ export interface ConvexPieceOptions {
   /** Target cell edge; the grid never has more than `maxCellsPerAxis` cells along an axis. */
   readonly cellMm?: number;
   readonly maxCellsPerAxis?: number;
+  /**
+   * About the most corners a piece keeps. The clash test compares every edge
+   * of two pieces, so two smooth shapes with a thousand edges each take
+   * seconds. A piece with more keeps its farthest corners along this many
+   * directions after scaling each axis to the same span. The piece stays
+   * inside the original hull with the same axis bounds. Shallow clashes can
+   * still be missed, especially on tilted thin shapes. Omit for full coverage.
+   */
+  readonly mostCorners?: number;
 }
 
 export interface SolidProgram {

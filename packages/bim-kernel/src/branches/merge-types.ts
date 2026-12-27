@@ -184,6 +184,9 @@ export interface MergeProposal {
 /** An element at one revision: the record, `null` when it doesn't exist there. */
 export type ElementAt = (id: ElementId) => BimElement | null;
 
+/** When a legacy landing cannot be reconstructed, divergent heads need a choice even if one looks unchanged. */
+export type MergeBase = ElementAt & { readonly uncertainLandings?: ReadonlySet<ElementId> };
+
 /**
  * How a merge's conflict words name its two sides. Absent: a merge into Main,
  * whose words say "Main" and "this branch" and end in "propose again". A

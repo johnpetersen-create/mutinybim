@@ -1,4 +1,4 @@
-import { elementsOfKind, spaceAreaM2, type ModelState, type Space } from "@permitzip/bim-kernel";
+import { elementsOfKind, isReadonlyArray, spaceAreaM2, type ModelState, type Space } from "@permitzip/bim-kernel";
 import { defineCalc, harmonPeakingFactor, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { MANNING_EQUATION, type CivilCitation } from "./citations";
@@ -573,7 +573,7 @@ export function computeUtilityDemand(
         const rooms = elementsOfKind(model.elements, "room");
         for (const rm of rooms) {
           let areaM2 = typeof rm.areaSqM === "number" && Number.isFinite(rm.areaSqM) && rm.areaSqM > 0 ? rm.areaSqM : 0;
-          if (areaM2 <= 0 && Array.isArray(rm.outline) && rm.outline.length >= 3) {
+          if (areaM2 <= 0 && isReadonlyArray(rm.outline) && rm.outline.length >= 3) {
             let areaMm2 = 0;
             for (let i = 0; i < rm.outline.length; i++) {
               const a = rm.outline[i]!;

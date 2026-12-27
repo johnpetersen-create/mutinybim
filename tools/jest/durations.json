@@ -228,6 +228,6 @@
   "scripts/perf/mutinybim/__tests__/q12-reopen-first-edit.test.ts": 6,
   "tools/jest/__tests__/parts.test.js": 83,
   "tools/jest/__tests__/shared-showcase.test.js": 106,
-  "tools/mutinybench/__tests__/native-architecture-parity.test.ts": 11,
-  "tools/mutinybench/__tests__/native-drafting-parity.test.ts": 7
+  "packages/bim-bench/__tests__/native-architecture-parity.test.ts": 11,
+  "packages/bim-bench/__tests__/native-drafting-parity.test.ts": 7
 }

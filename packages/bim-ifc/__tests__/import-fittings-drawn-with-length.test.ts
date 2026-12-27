@@ -38,10 +38,10 @@ function boxDuct(t: IfcText, name: string, centre: readonly [number, number], z:
 }
 
 /** A fitting whose body is the box from `min` to `max`, no kind said, with `ports` connection points that have no place. */
-function fitting(t: IfcText, name: string, min: P3, max: P3, ports: number): { readonly id: number; readonly ports: number[] } {
+function fitting(t: IfcText, name: string, min: P3, max: P3, ports: number, system: Record<string, string> = SUPPLY): { readonly id: number; readonly ports: number[] } {
   const box = t.extrude(t.rect(max[0] - min[0], max[1] - min[1], [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2]), max[2] - min[2], t.axis3([0, 0, min[2]]));
   const id = t.product("Level 1", "IFCDUCTFITTING", name, [0, 0, 0], t.body([box]), "$");
-  t.pset("Mechanical", [id], SUPPLY);
+  t.pset("Mechanical", [id], system);
   return { id, ports: Array.from({ length: ports }, (_, i) => port(t, id, `Port ${i + 1}`, null)) };
 }
 
@@ -165,6 +165,24 @@ describe("a proposed join commits only with its fitting", () => {
     expect(ductA?.geometry.extrusions[0]?.along.x).toBeCloseTo(extended ? 1000 : 900, 6);
     expect(ductA?.runLength).toBe(extended ? 1000 : 900);
     expect(ductA?.properties.Tracking?.Reference).toBe("Sample duct A");
+  });
+
+  it.each<Record<string, string>>([
+    { ...SUPPLY, "System Name": "Mechanical Supply Air 2" },
+    { "System Name": "Mechanical Supply Air 2" },
+    { ...SUPPLY, "System Classification": "Return Air" },
+  ])("does not change either end for an elbow assigned elsewhere: %j", (system) => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);
+    const b = duct(t, "B", [1000, 100, 3000], [1000, 1000, 3000], 100);
+    const elbow = fitting(t, "Elbow", [900, -100, 2900], [1100, 100, 3100], 2, system);
+    join(t, a.ports[1]!, elbow.ports[0]!);
+    join(t, elbow.ports[1]!, b.ports[0]!);
+    const p = plan(t);
+    expect(fittings(p)).toHaveLength(0);
+    expect(linkedReasons(p)).toEqual([expect.stringContaining("system")]);
+    expect(segments(p).map((r) => [r.start.y, r.end.x])).toEqual([[0, 900], [100, 1000]]);
+    expect(p.report.notes.join(" ")).not.toContain("drawn on to that point");
   });
 
   it.each(["size", "system"])("keeps both ends when the elbow rule refuses its %s", (reason) => {

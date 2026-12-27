@@ -22,7 +22,7 @@ import type { NotePublicationModels } from "./note-publication";
  * A replicated host must route hubFor to its shared model owner; independent
  * per-process authorities would allow conflicting writes to the same model.
  */
-export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave"> & Partial<Pick<SyncHub, "meetingPeople" | "openToGuests" | "leftOutForGuests" | "closeToGuests" | "guestsKept" | "membersHere" | "putOut" | "inMeeting">>;
+export type WebModelHub = Pick<SyncHub, "join" | "handle" | "leave"> & Partial<Pick<SyncHub, "meetingPeople" | "openToGuests" | "leftOutForGuests" | "closeToGuests" | "guestsKept" | "membersHere" | "putOut" | "inMeeting" | "namedForGuests">>;
 
 export interface WebModels extends Pick<ModelStore,
   "head" | "headFor" | "copyAdmission" | "copySharing" | "changeCopyShare" |
@@ -31,6 +31,8 @@ export interface WebModels extends Pick<ModelStore,
   /** A custom model authority may omit hosted branch review. */
   mergesFor?: ModelStore["mergesFor"];
   hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
+  /** The hub people may be on now, without opening one. Absent, or null: a meeting there isn't told how an approval ended. */
+  openHub?(modelId: string): Promise<Pick<SyncHub, "approvalAnswered"> | null>;
   /**
    * #1401: the changes on Main or one branch since `revision` (ids only are
    * read), so a waiting approval can tell later work that touches none of

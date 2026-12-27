@@ -127,7 +127,7 @@ test("the owner's link lets people without an account into the session they are 
     expect((await send(at + action, {}, owner.cookie, "https://elsewhere.example")).status).toBe(403);
   }
   const link = await copyLink(modelId, owner.cookie);
-  expect(link).toMatchObject({ key: expect.stringMatching(/^[\w-]{43}$/), leftOut: { kinds: {}, fileParts: 0, pictures: 0, sounds: 0 }, linkedModels: 0 });
+  expect(link).toMatchObject({ key: expect.stringMatching(/^[\w-]{43}$/), leftOut: { kinds: {}, fileParts: 0, pictures: 0, sounds: 0, lamps: 0 }, linkedModels: 0 });
   // The same link again, not another one.
   expect((await copyLink(modelId, owner.cookie)).key).toBe(link.key);
   expect(await (await send(at + "status", {}, owner.cookie)).text()).not.toContain(link.key);
@@ -288,7 +288,7 @@ test("a link ends when its owner no longer has the model, holds so many people, 
     const out: string[] = [];
     const hub = {
       join: jest.fn(), handle: jest.fn(async () => {}), leave: jest.fn(async () => {}), putOut: jest.fn((id: string, why: string) => { out.push(`${id} ${why}`); }),
-      inMeeting: () => true, closeToGuests: jest.fn(), openToGuests: jest.fn(async () => {}), leftOutForGuests: async () => ({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0 }), guestsKept: jest.fn(), membersHere: () => here,
+      inMeeting: () => true, closeToGuests: jest.fn(), openToGuests: jest.fn(async () => {}), leftOutForGuests: async () => ({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0, lamps: 0 }), guestsKept: jest.fn(), membersHere: () => here,
     };
     let here = true;
     let served: unknown = hub;
@@ -299,7 +299,7 @@ test("a link ends when its owner no longer has the model, holds so many people, 
     expect(second).toEqual(first);
     expect(hub.openToGuests).toHaveBeenCalledTimes(1);
     if (!("active" in first) || !first.active?.key) throw new Error("no link");
-    expect(first.active.leftOut).toEqual({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0 });
+    expect(first.active.leftOut).toEqual({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0, lamps: 0 });
     const key = first.active.key;
     const sessions: string[] = [];
     for (let i = 0; i < MAX_GUESTS; i += 1) {

@@ -1,4 +1,5 @@
 import type { BimElement } from "../types";
+import { storedField } from "../stored-record";
 
 /**
  * How the graph names things in its sentences: a space as "Office 101" (its
@@ -13,7 +14,7 @@ function words(kind: string): string {
 
 function field(el: BimElement, name: string): string | null {
   if (!(name in el)) return null;
-  const v: unknown = (el as unknown as Readonly<Record<string, unknown>>)[name];
+  const v = storedField(el, name);
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
 }
 

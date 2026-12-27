@@ -95,6 +95,7 @@ nvm install              # if you use nvm: installs and selects the Node version
 npm ci
 npm ci --prefix services/bim-authority  # the model server's own packages, for its type check and tests
 npm run demo             # default Arch + MEP showcase editor at http://localhost:3095
+npm run demo:blank       # an empty model with one level, ready for your own IFC file
 npm run demo:arch        # architecture-only 2-story pavilion showcase
 npm run demo:electrical  # commercial electrical power, lighting, controls & one-line showcase
 npm run demo:enlarged    # enlarged plans, sections & elevations callout showcase

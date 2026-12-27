@@ -8,6 +8,7 @@ import {
   type AnalyticalSpaceLoadResult,
 } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
+import { evaluateMultiZoneVentilation } from "@permitzip/bim-pack-mechanical";
 
 /**
  * M-301: the design-day loads and airflows of the seven rooms RTU-1 serves,
@@ -39,6 +40,7 @@ export function showcaseDesignDayLoads(model: ModelState): readonly Command[] {
   if (!room || roomElement?.kind !== "space") throw new Error("Showcase M-301: the worked room is missing.");
   const cooling = totals.coolingTotalW ?? 0;
   const days = (site.designConditions ?? []).map((c) => c.label.toUpperCase()).join("; ");
+  const twoZone = twoZoneSplitsExample();
   return [
     ...plan.commands,
     {
@@ -53,6 +55,7 @@ export function showcaseDesignDayLoads(model: ModelState): readonly Command[] {
         { runs: [{ text: `2. LOADS: ROOM PEAKS ADD TO ${btuh(cooling)} BTU/H COOLING (${(convert(cooling, "W", "Btu/h") / 12000).toFixed(2)} TONS) AND ${btuh(totals.heatingTotalW)} BTU/H HEATING, OUTDOOR AIR INCLUDED. RTU-1 IS A 6-TON, 2,000 CFM CANDIDATE. VERIFY THE OUTDOOR AIR PATH AND COIL PERFORMANCE BEFORE SIZING. ${workedAirflow(room, `${roomElement.number} ${roomElement.name}`)}` }] },
         { runs: [{ text: "3. ENVELOPE & ENERGYPLUS BASIS: SPACE 104 (DESIGN STUDIO) IS NON-CONVEX (L-SHAPED, 270° REFLEX CORNER); ENERGYPLUS 26.1 SOLAR DISTRIBUTION AUTOMATICALLY USES FULLEXTERIOR. SEE SHEET M-303 FOR THE ENVELOPE SCHEDULE & PER-SPACE LOAD ASSUMPTIONS." }] },
         { runs: [{ text: "4. SAVED LOADS: SAVING THIS ESTIMATE AGAIN UPDATES THE ROOMS IT SAVED BEFORE. A ROOM WITH AN ENERGYPLUS OR TYPED LOAD KEEPS IT UNLESS THE PERSON SAVING CHOOSES TO REPLACE IT." }] },
+        { runs: [{ text: `5. TWO-ZONE EXAMPLE AT 470 CFM, D = 0.8. WITH PEOPLE AND AREA SPLITS: ${twoZone.withSplits.votCfm} CFM REQUIRED (${twoZone.withSplits.unitComparison.toUpperCase()}). WITHOUT SPLITS: ${twoZone.withoutSplits.unitComparison.replace("_", " ").toUpperCase()}.` }] },
       ],
     },
   ];
@@ -72,4 +75,21 @@ function workedAirflow(room: AnalyticalSpaceLoadResult, label: string): string {
   // airflow peak can occur at a different time.
   const outdoorW = room.components.ventilationSensibleW + room.components.ventilationLatentW;
   return `${label.toUpperCase()} COOLING AIRFLOW: ROOM SENSIBLE ${btuh(b.roomCoolingSensibleW)} BTU/H ÷ (${factor.toFixed(2)} × ${deltaF}°F) = ${cfm(b.coolingM3PerS)} CFM WITH ${roomF - deltaF}°F SUPPLY AIR, OR ${cfm(warmer)} CFM WITH ${WARMER_SUPPLY_F}°F. COMBINED PEAK: ${((room.coolingTotalW - outdoorW) / 1000).toFixed(2)} KW ROOM + ${(outdoorW / 1000).toFixed(2)} KW OUTDOOR AIR (${cfm(b.ventilationM3PerS)} CFM).`;
+}
+
+/**
+ * A standalone two-zone check, separate from RTU-1. With omitted people and
+ * area splits at reduced occupant diversity the verdict can change, so it is
+ * withheld as insufficient data (the zone-airflow-splits example).
+ */
+function twoZoneSplitsExample() {
+  const zones = [
+    { zoneId: "west", name: "West", vozCfm: 200, primaryAirflowVpzCfm: 500 },
+    { zoneId: "east", name: "East", vozCfm: 300, primaryAirflowVpzCfm: 1000 },
+  ];
+  const air = { zones, occupantDiversityD: 0.8, systemPrimaryAirflowVpsCfm: 1400, unitOutdoorAirCfm: 470 };
+  return {
+    withoutSplits: evaluateMultiZoneVentilation(air),
+    withSplits: evaluateMultiZoneVentilation({ ...air, zones: zones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 })) }),
+  };
 }

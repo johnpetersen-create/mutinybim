@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+import { z } from "zod";
+import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
+import { cfsHeaderSchema, checkCfsHeader } from "./cfs-built-up";
+import { sectionFor, selectedProduct, type CfsProduct } from "./cfs-catalog";
+import { CheckList, type CfsCheck } from "./cfs-check";
+import { cfsMemberSchema, checkCfsMember } from "./cfs-member";
+import { designationKey } from "./cfs-section";
+import { cfsShearWallSchema, checkCfsShearWall } from "./cfs-shear-wall";
+import { cfsStrapWallSchema, checkCfsStrapWall } from "./cfs-strap-wall";
+import { bendTrack, cfsUpliftSchema, checkCfsTrack, checkCfsUplift, envelope, flangesNetAreaIn2, trackRuns, IN_LINE_IN } from "./cfs-track";
+import type { CfsSeparateItem } from "./cfs-wall-design";
+import type { CfsWallMember } from "./cfs-wall-members";
+import type { CfsWallDesign, CfsWallSettings } from "./cfs-wall-settings";
+
+/**
+ * What a steel wall is beyond its members: the load that lands on its top
+ * track, its tracks across openings, its headers as assembled, the path uplift
+ * takes, its anchors, and the panels that brace the building.
+ *
+ * The engineer states the loads, the connection strengths and the tables'
+ * figures. Heights, openings, stud places, spacing, sections and their selected
+ * products are read from the wall, so moving an opening or changing a stud
+ * works all of it out again. An item closes only when its checks are made.
+ */
+
+const IN = 25.4;
+const FT = 304.8;
+const plus = z.number().finite().positive();
+const words = z.string().trim().min(3).max(200);
+const mm = z.number().finite().nonnegative().max(200_000);
+const held = z.union([plus, z.literal("held")]);
+const strength = z.strictObject({ availableLb: plus, source: words });
+const strap = cfsStrapWallSchema.shape;
+const sheet = cfsShearWallSchema.shape;
+
+/** The chord's gravity loads and bracing. Its section and steel are the set's unless given: a selected product stands for its designation. */
+const chord = z.strictObject({
+  designation: z.string().trim().min(6).max(20).optional(), count: z.union([z.literal(1), z.literal(2)]), gravityLb: strap.chord.shape.gravityLb, leastGravityLb: strap.chord.shape.leastGravityLb,
+  lyIn: plus, ltIn: plus, bracingSource: words, end: strap.chord.shape.end,
+});
+const place = { name: z.string().trim().min(1).max(20), /** Along the wall from its start, to the outsides of its end studs. */ fromMm: mm, toMm: mm, shearLb: plus, combination: words, loadSource: words, basis: z.enum(["seismic", "other"]), chord, holdDown: strap.holdDown, shearAnchorage: strap.shearAnchorage, overstrength: strap.overstrength, drift: strap.drift };
+/** The framed wall is one story, so a panel is as tall as the wall. */
+const panel = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("strap"), ...place, strap: strap.strap, strapEnd: strap.strapEnd, frame: strap.frame }),
+  z.strictObject({ kind: z.literal("sheathed"), type: z.enum(["I", "II"]).default("I"), ...place, sheathing: sheet.sheathing, collector: sheet.collector, anchorageUplift: sheet.anchorageUplift }),
+]);
+
+export const cfsWallSystemsSchema = z.strictObject({
+  /** Joists or trusses on the top track, evenly spaced: the first one's place from the wall's start. */
+  landing: z.strictObject({ spacingMm: z.number().finite().min(100).max(3000), firstMm: mm, loadLb: plus, source: words }).optional(),
+  /** Tracks over and under openings, under the wall's transverse load. */
+  openings: z.strictObject({ bracedIn: held, bracingSource: words, end: strength }).optional(),
+  /** Headers as assembled, in place of two halves each on its own. */
+  header: z.strictObject({ assembly: cfsHeaderSchema.shape.assembly, detail: words, topTrackFlanges: z.enum(["down_over_header", "up"]).optional(), fasteners: cfsHeaderSchema.shape.fasteners, ends: strength }).optional(),
+  /** Net uplift after the dead load the combination allows. */
+  uplift: z.strictObject({
+    combination: words, source: words, /** On each common stud. */ studLb: plus, /** Along openings. */ headerPlf: z.number().finite().nonnegative().default(0),
+    screws: cfsUpliftSchema.shape.screws, /** How far a stud can stand from an anchor. Half the anchor spacing unless each is placed. */ offAnchorIn: z.number().finite().nonnegative().optional(),
+    /** A hold-down on every stud, in place of the track carrying the pull to the anchors. netAreaIn2: what is left of the stud where it is fastened. */ holdDown: strength.extend({ netAreaIn2: plus.optional() }).optional(),
+    /** At each side of an opening: header to stud, and stud to foundation. */ opening: z.strictObject({ headerTieLb: plus, holdDownLb: plus, /** What is left of the king at its hold-down's fasteners, counted as S100 J6.2 does. */ kingNetAreaIn2: plus.optional(), source: words }).optional(),
+  }).optional(),
+  /** Bottom track: one anchor's strength across the wall and in tension with its washer, and what one stud can bear on. */
+  anchors: z.strictObject({ spacingMm: z.number().finite().min(50).max(3000), shearLb: plus, tensionLb: plus, bearingLb: plus, source: words }).optional(),
+  panels: z.array(panel).max(4).default([]),
+});
+export type CfsWallSystems = z.output<typeof cfsWallSystemsSchema>;
+
+export interface CfsPanel { readonly name: string; readonly kind: "strap" | "sheathed"; readonly type: "I" | "II"; readonly fromMm: number; readonly toMm: number; readonly status: "ok" | "over" | "not_checked"; readonly shearLb: number; readonly holdDownLb: number | null; readonly made: string; readonly faces: 1 | 2 }
+/** Flat straps across a bay, as they are drawn. Nothing about what they hold. */
+export const cfsDrawnStrapSchema = z.strictObject({ fromMm: mm, toMm: mm, widthIn: plus.max(24), thicknessIn: plus.max(0.25), faces: z.union([z.literal(1), z.literal(2)]) });
+export type CfsDrawnStrap = z.output<typeof cfsDrawnStrapSchema>;
+export const drawnStraps = (s: CfsWallSystems | null): readonly CfsDrawnStrap[] =>
+  (s?.panels ?? []).flatMap((p) => (p.kind === "strap" ? [{ fromMm: p.fromMm, toMm: p.toMm, widthIn: p.strap.widthIn, thicknessIn: p.strap.thicknessIn, faces: p.strap.faces }] : []));
+
+export interface CfsSystemRow { readonly target: string; readonly designation: string; readonly members: readonly string[]; readonly checks: readonly CfsCheck[]; readonly status: "ok" | "over" | "not_checked"; readonly why: string }
+export interface CfsSystemsRead {
+  readonly rows: readonly CfsSystemRow[];
+  /** Items whose checks were all made here, and where to read them. */
+  readonly worked: ReadonlyMap<CfsSeparateItem, string>;
+  /** Openings whose header is checked as assembled. */
+  readonly headers: ReadonlySet<string>;
+  readonly panels: readonly CfsPanel[];
+}
+
+export interface CfsSystemsInput {
+  readonly settings: CfsWallSettings;
+  readonly design: CfsWallDesign;
+  readonly members: readonly CfsWallMember[];
+  readonly openings: readonly FramingOpeningInput[];
+  readonly lengthMm: number;
+  readonly heightMm: number;
+  /** Each full-height stud with the wall it holds. */
+  readonly uprights: readonly { readonly m: CfsWallMember; readonly tributaryMm: number; readonly axialLb: number; readonly plf: number }[];
+  readonly unbracedMm: (m: CfsWallMember) => number;
+  readonly codeReason: string | null;
+}
+
+const steelOf = (products: readonly CfsProduct[], d: CfsWallDesign, designation: string, track = false) => {
+  const p = selectedProduct(products, designation);
+  return {
+    designation, fyKsi: p?.fyKsi ?? (track ? d.trackFyKsi ?? d.fyKsi : d.fyKsi), fuKsi: p?.fuKsi ?? (track ? d.trackFuKsi : d.fuKsi), ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}),
+    materialSource: p ? `${p.maker}${p.productId ? ` ${p.productId}` : ""}, ${p.source}`.slice(0, 200) : d.materialSource,
+  };
+};
+
+export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
+  const { settings: s, design: d, members, openings } = i;
+  const [sys, l] = [s.systems, s.layout];
+  const rows: CfsSystemRow[] = [];
+  const worked = new Map<CfsSeparateItem, string>();
+  const headers = new Set<string>();
+  const panels: CfsPanel[] = [];
+  if (!sys || !l) return { rows, worked, headers, panels };
+  const track = sectionFor(s.products, l.track);
+  const stud = sectionFor(s.products, l.stud);
+  if (!track.ok || !stud.ok) return { rows, worked, headers, panels };
+  const [trackSteel, studSteel] = [steelOf(s.products, d, l.track, true), steelOf(s.products, d, l.stud)];
+  const said = { method: d.method, combination: d.combination, loadSource: d.loadSource };
+  const keys = (...roles: CfsWallMember["role"][]) => members.filter((m) => roles.includes(m.role)).map((m) => m.key);
+  const nameOf = (o: FramingOpeningInput) => o.mark || o.id;
+
+  const row = (target: string, designation: string, on: readonly string[], r: { readonly checks: readonly CfsCheck[]; /** Checks someone else makes, by key. */ readonly elsewhere?: ReadonlySet<string> } | { readonly refused: string }): CfsSystemRow["status"] => {
+    const base = { target, designation, members: on };
+    if (i.codeReason ?? ("refused" in r)) { rows.push({ ...base, checks: [], status: "not_checked", why: i.codeReason ?? ("refused" in r ? r.refused : "") }); return "not_checked"; }
+    if ("refused" in r) return "not_checked";
+    const over = r.checks.filter((c) => c.status === "over");
+    const left = r.checks.find((c) => (c.status === "unsupported" || c.status === "not_checked") && !r.elsewhere?.has(c.key));
+    const worst = r.checks.reduce((big, c) => Math.max(big, c.ratio ?? 0), 0);
+    const status = over.length ? "over" : left || !r.checks.length ? "not_checked" : "ok";
+    rows.push({ ...base, checks: r.checks, status, why: over.length ? over.map((c) => `${c.label.toLowerCase()} at ${(c.ratio ?? 0).toFixed(2)}`).join(", ") : left ? `${left.label}: ${left.how}` : `worst ratio ${worst.toFixed(2)}` });
+    return status;
+  };
+  const close = (item: CfsSeparateItem, statuses: readonly CfsSystemRow["status"][], where: string) => { if (statuses.length && statuses.every((x) => x !== "not_checked")) worked.set(item, where); };
+
+  // Load that lands on the top track. What reaches it is a stud, a king or a cripple, wherever the wall put them.
+  if (sys.landing) {
+    const land = sys.landing;
+    const under = members.filter((m) => ["stud", "end_stud", "corner_stud", "tee_backing", "king_stud", "cripple"].includes(m.role) && (m.role !== "cripple" || m.key.includes("-cripple-t"))).map((m) => (m.u0 + m.u1) / 2).sort((a, b) => a - b);
+    // Two studs nailed face to face hold the track at one place as far as a span goes.
+    const supports = under.filter((u, k) => k === 0 || u - (under[k - 1] ?? 0) > 2).map((u) => u / IN);
+    const [first, last] = [supports[0] ?? 0, supports[supports.length - 1] ?? 0];
+    const marks: number[] = [];
+    for (let u = land.firstMm; u <= i.lengthMm + 1; u += land.spacingMm) marks.push(u / IN);
+    const list = new CheckList(d.method);
+    const off = marks.map((u) => Math.min(...supports.map((x) => Math.abs(x - u))));
+    const loose = marks.filter((_, k) => (off[k] ?? 0) > IN_LINE_IN + 1e-9);
+    const outside = loose.filter((u) => u < first || u > last);
+    if (l.slipGapMm > 0) list.open("slip", "Load on a slip track", "This track slips over its studs, so it passes no load down to them.", "S240-15 B1.2.3", land.loadLb);
+    if (outside.length) list.open("past_end", "Load past the last stud", `${outside.length} land past the last stud of the wall. Put a stud under them.`, "S240-15 B1.2.3", land.loadLb);
+    const points = loose.filter((u) => u >= first && u <= last).map((u) => ({ at: u, load: land.loadLb / 1000, span: Math.max(0, supports.findIndex((x) => x > u) - 1) }));
+    const m = { fyKsi: trackSteel.fyKsi, fuKsi: trackSteel.fuKsi };
+    if (points.length && supports.length > 1) {
+      // Run over every stud and cut at every stud: a splice can fall anywhere, so the worse of the two counts.
+      const zero = supports.slice(1).map(() => 0);
+      const whole = trackRuns(supports, zero, points);
+      const cut = points.map((p) => p.span).filter((x, k, a) => a.indexOf(x) === k).map((k) => trackRuns([supports[k] ?? 0, supports[k + 1] ?? 0], [0], points.filter((p) => p.span === k).map((p) => ({ ...p, span: 0 }))));
+      const span = Math.max(...points.map((p) => (supports[p.span + 1] ?? 0) - (supports[p.span] ?? 0)));
+      bendTrack(list, track.shape, m, span, envelope([...whole.runs, ...cut.flatMap((c) => c.runs)]));
+    } else if (!outside.length) list.sum("in_line", "Farthest a load lands from a stud", Math.max(0, ...off), IN_LINE_IN, "S240-15 B1.2.3", "in line, so the track doesn't bend", "in");
+    // Each load on the stud beneath it, or shared as the lever between two.
+    const onto = supports.map((x, k) => marks.reduce((a, u) => {
+      const near = Math.abs(u - x);
+      if (near <= IN_LINE_IN + 1e-9) return a + land.loadLb;
+      const [p, q] = [supports[k - 1], supports[k + 1]];
+      const reach = u < x ? (p !== undefined && u > p + IN_LINE_IN ? x - p : 0) : q !== undefined && u < q - IN_LINE_IN ? q - x : 0;
+      return reach > 0 ? a + land.loadLb * (1 - near / reach) : a;
+    }, 0));
+    const overOpening = (u: number) => openings.some((o) => Math.abs(u * IN - o.centerMm) <= o.widthMm / 2);
+    const most = Math.max(0, ...onto.filter((_, k) => !overOpening(supports[k] ?? 0)));
+    list.sum("stud_load", "Most it brings to a stud, against the stated stud load", most, Math.max(d.studAxialLb, 1e-9), "-", "the studs are checked for the stated load", "lbf");
+    close("top_track", [row("Top track under its loads", track.shape.designation, keys("top_track"), list)], "the top track's checks");
+  }
+
+  // Head and sill track across openings.
+  const spanned = openings.filter((o) => members.some((m) => m.openingId === o.id && (m.role === "head_track" || m.role === "sill_track")));
+  if (sys.openings && spanned.length) {
+    const { bracedIn, bracingSource, end } = sys.openings;
+    const got = spanned.flatMap((o) => (["head_track", "sill_track"] as const).flatMap((role) => {
+      const on = members.filter((m) => m.openingId === o.id && m.role === role);
+      const bar = on[0];
+      if (!bar) return [];
+      // Half of the opening and half of the wall past it.
+      const past = role === "head_track" ? i.heightMm - bar.z1 : bar.z0;
+      const reachMm = (o.heightMm + Math.max(0, past)) / 2;
+      const w = (d.transversePsf * reachMm) / FT;
+      if (!(w > 0)) return [row(`${role === "head_track" ? "Head" : "Sill"} track at ${nameOf(o)}`, track.shape.designation, on.map((m) => m.key), { refused: "State the load across the wall (transversePsf)." })];
+      return [row(`${role === "head_track" ? "Head" : "Sill"} track at ${nameOf(o)}`, track.shape.designation, on.map((m) => m.key), checkCfsTrack({
+        ...trackSteel, ...said, use: "across_opening", spanIn: o.widthMm / IN, spans: 1, points: [], uniformPlf: w, bracedIn, bracingSource, end,
+        ...(d.servicePsf !== undefined && d.spanOver ? { service: { uniformPlf: (d.servicePsf * reachMm) / FT, spanOver: d.spanOver, source: d.loadSource } } : {}),
+      }))];
+    }));
+    close("opening_track", got, "the head and sill track checks");
+  }
+
+  // Headers as they are put together.
+  if (sys.header) {
+    const h = sys.header;
+    const got = openings.flatMap((o) => {
+      const on = members.filter((m) => m.openingId === o.id && m.role === "header");
+      const one = on[0];
+      if (!one) return [];
+      headers.add(o.id);
+      const plf = d.headerPlf[o.id] ?? d.headerPlf["*"];
+      const target = `Header at ${nameOf(o)}, as assembled`;
+      if (!plf) return [row(target, one.designation, on.map((m) => m.key), { refused: "State the load along the wall over this opening." })];
+      const served = d.headerServicePlf[o.id] ?? d.headerServicePlf["*"];
+      const cripples = members.some((m) => m.openingId === o.id && m.key.includes("-cripple-t"));
+      const r = checkCfsHeader({
+        ...steelOf(s.products, d, one.designation), ...said, assembly: h.assembly, detail: h.detail, spanFt: one.lengthMm / FT, uniformPlf: plf, bearingIn: (one.lengthMm - o.widthMm) / 2 / IN,
+        ...(cripples ? { concentrated: { loadLb: (plf * l.spacingMm) / FT, lengthIn: stud.shape.flangeIn } } : {}),
+        ...(h.topTrackFlanges ? { topTrack: { thicknessIn: track.shape.thicknessIn, flangeIn: track.shape.flangeIn, flanges: h.topTrackFlanges } } : {}), ...(h.fasteners ? { fasteners: h.fasteners } : {}),
+        ...(served && d.spanOver ? { service: { uniformPlf: served, spanOver: d.spanOver, source: d.loadSource } } : {}),
+      });
+      if ("refused" in r) return [row(target, one.designation, on.map((m) => m.key), r)];
+      const list = new CheckList(d.method);
+      list.checks.push(...r.checks);
+      list.sum("ends", "Header's end connection to its king and jack", r.endReactionLb, h.ends.availableLb, "J4", `as stated by ${h.ends.source}`, "lbf");
+      return [row(target, one.designation, on.map((m) => m.key), list)];
+    });
+    close("header_ends", got, "each header as assembled");
+  }
+
+  // Uplift, stud by stud and at each side of an opening.
+  const common = i.uprights.filter((x) => x.m.role !== "king_stud");
+  let pull = 0;
+  if (sys.uplift) {
+    const u = sys.uplift;
+    const lift = { method: d.method, combination: u.combination, loadSource: u.source };
+    const reach = Math.max(1, ...common.map((x) => x.tributaryMm / l.spacingMm));
+    const T = u.studLb * reach;
+    const net = (netAreaIn2: number | undefined) => (netAreaIn2 ? { netAreaIn2 } : {});
+    const got: CfsSystemRow["status"][] = [];
+    const { materialSource: _a, ...trackPart } = trackSteel;
+    const { materialSource: _b, ...studPart } = studSteel;
+    if (!u.holdDown && !sys.anchors) got.push(row("Uplift through the studs", stud.shape.designation, keys("bottom_track"), { refused: "State the bottom track's anchors (anchors), or a hold-down on each stud." }));
+    else {
+      const r = checkCfsUplift({
+        ...lift, materialSource: d.materialSource, upliftLb: T, stud: studPart, track: trackPart, screws: u.screws,
+        base: u.holdDown ? { kind: "hold_down", availableLb: u.holdDown.availableLb, source: u.holdDown.source } : { kind: "track", anchorSpacingIn: (sys.anchors?.spacingMm ?? 0) / IN, studSpacingIn: Math.min(l.spacingMm / IN, 48), spans: 1, anchorLb: sys.anchors?.tensionLb ?? 1, source: sys.anchors?.source ?? "", ...(u.offAnchorIn !== undefined ? { offAnchorIn: u.offAnchorIn } : {}) },
+      });
+      if (!("refused" in r) && !u.holdDown) pull = r.anchorLb;
+      got.push(row("Uplift through the studs", stud.shape.designation, keys("bottom_track"), r));
+      const worst = [...common].sort((a, b) => b.plf - a.plf)[0];
+      if (worst) {
+        const un = i.unbracedMm(worst.m) / IN;
+        got.push(row("Studs pulled and bent together", stud.shape.designation, common.map((x) => x.m.key), liftedMember({ ...studSteel, ...lift, lengthFt: worst.m.lengthMm / FT, lyIn: un, ltIn: un, bracingSource: "the drawn bridging that counts", flangeBraced: false, axialLb: -T, uniformPlf: worst.plf, momentLbFt: 0, count: 1, ...net(u.holdDown ? u.holdDown.netAreaIn2 : flangesNetAreaIn2(stud.shape, u.screws)) })));
+      }
+    }
+    const headed = openings.filter((o) => members.some((m) => m.openingId === o.id && m.role === "header"));
+    for (const o of headed) {
+      const on = members.filter((m) => m.openingId === o.id && m.role === "header");
+      const one = on[0];
+      if (!one) continue;
+      const list = new CheckList(d.method);
+      const end = (u.headerPlf * one.lengthMm) / FT / 2;
+      const kings = i.uprights.filter((x) => x.m.role === "king_stud" && x.m.openingId === o.id);
+      const each = kings.length / 2 || 1;
+      if (end > 0) {
+        if (!u.opening) list.open("tie", "Header tied down to its studs", "State the tie and the hold-down beside openings (uplift.opening).", "J4", end);
+        else {
+          list.sum("tie", "Header tied down to its studs", end, u.opening.headerTieLb, "J4", `as stated by ${u.opening.source}`, "lbf");
+          list.sum("hold_down", "Hold-down beside the opening", end + u.studLb, u.opening.holdDownLb, "J6", `the header's end and a common stud's uplift, as stated by ${u.opening.source}`, "lbf");
+        }
+        const span = one.lengthMm / IN;
+        const bent = checkCfsMember({ ...steelOf(s.products, d, one.designation), ...lift, count: 2, lengthFt: one.lengthMm / FT, lyIn: span, ltIn: span, bracingSource: "none counted", flangeBraced: false, axialLb: 0, momentLbFt: 0, uniformPlf: u.headerPlf });
+        if ("refused" in bent) list.open("header", "Header bent upward", bent.refused, "F3");
+        else for (const c of bent.checks) if (["bending", "shear", "bending_shear"].includes(c.key)) list.checks.push({ ...c, key: `header_${c.key}`, label: `Header bent upward: ${c.label.toLowerCase()}` });
+        const king = kings[0];
+        if (king) {
+          const un = i.unbracedMm(king.m) / IN;
+          const r = liftedMember({ ...steelOf(s.products, d, king.m.designation), ...lift, lengthFt: king.m.lengthMm / FT, lyIn: un, ltIn: un, bracingSource: "the drawn bridging that counts", flangeBraced: false, axialLb: -(end + u.studLb) / each, uniformPlf: king.plf, momentLbFt: 0, count: 1, ...net(u.opening?.kingNetAreaIn2) });
+          if ("refused" in r) list.open("king", "King pulled and bent", r.refused, "H1"); else for (const c of r.checks) list.checks.push({ ...c, key: `king_${c.key}`, label: `King: ${c.label.toLowerCase()}` });
+        }
+      } else list.open("none", "Uplift along this opening", "State the uplift along openings (headerPlf).", "-");
+      got.push(row(`Uplift at ${nameOf(o)}`, one.designation, [], list));
+    }
+    close("uplift", got, "the uplift checks");
+  }
+
+  // The bottom track's anchors.
+  if (sys.anchors) {
+    const a = sys.anchors;
+    const list = new CheckList(d.method);
+    // The wall's lower half pushes on the bottom track. The studs share it evenly, so an anchor holds its spacing's worth, and more beside an opening.
+    const beside = i.uprights.reduce((big, x) => Math.max(big, x.tributaryMm * (x.m.role === "king_stud" ? 1 : 0)), 0);
+    const V = ((d.transversePsf * i.heightMm) / 2 / FT) * (Math.max(a.spacingMm, beside, l.spacingMm) / FT);
+    if (d.transversePsf > 0) list.sum("shear", "Anchor in shear across the wall", V, a.shearLb, "J6", `as stated by ${a.source}`, "lbf");
+    if (pull > 0) {
+      list.sum("tension", "Anchor in tension", pull, a.tensionLb, "J6", `as stated by ${a.source}`, "lbf");
+      list.sum("both", "Anchor in shear and tension", V / a.shearLb + pull / a.tensionLb, 1, "-", "added straight, which is never less strict than a curve");
+    }
+    const down = Math.max(0, ...i.uprights.map((x) => x.axialLb));
+    if (down > 0) list.sum("bearing", "What a stud bears on", down, a.bearingLb, "S240-15 B1.2.2", `as stated by ${a.source}`, "lbf");
+    close("anchorage", [row("Bottom track's anchors", track.shape.designation, keys("bottom_track"), list)], "the anchor checks");
+  }
+
+  // Panels that brace the building.
+  const got = sys.panels.map((p) => {
+    const lengthMm = p.toMm - p.fromMm;
+    const target = `${p.kind === "strap" ? "Strapped" : p.type === "II" ? "Sheathed, with openings," : "Sheathed"} panel ${p.name}`;
+    const inside = openings.filter((o) => o.centerMm + o.widthMm / 2 > p.fromMm + 1 && o.centerMm - o.widthMm / 2 < p.toMm - 1);
+    const named = designationKey(p.chord.designation ?? l.stud);
+    const full = members.filter((m) => ["stud", "end_stud", "corner_stud", "tee_backing", "king_stud"].includes(m.role) && m.designation === named);
+    const at = (u: number, inward: 1 | -1) => full.filter((m) => { const x = inward === 1 ? m.u0 - u : u - m.u1; return x > -26 && x < stud.shape.flangeIn * IN * p.chord.count + 26; });
+    const ends = [at(p.fromMm, 1), at(p.toMm, -1)];
+    const make = (): { readonly checks: readonly CfsCheck[]; readonly elsewhere?: ReadonlySet<string>; readonly upliftLb?: number } | { readonly refused: string } => {
+      if (!(lengthMm > 0) || p.toMm > i.lengthMm + 1) return { refused: "The panel's ends are not in the wall." };
+      if (l.slipGapMm > 0) return { refused: "The top track slips over the studs, so it passes no shear to this panel." };
+      if (inside.length && (p.kind === "strap" || p.type === "I")) return { refused: `${inside.map(nameOf).join(", ")} is inside it. End the panel at the opening${p.kind === "sheathed" ? ", or use type II" : ""}.` };
+      if (ends.some((e) => e.length < p.chord.count)) return { refused: `The wall draws ${Math.min(...ends.map((e) => e.length))} full-height ${named} at an end of it, not ${p.chord.count}. Move the panel's ends or add studs.` };
+      const steel = steelOf(s.products, d, named);
+      const { designation: _d, ...own } = p.chord;
+      const it = { basis: p.basis, method: d.method, heightFt: i.heightMm / FT, lengthFt: lengthMm / FT, shearLb: p.shearLb, combination: p.combination, loadSource: p.loadSource, chord: { ...own, ...steel }, ...(p.holdDown ? { holdDown: p.holdDown } : {}), ...(p.shearAnchorage ? { shearAnchorage: p.shearAnchorage } : {}), ...(p.overstrength ? { overstrength: p.overstrength } : {}), ...(p.drift ? { drift: p.drift } : {}) };
+      const elsewhere = new Set(p.chord.end?.kind === "connector" ? ["chord_end", "chord_end_axial"] : []);
+      if (p.kind === "strap") {
+        const r = checkCfsStrapWall({ ...it, strap: p.strap, ...(p.strapEnd ? { strapEnd: p.strapEnd } : {}), ...(p.frame ? { frame: p.frame } : {}) });
+        return "refused" in r ? r : { checks: r.checks, elsewhere, upliftLb: r.upliftLb };
+      }
+      // Board stated for the wall has to be fastened as closely as the strength was read for.
+      const layers = s.fasteners?.layers ?? [];
+      if (layers.length && !layers.some((x) => x.edgeIn <= p.sheathing.edgeScrewIn + 1e-9)) return { refused: `No layer of the wall has edge screws ${p.sheathing.edgeScrewIn} in apart or closer, as this panel's strength is read for.` };
+      const holes = [...inside].sort((a, b) => a.centerMm - b.centerMm);
+      const edges = [p.fromMm, ...holes.flatMap((o) => [o.centerMm - o.widthMm / 2, o.centerMm + o.widthMm / 2]), p.toMm];
+      const segments: number[] = [];
+      for (let k = 0; k < edges.length; k += 2) segments.push(((edges[k + 1] ?? 0) - (edges[k] ?? 0)) / FT);
+      if (p.type === "II" && (!holes.length || segments.some((x) => x <= 0))) return { refused: "A Type II panel has an opening, and full-height sheathing at both its ends." };
+      const r = checkCfsShearWall({
+        ...it, type: p.type, sheathing: p.sheathing, framing: { stud: l.stud, track: l.track, fyKsi: Math.min(studSteel.fyKsi, trackSteel.fyKsi), spacingIn: l.spacingMm / IN, ...("dimensions" in studSteel ? { studDimensions: studSteel.dimensions } : {}), ...("dimensions" in trackSteel ? { trackDimensions: trackSteel.dimensions } : {}) },
+        ...(p.type === "II" ? { segmentsFt: segments, openingHeightFt: Math.max(...holes.map((o) => o.heightMm)) / FT } : {}), ...(p.collector ? { collector: p.collector } : {}), ...(p.anchorageUplift ? { anchorageUplift: p.anchorageUplift } : {}),
+      });
+      return "refused" in r ? r : { checks: r.checks, elsewhere, upliftLb: r.upliftLb };
+    };
+    const r = make();
+    const status = row(target, named, ends.flat().map((m) => m.key), r);
+    const made = p.kind === "strap" ? `${p.strap.faces === 2 ? "2 straps" : "strap"} ${p.strap.widthIn} x ${p.strap.thicknessIn} in` : `${p.sheathing.faces === 2 ? "both faces " : ""}${p.sheathing.material}, screws at ${p.sheathing.edgeScrewIn} in edges`;
+    panels.push({ name: p.name, kind: p.kind, type: p.kind === "sheathed" ? p.type : "I", fromMm: p.fromMm, toMm: p.toMm, status, shearLb: p.shearLb, holdDownLb: "refused" in r ? null : r.upliftLb ?? null, made, faces: p.kind === "strap" ? p.strap.faces : p.sheathing.faces });
+    return status;
+  });
+  close("lateral", got, "each panel's checks, for the shear stated on it");
+  return { rows, worked, headers, panels };
+}
+
+/** A stud pulled and bent at once. Its ends' connections are the uplift path's own checks, and bending without the pull is the stud's own row. */
+function liftedMember(input: z.output<typeof cfsMemberSchema>): { readonly checks: readonly CfsCheck[] } | { readonly refused: string } {
+  const r = checkCfsMember(input);
+  if ("refused" in r) return r;
+  return { checks: r.checks.filter((c) => !c.key.startsWith("end") && !c.key.startsWith("web") && c.key !== "deflection") };
+}

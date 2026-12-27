@@ -1,4 +1,5 @@
 import type { Frame, LoftSection, Loop, Mat4Tuple, SolidStep, Vec2Tuple, Vec3Tuple } from "@permitzip/bim-geometry";
+import { lengthText } from "../display-units";
 import type { Dim } from "../part-dim";
 import { effectiveImportedBody } from "./bodies";
 import { applyMat4 as apply, mulMat4 as mul } from "./mat4";
@@ -6,6 +7,7 @@ import { allPlanes, boundsOf, DEFAULT_CIRCULAR_SEGMENTS, float32Ulp, inFrame, re
 import type { DetailLevel, PlaneAxis } from "./schema";
 import type { PartFeature2, PartModel2, PartProfile } from "./schema-2";
 import { expandedEntities, segmentsFor, sketchProfile, type Uv } from "./sketch";
+import { resolveSkin, skinDims, type ResolvedSkin, type SkinBody } from "./skin";
 
 /**
  * Part model schema 2 → the numeric solid program (the one body every reader
@@ -22,6 +24,8 @@ const MAX_PATTERN_COUNT = 200;
 /** Schema 2 samples circles and arcs, and turns revolves and bends, to this chord error (mm), so a small hole or a thin wire isn't drawn with a large circle's 48 sides. */
 export const CHORD_TOLERANCE_MM = 0.5;
 const TOL = 0.5;
+/** A part with no joints has one body to follow: the part itself (`GROUND_BODY`, schema-3.ts). */
+const GROUND = "ground";
 
 export type Bounds = { readonly id: string; readonly min: Vec3Tuple; readonly max: Vec3Tuple };
 
@@ -80,6 +84,9 @@ function arcMeshBounds(pts: readonly Vec3Tuple[], scaleMm: number): Pick<Bounds,
 
 export { apply, mul };
 
+/** A `Mat4Tuple` still being filled in. */
+type OpenMat4 = { -readonly [K in keyof Mat4Tuple]: Mat4Tuple[K] };
+
 export const translation = (t: Vec3Tuple): Mat4Tuple => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t[0], t[1], t[2], 1];
 
 /** Turn by `deg` about an axis through `center`. */
@@ -93,7 +100,7 @@ export function rotation(axis: Vec3Tuple, deg: number, center: Vec3Tuple = [0, 0
     if (Math.abs(k[i]) !== 1 || k[j] !== 0 || k[h] !== 0) continue;
     const c = Math.cos(rad);
     const s = k[i] * Math.sin(rad);
-    const r = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const r: OpenMat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     r[5 * j] = r[5 * h] = c;
     r[4 * j + h] = s;
     r[4 * h + j] = -s;
@@ -101,7 +108,7 @@ export function rotation(axis: Vec3Tuple, deg: number, center: Vec3Tuple = [0, 0
     const v = center[h]!;
     r[12 + j] = u - (c * u - s * v);
     r[12 + h] = v - (s * u + c * v);
-    return r as unknown as Mat4Tuple;
+    return r;
   }
   const x = rotate([1, 0, 0], k, rad);
   const y = rotate([0, 1, 0], k, rad);
@@ -113,11 +120,11 @@ export function rotation(axis: Vec3Tuple, deg: number, center: Vec3Tuple = [0, 0
 export const AXIS: Readonly<Record<PlaneAxis, Vec3Tuple>> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
 function mirrorAcross(axis: PlaneAxis, offset: number): Mat4Tuple {
-  const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const m: OpenMat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const k = axis === "x" ? 0 : axis === "y" ? 1 : 2;
   m[k * 5] = -1;
   m[12 + k] = 2 * offset;
-  return m as unknown as Mat4Tuple;
+  return m;
 }
 
 export function boxCorners(b: { min: Vec3Tuple; max: Vec3Tuple }): Vec3Tuple[] {
@@ -484,6 +491,9 @@ export function resolveSolidFeatures(model: SolidProgramModel, num: (d: Dim, fie
         if (f.operation === "join") bounds.push({ id: f.id, ...boundsOf(boxCorners(body.bounds).map((q) => apply(transform, q))) });
         break;
       }
+      // A skin follows bodies rather than being one, so it has no step (`resolveSkins`).
+      case "skin":
+        break;
       case "pattern":
       case "mirror": {
         const transforms: Mat4Tuple[] = [];
@@ -524,6 +534,11 @@ export function resolveSolidFeatures(model: SolidProgramModel, num: (d: Dim, fie
             issues.push({ field: f.id, message: `"${f.name}" repeats ${ref}, which isn't an earlier feature` });
             continue;
           }
+          const skin = model.features.find((x) => x.id === ref && x.kind === "skin");
+          if (skin) {
+            issues.push({ field: f.id, message: `"${f.name}" repeats "${skin.name}", a skin that follows bodies of its own. Write the other one as a skin with the bodies it follows` });
+            continue;
+          }
           transforms.forEach((t, i) => {
             for (const s of src) steps.push({ ...s, id: `${s.id}~${f.id}${i + 1}`, transform: s.transform ? mul(t, s.transform) : t });
             for (const b of boundsBy.get(ref) ?? []) bounds.push({ id: `${b.id}~${f.id}${i + 1}`, ...boundsOf(boxCorners(b).map((q) => apply(t, q))) });
@@ -556,15 +571,24 @@ export function solidModelIssues(model: SolidProgramModel, sketches: ReadonlyMap
   }
 }
 
+/** Every skin of a model at these dimensions, following `bodies` as drawn. Costs nothing for a skin built before. */
+export function resolveSkins(model: SolidProgramModel, num: (d: Dim, field: string) => number, options: ResolveOptions, bodies: ReadonlyMap<string, SkinBody>, issues: ModelIssue[]): ResolvedSkin[] {
+  const safe = safeNum(num, issues);
+  const place = (p: Vec3Tuple) => p.map((v) => lengthText(v, options.units)).join(", ");
+  return model.features.flatMap((f) => (f.kind === "skin" ? resolveSkin(f, { num: safe, bodies, shows: shows(f, options.detail ?? "fine"), place, later: options.later }, issues) ?? [] : []));
+}
+
 export function resolvePartModel2(model: PartModel2, num: (d: Dim, field: string) => number, options: ResolveOptions = {}): ResolvedPartModel {
   const { sketches, stepsBy, boundsBy, order, segments, issues, notes, unloaded } = resolveSolidFeatures(model, num, options);
   // A repeated feature's own steps stay; its copies follow it in the program, in feature order.
   const steps = order.flatMap((id) => stepsBy.get(id) ?? []);
-  const featureBounds = order.flatMap((id) => boundsBy.get(id) ?? []);
+  const skins = resolveSkins(model, num, options, new Map([[GROUND, { name: GROUND, lines: [] }]]), issues);
+  const skinBounds = new Map(skins.map((s) => [s.id, s.boxes.map(({ min, max }) => ({ id: s.id, min, max }))]));
+  const featureBounds = order.flatMap((id) => skinBounds.get(id) ?? boundsBy.get(id) ?? []);
   const firstShown = steps[0];
   if (firstShown && firstShown.operation !== "join" && unloaded.length === 0) issues.push({ field: firstShown.id, message: "The first solid feature must add material (join); there is nothing yet to cut or intersect" });
   solidModelIssues(model, sketches, issues);
-  return { sketches, program: { steps, circularSegments: segments }, featureBounds, issues, notes, unloaded };
+  return { sketches, program: { steps, circularSegments: segments }, ...(skins.length > 0 ? { skins } : {}), featureBounds, issues, notes, unloaded };
 }
 
 function round(v: number): number {
@@ -588,6 +612,7 @@ export function modelDims2(model: SolidProgramModel): Dim[] {
   for (const f of model.features) {
     if (f.kind === "extrude") out.push(f.start, f.end);
     else if (f.kind === "revolve") out.push(f.startAngle, f.endAngle);
+    else if (f.kind === "skin") out.push(...skinDims(f));
     else if (f.kind === "imported") out.push(f.at.x, f.at.y, f.at.z, ...(f.rotationDeg !== undefined ? [f.rotationDeg] : []));
     else if (f.kind === "pattern") {
       out.push(f.arrangement.count);

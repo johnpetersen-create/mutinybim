@@ -139,6 +139,29 @@ export function querySurfaceElevation(
 }
 
 /**
+ * Query a batch against one immutable elements map and the current pack scope.
+ * Keep the same overlap/tie/empty semantics as querySurfaceElevation; reuse
+ * candidate selection only for this synchronous call, not across edits.
+ */
+export function querySurfaceElevations(
+  elements: Elements,
+  points: readonly Vec2[],
+  opts?: Omit<SurfaceQueryOptions, "filter">,
+): (SurfaceSample | null)[] {
+  if (points.length === 0) return [];
+  const { kinds, faces } = queryableSurfaceFaces();
+  const records = candidateRecords(elements, faces, kinds, opts);
+  if (records.length === 0) return points.map(() => null);
+  const pick = opts?.pick ?? "highest";
+  const includeSlope = opts?.includeSlope !== false;
+  return points.map(({ x, y }) =>
+    Number.isFinite(x) && Number.isFinite(y)
+      ? sampleFromCandidates(elements, records, faces, x, y, pick, includeSlope)
+      : null,
+  );
+}
+
+/**
  * Sample surface elevations along a polyline `path` at regular `stepMm`
  * intervals (always including path vertices and endpoints). Points outside
  * every candidate surface are omitted from the returned samples.

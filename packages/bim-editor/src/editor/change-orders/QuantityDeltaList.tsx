@@ -64,7 +64,7 @@ export function QuantityDeltaList({ state, onRetry, onSelect, versions, projectI
         </details>
       ) : null) : null}
       <ul aria-label="Quantity change" className="flex flex-col gap-0.5 text-sm">
-        {deltas.map((d) => <QuantityReviewRow key={JSON.stringify([d.group, d.measure])} row={d} onSelect={onSelect} />)}
+        {deltas.map((d) => <QuantityReviewRow key={JSON.stringify([d.group, d.measure, d.classId])} row={d} onSelect={onSelect} />)}
       </ul>
     </div>
   )

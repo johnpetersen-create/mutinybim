@@ -1,9 +1,10 @@
 import {
-  canonicalBytes, clipSegmentToPolygon, constructionStageIdOf, modelToShared, outlineGeometry, pipeDims, sha256HexOf, SITE_ID, type Vec2,
+  canonicalBytes, constructionStageIdOf, modelToShared, outlineGeometry, pipeDims, sha256HexOf, SITE_ID,
 } from "@permitzip/bim-kernel";
 import { END_INVERT_KEY, evaluateRunCoverDepth, OUTER_DIAMETER_KEY, querySurfaceElevation, siteOf, START_INVERT_KEY, type ModelState, type PackReadDef } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { decodeFeatureLineRecord, resolveFeatureLinePoints, type FeatureLineRole } from "./feature-lines";
+import { containsOutline } from "./site-containment";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
 import { GRADING_SURFACE_KIND } from "./surfaces";
@@ -77,16 +78,6 @@ function zone(model: ModelState, evidence: Pin, classId?: string) {
   const outline = zoneOutlineOf(record);
   return outline && outline.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
     && Math.abs(outlineGeometry.signedArea(outline)) > 1e-6 ? { record, outline } : null;
-}
-
-/** Use the native polygon clipper, including notches between otherwise-inside vertices. */
-function containsOutline(boundary: readonly Vec2[], footprint: readonly Vec2[]): boolean {
-  return footprint.every((point, i) => {
-    const next = footprint[(i + 1) % footprint.length]!;
-    const length = Math.hypot(next.x - point.x, next.y - point.y);
-    const pieces = clipSegmentToPolygon(point, next, boundary);
-    return pieces.length > 0 && length - pieces.reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0) <= 0.001;
-  });
 }
 
 function linePoints(model: ModelState, evidence: Pin, roles: readonly FeatureLineRole[]) {

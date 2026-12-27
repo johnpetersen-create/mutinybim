@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import {
-  asElementId, DEFAULT_PARTITION, draftElements, elementsOfKind, freezeElements, ReadIndex, readingKinds, USABLE_SOURCE_POINT, UsableIndex, withElementReads,
+  asElementId, DEFAULT_PARTITION, draftElements, elementsOfKind, freezeElements, hostedIds, ReadIndex, readingKinds, USABLE_SOURCE_POINT, UsableIndex, withElementReads,
   type BimElement, type ElementReads, type ModelState, type Usable, type UsableSourceRow,
 } from "../src";
 import { lineLevelId } from "../src/joins/rows";
@@ -74,6 +74,27 @@ describe("what an answer read", () => {
     const outer = withElementReads(elements, (read) => withElementReads(read, (inner) => [inner[id]?.id, readingKinds(inner, ["wall"]) === elements]));
     expect(outer.result.result).toEqual([id, true]);
     for (const { reads } of [outer, outer.result]) expect([[...reads.ids], [...reads.kinds], reads.all]).toEqual([[id], ["wall"], false]);
+  });
+
+  it("tracks newly hosted records, moves and removals without watching unrelated edits", () => {
+    const elements = model();
+    const index = new ReadIndex();
+    for (const wall of ["w1", "w2"]) {
+      const { reads, result } = withElementReads(elements, (view) => hostedIds(view, wall));
+      expect(result).toEqual([]);
+      expect(reads.all).toBe(false);
+      index.put(wall, reads);
+    }
+    const door = { kind: "opening", hostId: "w1" } as const;
+    const moved = { ...door, hostId: "w2" };
+    const touched = (was?: typeof door | typeof moved, is?: typeof door | typeof moved) =>
+      [...index.touchedBy([{ id: "door", was, is }])].sort();
+    expect(touched(undefined, door)).toEqual(["w1"]);
+    expect(touched(door, moved)).toEqual(["w1", "w2"]);
+    expect(touched(moved)).toEqual(["w2"]);
+    expect(index.touchedBy(change(level(elements), undefined)).size).toBe(0);
+    index.put("w2", null);
+    expect(touched(moved)).toEqual([]);
   });
 
   it("notes a record looked for in any way, found or not", () => {

@@ -147,7 +147,12 @@ const sharePct = (v: number): string => fmtInt(v * 100);
 /** One line for each reason rooms have no design count, with the rooms: nobody is counted, or a general default is. */
 function peopleLines(rooms: readonly SpaceLoadAssumptionRow[]): string[] {
   const byNote = new Map<string, string[]>();
-  for (const { occupantNote, spaceNumber, spaceName } of rooms) if (occupantNote) byNote.set(occupantNote, [...(byNote.get(occupantNote) ?? []), spaceNumber || spaceName]);
+  for (const { occupantNote, spaceNumber, spaceName } of rooms) {
+    if (!occupantNote) continue;
+    const names = byNote.get(occupantNote);
+    if (names) names.push(spaceNumber || spaceName);
+    else byNote.set(occupantNote, [spaceNumber || spaceName]);
+  }
   return [...byNote].map(([note, names]) => `People in ${names.join(", ")}: ${note}`);
 }
 

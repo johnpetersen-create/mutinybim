@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
+import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
+import type { ModelSession } from '../model-session'
 import type { WalkLine } from '../walk/walk-line'
+import type { Shown } from './proposed'
 import type { MeetRoom, Relay } from './room'
+
+const NO_CHANGES: readonly AskChange[] = []
+
+export interface AskFrom {
+  readonly place: AskPlace | undefined
+  readonly example: string
+}
 
 type Target = { readonly kind: 'come' | 'follow'; readonly id: string }
 
 export interface MeetInput {
   /** The open model's connection, kept through a dropped line and a change of branch. */
   readonly session: Pick<WalkLine, 'watchMeeting' | 'meet' | 'servesMeetings' | 'shareWalk' | 'followWalker' | 'comeToWalker' | 'hearWalker'> | null
+  /** Asks this person's own assistant for a change. Absent for a guest, who has none here. */
+  readonly asker?: Pick<ModelSession, 'mayAsk' | 'askPlace' | 'askExample' | 'showProposed'> | null
   /** Each branch has its own meeting. */
   readonly branch: string | null
   /** The line is up, to the branch shown. */
@@ -26,6 +38,8 @@ export interface MeetInput {
   /** The address asked to join on open. */
   readonly joinOnOpen: boolean
   readonly onJoined: () => void
+  /** Somebody has a change to approve, so its line has to be on screen. */
+  readonly onChange: () => void
 }
 
 export interface Meet {
@@ -46,6 +60,10 @@ export interface Meet {
   readonly join: () => void
   readonly follow: (id: string) => void
   readonly stopFollowing: () => void
+  /** Where this person stands and looks, to go with what they ask their assistant, and something they could ask for there. Null when they can't ask here. */
+  readonly askFrom: (() => AskFrom) | null
+  /** How much of each change people have to approve can be seen in the building. */
+  readonly shown: Readonly<Record<string, Shown>>
 }
 
 /** This person's slot in the meeting, in the order people joined. */
@@ -58,7 +76,7 @@ function placeOf(room: MeetRoom | null): number {
  * The project's meeting, as the editor sees it. This part loads with the editor, so it only knows how many
  * are in. Voice and chat (`room.ts`, `MeetPanel`) load the first time someone joins.
  */
-export function useMeet({ session, branch, online, denied, walking, goWalk, relay, relayInside, joinOnly = false, voiceWorker, joinOnOpen, onJoined }: MeetInput): Meet {
+export function useMeet({ session, asker, branch, online, denied, walking, goWalk, relay, relayInside, joinOnly = false, voiceWorker, joinOnOpen, onJoined, onChange }: MeetInput): Meet {
   const [people, setPeople] = useState(0)
   const [room, setRoom] = useState<MeetRoom | null>(null)
   const [joining, setJoining] = useState(false)
@@ -217,6 +235,29 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
 
   const follow = useCallback((id: string) => goTo({ kind: 'follow', id }), [goTo])
   const inside = you ? room : null
-  return useMemo(() => ({ available, canStart: !joinOnly, people, joining, turnedAway, room: inside, walking, following, join, follow, stopFollowing }),
-    [available, joinOnly, people, joining, turnedAway, inside, walking, following, join, follow, stopFollowing])
+  const mayAsk = available && (asker?.mayAsk() ?? false)
+  const askFrom = useMemo(() => (mayAsk && asker ? () => {
+    const place = asker.askPlace()
+    return { place, example: asker.askExample(place) }
+  } : null), [mayAsk, asker])
+  const changes = useSyncExternalStore(
+    useCallback((listen) => room?.subscribe(listen) ?? (() => undefined), [room]),
+    () => room?.snapshot()?.changes ?? NO_CHANGES,
+    () => NO_CHANGES,
+  )
+  const [shown, setShown] = useState<Meet['shown']>({})
+  useEffect(() => {
+    if (!asker || changes.length === 0) return
+    let over = false
+    asker.showProposed(changes).then((next) => { if (!over) setShown(next) }, (err: unknown) => console.error('[meeting] a change could not be drawn', err))
+    return () => {
+      over = true
+      void asker.showProposed([])
+    }
+  }, [asker, changes])
+  const ready = changes.map((change) => change.id).join()
+  useEffect(() => { if (ready) onChange() }, [ready, onChange])
+
+  return useMemo(() => ({ available, canStart: !joinOnly, people, joining, turnedAway, room: inside, walking, following, join, follow, stopFollowing, askFrom, shown }),
+    [available, joinOnly, people, joining, turnedAway, inside, walking, following, join, follow, stopFollowing, askFrom, shown])
 }

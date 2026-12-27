@@ -22,7 +22,7 @@ const point3Schema = z.object({ x: dimSchema, y: dimSchema, z: dimSchema });
 export const partBodySchema = z.object({
   id: idSchema,
   name: nameSchema,
-  /** The features that make this body, built in the model's feature order. Empty: it only carries other bodies, as a steering knuckle carries its wheel. */
+  /** The features that make this body, built in the model's feature order. Empty: it only carries other bodies, as a steering knuckle carries its wheel, or skins. */
   features: z.array(idSchema).max(400),
 });
 export type PartBody = z.infer<typeof partBodySchema>;
@@ -123,4 +123,10 @@ export function isSolidProgramModel(model: AnyPartModel): model is PartModel2 | 
 /** Which schema a stored part model is written in. */
 export function partModelSchemaVersion(model: AnyPartModel): 1 | 2 | 3 {
   return isPartModel3(model) ? 3 : isSolidProgramModel(model) ? 2 : 1;
+}
+
+/** A model an older reader refuses: it has a skin, or a body that draws nothing of its own. */
+export function partModelHasSkins(model: AnyPartModel | undefined): boolean {
+  if (!model || !isSolidProgramModel(model)) return false;
+  return model.features.some((f) => f.kind === "skin") || (isPartModel3(model) && model.bodies.some((b) => b.features.length === 0));
 }

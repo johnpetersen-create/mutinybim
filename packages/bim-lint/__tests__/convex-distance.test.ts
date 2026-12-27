@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { boxConvex, distance, measurePair, p3 } from "../src/geometry/convex";
+import { boxConvex, closestVector, distance, measurePair, p3 } from "../src/geometry/convex";
 
 test("a support scan reads the first vertex only as often as its neighbours", () => {
   const a = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
@@ -54,4 +54,11 @@ test("distance refuses an empty piece or a missing vertex instead of measuring p
   for (const points of [[], sparse]) {
     expect(() => distance({ ...box, points }, box)).toThrow("missing vertex");
   }
+});
+
+test("the closest vector points from the second piece to the first and is as long as their distance", () => {
+  const a = boxConvex({ min: p3(13, 14, 22), max: p3(23, 24, 32) }), b = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
+  expect(closestVector(a, b)).toEqual(p3(3, 4, 12));
+  expect(closestVector(b, a)).toEqual(p3(-3, -4, -12));
+  expect(closestVector(a, a)).toEqual(p3(0, 0, 0));
 });

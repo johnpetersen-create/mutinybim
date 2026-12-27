@@ -121,12 +121,15 @@ async function signInAssistant(cookie: string, resource = `${base}/mcp`, scope =
   return { clientId: registered.client_id, access: tokens.access_token, refresh: tokens.refresh_token, consentHtml };
 }
 
-async function connect(access: string, pathname = "/mcp", elicit?: (message: string) => "accept" | "decline" | Promise<"accept" | "decline">): Promise<Client> {
+/** What the assistant's approval box answers. "cancel": closed without a choice. "unticked": sent with Approve off. */
+type BoxAnswer = "accept" | "decline" | "cancel" | "unticked";
+
+async function connect(access: string, pathname = "/mcp", elicit?: (message: string) => BoxAnswer | Promise<BoxAnswer>): Promise<Client> {
   const client = new Client({ name: "test-assistant", version: "1.0.0" }, elicit ? { capabilities: { elicitation: {} } } : {});
   if (elicit) {
     client.setRequestHandler(ElicitRequestSchema, async (request) => {
       const said = await elicit(String(request.params.message));
-      return said === "accept" ? { action: "accept", content: { approve: true } } : { action: "decline" };
+      return said === "accept" || said === "unticked" ? { action: "accept", content: { approve: said === "accept" } } : { action: said };
     });
   }
   await client.connect(new StreamableHTTPClientTransport(new URL(pathname, base), { requestInit: { headers: { authorization: `Bearer ${access}` } } }));
@@ -394,6 +397,38 @@ test("every change asks first: the assistant's own box, or the approvals page; a
   await plain.close();
 }, 30_000);
 
+test.each(["decline", "unticked"] as const)("a box answered %s is the person's no: nothing changes and no request is left waiting", async (said) => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`, () => new Promise((r) => setTimeout(() => r(said), 1_700)));
+  try {
+    const before = await app!.models.head(modelId);
+    const words = textOf(await client.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 2", elevation_ft: 12 } }));
+    expect(words).toContain("not_approved");
+    expect(words).toContain("Sam Example declined it");
+    expect(await app!.models.head(modelId)).toEqual(before);
+    expect(await (await fetch(`${base}/api/hosted/approvals/waiting`, { headers: { cookie } })).json()).toEqual({ waiting: [] });
+  } finally { await client.close(); }
+}, 30_000);
+
+test("a box closed without an answer is not a decline: the change waits on the approvals page and lands only once approved there", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`, () => new Promise((r) => setTimeout(() => r("cancel"), 1_700)));
+  try {
+    const before = await app!.models.head(modelId);
+    const words = textOf(await client.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 2", elevation_ft: 12 } }));
+    expect(words).toContain("awaiting_approval");
+    expect(words).not.toContain("declined");
+    expect(await app!.models.head(modelId)).toEqual(before);
+    const id = words.match(/\/approvals\/([0-9a-f-]{36})/)?.[1];
+    expect(await (await post(`/approvals/${id}`, { decision: "approve" }, cookie)).text()).toContain("Approved and applied");
+    expect(Object.values((await app!.models.head(modelId)).elements).filter((e) => e.kind === "level")).toHaveLength(2);
+  } finally { await client.close(); }
+}, 30_000);
+
 test.each([false, true])("a change approved as the call stops waiting respects the originating grant (revoked: %s)", async revoked => {
   const cookie = await signUp("sam@example.com", "Sam Example");
   const modelId = await makeModel(cookie, "Sample Warehouse");
@@ -453,6 +488,23 @@ test("a direct edit rechecks the assistant grant when the page answers a waiting
     expect(Object.values((await app!.models.head(modelId)).elements).filter(e => e.kind === "level")).toHaveLength(1);
   } finally { await client.close(); }
 }, 30_000);
+
+test("the editor can tell whether a person has an assistant at all, and only about themselves", async () => {
+  const [sam, pat] = [await signUp("sam@example.com", "Sam Example"), await signUp("pat@example.com", "Pat Example")];
+  const connected = async (cookie: string) => (await fetch(`${base}/api/hosted/assistants`, { headers: { cookie } })).json();
+  expect(await connected(sam)).toEqual({ connected: false });
+  await signInAssistant(sam);
+  expect(await connected(sam)).toEqual({ connected: true });
+  expect(await connected(pat)).toEqual({ connected: false });
+  await post("/connect/keys", { label: "Desk" }, pat);
+  expect(await connected(pat)).toEqual({ connected: true });
+  // One whose sign-in ran out has to be connected again.
+  const user = await app!.db.userByEmail("sam@example.com");
+  const [grant] = await app!.db.assistantGrantsOf(user!.id);
+  jest.spyOn(app!.db, "assistantGrantsOf").mockResolvedValueOnce([{ ...grant!, refresh_expires_at: "2020-01-01T00:00:00.000Z" }]);
+  expect(await connected(sam)).toEqual({ connected: false });
+  expect((await fetch(`${base}/api/hosted/assistants`)).status).toBe(401);
+});
 
 test("a waiting change shows on every signed-in page and to the editor, only to its person, and reads Applied once it landed", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");
@@ -748,7 +800,7 @@ test("hosted IFC placement pins Main, link, version and adjustment through appro
   const db = webRest(backend), managed = managedFiles(backend), uploads = createUploads(db, { id: "test", managed });
   const ifc = ifcReferences(db, uploads, managed);
   app = createApp(config(Number(new URL(base).port)), {
-    editor: false, storage: context => ({ ...createLocalWebStorage(context), uploads, ifc }),
+    editor: false, approvalWaitMs: 500, storage: context => ({ ...createLocalWebStorage(context), uploads, ifc }),
   });
   await app.listen();
   const owner = await signUp("owner@example.com", "Owner");
@@ -760,10 +812,11 @@ test("hosted IFC placement pins Main, link, version and adjustment through appro
   expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
   const asked: string[] = [];
   let onApprove: (() => void) | undefined;
+  let boxCloses = false;
   const client = await connect((await signInAssistant(owner)).access, "/mcp", message => {
     asked.push(message);
     onApprove?.();
-    return "accept";
+    return boxCloses ? "cancel" : "accept";
   });
   const reader = await connect((await signInAssistant(viewer)).access);
   try {
@@ -797,6 +850,15 @@ test("hosted IFC placement pins Main, link, version and adjustment through appro
     expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
     expect(await call(tool, { ...args, values: { ...values, y: 3 } })).toMatchObject({ status: "refused" });
     expect(asked).toHaveLength(0);
+    // A box closed without an answer moves nothing and declines nothing: the request waits on the approvals page.
+    boxCloses = true;
+    const unanswered = await call(tool, args);
+    expect(unanswered).toMatchObject({ status: "refused", message: expect.stringContaining("/approvals/") });
+    expect(unanswered.message).not.toContain("declined");
+    expect(saves).toBe(0);
+    expect(reference.adjustment).toEqual(before);
+    boxCloses = false;
+    asked.length = 0;
     onApprove = () => { reference.adjustment = { ...before, x: 0 }; };
     expect(await call(tool, args)).toMatchObject({ status: "refused" });
     reference.adjustment = before;
@@ -855,7 +917,7 @@ test("hosted IFC summaries use each authorized model even during concurrent read
     editor: false,
     storage: context => ({
       ...createLocalWebStorage(context),
-      ifc: { registrationEmpty: async () => false, plans: async () => ({ backgrounds: [], skipped: [] }), surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+      ifc: { registrationEmpty: async () => false, revisions: async () => [], plans: async () => ({ backgrounds: [], skipped: [] }), surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
         isCurrentSource: async () => false,
         panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
     }),

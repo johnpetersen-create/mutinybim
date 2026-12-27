@@ -50,6 +50,8 @@ export interface ApprovalProposal {
   readonly exportDetails?: readonly string[];
   /** Optional visual evidence from the checked base and result, never supplied by the script. */
   readonly planReview?: ScriptApprovalPlan;
+  /** The server reran this script and bound previewHash to its inputs. Outside outputs supply their own provenance. */
+  readonly verifiedScriptRun?: true;
   /** Binds a deferred approval to the same pinned preview, even when two previews have the same title and counts. */
   readonly previewBinding?: string;
   /** Existing approval gate retry binding for an exact, staged model action. */
@@ -146,10 +148,17 @@ export type ApprovalDecision = { readonly approved: true; readonly by: string } 
   readonly reviewFeedback?: ScriptReviewFeedback;
 };
 
+/**
+ * How asking the person through the client ended. Only "approved" may land
+ * anything, and only "declined" is the person's no. "unanswered": the box
+ * closed or was dismissed without a choice. "unsupported": the client can't ask.
+ */
+export type ApprovalAnswer = "approved" | "declined" | "unanswered" | "unsupported";
+
 /** What the tool server can do to reach the person during a call. */
 export interface ApprovalIo {
-  /** Ask the person yes or no through the client; "unsupported" when the client can't ask. */
-  confirm(message: string): Promise<"approved" | "declined" | "unsupported">;
+  /** Ask the person yes or no through the client. */
+  confirm(message: string): Promise<ApprovalAnswer>;
   /**
    * Present inside `bim_apply_output`, which answers `pending` in time while
    * the person decides and carries on. A gate names where the person approves
@@ -188,6 +197,9 @@ export const hostDecidedApproval: ApprovalGate = {
 export const ELICITATION_UNSUPPORTED =
   "Not applied: your agent client can't ask you to approve this change (it doesn't support MCP elicitation). Use a client that does, or restart the server with --approve auto for a local demo where every change lands without asking.";
 
+/** Said when the approval box closed without a choice. */
+export const ELICITATION_UNANSWERED = "Not applied: the approval box closed without an answer. Nobody approved or declined it. Ask the person, then send exactly the same request again. Nothing changed.";
+
 export function elicitationApproval(): ApprovalGate {
   return {
     mode: "elicitation",
@@ -195,7 +207,7 @@ export function elicitationApproval(): ApprovalGate {
       if (branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
       const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
       const lines = proposalLines(proposal, rebased).join("\n");
-      let answer: Awaited<ReturnType<ApprovalIo["confirm"]>>;
+      let answer: ApprovalAnswer;
       try {
         io.waiting?.({ message: "Waiting for the person to approve it in the agent client's approval box." });
         answer = await io.confirm(`MutinyBIM wants to ${lines}\nApprove?`);
@@ -207,6 +219,7 @@ export function elicitationApproval(): ApprovalGate {
       if (answer === "unsupported") return { approved: false, message: proposal.exportDetails?.length
         ? "Not applied: exporting files from a script with changes requires explicit approval. Use an agent client with MCP elicitation. Nothing changed."
         : ELICITATION_UNSUPPORTED };
+      if (answer === "unanswered") return { approved: false, message: ELICITATION_UNANSWERED };
       return { approved: false, declined: true, message: "Not applied: you declined it. Nothing changed." };
     },
   };
@@ -268,6 +281,18 @@ export function approvalAsks(gate: ApprovalGate, call: GateCall): ApprovalAsks {
   }
 }
 
+/**
+ * What a client's elicitation result says. A yes is an accepted form with
+ * Approve on; a no is an explicit decline, or a form sent with Approve off.
+ * Anything else ("cancel", or a form without the field) is no answer.
+ */
+export function elicitationAnswer(result: { readonly action: string; readonly content?: Readonly<Record<string, unknown>> | undefined }): "approved" | "declined" | "unanswered" {
+  if (result.action === "decline") return "declined";
+  if (result.action !== "accept") return "unanswered";
+  const approve = result.content?.approve;
+  return approve === true ? "approved" : approve === false ? "declined" : "unanswered";
+}
+
 const APPROVE_SCHEMA = { type: "object" as const, properties: { approve: { type: "boolean" as const, title: "Approve", description: "Land this change" } }, required: ["approve"] };
 
 /**
@@ -283,7 +308,7 @@ export function approvalIoFromRequest(extra: unknown): ApprovalIo {
       const { ElicitResultSchema } = await import("@modelcontextprotocol/sdk/types.js");
       try {
         const answer = await (send as (r: unknown, s: typeof ElicitResultSchema) => Promise<{ action: string; content?: Record<string, unknown> }>)({ method: "elicitation/create", params: { message, requestedSchema: APPROVE_SCHEMA } }, ElicitResultSchema);
-        return answer.action === "accept" && answer.content?.approve === true ? "approved" : "declined";
+        return elicitationAnswer(answer);
       } catch (err) {
         if (err instanceof Error && /elicitation/i.test(err.message)) return "unsupported";
         throw err;

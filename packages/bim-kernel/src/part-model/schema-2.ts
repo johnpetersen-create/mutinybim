@@ -14,6 +14,8 @@ import { DETAIL_LEVELS, PLANE_AXES, partTypeRowSchema, referencePlaneSchema, ske
  *   a path, loft between profiles, or an imported body (a vendor's model,
  *   pinned by its content hash). Each joins (adds), cuts (removes) or
  *   intersects (keeps only the overlap), in order.
+ * - **Skins** are smooth surfaces through rings of points that follow several
+ *   bodies at once.
  * - **Repeat features** repeat earlier features: a pattern (in a line or
  *   around an axis) or a mirror about a reference plane. Each copy keeps its
  *   feature's operation.
@@ -81,6 +83,8 @@ const bodyBase = {
   /** Detail levels it shows at; absent: all. */
   visibility: z.array(z.enum(DETAIL_LEVELS)).min(1).max(3).optional(),
   material: z.string().trim().min(1).max(80).optional(),
+  /** Holds the part up (a hanger wire, rod or bracket): clearance zones are measured from the solids that don't say this. Solids (`join`) only. */
+  support: z.boolean().optional(),
 };
 
 const repeatBase = {
@@ -89,6 +93,73 @@ const repeatBase = {
   /** Earlier features it repeats (body or repeat features). */
   features: z.array(idSchema).min(1).max(200),
 };
+
+/** A peer that advertises this stores and draws skins; an older one refuses the feature, so writers refuse first. */
+export const GEOMETRY_PART_SKIN_1_FEATURE = "geometry:part_skin_1";
+
+/** The most one skin holds as written, and draws once smoothed. */
+export const SKIN_LIMITS = { patches: 1000, rings: 400, around: 256, points: 24_000, regions: 200, smooth: 3, drawnVertices: 200_000 } as const;
+export const DEFAULT_SKIN_SMOOTH = 2;
+/** Points round a ring drawn as a circle, when its patch doesn't say. */
+export const DEFAULT_SKIN_AROUND = 8;
+
+const direction3Schema = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
+const shareSchema = z.number().min(0).max(1);
+const skinRingBase = {
+  /** The bodies this ring follows, and how much each counts: one number for the ring, or one for each of its points. Points it leaves at 0 follow the nearest, as all do when it's absent. */
+  follow: z.record(idSchema, z.union([shareSchema, z.array(shareSchema).max(SKIN_LIMITS.around)])).optional(),
+  /** The surface breaks here instead of curving: a hem, a brim, the rim of a cap. */
+  sharp: z.boolean().optional(),
+};
+export const skinRingSchema = z.union([
+  /** x, y, z of each point in turn, in the part's frame as drawn. */
+  z.object({ points: z.array(z.number().finite()).min(6).max(SKIN_LIMITS.around * 3), ...skinRingBase }),
+  /** A circle, or an ellipse with `across`, square to the way from ring to ring. */
+  z.object({
+    at: point3Schema,
+    /** 0 for an end that closes to a point. */
+    radius: dimSchema,
+    /** Half its size the other way, square to `toward`. Absent: `radius`. */
+    across: dimSchema.optional(),
+    /** The way it faces. Absent: along the rings either side. */
+    facing: direction3Schema.optional(),
+    /** Where its first point is, from its middle. Absent: behind (-x), or below for one that faces along x. */
+    toward: direction3Schema.optional(),
+    ...skinRingBase,
+  }),
+]);
+export type SkinRing = z.infer<typeof skinRingSchema>;
+
+const spanSchema = z.tuple([z.number().int().min(0), z.number().int().min(0)]);
+export const SKIN_ENDS = ["open", "closed", "first", "last", "joined"] as const;
+export const skinPatchSchema = z.object({
+  /** Every ring has as many points, joined to the same ones of the next ring. */
+  rings: z.array(skinRingSchema).min(2).max(SKIN_LIMITS.rings),
+  /** Points in a ring drawn as a circle. */
+  around: z.number().int().min(3).max(SKIN_LIMITS.around).optional(),
+  /** Each ring is a line from edge to edge, not a loop: cloth, a leaf, a flap. */
+  sheet: z.boolean().optional(),
+  /** Which ends get a flat lid; `joined`: the last ring meets the first. Absent: every end no other patch carries on from. For a round end, close the last ring to a point (radius 0). */
+  ends: z.enum(SKIN_ENDS).optional(),
+  /** Faces left out, between two rings, two points round, or both: an opening, or somewhere another patch grows from. */
+  holes: z.array(z.object({ rings: spanSchema.optional(), points: spanSchema.optional() })).max(64).optional(),
+  /** Absent: the skin's. */
+  material: z.string().trim().min(1).max(80).optional(),
+  /** Another material between two rings, two points round, or both. A later one wins. */
+  materials: z.array(z.object({ material: z.string().trim().min(1).max(80), rings: spanSchema.optional(), points: spanSchema.optional() })).max(64).optional(),
+});
+export type SkinPatch = z.infer<typeof skinPatchSchema>;
+
+/** A soft ball in the part's frame as drawn. What is in it follows one body, most at its middle and not at all at its edge. */
+export const skinRegionSchema = z.object({
+  body: idSchema,
+  at: point3Schema,
+  /** One radius, or one along each of the part's axes. */
+  radius: z.union([dimSchema, z.tuple([dimSchema, dimSchema, dimSchema])]),
+  /** How much it follows at the middle. Absent: 1, all of it. */
+  strength: z.number().min(0).max(1).optional(),
+});
+export type SkinRegion = z.infer<typeof skinRegionSchema>;
 
 export const featureSchema2 = z.discriminatedUnion("kind", [
   z.object({
@@ -146,8 +217,28 @@ export const featureSchema2 = z.discriminatedUnion("kind", [
     /** A reference plane (built-in or the model's own). */
     plane: idSchema,
   }),
+  /**
+   * One smooth surface through rings of points that follows several bodies at
+   * once, so it bends where rigid solids come apart (`skin.ts`). Points in the
+   * same place are one point, so patches grow out of each other. Cuts don't
+   * reach it, and no body lists it: `follow` says what it goes with.
+   */
+  z.object({
+    kind: z.literal("skin"),
+    ...bodyBase,
+    operation: z.literal("join"),
+    /** The bodies it may follow, `ground` included. Absent: all of them. */
+    follow: z.array(idSchema).min(1).max(100).optional(),
+    /** Times each face is cut in four at fine detail. Coarser levels take fewer. */
+    smooth: z.number().int().min(0).max(SKIN_LIMITS.smooth).optional(),
+    /** Drawn from inside too. A patch that is a sheet always is. */
+    bothSides: z.boolean().optional(),
+    patches: z.array(skinPatchSchema).min(1).max(SKIN_LIMITS.patches),
+    regions: z.array(skinRegionSchema).max(SKIN_LIMITS.regions).optional(),
+  }),
 ]);
 export type PartFeature2 = z.infer<typeof featureSchema2>;
+export type SkinFeature = Extract<PartFeature2, { kind: "skin" }>;
 
 /** Directions a symbol is drawn for: from above (plans), from below (reflected ceiling plans), and the four sides. */
 export const PART_SYMBOL_VIEWS = ["plan", "below", "front", "back", "left", "right"] as const;

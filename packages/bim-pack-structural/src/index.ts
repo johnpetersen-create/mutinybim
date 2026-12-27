@@ -52,6 +52,9 @@ export { PRECAST_FAMILIES, PRECAST_SECTIONS, doubleTeeOfWidth, doubleTeeWidthRan
 export { LIVE_LOAD_RATES, LIVE_LOAD_RATE_KEY, LIVE_LOAD_RATE_TARGET, ROOF_ORDINARY_USE, STRUCT_RATE_VALUES, STRUCT_SPACE_USES, liveLoadRate, type LiveLoadRate } from "./live-loads";
 export { simpleBeam, simpleBeamCalcInputSchema, SimpleBeamInputError, SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, type PointLoad, type SimpleBeamInput, type SimpleBeamResult, type SimpleBeamCalcInput } from "./simple-beam";
 export { SIMPLE_BEAM_CALC, SIMPLE_BEAM_METHOD, runSimpleBeam } from "./calc";
+export { W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_CALC_ID, W_BEAM_STRENGTH_CALC_VERSION, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_STRENGTH_MODEL_CALC_ID, W_BEAM_STRENGTH_MODEL_CALC_VERSION, runWBeamStrength, runWBeamStrengthOnModel, wBeamStrengthInputSchema, wBeamStrengthModelInputSchema, type WBeamStrengthInput, type WBeamStrengthModelInput, type WBeamStrengthResult, type WBeamStrengthStatus, type WBeamStrengthOutcome, type WBeamFlexureState } from "./w-beam-strength";
+export { W_BEAM_DESIGN_CALC, W_BEAM_DESIGN_CALC_ID, W_BEAM_DESIGN_CALC_VERSION, runWBeamDesign, wBeamDesignInputSchema, type WBeamDesignInput, type WBeamDesignResult, type WBeamCandidateResult, type WBeamCandidateStatus, type WBeamCandidateEvaluation } from "./w-beam-design";
+export { SET_W_BEAM_SECTION_COMMAND, SET_W_BEAM_SECTION_COMMAND_DEF, setWBeamSectionCommandSchema, W_BEAM_SIZING_STATE_KEY, W_BEAM_SIZING_SECTION_KEY, W_BEAM_SIZING_RUN_KEY, W_BEAM_SIZING_CATALOGUE_KEY, W_BEAM_SIZING_REASON_KEY } from "./w-beam-sizing";
 export { GRAVITY_LOAD_PATH_CALC, GRAVITY_LOAD_PATH_CALC_ID, GRAVITY_LOAD_PATH_CALC_VERSION } from "./gravity-load-path-calc";
 export { straightBarMat, type RebarMatSpec } from "./rebar";
 export { REBAR, beta1, developmentLength, oneWayShearVc, requiredFlexuralSteel, slabMinSteelRatio, factoredFromService, LICENSED_REVIEW_NOTICE, type BarSize } from "./aci-concrete";
@@ -96,7 +99,7 @@ export {
 } from "./prestressed";
 export { PRESTRESSED_MEMBER_CALC, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_CITES, PRESTRESSED_REVIEW_NOTICE, runPrestressedMember } from "./prestressed-calc";
 export { PRESTRESSED_MEMBER_SHEET, PRESTRESSED_MEMBER_SHEET_ID, prestressedMemberSheetSpec } from "./prestressed-sheet";
-export { woodBeam, woodBeamInputSchema, beamStabilityFactor, effectiveLength, temperatureFactors, WOOD_BEAM_CALC_ID, WOOD_BEAM_CALC_VERSION, type WoodBeamInput, type WoodBeamResult } from "./wood-beam";
+export { glulamVolumeFactor, woodBeam, woodBeamInputSchema, beamStabilityFactor, effectiveLength, temperatureFactors, WOOD_BEAM_CALC_ID, WOOD_BEAM_CALC_VERSION, type WoodBeamInput, type WoodBeamResult } from "./wood-beam";
 export { WOOD_BEAM_CALC, WOOD_BEAM_EXAMPLE, WOOD_BEAM_NOTICE, runWoodBeam } from "./wood-beam-calc";
 export { WOOD_BEAM_SHEET, woodBeamSheetSpec } from "./wood-beam-sheet";
 export { tributaryStrips, carriesDeck, deckPointShares, type DeckSpan, type SpanSupport, type TributaryStrip, type DeckPointShare } from "./tributary";
@@ -115,6 +118,7 @@ export {
   LOAD_PATH_BASIS,
   LOAD_PATH_DEAD_LOAD_COMPLETE,
   LOAD_PATH_DEAD_LOAD_GAP,
+  foundationsUnder,
   type Bearing,
   type BeamLoadResult,
   type CaseLoads,
@@ -141,6 +145,20 @@ export * from "./anchorage";
 export { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
 export { ANCHOR_FIELD_PROVIDER, GEOMETRY_OK, ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE, ANCHOR_SCHEDULE_TEMPLATES } from "./anchorage-fields";
 export { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID } from "./anchorage-lint";
+export * from "./wood-framing";
+export * from "./wood-design";
+export * from "./wood-connection";
+export * from "./wood-floor";
+export * from "./wood-roof";
+export * from "./gravity-transfer";
+export * from "./lateral";
+export * from "./connectors";
+export * from "./fire-blocking";
+export * from "./cfs";
+export { otherWallMaterial, type WallMaterial, type WallMaterialConflict } from "./wall-material";
+export * from "./wall-bracing";
+export * from "./framing-cuts";
+export * from "./wood-order";
 export { ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE } from "./pack";
 
 export * from "./plan-symbols";

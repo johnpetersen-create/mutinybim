@@ -56,6 +56,8 @@ const query = (attributes: string[], ...relations: string[]): Partial<ItemsDataC
 });
 
 const NAMES = query(["Name"]);
+const SLABS = query(["PredefinedType"], "IsDefinedBy", "Decomposes");
+const PARTS = query([], "IsDecomposedBy");
 const OCCURRENCE = query(["Name", "LongName"], "IsDefinedBy", "ContainedInStructure", "Decomposes", "FillsVoids", "VoidsElements");
 const TYPE_SETS = query(["Name"], "HasPropertySets");
 const SET_VALUES = query(["Name", "NominalValue"], "HasProperties");
@@ -118,6 +120,46 @@ export function statesSiThermalUnit(read: ReadItems, assignments: readonly numbe
     }
   }
   return declared === 1;
+}
+
+/** What a slab says it is besides its class. */
+export interface SlabFacts {
+  /** Its PredefinedType, else its type's. */
+  readonly predefinedType?: string;
+  /** The element it is a part of (IfcRelAggregates). */
+  readonly whole?: StatedItem;
+}
+
+const SLAB = /^IFCSLAB(?:STANDARDCASE|ELEMENTEDCASE)?$/;
+
+function predefinedTypeOf(item: ItemData | undefined): string | undefined {
+  const value = textOf(item, "PredefinedType")?.toUpperCase();
+  return value === "NOTDEFINED" ? undefined : value;
+}
+
+/** Each slab's type and whole. Read for every slab, past `STATED_DETAIL_LIMIT`: they decide which slabs are roofs. */
+export function readSlabs(read: ReadItems, items: readonly StatedItem[]): Map<number, SlabFacts> {
+  const facts = new Map<number, SlabFacts>();
+  inChunks(items.filter((item) => SLAB.test(item.ifcClass)).map((item) => item.id), (chunk) => {
+    const rows = read(chunk, SLABS);
+    chunk.forEach((slabId, i) => {
+      const item = rows[i];
+      const predefinedType = predefinedTypeOf(item) ?? predefinedTypeOf(related(item, "IsDefinedBy").find((d) => classOf(d) === "IFCSLABTYPE"));
+      const whole = related(item, "Decomposes")[0], id = whole && idOf(whole);
+      facts.set(slabId, { ...(predefinedType ? { predefinedType } : {}), ...(whole && id !== undefined ? { whole: { id, ifcClass: classOf(whole) } } : {}) });
+    });
+  });
+  return facts;
+}
+
+/** The class of every part each element is made of (IfcRelAggregates), whether or not the part has a shape. */
+export function readPartClasses(read: ReadItems, ids: readonly number[]): Map<number, string[]> {
+  const parts = new Map<number, string[]>();
+  inChunks(ids, (chunk) => {
+    const items = read(chunk, PARTS);
+    chunk.forEach((id, i) => parts.set(id, related(items[i], "IsDecomposedBy").map(classOf)));
+  });
+  return parts;
 }
 
 interface SetValues {

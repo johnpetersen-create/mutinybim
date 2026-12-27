@@ -11,6 +11,7 @@ import {
   unitCoolingPeak,
   type UnitCoolingPeak,
   extractThermalEnvelopeAndAssumptions,
+  unfilledOpeningWarnings,
   type ThermalAirflowGovernor,
 } from "@permitzip/bim-pack-thermal";
 import { evaluateUnitCoolingLoad, unitsServingSpaces } from "./unit-cooling";
@@ -372,6 +373,9 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
   if (nonConvexSpaceIds.length > 0) {
     issues.push({ severity: "warning", message: `${nonConvexSpaceIds.length} non-convex space(s) (${nonConvexSpaceIds.join(", ")}) — check solar interior distribution before full EnergyPlus run.`, cite: [] });
   }
+  for (const message of unfilledOpeningWarnings(model, evaluated.boundaries.spaces.filter((s) => evaluated.spaces.some((r) => r.spaceId === s.spaceId)))) {
+    issues.push({ severity: "warning", message, cite: [] });
+  }
   const underPlenum = rows.filter((r) => r.underReturnPlenum);
   if (underPlenum.length > 0) {
     issues.push({ severity: "info", message: `${underPlenum.map((r) => `${r.number} ${r.name}`.trim()).join(", ")}: under a return plenum. This method counts lighting in the room and omits the return path. Check the EnergyPlus paths and heat pickup separately (hvacSystems[].returnPlenums). Do not add the same lighting load twice.`, cite: [] });
@@ -385,7 +389,7 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
 
 export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
-  version: "1.3.0",
+  version: "1.4.0",
   domain: "mechanical",
   title: "Design-day HVAC heating & cooling loads (quick estimate)",
   summary:
@@ -416,7 +420,7 @@ const envelopeSummaryInput = z.object({
 
 export const buildingEnvelopeSummaryCalc = defineCalc({
   id: "mech.building_envelope_summary",
-  version: "1.1.0",
+  version: "1.2.0",
   domain: "mechanical",
   title: "Building envelope & HVAC load basis summary (ASHRAE 90.1 / IECC 2021 + EnergyPlus 26.1)",
   summary:
@@ -471,6 +475,7 @@ export const buildingEnvelopeSummaryCalc = defineCalc({
     if (report.simulationBasis.climateZoneWarning) {
       issues.push({ severity: "warning", message: report.simulationBasis.climateZoneWarning, cite: [] });
     }
+    for (const message of report.unfilledOpenings) issues.push({ severity: "warning", message, cite: [] });
     if (report.compiled.defaultDesignDays) {
       issues.push({
         severity: "warning",

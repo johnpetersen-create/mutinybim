@@ -19,8 +19,16 @@ const NOTES: Readonly<Record<(typeof WALK_SOUNDS)[number], readonly Note[]>> = {
   buzzer: [note(0, 0.5, 120, "sawtooth", 0.2)],
   alarm: [0, 0.5, 1, 1.5].map((at) => note(at, 0.45, 620, "square", 0.12, 940)),
   cheer: [523.3, 659.3, 784, 1046.5].map((hz, i) => note(i * 0.11, 0.6, hz, "triangle", 0.25)),
+  creak: [note(0, 0.35, 95, "sawtooth", 0.09, 150), note(0.3, 0.5, 150, "sawtooth", 0.09, 80)],
+  thud: [note(0, 0.28, 110, "sine", 0.5, 38), note(0, 0.05, 240, "triangle", 0.2)],
+  whoosh: [note(0, 0.4, 180, "triangle", 0.3, 1100), note(0.1, 0.45, 260, "sine", 0.25, 1500)],
+  heartbeat: [0, 0.9, 1.8].flatMap((at) => [note(at, 0.12, 62, "sine", 0.55, 48), note(at + 0.22, 0.14, 54, "sine", 0.45, 42)]),
+  music_box: [1318.5, 1568, 2093, 1568, 1760, 1396.9, 1174.7, 1318.5].map((hz, i) => note(i * 0.28, 0.6, hz, "sine", 0.16)),
 };
 
+/** How much of a sound's level a gentle play keeps, and how slowly it comes in. */
+const GENTLE_LEVEL = 0.35;
+const GENTLE_IN_SECONDS = 0.12;
 /** Past this many at once a new sound isn't started. */
 const MAX_AT_ONCE = 8;
 /** A game's own sounds held at a time, and how big one may be. */
@@ -44,6 +52,9 @@ export class WalkSounds {
   private playing = 0;
   /** What is playing at a place, by the node its sound goes into, until it ends. */
   private readonly places = new Map<AudioNode, { readonly ears: readonly GainNode[]; readonly hears: () => Heard; told: Heard; until: number }>();
+
+  /** `gentle`: quieter, and nothing starts all at once. */
+  constructor(private readonly gentle = false) {}
 
   /** `hears` says how it reaches the walker from its place now. Null: it has none, and plays as it is. */
   play(sound: string, hears: (() => Heard) | null): void {
@@ -100,8 +111,10 @@ export class WalkSounds {
 
   private start(context: AudioContext, source: AudioScheduledSourceNode, from: number, seconds: number, level: number, out: AudioNode): void {
     const gain = context.createGain();
-    gain.gain.setValueAtTime(level, from);
-    gain.gain.setValueAtTime(level, from + seconds * 0.7);
+    const loud = this.gentle ? level * GENTLE_LEVEL : level;
+    gain.gain.setValueAtTime(this.gentle ? 0 : loud, from);
+    if (this.gentle) gain.gain.linearRampToValueAtTime(loud, from + Math.min(GENTLE_IN_SECONDS, seconds * 0.5));
+    gain.gain.setValueAtTime(loud, from + seconds * 0.7);
     gain.gain.linearRampToValueAtTime(0, from + seconds);
     source.connect(gain).connect(out);
     const place = this.places.get(out);

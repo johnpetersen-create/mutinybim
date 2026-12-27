@@ -68,6 +68,25 @@ describe("a rule asked for by name that can't run", () => {
     expect(evaluateClashReport(head, { ...NAMED, ids: ["sensor"], involving: true }, [], undefined, LINKED).not_checked).toBeUndefined();
   });
 
+  it("does not count losing the last ceiling as resolving a sensor or adding it as introducing a clash", () => {
+    const m = bare();
+    const before = m.head;
+    withUpgradePolicy(() => true, () => m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "board", levelId: "lvl-1", heightMm: 2600, outline: [{ x: 5000, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 4000 }, { x: 5000, y: 4000 }] }] }));
+    const options = { ...NAMED, compare: true };
+    const lost = evaluateClashReport(before, options, [], m.head);
+    expect(lost).toMatchObject({ total: 0, not_run: NOT_RUN });
+    expect(lost.changes).toBeUndefined();
+    expect(lost.warning).toContain("no-host did not run on the edited model");
+    const placement = evaluateClashReport(before, { types: ["placement"], ruleset: "issue", compare: true }, [], m.head);
+    expect(placement.warning).toContain("no-host did not run on the edited model");
+    expect(placement.changes).toBeUndefined();
+    const added = evaluateClashReport(m.head, options, [], before);
+    expect(added).toMatchObject({ total: 1, not_checked: [{ elementIds: ["light"] }] });
+    expect(added.changes).toBeUndefined();
+    expect(added.warning).toContain("no-host did not run on the input model");
+    expect(evaluateClashReport(m.head, options, [], m.head).changes).toMatchObject({ retained: 1 });
+  });
+
   it("stays out of an ordinary report, which would list every rule the model has nothing for", () => {
     const report = evaluateClashReport(bare().head);
     expect(report.not_run).toBeUndefined();

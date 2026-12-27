@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command } from "@permitzip/bim-kernel";
+import { elementValues, priceTakeoff, type Command, type CostRate, type CostSourceDef, type ModelState } from "@permitzip/bim-kernel";
 
 const GROUP = "group-a1103-renovation";
 
@@ -85,4 +85,45 @@ export function showcaseRenovationPhases(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a1103-existing-south", sheetId, viewId: "view-a1103-existing-south", center: { x: 234, y: 166 }, scale: 125 },
     { type: "place_viewport", viewportId: "vp-a1103-new-south", sheetId, viewId: "view-a1103-new-south", center: { x: 234, y: 216 }, scale: 125 },
   ];
+}
+
+/**
+ * The same renovation priced by phase, beside its plans: new work at normal rates, what comes out at demolition rates,
+ * and what stays only counted. The door coming out has no demolition rate, so it is named and left out of the total.
+ * Made-up rates; they stay in this function and only the printed summary reaches the sheet.
+ */
+export function showcaseRenovationPrice(model: ModelState): readonly Command[] {
+  const party = { kind: "gc" as const, id: "showcase-renovation-estimator", label: "Showcase estimator" };
+  const provenance = { ownedBy: { party: party.id }, source: "showcase-renovation", date: "2026-12-01" };
+  const rate = (classId: string, measure: string, per: string, dollars: number, extra: Partial<CostRate> = {}): CostRate => ({
+    classId, measure, per, unitRate: { minor: dollars * 100, currency: "USD" }, provenance, ...extra,
+  });
+  const source: CostSourceDef = {
+    id: "showcase-renovation", party, basis: "estimate", currency: "USD", effectiveDate: "2026-12-01", visibility: { kind: "party_only" },
+    rates: () => [
+      rate("arch.wall", "qto.length", "ft", 180),
+      rate("arch.wall", "qto.length", "ft", 35, { work: "demolition" }),
+      rate("arch.door", "qto.count", "ea", 2400),
+    ],
+  };
+  // This building only: the campus around it is priced on G-901.
+  const elements = Object.fromEntries(elementValues(model.elements)
+    .filter((el) => el.kind === "level" || el.kind === "organization" || el.kind === "element_type" || ("groupId" in el && el.groupId === GROUP))
+    .map((el) => [el.id, el]));
+  const priced = priceTakeoff({ ...model, elements }, source.id, party.id, { sources: [source] });
+  const usd = (minor: number) => `$${(minor / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  const name = (code: string) => (code === "arch.wall" ? "Walls" : code === "arch.door" ? "Doors" : code);
+  return [{
+    type: "add_field_block", itemId: "note-a1103-price", sheetId: "sheet-a1103-renovation-phases", at: { x: 256, y: 16 }, textSize: 1.9,
+    block: {
+      title: "PRICED BY PHASE (MADE-UP RATES)", graphics: { maxWidthMm: 90 },
+      template: [
+        "Work | Item | Quantity | Cost",
+        ...priced.lines.map((l) => `${l.work ? "Demolition" : "New"} | ${name(l.code)} | ${l.quantity.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${l.per} | ${usd(l.amount.minor)}`),
+        ...priced.noRate.map((l) => `${l.work ? "Demolition" : "New"} | ${name(l.code)} | ${l.elementCount} ea | No rate`),
+        ...(priced.existing ?? []).map((l) => `Existing, stays | ${name(l.code)} | ${l.elementCount} ea | Not work`),
+        `Total of priced lines | | | ${usd(priced.total.minor)}`,
+      ].join("\n"),
+    },
+  }];
 }

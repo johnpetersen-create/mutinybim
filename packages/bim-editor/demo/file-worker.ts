@@ -12,7 +12,7 @@ async function exportFile(job: IfcFileJob) {
   const set = bindPinnedPacks(model)
   if (JSON.stringify(set.pins()) !== packs) throw new Error('The writer cannot load the same add-ons as the open model.')
   for (const { digest, mesh } of meshes) {
-    const problem = meshFileBodies.add(digest, encodeMeshFile(mesh.positions, mesh.indices))
+    const problem = meshFileBodies.add(model.modelId, digest, encodeMeshFile(mesh.positions, mesh.indices))
     if (problem) throw new Error(`The writer could not verify an imported mesh: ${problem}`)
   }
   if (hasModeledParts(model)) await initPartGeometry()

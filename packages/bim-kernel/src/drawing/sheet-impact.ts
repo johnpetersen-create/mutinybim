@@ -43,6 +43,7 @@ import { renderKeynotesBlockPrimitives } from "./keynote-block";
 import { renderLegendBlockPrimitives } from "./legend-block";
 import type { Primitive } from "./sheet";
 import { buildSheetSceneFor, buildViewScene, frameForViewport, modelToPaper, sheetViewports, visiblePlanParts, type ViewFrame } from "./views";
+import { storedField, storedFields } from "../stored-record";
 
 export interface SheetPaperRect {
   readonly min: Vec2;
@@ -923,9 +924,8 @@ export function diffSheetScenes(beforeModel: ModelState, afterModel: ModelState,
 function elementDiscipline(el: BimElement): string | null {
   const part = (el as { partition?: { discipline?: string } }).partition ?? DEFAULT_PARTITION;
   if (typeof part.discipline === "string" && part.discipline.trim()) return part.discipline.trim();
-  const rec = el as unknown as Record<string, unknown>;
-  if (typeof rec.discipline === "string" && rec.discipline.trim()) return rec.discipline.trim();
-  return null;
+  const own = storedField(el, "discipline");
+  return typeof own === "string" && own.trim() ? own.trim() : null;
 }
 
 function elementLevelName(model: ModelState, el: BimElement): string | null {
@@ -980,7 +980,7 @@ function expandLinkedIds(
   for (const id of directChangedIds) {
     for (const el of [beforeModel.elements[id], afterModel.elements[id]]) {
       if (!isLive(el)) continue;
-      const rec = el as unknown as Record<string, unknown>;
+      const rec = storedFields(el);
       if (el.kind === "part_type" && typeof rec.typeId === "string") {
         changedPartTypeIds.add(rec.typeId);
       }
@@ -992,7 +992,7 @@ function expandLinkedIds(
     for (const model of [beforeModel, afterModel]) {
       for (const el of elementsOfKind(model.elements, "part")) {
         if (!isLive(el)) continue;
-        const typeId = (el as unknown as { typeId?: string }).typeId;
+        const typeId = el.typeId;
         if (typeId && changedPartTypeIds.has(typeId) && !expanded.has(el.id)) {
           expanded.add(el.id);
           linkSourceById.set(el.id, typeId);
@@ -1130,7 +1130,7 @@ function dynamicBlockDiff(
   afterModel: ModelState,
   item: DrawingItem,
 ): { readonly changed: boolean; readonly box: SheetPaperRect | null } {
-  const block = (item as unknown as { block?: { kind?: string; table?: unknown } }).block;
+  const block = (item as { block?: { kind?: string; table?: unknown } }).block;
   if (!block || (block.kind !== "legend" && block.kind !== "keynotes")) return { changed: false, box: null };
   try {
     const render = (model: ModelState): readonly Primitive[] =>
@@ -1161,7 +1161,7 @@ export interface FindImpactedSheetsOptions {
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
 function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number | null } {
-  const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
+  const legacy = sheet as { name?: string; discipline?: string; sortOrder?: number };
   const discipline =
     (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
     (typeof legacy.discipline === "string" && legacy.discipline.trim()) ||
@@ -1200,7 +1200,7 @@ export function findImpactedSheets(
   for (const id of expandedIds) {
     if (!statusById.has(id)) {
       const el = afterModel.elements[id] ?? beforeModel.elements[id];
-      const rec = el as unknown as { mark?: string; name?: string; number?: string } | undefined;
+      const rec = el as { mark?: string; name?: string; number?: string } | undefined;
       const label = rec?.mark || rec?.number || rec?.name || id;
       statusById.set(id, { status: "modified", label });
     }
@@ -1303,7 +1303,7 @@ export function findImpactedSheets(
           const bd = dynamicBlockDiff(beforeModel, afterModel, item);
           if (bd.changed) {
             recordHit(item.id);
-            const blockKind = (item as unknown as { block?: { kind?: string } }).block?.kind ?? "block";
+            const blockKind = (item as { block?: { kind?: string } }).block?.kind ?? "block";
             addReason(`Dynamic ${blockKind} block updated`);
             if (bd.box) {
               highlights.push({

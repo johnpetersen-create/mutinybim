@@ -1,6 +1,7 @@
 /** Lane Q (round 7): quantities, classification, construction stages and the reserved cost engine. Shapes are in `./types` (exported by the kernel index). */
 export * from "./measure";
 export * from "./repeating-assembly";
+export * from "./room-wall-finishes";
 export * from "./group";
 export * from "./hosted";
 export * from "./delta";
@@ -18,11 +19,14 @@ export * from "../construction/commands";
 export * from "../construction/gantt-cpm";
 export * from "../construction/planned-progress";
 export * from "../cost/sources";
+export { phasesWithWork } from "../cost/phase-work";
 export { priceTakeoff, pricingCoverage } from "../cost/price";
-export type { DerivedTotalProvenance, NoRateLine, PricedBreakdownTotals, PricedLine, PricedTakeoff, PricedTwice, PriceTakeoffOptions, PricingCoverage, PricingCoverageStatus, UnpricedLine } from "../cost/price";
+export type { DerivedTotalProvenance, ExistingLine, NoRateLine, PricedBreakdownTotals, PricedLine, PricedTakeoff, PricedTwice, PriceTakeoffOptions, PricingCoverage, PricingCoverageStatus, TemporaryWork, UnpricedLine } from "../cost/price";
 export * from "../cost/reconciliation";
 export * from "../cost/integrity";
 export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceReceipt } from "../cost/currency-evidence";
 export * from "../schedules/templates/takeoff";
+export * from "./bill-of-materials";
+export * from "../schedules/templates/bill-of-materials";
 export { fundingMapDigest, reviewFundingScope, type FundingMap, type FundingReview, type PinnedFundingMap } from "../cost/funding";
 export { procurementPlanDigest, reviewProcurementLedger, reviewProcurementScopeSet, type PinnedProcurementPlan, type ProcurementLedger, type ProcurementPlan, type ProcurementScopeSet } from "../cost/procurement";

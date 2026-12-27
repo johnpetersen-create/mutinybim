@@ -5,15 +5,16 @@ import { modelLevels } from "../levels";
 import { partHostSchema, type PartHost } from "../spatial";
 import type { SiteContextMassing, SiteScatterGroup, SiteScatterInstance } from "../site";
 import type { view3dPropsShape } from "../view3d";
-import type { ViewAtmosphere, ViewFlashlight, ViewFog, ViewSiteContextVisibility } from "../view-atmosphere";
 import { partWithoutPictures } from "../materials/part-materials";
+import { forkLoadOf } from "../part-model/load";
 import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
 import { usablesOf } from "../use/usable";
 import type { KindPlayFace, PlayContext } from "./face";
 import { playGame } from "./game";
 import { picturesLeft, playMaterial } from "./material";
-import { namedOnly, sentOf, travels, type Decided } from "./named";
+import { namedOnly, sentOf, type Decided } from "./named";
 import { playPartType } from "./part-type";
+import { playSky } from "./sky";
 import { playValues } from "./values";
 
 type Kernel = BimElement["kind"];
@@ -39,28 +40,6 @@ const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "d
 /** Where a walk starts and what there is to play in it. Never whose view it is. A game goes word by word (`playGame`). */
 const VIEW_3D: Decided<Pick<ViewProps, keyof typeof view3dPropsShape>> = { camera3d: true, walkProfile: true, walkCourse: true, walkGame: false, cropBox3d: true, workingFor: false };
 const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(VIEW_3D) as (keyof typeof VIEW_3D)[]).filter((key) => VIEW_3D[key])];
-
-const ATMOSPHERE: Decided<ViewAtmosphere> = {
-  lightingPreset: true, useSolarTime: true, localTimeHours: true, dayOfYear: true, hdriMode: true, hdriUri: false, hdriIntensity: true, hdriRotationDeg: true,
-  hdriAsBackground: true, exposureOffset: true, emitterDimmer: true, emitterColorTempK: true, interiorSpotShadows: true, siteContext: false,
-  darkness: true, fog: false, flicker: true, flashlight: false,
-};
-const FOG: Decided<ViewFog> = { visibilityMm: true, color: true };
-const FLASHLIGHT: Decided<ViewFlashlight> = { on: true, beamDeg: true, reachMm: true, brightness: true, color: true };
-const SITE_CONTEXT: Decided<ViewSiteContextVisibility> = { terrain: true, imagery: true, massing: true, scatter: true };
-
-/** A sky somebody uploaded, or one at an address, is a file; the rest of the light is not. */
-function playSky(from: ViewAtmosphere): ViewAtmosphere {
-  const { hdriUri, siteContext, fog, flashlight } = from;
-  return {
-    ...sentOf(from, ATMOSPHERE),
-    ...(hdriUri === undefined ? {} : hdriUri !== null && !travels(hdriUri) ? { hdriUri: null, hdriMode: "auto" } : { hdriUri }),
-    ...(siteContext ? { siteContext: sentOf(siteContext, SITE_CONTEXT) } : {}),
-    // Null says there is none.
-    ...(fog === undefined ? {} : { fog: fog && sentOf(fog, FOG) }),
-    ...(flashlight === undefined ? {} : { flashlight: flashlight && sentOf(flashlight, FLASHLIGHT) }),
-  };
-}
 
 function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {
   if (view.id !== ctx.startViewId) return null;
@@ -109,9 +88,14 @@ const WALL_WORDS = /\b(?:curtain|storefront|glass|glazed|window\s*wall|exterior|
 /** A steel or concrete section's own name ("W16x26"), out of whatever else the member is called. */
 const SECTION_NAME = /(?<=^|\s)(?=\S*\d)[A-Za-z0-9.\/×-]+(?=\s|$)/;
 
-/** What it is called shows when someone can use it, and nowhere else. */
+/** Whoever works the forks is told by name which load is down, or why it won't lift. */
+const isLoad = (el: BimElement, { elements }: PlayContext) => {
+  const type = el.kind === "part" ? elements[el.typeId] : undefined;
+  return type?.kind === "part_type" && forkLoadOf(type.definition) !== null;
+};
+/** What it is called shows when someone can use it or lift it with forks, and nowhere else. */
 const markShown = (el: BimElement & { readonly mark?: string }, ctx: PlayContext): { mark?: string } =>
-  (el.mark === undefined ? {} : { mark: el.mark && usablesOf(ctx.elements, el.id).length > 0 ? el.mark : "" });
+  (el.mark === undefined ? {} : { mark: el.mark && (isLoad(el, ctx) || usablesOf(ctx.elements, el.id).length > 0) ? el.mark : "" });
 
 const LAYER: Decided<MaterialLayer> = { materialId: true, thicknessMm: true, function: true, studSpace: true };
 

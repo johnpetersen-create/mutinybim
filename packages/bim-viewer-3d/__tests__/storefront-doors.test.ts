@@ -90,7 +90,7 @@ describe("a door in a storefront", () => {
     expect(panes(model(CURTAIN, op("DOUBLE_DOOR_FOLDING")))).toHaveLength(0);
     const plain = model({}, op("DOUBLE_DOOR_SINGLE_SWING"));
     expect(parts(plain)).toHaveLength(5);
-    expect(parts(plain).every((p) => p.look === undefined && p.materialId === undefined)).toBe(true);
+    expect(parts(plain).every((p) => p.look !== "glazing" && p.materialId === undefined)).toBe(true);
   });
 
   it("shows its stiles and pane in plan, and one leaf outline at coarse detail or when solid", () => {

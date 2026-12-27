@@ -12,7 +12,8 @@ import playableParts from "../../bim-script/examples/playable-parts";
 import { madeBy } from "../../bim-script/__tests__/support/record-part";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { GameWalkController } from "../src/game-walk";
-import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, partPlace, type Solid } from "../src/native-geometry";
+import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, partPlace, partTypeSkins, type Solid } from "../src/native-geometry";
+import { SkinShapes } from "../src/skin-meshes";
 import { ClimbingHands } from "../src/walk-climbing";
 import type { HandHold } from "../src/walk-grip";
 import { WalkPlay, type WalkPlayHost } from "../src/walk-play";
@@ -56,6 +57,23 @@ function meshOf(solid: Solid): THREE.Mesh {
   return mesh;
 }
 
+/** Where the graphics card draws a surface that follows several bodies. */
+function bentBox(root: THREE.Object3D): THREE.Box3 {
+  const box = new THREE.Box3();
+  root.traverse((lod) => {
+    // As drawn near by.
+    const o = lod instanceof THREE.LOD ? lod.levels[0]?.object : undefined;
+    if (!(o instanceof THREE.SkinnedMesh)) return;
+    const { position, skinIndex, skinWeight } = o.geometry.attributes;
+    for (let i = 0; i < position!.count; i++) {
+      const at = new THREE.Vector3();
+      for (let k = 0; k < 4; k++) at.addScaledVector(new THREE.Vector3().fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(new THREE.Matrix4().fromArray(o.skeleton.boneMatrices!, skinIndex!.getComponent(i, k) * 16)), skinWeight!.getComponent(i, k));
+      box.expandByPoint(at.applyMatrix4(o.matrixWorld));
+    }
+  });
+  return box;
+}
+
 /** Where a hand holds something, in the scene. */
 function spotOf({ grip, frame }: HandHold): THREE.Vector3 {
   frame.updateWorldMatrix(true, false);
@@ -92,6 +110,11 @@ function walkIn(model: ModelState, eye: readonly [number, number, number], lookA
     placed: (part) => {
       const { center, yaw } = partPlace(part, DEFAULT_ELEVATIONS, model);
       return new THREE.Matrix4().makeRotationY(yaw).setPosition(...center);
+    },
+    skins: (part) => {
+      const type = model.elements[part.typeId];
+      const skins = type?.kind === "part_type" ? partTypeSkins(type.definition, model.modelId, part.values) : [];
+      return skins.length > 0 ? new SkinShapes(skins, () => new THREE.MeshStandardMaterial()) : null;
     },
     hide: (id) => still.children.filter((o) => o.visible && o.userData.elementId === id).map((o) => { o.visible = false; return () => { o.visible = true; }; }),
     settled,
@@ -142,6 +165,31 @@ describe("a part used while walking", () => {
     expectBox(boxOf(play.root.children), boxOf(drawn));
     walk.stop();
     void camera;
+  });
+
+  it.each([
+    ["as drawn", {}],
+    ["on its side, turned and raised", { mount: "on_side" as const, rotationDeg: 70, offsetMm: 400 }],
+  ])("bends a hose over its joints to exactly where the model would draw it: %s", (_name, place) => {
+    const { model: shape } = leaves;
+    if (!shape || !("bodies" in shape)) throw new Error("the leaves have joints");
+    const rings = ["ground", ...shape.bodies.map((b) => b.id)].map((id, i) => ({ at: { x: i * 500, y: 60, z: 900 }, radius: 25, follow: { [id]: 1 } }));
+    const hosed = { ...leaves, model: { ...shape, features: [...shape.features, { kind: "skin" as const, id: "hose", name: "Hose", operation: "join" as const, material: "#112233", patches: [{ rings }] }] } };
+    const model = modelWith({ door: { partType: hosed, ...place } });
+    const { play, walk, tick, still } = walkIn(model, [0, 1.65, 8], [0, 1.65, 0]);
+    jest.spyOn(walk, "collidersNear").mockImplementation(() => []);
+    (play as unknown as { play: { use(id: string, interaction: string): boolean } }).play.use("door", "leaves");
+    const part = model.elements[asElementId("door")];
+    if (part?.kind !== "part") throw new Error("the door was placed");
+    const drawn = (fold: number) => boxOf(elementSolids({ ...part, values: { ...part.values, fold_q: fold } }, DEFAULT_ELEVATIONS, model).filter((s) => s.materialId === "#112233").map((s) => { const mesh = meshOf(s); mesh.updateMatrixWorld(true); return mesh; }));
+    tick(0.6);
+    play.root.updateMatrixWorld(true);
+    expectBox(bentBox(play.root), drawn(1));
+    expect(drawn(1)).not.toEqual(drawn(0));
+    play.stop();
+    expect(play.root.children).toHaveLength(0);
+    expect(still.children.every((o) => o.visible)).toBe(true);
+    walk.stop();
   });
 
   it("says what E would do, opens the door, and lets the walker through", () => {

@@ -10,7 +10,7 @@ import { inspectPlanRings } from "../placement/plan-rings";
 import { pointInOutline } from "../propose/perimeter";
 import { containsPoint } from "../spaces/space-geometry";
 import { spaceAt } from "../spaces/space-index";
-import { hostSupport, partBaseMm } from "../spatial";
+import { hostSupport, partBaseMm, standsOnRow, standsOnWord } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
 import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
@@ -80,6 +80,8 @@ export interface LinkedSurfaceElement {
 export interface LinkedSurfaceSource {
   /** Stable across revisions of a linked file. */
   readonly linkId?: string;
+  /** The version of the linked file read here: what an import of it records as its `source`. Absent: `modelId`, where a host uses that for the version. */
+  readonly versionId?: string;
   readonly modelId: string;
   readonly label: string;
   readonly elements: readonly LinkedSurfaceElement[];
@@ -371,7 +373,8 @@ function probeOf(model: ModelState, target: SurfacesTarget): Probe | string {
     if (el.host?.kind === "linked") host = { topMm: el.host.topMm, name: `${el.host.name} (linked)`, surface: el.host.surface ?? null, globalId: el.host.globalId ?? null };
     else if (el.host?.kind === "slab") {
       const top = hostSupport(model, el).topMm;
-      if (top !== null) host = { topMm: top, name: `slab ${el.host.elementId}`, surface: "slab", globalId: null };
+      const surface = model.elements[el.host.elementId];
+      if (top !== null) host = { topMm: top, name: `${standsOnWord(surface)} ${el.host.elementId}`, surface: standsOnRow(surface)?.role === "roof" ? "roof" : "slab", globalId: null };
     }
     return { point: { x: el.position.x, y: el.position.y }, z: partBaseMm(model, el), level, host };
   }

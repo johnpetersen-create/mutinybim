@@ -31,11 +31,12 @@ import { draftBaseRevision, drawnPartItemId, type LibraryPartTypeEntry } from '.
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { MutinyIcon, ScrollStrip, useStudioAppearance } from '@permitzip/bim-ui'
 import { cn } from '../../ui/cn'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../ui/empty'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
@@ -70,6 +71,7 @@ import { PartSnap } from './PartSnap'
 import { FeatureLinks } from './FeatureLinks'
 import { PartView3D } from './PartView3D'
 import { PublishPartDialog } from './PublishPartDialog'
+import type { ReadPaintedPicture } from '../../host/project-picture'
 import {
   FACE_FRAMES,
   MM_PER_IN,
@@ -133,6 +135,8 @@ interface Props {
   /** The definition to edit, or null for a new part. */
   initial: PartTypeDefinition | null
   freshCopy?: boolean
+  /** Reads the pictures painted on it, for a library that keeps its own copies. */
+  readPicture?: ReadPaintedPicture
   sketchAction?: CatalogSketchAction
   backLabel?: string
   /** Project row values at open; initial still identifies the library revision for publishing. */
@@ -160,7 +164,7 @@ type EngineState = { status: 'loading' } | { status: 'ready' } | { status: 'fail
  * parameters and sizes, connectors, plan / front / side / 3D views, and a Test
  * tab that flexes every size. Save writes every size to the project library.
  */
-export default function PartEditorWindow({ backLabel, initial, freshCopy, sketchAction, projectDefinition, canEdit, onSave, firmLibrary, onClose, placesAt = null, newCategory }: Props) {
+export default function PartEditorWindow({ backLabel, initial, freshCopy, readPicture, sketchAction, projectDefinition, canEdit, onSave, firmLibrary, onClose, placesAt = null, newCategory }: Props) {
   const studio = useStudioAppearance()
   const [guides, setGuides] = useState(false)
   const [contents, setContents] = useState(() => typeof window === 'undefined' || window.innerWidth >= 960)
@@ -334,7 +338,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
   const featureIndex = full?.features.findIndex(f => f.id === selected) ?? -1
   const currentFeature = full?.features[featureIndex]
   const editTool = currentFeature?.kind === 'imported' ? 'import' : currentFeature?.kind
-  const activeBody = bodyTool ?? (editTool !== 'extrude' && editTool !== 'revolve' ? editTool : undefined)
+  const activeBody = bodyTool ?? (editTool !== 'extrude' && editTool !== 'revolve' && editTool !== 'skin' ? editTool : undefined)
   const inspect = (id: string | null) => {
     setBodyTool(undefined)
     if (panel === 'motion') setPose({})
@@ -503,6 +507,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
             baseRevision={baseRevision}
             partName={draft.groupName || 'this part'}
             sizesText={sizesText}
+            readPicture={readPicture}
             alsoSaveForPlacePart={firmLibrary.save}
             onDone={(m) => {
               setBaseRevision(m.revision)
@@ -1032,12 +1037,22 @@ function FeatureProperties({ unit, draft, selected, params, canEdit, edit, onRem
         </Field>
         <Field>
           <FieldLabel>Makes</FieldLabel>
-          <ToggleGroup type="single" variant="outline" size="sm" value={feature.operation} onValueChange={(v) => v && edit((d) => updateFeature(d, feature.id, (f) => ({ ...f, operation: v as typeof f.operation })))} disabled={!canEdit}>
+          <ToggleGroup type="single" variant="outline" size="sm" value={feature.operation} onValueChange={(v) => v && edit((d) => updateFeature(d, feature.id, (f) => ({ ...f, operation: v as typeof f.operation, ...(v !== 'join' && { support: undefined }) })))} disabled={!canEdit}>
             <ToggleGroupItem value="join">Solid</ToggleGroupItem>
             <ToggleGroupItem value="cut">Void</ToggleGroupItem>
             <ToggleGroupItem value="intersect">Overlap only</ToggleGroupItem>
           </ToggleGroup>
         </Field>
+        {feature.operation === 'join' && (
+          <Field orientation="horizontal">
+            <Checkbox id="pe-f-support" checked={feature.support === true} disabled={!canEdit}
+              onCheckedChange={(v) => edit((d) => updateFeature(d, feature.id, (f) => ({ ...f, support: v === true || undefined })))} />
+            <FieldContent>
+              <FieldLabel htmlFor="pe-f-support" className="font-normal">Only holds the part up</FieldLabel>
+              <FieldDescription className="text-xs">For hanger wires, rods and brackets. Clearance zones measure from the rest of the part.</FieldDescription>
+            </FieldContent>
+          </Field>
+        )}
         {feature.kind === 'extrude' ? (
           <>
             <DimField unit={unit} id="pe-f-start" label="Starts at (along the sketch's normal)" value={feature.start} params={params} disabled={!canEdit} onChange={(dim) => edit((d) => updateFeature(d, feature.id, (f) => (f.kind === 'extrude' ? { ...f, start: dim } : f)))} />

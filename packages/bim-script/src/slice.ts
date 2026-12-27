@@ -21,6 +21,7 @@ import {
   isLiveElement,
   LINT_SETTINGS_FIRM_ID,
   LINT_SETTINGS_PROJECT_ID,
+  MAX_PROTOCOL_FEATURES,
   ORGANIZATION_ROUTING_ZONES_ID,
   relianceOfRecord,
   serviceLinksByRun,
@@ -339,6 +340,7 @@ const linkedSurfaceElementSchema = z.object({
 const linkedSurfaceSourceSchema = z.object({
   verifiedEmpty: z.literal(true).optional(),
   linkId: z.string().min(1).max(200).optional(),
+  versionId: z.string().min(1).max(200).optional(),
   modelId: z.string().min(1).max(200),
   label: z.string().max(400),
   elements: z.array(linkedSurfaceElementSchema).max(50_000),
@@ -358,7 +360,7 @@ export const modelSliceSchema = z.object({
   elements: z.record(z.string(), z.custom<BimElement>((v) => typeof v === "object" && v !== null && typeof (v as { kind?: unknown }).kind === "string")),
   connections: z.array(z.custom<Connection>((v) => typeof v === "object" && v !== null)),
   settings: z.custom<ModelSettings>((v) => typeof v === "object" && v !== null),
-  features: z.array(z.string().max(120)).max(500),
+  features: z.array(z.string().max(120)).max(MAX_PROTOCOL_FEATURES),
   sheetReads: z.union([z.literal("all"), z.array(z.string())]).optional(),
   addOns: z.array(scriptAddOnSchema).max(100).optional(),
   partLibrary: z
@@ -413,6 +415,8 @@ function inReads(el: BimElement, reads: ScriptReads, ids: ReadonlySet<string>): 
   return false;
 }
 
+const isTextStyleRecord = (el: BimElement): boolean => el.kind === "organization" && el.entry.type === "text_style";
+
 /** The calcs `reads.calc` names that read the model, each once, under the model's add-ons (an id no calc has, or a calc that reads no model, asks nothing of the slice). */
 function modelCalcs(model: ModelState, reads: ScriptReads): CalcInfo[] {
   const ids = [...new Set(reads.calc ?? [])];
@@ -420,7 +424,7 @@ function modelCalcs(model: ModelState, reads: ScriptReads): CalcInfo[] {
   return withPackSet(modelStatePackSet(model), () =>
     ids.flatMap((id) => {
       const info = scriptCalcs.get(id)?.info;
-      return info?.needsModel ? [info] : [];
+      return info?.needsModel || info?.readsGivenModel ? [info] : [];
     }),
   );
 }
@@ -501,8 +505,17 @@ function sliceNow(
     if (!isLiveElement(el)) continue;
     modelElementCount++;
     // The model's own materials and layer sets always come along (a few records), so a script that names
-    // `project.…` in a layer, a face or a part body resolves it whatever its reads name.
-    if (whole || calcKinds.has(el.kind) || inReads(el, reads, ids) || isProjectAssetRecord(el)) elements[id] = el;
+    // `project.…` in a layer, a face or a part body resolves it whatever its reads name. So do its text styles:
+    // without them a script would measure and arrange view titles in the standard lettering.
+    if (whole || calcKinds.has(el.kind) || inReads(el, reads, ids) || isProjectAssetRecord(el) || isTextStyleRecord(el)) {
+      elements[id] = el;
+      // Editing even one row validates the live list against its sheet. Carry
+      // the owner through the normal sheet pass, including markup read guards.
+      if (!whole && el.kind === "drawing_item" && el.block?.table?.kind === "keynotes" && el.block.table.sheetId === el.ownerId) {
+        const sheet = model.elements[el.ownerId];
+        if (isLiveElement(sheet) && sheet.kind === "sheet") elements[sheet.id] = sheet;
+      }
+    }
   }
   let wallVoidKinds: ReadonlySet<string> | undefined;
   const cutsWall = (kind: string) => {
@@ -746,6 +759,10 @@ function sliceNow(
       if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
         if (!elements[el.id]) elements[el.id] = el;
       }
+      // A callout between two views here puts a number bubble on the title it points at, so titles measure as they print.
+      if (el.kind === "drawing_item" && !el.deleted && el.shape === "callout" && el.callout?.viewId && elements[el.ownerId]?.kind === "view" && elements[el.callout.viewId]?.kind === "view") {
+        elements[el.id] ??= el;
+      }
     }
     if (keys) sheetReads = omitted ? [...keys] : "all";
   }
@@ -767,7 +784,7 @@ function sliceNow(
     const settingsEl = model.elements[settingsId];
     if (settingsEl?.kind === "service_catalog" && !elements[settingsEl.id]) elements[settingsEl.id] = settingsEl;
   }
-  // Always hydrate model-level Code Study / jurisdiction determinations (so calcs honor adopted
+  // Always hydrate model-level Code Study / jurisdiction / occupancy determinations (so calcs honor adopted
   // editions automatically) plus active determinations anchored to elements or systems already
   // present in the slice (so strict provenance, storybook(), why(), and dependsOn() stay complete
   // without forcing callers to dump every determination in large models).
@@ -779,7 +796,8 @@ function sliceNow(
     if (el.kind !== "determination") continue;
     const det = el.determination;
     if (!det || det.status === "superseded" || det.status === "rejected") continue;
-    const isModelCode = typeof det.key === "string" && (det.key === "jurisdiction" || det.key.startsWith("code_of_record."));
+    // The building's own occupancy group sets code limits as its codes of record do. A room's comes with the room.
+    const isModelCode = typeof det.key === "string" && (det.key === "jurisdiction" || det.key.startsWith("code_of_record.") || (det.key === "occupancy" && det.subject?.kind === "model"));
     const subjectId = det.subject?.id;
     const touchesSlice = typeof subjectId === "string" && sliceAnchors.has(subjectId);
     if (isModelCode || touchesSlice) {

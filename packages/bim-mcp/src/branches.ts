@@ -310,6 +310,7 @@ export type ResolvedBranchTarget =
 export function resolveBranchTarget(
   branches: readonly BranchRef[],
   rawTarget: string,
+  suggestionsForModelId?: string,
 ): ResolvedBranchTarget {
   const target = rawTarget.trim();
   if (target.length === 0) {
@@ -347,7 +348,25 @@ export function resolveBranchTarget(
     };
   }
 
-  const open = branches.filter((b) => branchAcceptsEdits(b.state));
+  // Spacing is only a hint. Branches with distinct names must never resolve to each other.
+  const open = branches.filter((b) =>
+    branchAcceptsEdits(b.state) && (suggestionsForModelId === undefined || b.baseModelId === suggestionsForModelId),
+  );
+  if (open.some((b) => b.baseModelId !== open[0]?.baseModelId)) {
+    return { ok: false, message: "Check branches.list(ctx) on the intended model and preview again with the branch id." };
+  }
+  const spaced = lower.replace(/\s+/g, " ");
+  const similar = open.filter((b) => b.name.trim().toLowerCase().replace(/\s+/g, " ") === spaced);
+  const [match] = similar;
+  if (match && similar.length === 1) {
+    return {
+      ok: false,
+      message: `No hosted branch "${target}" found. Check the spacing in "${match.name}" (${match.branchId}). If that is the intended branch, preview again with its id.`,
+    };
+  }
+  if (similar.length > 1) {
+    return { ok: false, message: `Several open branches match "${target}" with different spacing. Check branches.list(ctx) and preview again with the intended id.` };
+  }
   const openSummary =
     open.length > 0
       ? `Open branches: ${open.map((b) => `"${b.name}" (${b.branchId})`).join(", ")}.`
@@ -375,7 +394,7 @@ export function resolveCloseTarget(
   if (composite && baseModelId !== undefined && composite.baseModelId !== baseModelId) {
     return { ok: false, message: `"${rawTarget.trim()}" is a branch of model ${composite.baseModelId}, not ${baseModelId}.` };
   }
-  const resolved = resolveBranchTarget(branches, rawTarget);
+  const resolved = resolveBranchTarget(branches, rawTarget, baseModelId);
   if (!resolved.ok) return resolved;
   if (!resolved.branch) return { ok: false, message: MAIN_CANNOT_CLOSE_MESSAGE };
   const branch = resolved.branch;
@@ -638,7 +657,8 @@ export interface MergeIntoSessionInput {
   /** true: plan only, nothing saved. */
   readonly preview: boolean;
   /** For an apply: the heads the person approved; a moved branch is refused. */
-  readonly expect?: { readonly sourceHead: number; readonly targetHead: number };
+  /** A rebase can bring the same head back with other work under it, so where the numbers start is checked too. */
+  readonly expect?: { readonly sourceHead: number; readonly targetHead: number; readonly sourceStart?: string | undefined; readonly targetStart?: string | undefined };
 }
 
 /** Resolves a merge's source and target to branch ids, refusing Main as a target in words. */

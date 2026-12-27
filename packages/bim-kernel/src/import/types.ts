@@ -352,6 +352,10 @@ export interface ImportProduct {
   readonly lineFace?: VerticalJustification;
   /** Authored rotation about the line of a rectangle. Null means an invalid declaration. Verify against the body. */
   readonly lineRoll?: { readonly degrees: number; readonly lateral: LateralJustification } | null;
+  /** The file says a door's or window's own origin is its place across its wall (`opening.fill_offset_mm`), and not just the wall's middle. */
+  readonly standsAcross?: boolean;
+  /** The file says a door's or window's own origin is the middle of its stated width, which its body can reach unevenly past. */
+  readonly originAtCentre?: boolean;
   /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
   readonly catalogueProfile?: boolean;
   /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */

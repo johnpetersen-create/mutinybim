@@ -14,6 +14,7 @@ import {
   type ModelState,
   type Opening,
   type PartInstance,
+  type PartTypeDefinition,
   type Room,
   type Slab,
   type Space,
@@ -551,50 +552,60 @@ export function emitsNormalLight(lum: PlacedLuminaire): boolean {
 }
 
 export function collectLuminaires(model: ModelState, battery90MinDerate: number): PlacedLuminaire[] {
-  const levels = resolveLevels(model).byId;
   const catalog = indexPhotometricCatalog(model);
   const emParts = findEmergencyCircuitParts(model);
   const out: PlacedLuminaire[] = [];
-
-  for (const part of elementsOfKind(model.elements, "part") as Iterable<PartInstance>) {
+  for (const part of elementsOfKind(model.elements, "part")) {
     const pt = model.elements[part.typeId];
     if (pt?.kind !== "part_type" || pt.definition.category !== "lighting_fixture") continue;
-    const level = levels.get(part.levelId);
-    const levelElevationMm = level?.elevationMm ?? 0;
-    const photo = resolveLuminairePhotometrics(model, part, pt.definition, catalog, emParts, battery90MinDerate);
-    const rotationDeg = part.rotationDeg ?? 0;
-    const rotRad = rotationDeg * DEG;
-    const tiltRad = photo.tiltDeg * DEG;
-    const label = `${pt.definition.familyName} ${pt.definition.typeName}`.toLowerCase();
-    const mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard" =
-      /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
-        ? "pole"
-        : /\b(bollard)\b/.test(label)
-          ? "bollard"
-          : pt.definition.hosting === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
-            ? "wall"
-            : /\b(pendant|suspended|linear)\b/.test(label)
-              ? "pendant"
-              : "ceiling";
-    out.push({
-      id: part.id,
-      mark: part.mark || part.id,
-      levelId: part.levelId,
-      levelElevationMm,
-      xMm: part.position.x,
-      yMm: part.position.y,
-      zMm: levelElevationMm + (part.offsetMm ?? 2700),
-      rotationDeg,
-      mountKind,
-      cosRot: Math.cos(rotRad),
-      sinRot: Math.sin(rotRad),
-      cosTilt: Math.cos(tiltRad),
-      sinTilt: Math.sin(tiltRad),
-      tiltFactor: sampleTiltFactor(photo.web, photo.tiltDeg),
-      photo,
-    });
+    out.push(placedLuminaire(model.elements, part, pt.definition, catalog, emParts, battery90MinDerate));
   }
   return out;
+}
+
+/** One placed fixture, from its own record, its type and its level. */
+export function placedLuminaire(
+  elements: ModelState["elements"],
+  part: PartInstance,
+  def: PartTypeDefinition,
+  catalog: ReturnType<typeof indexPhotometricCatalog>,
+  emergencyParts: ReadonlySet<string>,
+  battery90MinDerate = DEFAULT_BATTERY_90MIN_DERATE,
+): PlacedLuminaire {
+  const level = elements[part.levelId];
+  const levelElevationMm = level?.kind === "level" ? level.elevationMm : 0;
+  const photo = resolveLuminairePhotometrics({ elements }, part, def, catalog, emergencyParts, battery90MinDerate);
+  const rotationDeg = part.rotationDeg ?? 0;
+  const rotRad = rotationDeg * DEG;
+  const tiltRad = photo.tiltDeg * DEG;
+  const label = `${def.familyName} ${def.typeName}`.toLowerCase();
+  const mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard" =
+    /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
+      ? "pole"
+      : /\b(bollard)\b/.test(label)
+        ? "bollard"
+        : def.hosting === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
+          ? "wall"
+          : /\b(pendant|suspended|linear)\b/.test(label)
+            ? "pendant"
+            : "ceiling";
+  return {
+    id: part.id,
+    mark: part.mark || part.id,
+    levelId: part.levelId,
+    levelElevationMm,
+    xMm: part.position.x,
+    yMm: part.position.y,
+    zMm: levelElevationMm + (part.offsetMm ?? 2700),
+    rotationDeg,
+    mountKind,
+    cosRot: Math.cos(rotRad),
+    sinRot: Math.sin(rotRad),
+    cosTilt: Math.cos(tiltRad),
+    sinTilt: Math.sin(tiltRad),
+    tiltFactor: sampleTiltFactor(photo.web, photo.tiltDeg),
+    photo,
+  };
 }
 
 /** Resolve a Space's outline polygon (supports `outline`, `bounded`, and `rooms` bounds). */

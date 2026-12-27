@@ -203,6 +203,47 @@ describe("kernel unified text-patching across all text surfaces", () => {
     }
   });
 
+  test("a replaced keynote description must still be valid when the table is edited again", () => {
+    const model = run(baseModelWithSheet(), {
+      type: "add_field_block",
+      itemId: "notes",
+      sheetId: "sheet-1",
+      at: { x: 30, y: 40 },
+      block: {
+        template: "PLAN NOTES",
+        table: {
+          kind: "keynotes",
+          sheetId: "sheet-1",
+          table: {
+            id: "notes-table",
+            revision: 1,
+            name: "Plan notes",
+            keynotes: [{ key: "A1", text: "Verify access.", group: "General" }],
+          },
+        },
+      },
+    });
+    const edit = (text: string) => ({
+      type: "edit_field_block",
+      itemId: "notes",
+      keynotePatch: { replace: [{ key: "A1", replace: [{ old: "Verify access.", new: text }] }] },
+    });
+    for (const text of ["", "  \t "]) {
+      const result = tryRun(model, edit(text));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toMatch(/Keynote "A1".*blank/);
+    }
+
+    const updated = run(model, edit("  Check access.  "));
+    const table = (updated.elements.notes as DrawingItem).block?.table;
+    expect(table).toMatchObject({
+      kind: "keynotes",
+      table: { keynotes: [{ key: "A1", text: "Check access.", group: "General" }] },
+    });
+    // Changing the badge in the editor resubmits the whole table.
+    expect(tryRun(updated, { type: "edit_field_block", itemId: "notes", table: { ...table, keyBadge: "circle" } }).ok).toBe(true);
+  });
+
   test("set_sheet_properties patches title-block fields and revision rows via fieldReplace and revisionPatch", () => {
     let m = baseModelWithSheet();
     m = run(m, {

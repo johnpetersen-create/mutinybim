@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setPriority } from "node:os";
 import { parentPort, workerData, type Worker } from "node:worker_threads";
-import { encodePng, storedZip, type ZipEntry } from "./encode";
+import { storedZip, type ZipEntry } from "@permitzip/bim-kernel/stored-zip";
+import { encodePng } from "./encode";
 import { buildTraceScene, toneMap, traceFrame, type TraceCamera, type TraceLighting, type TraceMesh, type TraceScene } from "./path-tracer";
 import { startRenderThread } from "./thread";
 

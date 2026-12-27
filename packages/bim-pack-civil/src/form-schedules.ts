@@ -12,7 +12,7 @@ import { perFloorAreaText, siteAcresText, siteAreaText, siteRunText } from "./un
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
-import { evaluateSiteStatistics } from "./site-zoning";
+import { evaluateSiteStatistics, type ZoningLimitKey } from "./site-zoning";
 
 /**
  * Live model-backed form schedules for commercial site plan deliverables:
@@ -58,7 +58,7 @@ export const CIVIL_SITE_STATISTICS_TEMPLATE: FormTemplate = {
   },
   notes: [
     { mark: "1", text: "Computed live from parcel, building footprint, slabs, parking bays, and easements." },
-    { mark: "2", text: "ADA spaces per 2010 ADA Standards §208.2; ITE trips per 11th Ed. Preliminary." },
+    { mark: "2", text: "ADA §208.2 assumes one general lot. Check each facility. ITE 11th Ed. Preliminary." },
   ],
 };
 
@@ -70,6 +70,14 @@ export function evaluateCivilSiteStatisticsForm(
   const units = unitSystemOf(model);
   const area = (sqFt: number) => siteAreaText(sqFt, units);
   const parcelIds = s.parcelId ? [s.parcelId] : [];
+  // A limit nobody set is the calculation's own stand-in: say so, and never print PASS or FAIL against it.
+  const isSet = (key: ZoningLimitKey) => s.limits.some((l) => l.key === key && l.source !== "built_in");
+  const limit = (key: ZoningLimitKey, text: string) => (isSet(key) ? text : `${text} (built-in)`);
+  const against = (key: ZoningLimitKey, pass: boolean) => (!isSet(key) ? "LIMIT NOT SET" : pass ? "PASS" : "FAIL");
+  // These three are shares of the parcel, so without its area there is nothing to compare.
+  const { controlBasis: basis, scope } = s;
+  const ofParcel = (key: ZoningLimitKey, pass: boolean, measured: boolean) =>
+    !s.parcelMeasured ? "NO PARCEL AREA" : !measured ? "CHECK SCOPE" : against(key, pass);
   const entries: ReadonlyArray<{
     readonly parameter: string;
     readonly provided: string;
@@ -78,7 +86,7 @@ export function evaluateCivilSiteStatisticsForm(
     readonly ids: readonly string[];
   }> = [
     {
-      parameter: `Parcel Area (${s.zoningDistrict || "Commercial"})`,
+      parameter: `Parcel Area (${s.zoningDistrict || "zone not set"})`,
       provided: `${area(s.parcelAreaSqFt)} (${siteAcresText(s.parcelAreaAcres, units)})`,
       required: s.parcelNumber ? `PIN ${s.parcelNumber}` : "—",
       status: s.parcelAreaSqFt > 0 ? "INFO" : "MISSING",
@@ -94,43 +102,43 @@ export function evaluateCivilSiteStatisticsForm(
     {
       parameter: "Floor Area Ratio (FAR)",
       provided: s.providedFar.toFixed(2),
-      required: s.maxFar !== null ? `<= ${s.maxFar.toFixed(2)}` : "No limit",
-      status: s.passFar ? "PASS" : "FAIL",
+      required: s.maxFar !== null ? limit("maxFar", `<= ${s.maxFar.toFixed(2)}`) : "No limit",
+      status: ofParcel("maxFar", s.passFar, scope.far),
       ids: parcelIds,
     },
     {
       parameter: "Total Impervious Coverage",
       provided: `${area(s.imperviousBreakdown.totalImperviousSqFt)} (${s.imperviousBreakdown.imperviousPct.toFixed(1)}%)`,
-      required: s.imperviousBreakdown.maxImperviousPct !== null ? `<= ${s.imperviousBreakdown.maxImperviousPct.toFixed(1)}%` : "No limit",
-      status: s.imperviousBreakdown.passImpervious ? "PASS" : "FAIL",
+      required: s.imperviousBreakdown.maxImperviousPct !== null ? limit("maxImperviousPct", `<= ${s.imperviousBreakdown.maxImperviousPct.toFixed(1)}%`) : "No limit",
+      status: ofParcel("maxImperviousPct", s.imperviousBreakdown.passImpervious, scope.impervious),
       ids: parcelIds,
     },
     {
       parameter: "Qualifying Open Space",
       provided: `${area(s.openSpace.qualifyingOpenSpaceSqFt)} (${s.openSpace.openSpacePct.toFixed(1)}%)`,
-      required: s.openSpace.minOpenSpacePct !== null ? `>= ${s.openSpace.minOpenSpacePct.toFixed(1)}%` : "No limit",
-      status: s.openSpace.passOpenSpace ? "PASS" : "FAIL",
+      required: s.openSpace.minOpenSpacePct !== null ? limit("minOpenSpacePct", `>= ${s.openSpace.minOpenSpacePct.toFixed(1)}%`) : "No limit",
+      status: ofParcel("minOpenSpacePct", s.openSpace.passOpenSpace, scope.openSpace),
       ids: parcelIds,
     },
     {
       parameter: "Off-Street Parking Stalls",
       provided: `${s.parking.providedTotal} stalls (${s.parking.providedStandard} std + ${s.parking.providedAda} ADA)`,
-      required: `>= ${s.parking.requiredTotal} (${perFloorAreaText(s.parking.ratioPer1000Sf, units)})`,
-      status: s.parking.passParking ? "PASS" : "FAIL",
+      required: limit("parkingRatioPer1000Sf", `>= ${s.parking.requiredTotal} (${perFloorAreaText(s.parking.ratioPer1000Sf, units)})`),
+      status: scope.parking ? against("parkingRatioPer1000Sf", s.parking.passParking) : "CHECK SCOPE",
       ids: s.parking.bays.map((b) => b.id),
     },
     {
       parameter: "Accessible / Van-Accessible Stalls (ADA §208.2)",
       provided: `${s.parking.providedAda} ADA (${s.parking.providedAdaVan} Van)`,
       required: `>= ${s.parking.requiredAda} ADA (${s.parking.requiredAdaVan} Van)`,
-      status: s.parking.passAda ? "PASS" : "FAIL",
+      status: !scope.accessible ? "CHECK SCOPE" : s.parking.passAda ? "PASS" : "FAIL",
       ids: s.parking.bays.map((b) => b.id),
     },
     {
       parameter: "Setbacks & Easement Encroachments",
       provided: `${s.setbacks.encroachments.length} setback, ${s.easements.filter((e) => e.buildingConflictIds.length > 0).length} easement`,
       required: "0 encroachments",
-      status: s.setbacks.passSetbacks && s.passEasements ? "PASS" : "FAIL",
+      status: !s.setbacks.passSetbacks || !s.passEasements ? "FAIL" : basis.setbacksChecked && basis.easementsChecked ? "PASS" : "CHECK SCOPE",
       ids: s.easements.map((e) => e.id),
     },
     {

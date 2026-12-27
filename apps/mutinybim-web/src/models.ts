@@ -555,6 +555,12 @@ export class ModelStore {
     return parseBranchModelId(requested) ? null : opened.host.main.hub;
   }
 
+  /** The hub people may be on now. Null when this model or branch isn't open here, and nothing is opened for it. */
+  async openHub(modelId: string): Promise<SyncHub | null> {
+    const opened = await this.open.get(parseBranchModelId(modelId)?.baseModelId ?? modelId);
+    return (await opened?.host.ifOpen(modelId))?.hub ?? null;
+  }
+
   /** The branch may release only an exact revision present in the hosted saved snapshot. */
   async keepExactCopyRevision(baseModelId: string, modelId: string, revision: number): Promise<boolean> {
     const opened = await this.served(baseModelId);

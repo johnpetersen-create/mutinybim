@@ -1,11 +1,21 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, buildViewScene, executeCommand, modelToPaper, partPlanOutline, sheetProof } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, executeCommand, modelToPaper, partPlanOutline, planAutoPartMarks, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 
 it("prints P-102 room, fixture and stack labels once without collisions and keeps potable water off the DWV plans", () => {
   const model = createShowcaseDemoModel("showcase-dwv-labels");
   const labels = (viewId: string) => buildViewScene(model, viewId).scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-  const overall = labels("view-plumb-dwv-l1");
+  const view = model.elements["view-plumb-dwv-l1"];
+  if (view?.kind !== "view") throw new Error("Missing DWV plan");
+  const { scene: plan, frame: planFrame } = buildViewScene(model, view.id);
+  const overall = plan.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+  // Neither an erased service code nor an invisible hit target can fix a collision.
+  expect(overall.filter((text) => text === "SAN")).toHaveLength(2);
+  const heater = plan.primitives.find((p) => p.kind === "text" && p.text === "WH-2");
+  if (heater?.kind !== "text") throw new Error("Missing water heater mark");
+  const hit = planAutoPartMarks(model, view, planFrame).find((m) => m.partId === "wh-2");
+  expect(hit?.at.x).toBeCloseTo(heater.at.x);
+  expect(hit?.at.y).toBeCloseTo(heater.at.y - heater.size * 0.35);
   for (const text of ["RESTROOM", "102", "RECEPTION & BREAK", "103", "WC-2", "KS-1", '3" PVC SAN UP/DN', '4" cast iron ST UP/DN']) {
     expect(overall.filter((s) => s === text)).toEqual([text]);
   }

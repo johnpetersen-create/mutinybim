@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { graspFor, POSE_SIZE, REST_POSE, seat, shapeFor, slantBy, slantedPose, slantFor, type Grasp, type GripNow, type HandHold, type Held, type HandPose, type HandShapeKind } from "./walk-grip";
+import { graspFor, openHand, POSE_SIZE, REST_POSE, seat, shapeFor, slantBy, slantedPose, slantFor, type Grasp, type GripNow, type HandHold, type Held, type HandPose, type HandShapeKind } from "./walk-grip";
 import { walkerAccent } from "./walk-colors";
 import { avatarColors, gloveColors, HandMesh, MAX_WRIST_BEND, relaxedForearm, type HandBones, type HandColors } from "./walk-hand-rig";
 
@@ -9,13 +9,35 @@ const { smoothstep, lerp, clamp } = THREE.MathUtils;
 export const CONTACT_SECONDS = 0.2;
 const RELEASE_SECONDS = 0.36;
 const REDUCED = { contact: 0.12, hold: 0.12, release: 0.16 } as const;
-/** How far off a held thing may go before the hand lets it go, and how much further than where it was taken (m). */
+/** How far off something a hand keeps hold of may go before it lets go, and how much further than where it was taken (m). */
 const LET_GO_M = 0.9;
 const FOLLOW_M = 0.3;
 /** How far out to its side the shoulder of a raised arm is. */
 const RAISED_M = 0.65;
-/** The furthest from the eye a hand goes, with a lean. For anything further it stops here, in line with it (m). */
-const REACH_M = 1.45;
+/** An arm that is out for a single use is raised from this much lower down, so that it is clear of the face by the time it gets there (m). */
+const LIFTED_M = 0.45;
+/** How far out an outstretched arm's shoulder goes, as a share of a raised one's. */
+const OUTSTRETCHED = 0.3;
+/** How much further down an outstretched arm starts, which keeps its elbow low (m). */
+const DROP_M = 0.4;
+/** An arm's reach: the furthest a wrist goes from its shoulder, with a lean of the body (m). Anything used is held only within it. */
+export const ARM_REACH_M = 1.25;
+/** The highest over the eye a wrist goes for anything used (m). A lean takes an arm further out and no further up. */
+const OVERHEAD_M = 0.5;
+/** Held already, it may go this much further before the hand lets go (m). */
+const REACH_SLACK_M = 0.03;
+/** How long a hand takes to close on what comes into reach, or to open when it goes out of it (s). */
+const REGRIP_SECONDS = 0.14;
+/** The fastest a hand goes round what it holds, when the arm comes to the far side of it (rad/s). */
+const GO_ROUND = 12;
+/** An open hand goes on pushing this long after what it held has gone out of reach (s). */
+const PUSH_SECONDS = 0.16;
+/** How long an arm stays out toward something that comes no nearer (s). */
+const WAIT_SECONDS = 0.3;
+/** How far an open hand on an outstretched arm bends back, its palm toward what it is out for. */
+const OPEN_HAND = Math.tan(THREE.MathUtils.degToRad(32));
+/** What one finger is used on: it points along the arm. */
+const POINTS: ReadonlySet<HandShapeKind> = new Set(["press", "flick"]);
 /** The lens the resting hands were laid out for: 45°. Another lens shows them the same. */
 const REST_HALF_LENS = Math.tan(Math.PI / 8);
 
@@ -30,6 +52,8 @@ const restAt = new THREE.Vector3();
 const restTurn = new THREE.Quaternion();
 const centre = new THREE.Vector3();
 const stray = new THREE.Vector3();
+const out = new THREE.Vector3();
+const outTurn = new THREE.Quaternion();
 const euler = new THREE.Euler();
 const now = { at: new THREE.Vector3(), out: new THREE.Vector3(), along: new THREE.Vector3(), free: new THREE.Vector3() } satisfies GripNow;
 
@@ -59,6 +83,17 @@ class Hand {
   private lean = 0;
   /** The hand closed at the most of that slant. */
   private slanted: HandPose | null = null;
+  /** How much it has hold of what is used: 1 when an arm reaches it, 0 for an open hand held out toward it. */
+  private has = 1;
+  /** Whether it has had hold of it. */
+  private had = false;
+  /** How far from the shoulder it would have to go for it (m). */
+  private away = 0;
+  /** How the hand sits on what it holds. */
+  private readonly seated = new THREE.Quaternion();
+  /** Where the hand was, and how turned, when it let go. */
+  private readonly offAt = new THREE.Vector3();
+  private readonly offTurn = new THREE.Quaternion();
   /** Where what it holds was before the eye when it was last posed. */
   private readonly posedAt = new THREE.Vector3();
   private readonly posedOut = new THREE.Vector3();
@@ -86,6 +121,9 @@ class Hand {
     this.contact = reduced ? REDUCED.contact : hold.contact ?? CONTACT_SECONDS;
     this.elapsed = 0;
     this.near = 0;
+    this.has = 1;
+    this.had = false;
+    this.away = Infinity;
     this.until = hold.seconds === Infinity ? Infinity : reduced ? REDUCED.contact + Math.min(hold.seconds, REDUCED.hold) : Math.max(hold.seconds, CONTACT_SECONDS + 0.1);
   }
 
@@ -156,7 +194,8 @@ class Hand {
         // Off at once, and slowing as it arrives.
         reach = (1 - (1 - arrive) ** 2.4) * (1 - smoothstep(left, release * 0.12, release));
         closed = smoothstep(this.elapsed, contact * 0.55, contact * 1.35) * (1 - smoothstep(left, 0, release * 0.32));
-        this.aim(hold, grasp, side, left, contact, release);
+        this.aim(hold, grasp, side, left, contact, release, dt);
+        if (!this.keeps()) closed *= this.reachOut(left, dt);
       }
     }
     const back = this.hold && this.elapsed < this.until;
@@ -200,6 +239,8 @@ class Hand {
     const distance = now.at.length();
     if (this.elapsed <= contact) this.near = distance;
     if (now.at.z > -0.1) return true;
+    // What is used once is let go of at arm's length, and only what a hand is on can turn away from it.
+    if (!this.keeps()) return this.had && this.elapsed >= contact * 1.5 && turnedAway(-0.25);
     if (this.elapsed < contact * 1.5) return false;
     return distance > Math.max(LET_GO_M, this.near + FOLLOW_M) || turnedAway(-0.25);
   }
@@ -211,8 +252,10 @@ class Hand {
    * in the view is enough.
    */
   private shoulderFor(wrist: THREE.Vector3): void {
-    const high = this.hold?.hanging ? wrist.y : Math.min(wrist.y, wrist.dot(up));
-    shoulder.set(this.side * lerp(0.21, RAISED_M, smoothstep(high, -0.2, 0.1)), -0.33, 0.08);
+    const lifted = this.hold && !this.keeps() ? LIFTED_M * smoothstep(wrist.length(), 0.55, 0.7) : 0;
+    const high = this.hold?.hanging ? wrist.y : Math.min(wrist.y, wrist.dot(up) + lifted);
+    const out = OUTSTRETCHED * (1 - smoothstep(this.has, 0, 1)) * this.reach;
+    shoulder.set(this.side * lerp(0.21, RAISED_M, Math.max(smoothstep(high, -0.2, 0.1), out)), -0.33 - DROP_M * out, 0.08);
   }
 
   /** A joint of the closed hand, for the slant it has now. */
@@ -229,9 +272,13 @@ class Hand {
   }
 
   /** Where the wrist goes to hold it, with the hand a little off it while the fingers are open. */
-  private aim({ grip, hanging }: HandHold, grasp: Grasp, side: 1 | -1, left: number, contact: number, release: number): void {
+  private aim({ grip, hanging }: HandHold, grasp: Grasp, side: 1 | -1, left: number, contact: number, release: number, dt: number): void {
     this.toward();
     seat(goalTurn, this.shape, now, forearm, up, side);
+    if (!this.keeps()) {
+      if (this.away !== Infinity) goalTurn.copy(this.seated.rotateTowards(goalTurn, GO_ROUND * dt));
+      this.seated.copy(goalTurn);
+    }
     this.wrist(grasp, side);
     // Only a hand that keeps hold lies at a slant. One use is over before the arm needs it.
     // A hand on its way off keeps the slant it held with. A new one there is a twitch.
@@ -247,7 +294,6 @@ class Hand {
       slantBy(goalTurn, side * this.lean);
       this.wrist(grasp, side);
     }
-    if (goal.lengthSq() > REACH_M * REACH_M) goal.setLength(REACH_M);
     if (this.reduced) return;
     const off = 1 - smoothstep(this.elapsed, contact * 0.35, contact * 1.1) + smoothstep(left, 0, release * 0.45);
     if (off <= 0) return;
@@ -256,6 +302,52 @@ class Hand {
     // Back off a bar the way the fingers open: off its back, and out of its far side.
     else stray.set(0, -0.03, 0.04).applyQuaternion(goalTurn);
     goal.addScaledVector(stray, off);
+  }
+
+  /**
+   * An arm is only so long. While what is used is further off, the arm goes
+   * out straight toward it with an open hand. The hand closes on it when it
+   * comes within reach, and opens when it goes out of it. Answers how much it
+   * has hold of it. The use itself never waits for this.
+   */
+  private reachOut(left: number, dt: number): number {
+    this.shoulderFor(goal);
+    const away = goal.distanceTo(shoulder);
+    if (left <= 0) {
+      const slack = this.had ? REACH_SLACK_M : 0;
+      const within = away <= ARM_REACH_M + slack && goal.dot(up) <= OVERHEAD_M + slack;
+      if (this.away === Infinity) this.has = Number(within);
+      else this.has = clamp(this.has + ((within ? 1 : -1) * dt) / REGRIP_SECONDS, 0, 1);
+      if (within) this.had = true;
+      else if (this.had) this.until = Math.min(this.until, Math.max(this.contact, this.elapsed + PUSH_SECONDS));
+      else if (this.elapsed > this.contact + WAIT_SECONDS && away >= this.away) this.until = this.elapsed;
+    }
+    this.away = away;
+    const has = smoothstep(this.has, 0, 1);
+    if (has < 1) this.holdOut(away, has);
+    // What it let go of may go on moving, and the hand doesn't go with it.
+    if (left <= 0) {
+      this.offAt.copy(goal);
+      this.offTurn.copy(goalTurn);
+    } else {
+      goal.copy(this.offAt);
+      goalTurn.copy(this.offTurn);
+    }
+    return has;
+  }
+
+  /** Bring an arm that has this much hold of something `away` back toward an open hand held out to it. */
+  private holdOut(away: number, has: number): void {
+    out.subVectors(goal, shoulder).setLength(Math.min(away, ARM_REACH_M)).add(shoulder);
+    out.addScaledVector(up, Math.min(0, OVERHEAD_M - out.dot(up)));
+    if (away > ARM_REACH_M + REACH_SLACK_M) goal.copy(out);
+    // Where the arm starts goes by how high the wrist is, and it isn't as far up as what it is out for.
+    this.shoulderFor(out);
+    forearm.subVectors(out, shoulder);
+    if (forearm.length() > ARM_REACH_M) out.copy(shoulder).add(forearm.setLength(ARM_REACH_M));
+    openHand(outTurn, forearm.normalize(), up, this.side, POINTS.has(this.shape) ? 0 : OPEN_HAND);
+    goal.lerp(out, 1 - has);
+    goalTurn.slerp(outTurn, 1 - has);
   }
 }
 

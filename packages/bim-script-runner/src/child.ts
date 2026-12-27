@@ -60,8 +60,8 @@ async function runOnce(raw: string): Promise<ChildLine> {
   const request: unknown = JSON.parse(raw);
   if (typeof request !== "object" || request === null) throw new Error("The run request isn't an object.");
   if ("discover" in request) {
-    const { discover: source, offset, addOns } = request as kit.DiscoveryRequest;
-    if (typeof source !== "string" || !Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid discovery request.");
+    const { discover: source, offset, addOns } = request as { discover?: unknown; offset?: unknown; addOns?: unknown };
+    if (typeof source !== "string" || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid discovery request.");
     const pins = kit.modelSliceSchema.shape.addOns.unwrap().parse(addOns);
     const packs = await (await import("./addons")).installRunAddOns(pins);
     const output = withPackSet(packs, () => discover(source, offset));

@@ -17,6 +17,7 @@ import {
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
+import { billOfMaterialsRead } from "./kit-bill-of-materials";
 import { onWorking, sliceOf } from "./working";
 
 export interface ScheduleStageSummary {
@@ -244,6 +245,13 @@ export const schedule = {
       return { ...computeGanttSchedule(list, base), dataDateSource: "planned_span" as const };
     });
   },
+
+  /**
+   * Bill of materials by product type: one row per part type with placed parts, with its count, product
+   * (or "Generic, not selected"), cut sheet, selection basis, submittals and the lead time stored with
+   * `parts.setLeadTime`. `longLeadOver: { weeks }` flags a type whose stored lead time, with its source, is over it.
+   */
+  billOfMaterials: billOfMaterialsRead,
 
   /** Read-only preview of cascading date shifts across downstream dependents without editing the model. */
   previewCascadeShift(ctx: ScriptContext, stageId: string, deltaDays: number): CascadeShiftPreview {

@@ -44,7 +44,7 @@ export function showcasePaintedPartsSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g445-painted-parts", ownerId: sheetId, at: { x: 22, y: 20 }, width: 330, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC SAMPLE", bold: true }] },
-        { runs: [{ text: "The weave, stitching, badge, pad seams and rating plate are drawn by the painted-trampoline script example and saved in the part, so they go with it to any model. TR-2 is the same part with its pad lifted off the springs. In a 3D walk, step onto the mat to bounce, or face the pad and press E to lift it. Change a finish with parts.paint. Sheets print the shapes in black and gray. Open the 3D view for the finishes." }] },
+        { runs: [{ text: "The weave, stitching, badge, pad seams and rating plate are drawn by the painted-trampoline script example and saved in the part, so they go with it to any model. TR-2 is the same part with its pad lifted off the springs. In a 3D walk, step onto the mat to bounce, or face the pad and press E to lift it. To draw on it yourself, select it and choose Draw on it under Material, for every copy or only that one. A script does the same with parts.paint. Sheets print the shapes in black and gray. Open the 3D view for the finishes." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g445-3d", sheetId, viewId, center: { x: 112, y: 100 }, scale: 52 },

@@ -3,18 +3,22 @@ import { effectLinksOf } from "../effects/uses";
 import { PartPlay, type PlayablePart, type UseEvent } from "../part-model/play";
 import type { RunPoint } from "../routing/types";
 import type { BimElement } from "../types";
+import { mergeViewAtmosphere, type ViewAtmosphere } from "../view-atmosphere";
 import { stopShort, WALK_REACH_MM, WalkAisles } from "./aisles";
 import { crossedArea, inArea, WalkAreaIndex, type WalkArea } from "./areas";
 import { bindWalkGame, type BoundWalkGame } from "./bind";
+import { DEFAULT_WALK_CHASE_NEAR_MM, DEFAULT_WALK_LOOK_SECONDS, WalkChaser } from "./chase";
 import {
-  DEFAULT_NPC_SPEED_MM_PER_SEC, DEFAULT_WALK_FOLLOW_MM, isKnownObjective, isWalkMove,
-  type WalkActivity, type WalkGame, type WalkGameObjective, type WalkGamePenalty, type WalkMove, type WalkRole,
+  DEFAULT_NPC_SPEED_MM_PER_SEC, DEFAULT_WALK_FOLLOW_MM, isKnownObjective, isWalkMove, walkOnlyShows,
+  type WalkActivity, type WalkChase, type WalkGame, type WalkGameObjective, type WalkGamePenalty, type WalkMove, type WalkRole,
 } from "./game";
+import { WalkNearWatch } from "./near";
 import { walkCheckpointReached, walkDistanceMm } from "./place";
 import { walkActions, walkHappened, walkHolds, WalkRules } from "./rules";
-import { readWalkEntry, readWalkStateKey, walkStateKey, type WalkGameState, type WalkStateKind, type WalkStateOf, type WalkStateValue } from "./round";
+import { readWalkEntry, readWalkStateKey, walkStateKey, type WalkGameState, type WalkStateKind, type WalkStateOf, type WalkStateValue, WALK_TRAIL_PIECE } from "./round";
+import { DEFAULT_WALK_SEES_MM, noticed } from "./sight";
 import type { WalkHappening, WalkNow } from "./word-point";
-import { DEFAULT_WALK_SAY_SECONDS, isKnownWord, isWalkSeatOf, WALK_GAME_MAX_SECONDS, walkRoleOf, WALK_SCORE, walkSeatName, type WalkDo, type WalkWhen } from "./words";
+import { DEFAULT_WALK_AHEAD_MM, DEFAULT_WALK_SAY_SECONDS, isKnownWord, isWalkSeatOf, WALK_GAME_MAX_SECONDS, walkRoleOf, WALK_SCORE, walkSeatName, type WalkDo, type WalkWhen } from "./words";
 
 /** How near a person's feet are to a thing they can pick up. */
 export const WALK_GAME_PICK_UP_MM = WALK_REACH_MM;
@@ -30,6 +34,12 @@ const STANDING_MM_PER_SEC = 100;
 const TRY_AGAIN_SECONDS = 1;
 /** The step `simulateWalkGame` takes. */
 const SIMULATED_STEP_SECONDS = 0.1;
+/** Who sees and meets whom is looked at this often at least, however slow the screen. */
+const LOOK_AGAIN_SECONDS = 0.1;
+/** How fast someone looking about turns. */
+const LOOK_ABOUT_RAD_PER_SEC = 1.4;
+/** In front of someone and nearer than they asked for, when a wall is in the way: shares of the distance to try. */
+const AHEAD_SHARES = [1, 0.75, 0.5];
 const MAX_LOG = 500;
 /** Seconds too short to walk or wait in, left by adding decimals up. */
 const NO_TIME = 1e-9;
@@ -38,12 +48,33 @@ const SLIVER_MM = 1e-3;
 /** An NPC is told of again once it is this far from where the last word on it puts it, or turned this much. */
 const ASTRAY_MM = 250;
 const TURNED_DEG = 20;
+/** Someone an NPC follows is told of again after this far. */
+const CHASED_MM = 1000;
+/** How long news of where someone stands may be from before a rule put them somewhere else. */
+const HELD_SECONDS = 1;
 /** What a role did so far is told this often. */
 const STATS_SECONDS = 5;
 /** A shared clock that is off by no more than this is brought round gently. */
 const DRIFT_SECONDS = 0.5;
 /** A counter stays exact and readable whatever a rule adds to it. */
 const COUNTER_LIMIT = 1e9;
+
+/** Where a person stands, as a host tells it. */
+export interface WalkFoot extends RunPoint {
+  /** Which way they look, in plan. Absent: the way they last walked. */
+  readonly facing?: { readonly x: number; readonly y: number };
+  /** They are off the floor, in a jump or a fall. */
+  readonly air?: boolean;
+}
+
+/** Who gets to see or hear it. Left out: everyone. Everybody plays the same round, so each screen asks its own person (`walkIsFor`). */
+export interface WalkForSome {
+  /** Only for people who asked for a gentle game (true), or only for those who didn't. */
+  readonly gentle?: boolean;
+}
+
+/** Whether something is for someone who asked for a gentle game, or didn't. */
+export const walkIsFor = (it: object, gentle: boolean): boolean => !("gentle" in it) || it.gentle === undefined || it.gentle === gentle;
 
 /** What a step did, for a host to show or a script to read. Parts are element ids. Text came from a saved game: draw it as text. */
 export type WalkGameEffect =
@@ -54,11 +85,15 @@ export type WalkGameEffect =
   /** `role` is null when nobody set it off. */
   | { readonly type: "penalty"; readonly role: string | null; readonly penaltyId: string; readonly points: number }
   /** `at`: at this place, for whoever is near. `role`: an NPC says it. Neither: to everyone. */
-  | { readonly type: "say"; readonly text: string; readonly seconds: number; readonly at?: RunPoint; readonly role?: string }
+  | ({ readonly type: "say"; readonly text: string; readonly seconds: number; readonly at?: RunPoint; readonly role?: string } & WalkForSome)
   /** A sound the host makes by its name, or fetches from its https address. */
-  | { readonly type: "sound"; readonly sound: string; readonly at?: RunPoint }
+  | ({ readonly type: "sound"; readonly sound: string; readonly at?: RunPoint } & WalkForSome)
   /** Put this person here. `turnDeg`: facing this way, counterclockwise from east. NPCs are already there. */
-  | { readonly type: "move"; readonly role: string; readonly at: RunPoint; readonly turnDeg?: number }
+  | ({ readonly type: "move"; readonly role: string; readonly at: RunPoint; readonly turnDeg?: number } & WalkForSome)
+  /** This NPC is gone until it is moved again. */
+  | ({ readonly type: "away"; readonly role: string } & WalkForSome)
+  /** Everything the game has changed about how the view is lit so far, over what the view itself says. */
+  | ({ readonly type: "look"; readonly atmosphere: ViewAtmosphere } & WalkForSome)
   | { readonly type: "finished"; readonly phase: "complete" | "lost" | "time_up" };
 
 export interface WalkGameObjectiveStatus {
@@ -213,13 +248,23 @@ interface Role {
   doing: Doing;
   at: RunPoint | null;
   heading: { readonly x: number; readonly y: number };
+  /** The floor they last stood on. */
+  floor: number;
   goal: Goal | null;
   carrying: string | null;
-  /** Where an NPC is walking to, in the step it last walked in. */
-  toward: { readonly to: RunPoint; readonly step: number } | null;
+  /** How it goes after people while it is an NPC, and its mind on it. */
+  readonly hunts: { readonly how: WalkChase; readonly whom: ReadonlySet<string>; readonly avoids: readonly WalkArea[]; readonly chaser: WalkChaser } | null;
+  /** An NPC only these people see. */
+  only?: boolean | undefined;
+  /** Someone just put here, until they are heard to stand nearer to it than to where they were: news of it may be on its way. */
+  held: { readonly from: RunPoint; readonly to: RunPoint; readonly until: number } | null;
+  /** Where an NPC is walking to and how fast, in the step it last walked in. */
+  toward: { readonly to: RunPoint; readonly step: number; readonly speed: number } | null;
   /** The last word on where an NPC is, which others go by. */
   told: WalkStateOf<"npc"> | null;
   toldDoing?: WalkStateOf<"does">;
+  /** What was last told of whom it is after, and where they were as that was told. */
+  toldChase?: { readonly said: WalkStateOf<"chase">; readonly at: RunPoint | null };
   /** Where a rule last put them, and how many times one has. */
   put?: WalkStateOf<"put">;
 }
@@ -301,6 +346,11 @@ export class WalkGamePlay {
   /** Counters each person has of their own: where they start, and what everyone's stand at. */
   private readonly own: ReadonlyMap<string, { readonly start: number; readonly at: Map<string, number> }>;
   private readonly timers: readonly Timer[];
+  private readonly meets: WalkNearWatch;
+  /** Someone is waited for or hunted, so a long step is looked at in short ones. */
+  private readonly looks: boolean;
+  /** How the game lights the view, for those who asked for a gentle game and for the others. */
+  private readonly light = { gentle: {} as ViewAtmosphere, bold: {} as ViewAtmosphere };
   private readonly rules: WalkRules;
   private readonly parts: WalkGameParts;
   private readonly jumpMm: number;
@@ -328,6 +378,7 @@ export class WalkGamePlay {
 
   constructor(private readonly game: WalkGame, private readonly bound: BoundWalkGame, options: WalkGamePlayOptions = {}) {
     this.parts = options.parts ?? NO_PARTS;
+    bound.sight.startOver();
     this.jumpMm = options.jumpMm ?? JUMP_MM;
     const acts = options.acts ?? {};
     this.aisles = new WalkAisles(bound.aisles);
@@ -371,6 +422,9 @@ export class WalkGamePlay {
     const timers = new Map<string, Timer>();
     for (const w of whens) if (isKnownWord("when", w) && w.kind === "timer") timers.set(`${w.seconds} ${Boolean(w.every)}`, { seconds: w.seconds, every: Boolean(w.every), next: w.seconds });
     this.timers = [...timers.values()];
+    this.meets = new WalkNearWatch(whens.flatMap((w) => (isKnownWord("when", w) && w.kind === "near" ? [w] : [])), game.roles.flatMap((r) => (r.npc === true ? [] : [r.id])));
+    this.looks = this.meets.any() || game.roles.some((r) => r.chases !== undefined);
+    if (this.looks) bound.sight.prepare();
 
     this.left = objectives.length;
     this.tasks = objectives.map((spec) => ({ spec, ...this.placed(spec), then: [], before: [], waitingFor: 0, openedAt: null, doneAt: null, late: false, stayed: 0, stayedAt: -1 }));
@@ -397,9 +451,16 @@ export class WalkGamePlay {
     const id = told ?? ((spec.many ?? 1) > 1 ? walkSeatName(spec.id, ++cast.seated) : spec.id);
     const start = this.bound.places.get(spec.start);
     const turn = ((start?.faces ? start.turnDeg ?? 0 : 90) * Math.PI) / 180;
+    const { chases: how } = spec;
     const role: Role = {
+      hunts: how ? {
+        how, whom: new Set(how.roles ?? this.game.roles.flatMap((r) => (r.npc === true || r.id === spec.id ? [] : [r.id]))),
+        avoids: (how.avoids ?? []).flatMap((name) => this.bound.places.get(name) ?? []),
+        chaser: new WalkChaser(how.nearMm ?? DEFAULT_WALK_CHASE_NEAR_MM, how.lookSeconds ?? DEFAULT_WALK_LOOK_SECONDS),
+      } : null,
+      floor: start?.at.z ?? 0, held: null,
       id, cast, npc, inside: new Set(), doing: doingOf(npc ? spec.does ?? [] : [], !npc),
-      at: start?.at ?? null, heading: { x: Math.cos(turn), y: Math.sin(turn) }, goal: null, carrying: null, toward: null, told: null,
+      at: spec.away ? null : start?.at ?? null, heading: { x: Math.cos(turn), y: Math.sin(turn) }, goal: null, carrying: null, toward: null, told: null,
     };
     this.roles.set(id, role);
     for (const { start: from, at } of this.own.values()) at.set(id, from);
@@ -427,6 +488,7 @@ export class WalkGamePlay {
     const role = this.seatsOf(cast).find((r) => r.npc) ?? this.seat(cast, false);
     role.npc = false;
     role.goal = null;
+    role.hunts?.chaser.forget();
     role.doing = doingOf([], true);
     this.version++;
     // At the start everyone begins where their role does.
@@ -462,6 +524,7 @@ export class WalkGamePlay {
     if (held) held.heldBy = null;
     this.roles.delete(id);
     for (const { at } of this.own.values()) at.delete(id);
+    this.meets.gone(id);
   }
 
   /** Where an objective is, and what the model lacks for it. */
@@ -485,6 +548,7 @@ export class WalkGamePlay {
       const one = this.roles.get(who);
       return one ? [one] : [...this.roles.values()].filter((role) => isWalkSeatOf(who, role.id));
     };
+    const pairs = (who: string, other: string) => those(who).flatMap((a) => those(other).flatMap((b) => (a === b ? [] : [[a, b] as const])));
     return {
       seconds: () => this.elapsed,
       counter: (name, who) => {
@@ -518,7 +582,30 @@ export class WalkGamePlay {
         const task = this.tasks.find((t) => t.spec.id === id);
         return task && task.doneAt !== null;
       },
+      apart: (who, other) => {
+        const all = pairs(who, other).flatMap(([a, b]) => (a.at && b.at ? [walkDistanceMm(a.at, b.at)] : []));
+        return all.length > 0 ? Math.min(...all) : undefined;
+      },
+      sees: (who, other) => {
+        const all = pairs(who, other).filter(([a, b]) => a.at && b.at);
+        return all.length > 0 ? all.some(([a, b]) => this.sees(a, b)) : undefined;
+      },
     };
+  }
+
+  /** Whether someone notices someone else now. The cheap questions come first. */
+  private sees(who: Role, whom: Role): boolean {
+    if (!who.at || !whom.at || !noticed(who.at, who.heading, whom.at, who.cast.spec.chases?.seesMm ?? DEFAULT_WALK_SEES_MM)) return false;
+    for (const { place, if: holds } of this.game.hides ?? []) {
+      const area = this.bound.places.get(place);
+      if (area && inArea(area, whom.at) && !inArea(area, who.at) && walkHolds(holds, { kind: "hides", role: whom.id, place }, this.now)) return false;
+    }
+    return this.bound.sight.clear({ ...who.at, z: who.floor }, { ...whom.at, z: whom.floor });
+  }
+
+  /** How the game lights the view now, for someone who asked for a gentle game or didn't. */
+  lighting(gentle: boolean): ViewAtmosphere {
+    return this.light[gentle ? "gentle" : "bold"];
   }
 
   /** Changes whenever anything but the clock and the distances walked does. */
@@ -540,10 +627,10 @@ export class WalkGamePlay {
   }
 
   /** Where an NPC stands and faces, in plan. Null for a role a person plays, and for one with nowhere to start. */
-  npc(roleId: string): { readonly at: RunPoint; readonly heading: { readonly x: number; readonly y: number }; readonly walking: boolean; readonly carrying: string | null } | null {
+  npc(roleId: string): { readonly at: RunPoint; readonly heading: { readonly x: number; readonly y: number }; readonly walking: boolean; readonly carrying: string | null; /** Only for these people to see. */ readonly gentle?: boolean } | null {
     const role = this.roles.get(roleId);
     if (!role?.npc || !role.at) return null;
-    return { at: role.at, heading: role.heading, walking: this.followed ? (role.told?.[7] ?? 0) > this.elapsed : role.goal !== null || role.doing.route !== null, carrying: this.carriedBy(roleId)?.partId ?? null };
+    return { at: role.at, heading: role.heading, walking: this.followed ? (role.told?.[7] ?? 0) > this.elapsed : role.goal !== null || role.doing.route !== null || (role.hunts?.chaser.chasing() ?? null) !== null, carrying: this.carriedBy(roleId)?.partId ?? null, ...(role.only !== undefined ? { gentle: role.only } : {}) };
   }
 
   /** Where a role can go now to get something done. A thing to bring is marked where it is until they have it. */
@@ -586,9 +673,9 @@ export class WalkGamePlay {
   }
 
   /** The nearest thing a person could pick up from where they stand. */
-  reachable(roleId: string): { readonly partId: string; readonly name: string } | null {
+  reachable(roleId: string): { readonly partId: string; readonly name: string; readonly at: RunPoint } | null {
     const found = this.nearestItem(this.roles.get(roleId));
-    return found && { partId: found.partId, name: found.name };
+    return found && { partId: found.partId, name: found.name, at: found.at };
   }
 
   /** A person's word on where they stood as they did something, when it is near where they were last seen: news of it may be on its way. */
@@ -653,6 +740,7 @@ export class WalkGamePlay {
    * someone else plays this, they hear it.
    */
   heard({ element, use, value, state, cause, still, without }: UseEvent, roleId: string | null = null): void {
+    if (state !== undefined) this.bound.sight.moved(element, value);
     if (this.followed) return;
     const now = state !== undefined ? { kind: "state", state } : this.parts.readingOf(element, use) !== null ? { kind: "reading", value } : null;
     const press = this.pressing?.element === element && this.pressing.use === use ? this.pressing : { element, use };
@@ -668,7 +756,7 @@ export class WalkGamePlay {
    * stand. Timers go off at their own time within the step, so a slow screen
    * plays the same game as a fast one.
    */
-  step(seconds: number, feet: ReadonlyMap<string, RunPoint> = new Map()): readonly WalkGameEffect[] {
+  step(seconds: number, feet: ReadonlyMap<string, WalkFoot> = new Map()): readonly WalkGameEffect[] {
     if (this.followed) {
       this.sendAgain();
       // Nobody else says where things go from here on.
@@ -691,13 +779,13 @@ export class WalkGamePlay {
     return this.handOver();
   }
 
-  private pass(seconds: number, feet: ReadonlyMap<string, RunPoint>): void {
+  private pass(seconds: number, feet: ReadonlyMap<string, WalkFoot>): void {
     const limit = this.game.timeLimitSeconds ?? Infinity;
     const began = this.elapsed;
     const end = Math.min(began + seconds, limit);
     for (let last = false; !last && this.playing();) {
       const due = Math.min(this.rules.next(), ...this.timers.map((t) => t.next));
-      const to = Math.min(end, Math.max(due, this.elapsed));
+      const to = Math.min(end, Math.max(due, this.elapsed), this.looks ? this.elapsed + LOOK_AGAIN_SECONDS : Infinity);
       const span = to - this.elapsed;
       last = to >= end;
       this.elapsed = to;
@@ -705,14 +793,19 @@ export class WalkGamePlay {
         if (role.npc) this.walkNpc(role, span);
         else {
           if (role.doing.list.length > 0) for (let left = span; left > NO_TIME;) left -= this.behave(role, left);
-          if (last) this.walkPerson(role, end - began, role.doing.list.length > 0 ? role.at : feet.get(role.id) ?? null);
+          if (last) this.walkPerson(role, end - began, role.doing.list.length > 0 ? role.at : this.stands(role, feet.get(role.id) ?? null));
         }
         if (this.over()) break;
       }
+      if (this.looks) this.meet(to);
       this.drain();
       if (this.playing() && due <= to + NO_TIME) this.ring(to);
     }
     if (this.playing() && this.elapsed >= limit - NO_TIME) this.end("time_up");
+  }
+
+  private meet(at: number): void {
+    this.meets.check(this.roles.values(), (who, whom) => this.sees(who, whom), (event) => this.happen(event, at));
   }
 
   /** The timers and waiting rules whose time has come. */
@@ -723,9 +816,9 @@ export class WalkGamePlay {
       this.happen({ kind: "timer", seconds: timer.seconds, every: timer.every }, at);
     }
     this.rules.chain();
-    for (const { event, word } of this.rules.due(at)) {
+    for (const { event, word, gentle } of this.rules.due(at)) {
       if (!this.playing()) break;
-      this.carryOut(word, event, at);
+      this.carryOut(word, event, at, { gentle });
     }
     this.drain();
   }
@@ -781,6 +874,9 @@ export class WalkGamePlay {
     // Keep the existing item entry across a handoff even while the model lacks the part.
     for (const [part, role] of this.missingGrips) say(role.id, "item", part);
     for (const role of this.roles.values()) this.saveRole(role, say);
+    for (const names of this.meets.met()) say(1, "met", ...names);
+    if (Object.keys(this.light.bold).length > 0) say(this.light.bold, "look", "bold");
+    if (Object.keys(this.light.gentle).length > 0) say(this.light.gentle, "look", "gentle");
     for (const cast of this.casts.values()) {
       const { id, many = 1 } = cast.spec;
       if (many > 1) say(cast.seated, "seated", id);
@@ -806,7 +902,10 @@ export class WalkGamePlay {
     const { id, npc, inside, at, doing, put } = role;
     say([npc ? 1 : 0, ...inside], "seat", id);
     if (put && !npc) say(put, "put", id);
+    if (npc && (at === null) !== (role.cast.spec.away === true)) say(at === null ? 1 : 0, "away", id);
     if (!npc || !at) return;
+    if (role.only !== undefined) say(role.only ? 1 : 0, "only", id);
+    this.saveChase(role, say);
     const turn = turnOf(role);
     const { told } = role;
     const astray = !told || walkDistanceMm(toldPlace(told, this.elapsed), at) > ASTRAY_MM;
@@ -814,7 +913,7 @@ export class WalkGamePlay {
     if (astray || (!walking && told.length === 5 && Math.abs(((turn - told[4] + 540) % 360) - 180) > TURNED_DEG)) {
       const here = [hundredths(this.elapsed), Math.round(at.x), Math.round(at.y), Math.round(at.z)] as const;
       role.told = walking
-        ? [...here, Math.round(walking.x), Math.round(walking.y), Math.round(walking.z), hundredths(this.elapsed + walkDistanceMm(at, walking) / role.cast.speed)]
+        ? [...here, Math.round(walking.x), Math.round(walking.y), Math.round(walking.z), hundredths(this.elapsed + walkDistanceMm(at, walking) / (role.toward?.speed ?? role.cast.speed))]
         : [...here, turn];
     }
     if (role.told) say(role.told, "npc", id);
@@ -826,6 +925,23 @@ export class WalkGamePlay {
     const same = was && was[0] === doing.turn && was[1] === doing.leg && Math.abs(was[2] - began) < 0.15;
     role.toldDoing = [doing.turn, doing.leg, same ? was[2] : began, ...did];
     say(role.toldDoing, "does", id);
+  }
+
+  /** Whom an NPC is after. Someone it follows moves all the time, so where they are is told each metre, and again as they stop or are lost. */
+  private saveChase(role: Role, say: <K extends WalkStateKind>(value: WalkStateOf<K>, kind: K, ...names: readonly string[]) => void): void {
+    if (!role.hunts) return;
+    const { after, crumbs, back } = role.hunts.chaser.state();
+    if (after || back) {
+      const now: WalkStateOf<"chase"> = after ? [after.who, after.at.x, after.at.y, after.at.z, after.since === undefined ? -1 : hundredths(after.since), back ? 1 : 0] : ["", 0, 0, 0, -1, 1];
+      const said = role.toldChase?.said;
+      const last = role.toldChase?.at;
+      const same = said && said[0] === now[0] && said[4] === now[4] && said[5] === now[5];
+      const moves = after && last && walkDistanceMm(last, after.at) > 0;
+      const kept = same && moves && walkDistanceMm({ x: said[1], y: said[2], z: said[3] }, after.at) < CHASED_MM ? said : now;
+      role.toldChase = { said: kept, at: after?.at ?? null };
+      say(kept, "chase", role.id);
+    }
+    for (let i = 0; i * WALK_TRAIL_PIECE < crumbs.length; i++) say(crumbs.slice(i * WALK_TRAIL_PIECE, (i + 1) * WALK_TRAIL_PIECE).flatMap(({ x, y, z }) => [x, y, z]), "trail", role.id, String(i));
   }
 
   /**
@@ -847,11 +963,12 @@ export class WalkGamePlay {
    * new to do is there from now on, and what is gone is left out.
    */
   goOnFrom(was: WalkGamePlay): void {
+    this.bound.sight.goOnFrom(was.bound.sight);
     const state = was.save();
     const tasks = new Set(was.tasks.map(({ spec }) => spec.id));
     const fresh = Object.entries(this.save()).filter(([key]) => {
       const { kind, name = "" } = readWalkStateKey(key) ?? {};
-      return kind === "objective" ? !tasks.has(name) : (kind === "seat" || kind === "npc" || kind === "does") && !was.casts.has(walkRoleOf(name));
+      return kind === "objective" ? !tasks.has(name) : (kind === "seat" || kind === "npc" || kind === "does" || kind === "away") && !was.casts.has(walkRoleOf(name));
     });
     const next = { ...Object.fromEntries(fresh), ...state };
     // Rebinding the name to another model element is not an undo.
@@ -870,9 +987,9 @@ export class WalkGamePlay {
       this.followed.ahead = 0;
     }
     if (gone.length === 0 && Object.keys(set).length === 0) return;
-    // Who there is comes first: other entries name them.
+    // Who there is comes first, and who is away before where anyone stands: other entries name them.
     const entries: [string, WalkStateValue | undefined][] = [...gone.map((key): [string, undefined] => [key, undefined]), ...Object.entries(set)];
-    const first = (key: string) => (readWalkStateKey(key)?.kind === "seat" ? 0 : 1);
+    const first = (key: string) => ({ seat: 0, away: 1 } as Readonly<Record<string, number>>)[readWalkStateKey(key)?.kind ?? ""] ?? 2;
     for (const [key, value] of entries.sort((a, b) => first(a[0]) - first(b[0]))) this.standAt(key, value);
     this.version++;
     this.left = 0;
@@ -941,6 +1058,49 @@ export class WalkGamePlay {
         if (role && told) this.glide(role, told);
         return;
       }
+      case "away": {
+        const role = this.roles.get(name);
+        if (!role?.npc) return;
+        const away = (read("away") ?? (role.cast.spec.away ? 1 : 0)) === 1;
+        role.told = null;
+        role.at = away ? null : this.bound.places.get(role.cast.spec.start)?.at ?? null;
+        return;
+      }
+      case "only": {
+        const role = this.roles.get(name);
+        const is = read("only");
+        if (role) role.only = is === null ? undefined : is === 1;
+        return;
+      }
+      case "chase": {
+        const role = this.roles.get(name);
+        const is = read("chase");
+        if (!role?.hunts) return;
+        const { chaser } = role.hunts;
+        const [who, x, y, z, since, back] = is ?? ["", 0, 0, 0, -1, 0];
+        chaser.resume({ ...chaser.state(), after: who === "" ? null : { who, at: { x, y, z }, ...(since >= 0 ? { since } : {}) }, back: back === 1 });
+        if (is) role.toldChase = { said: is, at: { x, y, z } };
+        return;
+      }
+      case "trail": {
+        const role = this.roles.get(name);
+        if (!role?.hunts) return;
+        const { chaser } = role.hunts;
+        const is = read("trail") ?? [];
+        const points: RunPoint[] = [];
+        for (let i = 0; i + 2 < is.length; i += 3) points.push({ x: is[i] ?? 0, y: is[i + 1] ?? 0, z: is[i + 2] ?? 0 });
+        // Every piece but the last is full, so nothing comes after one that isn't.
+        const from = Number(more) * WALK_TRAIL_PIECE;
+        const { crumbs } = chaser.state();
+        chaser.resume({ ...chaser.state(), crumbs: [...crumbs.slice(0, from), ...points, ...(points.length === WALK_TRAIL_PIECE ? crumbs.slice(from + WALK_TRAIL_PIECE) : [])] });
+        return;
+      }
+      case "met":
+        this.meets.stand(key.split(":").slice(1), read("met") !== null);
+        return;
+      case "look":
+        if (name === "bold" || name === "gentle") this.shine(name === "gentle", read("look") ?? {});
+        return;
       case "does": {
         const role = this.roles.get(name);
         const is = read("does");
@@ -1052,6 +1212,7 @@ export class WalkGamePlay {
       if (was?.carrying) this.takeItem(was.carrying, null);
       this.roles.delete(id);
       for (const { at } of this.own.values()) at.delete(id);
+      this.meets.gone(id);
       return;
     }
     const cast = this.casts.get(walkRoleOf(id));
@@ -1084,7 +1245,7 @@ export class WalkGamePlay {
       this.followed.ahead -= bend;
       this.elapsed = Math.min(this.elapsed + seconds + bend, this.game.timeLimitSeconds ?? Infinity);
       for (const role of this.roles.values()) {
-        if (!role.npc) role.at = feet.get(role.id) ?? null;
+        if (!role.npc) this.standOn(role, feet.get(role.id) ?? null);
         else if (role.told) this.glide(role, role.told);
       }
     }
@@ -1096,6 +1257,25 @@ export class WalkGamePlay {
     if (told.length === 5) role.heading = { x: Math.cos((told[4] * Math.PI) / 180), y: Math.sin((told[4] * Math.PI) / 180) };
     else this.turnTo(role, { x: told[1], y: told[2], z: told[3] }, { x: told[4], y: told[5], z: told[6] });
     role.at = at;
+    role.floor = at.z;
+  }
+
+  /** Where a person is said to stand. */
+  private standOn(role: Role, stands: WalkFoot | null): void {
+    const before = role.at;
+    role.at = stands && { x: stands.x, y: stands.y, z: stands.z };
+    if (stands && !stands.air) role.floor = stands.z;
+    if (stands?.facing) role.heading = stands.facing;
+    else if (role.at && before) this.turnTo(role, before, role.at);
+  }
+
+  /** Someone just put somewhere stays there until news of where they stand is from after that. */
+  private stands(role: Role, foot: WalkFoot | null): WalkFoot | null {
+    const { held } = role;
+    if (!held) return foot;
+    if (this.elapsed < held.until && (!foot || walkDistanceMm(foot, held.from) < walkDistanceMm(foot, held.to))) return role.at;
+    role.held = null;
+    return foot;
   }
 
   /** Go on with a play that was someone else's until now. */
@@ -1163,9 +1343,9 @@ export class WalkGamePlay {
         if (!spec || !isKnownObjective(spec) || spec.kind !== "event" || (role && role.cast.spec.id !== spec.role)) continue;
         if (spec.when.some((w) => walkHappened(w, event, this.now)) && walkHolds(spec.if, event, this.now)) this.finish(i, at, press, event.role);
       }
-      for (const word of this.rules.happened(event, at)) {
+      for (const { word, gentle } of this.rules.happened(event, at)) {
         if (!this.playing()) break;
-        this.carryOut(word, event, at);
+        this.carryOut(word, event, at, { gentle });
       }
     }
     this.queue.length = 0;
@@ -1173,9 +1353,12 @@ export class WalkGamePlay {
   }
 
   /** Do one thing a rule or an NPC's list says. A name with nothing behind it does nothing. */
-  private carryOut(word: WalkDo, event: WalkHappening, at: number, by?: string): void {
+  private carryOut(word: WalkDo, event: WalkHappening, at: number, { by, gentle }: { readonly by?: string; readonly gentle?: boolean | undefined } = {}): void {
+    const some = gentle === undefined ? {} : { gentle };
     for (const act of walkActions(word, event, this.now)) {
       if (!this.playing()) return;
+      // One person's choice changes what they see and hear, never the round everybody plays.
+      if (gentle !== undefined && !walkOnlyShows(act, this.game)) continue;
       const place = "place" in act && act.place !== undefined ? this.bound.places.get(act.place) : undefined;
       if ("place" in act && act.place !== undefined && !place) continue;
       const where = place ? { at: place.at } : {};
@@ -1194,16 +1377,23 @@ export class WalkGamePlay {
           this.count(act.counter, act, event, at);
           break;
         case "say":
-          this.effects.push({ type: "say", text: act.text, seconds: act.seconds ?? DEFAULT_WALK_SAY_SECONDS, ...where, ...(by !== undefined && !place ? { role: by } : {}) });
+          this.effects.push({ type: "say", text: act.text, seconds: act.seconds ?? DEFAULT_WALK_SAY_SECONDS, ...where, ...(by !== undefined && !place ? { role: by } : {}), ...some });
           break;
         case "sound":
-          this.effects.push({ type: "sound", sound: act.sound, ...where });
+          this.effects.push({ type: "sound", sound: act.sound, ...where, ...some });
           break;
         case "move": {
           const who = act.role ?? event.role;
-          for (const role of [...this.roles.values()]) if (place && (who === undefined ? !role.npc : isWalkSeatOf(who, role.id))) this.put(role, place, at);
+          const to = act.before === undefined ? place : this.inFrontOf(act.before, event.role, act.aheadMm ?? DEFAULT_WALK_AHEAD_MM);
+          for (const role of [...this.roles.values()]) if (to && (act.before === undefined || !isWalkSeatOf(act.before, role.id)) && (who === undefined ? !role.npc : isWalkSeatOf(who, role.id))) this.put(role, to, at, gentle);
           break;
         }
+        case "away":
+          for (const role of [...this.roles.values()]) if (isWalkSeatOf(act.role, role.id)) this.takeAway(role, at);
+          break;
+        case "look":
+          this.relight(act.atmosphere, gentle);
+          break;
         case "end":
           if (act.won) this.win(at);
           else this.end("lost");
@@ -1232,19 +1422,72 @@ export class WalkGamePlay {
     this.count(WALK_SCORE, { by }, { kind: "counter", ...(role !== null ? { role } : {}) }, at);
   }
 
-  private put(role: Role, place: WalkArea, at: number): void {
+  /** The floor in front of someone, facing them. Nothing where a wall leaves no room. */
+  private inFrontOf(id: string, whose: string | undefined, mm: number): WalkArea | undefined {
+    const all = [...this.roles.values()].filter((r) => r.at && isWalkSeatOf(id, r.id));
+    // Of several, whoever set it off.
+    const role = all.find((r) => r.id === whose) ?? all[0];
+    if (!role?.at) return undefined;
+    const length = Math.hypot(role.heading.x, role.heading.y) || 1;
+    const [x, y] = [role.heading.x / length, role.heading.y / length];
+    const from = { ...role.at, z: role.floor };
+    for (const share of AHEAD_SHARES) {
+      const at = { x: from.x + x * mm * share, y: from.y + y * mm * share, z: from.z };
+      if (this.bound.sight.clear(from, at)) return { at, turnDeg: (Math.atan2(-y, -x) * 180) / Math.PI, faces: true };
+    }
+    return undefined;
+  }
+
+  /** Change the light, for everyone or for some. */
+  private relight(patch: ViewAtmosphere, gentle?: boolean): void {
+    const { bold } = this.light;
+    const same = gentle === undefined && JSON.stringify(bold) === JSON.stringify(this.light.gentle);
+    if (same) {
+      this.light.bold = this.light.gentle = mergeViewAtmosphere(bold, patch) ?? bold;
+      this.effects.push({ type: "look", atmosphere: this.light.bold });
+      return;
+    }
+    for (const those of gentle === undefined ? [false, true] : [gentle]) this.shine(those, mergeViewAtmosphere(this.light[those ? "gentle" : "bold"], patch) ?? patch);
+  }
+
+  private shine(gentle: boolean, atmosphere: ViewAtmosphere): void {
+    this.light[gentle ? "gentle" : "bold"] = atmosphere;
+    this.effects.push({ type: "look", atmosphere, gentle });
+  }
+
+  /** Out of the game, until it is put somewhere again. What it carried stays where it stood. */
+  private takeAway(role: Role | undefined, at: number): void {
+    if (!role?.at || !role.npc) return;
+    this.place(role, undefined, undefined, at);
     role.goal = null;
     role.doing.route = null;
+    role.hunts?.chaser.forget();
+    role.at = null;
+    role.told = null;
+    for (const place of role.inside) this.happen({ kind: "leave", place, role: role.id }, at);
+    role.inside.clear();
+    this.version++;
+    this.effects.push({ type: "away", role: role.id, ...(role.only !== undefined ? { gentle: role.only } : {}) });
+    role.only = undefined;
+  }
+
+  private put(role: Role, place: WalkArea, at: number, gentle?: boolean): void {
+    role.goal = null;
+    role.only = role.npc ? gentle : undefined;
+    role.held = role.npc || !role.at ? null : { from: role.at, to: place.at, until: this.elapsed + HELD_SECONDS };
+    role.doing.route = null;
+    role.hunts?.chaser.forget();
     role.at = place.at;
+    role.floor = place.at.z;
     if (place.faces) role.heading = { x: Math.cos(((place.turnDeg ?? 0) * Math.PI) / 180), y: Math.sin(((place.turnDeg ?? 0) * Math.PI) / 180) };
     this.version++;
-    this.moved(role, place.at, place.faces ? place.turnDeg ?? 0 : undefined);
+    this.moved(role, place.at, place.faces ? place.turnDeg ?? 0 : undefined, gentle);
     this.cross(role, place.at, place.at, at);
   }
 
-  private moved(role: Role, at: RunPoint, turnDeg?: number): void {
+  private moved(role: Role, at: RunPoint, turnDeg?: number, gentle?: boolean): void {
     role.put = [(role.put?.[0] ?? 0) + 1, Math.round(at.x), Math.round(at.y), Math.round(at.z), turnDeg === undefined ? "" : Math.round(turnDeg)];
-    this.effects.push({ type: "move", role: role.id, at, ...(turnDeg !== undefined ? { turnDeg } : {}) });
+    this.effects.push({ type: "move", role: role.id, at, ...(turnDeg !== undefined ? { turnDeg } : {}), ...(gentle !== undefined ? { gentle } : {}) });
   }
 
   /** Say which watched places someone came into or left on their way. */
@@ -1392,9 +1635,10 @@ export class WalkGamePlay {
     this.happen({ kind: "drop", part, role: role.id, at: item.at }, at);
   }
 
-  private walkPerson(role: Role, seconds: number, foot: RunPoint | null): void {
+  private walkPerson(role: Role, seconds: number, stands: WalkFoot | null): void {
     const before = role.at;
-    role.at = foot;
+    this.standOn(role, stands);
+    const foot = role.at;
     const mm = foot && before ? walkDistanceMm(foot, before) : 0;
     if (mm <= JUMP_MM) {
       role.cast.walkedMm += mm;
@@ -1448,6 +1692,11 @@ export class WalkGamePlay {
   private walkNpc(role: Role, seconds: number): void {
     // Each pass finishes a leg, does what is there, or runs out of time.
     for (let left = seconds; left > NO_TIME && !this.over();) {
+      const chased = this.pursue(role, left);
+      if (chased > NO_TIME) {
+        left -= chased;
+        continue;
+      }
       const goal = (role.goal ??= this.nextGoal(role, this.elapsed - left));
       if (!goal || !role.at) {
         const took = this.behave(role, left);
@@ -1471,19 +1720,58 @@ export class WalkGamePlay {
     }
   }
 
+  /** Go after whoever this NPC sees, look for whoever it lost, or walk back to where it left its round. The seconds it took: none when it has nobody to chase. */
+  private pursue(role: Role, left: number): number {
+    const { hunts, at } = role;
+    if (!hunts || !at) return 0;
+    const { how, whom, avoids, chaser } = hunts;
+    const barred = (from: RunPoint, to: RunPoint) => avoids.some((area) => crossedArea(area, { ...from, z: area.at.z }, { ...to, z: area.at.z }));
+    const seen = [...this.roles.values()].flatMap((other) => {
+      if (!other.at || other === role || !whom.has(other.cast.spec.id) || barred(other.at, other.at) || !this.sees(role, other) || !walkHolds(how.if, { kind: "chase", role: other.id }, this.now)) return [];
+      return [{ id: other.id, at: { x: other.at.x, y: other.at.y, z: other.floor } }];
+    });
+    const step = chaser.next(at, seen, (from, to) => !barred(from, to) && this.bound.sight.clear(from, to), this.elapsed - left);
+    if (!step) return 0;
+    // Its round is planned again from wherever this ends.
+    role.goal = null;
+    role.doing.route = null;
+    if ("look" in step) {
+      const turn = LOOK_ABOUT_RAD_PER_SEC * left;
+      const { x, y } = role.heading;
+      role.heading = { x: x * Math.cos(turn) - y * Math.sin(turn), y: x * Math.sin(turn) + y * Math.cos(turn) };
+      return left;
+    }
+    let to = stopShort(at, [step.to], step.shortMm)[0];
+    if (to && barred(at, to)) {
+      to = this.aisles.route(at, step.to).find((point) => walkDistanceMm(at, point) >= 1);
+      if (!to || barred(at, to)) {
+        // No way round: it watches from here, or looks about if they are gone.
+        if (seen.length === 0) chaser.stuck(at);
+        this.turnTo(role, at, step.to);
+        return left;
+      }
+    }
+    if (!to || walkDistanceMm(at, to) < 1) {
+      this.turnTo(role, at, step.to);
+      return left;
+    }
+    return this.stride(role, at, to, left, () => {}, chaser.chasing() === null ? role.cast.speed : how.speedMmPerSec ?? role.cast.speed);
+  }
+
   /** Walk towards a point for as long as there is. The seconds it took. */
-  private stride(role: Role, from: RunPoint, to: RunPoint, left: number, there: () => void): number {
+  private stride(role: Role, from: RunPoint, to: RunPoint, left: number, there: () => void, speed = role.cast.speed): number {
     const mm = walkDistanceMm(from, to);
-    const share = mm > role.cast.speed * left ? (role.cast.speed * left) / mm : 1;
+    const share = mm > speed * left ? (speed * left) / mm : 1;
     if (mm > 0) {
       this.turnTo(role, from, to);
-      role.toward = { to, step: this.steps };
+      role.toward = { to, step: this.steps, speed };
       const at = share < 1 ? { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, z: from.z + (to.z - from.z) * share } : to;
       role.at = at;
+      role.floor = at.z;
       role.cast.walkedMm += mm * share;
       this.cross(role, from, at, this.elapsed - left);
     }
-    const seconds = (mm * share) / role.cast.speed;
+    const seconds = (mm * share) / speed;
     role.cast.walking += seconds;
     if (share === 1) there();
     return share < 1 ? left : seconds;
@@ -1547,7 +1835,7 @@ export class WalkGamePlay {
       // Again only when something took time since, so a list of nothing else is done once.
       else if (doing.did.get(doing.turn) !== doing.busy) {
         doing.did.set(doing.turn, doing.busy);
-        this.carryOut(b, { kind: "does", role: role.id }, this.elapsed - left, role.id);
+        this.carryOut(b, { kind: "does", role: role.id }, this.elapsed - left, { by: role.id });
       }
       doing.busy += step.took;
       doing.spent += step.took;
@@ -1662,6 +1950,8 @@ export interface WalkGameSimulation extends WalkGameStatus {
 }
 
 export interface WalkGameSimulationOptions {
+  /** Play it as someone who asked for a gentle game would. */
+  readonly gentle?: boolean;
   /** Stop here. Default: when the game ends, two hours at most. */
   readonly maxSeconds?: number;
   /** Roles played as a person would, by role: what each does, in order, once. The rest are NPCs. */
@@ -1707,7 +1997,7 @@ export function simulateWalkGame(game: WalkGame, elements: Readonly<Record<strin
     // Nothing after the last moment asked for has happened.
     const step = Math.min(SIMULATED_STEP_SECONDS, left);
     parts.step(step);
-    for (const effect of play.step(step)) keep({ atSeconds: play.secondsPlayed(), ...effect });
+    for (const effect of play.step(step)) if (walkIsFor(effect, options.gentle === true)) keep({ atSeconds: play.secondsPlayed(), ...effect });
   }
   return { ...play.status(), log };
 }

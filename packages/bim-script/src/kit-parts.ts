@@ -1,9 +1,12 @@
 import {
   builtinPartType,
+  withLeadTime,
+  type LeadTimeInput,
   avatarOf,
   BUILTIN_SERVICES,
   BUILTIN_SYSTEM_KIND_IDS,
   CLEARANCE_FACES,
+  DEFAULT_SKIN_AROUND,
   FormulaError,
   SERVICE_LINE_CODE_POINT,
   activeServiceRegistry,
@@ -19,6 +22,7 @@ import {
   partDefinition,
   paramValue,
   paintPart,
+  partFinishes,
   partMaterialSchema,
   partModelSchema2,
   type PaintWhere,
@@ -48,6 +52,7 @@ import {
   type PartConnector,
   AVATAR_BEHAVIOR,
   DRIVE_BEHAVIOR,
+  LOAD_BEHAVIOR,
   RIDES_BEHAVIOR,
   type PartBehavior,
   type ModelState,
@@ -385,7 +390,7 @@ export class Profile {
 
 /** Only the body options of a wider spec (a box's `at` also carries its position). */
 function bodyOpts(o: BodyOptions | undefined): BodyOptions {
-  return { ...(o?.cut ? { cut: true } : {}), ...(o?.show ? { show: o.show } : {}), ...(o?.material ? { material: o.material } : {}), ...(o?.id ? { id: o.id } : {}) };
+  return { ...(o?.cut ? { cut: true } : {}), ...(o?.show ? { show: o.show } : {}), ...(o?.material ? { material: o.material } : {}), ...(o?.id ? { id: o.id } : {}), ...(o?.support !== undefined ? { support: o.support } : {}) };
 }
 
 function centerOf(c: readonly [Length, Length] | undefined): [Dim, Dim] {
@@ -495,6 +500,64 @@ export interface BodyOptions {
   readonly material?: string;
   /** Its id, to pattern or mirror it later (absent: f1, f2, …). */
   readonly id?: string;
+  /** Holds the part up (a hanger wire, rod or bracket): clearance zones are measured from the other bodies. Patterns and mirrors of it are supports too. */
+  readonly support?: boolean;
+}
+
+/** A point of a skin in the part's own frame. A plain number is millimetres. */
+export type SkinPoint = readonly [Length, Length, Length];
+
+interface SkinRingFollow {
+  /** The body this ring follows (its `mechanism` id), or several and how much each counts, for the ring or point by point. Absent, or 0 of all: the nearest. */
+  readonly follow?: string | Readonly<Record<string, number | readonly number[]>>;
+  /** The surface breaks here instead of curving: a hem, a brim, a rim. */
+  readonly sharp?: boolean;
+}
+/** One ring of a skin patch: its points, or a circle (an ellipse with `across`). */
+export type PartSkinRing =
+  | ({ readonly points: readonly SkinPoint[] } & SkinRingFollow)
+  | ({ readonly at: SkinPoint; readonly radius: Length; readonly across?: Length; readonly facing?: readonly [number, number, number]; readonly toward?: readonly [number, number, number] } & SkinRingFollow);
+
+interface PartSkinSpan {
+  readonly rings?: readonly [from: number, to: number];
+  readonly points?: readonly [from: number, to: number];
+}
+
+export interface PartSkinPatch {
+  /** Two or more, each with as many points: the surface runs from ring to ring. */
+  readonly rings: readonly PartSkinRing[];
+  /** Points round a ring given as a circle (8). */
+  readonly around?: number;
+  /** Each ring is a line from edge to edge instead of a loop, drawn from both sides. */
+  readonly sheet?: boolean;
+  /** Which ends get a flat lid; "joined": the last ring meets the first. Absent: each end no other patch carries on from. For a round end, close the last ring to a point (radius 0). */
+  readonly ends?: "open" | "closed" | "first" | "last" | "joined";
+  /** Faces left out, from one ring to another, one point round to another, or both: an opening, or somewhere another patch grows from. */
+  readonly holes?: readonly PartSkinSpan[];
+  readonly material?: string;
+  /** Another material from one ring to another, from one point round to another, or both. A later one wins. */
+  readonly materials?: readonly ({ readonly material: string } & PartSkinSpan)[];
+}
+
+/** A soft ball whose points follow `body`, most at the middle and not at all at its edge. */
+export interface PartSkinRegion {
+  readonly body: string;
+  readonly at: SkinPoint;
+  /** One radius, or one along each axis. */
+  readonly radius: Length | SkinPoint;
+  /** How much they follow at the middle, 0 to 1 (1). */
+  readonly strength?: number;
+}
+
+export interface PartSkinSpec extends Omit<BodyOptions, "cut" | "support"> {
+  readonly patches: readonly PartSkinPatch[];
+  /** The bodies it may follow. Absent: all of them. */
+  readonly follow?: readonly string[];
+  readonly regions?: readonly PartSkinRegion[];
+  /** Times each face is cut in four, 0 (flat faces) to 3 (2). */
+  readonly smooth?: number;
+  /** Drawn from inside too. */
+  readonly bothSides?: boolean;
 }
 
 export type PathSegment = { readonly straight: Length } | { readonly bend: { readonly radius: Length; readonly angle: number; readonly turn: "left" | "right" } };
@@ -582,7 +645,84 @@ const PART_BODY_OPTIONS = knownOptionKeys<BodyOptions>({
   show: true,
   material: true,
   id: true,
+  support: true,
 });
+
+const SKIN_OPTIONS = knownOptionKeys<PartSkinSpec>({ patches: true, follow: true, regions: true, smooth: true, bothSides: true, show: true, material: true, id: true });
+const SKIN_PATCH_OPTIONS = knownOptionKeys<PartSkinPatch>({ rings: true, around: true, sheet: true, ends: true, holes: true, material: true, materials: true });
+const SKIN_RING_OPTIONS = knownOptionKeys<{ [K in "points" | "at" | "radius" | "across" | "facing" | "toward" | keyof SkinRingFollow]: unknown }>({ points: true, at: true, radius: true, across: true, facing: true, toward: true, follow: true, sharp: true });
+const SKIN_REGION_OPTIONS = knownOptionKeys<PartSkinRegion>({ body: true, at: true, radius: true, strength: true });
+const SKIN_RING_PLACE_OPTIONS = knownOptionKeys<SkinRingPlace>({ at: true, facing: true, toward: true, follow: true, sharp: true });
+const SKIN_MIRROR_OPTIONS = knownOptionKeys<SkinMirror>({ across: true, at: true, bodies: true });
+
+type SkinRingPlace = SkinRingFollow & { readonly at: SkinPoint; readonly facing?: readonly [number, number, number]; readonly toward?: readonly [number, number, number] };
+interface SkinMirror {
+  readonly across: "x" | "y" | "z";
+  /** Where the mirror stands along that axis (0). */
+  readonly at?: Length;
+  /** The body each one becomes on the other side: { arm_left: "arm_right" }. One not named stays itself. */
+  readonly bodies?: Readonly<Record<string, string>>;
+}
+
+/** To a hundredth of a millimetre, so a drawn surface stays small to store. */
+const hundredth = (v: number): number => Math.round(v * 100) / 100 + 0;
+
+const isPoint = (r: Length | SkinPoint): r is SkinPoint => Array.isArray(r);
+
+/** An outline stood in a part at `at`, square to `facing`, as a ring of a skin. */
+function skinRing(outline: readonly (readonly [Length, Length])[], place: SkinRingPlace): PartSkinRing {
+  assertKnownOptions(place, SKIN_RING_PLACE_OPTIONS, "parts.skinRing");
+  const { at, facing = [0, 0, 1], toward, follow, sharp } = place;
+  const direction = (v: readonly [number, number, number], what: string): [number, number, number] => {
+    const l = Math.hypot(...v);
+    if (!(l > 1e-9)) throw new PartBuildError(`parts.skinRing: ${what} needs a direction, such as [0, 0, 1].`);
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  const n = direction(facing, "facing");
+  const given = toward ?? (Math.abs(n[0]) > 0.9 ? ([0, 1, 0] as const) : ([1, 0, 0] as const));
+  const k = given[0] * n[0] + given[1] * n[1] + given[2] * n[2];
+  const u = direction([given[0] - n[0] * k, given[1] - n[1] * k, given[2] - n[2] * k], "toward, which can't be the way it faces,");
+  const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]] as const;
+  const o = [fixed(at[0], "Ring at[0]"), fixed(at[1], "Ring at[1]"), fixed(at[2], "Ring at[2]")] as const;
+  const points = outline.map(([a, b], i): SkinPoint => {
+    const [x, y] = [fixed(a, `Outline point ${i + 1}`), fixed(b, `Outline point ${i + 1}`)];
+    return [hundredth(o[0] + u[0] * x + v[0] * y), hundredth(o[1] + u[1] * x + v[1] * y), hundredth(o[2] + u[2] * x + v[2] * y)];
+  });
+  return { points, ...(follow !== undefined ? { follow } : {}), ...(sharp !== undefined ? { sharp } : {}) };
+}
+
+/** The same points round a loop from the same first one, the other way. */
+const otherWay = <T>([first, ...rest]: readonly T[]): T[] => (first === undefined ? [] : [first, ...rest.reverse()]);
+
+/** The same patch, ring or region on the other side of a plane, following the bodies there. */
+function mirrorSkin<T extends PartSkinPatch | PartSkinRing | PartSkinRegion>(drawn: T, mirror: SkinMirror): T;
+function mirrorSkin(drawn: PartSkinPatch | PartSkinRing | PartSkinRegion, mirror: SkinMirror): PartSkinPatch | PartSkinRing | PartSkinRegion {
+  assertKnownOptions(mirror, SKIN_MIRROR_OPTIONS, "parts.mirrorSkin");
+  const axis = "xyz".indexOf(mirror.across);
+  const twice = scaled(mm(mirror.at ?? 0, "Mirror at"), 2);
+  const body = (id: string) => mirror.bodies?.[id] ?? id;
+  const across = (c: Length, i: number) => (i === axis ? sum(twice, neg(mm(c, "Point"))) : c);
+  const over = ([x, y, z]: SkinPoint): SkinPoint => [across(x, 0), across(y, 1), across(z, 2)];
+  const turned = ([x, y, z]: readonly [number, number, number]): [number, number, number] => [axis === 0 ? -x : x, axis === 1 ? -y : y, axis === 2 ? -z : z];
+  if ("body" in drawn) return { ...drawn, body: body(drawn.body), at: over(drawn.at) };
+  if (!("rings" in drawn)) {
+    const { follow } = drawn;
+    const follows = follow === undefined ? {} : { follow: typeof follow === "string" ? body(follow) : Object.fromEntries(Object.entries(follow).map(([id, w]) => [body(id), typeof w === "number" ? w : otherWay(w)])) };
+    // A mirrored loop runs the other way, as a circle's points do, so its rings still join point to point.
+    if ("points" in drawn) return { ...drawn, ...follows, points: otherWay(drawn.points).map(over) };
+    return { ...drawn, ...follows, at: over(drawn.at), ...(drawn.facing ? { facing: turned(drawn.facing) } : {}), ...(drawn.toward ? { toward: turned(drawn.toward) } : {}) };
+  }
+  const [first] = drawn.rings;
+  const rings = drawn.rings.map((ring) => {
+    const other: PartSkinRing = mirrorSkin(ring, mirror);
+    // A sheet's lines keep their order: they have no way round.
+    return drawn.sheet && "points" in other ? { ...other, points: otherWay(other.points), ...(typeof other.follow === "object" ? { follow: Object.fromEntries(Object.entries(other.follow).map(([id, w]) => [id, typeof w === "number" ? w : otherWay(w)])) } : {}) } : other;
+  });
+  if (drawn.sheet) return { ...drawn, rings };
+  const around = first && "points" in first ? first.points.length : (drawn.around ?? DEFAULT_SKIN_AROUND);
+  const turnedSpan = <S extends PartSkinSpan>(s: S): S => (s.points ? { ...s, points: [around - s.points[1], around - s.points[0]] as const } : s);
+  return { ...drawn, rings, ...(drawn.materials ? { materials: drawn.materials.map(turnedSpan) } : {}), ...(drawn.holes ? { holes: drawn.holes.map(turnedSpan) } : {}) };
+}
 
 type ParameterOptions = {
   readonly label: string;
@@ -834,6 +974,7 @@ const PART_EXTRUDE_OPTIONS = knownOptionKeys<{
   show: true,
   material: true,
   id: true,
+  support: true,
 });
 
 const PART_CUT_OPTIONS = knownOptionKeys<{
@@ -841,7 +982,7 @@ const PART_CUT_OPTIONS = knownOptionKeys<{
   readonly at?: Length;
   readonly from?: Length;
   readonly to: Length;
-} & Omit<BodyOptions, "cut">>({
+} & Omit<BodyOptions, "cut" | "support">>({
   on: true,
   at: true,
   from: true,
@@ -867,6 +1008,7 @@ const PART_REVOLVE_OPTIONS = knownOptionKeys<{
   show: true,
   material: true,
   id: true,
+  support: true,
 });
 
 const PART_LOFT_SECTION_OPTIONS = knownOptionKeys<{
@@ -901,6 +1043,7 @@ const PART_BOX_AT_OPTIONS = knownOptionKeys<{
   show: true,
   material: true,
   id: true,
+  support: true,
 });
 
 const PART_CYLINDER_SPEC_OPTIONS = knownOptionKeys<{
@@ -929,6 +1072,7 @@ const PART_CYLINDER_AT_OPTIONS = knownOptionKeys<{
   show: true,
   material: true,
   id: true,
+  support: true,
 });
 
 const PART_TRANSITION_OPTIONS = knownOptionKeys<{
@@ -951,6 +1095,7 @@ const PART_TRANSITION_OPTIONS = knownOptionKeys<{
   show: true,
   material: true,
   id: true,
+  support: true,
 });
 
 const PART_IMPORT_BODY_AT_OPTIONS = knownOptionKeys<{
@@ -1177,6 +1322,8 @@ export interface PartDriveSpec {
   readonly seat: { readonly x?: Length; readonly y?: Length; readonly z: Length; readonly body?: string };
   /** They stand to drive it, and `seat` is where their feet are. Default: they sit. */
   readonly standing?: boolean;
+  /** They walk with it, as with a hand truck: their feet are on the floor at the seat's x and y, and `z` is 0. So they stand, and it goes only where their body fits too. */
+  readonly onFoot?: boolean;
   /** Which way is forward, degrees counterclockwise from the part's x axis. Default 90, along its y axis. */
   readonly forwardDeg?: number;
   /** How far it goes in a second at full speed. */
@@ -1189,6 +1336,8 @@ export interface PartDriveSpec {
   readonly turnsInPlace?: boolean;
   /** False: it only goes forward. Default: it reverses, at half its top speed. */
   readonly reverses?: boolean;
+  /** The body that goes in under a load (`load`) and lifts it, by id, and the most it lifts, in kilograms: heavier ones stay put. Default: it lifts nothing. */
+  readonly forks?: { readonly body: string; readonly capacityKg?: number };
   /** Joints that extra keys move, each between its parameter's own min and max. */
   readonly controls?: readonly {
     /** "Forks", "Boom". */
@@ -1199,6 +1348,8 @@ export interface PartDriveSpec {
     readonly perSecond: Length;
     /** The key that raises it and the key that lowers it. Default: R and F, then T and G, U and J. A walk needs W, A, S, D, E, Q, C and H. */
     readonly keys?: readonly [DriveKey, DriveKey];
+    /** What goes round and round as it is raised, as a handle that is pumped: `param` goes from its min to its max, where it looks the same, each time the control rises by `per` (a length, or a plain number of degrees for an angle). It finishes the stroke it is in and rests at its min. Lowering leaves it still. */
+    readonly stroke?: { readonly param: string; readonly per: Length };
   }[];
   /** What each of the driver's hands holds while they drive: the sides of a wheel, a pair of levers. Fixed sizes, in the part's own frame as drawn (every joint at 0). Hands turn with a wheel when its joint follows `steered` and each grip's `body` names it. */
   readonly grips?: { readonly left?: DriveGripSpec; readonly right?: DriveGripSpec };
@@ -1243,12 +1394,6 @@ export interface PartMaterialSpec extends MaterialSpec {
 
 const PAINT_WHERE_OPTIONS = knownOptionKeys<PaintWhere>({ bodies: true, replaces: true });
 
-/** The materials a part type's solids name now. */
-function partFinishes({ geometry, model }: PartTypeDefinition): string[] {
-  const solids: readonly object[] = [...geometry, ...(model?.features ?? [])];
-  return [...new Set(solids.flatMap((s) => ("material" in s && typeof s.material === "string" ? [s.material] : [])))];
-}
-
 const PART_MATERIAL_SPEC_OPTIONS = knownOptionKeys<PartMaterialSpec>({ id: true, name: true, ...MATERIAL_SPEC_OPTIONS });
 
 function ownMaterial(spec: PartMaterialSpec, helper: string): PartMaterial {
@@ -1281,17 +1426,40 @@ export interface PartAvatarSpec {
   readonly eyeHeight?: Length;
   /** An angle parameter that follows the wearer's look, up positive. */
   readonly look?: string;
+  /** An angle parameter that follows how far to the left of its body the wearer looks: the head turns first, and the body after it. */
+  readonly turn?: string;
   /** Colours of the hands the wearer sees in front of them, as materials: `#ffd21f` or one the model has. */
   readonly hands?: { readonly hand: string; readonly sleeve?: string };
   /** What it does, by when. Each is one pose held, or several gone through in order and round again. Absent: it glides. */
   readonly motions?: readonly {
-    /** `still`: always, under the others. `walk`, `crouch`, `air` (a jump or a flight). `use`: over them all while the wearer reaches for something, so name only the arm. */
+    /** `still`: always, under the others. `walk`, `crouch`, `air` (a jump or a flight), `climb`, `sit` (driving something with a seat). `use`: over them all while the wearer reaches for something, so name only the arm. */
     readonly when: AvatarMotionKind;
     readonly poses: readonly { readonly name?: string; readonly values: Readonly<Record<string, number>> }[];
     /** One time round, by the clock. */
     readonly seconds?: number;
-    /** One time round, by the ground covered. */
+    /** One time round, by the ground covered; for `climb`, by the height gained. */
     readonly stride?: Length;
+    /** Points that stay where they landed while the wearer passes over them: a heel, the ball of a foot. The angles in `with` are altered to hold them. Needs `stride`. */
+    readonly plants?: readonly {
+      readonly body: string;
+      /** In the part's frame, as drawn. */
+      readonly at: SkinPoint;
+      /** When it lands and when it leaves, as shares of the way round; past 1 is the next time round. */
+      readonly from: number;
+      readonly to: number;
+      readonly with: readonly string[];
+    }[];
+  }[];
+  /** Its hands, so they close round what the wearer holds, such as a wheel: `at` is the hollow of the palm and `back` a point on the back of the hand, both as drawn, `with` the angles of that arm, and `values` how the fingers close. */
+  readonly holds?: readonly { readonly side: "left" | "right"; readonly body: string; readonly at: SkinPoint; readonly back?: SkinPoint; readonly with: readonly string[]; readonly values?: Readonly<Record<string, number>> }[];
+  /** Small movements over whatever else it does, each adding its difference from the part's own values: a breath, a blink, a tail that sways. */
+  readonly layers?: readonly {
+    readonly name?: string;
+    readonly poses: readonly { readonly name?: string; readonly values: Readonly<Record<string, number>> }[];
+    /** One time round. */
+    readonly seconds: number;
+    /** Rests between, for some time from the first to the second, and starts and ends at rest by itself. Absent: it never stops. */
+    readonly rest?: readonly [least: number, most: number];
   }[];
 }
 
@@ -1370,6 +1538,17 @@ export class PartBuilder {
   }
 
   /**
+   * Forks can lift the part while people walk (`drive` with `forks`): they go
+   * at least two thirds of the way under it, square to it and level, and lift.
+   * It then counts as part of the truck until the forks set it down. Leave
+   * room under it for them. Draw it with straight sides, or the exact check
+   * can't read it and it stays put. Moving it never edits the model.
+   */
+  load(spec: { readonly massKg?: number } = {}): this {
+    return this.behavior({ kind: LOAD_BEHAVIOR.kind, ...spec });
+  }
+
+  /**
    * A person can get on and drive the part while walking through the model:
    * E gets on and off, W A S D drives, Space brakes, and `controls` move its
    * joints with other keys. It needs a `mechanism`. Each body meets the
@@ -1386,7 +1565,10 @@ export class PartBuilder {
       topSpeedMmPerSec: fixedMm(topSpeed, "Top speed"),
       accelerationMmPerSec2: fixedMm(acceleration, "Acceleration"),
       ...(controls ? {
-        controls: controls.map(({ keys, perSecond, ...control }) => ({ ...control, perSecond: fixedMm(perSecond, `${control.name} speed`), ...(keys ? { keys: [...keys] } : {}) })),
+        controls: controls.map(({ keys, perSecond, stroke, ...control }) => ({
+          ...control, perSecond: fixedMm(perSecond, `${control.name} speed`), ...(keys ? { keys: [...keys] } : {}),
+          ...(stroke ? { stroke: { param: stroke.param, per: fixedMm(stroke.per, `${control.name} for each stroke`) } } : {}),
+        })),
       } : {}),
       ...(grips ? { grips: { ...(grips.left ? { left: heldGrip(grips.left) } : {}), ...(grips.right ? { right: heldGrip(grips.right) } : {}) } } : {}),
     };
@@ -1406,18 +1588,23 @@ export class PartBuilder {
    * colours (`material: "#ffd21f"`) and it looks the same in every model.
    */
   avatar(spec: PartAvatarSpec = {}): this {
-    const { eyeHeight, look, hands, motions } = spec;
+    const { eyeHeight, look, turn, hands, motions, layers, holds } = spec;
+    const point = ([x, y, z]: SkinPoint, what: string) => ({ x: fixed(x, `${what} x`), y: fixed(y, `${what} y`), z: fixed(z, `${what} z`) });
     const avatar: PartAvatar = {
       ...(eyeHeight !== undefined ? { eyeHeightMm: fixed(eyeHeight, "Eye height") } : {}),
       ...(look !== undefined ? { look } : {}),
+      ...(turn !== undefined ? { turn } : {}),
       ...(hands ? { hands: { ...hands } } : {}),
       ...(motions ? {
-        motions: motions.map(({ stride, poses, ...motion }) => ({
+        motions: motions.map(({ stride, poses, plants, ...motion }) => ({
           ...motion,
           poses: poses.map(({ values, ...pose }) => ({ ...pose, values: { ...values } })),
           ...(stride !== undefined ? { strideMm: fixed(stride, "Stride") } : {}),
+          ...(plants ? { plants: plants.map(({ body, at, from, to, with: names }) => ({ body, at: point(at, "Plant"), from, to, with: [...names] })) } : {}),
         })),
       } : {}),
+      ...(holds ? { holds: holds.map(({ side, body, at, back, with: names, values }) => ({ side, body, at: point(at, "Hold"), ...(back ? { back: point(back, "Hold back") } : {}), with: [...names], ...(values ? { values: { ...values } } : {}) })) } : {}),
+      ...(layers ? { layers: layers.map(({ name, poses, seconds, rest }) => ({ ...(name ? { name } : {}), poses: poses.map(({ values, ...pose }) => ({ ...pose, values: { ...values } })), seconds, ...(rest ? { restSeconds: [rest[0], rest[1]] } : {}) })) } : {}),
     };
     return this.behavior({ kind: AVATAR_BEHAVIOR.kind, ...avatar });
   }
@@ -1899,7 +2086,9 @@ export class PartBuilder {
   private readonly base = (o: BodyOptions, fallbackName: string) => {
     const id = o.id ?? this.nextId("f");
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(id)) throw new PartBuildError(`Body id ${id}: start with a letter; letters, digits, - and _.`);
-    return { id, name: fallbackName, operation: o.cut ? ("cut" as const) : ("join" as const), ...(o.show ? { visibility: [...o.show] } : {}), ...(o.material ? { material: o.material } : {}) };
+    if (o.support !== undefined && typeof o.support !== "boolean") throw new PartBuildError(`Body ${id}: support is true or false (got ${describeInvalidValue(o.support)}).`);
+    if (o.support && o.cut) throw new PartBuildError(`Body ${id} is a cut, so it can't be a support: mark the bodies that hold the part up.`);
+    return { id, name: fallbackName, operation: o.cut ? ("cut" as const) : ("join" as const), ...(o.show ? { visibility: [...o.show] } : {}), ...(o.material ? { material: o.material } : {}), ...(o.support ? { support: true } : {}) };
   };
 
   private readonly setEnvelope = (e: NonNullable<PartBuilder["envelope"]>): void => {
@@ -1930,7 +2119,7 @@ export class PartBuilder {
   }
 
   /** `extrude` that removes material: openings, recesses, holes through a casing. */
-  cut(profile: Profile, spec: { readonly on?: View; readonly at?: Length; readonly from?: Length; readonly to: Length } & Omit<BodyOptions, "cut">): this {
+  cut(profile: Profile, spec: { readonly on?: View; readonly at?: Length; readonly from?: Length; readonly to: Length } & Omit<BodyOptions, "cut" | "support">): this {
     assertKnownOptions(spec, PART_CUT_OPTIONS, "PartBuilder.cut");
     return this.extrude(profile, { ...spec, cut: true });
   }
@@ -2034,6 +2223,50 @@ export class PartBuilder {
       });
       this.body({ kind: "loft", ...base, profiles: ids });
     });
+  }
+
+  /**
+   * One smooth surface through rings of points, which follows the part's bodies
+   * as they move and bends between them: a hose on an arm, a tarpaulin, an
+   * animal's hide, a sleeve. Rings are drawn with every joint at 0. Each point
+   * follows the nearest bodies unless its ring's `follow` or a region says
+   * which. Points of two patches in the same place are one point, so a branch
+   * grows out of a trunk. Give each patch, or some of its rings, a material.
+   */
+  skin(spec: PartSkinSpec): this {
+    assertKnownOptions(spec, SKIN_OPTIONS, "PartBuilder.skin");
+    const { patches, follow, regions, smooth, bothSides, ...opts } = spec;
+    const point = ([x, y, z]: SkinPoint, what: string) => ({ x: mm(x, `${what} x`), y: mm(y, `${what} y`), z: mm(z, `${what} z`) });
+    const followed = ({ follow: f, sharp }: SkinRingFollow) => ({ ...(f !== undefined ? { follow: typeof f === "string" ? { [f]: 1 } : Object.fromEntries(Object.entries(f).map(([id, w]) => [id, typeof w === "number" ? w : [...w]])) } : {}), ...(sharp ? { sharp } : {}) });
+    const ring = (r: PartSkinRing, what: string) => {
+      assertKnownOptions(r, SKIN_RING_OPTIONS, `PartBuilder.skin ${what}`);
+      if ("points" in r) return { points: r.points.flatMap((p, i) => p.map((c) => hundredth(fixed(c, `${what} point ${i + 1}`)))), ...followed(r) };
+      if (r.at === undefined) throw new PartBuildError(`PartBuilder.skin ${what} needs its points, or at and radius for a circle.`);
+      return {
+        at: point(r.at, what), radius: mm(r.radius, `${what} radius`),
+        ...(r.across !== undefined ? { across: mm(r.across, `${what} across`) } : {}), ...(r.facing ? { facing: [...r.facing] as [number, number, number] } : {}), ...(r.toward ? { toward: [...r.toward] as [number, number, number] } : {}),
+        ...followed(r),
+      };
+    };
+    const span = ({ rings, points }: PartSkinSpan): { rings?: [number, number]; points?: [number, number] } => ({ ...(rings ? { rings: [rings[0], rings[1]] } : {}), ...(points ? { points: [points[0], points[1]] } : {}) });
+    this.body({
+      kind: "skin", ...this.base(opts, "Skin"), operation: "join",
+      patches: patches.map(({ rings, materials, holes, ...patch }, p) => {
+        assertKnownOptions(patch, SKIN_PATCH_OPTIONS, `PartBuilder.skin patch ${p + 1}`);
+        return {
+          ...patch, rings: rings.map((r, i) => ring(r, `patch ${p + 1} ring ${i + 1}`)),
+          ...(materials ? { materials: materials.map((m) => ({ material: m.material, ...span(m) })) } : {}), ...(holes ? { holes: holes.map(span) } : {}),
+        };
+      }),
+      ...(follow ? { follow: [...follow] } : {}),
+      ...(regions && regions.length > 0 ? { regions: regions.map((r, i) => {
+        assertKnownOptions(r, SKIN_REGION_OPTIONS, `PartBuilder.skin region ${i + 1}`);
+        const what = `region ${i + 1}`;
+        return { body: r.body, at: point(r.at, what), radius: isPoint(r.radius) ? [mm(r.radius[0], what), mm(r.radius[1], what), mm(r.radius[2], what)] as [Dim, Dim, Dim] : mm(r.radius, what), ...(r.strength !== undefined ? { strength: r.strength } : {}) };
+      }) } : {}),
+      ...(smooth !== undefined ? { smooth } : {}), ...(bothSides ? { bothSides } : {}),
+    });
+    return this;
   }
 
   /** A box standing on the base, centred on the insertion point unless `at` (its centre on plan, and its base height) says otherwise. The first box is the part's envelope: faces for connectors are its faces. */
@@ -2724,6 +2957,29 @@ export const parts = {
    * - Hybrid floor (`units: "model"` + `minPaperMm`): mid-sized meters/valves plotted 1:1 at 1/4" and
    *   uniformly floored (geometry + embedded text together) at 1/8" or smaller scales.
    */
+  /**
+   * Stores a lead time on a part type already in the model: weeks from order to delivery, where the figure
+   * came from, and optionally its basis rung. A lead time with no source is refused: none is guessed.
+   * Geometry, connectors and every other value are kept; `schedule.billOfMaterials` and the bill of
+   * materials schedule read it back. One undo step.
+   */
+  setLeadTime(ctx: ScriptContext, partTypeRef: string, input: LeadTimeInput): { readonly typeId: string } {
+    const resolved = onWorking(ctx, "parts.setLeadTime", (model) => {
+      let pt;
+      try {
+        pt = partTypeAt(model, partTypeRef);
+      } catch (err) {
+        throw new ScriptRunError(`parts.setLeadTime: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      try {
+        return { typeId: pt.id, definition: withLeadTime(pt.definition, input) };
+      } catch (err) {
+        throw new ScriptRunError(`parts.setLeadTime: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    ctx.edit({ type: "save_part_types", label: `Set the lead time of ${resolved.definition.familyName} ${resolved.definition.typeName}`, types: [{ typeId: resolved.typeId, definition: resolved.definition }] });
+    return { typeId: resolved.typeId };
+  },
   setPlanSymbol(
     ctx: ScriptContext,
     partTypeRef: string,
@@ -2752,7 +3008,7 @@ export const parts = {
   /**
    * Gives a part type or an avatar already in the model a finish of its own:
    * a colour, a painted logo, a picture, wear. `bodies` and `replaces` choose
-   * the solids; without them all take it. Every placed part of the type and
+   * the solids (`replaces: null`: those with no material); without them all take it. Every placed part of the type and
    * everyone who wears it shows it, and it is one undo step.
    */
   paint(ctx: ScriptContext, partTypeRef: string, spec: PartMaterialSpec, where: PaintWhere = {}): { readonly typeId: string; readonly material: string } {
@@ -2763,7 +3019,7 @@ export const parts = {
       const painted = paintPart(type.definition, material, where);
       if (!painted) {
         const bodies = type.definition.model && "bodies" in type.definition.model ? type.definition.model.bodies.map((b) => b.id) : [];
-        throw new Error(`No solid of ${type.id} matches. Its bodies: ${bodies.join(", ") || "none, so leave bodies out"}. Its materials: ${partFinishes(type.definition).join(", ") || "none"}.`);
+        throw new Error(`No solid of ${type.id} matches. Its bodies: ${bodies.join(", ") || "none, so leave bodies out"}. Its materials: ${partFinishes(type.definition).map((f) => f ?? "null (solids with none)").join(", ")}.`);
       }
       return { typeId: type.id, definition: painted };
     });
@@ -2827,6 +3083,20 @@ export const parts = {
   pieceAlong,
   /** Any closed polygon of fixed corners, wound either way; corners filleted or chamfered. */
   polygon: polygonProfile,
+
+  /**
+   * An outline stood in a part as one ring of `PartBuilder.skin`: at `at`,
+   * square to `facing` (up). Its first number runs along `toward` (+x, or +y
+   * for one that faces along x) and its second a quarter turn left of that,
+   * so for a level ring they are x and y.
+   */
+  skinRing,
+
+  /**
+   * A skin's patch, ring or region on the other side of a plane, following the
+   * bodies `bodies` names there: draw one arm, and mirror it.
+   */
+  mirrorSkin,
   faces: FACES,
   views: VIEWS,
 };

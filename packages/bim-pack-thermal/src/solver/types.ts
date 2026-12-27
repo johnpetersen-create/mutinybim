@@ -2,10 +2,12 @@
 
 import { canonicalBytes, payloadDigest, siteOf, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { EpJsonCompileOptions } from "../epjson/compiler";
+import { StagedUnitRefusal } from "../epjson/staged-unit-export";
 import { VentilationControlRefusal } from "../epjson/ventilation-export";
 import type { HvacSystemResult } from "./hvac-readback";
 import type { UnitAirStatesResult } from "./unit-air-states";
 import type { VentilationResult } from "./ventilation-readback";
+import type { StagedUnitsResult } from "./staged-unit-readback";
 import type { NativeDesignDayReceipt } from "./native-design-day";
 
 /**
@@ -207,6 +209,8 @@ export interface ThermalSolveResult {
   readonly unitAirStates?: readonly UnitAirStatesResult[];
   /** CO2 by room and outdoor airflow by unit, when the run asked for them. */
   readonly ventilation?: VentilationResult;
+  /** How each unit run in whole stages ran, when the run asked for it (`stagedUnits`). */
+  readonly stagedUnits?: StagedUnitsResult;
   /** Strict native zone sensible evidence, separate from legacy loads/writeback values. */
   readonly nativeDesignDayReceipt?: NativeDesignDayReceipt;
   readonly warnings: readonly string[];
@@ -241,9 +245,10 @@ function byLex(a: string, b: string): number {
 }
 
 /** Deterministic SHA-256 fingerprint matching `@permitzip/bim-kernel`'s `computeAnalysisInputFingerprint`. */
-/** A run whose CO2 or ventilation inputs are missing, as a failed result that says what to add. Any other error is thrown on. */
-export function refusedVentilationRun(error: unknown, run: { readonly engine: string; readonly engineVersion: string; readonly model: ModelState; readonly startMs: number }): ThermalSolveResult {
-  if (!(error instanceof VentilationControlRefusal)) throw error;
+/** A run whose inputs for CO2, ventilation or whole stages are missing, as a failed result that says what to add. Any other error is thrown on. */
+export function refusedRun(error: unknown, run: { readonly engine: string; readonly engineVersion: string; readonly model: ModelState; readonly startMs: number }): ThermalSolveResult {
+  if (!(error instanceof VentilationControlRefusal || error instanceof StagedUnitRefusal)) throw error;
+  const code = error instanceof StagedUnitRefusal ? "staged_unit_input" : "ventilation_input";
   return {
     engine: run.engine,
     engineVersion: run.engineVersion,
@@ -253,7 +258,7 @@ export function refusedVentilationRun(error: unknown, run: { readonly engine: st
     spaces: [],
     totals: sumThermalSpaceLoads([], new Map()),
     warnings: [],
-    diagnostics: error.problems.map((message) => ({ code: "ventilation_input", severity: "error", message })),
+    diagnostics: error.problems.map((message) => ({ code, severity: "error", message })),
     durationMs: Math.max(0, Date.now() - run.startMs),
     error: error.message,
   };

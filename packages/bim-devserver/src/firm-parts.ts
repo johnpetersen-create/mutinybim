@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { DatabaseSync } from 'node:sqlite'
-import { canonicalJson, partTypeDefinitionSchema, partTypeIssues, partWithoutPictures, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
+import { canonicalJson, isLibraryPicture, partPictures, partTypeDefinitionSchema, partTypeIssues, partWithoutPictures, PICTURE_LIMITS, readPictureFile, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorPartPublishReceipt } from '@permitzip/bim-editor-host'
 import { drawnPartItemId, sizeHashes, type LibraryPartTypeEntry } from '@permitzip/bim-editor/contracts/bim/firm-part-versions'
 
@@ -38,7 +38,8 @@ export class LocalFirmParts {
   readonly id: string
   private readonly db: DatabaseSync
 
-  constructor(file: string) {
+  /** `pictureRoom`: how many bytes of pictures it keeps in all. */
+  constructor(file: string, private readonly pictureRoom = 256 * 1024 ** 2) {
     const db = new DatabaseSync(file)
     this.db = db
     try {
@@ -57,6 +58,9 @@ export class LocalFirmParts {
           request_id TEXT PRIMARY KEY, family TEXT NOT NULL, base INTEGER NOT NULL, payload_hash TEXT NOT NULL,
           revision INTEGER NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('saved','up_to_date')),
           FOREIGN KEY (family, revision) REFERENCES firm_part_revisions (family, revision)
+        );
+        CREATE TABLE IF NOT EXISTS firm_part_pictures (
+          digest TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL
         );
       `)
       db.prepare('INSERT OR IGNORE INTO firm_parts_catalog VALUES (1, ?)').run(randomUUID())
@@ -99,6 +103,39 @@ export class LocalFirmParts {
     return { canPublish: true, partTypes: entries }
   }
 
+  /** Its own copy of a picture, named by what is in it. */
+  keepPicture(bytes: Uint8Array): { status: number; body: unknown } {
+    const file = bytes.length > PICTURE_LIMITS.bytes ? { problem: `The picture is over ${PICTURE_LIMITS.bytes / 1024 ** 2} MB.` } : readPictureFile(bytes)
+    if ('problem' in file) return { status: 400, body: { error: file.problem } }
+    const contentHash = `sha384:${createHash('sha384').update(bytes).digest('hex')}`
+    const db = this.db
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      if (!this.holds(contentHash)) {
+        const used = Number(db.prepare('SELECT COALESCE(SUM(LENGTH(bytes)), 0) AS used FROM firm_part_pictures').get()?.used)
+        if (used + bytes.length > this.pictureRoom) {
+          db.exec('ROLLBACK')
+          return { status: 413, body: { error: `This library has no room for the picture. It keeps ${Math.round(this.pictureRoom / 1024 ** 2)} MB of pictures at most.` } }
+        }
+        db.prepare('INSERT INTO firm_part_pictures (digest, mime, bytes) VALUES (?,?,?)').run(contentHash, file.mime, bytes)
+      }
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+    return { status: 200, body: { contentHash } }
+  }
+
+  picture(contentHash: string): { mime: string; bytes: Uint8Array } | null {
+    const row = this.db.prepare('SELECT mime, bytes FROM firm_part_pictures WHERE digest = ?').get(contentHash)
+    return row?.bytes instanceof Uint8Array ? { mime: String(row.mime), bytes: row.bytes } : null
+  }
+
+  private holds(contentHash: string): boolean {
+    return this.db.prepare('SELECT 1 FROM firm_part_pictures WHERE digest = ?').get(contentHash) !== undefined
+  }
+
   publish(input: unknown): { status: number; body: unknown } {
     if (!input || typeof input !== 'object' || !('requestId' in input) || typeof input.requestId !== 'string' ||
         !/^[A-Za-z0-9_-]{1,128}$/.test(input.requestId) || !('baseRevision' in input) ||
@@ -126,7 +163,12 @@ export class LocalFirmParts {
         db.exec('ROLLBACK')
         return { status: 400, body: { error: 'A firm part must have a valid drawn definition and family ID.' } }
       }
-      const { definition } = partWithoutPictures(parsed.data)
+      // A copy another library keeps. Saving without it would lose the picture and call that a success.
+      if (partPictures(parsed.data).some(({ fileId, contentHash }) => isLibraryPicture(fileId) && !this.holds(contentHash))) {
+        db.exec('ROLLBACK')
+        return { status: 422, body: { error: "This library doesn't have a picture that's on this part. Put the picture on the part again, then publish." } }
+      }
+      const { definition } = partWithoutPictures(parsed.data, ({ fileId, contentHash }) => (isLibraryPicture(fileId) && this.holds(contentHash) ? contentHash : null))
       const issue = partTypeIssues(definition)[0]
       if (issue) {
         db.exec('ROLLBACK')

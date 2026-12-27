@@ -60,7 +60,7 @@ describe("inputs", () => {
 
   it("an unknown calc lists what exists", () => {
     const r = registry.run({ calc: "nec.arc_flash", inputs: {} });
-    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
+    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.design_storm, civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
   });
 
   it("model calcs refuse without a model", () => {
@@ -99,8 +99,9 @@ describe("determinism and versioning", () => {
 describe("the catalogue", () => {
   const list = registry.list();
 
-  it("lists electrical, mechanical, plumbing and structural calcs with a version, a JSON schema and an example", () => {
+  it("lists all first-party calcs with a version, a JSON schema and an example", () => {
     expect(list.map((c) => c.id)).toEqual([
+      "civil.design_storm",
       "civil.detention_routing",
       "civil.earthwork_balance",
       "civil.esc_quantities",
@@ -167,14 +168,37 @@ describe("the catalogue", () => {
       "plumbing.water_heater",
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
+      "struct.cfs_built_up_column",
+      "struct.cfs_header",
+      "struct.cfs_member",
+      "struct.cfs_prescriptive",
+      "struct.cfs_select",
+      "struct.cfs_shear_wall",
+      "struct.cfs_spans",
+      "struct.cfs_strap_wall",
+      "struct.cfs_track",
+      "struct.cfs_uplift",
       "struct.gravity_load_path",
       "struct.pad_footing_assembly",
       "struct.prestressed_member",
       "struct.rc_column",
       "struct.simple_beam",
       "struct.spread_footing",
+      "struct.w_beam_design",
+      "struct.w_beam_strength",
+      "struct.w_beam_strength_model",
       "struct.wall_footing",
       "struct.wood_beam",
+      // Bearing and dowel-type connections, NDS 2018 only.
+      "struct.wood_bearing",
+      "struct.wood_connection",
+      // Wood floor members, from the floor framing, NDS 2018 only.
+      "struct.wood_floor_member",
+      // Wood header selection and stud compression, NDS 2018 only, from the project's NDS Code of Record.
+      "struct.wood_header_design",
+      // Sawn wood roof members, from the roof framing, NDS 2018 only.
+      "struct.wood_roof_member",
+      "struct.wood_stud",
     ]);
     for (const c of list) {
       // The version is fingerprinted into every runKey. The simple-beam

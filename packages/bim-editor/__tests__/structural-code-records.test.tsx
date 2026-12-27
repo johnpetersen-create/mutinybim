@@ -57,12 +57,17 @@ function recordCode(model: ModelState, discipline: string, instrument: string, e
 }
 
 describe('Structural Code of Record slots', () => {
-  it('records IBC, ASCE 7, AISC 360 and ACI 318 independently and reads them after save/reload', () => {
+  it('records IBC, ASCE 7, AISC 360, ACI 318, NDS, SDPWS, the IRC and AISI S100 and S240 independently and reads them after save/reload', () => {
     let model = emptyModel()
     model = recordCode(model, 'structural', 'IBC', '2021', 'det-structural-ibc')
     model = recordCode(model, 'structural.asce7', 'ASCE 7', '2016', 'det-structural-asce7')
     model = recordCode(model, 'structural.aisc360', 'AISC 360', '2016', 'det-structural-aisc360')
     model = recordCode(model, 'structural.aci318', 'ACI 318', '2019', 'det-structural-aci318')
+    model = recordCode(model, 'structural.nds', 'NDS', '2018', 'det-structural-nds')
+    model = recordCode(model, 'structural.sdpws', 'SDPWS', '2021', 'det-structural-sdpws')
+    model = recordCode(model, 'structural.irc', 'IRC', '2021', 'det-structural-irc')
+    model = recordCode(model, 'structural.aisi_s100', 'AISI S100', '2016', 'det-structural-aisi-s100')
+    model = recordCode(model, 'structural.aisi_s240', 'AISI S240', '2015', 'det-structural-aisi-s240')
 
     const reloaded = JSON.parse(JSON.stringify(model)) as ModelState
     expect(codesOfRecord(reloaded.elements)).toEqual(expect.arrayContaining([
@@ -70,12 +75,22 @@ describe('Structural Code of Record slots', () => {
       { discipline: 'structural.asce7', instrument: 'ASCE 7', edition: '2016' },
       { discipline: 'structural.aisc360', instrument: 'AISC 360', edition: '2016' },
       { discipline: 'structural.aci318', instrument: 'ACI 318', edition: '2019' },
+      { discipline: 'structural.nds', instrument: 'NDS', edition: '2018' },
+      { discipline: 'structural.sdpws', instrument: 'SDPWS', edition: '2021' },
+      { discipline: 'structural.irc', instrument: 'IRC', edition: '2021' },
+      { discipline: 'structural.aisi_s100', instrument: 'AISI S100', edition: '2016' },
+      { discipline: 'structural.aisi_s240', instrument: 'AISI S240', edition: '2015' },
     ]))
     for (const [discipline, instrument, edition, id] of [
       ['structural', 'IBC', '2021', 'det-structural-ibc'],
       ['structural.asce7', 'ASCE 7', '2016', 'det-structural-asce7'],
       ['structural.aisc360', 'AISC 360', '2016', 'det-structural-aisc360'],
       ['structural.aci318', 'ACI 318', '2019', 'det-structural-aci318'],
+      ['structural.nds', 'NDS', '2018', 'det-structural-nds'],
+      ['structural.sdpws', 'SDPWS', '2021', 'det-structural-sdpws'],
+      ['structural.irc', 'IRC', '2021', 'det-structural-irc'],
+      ['structural.aisi_s100', 'AISI S100', '2016', 'det-structural-aisi-s100'],
+      ['structural.aisi_s240', 'AISI S240', '2015', 'det-structural-aisi-s240'],
     ] as const) {
       expect(readRecordedCode(reloaded.elements, discipline)?.code).toEqual({ discipline, instrument, edition })
       const record = reloaded.elements[id]
@@ -127,7 +142,7 @@ describe('Structural Code of Record slots', () => {
 
     fireEvent.keyDown(screen.getByTestId('codes-structural-family'), { key: 'ArrowDown' })
     const structuralOptions = await screen.findAllByRole('option')
-    expect(structuralOptions.map((option) => option.textContent)).toEqual(['IBC', 'ASCE 7', 'AISC 360', 'ACI 318'])
+    expect(structuralOptions.map((option) => option.textContent)).toEqual(['IBC', 'ASCE 7', 'AISC 360', 'ACI 318', 'NDS', 'SDPWS', 'IRC', 'AISI S100', 'AISI S240'])
     fireEvent.click(screen.getByRole('option', { name: 'ASCE 7' }))
     await chooseSelectOption('codes-structural-edition', 'ASCE 7 2022')
     fireEvent.change(screen.getByLabelText('Source or project reference'), { target: { value: 'ASCE 7 Code Study source' } })
@@ -146,5 +161,43 @@ describe('Structural Code of Record slots', () => {
     fireEvent.click(screen.getByTestId('codes-save'))
     await waitFor(() => expect(readRecordedCode(model.elements, 'structural.asce7')?.code?.edition).toBe('2022'))
     expect(readRecordedCode(model.elements, 'structural')?.code?.edition).toBe('2024')
+  })
+
+  it('offers NDS 2018 and NDS 2024 in the Structural edition list and records NDS in its own slot', async () => {
+    if (globalThis.crypto && !globalThis.crypto.randomUUID) Object.defineProperty(globalThis.crypto, 'randomUUID', { value: randomUUID, configurable: true })
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    HTMLElement.prototype.scrollIntoView = () => undefined
+
+    let model = recordCode(emptyModel(), 'structural', 'IBC', '2021', 'det-structural-ibc')
+    const host = createLocalEditorHost({ authorityUrl: AUTHORITY })
+    const submit = jest.fn((command: Command) => {
+      model = apply(model, command)
+      return null
+    })
+    const dialog = () => (
+      <EditorHostProvider host={host}>
+        <TooltipProvider>
+          <CodesOfRecordDialog projectId="p" modelId={model.modelId} model={model} canEdit actorName="Structural reviewer" submit={submit} onClose={jest.fn()} />
+        </TooltipProvider>
+      </EditorHostProvider>
+    )
+    const { rerender } = render(dialog())
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Discipline' }), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Structural' }))
+    await chooseSelectOption('codes-structural-family', 'NDS')
+
+    fireEvent.keyDown(screen.getByTestId('codes-structural-edition'), { key: 'ArrowDown' })
+    const editions = await screen.findAllByRole('option')
+    expect(editions.map((option) => option.textContent)).toEqual(['NDS 2018', 'NDS 2024'])
+    fireEvent.click(screen.getByRole('option', { name: 'NDS 2024' }))
+    fireEvent.change(screen.getByLabelText('Source or project reference'), { target: { value: 'NDS Code Study source' } })
+    await chooseSelectOption('codes-structural-confirmation', 'Confirmed and recorded')
+    fireEvent.click(screen.getByTestId('codes-save'))
+    await waitFor(() => expect(readRecordedCode(model.elements, 'structural.nds')?.code).toEqual({ discipline: 'structural.nds', instrument: 'NDS', edition: '2024' }))
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'record_determination', key: 'code_of_record.structural.nds' }), expect.any(String))
+    // The IBC slot is left as it was.
+    expect(readRecordedCode(model.elements, 'structural')?.code?.edition).toBe('2021')
+    expect(structuralCodeRecordStates(model.elements).find((record) => record.family === 'nds')?.current?.sourceReference).toBe('NDS Code Study source')
+    rerender(dialog())
   })
 })

@@ -153,7 +153,7 @@ export function loadPointSystemFit(elements: Elements, lp: LoadRecord): LoadPoin
   const adds = primary ? quantityValueLabel(primary, loadPointLoad(elements, lp)) : null;
   for (const [q, f] of Object.entries(FAMILY) as Array<[QuantityKey, string]>) {
     const own = lp.values[q];
-    if (own === undefined || own === 0 || f === family) continue;
+    if (own === undefined || own === 0 || f === family || q === primary) continue;
     warnings.push(`Its own ${q} (${quantityValueLabel(q, own)}) doesn't count on ${systemWords(system)}${adds ? `; this point adds ${adds} there` : ""}. If it is the fixture's ${f === "water" ? "cold water" : f === "sanitary" ? "waste" : f}, put it on the ${f === "water" ? "cold water" : f === "sanitary" ? "sanitary" : f} pipe`);
   }
   if (typeWords && primary && (bag[primary] ?? 0) <= 0) warnings.push(`${typeWords} connects to ${systemWords(system)} but adds no ${QUANTITIES[primary].label.toLowerCase()} there`);

@@ -31,6 +31,7 @@ import { PIPE_TURN_TOLERANCE_DEG, runLabel } from "./validate";
 import { moveTrimEnd } from "./trim-end";
 import { executeAxisTrimExtend } from "./trim-axis";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { levelElevationOf } from "./levels-across";
 
 /**
  * Trade-neutral run trim/extend and element alignment commands:
@@ -572,10 +573,11 @@ function executeTrimExtend(model: ModelState, cmd: Extract<TrimAlignCommand, { t
 interface ReferenceFrame {
   readonly line: { readonly start: Vec2; readonly end: Vec2; readonly dir: Vec2; readonly normal: Vec2 } | null;
   readonly point: Vec2;
-  readonly z: number | null;
+  /** Height above the project's zero, so it compares with an element on any level. */
+  readonly heightMm: number | null;
 }
 
-function referenceFrameOf(model: ModelState, id: string): ReferenceFrame {
+function referenceFrameOf(model: ModelState, id: string, axis: "center" | "x" | "y" | "elevation"): ReferenceFrame {
   const el = model.elements[asElementId(id)];
   if (!el) refuse("element_not_found", `Reference element ${id} does not exist`, [asElementId(id)]);
   if (el.kind === "run_segment") {
@@ -584,7 +586,7 @@ function referenceFrameOf(model: ModelState, id: string): ReferenceFrame {
     return {
       line: lu ? { start: el.start, end: el.end, dir: lu.u, normal: { x: -lu.u.y, y: lu.u.x } } : null,
       point: mid,
-      z: r3((el.start.z + el.end.z) / 2),
+      heightMm: levelElevationOf(model.elements, el.levelId) + (el.start.z + el.end.z) / 2,
     };
   }
   if (el.kind === "wall" || el.kind === "grid") {
@@ -593,7 +595,7 @@ function referenceFrameOf(model: ModelState, id: string): ReferenceFrame {
     return {
       line: lu ? { start: el.start, end: el.end, dir: lu.u, normal: { x: -lu.u.y, y: lu.u.x } } : null,
       point: mid,
-      z: null,
+      heightMm: null,
     };
   }
   if (isReferencePlane(el)) {
@@ -601,26 +603,30 @@ function referenceFrameOf(model: ModelState, id: string): ReferenceFrame {
     return {
       line: lu ? { start: el.start, end: el.end, dir: lu.u, normal: { x: -lu.u.y, y: lu.u.x } } : null,
       point: { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 },
-      z: null,
+      heightMm: null,
     };
   }
   if (el.kind === "part") {
-    return { line: null, point: el.position, z: el.offsetMm };
+    return { line: null, point: el.position, heightMm: levelElevationOf(model.elements, el.levelId) + el.offsetMm };
   }
   if (el.kind === "column") {
-    return { line: null, point: el.position, z: null };
+    return { line: null, point: el.position, heightMm: null };
   }
   if (el.kind === "level") {
-    return { line: null, point: { x: 0, y: 0 }, z: el.elevationMm };
+    // A level is a height with no place in plan, so it can't set a plan position.
+    if (axis !== "elevation") {
+      refuse("unsupported_geometry", `${el.name} is a level, so it only sets a height. Align by elevation, or pick a run, wall, grid, column or part to line up with.`, [el.id]);
+    }
+    return { line: null, point: { x: 0, y: 0 }, heightMm: el.elevationMm };
   }
   refuse("wrong_kind", `Reference ${id} cannot be used as an alignment target`, [el.id]);
 }
 
 function executeAlignElements(model: ModelState, cmd: Extract<TrimAlignCommand, { type: "align_elements" }>, exec: Execute): ExecuteResult {
-  const ref = referenceFrameOf(model, cmd.referenceId);
   const axis = cmd.axis ?? "center";
+  const ref = referenceFrameOf(model, cmd.referenceId, axis);
   const tol = model.settings.connectorToleranceMm;
-  if (axis === "elevation" && ref.z === null) {
+  if (axis === "elevation" && ref.heightMm === null) {
     refuse("unsupported_geometry", `Reference ${cmd.referenceId} has no elevation to align to`, [asElementId(cmd.referenceId)]);
   }
 
@@ -639,9 +645,9 @@ function executeAlignElements(model: ModelState, cmd: Extract<TrimAlignCommand, 
 
     if (axis === "elevation") {
       if (el.kind === "run_segment") {
-        dz = r3((ref.z ?? 0) - (el.start.z + el.end.z) / 2);
+        dz = r3((ref.heightMm ?? 0) - levelElevationOf(chain.current.elements, el.levelId) - (el.start.z + el.end.z) / 2);
       } else if (el.kind === "part") {
-        dz = r3((ref.z ?? 0) - el.offsetMm);
+        dz = r3((ref.heightMm ?? 0) - levelElevationOf(chain.current.elements, el.levelId) - el.offsetMm);
       } else {
         refuse("wrong_kind", `Element ${rawId} (${el.kind}) cannot be aligned by elevation`, [el.id]);
       }

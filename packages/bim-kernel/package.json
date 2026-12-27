@@ -41,6 +41,7 @@
     "./intake": "./src/propose/intake.ts",
     "./received-files": "./src/received-files.ts",
     "./rated-routes": "./src/routing/rated-routes.ts",
+    "./stored-zip": "./src/export/stored-zip.ts",
     "./typicals": "./src/organization/typicals-extras.ts",
     "./schedules": "./src/schedules/engine/index.ts",
     "./walk-keys": "./src/walk/keys.ts",

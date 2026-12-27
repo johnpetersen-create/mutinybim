@@ -90,6 +90,22 @@ export function segmentAxisLengthMm(seg: Pick<RunSegment, "start" | "end" | "fle
   return length + dist3(previous, seg.end);
 }
 
+/** Halfway along the stored 3D centreline, with height relative to the segment's level. */
+export function segmentAxisMidpoint(seg: Pick<RunSegment, "start" | "end" | "flex">): RunPoint {
+  if (!seg.flex) return scale3(add3(seg.start, seg.end), 0.5);
+  let remaining = segmentAxisLengthMm(seg) / 2;
+  let from = seg.start;
+  const path = seg.flex.path;
+  for (let i = 0; i <= path.length; i++) {
+    const to = path[i] ?? seg.end;
+    const length = dist3(from, to);
+    if (length > 0 && remaining <= length) return add3(from, scale3(sub3(to, from), remaining / length));
+    remaining -= length;
+    from = to;
+  }
+  return seg.end;
+}
+
 /** A part connector in model coordinates: plan from the part's insertion point and rotation, height above the level. */
 export interface WorldConnector {
   readonly connector: ResolvedConnector;

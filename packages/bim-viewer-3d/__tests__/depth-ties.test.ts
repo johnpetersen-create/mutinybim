@@ -8,9 +8,11 @@
  * 24-bit depth.
  */
 import * as THREE from "three";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asElementId } from "@permitzip/bim-kernel";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { linePull, tieStepPx } from "../src/depth-ties";
-import type { RenderGroup } from "../src/native-geometry";
+import { elementSolids, type RenderGroup, type Solid } from "../src/native-geometry";
 import { prismsSolid, type PrismBlock } from "../src/prism-mesh";
 import { mountVectorUnderlays, type VectorUnderlayBatch } from "../src/vector-underlays";
 import { ModelViewer3D } from "../src/viewer";
@@ -44,12 +46,13 @@ function viewerMaterial(group: RenderGroup, renderer: Renderer): THREE.MeshStand
 }
 
 /** How many sampled pixels each body shows in. */
-function draw(bodies: readonly Body[], camera: THREE.PerspectiveCamera, renderer: Renderer): number[] {
+function draw(bodies: readonly (Body | Solid)[], camera: THREE.PerspectiveCamera, renderer: Renderer): number[] {
   const STEP = 7;
   const cols = Math.floor(WIDTH / STEP), rows = Math.floor(HEIGHT / STEP);
   const nearest = new Float64Array(cols * rows).fill(1), shown = new Int32Array(cols * rows).fill(-1);
-  bodies.forEach(({ group, block }, body) => {
-    const solid = prismsSolid(asElementId(`b${body}`), 0, group, [block]);
+  bodies.forEach((item, body) => {
+    const { group } = item;
+    const solid = "block" in item ? prismsSolid(asElementId(`b${body}`), 0, group, [item.block]) : item;
     if (!solid?.mesh) throw new Error("expected a mesh");
     const { positions, indices } = solid.mesh;
     const material = viewerMaterial(group, renderer);
@@ -121,6 +124,57 @@ describe("faces in one plane keep their order from every angle", () => {
   });
   it("a column's face over a floor's edge", () => {
     settles({ group: "structure", block: { outline: rect(3000, 0, 5600, 600), z0: -290, z1: 3000 } }, floor, [6000, 0, 1000], [8, 25]);
+  });
+});
+
+describe("a slab built to finished grade", () => {
+  const FT = 304.8;
+  /** A 10 x 10 ft proposed surface rising `pitch` to the north, and a 4 x 4 ft slab on it with its top `aboveMm` over grade. */
+  function site(pitch: number, aboveMm: number): { ground: Solid; slab: Solid; heights: number[] } {
+    const m = twoLevels(`grade-${pitch}-${aboveMm}`);
+    m.ok({
+      type: "civil.build_grading_surface", id: "gs", name: "Finished grade", role: "proposed", levelId: "L1", featureLineIds: [],
+      spotPoints: [[0, 0], [10, 0], [10, 10], [0, 10]].map(([x = 0, y = 0], i) => ({ id: `p${i}`, xMm: x * FT, yMm: y * FT, elevationMm: y * FT * pitch })),
+    });
+    m.ok({
+      type: "create_element", elementId: "slab", kind: "slab", levelId: "L1", size: { thicknessMm: 100 }, baseOffsetMm: Math.round((3 * FT * pitch + aboveMm) * 10) / 10,
+      placement: { kind: "area", outline: rect(3 * FT, 3 * FT, 7 * FT, 7 * FT), ...(pitch ? { slope: { directionDeg: 90, rise: pitch } } : {}) },
+    });
+    const solidOf = (id: string): Solid => {
+      const [solid] = elementSolids(m.head.elements[id]!, undefined, m.head);
+      if (!solid) throw new Error(`${id} drew nothing`);
+      if (solid.mesh) return solid;
+      // A flat rectangular slab is a plain box.
+      const box = new THREE.BoxGeometry(...solid.size);
+      return { ...solid, mesh: { positions: Float32Array.from(box.getAttribute("position").array), indices: Uint32Array.from(box.getIndex()?.array ?? []) } };
+    };
+    const ground = solidOf("gs");
+    const heights = [...ground.mesh!.positions].filter((_, i) => i % 3 === 1).map((y) => Math.round((y + ground.center[1]) * 1e4) / 10);
+    return { ground, slab: solidOf("slab"), heights };
+  }
+  beforeAll(() => installFirstPartyAddOns());
+
+  it.each([["flat", 0], ["sloped", 0.05]])("shows whole over %s ground, whichever is drawn first", (_, pitch) => {
+    const { ground, slab } = site(pitch, 0);
+    for (const renderer of [CARD, SOFTWARE]) for (const elevation of [8, 25, 50, 90]) for (const distance of [4, 8, 60]) {
+      const camera = look([5 * FT, 5 * FT, 5 * FT * pitch], elevation, distance);
+      // The same ground 20 mm lower can't tie with the slab, and shows a sliver more of its sides.
+      const [clear] = draw([slab, { ...ground, center: [ground.center[0], ground.center[1] - 0.02, ground.center[2]] }], camera, renderer);
+      const [first, around] = draw([slab, ground], camera, renderer);
+      const [, second] = draw([ground, slab], camera, renderer);
+      for (const shown of [first, second]) expect(Math.abs(shown! - clear!)).toBeLessThanOrEqual(Math.max(3, 0.2 * clear!));
+      if (distance < 60) for (const shown of [clear, around]) expect(shown).toBeGreaterThan(20);
+    }
+  });
+
+  it("shows when its top is 6 in. above the ground, and bare ground shows whole at its true height", () => {
+    const { ground, slab, heights } = site(0, 152.4);
+    const camera = look([5 * FT, 5 * FT, 0], 50, 8);
+    const [bare] = draw([ground], camera, CARD);
+    const [raised, around] = draw([slab, ground], camera, CARD);
+    expect(raised).toBeGreaterThan(100);
+    expect(bare).toBeGreaterThan(raised! + around! - 20);
+    expect(new Set(heights)).toEqual(new Set([0]));
   });
 });
 

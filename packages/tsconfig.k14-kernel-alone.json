@@ -92,6 +92,9 @@
       "@permitzip/bim-kernel/rated-routes": [
         "./bim-kernel/src/routing/rated-routes.ts"
       ],
+      "@permitzip/bim-kernel/stored-zip": [
+        "./bim-kernel/src/export/stored-zip.ts"
+      ],
       "@permitzip/bim-kernel/typicals": [
         "./bim-kernel/src/organization/typicals-extras.ts"
       ],

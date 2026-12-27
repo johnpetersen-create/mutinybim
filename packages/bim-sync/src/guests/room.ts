@@ -1,17 +1,17 @@
 import { sentOf, type Actor, type Decided } from "@permitzip/bim-kernel";
 import { Budget } from "../budget";
 import type { ConnectionPrincipal, HubConnection } from "../hub";
-import type { MeetingAct, MeetingEvent, MeetingPerson, MeetingServerMessage } from "../meetings/protocol";
+import type { MeetingEvent, MeetingPerson, MeetingServerMessage } from "../meetings/protocol";
 import type { Presence, ServerMessage } from "../protocol";
 import type { Protocol } from "../protocol-version";
 import { GuestsClosed, PlayCopies, type PlayCopiesPort } from "./play-copies";
-import { GUEST_NOT_UNDERSTOOD, GUEST_OUT, GUEST_UNAVAILABLE, nameForGuests, readGuestMessage, walkOnly, type GuestOut, type GuestServerMessage } from "./protocol";
+import { GUEST_NOT_UNDERSTOOD, GUEST_OUT, GUEST_UNAVAILABLE, nameForGuests, readGuestMessage, walkOnly, type GuestAct, type GuestOut, type GuestServerMessage } from "./protocol";
 
 /** What guests share with everyone else on the model: the walk and the meeting. Nothing else of the hub is within reach here. */
 export interface GuestRoomPort extends Pick<PlayCopiesPort, "head"> {
   readonly protocol: Protocol;
   walk(id: string, presence: Presence): void;
-  meet(id: string, act: MeetingAct): void;
+  meet(id: string, act: GuestAct): void;
   meetingStatus(): MeetingServerMessage;
   /** How long the link that let them in has left. */
   endsInMs(): number;
@@ -55,7 +55,7 @@ function presenceForGuests({ presence, connectionId, guest }: Extract<ServerMess
 type EventOf<K extends MeetingEvent["kind"]> = Extract<MeetingEvent, { readonly kind: K }>;
 const PERSON: Decided<MeetingPerson> = { id: true, actorId: false, name: false, guest: true, muted: true, talking: true, voice: true };
 /** Everything the meeting says to a guest in it. The room itself never tells anyone what is only a member's to know. */
-const EVENTS: { readonly [K in MeetingEvent["kind"]]: Decided<EventOf<K>> } = {
+const EVENTS: { readonly [K in MeetingEvent["kind"]]: Decided<EventOf<K>> | null } = {
   state: { kind: true, you: true, host: true, startedAt: true, people: false, canEnd: true, voiceKey: true },
   key: { kind: true, voiceKey: true },
   person: { kind: true, person: false, was: true },
@@ -67,13 +67,18 @@ const EVENTS: { readonly [K in MeetingEvent["kind"]]: Decided<EventOf<K>> } = {
   gather: { kind: true, to: true },
   over: { kind: true, reason: true },
   refused: { kind: true, act: true, message: true },
+  // What members ask their assistants for can name what a guest may not see.
+  asks: null,
+  ask_change: null,
 };
 const personForGuests = (p: MeetingPerson): MeetingPerson => ({ ...sentOf(p, PERSON), actorId: p.id, name: nameForGuests(p.name) });
 
-function meetingForGuests(message: MeetingServerMessage): MeetingServerMessage {
+function meetingForGuests(message: MeetingServerMessage): MeetingServerMessage | null {
   if (message.type !== "meeting") return { type: "meeting_status", people: message.people };
   const { event } = message;
-  const sent = sentOf<MeetingEvent>(event, EVENTS[event.kind] as Decided<MeetingEvent>);
+  const fields = EVENTS[event.kind] as Decided<MeetingEvent> | null;
+  if (!fields) return null;
+  const sent = sentOf<MeetingEvent>(event, fields);
   if (event.kind === "state") return { type: "meeting", event: { ...sent, people: event.people.map(personForGuests) } as EventOf<"state"> };
   return { type: "meeting", event: event.kind === "person" ? { ...sent, person: personForGuests(event.person) } as EventOf<"person"> : sent };
 }

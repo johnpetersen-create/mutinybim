@@ -20,7 +20,14 @@ export function showcaseSweptTerrain(): readonly Command[] {
   const groupId = "group-c107";
   const sheetId = "sheet-c107";
   const viewId = "view-c107";
+  const padsId = "view-c107-pads";
   const terrain = { surfaceId: "gs-c107-ramp", maxGradePct: 10 };
+  // Two 4 x 4 ft pads between the routes, on the flat approach at project zero.
+  const pad = (elementId: string, xMm: number, topMm: number): Command => ({
+    type: "create_element", elementId, kind: "slab", levelId: "L1", typeId: "type-slab-civil-concrete",
+    placement: { kind: "area", outline: [[0, 0], [1219, 0], [1219, 1219], [0, 1219]].map(([dx = 0, dy = 0]) => ({ x: xMm + dx, y: 399400 + dy })) },
+    baseOffsetMm: topMm, size: { thicknessMm: 102 },
+  });
   const lane = (id: string, name: string, yMm: number) => ({
     type: CREATE_FEATURE_LINE, id, name, levelId: "L1", role: "swept_path", sweptPathTerrain: terrain,
     // Keep the break in grade in the 3D path as well as the underlying TIN.
@@ -35,7 +42,9 @@ export function showcaseSweptTerrain(): readonly Command[] {
     { type: IMPORT_LANDXML_SURFACES, landXml: ramp, levelId: "L1" } as unknown as Command,
     lane("fl-c107-a", "A  /  SU-30", 406000),
     lane("fl-c107-b", "B  /  SU-30", 394000),
-    { type: "assign_elements_to_group", ids: [terrain.surfaceId, "fl-c107-a", "fl-c107-b"], groupId },
+    pad("slab-c107-flush", 590000, 0),
+    pad("slab-c107-raised", 594000, 152),
+    { type: "assign_elements_to_group", ids: [terrain.surfaceId, "fl-c107-a", "fl-c107-b", "slab-c107-flush", "slab-c107-raised"], groupId },
     {
       type: "create_view", viewId, name: "SU-30 ramp grades", viewType: "floor_plan",
       crop: { min: { x: 585000, y: 389000 }, max: { x: 615000, y: 411000 } },
@@ -44,18 +53,23 @@ export function showcaseSweptTerrain(): readonly Command[] {
         civilSite: { mode: "grading", maskBuildingInterior: false, showLegend: false, showSweptPath: true },
       },
     },
+    { type: "create_3d_view", viewId: padsId, name: "Pads on graded ground", lookFrom: "south_west", projection: "orthographic", showCropBox: false,
+      cropBox: { center: { x: 592600, y: 400000, z: 100 }, halfSize: { x: 4400, y: 2600, z: 700 }, rotationDeg: 0 } },
+    { type: "set_view_properties", viewId: padsId, props: { discipline: "civil", detailLevel: "fine", groupDisplay: { [groupId]: "show" } } },
     { type: "create_sheet", sheetId, number: "C-107", name: "TRUCK RAMP GRADES", discipline: "civil", group: "Civil", sortOrder: 57 },
     { type: "place_viewport", viewportId: "vp-c107", sheetId, viewId, center: { x: 385, y: 300 }, scale: 60, title: "none" },
+    { type: "place_viewport", viewportId: "vp-c107-pads", sheetId, viewId: padsId, center: { x: 720, y: 180 }, scale: 72 },
     note("title", 42, 6, "SU-30   /   Which ramp exceeds the grade limit?", true),
     note("limit", 62, 4, `Project input   /   ${terrain.maxGradePct}% maximum grade for this synthetic study. No code limit assumed.`, true),
     note("route", 78, 3.5, "Both routes run east from the flat approach. Station zero is the starting front axle. The heavy outline shows the first conflict or the final pose."),
     note("method", 510, 3.5, "Grade is the rise between axles divided by the wheelbase. The marker identifies the first failing sample. Short features can fall between samples."),
     note("replay", 527, 3.5, "Grade only   /   Run civil-swept-terrain on Showcase to compare both SU-30 routes and a read-time custom truck on route B. Saved lines are unchanged."),
+    note("pads", 94, 3.5, "Pads   /   The west pad's top is flush with the ground. The east pad's is 6 in. above it. Both show over the ground in 3D views and stills."),
     ...clearanceCases(),
   ];
 }
 
-// Four independent TIN strips. Local x=0 is the initial front axle. Place
+// Five independent TIN strips. Local x=0 is the initial front axle. Place
 // breaks at the SU-30 front axle, wheelbase midpoint and rear axle in metres.
 function clearanceCases(): readonly Command[] {
   const groupId = "group-c108", viewId = "view-c108", sheetId = "sheet-c108";
@@ -64,13 +78,16 @@ function clearanceCases(): readonly Command[] {
       z: (_x: number, y: number) => 0.05 * y },
     { id: "crest", label: "250 mm clearance", east: 652, north: 406, limits: { groundClearanceMm: 250 },
       z: (x: number) => -0.10 * Math.abs(x + 3.048) },
+    // A 470 mm drop between the 10 ft and 15 ft stations on a 20 ft route.
+    { id: "trench", label: "6% grade limit", east: 641, north: 400, limits: { maxGradePct: 6 },
+      z: (x: number) => x === 3.53 || x === 4.406 ? -0.47 : 0 },
     { id: "front", label: "5 deg approach", east: 630, north: 394, limits: { approachAngleDeg: 5 },
       z: (x: number) => 0.20 * Math.max(x, 0) },
     { id: "rear", label: "5 deg departure", east: 652, north: 394, limits: { departureAngleDeg: 5 },
       z: (x: number) => 0.20 * Math.max(-x - 6.096, 0) },
   ];
-  const xs = [-9, -6.096, -3.048, 0, 6];
   const surfaces = cases.map(({ id, east, north, z }) => {
+    const xs = id === "trench" ? [-9, 3.528, 3.53, 4.406, 4.408, 9] : [-9, -6.096, -3.048, 0, 6];
     const points = xs.flatMap((x, i) => [-1.5, 1.5].map((y, j) =>
       `<P id="${2 * i + j + 1}">${north + y} ${east + x} ${z(x, y)}</P>`));
     const faces = xs.slice(1).map((_, i) => {
@@ -83,7 +100,7 @@ function clearanceCases(): readonly Command[] {
   const lines = cases.map(({ id, label, east, north, limits }) => ({
     type: CREATE_FEATURE_LINE, id: "fl-c108-" + id, name: "SU-30  /  " + label, levelId: "L1", role: "swept_path",
     sweptPathTerrain: { surfaceId: "gs-c108-" + id, ...limits },
-    vertices: [east, east + 3].map(x => ({ xMm: x * 1000, yMm: north * 1000, relativeToSurfaceId: "gs-c108-" + id })),
+    vertices: [east, east + (id === "trench" ? 6.096 : 3)].map(x => ({ xMm: x * 1000, yMm: north * 1000, relativeToSurfaceId: "gs-c108-" + id })),
   } as unknown as Command));
   const note = (id: string, y: number, text: string, title = false): Command => ({
     type: "create_text_note", itemId: "c108-" + id, ownerId: sheetId, at: { x: 45, y }, width: 700,
@@ -103,9 +120,10 @@ function clearanceCases(): readonly Command[] {
     },
     { type: "create_sheet", sheetId, number: "C-108", name: "TRUCK CLEARANCE STUDIES", discipline: "civil", group: "Civil", sortOrder: 58 },
     { type: "place_viewport", viewportId: "vp-c108", sheetId, viewId, center: { x: 385, y: 300 }, scale: 65, title: "none" },
-    note("title", 42, "SU-30   /   Four ways the ground can interfere", true),
+    note("title", 42, "SU-30   /   Five ways the ground can interfere", true),
     note("top", 65, "Top row   /   A 5% cross slope exceeds the 3% input. The crest rises 304.8 mm above the axle chord against 250 mm of clearance."),
-    note("bottom", 84, "Bottom row   /   A 20% slope beyond each end of the vehicle tests the front and rear overhangs independently."),
+    note("trench", 84, "Middle row   /   The 880 mm trench lies between 5 ft stations. A 5 ft request and the default 300 mm terrain check both flag the 6% grade limit at 3.6 m."),
+    note("bottom", 103, "Bottom row   /   A 20% slope beyond each end of the vehicle tests the front and rear overhangs independently."),
     note("scope", 510, "Synthetic inputs only. Each case checks one limit, starting at the front axle at station zero. The heavy outline shows the first conflict."),
     note("replay", 528, "Run civil-swept-terrain on Showcase for sampled margins. Verify actual vehicle limits and intervening ground before design use."),
   ];

@@ -1037,7 +1037,7 @@ export class HostedMerges {
                 });
                 try {
                   return await parent.submit(request, {
-                    ...context, reviewedMerge: true, ...(person.id === owner ? {} : { managerRequired: true }),
+                    ...context, reviewedMerge: true, ...(person.id === owner ? {} : { managerRequired: true, privateNotesHidden: true }),
                     recheck: async () => {
                       try {
                         const current = await this.access(login);

@@ -2,6 +2,7 @@ import { partBaseMm } from "../spatial";
 import { localBounds, partToWorld, resolveDim, resolveGeometry, type ResolvedPrimitive, type Vec3 } from "../parts";
 import { placedGeometry } from "../part-placed";
 import type { ModelState, PartInstance } from "../types";
+import { withModelInForce } from "../packs/scope";
 import { elementsOfKind, isLiveElement } from "../store";
 import { resolvePartModel } from "./resolve";
 import { boundsOf } from "./resolve-common";
@@ -24,7 +25,7 @@ function placedBox(part: PartInstance, base: number, box: Bounds): Vec3[] {
 
 export function travelObstacles(model: ModelState, mover: PartInstance, reach: Bounds): RigidContactObstacle[] {
   const out: RigidContactObstacle[] = [];
-  collectTravelObstacles(model, mover, [{ reach, obstacles: out }]);
+  withModelInForce(model.modelId, () => collectTravelObstacles(model, mover, [{ reach, obstacles: out }]));
   return out;
 }
 

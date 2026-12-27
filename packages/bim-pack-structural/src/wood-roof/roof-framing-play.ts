@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+import { surfaceFaceRow } from "@permitzip/bim-kernel";
+import type { PlayValuesRow } from "@permitzip/bim-pack/runtime";
+import { isRoofFraming, readRoofSettings, ROOF_FRAMING_CLASS, ROOF_KEYS, roofSettingValues } from "./roof-framing-settings";
+
+/** Stands for stored text a guest doesn't get: read back, it frames what the original did. */
+const WITHHELD = "?";
+
+/**
+ * What a guest needs to draw a roof's rafters, written again from the checked
+ * settings. Stored text never goes: not a saved record, a size this framing
+ * can't read, or an id that isn't a wall here. Trusses are parts of their own.
+ */
+export const ROOF_FRAMING_PLAY_VALUES: PlayValuesRow = {
+  id: "structural.roof_framing",
+  keys: [],
+  forClass: {
+    classId: ROOF_FRAMING_CLASS,
+    keys: Object.values(ROOF_KEYS),
+    read(el, elements): Record<string, string | number> {
+      if (!isRoofFraming(el)) return {};
+      const { roofId, settings: s, problems, saved } = readRoofSettings(el);
+      const roof = roofId ? elements[roofId] : undefined;
+      if (!roofId || !roof || surfaceFaceRow(roof.kind)?.role !== "roof") return {};
+      // The roof alone frames nothing, and still says a second set on this roof is a duplicate.
+      const named = { [ROOF_KEYS.roof]: roofId };
+      if (saved) return { ...named, [ROOF_KEYS.saved]: "saved" };
+      if (problems.length || s.system === "trusses" || !s.rafter || s.spacingMm === null) return named;
+      const post = s.ridgePosts.postSize;
+      const out = roofSettingValues({
+        roofId, rafterSize: s.rafter.label, spacingMm: s.spacingMm, layoutFrom: s.layoutFrom,
+        supports: s.supports.map((id) => (elements[id]?.kind === "wall" ? id : WITHHELD)),
+        ridge: s.ridge, ridgeSize: s.ridgeStock?.label ?? null, hipSize: s.hip?.label ?? null,
+        ridgePosts: { ...s.ridgePosts, postSize: post && (/^\s*\d{1,2}\s*[x×]\s*\d{1,2}\s*$/i.test(post) ? post.trim() : WITHHELD) },
+        headerPlies: s.headerPlies, trimmerPlies: s.trimmerPlies, openings: s.openings, blockingAtSupports: s.blockingAtSupports, rafters: s.rafters,
+      });
+      if ("refused" in out) return named;
+      return Object.fromEntries(Object.entries(out.values).flatMap(([key, value]) => (value === null ? [] : [[key, value] as const])));
+    },
+  },
+};

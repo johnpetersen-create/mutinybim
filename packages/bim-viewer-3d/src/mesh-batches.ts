@@ -27,12 +27,15 @@ export function batchable(s: Solid): boolean {
   return s.shape === "mesh" && s.mesh !== undefined && s.yaw === 0 && (s.pitch ?? 0) === 0 && !s.vertical;
 }
 
+/** At least one. */
+type Some = readonly [Solid, ...Solid[]];
+
 /**
- * Merge the solids `keyOf` names a key for into one batch per key; the rest
- * come back untouched. Solids of one element stay together in one batch.
+ * The solids `keyOf` names a key for, per key; the rest come back untouched.
+ * Solids of one element stay together under one key.
  */
-export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => string | null): { readonly batches: readonly MeshBatch[]; readonly rest: readonly Solid[] } {
-  const groups = new Map<string, Solid[]>();
+export function groupMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => string | null): { readonly groups: ReadonlyMap<string, Some>; readonly rest: readonly Solid[] } {
+  const groups = new Map<string, [Solid, ...Solid[]]>();
   const rest: Solid[] = [];
   for (const s of solids) {
     const key = batchable(s) ? keyOf(s) : null;
@@ -44,48 +47,54 @@ export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => s
     if (list) list.push(s);
     else groups.set(key, [s]);
   }
-  const batches: MeshBatch[] = [];
-  for (const [key, list] of groups) {
-    const first = list[0];
-    if (!first) continue;
-    let vertexCount = 0;
-    let indexCount = 0;
-    for (const s of list) {
-      vertexCount += (s.mesh?.positions.length ?? 0) / 3;
-      indexCount += s.mesh?.indices.length ?? 0;
-    }
-    const positions = new Float32Array(vertexCount * 3);
-    const indices = new Uint32Array(indexCount);
-    const triangleOwner = new Uint32Array(indexCount / 3);
-    const owners: ElementId[] = [];
-    const ownerIndex = new Map<ElementId, number>();
-    let v = 0;
-    let t = 0;
-    for (const s of list) {
-      const mesh = s.mesh;
-      if (!mesh) continue;
-      let owner = ownerIndex.get(s.elementId);
-      if (owner === undefined) {
-        owner = owners.length;
-        owners.push(s.elementId);
-        ownerIndex.set(s.elementId, owner);
-      }
-      const [cx, cy, cz] = s.center;
-      const p = mesh.positions;
-      for (let i = 0; i < p.length; i += 3) {
-        positions[(v + i / 3) * 3] = (p[i] ?? 0) + cx;
-        positions[(v + i / 3) * 3 + 1] = (p[i + 1] ?? 0) + cy;
-        positions[(v + i / 3) * 3 + 2] = (p[i + 2] ?? 0) + cz;
-      }
-      const idx = mesh.indices;
-      for (let i = 0; i < idx.length; i++) indices[t * 3 + i] = (idx[i] ?? 0) + v;
-      for (let k = 0; k < idx.length / 3; k++) triangleOwner[t + k] = owner;
-      v += p.length / 3;
-      t += idx.length / 3;
-    }
-    batches.push({ key, solids: list, group: first.group, ...(first.materialId ? { materialId: first.materialId } : {}), positions, indices, owners, triangleOwner });
+  return { groups, rest };
+}
+
+/** One batch per key of `groupMeshSolids`. */
+export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => string | null): { readonly batches: readonly MeshBatch[]; readonly rest: readonly Solid[] } {
+  const { groups, rest } = groupMeshSolids(solids, keyOf);
+  return { batches: [...groups].map(([key, list]) => joinMeshSolids(key, list)), rest };
+}
+
+/** Merge solids of one key (`groupMeshSolids`) into one batch. */
+export function joinMeshSolids(key: string, list: Some): MeshBatch {
+  const [first] = list;
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const s of list) {
+    vertexCount += (s.mesh?.positions.length ?? 0) / 3;
+    indexCount += s.mesh?.indices.length ?? 0;
   }
-  return { batches, rest };
+  const positions = new Float32Array(vertexCount * 3);
+  const indices = new Uint32Array(indexCount);
+  const triangleOwner = new Uint32Array(indexCount / 3);
+  const owners: ElementId[] = [];
+  const ownerIndex = new Map<ElementId, number>();
+  let v = 0;
+  let t = 0;
+  for (const s of list) {
+    const mesh = s.mesh;
+    if (!mesh) continue;
+    let owner = ownerIndex.get(s.elementId);
+    if (owner === undefined) {
+      owner = owners.length;
+      owners.push(s.elementId);
+      ownerIndex.set(s.elementId, owner);
+    }
+    const [cx, cy, cz] = s.center;
+    const p = mesh.positions;
+    for (let i = 0; i < p.length; i += 3) {
+      positions[(v + i / 3) * 3] = (p[i] ?? 0) + cx;
+      positions[(v + i / 3) * 3 + 1] = (p[i + 1] ?? 0) + cy;
+      positions[(v + i / 3) * 3 + 2] = (p[i + 2] ?? 0) + cz;
+    }
+    const idx = mesh.indices;
+    for (let i = 0; i < idx.length; i++) indices[t * 3 + i] = (idx[i] ?? 0) + v;
+    for (let k = 0; k < idx.length / 3; k++) triangleOwner[t + k] = owner;
+    v += p.length / 3;
+    t += idx.length / 3;
+  }
+  return { key, solids: list, group: first.group, ...(first.materialId ? { materialId: first.materialId } : {}), positions, indices, owners, triangleOwner };
 }
 
 /** The element a hit on a batch's triangle `faceIndex` belongs to, or null. */

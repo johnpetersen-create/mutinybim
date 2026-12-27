@@ -1,12 +1,18 @@
 import * as THREE from "three";
 import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-objects";
 import {
+  elementKindTable,
+  kindsWrittenSince,
   materialOf,
   parseHexColor,
   querySurfaceElevation,
+  querySurfaceElevations,
+  recordsOfKinds,
   siteImageryCorners,
   siteOf,
   visualAssetOf,
+  withElementReads,
+  type ElementReads,
   type ModelState,
   type SiteContextMassing,
   type SiteImageryDrape,
@@ -15,6 +21,7 @@ import {
   type Vec2,
   type VisualAssetDef,
 } from "@permitzip/bim-kernel";
+import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import {
   DEFAULT_SITE_CONTEXT_VISIBILITY,
   type SiteContextVisibility,
@@ -353,10 +360,30 @@ function buildFallbackScatterMeshes(
   return [mesh];
 }
 
+/** Surface queries read whole kinds (including empty ones), and a pack may also look up supporting records. */
+function sameSiteInputs(before: ModelState["elements"], after: ModelState["elements"], reads: ElementReads): boolean {
+  if (before === after) return true;
+  if (reads.all) return false;
+  for (const id of reads.ids) if (before[id] !== after[id]) return false;
+  if (!reads.kinds.size) return true;
+
+  const written = kindsWrittenSince(after, before);
+  if (written) {
+    for (const kind of reads.kinds) if (written.has(kind)) return false;
+    return true;
+  }
+
+  // Undo and unrelated snapshots have no write set. Compare indexed matches in sampling order.
+  const kinds = [...reads.kinds];
+  const previous = recordsOfKinds(before, kinds);
+  const current = recordsOfKinds(after, kinds);
+  return previous.length === current.length && previous.every((record, i) => record === current[i]);
+}
+
 /**
  * Manages the georeferenced 3D site-context scene subtree (`mutinybim-site-context`)
  * containing terrain-draped imagery, surrounding context massing extrusions,
- * and GPU-instanced site scatter with O(1) memoization and full GPU disposal.
+ * and GPU-instanced site scatter with indexed invalidation and full GPU disposal.
  */
 export class SiteContextRenderer {
   readonly group: THREE.Group;
@@ -373,7 +400,8 @@ export class SiteContextRenderer {
   private lastModel: ModelState | null = null;
   private lastVisualContextRef: SiteVisualContext | undefined = undefined;
   private lastFingerprint: string | null = null;
-  private hasSynced = false;
+  private lastReads: ElementReads | null = null;
+  private lastTable: ReturnType<typeof elementKindTable> | null = null;
   private rebuildCount = 0;
   private buildGeneration = 0;
   private disposed = false;
@@ -450,51 +478,43 @@ export class SiteContextRenderer {
   /**
    * Synchronize the site-context subtree with `model`'s `SiteElement.visualContext`.
    *
-   * Returns `true` when geometry was rebuilt, or `false` on an O(1) cache hit
-   * (or when the renderer has been disposed).
+   * Returns true when rebuilt. Reusing the same snapshot and pack set is O(1).
    */
   sync(model: ModelState, options?: SiteContextSyncOptions): boolean {
     if (this.disposed) return false;
+    return withDefaultModelStatePacks(model, () => this.syncInScope(model, options?.force === true));
+  }
+
+  private syncInScope(model: ModelState, force: boolean): boolean {
+    const previous = this.lastModel;
     this.lastModel = model;
-
-    const site = siteOf(model);
-    const vc = site.visualContext;
-    const force = options?.force === true;
-
-    // O(1) reference fast path when `site.visualContext` is unchanged.
-    if (!force && this.hasSynced && vc === this.lastVisualContextRef) {
-      return false;
-    }
+    const vc = siteOf(model).visualContext;
+    const table = elementKindTable();
+    const reusable = !force && table === this.lastTable && previous && this.lastReads &&
+      sameSiteInputs(previous.elements, model.elements, this.lastReads);
+    if (reusable && vc === this.lastVisualContextRef) return false;
 
     const fingerprint = fingerprintVisualContext(vc);
-    if (!force && this.hasSynced && fingerprint === this.lastFingerprint) {
+    if (reusable && fingerprint === this.lastFingerprint) {
       this.lastVisualContextRef = vc;
       return false;
     }
 
+    this.lastReads = null;
     this.clearBuiltContent();
     const generation = ++this.buildGeneration;
     this.lastVisualContextRef = vc;
     this.lastFingerprint = fingerprint;
-    this.hasSynced = true;
+    this.lastTable = table;
     this.rebuildCount += 1;
 
-    if (!vc) {
-      return true;
-    }
-
-    if (vc.imageryDrape) {
-      this.buildImageryDrape(model, vc.imageryDrape, generation);
-    }
-
-    if (vc.surroundingMassing && vc.surroundingMassing.length > 0) {
-      this.buildSurroundingMassing(model, vc.surroundingMassing);
-    }
-
-    if (vc.scatterGroups && vc.scatterGroups.length > 0) {
-      this.buildScatterGroups(model, vc.scatterGroups, generation);
-    }
-
+    this.lastReads = withElementReads(model.elements, (elements) => {
+      if (!vc) return;
+      const tracked = { ...model, elements };
+      if (vc.imageryDrape) this.buildImageryDrape(tracked, vc.imageryDrape, generation);
+      if (vc.surroundingMassing?.length) this.buildSurroundingMassing(tracked, vc.surroundingMassing);
+      if (vc.scatterGroups?.length) this.buildScatterGroups(tracked, vc.scatterGroups, generation);
+    }).reads;
     return true;
   }
 
@@ -507,7 +527,9 @@ export class SiteContextRenderer {
     this.group.parent?.remove(this.group);
     this.lastVisualContextRef = undefined;
     this.lastFingerprint = null;
-    this.hasSynced = false;
+    this.lastModel = null;
+    this.lastTable = null;
+    this.lastReads = null;
   }
 
   private clearBuiltContent(): void {
@@ -776,6 +798,14 @@ export class SiteContextRenderer {
         offsetMat.makeTranslation(ox, oy, oz);
       }
 
+      // Freeze candidate surface selection once per scatter group. Explicit
+      // elevations still bypass terrain queries, and invalid XY rows are skipped.
+      const autoPoints = group.instances.filter((inst) =>
+        Number.isFinite(inst.x) && Number.isFinite(inst.y) &&
+        (inst.z === undefined || !Number.isFinite(inst.z)),
+      );
+      const autoSamples = querySurfaceElevations(model.elements, autoPoints, { includeSlope: false });
+      let autoIndex = 0;
       const matrices: THREE.Matrix4[] = [];
       for (const inst of group.instances) {
         if (!Number.isFinite(inst.x) || !Number.isFinite(inst.y)) continue;
@@ -784,7 +814,7 @@ export class SiteContextRenderer {
         if (inst.z !== undefined && Number.isFinite(inst.z)) {
           zMm = inst.z;
         } else {
-          const sample = querySurfaceElevation(model.elements, inst.x, inst.y, { includeSlope: false });
+          const sample = autoSamples[autoIndex++];
           zMm = sample ? sample.elevationMm : 0;
         }
 

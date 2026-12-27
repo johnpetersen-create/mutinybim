@@ -5,6 +5,7 @@ import type { EditorDataAnswer, EditorPartPublishRequest } from '@permitzip/bim-
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import { drawnPartItemId, newerLibraryVersions, partItemSizes, partUpdateCommand, partUpdateDiff, projectFamilyTable, projectPartTypesToSave, sizeHashes, type LibraryPartTypeEntry } from '../src/contracts/bim/firm-part-versions'
 import { EditorHostProvider } from '../src/host'
+import { paintedPictures } from '../src/host/project-picture'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 import { PublishPartDialog } from '../src/editor/part-editor/PublishPartDialog'
 import PartEditorWindow from '../src/editor/part-editor/PartEditorWindow'
@@ -50,13 +51,13 @@ function parts(entries: LibraryPartTypeEntry[] = []) {
   }
 }
 
-function openPublish(firmParts: ReturnType<typeof parts>, onCatalogUpdate: (definition: PartTypeDefinition) => Promise<string | null> = async () => null, definition: PartTypeDefinition = revised) {
+function openPublish(firmParts: ReturnType<typeof parts>, onCatalogUpdate: (definition: PartTypeDefinition) => Promise<string | null> = async () => null, definition: PartTypeDefinition = revised, readPicture?: (fileId: string) => Promise<Uint8Array>) {
   const host = createLocalEditorHost({ authorityUrl, firmParts })
   const done = jest.fn()
   const view = render(
     <EditorHostProvider host={host}>
       <PublishPartDialog open definition={definition} partName="Rooftop unit" sizesText="3 sizes"
-        onOpenChange={jest.fn()} onDone={done} alsoSaveForPlacePart={onCatalogUpdate} />
+        onOpenChange={jest.fn()} onDone={done} readPicture={readPicture} alsoSaveForPlacePart={onCatalogUpdate} />
     </EditorHostProvider>,
   )
   return { done, view }
@@ -446,4 +447,70 @@ test('library errors use the server message or fall back to HTTP status', async 
   } finally {
     log.mockRestore()
   }
+})
+
+describe('a library that keeps pictures', () => {
+  const bytes = new Uint8Array(64)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8])
+  const contentHash = kernel.sha384Digest(bytes)
+  const mark = { kind: 'picture', picture: { fileId: 'team-photo', contentHash }, x: 0, y: 0, width: 16, height: 16 } as const
+  const painted = () => {
+    const out = kernel.paintPart(revised, { id: 'part.badge', name: 'Badge', color: '#ffffff', textures: { paint: { color: { width: 16, height: 16, marks: [mark] } } } })
+    if (!out) throw new Error('nothing to paint')
+    return out
+  }
+  const library = () => {
+    const firmParts = { ...parts(), keepPicture: jest.fn(async (_: { bytes: Uint8Array }): Promise<EditorDataAnswer> => jsonAnswer({ contentHash })), picture: jest.fn(async (_: { contentHash: string }) => ({ ...jsonAnswer(null), body: null, headers: new Headers(), arrayBuffer: async () => bytes.slice().buffer, blob: async () => new Blob([bytes]) })) }
+    return { firmParts, port: createLocalEditorHost({ authorityUrl, firmParts }).data.firmLibrary }
+  }
+
+  it('gets its own copy of each before the part, which then names only that copy', async () => {
+    const { firmParts, port } = library()
+    const read = jest.fn(async () => bytes)
+    await expect(publishPartTypeFrom(port, painted(), 0, 'one', read)).resolves.toMatchObject({ ok: true })
+    expect(read).toHaveBeenCalledWith('team-photo')
+    expect(firmParts.keepPicture).toHaveBeenCalledWith({ bytes })
+    const sent = firmParts.publishPartTypeAtRevision.mock.calls[0]?.[0].definition as PartTypeDefinition
+    expect(kernel.partPictures(sent)).toEqual([kernel.libraryPicture(contentHash)])
+    // Placed in another project and published from there, it has nothing more to copy.
+    await publishPartTypeFrom(port, sent, 1, 'two', read)
+    expect(firmParts.keepPicture).toHaveBeenCalledTimes(1)
+    expect(firmParts.publishPartTypeAtRevision.mock.calls[1]?.[0].definition).toEqual(sent)
+
+    const drawn = paintedPictures({ firmLibrary: port }, 'another project')
+    await expect(drawn(kernel.libraryPicture(contentHash).fileId)).resolves.toEqual(bytes)
+    expect(firmParts.picture).toHaveBeenCalledWith(expect.objectContaining({ contentHash }))
+    await expect(paintedPictures({}, 'p')(kernel.libraryPicture(contentHash).fileId)).rejects.toThrow()
+  })
+
+  it('finds out what became of a lost publish without reading the picture again', async () => {
+    const { firmParts } = library()
+    firmParts.publishPartTypeAtRevision.mockRejectedValueOnce(new Error('Connection closed'))
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    const read = jest.fn(async () => bytes)
+    const { done } = openPublish(firmParts, undefined, painted(), read)
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish revision 1' }))
+    const again = await screen.findByRole('button', { name: 'Retry publish' })
+    // Somebody deleted the project's file meanwhile. The library may have saved the part before the line dropped.
+    read.mockRejectedValue(new Error('The picture isn\'t in this project'))
+    fireEvent.click(again)
+    await waitFor(() => expect(done).toHaveBeenCalledWith({ ok: true, revision: 1, text: expect.stringContaining('revision 1') }))
+    expect(read).toHaveBeenCalledTimes(1)
+    const calls = firmParts.publishPartTypeAtRevision.mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual(calls[0])
+  })
+
+  it.each([
+    ['there is no room', async () => bytes, 'This library has no room'],
+    ['the file is another one now', async () => Uint8Array.from(bytes, (b, i) => (i === 50 ? 9 : b)), 'digest differs'],
+    ['this person can\'t open it', async () => { throw new Error('The picture isn\'t in this project') }, 'in this project'],
+  ])('publishes nothing, in words, when %s', async (_, read, words) => {
+    const { firmParts, port } = library()
+    firmParts.keepPicture.mockResolvedValue(jsonAnswer({ error: 'This library has no room for the picture.' }, 413))
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    const answer = await publishPartTypeFrom(port, painted(), 0, 'one', read)
+    expect(answer).toEqual({ ok: false, message: expect.stringContaining(words) })
+    expect(firmParts.publishPartTypeAtRevision).not.toHaveBeenCalled()
+  })
 })

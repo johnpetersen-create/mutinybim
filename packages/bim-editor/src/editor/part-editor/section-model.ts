@@ -190,7 +190,7 @@ export function applySections(def: PartTypeDefinition, d: SectionDraft, index?: 
     profiles.push({ id, name: title, sketch: s.id, outer: { edges: ['outline'] } })
     return id
   })
-  const base = { id: old?.id ?? next('body'), name, operation: d.operation, material: d.material || undefined }
+  const base = { id: old?.id ?? next('body'), name, operation: d.operation, material: d.material || undefined, ...(d.operation !== 'join' && { support: undefined }) }
   let body: Body
   if (ids.length === 1) {
     const profile = ids[0]!

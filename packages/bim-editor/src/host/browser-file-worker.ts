@@ -12,7 +12,7 @@ export interface FileSnapshot {
 export function fileSnapshot(source: ModelState): FileSnapshot {
   const model = projectModelForAudience(source)
   const meshes = meshFileDigestsOf(model.elements).flatMap((digest) => {
-    const mesh = meshFileBodies.exactMesh(digest)
+    const mesh = meshFileBodies.exactMesh(source.modelId, digest)
     return mesh ? [{ digest, mesh }] : []
   })
   // The committed element store is a Proxy. Materialize only the public record

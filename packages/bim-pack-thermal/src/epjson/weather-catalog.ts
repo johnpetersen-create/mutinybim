@@ -303,29 +303,39 @@ function barometricPressurePa(elevationM: number): number {
   return 101_325 * Math.pow(1 - 2.25577e-5 * clampedElev, 5.2559);
 }
 
-/** Finds a built-in starter station by exact ref, WMO id, climate zone code, or city name. */
-export function findBuiltInWeatherStation(refOrZone: string): BuiltInWeatherStation | null {
+/**
+ * Finds a built-in starter station by ref, WMO id, climate zone code, or city name.
+ * `exact` is false when only the leading climate zone number matched and another
+ * zone's station stands in.
+ */
+export function resolveBuiltInWeatherStation(
+  refOrZone: string,
+): { readonly station: BuiltInWeatherStation; readonly exact: boolean } | null {
   const norm = normalizeLookupKey(refOrZone);
   if (!norm) return null;
   const strippedZone = norm.replace(/^climate[:_-]/, "").replace(/^zone[:_-]/, "").toUpperCase();
 
   for (const s of BUILT_IN_WEATHER_STATIONS) {
-    if (normalizeLookupKey(s.ref) === norm) return s;
+    if (normalizeLookupKey(s.ref) === norm) return { station: s, exact: true };
   }
   for (const s of BUILT_IN_WEATHER_STATIONS) {
-    if (s.wmoStation.toLowerCase() === norm) return s;
-    if (s.climateZone.toUpperCase() === strippedZone) return s;
-    if (normalizeLookupKey(s.city) === norm) return s;
-    if (normalizeLookupKey(`${s.city}_${s.region}`) === norm) return s;
+    if (s.wmoStation.toLowerCase() === norm) return { station: s, exact: true };
+    if (s.climateZone.toUpperCase() === strippedZone) return { station: s, exact: true };
+    if (normalizeLookupKey(s.city) === norm) return { station: s, exact: true };
+    if (normalizeLookupKey(`${s.city}_${s.region}`) === norm) return { station: s, exact: true };
   }
-  // Climate-zone family fallback (e.g. "4B" -> "4A", "5B" -> "5A", "3A" -> "3B", "7" -> "6A").
+  // An unknown WMO number or filename such as 2024-berlin.epw is not a climate zone.
+  // A bare zone number can name a family. Marine (C) applies to zones 3–5.
+  if (!/^(?:[1-8][AB]?|[3-5]C)$/.test(strippedZone)) return null;
   const zoneDigit = strippedZone.charAt(0);
-  if (zoneDigit >= "1" && zoneDigit <= "8") {
-    const targetDigit = zoneDigit === "7" || zoneDigit === "8" ? "6" : zoneDigit;
-    const match = BUILT_IN_WEATHER_STATIONS.find((s) => s.climateZone.startsWith(targetDigit));
-    if (match) return match;
-  }
-  return null;
+  const targetDigit = zoneDigit === "7" || zoneDigit === "8" ? "6" : zoneDigit;
+  const match = BUILT_IN_WEATHER_STATIONS.find((s) => s.climateZone.startsWith(targetDigit));
+  return match ? { station: match, exact: false } : null;
+}
+
+/** Finds a built-in starter station by exact ref, WMO id, climate zone code, or city name. */
+export function findBuiltInWeatherStation(refOrZone: string): BuiltInWeatherStation | null {
+  return resolveBuiltInWeatherStation(refOrZone)?.station ?? null;
 }
 
 /**

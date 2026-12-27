@@ -20,11 +20,13 @@ import {
   type BranchRef,
   type BranchBase,
   type Changeset,
+  type Command,
   type ElementKindTable,
   type Interest,
   type ModelState,
   type PartTypeDefinition,
   type PlayLeftOut,
+  type Revision,
   timedWork,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, modelStatePackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
@@ -32,7 +34,7 @@ import { agentOnBehalfOf } from "./agent-principal";
 import { Budget } from "./budget";
 import { GuestRoom } from "./guests/room";
 import type { GuestLink, GuestOut } from "./guests/protocol";
-import { MEETINGS_FEATURE, MeetingRoom, type MeetingActor } from "./meetings";
+import { ASKS_FEATURE, AskBook, MEETINGS_FEATURE, MeetingRoom, type MeetingActor } from "./meetings";
 import { messageErrorReply, readClientMessage, type ClientMessage, type Presence, type ServerMessage, type SessionReport } from "./protocol";
 import { peerHas, peerProtocol, PROTOCOL_FEATURES, serverProtocol, type Protocol } from "./protocol-version";
 import { CellHoldBoard } from "./schedules/cell-holds";
@@ -138,6 +140,8 @@ export interface ConnectionPrincipal {
   readonly canManage?: boolean;
   /** Only a host that verified this person's account may establish private-note origin. */
   readonly verifiedNoteAccountId?: string;
+  /** Set by a host that withholds private record notes from this connection. */
+  readonly privateNotesHidden?: true;
   /** Tell the editor its effective permissions for this copy. Defaults to on for role-aware hosts. */
   readonly reportWriteAccess?: boolean;
   /** Round 11 (W11): what the person holds on the copy this hub serves and every copy above it. Absent: a host that decides per model only. */
@@ -276,6 +280,20 @@ export class SyncHub {
     },
     now: () => Date.now(),
     voice: () => this.options.meetingVoice !== false,
+    moved: () => this.asks.show(),
+  });
+  private readonly asks: AskBook = new AskBook({
+    people: () => this.meeting.members(),
+    send: (id, event) => {
+      const conn = this.connections.get(id);
+      if (conn) this.sendTo(conn, { type: "meeting", event });
+    },
+    asSeenBy: (id, changeset) => {
+      const out = this.outgoing(id, changeset);
+      return out && this.unreadableOutgoing(id, changeset, out) === null ? out : null;
+    },
+    plan: (id, command, actor) => this.planAsk(id, command, actor),
+    now: () => Date.now(),
   });
   private readonly guests: GuestRoom;
   private link: GuestLink | null = null;
@@ -304,6 +322,7 @@ export class SyncHub {
       ...(options.readSaveReceipt ? [PROTOCOL_FEATURES.saveReceipts] : []),
       HISTORY_UNDO_READS_FEATURE,
       MEETINGS_FEATURE,
+      ASKS_FEATURE,
       ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE] : []),
       ...(options.branches?.servesCoverage() ? [HISTORY_COVERAGE_READ_FEATURE] : []),
       ...(options.branches?.servesMergeInto() ? [BRANCHES_MERGE_INTO_FEATURE] : []),
@@ -365,6 +384,7 @@ export class SyncHub {
       }
       this.metrics.broadcasts += 1;
       this.broadcastChangeset(changeset);
+      this.asks.saved(changeset);
     });
     sequencer.onDurable((revision, committed) => {
       this.durable = Math.max(this.durable, revision);
@@ -413,6 +433,11 @@ export class SyncHub {
   /** What stays out of the building guests get, as it is now. An error once no link is open. */
   leftOutForGuests(): Promise<PlayLeftOut> {
     return this.guests.copies.leftOut();
+  }
+
+  /** Whether the building guests have now is drawn from this mesh file, so their page may ask for it. */
+  namedForGuests(digest: string): Promise<boolean> {
+    return this.guests.copies.names(digest);
   }
 
   /** The link is over: everyone it let in is out of the walk and the meeting, and their copy goes. */
@@ -525,6 +550,7 @@ export class SyncHub {
     this.scheduleHeld.delete(conn.id);
     this.releaseHolds(conn.id);
     this.meeting.gone(conn.id);
+    this.asks.gone(conn.id);
     this.actors.delete(conn.id);
     this.broadcast({ type: "left", connectionId: conn.id });
   }
@@ -619,6 +645,31 @@ export class SyncHub {
     return this.meeting.people();
   }
 
+  /** Work out what a ready change would do. It is planned like a save, and nothing is saved. */
+  private async planAsk(id: string, command: Command, actor: Actor): Promise<Changeset | null> {
+    try {
+      const decision = await this.sequencer.propose({ idempotencyKey: `ask-${id}`, baseRevision: 0 as Revision, actor, command });
+      return decision.ok ? decision.changeset : null;
+    } catch (err) {
+      // The request itself is as it was: it is approved from the assistant's own preview.
+      console.error("[bim-sync] couldn't work out a change to show in the meeting", { id, err });
+      return null;
+    }
+  }
+
+  /** The app's own approval was answered: a request in the meeting that waited for it goes with it. */
+  approvalAnswered(approvalId: string, saved: boolean): void {
+    this.asks.answered(approvalId, saved);
+  }
+
+  /** The run of a person's assistant this connection is, and whose requests it hears: null for someone the server can't name. */
+  private assistantRun(connectionId: string, principal: ConnectionPrincipal): { readonly id: string; readonly hearer: string | null } | null {
+    const verified = principal.actorId !== "*";
+    const id = verified ? principal.actorId : this.actors.get(connectionId)?.id ?? "";
+    const person = agentOnBehalfOf(id);
+    return person === null ? null : { id, hearer: verified ? person : null };
+  }
+
   /** Meetings are for people: a script or an agent on the same model hears nothing about them. */
   private meetsAs(connectionId: string): MeetingActor | null {
     const guest = this.guests.actorOf(connectionId);
@@ -708,7 +759,7 @@ export class SyncHub {
     }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
-      const reply = branches ? await branches.handle(msg, principal, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
+      const reply = branches ? await branches.handle(msg, { ...principal, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
       if (reply.type === "branch_rebase_result" && reply.status === "rebased") {
         await this.broadcastWelcome();
       }
@@ -820,12 +871,17 @@ export class SyncHub {
         this.origin.set(key, conn.id);
         let outcome;
         try {
-          const notManager = principal.canManage === false ? { managerRequired: true as const } : {};
+          const restrictions = {
+            ...(principal.canManage === false ? { managerRequired: true as const } : {}),
+            ...(principal.privateNotesHidden ? { privateNotesHidden: true as const } : {}),
+          };
           // A discard is decided on Main at this branch's start, read here, never sent by the client (#1335).
           const discard = request.command.type === "discard_branch_changes" ? await this.discardBase(request.command.ids) : {};
-          outcome = readOnlyReason
-            ? await this.sequencer.submit(request, { readOnlyReason, ...notManager, ...discard })
-            : await this.sequencer.submit(request, principal.verifiedNoteAccountId || principal.canManage === false || "branchBase" in discard ? { ...(principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : {}), ...notManager, ...discard } : undefined);
+          const context = {
+            ...restrictions, ...discard,
+            ...(readOnlyReason ? { readOnlyReason } : principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : {}),
+          };
+          outcome = await this.sequencer.submit(request, Object.keys(context).length ? context : undefined);
         } catch (err) {
           if (this.origin.get(key) === conn.id) this.origin.delete(key);
           // Not decided, not saved: say so plainly and let the client retry with the same key.
@@ -843,8 +899,11 @@ export class SyncHub {
         }
         if (this.origin.get(key) === conn.id) this.origin.delete(key);
         this.metrics.commitMs.push(performance.now() - started);
-        if (outcome.status === "committed") this.metrics.commits += 1;
-        else this.metrics.rejections += 1;
+        if (outcome.status === "committed") {
+          this.metrics.commits += 1;
+          const run = this.assistantRun(conn.id, principal);
+          if (run && "label" in request.command && request.command.label) this.asks.landed(run.id, run.hearer, request.command.label);
+        } else this.metrics.rejections += 1;
         let savedSnapshot = false;
         if (outcome.status === "committed" && this.wantsSavedSnapshot(conn)) {
           try { savedSnapshot = await conn.confirmSavedSnapshot?.(outcome.revision) ?? false; }
@@ -938,8 +997,26 @@ export class SyncHub {
       }
       case "meeting": {
         const actor = this.meetsAs(conn.id);
-        if (actor) this.meeting.handle(conn.id, actor, msg.act);
+        if (actor && (msg.act.kind === "ask" || msg.act.kind === "withdraw")) {
+          const me = this.meeting.member(conn.id);
+          const refused = !me ? "You aren't in the meeting."
+            : me.guest || !principal.canWrite ? "You need to be able to edit this project to ask for a change."
+              : this.asks.act(me, msg.act);
+          if (refused) this.sendTo(conn, { type: "meeting", event: { kind: "refused", act: msg.act.kind, message: refused } });
+        } else if (actor && msg.act.kind !== "ask" && msg.act.kind !== "withdraw") this.meeting.handle(conn.id, actor, msg.act);
         else this.sendTo(conn, { type: "meeting", event: { kind: "refused", act: msg.act.kind, message: "Meetings are for people signed in to this model." } });
+        return;
+      }
+      case "asks_listen":
+      case "ask_approval":
+      case "ask_report": {
+        const run = this.assistantRun(conn.id, principal);
+        if (!run) this.sendTo(conn, { type: "request_refused", requestId: msg.requestId, reason: "Only a person's own assistant can hear what they ask for." });
+        else {
+          this.asks.handle(conn.id, run.id, run.hearer, msg, (answer) => this.sendTo(conn, answer));
+          const actor = principal.canonicalActor ?? this.actors.get(conn.id);
+          if (msg.type === "ask_report" && msg.id && msg.command && actor && principal.canWrite && this.asks.wants(run.hearer, msg.id)) this.asks.propose(msg.id, msg.command, actor);
+        }
         return;
       }
       case "schedule_open":

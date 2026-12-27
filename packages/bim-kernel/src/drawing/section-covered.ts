@@ -7,6 +7,7 @@ import type { BimElement, ModelState, ViewElement } from "../types";
 import { reachesPlanBox } from "./plan-bounds";
 import { clipSegmentToPolygon } from "./polygon-clip";
 import { FaceIndex, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjPoint } from "./projection";
+import { seenCut } from "../section-cut";
 import { drawsCentreline } from "./runs";
 import { ceilingInSection } from "./section-cuts";
 import { elementSolid } from "./solids";
@@ -70,10 +71,11 @@ function crossingHeights(f: Face, g: Face): number[] {
  * The elements in front are read once, at the first answer, and only as far as the candidates reach.
  */
 export function coveredInSection(model: ModelState, view: ViewElement, candidates: readonly BimElement[]): (el: BimElement) => boolean {
-  const cut = view.viewType === "section" || view.viewType === "elevation" ? view.props?.section : undefined;
+  const stored = view.viewType === "section" || view.viewType === "elevation" ? view.props?.section : undefined;
   const props = view.props ?? {};
-  if (!cut || props.visualStyle === "wireframe" || props.showHiddenLines === true || candidates.length === 0) return () => false;
+  if (!stored || props.visualStyle === "wireframe" || props.showHiddenLines === true || candidates.length === 0) return () => false;
   const dashed = new Set<string | null>(props.hiddenLineCategories ?? []);
+  const cut = seenCut(stored);
   const projector = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
   const floor = viewFloor(model, view);
   const standing = organizationStanding(model, view);

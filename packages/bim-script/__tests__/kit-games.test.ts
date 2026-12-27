@@ -120,6 +120,20 @@ it("plays with the building's own doors and thermostats", async () => {
     ctx.report("run", games.simulate(ctx, games.save(ctx, heat), { people: { me: [{ kind: "use", part: "d1", interaction: "door", state: "Open" }] } }));
   });
   expect(out.report?.[0]?.value).toMatchObject({ phase: "complete" });
+  // Exercise the slice advertised to a fresh client. A hosted door is an opening, not a Part.
+  const entry = searchReference("games.list").find((hit) => hit.name === "games.list");
+  if (entry?.kind !== "function") throw new Error("Missing games.list example");
+  const kinds = /kinds: (\[[^\]]+\])/.exec(entry.example)?.[1];
+  if (!kinds) throw new Error("The games.list example must declare its element kinds");
+  const list = defineScript({
+    kind: "layout",
+    reads: { levels: true, kinds: JSON.parse(kinds) as string[] },
+    parameters: {},
+    run(ctx) { ctx.report("Games", games.list(ctx)); },
+  });
+  const slice = sliceModel(applied(base, out), list.manifest.reads, [], [VIEW_WALK_GAME_FEATURE]);
+  const listed = await runScript(list, { slice, values: {}, scriptHash: "sha256:list-games" });
+  expect(listed.report?.[0]?.value).toMatchObject([{ name: "Heat", missing: [] }]);
   const asked = (change: Partial<GameSpec>) => run(base, (ctx) => { games.save(ctx, { ...heat, ...change }); });
   await expect(asked({ rules: [{ when: { kind: "begin" }, do: { kind: "set", part: "t1", interaction: "thermostat", state: "Hot" } }] })).rejects.toThrow(/turns from 60 to 85 °F and has no states/);
   await expect(asked({ rules: [{ when: { kind: "reading", part: "d1", interaction: "door", atLeast: 1 }, do: { kind: "end" } }] })).rejects.toThrow(/isn't a dial.*Closed, Open/);
@@ -137,7 +151,7 @@ it.each<[string, object, RegExp]>([
   ["a level that isn't there", { level: "Roof" }, /"Roof" isn't a level here/],
   ["a misspelled option", { objectives: [{ ...open, point: 5 }] }, /"point"/],
   ["an unknown kind", { objectives: [{ ...open, kind: "fetch" }] }, /kind must be reach, use, bring, stay or event/],
-  ["a rule that starts on nothing we know", { rules: [{ when: { kind: "sneeze" }, do: { kind: "end" } }] }, /rules\[0\] when\[0\]: kind must be begin, used, state, .* or done, or an add-on's/],
+  ["a rule that starts on nothing we know", { rules: [{ when: { kind: "sneeze" }, do: { kind: "end" } }] }, /rules\[0\] when\[0\]: kind must be begin, used, state, .* or near, or an add-on's/],
   ["a rule with another kind's option", { rules: [{ when: { kind: "begin", seconds: 4 }, do: { kind: "end" } }] }, /"seconds"/],
   ["a rule on a state the part doesn't have", { rules: [{ when: { kind: "begin" }, do: { kind: "set", part: "oven", interaction: "door", state: "Ajar" } }] }, /rules\[0\] do\[0\]: "door" has no state "Ajar"/],
   ["a place nobody named", { rules: [{ when: { kind: "enter", place: "cellar" }, do: { kind: "end" } }] }, /names no place "cellar". Its places: chef-start/],
@@ -218,6 +232,65 @@ it.each([
   "gate that opens after three switches", "walk game rules",
 ])('a search for "%s" leads with games.save', (query) => {
   expect(searchReference(query)[0]?.name).toBe("games.save");
+});
+
+const tag: GameSpec = {
+  id: "tag", name: "Tag", level: "Upstairs", timeLimitSeconds: 60,
+  places: { start: at(0, 0), den: { ...at(9, 0), turnDeg: 180 }, mat: { ...at(4, -6), size: { x: units.m(2), y: units.m(2) } }, booth: { ...at(0, 6), radius: units.m(1) } },
+  counters: [{ id: "tags" }],
+  roles: [
+    { id: "me", name: "Me", start: "start" },
+    { id: "it", name: "It", start: "den", npc: true, chases: { roles: ["me"], sees: units.m(10), near: units.mm(400), speedPerSecond: units.m(3), lookSeconds: 2, avoids: ["mat"] } },
+    { id: "echo", name: "Echo", start: "den", npc: true, away: true },
+  ],
+  hides: [{ place: "booth" }],
+  rules: [
+    { id: "tagged", when: { kind: "near", other: "it", within: units.m(1), sees: true }, do: [{ kind: "count", counter: "tags", by: 1 }, { kind: "move", place: "booth" }, { kind: "look", atmosphere: { darkness: 0.5 } }] },
+    { id: "boo", when: { kind: "counter", counter: "tags", atLeast: 1 }, if: [{ kind: "gentle", not: true }], do: { kind: "move", role: "echo", before: "me", ahead: units.m(2) } },
+    { id: "gone", when: { kind: "timer", seconds: 20 }, do: { kind: "away", role: "echo" } },
+  ],
+};
+
+it("saves a chase in millimetres, plays it both ways, and leaves a hidden player alone", async () => {
+  const base = kitchen();
+  let saved: WalkGame | undefined;
+  const out = await run(base, (ctx) => {
+    games.save(ctx, tag);
+    saved = games.data(ctx, "tag");
+    const people = { me: [{ kind: "wait" as const, seconds: 60 }] };
+    ctx.report("played", games.simulate(ctx, "tag", { people }));
+    ctx.report("gentle", games.simulate(ctx, "tag", { people, gentle: true }));
+  });
+  expect(saved).toMatchObject({
+    roles: [{ id: "me" }, { id: "it", chases: { roles: ["me"], seesMm: 10_000, nearMm: 400, speedMmPerSec: 3000, lookSeconds: 2, avoids: ["mat"] } }, { id: "echo", away: true }],
+    hides: [{ place: "booth" }],
+    rules: [{ when: [{ kind: "near", other: "it", withinMm: 1000, sees: true }] }, { do: [{ kind: "move", role: "echo", before: "me", aheadMm: 2000 }] }, {}],
+  });
+  const value = (label: string) => out.report?.find((r) => r.label === label)?.value as WalkGameSimulation;
+  // Tagged once, then nobody finds them in the booth.
+  expect(value("played").counters).toMatchObject([{ id: "tags", value: 1 }]);
+  expect(value("played").log.filter((e) => e.type === "move" || e.type === "away" || e.type === "look")).toMatchObject([{ type: "move", role: "me" }, { type: "look", atmosphere: { darkness: 0.5 } }, { type: "move", role: "echo" }, { type: "away", role: "echo" }]);
+  expect(value("gentle").log.some((e) => e.type === "move" && e.role === "echo")).toBe(false);
+
+  // The same chase in another project, in its own places and with another avatar.
+  const game = saved;
+  if (!game) throw new Error("no game");
+  const other = apply({ modelId: "other", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [{ type: "create_level", levelId: "G", name: "Basement", elevationMm: -3000 }]);
+  const again = await run(other, (ctx) => {
+    const id = games.reuse(ctx, { name: "Tag below", game, levels: { upstairs: "Basement" }, places: { start: { ...at(20, 0), level: "Basement" }, den: { ...at(26, 0), level: "Basement", turnDeg: 180 } } });
+    ctx.report("again", games.simulate(ctx, id, { people: { me: [{ kind: "wait", seconds: 60 }] } }));
+  });
+  expect(again.report?.[0]?.value).toMatchObject({ missing: [], counters: [{ id: "tags", value: 1 }] });
+});
+
+it.each<[string, Partial<GameSpec>, RegExp]>([
+  ["a chase after nobody", { roles: tag.roles.map((r) => (r.id === "it" ? { ...r, chases: { roles: ["who"] } } : r)) }, /"who"/],
+  ["a misspelled chase", { roles: tag.roles.map((r) => (r.id === "it" ? { ...r, chases: { sight: units.m(2) } as object } : r)) }, /"sight"/],
+  ["a distance with no units", { rules: [{ when: { kind: "near", other: "it", within: 2 as never }, do: { kind: "end" } }] }, /must be a length/],
+  ["a score only gentle people get", { rules: [{ when: { kind: "begin" }, if: [{ kind: "gentle" }], do: { kind: "count", counter: "score", by: 1 } }] }, /can only say, sound, look/],
+  ["coming near a role that isn't there", { rules: [{ when: { kind: "near", other: "nobody" }, do: { kind: "end" } }] }, /"nobody"/],
+])("refuses %s", async (_name, change, message) => {
+  await expect(run(kitchen(), (ctx) => { games.save(ctx, { ...tag, ...change }); })).rejects.toThrow(message);
 });
 
 it("says how far voices carry in a game and in one of its places, in the script's units, and refuses distances the wrong way round", async () => {

@@ -1,3 +1,6 @@
+/** Limit shared by peer handshakes and script model slices. Deploy readers before advertising a longer list. */
+export const MAX_PROTOCOL_FEATURES = 1000;
+
 export {
   currentSchemaVersion,
   gatedRecordFeatures,

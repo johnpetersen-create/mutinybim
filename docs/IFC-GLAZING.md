@@ -46,6 +46,18 @@ sectional door, a door with a fixed glazed side, or a door in a glazed storefron
 A door drawn without glass goes out as one solid box, except a pocket door, which
 goes out as its frame and closed leaf.
 
+## Window geometry
+
+A window goes out as the model draws it: its frame, sill, mullions and rails, with
+each pane styled as glass. Its hole in the wall stays a plain box.
+
+Read back here, it draws the same. Three things its body alone can't settle are said in
+properties: the depth of its frame (`MutinyBIM_Architecture.FrameDepth`), how far it stands
+from the middle of its wall (`MutinyBIM_Placement.FillOffset`), and, where its hole reaches
+further past one end than the other, that its origin is its own middle
+(`MutinyBIM_Placement.Origin`). Doors say the same three. A file without them, from another
+program or exported before this, comes in as it always has.
+
 ## Which way a door opens
 
 IFC has a swinging door open toward its own +y axis, with its left and right hinges

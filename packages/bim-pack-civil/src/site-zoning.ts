@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   elementsOfKind,
-  isFloorAreaSlab,
+  isReadonlyArray,
   outlineAreaMm2,
   type BimElement,
   type ModelState,
@@ -13,7 +13,9 @@ import {
   type Zone,
 } from "@permitzip/bim-kernel";
 import { defineCalc, type CalcOutput, type CalcValue, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { buildingSlabs } from "./building-floors";
 import { CIVIL_PACK_ID } from "./ids";
+import { containsOutline } from "./site-containment";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
 
 import { type CivilCitation as Citation } from "./citations";
@@ -186,7 +188,7 @@ function strVal(values: Readonly<Record<string, unknown>> | undefined, key: stri
 
 export function zoneOutlineOf(zone: Zone): readonly Vec2[] | null {
   const b = zone.bounds as { readonly kind?: string; readonly outline?: readonly Vec2[] } | undefined;
-  if (b?.kind === "outline" && Array.isArray(b.outline) && b.outline.length >= 3) {
+  if (b?.kind === "outline" && isReadonlyArray(b.outline) && b.outline.length >= 3) {
     return b.outline;
   }
   return null;
@@ -306,16 +308,29 @@ export interface BuildingFootprintSummary {
   readonly areaSqFt: number;
 }
 
-export function discoverBuildingGeometry(model: Pick<ModelState, "elements">): {
+/** The level the site stands on: the first one near project zero, else the lowest. */
+export function groundLevelOf(elements: ModelState["elements"]) {
+  const levels = [...elementsOfKind(elements, "level")].sort((a, b) => a.elevationMm - b.elevationMm);
+  return levels.find((l) => Math.abs(l.elevationMm) < 500) ?? levels[0];
+}
+
+export function discoverBuildingGeometry(model: Pick<ModelState, "elements">, parcel?: readonly Vec2[] | null): {
+  readonly floorsWithinParcel: boolean;
+  readonly footprintWithinParcel: boolean;
   readonly groundFootprints: readonly BuildingFootprintSummary[];
   readonly buildingFootprintSqFt: number;
   readonly totalGfaSqFt: number;
+  /** Hard pads on the ground outside the building (door landings, stoops): impervious, but no floor area. */
+  readonly padSqFt: number;
 } {
-  const levels = [...elementsOfKind(model.elements, "level")].sort((a, b) => a.elevationMm - b.elevationMm);
-  const groundLevel = levels.find((l) => Math.abs(l.elevationMm) < 500) ?? levels[0];
+  const groundLevel = groundLevelOf(model.elements);
   const groundLevelId = groundLevel?.id;
 
-  const slabs = [...elementsOfKind(model.elements, "slab")] as Slab[];
+  const { floors, pads } = buildingSlabs(model);
+  const isOnGround = (slab: Slab): boolean => {
+    const slabLevel = slab.partition?.level;
+    return !groundLevel || !slabLevel || slabLevel === groundLevelId || slabLevel.toLowerCase() === groundLevel.name.toLowerCase();
+  };
   const rooms = [...elementsOfKind(model.elements, "room")] as Room[];
   const spaces = [...elementsOfKind(model.elements, "space")] as Space[];
 
@@ -323,34 +338,39 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">): {
   const groundFootprints: BuildingFootprintSummary[] = [];
   let groundSlabSqFt = 0;
   let allSlabSqFt = 0;
+  // Scope the same contributors that supply GFA without a second model scan.
+  let floorsWithinParcel = !!parcel;
+  let footprintWithinParcel = !!parcel;
 
-  for (const slab of slabs) {
-    if (!isFloorAreaSlab(model.elements, slab)) continue;
-    if (!Array.isArray(slab.outline) || slab.outline.length < 3) continue;
-    const slabRole = (slab as unknown as { readonly role?: string }).role;
-    if (slabRole === "roof") continue;
-    // Skip civil site slabs (asphalt paving, concrete sidewalks, turf lawn, mulch beds)
-    if (slab.partition?.discipline === "civil") continue;
-    if (slab.id.startsWith("site-slab-") || (typeof slab.typeId === "string" && slab.typeId.startsWith("type-slab-civil"))) continue;
+  for (const slab of floors) {
     const areaSqFt = outlineAreaMm2(slab.outline) / SQMM_PER_SQFT;
     if (areaSqFt <= 1) continue;
     allSlabSqFt += areaSqFt;
-    const slabLevel = slab.partition?.level;
-    const isGroundSlab =
-      !groundLevel ||
-      !slabLevel ||
-      slabLevel === groundLevelId ||
-      slabLevel.toLowerCase() === groundLevel.name.toLowerCase();
+    const isGroundSlab = isOnGround(slab);
+    // A previous upper floor can invalidate the floor total while the ground
+    // footprints still need checking. Clip each contributing slab at most once.
+    if (parcel && (floorsWithinParcel || (isGroundSlab && footprintWithinParcel)) && !containsOutline(parcel, slab.outline)) {
+      floorsWithinParcel = false;
+      if (isGroundSlab) footprintWithinParcel = false;
+    }
     if (isGroundSlab) {
       groundSlabSqFt += areaSqFt;
       groundFootprints.push({
         elementId: slab.id,
         name: slab.id,
-        levelId: slabLevel ?? groundLevelId ?? "",
+        levelId: slab.partition?.level ?? groundLevelId ?? "",
         outline: slab.outline,
         areaSqFt,
       });
     }
+  }
+
+  let padSqFt = 0;
+  for (const pad of pads) {
+    if (!isOnGround(pad)) continue;
+    padSqFt += outlineAreaMm2(pad.outline) / SQMM_PER_SQFT;
+    // Pads are in the impervious cover, which reads whether the footprint is all on the parcel.
+    if (parcel && footprintWithinParcel && !containsOutline(parcel, pad.outline)) footprintWithinParcel = false;
   }
 
   // Fallback to rooms/spaces if no floor slabs are modeled
@@ -365,7 +385,13 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">): {
     const sf = areaMm2 / SQMM_PER_SQFT;
     if (sf > 1) {
       roomAllSqFt += sf;
-      if (!groundLevelId || sp.levelId === groundLevelId) {
+      const onGround = !groundLevelId || sp.levelId === groundLevelId;
+      if ((!allSlabSqFt || (onGround && !groundSlabSqFt)) && parcel &&
+          (sp.bounds.kind !== "outline" || !containsOutline(parcel, sp.bounds.outline))) {
+        if (!allSlabSqFt) floorsWithinParcel = false;
+        if (onGround && !groundSlabSqFt) footprintWithinParcel = false;
+      }
+      if (onGround) {
         roomGroundSqFt += sf;
         if (groundFootprints.length === 0 && sp.bounds.kind === "outline") {
           groundFootprints.push({
@@ -391,6 +417,11 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">): {
       roomAllSqFt += sf;
       const lvlName = rm.partition?.level;
       const isGround = !groundLevel || !lvlName || lvlName.toLowerCase() === groundLevel.name.toLowerCase();
+      if ((!allSlabSqFt || (isGround && !groundSlabSqFt)) && parcel &&
+          (!rm.outline || rm.outline.length < 3 || !containsOutline(parcel, rm.outline))) {
+        if (!allSlabSqFt) floorsWithinParcel = false;
+        if (isGround && !groundSlabSqFt) footprintWithinParcel = false;
+      }
       if (isGround) {
         roomGroundSqFt += sf;
         if (groundFootprints.length === 0 && Array.isArray(rm.outline) && rm.outline.length >= 3) {
@@ -410,9 +441,12 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">): {
   const totalGfaSqFt = allSlabSqFt > 0 ? allSlabSqFt : roomAllSqFt;
 
   return {
+    floorsWithinParcel,
+    footprintWithinParcel,
     groundFootprints,
     buildingFootprintSqFt: round(buildingFootprintSqFt, 1),
     totalGfaSqFt: round(totalGfaSqFt, 1),
+    padSqFt: round(padSqFt, 1),
   };
 }
 
@@ -473,7 +507,70 @@ export interface SiteStatisticsOptions {
   readonly requiredLoadingSpaces?: number;
 }
 
+export type ZoningLimitKey = "maxFar" | "maxImperviousPct" | "minOpenSpacePct" | "parkingRatioPer1000Sf" | "requiredLoadingSpaces";
+
+/** One zoning limit the site is measured against, and where its value comes from. */
+export interface ZoningLimit {
+  readonly key: ZoningLimitKey;
+  readonly label: string;
+  readonly value: number;
+  /** "%", "stalls per 1,000 SF", or null for a ratio or a count. */
+  readonly unit: string | null;
+  /**
+   * "option": the caller passed it. "parcel": stored on the parcel. "built_in": nobody set it, and the value is
+   * this calculation's own stand-in, not the site's zoning.
+   */
+  readonly source: "option" | "parcel" | "built_in";
+}
+
+const ZONING_LIMITS: readonly { readonly key: ZoningLimitKey; readonly param: string; readonly label: string; readonly unit: string | null; readonly builtIn: number; readonly whole?: true }[] = [
+  { key: "maxFar", param: SITE_LAYOUT_PARAM.maxFar, label: "maximum FAR", unit: null, builtIn: 0.5 },
+  { key: "maxImperviousPct", param: SITE_LAYOUT_PARAM.maxImperviousPct, label: "maximum impervious coverage", unit: "%", builtIn: 75 },
+  { key: "minOpenSpacePct", param: SITE_LAYOUT_PARAM.minOpenSpacePct, label: "minimum open space", unit: "%", builtIn: 20 },
+  { key: "parkingRatioPer1000Sf", param: SITE_LAYOUT_PARAM.parkingRatioPer1000Sf, label: "parking ratio", unit: "stalls per 1,000 SF", builtIn: 3.0 },
+  { key: "requiredLoadingSpaces", param: SITE_LAYOUT_PARAM.requiredLoadingSpaces, label: "required loading spaces", unit: null, builtIn: 0, whole: true },
+];
+
+/** Each zoning limit in force: the caller's, else the parcel's, else a built-in stand-in. A value equal to the stand-in still counts as set. */
+export function zoningLimits(options: SiteStatisticsOptions = {}, values?: Readonly<Record<string, unknown>>): readonly ZoningLimit[] {
+  return ZONING_LIMITS.map(({ key, param, label, unit, builtIn, whole }): ZoningLimit => {
+    const option = options[key];
+    if (option !== undefined && option !== null) return { key, label, unit, value: option, source: "option" };
+    const stored = numVal(values, param);
+    if (stored !== null) return { key, label, unit, value: whole ? Math.round(stored) : stored, source: "parcel" };
+    return { key, label, unit, value: builtIn, source: "built_in" };
+  });
+}
+
+/** A limit as a sentence names it: "maximum impervious coverage 75%". */
+export function zoningLimitText(limit: ZoningLimit): string {
+  const unit = limit.unit === null ? "" : limit.unit === "%" ? "%" : ` ${limit.unit}`;
+  return `${limit.label} ${limit.value}${unit}`;
+}
+
+function parkingRatioIsSet(limits: readonly ZoningLimit[]): boolean {
+  return limits.some((l) => l.key === "parkingRatioPer1000Sf" && l.source !== "built_in");
+}
+
 export interface SiteStatisticsResult {
+  /** Inputs before preliminary defaults, and the scope of the geometry checks. */
+  readonly controlBasis: {
+    readonly parcelCount: number;
+    readonly hasParcelArea: boolean;
+    /** Every parking bay has a nonempty outline wholly inside this parcel. */
+    readonly parkingWithinParcel: boolean;
+    readonly floorsWithinParcel: boolean;
+    readonly coverageWithinParcel: boolean;
+    readonly imperviousExceedsParcel: boolean;
+    readonly openSpaceAreaConflict: boolean;
+    readonly zoningDistrict: string | null;
+    readonly maxFar: number | null;
+    readonly maxImperviousPct: number | null;
+    readonly minOpenSpacePct: number | null;
+    readonly parkingRatioPer1000Sf: number | null;
+    readonly setbacksChecked: boolean;
+    readonly easementsChecked: boolean;
+  };
   readonly parcelId: string | null;
   readonly parcelName: string;
   readonly parcelNumber: string;
@@ -521,6 +618,8 @@ export interface SiteStatisticsResult {
     readonly requiredTotal: number;
     readonly requiredAda: number;
     readonly requiredAdaVan: number;
+    /** General table for one future facility at the zoning target, separate from the spaces drawn. */
+    readonly adaAtParkingTarget?: { readonly ada: number; readonly van: number };
     readonly requiredLoading: number;
     readonly ratioPer1000Sf: number;
     readonly passParking: boolean;
@@ -542,6 +641,22 @@ export interface SiteStatisticsResult {
   readonly easements: readonly SiteEasementSummary[];
   readonly passEasements: boolean;
   readonly iteTrips: IteTripGenSummary;
+  /** Every zoning limit the checks used, and where each came from. */
+  readonly limits: readonly ZoningLimit[];
+  /** False when a built-in value stands in for a limit nobody set. A pass then says nothing about the site's zoning. */
+  readonly allLimitsSet: boolean;
+  /** Whether the model quantities used in each comparison belong to the selected parcel. */
+  readonly scope: {
+    readonly far: boolean;
+    readonly impervious: boolean;
+    readonly openSpace: boolean;
+    readonly parking: boolean;
+    readonly accessible: boolean;
+    readonly loading: boolean;
+  };
+  /** False with no parcel, or one with no area. FAR, impervious coverage and open space are then 0 because nothing was measured. */
+  readonly parcelMeasured: boolean;
+  /** Only supplied limits and quantities verified for the parcel can return an overall pass. */
   readonly overallPass: boolean;
 }
 
@@ -571,9 +686,7 @@ export function evaluateSiteStatistics(
 
   const parcelZones = zones.filter((z) => isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel));
   const parcel =
-    (options.parcelId ? parcelZones.find((z) => z.id === options.parcelId) : undefined) ??
-    parcelZones[0] ??
-    null;
+    (options.parcelId === undefined ? parcelZones[0] : parcelZones.find((z) => z.id === options.parcelId)) ?? null;
 
   const parcelOutline = parcel ? zoneOutlineOf(parcel) : null;
   const parcelAreaSqFt = parcelOutline ? outlineAreaMm2(parcelOutline) / SQMM_PER_SQFT : 0;
@@ -596,10 +709,13 @@ export function evaluateSiteStatistics(
     }
   }
 
-  const building = discoverBuildingGeometry(model);
+  const building = discoverBuildingGeometry(model, parcelOutline);
 
   // Parking bays
   const bays: SiteParkingBaySummary[] = [];
+  // The preliminary totals remain model-wide. A parcel comparison also
+  // needs evidence that every parking bay lies inside this boundary.
+  let parkingWithinParcel = parcelAreaSqFt > 0;
   let parkingBayAreaSqFt = 0;
   let providedTotal = 0;
   let providedAda = 0;
@@ -610,6 +726,7 @@ export function evaluateSiteStatistics(
     if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parkingBay)) continue;
     const out = zoneOutlineOf(z);
     const areaSqFt = out ? outlineAreaMm2(out) / SQMM_PER_SQFT : 0;
+    if (!out || !parcelOutline || !(areaSqFt > 0) || !containsOutline(parcelOutline, out)) parkingWithinParcel = false;
     parkingBayAreaSqFt += areaSqFt;
     const stallType = strVal(z.values, SITE_LAYOUT_PARAM.stallType) ?? "standard";
     const total = Math.max(0, Math.round(numVal(z.values, SITE_LAYOUT_PARAM.stallCount) ?? 0));
@@ -633,21 +750,26 @@ export function evaluateSiteStatistics(
   }
 
   // Pavement areas & sidewalks
+  let coverageWithinParcel = building.footprintWithinParcel && building.floorsWithinParcel && parkingWithinParcel;
   let drivePavementSqFt = 0;
   let dumpsterPadSqFt = 0;
-  let sidewalkSqFt = 0;
+  // A door landing or a stoop is paving, not building.
+  let sidewalkSqFt = building.padSqFt;
 
   for (const z of zones) {
     const out = zoneOutlineOf(z);
+    const pavement = isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.pavementArea);
+    if (!pavement && !isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.sidewalk)) continue;
+    const sf = out ? outlineAreaMm2(out) / SQMM_PER_SQFT : 0;
+    if (!out || !parcelOutline || !(sf > 0) || !containsOutline(parcelOutline, out)) coverageWithinParcel = false;
     if (!out) continue;
-    const sf = outlineAreaMm2(out) / SQMM_PER_SQFT;
-    if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.pavementArea)) {
+    if (pavement) {
       const role = strVal(z.values, SITE_LAYOUT_PARAM.pavementRole) ?? "drive_aisle";
       const loading = Math.max(0, Math.round(numVal(z.values, SITE_LAYOUT_PARAM.loadingSpaceCount) ?? 0));
       providedLoading += loading;
       if (role === "dumpster_pad") dumpsterPadSqFt += sf;
       else drivePavementSqFt += sf;
-    } else if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.sidewalk)) {
+    } else {
       sidewalkSqFt += sf;
     }
   }
@@ -655,6 +777,8 @@ export function evaluateSiteStatistics(
   // Count placed dumpster enclosure parts (12' x 12' = 144 SF pad each if no explicit dumpster_pad zone)
   const dumpsterParts = parts.filter((p) => p.classId === SITE_LAYOUT_CLASS.dumpsterEnclosure);
   if (dumpsterPadSqFt === 0 && dumpsterParts.length > 0) {
+    // A count-based allowance has no traced pad to locate on a particular parcel.
+    coverageWithinParcel = false;
     dumpsterPadSqFt = dumpsterParts.length * 144;
   }
 
@@ -664,10 +788,13 @@ export function evaluateSiteStatistics(
 
   // Open space vs. non-open space
   let dedicatedOpenSpaceSqFt = 0;
+  let openSpaceOutsideParcel = false;
   for (const z of zones) {
     if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.openSpace) && !isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.landscapeBed)) continue;
     const out = zoneOutlineOf(z);
-    if (out) dedicatedOpenSpaceSqFt += outlineAreaMm2(out) / SQMM_PER_SQFT;
+    const areaSqFt = out ? outlineAreaMm2(out) / SQMM_PER_SQFT : 0;
+    dedicatedOpenSpaceSqFt += areaSqFt;
+    if (!out || !parcelOutline || !(areaSqFt > 0) || !containsOutline(parcelOutline, out)) openSpaceOutsideParcel = true;
   }
   const derivedPerviousSqFt = Math.max(0, parcelAreaSqFt - totalImperviousSqFt);
   const qualifyingOpenSpaceSqFt = dedicatedOpenSpaceSqFt > 0 ? Math.min(parcelAreaSqFt, dedicatedOpenSpaceSqFt) : derivedPerviousSqFt;
@@ -683,19 +810,28 @@ export function evaluateSiteStatistics(
   }
 
   // Zoning limits
-  const maxFar = options.maxFar ?? numVal(parcel?.values, SITE_LAYOUT_PARAM.maxFar) ?? 0.5;
-  const maxImperviousPct = options.maxImperviousPct ?? numVal(parcel?.values, SITE_LAYOUT_PARAM.maxImperviousPct) ?? 75;
-  const minOpenSpacePct = options.minOpenSpacePct ?? numVal(parcel?.values, SITE_LAYOUT_PARAM.minOpenSpacePct) ?? 20;
-  const ratioPer1000Sf = options.parkingRatioPer1000Sf ?? numVal(parcel?.values, SITE_LAYOUT_PARAM.parkingRatioPer1000Sf) ?? 3.0;
-  const requiredLoading = options.requiredLoadingSpaces ?? Math.round(numVal(parcel?.values, SITE_LAYOUT_PARAM.requiredLoadingSpaces) ?? 0);
+  const limits = zoningLimits(options, parcel?.values);
+  const inForce = Object.fromEntries(limits.map((l) => [l.key, l.value])) as Record<ZoningLimitKey, number>;
+  const { maxFar, maxImperviousPct, minOpenSpacePct, parkingRatioPer1000Sf: ratioPer1000Sf, requiredLoadingSpaces: requiredLoading } = inForce;
+  // Only stated controls are published to the Development summary.
+  const declared = (key: ZoningLimitKey) => limits.find((l) => l.key === key && l.source !== "built_in")?.value ?? null;
+  const stated = {
+    zoningDistrict: strVal(parcel?.values, SITE_LAYOUT_PARAM.zoningDistrict),
+    maxFar: declared("maxFar"),
+    maxImperviousPct: declared("maxImperviousPct"),
+    minOpenSpacePct: declared("minOpenSpacePct"),
+    parkingRatioPer1000Sf: declared("parkingRatioPer1000Sf"),
+  };
 
   const providedFar = parcelAreaSqFt > 0 ? building.totalGfaSqFt / parcelAreaSqFt : 0;
-  const passFar = maxFar === null || providedFar <= maxFar + 1e-6;
-  const passImpervious = maxImperviousPct === null || imperviousPct <= maxImperviousPct + 1e-6;
-  const passOpenSpace = minOpenSpacePct === null || openSpacePct >= minOpenSpacePct - 1e-6;
+  const passFar = providedFar <= maxFar + 1e-6;
+  const passImpervious = imperviousPct <= maxImperviousPct + 1e-6;
+  const passOpenSpace = openSpacePct >= minOpenSpacePct - 1e-6;
 
   const requiredTotal = building.totalGfaSqFt > 0 ? Math.ceil((building.totalGfaSqFt / 1000) * ratioPer1000Sf) : 0;
-  const adaReq = requiredAdaStalls(Math.max(providedTotal, requiredTotal));
+  // Table 208.2 uses the spaces provided in a facility. Treat these bays as
+  // one facility. Expanding to the zoning target is a separate planning case.
+  const adaReq = requiredAdaStalls(providedTotal);
   const passParking = providedTotal >= requiredTotal;
   const passAda = providedAda >= adaReq.ada && providedAdaVan >= adaReq.van;
   const passLoading = providedLoading >= requiredLoading;
@@ -703,9 +839,11 @@ export function evaluateSiteStatistics(
   // Setback encroachment check: every vertex of a ground building footprint must lie inside the drawn buildable setback envelope
   const setbackZones = zones.filter((z) => isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.setback));
   const encroachments: { readonly setbackId: string; readonly buildingId: string; readonly buildingName: string }[] = [];
+  let checkedEnvelopes = 0;
   for (const sb of setbackZones) {
     const sbOut = zoneOutlineOf(sb);
     if (!sbOut) continue;
+    if (outlineAreaMm2(sbOut) > 0) checkedEnvelopes++;
     for (const fp of building.groundFootprints) {
       const outside = fp.outline.some((v) => !pointInPolygon(v, sbOut));
       if (outside) {
@@ -772,14 +910,47 @@ export function evaluateSiteStatistics(
   };
 
   const passSetbacks = encroachments.length === 0;
-  const overallPass = passFar && passImpervious && passOpenSpace && passParking && passAda && passLoading && passSetbacks && passEasements;
+  const parcelMeasured = parcelAreaSqFt > 0;
+  const allLimitsSet = limits.every((l) => l.source !== "built_in");
+  const imperviousExceedsParcel = totalImperviousSqFt > parcelAreaSqFt + 1e-6;
+  const openSpaceAreaConflict = openSpaceOutsideParcel || (dedicatedOpenSpaceSqFt > 0
+    ? dedicatedOpenSpaceSqFt > parcelAreaSqFt + 1e-6
+    : !coverageWithinParcel || imperviousExceedsParcel);
+  // Quantities are model-wide. Selecting a boundary alone cannot assign off-site work to that parcel.
+  const scope = {
+    far: parcelMeasured && building.floorsWithinParcel,
+    impervious: parcelMeasured && coverageWithinParcel && !imperviousExceedsParcel,
+    openSpace: parcelMeasured && !openSpaceAreaConflict,
+    parking: parkingWithinParcel && building.floorsWithinParcel,
+    accessible: parkingWithinParcel,
+    loading: parcelMeasured && coverageWithinParcel,
+  };
+  const overallPass = allLimitsSet && Object.values(scope).every(Boolean)
+    && passFar && passImpervious && passOpenSpace && passParking && passAda && passLoading && passSetbacks && passEasements;
 
+  // The room fallback retains only one outline, so it cannot prove a site-wide check.
+  const hasFootprints = building.groundFootprints.length > 0 &&
+    building.groundFootprints.every((fp) => model.elements[fp.elementId]?.kind === "slab");
   return {
+    controlBasis: {
+      ...stated,
+      parcelCount: parcelZones.length,
+      hasParcelArea: parcelAreaSqFt > 0,
+      floorsWithinParcel: building.floorsWithinParcel,
+      coverageWithinParcel,
+      parkingWithinParcel,
+      // Check the sums before rounding or clamping. Where open space is inferred
+      // by subtraction, an oversized impervious area invalidates that read too.
+      imperviousExceedsParcel,
+      openSpaceAreaConflict,
+      setbacksChecked: building.footprintWithinParcel && hasFootprints && checkedEnvelopes > 0 && checkedEnvelopes === setbackZones.length,
+      easementsChecked: building.footprintWithinParcel && hasFootprints && easements.length > 0 && easements.every((e) => e.areaSqFt > 0 && e.easementType !== "temporary_construction"),
+    },
     parcelId: parcel?.id ?? null,
     parcelName: parcel?.name ?? "Site Parcel",
-    parcelNumber: strVal(parcel?.values, SITE_LAYOUT_PARAM.parcelNumber) ?? "LOT-1",
-    zoningDistrict: strVal(parcel?.values, SITE_LAYOUT_PARAM.zoningDistrict) ?? "C-2",
-    deedRef: strVal(parcel?.values, SITE_LAYOUT_PARAM.deedRef) ?? "Synthetic Plat",
+    parcelNumber: strVal(parcel?.values, SITE_LAYOUT_PARAM.parcelNumber) ?? "",
+    zoningDistrict: stated.zoningDistrict ?? "",
+    deedRef: strVal(parcel?.values, SITE_LAYOUT_PARAM.deedRef) ?? "",
     parcelAreaSqFt: round(parcelAreaSqFt, 1),
     parcelAreaAcres: round(parcelAreaAcres, 4),
     parcelPerimeterFt: round(parcelPerimeterFt, 2),
@@ -822,6 +993,7 @@ export function evaluateSiteStatistics(
       requiredTotal,
       requiredAda: adaReq.ada,
       requiredAdaVan: adaReq.van,
+      ...(requiredTotal > providedTotal ? { adaAtParkingTarget: requiredAdaStalls(requiredTotal) } : {}),
       requiredLoading,
       ratioPer1000Sf,
       passParking,
@@ -843,6 +1015,10 @@ export function evaluateSiteStatistics(
     easements,
     passEasements,
     iteTrips,
+    limits,
+    scope,
+    allLimitsSet,
+    parcelMeasured,
     overallPass,
   };
 }
@@ -864,11 +1040,11 @@ export const siteStatisticsInput = z
 
 export const SITE_STATISTICS_CALC = defineCalc({
   id: "civil.site_statistics",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "civil",
   title: "Live site statistics, zoning compliance, open space, parking/ADA & ITE trip generation",
   summary:
-    "Computes parcel area & metes-and-bounds, building footprint/GFA, FAR, impervious coverage breakdown, open-space vs. non-open-space %, parking & 2010 ADA §208.2 compliance, LOD acreage, setback/easement checks, and ITE 11th Ed. weekday/peak trip generation live from model geometry. Preliminary: check it against the local ordinance.",
+    "Computes parcel area & metes-and-bounds, building footprint/GFA, FAR, impervious coverage breakdown, open-space vs. non-open-space %, parking & 2010 ADA §208.2 compliance, LOD acreage, setback/easement checks, and ITE 11th Ed. weekday/peak trip generation live from model geometry. A slab counts as floor area when a room, a space or a storey of wall stands on it, or walls surround it. A roof deck, or a pad at a door, does not. Preliminary: check it against the local ordinance.",
   codeFamily: null,
   needsModel: true,
   input: siteStatisticsInput,
@@ -887,27 +1063,50 @@ export const SITE_STATISTICS_CALC = defineCalc({
     });
 
     const issues: CalcIssue[] = [];
-    if (!r.parcelId) {
-      issues.push({ severity: "warning", message: "No civil.parcel zone found in model; percentages and FAR default to 0.", cite: [CITE_ZONING] });
+    if (!r.parcelMeasured) {
+      const why = r.parcelId ? `Parcel "${r.parcelName}" has no area`
+        : input.parcelId !== undefined ? "The requested parcel was not found" : "No civil.parcel zone found in model";
+      issues.push({ severity: "warning", message: `${why}, so FAR, impervious coverage and open space can't be measured. They read 0 and aren't checked, and the site can't pass.`, cite: [CITE_ZONING] });
     }
-    if (!r.passFar) {
-      issues.push({ severity: "error", message: `Provided FAR ${r.providedFar.toFixed(3)} exceeds maximum ${r.maxFar}.`, cite: [CITE_ZONING] });
+    const { scope } = r;
+    if (r.parcelMeasured && !Object.values(scope).every(Boolean)) {
+      issues.push({ severity: "warning", message: "The model totals cannot be verified for this parcel. Check the boundary, building floors, parking and site areas before comparing zoning limits.", cite: [CITE_ZONING] });
     }
-    if (!r.imperviousBreakdown.passImpervious) {
-      issues.push({ severity: "error", message: `Impervious coverage ${r.imperviousBreakdown.imperviousPct}% exceeds maximum ${r.imperviousBreakdown.maxImperviousPct}%.`, cite: [CITE_ZONING] });
+    const unset = r.limits.filter((l) => l.source === "built_in");
+    if (unset.length > 0) {
+      issues.push({
+        severity: "warning",
+        message: `Zoning limits not set: ${unset.map(zoningLimitText).join(", ")} ${unset.length === 1 ? "is a built-in value" : "are built-in values"}, not this site's zoning, so results against ${unset.length === 1 ? "it" : "them"} don't show compliance. Set the local ordinance's figures with civil.setZoningRequirements, or pass them to civil.siteStatistics.`,
+        cite: [CITE_ZONING],
+      });
     }
-    if (!r.openSpace.passOpenSpace) {
-      issues.push({ severity: "error", message: `Open space ${r.openSpace.openSpacePct}% is below minimum ${r.openSpace.minOpenSpacePct}%.`, cite: [CITE_ZONING] });
+    // A failure against a built-in value isn't a failure against the site's zoning: say which it is.
+    const standIn = (key: ZoningLimitKey) => (unset.some((l) => l.key === key) ? " That limit is a built-in value, not one set for this site." : "");
+    if (scope.far && !r.passFar) {
+      issues.push({ severity: "error", message: `Provided FAR ${r.providedFar.toFixed(3)} exceeds maximum ${r.maxFar}.${standIn("maxFar")}`, cite: [CITE_ZONING] });
     }
-    if (!r.parking.passParking) {
-      issues.push({ severity: "error", message: `Provided parking (${r.parking.providedTotal}) is less than required (${r.parking.requiredTotal}).`, cite: [CITE_ZONING] });
+    if (scope.impervious && !r.imperviousBreakdown.passImpervious) {
+      issues.push({ severity: "error", message: `Impervious coverage ${r.imperviousBreakdown.imperviousPct}% exceeds maximum ${r.imperviousBreakdown.maxImperviousPct}%.${standIn("maxImperviousPct")}`, cite: [CITE_ZONING] });
     }
-    if (!r.parking.passAda) {
+    if (scope.openSpace && !r.openSpace.passOpenSpace) {
+      issues.push({ severity: "error", message: `Open space ${r.openSpace.openSpacePct}% is below minimum ${r.openSpace.minOpenSpacePct}%.${standIn("minOpenSpacePct")}`, cite: [CITE_ZONING] });
+    }
+    if (scope.parking && !r.parking.passParking) {
+      issues.push({ severity: "error", message: `Provided parking (${r.parking.providedTotal}) is less than required (${r.parking.requiredTotal}).${standIn("parkingRatioPer1000Sf")}`, cite: [CITE_ZONING] });
+    }
+    if (scope.loading && !r.parking.passLoading) {
+      issues.push({ severity: "error", message: `Provided loading spaces (${r.parking.providedLoading}) are fewer than required (${r.parking.requiredLoading}).`, cite: [CITE_ZONING] });
+    }
+    if (scope.accessible && !r.parking.passAda) {
       issues.push({
         severity: "error",
         message: `Provided ADA parking (${r.parking.providedAda} ADA, ${r.parking.providedAdaVan} van) fails 2010 ADA §208.2 requirement (${r.parking.requiredAda} ADA, ${r.parking.requiredAdaVan} van).`,
         cite: [CITE_ADA_208],
       });
+    }
+    if (scope.parking && parkingRatioIsSet(r.limits) && r.parking.adaAtParkingTarget) {
+      const target = r.parking.adaAtParkingTarget;
+      issues.push({ severity: "info", message: `At the zoning target of ${r.parking.requiredTotal} stalls in one facility, plan for ${target.ada} accessible stalls including ${target.van} van-accessible. The current ADA check uses the stalls drawn.`, cite: [CITE_ADA_208] });
     }
     if (!r.setbacks.passSetbacks) {
       issues.push({
@@ -922,8 +1121,13 @@ export const SITE_STATISTICS_CALC = defineCalc({
 
     const steps: CalcStep[] = [
       {
+        label: "Zoning limits and where they come from",
+        detail: r.limits.map((l) => `${zoningLimitText(l)} (${l.source === "option" ? "given to this calculation" : l.source === "parcel" ? "set on the parcel" : "NOT SET, built-in value"})`).join("; ") + ".",
+        cite: [CITE_ZONING],
+      },
+      {
         label: "Parcel & zoning envelope",
-        detail: `${r.parcelName} (${r.parcelNumber}, Zone ${r.zoningDistrict}): ${r.parcelAreaSqFt.toLocaleString()} ft² (${r.parcelAreaAcres.toFixed(3)} ac), ${r.metesAndBounds.length} metes-and-bounds courses.`,
+        detail: `${r.parcelName} (${r.parcelNumber || "parcel number not set"}, ${r.zoningDistrict ? `Zone ${r.zoningDistrict}` : "zone not set"}): ${r.parcelAreaSqFt.toLocaleString()} ft² (${r.parcelAreaAcres.toFixed(3)} ac), ${r.metesAndBounds.length} metes-and-bounds courses.`,
         cite: [CITE_ZONING],
       },
       {
@@ -938,7 +1142,7 @@ export const SITE_STATISTICS_CALC = defineCalc({
       },
       {
         label: "Parking & 2010 ADA §208.2 compliance",
-        detail: `Provided ${r.parking.providedTotal} stalls (${r.parking.providedAda} ADA incl. ${r.parking.providedAdaVan} van) vs. required ${r.parking.requiredTotal} (${r.parking.requiredAda} ADA incl. ${r.parking.requiredAdaVan} van).`,
+        detail: `Provided ${r.parking.providedTotal} stalls (${r.parking.providedAda} ADA incl. ${r.parking.providedAdaVan} van) vs. ${parkingRatioIsSet(r.limits) ? "zoning target" : "built-in estimate"} ${r.parking.requiredTotal}. For the spaces drawn as one facility, the minimum is ${r.parking.requiredAda} accessible including ${r.parking.requiredAdaVan} van.`,
         cite: [CITE_ADA_208],
       },
       {
@@ -987,7 +1191,7 @@ function cachedSiteStats(model: ModelState): SiteStatisticsResult {
   return computed;
 }
 
-const SITE_LINT_READS = ["zone", "slab", "room", "space", "level", "part"] as const;
+const SITE_LINT_READS = ["zone", "slab", "wall", "architecture.roof", "room", "space", "level", "part"] as const;
 
 export const SITE_ZONING_LINT_RULES: readonly RuleDef[] = [
   {
@@ -1044,7 +1248,7 @@ export const SITE_ZONING_LINT_RULES: readonly RuleDef[] = [
   },
   {
     id: "civil.parking_ada_compliance",
-    version: 1,
+    version: 3,
     pack: CIVIL_PACK_ID,
     severity: "warning",
     title: "Site parking or 2010 ADA accessible stall count below zoning/ADA minimum",
@@ -1055,11 +1259,11 @@ export const SITE_ZONING_LINT_RULES: readonly RuleDef[] = [
       if (el.kind !== "zone" || !isZoneOfCivilClass(el, SITE_LAYOUT_CLASS.parcel)) return;
       const stats = cachedSiteStats(ctx.model);
       if (stats.parcelId !== el.id) return;
-      if (stats.parking.passParking && stats.parking.passAda && stats.parking.passLoading) return;
       const reasons: string[] = [];
-      if (!stats.parking.passParking) reasons.push(`total ${stats.parking.providedTotal}/${stats.parking.requiredTotal}`);
-      if (!stats.parking.passAda) reasons.push(`ADA ${stats.parking.providedAda}/${stats.parking.requiredAda} (van ${stats.parking.providedAdaVan}/${stats.parking.requiredAdaVan})`);
-      if (!stats.parking.passLoading) reasons.push(`loading ${stats.parking.providedLoading}/${stats.parking.requiredLoading}`);
+      if (stats.scope.parking && !stats.parking.passParking && parkingRatioIsSet(stats.limits)) reasons.push(`total ${stats.parking.providedTotal}/${stats.parking.requiredTotal}`);
+      if (stats.scope.accessible && !stats.parking.passAda) reasons.push(`ADA ${stats.parking.providedAda}/${stats.parking.requiredAda} (van ${stats.parking.providedAdaVan}/${stats.parking.requiredAdaVan})`);
+      if (stats.scope.loading && !stats.parking.passLoading) reasons.push(`loading ${stats.parking.providedLoading}/${stats.parking.requiredLoading}`);
+      if (reasons.length === 0) return;
       const out = zoneOutlineOf(el);
       const c = out ? polygonCentroid(out) : { x: 0, y: 0 };
       ctx.emit({

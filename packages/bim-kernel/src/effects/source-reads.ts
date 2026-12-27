@@ -71,6 +71,11 @@ export class SourceReads {
     return undefined;
   }
 
+  /** How many answers there are to ask again. */
+  get waiting(): number {
+    return this.records.size + this.grouped.size;
+  }
+
   groups(): Iterable<string> {
     return this.members.keys();
   }

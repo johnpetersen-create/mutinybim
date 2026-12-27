@@ -1,5 +1,6 @@
-import { partTypeDefinitionSchema, partWithoutPictures, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { checkPicture, isLibraryPicture, partPictures, partTypeDefinitionSchema, partWithoutPictures, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost, EditorPartPublishRequest } from '@permitzip/bim-editor-host'
+import type { ReadPaintedPicture } from '@permitzip/bim-editor/host/project-picture'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import { confirmedPartPublish, isPartPublishRefusal, type LibraryPartTypeEntry } from '../../contracts/bim/firm-part-versions'
 
@@ -43,6 +44,17 @@ export class LibraryReadError extends Error {
   }
 }
 
+/** Sent, with no answer that says what became of it. `sent` is the part as it went: sending that again under the same request ID recovers the receipt, and reads no picture again. */
+export class PublishUnconfirmed extends Error {
+  constructor(
+    readonly sent: PartTypeDefinition,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : 'No matching publish receipt was received.', { cause })
+    this.name = 'PublishUnconfirmed'
+  }
+}
+
 type LibraryPort = EditorDataHost['firmLibrary']
 const PART_TYPES = "The firm library's part types"
 
@@ -61,9 +73,52 @@ export async function fetchLibraryPartTypesFrom(port: LibraryPort): Promise<{ re
   return { canPublish: body.canPublish === true, partTypes }
 }
 
-export async function publishPartTypeFrom(port: LibraryPort, whole: PartTypeDefinition, baseRevision?: number, requestId?: string): Promise<PublishAnswer> {
+/**
+ * The part type as the library may keep it. Every picture on it is read as
+ * this person may read it, checked, and copied to a library that keeps
+ * pictures. Throws in words when one can't be: a part never loses a picture
+ * without anybody being told.
+ */
+async function partForLibrary(port: NonNullable<LibraryPort>, whole: PartTypeDefinition, read: ReadPaintedPicture | undefined): Promise<PartTypeDefinition> {
+  const kept = new Map<string, string>()
+  if (port.keepPicture && read) {
+    for (const picture of partPictures(whole)) {
+      if (kept.has(picture.contentHash)) continue
+      if (isLibraryPicture(picture.fileId)) {
+        kept.set(picture.contentHash, picture.contentHash)
+        continue
+      }
+      const bytes = await read(picture.fileId)
+      const file = await checkPicture(picture, bytes)
+      if ('problem' in file) throw new Error(file.problem)
+      const res = await port.keepPicture({ bytes })
+      if (!res.ok) throw new Error(await libraryErrorText(res))
+      const body = await bodyOf(res, 'keep a picture')
+      if (!isRecord(body) || typeof body.contentHash !== 'string') throw new Error("The library didn't say that it kept the picture.")
+      kept.set(picture.contentHash, body.contentHash)
+    }
+  }
+  return partWithoutPictures(whole, ({ contentHash }) => kept.get(contentHash) ?? null).definition
+}
+
+/** `read`: how this person reads the pictures on it, to copy them for a library that keeps pictures. */
+export async function publishPartTypeFrom(port: LibraryPort, whole: PartTypeDefinition, baseRevision?: number, requestId?: string, read?: ReadPaintedPicture): Promise<PublishAnswer> {
   if (!port) return { ok: false, message: unavailableWords('Publishing to the firm library') }
-  const { definition } = partWithoutPictures(whole)
+  let definition: PartTypeDefinition
+  try {
+    definition = await partForLibrary(port, whole, read)
+  } catch (err) {
+    console.error('[part-type-library] copying a picture failed', err)
+    return { ok: false, message: `Nothing was published, because a picture on this part couldn't be copied to the library. ${err instanceof Error ? err.message : ''}`.trim() }
+  }
+  try {
+    return await sendPart(port, definition, baseRevision, requestId)
+  } catch (err) {
+    throw new PublishUnconfirmed(definition, err)
+  }
+}
+
+async function sendPart(port: NonNullable<LibraryPort>, definition: PartTypeDefinition, baseRevision: number | undefined, requestId: string | undefined): Promise<PublishAnswer> {
   let request: EditorPartPublishRequest | undefined
   let res: EditorDataAnswer
   if (port.publishPartTypeAtRevision) {

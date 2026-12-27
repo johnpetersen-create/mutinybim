@@ -78,7 +78,7 @@ test('a walk shows what you can use, the course and the keys, and Esc ends it', 
 test('the game saved on the view is played from the shell, so a guest plays it too', () => {
   const { viewer, as3d } = viewerWith()
   const begin = jest.fn()
-  const startWalkGame = jest.fn(() => ({ missing: [], begin, end: nothing, dispose: nothing }))
+  const startWalkGame = jest.fn(() => ({ missing: [], begin, gentle: nothing, end: nothing, dispose: nothing }))
   Object.assign(viewer, { startWalkGame })
   const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
   render(<Page viewer={as3d} alone view={{ ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as WalkView} />)
@@ -91,7 +91,7 @@ test('the game saved on the view is played from the shell, so a guest plays it t
 
 test('the game and the meeting share one column, the game first, so neither lies over the other', async () => {
   const { viewer, as3d, set } = viewerWith()
-  Object.assign(viewer, { startWalkGame: () => ({ missing: [], begin: nothing, end: nothing, dispose: nothing }) })
+  Object.assign(viewer, { startWalkGame: () => ({ missing: [], begin: nothing, gentle: nothing, end: nothing, dispose: nothing }) })
   const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
   const view = { ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as WalkView
   let now: object | null = {

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { measure } from "@permitzip/bim-units";
-import { planAreaCoverage } from "../src";
+import { planAreaCoverage, planUnionAreaMm2 } from "../src";
 
 const area = (m2: number) => measure("area", m2, "m2");
 const rectangle = (x: number, y: number, w: number, h: number) => ({
@@ -203,4 +203,16 @@ it("preserves a fine cut when the taper starts 1000 mm above the origin", () => 
   const wider = strip(1346.09449);
   if (typeof wider === "string") throw new Error(wider);
   expect(wider.uncoveredArea.value).toBeGreaterThan(gap.value);
+});
+
+it("adds only new coverage, including across a hole or several previous footprints", () => {
+  const ring = { ...square, holes: [rectangle(1000, 1000, 2000, 2000).outline] };
+  const strip = rectangle(2000, 0, 3000, 4000);
+  expect(planUnionAreaMm2([ring, strip, strip])).toBe(18_000_000);
+  expect(planUnionAreaMm2([strip, ring, square])).toBe(20_000_000);
+});
+
+it("avoids the sweep corner limit for 500 adjacent footprints at a remote origin", () => {
+  const row = Array.from({ length: 500 }, (_, i) => rectangle(1e9 + i * 4000, 1e9, 4000, 4000));
+  expect(planUnionAreaMm2(row)).toBe(8_000_000_000);
 });

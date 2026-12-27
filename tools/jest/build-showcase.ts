@@ -20,7 +20,7 @@ if (isFrozenElements(built.elements)) throw new Error("The Showcase build now re
 
 // The build also loads the mesh files its parts are drawn from into this process, so they go with the model.
 const meshFiles = meshFileDigestsOf(built.elements).map((digest) => {
-  const mesh = meshFileBodies.exactMesh(digest);
+  const mesh = meshFileBodies.exactMesh(null, digest);
   if (!mesh) throw new Error(`The Showcase names a mesh file its build didn't load: ${digest}`);
   return [digest, Buffer.from(encodeMeshFile(mesh.positions, mesh.indices)).toString("base64")];
 });

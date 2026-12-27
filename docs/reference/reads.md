@@ -45,6 +45,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.control_points` | Control points |
 | `mechanical.control_points_list` | Points list schedule |
 | `mechanical.control_starter_points` | Starter control points |
+| `mechanical.duct_blanks` | Rectangular duct laid flat, with its cut list |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
 | `mechanical.energy_code` | Energy code |
 | `mechanical.outdoor_air_delivery` | Hourly room and return outdoor air delivery |
@@ -56,5 +57,5 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
 | `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `run_performance` | Duct velocity and friction |
-| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results. |
+| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). A beam end bears only where a column's resolved top reaches it; a shared level alone is not enough. Each beam's deflectionInputStatus says whether its deflections come from complete inputs (Modeled, Live incomplete, Live unavailable, Total unavailable, Unavailable). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results. |
 | `structural.load_criteria` | Structural: project-level gravity load criteria by model level, including explicit floor/roof classification, source, unset values, and whether the criteria are applied |

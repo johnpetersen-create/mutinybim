@@ -558,6 +558,28 @@ function gridCapacityAt(stage: CoolingModeTable, at: CoolingConditions): Cooling
   return { ok: true, grossTotalBtuh: total + fanBtuh, grossSensibleBtuh: sensible + fanBtuh, grossLatentBtuh: total - sensible, compressorKw: power, ...(reads.length > 0 ? { reads } : {}) };
 }
 
+/** A table at the airflow its stage runs at, gross, over its own entering wet bulb, entering dry bulb and outdoor temperatures (outdoor fastest). */
+export interface StageCapacityGrid {
+  readonly ewbF: readonly number[];
+  readonly edbF: readonly number[];
+  readonly odbF: readonly number[];
+  readonly totalBtuh: readonly number[];
+  /** Can be more than total, as the table holds it. Hold it at total after interpolating, as `coolingCapacityAt` does. */
+  readonly sensibleBtuh: readonly number[];
+}
+
+/** The whole table at the stage's own airflow, or why it doesn't cover that airflow. For a program that interpolates it itself. */
+export function stageCapacityGrid(stage: CoolingModeTable): StageCapacityGrid | string {
+  const { ewbF, edbF, odbF } = gridOf(stage.total);
+  const [airflowCfm, first, second, third] = [stage.airflowCfm, ewbF[0], edbF[0], odbF[0]];
+  const covered = gridCapacityAt(stage, { airflowCfm, ewbF: known(first, "a wet bulb"), edbF: known(second, "a dry bulb"), odbF: known(third, "an outdoor temperature") });
+  if (!covered.ok) return covered.reason;
+  const fanBtuh = stage.fan ? known(evaluatePerformanceCurve(stage.fan, airflowCfm), "the deducted fan power") / BTUH_TO_W : 0;
+  const read = (curve: LookupPerformanceCurveND): readonly number[] =>
+    ewbF.flatMap((w) => edbF.flatMap((d) => odbF.map((o) => known(evaluatePerformanceCurve(curve, [airflowCfm, w, d, o]), "a capacity") + fanBtuh)));
+  return { ewbF, edbF, odbF, totalBtuh: read(stage.total), sensibleBtuh: read(stage.sensible) };
+}
+
 /**
  * How far the EnergyPlus coil is from the published table, over every
  * published point and those from the maker's own correction: percent of the

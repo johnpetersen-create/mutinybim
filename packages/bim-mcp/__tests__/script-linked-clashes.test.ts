@@ -150,6 +150,15 @@ describe("MCP script-first linked-IFC clash detection", () => {
     expect(ids.has("obs-mep")).toBe(true);
   });
 
+  it("keeps every stair flight when walls alone pass the cap, so a check can say it wasn't checked", () => {
+    const [wall] = SYNTHETIC_HOST_LINKED[0]!.elements;
+    const walls = Array.from({ length: 21_000 }, (_, i) => ({ ...wall!, globalId: `wall-${i}` }));
+    const flights = Array.from({ length: 40 }, (_, i) => ({ ...wall!, globalId: `flight-${i}`, ifcClass: "IFCSTAIRFLIGHT", kind: "other" }));
+    const [bounded] = boundLinkedSources([{ modelId: "tower", label: "Tower", elements: [...walls, ...flights] }]);
+    expect(bounded?.elements).toHaveLength(20_000);
+    expect(bounded?.elements.filter((e) => e.ifcClass === "IFCSTAIRFLIGHT")).toHaveLength(40);
+  });
+
   it("reserves room for a second model's beam even when the first has 20,000 priority walls", () => {
     const [wall, beam] = SYNTHETIC_HOST_LINKED[0]!.elements;
     const shell = {
@@ -258,20 +267,24 @@ describe("MCP script-first linked-IFC clash detection", () => {
     try {
       await server.connect(serverTransport);
       await reader.connect(readerTransport);
-      const report = async (expression: string, clashes?: Body) => {
+      const report = async (expression: string, clashes?: Body, reads: Body = { levels: true }) => {
         const source = [
           'import { checks, defineScript } from "@permitzip/bim-script";',
-          'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {},',
+          `export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {},`,
           '  run(ctx) { ctx.report("test", ' + expression + '); }',
           '});',
         ].join("\n");
         return bodyOf(await reader.callTool({ name: "bim_run_script", arguments: {
-          model_id: "linked-clash-demo", script: { source, reads: { levels: true } }, ...(clashes ? { clashes } : {}),
+          model_id: "linked-clash-demo", script: { source, reads }, ...(clashes ? { clashes } : {}),
         } }));
       };
       const result = await report("checks.doorClearance(ctx).length");
       expect(result.status).toBe("reported");
       expect(result.linked_note).toMatch(/linked geometry/i);
+      // Linked stairs can't be listed as unchecked here, so the note says it.
+      const code = await report("checks.buildingCode(ctx).summary", undefined, { all: true });
+      expect(code.status).toBe("reported");
+      expect(code.linked_note).toMatch(/linked objects were not checked/i);
       const hostReport = await report("1", { scope: "all" });
       expect(hostReport.clashes).toMatchObject({ include_linked: false, linked_models: 0 });
       expect(hostReport.linked_note).toMatch(/linked geometry/i);

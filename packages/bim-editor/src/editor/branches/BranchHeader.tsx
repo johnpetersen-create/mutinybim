@@ -32,6 +32,14 @@ export interface BranchHeaderProps {
   /** The person may edit the model (starting and closing branches needs it). */
   readonly canEdit: boolean
   readonly approvals?: BranchApprovalControl
+  /** Whether this person manages the model (null: the host doesn't say, or not yet). */
+  readonly manager?: boolean | null
+  /**
+   * On a branch the owner asked for the branch approvals, so Main opens first and the choice once it is confirmed. The page
+   * keeps this: this header goes away while the page connects to Main.
+   */
+  readonly approvalsOnMain?: boolean
+  readonly onApprovalsOnMain?: (asked: boolean) => void
   /** The open session's revision (unmerged work = a branch past its base). */
   readonly revision: number | null
   readonly versionError?: string
@@ -84,7 +92,7 @@ const NO_BRANCHES: readonly BranchRef[] = []
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, approvals, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, projectId, onReviewProposal, proposalsRefreshKey, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, approvals, manager = null, approvalsOnMain = false, onApprovalsOnMain, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, projectId, onReviewProposal, proposalsRefreshKey, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
   const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected, projectId)
   const canRefresh = state.status !== 'unavailable' && connected
@@ -128,6 +136,12 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
   const [approvalChannel, setApprovalChannel] = useState<BranchChannel | null>(null)
   const canChoose = channel && !current && connected && canEdit && approvals
   if (approvalChannel && (!canChoose || approvalChannel !== channel)) setApprovalChannel(null)
+  const openAsked = approvalsOnMain && !!canChoose
+  useEffect(() => {
+    if (!openAsked) return
+    setApprovalChannel(channel)
+    onApprovalsOnMain?.(false)
+  }, [openAsked, channel, onApprovalsOnMain])
   const currentProposal = current && isOpenBranch(current) ? proposals.get(current.branchId) : undefined
   // The session hears its own branch close or merge (branch_state): the list says so too.
   const [seenState, setSeenState] = useState(current?.state)
@@ -157,11 +171,12 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
 
   const open = useCallback(
     (branch: BranchRef | null) => {
+      onApprovalsOnMain?.(false)
       const here = addressHere(pathname, search)
       onPersonChose?.(branch?.branchId ?? null)
       router.replace(withBranch(here, branch?.branchId ?? null))
     },
-    [onPersonChose, pathname, router, search],
+    [onApprovalsOnMain, onPersonChose, pathname, router, search],
   )
 
   const handleUpdateFromMain = useCallback(async () => {
@@ -231,7 +246,9 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
             }}
             onOpen={open}
             onRetry={refresh}
-            {...(canChoose ? { onApprovals: () => setApprovalChannel(channel) } : {})}
+            manager={manager}
+            {...(canChoose ? { onApprovals: () => setApprovalChannel(channel) }
+              : current && manager === true && connected && onApprovalsOnMain ? { onApprovals: () => { open(null); onApprovalsOnMain(true) } } : {})}
             cantStartReason={canEdit ? null : CANT_START_BRANCHES}
             onNewBranch={() => {
               setFromKey(undefined)

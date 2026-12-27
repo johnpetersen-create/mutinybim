@@ -217,13 +217,26 @@ export async function checkPicture(ref: PictureRef, bytes: Uint8Array): Promise<
   return (await matchesContentDigest(bytes, ref.contentHash)) ? file : { problem: "The file isn't the picture that was put here: its digest differs." };
 }
 
-/** The paint less its picture files, for a copy that leaves the project they are kept in. Undefined when nothing else was drawn. */
-export function paintWithoutPictures(paint: MaterialPaint): MaterialPaint | undefined {
+/** What a library names a picture it keeps a copy of: only by its digest, so the name says nothing about where it came from. */
+export const libraryPicture = (contentHash: string): PictureRef => ({ fileId: `library:${contentHash}`, contentHash });
+/** Whether a picture is a library's copy, read from the library and not from the project. */
+export const isLibraryPicture = (fileId: string): boolean => fileId.startsWith("library:");
+
+/** The digest a library keeps its copy of this picture under, or null when it keeps none. */
+export type PictureKept = (picture: PictureRef) => string | null;
+const NONE_KEPT: PictureKept = () => null;
+
+/** The paint less its picture files but those a library keeps, for a copy that leaves the project. Undefined when nothing is left on it. */
+export function paintWithoutPictures(paint: MaterialPaint, keptBy: PictureKept = NONE_KEPT): MaterialPaint | undefined {
   if (paintPictures(paint).length === 0) return paint;
+  const keep = <M extends PaintMark>(m: M): M[] => {
+    if (m.kind !== "picture") return [m];
+    const digest = keptBy(m.picture);
+    return digest === null ? [] : [{ ...m, picture: libraryPicture(digest) }];
+  };
   const kept = (marks: readonly PaintMark[]): PaintMark[] => marks.flatMap((m): PaintMark[] => {
-    if (m.kind === "picture") return [];
-    if (!("marks" in m)) return [m];
-    const inner = m.marks.filter((n) => n.kind !== "picture");
+    if (!("marks" in m)) return keep(m);
+    const inner = m.marks.flatMap((n) => keep(n));
     return inner.length > 0 ? [{ ...m, marks: inner }] : [];
   });
   const out: { -readonly [K in PaintLayer]?: Painting } = {};
@@ -237,11 +250,12 @@ export function paintWithoutPictures(paint: MaterialPaint): MaterialPaint | unde
 
 /**
  * A material's textures as a copy that leaves its project may have them: what
- * was drawn stays, picture files go. Gives back the same object when it names none.
+ * was drawn stays, and so do the pictures a library keeps; other picture files
+ * go. Gives back the same object when it names none.
  */
-export function texturesWithoutPictures<T extends { readonly paint?: MaterialPaint | undefined }>(textures: T): T {
+export function texturesWithoutPictures<T extends { readonly paint?: MaterialPaint | undefined }>(textures: T, keptBy?: PictureKept): T {
   if (!textures.paint) return textures;
-  const paint = paintWithoutPictures(textures.paint);
+  const paint = paintWithoutPictures(textures.paint, keptBy);
   if (paint === textures.paint) return textures;
   const out: Record<string, unknown> = { ...textures, paint };
   // How a paint is laid says nothing without one.

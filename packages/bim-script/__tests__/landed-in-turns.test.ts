@@ -74,6 +74,52 @@ describe("the check after a save", () => {
     expect(await verifyLandedInTurns(input, { endsAt: Infinity, clashStepMs: Infinity })).toEqual(once);
   });
 
+  it.each([
+    { shift: 10, secondId: "shared", changedWall: true, overlap: true },
+    { shift: 10, secondId: "shared", changedWall: true, overlap: true, reverse: true },
+    { shift: 10, secondId: "shared", changedWall: true },
+    { shift: 10, secondId: "different", changedWall: true },
+    { shift: 0.1, secondId: "shared", changedWall: false },
+  ])("compares linked walls by file and GlobalId after a $shift ft move (case $#)", async ({ shift, secondId, changedWall, overlap, reverse }) => {
+    const segment = Object.values(base.elements).find(el => el.kind === "run_segment");
+    if (!segment) throw new Error("Missing return duct");
+    const wall = (modelId: string, globalId: string, x: number, end = x): LinkedSurfaceSource => ({
+      modelId, label: modelId,
+      elements: [{ globalId, name: modelId, ifcClass: "IfcWall", kind: "wall", box: [x - 500, 4000, 0, end + 500, 4200, 3600] }],
+    });
+    const west = wall("West", "shared", 30 * FT, overlap ? 40 * FT : 30 * FT);
+    const east = wall("East", secondId, 40 * FT);
+    const input = {
+      ...edit({ type: "move_elements", ids: [segment.id], delta: { x: shift * FT, y: 0 } }),
+      linked: reverse ? [east, west] : [west, east],
+    };
+    const once = verifyLanded(input);
+    expect(once.findings).toEqual(changedWall
+      ? { already_present: overlap ? 1 : 0, resolved: overlap ? 0 : 1, introduced: [expect.objectContaining({
+        id: `clash-hard:${segment.id}|linked:${secondId}`, message: expect.stringContaining("East"),
+      })] }
+      : { already_present: 1, resolved: 0, introduced: [] });
+    expect(once.verdict).toBe(changedWall ? "verified with new findings" : "verified");
+    expect(await verifyLandedInTurns(input, { endsAt: Infinity, clashStepMs: Infinity })).toEqual(once);
+  });
+
+  it("lists both newly hit files in the same order even when their GlobalIds match", async () => {
+    const segment = Object.values(base.elements).find(el => el.kind === "run_segment");
+    if (!segment) throw new Error("Missing return duct");
+    const moved = edit({ type: "move_elements", ids: [segment.id], delta: { x: 10 * FT, y: 0 } });
+    const linked = ["West", "East"].map((modelId): LinkedSurfaceSource => ({
+      modelId, label: modelId,
+      elements: [{ globalId: "shared", name: modelId, ifcClass: "IfcWall", kind: "wall", box: [40 * FT - 500, 4000, 0, 40 * FT + 500, 4200, 3600] }],
+    }));
+    const once = verifyLanded({ ...moved, linked });
+    expect(once.findings.introduced).toEqual(["East", "West"].map(name => expect.objectContaining({
+      id: `clash-hard:${segment.id}|linked:shared`, message: expect.stringContaining(name),
+    })));
+    const reversed = { ...moved, linked: [...linked].reverse() };
+    expect(verifyLanded(reversed)).toEqual(once);
+    expect(await verifyLandedInTurns(reversed, { endsAt: Infinity, clashStepMs: Infinity })).toEqual(once);
+  });
+
   it("answers others between its steps, and never does two of the heavy ones in one", async () => {
     const order: string[] = [];
     const build = LintEngine.prototype.buildSteps;

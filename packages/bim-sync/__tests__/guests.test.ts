@@ -79,8 +79,12 @@ test("a guest may send four kinds of message, and every other kind there is does
     interest: { interest: { areas: [{ level: "*" }] } },
     schedule_open: { subscriptionId: "s1", target: { viewId: "v1" }, window: { from: 0, to: 10 } },
     undo_history: { requestId: "r1", revision: 1 },
+    branch_list: { requestId: "r6" },
     state_at: { requestId: "r2", model: "main", revision: 0, ids: [] },
     read_save_receipt: { idempotencyKey: "guest-1", commandDigest: "0".repeat(16) },
+    asks_listen: { requestId: "r3", waitMs: 0 },
+    ask_report: { requestId: "r4", id: "ask-1", state: "ready", change: "Mine" },
+    ask_approval: { requestId: "r5", result: "0".repeat(16), at: "/approve/1" },
   };
   for (const type of refused) {
     g.forget();
@@ -91,7 +95,7 @@ test("a guest may send four kinds of message, and every other kind there is does
     expect(a.heard).toEqual([]);
   }
   expect(clientMessageSchema.safeParse({ type: "command", ...real.command }).success).toBe(true);
-  expect(clientMessageSchema.safeParse({ type: "sync", ...real.sync }).success).toBe(true);
+  for (const type of ["sync", "branch_list", "asks_listen", "ask_report", "ask_approval"]) expect([type, clientMessageSchema.safeParse({ type, ...real[type] }).success]).toEqual([type, true]);
   expect(await head()).toBe(before);
 });
 
@@ -102,15 +106,27 @@ test("in the meeting a guest can talk, and only members run it", async () => {
   await g.say({ type: "meeting", act: { kind: "join", start: false } });
   const acts = meetingActSchema.options.map((option) => option.shape.kind.value);
   const hosts = acts.filter((kind) => !(GUEST_MAY_DO as readonly string[]).includes(kind));
-  expect(hosts.sort()).toEqual(["end", "gather", "mute", "remove"]);
+  expect(hosts.sort()).toEqual(["ask", "end", "gather", "mute", "remove", "withdraw"]);
   for (const kind of hosts) {
     g.forget();
     a.forget();
-    await g.say({ type: "meeting", act: { kind, id: "a" } });
+    await g.say({ type: "meeting", act: { kind, id: "a", text: "a door here" } });
     expect(g.heard.map((m) => m.type)).toEqual(["error"]);
     expect(a.heard).toEqual([]);
   }
   expect(hub.meetingPeople()).toBe(2);
+});
+
+test("a guest hears nothing of what members ask their assistants for", async () => {
+  const { hub, a } = await start();
+  await a.say({ type: "meeting", act: { kind: "join", start: true } });
+  const g = await guest(hub, "g");
+  await g.say({ type: "meeting", act: { kind: "join", start: false } });
+  g.forget();
+  a.forget();
+  await a.say({ type: "meeting", act: { kind: "ask", text: "Hide the safe" } });
+  expect(a.of("meeting")).toMatchObject([{ event: { kind: "asks", asks: [{ text: "Hide the safe" }] } }]);
+  expect(g.heard).toEqual([]);
 });
 
 test("only a walk goes in a guest's position, under the name and id the server gave them, and never into the model", async () => {
@@ -138,6 +154,21 @@ test("only a walk goes in a guest's position, under the name and id the server g
   await g.say(idle(claimed));
   await g.say(idle(claimed));
   expect(a.heard).toEqual([{ type: "left", connectionId: "g" }]);
+});
+
+test("members and guests see where each other's hands hold on while they climb, and nothing else said with it", async () => {
+  const { hub, a } = await start();
+  await a.say(walking(avery));
+  const g = await guest(hub, "g");
+  const hands = [{ x: 1, y: 2.5, z: 3 }, null];
+  const climb = (one: typeof a) => { const activity = one.of("presence").at(-1)?.presence.activity; return activity?.kind === "idle" ? activity.walk?.climb : undefined; };
+  await g.say(walking(claimed, { climb: { hands: [{ ...hands[0], note: "behind the bar" }, null], more: "and a thing nobody asked for" } }));
+  expect(climb(a)).toEqual({ hands });
+  await a.say(walking(avery, { climb: { hands } }));
+  expect(climb(g)).toEqual({ hands });
+  // Off the ladder.
+  await g.say(walking(claimed, { climb: null }));
+  expect(climb(a)).toBeNull();
 });
 
 test("a guest runs a round of a game only while no member is in the walk, and can always ask", async () => {
@@ -405,7 +436,7 @@ test("guests never fill the team's meeting, hear only what is said while they ar
   const host = await startHost();
   const { hub } = host.main;
   await hub.openToGuests({ ...link, removed: (id) => { removed.push(id); } });
-  expect(await hub.leftOutForGuests()).toEqual({ kinds: {}, fileParts: 0, pictures: 0, sounds: 0 });
+  expect(await hub.leftOutForGuests()).toEqual({ kinds: {}, fileParts: 0, pictures: 0, sounds: 0, lamps: 0 });
   const a = await member(hub, avery, "a");
   const say = (one: ReturnType<typeof connect>, act: MeetingAct) => one.say({ type: "meeting", act });
   await say(a, { kind: "join", start: true });

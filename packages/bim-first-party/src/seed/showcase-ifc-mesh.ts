@@ -21,8 +21,8 @@ import {
  * them in plan and in section, drawn from their files, and a table read from the mesh file records (the same data
  * `ifc.mesh` gives a script).
  *
- * The files are kept in this process's `meshFileBodies`, which the dev server serves to the editor
- * (`/api/local/mesh-files/<digest>`). A host that builds the Showcase without them draws nothing for these parts and
+ * The files ship with the product, so this process's `meshFileBodies` shares them with every model. The dev server
+ * serves them to the editor (`/api/local/mesh-files/<digest>`). A host that builds the Showcase without them draws nothing for these parts and
  * says their files aren't loaded.
  */
 const SHEET = "sheet-g921-ifc-mesh";
@@ -118,7 +118,7 @@ export function showcaseIfcMeshParts(model: ModelState): ModelState {
   const missing = IFC_MESH_PART_IDS.filter((id) => !plan.records.some((r) => r.id === id));
   if (missing.length > 0) throw new Error(`showcase: the mesh objects didn't convert (${JSON.stringify(plan.report.classes)})`);
   for (const [digest, bytes] of plan.meshFiles ?? []) {
-    const why = meshFileBodies.add(digest, bytes);
+    const why = meshFileBodies.share(digest, bytes);
     if (why) throw new Error(`showcase: a mesh file couldn't be kept (${why})`);
   }
   const landed = landImport(model, plan.records);

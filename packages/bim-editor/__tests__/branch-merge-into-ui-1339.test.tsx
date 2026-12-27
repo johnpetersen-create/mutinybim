@@ -38,7 +38,7 @@ function reply(status: BranchMergeIntoReply['status'], over: Partial<BranchMerge
     target: UNIFIED,
     base: { kind: 'fork', revision: 12 },
     sourceHead: 14,
-    targetHead: 13,
+    targetHead: 13, sourceStart: 'a@12', targetStart: 'main@10',
     creates: ['lvl-plumb'],
     edits: ['dc-crah-1'],
     deletes: [],
@@ -112,7 +112,7 @@ describe('MergeIntoBranchDialog (#1339)', () => {
     expect(screen.getByTestId('merge-into-preview-button')).toBeEnabled()
   })
 
-  it('previews, shows counts and conflicts, and merges with the heads it previewed', async () => {
+  it('previews, shows counts and conflicts, and merges with the heads and starts it previewed', async () => {
     const onMerge = jest.fn(async (input: { preview: boolean }) => (input.preview ? reply('preview') : reply('merged', { revision: 14 })))
     const onMerged = jest.fn()
     const onOpenChange = jest.fn()
@@ -125,7 +125,7 @@ describe('MergeIntoBranchDialog (#1339)', () => {
     expect(onMerge).toHaveBeenLastCalledWith({ source: 'b', target: 'a', preview: true })
     fireEvent.click(screen.getByTestId('merge-into-confirm'))
     await waitFor(() => expect(onMerged).toHaveBeenCalled())
-    expect(onMerge).toHaveBeenLastCalledWith({ source: 'b', target: 'a', preview: false, expect: { sourceHead: 14, targetHead: 13 } })
+    expect(onMerge).toHaveBeenLastCalledWith({ source: 'b', target: 'a', preview: false, expect: { sourceHead: 14, targetHead: 13, sourceStart: 'a@12', targetStart: 'main@10' } })
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 

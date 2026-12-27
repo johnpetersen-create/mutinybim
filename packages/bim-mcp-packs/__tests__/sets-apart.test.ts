@@ -233,6 +233,24 @@ describe("printed sheets and sets, apart", () => {
     await h.close();
   }, 60_000);
 
+  it("reports a saved revision but files nothing when the capture loses model settings", async () => {
+    const h = await host(savedDrawingsHere);
+    try {
+      const { revision } = await h.head();
+      const read = AgentSession.prototype.model;
+      jest.spyOn(AgentSession.prototype, "model").mockImplementation(function (this: AgentSession) {
+        const head = read.call(this);
+        // The model has settings, but a non-enumerable property is lost in JSON.
+        return head.revision === revision ? head : Object.defineProperty({ ...head }, "settings", { enumerable: false });
+      });
+      const result = await h.call("bim_issue_set", { name: "Permit", sheets: ["P-101"], expected_revision: revision, add_revision: ROW, accept_changes_since_print: true });
+      expect(result.refused).toContain("captured model can't be read");
+      expect(result.refused).toContain(`Revision 1 is already saved on the sheets at Rev ${revision + 1}`);
+      expect(h.reserved).toEqual([]);
+      expect(left(h)).toEqual(NOTHING);
+    } finally { await h.close(); }
+  }, 60_000);
+
   it("refuses a different snapshot at the same revision before filing an issue", async () => {
     const h = await host({
       ...savedDrawingsHere,

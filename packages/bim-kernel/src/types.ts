@@ -30,6 +30,12 @@ import type { Ceiling } from "./ceilings/types";
 import type { ClassificationAssignment, ConstructionStageElement } from "./qto/types";
 import type { ValueBasis } from "./basis/types";
 import type { ReferencePlane } from "./datums/reference-plane";
+import type { FindingDispositionElement } from "./findings/record";
+import type { IfcSetRecord } from "./import/kept-sets";
+import type { GateElement, StagePlanElement } from "./lifecycle/records";
+import type { MeshFileRecord } from "./part-model/mesh-file";
+import type { QuestionAnswerElement, QuestionReplyElement } from "./questions/records";
+import type { DivergenceElement, SubmittalElement } from "./submittals/types";
 
 export type * from "./routing/types";
 
@@ -733,7 +739,13 @@ export type OrganizationElement = OrganizationElementRecord;
 /** The engineers' spaces, zones and the PDF / CAD pages they trace over (spaces/types.ts). */
 export type SpatialDesignElement = Space | Zone | DrawingUnderlay | SpaceSeparator;
 
-export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane;
+/**
+ * Records the kernel keeps through a kind row (`registerKernelKindRows`): never drawn, no shape, no ends. A saved
+ * analysis result is one too, but its `values` is a list, not an element's parameter values, so it stays out of the union.
+ */
+export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord;
+
+export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane | KernelRecordElement;
 export type ElementKind = BimElement["kind"];
 
 /** The connector end names stored models have used since round 1. */

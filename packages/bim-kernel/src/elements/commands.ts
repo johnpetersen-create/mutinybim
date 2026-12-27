@@ -14,7 +14,7 @@ import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, store
 import { withPackParameters, yieldingValueRefusal } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
-import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
+import { glazingMaterialProblem, isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
 import { runLabel } from "../routing/run-label";
 import type { RunFitting } from "../routing/types";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
@@ -54,6 +54,7 @@ import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
 import { ELEMENTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
+import { storedField, storedFields } from "../stored-record";
 
 /**
  * Typed-element commands: set an element's class, type, values or geometric
@@ -497,7 +498,7 @@ function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: Placemen
   if (offAxis) refuse("invalid_value", `A ${what}'s height, offsets and slope are set by the add-on that defines it; give only its level and plan points here`, [el.id]);
   // As `checkPlacement` does for core kinds: an add-on may fall back to the id it was given, so check it is a level first.
   if (reader.find(asElementId(p.levelId))?.kind !== "level") refuse("element_not_found", `A ${what} can't be placed on ${p.levelId}: it isn't a level in this model`, [el.id]);
-  const savedLevel: unknown = (el as unknown as { readonly levelId?: unknown }).levelId;
+  const savedLevel = storedField(el, "levelId");
   if (savedLevel !== p.levelId) refuse("invalid_value", `A ${what} moves on its own level (${String(savedLevel)}); to put it on ${p.levelId}, delete it and draw it again there`, [el.id]);
   if (!face.relocate) refuse("invalid_value", `The add-on that defines ${what}s doesn't say how to move one; delete it and draw it again where you want it`, [el.id]);
   // Carry native openings through a translation. For a reshape there is
@@ -521,16 +522,16 @@ function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: Placemen
   const placement = checkedKindPlacement(next, el.id);
   const moved = face.relocate(el, placement, reader.model.elements, (id, span) => reader.trackPlacementRead(asElementId(id), span));
   if ("refused" in moved) refuse("invalid_value", moved.refused, [el.id]);
-  if (moved.kind !== el.kind || (moved as unknown as { readonly levelId?: unknown }).levelId !== savedLevel) {
+  if (moved.kind !== el.kind || storedField(moved, "levelId") !== savedLevel) {
     refuse("invalid_value", `The add-on that defines ${what}s returned a different kind or level for a move; nothing was moved`, [el.id]);
   }
-  const saved = el as unknown as Readonly<Record<string, unknown>>;
-  const out: Record<string, unknown> = { ...moved, id: el.id, version: el.version, authoredRev: el.authoredRev };
+  const saved = storedFields(el);
+  const out = { ...moved, id: el.id, version: el.version, authoredRev: el.authoredRev };
   for (const key of KEPT_ON_MOVE) {
-    if (saved[key] === undefined) delete out[key];
-    else out[key] = saved[key];
+    if (saved[key] === undefined) Reflect.deleteProperty(out, key);
+    else Reflect.set(out, key, saved[key]);
   }
-  return out as unknown as BimElement;
+  return out;
 }
 
 /** The command's placement with its level ids as element ids. */
@@ -1013,8 +1014,8 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
     const why = classRefusal(command.classId, type);
     if (why) refuse("invalid_value", why);
   }
-  const useWhy = useSettingsProblem(command.values);
-  if (useWhy) refuse("invalid_value", useWhy);
+  const why = useSettingsProblem(command.values) ?? glazingMaterialProblem(reader.model.elements, command.values);
+  if (why) refuse("invalid_value", why);
   working[id] = command.classId !== undefined ? { ...type, classId: command.classId } : type;
   return finish(reader, working, [id], [], () => [], { summary: [`Made the type ${command.name}`] });
 }
@@ -1093,10 +1094,11 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
       const now = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
       const lost = was.find((r) => now.dormant.some((d) => d.thickening.id === r.thickening.id));
       if (lost) refuse("invalid_value", `${name}'s edge thickening ${lost.thickening.id} would stop fitting after this change: ${now.dormant.find((d) => d.thickening.id === lost.thickening.id)!.reason}`, [slab.id]);
-      const out: Record<string, unknown> = { ...base };
-      if (list.length > 0) out.edgeThickenings = list;
-      else delete out.edgeThickenings;
-      write(slab, out as unknown as typeof base);
+      if (list.length > 0) write(slab, { ...base, edgeThickenings: list });
+      else {
+        const { edgeThickenings: _was, ...plain } = base;
+        write(slab, plain);
+      }
       const summary = next
         ? `${at >= 0 ? "Changed" : "Added"} the ${next.profile} edge thickening ${next.id} on ${name}: ${fineLengthText(next.widthMm, unitSystemOf(model))} wide, ${fineLengthText(next.depthMm, unitSystemOf(model))} below its underside`
         : `Removed the edge thickening ${command.thickeningId} from ${name}`;
@@ -1253,7 +1255,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             merged[k] = applyTextReplaces(cur, ops, `${el.id}.${k}`, [el.id]);
           }
-          const useWhy = useSettingsRefusal(el, merged, model.elements);
+          const useWhy = useSettingsRefusal(el, merged, model.elements) ?? glazingMaterialProblem(model.elements, merged);
           if (useWhy) refuse("invalid_value", useWhy, [el.id]);
           const why = yieldingValueRefusal(isCoreElement(el) || isClassifiedElement(el) ? elementName(el) : el.id, existingValues, merged);
           if (why) refuse("invalid_value", why, [el.id]);

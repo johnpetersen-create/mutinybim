@@ -214,8 +214,11 @@ export interface TagStyleEntry {
 /** Peers that store model-wide Text Types (`text_style`) and `TagStyleEntry.mask` / `textStyleId`. */
 export const ANNOTATION_TEXT_STYLES_FEATURE = "annotation:text_styles";
 
+/** Peers that store a Text Type as the default for view titles (`view_title` in `TextStyleEntry.defaultFor`). */
+export const VIEW_TITLE_TEXT_STYLE_FEATURE = "annotation:view_title_style";
+
 /** Drawing label roles that can inherit a model Text Type by default. */
-export const TEXT_STYLE_ROLES = ["part_mark", "link_label", "tag", "dimension", "note", "space_label"] as const;
+export const TEXT_STYLE_ROLES = ["part_mark", "link_label", "tag", "dimension", "note", "space_label", "view_title"] as const;
 export type TextStyleRole = (typeof TEXT_STYLE_ROLES)[number];
 
 /** Whether a Text Type paints an opaque white background behind its letters so crossing linework stays readable. */

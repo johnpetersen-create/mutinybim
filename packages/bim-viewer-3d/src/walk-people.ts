@@ -25,7 +25,7 @@ const PERSON = new OBB();
 export type Feet = { readonly x: number; readonly y: number; readonly z: number };
 
 /** Whether a body is where the person with these feet stands, or in the `under` metres below them. */
-function touches(body: OBB, { x, y, z }: Feet, under = 0): boolean {
+export function touches(body: OBB, { x, y, z }: Feet, under = 0): boolean {
   const { radius, from, to } = PERSON_M;
   PERSON.center.set(x, y + (to + from - under) / 2, z);
   PERSON.halfSize.set(radius, (to - from + under) / 2, radius);

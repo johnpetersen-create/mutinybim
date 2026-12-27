@@ -649,7 +649,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         else if (error instanceof (await import("zod")).z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
         else if (name === "SyntaxError") io.stderr("Could not parse the input or server response.");
         else if (code && ["ENOSPC", "EACCES", "ENOENT", "EROFS", "EISDIR"].includes(code)) io.stderr(`File operation failed (${code}). Check the path, permissions and free space.`);
-        else io.stderr("Remote command failed. Check the server, your login and the output path.");
+        else io.stderr((await import("./remote-failure")).remoteFailure(error));
         return 1;
       }
     }

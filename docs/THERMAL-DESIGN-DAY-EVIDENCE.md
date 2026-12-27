@@ -117,3 +117,33 @@ Use the same humidity fraction for `thermal.compileEpJson`,
 45 % dehumidification setpoint. A missing timestep value, an unexpected
 reporting unit or a design day the model does not recognize prevents the
 affected coil result from replacing a saved load.
+
+## A unit in whole compressor stages
+
+An ordinary run meets each room's load exactly: a packaged unit runs a share of
+each compressor stage. Name a unit in `stagedUnits` to run it the way its
+controls do:
+
+```ts
+thermal.runEnergyPlus(ctx, { hvacMode: "auto", stagedUnits: ["RTU-1"], writeback: true });
+```
+
+- Each stage is on or off, at its own airflow, for at least its minimum run and
+  off times. Free cooling comes before compressors. A humid room gets
+  subcooling on a cooling call and hot gas reheat without one. Outdoor air stays
+  at its stated minimum.
+- Everything comes from `thermal.unitOperatingModel`, and capacity from the
+  unit's published tables. A missing differential, minimum time, stage delay,
+  humidity setpoint or release, or economizer limit stops the run, and the
+  message names it.
+- `thermal.stagedRunResult` reads the saved result: hours in each mode, starts
+  per hour, room temperature and humidity, unmet hours, outdoor air against the
+  need, and hours a table was held at its edge. Its `notes` say what the
+  simulation leaves out.
+- It runs design days in one-minute steps. A two-room building takes about 0.7 s
+  and 0.4 MB of results for each day, and a 21-zone one about 4.5 s. The thermal
+  worker stops at 60 s (300 s at most) and returns up to 4 MB, so a weather-file
+  run, or more days than fit, is refused before it starts.
+
+`npm run example -- staged-unit-run` compiles one, and Showcase sheet M-319
+shows a recorded run.

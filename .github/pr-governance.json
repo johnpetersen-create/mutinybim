@@ -133,7 +133,7 @@
       "reviewers": ["5hyycjb77y", "ReverseZoom2151"]
     },
     {
-      "prefixes": ["tools/mutinybench/"],
+      "prefixes": ["packages/bim-bench/", "tools/mutinybench/"],
       "labels": ["area: benchmarks"],
       "reviewers": ["ReverseZoom2151", "5hyycjb77y"]
     },

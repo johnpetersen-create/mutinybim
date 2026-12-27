@@ -4,7 +4,7 @@ import { isSolidProgramModel } from "../part-model/schema-3";
 import { partSymbolLines } from "../part-model/symbols";
 import { placedGeometry, placedSymbol } from "../part-placed";
 import { drawnShapeParams, localBounds, partToWorld, type PartTypeDefinition, type ResolvedSymbol } from "../parts";
-import { activePackSet } from "../packs/scope";
+import { activePackSet, withModelInForce } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { BimElement, Component, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { growBox } from "./part-outline";
@@ -156,7 +156,7 @@ function partReaches(model: ModelState, part: PartInstance, box: PlanBox): boole
   if (part.planned !== undefined) return false;
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return false;
-  const { box: local, reach } = partSize(type, part);
+  const { box: local, reach } = withModelInForce(model.modelId, () => partSize(type, part));
   if (!within(part.position, reach, box)) return false;
   const placed = nothing();
   for (const x of [local.minX, local.maxX]) for (const y of [local.minY, local.maxY]) growBox(placed, partToWorld(part, { x, y }));

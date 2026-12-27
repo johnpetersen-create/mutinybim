@@ -79,7 +79,7 @@ export class CarriedPart {
   lift(root: THREE.Object3D, yaw: number): void {
     this.pickedYaw = yaw - this.group.rotation.y;
     this.hold = null;
-    if (this.restore) return;
+    if (this.restore || !this.drawn()) return;
     this.restore = this.host.hide(this.partId);
     root.add(this.group);
     this.host.settled();

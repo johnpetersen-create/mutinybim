@@ -19,7 +19,7 @@ import {
   type ModelState,
   type Revision,
 } from "@permitzip/bim-kernel";
-import { ScriptReadError, defineScript, markups, runScript, sliceModel } from "../src/index";
+import { ScriptReadError, defineScript, documents, markups, runScript, sliceModel } from "../src/index";
 
 const FEATURES = [SHEET_MARKUPS_FEATURE] as const;
 
@@ -188,4 +188,33 @@ it("preflights a loaded orphan before rendering the review set, declining partia
   const result = await run(true);
   expect(result.report).toContainEqual({ label: "Owners", value: [expect.objectContaining({ ownerId: "sheet-e203", markupId: "mk-open-1", status: "open" })] });
   expect(result.report).toContainEqual({ label: "Omitted review markups", value: expect.stringContaining("sheet-e203") });
+});
+
+it("edits a keynote list read by ID with its own sheet and no unrelated sheets", async () => {
+  const model = runCmd(makeModelWithSheetMarkups(), { type: "create_sheet", sheetId: "other", number: "E-204", name: "Other" });
+  const withList = runCmd(model, {
+    type: "add_field_block", itemId: "notes", sheetId: "sheet-e203", at: { x: 30, y: 40 },
+    block: {
+      template: "Plan notes",
+      table: {
+        kind: "keynotes", sheetId: "sheet-e203",
+        table: { id: "qa:keynote_table:plan", revision: 1, name: "Plan notes", keynotes: [{ key: "1", text: "Existing" }] },
+      },
+    },
+  });
+  const script = defineScript({
+    kind: "layout", reads: { ids: ["notes"] }, parameters: {},
+    run(ctx) {
+      documents.updateKeynoteList(ctx, "notes", { upsertKeynotes: [{ key: "1", text: "Updated" }] });
+    },
+  });
+  const slice = sliceModel(withList, script.manifest.reads, [], FEATURES);
+  expect(slice.elements["sheet-e203"]).toBeDefined();
+  expect(slice.elements["mk-open-1"]).toBeDefined();
+  expect(slice.elements.other).toBeUndefined();
+  expect(slice.elements["vp-e203"]).toBeUndefined();
+  expect(slice.elements["note-1"]).toBeUndefined();
+  expect(sliceModel(withList, { ids: ["note-1"] }).elements["sheet-e203"]).toBeUndefined();
+  const result = await runScript(script, { slice, values: {}, scriptHash: "keynote-by-id" });
+  expect(result.kind).toBe("edits");
 });

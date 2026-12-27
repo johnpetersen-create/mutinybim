@@ -123,7 +123,7 @@ export const routingCommandSchemas = [
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() })).optional(),
-    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe and every run that isn't pipe. */
+    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe, a pumped run and every run that isn't pipe. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A system graded only when given a slope needs `slopeInPerFt` with it. */
     flow: z.enum(["with_points", "against_points"]).optional(),
@@ -728,8 +728,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const rule = pipe ? gradeRule(system.systemKind) : "as_drawn";
   const onRequest = rule === "when_given";
   const asked = cmd.slopeInPerFt !== undefined || cmd.flow !== undefined;
-  // Pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope. (A pack's kind the kernel doesn't size is left to its pack.)
-  if (asked && !pumped && rule === "as_drawn") {
+  // A pumped run, pressure pipe and every run that isn't pipe run as drawn: say so rather than drop the slope.
+  if (asked && pumped && rule !== "as_drawn") {
+    refuse("invalid_value", `${system.name} is pumped here, so it runs as drawn: slope and flow grade pipe that drains by gravity. Leave them out, or route it as not pumped`);
+  }
+  if (asked && rule === "as_drawn") {
     refuse("invalid_value", `${system.name} is ${pipe ? "pressure pipe" : domainWord(cmd.domain)}, which runs as drawn: slope and flow grade gravity pipe. Leave them out, or give each point the height you want`);
   }
   if (onRequest && cmd.flow !== undefined && cmd.slopeInPerFt === undefined) {

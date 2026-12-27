@@ -37,7 +37,7 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
   }
   // A pack's physical kind: read its plan extent from the fields it stores, never from its name.
   if (kindRowOf(el.kind)?.nature !== "physical") return undefined;
-  const f = el as unknown as { position?: Vec2; start?: Vec2; end?: Vec2; size?: { x?: unknown; y?: unknown }; profile?: Profile };
+  const f = el as { position?: Vec2; start?: Vec2; end?: Vec2; size?: { x?: unknown; y?: unknown }; profile?: Profile };
   const at = f.start && f.end ? [f.start, f.end] : f.position ? [f.position] : undefined;
   if (!at) return undefined;
   if (f.profile) return { points: at, pad: f.profile.shape === "rect" ? Math.max(f.profile.width, f.profile.height) : f.profile.diameter };

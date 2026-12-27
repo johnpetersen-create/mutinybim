@@ -3,7 +3,7 @@ import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSli
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
-import { LEGACY_PART_CONNECTOR_LIMIT, LEGACY_PART_GEOMETRY_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_EXTENDED_GEOMETRY_FEATURE, PARTS_DATUM_FRAMES_FEATURE, storedFormulas, type PartConnector } from "../parts";
+import { LEGACY_PART_CONNECTOR_LIMIT, LEGACY_PART_GEOMETRY_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_EXTENDED_GEOMETRY_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SUPPORT_SOLIDS_FEATURE, marksSupports, storedFormulas, type PartConnector } from "../parts";
 import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
 import { activeServiceRegistry, connectorDomainIds, isBearingPort, isMemberPort, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
@@ -11,8 +11,8 @@ import { peerReads } from "../elements/feature";
 import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
 import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
-import { GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
-import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel } from "../part-model/schema-3";
+import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
+import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel, partModelHasSkins } from "../part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
 import { PARTS_MATERIALS_FEATURE } from "../materials/part-materials";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "../part-model/grips";
@@ -234,12 +234,19 @@ function checkConnectors(working: Record<string, BimElement>, next: Extract<BimE
 
 interface PartFeatureGate {
   readonly feature: string;
-  readonly needed: (def: PartTypeElement["definition"]) => boolean;
+  readonly needed: (def: PartTypeElement["definition"], prior?: PartTypeElement["definition"]) => boolean;
   readonly unchanged: (next: PartTypeElement["definition"], prior: PartTypeElement["definition"]) => boolean;
   readonly cant: string;
 }
 
 const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
+  {
+    feature: PARTS_SUPPORT_SOLIDS_FEATURE,
+    // A whole replacement from an older editor can omit every support mark.
+    needed: (d, prior) => marksSupports(d) || (prior !== undefined && marksSupports(prior)),
+    unchanged: (n, p) => sameJson(p.model, n.model) && sameJson(p.geometry, n.geometry),
+    cant: "doesn't store which solids are supports",
+  },
   {
     feature: PARTS_EXTENDED_CONNECTORS_FEATURE,
     needed: (d) => d.connectors.length > LEGACY_PART_CONNECTOR_LIMIT,
@@ -269,6 +276,12 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     needed: (d) => d.model !== undefined && isPartModel3(d.model),
     unchanged: (n, p) => sameJson(p.model, n.model),
     cant: "doesn't store parts that move (bodies and joints)",
+  },
+  {
+    feature: GEOMETRY_PART_SKIN_1_FEATURE,
+    needed: (d) => partModelHasSkins(d.model),
+    unchanged: (n, p) => sameJson(p.model, n.model),
+    cant: "doesn't store smooth skins that follow a part's bodies",
   },
   {
     feature: PARTS_POSITION_VALUES_FEATURE,
@@ -318,7 +331,7 @@ function checkPartTypeFeatures(next: PartTypeElement, prior: BimElement | undefi
     refuse("invalid_value", `${recordName(next)}'s named datum frames can't be changed from this older model version. Update the server and connected peers before editing datum frames`, [next.id]);
   }
   for (const gate of PART_FEATURE_GATES) {
-    if (!gate.needed(def)) continue;
+    if (!gate.needed(def, prior?.kind === "part_type" ? prior.definition : undefined)) continue;
     if (prior?.kind === "part_type" && gate.unchanged(def, prior.definition)) continue;
     if (peerReadsServiceFeature(gate.feature)) continue;
     refuse("invalid_value", `${recordName(next)} can't be saved yet: the model server this model is open on is an older version that ${gate.cant}. Try again once the server is updated`, [next.id]);

@@ -153,3 +153,12 @@ describe("field blocks: on a sheet", () => {
     expect(lineTexts(frozen)).toEqual([LOAD_SUMMARY_TITLE, "Total connected 1 kVA"]);
   });
 });
+
+it("includes a comparison in the active profile's unit without leaving an unresolved field", () => {
+  const spec = { template: "Area[ 1.00 {units.m2|}][ 10.76 {units.ft2|}]" };
+  const imperial = renderFieldBlock({ elements: {}, settings: { unitSystem: "imperial" } }, spec);
+  const metric = renderFieldBlock({ elements: {}, settings: { unitSystem: "metric" } }, spec);
+  expect(imperial).toMatchObject({ text: "Area 10.76 ft²", unresolved: [] });
+  expect(metric).toMatchObject({ text: "Area 1.00 m²", unresolved: [] });
+  expect(blockHashInput(metric)).not.toEqual(blockHashInput(imperial));
+});

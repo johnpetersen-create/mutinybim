@@ -32,11 +32,14 @@ describe("Showcase title blocks fit their slots", () => {
     expect(proof.findings.filter((f) => ["title_block_overflow", "viewport_overhang", "viewport_overlap"].includes(f.kind))).toEqual([]);
   });
 
-  it("prints the full title of the two-riser P-106 sheet inside the title strip", () => {
-    const scene = buildSheetSceneFor(model, "sheet-p106", { projectName: PROJECT });
+  it.each([
+    ["sheet-p106", "VENT DEAD LEGS TRIMMED BACK TO THEIR TEES"],
+    ["sheet-e153", "BUILDING B — BILL OF MATERIALS & LONG-LEAD ITEMS"],
+  ])("prints the full %s title inside the title strip", (id, title) => {
+    const scene = buildSheetSceneFor(model, id, { projectName: PROJECT });
     const fit = scene.titleBlockFits?.find((f) => f.field === "sheet_title");
-    if (!fit?.fits) throw new Error("missing fitted P-106 title");
-    expect(fit.lines.join(" ")).toBe("VENT DEAD LEGS TRIMMED BACK TO THEIR TEES");
+    if (!fit?.fits) throw new Error(`missing fitted ${id} title`);
+    expect(fit.lines.join(" ")).toBe(title);
     for (const line of fit.lines) {
       const printed = scene.primitives.find((p): p is TextPrim => p.kind === "text" && p.text === line && p.size === fit.size);
       if (!printed) throw new Error(`${line} not printed`);
@@ -101,7 +104,7 @@ describe("Showcase title blocks fit their slots", () => {
     }
     // The long sheet titles that used to run under the border, S-301 among them, and G-025's contract number; A-202's
     // title is long too and is fitted from the start.
-    expect(changed.sort()).toEqual(["A-151 sheet_title", "A-202 sheet_title", "E-152 sheet_title", "G-025 contract_number", "M-152 sheet_title", "P-001 sheet_title", "P-105 sheet_title", "P-106 sheet_title", "S-151 sheet_title", "S-301 sheet_title"]);
+    expect(changed.sort()).toEqual(["A-151 sheet_title", "A-202 sheet_title", "E-152 sheet_title", "E-153 sheet_title", "G-025 contract_number", "M-152 sheet_title", "P-001 sheet_title", "P-105 sheet_title", "P-106 sheet_title", "S-151 sheet_title", "S-301 sheet_title"]);
   });
 
   it("no Showcase sheet has a title block overflow, a viewport past the drawing area, or overlapping viewports", () => {

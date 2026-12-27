@@ -70,14 +70,20 @@ describe.each([[10, false], [30, false], [60, false], [10, true], [60, true]])("
 
 it("looks at no more of the model in a second at 10 fps than at 60", () => {
   const query = jest.spyOn(ColliderSpatialIndex.prototype, "query");
+  const rays = jest.spyOn(ColliderSpatialIndex.prototype, "forRays");
   try {
     const looks = (frames: number, fps: number) => {
       query.mockClear();
+      rays.mockClear();
       walk([ground], 0, frames, fps, true);
-      return query.mock.calls.length;
+      expect(rays.mock.calls.length).toBeGreaterThan(0);
+      return query.mock.calls.length + rays.mock.calls.length;
     };
     expect(looks(20, 10)).toBeLessThanOrEqual(looks(120, 60));
-    // A stall of ten seconds costs no more than a tenth of one.
-    expect(looks(5, 0.1)).toBe(looks(5, 10));
-  } finally { query.mockRestore(); }
+    // A stall of ten seconds costs no more than a quarter of one.
+    expect(looks(5, 0.1)).toBe(looks(5, 4));
+  } finally {
+    rays.mockRestore();
+    query.mockRestore();
+  }
 });

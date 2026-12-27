@@ -1,5 +1,6 @@
 import { applyMat4 } from "../src/part-model/mat4";
-import { DEFAULT_SETTINGS, DEFAULT_WALKER_BODY, DRIVE_START, driveControls, driveControlValuesSchema, driveFollowers, driveOf, drivePoseSchema, DRIVER_EYE_MM, driverEyeMm, driveSeat, driveSeatMove, easeDrive, exampleFoldingLeaves, executeCommand, GROUND_BODY, MAX_DRIVE_CONTROLS, PartPlay, partPoser, PARTS_BEHAVIORS_FEATURE, partTypeDefinitionSchema, partTypeIssues, partTypeProtocolFeatures, readDriveControls, rolledMm, steeredBy, stepDrive, stepDriveControl, stepDriveFollowers, travelDrive, withUpgradePolicy, type DriveInput, type DrivePose, type DriveState, type ModelState, type PartDrive, type PartTypeDefinition } from "../src";
+import { playPartType } from "../src/play/part-type";
+import { DEFAULT_SETTINGS, DEFAULT_WALKER_BODY, DRIVE_START, driveControls, driveAtRest, driveControlValuesSchema, driveFollowers, driveOf, drivePoseSchema, DRIVER_EYE_MM, driverEyeMm, driverStands, driveSeat, driveSeatMove, easeDrive, exampleFoldingLeaves, executeCommand, GROUND_BODY, MAX_DRIVE_CONTROLS, PartPlay, partPoser, PARTS_BEHAVIORS_FEATURE, partTypeDefinitionSchema, partTypeIssues, partTypeProtocolFeatures, readDriveControls, rolledMm, steeredBy, stepDrive, stepDriveControl, stepDriveFollowers, travelDrive, withUpgradePolicy, type DriveInput, type DrivePose, type DriveState, type ModelState, type PartDrive, type PartTypeDefinition } from "../src";
 
 const cart: PartDrive = {
   name: "Cart", seat: { x: 0, y: 0, z: 900 }, topSpeedMmPerSec: 4000, accelerationMmPerSec2: 2000, turnDegPerSec: 90,
@@ -117,6 +118,8 @@ describe("where the driver is", () => {
   it("sees from a seated person's eyes, or a standing one's", () => {
     expect(driverEyeMm(cart)).toBe(DRIVER_EYE_MM);
     expect(driverEyeMm({ ...cart, standing: true })).toBe(DEFAULT_WALKER_BODY.eyeHeightMm);
+    expect(driverEyeMm({ ...cart, onFoot: true })).toBe(DEFAULT_WALKER_BODY.eyeHeightMm);
+    expect([cart, { ...cart, standing: true }, { ...cart, onFoot: true }].map(driverStands)).toEqual([false, true, true]);
   });
 });
 
@@ -226,6 +229,76 @@ describe("a part someone else drives", () => {
     for (const bad of [{ xMm: Infinity }, { yMm: 1e9 }, { headingDeg: 720 }, { xMm: "1" }]) expect(drivePoseSchema.safeParse({ xMm: 1, yMm: 2, headingDeg: 3, ...bad }).success).toBe(false);
     expect(driveControlValuesSchema.safeParse(Object.fromEntries(Array.from({ length: MAX_DRIVE_CONTROLS + 1 }, (_, i) => [`c${i}`, 1]))).success).toBe(false);
     expect(driveControlValuesSchema.safeParse({ "not a name": 1 }).success).toBe(false);
+  });
+});
+
+describe("strokes that raise a control", () => {
+  // One second for a stroke: 20 mm of the 100 it goes, at 20 mm a second.
+  const jack: PartDrive = { ...cart, controls: [{ name: "Forks", param: "raise", perSecond: 20, stroke: { param: "pump", per: 20 } }] };
+  const jackType: PartTypeDefinition = {
+    ...driven(jack),
+    instanceParams: [
+      ...leaves.instanceParams,
+      { name: "raise", label: "Forks", kind: "length", unit: "mm", min: 0, max: 100, default: 10 },
+      { name: "pump", label: "Handle", kind: "angle", min: 0, max: 360, default: 0 },
+    ],
+  };
+  const followers = driveFollowers(jackType, jack);
+  if (!followers) throw new Error("the jack has a stroke");
+  const still = { rolledMm: 0, steer: 0 };
+
+  /** Hold a key for a while: where the handle goes, frame by frame. */
+  function work(from: Record<string, number>, perSecond: number, seconds: number, fps = 60) {
+    let values = from;
+    const pump: number[] = [];
+    for (let i = 0; i < Math.round(seconds * fps); i++) {
+      const was = values;
+      values = perSecond === 0 ? values : { ...values, raise: Math.min(100, Math.max(0, (values.raise ?? 10) + perSecond / fps)) };
+      values = { ...values, ...stepDriveFollowers(jack, followers as NonNullable<typeof followers>, values, { ...still, seconds: 1 / fps }, was) };
+      pump.push(values.pump ?? 0);
+    }
+    return { values, pump };
+  }
+
+  it("goes round while it is raised, as often at any frame rate, whatever the control started at", () => {
+    for (const fps of [20, 60]) {
+      const { values, pump } = work({}, 20, 2.5, fps);
+      expect(values.pump).toBeCloseTo(180, 0);
+      expect(pump.filter((at, i) => at < (pump[i - 1] ?? 0))).toHaveLength(2);
+      expect(Math.max(...pump)).toBeLessThan(360);
+    }
+  });
+
+  it("finishes the stroke it is in and rests, without jumping", () => {
+    const { values } = work({}, 20, 0.5);
+    const { pump, values: after } = work(values, 0, 1);
+    const moves = pump.map((at, i) => at - (pump[i - 1] ?? values.pump ?? 0)).filter((by) => by !== 0);
+    expect(after.pump).toBe(0);
+    // Forward the whole way: only the last move wraps, to the start, which looks the same as the end.
+    expect(moves.slice(0, -1).every((by) => by > 0 && by < 7)).toBe(true);
+    expect(Math.max(...pump)).toBeGreaterThan(350);
+    expect(stepDriveFollowers(jack, followers, after, { ...still, seconds: 1 / 60 })).toBeNull();
+  });
+
+  it("stays still while it is lowered, at a stop, and as it eases into place for someone watching", () => {
+    expect(work({ raise: 80 }, -20, 2).pump.every((at) => at === 0)).toBe(true);
+    expect(work({ raise: 100 }, 20, 2).pump.every((at) => at === 0)).toBe(true);
+    expect(work({ raise: 80 }, 2, 2).pump.every((at) => at === 0)).toBe(true);
+    // Lowered halfway through a stroke, the handle still comes to rest.
+    expect(work(work({}, 20, 0.5).values, -20, 1).values.pump).toBe(0);
+  });
+
+  it("goes the same for a guest, who gets only what the part needs to move", () => {
+    const { definition } = playPartType({ ...jackType, behaviors: [{ kind: "drive", ...jack, onFoot: true, seat: { x: 0, y: 0, z: 0 }, owner: "someone" }] }, new Set());
+    const drive = driveOf(definition);
+    if (!drive) throw new Error("a guest can drive it");
+    expect(drive).toMatchObject({ onFoot: true, controls: jack.controls });
+    expect(drive).not.toHaveProperty("owner");
+    expect(driveFollowers(definition, drive)).toEqual(followers);
+  });
+
+  it("is at rest where what it runs into is measured", () => {
+    expect(driveAtRest(followers)).toEqual({ pump: 0 });
   });
 });
 

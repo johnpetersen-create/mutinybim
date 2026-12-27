@@ -1,5 +1,5 @@
 import { isLiveElement } from "../store";
-import { withModelStatePacks } from "../packs/scope";
+import { withModelInForce, withModelStatePacks } from "../packs/scope";
 import { mountPoint } from "../part-mount";
 import { placedIntakePrimitives } from "../part-placed";
 import { paramValue, partSweep, partToWorld, type Vec3 } from "../parts";
@@ -100,7 +100,7 @@ function checkInstances(model: ModelState, part: PartInstance, vertices: Vec3[],
     }
     paths.push(next);
   }
-  collectTravelObstacles(model, part, paths);
+  withModelInForce(model.modelId, () => collectTravelObstacles(model, part, paths));
   withModelStatePacks(model, () => nonpartTravelObstacles(model, paths));
   let first: RigidContactResult = { kind: "clear" };
   let safe = 1;

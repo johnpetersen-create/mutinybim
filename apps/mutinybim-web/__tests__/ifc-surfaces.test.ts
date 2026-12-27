@@ -8,6 +8,10 @@ import { promisify } from "node:util";
 import { DEFAULT_SETTINGS, asElementId, asRevision, referenceSurfaceContacts, type ViewElement } from "@permitzip/bim-kernel";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { hostedPlans, scriptPlans } from "../src/ifc-plan-backgrounds";
+import { webRest } from "../src/db-supabase";
+import { ifcReferences } from "../src/ifc-references";
+import { managedFiles } from "../src/managed-files";
+import { createUploads } from "../src/uploads";
 import { Elevations, OccurrenceFaces, fragmentReader, hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 
 const allow = async () => true;
@@ -50,6 +54,110 @@ test("a copy cannot inherit Main and revocation, version changes or errors relea
   expect((await load("m-a", async () => allowed)).sources).toEqual([]);
   const unavailable = hostedSurfaces(list, async () => { throw new Error("private"); });
   expect(await unavailable("m-a", allow)).toMatchObject({ sources: [], note: expect.stringContaining("unverified") });
+});
+
+test.each<[string, "current" | readonly string[] | undefined, IfcReference[]]>([
+  ["Main", undefined, []],
+  ["a copy", "current", []],
+  ["a copy with stale pins", ["old"], [fixture("arch")]],
+])("revoking access during the list withholds the IFC registration on %s", async (_name, expected, refs) => {
+  let granted = true;
+  const list = jest.fn(async () => { granted = false; return refs; });
+  const read = jest.fn(async () => ({ elements: [], skipped: 0 }));
+  const load = hostedSurfaces(list, read);
+  const revoked = await load("m-1", async () => granted, undefined, expected);
+  expect(list).toHaveBeenCalledWith("m-1");
+  expect(revoked).toEqual({ sources: [], note: expect.stringContaining("unverified") });
+
+  const admitted = await load("m-1", allow, undefined, expected);
+  if (refs.length) expect(admitted.currentRevisions).toHaveLength(1);
+  else expect(admitted).toMatchObject({ sources: [], note: null, registrationEmpty: true });
+  expect(read).not.toHaveBeenCalled();
+});
+
+test("only a registration that was read and is empty says a hosted model has no links", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const { versions: [version], ...link } = fixture("arch");
+  const stored = { revision: 1, data: { ...link, id, currentVersionId: id, versions: [{ ...version, id, fileId: id }] } };
+  let reply = () => Response.json([]);
+  let findUpload = () => {}, sendUpload = (_: Response) => {};
+  const looking = new Promise<void>(done => { findUpload = done; });
+  const upload = new Promise<Response>(done => { sendUpload = done; });
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl: async (url: unknown) => {
+    if (String(url).includes("/web_ifc_references?")) return reply();
+    if (!String(url).includes("/storage_uploads?")) return new Response("", { status: 404 });
+    findUpload();
+    return upload;
+  } };
+  const db = webRest(backend), managed = managedFiles(backend);
+  const references = ifcReferences(db, createUploads(db, { id: "test", managed }), managed);
+  const none = { sources: [], note: null, registrationEmpty: true };
+  expect(await references.surfaces("m-1", allow)).toEqual(none);
+  const unproven = async () => {
+    const read = await references.surfaces("m-1", allow);
+    expect(read).toMatchObject({ sources: [], note: expect.stringContaining("unverified") });
+    expect(read).not.toHaveProperty("registrationEmpty");
+  };
+  const unread = [
+    () => Response.json({ message: "not a list" }), () => new Response(""), () => new Response("[]", { status: 503 }),
+    // A row that can't be read, and a link whose converted file isn't there.
+    () => Response.json([{ revision: 1, data: {} }]), () => Response.json([stored]),
+  ];
+  for (reply of unread) await unproven();
+  reply = () => Response.json([]);
+  expect(await references.surfaces("m-1", async () => false)).not.toHaveProperty("registrationEmpty");
+
+  // The first link to m-1 is being converted and has no row yet.
+  const adding = references.change("m-1", "u-1", "A", { action: "link", label: "Arch", discipline: "architecture", fileId: id }, allow);
+  await looking;
+  await unproven();
+  expect(await references.surfaces("m-2", allow)).toEqual(none);
+  sendUpload(Response.json([]));
+  expect(await adding).toBeNull();
+  expect(await references.surfaces("m-1", allow)).toEqual(none);
+});
+
+test.each([false, true])("a link that begins while the empty inventory is being read prevents attestation (finishes first = %s)", async finishesFirst => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  let listStarted = () => {}, finishList = (_: Response) => {};
+  let uploadStarted = () => {}, finishUpload = (_: Response) => {};
+  const listing = new Promise<void>(done => { listStarted = done; });
+  const listReply = new Promise<Response>(done => { finishList = done; });
+  const finding = new Promise<void>(done => { uploadStarted = done; });
+  const uploadReply = new Promise<Response>(done => { finishUpload = done; });
+  let first = true;
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl: async (url: unknown) => {
+    if (String(url).includes("/web_ifc_references?")) {
+      if (!first) return Response.json([]);
+      first = false;
+      listStarted();
+      return listReply;
+    }
+    if (!String(url).includes("/storage_uploads?")) return new Response("", { status: 404 });
+    uploadStarted();
+    return uploadReply;
+  } };
+  const db = webRest(backend), managed = managedFiles(backend);
+  const references = ifcReferences(db, createUploads(db, { id: "test", managed }), managed);
+  const reading = references.surfaces("m-1", allow);
+  await listing;
+  const adding = references.change("m-1", "u-1", "A", { action: "link", label: "Arch", discipline: "architecture", fileId: id }, allow);
+  await finding;
+  if (finishesFirst) {
+    finishUpload(Response.json([]));
+    await adding;
+  }
+  finishList(Response.json([]));
+  const raced = await reading;
+  const other = await references.surfaces("m-2", allow);
+  if (!finishesFirst) {
+    finishUpload(Response.json([]));
+    await adding;
+  }
+  expect(await references.surfaces("m-1", allow)).toMatchObject({ registrationEmpty: true });
+  expect(other).toMatchObject({ registrationEmpty: true });
+  expect(raced).not.toHaveProperty("registrationEmpty");
+  expect(raced.note).toContain("unverified");
 });
 
 test("the viewer's synthetic studio wall is recentered, rotated, translated and measured in host mm", async () => {
@@ -267,6 +375,8 @@ test("a stale or partial branch registration never opens IFC source bytes to cut
   await expect(plans("m-1", cut, allow, pins.slice(1))).rejects.toThrow("Plan changed.");
   await expect(plans("m-2", cut, allow, pins)).rejects.toThrow("Plan changed.");
   await expect(plans("m-1", cut, async () => false, pins)).rejects.toThrow("Plan unavailable.");
+  // No file is registered under a copy's own id. Refuse it rather than answer that nothing is linked.
+  await expect(hostedPlans(async () => [], { find, open: async () => null }, () => null)("m-1~copy", cut, allow)).rejects.toThrow("from its Main model");
   expect(find).not.toHaveBeenCalled();
   await expect(plans("m-1", cut, allow, pins)).rejects.toThrow("Missing IFC.");
   expect(find).toHaveBeenCalledWith("m-1", "private");

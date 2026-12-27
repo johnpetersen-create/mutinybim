@@ -6,6 +6,7 @@ import { danglingReferenceConflicts, mergeElementName, requiredMergeIds, resolve
 import { identifyMergeConflicts } from "./merge-conflict-summary";
 import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeIntoResolutionInput, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
 import type { Connection } from "../types";
+import type { BranchRef } from "./types";
 
 /**
  * Branch-to-branch merges (#1339): one hosted branch's changes land on
@@ -32,14 +33,18 @@ export interface MergeIntoRecord {
   readonly sourceModelId: string;
   readonly sourceRevision: number;
   readonly targetRevision: number;
+  readonly sourceFork?: Pick<BranchRef, "baseRevision" | "parentBranchId">;
 }
 
 /** The merge record a landing changeset carries, or null when it isn't a branch-to-branch landing. */
 export function mergeIntoRecordOf(cs: Changeset): MergeIntoRecord | null {
-  const cmd = cs.command as { readonly type?: unknown; readonly branchModelId?: unknown; readonly sourceRevision?: unknown };
+  const cmd = cs.command;
   if (cmd.type !== "merge_branch_part" || typeof cmd.branchModelId !== "string") return null;
   if (typeof cmd.sourceRevision !== "number" || !Number.isInteger(cmd.sourceRevision) || cmd.sourceRevision < 0) return null;
-  return { sourceModelId: cmd.branchModelId, sourceRevision: cmd.sourceRevision, targetRevision: Number(cs.revision) };
+  return {
+    sourceModelId: cmd.branchModelId, sourceRevision: cmd.sourceRevision, targetRevision: Number(cs.revision),
+    ...(cmd.sourceFork ? { sourceFork: cmd.sourceFork } : {}),
+  };
 }
 
 /** The newest merge from `sourceModelId` recorded in `targetChanges` (any order), or null. */
@@ -65,11 +70,18 @@ export interface MergeIntoBase {
 /**
  * The base of a merge from source into target. `ancestorRevision` is their
  * common ancestor's revision (the same revision names the same state on both
- * lines). A recorded merge older than that ancestor (the source was rebased
- * since) no longer names a state on the source's line, so the fork is used.
+ * lines). A rebase can shorten the source or reuse a revision on a new
+ * line. When planning against a live source, only trust a recorded head
+ * on that same fork. Older receipts without a pin get a full comparison.
  */
-export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | null): MergeIntoBase {
-  if (last && last.targetRevision > ancestorRevision && last.sourceRevision >= ancestorRevision) {
+export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | null, source?: {
+  readonly head: number;
+  readonly fork: Pick<BranchRef, "baseRevision" | "parentBranchId">;
+}): MergeIntoBase {
+  const sameLine = !source || (last?.sourceFork && last.sourceRevision <= source.head
+    && last.sourceFork.baseRevision === source.fork.baseRevision
+    && last.sourceFork.parentBranchId === source.fork.parentBranchId);
+  if (last && sameLine && last.targetRevision > ancestorRevision && last.sourceRevision >= ancestorRevision) {
     return { kind: "last_merge", sourceRevision: last.sourceRevision, targetFrom: last.targetRevision };
   }
   return { kind: "fork", sourceRevision: ancestorRevision, targetFrom: ancestorRevision };
@@ -86,6 +98,10 @@ export interface BranchMergeIntoInput {
   readonly changedOnSource: readonly ElementId[];
   /** Ids the target changed since the base (or since the last merge). */
   readonly changedOnTarget: readonly ElementId[];
+  /** A prior merge exists but its source line is no longer known. Do not restore reverted target work silently. */
+  readonly reviewReverts?: boolean;
+  /** Settings that differed from the fork at least once on the target. */
+  readonly targetSettingsTouched?: ReadonlySet<string>;
   readonly connections?: { readonly source: ConnectionChanges; readonly target: ConnectionChanges };
   /** The target's schedules, viewports and tables, so a new source document can't duplicate one. */
   readonly targetDocuments?: Iterable<BimElement>;
@@ -221,7 +237,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
   // Read twice when resolutions settle duplicates: never a one-shot iterator.
   const documents = input.targetDocuments && resolutions.length > 0 && !Array.isArray(input.targetDocuments) ? [...input.targetDocuments] : input.targetDocuments;
   const sides = input.sides ?? UNNAMED_SIDES;
-  const initial = threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, documents, sides);
+  const initial = threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, documents, sides, input.reviewReverts);
   const resolved = resolutions.length > 0
     ? resolveMergeConflicts(initial, { base: input.base, main: input.target, branch: input.source, changedOnMain: onTarget, resolutions, sides, ...(documents ? { mainElements: documents } : {}) })
     : initial;
@@ -295,10 +311,11 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
   }
 
   // Settings: `ours` on the whole of them keeps the target's when they don't conflict.
-  const settingsInitial = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, [], sides) : null;
+  const reviewRestoredKeys = input.reviewReverts ? input.targetSettingsTouched : undefined;
+  const settingsInitial = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, [], sides, reviewRestoredKeys) : null;
   const keepSettings = settingsInitial !== null && settingsInitial.conflict === null && settingsInitial.nextSettings !== null &&
     resolutions.some((r) => r.elementId === MODEL_SETTINGS_MERGE_ID && r.choose === "ours" && r.field === undefined);
-  const settings = input.settings && !keepSettings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides) : null;
+  const settings = input.settings && !keepSettings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides, reviewRestoredKeys) : null;
 
   // Locks on the target refuse the landing: say so now, never at apply.
   if (input.targetModel) {

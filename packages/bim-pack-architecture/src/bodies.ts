@@ -38,13 +38,13 @@ function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number,
   // Keep the legacy small-leaf fallback for doors without a usable grid.
   if (!layout?.horizontal && !layout?.vertical
     && (b - a <= 2 * stile + MIN_PANE_MM || top - h.lo <= bottomRail + stile + MIN_PANE_MM)) {
-    out.push(box(h, a, b, l0, l1, h.lo, top));
+    out.push(box(h, a, b, l0, l1, h.lo, top, "closure"));
     return;
   }
-  out.push(box(h, a, a + stile, l0, l1, h.lo, top));
-  out.push(box(h, b - stile, b, l0, l1, h.lo, top));
-  out.push(box(h, a + stile, b - stile, l0, l1, h.lo, h.lo + bottomRail));
-  out.push(box(h, a + stile, b - stile, l0, l1, top - stile, top));
+  out.push(box(h, a, a + stile, l0, l1, h.lo, top, "closure"));
+  out.push(box(h, b - stile, b, l0, l1, h.lo, top, "closure"));
+  out.push(box(h, a + stile, b - stile, l0, l1, h.lo, h.lo + bottomRail, "closure"));
+  out.push(box(h, a + stile, b - stile, l0, l1, top - stile, top, "closure"));
   const left = a + stile, right = b - stile, low = h.lo + bottomRail, high = top - stile;
   // Run verticals continuously. Each horizontal stops at the next vertical,
   // so neither glass nor opaque members overlap at the intersections.
@@ -53,7 +53,7 @@ function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number,
     for (const fraction of layout?.horizontal ?? []) {
       const centre = low + fraction * (high - low);
       out.push(box(h, x0, x1, offset - GLASS_MM / 2, offset + GLASS_MM / 2, z, centre - DIVIDER_MM / 2, "glazing"));
-      out.push(box(h, x0, x1, l0, l1, centre - DIVIDER_MM / 2, centre + DIVIDER_MM / 2));
+      out.push(box(h, x0, x1, l0, l1, centre - DIVIDER_MM / 2, centre + DIVIDER_MM / 2, "closure"));
       z = centre + DIVIDER_MM / 2;
     }
     out.push(box(h, x0, x1, offset - GLASS_MM / 2, offset + GLASS_MM / 2, z, high, "glazing"));
@@ -62,7 +62,7 @@ function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number,
   for (const fraction of layout?.vertical ?? []) {
     const centre = left + fraction * (right - left);
     column(x, centre - DIVIDER_MM / 2);
-    out.push(box(h, centre - DIVIDER_MM / 2, centre + DIVIDER_MM / 2, l0, l1, low, high));
+    out.push(box(h, centre - DIVIDER_MM / 2, centre + DIVIDER_MM / 2, l0, l1, low, high, "closure"));
     x = centre + DIVIDER_MM / 2;
   }
   column(x, right);
@@ -98,7 +98,7 @@ export const DOOR_BODY: ClassSolidsRow = {
     const top = h.hi - FRAME_FACE_MM;
     const glazed = hasGlazedLeaf(el, ctx.elements);
     const rail = doorBottomRailMm(el, ctx.elements);
-    const leaf = (a: number, b: number) => (glazed ? glazedPanel(h, a, b, (d0 + d1) / 2, top, rail, out) : out.push(box(h, a, b, d0, d1, h.lo, top)));
+    const leaf = (a: number, b: number) => (glazed ? glazedPanel(h, a, b, (d0 + d1) / 2, top, rail, out) : out.push(box(h, a, b, d0, d1, h.lo, top, "closure")));
     if ((op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && glazed) {
       // Subtracting translated void bounds can round an exact minimum pane below 20 mm.
       const width = el.kind === "opening" ? el.width : h.b - h.a;
@@ -118,13 +118,13 @@ export const DOOR_BODY: ClassSolidsRow = {
         const z1 = z0 + panelH - 6;
         if (i === panels - 1 && panelH > 300) {
           const stile = 120;
-          out.push(box(h, s0, s0 + stile, d0, d1, z0, z1));
-          out.push(box(h, s1 - stile, s1, d0, d1, z0, z1));
-          out.push(box(h, s0 + stile, s1 - stile, d0, d1, z0, z0 + 70));
-          out.push(box(h, s0 + stile, s1 - stile, d0, d1, z1 - 70, z1));
+          out.push(box(h, s0, s0 + stile, d0, d1, z0, z1, "closure"));
+          out.push(box(h, s1 - stile, s1, d0, d1, z0, z1, "closure"));
+          out.push(box(h, s0 + stile, s1 - stile, d0, d1, z0, z0 + 70, "closure"));
+          out.push(box(h, s0 + stile, s1 - stile, d0, d1, z1 - 70, z1, "closure"));
           out.push(box(h, s0 + stile, s1 - stile, (d0 + d1) / 2 - GLASS_MM / 2, (d0 + d1) / 2 + GLASS_MM / 2, z0 + 70, z1 - 70, "glazing"));
         } else {
-          out.push(box(h, s0, s1, d0, d1, z0, z1));
+          out.push(box(h, s0, s1, d0, d1, z0, z1, "closure"));
         }
       }
     } else if (op.includes("FOLDING")) {
@@ -134,7 +134,7 @@ export const DOOR_BODY: ClassSolidsRow = {
       for (let i = 0; i < count; i++) {
         const a = s0 + i * panelW + (i === 0 ? 0 : LEAF_GAP_MM / 2);
         const b = s0 + (i + 1) * panelW - (i === count - 1 ? 0 : LEAF_GAP_MM / 2);
-        out.push(box(h, a, b, d0, d1, h.lo, top));
+        out.push(box(h, a, b, d0, d1, h.lo, top, "closure"));
       }
     } else if (op === "REVOLVING") {
       // Revolving door: center hub shaft + crossed wings spanning the vestibule

@@ -4,6 +4,7 @@ import { GuestClient } from '@permitzip/bim-sync/guest-client'
 import { loadAddOns } from '../../contracts/building-model/add-ons'
 import { initPartGeometry } from '../../contracts/bim/part-geometry'
 import { place3dView } from './show-view-3d'
+import { GuestShapes, type GuestMeshFile } from './guest-shapes'
 import { WalkLine } from './walk-line'
 
 /** How long a dropped guest tries to come back. The server keeps their place about as long. */
@@ -34,6 +35,8 @@ export interface GuestLine {
   readonly protocols: readonly string[]
   /** The host's own code for "you are out": coming back won't work. */
   readonly closedCode: number
+  /** Fetches an imported object's exact shape. Without it, such objects aren't drawn. */
+  readonly meshFile?: GuestMeshFile
 }
 
 /**
@@ -43,6 +46,7 @@ export interface GuestLine {
 export class GuestSession {
   readonly walks = new WalkLine({ viewer: () => this.state.viewer, line: () => (this.state.online ? this.client : null), me: () => this.state.me.id, guest: true })
   private readonly client: GuestClient
+  private readonly shapes: GuestShapes | null
   private socket: WebSocket | null = null
   private state: GuestState = { me: { id: 'guest', kind: 'human', name: 'Guest' }, viewer: null, model: null, view: null, ready: false, online: false, arrived: 0, problem: null, endsAt: null }
   private readonly listeners = new Set<() => void>()
@@ -57,6 +61,10 @@ export class GuestSession {
   private placing: Promise<void> = Promise.resolve()
 
   constructor(private readonly container: HTMLElement, private readonly line: GuestLine, private readonly out: (why: string) => void) {
+    this.shapes = line.meshFile ? new GuestShapes(line.meshFile, () => {
+      const { viewer, model } = this.state
+      if (viewer && model) viewer.setAuthored(model, model)
+    }) : null
     this.client = new GuestClient((text) => {
       if (this.socket?.readyState !== WebSocket.OPEN) return false
       this.socket.send(text)
@@ -66,12 +74,14 @@ export class GuestSession {
         this.lostAt = null
         this.tries = 0
         this.change({ me, online: true, problem: null })
+        this.shapes?.again()
       },
       onModel: (model, startViewId) => {
         const start = startViewId === null ? undefined : model.elements[startViewId]
         const view = start?.kind === 'view' ? start : null
         this.change({ model, view, arrived: 1, problem: null })
         this.draw()
+        this.shapes?.building(model)
       },
       onPresence: (id, presence, guest) => {
         if (presence) this.walkers.add(id)
@@ -146,6 +156,7 @@ export class GuestSession {
       if (!await place3dView(viewer, model, view, { levels: liveView(model, view).levels, cancelled })) return
     } else if (first) await viewer.frame(undefined, false)
     this.change({ ready: true })
+    this.shapes?.begin()
   }
 
   private connect(): void {
@@ -192,6 +203,7 @@ export class GuestSession {
     this.over = true
     clearTimeout(this.timer)
     this.client.dispose()
+    this.shapes?.dispose()
     this.walks.dropped()
     this.socket?.close()
     this.socket = null
