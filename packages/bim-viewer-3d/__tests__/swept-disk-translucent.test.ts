@@ -4,16 +4,16 @@
  * Verifies that `KindSolidShape` form `"swept_disk"` and `SOLID_LOOKS` `"translucent"`
  * flow cleanly through 3D viewer solid generation (`elementSolids`) and binary GLB export.
  */
-import { CLASS_POINT, ELEMENT_KIND_POINT, type BimElement, CLASS_SOLIDS_POINT, type ClassSolidPart, type ModelState } from "@permitzip/bim-kernel";
+import { CLASS_POINT, ELEMENT_KIND_POINT, SURFACE_GROUP_LOOK, type BimElement, CLASS_SOLIDS_POINT, type ClassSolidPart, type ModelState } from "@permitzip/bim-kernel";
 import { exportGlb } from "@permitzip/bim-kernel/formats";
 import { withPackSet, bindModelPacks, contribute, definePack, PackSet, unbindModelPacks } from "../../bim-kernel/src/packs";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { MATERIAL_POINT } from "../../bim-kernel/src/materials";
-import { castsShadow, GROUP_STYLE } from "../src/group-style";
+import { castsShadow } from "../src/group-style";
 import { classBodySolids, elementSolids, modelSolids } from "../src/native-geometry";
 
 it("lets light through the envelope while leaving the core and opaque closures solid", () => {
-  expect(GROUP_STYLE.translucent.opacity).toBe(0.28);
+  expect(SURFACE_GROUP_LOOK.translucent.opacity).toBe(0.28);
   expect(castsShadow("translucent")).toBe(false);
   expect(castsShadow("equipment")).toBe(true);
   expect(castsShadow("closure")).toBe(true);
@@ -111,7 +111,9 @@ describe("swept_disk and translucent look in 3D viewer and GLB export", () => {
     expect(visible.find(s => s.group === "equipment")?.materialId).toBe("zzsd.grey");
     expect(visible.find(s => s.group === "translucent")?.materialId).toBeUndefined();
     const painted = exportGlb({ ...model, elements: { ...model.elements, c1: material } }, { kind: "model" }, { detail: "fine" });
-    expect(painted.scene.materials.map(m => m.baseColorFactor[3])).toEqual([0.6, 0.32]);
+    expect(painted.scene.materials.map(m => m.baseColorFactor[3])).toEqual([0.6, 0.28]);
+    // The envelope exports as the 3D editor shows it, not in the paint of what holds it.
+    expect(painted.scene.materials[1]).toMatchObject({ hexColor: `#${SURFACE_GROUP_LOOK.translucent.color.toString(16)}`, doubleSided: true });
 
     const glb = exportGlb(model, { kind: "model" }, { detail: "fine" });
     expect(glb.bytes.byteLength).toBeGreaterThan(200);
@@ -119,7 +121,7 @@ describe("swept_disk and translucent look in 3D viewer and GLB export", () => {
     const json = JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)));
     expect(json.meshes).toHaveLength(1);
     const primitives = json.meshes[0].primitives;
-    expect(primitives.map(({ material }: { material: number }) => json.materials[material].pbrMetallicRoughness.baseColorFactor[3])).toEqual([1, 0.32]);
+    expect(primitives.map(({ material }: { material: number }) => json.materials[material].pbrMetallicRoughness.baseColorFactor[3])).toEqual([1, 0.28]);
     expect(json.materials[primitives[1].material]).toMatchObject({ alphaMode: "BLEND", doubleSided: true });
     // The same ranges drive federation and GLB. Each primitive owns only its group's vertices.
     const groups = glb.scene.nodes[0]!.materialGroups!;

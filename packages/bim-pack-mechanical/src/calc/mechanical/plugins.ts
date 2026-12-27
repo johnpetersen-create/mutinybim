@@ -1,3 +1,4 @@
+import { dwellingVentilationCalc } from "../dwelling-ventilation";
 import { heatPumpElectrical, spaceHeating } from "./heating-duty";
 import { DUCT_MATERIALS, type RunSize } from "@permitzip/bim-kernel";
 import { DUCT_ROUGHNESS_MM, PA_PER_IN_WC, airProperties, ductSection, frictionRate, systemPressure, type PartPressure, type SystemPressureReport } from "../../routing/pressure";
@@ -138,4 +139,4 @@ export const ductSystemPressureCalc = defineCalc({
   },
 });
 
-export const MECHANICAL_CALCS = [ductFrictionCalc, ductSystemPressureCalc, heatPumpElectrical, spaceHeating] as const;
+export const MECHANICAL_CALCS = [ductFrictionCalc, ductSystemPressureCalc, heatPumpElectrical, spaceHeating, dwellingVentilationCalc] as const;

@@ -7,7 +7,8 @@ import { connectorEndsTable, type HostedPlacement } from "./kinds/ends";
 import { hostedAt, withHostedPosition } from "./kinds/hosted";
 import { treeNetwork, type TreeNetwork, type TreeTotal } from "./tree-network";
 import { deriveRuns, deriveRunsAfter } from "./routing/derive";
-import { loadPointsNaming } from "./load-points/model";
+import { partConnectionTypeName } from "./load-points/model";
+import { catalogKey } from "./catalog/key";
 import { runEndOf, type LoadRecord } from "./requirements/anchor";
 import { shareLoadIndex } from "./requirements/load-index";
 import { routingNeighbours } from "./routing/validate";
@@ -527,6 +528,7 @@ function deriveRest(base: ModelState, draft: ModelState, net: NetworkIndex, touc
   const working = draft.elements as Record<string, BimElement>;
   const runSeeds = new Set<ElementId>();
   const touchedPartTypes = new Set<ElementId>();
+  const connectionTypes = new Set<string>();
   for (const id of touched) {
     const now = working[id];
     const was = base.elements[id];
@@ -534,14 +536,28 @@ function deriveRest(base: ModelState, draft: ModelState, net: NetworkIndex, touc
     if (now?.kind === "part_type" || was?.kind === "part_type") touchedPartTypes.add(id);
     // A load point added, edited or removed changes what its pipe carries.
     for (const lp of [now, was]) if (lp?.kind === "load_point") addRunEnd(runSeeds, lp);
-    for (const ct of [now, was]) if (ct?.kind === "service_catalog" && ct.entry.type === "connection_type") for (const lp of loadPointsNaming(working, ct.entry.designator)) addRunEnd(runSeeds, lp);
+    for (const ct of [now, was]) {
+      if (ct?.kind === "service_catalog" && ct.entry.type === "connection_type") connectionTypes.add(catalogKey(ct.entry.designator));
+    }
     for (const n of routingNeighbours(now)) runSeeds.add(n);
     for (const n of routingNeighbours(was)) runSeeds.add(n);
   }
-  // A part type edit (design flow, connector role, pass-through links, or type load parameters) refreshes every live instance's connected runs.
-  if (touchedPartTypes.size > 0) {
+  // A catalog quantity can feed a load point or a directly connected part.
+  // Collect the names first so a merge walks each kind once for all its entries.
+  if (connectionTypes.size > 0) {
+    for (const lp of elementsOfKind(working, "load_point")) {
+      if (connectionTypes.has(catalogKey(lp.connectionType))) addRunEnd(runSeeds, lp);
+    }
+  }
+  if (touchedPartTypes.size > 0 || connectionTypes.size > 0) {
     for (const part of elementsOfKind(working, "part")) {
-      if (!touchedPartTypes.has(part.typeId)) continue;
+      if (!touchedPartTypes.has(part.typeId)) {
+        if (!part.links || connectionTypes.size === 0) continue;
+        // A starter applies only while its record exists. Undoing its creation
+        // must refresh the same runs as adding it.
+        const name = partConnectionTypeName(working, part) ?? partConnectionTypeName(base.elements, part);
+        if (name === null || !connectionTypes.has(catalogKey(name))) continue;
+      }
       runSeeds.add(part.id);
       for (const n of routingNeighbours(part)) runSeeds.add(n);
     }

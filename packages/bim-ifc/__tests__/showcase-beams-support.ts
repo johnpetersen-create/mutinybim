@@ -6,7 +6,12 @@ import type { Beam } from "@permitzip/bim-kernel";
 export function showcaseBeamInventory(originals: readonly Beam[]) {
   const edge = originals.find((beam) => beam.id === "pc-edge");
   if (!edge) throw new Error("Missing S-601 edge beam");
-  const level = originals.filter((beam) => beam !== edge);
+  // S-535 has four level plates and two pitched rafters. Match by ID before partitioning by slope.
+  const plates = originals.filter((beam) => beam.id.startsWith("s535-plate-"));
+  const rafters = originals.filter((beam) => beam.id.startsWith("s535-rafter-"));
+  expect(plates.map((b) => b.id).sort()).toEqual(["s535-plate-high-lower", "s535-plate-high-upper", "s535-plate-low-lower", "s535-plate-low-upper"]);
+  expect(rafters.map((b) => b.id).sort()).toEqual(["s535-rafter-1", "s535-rafter-2"]);
+  const level = originals.filter((beam) => beam !== edge && !rafters.includes(beam));
   const secondaryBay = level.filter((b) => b.groupId === "group-s605-secondary-girder");
   expect(secondaryBay.map((b) => b.id).sort()).toEqual(["s605-beam-b1", "s605-beam-b2", "s605-beam-b3", "s605-beam-g1"]);
   const annotationBay = level.filter((b) => b.groupId === "group-s509-annotation");
@@ -37,6 +42,6 @@ export function showcaseBeamInventory(originals: readonly Beam[]) {
   expect(bay.map((beam) => beam.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
   const timber = level.filter((beam) => beam.id.startsWith("s508-"));
   expect(timber.map((beam) => beam.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
-  expect(level.length - studyBeams.length - moved.length - stretched.length - connectivity.length - shell.length).toBe(84);
-  return { level, edge, steelCount: 74 + studyBeams.length, stretched, moved, connectivity, shell, bay, timber, statedBay };
+  expect(level.length - studyBeams.length - moved.length - stretched.length - connectivity.length - shell.length - plates.length).toBe(84);
+  return { level, edge, plates, rafters, steelCount: 74 + studyBeams.length, stretched, moved, connectivity, shell, bay, timber, statedBay };
 }

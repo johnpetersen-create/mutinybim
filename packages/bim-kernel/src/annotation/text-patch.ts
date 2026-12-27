@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { KernelError } from "../model";
 import type { ElementId } from "../types";
-import type { NoteParagraph, NoteRun } from "./rich-text";
+import { normalizeNoteRuns, type NoteParagraph, type NoteRun } from "./rich-text";
 
 /**
  * Shared targeted text-patching primitives used across every text-bearing
@@ -113,29 +113,6 @@ export function applyTextReplaces(
   return current;
 }
 
-function sameRunStyle(a: NoteRun, b: NoteRun): boolean {
-  return (
-    Boolean(a.bold) === Boolean(b.bold) &&
-    Boolean(a.italic) === Boolean(b.italic) &&
-    Boolean(a.underline) === Boolean(b.underline) &&
-    a.size === b.size
-  );
-}
-
-function mergeAdjacentRuns(runs: readonly NoteRun[]): NoteRun[] {
-  const out: NoteRun[] = [];
-  for (const r of runs) {
-    if (r.text.length === 0) continue;
-    const prev = out[out.length - 1];
-    if (prev && sameRunStyle(prev, r)) {
-      out[out.length - 1] = { ...prev, text: prev.text + r.text };
-    } else {
-      out.push(r);
-    }
-  }
-  return out.length > 0 ? out : [{ text: "" }];
-}
-
 function replaceSpanInRuns(runs: readonly NoteRun[], mStart: number, mEnd: number, replacement: string): NoteRun[] {
   const out: NoteRun[] = [];
   let cursor = 0;
@@ -161,7 +138,8 @@ function replaceSpanInRuns(runs: readonly NoteRun[], mStart: number, mEnd: numbe
       out.push({ ...run, text: run.text.slice(mEnd - s) });
     }
   }
-  return mergeAdjacentRuns(out);
+  const merged = normalizeNoteRuns(out);
+  return merged.length ? merged : [{ text: "" }];
 }
 
 function applyOpToParagraphs(

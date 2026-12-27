@@ -50,7 +50,12 @@ async function syncPath(file: string, mode: "r" | "r+"): Promise<void> {
 export class ModelCreator {
   private readonly work: string;
 
-  constructor(private readonly db: WebStore, private readonly volume: string) {
+  constructor(
+    private readonly db: WebStore,
+    private readonly volume: string,
+    /** A new model's file is in place (made, forked or recovered). */
+    private readonly onReady: (modelId: string) => void = () => {},
+  ) {
     this.work = path.join(volume, ".creating");
   }
 
@@ -154,6 +159,7 @@ export class ModelCreator {
         if (current.state === "reserved") {
           const published = !cancel && await this.publish(current, stage, initial);
           receipt = await this.db.finishCreation(current.owner_id, current.creation_key, published ? "ready" : "abandoned");
+          if (receipt?.state === "ready") this.onReady(receipt.model_id);
         } else {
           receipt = current;
         }

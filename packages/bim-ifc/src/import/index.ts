@@ -15,6 +15,7 @@ export interface IfcImportInput extends IfcReadOptions {
   readonly sourceKey: string;
   readonly reviewedPipeSlopeGroups?: PlanImportOptions["reviewedPipeSlopeGroups"];
   readonly reviewedPipeSizeGroups?: PlanImportOptions["reviewedPipeSizeGroups"];
+  readonly chosenPipeMaterialGroups?: PlanImportOptions["chosenPipeMaterialGroups"];
   readonly registry?: PlanImportOptions["registry"];
   readonly rules?: PlanImportOptions["rules"];
   /** Convert products shaped by a free-form mesh, naming their mesh files (`plan.meshFiles`) for the caller to keep. */
@@ -34,6 +35,7 @@ export function importIfc(text: string, input: IfcImportInput): IfcImportPlan & 
     ...(input.rules ? { rules: input.rules } : {}),
     ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
     ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
+    ...(input.chosenPipeMaterialGroups ? { chosenPipeMaterialGroups: input.chosenPipeMaterialGroups } : {}),
     ...(input.meshFiles ? { meshFiles: true } : {}),
   });
   return { ...plan, readMs: t1 - t0, planMs: performance.now() - t1 };

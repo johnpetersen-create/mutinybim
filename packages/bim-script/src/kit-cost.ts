@@ -2,6 +2,7 @@
 import {
   auditPricingIntegrity,
   capturePricingBaseline,
+  coatingQuantities,
   compareCostSources,
   convertPinnedAmount,
   costReportDigest,
@@ -34,6 +35,8 @@ import {
   type AssemblyPattern,
   type AssemblyTakeoff,
   type AuditPricingIntegrityOptions,
+  type CoatingProduct,
+  type CoatingQuantity,
   type BidLevelingComparison,
   type CompareCostSourcesOptions,
   type PricedDelta,
@@ -79,6 +82,10 @@ export type {
   BidLevelingLine,
   BidLevelingSourceCell,
   BidLevelingSourceColumn,
+  CoatingArea,
+  CoatingProduct,
+  CoatingQuantity,
+  CoatingVolumes,
   CompareCostSourcesOptions,
   CostBasisLevel,
   CostComparisonStatus,
@@ -353,6 +360,18 @@ export const cost = {
       return onWorking(ctx, "cost.auditIntegrity", (model) => auditPricingIntegrity(model, baseline, options));
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
+  },
+  /**
+   * How much of each paint or coating covers a set of measured areas: area × coats ÷ coverage, plus waste, unrounded,
+   * and the whole containers that takes, rounded once for each product. Every assumption is the caller's; there are no
+   * defaults. Give areas before waste. Needs no model.
+   */
+  coatingQuantities(products: readonly CoatingProduct[]): readonly CoatingQuantity[] {
+    try {
+      return coatingQuantities(products);
+    } catch (err) {
+      throw new ScriptRunError(`cost.coatingQuantities: ${err instanceof Error ? err.message : String(err)}`);
     }
   },
   /** Preserve an approved native currency amount beside an explicitly pinned FX conversion view. */

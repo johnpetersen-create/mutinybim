@@ -185,11 +185,19 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
     // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
     // as precast beams, since the importer reads the catalogue section they name.
-    const { steelCount, moved, stretched, connectivity, shell, bay, timber, statedBay } = showcaseBeamInventory(originals);
+    const { steelCount, moved, stretched, connectivity, shell, plates, rafters, bay, timber, statedBay } = showcaseBeamInventory(originals);
     const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    // The plain sloped edge and the two wood rafters have no declared precast section.
+    expect(back.report.classes.find((c) => c.label === "Beams")).toMatchObject({ linked: [{ reason: "it slopes", count: 3 }] });
     for (const before of originals) {
+      if (rafters.includes(before)) {
+        const { start, end } = line3d(showcase, before);
+        expect(end.z - start.z).toBeCloseTo((end.y - start.y) / 3, 3);
+        expect(isLinked(before.id)).toBe(true);
+        continue;
+      }
       if (before.id === "pc-edge") {
         const edge = line3d(showcase, before);
         expect(edge.end.z - edge.start.z).toBe(-305);
@@ -218,6 +226,15 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
       if (connectivity.includes(before)) {
         expect([got.widthMm, got.depthMm]).toEqual([152, 406]);
         expect(line3d(after, got)).toEqual(line3d(showcase, before));
+      }
+      if (plates.includes(before)) {
+        expect([got.widthMm, got.depthMm]).toEqual([88.9, 38.1]);
+        const actual = line3d(after, got);
+        const expected = line3d(showcase, before);
+        for (const end of ["start", "end"] as const) {
+          // The plate starts on a half-tenth in plan. Verify the exact imported tenth, including ties.
+          for (const axis of ["x", "y", "z"] as const) expect(actual[end][axis]).toBe(Math.round(expected[end][axis] * 10) / 10);
+        }
       }
       if (shell.includes(before)) {
         expect([got.widthMm, got.depthMm]).toEqual([before.widthMm, before.depthMm]);

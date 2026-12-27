@@ -51,6 +51,8 @@ import {
   VIEW_CATEGORIES,
   VIEW_FLOOR_UNDERLAY_FEATURE,
   VIEW_SITE_IMAGERY_FEATURE,
+  VIEW_SURFACE_COLORS_FEATURE,
+  SURFACE_COLORS,
   VIEW_3D_ANNOTATIONS_FEATURE,
   VIEW_CUT_FILL_FEATURE,
   VIEW_GRID_HEADS_FEATURE,
@@ -465,6 +467,7 @@ const viewPropsPatchObject = z
     /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors (0.5–3.0). */
     symbolScale: z.number().finite().min(0.5).max(3),
     visualStyle: z.enum(VISUAL_STYLES),
+    surfaceColors: z.enum(SURFACE_COLORS),
     showHiddenLines: z.boolean(),
     hiddenLineCategories: z.array(z.enum(VIEW_CATEGORIES)).max(VIEW_CATEGORIES.length),
     lineWeights: z.partialRecord(z.enum(VIEW_CATEGORIES), z.object({ cut: z.enum(LINE_WEIGHTS), projection: z.enum(LINE_WEIGHTS) }).partial().strict()),
@@ -544,6 +547,8 @@ function checkGridHeadsPatch(gridHeads: unknown, viewId: string): void {
 
 const CUT_FILL_UNREAD = "Cut fills by material can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
+const SURFACE_COLORS_UNREAD = "Color or gray surfaces can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+
 const LIST_FILTERS_UNREAD = "Schedule filters with several values can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
 const DIMENSION_TEXT_UNREAD = "This dimension's moved or opaque text can't be saved yet: the model server or another open page is an older version. Update it and try again.";
@@ -596,6 +601,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
     if (!existing?.gridHeads || canonicalJson(existing.gridHeads) !== canonicalJson(restored.props.gridHeads)) return GRID_HEADS_UNREAD;
   }
   if (restored.props?.cutFill !== undefined && restored.props.cutFill !== existing?.cutFill && !peersReadStoredFeature(VIEW_CUT_FILL_FEATURE)) return CUT_FILL_UNREAD;
+  if (restored.props?.surfaceColors !== undefined && restored.props.surfaceColors !== existing?.surfaceColors && !peersReadStoredFeature(VIEW_SURFACE_COLORS_FEATURE)) return SURFACE_COLORS_UNREAD;
   if (restored.kind === "view" && restored.viewType === "chart" && !peersReadStoredFeature(VIEW_CHART_FEATURE)) {
     const previous = current?.kind === "view" && !current.deleted ? current.props?.chart : undefined;
     if (!previous || canonicalJson(previous) !== canonicalJson(restored.props?.chart)) return CHARTS_UNREAD;
@@ -615,6 +621,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
 function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readonly<Record<string, unknown>> | undefined, viewId: string): void {
   checkGridHeadsPatch(patch?.gridHeads, viewId);
   if (patch?.cutFill !== undefined && !peerReads(VIEW_CUT_FILL_FEATURE)) fail(CUT_FILL_UNREAD, [viewId]);
+  if (patch?.surfaceColors !== undefined && !peerReads(VIEW_SURFACE_COLORS_FEATURE)) fail(SURFACE_COLORS_UNREAD, [viewId]);
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (KERNEL_VIEW_PROP_KEYS.has(key) || value === undefined) continue;
     const refusal = viewGraphicsHintsRefusal(key, value, viewType);

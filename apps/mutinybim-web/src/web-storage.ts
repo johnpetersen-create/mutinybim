@@ -18,6 +18,7 @@ import { createJsonFileLibraryAssetRepository, createLibraryAssetStore, type Lib
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore, type ModelFileStore } from "./model-file-store";
 import { hostedChecks } from "./hosted-checks";
+import { ModelPictures, type DrawModelPicture } from "./model-pictures";
 import { ModelStore } from "./models";
 import type { NotePublicationModels } from "./note-publication";
 
@@ -58,6 +59,8 @@ export interface WebStorage<Models extends WebModels = WebModels> {
   /** Files a model's own records name, such as imported 3D shapes. Absent: only the sample's are there. */
   readonly content?: ModelContent;
   readonly ifc?: ReturnType<typeof ifcReferences>;
+  /** One small picture of each model. Absent: models have none. */
+  readonly pictures?: Pick<ModelPictures, "read" | "remove">;
   /** Signal pending operations to stop retrying. Keep all resources usable until close. */
   beginShutdown?(): void | Promise<void>;
   /** Drain writes and release only resources owned by this bundle. The app closes db afterwards. */
@@ -76,15 +79,17 @@ export type WebStorageFactory<Models extends WebModels = WebModels> = (context: 
 /** The existing personal/self-hosted storage layout and durability behavior. */
 export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?: ObjectStore,
   hosted?: { uploads: WebUploads & { content?: ModelContent }; ifc?: ReturnType<typeof ifcReferences>; library?: ObjectStore | { blobs: LibraryBlobStore }; catalog?: LibraryCatalog },
-  checks = hostedChecks()): WebStorage<ModelStore> {
+  checks = hostedChecks(), drawPicture?: DrawModelPicture): WebStorage<ModelStore> {
   const touches = new Set<Promise<void>>();
-  const models = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
+  const models: ModelStore = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
+    pictures.changed(modelId);
     const touch: Promise<void> = db.touchModel(modelId)
       .catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }))
       .finally(() => touches.delete(touch));
     touches.add(touch);
   }, undefined, db, config.meetingVoice, checks);
-  const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
+  const pictures = new ModelPictures(path.join(config.dataDir, "model-pictures"), (modelId) => models.savedFile(modelId), drawPicture);
+  const creator = new ModelCreator(db, path.join(config.dataDir, "models"), (modelId) => pictures.changed(modelId));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const fileStore = bucket ?? diskObjectStore(filesRoot);
   const hasSpace = async (bytes: number) => {
@@ -126,14 +131,15 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
     repo: createJsonFileLibraryAssetRepository(index),
   });
   return {
-    models, creator, files, library, content, ...(hosted && { uploads: hosted.uploads, ifc: hosted.ifc }),
+    models, creator, files, library, content, pictures, ...(hosted && { uploads: hosted.uploads, ifc: hosted.ifc }),
     beginShutdown() {
       checks.stop();
       models.beginShutdown();
+      void pictures.close();
     },
     async close() {
       try { await models.flush(); }
-      finally { await Promise.all(touches); }
+      finally { await Promise.all([pictures.close(), ...touches]); }
     },
   };
 }

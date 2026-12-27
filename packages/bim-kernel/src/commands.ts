@@ -43,7 +43,8 @@ import { executeServiceBatchCommand, isServiceBatchCommand, serviceBatchCommandS
 import { executeProposeCommand, isProposeCommand, proposeCommandSchemas } from "./propose/commands";
 import { architectureCommandSchemas, executeArchitectureCommand, isArchitectureCommand } from "./commands/architecture";
 import { elementCommandSchemas, executeElementCommand, isElementCommand } from "./elements/commands";
-import { executeSystemGraphicsCommand, isSystemGraphicsCommand, systemGraphicsCommandSchemas } from "./routing/system-graphics";
+import { executeSystemGraphicsCommand } from "./routing/set-system-graphics";
+import { isSystemGraphicsCommand, systemGraphicsCommandSchemas } from "./routing/system-graphics";
 import { executeLoadPointCommand, isLoadPointCommand, loadPointCommandSchemas } from "./load-points/commands";
 import { executeSpatialCommand, isSpatialCommand, spatialCommandSchemas } from "./commands/spatial";
 import { executeSpaceCommand, isSpaceCommand, spaceCommandSchemas } from "./spaces/commands";

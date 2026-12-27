@@ -94,7 +94,7 @@ export type TwelveMonthNumbers = readonly [
 ];
 
 export interface AnnualEnergyReport {
-  /** Partial readings with no independent annual total must not be ranked as a full year. */
+  /** Missing or partial readings with no independent annual total must not be ranked as a full year. */
   readonly incompleteYear?: true;
   readonly totalSiteKwh: number;
   readonly totalSiteKbtu: number;
@@ -378,7 +378,12 @@ export function parseAnnualEnergyResults(
     }
   }
 
-  let totalSiteKwh = 0;
+  // An absent total must stay distinct from a measured zero until we know
+  // whether the monthly profile can support an annual comparison.
+  let reportedSiteKwh: number | undefined;
+  const noteSiteTotal = (kwh: number): void => {
+    if (Number.isFinite(kwh) && kwh >= 0 && (reportedSiteKwh === undefined || reportedSiteKwh === 0)) reportedSiteKwh = kwh;
+  };
   let unmetHeatingHours: number | null = null;
   let unmetCoolingHours: number | null = null;
   let peakDemandKw: number | null = null;
@@ -405,11 +410,11 @@ export function parseAnnualEnergyResults(
   if (isPlainRecord(summaryJson)) {
     if (source === "energyplus_csv" && hasAnnualReading(summaryJson)) source = "energyplus_json";
     if (summaryJson.totalSiteKwh !== undefined) {
-      totalSiteKwh = finiteNum(summaryJson.totalSiteKwh);
+      noteSiteTotal(finiteNum(summaryJson.totalSiteKwh, NaN));
     } else if (summaryJson.totalSiteEnergyGJ !== undefined) {
-      totalSiteKwh = finiteNum(summaryJson.totalSiteEnergyGJ) * GJ_TO_KWH;
+      noteSiteTotal(finiteNum(summaryJson.totalSiteEnergyGJ, NaN) * GJ_TO_KWH);
     } else if (summaryJson.totalSiteKbtu !== undefined) {
-      totalSiteKwh = finiteNum(summaryJson.totalSiteKbtu) / KWH_TO_KBTU;
+      noteSiteTotal(finiteNum(summaryJson.totalSiteKbtu, NaN) / KWH_TO_KBTU);
     }
 
     unmetHeatingHours = reportedHours(summaryJson.unmetHeatingHours) ?? reportedHours(summaryJson.timeSetpointNotMetHeatingHours);
@@ -526,8 +531,7 @@ export function parseAnnualEnergyResults(
           const valIdx = headers.findIndex((h) => /total energy/i.test(h));
           const idx = valIdx >= 0 ? valIdx : 2;
           const scale = unitScaleToKwh(headers[idx] ?? "[GJ]");
-          const parsed = finiteNum(cells[idx], 0) * scale;
-          if (parsed > 0 && totalSiteKwh === 0) totalSiteKwh = parsed;
+          noteSiteTotal(finiteNum(cells[idx], NaN) * scale);
         }
       } else if (section === "end_uses") {
         if (headers.length === 0 && cells.some((c) => /electricity/i.test(c))) {
@@ -552,6 +556,7 @@ export function parseAnnualEnergyResults(
           continue;
         }
 
+        let hasEnergyCell = false;
         let rowElec: number | undefined;
         let rowFuel = 0;
         let rowOther = 0;
@@ -561,6 +566,7 @@ export function parseAnnualEnergyResults(
           if (isNonEnergyWaterColumn(h)) continue;
           const kwh = finiteNum(cells[c], NaN) * unitScaleToKwh(h);
           if (!Number.isFinite(kwh)) continue;
+          hasEnergyCell = true;
           if (hLower.includes("electricity")) rowElec = (rowElec ?? 0) + kwh;
           else if (hLower.includes("gas") || hLower.includes("fuel") || hLower.includes("propane") || hLower.includes("diesel")) rowFuel += kwh;
           else rowOther += kwh;
@@ -570,7 +576,7 @@ export function parseAnnualEnergyResults(
         if (rowLabel.startsWith("total end uses")) {
           electricityTotalKwh ??= rowElec;
           if (fuelTotalKwh === 0) fuelTotalKwh = rowFuel;
-          if (totalSiteKwh === 0 && rowTotal > 0) totalSiteKwh = rowTotal;
+          if (hasEnergyCell) noteSiteTotal(rowTotal);
           section = "none";
         } else if (rowLabel === "heating") {
           heatingKwh += rowTotal;
@@ -802,7 +808,13 @@ export function parseAnnualEnergyResults(
   const monthlySum = monthly.reduce((a, b) => a + b, 0);
 
   const reportedMonths = new Set([...summaryMonths, ...tabularMonths, ...meterMonthly.keys()]);
-  const incompleteYear = totalSiteKwh <= 0 && endUseSum <= 0 && reportedMonths.size > 0 && reportedMonths.size < 12;
+  let totalSiteKwh = reportedSiteKwh ?? 0;
+  // A peak in kW or a comfort reading alone tells us nothing about annual kWh.
+  const measuredZero = reportedSiteKwh === 0 && monthlySum === 0;
+  const incompleteYear = !measuredZero && totalSiteKwh <= 0 && endUseSum <= 0 && reportedMonths.size < 12;
+  if (incompleteYear && reportedMonths.size === 0) {
+    warnings.push("No annual energy use was reported. Supply a site total or a complete year of meter readings.");
+  }
   if (totalSiteKwh <= 0) {
     // A few metered months cannot stand in for an annual end-use total.
     const fullMeterYear = meterMonthly.size === 12 && monthlySum > 0;
@@ -1335,7 +1347,7 @@ function evaluateOneModelState(
  * and heating peak design loads, annual EUI and energy cost, QTO quantity
  * deltas, and optional incremental capex / simple payback.
  * Partial years stay visible but unranked. Annual deltas, savings and
- * payback are null if either report covers only part of the year.
+ * payback are null if either report lacks a full year of energy use.
  */
 export function compareScenarios(
   model: ModelState,
@@ -1427,7 +1439,7 @@ export function compareScenarios(
   const rankedEntries = [baseline, ...rows].filter((entry) => {
     if (!entry.annualEnergy.incompleteYear) return true;
     warnings.push(
-      `Scenario "${entry.id}" covers only part of the year. Supply an annual total or a complete year of readings to compare energy use and cost.`,
+      `Scenario "${entry.id}" lacks a full year of energy use. Supply an annual total or a complete year of readings to compare energy use and cost.`,
     );
     return false;
   });

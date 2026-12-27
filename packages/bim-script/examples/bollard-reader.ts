@@ -16,7 +16,7 @@ export default defineScript({
       { typeId: "demo.post", definition: post.build() },
       { typeId: "demo.reader", definition: reader.build() },
     ] });
-    const bollard = equipment.place(ctx, { level, id: "demo-post", type: "demo.post", mark: "POST-1",
+    const bollard = equipment.place(ctx, { level, id: "demo-post", type: "demo.post", discipline: "civil", mark: "POST-1",
       at: { x: units.mm(-20000), y: units.mm(2000) } });
     // Plan point in model coordinates, height relative to the post's base.
     equipment.place(ctx, { level, id: "demo-reader", type: "demo.reader", mark: "READER-1",

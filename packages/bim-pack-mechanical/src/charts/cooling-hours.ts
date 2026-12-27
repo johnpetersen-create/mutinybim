@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   asElementId,
+  chartSeriesLabels,
   defineChartSource,
   elementsOfKind,
   isLiveElement,
@@ -87,7 +88,8 @@ export const COOLING_HOURS_SOURCE = defineChartSource({
     const { spaces, activeCooling } = evaluateAnalyticalDesignDaySpaces({ model, allowedSpaceIds: rooms });
     if (spaces.length === 0) return refuse("None of these rooms has walls and a ceiling to work a load from");
 
-    const dayName = new Map(activeCooling.map((c) => [c.id, c.label]));
+    const dayName = chartSeriesLabels(new Map<string, string>(activeCooling.map((c) => [c.id, c.label])));
+    const roomNames = params.by === "room" ? chartSeriesLabels(new Map<string, string>(spaces.map((s) => [s.spaceId, roomName(model.elements, s.spaceId)]))) : null;
     interface Row { readonly room: ElementId | null; readonly day: string; readonly hour: number; readonly sensibleW: number; readonly latentW: number }
     const each: Row[] = spaces.flatMap((s) => s.coolingHours.map((h) => ({ room: s.spaceId, day: h.conditionId, hour: h.hour, sensibleW: h.roomSensibleW, latentW: h.roomLatentW })));
     const sums = new Map<string, Row>();
@@ -115,7 +117,7 @@ export const COOLING_HOURS_SOURCE = defineChartSource({
       columns: [
         quantity("hour", "Solar hour", "time", (r) => toSI(r.hour, "h"), "h"),
         text("day", "Design day", (r) => dayName.get(r.day) ?? r.day),
-        ...(params.by === "room" ? [text("room", "Room", (r) => (r.room ? roomName(model.elements, r.room) : null))] : []),
+        ...(params.by === "room" ? [text("room", "Room", (r) => (r.room ? (roomNames?.get(r.room) ?? r.room) : null))] : []),
         quantity("sensible", "Sensible load", "thermal_power", (r) => r.sensibleW),
         quantity("latent", "Latent load", "thermal_power", (r) => r.latentW),
         quantity("total", "Total load", "thermal_power", total),

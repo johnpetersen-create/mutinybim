@@ -19,8 +19,10 @@ export { renderScriptRequests, type RenderScriptRequestsOptions } from "./script
 export { ShortOfMemoryError } from "./render/words";
 export { RenderJobError, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./render/job";
 export { loadSolidEngine } from "./render/solid-engine";
-export { VIEW_RENDER_LIMITS, ViewRenderers, printPdfsApart, proposalChecksApart, renderViewsApart, savedDrawingsApart, type RenderViewsOptions, type ViewRenderLimits } from "./render/views";
-export { SET_CHECK_STOPPED, SET_PRINT_STOPPED, SHEET_PRINT_STOPPED, savedDrawingsHere, type DrawOptions, type DrawnImage, type DrawnPdf, type DrawnSet, type DrawnSheetPdf, type ImageDrawing, type SavedDrawings, type SetDrawing, type SetDrawOptions, type SheetDigestsDrawing, type SheetImageDrawing, type SheetPdfDrawing, type ViewImageDrawing, type ViewPdfDrawing } from "./render/saved-drawings";
+export { VIEW_RENDER_LIMITS, ViewRenderers, printPdfsApart, proposalChecksApart, renderViewsApart, savedDrawingsApart, savedImageApart, type RenderViewsOptions, type ViewRenderLimits } from "./render/views";
+export { SET_CHECK_STOPPED, SET_PRINT_STOPPED, SHEET_PRINT_STOPPED, savedDrawingsHere, type DrawOptions, type DrawnImage, type DrawnPdf, type DrawnSet, type DrawnSheetPdf, type ImageDrawing, type ModelImageDrawing, type SavedDrawings, type SetDrawing, type SetDrawOptions, type SheetDigestsDrawing, type SheetImageDrawing, type SheetPdfDrawing, type ViewImageDrawing, type ViewPdfDrawing } from "./render/saved-drawings";
+export type { ModelPictureKind } from "./render/model-picture";
+export type { SavedModelFile } from "./render/view-worker";
 export { RENDER_DEFAULT_DPI, RENDER_DEFAULT_MAX_PX, RENDER_MAX_DPI, RENDER_MAX_PX, highlightInView, highlightOnSheet, padBox, rasterizeSceneImage, unionBoxes, type PaperBox, type RenderedImage, type SceneImageOptions } from "./render/scene-image";
 export { printPdfsHere, type PdfPrintJob, type PdfPrinter, type PrintPdfsOptions } from "./scripts/print-pdf";
 export { RENDER_SERVICE_LIMITS, RENDER_SERVICE_PROTOCOL, renderServiceRenderer, type RenderServiceClientOptions } from "./render/service";

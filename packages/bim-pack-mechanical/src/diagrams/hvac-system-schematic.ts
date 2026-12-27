@@ -378,6 +378,8 @@ function discoverRoutedSystemEdges(
       return { entry, conn, band, score };
     });
     annotated.sort((a, b) => b.score - a.score || cmp(a.entry.node, b.entry.node));
+    const [best] = annotated;
+    if (!best) continue; // Unreachable: a component with no parts was skipped above.
 
     let sources: Array<{ readonly node: RunGraphNode; readonly partId: ElementId; readonly connId: string }>;
     if (isReturn) {
@@ -394,7 +396,7 @@ function discoverRoutedSystemEdges(
       if (centralNotOut.length > 0) {
         sources = centralNotOut.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
       } else {
-        sources = [annotated[0]!.entry];
+        sources = [best.entry];
       }
     } else {
       const explicitOuts = annotated.filter((a) => a.conn?.flowDirection === "out");
@@ -405,7 +407,7 @@ function discoverRoutedSystemEdges(
         if (centralNodes.length > 0 && centralNodes.length < annotated.length) {
           sources = centralNodes.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
         } else {
-          sources = [annotated[0]!.entry];
+          sources = [best.entry];
         }
       }
     }
@@ -426,8 +428,8 @@ function discoverRoutedSystemEdges(
 
       const parent = new Map<RunGraphNode, RunGraphNode | null>([[bfsRoot.node, null]]);
       const queue: RunGraphNode[] = [bfsRoot.node];
-      for (let i = 0; i < queue.length; i++) {
-        const cur = queue[i]!;
+      // The queue grows as it is walked, and for-of reaches what was added.
+      for (const cur of queue) {
         if (cur !== bfsRoot.node && cur.includes("#")) continue;
         for (const nxt of runNeighbours(elements, cur).sort(cmp)) {
           if (parent.has(nxt)) continue;
@@ -464,13 +466,7 @@ function discoverRoutedSystemEdges(
 
         // The segment closest to the leaf/terminal carries the branch's actual flow, while `peakFlow`
         // is the trunk flow at the central air handler or plant equipment.
-        let branchFlow = 0;
-        for (let s = segments.length - 1; s >= 0; s--) {
-          if (segments[s]!.flow > 0) {
-            branchFlow = segments[s]!.flow;
-            break;
-          }
-        }
+        let branchFlow = segments.findLast((segment) => segment.flow > 0)?.flow ?? 0;
         if (branchFlow <= 0) {
           const targetPart = elements[target.partId];
           if (targetPart?.kind === "part") {
@@ -735,8 +731,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
       }
       const focused = new Set<ElementId>(seeds);
       const queue: ElementId[] = [...seeds];
-      for (let qi = 0; qi < queue.length; qi += 1) {
-        const cur = queue[qi]!;
+      for (const cur of queue) {
         for (const nxt of adj.get(cur) ?? []) {
           if (focused.has(nxt)) continue;
           focused.add(nxt);
@@ -1081,6 +1076,12 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   const measured = new Map<string, MeasuredHvacNode>();
   for (const r of roots) measured.set(r.id, measureHvacNode(elements, r, showInternalSections, input.units ?? "imperial"));
 
+  const measureOf = (node: DiagramNode): MeasuredHvacNode => {
+    const m = measured.get(node.id);
+    if (!m) throw new Error(`The HVAC schematic did not measure ${node.name}.`);
+    return m;
+  };
+
   // Control point tags hang under a node: they widen its column and push what stands below it down.
   const shownIds = new Set(Object.values(byBand).flatMap((list) => list.map((n) => n.id)));
   const rails: ReadonlyMap<string, TagRail> = showControls ? tagRailsOf(elements, shownIds, (id) => measured.get(id)?.probe ?? null) : new Map();
@@ -1115,7 +1116,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     const totalH = list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
     let topY = totalH / 2;
     for (const node of list) {
-      const m = measured.get(node.id)!;
+      const m = measureOf(node);
       const cy = r2(topY - m.heightMm / 2);
       topY -= m.heightMm + roomBelow(node) + ROW_GAP_Y;
       centerById.set(node.id, pt(cx, cy));
@@ -1182,7 +1183,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
       hydroCursorX += colW + COL_GAP_X;
       let topY = hydroBandTopY;
       for (const node of list) {
-        const m = measured.get(node.id)!;
+        const m = measureOf(node);
         const cy = r2(topY - m.heightMm / 2);
         topY -= m.heightMm + roomBelow(node) + ROW_GAP_Y;
         centerById.set(node.id, pt(cx, cy));
@@ -1209,7 +1210,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     const ctrlBotY = r2(laneBaseY + laneSpace(rails) + bandRail + 3);
     let ctrlX = 0;
     for (const node of byBand.controls) {
-      const m = measured.get(node.id)!;
+      const m = measureOf(node);
       const w = nodeWidth(node);
       const cx = r2(ctrlX + w / 2);
       const ctrlY = railed ? r2(ctrlBotY + m.heightMm / 2) : r2(airTopY + BAND_GAP_Y);
@@ -1224,7 +1225,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     for (const node of byBand[band]) {
       const center = centerById.get(node.id);
       if (!center) continue;
-      const m = measured.get(node.id)!;
+      const m = measureOf(node);
       const startIdx = items.length;
       let composed: ComposedPartSchematic;
       if (m.useTerminalSymbol) {
@@ -1354,10 +1355,11 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   const routeOf = (edge: DiagramLinkEdge) => {
     const fromComp = composedById.get(edge.fromNodeId);
     const toComp = composedById.get(edge.toNodeId);
-    if (!fromComp || !toComp) return null;
+    const fromCenter = centerById.get(edge.fromNodeId);
+    const toCenter = centerById.get(edge.toNodeId);
+    if (!fromComp || !toComp || !fromCenter || !toCenter) return null;
     const kind = edge.kind ?? "flow";
     const isCtrl = kind === "control" || kind === "signal";
-    const [fromCenter, toCenter] = [centerById.get(edge.fromNodeId)!, centerById.get(edge.toNodeId)!];
     // Two parts in one column on an air duct, out of the right of one and into the left of the other, turn back like any port that faces away.
     const turnsBack = isAirSystemKind(edge.service) && portSideOf(fromComp, edge.fromPortId) === "right" && portSideOf(toComp, edge.toPortId) === "left";
     const verticalJump = !turnsBack && Math.abs(toCenter.y - fromCenter.y) > 22 && Math.abs(toCenter.x - fromCenter.x) < 40;

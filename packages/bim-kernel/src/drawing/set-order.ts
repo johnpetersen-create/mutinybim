@@ -1,6 +1,8 @@
 import { listDisciplines } from "../disciplines/registry";
+import { resolveViewProps } from "../documents";
+import { canonicalViewLevel } from "../levels";
 import { activePackSet } from "../packs/scope";
-import type { Sheet } from "../types";
+import type { ModelState, Sheet, ViewElement } from "../types";
 
 /** Discipline designators in the order a set binds them (National CAD Standard order), unknown prefixes last. */
 const DISCIPLINE_ORDER = ["G", "H", "V", "B", "C", "L", "S", "A", "I", "Q", "F", "FP", "P", "D", "M", "E", "T", "R", "X", "Z", "O"];
@@ -87,4 +89,19 @@ export function sheetsByNumber<T extends Ordered>(sheets: readonly T[]): T[] {
 /** Sheets in binding order: by discipline designator, then sheet number (numerically). */
 export function setOrder<T extends Pick<Sheet, "number"> & { readonly id?: string }>(sheets: readonly T[]): T[] {
   return sheetsByNumber(sheets);
+}
+
+const VIEW_TEXT = new Intl.Collator(undefined, { numeric: true });
+
+/** Views by level, then by name (digits by value). A detail shows no level. */
+export function compareViewsByLevel(model: Pick<ModelState, "elements">): (a: ViewElement, b: ViewElement) => number {
+  const level = (view: ViewElement) => (view.viewType === "detail" ? "" : canonicalViewLevel(model, view.props?.level) ?? "");
+  return (a, b) => VIEW_TEXT.compare(level(a), level(b)) || VIEW_TEXT.compare(a.name, b.name);
+}
+
+/** Views in the order the editor lists them: their stored order first, then by level and name. */
+export function compareViews(model: Pick<ModelState, "elements">): (a: ViewElement, b: ViewElement) => number {
+  const rank = (view: ViewElement) => resolveViewProps(model.elements, view).props.sortOrder ?? Number.MAX_SAFE_INTEGER;
+  const byLevel = compareViewsByLevel(model);
+  return (a, b) => rank(a) - rank(b) || byLevel(a, b);
 }

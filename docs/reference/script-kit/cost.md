@@ -14,6 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.compareBids`](#costcomparebids): Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model.
 - [`cost.prepareCurrencyEvidence`](#costpreparecurrencyevidence): Build a replayable currency scenario with a named approved source, directional decimal quote, availability date, and explicit rounding.
 - [`cost.reopenCurrencyEvidence`](#costreopencurrencyevidence): Replay retained currency evidence with its own quote and check its contents.
+- [`cost.coatingQuantities`](#costcoatingquantities): Work out how much paint, primer, sealer or other coating covers measured areas: area × coats ÷ coverage, then × (1 + waste).
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
@@ -411,6 +412,69 @@ export default defineScript({
       rate: { from: "USD", to: "JPY", targetPerSource: "150.5", effectiveDate: "2026-01-02", publishedOn: "2026-01-02", source: quote },
     });
     ctx.report("Reopened original quote", cost.reopenCurrencyEvidence(receipt));
+  },
+});
+```
+
+</details>
+
+## cost.coatingQuantities
+
+Work out how much paint, primer, sealer or other coating covers measured areas: area × coats ÷ coverage, then × (1 + waste). Each product gives its areas with labels, whole coats, coverage as a pair (this volume covers this area, for one coat), waste as a ratio, and optionally containerVolume. Returns the inputs, appliedVolume, wasteVolume and unrounded requiredVolume, a share for each area, and containers { count, purchaseVolume, leftoverVolume } rounded up once for the product, never per room. Metric and US units mix; gal is the US gallon. Coverage and waste are required and never assumed: take them from the product's data sheet. Areas must be measured net areas before waste, such as a room's net wall finish area; one that already includes a waste allowance would count it twice. A product listed twice is refused. Needs no model and edits nothing.
+
+```ts
+coatingQuantities(products: readonly CoatingProduct[]): readonly CoatingQuantity[]
+```
+
+Topics: paint quantity, how many gallons, how many litres, coating, primer, sealer, coverage rate, spreading rate, coats of paint, paint cans, floor coating, epoxy, waste factor, quantity takeoff
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- coating-quantities
+ * Coverage, waste and container size below are example inputs. Take the real ones from the product's data sheet.
+ * Give measured net areas, before waste: this adds the waste, so an area that already has it would count it twice.
+ */
+import { cost, defineScript, units } from "@permitzip/bim-script";
+
+const m2 = (value: number) => units.of("area", value, "m2");
+const litres = (value: number) => units.of("volume", value, "L");
+const percent = (value: number) => units.of("ratio", value, "%");
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const quantities = cost.coatingQuantities([
+      {
+        product: "Wall paint, eggshell",
+        areas: [{ label: "101", area: m2(62) }, { label: "102", area: m2(38) }],
+        coats: 2,
+        coverage: { area: m2(10), volume: litres(1) },
+        waste: percent(10),
+        containerVolume: litres(5),
+      },
+      {
+        // US units: one coat, 350 sq ft a gallon, and no container size, so none are counted.
+        product: "Primer",
+        areas: [{ label: "102", area: units.of("area", 409, "ft2") }],
+        coats: 1,
+        coverage: { area: units.of("area", 350, "ft2"), volume: units.of("volume", 1, "gal") },
+        waste: percent(5),
+      },
+    ]);
+    for (const q of quantities) {
+      const unit = q.input.product === "Primer" ? "gal" : "L";
+      const volume = (m: typeof q.requiredVolume) => Number(units.in_(m, unit).toFixed(3));
+      ctx.report(`${q.input.product}, ${unit}`, {
+        applied: volume(q.appliedVolume), waste: volume(q.wasteVolume), required: volume(q.requiredVolume),
+        byArea: q.areas.map((a) => ({ where: a.label, required: volume(a.requiredVolume) })),
+        ...(q.containers ? { containers: q.containers.count, purchase: volume(q.containers.purchaseVolume), leftover: volume(q.containers.leftoverVolume) } : {}),
+      });
+    }
   },
 });
 ```

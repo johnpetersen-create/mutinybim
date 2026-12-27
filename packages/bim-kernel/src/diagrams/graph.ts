@@ -140,15 +140,31 @@ export interface DiagramGraph {
   readonly edges?: readonly DiagramLinkEdge[];
 }
 
+/** Visit each node before its children, with emergency sources after their switch.
+ * Reject missing branches here so no drawing or load calculation silently skips a leg. */
+export function visitDiagramNodes(graph: Pick<DiagramGraph, "roots">, visit: (node: DiagramNode) => void): void {
+  const walk = (n: DiagramNode) => {
+    // Held apart from the check: Array.isArray turns a readonly list into any[].
+    const { children } = n;
+    if (!Array.isArray(n.children)) throw new Error(`The diagram is missing the branches for ${n.name}.`);
+    visit(n);
+    if (n.emergency) walk(n.emergency);
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (!child) throw new Error(`Branch ${i + 1} after ${n.name} is missing.`);
+      walk(child);
+    }
+  };
+  for (const root of graph.roots) {
+    if (!root) throw new Error("The diagram is missing a root.");
+    walk(root);
+  }
+}
+
 /** Every node of a graph, parents before children (emergency sources after their switch). */
 export function diagramNodes(graph: Pick<DiagramGraph, "roots">): DiagramNode[] {
   const out: DiagramNode[] = [];
-  const walk = (n: DiagramNode) => {
-    out.push(n);
-    if (n.emergency) walk(n.emergency);
-    for (const c of n.children) walk(c);
-  };
-  for (const r of graph.roots) walk(r);
+  visitDiagramNodes(graph, (node) => out.push(node));
   return out;
 }
 

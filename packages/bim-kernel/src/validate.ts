@@ -5,7 +5,7 @@ import { KernelError, OPENING_FILL_OFFSET_KEY, anchorOf, connectorPointUnlessKep
 import { deriveNetwork, establishedFacts, factsPackSet, knownConsistent, knownIssues, knownNetworkOf, knownValid, markKnownIssues, networkOf, registerColdFacts, registerFactsTranslation, sameTopology, sortBy, type NetworkIndex } from "./network";
 import { buildLedger, carryPointReads, detachedPointIndex, hasPointReads, hasUsablePointReads, installPointIndex, noteColdPass, recordInto, seedSparseLedger, settlePointReads, updateLedger, validLedger, withoutPackSetRecorder, type DetachedPointIndex, type Ledger, type UnitChecks } from "./validate-ledger";
 import { registerRevisionCarry } from "./revision-carry";
-import type { PackSet } from "./packs/set";
+import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "./packs/set";
 export { ledgerStats as incrementalValidationStats, type LedgerStats as IncrementalValidationStats } from "./validate-ledger";
 import { activePackSet, withPackSet } from "./packs/scope";
 import { derivedCheck, isFullyDerived, recomputeDerived } from "./derived";
@@ -21,7 +21,9 @@ import { elementCount, elementSlots, elementsOfKind } from "./store";
 import { instancesOfChangedPartTypes } from "./elements/types";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState, type PartInstance, type Profile } from "./types";
 import type { KernelErrorCode } from "./model";
-import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartTypeDefinition } from "./parts";
+import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartIssue, type PartTypeDefinition } from "./parts";
+import { fileShapeKeys, shapesFromFiles } from "./part-model/bodies";
+import { partMeshProviderGeneration } from "./part-model/mesh-provider";
 import { isPartModel3 } from "./part-model/schema-3";
 import { canonicalJson } from "./canonical";
 import { routingIssues, routingNeighbours } from "./routing/validate";
@@ -87,6 +89,41 @@ function missing(issues: ValidationIssue[], el: BimElement, ref: ElementId, what
 /** How a check reads a referenced element: `model.elements[id]`, or the same answer from a faster source. */
 type ElementLookup = (id: ElementId) => BimElement | undefined;
 
+/** What a stored type's first problem was, and everything beside its record that the answer came from. */
+interface TypeCheck {
+  readonly first: PartIssue | undefined;
+  readonly units: UnitSystem;
+  /** The add-ons in force, and the first-party ones under every set. */
+  readonly rules: PackSet;
+  readonly base: number;
+  /** The geometry engine a sweep is measured with. */
+  readonly meshes: number;
+  /** Each shape file as loaded for the model being read. */
+  readonly files: string;
+}
+const typeChecks = new WeakMap<PartTypeDefinition, TypeCheck>();
+
+/**
+ * The first thing wrong with a stored part type, worked out once for each record. Checking a type that moves solves
+ * its sketches and stands it in each of its positions, and adding a door or window checks the whole model again.
+ *
+ * `partTypeIssues` is given the definition and the units and no other element, and a definition in a model is never
+ * changed in place. The rest of what it reads is compared here. A check that reads anything more belongs in this key,
+ * or outside this function. While reads of the add-ons are being recorded the type is checked, so they are noted.
+ */
+function firstPartTypeIssue(definition: PartTypeDefinition, units: UnitSystem): PartIssue | undefined {
+  if (packSetReadsRecorded()) return partTypeIssues(definition, units)[0];
+  const rules = activePackSet();
+  const base = firstPartyBaseRevision();
+  const meshes = partMeshProviderGeneration;
+  const files = definition.model ? fileShapeKeys(shapesFromFiles(definition.model.features), "fine").join() : "";
+  const held = typeChecks.get(definition);
+  if (held && held.units === units && held.rules === rules && held.base === base && held.meshes === meshes && held.files === files) return held.first;
+  const first = partTypeIssues(definition, units)[0];
+  typeChecks.set(definition, { first, units, rules, base, meshes, files });
+  return first;
+}
+
 /** Building and document checks: walls long enough, openings inside their wall, references resolve. */
 function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup, units: UnitSystem, coverage: ValidationCoverage): void {
   switch (el.kind) {
@@ -137,7 +174,7 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
       for (const ref of el.viewIds) if (!get(ref)) missing(issues, el, ref, "places view");
       return;
     case "part_type": {
-      const first = partTypeIssues(el.definition, units)[0];
+      const first = firstPartTypeIssue(el.definition, units);
       if (first) issues.push({ code: "invalid_value", message: `${el.definition.typeName}: ${first.message}`, elementIds: [el.id] });
       return;
     }

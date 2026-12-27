@@ -30,6 +30,12 @@ const S508_WEIGHT_WARNINGS: readonly string[] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `TP-${n}'s section "" isn't in the catalogue, so its own weight isn't counted`),
 ];
 
+/** S-535's sawn studs, plates and rafters are plain rectangles too. */
+const S535_WEIGHT_WARNINGS: readonly string[] = [
+  ...["PL-1", "PL-2", "PH-1", "PH-2", "R-1", "R-2"].map((mark) => `${mark}'s section "${mark}" isn't in the catalogue, so its own weight isn't counted`),
+  ...["SL", "SH"].flatMap((wall) => [1, 2, 3, 4].map((n) => `${wall}-${n}'s section "" isn't in the catalogue, so its own weight isn't counted`)),
+];
+
 /** S-520's four plain concrete columns (anchored footings) carry no catalogue section either. */
 const S520_WEIGHT_WARNINGS: readonly string[] = [1, 2, 3, 4].map((n) => `X-C${n}'s section "" isn't in the catalogue, so its own weight isn't counted`);
 
@@ -77,7 +83,7 @@ const A204_WEIGHT_WARNINGS = [
 const S605_LIVE_WARNINGS = ["D-2 has no use, so it carries no live load"];
 
 export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
-  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS,
+  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS, ...S535_WEIGHT_WARNINGS,
   ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
   ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS, ...S605_LIVE_WARNINGS,
 ].sort();

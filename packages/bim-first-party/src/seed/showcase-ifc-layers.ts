@@ -17,7 +17,7 @@ import { commandSchema, landImport, layerSetOf, materialIn, planIfcImport, type 
  *   import says why.
  *
  * Sheet G-917 holds a plan and a section at fine detail, where each cut wall draws the joints between its layers (W-3,
- * which has none, stays plain), two 1:8 details that fill W-1 and S-1 by material (`cutFill: "material"`), a 3D view (in the file's colours when opened; grey on paper) and a table of each
+ * which has none, stays plain), two 1:8 details that fill W-1 and S-1 by material (`cutFill: "material"`), a 3D view (in the file's colours) and a table of each
  * element's layers, read from the landed model with the same functions `building.layers` uses. Synthetic, in its own group, shown only on G-917.
  */
 
@@ -211,7 +211,7 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
         { runs: [{ text: "IFC MATERIAL LAYERS", bold: true }] },
         { runs: [{ text: "1. AN IFC WALL, SLAB OR ROOF KEEPS ITS FILE'S LAYERS (IFCMATERIALLAYERSETUSAGE): EACH LAYER'S MATERIAL, THICKNESS AND ORDER, AND THE FACE ITS FIRST LAYER IS ON. ONE LAYER SET SHARED BY MANY WALLS COMES IN ONCE." }] },
         { runs: [{ text: "2. A NATIVE IFC EXPORT WRITES THEM BACK, SO EXPORT, IMPORT AND EXPORT AGAIN KEEPS THEM. A SCRIPT READS THEM WITH BUILDING.LAYERS." }] },
-        { runs: [{ text: "3. EACH MATERIAL HAS THE SURFACE COLOUR THE FILE STATES (OPEN THE VIEW IFC MATERIAL COLOURS 3D; ON THIS SHEET IT PRINTS GREY, AS PAPER DOES): BRICK RED-BROWN, WOOL YELLOW. ONE WITH NO COLOUR IN THE FILE, LIKE THE CAVITY, IS NEUTRAL GREY." }] },
+        { runs: [{ text: "3. EACH MATERIAL HAS THE SURFACE COLOUR THE FILE STATES (SEE IFC MATERIAL COLOURS 3D): BRICK RED-BROWN, WOOL YELLOW. ONE WITH NO COLOUR IN THE FILE, LIKE THE CAVITY, IS NEUTRAL GREY." }] },
         { runs: [{ text: `4. LAYERS THAT DON'T FIT THEIR ELEMENT ARE LEFT OFF, AND THE ELEMENT COMES IN AS BEFORE. THIS IMPORT SAID: ${leftOff.map((n) => n.toUpperCase()).join(" ") || "NOTHING LEFT OFF."}` }] },
         { runs: [{ text: "5. THE PLAN AND SECTION ARE AT FINE DETAIL, WHERE A CUT WALL DRAWS A THIN LINE AT EACH JOINT BETWEEN ITS LAYERS (1:50, 1/4 IN = 1 FT, OR LARGER). MEDIUM DETAIL DRAWS THE WALL PLAIN." }] },
         { runs: [{ text: "6. THE TWO 1:8 DETAILS FILL EACH LAYER BY ITS OWN MATERIAL (CUT FILL: BY MATERIAL): A SHADE AND THE DRAFTING HATCH OF WHAT IT IS MADE OF. THE CAVITY PRINTS WHITE. THE MODEL SAYS WHAT EACH IS MADE OF: AN IFC LAYER GIVES A COLOUR ONLY." }] },

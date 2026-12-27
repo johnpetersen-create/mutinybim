@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lengthLabelSchema, lengthLabelText, type LengthLabel } from "../length-label";
-import { DEFAULT_UNIT_SYSTEM } from "../display-units";
+import { measureIn, type Measure } from "@permitzip/bim-units";
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "../display-units";
 import { anchor3dSchema, type Anchor3d } from "./anchor3d";
 import { NOTE_FONT_CODEPOINTS } from "./font-metrics.generated";
 
@@ -57,9 +58,34 @@ export const NOTE_SIZE_CHOICES: ReadonlyArray<{ readonly mm: number; readonly la
   { mm: 9.53, label: '3/8"' },
 ];
 
+/** Store the original SI measurement. Never parse a rounded caption on a unit switch. */
+export const quantityLabelSchema = z.object({
+  kind: z.enum(["area", "volume"]),
+  value: z.number().finite(),
+  units: z.enum(["imperial", "metric"]),
+}).strict();
+type QuantityLabel = z.infer<typeof quantityLabelSchema>;
+
+/** Display surface areas and liquid volumes using the model's unit system. */
+export function quantityLabelText(label: QuantityLabel, units: UnitSystem = label.units): string {
+  const imperial = units === "imperial";
+  if (label.kind === "area") {
+    const area = measureIn(label, imperial ? "ft2" : "m2");
+    return `${area.toFixed(1)} ${imperial ? "sq ft" : "m²"}`;
+  }
+  const unit = imperial ? "gal" : "L";
+  return `${measureIn(label, unit).toFixed(2)} ${unit}`;
+}
+
+export function quantityRun(m: Measure, units: UnitSystem): NoteRun {
+  const quantityLabel = quantityLabelSchema.parse({ kind: m.kind, value: m.value, units });
+  return { text: quantityLabelText(quantityLabel), quantityLabel };
+}
+
 export interface NoteRun {
   /** An authored measurement. A manual edit to its text removes the link. */
   readonly lengthLabel?: LengthLabel;
+  readonly quantityLabel?: QuantityLabel;
   readonly text: string;
   readonly bold?: boolean;
   readonly italic?: boolean;
@@ -169,6 +195,7 @@ export const noteRunSchema = z
   .object({
     text: z.string().max(NOTE_LIMITS.maxRunChars),
     lengthLabel: lengthLabelSchema.optional(),
+    quantityLabel: quantityLabelSchema.optional(),
     bold: z.boolean().optional(),
     italic: z.boolean().optional(),
     underline: z.boolean().optional(),
@@ -176,7 +203,8 @@ export const noteRunSchema = z
     font: z.enum(NOTE_FONT_FAMILIES).optional(),
     color: hexColor.optional(),
   })
-  .strict();
+  .strict()
+  .refine(run => !(run.lengthLabel && run.quantityLabel), "A note run can carry only one measurement.");
 
 export const noteListSchema = z
   .object({
@@ -239,24 +267,32 @@ export function noteLabel(paragraphs: readonly NoteParagraph[], max = 40): strin
  */
 export function normalizeParagraphs(paragraphs: readonly NoteParagraph[]): NoteParagraph[] {
   return paragraphs.map((p) => {
-    const runs: NoteRun[] = [];
-    for (const raw of p.runs) {
-      if (raw.text.length === 0) continue;
-      const run = cleanRun(raw);
-      const last = runs[runs.length - 1];
-      if (last && !last.lengthLabel && !run.lengthLabel && sameStyle(last, run)) runs[runs.length - 1] = { ...last, text: last.text + run.text };
-      else runs.push(run);
-    }
+    const runs = normalizeNoteRuns(p.runs);
     const align = p.align && p.align !== "left" ? p.align : undefined;
     const list = p.list ? { kind: p.list.kind, level: p.list.level, ...(p.list.kind === "numbered" && p.list.start !== undefined ? { start: p.list.start } : {}) } : undefined;
     return { runs, ...(align ? { align } : {}), ...(list ? { list } : {}) };
   });
 }
 
+/** A measurement stays isolated so editing adjacent words cannot detach it. */
+export function normalizeNoteRuns(input: readonly NoteRun[]): NoteRun[] {
+  const runs: NoteRun[] = [];
+  for (const raw of input) {
+    if (raw.text.length === 0) continue;
+    const run = cleanRun(raw);
+    const last = runs[runs.length - 1];
+    if (last && !last.lengthLabel && !last.quantityLabel && !run.lengthLabel && !run.quantityLabel && sameStyle(last, run)) {
+      runs[runs.length - 1] = { ...last, text: last.text + run.text };
+    } else runs.push(run);
+  }
+  return runs;
+}
+
 function cleanRun(run: NoteRun): NoteRun {
   return {
     text: run.text,
     ...(run.lengthLabel && run.text === lengthLabelText(run.lengthLabel) ? { lengthLabel: run.lengthLabel } : {}),
+    ...(run.quantityLabel && run.text === quantityLabelText(run.quantityLabel) ? { quantityLabel: run.quantityLabel } : {}),
     ...(run.bold ? { bold: true } : {}),
     ...(run.italic ? { italic: true } : {}),
     ...(run.underline ? { underline: true } : {}),

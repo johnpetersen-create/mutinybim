@@ -261,7 +261,7 @@ function sink(base: LibraryEntry, bowls: 1 | 2 | 3) {
   const body = productBody();
   const { box, cylinder } = body;
   const model = bowls === 1 ? "E1C16X20-L-18X" : `E${bowls}C16X20-2-18X`;
-  const w = [0, 36.5, 70, 88][bowls]! * IN;
+  const w = { 1: 36.5, 2: 70, 3: 88 }[bowls] * IN;
   const d = 25.8125 * IN;
   const h = 43.75 * IN;
   const z = h - 9 * IN;

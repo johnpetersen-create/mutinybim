@@ -12,7 +12,7 @@ import { z } from "zod";
 import { pinSpaceUse } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 
-import { CALC_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PARAMETER_SET_POINT, PackSet, SERVICE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, contribute, defineCalc, definePack, packFieldRegistry, runPackCalc, runPackConformance, runPackLint, runPackNetwork, withPackSet, type RuleDef, type ServiceRow } from "../src";
+import { CALC_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PARAMETER_SET_POINT, PackSet, SERVICE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, contribute, defineCalc, definePack, packFieldRegistry, runPackCalc, runPackConformance, runPackLint, runPackNetwork, withPackSet, type NetworkAdapterItem, type RuleDef, type ServiceRow } from "../src";
 import { FIRST_PARTY_ADDONS as FIRST_PARTY_PACKS } from "@permitzip/bim-first-party";
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
 
@@ -115,6 +115,24 @@ describe("c5p a pack's rate on a built-in space use", () => {
 describe("c5p conformance covers the new points", () => {
   it("the test pack passes", () => {
     expect(runPackConformance(ZZ)).toEqual({ ok: true, problems: [] });
+  });
+
+  it("checks the default finishes a network adapter brings", () => {
+    const problemsWith = (surfaces: NetworkAdapterItem["surfaces"]) => {
+      const pack = definePack({ id: "yy", name: "Finishes", version: "1.0.0", kernel: "^1.0.0" }, [contribute(NETWORK_ADAPTER_POINT, [{ id: "yy.net", surfaces }])]);
+      return runPackConformance(pack).problems;
+    };
+    const gear = { label: "Gear", color: 0x123456, roughness: 0.5, metalness: 0, opacity: 0.4 };
+    const runs = { pipe: { segment: "yy_gear", material: () => undefined } };
+    expect(problemsWith({ groups: { yy_gear: gear }, parts: { generic: "wall" }, runs })).toEqual([]);
+    expect(problemsWith({ groups: { yy_gear: { ...gear, label: " ", color: 0x1000000, opacity: 1.5, realistic: { color: 0, roughness: 2, metalness: 0 } }, wall: gear }, runs: { pipe: { ...runs.pipe, fitting: "yy_missing" } } })).toEqual([
+      expect.stringContaining('surface group "yy_gear" has no label'),
+      expect.stringContaining('"yy_gear": color must be a number from 0 to 0xFFFFFF'),
+      expect.stringContaining('"yy_gear": roughness, metalness and opacity must be from 0 to 1'),
+      expect.stringContaining('"yy_gear": realistic roughness, metalness and opacity must be from 0 to 1'),
+      expect.stringContaining('surface group "wall" is the kernel\'s own'),
+      expect.stringContaining('no installed adapter brings the surface group "yy_missing"'),
+    ]);
   });
 
   it("a network adapter with neither face, a parameter outside the namespace and a rate in the wrong unit are listed", () => {

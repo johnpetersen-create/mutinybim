@@ -3,7 +3,7 @@ import { beamSizeComponents, elementsOfKind, kindsWrittenSince, memberSectionOut
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, STANDARD_GRAVITY, to, type Quantity } from "@permitzip/bim-units";
-import { memberSectionNamed, sectionById, steelSectionNamed, type MemberSection, type SteelSection } from "./sections";
+import { isPrecastSection, memberSectionNamed, sectionById, steelSectionNamed, type MemberSection, type SteelSection } from "./sections";
 import { withFlangeWidth } from "./sections-precast";
 import { SECTION_DEFINITION_KEY } from "./sections-stated";
 
@@ -81,6 +81,10 @@ export interface FrameBeam {
   readonly deflectionRequested: boolean;
   /** Its section's or own stated depth, mm; null when it states none. */
   readonly depthMm: number | null;
+  /** Its section's or own stated width, mm; null when it states none. */
+  readonly widthMm: number | null;
+  /** How far its underside is below `startZMm` and `endZMm`, mm: its depth when it is placed by its top. Null when it states no depth. */
+  readonly dropMm: number | null;
   /** Explicit receiving member id, stored on the beam instance; absent means no named girder support. */
   readonly startSupportId: string | null;
   readonly endSupportId: string | null;
@@ -211,6 +215,20 @@ export function beamDepthMm(elements: Elements, el: Extract<BimElement, { kind: 
   if (section) return to(section.depth, "mm");
   // An unresolved steel section draws no body, so a size left from an earlier section is not its depth.
   return el.classId === "struct.beam_steel" ? null : (beamSizeComponents(elements, el).depthMm ?? null);
+}
+
+/** What another member can rest on or hang from: a beam's line, and the size of the body round it. */
+export type BeamBody = Pick<FrameBeam, "id" | "start" | "end" | "startZMm" | "endZMm" | "depthMm" | "widthMm" | "dropMm">;
+
+/** A placed beam's body, `z0` its level's elevation. */
+export function beamBodyOf(elements: Elements, b: Extract<BimElement, { kind: "beam" }>, p: { readonly startOffsetMm: number; readonly endOffsetMm: number; readonly vertical: "top" | "center" | "bottom" }, z0: number): BeamBody {
+  const depthMm = beamDepthMm(elements, b);
+  const section = memberSectionOutline(b) ? null : memberSectionOf(elements, b);
+  return {
+    id: b.id, start: b.start, end: b.end, startZMm: z0 + p.startOffsetMm, endZMm: z0 + p.endOffsetMm, depthMm,
+    widthMm: section ? to(isPrecastSection(section) ? section.width : section.flangeWidth, "mm") : (beamSizeComponents(elements, b).widthMm ?? null),
+    dropMm: depthMm === null ? null : p.vertical === "bottom" ? 0 : p.vertical === "center" ? depthMm / 2 : depthMm,
+  };
 }
 
 /** The steel or precast section a member is, before any flange width of its own. */
@@ -348,15 +366,10 @@ function read(elements: Elements): Frame {
     const endRaw = b.values?.[STRUCT_KEYS.endSupport];
     const supportId = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
     beams.push({
-      id: b.id,
+      ...beamBodyOf(elements, b, p, at.z0),
       label: nameOf(b, b.id),
       levelId: p.levelId,
-      start: b.start,
-      end: b.end,
-      startZMm: at.z0 + p.startOffsetMm,
-      endZMm: at.z0 + p.endOffsetMm,
       sectionName,
-      depthMm: beamDepthMm(elements, b),
       section: sectionAt(memberSectionOf(elements, b), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
       elasticModulus,
       invalidElasticModulus,

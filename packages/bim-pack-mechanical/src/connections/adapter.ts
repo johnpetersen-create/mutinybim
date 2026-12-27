@@ -81,7 +81,7 @@ export const mechanicalAdapter: TradeAdapter = {
   inferMemberConnector(elements, source, member) {
     const offered = new Set(airConnectors(elements, source).map((c) => c.systemKind));
     const candidates = airConnectors(elements, member).filter((c) => !c.openAsDesigned && offered.has(c.systemKind));
-    return candidates.length === 1 ? candidates[0]!.id : undefined;
+    return candidates.length === 1 ? candidates[0]?.id : undefined;
   },
 
   positionsNeeded() {

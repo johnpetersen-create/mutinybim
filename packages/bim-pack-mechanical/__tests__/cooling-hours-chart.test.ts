@@ -95,6 +95,25 @@ describe("the cooling load by hour", () => {
     expect(refusal(cold, { rooms: ROOMS })).toContain("no summer design day");
   });
 
+  it("draws separate lines for two rooms with the same label without changing the sum", () => {
+    const elements = { ...model.elements };
+    for (const id of ROOMS) {
+      const room = elements[id];
+      if (room?.kind !== "space") throw new Error(id);
+      elements[id] = { ...room, name: "Office", number: "" };
+    }
+    const renamed = { ...model, elements };
+    const def = chartDefinitionSchema.parse({
+      v: 1, space: "xy",
+      sources: [{ id: "load", source: "mech.cooling_hours", params: { rooms: ROOMS, by: "room" } }],
+      layers: [{ id: "total", source: "load", mark: "line", fields: { x: "hour", y: "total", series: "room" } }],
+    });
+    const result = withPackSet(PackSet.create([MECHANICAL_PACK]), () => evaluateChart(renamed, def));
+    if ("refused" in result) throw new Error(result.refused);
+    expect(result.drawing.series.map((s) => s.label).sort()).toEqual(["Office (1)", "Office (2)"]);
+    expect(numbers(read(renamed, { rooms: ROOMS }), "total")).toEqual(numbers(read(model, { rooms: ROOMS }), "total"));
+  });
+
   it("prints on a chart with what the numbers rest on", () => {
     const def = chartDefinitionSchema.parse({
       v: 1, space: "xy",

@@ -2,8 +2,9 @@ import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
 import { seenCut } from "../section-cut";
 import type { Vec2 } from "../types";
-import { evenOddStrips, meshCutLoops, meshCutSegments, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { evenOddStrips, meshCutLoops, meshCutSegments, triangleSurface, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
+import type { SurfacePiece } from "../materials/surface";
 import type { ElementSolid, Piece } from "./solids";
 
 /**
@@ -89,6 +90,8 @@ export interface Face {
   readonly maxV: number;
   /** Lambert term toward the viewer-side light, 0..1 (shaded styles). */
   readonly light: number;
+  /** What the piece it is on says of its surface. Absent: as the whole element. */
+  readonly surface?: SurfacePiece;
 }
 
 export interface ProjEdge {
@@ -372,11 +375,11 @@ export function projectSolidFaces(solid: ElementSolid, proj: Projector): Face[] 
         if (q.v < minV) minV = q.v;
         if (q.v > maxV) maxV = q.v;
       }
-      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward });
+      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(piece.surface ? { surface: piece.surface } : {}) });
     }
     if (cut) {
       const cap = pieceCutFace(solid.owner, pi, p0, p1, hi);
-      if (cap) faces.push(cap);
+      if (cap) faces.push(piece.surface ? { ...cap, surface: piece.surface } : cap);
     }
   }
   if (solid.mesh) projectMeshFaces(solid.owner, solid.mesh, proj, faces);
@@ -424,7 +427,8 @@ function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces
       if (q.v < minV) minV = q.v;
       if (q.v > maxV) maxV = q.v;
     }
-    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward });
+    const surface = triangleSurface(mesh, t);
+    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(surface ? { surface } : {}) });
   }
   // The section of a cut body at the near plane, as convex strips. An open sheet has no inside to fill.
   if (!Number.isFinite(hi) || !watertight(mesh)) return;
@@ -482,7 +486,7 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
         minV = Math.min(minV, q.v);
         maxV = Math.max(maxV, q.v);
       }
-      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward });
+      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(piece.surface ? { surface: piece.surface } : {}) });
     });
     const keep = (slot: number, a: ProjPoint, b: ProjPoint) => {
       for (const [t0, t1] of stretches(pi, slot)) {
@@ -570,7 +574,8 @@ function projectMesh(owner: string, mesh: WorldMesh, proj: Projector, faces: Fac
       minV = Math.min(minV, q.v);
       maxV = Math.max(maxV, q.v);
     }
-    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward });
+    const surface = triangleSurface(mesh, t);
+    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(surface ? { surface } : {}) });
   }
   for (const e of mesh.edges) {
     const silhouette = e.t1 >= 0 && facing[e.t0] !== facing[e.t1];

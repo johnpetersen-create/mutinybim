@@ -111,6 +111,13 @@ export function partMesh(def: PartTypeDefinition, values: Readonly<Record<string
   return remember(posedMeshes, key, joinedMesh(partBodyMeshes(def, values, detail).map((b) => b.mesh)));
 }
 
+/** The finishes a modeled part's features name (undefined: the part's own). Two or more, and `partMaterialMeshes` splits it. */
+export function modelFinishes(def: PartTypeDefinition): ReadonlyArray<string | undefined> {
+  if (!def.model) return [];
+  const finishes = [...featureMaterials(def.model).finishes];
+  return meshFileBodyOf(def) ? finishes.slice(0, 1) : finishes;
+}
+
 /** Where a modeled part is, in its local frame (millimetres), as far as its features say without a solid built. */
 export interface PartRoughSize {
   /** Nothing the part draws stands outside this: its solid features' own boxes, with the voids not cut. */

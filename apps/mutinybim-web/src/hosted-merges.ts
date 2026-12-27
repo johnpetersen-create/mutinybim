@@ -482,6 +482,18 @@ export class HostedMerges {
     });
   }
 
+  /** The revision a branch's open pull request holds, or null without one. Undefined when `proposeForAgent` would refuse this
+   * person: no edit access, a draft or closed request, or someone else's. The answer to a save asks this, so it reads
+   * the stored record and doesn't wait behind other reviews of the model. */
+  async submittedHeadForAgent(login: AgentMergeLogin, branchId: string): Promise<number | null | undefined> {
+    const { person, owner } = await this.access(login);
+    if (!(await this.scope(branchId, person.id))?.editable) return undefined;
+    const r = this.read().reviews.find(row => row.preview.branchId === branchId);
+    if (!r) return null;
+    const mine = r.proposedBy === person.id || (!!r.pull && owner === person.id);
+    return mine && statusOf(r) !== "merged" && (r.pull?.state ?? "open") === "open" ? r.preview.branchHead : undefined;
+  }
+
   /** The earlier proposal on a branch that a new one from this person replaces, or a refusal. */
   private async replaceable(branchId: string, viewerId: string): Promise<Review | undefined> {
     const previous = this.read().reviews.find(r => r.preview.branchId === branchId);

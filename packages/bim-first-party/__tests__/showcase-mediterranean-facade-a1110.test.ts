@@ -11,7 +11,7 @@
  */
 import { asElementId, buildSheetSceneFor, buildViewPickIndex, buildViewScene, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, pickAt, sheetProof, storedViewportOverhangs, visibleViewLevelElements, type ViewElement } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
-import { SWEEP_KIND_ROW, SWEEP_SECTION_MAX_LENGTH, asRailing, asSweep, encodeRailingPath, encodeSweepPoints, railingClassParts, railingSpec, sweepLengthMm, sweepSectionSize } from "@permitzip/bim-pack-architecture";
+import { SWEEP_KIND_ROW, SWEEP_SECTION_MAX_LENGTH, asRailing, asSweep, encodeRailingPath, encodeSweepPoints, railingClassParts, railingSpec, sweepLengthMm, sweepSectionSize, sweepWallBindingOf, sweepWallFrame, sweepPath } from "@permitzip/bim-pack-architecture";
 import { SWEEP_SECTION_MAX_CORNERS } from "@permitzip/bim-kernel";
 import { exportDwg, exportDxf } from "@permitzip/bim-cad";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -20,6 +20,24 @@ import { MEDITERRANEAN_GROUP, MEDITERRANEAN_IDS, MEDITERRANEAN_SHEET, MEDITERRAN
 
 const FT = 304.8;
 const model = createShowcaseDemoModel();
+
+it("records the sill course's wall and matches its face in the Showcase", () => {
+  const element = model.elements[MEDITERRANEAN_IDS.sillCourse];
+  const sweep = element && asSweep(element);
+  const binding = element && sweepWallBindingOf(element);
+  if (!sweep || !binding) throw new Error("Missing wall-bound sill course");
+  const frame = sweepWallFrame(model.elements, binding);
+  if (frame.status !== "ready") throw new Error(frame.reason);
+  expect(sweep.levelId).toBe(frame.levelId);
+  expect(sweep.baseOffsetMm).toBeCloseTo(frame.baseMm, 1);
+  const path = sweepPath(sweep);
+  expect(path).toHaveLength(2);
+  for (const [index, p] of path.entries()) {
+    const expected = frame.points[index];
+    if (!expected) throw new Error("Missing wall face endpoint");
+    expect(Math.hypot(p.x - expected.x, p.y - expected.y)).toBeLessThanOrEqual(1);
+  }
+});
 
 it("draws A-1110 in its own group, hidden elsewhere, with every viewport on the page", () => {
   expect(model.elements[MEDITERRANEAN_SHEET]).toMatchObject({ kind: "sheet", number: "A-1110" });

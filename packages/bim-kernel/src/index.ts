@@ -164,6 +164,7 @@ export * from "./routing/pipe/run-checks";
 export * from "./routing/system-label";
 export * from "./routing/pipe/commands";
 export * from "./routing/system-graphics";
+export * from "./routing/set-system-graphics";
 export * from "./annotation/rich-text";
 export * from "./annotation/text-patch";
 export * from "./annotation/text-layout";
@@ -396,6 +397,8 @@ export { lineEndCommandSchemas, isLineEndCommand, type LineEndCommand } from "./
 export { joinedEndFollowers, carryJoinedEndsOfReshape } from "./joins/carry";
 // Shared material definitions (`kernel.material` v1): 2D plan/section poché and 3D appearance.
 export * from "./materials";
+export * from "./materials/surface";
+export { wallExteriorSide } from "./materials/wall-side";
 export { drawingCommand, drawOnPart, finishPainting, ownTypeName, paintRoom, partFinish, partFinishes, strokeMark, type DrawnFor, type PaintBrush, type PartDrawing } from "./materials/draw-on-part";
 export { PICTURE_LIMITS, readPictureFile, type PictureFile, type PictureMime } from "./picture-bytes";
 // Sheet review markups: non-printing felt-tip marker & highlighter ink on sheets (`documents:sheet_markups`).

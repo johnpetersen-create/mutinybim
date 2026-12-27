@@ -408,9 +408,21 @@ and criteria records.
   unavailable`: that one couldn't be calculated. `Unavailable`: neither could,
   or no load was counted. `Modeled` does not mean the loads are complete: deck
   self-weight is never counted.
-- A beam end bears on a column whose top, with its offsets, is within 600 mm of
-  the beam end's height (or the beam's depth below it, where that is more), or a
-  column that runs on past it. The column's base also has to be at least 100 mm
+- A beam end bears on a column whose top, with its offsets, comes up to the
+  beam's underside or within 50 mm below it, or a column that runs on past it.
+  Only a beam that states no depth is given more: 600 mm below its height.
+- Where other beams fill the gap, the column carries the end through them. A
+  rafter on a stud wall's double top plate comes down on the stud under it. A
+  sloped rafter need only meet the plate somewhere across its width. The stud
+  must still be under the end in plan: an end on a plate between two studs is
+  not shared between them, and is reported in `unsupportedBeamEnds`.
+- Every member on the way down must stand on the next: up to 3 mm apart counts
+  as touching, because stored sizes are rounded. A wider gap, such as a missing
+  plate, ends the path. Each must also be one structure with the beam and the
+  members between: no two different `struct.separation_group` names, and phases
+  that stand at the same time. The load path and the bearing checks share this
+  test. It stops at the first column: what that column stands on isn't tested.
+- The column's base also has to be at least 100 mm
   below the beam end's height (exactly 100 mm counts), so a post standing on the
   beam doesn't carry it. The 100 mm is a modelling guard, not a code requirement,
   and passing it says nothing of the connection's capacity. A shared level alone

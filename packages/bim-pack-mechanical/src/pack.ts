@@ -147,8 +147,34 @@ import { withLintRank } from "@permitzip/bim-lint";
 const BALANCE_LINT_RANK = 1000;
 import { executeDuctDesignCommand } from "./routing/duct-design-commands";
 
+const SURFACES: NetworkAdapterItem["surfaces"] = {
+  groups: {
+    duct: { label: "Duct default", color: 0x2f7fd8, roughness: 0.45, metalness: 0.35, realistic: { color: 0xb4babd, roughness: 0.42, metalness: 0.85 } },
+    duct_fitting: { label: "Duct fitting default", color: 0x2569b8, roughness: 0.45, metalness: 0.35, realistic: { color: 0xaeb4b7, roughness: 0.45, metalness: 0.85 } },
+    terminal: { label: "Air terminal default", color: 0xe9eef5, roughness: 0.6, metalness: 0.1, realistic: { color: 0xeceeec, roughness: 0.5, metalness: 0 } },
+    equipment: { label: "Equipment default", color: 0xb8c2cc, roughness: 0.24, metalness: 0.82, realistic: { color: 0xc3c8cb, roughness: 0.42, metalness: 0.35 } },
+  },
+  roles: { equipment: "equipment" },
+  parts: { mechanical_equipment: "equipment", air_terminal: "terminal", duct_accessory: "duct_fitting" },
+  runs: {
+    duct: {
+      segment: "duct", fitting: "duct_fitting",
+      material: (el) => {
+        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+        return size?.shape === "round" ? "mechanical.spiral_duct" : "mechanical.galvanized_duct";
+      },
+    },
+  },
+  insulation: {
+    duct: "mechanical.duct_insulation_fsk",
+    pipe: "mechanical.pipe_insulation_elastomeric",
+    conduit: "mechanical.pipe_insulation_elastomeric",
+    profile: "mechanical.pipe_insulation_elastomeric",
+  },
+};
+
 /** `sourcesFor` / `connect` (round 15): the "+" grip on a diffuser, grille or unit offers the nearest ducts of its system and drops as one `connect_into`. */
-const ADAPTER: NetworkAdapterItem = { id: "mechanical", adapter: mechanicalAdapter, tree: AIR_TREE, translate: translateAir, sourcesFor: mechanicalSourcesFor, connect: mechanicalConnect };
+const ADAPTER: NetworkAdapterItem = { surfaces: SURFACES, id: "mechanical", adapter: mechanicalAdapter, tree: AIR_TREE, translate: translateAir, sourcesFor: mechanicalSourcesFor, connect: mechanicalConnect };
 
 const FIELDS: readonly FieldProviderRow[] = [
   { id: "mechanical", provider: MECHANICAL_FIELD_PROVIDER, rank: 40 },

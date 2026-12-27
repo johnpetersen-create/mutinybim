@@ -1,4 +1,5 @@
 import { measure, type Measure } from "@permitzip/bim-units";
+import { wholePackages } from "./whole-packages";
 
 type AreaContributor = { readonly elementId: string; readonly grossM2: number; readonly netM2: number };
 /** Planning assumptions belong to this working handoff, not to measured geometry or an order. */
@@ -95,9 +96,7 @@ export function quantityAllowance(basis: HandoffAreaBasis | undefined, input: Ha
   if (!Number.isFinite(required)) return unchecked("invalid_assumption");
   let packaging: { readonly areaPerPackage: Measure; readonly packageCount: number; readonly orderArea: Measure; readonly packRounding: Measure } | undefined;
   if (pack) {
-    const ratio = required / pack.value;
-    const nearest = Math.round(ratio);
-    const count = nearest > 0 && Math.abs(ratio - nearest) <= 4 * Number.EPSILON * Math.max(1, ratio) ? nearest : Math.ceil(ratio);
+    const count = wholePackages(required / pack.value);
     const ordered = pack.value * count;
     if (!Number.isSafeInteger(count) || count === 0 || !Number.isFinite(ordered)) return unchecked("invalid_assumption");
     packaging = { areaPerPackage: area(pack.value), packageCount: count, orderArea: area(ordered), packRounding: area(Math.max(0, ordered - required)) };

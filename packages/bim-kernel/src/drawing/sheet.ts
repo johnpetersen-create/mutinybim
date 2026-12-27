@@ -82,8 +82,8 @@ export type Primitive =
   | ({ readonly kind: "rect"; readonly at: Vec2; readonly size: Vec2; readonly pen: Pen; readonly tone?: Tone } & PrimitiveStyle & PrimitiveOwner)
   /** A true vector circle outline on paper (center `at`, radius `r` paper mm) so circular plan symbols stay crisp at any zoom or print DPI. */
   | ({ readonly kind: "circle"; readonly at: Vec2; readonly r: number; readonly pen: Pen; readonly dash?: readonly number[]; readonly tone?: Tone } & PrimitiveStyle & PrimitiveOwner)
-  /** A filled polygon with no outline (section poche, shaded surfaces). `grey`: 0 black, 1 white; a tone lightens it. `color` replaces the grey in colour; a monochrome print uses the grey. */
-  | ({ readonly kind: "fill"; readonly points: readonly Vec2[]; readonly grey: number; readonly tone?: Tone } & Pick<PrimitiveStyle, "color"> & PrimitiveOwner)
+  /** A filled polygon with no outline (section poche, shaded surfaces). `grey`: 0 black, 1 white; a tone lightens it. `color` replaces the grey in colour, as it prints (no tone lightens it again); a monochrome print uses the grey. `opacity`: below 1, what is under it shows through. */
+  | ({ readonly kind: "fill"; readonly points: readonly Vec2[]; readonly grey: number; readonly tone?: Tone; readonly opacity?: number } & Pick<PrimitiveStyle, "color"> & PrimitiveOwner)
   /** A freehand marker or highlighter stroke in paper mm with smooth rounded caps/joins and optional translucency. */
   | ({
       readonly kind: "stroke";

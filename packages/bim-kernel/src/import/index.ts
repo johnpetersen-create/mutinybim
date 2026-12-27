@@ -14,3 +14,4 @@ export { IFC_SET_KIND, hasKeptSets, hostedOpenings, keptProperty, keptSetKey, ke
 export { simpleRing as simplePrismRing } from "./prism-evidence";
 export { SOLID_COMPONENTS, UNNAMED_MATERIAL, ifcLayerCategoryOf, layerFunctionOf } from "./material-layers";
 export { IMPORTED_MATERIAL_COLOR, type ImportMaterial, type ImportMaterialLook } from "./material-look";
+export { pipeMaterialOffers, pipeMaterialWording, pipeMaterialWordKey, type ChoosePipeMaterial, type PipeMaterialOffer } from "./pipe-material-choice";

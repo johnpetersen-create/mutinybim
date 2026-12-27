@@ -186,7 +186,34 @@ const WALL_FACE_DEVICE_COPY_COMMAND: PackCommandDef = {
 /** The NEC 110.26(E) dedicated equipment space above a panel: a placed part's clearances that keep out foreign systems. */
 const DEDICATED_SPACE: DerivedZoneRuleDef = { id: DEDICATED_SPACE_RULE, label: "Dedicated equipment space", ifcPredefinedType: "RESERVATION", takes: (z) => z.excludes === "foreign_systems" };
 
-const ADAPTER: NetworkAdapterItem = { id: "electrical", adapter: electricalAdapter, sourcesFor: electricalSourcesFor, connect: electricalConnect };
+const SURFACES: NetworkAdapterItem["surfaces"] = {
+  groups: {
+    electrical: { label: "Electrical default", color: 0xd9a21b, roughness: 0.5, metalness: 0.2, realistic: { color: 0xe3e4e1, roughness: 0.42, metalness: 0.05 } },
+  },
+  parts: { electrical_equipment: "electrical", electrical_device: "electrical", lighting_fixture: "electrical" },
+  runs: {
+    profile: {
+      segment: "electrical",
+      material: (el) => {
+        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+        return size?.shape === "rect" && size.openWallMm !== undefined ? "electrical.cable_tray_aluminum" : "electrical.switchgear_ansi61";
+      },
+    },
+    conduit: {
+      segment: "electrical", useSystemColor: false,
+      material: (el) => {
+        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+        const values = "values" in el ? el.values : undefined;
+        const spec = String(values?.["conduitType"] ?? values?.["racewayType"] ?? (size?.shape === "conduit" ? size.conduitType : "")).toLowerCase();
+        if (spec.includes("pvc")) return "electrical.pvc_conduit";
+        if (spec.includes("rmc") || spec.includes("imc") || spec.includes("rigid")) return "electrical.rmc_conduit";
+        return "electrical.emt_conduit";
+      },
+    },
+  },
+};
+
+const ADAPTER: NetworkAdapterItem = { surfaces: SURFACES, id: "electrical", adapter: electricalAdapter, sourcesFor: electricalSourcesFor, connect: electricalConnect };
 
 const ELECTRICAL_DIAGRAM_UI = {
   treeOrdering: true,

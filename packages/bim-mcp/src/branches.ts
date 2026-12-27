@@ -143,6 +143,12 @@ export interface CallerBranchActions {
    * no proposals leaves it out.
    */
   proposals?(input: { readonly session: AgentSession; readonly branches?: readonly BranchRef[] }): Promise<readonly MergeProposalRecord[] | BranchProposalsRead>;
+  /**
+   * The branch revision the session's branch is up for review at, null when it has no open merge proposal, or
+   * undefined when `proposeMerge` would be refused or the host can't tell. A save's answer asks this, so it reads
+   * the stored record only and never the model. Optional: without it a save says nothing about proposals.
+   */
+  submittedHead?(input: { readonly session: AgentSession }): Promise<number | null | undefined>;
 }
 
 /** A proposal as the host's review store would save it: the branch and target heads and the parts it pins. */
@@ -915,6 +921,13 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
 
       async proposals({ session }) {
         return proposals.list(proposalScope(session));
+      },
+
+      async submittedHead({ session }) {
+        const branch = session.branch();
+        if (!branch || !session.mergeAvailable()) return undefined;
+        const open = proposals.list(proposalScope(session)).find((p) => p.branchId === branch.branchId);
+        return open ? open.branchHead : null;
       },
     };
   };

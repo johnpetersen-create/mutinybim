@@ -41,17 +41,19 @@ export function fitEdgeLabel(text: string, maxWidthMm: number): string[] {
 function sizePhrases(words: readonly string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < words.length; i++) {
-    let w = words[i]!;
-    if (/["″]/.test(w)) {
-      if (i + 2 < words.length && /^\d+$/.test(words[i + 2]!)) {
-        w = `${w} ${words[i + 1]} ${words[i + 2]}`;
-        i += 2;
-      } else if (i + 1 < words.length) {
-        w = `${w} ${words[i + 1]}`;
-        i += 1;
-      }
+    const w = words[i];
+    const next = words[i + 1];
+    const afterNext = words[i + 2];
+    if (w === undefined) break;
+    if (!/["″]/.test(w) || next === undefined) {
+      out.push(w);
+    } else if (afterNext !== undefined && /^\d+$/.test(afterNext)) {
+      out.push(`${w} ${next} ${afterNext}`);
+      i += 2;
+    } else {
+      out.push(`${w} ${next}`);
+      i += 1;
     }
-    out.push(w);
   }
   return out;
 }

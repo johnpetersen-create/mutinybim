@@ -9,7 +9,7 @@ import { defineScript, ifc, runScript, searchReference, sliceModel } from "../sr
 
 beforeAll(() => installFirstPartyAddOns());
 
-it.each(["G-927", "duct branches"])("finds the imported fitting example for %s", (query) => {
+it.each(["G-937", "duct branches"])("finds the imported fitting example for %s", (query) => {
   expect(searchReference(query, 3).map((hit) => hit.name)).toContain("ifc-fittings");
 });
 

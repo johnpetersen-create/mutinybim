@@ -60,7 +60,7 @@ export const TEMPLATE_LOCK_HINTS: Readonly<Record<ViewTemplateLockKey, string>> 
   view_range: 'Top plane, cut height, bottom, view depth, and RCP underlay.',
   category_overrides: 'Category visibility, halftones, pens, and drafting categories.',
   detail_level: 'Detail level, scale, symbol size, line codes, stacked-run offsets, and cut pattern.',
-  visual_style: 'Visual style and hidden-line display.',
+  visual_style: 'Visual style, surface colors and hidden-line display.',
   discipline: 'Discipline, browser group, and reference disciplines.',
   annotations: 'Clearance labels and repetitive device marks.',
   pack_props: 'Add-on graphics, overlays, and custom view properties.',
@@ -244,7 +244,10 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
     }
     case 'visual_style': {
       const style = props.visualStyle ? VISUAL_STYLE_LABEL[props.visualStyle].label : 'Default'
-      return props.showHiddenLines ? `${style} · Hidden lines` : style
+      const parts = [style]
+      if (props.surfaceColors === 'gray') parts.push('Gray surfaces')
+      if (props.showHiddenLines) parts.push('Hidden lines')
+      return parts.join(' · ')
     }
     case 'discipline': {
       const parts: string[] = []

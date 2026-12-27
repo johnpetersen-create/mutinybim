@@ -88,13 +88,21 @@ export function doorSweeps(elements: Readonly<Record<string, BimElement>>, door:
 /** The polygon's part on the kept side of the line through `p` with inward normal `n` (Sutherland-Hodgman). */
 function clip1(poly: readonly Vec2[], p: Vec2, n: Vec2): Vec2[] {
   const out: Vec2[] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    const da = dot(sub(a, p), n);
+  const count = poly.length;
+  if (count === 0) return out;
+  const first = poly[0];
+  if (first === undefined) throw new Error("Corner 1 of an outline by a door is missing.");
+  // Each edge starts where the last one ended, so its start and distance carry over.
+  let a = first;
+  let da = dot(sub(a, p), n);
+  for (let i = 1; i <= count; i++) {
+    const b = i === count ? first : poly[i];
+    if (b === undefined) throw new Error(`Corner ${i + 1} of an outline by a door is missing.`);
     const db = dot(sub(b, p), n);
     if (da >= 0) out.push(a);
     if ((da >= 0) !== (db >= 0)) out.push(add(a, mul(sub(b, a), da / (da - db))));
+    a = b;
+    da = db;
   }
   return out;
 }
@@ -112,7 +120,12 @@ export function blocksSweep(outline: readonly Vec2[], s: Sweep): boolean {
   if (inQuadrant.length < 3) return false;
   // The hinge is outside that part (it sits on the quadrant's corner), so the part's nearest point is on an edge.
   let near = Infinity;
-  for (let i = 0; i < inQuadrant.length; i++) near = Math.min(near, distToSegment(s.hinge, inQuadrant[i]!, inQuadrant[(i + 1) % inQuadrant.length]!));
+  for (let i = 0; i < inQuadrant.length; i++) {
+    const a = inQuadrant[i];
+    const b = inQuadrant[(i + 1) % inQuadrant.length];
+    if (a === undefined || b === undefined) throw new Error("A corner of an outline inside a door's swing is missing.");
+    near = Math.min(near, distToSegment(s.hinge, a, b));
+  }
   return near < s.r - TOUCH_MM;
 }
 

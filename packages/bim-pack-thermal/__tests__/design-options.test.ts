@@ -154,6 +154,29 @@ describe("design options on the Showcase", () => {
     expect(result.rankedBy.cost).toEqual(["baseline", "rated"]);
   });
 
+  it("keeps a demand-only report out of both comparisons without losing its measured peak", () => {
+    const baseline = parseAnnualEnergyResults({ totalSiteKwh: 1200 }, 100);
+    const demand = parseAnnualEnergyResults([
+      "REPORT:,Demand End Use Components Summary",
+      "FOR:,Entire Facility",
+      "End Uses",
+      ",,Electricity [kW]",
+      ",Total End Uses,12.5",
+    ].join("\n"), 100);
+    const energy = { annualReportsByScenarioId: { baseline, "heat-pump-b": demand }, scenarioCapexUsd: { "heat-pump-b": 336 } };
+    const report = compareScenarios(showcase, [heatPump], energy);
+    // A peak in kW alone cannot establish $168/year in savings or pay back $336 in two years.
+    expect(report.scenarios[0]).toMatchObject({
+      annualEnergy: { peakDemandKw: 12.5, source: "energyplus_csv", incompleteYear: true },
+      annualEnergyCostSavingsUsd: null, simplePaybackYears: null,
+    });
+    expect(report.rankedByAnnualCost).toEqual(["baseline"]);
+    expect(report.rankedByEui).toEqual(["baseline"]);
+    const options = compareDesignOptions(showcase, { options: [heatPump], metrics: ["energy"], energy });
+    expect(options.rankedBy.energy).toEqual(["baseline"]);
+    expect(options.rows[0]?.energy).toBeUndefined();
+  });
+
   it("keeps a partial year visible without ranking it or treating missing months as savings", () => {
     const baseline = parseAnnualEnergyResults({ totalSiteKwh: 1200 }, 100);
     const january = parseAnnualEnergyResults({ meterCsv: "Date/Time,Electricity:Facility [kWh](Monthly)\nJanuary,100" }, 100);
@@ -261,4 +284,20 @@ it("distinguishes a partial monthly profile from a supplied annual total", () =>
   const summaryJson = { monthlyKwh: [100] };
   expect(parseAnnualEnergyResults({ summaryJson }, 100).incompleteYear).toBe(true);
   expect(parseAnnualEnergyResults({ summaryJson: { ...summaryJson, totalSiteKwh: 2500 } }, 100).incompleteYear).toBeUndefined();
+});
+
+it("distinguishes absent energy from a reported annual zero", () => {
+  const site = "Site and Source Energy\n,Total Site Energy,";
+  const uses = "End Uses\n,,Electricity [kWh],Natural Gas [kWh]\n,Total End Uses,";
+  for (const input of [{}, { unmetHeatingHours: 0 }, { totalSiteKwh: null }, site + "N/A", uses + ","]) {
+    expect(parseAnnualEnergyResults(input, 100).incompleteYear).toBe(true);
+  }
+  for (const input of [
+    { totalSiteKwh: 0 }, { totalSiteKbtu: "0" }, { totalSiteEnergyGJ: 0 }, { monthlyKwh: Array(12).fill(0) },
+    site + "0", uses + "0,0", uses + ",0",
+  ]) {
+    const report = parseAnnualEnergyResults(input, 100);
+    expect(report.totalSiteKwh).toBe(0);
+    expect(report.incompleteYear).toBeUndefined();
+  }
 });

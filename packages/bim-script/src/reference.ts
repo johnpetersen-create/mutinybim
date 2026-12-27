@@ -5765,6 +5765,8 @@ export interface PlanViewSpec {
   browserGroup?: string; sortOrder?: number; viewTemplate?: string;
   detailLevel?: "coarse" | "medium" | "fine";
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
+  /** Shaded styles: the materials' own colors (default) or gray. */
+  surfaceColors?: "material" | "gray";
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
   stackedRunSpacingMm?: number;
@@ -5804,6 +5806,8 @@ export interface ViewChanges {
   siteImagery?: boolean | { opacityPct?: number; halftone?: boolean } | null;
   detailLevel?: "coarse" | "medium" | "fine";
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
+  /** Shaded styles: the materials' own colors (default) or gray. */
+  surfaceColors?: "material" | "gray";
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
   stackedRunSpacingMm?: number;
@@ -5865,6 +5869,8 @@ export interface ViewTemplateSpec {
   viewBottom?: Measure; viewDepth?: Measure; showFloorUnderlay?: boolean;
   detailLevel?: "coarse" | "medium" | "fine";
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
+  /** Shaded styles: the materials' own colors (default) or gray. */
+  surfaceColors?: "material" | "gray";
   showHiddenLines?: boolean; hiddenLineCategories?: readonly string[];
   cutPattern?: "cross" | "solid" | "hatch"; cutFill?: "solid" | "material";
   lineWeights?: Readonly<Record<string, { readonly cut?: SystemLineWeight; readonly projection?: SystemLineWeight }>>;
@@ -8425,7 +8431,7 @@ export interface ViewSettingsReport {
     readonly cutHeightMm: number | null; readonly viewBottomMm: number | null; readonly viewDepthMm: number | null; readonly showFloorUnderlay: boolean;
     readonly effectiveLowMm: number | null; readonly effectiveHighMm: number | null; readonly autoTopDescription: string | null;
   };
-  readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic" | null; readonly cutFill: "solid" | "material";
+  readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic" | null; readonly surfaceColors: "material" | "gray"; readonly cutFill: "solid" | "material";
   readonly offsetStackedRuns: boolean; readonly stackedRunSpacingMm: number; readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[];
   readonly categoryOverrides: Readonly<Record<string, ViewCategoryOverride>>;
@@ -10164,6 +10170,31 @@ export type SoundRoomSpec =
   | { readonly distance: Measure; readonly surfaces: readonly SoundSurfaceSpec[] }
   | { readonly distance: Measure; readonly roomConstantFt2: OctaveBandLevels };
 
+export type DwellingVentilationAdjustment =
+  | "infiltration_credit"
+  | "filtration_credit"
+  | "intermittent_or_variable_operation"
+  | "energy_recovery_adjustment"
+  | "indoor_air_quality_procedure"
+  | "existing_building_path";
+
+/** One dwelling unit, for mechanical.dwellingVentilation. */
+export interface DwellingVentilationSpec {
+  readonly edition: "2022";
+  /** Which of the standard's two equations to use. ip: ft² and cfm. si: m² and L/s. */
+  readonly unitSystem: "ip" | "si";
+  /** 0 for a studio. Leave it out only if unknown: the airflow is then not calculated. */
+  readonly bedrooms?: number;
+  /** The dwelling's floor area as 62.2 defines it. Give this or spaces. */
+  readonly floorArea?: Measure;
+  /** The ids of the spaces that make up this one dwelling. */
+  readonly spaces?: readonly string[];
+  /** People known to live there. More than bedrooms + 1 raises the airflow. */
+  readonly occupants?: number;
+  /** Credits or methods wanted. None is supported: naming one stops the calculation and says why. */
+  readonly adjustments?: readonly DwellingVentilationAdjustment[];
+}
+
 export interface DuctAcousticsSpec {
   readonly title?: string;
   /** One path on its own, for its attenuation. */
@@ -10936,6 +10967,63 @@ export interface CivilGroundcoverSpec {
   readonly level?: string; readonly points: readonly PlanPoint[]; readonly holes?: readonly (readonly PlanPoint[])[];
   readonly depth?: Measure; readonly top?: Measure; readonly species?: string; readonly mark?: string; readonly id?: string;
 }
+export interface CivilClearVisionFinding {
+  readonly id: string;
+  readonly kind: string;
+  readonly mark: string | null;
+  /** intrudes: its modeled body is in the band inside the triangle. may_intrude: a plant's stored size is. */
+  readonly status: "intrudes" | "may_intrude";
+  readonly from: "body" | "plant_size" | "ground";
+  /** The lowest and highest of it found in the band, mm above the ground there. */
+  readonly inBandMm: { readonly bottom: number; readonly top: number };
+  /** True when it also stands partly outside the triangle. */
+  readonly crossesEdge: boolean;
+  /** A place inside the triangle where it is in the band, or the nearest one looked at. */
+  readonly at: { readonly xMm: number; readonly yMm: number };
+  /** A phase in the model takes it out. */
+  readonly demolished: boolean;
+}
+
+export type CivilClearVisionGap =
+  /** Its height isn't modeled or stored. */
+  | "no_height"
+  /** A plant tall enough to reach the band with no stored mature spread. */
+  | "no_spread"
+  /** One element stands for several plants tall enough to reach the band, and where each stands isn't known. */
+  | "several_plants"
+  /** The surface doesn't cover all of the ground under it. */
+  | "no_ground";
+
+export interface CivilClearVisionReview {
+  /** clear only when nothing was found in the band and nothing over the triangle was left undecided. */
+  readonly status: "clear" | "intrusions" | "unresolved";
+  readonly basis: string;
+  readonly triangleMm: readonly { readonly xMm: number; readonly yMm: number }[];
+  readonly bandMm: { readonly bottom: number; readonly top: number };
+  readonly findings: readonly CivilClearVisionFinding[];
+  readonly unassessed: readonly { readonly id: string; readonly kind: string; readonly mark: string | null; readonly reason: CivilClearVisionGap }[];
+  /** Elements whose body couldn't be read, wherever they stand. */
+  readonly unread: readonly string[];
+  /** Standard trees and shrubs standing outside the triangle with no stored spread, so whether they reach in isn't known. They don't change the status. */
+  readonly outsideNoSpread: readonly string[];
+  readonly ignored: readonly string[];
+}
+
+export interface CivilClearVisionSpec {
+  /** The corner the triangle is measured from. */
+  readonly corner: PlanPoint;
+  /** The far ends of its two legs. */
+  readonly ends: readonly [PlanPoint, PlanPoint];
+  /** Heights above the ground that must stay clear. */
+  readonly band: { readonly bottom: Measure; readonly top: Measure };
+  /** What heights are measured from: a grading surface's id, or one elevation above project zero. */
+  readonly above: { readonly surface: string } | { readonly elevation: Measure };
+  /** Where the triangle and the band come from: the ordinance section, the standard drawing, the engineer's note. */
+  readonly basis: string;
+  /** Element ids to leave out. They are listed in the result. */
+  readonly ignore?: readonly string[];
+}
+
 export type CivilPlantSpreadGap =
   /** No "Mature spread" value. */
   | "no_spread"
@@ -11560,6 +11648,32 @@ export interface PinnedCurrencyRate {
 }
 export interface PinnedCurrencyView {
   readonly approvedNative: Money; readonly converted: Money; readonly fx: PinnedCurrencyRate; readonly viewDigest: string;
+}
+/** One product for cost.coatingQuantities. No field but containerVolume has a default. */
+export interface CoatingProduct {
+  readonly product: string;
+  /** Measured areas before waste, each with a label such as a room number. */
+  readonly areas: readonly { readonly label: string; readonly area: Measure }[];
+  /** A whole number, 1 or more. */
+  readonly coats: number;
+  /** One coat of this volume covers this area. */
+  readonly coverage: { readonly area: Measure; readonly volume: Measure };
+  /** A ratio, such as units.of("ratio", 10, "%"). 0 for none. */
+  readonly waste: Measure;
+  readonly containerVolume?: Measure;
+}
+export interface CoatingVolumes {
+  readonly area: Measure;
+  readonly appliedVolume: Measure;
+  readonly wasteVolume: Measure;
+  /** Applied plus waste, not rounded. */
+  readonly requiredVolume: Measure;
+}
+export interface CoatingQuantity extends CoatingVolumes {
+  readonly input: CoatingProduct;
+  readonly areas: readonly (CoatingVolumes & { readonly label: string })[];
+  /** Rounded up once for the product. Absent without a containerVolume. */
+  readonly containers?: { readonly count: number; readonly purchaseVolume: Measure; readonly leftoverVolume: Measure };
 }
 export interface CurrencyEvidenceReceipt {
   readonly schema: "mutiny-currency-evidence/v1"; readonly scenario: string; readonly asOf: string;
@@ -12684,6 +12798,12 @@ export interface IfcHole {
   readonly corners?: readonly { readonly x: number; readonly y: number }[]; readonly areaM2?: number;
 }
 export interface IfcHolesRead { readonly hostId: string; readonly kind: "wall" | "slab"; readonly ifcGlobalId: string | null; readonly holes: readonly IfcHole[] }
+/** One thing a person chose at import: a product for a material the file doesn't settle (fileMaterial null: it names none), or a listed size for a pipe drawn at its nominal size (drawnMm across in the file, outsideMm now). */
+export type ImportDecision =
+  | { readonly kind: "pipe_material"; readonly fileMaterial: string | null; readonly productId: string; readonly product: string }
+  | { readonly kind: "pipe_size"; readonly product: string; readonly nominalMm: number; readonly outsideMm: number; readonly drawnMm: number };
+/** What a person chose for an imported element, as ifc.importChoices reads it. Empty choices: it came in as the file says. */
+export interface IfcImportChoicesRead { readonly elementId: string; readonly ifcGlobalId: string | null; readonly choices: readonly ImportDecision[] }
 /** A room's floor offset from its level and its stated height, mm: the body an IFC export sweeps it to. heightMm null: not stated (an export sweeps it to the next storey). */
 export interface IfcRoomBodyRead { readonly roomId: string; readonly floorOffsetMm: number; readonly heightMm: number | null }
 /** A fitting on a run: its kind, file GlobalId, where it is, on the run's start, end or as a branch; a branch's s along the run, the face it leaves through and t across it, mm. */

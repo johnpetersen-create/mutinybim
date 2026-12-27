@@ -1,3 +1,4 @@
+import { isBuildingSurfaceSlab } from "./placement/building-floor";
 import { isReadonlyArray } from "./is-readonly-array";
 import { relativeLuminance } from "./materials/luminance";
 import { isOpenToStructure } from "./ceilings/read";
@@ -682,9 +683,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
   // 4. Floor slabs, ceilings, and roofs
   const slabs: SpatialSlabOccluder[] = [];
   for (const slab of elementsOfKind(elements, "slab") as Iterable<Slab>) {
-    if (slab.outline.length < 3) continue;
-    if (slab.partition?.discipline === "civil") continue;
-    if (slab.id.startsWith("site-slab-") || (typeof slab.typeId === "string" && slab.typeId.startsWith("type-slab-civil"))) continue;
+    if (!isBuildingSurfaceSlab(slab)) continue;
     const zTop = resolveElementBaseZ(slab, levels, sortedLevels);
     const zBottom = zTop - Math.max(50, slab.thickness);
     let minX = Infinity;
@@ -1179,9 +1178,7 @@ function buildSpatialSurfaceIndex(model: Pick<ModelState, "elements">): SpatialS
 
   const slabs: IndexedSurfaceSlab[] = [];
   for (const slab of elementsOfKind(elements, "slab") as Iterable<Slab>) {
-    if (slab.outline.length < 3) continue;
-    if (slab.partition?.discipline === "civil") continue;
-    if (slab.id.startsWith("site-slab-") || (typeof slab.typeId === "string" && slab.typeId.startsWith("type-slab-civil"))) continue;
+    if (!isBuildingSurfaceSlab(slab)) continue;
     const zTop = resolveElementBaseZ(slab, levels, sortedLevels);
     let minX = Infinity;
     let maxX = -Infinity;

@@ -2,6 +2,7 @@ import { PATTERN_DASH, type LinePattern } from "../annotation/detailing";
 import { unitSystemOf } from "../display-units";
 import { kindRowOf } from "../kinds/rows";
 import { activeClassRegistry, classPlanGraphicsOf } from "../registry";
+import { greyOfColor, parseHexColor } from "../materials/luminance";
 import { connectionAt, otherEnd } from "../model";
 import type { ViewGraphicsHints } from "../layout/view-graphics-point";
 import type { PhaseStanding } from "../organization/standing";
@@ -52,13 +53,8 @@ export function penOf(pen: PlanPen | "none", cut: Pen = "heavy"): Pen {
 
 /** Convert a #rrggbb fill string into a paper greyscale value in [0, 1] (0 = black, 1 = white). */
 export function fillHexToGrey(fill: string): number {
-  const hex = /^#([0-9a-fA-F]{6})$/.exec(fill.trim())?.[1];
-  if (hex === undefined) return 0.85;
-  const rgb = parseInt(hex, 16);
-  const r = (rgb >> 16) & 0xff;
-  const g = (rgb >> 8) & 0xff;
-  const b = rgb & 0xff;
-  return Math.max(0, Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 255));
+  const rgb = parseHexColor(fill.trim());
+  return rgb === null ? 0.85 : greyOfColor(rgb);
 }
 
 const isPattern = (name: string): name is LinePattern => Object.prototype.hasOwnProperty.call(PATTERN_DASH, name);

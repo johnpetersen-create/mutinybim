@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
-import { MAY_BE_ON_SEVERAL_SHEETS, canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { MAY_BE_ON_SEVERAL_SHEETS, canonicalViewLevel, compareSheetNumbers, compareViews, compareViewsByLevel, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
@@ -261,19 +261,16 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
   const viewGroupBy: ViewGroupMode = viewGroupChoice ?? (hasDisciplinedViews ? 'discipline' : 'type')
   const setViewGroupBy = setViewGroupChoice
   const sortViews = useMemo(() => {
-    const base = model ? byLevelThenName(model) : (a: ViewElement, b: ViewElement) => a.name.localeCompare(b.name, undefined, { numeric: true })
+    const listed = compareViews(model ?? { elements: {} })
+    const byLevel = compareViewsByLevel(model ?? { elements: {} })
     return (a: ViewElement, b: ViewElement): number => {
       if (viewSortBy === 'name') return a.name.localeCompare(b.name, undefined, { numeric: true })
-      const pa = effectivePropsOf(a)
-      const pb = effectivePropsOf(b)
       if (viewSortBy === 'discipline') {
-        const da = disciplineDisplayLabel(pa.discipline)
-        const db = disciplineDisplayLabel(pb.discipline)
-        return da.localeCompare(db) || base(a, b)
+        const da = disciplineDisplayLabel(effectivePropsOf(a).discipline)
+        const db = disciplineDisplayLabel(effectivePropsOf(b).discipline)
+        return da.localeCompare(db) || byLevel(a, b)
       }
-      const sa = pa.sortOrder ?? Number.MAX_SAFE_INTEGER
-      const sb = pb.sortOrder ?? Number.MAX_SAFE_INTEGER
-      return sa - sb || base(a, b)
+      return listed(a, b)
     }
   }, [model, viewSortBy, effectivePropsOf])
   const customViewGroups = useMemo(() => {
@@ -665,11 +662,6 @@ export function viewRowLevelSuffix(viewName: string, levelName: string | null, g
   if (!trimmedLevel) return null
   if (viewName.trim().toLowerCase().includes(trimmedLevel.toLowerCase())) return null
   return trimmedLevel
-}
-
-function byLevelThenName(model: ModelState | null) {
-  return (a: ViewElement, b: ViewElement): number =>
-    (viewLevelLabel(model, a) ?? '').localeCompare(viewLevelLabel(model, b) ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })
 }
 
 const HEADING_CLASS = 'h-7 min-w-0 flex-1 justify-start gap-1.5 px-1 text-[13px] font-semibold aria-expanded:bg-transparent aria-expanded:hover:bg-muted'

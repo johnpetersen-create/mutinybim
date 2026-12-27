@@ -467,7 +467,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     const done = () => { inFlight.delete(work); };
     void work.then(done, done);
   }
-  const { models, creator, files: fileStore, library: libraryAssetStore, uploads, content, ifc } = storage;
+  const { models, creator, files: fileStore, library: libraryAssetStore, uploads, content, ifc, pictures } = storage;
   // The sample's own files are the same in every copy, so none is kept per model. Any other is this model's own upload.
   const meshFiles: ModelMeshFiles = async (modelId, digest) => showcaseMeshFile(digest) ?? await content?.read(modelId, digest) ?? null;
   const meshFileAsks = new Throttle(MESH_FILE_READS.perMinute, 60_000), meshFileReads = new MeshFileReads();
@@ -1971,6 +1971,21 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (result.state === "abandoned") throw new Refusal(410, "The fork could not be saved. Reopen the original and use a fresh form.");
       return openCopy(res, user, source.id, result.model_id);
     }
+    const pictureRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/picture$/);
+    if (user && method === "GET" && pictureRoute?.[1]) {
+      const { model } = await reachableModel(user, pictureRoute[1]);
+      const picture = await pictures?.read(model.id);
+      // Access may have ended while it was read. The browser may keep it, but asks here before every use.
+      if (!await liveFileGrant(req, user, db.accessTo(user.id, model.id))) throw new Refusal(404, NOT_YOURS);
+      if (!picture) return send(res, 404, "text/plain; charset=utf-8", "This model has no picture yet.", { "retry-after": "5" });
+      const headers = { etag: picture.etag, "cache-control": "private, no-cache", vary: "Cookie", "x-content-type-options": "nosniff" };
+      if (req.headers["if-none-match"] === picture.etag) {
+        res.writeHead(304, headers);
+        res.end();
+        return;
+      }
+      return send(res, 200, "image/png", picture.png, headers);
+    }
     const modelAction = pathname.match(/^\/models\/([a-z0-9-]+)\/(rename|delete)$/);
     if (user && method === "POST" && modelAction?.[1]) {
       const model = await ownModel(user, modelAction[1]);
@@ -1991,7 +2006,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       // Before the model's own file is set aside: this never throws, so the files go even if that fails.
       await fileStore.removeStored(model.id, stored);
       await freeContent(model.id);
-      await models.remove(model.id);
+      try { await models.remove(model.id); }
+      finally {
+        // The row is gone. A cache failure must also leave any model file error intact.
+        try { await pictures?.remove(model.id); }
+        catch (err) {
+          console.error("[mutinybim-web] model picture cleanup failed", { modelId: model.id, code: errorCode(err) });
+        }
+      }
       console.log("[mutinybim-web] model deleted", { modelId: model.id, userId: user.id, files: stored.length });
       return redirect(res, `/models?deleted=${encodeURIComponent(model.name)}`);
     }

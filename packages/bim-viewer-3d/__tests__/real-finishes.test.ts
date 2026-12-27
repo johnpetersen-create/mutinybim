@@ -5,9 +5,8 @@
  * shows what they are made of.
  */
 import * as THREE from "three";
-import { materialOf } from "@permitzip/bim-kernel";
+import { materialOf, surfaceGroupLook } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { GROUP_STYLE, groupLook } from "../src/group-style";
 import { ModelViewer3D, type ViewerVisualStyle } from "../src/viewer";
 
 installFirstPartyAddOns();
@@ -29,10 +28,10 @@ it("a duct on a system is its system's color in a drawing and bare metal in a Re
 });
 
 it("a light with no finish of its own is painted, not drawing orange", () => {
-  expect(drawing("realistic").material("electrical").color.getHex()).toBe(groupLook("electrical", true).color);
-  expect(drawing("shaded").material("electrical").color.getHex()).toBe(GROUP_STYLE.electrical.color);
+  expect(drawing("realistic").material("electrical").color.getHex()).toBe(surfaceGroupLook("electrical", true).color);
+  expect(drawing("shaded").material("electrical").color.getHex()).toBe(surfaceGroupLook("electrical").color);
 });
 
 it("a group with one look keeps it in both", () => {
-  expect(groupLook("wall", true)).toBe(GROUP_STYLE.wall);
+  expect(surfaceGroupLook("wall", true)).toBe(surfaceGroupLook("wall"));
 });

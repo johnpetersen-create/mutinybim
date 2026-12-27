@@ -223,7 +223,7 @@ export function showcaseWindowGlass(): readonly Command[] {
         { runs: [{ text: "WG-1 names no glass, so it keeps the usual look. WG-2 takes clear glass from its type." }] },
         { runs: [{ text: "WG-3 names a bronze tinted glass saved in this model. The glass in door DG-1 is clear." }] },
         { runs: [{ text: "The frames keep their own finish. Only the look changes: U-value and solar values stay as authored." }] },
-        { runs: [{ text: "A sheet prints a 3D view as lines. Open view 3 in the editor, or render a still of it, to see each glass." }] },
+        { runs: [{ text: "View 3 prints each glass in its own color, as the editor shows it." }] },
         { runs: [{ text: "Run the example window-glass, or call rendering.setFaceMaterials(ctx, ids, { glazing }) on elements or their types." }] },
       ],
     },

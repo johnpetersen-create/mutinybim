@@ -1745,6 +1745,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("ifc-pipe-choices reads what the person chose for the imported pipes on Showcase G-919, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-pipe-choices"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Runs that came in by a choice"]).toEqual([
+      { run: "imp.g919.g919-d1", file: "g919-d1", chosen: ['PVC DWV, schedule 40 for "Plastic"'] },
+      { run: "imp.g919.g919-d2", file: "g919-d2", chosen: ['PVC DWV, schedule 40 for "Plastic"'] },
+      { run: "imp.g919.g919-w1", file: "g919-w1", chosen: ["Copper tube, type L 12.7 mm, drawn 12.7 mm across, now 15.875 mm"] },
+    ]);
+    expect(report["First one's size in the model"]).toEqual({ shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" });
+  }, 120_000);
+
   it("ifc-kept reads what the imported partition on Showcase G-912 kept from its IFC file, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-kept"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -1790,7 +1804,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Slab holes"]).toEqual(expect.arrayContaining([{ corners: 4, areaM2: 1.5 }, { corners: 6, areaM2: 3.69 }]));
   }, 120_000);
 
-  it("ifc-fittings lists the end cap and off-centre takeoffs the imported supply duct on Showcase G-927 came in with, without edits", async () => {
+  it("ifc-fittings lists the end cap and off-centre takeoffs the imported supply duct on Showcase G-937 came in with, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-fittings"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
     });
@@ -2674,6 +2688,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(v.props!.camera3d!.target).toEqual(box.center);
     expect(v.props!.camera3d!.eye.x).toBeGreaterThan(box.center.x);
   }, 120_000);
+
+  it("surface-colors prints two walls in color, and in two grays", async () => {
+    const { model, report } = await run("surface-colors");
+    const { views } = report?.[0]?.value as { views: [string, string] };
+    const [color, gray] = views.map((id) => buildViewScene(model, id).scene.primitives.flatMap((p) => (p.kind === "fill" ? [p] : [])));
+    expect(color!.every((p) => p.color)).toBe(true);
+    expect(gray!.every((p) => p.color === undefined)).toBe(true);
+    expect(new Set(gray!.map((p) => p.grey.toFixed(3))).size).toBeGreaterThan(5);
+  });
 
   it("shaded-3d-order prints three mats on a floor, every face in order", async () => {
     const { report } = await run("shaded-3d-order");

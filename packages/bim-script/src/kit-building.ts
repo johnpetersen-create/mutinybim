@@ -1,5 +1,5 @@
 import { moistAirInputKJPerKg } from "./moist-air-input";
-import { sectionalDoorCommands, sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-architecture";
+import { SWEEP_WALL_BINDING_KEY, encodeSweepWallBinding, sweepWallFrame, type SweepWallBinding, sectionalDoorCommands, sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { asRoof, roofHolesCommand, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
@@ -1829,7 +1829,7 @@ function placedPartIds(parts: SetPartHostSpec["parts"]): string[] {
 const SET_HOST_OPTIONS = knownOptionKeys<SetPartHostSpec>({ parts: true, onSlab: true, curb: true });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, curb: true, onWall: true, onPart: true, onPointComponent: true, mount: true, zone: true, id: true,
+  values: true, onSlab: true, curb: true, onWall: true, onPart: true, onPointComponent: true, mount: true, zone: true, discipline: true, id: true,
 });
 
 /** `equipment.setClass`: the parts (or the part type whose placed parts) take the class; null clears it. */
@@ -2998,40 +2998,26 @@ export const building = {
     },
   ): string {
     assertKnownOptions(spec, SWEEP_ALONG_WALL_OPTIONS, "sweepAlongWall");
-    const wall = ctx.model.get(wallId);
-    if (!wall || wall.kind !== "wall") throw new ScriptRunError(`building.sweepAlongWall: ${wallId} is not a wall.`);
-    const view = onWorking(ctx, "building.sweepAlongWall", (model) => elementPlacementOf(model.elements, wall));
-    const placement = view?.placement;
-    if (!view?.levelKnown || placement?.kind !== "line") throw new ScriptRunError(`building.sweepAlongWall: ${wallId} isn't a straight wall on a level the script can read; bring levels into the script (reads.levels).`);
-    if (Math.abs(placement.startOffsetMm - placement.endOffsetMm) > 0.5) throw new ScriptRunError(`building.sweepAlongWall: ${wallId}'s base slopes; draw the sweep with building.sweep at the height you want.`);
-    const stated = (wall.values as Readonly<Record<string, unknown>> | undefined)?.["material.exterior_side"];
-    const side = spec.side === "exterior" ? stated : spec.side;
-    if (side !== "left" && side !== "right") {
-      throw new ScriptRunError(spec.side === "exterior"
-        ? `building.sweepAlongWall: ${wallId} doesn't say which face is exterior (material.exterior_side); pass side: "left" or "right" of its start → end.`
-        : `building.sweepAlongWall: side is "left", "right" or "exterior", not "${String(spec.side)}".`);
-    }
-    const dx = wall.end.x - wall.start.x;
-    const dy = wall.end.y - wall.start.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 1) throw new ScriptRunError(`building.sweepAlongWall: ${wallId} has no length.`);
-    const ux = dx / len;
-    const uy = dy / len;
-    const sign = side === "left" ? 1 : -1;
-    const half = (wall.thickness / 2) * sign;
-    const ext = spec.extend !== undefined ? mm(spec.extend, "Sweep extension") : 0;
-    const at = (p: { x: number; y: number }, along: number) => ({ x: measure("length", p.x + ux * along - uy * half, "mm"), y: measure("length", p.y + uy * along + ux * half, "mm") });
-    const heightMm = spec.height !== undefined ? mm(spec.height, "Sweep height") : wall.height;
-    return building.sweep(ctx, {
-      level: placement.levelId,
-      points: [at(wall.start, -ext), at(wall.end, ext)],
-      section: spec.section,
-      side,
-      base: measure("length", placement.startOffsetMm + heightMm, "mm"),
+    const binding: SweepWallBinding = {
+      wallId, side: spec.side,
+      heightMm: spec.height === undefined ? null : mm(spec.height, "Sweep height"),
+      extendMm: spec.extend === undefined ? 0 : mm(spec.extend, "Sweep extension"),
+    };
+    const encoded = encodeSweepWallBinding(binding);
+    if (encoded.length > PARAM_TEXT_DEFAULT_MAX) throw new ScriptRunError("building.sweepAlongWall: the wall reference is too long to store.");
+    const frame = onWorking(ctx, "building.sweepAlongWall", (model) => sweepWallFrame(model.elements, binding));
+    if (frame.status !== "ready") throw new ScriptRunError(`building.sweepAlongWall: ${frame.reason}`);
+    const id = building.sweep(ctx, {
+      level: frame.levelId,
+      points: frame.points.map(p => ({ x: measure("length", p.x, "mm"), y: measure("length", p.y, "mm") })),
+      section: spec.section, side: frame.side, base: measure("length", frame.baseMm, "mm"),
       ...(spec.material ? { material: spec.material } : {}),
       ...(spec.mark ? { mark: spec.mark } : {}),
       ...(spec.id ? { id: spec.id } : {}),
     });
+    // Keep the placement instructions with the sweep so the check can compare them with the wall later.
+    ctx.edit({ type: "set_element_values", elementIds: [id], values: { [SWEEP_WALL_BINDING_KEY]: encoded } });
+    return id;
   },
   /**
    * A structural column grid line (`grid`, e.g. `1`, `A`) shown as a vertical 3D datum across every plan, RCP, and building section; returns its id.
@@ -5426,6 +5412,8 @@ export interface PlaceSpec {
   readonly onPart?: string;
   /** Mount relative to the base of a native component with point placement. */
   readonly onPointComponent?: string;
+  /** Registered discipline for this instance. Omit to use the part category’s discipline. */
+  readonly discipline?: PlacePart["discipline"];
   readonly zone?: string;
   readonly id?: string;
 }
@@ -5596,6 +5584,7 @@ export const equipment = {
       ...(spec.mount ? { mount: spec.mount } : {}),
       ...(spec.values ? { values: spec.values } : {}),
       ...(host ? { host } : {}),
+      ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
       ...(spec.zone ? { zone: spec.zone } : {}),
     };
     ctx.edit(command);

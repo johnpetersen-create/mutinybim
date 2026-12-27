@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
-import { LINE_BREAK, lengthLabelSchema, normalizeParagraphs, type NoteAlign, type NoteParagraph, type NoteRun } from '@permitzip/bim-kernel'
+import { LINE_BREAK, lengthLabelSchema, quantityLabelSchema, normalizeParagraphs, type NoteAlign, type NoteParagraph, type NoteRun } from '@permitzip/bim-kernel'
 
 /**
  * The in-place editor speaks Tiptap; the model stores structured paragraphs.
@@ -11,6 +11,7 @@ import { LINE_BREAK, lengthLabelSchema, normalizeParagraphs, type NoteAlign, typ
 /** The textStyle attribute holding a run's cap height in paper mm. */
 export const NOTE_SIZE_ATTR = 'capMm'
 export const NOTE_LENGTH_ATTR = 'lengthLabel'
+export const NOTE_QUANTITY_ATTR = 'quantityLabel'
 
 type Mark = NonNullable<JSONContent['marks']>[number]
 
@@ -19,7 +20,7 @@ function marksOf(run: NoteRun): Mark[] {
   if (run.bold) marks.push({ type: 'bold' })
   if (run.italic) marks.push({ type: 'italic' })
   if (run.underline) marks.push({ type: 'underline' })
-  if (run.size !== undefined || run.color || run.lengthLabel) marks.push({ type: 'textStyle', attrs: { [NOTE_LENGTH_ATTR]: run.lengthLabel ?? null, [NOTE_SIZE_ATTR]: run.size ?? null, color: run.color ?? null } })
+  if (run.size !== undefined || run.color || run.lengthLabel || run.quantityLabel) marks.push({ type: 'textStyle', attrs: { [NOTE_QUANTITY_ATTR]: run.quantityLabel ?? null, [NOTE_LENGTH_ATTR]: run.lengthLabel ?? null, [NOTE_SIZE_ATTR]: run.size ?? null, color: run.color ?? null } })
   return marks
 }
 
@@ -89,6 +90,11 @@ function runsOf(node: JSONContent): NoteRun[] {
           const parsed = lengthLabelSchema.safeParse(label)
           if (parsed.success) run.lengthLabel = parsed.data
         }
+        const quantity: unknown = mark.attrs?.[NOTE_QUANTITY_ATTR]
+        if (quantity && !run.lengthLabel) {
+          const parsed = quantityLabelSchema.safeParse(quantity)
+          if (parsed.success) run.quantityLabel = parsed.data
+        }
         const size: unknown = mark.attrs?.[NOTE_SIZE_ATTR]
         const color: unknown = mark.attrs?.color
         if (typeof size === 'number' && Number.isFinite(size)) run.size = size
@@ -102,7 +108,7 @@ function runsOf(node: JSONContent): NoteRun[] {
   for (const r of runs) {
     const last = merged[merged.length - 1]
     if (r.text === LINE_BREAK && last) {
-      const { lengthLabel: _label, ...style } = last
+      const { lengthLabel: _label, quantityLabel: _quantity, ...style } = last
       merged.push({ ...style, text: LINE_BREAK })
     } else merged.push(r)
   }

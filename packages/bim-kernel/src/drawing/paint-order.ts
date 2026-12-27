@@ -13,7 +13,7 @@ import { FaceIndex, INSET_MM, selectNth, type Face, type IndexedFace } from "./p
  * they lie in. A face is cut only where two faces pass through each other, or
  * where several cover one another in a ring and no order would be right.
  *
- * Neighbouring triangles in one plane are first joined into one outline, so a
+ * Neighbouring triangles in one plane and one finish are first joined into one outline, so a
  * flat face prints as one fill with no seams. Faces in the same plane (a mat's
  * underside on the floor, two faces edge to edge) have no nearer one: the
  * smaller paints over the larger, then by owner id, so a drawing prints the
@@ -176,9 +176,9 @@ function flatOf(face: Face, rank: number, rings: readonly Ring[], plane: Plane, 
  * The faces left once those wholly behind one nearer face are dropped. Each
  * cell of a grid keeps the nearest surface that covers all of the cell; a face
  * farther than that in every cell it touches can't be seen, and hides nothing
- * that a nearer one doesn't.
+ * that a nearer one doesn't. A see-through face covers nothing.
  */
-export function facesInSight(faces: readonly Face[]): readonly Face[] {
+export function facesInSight(faces: readonly Face[], seeThrough: (face: Face) => boolean = () => false): readonly Face[] {
   if (faces.length < 64) return faces;
   let minU = Infinity;
   let minV = Infinity;
@@ -197,7 +197,7 @@ export function facesInSight(faces: readonly Face[]): readonly Face[] {
   if (!(du > 0 && dv > 0 && Number.isFinite(du) && Number.isFinite(dv))) return faces;
   const cover = new Float64Array(N * N).fill(-Infinity);
   for (const f of faces) {
-    if (f.maxU - f.minU < du || f.maxV - f.minV < dv) continue;
+    if (f.maxU - f.minU < du || f.maxV - f.minV < dv || seeThrough(f)) continue;
     const drop = (Math.abs(f.a) * du + Math.abs(f.b) * dv) / 2;
     const lastRow = Math.min(N - 1, Math.floor((f.maxV - INSET_MM - minV) / dv) - 1);
     for (let row = Math.max(0, Math.ceil((f.minV + INSET_MM - minV) / dv)); row <= lastRow; row++) {
@@ -253,7 +253,7 @@ function flatsOf(faces: readonly Face[]): Flat[] {
       continue;
     }
     // One plane takes the light one way, so this leaves few faces to match in each group.
-    const key = `${f.light.toFixed(4)}|${f.owner}`;
+    const key = `${f.light.toFixed(4)}|${f.owner}|${f.surface?.group ?? ""}|${f.surface?.materialId ?? ""}`;
     const group = meshes.get(key);
     if (group) group.push(f);
     else meshes.set(key, [f]);

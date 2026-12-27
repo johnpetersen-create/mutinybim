@@ -3,7 +3,7 @@ import type { UnitSystem } from "../display-units";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
-import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
+import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, quantityLabelText, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
 import { layoutNote, pieceCharX, type NoteLayout } from "./text-layout";
 import { leaderPrimitives, leaderPrims } from "./annotations";
 
@@ -47,10 +47,14 @@ export function resolveNote(item: DrawingItem, units?: UnitSystem): ResolvedNote
   const size = item.textSize ?? DEFAULT_NOTE_SIZE_MM;
   if (item.note) {
     const note = item.note;
-    if (!units || !note.paragraphs.some(p => p.runs.some(r => r.lengthLabel && r.lengthLabel.units !== units))) {
+    if (!units || !note.paragraphs.some(p => p.runs.some(r => (r.lengthLabel && r.lengthLabel.units !== units) || (r.quantityLabel && r.quantityLabel.units !== units)))) {
       return { note, size, anchor: at, liftMm: 0 };
     }
     const paragraphs = note.paragraphs.map(p => ({ ...p, runs: p.runs.map(run => {
+      const quantity = run.quantityLabel;
+      if (quantity && run.text === quantityLabelText(quantity)) {
+        return { ...run, text: quantityLabelText(quantity, units), quantityLabel: { ...quantity, units } };
+      }
       const label = run.lengthLabel;
       if (!label || run.text !== lengthLabelText(label)) return run;
       return { ...run, text: lengthLabelText(label, units), lengthLabel: { ...label, units } };

@@ -256,7 +256,7 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
           cautions.set(warning, affected);
         }
         if (entry.annualEnergy.incompleteYear) {
-          skip(entry.id, "energy", "Only part of the weather year was reported. Supply an annual total or a complete year of meter readings.");
+          skip(entry.id, "energy", "Energy use for the full weather year is missing. Supply an annual total or a complete year of meter readings.");
           continue;
         }
         if (!(entry.conditionedAreaM2 > 0)) skip(entry.id, "energy", "No conditioned floor area is modelled, so there is no energy use intensity. Add spaces inside the envelope.");

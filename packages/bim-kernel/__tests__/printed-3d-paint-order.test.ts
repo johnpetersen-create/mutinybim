@@ -79,7 +79,8 @@ describe("a shaded 3D view on paper", () => {
     for (const [cx, cy] of MATS) for (const dx of [-7500, -3000, 0, 3000, 7500]) for (const dy of [-5500, -2000, 0, 2000, 5500]) mats.add(greyAt(p(cx + dx, cy + dy, 50)));
     expect(bare).toBeDefined();
     expect([...mats]).toHaveLength(1);
-    expect([...mats][0]).toBeLessThan(bare! - 0.1);
+    // Each is as light as its own color: a mat's tan is a little darker than the floor's concrete.
+    expect([...mats][0]).toBeLessThan(bare! - 0.05);
   });
 
   test("the top of an L-shaped floor is one fill, with no seams to print as hairlines", () => {

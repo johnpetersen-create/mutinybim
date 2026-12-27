@@ -15,7 +15,7 @@ import { datumRow } from "../datums/point";
 import { kindRowOf } from "../kinds/rows";
 import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
-import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelState, ParamValue, Vec2 } from "../types";
+import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -35,7 +35,8 @@ import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvi
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
+import { pipeMaterialGroupId, pipeMaterialSelection, pipeMaterialToken, pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialProduct, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 import { storedField } from "../stored-record";
 
 /**
@@ -60,10 +61,18 @@ export interface PlanImportOptions {
   readonly sourceKey: string;
   /** Keep every linked source reason for an exhaustive audit. Ordinary proposals keep the bounded receipt. */
   readonly collectLinkedReasons?: boolean;
+  /** Keep source counts by destination for a branch that may refuse individual records. */
+  readonly trackClassConversions?: boolean;
   /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
   readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Selected catalog groups from a previous review of this exact source. */
   readonly reviewedPipeSizeGroups?: readonly string[];
+  /**
+   * Products the person chose for pipes of a material this model doesn't know (`report.pipeMaterialReview` group
+   * ids from a previous report of this exact source), at most one a material word. A word given two keeps its
+   * pipes linked.
+   */
+  readonly chosenPipeMaterialGroups?: readonly string[];
   /** Part disciplines that the destination peers cannot store, with the reason to report. */
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /**
@@ -84,6 +93,14 @@ const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
 const GROUP_NAME_MAX = 80;
 const PIPE_SLOPE_GROUPS_SHOWN = 32;
+/** Unknown pipe materials one report offers products for, each with all of its products. Real files name a handful. */
+const PIPE_MATERIALS_SHOWN = 100;
+/** The longest material name a choice can key: an IFC label's own limit. */
+const PIPE_MATERIAL_WORD_MAX = 255;
+/** Ways of writing one material name a report lists before counting the rest. */
+const PIPE_MATERIAL_WORDINGS_SHOWN = 10;
+/** Materials left out that a report names before counting the rest, each cut to `GROUP_NAME_MAX`. */
+const PIPE_MATERIALS_LEFT_OUT_NAMED = 20;
 
 /** "2 walls", "1 air terminal", "1 floor or slab": the label's nouns counted (registry labels are mostly plural, some singular). */
 function plural(n: number, label: string): string {
@@ -93,6 +110,17 @@ function plural(n: number, label: string): string {
   if (nouns.length > 1) return `${n} ${n === 1 ? nouns.map((p) => p.split(" ").map((w, i, a) => (i === a.length - 1 ? one(w) : w)).join(" ")).join(" or ") : nouns.join(" and ")}`;
   const words = (nouns[0] ?? "").split(" ");
   return `${n} ${words.map((w, i) => (i === words.length - 1 ? (n === 1 ? one(w) : many(w)) : w)).join(" ")}`;
+}
+
+/** Conversions that survived landing, items left linked at planning, then any additional refusals. */
+export function importSummary(classes: readonly ImportClassLine[], refused = 0): string {
+  const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
+  const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
+  return [
+    did.length > 0 ? `Converted ${list(did)}.` : "Nothing in this linked model could be converted.",
+    left.length > 0 ? `Left ${list(left)} as the linked model.` : refused ? "" : "Everything else came in too.",
+    refused === 1 ? "1 more stays linked because the model refused it." : refused ? `${refused} more stay linked because the model refused them.` : "",
+  ].filter(Boolean).join(" ");
 }
 
 /** "IfcCurtainWall" → "Curtain walls". */
@@ -406,6 +434,21 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   };
 
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
+  type MaterialProduct = { -readonly [K in keyof ImportPipeMaterialProduct]: ImportPipeMaterialProduct[K] };
+  /** Pipes of each unknown material, by its key: every wording, and the products that fit any of them, by group id. */
+  const materialGroups = new Map<string, { readonly key: string; readonly token: string; readonly wordings: Set<string>; count: number; readonly examples: string[]; readonly products: Map<string, MaterialProduct> }>();
+  /** Material names too long to choose by. */
+  const longMaterials = new Set<string>();
+  /** The group chosen for each material key (null: two were, so neither). */
+  const chosenMaterial = new Map<string, string | null>();
+  for (const raw of opts.chosenPipeMaterialGroups ?? []) {
+    const selection = pipeMaterialSelection(raw);
+    if (!selection) continue;
+    const { token, id } = selection;
+    chosenMaterial.set(token, chosenMaterial.has(token) && chosenMaterial.get(token) !== id ? null : id);
+  }
+  const twiceChosen = [...chosenMaterial.values()].filter((id) => id === null).length;
+  if (twiceChosen > 0) notes.add(`Two products were chosen for the same pipe material ${twiceChosen === 1 ? "once" : `${twiceChosen} times`}; those pipes stay linked. Choose one product for each material`);
   type SizeGroup = { -readonly [K in keyof ImportPipeSizeGroup]: K extends "examples" ? string[] : ImportPipeSizeGroup[K] };
   const sizeGroups = new Map<string, SizeGroup>();
   const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
@@ -482,7 +525,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   };
   // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
   const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units });
-  const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
+  const lines = new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
     let l = lines.get(key);
     if (!l) {
@@ -490,6 +533,16 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       lines.set(key, l);
     }
     return l;
+  };
+  // A shared record can represent several source products. Generated helpers
+  // such as system records, on the other hand, need not represent any.
+  const counted = opts.trackClassConversions ? new Map<string, ElementId[]>() : undefined;
+  const count = (key: string, classId: string | null, label: string, id: ElementId | undefined) => {
+    line(key, classId, label).converted += 1;
+    if (!counted || !id) return;
+    const ids = counted.get(key);
+    if (ids) ids.push(id);
+    else counted.set(key, [id]);
   };
   const stay = (key: string, classId: string | null, label: string, reason: string, count = 1) => {
     const l = line(key, classId, label);
@@ -612,7 +665,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       const id = byId.has(ownId) ? ownId : converted.get(whole);
       if (id) converted.set(product.sourceId, id);
       if (id && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(cls.label, 120) });
-      line(cls.id, cls.id, cls.label).converted += 1;
+      count(cls.id, cls.id, cls.label, id);
       continue;
     }
     // A part rule can reserve a shared type. Refuse before that happens if no instance could land.
@@ -623,7 +676,38 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       continue;
     }
     let selectedGroup: SizeGroup | undefined;
+    let sizeChoice: ImportDecision | undefined;
+    let materialChoice: { readonly row: MaterialProduct; readonly choice: ImportDecision; readonly changesBody: boolean } | undefined;
     const ctx: ImportRuleContext = {
+      choosePipeMaterial: (word, offers) => {
+        const key = pipeMaterialWordKey(word);
+        const wording = pipeMaterialWording(word);
+        // A name too long to key a choice is reported as left out.
+        if (wording !== null && Math.max(key.length, wording.length) > PIPE_MATERIAL_WORD_MAX) {
+          if (offers.length) longMaterials.add(wording);
+          return null;
+        }
+        let group = materialGroups.get(key);
+        if (!group) materialGroups.set(key, (group = { key, token: pipeMaterialToken(key), wordings: new Set(), count: 0, examples: [], products: new Map() }));
+        const { token } = group;
+        group.count++;
+        if (wording !== null) group.wordings.add(wording);
+        if (group.examples.length < 3) group.examples.push(product.sourceId);
+        for (const offer of offers) {
+          const id = pipeMaterialGroupId(token, offer.productId);
+          let row = group.products.get(id);
+          if (!row) group.products.set(id, (row = { id, productId: offer.productId, product: offer.product, count: 0, planned: 0, chosen: chosenMaterial.get(token) === id }));
+          row.count++;
+        }
+        const chosen = chosenMaterial.get(token);
+        if (chosen === undefined) return null;
+        if (chosen === null) return "two products were chosen for its material";
+        const pick = offers.find((offer) => pipeMaterialGroupId(token, offer.productId) === chosen);
+        const row = group.products.get(chosen);
+        if (!pick || !row) return `it isn't drawn at a listed size of ${row?.product ?? "the product"} chosen for its material`;
+        materialChoice = { row, changesBody: pick.changesBody, choice: { kind: "pipe_material", fileMaterial: wording, productId: pick.productId, product: pick.product } };
+        return pick;
+      },
       reviewPipeSize: (id, name, nominalMm, outsideMm, drawnMm) => {
         if (id.length > 512) return false;
         let row = sizeGroups.get(id);
@@ -636,7 +720,10 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
         row.minDrawnMm = Math.min(row.minDrawnMm, drawnMm);
         row.maxDrawnMm = Math.max(row.maxDrawnMm, drawnMm);
         if (row.examples.length < 3) row.examples.push(product.sourceId);
-        if (row.reviewed) selectedGroup = row;
+        if (row.reviewed) {
+          selectedGroup = row;
+          sizeChoice = { kind: "pipe_size", product: name, nominalMm, outsideMm, drawnMm };
+        }
         return row.reviewed;
       },
       units,
@@ -707,7 +794,12 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       }
     }
     if (!result.ok) {
-      stay(cls.id, cls.id, cls.label, result.reason);
+      // A subclass can inherit the parent’s IFC home and win the rule lookup on depth alone.
+      // With no native record to recognize, report the inherited home unless the file proves
+      // the more specific class.
+      const parent = !cls.ifc && cls.parent ? registry.getClass(cls.parent) : undefined;
+      const reported = parent && !parent.abstract && ctx.saysClass?.(product, parent.id) === false ? parent : cls;
+      stay(reported.id, reported.id, reported.label, result.reason);
       linkedEvidence(product, result.reason);
       continue;
     }
@@ -725,6 +817,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     const own = made.records[made.records.length - 1];
+    // A run that came in only by the person's choice says so, next to what the file said.
+    const choices = own?.kind === "run_segment" ? [...(materialChoice ? [materialChoice.choice] : []), ...(sizeChoice ? [sizeChoice] : [])] : [];
     // Keep source metadata on the converted occurrence alone, never on a helper or split piece.
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
     const predefinedType = product.predefinedType;
@@ -734,16 +828,17 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       : undefined;
     const parts = result.madeOf?.length && made.records.length === 1 ? result.madeOf : undefined;
     for (const r of made.records) {
-      if ((parts || subtype) && r === own && "provenance" in r && r.provenance?.ifcGlobalId === product.sourceId) {
-        push({ ...r, provenance: { ...r.provenance, ...(parts ? { ifcPartGlobalIds: parts } : {}), ...(subtype ? { ifcSubtype: subtype } : {}) } });
+      if ((parts || subtype || choices.length) && r === own && "provenance" in r && r.provenance?.ifcGlobalId === product.sourceId) {
+        push({ ...r, provenance: { ...r.provenance, ...(choices.length ? { importChoices: choices } : {}), ...(parts ? { ifcPartGlobalIds: parts } : {}), ...(subtype ? { ifcSubtype: subtype } : {}) } });
       } else push(r);
     }
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
-    if (selectedGroup && own?.kind === "run_segment") {
-      selectedGroup.planned++;
-      changedBodies.add(own.id);
+    if (own?.kind === "run_segment") {
+      if (selectedGroup) selectedGroup.planned++;
+      if (materialChoice) materialChoice.row.planned++;
+      if (selectedGroup || materialChoice?.changesBody) changedBodies.add(own.id);
     }
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);
@@ -774,7 +869,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       }
     }
     if (!own) linkedEvidence(product, "its conversion did not create an editable element");
-    line(landed.id, landed.id, landed.label).converted += 1;
+    count(landed.id, landed.id, landed.label, own?.id);
   }
   for (const { product, leave } of unhomed) {
     const whole = cameWith.get(product.sourceId);
@@ -786,7 +881,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     converted.set(product.sourceId, id);
     const label = entityWords(product.entity);
     if (convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(label, 120) });
-    line(product.entity, null, label).converted += 1;
+    count(product.entity, null, label, id);
   }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
@@ -849,7 +944,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     for (const r of result.records) push(r);
     const own = result.records[result.records.length - 1];
     if (own) converted.set(group.sourceId, own.id);
-    line(cls.id, cls.id, cls.label).converted += 1;
+    count(cls.id, cls.id, cls.label, own?.id);
   }
   for (const u of source.unreadable) {
     const match = u.classHint && map.choose({ entity: u.entity, ...u.classHint });
@@ -892,24 +987,26 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     `${boxCount} ${boxCount === 1 ? "solid came in as a generic model" : "solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
   ];
 
-  const classes: ImportClassLine[] = [...lines.values()]
-    .map((l) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }))
-    .sort((a, b) => b.converted - a.converted || a.label.localeCompare(b.label));
+  const ordered = [...lines.entries()].sort(([, a], [, b]) => b.converted - a.converted || a.label.localeCompare(b.label));
+  const classes: ImportClassLine[] = ordered.map(([, l]) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }));
   const convertedCount = classes.reduce((s, c) => s + c.converted, 0);
   // Floors all one distance from the heights the file states: ahead of every other note, since it is about the whole import. Nothing to say of an import that brought nothing in.
   const floors = convertedCount > 0 ? floorOffsetNote(source.storeys, floorsBefore, units) : null;
   // The move it suggests brings these floors to their levels, so the levels' own heights are right.
   for (const id of floors?.settledByMove ?? []) notes.delete(levelNotes.get(id) ?? "");
   const linkedCount = classes.reduce((s, c) => s + c.linked.reduce((t, r) => t + r.count, 0), 0);
-  const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
-  const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
-  const summary = [did.length > 0 ? `Converted ${list(did)}.` : "Nothing in this linked model could be converted.", left.length > 0 ? `Left ${list(left)} as the linked model.` : "Everything else came in too."].join(" ");
+  const summary = importSummary(classes);
   const plannedSlopeGroups = new Set<string>();
   if (slopeGroupCount > 0) {
     for (const record of records) {
       if (record.kind === "mep_system" && record.design?.pipe?.slopes && record.provenance?.ifcGlobalId) plannedSlopeGroups.add(record.provenance.ifcGlobalId);
     }
   }
+  const materialChosen = (m: { readonly products: ReadonlyMap<string, MaterialProduct> }): number => Number([...m.products.values()].some((p) => p.chosen));
+  // Only a material some product fits can be chosen for; the others' pipes are listed with their reason.
+  const offeredMaterials = [...materialGroups.values()].filter((m) => m.products.size > 0)
+    .sort((a, b) => materialChosen(b) - materialChosen(a) || b.count - a.count || (a.key < b.key ? -1 : 1));
+  const materialsLeftOut = [...offeredMaterials.slice(PIPE_MATERIALS_SHOWN).map((m) => [...m.wordings][0] ?? "no material"), ...longMaterials];
   const report: IfcImportReport = {
     source: { id: source.id, label: source.label, disciplines: source.disciplines },
     converted: convertedCount,
@@ -921,6 +1018,14 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     ...(sizeGroups.size ? { pipeSizeReview: {
       total: sizeGroups.size,
       groups: [...sizeGroups.values()].sort((a, b) => Number(b.reviewed) - Number(a.reviewed)).slice(0, 32),
+    } } : {}),
+    ...(offeredMaterials.length || longMaterials.size ? { pipeMaterialReview: {
+      materials: offeredMaterials.slice(0, PIPE_MATERIALS_SHOWN).map(({ key, wordings, count, examples, products }) => ({
+        key, wordings: [...wordings].slice(0, PIPE_MATERIAL_WORDINGS_SHOWN), moreWordings: Math.max(0, wordings.size - PIPE_MATERIAL_WORDINGS_SHOWN), count, examples,
+        products: [...products.values()].sort((a, b) => Number(b.chosen) - Number(a.chosen) || b.count - a.count || a.product.localeCompare(b.product) || a.productId.localeCompare(b.productId)),
+      })),
+      ...(materialsLeftOut.length ? { leftOut: { total: materialsLeftOut.length,
+        names: materialsLeftOut.slice(0, PIPE_MATERIALS_LEFT_OUT_NAMED).map((name) => name.length > GROUP_NAME_MAX ? `${name.slice(0, GROUP_NAME_MAX)}…` : name) } } : {}),
     } } : {}),
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {
@@ -973,7 +1078,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { records, converted, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**

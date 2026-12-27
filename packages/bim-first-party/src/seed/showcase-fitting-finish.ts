@@ -101,7 +101,7 @@ export function showcaseFittingFinishSheet(model: ModelState): readonly Command[
         { runs: [{ text: "A: 4\" PVC pipe. Only the two straights were given white PVC; the elbow has no finish of its own and follows them. B: 14\"x10\" duct, the same with galvanized steel." }] },
         { runs: [{ text: "C: the same white pipe with an elbow given copper of its own, which it keeps through a move, a split, a copy or a new fitting type. Taken off again, the elbow turns white like A." }] },
         { runs: [{ text: "D: one straight is white and one is copper. The runs disagree, so the elbow stays in its system's color." }] },
-        { runs: [{ text: "From a script: rendering.setMaterial(ctx, ids, materialId) on the straights, or on a fitting to make it differ; null takes a finish off. Example: fitting-finish. In the editor: select the piece and use the Material panel; the finishes show in the 3D view (a printed 3D view is gray). A finish is a look only: sizes, takeoff and pressure loss don't read it." }] },
+        { runs: [{ text: "From a script: rendering.setMaterial(ctx, ids, materialId) on the straights, or on a fitting to make it differ; null takes a finish off. Example: fitting-finish. In the editor: select the piece and use the Material panel; the finishes show in 3D views, on screen and on sheets. A finish is a look only: sizes, takeoff and pressure loss don't read it." }] },
       ],
     },
   ];

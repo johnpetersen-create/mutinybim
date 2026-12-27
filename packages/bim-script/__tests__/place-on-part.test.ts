@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type PartInstance, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
 import { clientProtocol, peerHas, PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
-import { defineScript, equipment, runScript, sliceModel, units } from "../src";
+import { defineScript, equipment, runScript, searchReference, sliceModel, units } from "../src";
 
 const box = (familyName: string, typeMark: string, category: PartTypeDefinition["category"], size: [number, number, number]): PartTypeDefinition => ({
   familyName,
@@ -103,5 +103,39 @@ describe("equipment.place onPointComponent", () => {
     const after = runCmds(m, res.batches, live);
     expect(after.elements.reader).toMatchObject({ position: { x: 250, y: 100 }, offsetMm: 900, host: { kind: "point_component", elementId: "post" } });
     expect(() => runCmds(m, res.batches, (f) => live(f) && f !== PROTOCOL_FEATURES.partsPointComponentHost)).toThrow(/updated server/i);
+  });
+});
+
+describe("equipment.place discipline", () => {
+  const model = runCmds({ modelId: "part-owner", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+    { type: "create_level", levelId: "L1", name: "Site", elevationMm: 0 },
+    { type: "save_part_types", types: [{ typeId: "site.post", definition: box("Post", "P", "generic", [100, 100, 800]) }] },
+  ]);
+  async function place(discipline: string) {
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["part_type"] }, parameters: {},
+      run(ctx) {
+        const common = { level: "L1", type: "site.post", zone: "Yard" };
+        equipment.place(ctx, { ...common, id: "one", at: { x: units.mm(1000), y: units.mm(0) }, discipline });
+        equipment.place(ctx, { ...common, id: "two", at: { x: units.mm(2000), y: units.mm(0) } });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], serverProtocol().features), values: {}, scriptHash: "part-owner" });
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    return runCmds(model, out.batches);
+  }
+
+  it.each(["fire_protection", "electrical"])("files one post under %s and leaves the other at its category default", async (discipline) => {
+    const { elements } = await place(discipline);
+    expect(elements.one?.partition).toEqual({ level: "Site", zone: "Yard", discipline });
+    expect(elements.two?.partition).toEqual({ level: "Site", zone: "Yard", discipline: "architecture" });
+  });
+
+  it("keeps the kernel refusal for an unregistered discipline", async () => {
+    await expect(place("missing_trade")).rejects.toThrow(/isn't a discipline this model knows/);
+  });
+
+  it("finds placement by discipline", () => {
+    expect(searchReference("part discipline", 3).map((hit) => hit.name)).toContain("equipment.place");
   });
 });

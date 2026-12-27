@@ -650,81 +650,6 @@
       "count": 1
     }
   },
-  "packages/bim-pack-mechanical/src/connections/adapter.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-mechanical/src/diagrams/air-schematic.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-mechanical/src/diagrams/edge-labels.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-mechanical/src/diagrams/hvac-plan-overlay.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 13
-    }
-  },
-  "packages/bim-pack-mechanical/src/diagrams/hvac-system-schematic.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
-    }
-  },
-  "packages/bim-pack-mechanical/src/diagrams/hydronic-schematic.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 8
-    }
-  },
-  "packages/bim-pack-mechanical/src/lint/tap-rim.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-openings/src/exit.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 9
-    }
-  },
-  "packages/bim-pack-openings/src/library/opening.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 5
-    }
-  },
-  "packages/bim-pack-openings/src/library/part-number.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
-    }
-  },
-  "packages/bim-pack-openings/src/library/words.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-openings/src/rating-table.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 9
-    }
-  },
-  "packages/bim-pack-openings/src/reads.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-openings/src/rules/exit.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-openings/src/rules/swing.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    }
-  },
   "packages/bim-pack-openings/src/schedules.ts": {
     "no-restricted-syntax": {
       "count": 1
@@ -735,111 +660,6 @@
       "count": 1
     }
   },
-  "packages/bim-pack-openings/src/table-pick.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    }
-  },
-  "packages/bim-pack-openings/src/units.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-plumbing/src/calc-sheets/gas-sizing.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-plumbing/src/calc-sheets/outfall-audit.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-plumbing/src/calc-sheets/water-pressure-loss.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
-    }
-  },
-  "packages/bim-pack-plumbing/src/calc/plumbing/friction-chart.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-plumbing/src/calc/plumbing/service-demand.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-plumbing/src/checks/venting.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 5
-    }
-  },
-  "packages/bim-pack-plumbing/src/diagrams/crossing-breaks.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 18
-    }
-  },
-  "packages/bim-pack-plumbing/src/diagrams/dwv-riser-layout.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 17
-    }
-  },
-  "packages/bim-pack-plumbing/src/diagrams/gas-riser-layout.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
-    }
-  },
-  "packages/bim-pack-plumbing/src/diagrams/isometric-layout.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 10
-    }
-  },
-  "packages/bim-pack-plumbing/src/diagrams/plumbing-graph.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-plumbing/src/diagrams/water-riser-layout.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 38
-    }
-  },
-  "packages/bim-pack-plumbing/src/drainage/outfall.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-plumbing/src/library/commercial-heaters.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-plumbing/src/library/fixture-products.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-plumbing/src/library/service-regulator.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
-    }
-  },
-  "packages/bim-pack-plumbing/src/load-points/engine.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-plumbing/src/routing/pipe/hydraulics.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-structural/src/anchorage-views.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "packages/bim-pack-structural/src/anchorage.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 8
@@ -848,29 +668,14 @@
       "count": 1
     }
   },
-  "packages/bim-pack-structural/src/blockouts.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 30
-    }
-  },
   "packages/bim-pack-structural/src/column-head-contact.ts": {
     "no-restricted-syntax": {
       "count": 1
     }
   },
-  "packages/bim-pack-structural/src/detail-components.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
-    }
-  },
   "packages/bim-pack-structural/src/member-checks.ts": {
     "no-restricted-syntax": {
       "count": 4
-    }
-  },
-  "packages/bim-pack-structural/src/prestressed.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
     }
   },
   "packages/bim-pack-structural/src/sections-precast.ts": {
@@ -1107,7 +912,7 @@
   },
   "packages/bim-viewer-3d/src/native-geometry.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 20
+      "count": 12
     }
   },
   "packages/bim-viewer-3d/src/pathtracer-backend.ts": {

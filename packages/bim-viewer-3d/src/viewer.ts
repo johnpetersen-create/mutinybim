@@ -59,7 +59,7 @@ import { kernelToScene, MM, sceneToKernel, sceneToPoint, type Mat4Rows, type Vec
 import { placeReference } from "./reference-placement";
 import { robustCore } from "./framing";
 import { liveView, solidsTopMm } from "./live-view";
-import { castsShadow, GROUP_STYLE, groupLook } from "./group-style";
+import { castsShadow } from "./group-style";
 import { SolidGrid } from "./solid-grid";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, partBodySolids, partCarriedSolids, partFeatureSolids, partPlace, partTypeMeshes, partTypeSkins, partTypeSkinSteps, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { DrawMeshes } from "./draw-meshes";
@@ -74,7 +74,7 @@ import { paintedGeometry } from "./paint-geometry";
 import { PaintTextures, type PictureReader } from "./paint-textures";
 import { cleanEdgesGeometry } from "./feature-edges";
 import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals, layPrimitiveAtRealSize, proceduralPatternsOverLimit } from "./procedural-textures";
-import { isProjectAssetRef, materialFingerprint, materialIn, parseHexColor, type MaterialDef, type MaterialTextureMaps, type PictureRef } from "@permitzip/bim-kernel";
+import { isProjectAssetRef, materialFingerprint, materialIn, surfaceGroupLook, surfaceLook, type MaterialDef, type MaterialTextureMaps, type PictureRef } from "@permitzip/bim-kernel";
 import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
 import { screenBoxes, type ScreenRect } from "./box-select";
@@ -1996,7 +1996,7 @@ export class ModelViewer3D {
     const key = `${group}:${tone}:${tint ?? ""}`;
     let entry = this.toneMaterials.get(key);
     if (!entry) {
-      const style = GROUP_STYLE[group];
+      const style = surfaceGroupLook(group);
       const material = new THREE.MeshStandardMaterial({ color: tint ?? style.color, roughness: style.roughness, metalness: style.metalness, transparent: true, opacity: tone === "halftone" ? 0.35 : 0.15, depthWrite: false });
       // Faded existing ground stays behind a new slab flush with it.
       const tie = group === "ground" ? tieOffset(group, this.coarseCorners) : undefined;
@@ -2011,7 +2011,7 @@ export class ModelViewer3D {
 
   private styleToneMaterial(entry: { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial }) {
     entry.material.wireframe = this.visualStyle === "wireframe";
-    entry.material.color.set(this.visualStyle === "hidden_line" ? 0xffffff : (entry.tint ?? GROUP_STYLE[entry.group].color));
+    entry.material.color.set(this.visualStyle === "hidden_line" ? 0xffffff : (entry.tint ?? surfaceGroupLook(entry.group).color));
     entry.material.needsUpdate = true;
   }
 
@@ -2503,13 +2503,7 @@ export class ModelViewer3D {
     let entry = this.materials.get(key);
     if (!entry) {
       this.shadersAhead?.expect();
-      const style = groupLook(group, physical);
-      const matColor = matDef ? (parseHexColor(matDef.color) ?? style.color) : style.color;
-      // A system's color tells it apart in a drawing. Where the picture is meant to look real, its pipe is copper.
-      const color = physical ? matColor : tint ?? matColor;
-      const roughness = matDef?.roughness ?? style.roughness;
-      const metalness = matDef?.metalness ?? style.metalness;
-      const opacity = matDef?.opacity ?? style.opacity;
+      const { color, roughness, metalness, opacity } = surfaceLook({ group, ...(tint !== undefined ? { tint } : {}) }, matDef, physical);
       const tie = tieOffset(group, this.coarseCorners);
       const mat = buildPbrMaterial({
         group,
@@ -3176,7 +3170,7 @@ export class ModelViewer3D {
     const surfaceColor = typeof m.userData.surfaceColor === "number" ? m.userData.surfaceColor : undefined;
     const mapTint: unknown = m.userData.mapTint;
     if (this.visualStyle !== "hidden_line" && m.map && Array.isArray(mapTint)) m.color.fromArray(mapTint);
-    else m.color.set(this.visualStyle === "hidden_line" || m.map ? 0xffffff : (surfaceColor ?? entry.tint ?? GROUP_STYLE[entry.group].color));
+    else m.color.set(this.visualStyle === "hidden_line" || m.map ? 0xffffff : (surfaceColor ?? entry.tint ?? surfaceGroupLook(entry.group).color));
     m.needsUpdate = true;
   }
 

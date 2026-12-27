@@ -25,6 +25,8 @@ import {
   noteContentFingerprint,
   noteText,
   measuredRuns,
+  quantityRun,
+  noteRunSchema,
   resolveNote,
   planCommit,
   sceneToSvg,
@@ -83,6 +85,20 @@ const GENERAL_NOTES = [
 ];
 
 describe("text note commands", () => {
+  test("area and liquid volume keep exact values across unit switches and manual edits", () => {
+    const runs = [quantityRun({ kind: "area", value: 1 }, "imperial"), { text: " per " }, quantityRun({ kind: "volume", value: 0.001 }, "imperial")];
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 130, paragraphs: [{ runs }] });
+    const item = note(m, "n-1");
+    expect(noteText(resolveNote(item, "metric")?.note.paragraphs ?? [])).toBe("1.0 m² per 1.00 L");
+    expect(noteText(resolveNote(item, "imperial")?.note.paragraphs ?? [])).toBe("10.8 sq ft per 0.26 gal");
+    const edited = commit(m, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprint(item), paragraphs: [{ runs: runs.map((r, i) => i === 0 ? { ...r, text: "check" } : r) }] });
+    expect(noteText(resolveNote(note(edited, "n-1"), "metric")?.note.paragraphs ?? [])).toBe("check per 1.00 L");
+    const patched = commit(m, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprint(item), replace: [{ old: "per", new: "for" }] });
+    expect(noteText(resolveNote(note(patched, "n-1"), "metric")?.note.paragraphs ?? [])).toBe("1.0 m² for 1.00 L");
+    expect(noteRunSchema.safeParse({ ...runs[0], ...measuredRuns`${100}`[0] }).success).toBe(false);
+    expect(noteRunSchema.safeParse({ text: "1 L", quantityLabel: { kind: "volume", units: "metric", value: Infinity } }).success).toBe(false);
+  });
+
   test("measured runs change units without converting literal text or overwriting manual edits", () => {
     const runs = measuredRuns`PC-6: ${{ sizeMm: 508 }} opening, ${1828.8} span.`;
     const m = commit(withSheet(), { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 130, paragraphs: [{ runs }] });

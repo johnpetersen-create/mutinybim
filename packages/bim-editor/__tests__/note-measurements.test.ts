@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { lengthLabelText, measuredRuns } from '@permitzip/bim-kernel'
+import { lengthLabelText, measuredRuns, quantityRun } from '@permitzip/bim-kernel'
 import { docToParagraphs, paragraphsToDoc } from '../src/editor/views-sheets/notes/note-doc'
 
 it('keeps unchanged measured text editable and treats an overwritten dimension as literal text', () => {
@@ -27,4 +27,14 @@ it('keeps a measured value linked when a hard break follows it', () => {
   expect(line[2]).toEqual({ text: '\n', bold: true })
   const metric = line.map(run => run.lengthLabel ? lengthLabelText(run.lengthLabel, 'metric') : run.text).join('')
   expect(metric.replace(/\u00a0/g, ' ')).toBe('Supply 508 mm\n by 254 mm.')
+})
+
+it('preserves area and volume across editing but detaches a replaced value', () => {
+  const runs = [quantityRun({ kind: 'area', value: 25 }, 'metric'), { text: ' per ' }, quantityRun({ kind: 'volume', value: 0.001 }, 'metric')]
+  const doc = paragraphsToDoc([{ runs }])
+  expect(docToParagraphs(doc)).toEqual([{ runs }])
+  const volume = doc.content?.[0]?.content?.[2]
+  if (!volume) throw new Error('Missing volume')
+  volume.text = 'sample'
+  expect(docToParagraphs(doc)[0]?.runs).toEqual([runs[0], { text: ' per sample' }])
 })

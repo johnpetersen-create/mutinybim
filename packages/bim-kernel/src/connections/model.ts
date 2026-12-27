@@ -2,13 +2,13 @@ import { quantityRecord } from "./quantity-record";
 import { isWalkedService, serviceById } from "../services/registry";
 import type { ServiceAdapterId } from "../services/types";
 import type { BimElement, ElementId, ModelState, PartInstance, Vec2 } from "../types";
-import { defineExtensionPoint } from "../packs/contract";
+import { NETWORK_ADAPTER_POINT, type NetworkAdapterItem } from "./adapter-point";
+export { NETWORK_ADAPTER_POINT, type NetworkAdapterItem } from "./adapter-point";
 import type { FirstPartyPackId } from "../packs/first-party/manifests";
 import { activePackSet } from "../packs/scope";
 import { firstPartyBaseRevision, firstPartyOwnerOf, packSetReadsRecorded, type PackSet } from "../packs/set";
-import type { NetworkAggregation, NetworkQuantities, TradeAdapter } from "./adapter";
-import type { TreeNetworkFace } from "../tree-network";
-import type { ConnectFace, ConnectPlan, SourceCandidate, SourceCandidates, SourceEndRef, SourcesForFace, TranslateContext, TranslateFace } from "./faces";
+import type { NetworkQuantities, TradeAdapter } from "./adapter";
+import type { ConnectPlan, SourceCandidate, SourceCandidates, SourceEndRef, TranslateContext } from "./faces";
 import type { Monoid } from "./aggregate";
 import { networkTotals } from "./network";
 import { SERVICE_TRADES, linkAdapterId, type ServiceLink, type ServiceTrade } from "./types";
@@ -25,43 +25,6 @@ export type KnownNetworkAdapterId = ServiceTrade;
 export function isKnownNetworkAdapterId(id: string): id is KnownNetworkAdapterId {
   return (KNOWN_NETWORK_ADAPTER_IDS as readonly string[]).includes(id);
 }
-
-/**
- * One network adapter on the pack contract: what a service row's `adapter`
- * names. It brings either face or both: `adapter`, the served-from link rules
- * (sources, connectors, positions; its `trade` is the stored link trade its
- * links carry, so it is one of the link trades this release stores), and
- * `aggregation`, a physical or served-from network the kernel walks and
- * totals for any service (a load path, a storm network). A third face,
- * `tree`, speaks for the connected-element tree the kernel indexes: which
- * kinds host taps, where a tap sits, and what the tree totals.
- */
-export interface NetworkAdapterItem {
-  /** What service rows and links name it by (`ServiceDef.adapter`, `ServiceLink.adapter`). Built-ins are bare; a pack's are `<pack>.<name>`. */
-  readonly id: ServiceAdapterId;
-  readonly adapter?: TradeAdapter;
-  readonly aggregation?: NetworkAggregation;
-  /** The connected-element tree's face (tree-network.ts): kinds that host taps, and quantities the tree totals. */
-  readonly tree?: TreeNetworkFace;
-  /** Contract 1.10.0: an unserved end and the sources that could take it (connections/faces.ts). */
-  readonly sourcesFor?: SourcesForFace;
-  /** Contract 1.10.0: moving one of this network's elements and what follows it (connections/faces.ts). */
-  readonly translate?: TranslateFace;
-  /** Contract 1.10.0: connect an unserved end to a source `sourcesFor` offered (connections/faces.ts). */
-  readonly connect?: ConnectFace;
-}
-
-/**
- * Network adapters (v1): what walks, sizes and checks a service's links. No
- * built-in rows: the first-party trades' adapters are their packs'
- * contributions (installed under every set), asked in first-party order.
- */
-export const NETWORK_ADAPTER_POINT = defineExtensionPoint<NetworkAdapterItem>({
-  id: "kernel.network_adapter",
-  version: 1,
-  label: "Network adapters",
-  idOf: (item) => item.id,
-});
 
 /** The first-party pack an installed adapter row belongs to, for listing; null for another pack's row. */
 export function networkAdapterOwner(item: Pick<NetworkAdapterItem, "id">): FirstPartyPackId | null {

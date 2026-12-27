@@ -2,7 +2,7 @@
 import { landImport, planIfcImport, type Command, type ImportExtrusion, type ImportGroup, type ImportPoint, type ImportPort, type ImportProduct, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 
 /**
- * G-927: duct fittings brought in from an IFC file that leaves their kind unsaid, as Revit's IFC2X3 export writes
+ * G-937: duct fittings brought in from an IFC file that leaves their kind unsaid, as Revit's IFC2X3 export writes
  * them: connection points with no place of their own, the system only in each piece's "Mechanical" property set.
  *
  * - A 600 x 300 supply duct with a 25 mm end cap plate on its west end: the duct ends at the joint and the cap
@@ -13,12 +13,12 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  * - Two upright 600 x 300 ducts, one 600 along x and one turned 30°: each keeps the turn the file draws.
  *
  * Read through the kernel's own import path (`planIfcImport` → `landImport`), as the IFC reader hands the products
- * over. Synthetic, in its own group, shown only on G-927.
+ * over. Synthetic, in its own group, shown only on G-937.
  */
-const SHEET = "sheet-g920-ifc-fittings";
-const PLAN = "view-g920-ifc-fittings-plan";
-const ELEVATION = "view-g920-ifc-fittings-elev";
-const GROUP = "group-g920-ifc-fittings";
+const SHEET = "sheet-g937-ifc-fittings";
+const PLAN = "view-g937-ifc-fittings-plan";
+const ELEVATION = "view-g937-ifc-fittings-elev";
+const GROUP = "group-g937-ifc-fittings";
 export const IFC_FITTINGS_SHOWCASE_SHEET = SHEET;
 export const IFC_FITTINGS_SHOWCASE_GROUP = GROUP;
 /** The import's source key: each record lands as `imp.<key>.<GlobalId>`. */
@@ -131,26 +131,26 @@ export function ifcFittingsSource(): ImportSource {
     product(G.uprightTurned, "IfcDuctSegment", "Riser 600x300 turned 30", upright(6700, 1900, 30), []),
   ];
   const system: ImportGroup = { sourceId: SYSTEM, entity: "IfcDistributionSystem", name: "Mechanical Supply Air 1", predefinedType: null, objectType: "Supply Air", memberIds: products.map((x) => x.sourceId), madeFrom: "the system name its pieces carry in their Revit property sets" };
-  return { id: SOURCE_KEY, label: "G-927 duct fittings (synthetic IFC)", disciplines: ["mechanical"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system], products, unreadable: [] };
+  return { id: SOURCE_KEY, label: "G-937 duct fittings (synthetic IFC)", disciplines: ["mechanical"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system], products, unreadable: [] };
 }
 
 /** The Showcase with the ducts and fittings landed as the importer lands them. */
 export function showcaseIfcFittings(model: ModelState): ModelState {
   const plan = planIfcImport(ifcFittingsSource(), { model, referenceId: "showcase-ifc-fittings", sourceKey: SOURCE_KEY });
   for (const elementId of [...IFC_FITTINGS_IDS, IFC_FITTINGS_SYSTEM_ID]) {
-    if (!plan.records.some((r) => r.id === elementId)) throw new Error(`G-927: ${elementId} didn't convert (${JSON.stringify(plan.report.classes)})`);
+    if (!plan.records.some((r) => r.id === elementId)) throw new Error(`G-937: ${elementId} didn't convert (${JSON.stringify(plan.report.classes)})`);
   }
   const landed = landImport(model, plan.records);
-  if (landed.dropped.length > 0 || landed.dependents.length > 0) throw new Error(`G-927: the import set records aside: ${JSON.stringify([...landed.dropped, ...landed.dependents])}`);
+  if (landed.dropped.length > 0 || landed.dependents.length > 0) throw new Error(`G-937: the import set records aside: ${JSON.stringify([...landed.dropped, ...landed.dependents])}`);
   return landed.model;
 }
 
-/** Sheet G-927: the trunk in elevation under the note (its level heads to its right), the ducts in plan, shown only here, and the note. */
+/** Sheet G-937: the trunk in elevation under the note (its level heads to its right), the ducts in plan, shown only here, and the note. */
 export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
   const landed = IFC_FITTINGS_IDS.filter((elementId) => model.elements[elementId]);
   const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
   return [
-    { type: "create_group", groupId: GROUP, name: "G-927 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs and risers from a synthetic IFC file; shown only on G-927.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs and risers from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
     {
       type: "create_view", viewId: PLAN, name: "Imported duct fittings: plan", viewType: "floor_plan",
@@ -162,9 +162,9 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       crop: { min: { x: 800, y: 2700 }, max: { x: 7200, y: 4500 } },
       props: { scale: 50, discipline: "mechanical", groupDisplay: { [GROUP]: "show" }, section: { start: at(0, -1000), end: at(8000, -1000), depthMm: 2000, direction: 1 } },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-927", name: "IMPORTED DUCT FITTINGS", discipline: "general", group: "Coordination", sortOrder: 927, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-937", name: "IMPORTED DUCT FITTINGS", discipline: "general", group: "Coordination", sortOrder: 937, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g920-ifc-fittings", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
+      type: "create_text_note", itemId: "note-g937-ifc-fittings", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)", bold: true }] },
         { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, with the original duct lengths preserved." }] },
@@ -173,7 +173,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
         { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id), and a riser's turn with routes.section(ctx, id)." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 172 }, scale: 50, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 74 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 164 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 74 }, scale: 50, title: "none" },
   ];
 }

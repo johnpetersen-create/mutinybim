@@ -1013,9 +1013,7 @@ function pressureWalk(
   const projectSettings = projectPlumbingSettings(elements);
   const selectedCurveId = design.demandCurve ?? projectSettings?.demandCurve ?? null;
   const curveTable = !gpmLoads && table.length === 0 && isAshraeCurveId(selectedCurveId) ? ASHRAE_CURVE_POINTS[selectedCurveId] : null;
-  const effectiveCurveLabel = curveTable
-    ? (demandCurveLabelOf(selectedCurveId) ?? selectedCurveId!)
-    : demandCurveLabelOf(selectedCurveId);
+  const effectiveCurveLabel = demandCurveLabelOf(selectedCurveId);
   if (demandMethod === "table" && table.length === 0 && !curveTable) warnings.push({ elementId: null, message: `${system.name} is set to use the demand table, but it is empty; the Hunter-curve-style fit is used instead (${VERIFY})` });
   const gasProps = gasProperties(design);
   const gasHv = gasProps.heatingValueBtuPerCf;

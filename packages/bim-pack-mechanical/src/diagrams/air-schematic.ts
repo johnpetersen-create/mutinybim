@@ -443,7 +443,8 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
           existing.summaries.push(`${tag} ${flow}`);
           existing.primaryCfm = Math.max(existing.primaryCfm, rootLoad);
         }
-        const prev = roots[existing.idx]!;
+        const prev = roots[existing.idx];
+        if (!prev) throw new Error(`The air schematic lost the box it drew for unit ${unitId}.`);
         roots[existing.idx] = {
           ...prev,
           lines: [{ text: prev.name, bold: true }, { text: existing.summaries.join(" · ") }],
@@ -465,8 +466,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
     }
   }
   // Append Total Required ESP summary to each served HVAC unit box when duct pressure is calculable.
-  for (let i = 0; i < roots.length; i++) {
-    const r = roots[i]!;
+  for (const [i, r] of roots.entries()) {
     if (!r.elementId) continue;
     const reqEsp = pressureSummary.unitEspInWcByUnitId.get(r.elementId);
     if (reqEsp === undefined || reqEsp <= 0) continue;

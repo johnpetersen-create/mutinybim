@@ -8,7 +8,7 @@
  * reads electrical records saved before trades. Golden numbers are the
  * issued 7492 sheet (fixtures/sample-market.ts).
  */
-import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement, withUpgradePolicy } from "../src";
+import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, landMergePart, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, plainElements, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement, withUpgradePolicy } from "../src";
 import { PipeHydraulicsEngine, pipeCarriesLine, PlumbingNetworkEngine, gasNetwork, type DrainageReport, type WaterReport } from "@permitzip/bim-pack-plumbing";
 import { STACK_TOTALS, stackLoadPointCommand, threeStoreyStack } from "./fixtures/three-storey-stack";
 import { buildGasLine, GAS_LINE_SYSTEM } from "./fixtures/gas-pe-line";
@@ -161,6 +161,67 @@ describe("Example A: Sample Market (7492) on load points", () => {
     m.ok({ type: "edit_load_point", loadPointId: loadPointId(k04.hostId, k04.port), values: { wsfu_hot: 3, wsfu_total: 3 } });
     expect(m.seg(build.ids.hwTrunk).flow).toBe(17.75);
     expect(m.seg(build.ids.cwService).flow).toBe(45.25);
+  });
+});
+
+describe("catalog quantities on directly connected parts", () => {
+  function drain(explicit: boolean) {
+    const m = new Model();
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const fd = builtinPartType("builtin:plumbing-floor-drain@1");
+    if (!fd) throw new Error("no starter floor drain");
+    const save = (designator: string, dfu: number) =>
+      m.ok({ type: "save_connection_type", entry: { designator, trade: "plumbing", description: "Drain", quantities: { dfu } } });
+    if (explicit) save("SHOP", 3);
+    m.ok({ type: "place_part", partId: "drain", typeId: fd.id, partType: fd.definition, levelId: "lvl-1",
+      position: { x: 14 * FT, y: 0 }, offsetMm: -FT, mark: "D1", ...(explicit ? { values: { connection_type: "SHOP" } } : {}) });
+    m.ok({ type: "route_run", idPrefix: "pipe", levelId: "lvl-1", domain: "pipe", size: { shape: "pipe", nominalMm: 3 * IN, material: "pvc" },
+      elevationMm: -3 * FT, system: { id: "san", kind: "sanitary" }, points: [{ x: 0, y: 0 }], from: { kind: "part", partId: "drain", connectorId: "w" } });
+    const flows = () => [m.seg("pipe-s1").flow, m.seg("pipe-s2").flow];
+    return { m, save, flows };
+  }
+
+  it("writes new quantities in the catalog revision and agrees with a reopened model", () => {
+    const { m, save, flows } = drain(true);
+    expect(flows()).toEqual([3, 3]);
+    expect(save("FD", 5).elements.map(e => e.id)).toEqual([catalogElementId("connection_type", "FD")]);
+    const edit = save("shop", 8);
+    expect(flows()).toEqual([8, 8]);
+    expect(edit.elements.map(e => e.id).sort()).toEqual([catalogElementId("connection_type", "SHOP"), "pipe-s1", "pipe-s2"].sort());
+    expect(edit.authored.map(a => a.elementId)).toEqual([catalogElementId("connection_type", "SHOP")]);
+    const level = { type: "create_level", levelId: "upper", name: "Upper", elevationMm: 4000 } as const;
+    const reopened = structuredClone({ ...m.head, elements: plainElements(m.head.elements) });
+    for (const head of [m.head, reopened]) {
+      const result = executeCommand(head, level);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.changedIds).toEqual(["upper"]);
+    }
+    m.undo(edit);
+    expect(flows()).toEqual([3, 3]);
+    expect(m.refused({ type: "delete_catalog_entry", entryType: "connection_type", name: "SHOP" }).code).toBe("in_use");
+  });
+
+  it("recomputes an existing branch network when the catalog alone lands", () => {
+    const { m, save } = drain(false);
+    const target = m.head;
+    const record = save("FD", 6).elements.find(e => e.kind === "service_catalog");
+    if (!record) throw new Error("missing drain catalog entry");
+    const result = landMergePart(target, [{ elementId: record.id, record }]);
+    if (!result.ok) throw new Error(result.error.message);
+    expect([...result.changedIds].sort()).toEqual([record.id, "pipe-s1", "pipe-s2"].sort());
+    for (const id of ["pipe-s1", "pipe-s2"]) expect(result.model.elements[id]).toMatchObject({ flow: 6 });
+    expect(recomputeDerived(result.model).changedIds).toEqual([]);
+  });
+
+  it("picks up a starter type when its record arrives after the route and drops it on undo", () => {
+    const { m, save, flows } = drain(false);
+    const original = flows();
+    const edit = save("FD", 7);
+    expect(flows()).toEqual([7, 7]);
+    expect(recomputeDerived(m.head).changedIds).toEqual([]);
+    m.undo(edit);
+    expect(flows()).toEqual(original);
+    expect(recomputeDerived(m.head).changedIds).toEqual([]);
   });
 });
 

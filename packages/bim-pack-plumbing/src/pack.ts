@@ -62,8 +62,29 @@ import { PLUMBING_MATERIALS } from "./materials";
 import { ASSEMBLY_STUBS_VIEW_GRAPHICS } from "@permitzip/bim-kernel/typicals";
 import { SEWER_CONNECTION_OUTFALL } from "./drainage/outfall";
 
+const SURFACES: NetworkAdapterItem["surfaces"] = {
+  groups: {
+    sprinkler: { label: "Sprinkler default", color: 0xd8463b, roughness: 0.45, metalness: 0.3, realistic: { color: 0xb23a30, roughness: 0.45, metalness: 0.1 } },
+  },
+  parts: { pipe_accessory: "pipe", plumbing_fixture: "pipe" },
+  runs: {
+    pipe: {
+      segment: "pipe",
+      material: (el) => {
+        const values = "values" in el ? el.values : undefined;
+        const hint = String(values?.["pipeMaterial"] ?? values?.["material"] ?? "").toLowerCase();
+        if (hint.includes("cast") || hint.includes("ci")) return "plumbing_gas.cast_iron_dwv";
+        if (hint.includes("pvc") || hint.includes("cpvc")) return "plumbing_gas.pvc_white";
+        if (hint.includes("pex")) return hint.includes("hot") || hint.includes("red") ? "plumbing_gas.pex_red" : "plumbing_gas.pex_blue";
+        if (hint.includes("steel") || hint.includes("gas") || hint.includes("black")) return "plumbing_gas.black_steel";
+        return "plumbing_gas.copper_type_l";
+      },
+    },
+  },
+};
+
 /** `sourcesFor` / `connect` (round 15): the "+" grip on a fixture or an open pipe end offers the nearest runs of its system and drops as one `connect_into`. */
-const ADAPTER: NetworkAdapterItem = { id: "plumbing", adapter: plumbingAdapter, sourcesFor: plumbingSourcesFor, connect: plumbingConnect };
+const ADAPTER: NetworkAdapterItem = { surfaces: SURFACES, id: "plumbing", adapter: plumbingAdapter, sourcesFor: plumbingSourcesFor, connect: plumbingConnect };
 
 const FIELDS: readonly FieldProviderRow[] = [
   { id: "plumbing", provider: PLUMBING_FIELD_PROVIDER, rank: 20 },

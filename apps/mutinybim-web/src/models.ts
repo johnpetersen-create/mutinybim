@@ -26,6 +26,7 @@ import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, ti
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
+import type { SavedModelFile } from "@permitzip/bim-mcp";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
@@ -327,6 +328,11 @@ export class ModelStore {
   private file(modelId: string): string {
     if (!/^[a-z0-9-]{8,64}$/.test(modelId)) throw new Error(`[mutinybim-web] "${modelId}" is not a model id this app made`);
     return path.join(this.dir, `${modelId}.json`);
+  }
+
+  /** Where a model's last save is, and Main in it, for a process that reads it apart from the server. */
+  savedFile(modelId: string): SavedModelFile {
+    return { file: this.file(modelId), inside: ["host", "main", "head"] };
   }
 
   /** Writes a new model's first snapshot. */

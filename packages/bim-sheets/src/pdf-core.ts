@@ -402,6 +402,15 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
     }
     openClipId = resolved;
   };
+  // One named state per opacity: a view can have thousands of glass faces.
+  const opacityStates = new Map<number, ReturnType<typeof page.node.newExtGState>>();
+  const seeThrough = (opacity: number | undefined) => {
+    if (opacity === undefined || opacity >= 1) return null;
+    const ca = Math.max(0, Math.round(opacity * 1000) / 1000);
+    let state = opacityStates.get(ca);
+    if (!state) opacityStates.set(ca, (state = page.node.newExtGState("GS", doc.context.obj({ Type: "ExtGState", ca }))));
+    return state;
+  };
   const overlayStrokes: Array<Extract<SheetScene["primitives"][number], { kind: "stroke" }>> = [];
   const { primitives, notesAt } = sheetPaintOrder(scene);
   for (let i = 0; i <= primitives.length; i++) {
@@ -465,6 +474,8 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       if (p.points.length < 3) continue;
       const g = fillGrey(p.grey, p.tone);
       const fillColor = p.color && !print.monochrome ? hexColor(p.color) : rgb(g, g, g);
+      const see = seeThrough(p.opacity);
+      if (see) page.pushOperators(pushGraphicsState(), setGraphicsState(see));
       const circ = detectCircularFill(p.points);
       if (circ) {
         page.drawCircle({
@@ -479,6 +490,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         const path = p.points.map((q, idx) => `${idx === 0 ? "M" : "L"}${(q.x * MM_TO_PT).toFixed(3)} ${(q.y * MM_TO_PT).toFixed(3)}`).join(" ") + " Z";
         page.drawSvgPath(path, { x: 0, y: height, color: fillColor, borderWidth: 0 });
       }
+      if (see) page.pushOperators(popGraphicsState());
     } else if (p.kind === "rect") {
       page.drawRectangle({
         x: x(p.at.x),

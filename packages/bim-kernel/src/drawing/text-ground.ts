@@ -16,7 +16,9 @@ function fillLuminance(p: Fill): number {
   const rgb = p.color ? parseHexColor(p.color) : null;
   const grey = fillGrey(p.grey, p.tone);
   // The same scene can print in colour or in monochrome.
-  return Math.min(linearLight(grey), rgb === null ? 1 : relativeLuminance(rgb));
+  const own = Math.min(linearLight(grey), rgb === null ? 1 : relativeLuminance(rgb));
+  // White paper is what shows through at best.
+  return 1 - (p.opacity ?? 1) * (1 - own);
 }
 
 /** Points along a text's middle line, turned with it. */

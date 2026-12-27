@@ -141,11 +141,12 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
     } else if (p.kind === "fill") {
       const v = Math.round(fillGrey(p.grey, p.tone) * 255).toString(16).padStart(2, "0");
       const fill = p.color && !opts.monochrome ? p.color : `#${v}${v}${v}`;
+      const see = p.opacity !== undefined && p.opacity < 1 ? ` fill-opacity="${Number(p.opacity.toFixed(3))}"` : "";
       const circ = detectCircularFill(p.points);
       if (circ) {
-        parts.push(`<circle cx="${circ.center.x.toFixed(2)}" cy="${circ.center.y.toFixed(2)}" r="${circ.radius.toFixed(3)}" fill="${fill}" stroke="none"/>`);
+        parts.push(`<circle cx="${circ.center.x.toFixed(2)}" cy="${circ.center.y.toFixed(2)}" r="${circ.radius.toFixed(3)}" fill="${fill}"${see} stroke="none"/>`);
       } else {
-        parts.push(`<polygon points="${p.points.map((q) => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join(" ")}" fill="${fill}" stroke="none"/>`);
+        parts.push(`<polygon points="${p.points.map((q) => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join(" ")}" fill="${fill}"${see} stroke="none"/>`);
       }
     } else if (p.kind === "rect") {
       parts.push(

@@ -1,4 +1,5 @@
 import { p3 } from "../routing/geometry";
+import type { SurfacePiece } from "../materials/surface";
 import type { RunPoint } from "../routing/types";
 
 /**
@@ -18,6 +19,13 @@ export interface WorldMesh {
   readonly indices: Uint32Array;
   /** Edges with their two triangles (t1 = -1 on an open boundary) and whether the faces meet at a crease. */
   readonly edges: readonly MeshEdge[];
+  /** What its triangles show, by triangle where they differ: `of[t]` is a place in `list`. Without `of`, all show the first. */
+  readonly surfaces?: { readonly list: readonly SurfacePiece[]; readonly of?: Uint16Array };
+}
+
+/** What a mesh's triangle says of its surface. */
+export function triangleSurface(mesh: WorldMesh, t: number): SurfacePiece | undefined {
+  return mesh.surfaces?.list[mesh.surfaces.of?.[t] ?? 0];
 }
 
 export interface MeshEdge {

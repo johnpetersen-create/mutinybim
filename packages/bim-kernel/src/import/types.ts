@@ -731,6 +731,34 @@ export interface ImportPipeSizeGroup {
   readonly examples: readonly string[];
 }
 
+/** One product a person can choose for the pipes of one unknown material. */
+export interface ImportPipeMaterialProduct {
+  /** A selection key for this material and product, never an element id. */
+  readonly id: string;
+  readonly productId: string;
+  readonly product: string;
+  /** Pipes of this material this product fits: drawn at the outside diameter of a size it lists. */
+  readonly count: number;
+  /** Pipes planned for conversion as this product. A proposal can still be rejected at landing. */
+  readonly planned: number;
+  readonly chosen: boolean;
+}
+
+/** Pipes whose material this model doesn't know, by the name the file gives it, and every product that fits any of them. */
+export interface ImportPipeMaterialGroup {
+  /** `pipeMaterialWordKey` of the name: what makes two pipes one material. Empty for pipes that name none. */
+  readonly key: string;
+  /** Every way the file writes the name that shares the key ("Plastic", "PLASTIC"), bounded; none for pipes that name no material. */
+  readonly wordings: readonly string[];
+  /** Wordings past the bound. */
+  readonly moreWordings: number;
+  /** Every pipe of this material that needs a choice, whether a product fits it or not. */
+  readonly count: number;
+  readonly examples: readonly string[];
+  /** Never cut short: every product the choice has. */
+  readonly products: readonly ImportPipeMaterialProduct[];
+}
+
 export interface IfcImportReport {
   readonly source: { readonly id: string; readonly label: string; readonly disciplines: readonly string[] };
   readonly converted: number;
@@ -746,6 +774,14 @@ export interface IfcImportReport {
   readonly objectEvidence?: ImportObjectEvidence;
   /** Schematic bodies eligible for an explicit second proposal. Bounded independently of file size. */
   readonly pipeSizeReview?: { readonly total: number; readonly groups: readonly ImportPipeSizeGroup[] };
+  /**
+   * Materials this model doesn't know, each with the products a person can choose for its pipes. Bounded by material,
+   * independently of file size; `leftOut` names those that couldn't be offered, and their pipes stay linked.
+   */
+  readonly pipeMaterialReview?: {
+    readonly materials: readonly ImportPipeMaterialGroup[];
+    readonly leftOut?: { readonly total: number; readonly names: readonly string[] };
+  };
   /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
   readonly pipeSlopeReview?: {
     readonly total: number;
@@ -765,6 +801,8 @@ export interface IfcImportPlan {
   readonly records: readonly BimElement[];
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
+  /** One destination per counted source, in report.classes order. Kept only for branch landing. */
+  readonly convertedByClass?: readonly (readonly ElementId[])[];
   /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;

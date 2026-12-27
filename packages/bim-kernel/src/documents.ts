@@ -221,6 +221,9 @@ export type DetailLevel = "coarse" | "medium" | "fine";
 export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges", "realistic"] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 
+/** A style that fills the surfaces it shows, rather than only drawing their edges. */
+export const fillsFaces = (style: VisualStyle): boolean => style === "shaded" || style === "shaded_edges" || style === "realistic";
+
 /** How a cut duct or pipe is filled in a section: an X across the shape, solid, or 45° hatch. */
 export const CUT_PATTERNS = ["cross", "solid", "hatch"] as const;
 export type CutPattern = (typeof CUT_PATTERNS)[number];
@@ -316,6 +319,13 @@ export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
  */
 export const VIEW_3D_ANNOTATIONS_FEATURE = "views:annotated_3d";
 
+/** Peers that store and draw a shaded view's choice of color or gray surfaces (`ViewProps.surfaceColors`). */
+export const VIEW_SURFACE_COLORS_FEATURE = "views:surface_colors";
+
+/** What a shaded, shaded with edges or realistic view fills surfaces with: their own materials' colors, or grays as light as those colors. */
+export const SURFACE_COLORS = ["material", "gray"] as const;
+export type SurfaceColors = (typeof SURFACE_COLORS)[number];
+
 /** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
 export interface ViewSiteImagery {
   /** Draw it in this view and on the sheets it is placed on. */
@@ -334,7 +344,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
+ * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -355,7 +365,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill"],
-  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
+  visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
   annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
@@ -403,6 +413,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewTopRef",
   "showFloorUnderlay",
   "siteImagery",
+  "surfaceColors",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -700,6 +711,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly symbolScale?: number;
   /** Absent: hidden line. */
   readonly visualStyle?: VisualStyle;
+  /** Shaded styles: surfaces in their materials' colors, or gray. Absent: `material`. */
+  readonly surfaceColors?: SurfaceColors;
   /** Draw edges hidden behind nearer elements dashed, for every category. Absent: off (hidden edges are removed). */
   readonly showHiddenLines?: boolean;
   /** Categories whose hidden edges draw dashed even with `showHiddenLines` off. */

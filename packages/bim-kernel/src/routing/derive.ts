@@ -300,6 +300,15 @@ export interface RunNeighbourOptions {
   readonly acrossSystems?: boolean;
 }
 
+/** An absent link is an open end. A stored link with no destination is a broken graph. */
+function linkedElementId(el: BimElement, link: PortRef): ElementId {
+  if (typeof link?.elementId !== "string" || !link.elementId) {
+    const what = el.kind === "run_fitting" ? "Run fitting" : el.kind === "run_segment" ? "Run segment" : "Part";
+    throw new Error(`${what} ${el.id} has a connection that doesn't say what it joins.`);
+  }
+  return link.elementId;
+}
+
 /**
  * What a run graph node joins. A takeoff hosted on another system's run, or an
  * end joined to one (a service a `SERVICE_BRANCH_POINT` row lets leave that
@@ -315,8 +324,12 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
     const connector = node.slice(hash + 1);
     const link = part.links?.[connector];
     // Joined end to end (join_parts): the other part's connector, or the load point it serves.
-    const far = link ? elements[link.elementId] : undefined;
-    const out: Node[] = link ? [far?.kind === "part" ? partNode(far.id, link.port) : link.elementId] : [];
+    const out: Node[] = [];
+    if (link) {
+      const id = linkedElementId(part, link);
+      const far = elements[id];
+      out.push(far?.kind === "part" ? partNode(far.id, link.port) : id);
+    }
     for (const other of inlineThrough(elements, part, connector)) out.push(partNode(part.id, other));
     return out;
   }
@@ -333,10 +346,11 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
   const across = opts?.acrossSystems === true;
   const ownSystem = el.kind === "run_segment" || el.kind === "run_fitting" ? el.systemId : undefined;
   for (const [, link] of linksOf(el)) {
-    const other = elements[link.elementId];
+    const id = linkedElementId(el, link);
+    const other = elements[id];
     // Joined end to end to another system's run: the same boundary as a takeoff hosted on one.
     if (!across && ownSystem !== undefined && (other?.kind === "run_segment" || other?.kind === "run_fitting") && other.systemId !== ownSystem) continue;
-    out.push(other?.kind === "part" ? partNode(other.id, link.port) : link.elementId);
+    out.push(other?.kind === "part" ? partNode(other.id, link.port) : id);
   }
   if (el.kind === "run_segment") {
     for (const id of el.branches) {
