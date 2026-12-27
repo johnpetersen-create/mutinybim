@@ -177,7 +177,8 @@ export function stepString(s: string): string {
     wide = "";
   };
   for (const ch of s) {
-    const code = ch.codePointAt(0)!;
+    const code = ch.codePointAt(0);
+    if (code === undefined) continue;
     if (code >= 0x20 && code <= 0x7e) {
       flush();
       out += ch === "'" ? "''" : ch === "\\" ? "\\\\" : ch;

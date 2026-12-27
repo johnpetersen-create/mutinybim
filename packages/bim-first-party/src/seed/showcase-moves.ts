@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { partDefinition, type Command, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { STEEL } from "./showcase-playable-parts";
+import { pieces, STEEL } from "./showcase-playable-parts";
 import { showcaseTable } from "./showcase-table";
 
 const sheetId = "sheet-g451-moves";
@@ -53,6 +53,26 @@ const pallet = () => part("Pallet of goods", [
   ...[-450, 0, 450].map((x): Piece => ({ plan: [x - 50, -500, x + 50, 500], z: [0, 110], material: TIMBER })),
   { plan: [-600, -500, 600, 500], z: [110, 1010] },
 ]);
+
+/** The small arm beside the door. At 45 and -45 degrees the outer link
+ * stays level in plan and its last 30 mm cross the post. */
+function jointedArm(): PartTypeDefinition {
+  const links = [{ id: "boom", x: 0, end: 480, parent: "ground" }, { id: "stick", x: 480, end: 720, parent: "boom" }];
+  return partDefinition("Moves", {
+    typeName: "Jointed arm", category: "generic", typeParams: [], typeValues: {},
+    instanceParams: links.map(({ id }) => ({ name: id + "_turn", label: id + " turn", kind: "angle" as const, default: 0 })),
+    connectors: [], geometry: [], symbol: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase-moves-1" },
+    model: {
+      schema: 3, id: "arm", referencePlanes: [], symbols: [], planDisplay: "model", types: [], closures: [],
+      ...pieces(links.map(({ id, x, end }) => ({ id, plan: [x, -20, end, 20], z: [720, 820], material: STEEL }))),
+      bodies: links.map(({ id }) => ({ id, name: id, features: [id + "_solid"] })),
+      joints: links.map(({ id, x, parent }) => ({
+        kind: "revolute" as const, id: id + "_pin", name: id + " pin", parent, child: id,
+        axis: { at: { x, y: 0, z: 0 }, along: "z" as const }, value: { param: id + "_turn" },
+      })),
+    },
+  });
+}
 
 /** Its front is toward +y and its origin is under the middle of its front axle. Every solid lies inside the boxes the script gives for it. */
 const truck = () => part("Counterbalance truck", [
@@ -110,6 +130,11 @@ export function showcaseMovesSheet(): readonly Command[] {
       wall(`showcase-moves-wall-hinge${tag}`, 12_005, y - 50, 1990),
       wall(`showcase-moves-wall-strike${tag}`, 14_905, y - 50, 1995),
       place(`${door.partId}${tag}`, "showcase-moves-door-type", 14_000, y, `DOOR-${n}`, stopped ? door.stopsDeg : 0, leaf),
+      ...(!stopped ? [
+        place("showcase-moves-arm", "showcase-moves-arm-type", 13_050, 875, "ARM-A", 0, jointedArm),
+        place("showcase-moves-peg", "showcase-moves-peg-type", 13_619, 1214, "PEG-A", 0,
+          () => part("Arm stop", [{ plan: [-20, -20, 20, 20], z: [0, 960] }])),
+      ] : []),
       place(`${door.meets}${tag}`, "showcase-moves-column-type", 14_350, y + 750, `COLUMN-${n}`, 0, column),
       place(`${lorry.partId}${tag}`, "showcase-moves-truck-type", 22_000 + end.x, y + end.y, `TRUCK-${n}`, -90 + end.deg, truck),
       ...[400, 1700].map((x, i) => place(`showcase-moves-pallet-${i + 1}${tag}`, "showcase-moves-pallet-type", 22_000 + x, y - 1500, `PALLET-${n}${i + 1}`, 0, pallet)),
@@ -158,7 +183,7 @@ export function showcaseMovesSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g451-moves", ownerId: sheetId, at: { x: 22, y: 230 }, width: 318, textSize: 2.8,
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
-        { runs: [{ text: "Run check-showcase-moves, move RAIL-A, COLUMN-A or PALLET-A1, then run it again. The upper row shows copies at the original contacts." }] },
+        { runs: [{ text: "Run check-showcase-moves, move RAIL-A, COLUMN-A or PALLET-A1, then run it again. The upper row shows copies at the original contacts. Run check-joint-path to swing ARM-A at PEG-A beside the door." }] },
         { runs: [{ text: "Or hop in: open the 3D view Hop in the forklift, start a walk, face FORKLIFT-A, press E and hold W. Moves stops it at the rail and the screen says what met what." }] },
         { runs: [{ text: "Moves can't read every obstacle here. Something could stop each move sooner. The script reports how far it proved clear. With no known contact it says not-proven." }] },
       ],

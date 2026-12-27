@@ -7,9 +7,8 @@ import type { SyncClient } from "../client";
 type Reader = Pick<SyncClient, "confirmedModel" | "request">;
 
 function selection(versions: readonly SavedVersion[], versionId: string, modelId: string, head: number): SavedVersion | null {
-  const found = versions.filter((version) => version.versionId === versionId);
-  if (found.length !== 1) return null;
-  const version = found[0]!;
+  const [version, ...others] = versions.filter((candidate) => candidate.versionId === versionId);
+  if (!version || others.length > 0) return null;
   return version.modelId === modelId && Number.isSafeInteger(version.revision) && version.revision >= 0 && version.revision <= head ? version : null;
 }
 

@@ -31,6 +31,19 @@ describe("Showcase DevProposalQueue", () => {
     expect((await host.main.sequencer.head()).elements["dc-crah-1b-proposed"]).toBeDefined();
   });
 
+  test("a decision on a model that no longer opens is kept, with no proposal to show", async () => {
+    const modelId = "model-gone-test";
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
+    const queue = new DevProposalQueue(host);
+    const [declined, returned] = await seedShowcaseProposals(queue, modelId);
+    const open = jest.spyOn(host, "open").mockResolvedValue(null);
+    expect(await queue.decline(declined!.id)).toEqual({ ok: true, proposal: null });
+    expect(await queue.returnForChanges(returned!.id, "Move the hanger.")).toEqual({ ok: true, proposal: null });
+    open.mockRestore();
+    expect((await queue.describeById(declined!.id))?.status).toBe("declined");
+    expect((await queue.describeById(returned!.id))?.status).toBe("returned");
+  });
+
   test("seeds pending agent proposals with real diffs, supports return-with-pin, and approves atomically onto the live model", async () => {
     const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-proposals-test"));
     const queue = new DevProposalQueue(host, () => "2026-12-05T00:00:00.000Z");
@@ -60,8 +73,8 @@ describe("Showcase DevProposalQueue", () => {
     const returned = await queue.returnForChanges("prop-coord-rfi101-clearance", "Shift hanger 6 inches east of busway splice.", "dc-crah-1");
     expect(returned.ok).toBe(true);
     if (returned.ok) {
-      expect(returned.proposal.status).toBe("returned");
-      expect(returned.proposal.feedback).toMatchObject({ note: "Shift hanger 6 inches east of busway splice.", elementId: "dc-crah-1" });
+      expect(returned.proposal?.status).toBe("returned");
+      expect(returned.proposal?.feedback).toMatchObject({ note: "Shift hanger 6 inches east of busway splice.", elementId: "dc-crah-1" });
     }
     expect((await host.main.sequencer.head()).revision).toBe(beforeHead.revision);
 
@@ -93,7 +106,7 @@ describe("Showcase DevProposalQueue", () => {
       overrideDeterminationIds: conflicted!.blockingDeterminationIds,
     });
     expect(rebased.ok).toBe(true);
-    if (rebased.ok) expect(rebased.proposal.rebaseStatus).toBe("clean");
+    if (rebased.ok) expect(rebased.proposal?.rebaseStatus).toBe("clean");
 
     // 4. Approve & apply now commits cleanly on the moved head!
     const applied = await queue.approve("prop-coord-rfi101-clearance", "Avery PE");
@@ -139,7 +152,7 @@ describe("Showcase DevProposalQueue", () => {
       droppedIds: expect.arrayContaining(["w-prop-phone-room", "d-prop-phone-room", "win-102"]),
       feedback: { note: expect.stringContaining("Kept 3 of 6 changes"), elementId: expect.any(String) },
     });
-    expect(kept.proposal.feedback?.note).toContain("Phone room waits for the furniture plan.");
+    expect(kept.proposal?.feedback?.note).toContain("Phone room waits for the furniture plan.");
   }, 120_000);
 
   test("plan and keep both refuse a wall move that would move a dropped door", async () => {
@@ -224,6 +237,6 @@ describe("Showcase DevProposalQueue", () => {
     const after = await host.main.sequencer.head();
     expect(after.elements["w-prop-phone-room"]).toBeDefined();
     expect(after.elements["d-prop-phone-room"]).toBeDefined();
-    expect(kept.ok && kept.proposal.droppedIds).toBeFalsy();
+    expect(kept.ok && kept.proposal?.droppedIds).toBeFalsy();
   }, 120_000);
 });

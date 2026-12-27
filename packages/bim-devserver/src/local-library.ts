@@ -207,7 +207,7 @@ export function createLocalLibraryHandler(rootDir: string) {
 
     if (method === "POST" && url.pathname === "/api/library/blobs") {
       try {
-        const rawMime = String(req.headers["content-type"] ?? "model/gltf-binary").split(";")[0]!.trim().toLowerCase();
+        const rawMime = String(req.headers["content-type"] ?? "model/gltf-binary").replace(/;[\s\S]*/, "").trim().toLowerCase();
         const ext = extForMime(rawMime);
         if (!ext) {
           sendJson(res, 415, { error: `Unsupported content type: ${rawMime}` });

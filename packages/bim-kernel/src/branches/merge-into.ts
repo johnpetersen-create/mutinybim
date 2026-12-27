@@ -1,3 +1,5 @@
+import { selectedMergeInput, verifySelectedWrites } from "./merge-selection";
+export { MergeSelectionError } from "./merge-selection";
 import type { Changeset } from "../changeset";
 import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
 import { keptPlacementConflicts, resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
@@ -88,6 +90,8 @@ export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | 
 }
 
 export interface BranchMergeIntoInput {
+  /** Restrict the source changes to these element ids. The target retains its model settings. */
+  readonly includeIds?: readonly ElementId[];
   /** Records at the merge base. */
   readonly base: ElementAt;
   /** Records on the target now ("ours"). */
@@ -228,6 +232,11 @@ function touches(c: Connection, ids: ReadonlySet<ElementId>): boolean {
  * why) or unmatched.
  */
 export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeIntoPlan {
+  if (input.includeIds !== undefined) {
+    const plan = planBranchMergeInto(selectedMergeInput(input, input.includeIds));
+    if (plan.conflicts.length === 0) verifySelectedWrites(input, plan);
+    return plan;
+  }
   const onTarget = new Set<ElementId>(input.changedOnTarget);
   for (const id of input.changedOnSource) {
     if (!onTarget.has(id) && !sameMergeContent(input.target(id), input.base(id))) onTarget.add(id);

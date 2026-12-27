@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mergeResolutionInputSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema } from "@permitzip/bim-kernel";
+import { mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema } from "@permitzip/bim-kernel";
 import type { BimElement, BranchApprovals, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, SavedVersion } from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
@@ -43,6 +43,8 @@ export const BRANCHES_STATE_BROADCAST_FEATURE = "branches:state_broadcast";
  * older server's branches (no parent) read as children of Main.
  */
 export const BRANCHES_MERGE_INTO_FEATURE = "branches:merge_into";
+/** Older hosts may drop unknown options. Only send an include list to an advertising peer. */
+export const MERGE_SELECTION_FEATURE = "branches:merge_selection";
 
 /** The branch this session is on changed state; the page updates in place (no reconnect). */
 export interface BranchStateMessage {
@@ -92,6 +94,7 @@ export const branchClientMessageSchemas = [
     preview: z.boolean().optional(),
     summary: z.string().trim().min(1).max(400).optional(),
     resolutions: mergeIntoResolutionsInputSchema.optional(),
+    includeIds: mergeIncludeIdsSchema.optional(),
     closeSource: z.boolean().optional(),
     expect: z.object({ sourceHead: revision, targetHead: revision, sourceStart: z.string().min(1).max(200).optional(), targetStart: z.string().min(1).max(200).optional() }).strict().optional(),
   }),
@@ -177,6 +180,8 @@ export interface BranchMergeIntoResult {
   readonly edits: readonly string[];
   readonly deletes: readonly string[];
   readonly autoMergedIds: readonly string[];
+  /** A selection can change connections without writing either endpoint. */
+  readonly connectionCounts?: { readonly added: number; readonly removed: number };
   /** Each conflict; `locked_on_target` names an element a lock on the target holds (`lock`: its kind, reason and who locked it). */
   readonly conflicts: readonly MergeConflict[];
   /** What became of each supplied resolution (`applied`, `not_applied`, `unmatched`), in the order given. Absent when none were supplied, and from older servers. */

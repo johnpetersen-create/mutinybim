@@ -317,11 +317,14 @@ export function fileObjects(step: StepFile): { readonly objects: readonly FileOb
   return { objects, children };
 }
 
+const AXES = [0, 1, 2] as const;
+
 /** The box around several measures, with their volumes added. Null when none. */
 function union(measures: readonly IfcShapeMeasure[]): IfcShapeMeasure | null {
-  if (measures.length === 0) return null;
+  const [first, ...others] = measures;
+  if (!first) return null;
   // A lone source keeps its own frame. Combining unrelated frames can only give a model-axis box.
-  if (measures.length === 1) return measures[0]!;
+  if (others.length === 0) return first;
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   let volumeM3 = 0;
@@ -329,9 +332,9 @@ function union(measures: readonly IfcShapeMeasure[]): IfcShapeMeasure | null {
   let closed = true;
   let angled = false;
   for (const m of measures) {
-    for (let i = 0; i < 3; i++) {
-      min[i] = Math.min(min[i]!, m.minMm[i]!);
-      max[i] = Math.max(max[i]!, m.maxMm[i]!);
+    for (const i of AXES) {
+      min[i] = Math.min(min[i], m.minMm[i]);
+      max[i] = Math.max(max[i], m.maxMm[i]);
     }
     volumeM3 += m.volumeM3;
     triangles += m.triangles;
@@ -344,7 +347,7 @@ function union(measures: readonly IfcShapeMeasure[]): IfcShapeMeasure | null {
 /** Largest gap between matching faces of two boxes, mm. */
 function boxGapMm(a: IfcShapeMeasure, b: IfcShapeMeasure): number {
   let gap = 0;
-  for (let i = 0; i < 3; i++) gap = Math.max(gap, Math.abs(a.minMm[i]! - b.minMm[i]!), Math.abs(a.maxMm[i]! - b.maxMm[i]!));
+  for (const i of AXES) gap = Math.max(gap, Math.abs(a.minMm[i] - b.minMm[i]), Math.abs(a.maxMm[i] - b.maxMm[i]));
   return gap;
 }
 
@@ -459,8 +462,8 @@ function doorHoles(
       fillAcrossMm: openingFillOffsetMm(el),
       statesWidth,
       statesHeight,
-      statedWidthMm: statesWidth ? round(Math.abs(says!.width! - el.width)) : null,
-      statedHeightMm: statesHeight ? round(Math.abs(says!.height! - el.height)) : null,
+      statedWidthMm: statesWidth ? round(Math.abs(says.width - el.width)) : null,
+      statedHeightMm: statesHeight ? round(Math.abs(says.height - el.height)) : null,
       opening: (openingGuid ? original?.get(openingGuid) : undefined) ?? null,
     };
   };
@@ -486,8 +489,8 @@ function alongFrom(m: IfcShapeMeasure, u: readonly [number, number], c: readonly
     }
   }
   if (Math.abs(u[0]) > SQUARE && Math.abs(u[1]) > SQUARE) return null;
-  const on = [[m.minMm[0], m.minMm[1]], [m.maxMm[0], m.maxMm[1]]].map(([x, y]) => (x! - c[0]) * u[0] + (y! - c[1]) * u[1]);
-  return sorted(on[0]!, on[1]!);
+  const on = (corner: IfcShapeMeasure["minMm"]) => (corner[0] - c[0]) * u[0] + (corner[1] - c[1]) * u[1];
+  return sorted(on(m.minMm), on(m.maxMm));
 }
 
 const sorted = (a: number, b: number): readonly [number, number] => (a <= b ? [a, b] : [b, a]);
@@ -545,8 +548,9 @@ function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { reado
     nAlong ? Math.max(Math.abs(nAlong[0] - h.along[0]), Math.abs(nAlong[1] - h.along[1])) : Math.abs(nc[0]),
     Math.abs(n.minMm[2] - h.bottom), Math.abs(n.maxMm[2] - h.z[1]), Math.abs(nc[1] - (h.fillAcrossMm ?? 0)),
   );
-  const fields: { -readonly [K in keyof DoorFields]: DoorFields[K] } = { judgedBy: "stated", statedWidthMm: h.statedWidthMm, statedHeightMm: h.statedHeightMm, ownBodyOffMm: round(own) };
-  let off = Math.max(h.statedWidthMm ?? 0, h.statedHeightMm ?? 0, fields.ownBodyOffMm!) > limit;
+  const ownBodyOffMm = round(own);
+  const fields: { -readonly [K in keyof DoorFields]: DoorFields[K] } = { judgedBy: "stated", statedWidthMm: h.statedWidthMm, statedHeightMm: h.statedHeightMm, ownBodyOffMm };
+  let off = Math.max(h.statedWidthMm ?? 0, h.statedHeightMm ?? 0, ownBodyOffMm) > limit;
   let widthSeen = false, heightSeen = false;
   if (h.opening) {
     const o = h.opening;
@@ -641,8 +645,9 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     return { outcome: "linked", reason: plan.linked?.get(o.globalId) ?? "the import gave no reason for it" };
   };
 
-  const original = opts.shapes?.original;
-  const native = opts.shapes ? withUpgradePolicy(() => true, () => opts.shapes!.native(landed.model)) : undefined;
+  const { shapes } = opts;
+  const original = shapes?.original;
+  const native = shapes ? withUpgradePolicy(() => true, () => shapes.native(landed.model)) : undefined;
   /** The original's shape: its own mesh, or else its parts' together. */
   const originalOf = (guid: string, seen = new Set<string>()): IfcShapeMeasure | null => {
     const own = original?.get(guid);
@@ -721,8 +726,8 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     }
     if (redrawn) {
       // Position: the plan centre and the bottom. Width: the larger plan side. Height: the vertical size.
-      const centre = (m: IfcShapeMeasure, i: number) => (m.minMm[i]! + m.maxMm[i]!) / 2;
-      const span = (m: IfcShapeMeasure, i: number) => m.maxMm[i]! - m.minMm[i]!;
+      const centre = (m: IfcShapeMeasure, i: (typeof AXES)[number]) => (m.minMm[i] + m.maxMm[i]) / 2;
+      const span = (m: IfcShapeMeasure, i: (typeof AXES)[number]) => m.maxMm[i] - m.minMm[i];
       const bottom = Math.abs(a.minMm[2] - n.minMm[2]);
       const side = (m: IfcShapeMeasure) => Math.max(span(m, 0), span(m, 1));
       const wallFrame = inWallRecords.has(recordId) ? n.plan : undefined;

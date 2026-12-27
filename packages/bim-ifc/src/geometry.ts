@@ -124,13 +124,15 @@ export class GeometryWriter {
       const last = vertices.at(-1);
       if (!last || p.x !== last.x || p.y !== last.y || p.z !== last.z) vertices.push(p);
     }
-    if (vertices.length < 2) return null;
-    const first = vertices[0]!;
-    const points = [this.point(first)];
-    for (let i = 1; i < vertices.length; i++) {
-      const p = vertices[i]!;
-      const closes = i === vertices.length - 1 && p.x === first.x && p.y === first.y && p.z === first.z;
-      points.push(closes ? points[0]! : this.point(p));
+    const [first, ...rest] = vertices;
+    if (!first || rest.length === 0) return null;
+    const start = this.point(first);
+    const points = [start];
+    let left = rest.length;
+    for (const p of rest) {
+      left--;
+      const closes = left === 0 && p.x === first.x && p.y === first.y && p.z === first.z;
+      points.push(closes ? start : this.point(p));
     }
     const curve = this.g.add("IFCPOLYLINE", [list(points)]);
     const rep = this.g.add("IFCSHAPEREPRESENTATION", [context, str("Axis"), str("Curve3D"), list([curve])]);
@@ -699,7 +701,9 @@ export class GeometryWriter {
     const faces = [face(front), face([...back].reverse())];
     for (let i = 0; i < ring.length; i++) {
       const next = (i + 1) % ring.length;
-      faces.push(face([front[i]!, back[i]!, back[next]!, front[next]!]));
+      const a = front[i], b = back[i], c = back[next], d = front[next];
+      if (!a || !b || !c || !d) throw new Error("An elevation's front and back outlines don't have the same corners.");
+      faces.push(face([a, b, c, d]));
     }
     const shell = this.g.add("IFCCLOSEDSHELL", [list(faces)]);
     const solid = this.g.add("IFCFACETEDBREP", [shell]);

@@ -1429,7 +1429,7 @@ function contactPointMm(p: Point3Spec) {
   return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
 }
 
-export type { DriveSegmentSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
+export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
 export interface RiskReportSpec extends RiskReportOptions {

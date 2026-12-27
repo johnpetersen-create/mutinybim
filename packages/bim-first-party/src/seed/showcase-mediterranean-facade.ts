@@ -101,14 +101,19 @@ const beadSection = (): Vec2[] => Array.from({ length: BEAD_CORNERS }, (_, i) =>
 /** A section with x mirrored: the stored section's x is to the left of travel, so one facing right of it flips. */
 const toRight = (section: readonly Vec2[]): Vec2[] => section.map((p) => ({ x: -p.x, y: p.y }));
 
+/** A ring as a loop path: its first point again at the end. */
+const backToStart = (ring: readonly Vec2[]): Vec2[] => [...ring, ...ring.slice(0, 1)];
+
 /** A sweep along `path` (a loop repeats its first point last): a path through corners as plan geometry, a straight one as a line. */
 function sweep(elementId: string, path: readonly Vec2[], section: readonly Vec2[], baseMm: number, material: string, mark: string): Command {
-  const closed = path.length > 2 && path[0]!.x === path[path.length - 1]!.x && path[0]!.y === path[path.length - 1]!.y;
+  const [start, end] = path, last = path[path.length - 1];
+  if (!start || !end || !last) throw new Error(`showcase: A-1110 sweep ${mark} needs two points`);
+  const closed = path.length > 2 && start.x === last.x && start.y === last.y;
   return {
     type: "create_element", elementId, kind: SWEEP_KIND, levelId: "L1",
     placement: path.length > 2
       ? { kind: "polyline", points: closed ? path.slice(0, -1) : [...path], ...(closed ? { closed: true } : {}) }
-      : { kind: "line", start: path[0]!, end: path[1]! },
+      : { kind: "line", start, end },
     values: {
       "architecture.sweep_section": encodeSweepPoints(section),
       "architecture.base_offset_mm": Math.round(baseMm * 10) / 10,
@@ -178,13 +183,13 @@ export function showcaseMediterraneanFacade(): readonly Command[] {
     })),
     { type: "create_hosted", elementId: MEDITERRANEAN_IDS.door, kind: "opening", openingType: "door", hostId: `${WALL_PREFIX}-3`, s: mm(12), side: -1, mark: "D-1", size: { widthMm: mm(3), heightMm: mm(7) } },
     // The cornice round the outside faces (out of the counter-clockwise loop: right of travel), its top at 10 ft.
-    sweep(MEDITERRANEAN_IDS.cornice, [...loop, loop[0]!], toRight(trimProfileSection("cornice", CORNICE_IN * IN, 12 * IN)), 120 * IN, "architecture.plaster_warm", "CR-1"),
+    sweep(MEDITERRANEAN_IDS.cornice, backToStart(loop), toRight(trimProfileSection("cornice", CORNICE_IN * IN, 12 * IN)), 120 * IN, "architecture.plaster_warm", "CR-1"),
     // The sill course along the south wall's outside face (right of its west-to-east line), its top at the 3 ft sills.
     sweep(MEDITERRANEAN_IDS.sillCourse, [at(-FACE, -FACE), at(W + FACE, -FACE)], toRight(trimProfileSection("sill")), 33 * IN, "architecture.plaster_warm", "SC-1"),
     // The half-round ridge cap sitting on the ridge.
     sweep(MEDITERRANEAN_IDS.ridgeCap, [at(-EAVE, D / 2), at(W + EAVE, D / 2)], trimProfileSection("half_round", 5 * IN), RIDGE_TOP_IN * IN, "architecture.clay_barrel_tile", "RC-1"),
     // The fountain basin's curb, 6 in. thick and 18 in. tall with a weathered top, out of its counter-clockwise ring.
-    sweep(MEDITERRANEAN_IDS.basin, [...basinRing(), basinRing()[0]!], toRight(trimProfileSection("band", CURB_IN * IN, CURB_TOP_IN * IN)), 0, "architecture.plaster_warm", "BF-1"),
+    sweep(MEDITERRANEAN_IDS.basin, backToStart(basinRing()), toRight(trimProfileSection("band", CURB_IN * IN, CURB_TOP_IN * IN)), 0, "architecture.plaster_warm", "BF-1"),
     // A 2 ft picket rail on the curb's top, round the same 40 corners as one closed railing (a polyline placement).
     {
       type: "create_element", elementId: MEDITERRANEAN_IDS.basinRail, kind: RAILING_KIND, levelId: "L1",
@@ -196,7 +201,7 @@ export function showcaseMediterraneanFacade(): readonly Command[] {
       },
     },
     // A round bead along the curb's inside foot (left of the counter-clockwise ring: inside it), its section 128 corners.
-    sweep(MEDITERRANEAN_IDS.basinBead, [...basinRing(), basinRing()[0]!], beadSection(), 0, "architecture.plaster_warm", "BF-2"),
+    sweep(MEDITERRANEAN_IDS.basinBead, backToStart(basinRing()), beadSection(), 0, "architecture.plaster_warm", "BF-2"),
     // Parts with shapes of their own, on the roof and down the west wall's outside face.
     { type: "place_part", partId: MEDITERRANEAN_IDS.skylight, typeId: "a1110-type-skylight", levelId: "L1", position: at(20, SKYLIGHT_Y), offsetMm: Math.round((ROOF_BASE_IN + (SKYLIGHT_Y + EAVE) * 12 * RISE) * IN), mark: "SK-1", partType: accessory("Skylight", "36 x 36 in. curb", SKYLIGHT_IN, SKYLIGHT_IN, ROOF_IN + 6 + (SKYLIGHT_IN / 2) * RISE) },
     { type: "place_part", partId: MEDITERRANEAN_IDS.conductorHead, typeId: "a1110-type-conductor-head", levelId: "L1", position: at(-FACE - 4 / 12, 2), offsetMm: Math.round(HEAD_IN * IN), mark: "CH-1", partType: accessory("Conductor head", "8 x 12 x 10 in.", 8, 12, 10) },

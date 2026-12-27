@@ -85,7 +85,7 @@ export const POST_ON_BEAM_SCHEDULE: ScheduleDefinitionV2 = {
 export function showcasePostOnBeam(): readonly Command[] {
   const ids = POST_ON_BEAM_IDS;
   const show = { [POST_ON_BEAM_GROUP]: "show" as const };
-  const corners: readonly (readonly [number, number])[] = [[0, 0], [BAY_FT, 0], [BAY_FT, BAY_FT], [0, BAY_FT]];
+  const corners = [[0, 0], [BAY_FT, 0], [BAY_FT, BAY_FT], [0, BAY_FT]] as const;
   const square = { widthMm: POST_IN * IN, depthMm: POST_IN * IN };
   const tag = (view: string, elementId: string, x: number, y: number): Command => ({
     type: "add_drawing_item", itemId: `tag-${view}-${elementId}`, ownerId: view, shape: "tag", points: [{ x: Math.round(x), y: Math.round(y) }], tag: { elementId, template: "mark", leader: false, mask: true },
@@ -93,30 +93,33 @@ export function showcasePostOnBeam(): readonly Command[] {
   const planTag = (elementId: string, x: number, y: number) => { const p = at(x, y); return tag(POST_ON_BEAM_PLAN_VIEW, elementId, p.x, p.y); };
   // Section coordinates: feet from TP-1 along TB-1, and feet above Level 1.
   const cutTag = (elementId: string, x: number, z: number) => tag(POST_ON_BEAM_SECTION_VIEW, elementId, (x + 3) * FT, z * FT);
-  const upper = [...corners, [BAY_FT / 2, 0] as const];
+  const upper = [...corners, [BAY_FT / 2, 0]] as const;
   return [
     { type: "create_group", groupId: POST_ON_BEAM_GROUP, name: "S-508 Posts on Beams", description: "A timber frame with one post standing on a beam, shown only on S-508.", defaultVisibility: "hide" },
-    ...corners.flatMap(([x, y], i): Command[] => {
-      const [x2, y2] = corners[(i + 1) % corners.length]!;
+    ...([[0, 1], [1, 2], [2, 3], [3, 0]] as const).flatMap(([i, next]): Command[] => {
+      const [x, y] = corners[i], [x2, y2] = corners[next];
       return [
         {
-          type: "create_element", elementId: ids.footings[i]!, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
-          placement: { kind: "point", position: at(x, y) }, baseOffsetMm: 0, size: { widthMm: Math.round(2 * FT), depthMm: Math.round(2 * FT) }, values: { mark: POST_ON_BEAM_FOOTING_MARKS[i]! },
+          type: "create_element", elementId: ids.footings[i], levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
+          placement: { kind: "point", position: at(x, y) }, baseOffsetMm: 0, size: { widthMm: Math.round(2 * FT), depthMm: Math.round(2 * FT) }, values: { mark: POST_ON_BEAM_FOOTING_MARKS[i] },
         },
         {
-          type: "create_element", elementId: ids.groundPosts[i]!, levelId: "L1", kind: "column", material: "timber",
+          type: "create_element", elementId: ids.groundPosts[i], levelId: "L1", kind: "column", material: "timber",
           placement: { kind: "point", position: at(x, y) }, size: square, topLevelId: "L2", topOffsetMm: -BEAM_DEPTH_IN * IN, values: { mark: `TP-${i + 1}` },
         },
         {
-          type: "create_element", elementId: ids.beams[i]!, levelId: "L2", kind: "beam", label: `TB-${i + 1}`,
+          type: "create_element", elementId: ids.beams[i], levelId: "L2", kind: "beam", label: `TB-${i + 1}`,
           placement: { kind: "line", start: at(x, y), end: at(x2, y2) }, size: { widthMm: POST_IN * IN, depthMm: BEAM_DEPTH_IN * IN }, values: { mark: `TB-${i + 1}` },
         },
       ];
     }),
-    ...upper.map(([x, y], i): Command => ({
-      type: "create_element", elementId: ids.upperPosts[i]!, levelId: "L2", kind: "column", material: "timber",
-      placement: { kind: "point", position: at(x, y) }, size: { ...square, heightMm: Math.round(8 * FT) }, values: { mark: `TP-${i + 5}` },
-    })),
+    ...([0, 1, 2, 3, 4] as const).map((i): Command => {
+      const [x, y] = upper[i];
+      return {
+        type: "create_element", elementId: ids.upperPosts[i], levelId: "L2", kind: "column", material: "timber",
+        placement: { kind: "point", position: at(x, y) }, size: { ...square, heightMm: Math.round(8 * FT) }, values: { mark: `TP-${i + 5}` },
+      };
+    }),
     { type: "assign_elements_to_group", groupId: POST_ON_BEAM_GROUP, ids: [...ids.footings, ...ids.groundPosts, ...ids.beams, ...ids.upperPosts] },
     {
       type: "create_view", viewId: POST_ON_BEAM_PLAN_VIEW, name: "Posts On Beams Plan", viewType: "floor_plan",

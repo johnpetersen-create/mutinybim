@@ -59,8 +59,8 @@ it("has people near the eye cast a shadow that goes with them, lit by the model'
   const eye = new THREE.Vector3();
   expect(share.castNear(eye, (material) => lit.add(material))).toBe(true);
   expect(casting()).toEqual([true, false]);
-  // Two materials a person, wherever they stand.
-  expect(lit.size).toBe(4);
+  // The two finishes everyone in the default dress shares, wherever they stand.
+  expect(lit.size).toBe(2);
   expect(share.castNear(eye, () => {})).toBe(false);
   share.receive("near", { id: "a", name: "Avery", pose: { ...pose, x: 6 } }, 10);
   share.step(walk, camera, 0.1, 20);

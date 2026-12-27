@@ -10,3 +10,5 @@ export type { DriveForks, ForkScene, ForksUnder, LoadShift } from "./move-load";
 export { checkUseMove, openUses, type UseCheck, type UseMove, type UseMoveAnswer, type UseObstacle, type UsePerson } from "./use-room";
 export { slideContactInterval } from "./slide-contact";
 export { linkedMoveBounds, type MoveLink } from "./linked-bounds";
+export { checkJointPathMove, type JointPathAnswer } from "./move-joint-path";
+export type { JointPathMove, PinAllowance } from "./joint-path-model";

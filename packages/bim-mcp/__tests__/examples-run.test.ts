@@ -1451,6 +1451,23 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("check-joint-path finds the stick striking the peg between clear poses on G-451 without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["check-joint-path"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ value: { state: "blocked", link: "stick", meets: "PEG-A" } }]);
+    const hit = result.report?.[0]?.value;
+    if (!hit || typeof hit !== "object" || !("atS" in hit) || typeof hit.atS !== "number") throw Error("Missing contact position.");
+    // Equal and opposite turns keep the 240 mm stick pointing east. Its tip
+    // must reach beyond the peg's near face and the two 40 mm widths must overlap.
+    expect(hit.atS).toBeGreaterThan(0);
+    expect(hit.atS).toBeLessThan(1);
+    const angle = hit.atS * Math.PI / 2;
+    expect(480 * Math.cos(angle) + 240).toBeGreaterThan(569 - 20);
+    expect(Math.abs(480 * Math.sin(angle) - 339)).toBeLessThan(40);
+  }, 120_000);
+
   it("check-showcase-moves names what stops each move on G-451 without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["check-showcase-moves"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

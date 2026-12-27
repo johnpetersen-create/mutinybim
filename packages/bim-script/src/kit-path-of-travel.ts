@@ -173,7 +173,8 @@ function levelIdOf(model: ModelState, ref: string): string {
   if (live(direct) && direct.kind === "level") return ref;
   const want = ref.trim().toLowerCase();
   const named = Object.values(model.elements).filter((e): e is Extract<BimElement, { kind: "level" }> => live(e) && e.kind === "level" && e.name.trim().toLowerCase() === want);
-  if (named.length === 1) return named[0]!.id;
+  const [level] = named;
+  if (level && named.length === 1) return level.id;
   if (named.length > 1) throw new ScriptRunError(`${named.length} levels are named "${ref}". Give the level's id.`);
   throw new ScriptRunError(`No level "${ref}" in the model. Give a level id or name.`);
 }
@@ -187,7 +188,8 @@ function spaceOn(model: ModelState, levelId: string, ref: string): SpaceEl {
   }
   const want = ref.trim().toLowerCase();
   const hits = Object.values(model.elements).filter((e): e is SpaceEl => live(e) && e.kind === "space" && e.levelId === levelId && typeof e.number === "string" && e.number.trim().toLowerCase() === want);
-  if (hits.length === 1) return hits[0]!;
+  const [space] = hits;
+  if (space && hits.length === 1) return space;
   if (hits.length > 1) throw new ScriptRunError(`${hits.length} spaces on this level are numbered "${ref}". Give the space's id.`);
   throw new ScriptRunError(`No space "${ref}" on this level. Give a space's id or number, or from: { at }.`);
 }
@@ -231,7 +233,8 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
       const outline = k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`));
       return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: convexHull2D(outline) };
     });
-    const label = (id: string | null) => (id === null ? null : labels.get(id) ?? nameOf(model, id));
+    const labelOf = (id: string) => labels.get(id) ?? nameOf(model, id);
+    const label = (id: string | null) => (id === null ? null : labelOf(id));
 
     const usedFrom = new Set<string>();
     const standing = [...read.obstacles, ...keepOut];
@@ -318,7 +321,7 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
       approximate,
       unread: read.unread,
       blockedTargets: res.targetsBlocked,
-      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => label(id)!) })),
+      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => labelOf(id)) })),
       routes,
       summary: {
         reached: reached.length,

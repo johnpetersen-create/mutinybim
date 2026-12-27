@@ -490,12 +490,13 @@ export class GeometryReader {
         const local = compose(frame, this.axis2(e.args[1]));
         const along = rotate(local, mul(this.direction(e.args[2], { x: 0, y: 0, z: 1 }), (this.num(e.args[3]) ?? 0) * this.scale));
         // A circle exactly; any other section by its outline. Through the frame, so a scaled map scales it.
-        const loop = profile.circle
-          ? Array.from({ length: 64 }, (_, i) => ({ x: profile.circle!.cx + profile.circle!.r * Math.cos((i * Math.PI) / 32), y: profile.circle!.cy + profile.circle!.r * Math.sin((i * Math.PI) / 32) }))
+        const { circle } = profile;
+        const loop = circle
+          ? Array.from({ length: 64 }, (_, i) => ({ x: circle.cx + circle.r * Math.cos((i * Math.PI) / 32), y: circle.cy + circle.r * Math.sin((i * Math.PI) / 32) }))
           : profile.points;
         const area = areaVector(loop.map((p) => apply(local, { x: p.x, y: p.y, z: 0 })));
         // A 64-gon has 1 - sin(2π/64)·32/π of the circle's area less: put it back.
-        const exact = profile.circle ? Math.PI / (32 * Math.sin(Math.PI / 32)) : 1;
+        const exact = circle ? Math.PI / (32 * Math.sin(Math.PI / 32)) : 1;
         return Math.abs(dot(area, along)) * exact;
       }
       case "IFCFACETEDBREP": {
@@ -710,9 +711,9 @@ export class GeometryReader {
       if (shape === "box") return true;
       const points = this.curvePoints(curve);
       if (!points) return false;
-      const first = points[0]!;
-      const last = points[points.length - 1]!;
-      if (first.x !== last.x || first.y !== last.y) return false;
+      const first = points[0];
+      const last = points[points.length - 1];
+      if (!first || !last || first.x !== last.x || first.y !== last.y) return false;
       const { areaMm2 } = polygonAreaAndCentroid(points);
       return Number.isFinite(areaMm2) && areaMm2 > 0;
     }

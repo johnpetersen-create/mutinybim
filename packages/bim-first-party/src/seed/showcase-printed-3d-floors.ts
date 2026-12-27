@@ -73,7 +73,8 @@ export const PRINTED_3D_FLOORS_OPENINGS = {
   window: { at: 25, width: 4, height: 4, sill: 3 },
 } as const;
 
-const wallIds = (level: string) => [0, 1, 2, 3].map((i) => `a1097-wall-${level.toLowerCase()}-${i}`);
+const wallId = (level: string, i: number) => `a1097-wall-${level.toLowerCase()}-${i}`;
+const wallIds = (level: string) => [0, 1, 2, 3].map((i) => wallId(level, i));
 
 /** Every element of the pavilion. */
 export function printed3dFloorsElementIds(): string[] {
@@ -85,11 +86,12 @@ export const PRINTED_3D_FLOORS_VAULT = { ridgeFt: 13, pitch: 0.25 } as const;
 
 /** The pavilion: walls and their openings, the Level 2 floor with its stair hole and pipe chase, the Level 1 ceiling, the Level 2 vault, the gable roof, the ramp and two partitions. */
 export function showcasePrinted3dFloors(): readonly Command[] {
-  const corners = rect(0, 0, W, D);
+  const sw = at(0, 0), se = at(W, 0), ne = at(W, D), nw = at(0, D);
+  const sides = [[sw, se], [se, ne], [ne, nw], [nw, sw]] as const;
   // Level 1's walls run up to Level 2; Level 2's follow the underside of the roof, so its end walls are gables.
-  const walls = (level: "L1" | "L2", top: { readonly heightFt: number } | { readonly topSurface: { readonly to: "roof"; readonly elementId: string } }): Command[] => wallIds(level).map((elementId, i) => ({
-    type: "create_element", elementId, kind: "wall", levelId: level,
-    placement: { kind: "line", start: corners[i]!, end: corners[(i + 1) % 4]! },
+  const walls = (level: "L1" | "L2", top: { readonly heightFt: number } | { readonly topSurface: { readonly to: "roof"; readonly elementId: string } }): Command[] => sides.map(([start, end], i) => ({
+    type: "create_element", elementId: wallId(level, i), kind: "wall", levelId: level,
+    placement: { kind: "line", start, end },
     size: { ...("heightFt" in top ? { heightMm: mm(top.heightFt) } : {}), thicknessMm: Math.round(8 * IN) }, values: { "architecture.is_external": true },
     ...("topSurface" in top ? top : {}),
   }));

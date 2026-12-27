@@ -225,6 +225,24 @@ describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => 
     expect(stack.map(r => r.start.x)).toEqual([0, 0, 0]);
   });
 
+  it.each(["pipe", "conduit"] as const)("reserves the printed positions of the previous %s stack", (domain) => {
+    const size: RunSize = domain === "pipe" ? { shape: "pipe", nominalMm: 20, material: "copper" } : { shape: "conduit", tradeSizeMm: 20, conduitType: "emt" };
+    const stack = (system: string, x: number, count: number) => Array.from({ length: count }, (_, i) =>
+      makeRun(system + i, domain, system, size, x, 0, x, 3000, 3050 - 250 * i));
+    const printed = (runs: RunSegment[]) => {
+      const input = buildLayoutInput(Object.fromEntries(runs.map(r => [r.id, r])), runs, 50);
+      const layout = computePlanRunLayout({
+        ...input, detail: "fine", lookOf: () => ({ visible: true, singleLineBelowMm: 60 }), stackedRunSpacingMm: 3,
+      });
+      return runs.map(r => r.start.x + (layout.offsets.get(r.id)?.x ?? 0));
+    };
+    // Both third members would otherwise occupy X = 150 mm.
+    expect(printed([...stack("a", 0, 3), ...stack("b", 300, 3)])).toEqual([0, -150, 150, 300, 450, 600]);
+    expect(printed([...stack("b", 300, 3), ...stack("a", 0, 3)])).toEqual([300, 450, 150, 0, -150, -300]);
+    // The long stack's origin is outside the second stack's search band.
+    expect(printed([...stack("a", 0, 13), ...stack("b", 1050, 2)]).slice(-2)).toEqual([1050, 1200]);
+  });
+
   it("produces identical wall-clearance fan-out parity for pipe and conduit stacked runs", () => {
     const runScenario = (domain: "pipe" | "conduit", sizeA: RunSize, sizeB: RunSize, sysKindA: MepSystem["systemKind"], sysKindB: MepSystem["systemKind"], blockSign: 1 | -1) => {
       const elements: Record<string, BimElement> = { [LEVEL_ID]: makeLevel() };

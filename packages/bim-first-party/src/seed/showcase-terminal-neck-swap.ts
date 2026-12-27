@@ -61,13 +61,14 @@ export function showcaseTerminalNeckSwapRuns(): readonly Command[] {
       { typeId: NECK_SWAP_SMALL_TYPE, definition: kitchenGrille(4, 25) },
       { typeId: NECK_SWAP_LARGE_TYPE, definition: kitchenGrille(6, 50) },
     ] },
-    ...NECK_SWAP_GRILLES.flatMap((partId, i): Command[] => {
+    ...([0, 1] as const).flatMap((i): Command[] => {
+      const partId = NECK_SWAP_GRILLES[i];
       const x = X0 + Math.round(10 * i * FT);
       return [
         { type: "place_part", partId, typeId: NECK_SWAP_SMALL_TYPE, levelId: "L1", position: pt(x + Math.round(6 * FT), Y + Math.round(5 * FT)), offsetMm: Math.round(9 * FT), mark: NECK_SWAP_GRILLE_MARKS[i] },
         {
           type: "route_run",
-          idPrefix: NECK_SWAP_BRANCHES[i]!,
+          idPrefix: NECK_SWAP_BRANCHES[i],
           levelId: "L1",
           domain: "duct",
           size: rect(4, 4),

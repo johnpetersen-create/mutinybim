@@ -21,8 +21,9 @@
  * ] });
  * This keeps the parent's first element and this branch's second element.
  *
- * A merge considers the whole branch. There is no `onlyIds` filter. The kit
- * refuses unknown merge options. Review all changes before approving.
+ * Step "canopy" uses includeIds to bring only the G-708 canopy wall across.
+ * A later full merge still considers the pinned storefront. Leave the source
+ * open, include any dependencies and review the preview before approving.
  *
  * Step "onto-main" is for a branch whose parent already merged into Main
  * (re-parent on merge): it rebases the current branch onto Main with
@@ -73,6 +74,7 @@ export default defineScript({
       choices: [
         { value: "inspect", label: "List branches and their parents" },
         { value: "fork", label: "Start a branch from the target branch" },
+        { value: "canopy", label: "Merge only the Showcase canopy wall" },
         { value: "merge", label: "Merge the source branch into the target branch" },
         { value: "rebase", label: "Pull the parent's changes into the current branch" },
         { value: "onto-main", label: "Rebase onto Main once the parent merged into Main" },
@@ -96,6 +98,10 @@ export default defineScript({
     if (step === "fork") {
       branches.create(ctx, { name, from: target });
       ctx.label(`Start "${name.trim()}" from "${target.trim()}"`);
+      return;
+    }
+    if (step === "canopy") {
+      branches.mergeInto(ctx, { source: "Facade rework (storefront)", target, includeIds: ["wall-g708-canopy"] });
       return;
     }
     if (step === "merge") {

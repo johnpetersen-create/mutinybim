@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { IdlePace } from "../src/idle-pace";
 import { ShadersAhead } from "../src/shaders-ahead";
 import { ModelViewer3D } from "../src/viewer";
+import { WalkTogether } from "../src/walk-together";
 
 const FRAME = 1000 / 60;
 const noop = () => undefined;
@@ -170,5 +171,20 @@ test("a picture waits for its shaders with the last one still up, and walking go
   shadersAhead.expect();
   run(500);
   expect(render).not.toHaveBeenCalled();
+  pace.dispose();
+});
+
+test("someone who arrives before the first picture has the crowd's shaders built ahead with everyone else's", () => {
+  const scene = new THREE.Scene(), together = new WalkTogether(scene, noop, noop), built: THREE.Object3D[] = [], shadersAhead = new ShadersAhead();
+  together.receive("peer", { id: "peer", name: "Peer", pose: { x: 0, y: 0, z: -4, yaw: 0, pitch: 0, eyeHeight: 1.65 } }, 0);
+  const compile = (what: THREE.Object3D) => { what.traverse((object) => { built.push(object); }); };
+  const { run, pace } = idleViewer({
+    shadersAhead, scene, together,
+    renderer: { render: noop, compile, getRenderTarget: () => null, setRenderTarget: noop, info: { reset: noop, programs: [] } },
+  });
+  shadersAhead.expect();
+  run(FRAME);
+  expect(built.filter((object) => object instanceof THREE.InstancedMesh)).not.toHaveLength(0);
+  together.dispose();
   pace.dispose();
 });

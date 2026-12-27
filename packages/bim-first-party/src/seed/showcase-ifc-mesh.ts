@@ -57,18 +57,27 @@ export const IFC_MESH_PART_IDS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "i
 
 type V = readonly [number, number, number];
 
+/** Each triangle's corners in turn, as one flat list of x, y and z. */
+function triangleCoordinates(corners: readonly V[], triangles: readonly (readonly number[])[]): number[] {
+  return triangles.flatMap((t) => t.flatMap((i) => {
+    const corner = corners[i];
+    if (!corner) throw new Error(`showcase: G-921 has no mesh corner ${i}`);
+    return [...corner];
+  }));
+}
+
 /** A planter tapering from 900 mm square at its foot to 600 mm at its top, 700 mm tall: 8 corners, 12 triangles. */
 function planter(): number[] {
   const c: V[] = [[-450, -450, 0], [450, -450, 0], [450, 450, 0], [-450, 450, 0], [-300, -300, 700], [300, -300, 700], [300, 300, 700], [-300, 300, 700]];
   const tris = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
-  return tris.flatMap((t) => t.flatMap((i) => [...c[i]!]));
+  return triangleCoordinates(c, tris);
 }
 
 /** A faceted boulder: an octahedron stretched to 1200 × 800 × 600 mm, standing on its lower point lifted to the ground. */
 function boulder(): number[] {
   const c: V[] = [[600, 0, 300], [0, 400, 300], [-600, 0, 300], [0, -400, 300], [0, 0, 600], [0, 0, 0]];
   const tris = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [1, 0, 5], [2, 1, 5], [3, 2, 5], [0, 3, 5]];
-  return tris.flatMap((t) => t.flatMap((i) => [...c[i]!]));
+  return triangleCoordinates(c, tris);
 }
 
 const pt = (x: number, y: number, z: number): ImportPoint => ({ x, y, z });
@@ -104,14 +113,15 @@ function product(sourceId: string, name: string, tag: string, at: readonly [numb
 
 /** The Showcase with the three objects landed as the importer lands them, their mesh files kept in this process. */
 export function showcaseIfcMeshParts(model: ModelState): ModelState {
-  const [a, b, c] = IFC_MESH_PART_IDS.map((id) => id.slice(`imp.${SOURCE_KEY}.`.length));
+  const sourceIdOf = (partId: string) => partId.slice(`imp.${SOURCE_KEY}.`.length);
+  const [planterA, planterB, boulderA] = IFC_MESH_PART_IDS;
   const source = {
     id: "showcase-ifc-mesh", label: "Site objects from another tool", disciplines: ["architecture"],
     storeys: [{ sourceId: "showcase-mesh-level-1", name: "Level 1", elevationMm: 0 }], groups: [], unreadable: [],
     products: [
-      product(a!, "Planter", "PL-1", [IFC_MESH_X0, IFC_MESH_Y0], 0, planter()),
-      product(b!, "Planter", "PL-2", [IFC_MESH_X0 + 2500, IFC_MESH_Y0], 45, planter()),
-      product(c!, "Faceted boulder", "BL-1", [IFC_MESH_X0 + 5000, IFC_MESH_Y0], 30, boulder()),
+      product(sourceIdOf(planterA), "Planter", "PL-1", [IFC_MESH_X0, IFC_MESH_Y0], 0, planter()),
+      product(sourceIdOf(planterB), "Planter", "PL-2", [IFC_MESH_X0 + 2500, IFC_MESH_Y0], 45, planter()),
+      product(sourceIdOf(boulderA), "Faceted boulder", "BL-1", [IFC_MESH_X0 + 5000, IFC_MESH_Y0], 30, boulder()),
     ],
   };
   const plan = planIfcImport(source, { model, referenceId: "showcase-ifc-mesh", sourceKey: SOURCE_KEY, meshFiles: true });

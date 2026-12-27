@@ -24,8 +24,9 @@ export function showcaseSiteDem(): Command[] {
   // Seven equally spaced samples of the same piecewise-linear profile.
   const samples = Array.from({ length: 7 }, (_, k) => {
     const i = k * 20 / 6;
-    const left = ridge[Math.floor(i)]!;
-    return left + (ridge[Math.ceil(i)]! - left) * (i % 1);
+    const left = ridge[Math.floor(i)], right = ridge[Math.ceil(i)];
+    if (left === undefined || right === undefined) throw new Error("C-001's ridge needs 21 heights.");
+    return left + (right - left) * (i % 1);
   });
   const coarse = samples.map((z, k) => plot(z, k * 20 / 6));
   const top = Math.max(...ridge);

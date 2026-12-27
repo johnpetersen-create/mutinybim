@@ -236,7 +236,7 @@ async function storedChangesSince(modelId: string, revision: number, db: QuerySq
  * it (shared element objects, copy on write), otherwise one consistent read of
  * the base's stored head. Never leases the base.
  */
-function baseSourceFor(baseModelId: string): BaseSource {
+function baseSourceFor(baseModelId: string): BaseSource & Required<Pick<BaseSource, "snapshotSince">> {
   return {
     async head(): Promise<ModelState> {
       const live = models.get(baseModelId);
@@ -298,7 +298,7 @@ function lineageSourceFor(modelId: string): BaseSource {
     async snapshotSince(revision: number, callerTx?: QuerySql): Promise<{ readonly head: ModelState; readonly changes: readonly Changeset[] }> {
       const live = models.get(modelId);
       const ref = live || !parseBranchModelId(modelId) ? null : await pgBranches.get(modelId);
-      if (!ref) return plain.snapshotSince!(revision, callerTx);
+      if (!ref) return plain.snapshotSince(revision, callerTx);
       const parent = lineageSourceFor(await pgLineages.parentModelIdOf(ref));
       if (callerTx) {
         const head = (await loadBranchHead(callerTx, modelId, ref.baseRevision, parent)).model;

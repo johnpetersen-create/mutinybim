@@ -94,7 +94,7 @@ export function signatureParams(signature: string): readonly string[] {
   let depth = 0;
   let current = "";
   for (i += 1; i < signature.length; i++) {
-    const c = signature[i]!;
+    const c = signature.charAt(i);
     if (depth === 0 && (c === "," || c === ")")) {
       const name = /^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)/.exec(current)?.[1];
       if (name) params.push(name);
@@ -117,9 +117,9 @@ export function ctxFirstKitCalls(): ReadonlyMap<string, CtxFirstKitCall> {
   if (ctxFirstCalls) return ctxFirstCalls;
   const out = new Map<string, CtxFirstKitCall>();
   for (const entry of KIT_ENTRIES) {
-    const m = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(entry.name);
-    if (!m || !(m[1]! in KIT_NAMESPACES) || out.has(entry.name) || !CTX_FIRST_RE.test(entry.signature)) continue;
-    out.set(entry.name, { namespace: m[1]!, member: m[2]!, params: signatureParams(entry.signature) });
+    const [, namespace, member] = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(entry.name) ?? [];
+    if (!namespace || !member || !(namespace in KIT_NAMESPACES) || out.has(entry.name) || !CTX_FIRST_RE.test(entry.signature)) continue;
+    out.set(entry.name, { namespace, member, params: signatureParams(entry.signature) });
   }
   ctxFirstCalls = out;
   return out;

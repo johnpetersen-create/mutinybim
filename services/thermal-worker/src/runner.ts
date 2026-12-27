@@ -491,7 +491,7 @@ export async function runEnergyPlusEpJson(
 
     const epwPath = join(workDir, "in.epw");
     if (hasEpw) {
-      await writeFile(epwPath, req.epw!, "utf8");
+      await writeFile(epwPath, req.epw, "utf8");
     }
 
     const args: string[] = [];

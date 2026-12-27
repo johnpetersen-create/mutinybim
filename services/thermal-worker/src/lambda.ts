@@ -85,7 +85,7 @@ function extractPathname(event: LambdaHttpEvent): string {
     if (raw === prefix) raw = "/";
     else if (raw.startsWith(`${prefix}/`)) raw = raw.slice(prefix.length);
   }
-  const clean = raw.split("?")[0]!.replace(/\/+$/, "");
+  const clean = raw.replace(/\?[\s\S]*/, "").replace(/\/+$/, "");
   return clean.length > 0 ? clean : "/";
 }
 

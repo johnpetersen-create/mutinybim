@@ -54,7 +54,7 @@ function directory(header: Buffer, west: number, south: number) {
   }
   const field = (tag: number, i = 0) => tags.get(tag)?.[i] ?? NaN;
   const width = field(256), height = field(257);
-  requireLayout(width > 0 && width <= 3600 && height === 3600 && field(258) === 32 &&
+  requireLayout(Number.isInteger(width) && width > 0 && width <= 3600 && height === 3600 && field(258) === 32 &&
     field(259) === 8 && field(277) === 1 && field(317) === 3 && field(339) === 3 &&
     field(322) === SIDE && field(323) === SIDE && !tags.has(34264));
   requireLayout(field(33922, 0) === 0 && field(33922, 1) === 0 && field(33922, 3) === west &&
@@ -73,7 +73,13 @@ function unpack(bytes: Buffer) {
   const data = inflateSync(bytes, { maxOutputLength: BLOCK });
   requireLayout(data.length === BLOCK);
   for (let row = 0; row < BLOCK; row += SIDE * 4) {
-    for (let i = row + 1; i < row + SIDE * 4; i++) data[i] = data[i]! + data[i - 1]!;
+    let sum = 0;
+    for (let i = row; i < row + SIDE * 4; i++) {
+      const step = data[i];
+      requireLayout(step !== undefined);
+      sum = (sum + step) & 255;
+      data[i] = sum;
+    }
   }
   return data;
 }
@@ -86,28 +92,27 @@ export function copernicusGlo30(): DemSource {
     id: "copernicus-glo30", provider: "Copernicus GLO-30", resolutionM: 30, surface: "DSM",
     notice: "EGM2008 heights. " + COPERNICUS_NOTICE, maxDimension: 61, batchSize: 61 ** 2,
     async read({ locations, fetchImpl, signal, accept }) {
-      const tiles = new Map<string, { west: number; south: number; indices: number[] }>();
-      locations.forEach(({ latitude, longitude }, i) => {
+      const tiles = new Map<string, { west: number; south: number; points: { index: number; latitude: number; longitude: number }[] }>();
+      locations.forEach(({ latitude, longitude }, index) => {
         const west = Math.floor(longitude), south = Math.ceil(latitude) - 1;
         const name = "Copernicus_DSM_COG_10_" + (south < 0 ? "S" : "N") + String(Math.abs(south)).padStart(2, "0") +
           "_00_" + (west < 0 ? "W" : "E") + String(Math.abs(west)).padStart(3, "0") + "_00_DEM";
-        const tile = tiles.get(name) ?? { west, south, indices: [] };
-        tile.indices.push(i);
+        const tile = tiles.get(name) ?? { west, south, points: [] };
+        tile.points.push({ index, latitude, longitude });
         tiles.set(name, tile);
       });
       requireLayout(tiles.size <= 12);
       const jobs: (() => Promise<void>)[] = [];
       const blocks: (() => Promise<void>)[] = [];
-      for (const [name, { west, south, indices }] of tiles) {
+      for (const [name, { west, south, points }] of tiles) {
         const url = `https://copernicus-dem-30m.s3.amazonaws.com/${name}/${name}.tif`;
         jobs.push(async () => {
           const { bytes, tag } = await range(fetchImpl, url, signal, 0, HEADER);
           const { width, height, field } = directory(bytes, west, south);
           const groups = new Map<number, { index: number; offset: number }[]>();
-          for (const index of indices) {
-            const p = locations[index]!;
-            const x = Math.min(width - 1, Math.round((p.longitude - west) * width));
-            const y = Math.min(height - 1, Math.round((south + 1 - p.latitude) * height));
+          for (const { index, latitude, longitude } of points) {
+            const x = Math.min(width - 1, Math.round((longitude - west) * width));
+            const y = Math.min(height - 1, Math.round((south + 1 - latitude) * height));
             const block = Math.floor(y / SIDE) * Math.ceil(width / SIDE) + Math.floor(x / SIDE);
             const group = groups.get(block) ?? [];
             group.push({ index, offset: (y % SIDE) * SIDE * 4 + x % SIDE });
@@ -120,12 +125,13 @@ export function copernicusGlo30(): DemSource {
             let data = cache.get(key);
             if (!data) {
               data = unpack((await range(fetchImpl, url, signal, offset, size, tag)).bytes);
-              if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+              const oldest = cache.keys().next().value;
+              if (cache.size >= 8 && oldest !== undefined) cache.delete(oldest);
               cache.set(key, data);
             }
             const value = Buffer.alloc(4);
             for (const sample of samples) {
-              for (let b = 0; b < 4; b++) value[b] = data[sample.offset + b * SIDE]!;
+              for (let b = 0; b < 4; b++) value[b] = data.readUInt8(sample.offset + b * SIDE);
               const z = value.readFloatBE();
               if (isLandElevationM(z)) accept(sample.index, z);
             }

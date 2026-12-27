@@ -20,7 +20,8 @@ export async function runProjectTemplate(args: readonly string[], io: MutinyIo):
   const allowed = action === "scaffold" ? ["--project", "--optional", "--root"] : action === "preview" ? ["--project", "--optional"] : [];
   const chosen = new Map<string, string>();
   for (let i = 0; i < flags.length; i++) {
-    const option = flags[i]!;
+    const option = flags[i];
+    if (option === undefined) throw new Error(help);
     if (option === "--json" && !chosen.has(option)) { chosen.set(option, "on"); continue; }
     const value = flags[++i];
     if (!allowed.includes(option) || chosen.has(option) || !value || value.startsWith("--")) throw new Error(help);
