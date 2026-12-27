@@ -13835,6 +13835,32 @@ export default defineScript({
 });
 ```
 
+## Compare a room to the client layout
+
+A draft review for a synthetic print room, with an optional save on Showcase.
+
+Run it: `npm run example -- reviewed-layout`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/reviewed-layout.ts`](../../packages/bim-script/examples/reviewed-layout.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["space", "part_type"] },
+  parameters: { record: { type: "boolean", label: "Record on the sample model", default: false } },
+  run(ctx, values) {
+    const draft = documents.reviewedLayout({
+      spaceId: "sp-105", label: "Print room quads", source: "E-101 • review B",
+      typeIds: ["builtin:quad-receptacle@1"], count: 1, decidedBy: "Sample coordinator",
+      targets: [{ use: "Plotter", x: 14400, y: 7468, toleranceMm: 250, wallId: "w-l1-print-w" }],
+    });
+    ctx.report("Review before design", draft);
+    if (values.record) ctx.decisions.record(draft);
+  },
+});
+```
+
 ## Source-pinned discipline brief
 
 A synthetic incoming-evidence board and portable brief, with an optional notes sheet showing confirmed and missing inputs.
@@ -15265,6 +15291,41 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied observations only", blocked);
+  },
+});
+```
+
+## VAV duct connection on a drawn path
+
+A VAV box sits 400 mm clear of a supply trunk. Two waypoints steer a 45-degree dogleg into the trunk's side.
+
+Run it: `npm run example -- duct-dogleg`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-dogleg.ts`](../../packages/bim-script/examples/duct-dogleg.ts).
+
+```ts
+/** Route a VAV inlet around a 45-degree jog into a supply trunk. See Showcase M-101. */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x - 35000), y: units.mm(y - 30000) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Follow the drawn path from the VAV inlet into the side of the supply trunk." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const height = units.mm(3200);
+    const trunk = routes.along(ctx, {
+      level, domain: "duct", size: routes.round(units.in(12)), height,
+      system: { id: "sample-air", kind: "supply_air", name: "Sample supply air" },
+      points: [point(0, 0), point(6000, 0)], id: "sample-trunk",
+    });
+    // 152.4 mm duct radius + 400 mm clear + 250 mm half-width of the box.
+    const vav = equipment.place(ctx, { level, type: "builtin:vav-8@2", at: point(4000, 802.4), height, mark: "VAV-S", id: "sample-vav" });
+    routes.connectInto(ctx, {
+      from: [{ elementId: vav.id, port: "inlet" }], into: trunk.segment(1), id: "sample-path",
+      points: [point(2950, 802.4), point(2550, 402.4)],
+    });
   },
 });
 ```
@@ -24807,6 +24868,41 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "S-CALC-H1", name: "WOOD HEADER CALCULATION" });
     documents.placeCalcBlock(ctx, sheet, "struct.wood_beam", { x: units.mm(40), y: units.mm(40) }, { subjectId: header, title: "H-1 WOOD HEADER CHECK", options: { ...options, size_factor: pick.size_factor } });
     ctx.label(`H-1: ${PLIES} plies x ${pick.depth_in} in. is the shallowest within its limits. Engineer to confirm`);
+  },
+});
+```
+
+## Storm network
+
+Routes a catch basin through a two-invert manhole to an outfall with a straight off-axis pipe at 0.5% fall.
+
+Run it: `npm run example -- storm-layout`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/storm-layout.ts`](../../packages/bim-script/examples/storm-layout.ts).
+
+```ts
+/** Run with npm run example -- storm-layout. All dimensions in mm. */
+import { civil, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Station 0 storm network");
+    ctx.note({ publicNote: "Keep both surveyed pipe grades at 0.5% with a 35 mm drop at Station 0." });
+    // A clear staging area east of the Showcase buildings.
+    const station = 150000;
+    civil.layoutStorm(ctx, {
+      name: "Station 0",
+      structures: [
+        { name: "CB1", kind: "catchBasin", x: station - 12000, y: 5000, width: 1200, rim: 1800, sump: 500, orificeDiameter: 150 },
+        { name: "MH0", kind: "manhole", x: station, y: 0, width: 1500, rim: 1800 },
+        { name: "OF1", kind: "outfall", x: station + 8000, y: 0, width: 1200, rim: 1600 },
+      ],
+      pipes: [
+        { name: "P1", from: "CB1", to: "MH0", diameter: 300, startInvert: 1000, endInvert: 935 },
+        { name: "P2", from: "MH0", to: "OF1", diameter: 400, startInvert: 900, endInvert: 860 },
+      ],
+    });
   },
 });
 ```

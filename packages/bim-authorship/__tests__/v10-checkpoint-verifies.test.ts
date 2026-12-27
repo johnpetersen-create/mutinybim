@@ -20,7 +20,7 @@ import {
   type CheckpointKey,
   type KeyLogEvent,
   type UnsignedKeyLogCheckpoint,
-} from "@permitzip/bim-kernel";
+} from "../src";
 
 const PERSON = "00000000-0000-0000-0000-0000000010a1";
 

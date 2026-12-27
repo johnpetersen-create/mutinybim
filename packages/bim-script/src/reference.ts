@@ -9831,6 +9831,31 @@ export interface CivilSanitaryHydraulicsSpec {
   readonly pipeRole?: "main" | "lateral" | "force_main";
 }
 export interface CivilSiteUtilitiesSpec { readonly includeStorm?: boolean; readonly minCoverFt?: number; readonly minHorizontalSepFt?: number; readonly minVerticalSepIn?: number; }
+export interface CivilStormLayoutSpec {
+  readonly name: string;
+  readonly level?: string;
+  readonly idPrefix?: string;
+  readonly structures: readonly {
+    readonly name: string;
+    readonly kind: "catchBasin" | "manhole" | "tee" | "chamber" | "outfall";
+    readonly x: Measure | number;
+    readonly y: Measure | number;
+    readonly rim: Measure | number;
+    readonly width: Measure | number;
+    readonly length?: Measure | number;
+    readonly sump?: Measure | number;
+    readonly orificeDiameter?: Measure | number;
+  }[];
+  readonly pipes: readonly {
+    readonly name: string;
+    readonly from: string;
+    readonly to: string;
+    readonly diameter: Measure | number;
+    readonly startInvert: Measure | number;
+    readonly endInvert: Measure | number;
+  }[];
+}
+
 export interface CivilImportLandXmlPipeNetworksSpec {
   readonly landXml: string; readonly level?: string; readonly idPrefix?: string;
   readonly includeAlignments?: boolean; readonly systemKindOverride?: string;

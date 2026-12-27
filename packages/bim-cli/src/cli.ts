@@ -590,8 +590,14 @@ async function cmdExamples(out: Out): Promise<number> {
   return 0;
 }
 
-/** Commands that read or make a model, so they start with the add-ons installed (`variants` installs them itself, after its help). List a new one here unless it reads no model. */
-const MODEL_COMMANDS: ReadonlySet<string> = new Set(["agent", "check", "export", "federation", "files", "info", "mcp", "new", "query", "render", "review", "run", "score", "site-clashes"]);
+/** Local commands that read or make a model after parsing flags. The two
+ * servers install before starting. Remote commands first check the grant. */
+const MODEL_COMMANDS: ReadonlySet<string> = new Set(["check", "export", "federation", "info", "new", "query", "render", "review", "run", "score", "site-clashes"]);
+
+// The kernel carries no trade: install the add-ons before reading any model.
+async function prepareModel(): Promise<void> {
+  (await import("@permitzip/bim-first-party")).installFirstPartyAddOns();
+}
 
 async function isIfc4Refusal(err: unknown): Promise<boolean> {
   return err instanceof (await import("@permitzip/bim-ifc")).Ifc4ArchitectureRefusal;
@@ -609,8 +615,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       if (rest[0] !== "gantt") throw new UsageError("Use mutiny schedule gantt.");
       return await (await import("./styled-gantt")).runStyledGanttCommand(rest.slice(1), io);
     }
-    // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is read.
-    if (MODEL_COMMANDS.has(command)) (await import("@permitzip/bim-first-party")).installFirstPartyAddOns();
+    if (command === "mcp" || command === "agent") await prepareModel();
     if (command === "mcp") return await cmdMcp(io, rest);
     if (command === "agent") {
       const { AgentRefusal, AgentUsageError, runAgentCommand } = await import("./agent-command");
@@ -633,7 +638,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         targetsServer(parsed)) {
       if (!["auth", "files", "model", "info", "query", "check", "run", "render", "export"].includes(command)) throw new UsageError("Unsupported remote command.");
       try {
-        const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed));
+        const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed), prepareModel);
         if (typeof result === "object" && "modelId" in result) {
           return command === "export" ? await cmdExport(io, parsed, out, result) : await cmdRender(io, parsed, out, result);
         }
@@ -653,6 +658,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         return 1;
       }
     }
+    if (MODEL_COMMANDS.has(command)) await prepareModel();
     switch (command) {
       case "source": {
         const [action, manifest, ...extra] = parsed.positional;

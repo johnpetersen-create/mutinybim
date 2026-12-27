@@ -247,9 +247,11 @@ export function aabbOfPoints(points: readonly P3[]): Aabb {
  * planes along each face direction, so its face normals are all it takes
  * (pieces built by `loftConvex`, `prismConvex`, `boxConvex` and `hullConvex`
  * keep every face direction). Used to read a deck's top, a beam's underside
- * or a guard's top at a point without building a mesh.
+ * or a guard's top at a point without building a mesh. With a positive radius,
+ * return only the heights where a whole horizontal disk fits. Each face's
+ * usable interval shrinks by the disk's projected radius along its normal.
  */
-export function verticalSpan(piece: Convex, x: number, y: number, eps = 1e-6): { readonly lo: number; readonly hi: number } | null {
+export function verticalSpan(piece: Convex, x: number, y: number, eps = 1e-6, radius = 0): { readonly lo: number; readonly hi: number } | null {
   if (piece.points.length === 0) return null;
   let lo = -Infinity;
   let hi = Infinity;
@@ -260,6 +262,12 @@ export function verticalSpan(piece: Convex, x: number, y: number, eps = 1e-6): {
       const d = n.x * p.x + n.y * p.y + n.z * p.z;
       if (d < min) min = d;
       if (d > max) max = d;
+    }
+    if (radius > 0) {
+      const inset = radius * Math.hypot(n.x, n.y);
+      min += inset;
+      max -= inset;
+      if (min > max + eps) return null;
     }
     const c = n.x * x + n.y * y;
     if (Math.abs(n.z) < 1e-9) {
@@ -273,6 +281,7 @@ export function verticalSpan(piece: Convex, x: number, y: number, eps = 1e-6): {
     if (lo > hi + eps) return null;
   }
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+    if (radius > 0) return null;
     // No face leans out of the vertical: the piece is flat in plan. Read its height from its points.
     lo = Infinity;
     hi = -Infinity;

@@ -6,7 +6,7 @@
  * through the same provider, forever. Fails on the code before `legacyIds`:
  * an envelope under the earlier id was "signed through …, which this app can't check".
  */
-import { IdentityProviderError, IdentityProviderRegistry, type IdentityProviderDef } from "@permitzip/bim-kernel";
+import { IdentityProviderError, IdentityProviderRegistry, type IdentityProviderDef } from "../src";
 
 function provider(over: Partial<IdentityProviderDef> = {}): IdentityProviderDef {
   return {

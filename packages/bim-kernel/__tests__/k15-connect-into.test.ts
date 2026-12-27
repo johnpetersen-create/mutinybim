@@ -133,6 +133,17 @@ describe("into a stack", () => {
     expect(validateModel(m.head)).toEqual([]);
   });
 
+  it("measures the initial turn of a drawn path from the host floor when a pumped source is upstairs", () => {
+    const m = pumpedRiser();
+    m.ok({ type: "route_run", idPrefix: "up", levelId: "lvl-2", domain: "pipe", size: PVC(2), elevationMm: 200, system: SAN, pumped: true, points: [{ x: 2000, y: 3000, elevationMm: 1000 }] });
+    m.ok({ ...join, from: [{ elementId: "up-s1", port: "end" }], points: [{ x: 4000, y: 3000 }] });
+    // 4000 mm floor shift + 1000 mm above that floor + 1 ft up, less 2000 mm at the base of the stack.
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBeCloseTo(3000 + FT);
+    expect(m.seg("ci-1-s2").end).toMatchObject({ x: 4000, y: 3000 });
+    expect(isPumpedSegment(m.seg("ci-1-s2"))).toBe(true);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
   it("refuses a horizontal main, a riser on a different system and a riser below the connection", () => {
     const m = pumpedRiser();
     m.ok({ type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 4700, system: SAN, pumped: true, points: [{ x: 4000, y: -1000 }, { x: 4000, y: 1000 }] });
@@ -151,6 +162,82 @@ describe("into a stack", () => {
     m.ok({ type: "connect_into", from: [{ elementId: "lav", port: "waste" }], into: "stk-s1", idPrefix: "ci" });
     expect(m.part("lav").links?.waste).toBeDefined();
     expect(m.takeoffsOn("stk-s1").map((f) => f.family)).toEqual(["dwv.sanitary_tee"]);
+  });
+});
+
+describe("a drawn connection into a duct", () => {
+  const duct = { type: "route_run", levelId: "lvl-1", domain: "duct", system: SA, size: { shape: "round", diameter: 200 } } as const;
+  const host = { ...duct, idPrefix: "main", size: { shape: "round", diameter: 400 } } as const;
+  const join = { type: "connect_into" as const, from: [{ elementId: "stub-s1", port: "end" }], into: "main-s1", idPrefix: "join" };
+  const axis = { x: 5000, y: 0 };
+
+  it("never loses a terminal height on a riser and takes a preceding rise at the drawn point", () => {
+    const m = new K15Model();
+    m.ok({ ...host, elevationMm: 1000, points: [{ ...axis, elevationMm: 6000 }] });
+    m.ok({ ...duct, idPrefix: "stub", elevationMm: 3000, points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }] });
+    const terminal = { ...axis, elevationMm: 4000 };
+    // No room to rise on the riser itself. Never connect at 3000 instead.
+    expect(m.refused({ ...join, points: [terminal] })).toMatch(/can't join/);
+    expect(m.takeoffsOn(join.into)).toEqual([]);
+    m.ok({ ...join, points: [{ x: 2500, y: 0, elevationMm: 4000 }, terminal] });
+    expect(m.seg("join-1-s2")).toMatchObject({ start: { x: 2500, y: 0, z: 3000 }, end: { x: 2500, y: 0, z: 4000 } });
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBe(3000);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it.each([1, -1])("leaves a vertical source in its facing direction (%i) before turning to the riser", (sign) => {
+    const m = new K15Model();
+    m.ok({ ...host, elevationMm: 1000, points: [{ ...axis, elevationMm: 6000 }] });
+    m.ok({ ...duct, idPrefix: "stub", elevationMm: 3000 - sign * 1000, points: [{ x: 1000, y: 0, elevationMm: 3000 }] });
+    const elevationMm = 3000 + sign * 1000;
+    m.ok({ ...join, points: [{ ...axis, elevationMm }] });
+    expect(m.seg("join-1-s1").end).toEqual({ x: 1000, y: 0, z: elevationMm });
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBe(elevationMm - 1000);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("uses the trunk height for an upward source with only plan points", () => {
+    const m = new K15Model();
+    m.ok({ ...host, elevationMm: 4000, points: [{ x: 0, y: 0 }, axis] });
+    m.ok({ ...duct, idPrefix: "stub", elevationMm: 1000, points: [{ x: 1000, y: 3000, elevationMm: 2000 }] });
+    m.ok({ ...join, points: [{ x: 2500, y: 3000 }] });
+    expect(m.seg("join-1-s1").end).toEqual({ x: 1000, y: 3000, z: 4000 });
+    expect(m.seg("join-1-s2").end).toEqual({ x: 2500, y: 3000, z: 4000 });
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBe(2500);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it.each([true, false])("can rise at an unlabelled bend without moving a fixed height (terminal supplied: %s)", (terminal) => {
+    const m = new K15Model();
+    m.ok({ ...host, elevationMm: 4000, points: [{ x: 0, y: 0 }, axis] });
+    m.ok({ ...duct, idPrefix: "stub", elevationMm: 3000, points: [{ x: 1000, y: 5000 }, { x: 2000, y: 5000 }] });
+    const start = { x: 3000, y: 5000, elevationMm: 3000 };
+    const bend = { x: 4000, y: 4000 };
+    const end = terminal ? [{ x: 4000, y: 0, elevationMm: 4000 }] : [];
+    expect(m.refused({ ...join, points: [start, { ...bend, elevationMm: 3000 }, ...end] })).toMatch(/can't join/);
+    // Undo and redo advance the host's version even when its geometry and links are restored.
+    const contents = () => Object.values(m.head.elements).map((el) => ({ ...el, version: 0 }));
+    const before = contents();
+    const cs = m.ok({ ...join, points: [start, bend, ...end] });
+    expect(m.seg("join-1-s3")).toMatchObject({ start: { ...bend, z: 3000 }, end: { ...bend, z: 4000 } });
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBe(4000);
+    expect(validateModel(m.head)).toEqual([]);
+    const after = contents();
+    const undo = m.ok({ type: "undo", revision: cs.revision });
+    expect(contents()).toEqual(before);
+    m.ok({ type: "undo", revision: undo.revision });
+    expect(contents()).toEqual(after);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("keeps a legal square tap closer to the end than automatic routing would choose", () => {
+    const m = new K15Model();
+    m.head = { ...m.head, settings: { ...m.head.settings, minStraightMm: 300 } };
+    m.ok({ ...host, elevationMm: 3000, points: [{ x: 0, y: 0 }, axis] });
+    m.ok({ ...duct, idPrefix: "stub", elevationMm: 3000, points: [{ x: 400, y: 4000 }, { x: 400, y: 3000 }] });
+    m.ok({ ...join, points: [{ x: 400, y: 1000 }] });
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBe(400);
+    expect(validateModel(m.head)).toEqual([]);
   });
 });
 

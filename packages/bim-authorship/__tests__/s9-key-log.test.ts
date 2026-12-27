@@ -8,7 +8,7 @@
  * too). A retired key stays known, with the time from its hashed entry. Fails on round 8b's code:
  * there is no key log.
  */
-import { KEY_LOG_GENESIS, keyLogEventHash, keyLogFields, keysFromLog, verifyKeyLog, type KeyLogEvent } from "@permitzip/bim-kernel";
+import { KEY_LOG_GENESIS, keyLogEventHash, keyLogFields, keysFromLog, verifyKeyLog, type KeyLogEvent } from "../src";
 
 const PERSON = "00000000-0000-0000-0000-0000000005a1";
 

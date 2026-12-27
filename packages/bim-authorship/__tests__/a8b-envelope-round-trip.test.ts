@@ -7,7 +7,7 @@
  * everything, and writes back unchanged. Malformed ones are refused in words,
  * not thrown. Fails on round 8's code: there is no authorship module.
  */
-import { AuthorshipWriteError, readAuthorRef, readSignatureEnvelope, writeSignatureEnvelope } from "@permitzip/bim-kernel";
+import { AuthorshipWriteError, readAuthorRef, readSignatureEnvelope, writeSignatureEnvelope } from "../src";
 
 const FOREIGN = {
   v: 1,

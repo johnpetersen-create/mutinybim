@@ -15,7 +15,7 @@ import {
   writeSignatureEnvelope,
   type Attribution,
   type IdentityProviderDef,
-} from "@permitzip/bim-kernel";
+} from "../src";
 
 const test = createTestIdentityProvider([{ subject: "jrao", displayName: "J. Rao", keyId: "key-jrao", secret: "s1" }]);
 const PERSON = { provider: "test.identity", subject: "jrao", kind: "person", displayName: "J. Rao" } as const;

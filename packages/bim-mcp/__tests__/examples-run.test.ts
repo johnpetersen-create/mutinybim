@@ -156,6 +156,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
   });
 
+  it("duct-dogleg follows both specified bends to the side of the trunk", async () => {
+    const { model } = await run("duct-dogleg");
+    const path = Object.values(model.elements).filter((e) => e.kind === "run_segment" && e.id.startsWith("sample-path-"));
+    expect(path.map((e) => e.kind === "run_segment" && [e.end.x, e.end.y])).toEqual([
+      [-32050, -29197.6], [-32450, -29597.6], [-32450, -29847.6],
+    ]);
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     requireCurrentExamples(DIR, files, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES.map((x) => x.name));
@@ -2578,6 +2586,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
       totalVolume: expect.closeTo((192 + 1 / 3 + 80) * 0.3048 ** 3, 9),
     } }]);
     expect(label).toBe("Create a precast piece-mark schedule");
+  }, 120_000);
+
+  it("reviewed-layout protects the Showcase print room only after recording its review", async () => {
+    const start = freshShowcase("reviewed-layout");
+    const changeLoad = (model: ModelState) => withUpgradePolicy(() => true, () => executeCommand(model, {
+      type: "set_element_values", elementIds: ["sp-105"], values: { "mechanical.lighting_w_per_m2": 8 },
+    }));
+    expect(start.settings.strictProvenance).toBe(true);
+    expect(changeLoad(start).ok).toBe(true);
+    const result = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["reviewed-layout"]!, {
+      repoRoot: REPO_ROOT, apply: true, values: { record: true },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.preview).toMatchObject({ status: "previewed", client_review: { coverage: "recorded_scopes_only", total: 1 } });
+    expect(changeLoad(result.model)).toMatchObject({
+      ok: false, error: { code: "forbidden", message: expect.stringContaining("Print room quads") },
+    });
   }, 120_000);
 
   it("guarded-space-redraw reviews Showcase scope without editing", async () => {

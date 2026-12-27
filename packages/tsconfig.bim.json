@@ -105,6 +105,7 @@
       "@permitzip/bim-site-context": ["./bim-site-context/src/index.ts"],
       "@permitzip/bim-object-store": ["./bim-object-store/src/object-store.ts"],
       "@permitzip/bim-object-store/*": ["./bim-object-store/src/*"],
+      "@permitzip/bim-authorship": ["./bim-authorship/src/index.ts"],
       "@permitzip/bim-units": ["./bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["./bim-units/src/kind-point.ts"],
       "@permitzip/bim-lint": ["./bim-lint/src/index.ts"],

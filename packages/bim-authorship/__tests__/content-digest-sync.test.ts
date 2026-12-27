@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { contentDigestOfSync } from "../src/authorship/content-digest";
+import { contentDigestOfSync } from "../src/content-digest";
 
 it.each([
   ["sha256", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"],

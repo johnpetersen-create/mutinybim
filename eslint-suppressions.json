@@ -928,16 +928,6 @@
       "count": 4
     }
   },
-  "packages/bim-kernel/src/authorship/canonical.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
-    }
-  },
-  "packages/bim-kernel/src/authorship/sha384.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 31
-    }
-  },
   "packages/bim-kernel/src/branches/design-options.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 12

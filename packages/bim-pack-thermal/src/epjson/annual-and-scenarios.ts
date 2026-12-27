@@ -677,10 +677,16 @@ export function parseAnnualEnergyResults(
       const elecIdx = monthlyMeterIndex(headers, /^electricity:facility\b/i);
       const gasIdx = monthlyMeterIndex(headers, /^(?:natural)?gas:facility\b/i);
       const distCoolIdx = monthlyMeterIndex(headers, /^districtcooling:facility\b/i);
-      const distHeatIdx = monthlyMeterIndex(headers, /^districtheating(?:water|steam)?:facility\b/i);
+      // Water and steam are independent facility meters. Use the older
+      // combined meter only when neither split meter is present.
+      const splitHeat = [
+        monthlyMeterIndex(headers, /^districtheatingwater:facility\b/i),
+        monthlyMeterIndex(headers, /^districtheatingsteam:facility\b/i),
+      ].filter((i) => i >= 0);
+      if (!splitHeat.length) splitHeat.push(monthlyMeterIndex(headers, /^districtheating:facility\b/i));
       const kwh = (cells: readonly string[], i: number) =>
         i < 0 ? 0 : finiteNum(cells[i], Number.NaN) * unitScaleToKwh(headers[i]!);
-      const meters = [elecIdx, gasIdx, distCoolIdx, distHeatIdx].filter((i) => i >= 0);
+      const meters = [elecIdx, gasIdx, distCoolIdx, ...splitHeat].filter((i) => i >= 0);
       const monthlyMeters = meters.filter((i) => /\(monthly\)$/i.test(headers[i] ?? ""));
       // A monthly column can have a blank even when the same meter has a full
       // daily or hourly series. Keep those alternatives separate by facility meter.
@@ -739,8 +745,10 @@ export function parseAnnualEnergyResults(
         if (mIdx === null) continue;
         // Each column needs its own evidence. A monthly total at midnight
         // does not establish that an hourly column spans the year.
-        const reading = (meter: number) => {
-          if (meter < 0) return undefined;
+        let mTotal: number | undefined;
+        let eVal: number | undefined;
+        let gVal = 0;
+        for (const meter of meters) {
           const substitute = fallback.get(meter);
           const i = substitute?.months.has(mIdx) ? substitute.column : meter;
           let use = ordinaryRow;
@@ -749,24 +757,20 @@ export function parseAnnualEnergyResults(
           else if (dailyMeters.includes(i) && intervals) {
             use = intervalRow && intervals.complete.has(i) && (!intervals.hourly || /24:00:00$/.test(dateCell));
           }
-          if (!use) return undefined;
+          if (!use) continue;
           const value = kwh(cells, i);
-          // A missing monthly reading in a verified interval year has already
-          // been flagged. Keep independent complete fuels, without adding a
-          // fictitious zero for this one. Partial CSV rows still need all cells.
-          return intervals && !Number.isFinite(value) ? undefined : value;
-        };
-        const eVal = reading(elecIdx);
-        const gVal = reading(gasIdx);
-        const cool = reading(distCoolIdx);
-        const heat = reading(distHeatIdx);
-        if (eVal === undefined && gVal === undefined && cool === undefined && heat === undefined) continue;
-        const mTotal = (eVal ?? 0) + (gVal ?? 0) + (cool ?? 0) + (heat ?? 0);
-        if (!Number.isFinite(mTotal)) continue;
+          // Missing readings in a verified interval year have already been
+          // flagged. Keep independent fuels. Partial CSV rows still need all cells.
+          if (intervals && !Number.isFinite(value)) continue;
+          mTotal = (mTotal ?? 0) + value;
+          if (meter === elecIdx) eVal = value;
+          if (meter === gasIdx) gVal = value;
+        }
+        if (mTotal === undefined || !Number.isFinite(mTotal)) continue;
         meterMonthly.set(mIdx, (meterMonthly.get(mIdx) ?? 0) + mTotal);
         if (eVal !== undefined) hasMeterElectricity = true;
         mtrElec += eVal ?? 0;
-        mtrGas += gVal ?? 0;
+        mtrGas += gVal;
       }
 
       // Overlay only the reported months. A partial CSV must not erase the rest of the profile.

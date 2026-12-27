@@ -122,6 +122,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.readDrawingSchedule`](#documentsreaddrawingschedule): Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header.
 - [`documents.readDrawingTags`](#documentsreaddrawingtags): Reads tags like WC-1 from a scaled plan linked on a level: mark, model position and layer of each, and a count per mark.
 - [`documents.reviewSourceIntake`](#documentsreviewsourceintake): Review declared source mount candidates and copy/link destination conflicts without reading, renaming or writing source files.
+- [`documents.reviewedLayout`](#documentsreviewedlayout): Prepare a draft client layout for ctx.decisions.record.
 - [`documents.projectIntakeBoard`](#documentsprojectintakeboard): Review supplied document metadata by exact project, requirement and revision pin.
 - [`documents.portableDisciplineBrief`](#documentsportabledisciplinebrief): Prepare a discipline-scoped structured and Markdown review brief using exact confirmed source revisions.
 - [`documents.bindReviewedTitleBlock`](#documentsbindreviewedtitleblock): Preview a reviewed project name, project number and separate contract number on a selected unissued native sheet, cover or index.
@@ -4137,6 +4138,40 @@ export default defineScript({
       requests: [{ id: "base-copy", mountId: "survey", fileId: "base", destination: "Review/Base.dxf", transfer: "copy" }],
     });
     ctx.report("Source intake review", report);
+  },
+});
+```
+
+</details>
+
+## documents.reviewedLayout
+
+Prepare a draft client layout for ctx.decisions.record. Use model-safe source labels and native space and part type IDs. Optional target points use model millimeters. The client-layout-drift warning compares physical locations, including direct edits. Use ctx.decisions.supersede for replacements.
+
+```ts
+reviewedLayout(input: { spaceId: string; decidedBy: string; source: string; label: string; typeIds: readonly string[]; count: number; targets?: readonly { use: string; x: number; y: number; toleranceMm: number; wallId?: string; heightMm?: number }[] }): RecordDecisionInput
+```
+
+Topics: client layout, owner feedback, reviewed layout, client review, receptacle count, markup, design intent, layout drift, project history
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["space", "part_type"] },
+  parameters: { record: { type: "boolean", label: "Record on the sample model", default: false } },
+  run(ctx, values) {
+    const draft = documents.reviewedLayout({
+      spaceId: "sp-105", label: "Print room quads", source: "E-101 • review B",
+      typeIds: ["builtin:quad-receptacle@1"], count: 1, decidedBy: "Sample coordinator",
+      targets: [{ use: "Plotter", x: 14400, y: 7468, toleranceMm: 250, wallId: "w-l1-print-w" }],
+    });
+    ctx.report("Review before design", draft);
+    if (values.record) ctx.decisions.record(draft);
   },
 });
 ```

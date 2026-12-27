@@ -12,8 +12,8 @@ to overwrite existing evidence. The second command requires IfcOpenShell
 in the Python environment (tested with 0.8.5).
 
 ```sh
-node --import tsx tools/ifc-fidelity-witness/run.ts synthetic-ifc-witness
-python tools/ifc-fidelity-witness/verify.py synthetic-ifc-witness
+node --import tsx packages/bim-ifc-witness/fidelity/run.ts synthetic-ifc-witness
+python packages/bim-ifc-witness/fidelity/verify.py synthetic-ifc-witness
 ```
 
 | Fixture | The checker distinguishes |

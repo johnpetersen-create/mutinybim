@@ -32,6 +32,7 @@ function painting() {
   });
   const view = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
   Object.assign(view, {
+    bareBatches: [],
     mode: "3d", visualStyle: "realistic", realisticStyle: {}, activeBackend: null, loadRealisticModule: async () => ({}), setAtmosphere: noop,
     size: () => ({ width: 800, height: 600 }), renderer: { setSize: noop }, camera: noop,
   });

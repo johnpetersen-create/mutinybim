@@ -13,6 +13,7 @@ mkdir -p "${BUILD}"
 copy() { mkdir -p "${BUILD}/$(dirname "$1")"; rsync -a --exclude node_modules --exclude __tests__ --exclude dist "${ROOT}/$1" "${BUILD}/$(dirname "$1")/"; }
 copy packages/bim-kernel
 copy packages/bim-sync
+copy packages/bim-authorship
 copy packages/bim-units
 copy packages/bim-formula
 copy packages/bim-pack

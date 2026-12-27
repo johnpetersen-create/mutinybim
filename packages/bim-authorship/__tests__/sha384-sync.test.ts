@@ -5,7 +5,7 @@
  * (`contentDigestOf`), at every padding boundary and for a large file.
  */
 import { createHash } from "node:crypto";
-import { contentDigestOf, sha384Digest } from "../src/authorship";
+import { contentDigestOf, sha384Digest } from "../src";
 
 const node = (b: Uint8Array) => `sha384:${createHash("sha384").update(b).digest("hex")}`;
 

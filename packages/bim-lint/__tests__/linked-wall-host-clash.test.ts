@@ -113,6 +113,17 @@ describe("a part on a linked wall face and its host wall", () => {
     const only = [link({ elements: [DIVIDER] })];
     const HIT = ["clash-hard:arch-v2:divider"];
 
+    it.each([
+      ["column", "IFCCOLUMN"],
+      ["beam", "IFCBEAM"],
+      ["mep", "IFCDUCTSEGMENT"],
+    ] as const)("reports a clash when the link changes the wall kind to %s but keeps its GlobalId and bounds", (kind, ifcClass) => {
+      const part = box(70);
+      expect(ids(clashes(part, only))).toEqual([]);
+      const updated = link({ elements: [{ ...DIVIDER, kind, ifcClass }] });
+      expect(ids(clashes(part, [updated]))).toEqual(HIT);
+    });
+
     it.each([[70, []], [140, []], [150, HIT], [151, HIT], [400, HIT]])("a box %d mm deep in a 150 mm wall", (depth, expected) => {
       expect(ids(clashes(box(depth), only))).toEqual(expected);
     });

@@ -1,3 +1,4 @@
+import { layoutBrief } from "../layout-review";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { buildClassIndex, builtinRegistry, storybookIndex, summarizeLinkedModels, type Discipline, type LinkedSurfaceSource, type ModelState, type Registry } from "@permitzip/bim-kernel";
@@ -136,7 +137,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
             };
           }
           const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id, model.modelId)) === true;
-          const sb = storybookIndex(model, { limit: 8, includePublicNotes: false, includePrivateNotes });
+          const sb = storybookIndex(model, { limit: 8, includePublicNotes: true, includePrivateNotes });
           const provenance =
             sb.strictProvenance || sb.activeCount > 0 || sb.supersededCount > 0
               ? {
@@ -177,6 +178,9 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
             ...(linkedNote ? { linked_note: linkedNote } : {}),
             ...(linkedModels.length > 0 ? { linked_models: linkedModels } : {}),
             ...branchBlock,
+            client_review: layoutBrief(model, Boolean(args.level || args.zone)),
+            review_notes: sb.entries.filter(e => e.publicNote && !e.supersededBy && e.status !== "superseded").slice(0, 6)
+              .map(e => ({ id: e.id, key: e.key, status: e.status, note: e.publicNote?.slice(0, 400) })),
             ...(provenance ? { provenance } : {}),
             notPlacedYet: notPlacedYet(model),
             ...(questions.count > 0 || args.questions ? { questions } : {}),

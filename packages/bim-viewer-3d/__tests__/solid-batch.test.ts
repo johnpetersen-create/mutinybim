@@ -9,13 +9,13 @@ import { asElementId } from "@permitzip/bim-kernel";
 import { ColliderSpatialIndex, colliderSource, interactionHit } from "../src/collider-index";
 import type { Vec3Tuple } from "../src/coords";
 import type { Solid } from "../src/native-geometry";
-import { bySquare, placeOfHit, SolidBatch, type Piece } from "../src/solid-batch";
+import { bySquare, outlineNearest, placeOfHit, SolidBatch, type Piece } from "../src/solid-batch";
 
 const material = new THREE.MeshStandardMaterial();
 const ink = new THREE.LineBasicMaterial();
 const unit = new THREE.BoxGeometry(1, 1, 1);
 
-function piece(id: string, center: Vec3Tuple, { shape = unit, size = [1, 1, 1], edges, as = "mesh" }: { shape?: THREE.BufferGeometry; size?: Vec3Tuple; edges?: THREE.BufferGeometry; as?: Solid["shape"] } = {}): Piece {
+function piece(id: string, center: Vec3Tuple, { shape = unit, size = [1, 1, 1], edges, as = "mesh" }: { shape?: THREE.BufferGeometry; size?: Vec3Tuple; edges?: NonNullable<Piece["edges"]>; as?: Solid["shape"] } = {}): Piece {
   const solid: Solid = { elementId: asElementId(id), version: 1, group: "equipment", shape: as, center, size, yaw: 0 };
   return { solid, shape, matrix: new THREE.Matrix4().makeTranslation(...center), ...(edges ? { edges } : {}) };
 }
@@ -234,5 +234,51 @@ describe("finding one of many", () => {
     const [boxes, ...none] = batchOf(row(5, { as: "box" })).apart();
     expect(none).toEqual([]);
     expect(boxes instanceof THREE.InstancedMesh && boxes.count).toBe(5);
+  });
+});
+
+describe("lines that are made after the solids stand", () => {
+  /** `count` different shapes from `x` on, and which of them have been outlined, in order. */
+  const shapes = (x: number, count: number, made: string[]) => Array.from({ length: count }, (_, i) => {
+    const shape = new THREE.BoxGeometry(1, 1 + i / 10, 1), id = `at ${x + i}`;
+    return piece(id, [x + i, 0.5, 0], { shape, edges: () => { made.push(id); return new THREE.EdgesGeometry(shape); } });
+  });
+  /** Time for this many shapes. */
+  const time = (shapes: number) => () => shapes-- > 0;
+  const lined = (batch: SolidBatch) => batch.solids.map((_, i) => batch.edges?.shapeOf(i).getAttribute("position").count);
+
+  it("goes on where it stopped, and shows all lines of a square together, the hidden ones hidden", () => {
+    const made: string[] = [], batch = batchOf(shapes(0, 5, made));
+    expect([made.length, batch.edges, batch.bare]).toEqual([0, null, true]);
+    expect([batch.outline(time(2)), made.length, batch.edges]).toEqual([false, 2, null]);
+    batch.showPiece(1, false);
+    batch.showPiece(3, false);
+    batch.showPiece(3, true);
+    expect(batch.outline(time(3))).toBe(true);
+    expect([made.length, new Set(made).size, batch.bare]).toEqual([5, 5, false]);
+    expect(batch.solids.map((_, i) => batch.edges?.getVisibleAt(i))).toEqual([true, false, true, true, true]);
+    // Line i belongs to solid i, exactly as when the lines were there from the start.
+    expect(lined(batch)).toEqual([24, 24, 24, 24, 24]);
+    const matrix = new THREE.Matrix4();
+    expect(batch.solids.map((_, i) => batch.edges?.getMatrixAt(i, matrix).equals(batch.getMatrixAt(i, new THREE.Matrix4())))).toEqual([true, true, true, true, true]);
+    batch.updateMatrixWorld(true);
+    expect(batch.edges?.matrixWorld.equals(batch.matrixWorld)).toBe(true);
+    expect(batch.outline(time(0))).toBe(true);
+  });
+
+  it("starts with the square nearest to the eye, wherever the eye has gone meanwhile", () => {
+    const made: string[] = [], batches = [0, 100, 200].map((x) => batchOf(shapes(x, 3, made)));
+    let left = outlineNearest(batches, new THREE.Vector3(201, 2, 0), time(4));
+    expect([left.length, made.slice(0, 3).every((id) => id.startsWith("at 20")), made[3]?.startsWith("at 10")]).toEqual([2, true, true]);
+    left = outlineNearest(left, new THREE.Vector3(1, 2, 0), time(3));
+    expect([left, made.slice(4).every((id) => /^at [0-2]$/.test(id))]).toEqual([[batches[1]], true]);
+    expect(outlineNearest(left, new THREE.Vector3(1, 2, 0), () => true)).toEqual([]);
+    expect(new Set(made).size).toBe(9);
+    expect(made).toHaveLength(9);
+  });
+
+  it("has every line in a file, also when the picture never needed them", () => {
+    const batch = batchOf(shapes(0, 3, []));
+    expect(batch.apart().map(({ children }) => children.length)).toEqual([1, 1, 1]);
   });
 });

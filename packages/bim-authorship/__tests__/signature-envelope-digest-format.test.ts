@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { IdentityProviderRegistry, readSignatureEnvelope, writeSignatureEnvelope, type SignatureEnvelope } from "@permitzip/bim-kernel";
+import { IdentityProviderRegistry, readSignatureEnvelope, writeSignatureEnvelope, type SignatureEnvelope } from "../src";
 
 // Wire-format specimen only. It has neither a real signature nor any key data.
 const specimen: SignatureEnvelope = {

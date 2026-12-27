@@ -50,11 +50,9 @@
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
-  "dependencies": {
-    "@noble/hashes": "2.5.1"
-  },
   "peerDependencies": {
     "zod": "^4.0.0",
+    "@permitzip/bim-authorship": "*",
     "@permitzip/bim-geometry": "*",
     "@permitzip/bim-units": "*",
     "@permitzip/bim-formula": "*"

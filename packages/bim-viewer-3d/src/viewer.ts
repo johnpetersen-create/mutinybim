@@ -60,7 +60,8 @@ import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, partBodySolids, partCar
 import { DrawMeshes } from "./draw-meshes";
 import { KeptDraws, settled, type Draw } from "./kept-draws";
 import { batchOwnerAt, groupMeshSolids, joinMeshSolids, type MeshBatch } from "./mesh-batches";
-import { bySquare, drawnAlike, placeOfHit, SolidBatch, type Piece } from "./solid-batch";
+import { bySquare, drawnAlike, outlineNearest, placeOfHit, SolidBatch, type Piece } from "./solid-batch";
+import { frameShare, within } from "./frame-time";
 import { layingKey } from "./paint-uvs";
 import { paintedGeometry } from "./paint-geometry";
 import { PaintTextures, type PictureReader } from "./paint-textures";
@@ -235,6 +236,10 @@ const DEFAULT_PLAN_SYMBOL_SCALE = 100;
 const PICK_TOLERANCE_PX: readonly (readonly [number, number])[] = [[0, 0], [-4, 0], [4, 0], [0, -4], [0, 4], [-8, 0], [8, 0], [0, -8], [0, 8]];
 /** In plan, a footprint this close to the pointer still picks when every ray missed (the rays' own reach). */
 const PICK_NEAR_MISS_PX = 8;
+/** One draw looks for the edges of this many triangles at once. The rest follow in the frames after it. */
+const OUTLINED_AT_ONCE = 10_000;
+/** How long that may take in a quick frame while the camera stands still, in milliseconds. In a slow one, a third of it. */
+const STILL_FRAME_MS = 24;
 /** Above this many solids, authored elements are instanced (no outlines) to keep frame time flat. */
 const INSTANCE_THRESHOLD = 4000;
 /** Marker size as a fraction of the view's height (sizeAttenuation off). */
@@ -758,6 +763,8 @@ export class ModelViewer3D {
   /** Where the batched ones stand. Null until someone drives in this drawing. */
   private batchGrid: SolidGrid | null = null;
   private batchesShaded = false;
+  /** Groups whose lines are still to be made. They stay without while the style shows none. */
+  private bareBatches: readonly SolidBatch[] = [];
   /** Native objects owned by each id, rebuilt with `nativeEntries` on every authored draw. */
   private readonly nativeEntriesByElement = new Map<ElementId, NativeEntry[]>();
   /** Instance matrices for one id, so private previews never walk unrelated slots. */
@@ -1098,6 +1105,15 @@ export class ModelViewer3D {
     }
   }
 
+  /** Make lines that are still missing, nearest first, while there is time. Every one of them unless told otherwise. */
+  private outlineBatches(more: () => boolean = () => true): void {
+    if (!this.bareBatches.length || !this.palette.edge.visible) return;
+    const left = outlineNearest(this.bareBatches, this.camera().getWorldPosition(new THREE.Vector3()), more);
+    // Until all are in they show whenever the view is drawn next: a picture of its own for each would take far longer than the lines.
+    if (!left.length) this.renderDirty = true;
+    this.bareBatches = left;
+  }
+
   private tick() {
     if (this.disposed || this.paused || this.contextLost) return;
     // Cached assets can replace many fallback bodies between frames. Refresh
@@ -1127,6 +1143,8 @@ export class ModelViewer3D {
       cam.position.distanceToSquared(this.lastRenderedCamPos) > 1e-8 ||
       Math.abs(cam.quaternion.dot(this.lastRenderedCamQuat)) < 0.9999995 ||
       cam.zoom !== this.lastRenderedZoom;
+    // Someone standing still doesn't notice a longer frame, and sees the lines sooner.
+    this.outlineBatches(within(camMoved ? frameShare(delta) : Math.max(STILL_FRAME_MS, delta * 333)));
     const realisticFrame = this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle;
     // A realistic view gets better with every frame, and a new link is toned over several frames. What moves in a walk said so above.
     const changing = this.renderDirty || this.redrawAsked || camMoved || Boolean(realisticFrame) || this.referenceMaterialFrames > 0;
@@ -2560,6 +2578,7 @@ export class ModelViewer3D {
     const prevAtmosphere = this.atmosphere;
     if (this.mode !== "3d") this.setMode("3d");
     if (this.visualStyle !== "realistic") this.setVisualStyle("realistic");
+    this.outlineBatches();
 
     const applyBackendAsync = async (backendId: string | null) => {
       const targetId = backendId ?? "viewer.realistic";
@@ -2703,6 +2722,7 @@ export class ModelViewer3D {
   }
 
   private async withFlythroughHost<T>(record: (host: FlythroughHost) => Promise<T>): Promise<T> {
+    this.outlineBatches();
     const prevAtmosphere = this.atmosphere;
     const prevMode = this.mode;
     if (this.mode !== "3d") this.setMode("3d");
@@ -3038,6 +3058,7 @@ export class ModelViewer3D {
       this.nativeRoot.clear();
     });
     this.batchGrid = null;
+    this.bareBatches = this.nativeEntries.flatMap(({ object }) => (object instanceof SolidBatch && object.bare ? [object] : []));
     this.nativeEntriesByElement.clear();
     this.piecesByElement.clear();
     this.batchedIds = new Set();
@@ -3205,11 +3226,12 @@ export class ModelViewer3D {
       const textures = this.finishOf(s)?.textures;
       placeSolid(dummy, s);
       dummy.scale.setScalar(1);
-      let shape: THREE.BufferGeometry, edges: THREE.BufferGeometry | undefined;
-      if (s.shape === "mesh" && s.mesh) {
-        shape = meshes.body(s.mesh, () => this.surface(s), layingKey(textures));
+      let shape: THREE.BufferGeometry, edges: (() => THREE.BufferGeometry) | undefined;
+      const { mesh } = s;
+      if (s.shape === "mesh" && mesh) {
+        const body = shape = meshes.body(mesh, () => this.surface(s), layingKey(textures));
         ensureBoxUVs(shape);
-        edges = meshes.outline(shape, s.mesh);
+        edges = () => meshes.outline(body, mesh);
       } else {
         const painted = textures?.paint !== undefined;
         shape = unitOf(s, painted);
@@ -3234,6 +3256,8 @@ export class ModelViewer3D {
       const own = square.map(({ solid }) => solid);
       return { solids: own, material, look: key, make: () => {
         const batch = new SolidBatch(own.map(pieceOf), material, this.palette.edge);
+        // An edit has its lines at once. A building that opens gets them a little each frame, once it stands (`tick`).
+        if (this.palette.edge.visible) batch.outline(() => meshes.outlined < OUTLINED_AT_ONCE);
         shadeBatch(batch, this.batchesShaded);
         return { object: holdStill(batch), elementId: batch.solids[0]?.elementId ?? asElementId(""), solids: batch.solids };
       } };
@@ -6001,7 +6025,7 @@ function shownInScene(object: THREE.Object3D): boolean {
 
 /** What only reads the viewer, or runs inside every frame. A call to anything else draws the picture again. */
 export const READS: ReadonlySet<string> = new Set([
-  "requestRedraw", "tick", "aimLights", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
+  "requestRedraw", "tick", "outlineBatches", "aimLights", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
   "hasReference", "referenceShown", "referenceToneOf", "categoryItems", "referenceProperties", "hiddenElementCount", "hasTravelGhost",
   "authoredScreenBoxes", "elementScreenBox", "getVisualStyle", "getRenderStyle", "progressiveStudio", "renderProgress", "exportGlb",
   "batchedNear", "hitElementId", "inModel", "markOf", "usablesNow", "rideOn", "batchOf", "planSymbolCount", "cadUnderlaySegmentCount", "getMode", "getProjection", "getFovDeg", "getOrthoHeightMm",

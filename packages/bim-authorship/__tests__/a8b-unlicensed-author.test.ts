@@ -26,7 +26,7 @@ import {
   type AuthorshipRole,
   type IdentityProviderDef,
   type LicenceClaim,
-} from "@permitzip/bim-kernel";
+} from "../src";
 
 const PE: LicenceClaim = { jurisdiction: "US-VA", kind: "pe", number: "0402-000000", issuer: { id: "us-va-dpor" }, evidence: "self_reported" };
 

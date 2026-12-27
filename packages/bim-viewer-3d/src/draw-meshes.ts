@@ -26,6 +26,8 @@ const outlines = new WeakMap<Mesh, BufferAttribute["array"]>();
 export class DrawMeshes {
   private readonly bodies = new Map<number, { mesh: Mesh; laying: string; body: BufferGeometry }>();
   private readonly edges = new Map<BufferGeometry, BufferGeometry>();
+  /** The triangles whose edges this draw had to look for. */
+  outlined = 0;
 
   /** `laying` is how a painting lies on it (`layingKey`): one shape can be painted two ways in one draw. */
   body(mesh: Mesh, build: () => BufferGeometry, laying = ""): BufferGeometry {
@@ -48,6 +50,7 @@ export class DrawMeshes {
     let edge = this.edges.get(body);
     if (!edge) {
       const known = outlines.get(mesh);
+      if (!known) this.outlined += mesh.indices.length / 3;
       edge = known ? new BufferGeometry().setAttribute("position", new BufferAttribute(known, 3)) : cleanEdgesGeometry(body, 30);
       this.edges.set(body, edge);
     }

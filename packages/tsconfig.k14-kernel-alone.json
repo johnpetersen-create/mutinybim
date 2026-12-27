@@ -101,6 +101,9 @@
       "@permitzip/bim-kernel/mesh-outline": [
         "./bim-kernel/src/reference-geometry/mesh-outline.ts"
       ],
+      "@permitzip/bim-authorship": [
+        "./bim-authorship/src/index.ts"
+      ],
       "@permitzip/bim-units": [
         "./bim-units/src/index.ts"
       ],

@@ -8,7 +8,7 @@
  * module.
  */
 import { createHash } from "node:crypto";
-import { CanonicalJsonError, canonicalize, parseDigest, payloadDigest, sha256HexOf, utf8Bytes } from "@permitzip/bim-kernel";
+import { CanonicalJsonError, canonicalize, parseDigest, payloadDigest, sha256HexOf, utf8Bytes } from "../src";
 
 describe("a8b-canonical-digest", () => {
   it("sorts members by UTF-16 code units and writes no whitespace", () => {

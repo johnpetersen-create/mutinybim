@@ -325,7 +325,8 @@ class RouteBuilder {
               refuse("unsupported_geometry", `A branch off the ${sizeLabel(host.size)} riser must leave square to one of its flat faces`, [host.id]);
             }
           }
-          const s = Math.round((this.cmd.elevationMm - host.start.z) * Math.sign(axis.z) * 1000) / 1000;
+          // A route may rise or drop before reaching the stack. Only its starting end uses the initial height.
+          const s = Math.round((heightAt(this.cmd, which) - host.start.z) * Math.sign(axis.z) * 1000) / 1000;
           const at = hostedPoints(host, s, 1, dir, undefined, 0, wAxis);
           return { kind: "run_branch", ref: null, position: at.branch, outward: at.outward, size: null, label: name, branch: { host, s, side: 1, dir }, ...(host.partition ? { zone: host.partition.zone } : {}) };
         }
@@ -748,7 +749,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const slope = cmd.slopeInPerFt ?? need;
     if (!slopeMeets(slope, need)) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";
-    const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir ? "slide" : "rigid");
+    // An explicit height on the stack itself fixes the tee. A height upstream still lets the tee follow the fall.
+    const fixedTee = end?.branch?.dir && cmd.points.at(-1)?.elevationMm !== undefined;
+    const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir && !(a === end && fixedTee) ? "slide" : "rigid");
     const down = flowWithPoints ? end : start;
     const up = flowWithPoints ? start : end;
     const downEnd: "first" | "last" = flowWithPoints ? "last" : "first";

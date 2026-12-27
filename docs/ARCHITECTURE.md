@@ -27,6 +27,7 @@ known debts; that list may only shrink.
     bim-pack (the add-on authoring surface)
  2  bim-kernel                                         the model engine
  1  bim-units · bim-formula · bim-geometry             pure primitives
+    bim-authorship (signatures, provenance, digests; re-exported by the kernel)
     bim-ai                                             the LLM layer; imports no other package
 ```
 

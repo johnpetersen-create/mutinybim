@@ -1054,7 +1054,10 @@ export const routes = {
    * Connects open ends (fixture connectors, run ends) into a run: `into` a
    * segment's id (including a riser spanning the end on another level),
    * or "nearest" on the same level. The kernel picks the fittings from the
-   * system's preferences and slopes drains by its rule.
+   * system's preferences and slopes drains by its rule. With `points`, one
+   * end follows the path a drawing shows into the named run: through the
+   * points in order, then square onto the run from the last one (or ending
+   * on it); size, system and slope still come from the end and the run.
    */
   connectInto(
     ctx: ScriptContext,
@@ -1064,12 +1067,19 @@ export const routes = {
       readonly id?: string;
       /** Pressurized / lifted connection on a gravity system (`flow.pumped: true`). Absent: auto-detected from pumped endpoints. */
       readonly pumped?: boolean;
+      /** The drawn path from the end towards the run, in plan (one end, a named run). A `height` sets the run's height there. */
+      readonly points?: readonly RoutePoint[];
     },
   ): string {
     const idPrefix = spec.id ?? ctx.id("into");
     ctx.edit({
       type: "connect_into",
       from: spec.from.map((f) => ({ elementId: f.elementId, port: f.port })),
+      ...(spec.points ? { points: spec.points.map((p, i) => ({
+        x: mm(p.x, `Point ${i + 1} x`),
+        y: mm(p.y, `Point ${i + 1} y`),
+        ...(p.height !== undefined ? { elevationMm: mm(p.height, `Point ${i + 1} height`) } : {}),
+      })) } : {}),
       into: spec.into,
       idPrefix,
       ...(spec.pumped !== undefined ? { pumped: spec.pumped } : {}),

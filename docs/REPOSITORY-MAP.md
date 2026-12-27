@@ -71,6 +71,7 @@ for details. To change the code, work in this workspace.
 | `packages/bim-units` | Typed quantities: dimensions, quantity kinds, a unit registry for every trade, explicit conversion, display profiles. No dependencies. |
 | `packages/bim-formula` | A small, pure formula language over fields with units, for schedule columns, tags and library calculations. |
 | `packages/bim-geometry` | Solid programs (profiles, extrude, revolve, join, cut, intersect) turned into triangle meshes with manifold-3d, with a mesh cache. |
+| `packages/bim-authorship` | Signatures and provenance: canonical JSON bytes, content digests (sha256, sha384, sha512), author references, signature envelopes, identity-provider checks, licence claims and signing-key logs. The kernel re-exports all of it. |
 | `packages/bim-cad` | CAD/DXF geometry, layers, blocks, and 2D drawing import/export helpers. |
 
 **Kernel**
@@ -150,5 +151,6 @@ for details. To change the code, work in this workspace.
 | `packages/bim-devserver` | The dev server and demo editor: an in-memory sequencer behind the real sync protocol, seeded working copies, and local Agent Review Queue. Not a production service. |
 | `packages/bim-cli` | The `mutiny` command: work with a model file without the editor (new, info, query, run, check, export IFC, render a sheet, `mcp` and `agent`), each a thin wrapper over the kit, the kernel and the local tool server. Adds no MCP tool. |
 | `packages/bim-formal` | Opt-in formal verification pilots (Alloy, TLA+, Lean, exact geometry, IFC, IDS and SHACL), the claim registry and the evidence reporter. Runs from a checkout; gates no release and adds no MCP tool. Private, not published. |
+| `packages/bim-ifc-witness` | Opt-in, synthetic IFC witnesses read back by an independent IfcOpenShell checker: the structured import and re-export fidelity witness (runs from a checkout) and the standalone IFC4 architecture reviewer. Adds no MCP tool. Private, not published. |
 | `apps/mutinybim-web` | The free hosted web application ([app.mutinybim.com](https://app.mutinybim.com)): accounts, saved models, sharing, editor, bring-your-own AI, and hosted `/mcp` endpoint. |
 | `services/bim-authority` | The model server: sign-in first, one lease-holding owner per model, durable commits in Postgres, live sync and live schedules over WebSocket. |

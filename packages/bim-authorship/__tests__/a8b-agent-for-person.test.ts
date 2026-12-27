@@ -6,7 +6,7 @@
  * (`agent:<user>:<run>`), not a parallel identity. Fails on round 8's code:
  * there is no authorship module.
  */
-import { AuthorshipWriteError, agentAuthor, authorFromActor, authorWords, parseAgentSubject, readAuthorRef, writeAuthorRef, type AuthorRef } from "@permitzip/bim-kernel";
+import { AuthorshipWriteError, agentAuthor, authorFromActor, authorWords, parseAgentSubject, readAuthorRef, writeAuthorRef, type AuthorRef } from "../src";
 
 const PERSON: AuthorRef = { provider: "host", subject: "6f1c2a90-0000-4000-8000-000000000001", kind: "person", displayName: "R. Doe" };
 

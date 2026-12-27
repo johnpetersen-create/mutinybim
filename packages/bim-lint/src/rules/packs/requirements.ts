@@ -1,4 +1,5 @@
 import {
+  reviewLayouts,
   EQUIPMENT_BASELINE_PARAM,
   activeDrawnSource,
   anchorWords,
@@ -132,6 +133,33 @@ function partRuleAt(ctx: RuleContext, part: PartInstance) {
 }
 
 export const requirementRules: readonly RuleDef[] = [
+  {
+    id: "client-layout-drift",
+    version: 1,
+    pack: "placement",
+    severity: "warning",
+    title: "Room layout differs from the client review or cannot be verified",
+    scope: "element",
+    kinds: ["determination"],
+    reads: ["part", "part_type", "space", "wall", "room"],
+    partialModelReadIssue(_model, scope) {
+      const missing = ["determination", "part", "part_type", "space", "wall", "room"].filter(kind => !scope.holdsAll(kind));
+      return missing.length ? "Check client layouts with reads.all set to true." : null;
+    },
+    run(ctx, el) {
+      const row = reviewLayouts(ctx.model).get(el.id);
+      if (!row || row.state === "matches") return;
+      const room = ctx.model.elements[row.spaceId];
+      const part = row.examplePartId ? ctx.model.elements[row.examplePartId] : undefined;
+      const pos = part?.kind === "part" ? part.position : room?.kind === "space" && room.bounds.kind === "outline" ? room.bounds.outline[0] : null;
+      ctx.emit({
+        rule: "client-layout-drift", severity: "warning",
+        elementIds: [el.id, ...(room ? [room.id] : []), ...(part ? [part.id] : [])],
+        at: { level: room ? ctx.levelNameOf(room) : "", x_ft: feet(pos?.x ?? 0), y_ft: feet(pos?.y ?? 0), z_ft: 0 },
+        message: clip(row.message),
+      });
+    },
+  },
   {
     id: "load-unserved",
     version: 1,
