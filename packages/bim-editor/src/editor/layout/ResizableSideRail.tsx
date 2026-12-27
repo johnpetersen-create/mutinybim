@@ -71,7 +71,7 @@ export function ResizableSideRail({ side, surface, title, defaultWidthPx, defaul
   // Narrow windows start with room to draw. A deliberate toggle or a saved
   // preference takes priority and resizing never writes a preference.
   const panel = useRef<HTMLElement>(null)
-  useImperativeHandle(ref, () => panel.current!, [])
+  useImperativeHandle<HTMLElement | null, HTMLElement | null>(ref, () => panel.current, [])
   const [available, setAvailable] = useState(0)
   useLayoutEffect(() => {
     const container = panel.current?.closest<HTMLElement>('[data-rail-container]')

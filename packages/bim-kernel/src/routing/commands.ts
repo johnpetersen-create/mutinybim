@@ -760,8 +760,12 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     // A terminal plumb drop or rise drawn to a named height must still
     // end there after grading. Its vertical leg absorbs the change in fall
     // just as it would at a fixed connector. A free plan leg stays free.
-    const fixedStub = fixed === "first" && !end && cmd.points.at(-1)?.elevationMm !== undefined &&
-      isVertical(sub3(nodes[nodes.length - 1]!, nodes[nodes.length - 2]!));
+    const endsPlumb = (): boolean => {
+      const tip = nodes.at(-1), beforeTip = nodes.at(-2);
+      if (!tip || !beforeTip) throw new Error("A graded run needs at least two points.");
+      return isVertical(sub3(tip, beforeTip));
+    };
+    const fixedStub = fixed === "first" && !end && cmd.points.at(-1)?.elevationMm !== undefined && endsPlumb();
     const other = fixedStub ? "rigid" : fixed === downEnd ? kindOf(up) : kindOf(down);
     const pitched = pitchNodes(nodes, { flowWithPoints, inPerFt: slope, fixed, other, tol: model.settings.connectorToleranceMm, minStraightMm: minStraight, units: unitSystemOf(model) });
     if ("refusal" in pitched) refuse("unsupported_geometry", pitched.refusal);
@@ -873,7 +877,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         const narrowed = cmd.domain === "duct" ? narrowedBranch(cmd.size, wide, fitFace, rules.branchMayEqualTrunk) : null;
         if (!narrowed || !fits(narrowed)) {
           const reason = branchFitMessage(cmd.size, wide, fitFace, rules.branchMayEqualTrunk, "the", branch.t);
-          refuse("profile_incompatible", `${reason ? reason[0]!.toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; make the branch smaller`, [host.id]);
+          refuse("profile_incompatible", `${reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; make the branch smaller`, [host.id]);
         }
         tapSize = narrowed;
         const choice = chooseFitting(fitSystem, rules.branch, cmd.domain, [narrowed], undefined, wide);
@@ -1409,7 +1413,10 @@ function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], s
       for (const x of a.options) for (const y of b.options) swaps.push([x, y]);
     }
     const fits = (swap: readonly Option[]) => straightPiece({ ...elements, ...Object.fromEntries(swap.map((o) => [o.fittingId, o.made])) }, seg).lengthMm >= -0.5;
-    const named = (swap: readonly Option[]): readonly ShorterTurn[] => (swap.length === 2 && swap[0]!.slot === swap[1]!.slot ? [swap[0]!] : swap);
+    const named = (swap: readonly Option[]): readonly ShorterTurn[] => {
+      const [first, second] = swap;
+      return swap.length === 2 && first && first.slot === second?.slot ? [first] : swap;
+    };
     const search = (allowed: (o: Option) => boolean): readonly ShorterTurn[] | null => {
       let best: Option[] | null = null;
       // Fewest slots to name, then the gentlest: the longest take-outs that still fit keep the most of the original sweep. Ties keep library order.

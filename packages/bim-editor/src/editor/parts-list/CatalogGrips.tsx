@@ -66,7 +66,9 @@ export function CatalogGrips({ def, index, project, snapMm, update, onDimension,
     }}>
     {corners.map(([x,y],n) => axes.map(i => {
       if (n & (1<<i)) return null
-      const [x2,y2] = corners[n | (1<<i)]!
+      const far = corners[n | (1<<i)]
+      if (!far) return null
+      const [x2,y2] = far
       return <line key={n+'-'+i} x1={x} y1={y} x2={x2} y2={y2} stroke={drag ? '#0d9488' : '#2463c8'} strokeDasharray={drag ? undefined : '5 4'} strokeWidth={drag ? 2.5 : 1.5} />
     }))}
     {axes.map(axis => ([-1,1] as const).map(side => {

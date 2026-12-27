@@ -6,12 +6,12 @@ import { FND_THICKNESS_KEY } from "./foundation-types";
 import { STRUCT_KEYS } from "./frame";
 import { sectionWithoutSource } from "./sections-stated";
 import { headerOf, type OpeningOverride } from "./wood-framing/wall-framing-members";
-import { FRAMING_KEYS as F, FRAMING_OPENINGS_KEYS, isWallFraming, openingOverrideValues, readFramingSettings, WALL_FRAMING_CLASS } from "./wood-framing/wall-framing-settings";
+import { FRAMING_KEYS as F, FRAMING_OPENINGS_KEYS, isWallFraming, openingOverrideValues, readFramingSettings, studPackValue, WALL_FRAMING_CLASS } from "./wood-framing/wall-framing-settings";
 
 /** Only values needed to regenerate a framing set's solids. Never copy stored text, signatures or unverified ids. */
 const framing: NonNullable<PlayValuesRow["forClass"]> = {
   classId: WALL_FRAMING_CLASS,
-  keys: [F.wall, F.studSize, F.studSpacing, F.topPlates, F.bearing, F.headerSize, F.jacksPerSide, F.kingsPerSide, F.sillPlies, F.layoutFrom, F.saved, ...FRAMING_OPENINGS_KEYS],
+  keys: [F.wall, F.studSize, F.studSpacing, F.topPlates, F.bearing, F.headerSize, F.jacksPerSide, F.kingsPerSide, F.sillPlies, F.layoutFrom, F.packs, F.saved, ...FRAMING_OPENINGS_KEYS],
   read(el, elements): Record<string, string | number> {
     if (!isWallFraming(el)) return {};
     const { wallId, settings: s, saved } = readFramingSettings(el);
@@ -25,6 +25,9 @@ const framing: NonNullable<PlayValuesRow["forClass"]> = {
     if (s.topPlates !== null) out[F.topPlates] = s.topPlates;
     if (s.bearing) out[F.bearing] = s.bearing;
     if (s.jacksPerSide !== null) out[F.jacksPerSide] = s.jacksPerSide;
+    // A pack's own name can say what it carries: a guest's packs are numbered.
+    const packs = studPackValue((s.packs ?? []).map((p, i) => ({ ...p, id: `P${i + 1}` })));
+    if ("value" in packs && packs.value) out[F.packs] = packs.value;
     out[F.kingsPerSide] = s.kingsPerSide;
     out[F.sillPlies] = s.sillPlies;
     out[F.layoutFrom] = s.layoutFrom;

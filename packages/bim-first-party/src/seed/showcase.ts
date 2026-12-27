@@ -227,6 +227,7 @@ import { POWERED_ROOM, POWERED_ROOM_GROUP, showcasePoweredRoomSheet } from "./sh
 import { showcasePlenumRooftopSheet } from "./showcase-plenum-rooftop";
 import { showcaseSchoolVentilationSheet } from "./showcase-school-ventilation";
 import { showcaseIndoorAirQualitySheet } from "./showcase-indoor-air-quality";
+import { roomTrimNote } from "./showcase-room-trim";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseSheetScripting } from "./showcase-sheet-scripting";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
@@ -251,6 +252,9 @@ import { showcaseLateral, showcaseLateralSheet } from "./showcase-lateral";
 import { showcaseMasonry, showcaseMasonrySheet } from "./showcase-masonry";
 import { showcaseSteelFraming, showcaseSteelFramingSheet } from "./showcase-steel-framing";
 import { showcaseResidentialChoices, showcaseResidentialConnectors, showcaseResidentialDesign, showcaseResidentialDesignSheets } from "./showcase-residential-design";
+import { showcaseConcealedSpaces } from "./showcase-concealed-spaces";
+import { showcaseLoadPath, showcaseLoadPathSheet } from "./showcase-load-path";
+import { showcasePortalFrames } from "./showcase-portal-frames";
 import { HOUSE_IDS, showcaseHouse, showcaseHouseChoices, showcaseHouseConnectors, showcaseHouseSheets } from "./showcase-residential-house";
 import { STRUCTURAL_FRAME_PARTS_SYSTEMS, showcaseStructuralFrameParts } from "./showcase-structural-frame-parts";
 import { showcaseSecondaryGirder } from "./showcase-secondary-girder";
@@ -287,6 +291,7 @@ import { showcaseLayoutPointsSheet } from "./showcase-layout-points";
 import { showcaseLinkedStairsSheet } from "./showcase-linked-stairs";
 import { showcaseIfcMeshParts, showcaseIfcMeshSheet } from "./showcase-ifc-mesh";
 import { showcasePathOfTravel, showcaseStudioBase } from "./showcase-path-of-travel";
+import { showcaseTurningSpace } from "./showcase-turning-space";
 import { showcaseEnvelopeCodeSheet } from "./showcase-envelope-code";
 import { showcaseSheetImagesSheet } from "./showcase-sheet-images";
 import { showcasePresentationRenderSheet } from "./showcase-presentation-render";
@@ -340,6 +345,7 @@ import { EXCLUDE_FOOTING_BODIES, showcaseFootingBodies, showcaseFootingBodiesShe
 import { showcaseSlabEdges, showcaseSlabEdgesSheet } from "./showcase-slab-edges";
 import { EXCLUDE_FOUNDATION_ANCHORS, showcaseFoundationAnchors, showcaseFoundationAnchorsSheet } from "./showcase-foundation-anchors";
 import { showcaseDimensionText } from "./showcase-dimension-text";
+import { RING_GRID_GROUP, showcaseRingGrid, showcaseRingGridSheet } from "./showcase-ring-grid";
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
 import { showcaseHssTubes, showcaseHssTubesSheet } from "./showcase-hss-tubes";
 import { showcaseTypicalDetailSheet, showcaseTypicalDetailSource } from "./showcase-typical-details";
@@ -385,7 +391,7 @@ import { showcaseFixtureTagsSheet } from "./showcase-fixture-tags";
 import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
 import { showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
-import { ROOF_OPENINGS_SYSTEMS, showcaseRoofOpenings, showcaseRoofOpeningsSheet } from "./showcase-roof-openings";
+import { ROOF_OPENINGS_SYSTEMS, showcaseRoofEdgesNote, showcaseRoofOpenings, showcaseRoofOpeningsSheet } from "./showcase-roof-openings";
 import { RISK_REPORT_SYSTEMS, showcaseRiskReport, showcaseRiskReportSheet } from "./showcase-risk-report";
 import { showcaseDesignOptionsSheet } from "./showcase-design-options";
 import { showcaseWindowTrim, showcaseWindowTrimSheet } from "./showcase-window-trim";
@@ -4388,6 +4394,7 @@ function buildShowcase(modelId: string): ModelState {
                 ...EXCLUDE_FRAMING_STUDIES.value,
                 DOUBLE_TEE_TROUGH_GROUP,
                 EXCLUDE_FOUNDATION_ANCHORS.value,
+                RING_GRID_GROUP,
                 EXCLUDE_ANCHORAGE.value,
                 FOUNDATION_TYPES_GROUP,
                 MEMBER_MOVE_GROUP,
@@ -8814,6 +8821,7 @@ function buildShowcase(modelId: string): ModelState {
     ],
   }]);
 
+  m = runCmds(m, [roomTrimNote(m)]);
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   m = runCmds(m, showcaseSavedSliderSheet());
   // G-441: parts people use while walking: a trampoline, a panelboard, and a button that opens a gate.
@@ -8919,6 +8927,13 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseHouseConnectors(m));
   m = runCmds(m, showcaseHouseChoices(m));
   m = runCmds(m, showcaseHouseSheets(m));
+  // S-622: a garage braced by portal frames and alternate panels (IRC 2021 R602.10.6).
+  m = runCmds(m, showcasePortalFrames());
+  // S-623: a soffit, a chimney and a chase the model doesn't draw (IRC 2021 R302.11).
+  m = runCmds(m, showcaseConcealedSpaces());
+  // S-624: supplier trusses to footings, and members designed under what reaches them.
+  m = runCmds(m, showcaseLoadPath());
+  m = runCmds(m, showcaseLoadPathSheet(m));
   // S-631: a room framed in cold-formed steel, with one wood wall, checked to AISI S100-16 from stated synthetic loads.
   m = runCmds(m, showcaseSteelFraming());
   m = runCmds(m, showcaseSteelFramingSheet());
@@ -9064,6 +9079,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFoundationAnchorsSheet(m));
   // S-534: the same grids and footings, with dimension text moved off a grid line, masking it, and extension lines that stop at a detail's crop.
   m = runCmds(m, showcaseDimensionText());
+  // S-539: ring and radial grid lines (building.grid with an arc), with a footing anchored to each crossing.
+  m = runCmds(m, showcaseRingGrid());
+  m = runCmds(m, showcaseRingGridSheet(m));
   m = runCmds(m, showcaseSectionOutlines());
   m = runCmds(m, showcaseSectionOutlinesSheet(m));
   // S-510: square and rectangular steel tubes drawn hollow (a void inside the section outline).
@@ -9239,6 +9257,7 @@ function buildShowcase(modelId: string): ModelState {
     const before = m.elements;
     m = runCmds(m, showcaseRoofOpenings());
     m = runCmds(m, showcaseRoofOpeningsSheet(m, runCmds, Object.values(m.elements).filter((el) => !before[el.id] && ["architecture.roof", "part", "run_segment", "run_fitting"].includes(String(el.kind))).map((el) => el.id)));
+    m = runCmds(m, [showcaseRoofEdgesNote(m)]);
   }
   m = runCmds(m, showcasePlantingLayout(m));
   // G-940: open clashes and open questions counted by room and shaded on a plan by density.
@@ -9931,6 +9950,7 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet A-1099: path of travel from each Level 1 room to its exterior doors, past every wall, desk and table placed above.
   m = runCmds(m, showcaseStudioBase(m));
   m = runCmds(m, showcasePathOfTravel(m));
+  m = runCmds(m, showcaseTurningSpace(m));
   // E-203: compare a one-door scenario against the schedule without narrowing the building-wide check.
   const egressGrid = { gridSpacingFt: 2, workplaneHeightIn: 0 };
   const allDoors = evaluateEgressPhotometrics(m, egressGrid);

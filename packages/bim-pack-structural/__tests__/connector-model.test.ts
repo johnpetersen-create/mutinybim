@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, execu
 import { defineScript, runScript, sliceModel, structural, type ConnectorSetSpec, type ScriptContext } from "@permitzip/bim-script";
 import gravityHouse from "../../bim-script/examples/residential-gravity-transfer";
 import lateralHouse from "../../bim-script/examples/residential-lateral-system";
-import { CONNECTOR_BODY, CONNECTOR_PLAN_GRAPHICS, CONNECTOR_PLAY_VALUES, CONNECTOR_SHEET_ID, connectorPoints, connectorSetOf, connectorSets, connectorSheetSpec, forceSum, gravityTransferOf, gravityTransferSets, lateralSystemOf, isLateralSystem, type ConnectorProduct } from "../src";
+import { anchorRead, CONNECTOR_BODY, CONNECTOR_PLAN_GRAPHICS, CONNECTOR_PLAY_VALUES, CONNECTOR_SHEET_ID, connectorPoints, connectorSetOf, connectorSets, connectorSheetSpec, forceSum, gravityTransferOf, gravityTransferSets, lateralSystemOf, isLateralSystem, type ConnectorProduct } from "../src";
 
 installFirstPartyAddOns();
 const FEATURES = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, "kinds:addon_shapes", "parts:unit_codes", "parts:long_text_values", "graph:determinations"];
@@ -182,6 +182,15 @@ describe("hold-downs", () => {
     expect(c.status).toBe("incomplete");
     m = await put(HD, { anchorage: { basis: "asd", up: 9000, source: "test anchorage calculation" } });
     expect(read(m).connections[0]!.status).toBe("ok");
+    // A braced panel's hold-down may lean on that anchorage: only at its own ends, and only while the connection holds.
+    const lean = (from: ModelState, ...ends: { x: number; y: number }[]) => anchorRead(from.elements, { connectors: setEl(from).id, connection: "HD1" }, ends, []);
+    const here = c.points[0]!.at;
+    expect(lean(m, here)).toMatchObject({ lb: 9000, from: "model", text: expect.stringMatching(/test anchorage calculation/) });
+    expect(lean(m, here, { x: here.x + 5000, y: here.y })).toMatchObject({ lb: null, text: expect.stringMatching(/isn't at each hold-down/) });
+    expect(lean(await put(HD), here)).toMatchObject({ lb: null, text: expect.stringMatching(/is incomplete/) });
+    expect(lean(await put(HD, { anchorage: { basis: "asd", up: 1, source: "test anchorage calculation" } }), here).lb).toBeNull();
+    expect(lean(await put({ ...HD, capacities: [{ direction: "up", lb: 1, duration: 1.6 }] }, { anchorage: { basis: "asd", up: 9000, source: "test anchorage calculation" } }), here)).toMatchObject({ lb: null, text: expect.stringMatching(/is overloaded/) });
+    expect(lean(await put(HD, { chosenFor: "old", anchorage: { basis: "asd", up: 9000, source: "test anchorage calculation" } }), here)).toMatchObject({ lb: null, text: expect.stringMatching(/chosen for other loads/) });
     m = await put({ ...HD, basis: "lrfd", capacities: [{ direction: "up", lb: 9000, timeEffect: 1 }] });
     expect(codes(m)).toContain("basis-mismatch");
     // The same house at strength level: wind and seismic combinations have a time effect factor of 1.0 (NDS Table N3).

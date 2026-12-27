@@ -1,4 +1,5 @@
 import { prismMesh } from "./drawing/prism-mesh";
+import { geometryAt } from "./math/geometry-index";
 import { areaConvexPieces, isConvexRing, signedPolygonArea } from "./placement/area-pieces";
 import type { ResolvedPrimitive, Vec3 } from "./parts";
 import type { Vec2 } from "./types";
@@ -101,6 +102,13 @@ export function lyingConvexPieces(p: LyingExtrusion): [Vec3[], Vec3[]][] {
   return plan.map((piece) => [piece.map((q) => back(q.x, q.y, p.x)), piece.map((q) => back(q.x, q.y, p.x + p.length))]);
 }
 
+/** A mesh's points, each pushed from the ring's frame back to the part's. */
+function pushedBack(points: Float64Array, back: ReturnType<typeof backTo>): Float64Array {
+  const positions = new Float64Array(points.length);
+  for (let i = 0; i + 2 < points.length; i += 3) positions.set(back(geometryAt(points, i), geometryAt(points, i + 1), geometryAt(points, i + 2)), i);
+  return positions;
+}
+
 /**
  * Its body as one closed mesh in the part's frame, faces turned out: the cross-section triangulated at each end, one
  * quad per side. Its box as a mesh when the section can't be triangulated from its own corners; empty when it has no
@@ -111,16 +119,11 @@ export function lyingMesh(p: LyingExtrusion): { positions: Float64Array; indices
   const back = backTo(p);
   const ring = sectionRing(p);
   const shape = ring ? prismMesh(ring, p.x, p.x + p.length) : null;
-  if (shape) {
-    const positions = new Float64Array(shape.positions.length);
-    for (let i = 0; i + 2 < positions.length; i += 3) positions.set(back(shape.positions[i]!, shape.positions[i + 1]!, shape.positions[i + 2]!), i);
-    return { positions, indices: shape.indices, exact: true };
-  }
+  if (shape) return { positions: pushedBack(shape.positions, back), indices: shape.indices, exact: true };
   // The section's own box, pushed the same way.
   const ys = p.section.map((q) => q.y), zs = p.section.map((q) => q.z);
   const [y0, y1, z0, z1] = [Math.min(...ys), Math.max(...ys), Math.min(...zs), Math.max(...zs)];
   const box = prismMesh([{ x: y0, y: z0 }, { x: y1, y: z0 }, { x: y1, y: z1 }, { x: y0, y: z1 }], p.x, p.x + p.length);
-  const positions = new Float64Array(box?.positions.length ?? 0);
-  for (let i = 0; box && i + 2 < positions.length; i += 3) positions.set(back(box.positions[i]!, box.positions[i + 1]!, box.positions[i + 2]!), i);
-  return { positions, indices: box?.indices ?? new Uint32Array(), exact: false };
+  if (!box) return { positions: new Float64Array(), indices: new Uint32Array(), exact: false };
+  return { positions: pushedBack(box.positions, back), indices: box.indices, exact: false };
 }

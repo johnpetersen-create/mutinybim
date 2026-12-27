@@ -353,6 +353,7 @@ export function FormScheduleOpens({ view, model, onOpenSheet, onOpenFormEditor }
   const sheet = viewport && model ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined
   const form = view.props?.formSchedule
   const hint = form && formScheduleRow(form.kind)?.readOnlyHint
+  const elementId = form?.elementId
   const canEditForm = Boolean(!hint && form?.kind && form.elementId && onOpenFormEditor)
   return (
     <Empty data-testid="model-schedule-form-only">
@@ -369,8 +370,8 @@ export function FormScheduleOpens({ view, model, onOpenSheet, onOpenFormEditor }
       {(sheet && onOpenSheet) || canEditForm ? (
         <EmptyContent>
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {canEditForm && form?.kind && form.elementId && onOpenFormEditor && (
-              <Button onClick={() => onOpenFormEditor(form.kind, form.elementId!)} data-testid="model-schedule-open-form">
+            {canEditForm && form?.kind && elementId && onOpenFormEditor && (
+              <Button onClick={() => onOpenFormEditor(form.kind, elementId)} data-testid="model-schedule-open-form">
                 Edit interactive schedule
               </Button>
             )}

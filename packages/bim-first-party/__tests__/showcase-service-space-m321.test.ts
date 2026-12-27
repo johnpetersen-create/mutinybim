@@ -8,7 +8,7 @@
 import { buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { SERVICE_SPACE_FINDINGS, SERVICE_SPACE_IDS, SERVICE_SPACE_SHEET } from "../src/seed/showcase-service-space";
 
 const model = createShowcaseDemoModel("showcase-m321");
@@ -31,6 +31,11 @@ describe("Showcase M-321: room to service equipment", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, SERVICE_SPACE_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("ROOM TO SERVICE EQUIPMENT");
     expect(svg).toContain("BAY 4");
+    const metric = showcaseInUnits(model, "metric");
+    const page = sceneToSvg(buildSheetSceneFor(metric, SERVICE_SPACE_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(page).toContain("762 mm x 762 mm");
+    expect(page).toContain("IMC 306.1");
+    expect(sheetProof(metric, SERVICE_SPACE_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, note_overhang: 0 });
     expect(sheetProof(model, SERVICE_SPACE_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
   });
 });

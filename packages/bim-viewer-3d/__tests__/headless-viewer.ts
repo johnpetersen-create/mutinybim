@@ -25,6 +25,7 @@ export function headlessThree(actual: typeof THREE): typeof THREE {
     getRenderTarget() { return null; }
     setRenderTarget() {}
     compileAsync() { return Promise.resolve(); }
+    compile() {}
     render() {}
     dispose() {}
     forceContextLoss() {}

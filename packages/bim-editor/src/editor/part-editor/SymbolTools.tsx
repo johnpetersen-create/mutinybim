@@ -51,7 +51,11 @@ function editableStrokes(model: ToolProps['model'], symbol?: PartSymbol): Shape[
   }
   for (const e of sketch.entities) {
     if (e.kind === 'line') shapes.push({ kind: 'Line', a: point(e.a), b: point(e.b) })
-    else if (e.kind === 'polyline' && e.points.length === 4) shapes.push({ kind: 'Box', a: point(e.points[0]!), b: point(e.points[2]!) })
+    else if (e.kind === 'polyline' && e.points.length === 4) {
+      const [corner, , opposite] = e.points
+      if (corner === undefined || opposite === undefined) return null
+      shapes.push({ kind: 'Box', a: point(corner), b: point(opposite) })
+    }
     else if (e.kind === 'circle' && typeof e.radius === 'number') {
       const a = point(e.center)
       shapes.push({ kind: 'Circle', a, b: [a[0] + e.radius, a[1]] })
@@ -178,7 +182,8 @@ function SymbolForm({ def, model, initial, save }: ToolProps & { initial?: PartS
   let items: ResolvedSymbol[] = []
   let problem = ''
   try {
-    const lines = partSymbolLines(preview, {}, view, levels[0]!) ?? []
+    const [level] = levels
+    const lines = (level && partSymbolLines(preview, {}, view, level)) ?? []
     items = resolveSymbol({ ...def, symbol: lines })
   } catch (e) { problem = e instanceof Error ? e.message : 'Unable to resolve symbol dimensions.' }
   const width = drawable ? span : bounds(items)

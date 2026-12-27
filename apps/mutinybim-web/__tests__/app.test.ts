@@ -225,6 +225,18 @@ test("hosted reviews require an explicit firm choice and pin the read to that ve
   expect(reads).toEqual(["first-next", "first-next-next"]);
 });
 
+test("a guest gets the scans of real finishes, and keeps them for a year", async () => {
+  await start({}, undefined, { editor: true });
+  const { FINISH_SCANS } = await import("../../../packages/bim-pack-architecture/src/finish-scans");
+  const scan = await fetch(base + FINISH_SCANS.oak.albedo);
+  expect(scan.status).toBe(200);
+  expect(scan.headers.get("content-type")).toBe("image/webp");
+  expect(scan.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect((await scan.arrayBuffer()).byteLength).toBeGreaterThan(10_000);
+  const font = await fetch(base + "/mutinybim/fonts/LiberationSans-Regular.ttf");
+  expect(font.headers.get("cache-control")).toBe("public, max-age=3600");
+});
+
 test("hosted reviews bind the signed-in session, model and live revision across the provider call", async () => {
   await start({}, undefined, { editor: true });
   const owner = await signUp("review-owner@example.test");

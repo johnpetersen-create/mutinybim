@@ -1,6 +1,6 @@
 import { NOTE_FONT_CODEPOINTS, NOTE_FONT_FACES } from "./font-metrics.generated";
 import { fractionFallback } from "./glyph-fallback";
-import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, type NoteAlign, type NoteParagraph, type NoteRun } from "./rich-text";
+import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, sameStyle, type NoteAlign, type NoteParagraph, type NoteRun } from "./rich-text";
 
 /**
  * The one text layout engine for notes. The screen (SVG) and the PDF both draw
@@ -388,6 +388,13 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
         const g = glyphs[i];
         if (!g) continue;
         // A justified space ends the piece: the writers place each piece, so stretched gaps stay exact.
+        // Keep a measurement editable as its own run, but print consecutive
+        // words in one piece when the style stays the same.
+        if (piece && piece.run !== g.run) {
+          const prior = paragraph.runs[piece.run];
+          const next = paragraph.runs[g.run];
+          if (prior && next && sameStyle(prior, next)) piece.run = g.run;
+        }
         if (!piece || piece.run !== g.run) {
           pushPiece();
           piece = { text: "", x, width: 0, run: g.run };

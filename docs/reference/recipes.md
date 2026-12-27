@@ -4,6 +4,18 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Meet in a project or make a personal meeting lobby
+
+Task: meeting lobby
+
+For a design review, open the project and press Meet. To host a separate gathering, build a lobby in a blank model belonging to the host.
+
+1. A project meeting needs no script. Open the right model and branch and press Meet. The people in the call can walk to the work together.
+2. For a personal lobby, preview the meeting-lobby example in a new blank model. It adds a room and a plan sheet. It never grants access.
+3. After applying the preview, the owner shares that model with the intended participants. Press Meet in it. Each owner's model has its own invitations and meeting.
+
+Uses: `building.floor`, `building.walls`, `building.spaceInWalls`, `documents.planView`
+
 ## Make something people can play with
 
 Task: games and characters

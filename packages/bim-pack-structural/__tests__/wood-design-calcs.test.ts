@@ -286,16 +286,20 @@ describe("the NDS edition: the project's Code of Record, 2018 only", () => {
     expect(out.values.find((v) => v.key === "nds_edition")).toEqual(expect.objectContaining({ value: "2018", cite: [expect.objectContaining({ code: "NDS Code of Record", edition: "2018" })] }));
   });
 
-  it("refuses NDS 2024: recorded in the catalogue, but no 2018 provisions are used in its place", () => {
-    const r = header({ edition: "2024", source_reference: "Test project" });
-    expect(r.status).toBe("incomplete");
-    expect(r.candidates).toEqual([]);
-    expect(r.missing.join(" ")).toMatch(/NDS 2024: struct\.wood_header_design has no verified calculation implementation.*NDS 2018 only/);
-    const s = stud({ edition: "2024", source_reference: "Test project" });
-    expect(s.ok ? "" : s.missing.join(" ")).toMatch(/NDS 2024: struct\.wood_stud has no verified calculation implementation/);
-    const out = runWoodStud(woodStudInputSchema.parse({ ...STUD, nds: { edition: "2024", source_reference: "Test project" } }));
-    expect(out.values.find((v) => v.key === "status")?.value).toBe("incomplete");
-    expect(out.issues.filter((i) => i.severity === "error").map((i) => i.message).join(" ")).toMatch(/NDS 2024/);
+  it("runs NDS 2024 with the same strengths and cites the 2024 clauses, never the 2018 ones", () => {
+    const at2024 = { edition: "2024", source_reference: "Test project" };
+    const [r, r18] = [header(at2024), header(NDS_2018)];
+    expect(r.nds?.edition).toBe("2024");
+    expect(r.candidates.map((c) => c.checks.map((k) => k.utilisation))).toEqual(r18.candidates.map((c) => c.checks.map((k) => k.utilisation)));
+    const out = runWoodStud(woodStudInputSchema.parse({ ...STUD, nds: at2024 }));
+    const old = runWoodStud(woodStudInputSchema.parse({ ...STUD, nds: NDS_2018 }));
+    expect(out.values.map((v) => v.value).filter((v) => v !== "2024")).toEqual(old.values.map((v) => v.value).filter((v) => v !== "2018"));
+    const head = runHeaderDesign(headerDesignInputSchema.parse({ ...HEADER, nds: at2024 }));
+    for (const o of [out, head]) {
+      const cited = [...o.values, ...o.steps, ...o.issues].flatMap((x) => x.cite).filter((c) => c.code === "NDS");
+      expect(cited.length).toBeGreaterThan(5);
+      expect([...new Set(cited.map((c) => c.edition))]).toEqual(["2024"]);
+    }
   });
 
   it("refuses an edition outside the catalogue, and names the ones it has", () => {

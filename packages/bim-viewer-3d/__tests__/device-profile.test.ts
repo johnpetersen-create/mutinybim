@@ -1,4 +1,5 @@
 import {
+  budgetsForDevice,
   budgetsForTier,
   classifyDeviceTier,
   setDeviceTierOverrideForTests,
@@ -28,6 +29,19 @@ describe("device-profile hardware-adaptive tiers", () => {
     expect(budgets.viewBackgroundWarmMax).toBe(0);
     expect(budgets.idle3dSuspendMs).toBe(15_000);
     expect(budgets.viewer3dShadowMapSize).toBe(1024);
+  });
+
+  it("draws a walk with real materials on a laptop whose browser gives a tab little memory, and not without the graphics for it", () => {
+    const laptop = {
+      jsHeapSizeLimitBytes: 1.1 * GIB, deviceMemoryGb: 8, hardwareConcurrency: 12,
+      gpuRenderer: "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics)", isSoftwareGpu: false, maxTextureSize: 16384,
+    };
+    expect(budgetsForDevice(laptop)).toEqual({ ...budgetsForTier("constrained"), realPictures: true });
+    for (const less of [{ isSoftwareGpu: true }, { maxTextureSize: 4096 }, { deviceMemoryGb: 4 }]) {
+      expect(budgetsForDevice({ ...laptop, ...less }).realPictures).toBe(false);
+    }
+    // A browser that doesn't say how much memory there is.
+    expect(budgetsForDevice({ ...laptop, jsHeapSizeLimitBytes: null, deviceMemoryGb: null }).realPictures).toBe(true);
   });
 
   it("classifies software WebGL renderers as constrained even on big-RAM hosts", () => {

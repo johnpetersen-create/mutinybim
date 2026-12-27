@@ -1,7 +1,7 @@
 import { openingFillOffsetMm, hostLineOf, openingCutOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
 import { storefrontOf } from "./curtain-wall";
-import { MIN_PANE_MM, STILE_MM } from "./glazing-dividers";
-import { FRAME_DEPTH_KEY, GLAZED_LEAF_KEY, DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { leafSizes, MIN_PANE_MM } from "./glazing-dividers";
+import { BOTTOM_RAIL_KEY, FRAME_DEPTH_KEY, GLAZED_LEAF_KEY, DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, STILE_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
 import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM, sectionalBackroomMm, SECTIONAL_TRACK_WIDTH_MM } from "./opening-dimensions";
 import { valueOf } from "./values";
 
@@ -158,17 +158,17 @@ function mark(f: OpeningFrame, _elements: Elements, _elementId: string, out: Pla
   out.push({ form: "tag_place", at: add(f.centre, mul(f.n, -(f.face + clearance))), rotationDeg: 0, text: f.mark, anchor: "middle" });
 }
 
-/** One swinging 45 mm door leaf hinged at `hinge`, closing toward `toward` (along the wall), swinging into `normal`, `w` wide. */
-function leafIn(hinge: Vec2, toward: Vec2, normal: Vec2, w: number, out: PlanGraphic[], glazed: boolean): void {
+/** One swinging 45 mm door leaf hinged at `hinge`, closing toward `toward` (along the wall), swinging into `normal`, `w` wide. With a `stile` it is glazed between stiles that wide. */
+function leafIn(hinge: Vec2, toward: Vec2, normal: Vec2, w: number, out: PlanGraphic[], stile: number | null): void {
   // Thickness extends from the hinge inward toward `toward` so the outer edge sits flush on the jamb face.
   const t = Math.min(DOOR_LEAF_THICK_MM, w * 0.25);
   const bar = (n0: number, n1: number) => out.push({ form: "polyline", points: boxPoly(hinge, toward, normal, 0, t, n0, n1), closed: true, pen: "medium", fill: "#ffffff" });
-  if (glazed && w > 2 * STILE_MM + MIN_PANE_MM) {
+  if (stile !== null && w > 2 * stile + MIN_PANE_MM) {
     // Cut above its bottom rail: a stile at each edge and the pane between them.
     const half = Math.min(GLAZING_HALF_MM, t * 0.25);
-    out.push({ form: "polyline", points: boxPoly(hinge, toward, normal, t / 2 - half, t / 2 + half, STILE_MM, w - STILE_MM), closed: true, pen: "thin", fill: "#ffffff" });
-    bar(0, STILE_MM);
-    bar(w - STILE_MM, w);
+    out.push({ form: "polyline", points: boxPoly(hinge, toward, normal, t / 2 - half, t / 2 + half, stile, w - stile), closed: true, pen: "thin", fill: "#ffffff" });
+    bar(0, stile);
+    bar(w - stile, w);
   } else bar(0, w);
   const start = deg(toward);
   const sweep = toward.x * normal.y - toward.y * normal.x > 0 ? 90 : -90;
@@ -405,7 +405,10 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       // Every swinging operation: the leaves come from the same function the door clearance check reads.
       // A storefront's door shows its stiles and pane beside the storefront's glass. A glazed door elsewhere keeps the usual symbol.
       const glazed = ctx.detail !== "coarse" && storefrontOf(el, ctx.elements) !== null && hasGlazedLeaf(el, ctx.elements);
-      for (const l of swingLeavesOf(f, op)) leafIn(l.hinge, l.toward, l.out, l.r, out, glazed);
+      const read = (key: string) => valueOf(el, ctx.elements, key);
+      const stile = glazed && el.kind === "opening"
+        ? leafSizes({ stileMm: read(STILE_KEY), bottomRailMm: read(BOTTOM_RAIL_KEY) }, { widthMm: el.width, heightMm: el.height, operation: op }).stileMm : null;
+      for (const l of swingLeavesOf(f, op)) leafIn(l.hinge, l.toward, l.out, l.r, out, stile);
       const panelT = Math.min(DOOR_LEAF_THICK_MM, 36);
       // Swing + fixed: the fixed, closed sidelite or panel (40%) beside the active leaf.
       if (op === "SWING_FIXED_LEFT") out.push({ form: "polyline", points: boxPoly(innerA, f.u, f.n, clearW * 0.6, clearW, -panelT / 2, panelT / 2), closed: true, pen: "medium", fill: "#e6e4df" });

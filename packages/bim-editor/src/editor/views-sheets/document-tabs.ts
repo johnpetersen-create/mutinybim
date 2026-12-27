@@ -59,7 +59,10 @@ export function retainOpenTabs(tabs: readonly OpenItem[], index: Parameters<type
 }
 
 export function sameTabList(a: readonly OpenItem[], b: readonly OpenItem[]): boolean {
-  return a.length === b.length && a.every((item, i) => sameOpen(item, b[i]!))
+  return a.length === b.length && a.every((item, i) => {
+    const other = b[i]
+    return other !== undefined && sameOpen(item, other)
+  })
 }
 
 const PLAN_TAB: OpenItem = { kind: 'model', mode: 'plan' }
@@ -79,11 +82,12 @@ export function restoredTabSession(
     const tabs = savedTabs.some((item) => sameOpen(item, PLAN_TAB)) ? savedTabs : [...savedTabs, PLAN_TAB]
     return { tabs, active: PLAN_TAB }
   }
-  if (savedTabs.length === 0) {
+  const last = savedTabs.at(-1)
+  if (last === undefined) {
     if (lastOpen === null) return null
     return { tabs: [lastOpen], active: lastOpen }
   }
-  const active = lastOpen !== null && savedTabs.some((item) => sameOpen(item, lastOpen)) ? lastOpen : savedTabs[savedTabs.length - 1]!
+  const active = lastOpen !== null && savedTabs.some((item) => sameOpen(item, lastOpen)) ? lastOpen : last
   return { tabs: savedTabs, active }
 }
 

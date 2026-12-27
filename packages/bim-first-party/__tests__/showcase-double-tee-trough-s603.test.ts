@@ -17,7 +17,7 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { BLOCKOUTS_KEY } from "@permitzip/bim-pack-structural";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { DOUBLE_TEE_JOINT_COLUMN, DOUBLE_TEE_TROUGH_CLASHES, DOUBLE_TEE_TROUGH_IDS, DOUBLE_TEE_TROUGH_SHEET } from "../src/seed/showcase-double-tee-trough";
 
 const model = createShowcaseDemoModel("showcase-s603");
@@ -80,5 +80,10 @@ describe("Showcase S-603: jet fans in double tee troughs", () => {
     expect(svg).toContain("ENLARGED PLAN 3");
     const proof = sheetProof(model, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" });
     expect(proof.counts).toMatchObject({ unit_leak: 0 });
+    const metric = showcaseInUnits(model, "metric");
+    const page = sceneToSvg(buildSheetSceneFor(metric, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(page).toContain("508 mm x 254 mm");
+    expect(page).toContain("12DT34");
+    expect(sheetProof(metric, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, note_overhang: 0 });
   });
 });

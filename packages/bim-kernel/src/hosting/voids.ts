@@ -5,6 +5,7 @@ import { joinPlanPieces } from "../placement/join-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
 import { wallBaseAtMm, wallBodyProfile } from "../placement/wall-span";
+import { geometryAt } from "../math/geometry-index";
 import { hostedIds } from "../qto/hosted";
 import type { Tilt } from "../geometry";
 import type { BimElement, Opening, Vec2, Wall, WallBodyPoint } from "../types";
@@ -200,7 +201,7 @@ function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: n
 export function netWallFaceM2(wall: Wall, voids: readonly HostVoid[], grossM2: number): number {
   if (!voids.length) return grossM2;
   const profile = wallBodyProfile(wall);
-  const length = profile && wall.bodyProfile === profile ? profile[profile.length - 1]!.atMm : Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+  const length = profile && wall.bodyProfile === profile ? geometryAt(profile, profile.length - 1).atMm : Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
   // A single contained void on a flat wall needs no decomposition.
   const [only] = voids;
   if (!profile && voids.length === 1 && only && only.profile.every((p) => p.x >= 0 && p.x <= length && p.y >= 0 && p.y <= wall.height)) {
@@ -294,7 +295,7 @@ export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: 
   if (!j) return null;
   const voids = hostVoidsOf(elements, host.id, standing);
   if ((profile && profile.length >= 2) || voids.some(v => v.profile.length !== 4 || v.profile.some((p, i) => {
-    const q = v.profile[(i+1) % v.profile.length]!;
+    const q = geometryAt(v.profile, (i + 1) % v.profile.length);
     return p.x !== q.x && p.y !== q.y;
   }))) return polygonBlocks(j, host, voids, heightMm, profile);
   if (voids.length === 0 && joinsChangeNothing(j)) return null;
@@ -422,8 +423,8 @@ export function voidAboveWallTop(wall: Wall, hole: HostVoid): boolean {
   for (const st of stretchesOf(profile)) {
     if (st.b <= span.a || st.a >= span.b) continue;
     for (let i = 0; i < hole.profile.length; i++) {
-      const p = hole.profile[i]!;
-      const q = hole.profile[(i + 1) % hole.profile.length]!;
+      const p = geometryAt(hole.profile, i);
+      const q = geometryAt(hole.profile, (i + 1) % hole.profile.length);
       // The two adjoining edges already test the ends of a vertical edge.
       if (p.x === q.x) continue;
       const left = Math.max(st.a, Math.min(p.x, q.x));
@@ -505,7 +506,7 @@ export function planGapsOf(elements: Elements, hostId: string, cutMm: number = P
       const hits: number[] = [];
       const gaps: { a: number; b: number }[] = [];
       v.profile.forEach((p, i) => {
-        const q = v.profile[(i + 1) % v.profile.length]!;
+        const q = geometryAt(v.profile, (i + 1) % v.profile.length);
         if (p.y === q.y) return;
         // Include the top edge at an exact head cut, matching rectangular openings.
         const cross = y === span.hi ? (p.y < y) !== (q.y < y) : (p.y <= y) !== (q.y <= y);
@@ -513,7 +514,7 @@ export function planGapsOf(elements: Elements, hostId: string, cutMm: number = P
       });
       hits.sort((a, b) => a - b);
       for (let i = 1; i < hits.length; i += 2) {
-        const a = hits[i-1]!, b = hits[i]!;
+        const a = geometryAt(hits, i - 1), b = geometryAt(hits, i);
         if (b > a) gaps.push({ a, b });
       }
       return gaps;

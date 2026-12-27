@@ -16,6 +16,7 @@ import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
+import { gridArcOf, gridCurveMiddle } from "../datums/grid-curve";
 import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
 import { DEFAULT_UNIT_SYSTEM, elevationText, paperLengthText, quantityText, roundedMark, unitSystemOf, type UnitSystem } from "../display-units";
 import { isPlaced } from "../placement/types";
@@ -302,7 +303,7 @@ function levelZ(model: Pick<ModelState, "elements">, levelId: string): number {
   return level?.kind === "level" ? level.elevationMm : 0;
 }
 
-/** An element's straight centreline (3D), when it has one. */
+/** An element's centreline (3D) by its two ends, when it has one. An arc grid line's run off it: `modelAnchor` puts its middle on the arc. */
 function lineOf(model: Pick<ModelState, "elements">, el: BimElement): [Point3, Point3] | null {
   switch (el.kind) {
     case "run_segment": {
@@ -553,7 +554,8 @@ export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef)
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;
-    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
+    const arc = el.kind === "grid" ? gridArcOf(el) : null;
+    const mid = arc ? { ...gridCurveMiddle(arc), z: 0 } : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
     switch (ref.anchor) {
       case "start":
         return a;

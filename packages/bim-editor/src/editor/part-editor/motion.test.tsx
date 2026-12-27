@@ -99,3 +99,18 @@ test('group, preview, save positions and shorten the travel', () => {
   expect(d.positions?.[2]?.sweep).toMatchObject({ from:0, to:75, param:'angle_1' })
   expect(motionIssue(d)).toBeUndefined()
 })
+
+test('a deleted group is refused in plain words, and the panel moves on to one that still exists', () => {
+  const first = addGroup(panels(), 'Door', ['first_leaf'], 'fixed')
+  const both = addGroup(first.next, 'Flap', ['second_leaf'], 'fixed')
+  expect(() => setJointKind(first.next, both.id, 'fixed')).toThrow('This moving group is no longer in the part.')
+  expect(() => setJointKind(first.next, both.id, 'prismatic')).toThrow('This moving group is no longer in the part.')
+
+  const change = jest.fn()
+  const { rerender } = render(<MotionTools def={both.next} change={change} />)
+  pickOption('Moving group', 'Flap')
+  rerender(<MotionTools def={first.next} change={change} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Slide' }))
+  expect(change).toHaveBeenCalledTimes(1)
+  expect(mechanism(change.mock.calls[0]?.[0])?.joints).toMatchObject([{ child: first.id, kind: 'prismatic' }])
+})

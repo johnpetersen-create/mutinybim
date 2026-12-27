@@ -3,6 +3,7 @@ import { z } from "zod";
 import { passes } from "../aci-concrete";
 import { woodBeam, woodBeamInputSchema, type WoodBeamParsed, type WoodBeamResult } from "../wood-beam";
 import { sizesOf, sourceLine, woodValueSetSchema, type WoodSize, type WoodValueSet } from "./wood-materials";
+import { citedTo, type NdsEdition } from "./nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "./nds-edition";
 
 /**
@@ -124,7 +125,7 @@ export interface HeaderDesignResult {
   readonly skipped: readonly string[];
   readonly sources: readonly string[];
   /** The NDS edition the design ran under, and its Code of Record source. Null when nothing ran. */
-  readonly nds: { readonly edition: string; readonly source: string } | null;
+  readonly nds: { readonly edition: NdsEdition; readonly source: string } | null;
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -206,13 +207,13 @@ export function designHeader(input: unknown): HeaderDesignResult {
     };
   });
   const selected = candidates.find((c) => c.outcome === "passes") ?? null;
-  return {
+  return citedTo(edition.edition, {
     mark: i.mark ?? "Header",
     status: selected ? "selected" : "none_passes",
     selected, candidates, designSpanFt: spanFt, missing: [], skipped,
     sources: i.value_sets.map(sourceLine),
     nds: { edition: edition.edition, source: edition.source },
-  };
+  });
 }
 
 /** The framing's header size label for a selected candidate: "2-2x10" for sawn plies; composite lumber has no framing label yet. */

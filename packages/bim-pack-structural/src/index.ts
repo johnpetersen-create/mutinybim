@@ -134,6 +134,8 @@ export {
 export { STRUCTURAL_READS, LOAD_PATH_READ_ID } from "./reads";
 export { beamSectionUnresolved, BEAM_SECTION_UNRESOLVED_RULE_ID, footingUnsupported, footingUnsupportedAll, COLUMN_ON_BEAM_RULE_ID, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
 export { STRUCTURAL_MATERIAL, STRUCTURAL_MATERIALS } from "./materials";
+export type { StudPack } from "./wood-framing/wall-framing-members";
+export { TRUSS_REACTION_CASES, type TrussReactionCase } from "./wood-truss";
 export { dressedLumber, WOOD_TRUSS_CLASS, WOOD_TRUSS_MAX_PLIES, woodTrussDataSchema, woodTrussSeatMm, woodTrussShape, type WoodTrussBearing, type WoodTrussChord, type WoodTrussData, type WoodTrussMember, type WoodTrussPlate, type WoodTrussResult, type WoodTrussRole, type WoodTrussShape, type WoodTrussWeb } from "./wood-truss";
 export { WOOD_TRUSS_CONFIGURATIONS, woodTrussLayout, type WoodTrussConfiguration, type WoodTrussLayout, type WoodTrussShapeInput } from "./wood-truss-shapes";
 export { planWoodTrussRun, readWoodTruss, WOOD_TRUSS_DATA_PARAM, WOOD_TRUSS_IFC_RELATIONS, woodTrussPartType, type WoodTrussRead, type WoodTrussRunInput, type WoodTrussType } from "./wood-truss-part";
@@ -151,6 +153,8 @@ export { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID } from "./anchorage-lint
 export * from "./wood-framing";
 export * from "./wood-design";
 export * from "./wood-connection";
+export * from "./wood-member";
+export { NDS_EDITIONS, ndsCiter, type NdsEdition } from "./wood-design/nds-cite";
 export * from "./wood-floor";
 export * from "./wood-roof";
 export * from "./gravity-transfer";

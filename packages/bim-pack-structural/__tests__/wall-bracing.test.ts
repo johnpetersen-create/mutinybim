@@ -171,12 +171,12 @@ describe("a house's braced wall lines", () => {
     expect(errors(await restate({ south: both(12) }, jog))).toEqual([]);
   });
   it("refuses what R602.10 doesn't cover, by name", async () => {
-    for (const [basis, code] of [[{ wind: { mph: 140, exposure: "B", source } }, "wind-scope"], [{ seismic: { sdc: "E", source } }, "sdc-scope"], [{ veneer: { kind: "above", source } }, "veneer-scope"]] as [Partial<WallBracingBasis>, string][]) {
+    for (const [basis, code] of [[{ wind: { mph: 140, exposure: "B", source } }, "wind-scope"], [{ seismic: { sdc: "E", source } }, "sdc-scope"], [{ veneer: { kind: "above", source }, dwelling: { kind: "townhouse", source }, seismic: { sdc: "D1", source } }, "veneer-scope"]] as [Partial<WallBracingBasis>, string][]) {
       const m = await restate({ basis });
       expect(errors(m)).toContain(code);
       expect(read(m).lines.every((l) => l.requiredFt === null)).toBe(true);
     }
-    expect(read(await restate({ south: { walls: [{ wall: id.south!, method: "PFH" }] } })).findings.find((f) => f.code === "method")?.message).toMatch(/PFH turns on hold-downs/);
+    expect(read(await restate({ south: { walls: [{ wall: id.south!, method: "XYZ" }] } })).findings.find((f) => f.code === "method")?.message).toMatch(/XYZ is not a bracing method/);
     expect(errors(await restate({ drop: "N" }))).toEqual(["one-line"]);
   });
   it("runs only under a confirmed IRC 2021", async () => {

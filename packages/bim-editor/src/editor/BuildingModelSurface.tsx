@@ -1282,11 +1282,24 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [viewer])
 
   // Live 3D visual style: open view's style (if any), or the user's quick-toggle on the free 3D model tab.
-  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic'>('shaded_edges')
-  const liveStyle = openView && !showDrawing ? openView.props?.visualStyle ?? 'shaded_edges' : freeVisualStyle
+  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic' | null>(null)
+  const chosenStyle = openView && !showDrawing ? openView.props?.visualStyle : freeVisualStyle
+  const liveStyle = chosenStyle ?? 'shaded_edges'
   useEffect(() => {
     viewer?.setVisualStyle(liveStyle)
   }, [viewer, liveStyle])
+  // A walk looks real unless somebody chose this view's style.
+  useEffect(() => {
+    viewer?.setWalkVisualStyle(chosenStyle ? null : 'realistic')
+  }, [viewer, chosenStyle])
+  const drawnRealistic = (gameWalking ? viewer?.getVisualStyle() : liveStyle) === 'realistic'
+  const toggleRealistic = () => {
+    const next = drawnRealistic ? 'shaded_edges' : 'realistic'
+    if (!openView || showDrawing) setFreeVisualStyle(next)
+    else if (canEdit) submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
+    // Now, and not only when the page's own style changes: a walk may be drawn in one the page never set.
+    viewer?.setVisualStyle(next)
+  }
 
   // Nothing the editor had half done stays over a walk.
   useEffect(() => {
@@ -1525,6 +1538,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     view: live3dOpen && openView?.viewType === 'three_d' ? openView : null,
     views: index?.views,
     ready: live3dOpen && model !== null,
+    whenPlaced: useCallback((enter: () => void) => cameraPlacing.current.whenPlaced(enter), []),
     showModel: useCallback(() => openItem({ kind: 'model', mode: '3d' }), [openItem]),
     session: live?.walks ?? null,
     asker: live,
@@ -5853,19 +5867,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 viewer={viewer}
                 lightingPreset={viewLight.value.preset}
                 onLightingPresetChange={viewLight.setPreset}
-                realistic={liveStyle === 'realistic'}
-                onToggleRealistic={() => {
-                  const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
-                  if (openView && !showDrawing) {
-                    if (canEdit) {
-                      submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
-                    } else {
-                      viewer?.setVisualStyle(next)
-                    }
-                  } else {
-                    setFreeVisualStyle(next)
-                  }
-                }}
+                realistic={drawnRealistic}
+                onToggleRealistic={toggleRealistic}
                 is3d={!showDrawing && !planOpen}
                 hide3dRenderControls={!showDrawing && !planOpen}
                 userId={userId}
@@ -5896,19 +5899,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     site={site}
                     align="end"
                     className="bg-background/95 shadow-xs"
-                    realistic={liveStyle === 'realistic'}
-                    onToggleRealistic={() => {
-                      const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
-                      if (openView && !showDrawing) {
-                        if (canEdit) {
-                          submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
-                        } else {
-                          viewer?.setVisualStyle(next)
-                        }
-                      } else {
-                        setFreeVisualStyle(next)
-                      }
-                    }}
+                    realistic={drawnRealistic}
+                    onToggleRealistic={toggleRealistic}
                     renderQuality={renderQuality}
                     onRenderQualityChange={handleRenderQualityChange}
                     onExportGlb={viewer?.exportGlb ? handleExportGlb : undefined}

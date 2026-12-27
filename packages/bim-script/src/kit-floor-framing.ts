@@ -19,7 +19,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * posts, header and trimmer plies, blocking rows, and overrides. Joists, rims, bands, headers,
  * trimmers, tail joists, girders and posts are worked out from the floor on every read, and the
  * floor's holes are its openings. Nothing is sized here. designFloorMember checks one member with
- * struct.wood_floor_member under the project's NDS Code of Record (2018 only), from loads and design
+ * struct.wood_floor_member under the project's NDS Code of Record (2018 or 2024), from loads and design
  * values the engineer states.
  */
 
@@ -278,7 +278,7 @@ export const floorFraming = {
    * member is designed whole from any of its plies, so its loads are the whole member's. Where the framing gives an end no
    * bearing length (hung in a hanger, or a girder on a wall or beam), state bearing_length_in: the shorter of it and the
    * framing's own seat governs. A member with an end on nothing is refused. The NDS edition is the project's confirmed
-   * Code of Record (2018 only). Changes nothing in the model.
+   * Code of Record (2018 or 2024). Changes nothing in the model.
    */
   designFloorMember(ctx: ScriptContext, spec: FloorMemberDesignSpec): FloorMemberDesignInfo {
     const call = "structural.designFloorMember";

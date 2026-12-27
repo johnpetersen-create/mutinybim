@@ -159,6 +159,12 @@ describe("flythrough video timeline", () => {
     expect(tour.sample(7.5).shotIndex).toBe(2);
   });
 
+  test("a storyboard with no shots says so when a frame is asked for", () => {
+    const sampler = createFlythroughSampler({ shots: [] });
+    expect(sampler.durationSec).toBe(0);
+    expect(() => sampler.sample(0)).toThrow("This flythrough has no shot to show. Add a shot first.");
+  });
+
   test("the plain camera path leaves out holds, captions and cards", () => {
     const path = flythroughCameraPath(STORYBOARD, { id: "v", name: "Tour" });
     expect(path.keyframes).toHaveLength(3);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ClearanceZone, Command, PartTypeDefinition } from "@permitzip/bim-kernel";
+import { measuredRuns, type ClearanceZone, type Command, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 /**
  * M-321: room to service equipment above a ceiling. Four bays of flat trusses
@@ -138,13 +138,13 @@ export function showcaseServiceSpace(): readonly Command[] {
       type: "create_text_note", itemId: "note-m321-service", ownerId: sheetId, at: { x: 590, y: 215 }, width: 195, textSize: 3,
       paragraphs: [
         { runs: [{ text: "ROOM TO SERVICE EQUIPMENT", bold: true, size: 4.5 }] },
-        line("Read the four bays from left to right in section. The trusses are 24 in. on center and each air handler is 18 in. wide."),
-        line("BAY 1   WARNING   AHU-1 FITS BETWEEN THE TRUSSES, WITH NO 30 x 30 IN. SPACE BESIDE IT OR BELOW IT."),
+        { runs: measuredRuns`Read the four bays from left to right in section. The trusses are ${{ sizeMm: 24 * IN }} on center and each air handler is ${{ sizeMm: 18 * IN }} wide.` },
+        { runs: measuredRuns`BAY 1   WARNING   AHU-1 FITS BETWEEN THE TRUSSES, WITH NO ${{ sizeMm: 30 * IN }} x ${{ sizeMm: 30 * IN }} SPACE BESIDE IT OR BELOW IT.` },
         line("BAY 2   CLEAR   AHU-2, THE SAME UNIT, HANGS UNDER THE TRUSSES."),
         line("BAY 3   WARNING   A GYPSUM CEILING CUTS THROUGH THE FILTER ACCESS AHU-3 STATES BELOW IT."),
         line("BAY 4   CLEAR   THE CEILING UNDER AHU-4 HAS AN ACCESS OPENING."),
         line("COORDINATION CHECK", true),
-        line("equipment-service-space looks for one clear side on equipment that states no service access. The 30 in. depth and width follow IMC 306.1 and can be changed for the project. A lay-in tile ceiling counts as open."),
+        { runs: measuredRuns`equipment-service-space looks for one clear side on equipment that states no service access. The ${{ sizeMm: 30 * IN }} depth and width follow IMC 306.1 and can be changed for the project. A lay-in tile ceiling counts as open.` },
         line("It does not check the way to the equipment or whether it can be taken out. The BIMScript example equipment-service-space finds and fixes both problems."),
       ],
     },

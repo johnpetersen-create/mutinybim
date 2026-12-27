@@ -310,10 +310,11 @@ export function useRenderExportController(
           const elapsedSec = Math.min(sampler.durationSec, (performance.now() - startMs) / 1000)
           const frame = sampler.sample(elapsedSec)
           void viewer.previewCameraPose(frame.pose)
+          const shotLabel = storyboard.shots[frame.shotIndex]?.label
           const next: RenderFlythroughPreviewFrame = frame.titleCard
             ? { title: frame.titleCard.title, ...(frame.titleCard.subtitle ? { subtitle: frame.titleCard.subtitle } : {}) }
             : {
-                ...(storyboard.shots[frame.shotIndex]?.label ? { shotLabel: storyboard.shots[frame.shotIndex]!.label } : {}),
+                ...(shotLabel ? { shotLabel } : {}),
                 ...(frame.caption ? { caption: frame.caption.text } : {}),
               }
           const key = JSON.stringify(next)

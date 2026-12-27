@@ -20,6 +20,8 @@ export interface WalkInput extends Omit<MeetInput, 'walking' | 'goWalk' | 'onCha
   readonly ready: boolean
   /** Show the 3D model, for someone who joins a meeting from a sheet. */
   readonly showModel: () => void
+  /** The editor may still be moving the camera into the view it just opened. */
+  readonly whenPlaced?: (enter: () => void) => () => void
 }
 
 export interface Walk {
@@ -52,7 +54,7 @@ export function useWalking(viewer: ModelViewer3D | null): boolean {
  * `WalkShell` draws the rest. The editor and the guest page both use these two, so what is added to walks
  * here reaches guests too.
  */
-export function useWalk({ viewer, me, view: open, views = NO_VIEWS, ready, showModel, ...meeting }: WalkInput): Walk {
+export function useWalk({ viewer, me, view: open, views = NO_VIEWS, ready, showModel, whenPlaced, ...meeting }: WalkInput): Walk {
   const { session, online } = meeting
   const walking = useWalking(viewer)
   const profile = open?.props?.walkProfile
@@ -100,9 +102,13 @@ export function useWalk({ viewer, me, view: open, views = NO_VIEWS, ready, showM
   useEffect(() => {
     if (wanted === null || !viewer) return
     if (!ready) return showModel()
-    setWanted(null)
-    viewer.enterWalk(wanted)
-  }, [wanted, viewer, ready, showModel])
+    const enter = () => {
+      setWanted(null)
+      viewer.enterWalk(wanted)
+    }
+    if (whenPlaced) return whenPlaced(enter)
+    enter()
+  }, [wanted, viewer, ready, showModel, whenPlaced])
 
   const [panelOpen, setPanelOpen] = useState(true)
   const openPanel = useCallback(() => setPanelOpen(true), [])

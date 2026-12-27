@@ -139,7 +139,10 @@ describe("gravity load transfer from the model", () => {
     const r = readOf(built);
     const conc = r.findings.filter((f) => f.code === "concentrated-on-wall");
     expect(conc).toHaveLength(2);
-    expect(r.result.proposals.filter((p) => p.kind === "post")).toHaveLength(2);
+    // Two under the ridge posts, and two under the upper window's jambs, whose loads the wall above brings down at a point.
+    const posts = r.result.proposals.filter((p) => p.kind === "post");
+    expect(posts).toHaveLength(4);
+    expect(posts.filter((p) => p.reason.startsWith("a concentrated load carried down from wall"))).toHaveLength(2);
     // Nothing was added to the model for them: the only posts are the framing's own.
     expect(r.result.posts).toHaveLength(6);
   });

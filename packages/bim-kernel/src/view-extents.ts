@@ -1,3 +1,4 @@
+import { gridCurveExtremes, gridCurveOf } from "./datums/grid-curve";
 import { roundVec } from "./geometry";
 import { viewLevelNames } from "./levels";
 import { elementValues } from "./store";
@@ -44,7 +45,8 @@ export function levelContentExtent(model: Pick<ModelState, "elements"> & Partial
   for (const el of elementValues(model.elements)) {
     if (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "viewport" || el.kind === "drawing_item" || el.kind === "level") continue;
     if (names && !names.has(el.partition?.level ?? DEFAULT_PARTITION.level)) continue;
-    if ("start" in el && "end" in el) {
+    if (el.kind === "grid") for (const q of gridCurveExtremes(gridCurveOf(el))) take(q);
+    else if ("start" in el && "end" in el) {
       take(el.start);
       take(el.end);
     } else if ("position" in el && el.kind !== "tag") take(el.position);

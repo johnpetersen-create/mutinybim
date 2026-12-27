@@ -296,11 +296,12 @@ export function Export3dDialog({
       if (scopeChoice === 'selected') {
         scope = { kind: 'elements', ids: selectedIds.map((id) => asElementId(id)) }
         scopeName = `Selected elements (${scope.ids.length.toLocaleString()})`
-        if (selectedIds.length === 1) {
-          const el = model.elements[selectedIds[0]!]
+        const [onlyId] = selectedIds
+        if (selectedIds.length === 1 && onlyId !== undefined) {
+          const el = model.elements[onlyId]
           if (el && el.kind === 'part' && el.mark.trim()) stem = safeStem(el.mark)
           else if (el && el.kind === 'part_type' && el.definition.typeName.trim()) stem = safeStem(el.definition.typeName)
-          else stem = safeStem(selectedIds[0]!)
+          else stem = safeStem(onlyId)
         } else {
           stem = `${stem}-${selectedIds.length}-selected`
         }

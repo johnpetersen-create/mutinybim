@@ -16,6 +16,7 @@ import { layerSetIn, materialLayerSetCatalogue, materialIn } from "../materials/
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { Vec3 } from "../parts";
+import { geometryAt } from "../math/geometry-index";
 import { polygonAreaAndCentroid } from "../placement/geometric-math";
 import { sampleWallProfileMm, wallBodyProfile } from "../placement/surface-bind";
 import { signedArea } from "../propose/perimeter";
@@ -1570,14 +1571,13 @@ function opposingFrame(a: readonly Vec3[], b: readonly Vec3[], toleranceMm: numb
   };
   // Use unrounded vector areas, so a long rotated face stays in its plane.
   const n = unit(sub3(unit(av), unit(bv)));
-  for (const face of [a, b]) {
-    const from = face[0]!;
+  for (const [face, from] of [[a, origin], [b, second]] as const) {
     if (face.some((v) => Math.abs(dot3(sub3(v, from), n)) > toleranceMm)) return null;
   }
   const x = unit(cross3(n, Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
   const y = cross3(n, x);
   const project = (v: Vec3): Vec2 => {
-    const delta = sub3(v, a[0]!);
+    const delta = sub3(v, origin);
     return { x: dot3(delta, x), y: dot3(delta, y) };
   };
   const pa = a.map(project);
@@ -2459,7 +2459,8 @@ function neighbourCuts(
     if (!b || other.id === space.id || b.minX > box.maxX || b.maxX < box.minX || b.minY > box.maxY || b.maxY < box.minY) continue;
     for (const outline of spaceOutlines(elements, other)) {
       for (const [i, p] of outline.entries()) {
-        const q = outline[(i + 1) % outline.length]!;
+        const q = outline[(i + 1) % outline.length];
+        if (q === undefined) throw new Error(`An outline of ${other.id} is missing a corner.`);
         const dp = outward(p);
         const dq = outward(q);
         for (const d of PROBES_MM) {
@@ -2478,9 +2479,12 @@ function subdivideWallRun(
   elements: Elements, space: Space, run: readonly WallFace[], eligible: readonly Wall[], eligibleSet: ReadonlySet<BimElement>,
   bounds: SpaceVerticalBounds, opts?: AnalyticalBoundaryOptions,
 ): readonly AnalyticalSurface[] {
-  const first = run[0]!.edge;
+  const [head] = run;
+  const tail = run.at(-1);
+  if (!head || !tail) throw new Error(`A wall run of ${space.id} has no faces to cut.`);
+  const first = head.edge;
   const a = first.start;
-  const b = run.at(-1)!.edge.end;
+  const b = tail.edge.end;
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   const ux = (b.x - a.x) / length;
   const uy = (b.y - a.y) / length;
@@ -2526,11 +2530,11 @@ function subdivideWallRun(
   const bottom = shell.map(({ x, y, zBot }): Vec3 => [x, y, zBot]);
   const top = shell.map(({ x, y, zTop }): Vec3 => [x, y, zTop]);
   const sample = (chain: readonly Vec3[], s: number): Vec3 => {
-    if (s <= LEN_EPS_MM) return chain[0]!;
-    if (s >= length - LEN_EPS_MM) return chain.at(-1)!;
+    if (s <= LEN_EPS_MM) return geometryAt(chain, 0);
+    if (s >= length - LEN_EPS_MM) return geometryAt(chain, chain.length - 1);
     const i = chain.findIndex((p) => station3(p) >= s);
-    const p = chain[i - 1]!;
-    const q = chain[i]!;
+    const p = geometryAt(chain, i - 1);
+    const q = geometryAt(chain, i);
     const t = (s - station3(p)) / (station3(q) - station3(p));
     return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
   };
@@ -2546,7 +2550,8 @@ function subdivideWallRun(
     ...replacements.filter((w): w is BimElement => w !== undefined && eligibleSet.has(w)),
   ]);
   const openings = [...hosts].flatMap((host) => {
-    const line = hostLineOf(host, elements)!;
+    const line = hostLineOf(host, elements);
+    if (!line) throw new Error(`Openings on ${host.id} can't be placed: it has no line in plan.`);
     const wallLen = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
     const along = (s: number) => station(line.start) + s * (station(line.end) - station(line.start)) / wallLen;
     const profiled = legacyHosts.includes(host) && hasVaryingBodyProfile(host) ? host : undefined;
@@ -2558,7 +2563,7 @@ function subdivideWallRun(
     const checkStations = profiled
       ? profiled.bodyProfile.map((p) => p.atMm)
       : shell.map((pt) => (pt.x - line.start.x) * wux + (pt.y - line.start.y) * wuy);
-    return extractSubSurfacesForWallEdge(elements, host, "", a, b, run[0]!.surface.normal, baseAt, topAt,
+    return extractSubSurfacesForWallEdge(elements, host, "", a, b, head.surface.normal, baseAt, topAt,
       checkStations, opts).map((sub) => ({ host, sub }));
   });
 
@@ -2583,7 +2588,7 @@ function subdivideWallRun(
     lo = hi;
   }
 
-  const pieces: WallPiece[] = [];
+  const cutPieces: WallPiece[] = [];
   const levelId = spaceLevelIdOf(space);
   const sameAdjacency = (p: WallEdgeAdjacency, q: WallEdgeAdjacency): boolean => {
     if (p.kind !== q.kind) return false;
@@ -2608,7 +2613,7 @@ function subdivideWallRun(
       if (to - from <= LEN_EPS_MM) continue;
       const stations = [from, ...breaks.filter((s) => s > from + LEN_EPS_MM && s < to - LEN_EPS_MM), to];
       const classified = stations.slice(1).map((hi, j) => {
-        const lo = stations[j]!;
+        const lo = geometryAt(stations, j);
         const hit = breaks.length ? probeSpaceOtherSide(elements, space, levelId, point(lo), point(hi)) : edge.adjacency;
         const baseAdj: WallEdgeAdjacency = hit.kind === "surface" ? hit : edge.adjacency;
         const resolvedAdj = resolveWallEdgeBoundary(baseAdj, edge.isSeparator, edge.boundaryOverride).adjacency;
@@ -2616,8 +2621,9 @@ function subdivideWallRun(
       }).filter((p) => p.hi - p.lo > LEN_EPS_MM);
       const host = owner.host ?? edge.host;
       const thickness = host?.kind === "wall" ? host.thickness : 0;
-      for (let j = 0; j < classified.length && classified.length > 1; ) {
-        const part = classified[j]!;
+      for (let j = 0; classified.length > 1; ) {
+        const part = classified[j];
+        if (!part) break;
         if (part.hi - part.lo >= thickness) { j++; continue; }
         const next = classified[j + 1];
         const prev = classified[j - 1];
@@ -2626,7 +2632,7 @@ function subdivideWallRun(
         classified.splice(j, 1);
       }
       for (const part of classified) {
-        const last = pieces.at(-1);
+        const last = cutPieces.at(-1);
         if (
           last &&
           last.host === owner.host &&
@@ -2636,7 +2642,7 @@ function subdivideWallRun(
         ) {
           last.hi = part.hi;
         } else {
-          pieces.push({
+          cutPieces.push({
             ...part,
             host: owner.host,
             isSeparator: edge.isSeparator,
@@ -2650,10 +2656,10 @@ function subdivideWallRun(
   }
 
   const counts = new Map<string, number>();
-  const ids = pieces.map((p) => {
+  const pieces = cutPieces.map((p) => {
     const count = counts.get(p.parentId) ?? 0;
     counts.set(p.parentId, count + 1);
-    return count ? `${p.parentId}:${count}` : p.parentId;
+    return { ...p, id: count ? `${p.parentId}:${count}` : p.parentId };
   });
   for (const { host, sub } of openings) {
     const start = sub.alongStartMm;
@@ -2680,11 +2686,11 @@ function subdivideWallRun(
       const lo = clip ? Math.max(start, p.lo) : start;
       const hi = clip ? Math.min(end, p.hi) : end;
       const fraction = clip ? (hi - lo) / coveredLength : 1;
-      const id = ids[pieces.indexOf(p)]!;
+      const { id } = p;
       const { x: x0, y: y0 } = point(lo);
       const { x: x1, y: y1 } = point(hi);
-      const sill = sub.verticesMm[0]![2];
-      const head = sub.verticesMm.at(-1)![2];
+      const sill = geometryAt(sub.verticesMm, 0)[2];
+      const head = geometryAt(sub.verticesMm, sub.verticesMm.length - 1)[2];
       p.openings.push({ ...sub, id: `${id}:sub:${subSurfaceKey(sub)}`, hostSurfaceId: id,
         verticesMm: cleanPoly3([[x0, y0, sill], [x1, y1, sill], [x1, y1, head], [x0, y0, head]]),
         widthMm: sub.widthMm * fraction, grossAreaM2: sub.grossAreaM2 * fraction,
@@ -2694,12 +2700,12 @@ function subdivideWallRun(
       });
     }
   }
-  return pieces.map((p, i) => {
+  return pieces.map((p) => {
     const verticesMm = cleanPoly3([...slice(bottom, p.lo, p.hi), ...slice(top, p.lo, p.hi).reverse()]);
     const metrics = surfaceMetrics(verticesMm);
     const resolved = resolveWallEdgeBoundary(p.adjacency, p.isSeparator, p.boundaryOverride);
     return {
-      id: ids[i]!,
+      id: p.id,
       spaceId: space.id,
       adjacency: resolved.adjacency,
       category: resolved.category,
@@ -2730,12 +2736,16 @@ function subdivideOutlineWalls(
     const ey = q.end.y - q.start.y;
     return p.end === q.start && dx * ex + dy * ey > 0 && Math.abs(dx * ey - dy * ex) <= 1e-9 * Math.hypot(dx, dy) * Math.hypot(ex, ey);
   };
-  const corner = faces.findIndex((f, i) => !straight(faces[(i + faces.length - 1) % faces.length]!, f));
+  const corner = faces.findIndex((f, i) => {
+    const before = faces.at(i - 1);
+    return before !== undefined && !straight(before, f);
+  });
   const ordered = corner > 0 ? [...faces.slice(corner), ...faces.slice(0, corner)] : faces;
   const out: AnalyticalSurface[] = [];
   let lo = 0;
   for (let hi = 1; hi <= ordered.length; hi++) {
-    if (hi < ordered.length && straight(ordered[hi - 1]!, ordered[hi]!)) continue;
+    const before = ordered[hi - 1], face = ordered[hi];
+    if (before && face && straight(before, face)) continue;
     out.push(...subdivideWallRun(elements, space, ordered.slice(lo, hi), eligible, eligibleSet, bounds, opts));
     lo = hi;
   }
@@ -2785,8 +2795,7 @@ function extractSpaceBoundariesInternal(
     refPoint = res.topRefPoint;
   } else {
     const wallsOnLvl = roomWallsOnLevel(elements, levelId, level?.name, opts);
-    for (let oIdx = 0; oIdx < normalizedOutlines.length; oIdx++) {
-      const { ccw, reversed } = normalizedOutlines[oIdx]!;
+    for (const [oIdx, { ccw, reversed }] of normalizedOutlines.entries()) {
       const edges = buildEdgesForOutline(elements, space, ccw, reversed, wallsOnLvl);
       if (edges.length < 3) continue;
       const prefix = normalizedOutlines.length === 1 ? space.id : `${space.id}:outline:${oIdx}`;

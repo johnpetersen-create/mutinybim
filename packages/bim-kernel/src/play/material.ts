@@ -18,7 +18,7 @@ const PICTURES = ["albedo", "normal", "roughness", "ao", "metalness", "emissive"
 /** A painting goes as it is drawn, with its words, which people see on the wall. Its picture files are the project's, so they stay behind. */
 const TEXTURES: Decided<MaterialTextureMaps> = {
   albedo: false, normal: false, roughness: false, ao: false, metalness: false, emissive: false, bump: false, tileWidthMm: true, tileHeightMm: true, rotationDeg: true, normalScale: true,
-  paint: true, fit: true, faces: true,
+  scan: true, paint: true, fit: true, faces: true,
 };
 
 function playTextures(from: MaterialTextureMaps): MaterialTextureMaps {

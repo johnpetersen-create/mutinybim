@@ -36,6 +36,9 @@ const LOADING_WORDS = { uniform: "uniform load over one unbraced span", center_p
 /** What the limits and design values rest on when the engineer states them. */
 const stated = (code: string, clause: string, detail: string): Citation => ({ source: "design_criteria", code, edition: null, clause, detail, text: `${code}: ${detail}` });
 
+/** This calc takes no edition; the framed member designs that run it under a recorded one leave this line out. */
+export const WOOD_BEAM_EDITION_NOTE = "Written to the 2018 NDS. Check it against the edition the project's building code adopts.";
+
 export function runWoodBeam(i: WoodBeamParsed): CalcOutput<WoodBeamResult> {
   const r = woodBeam(i);
   const f = r.factors;
@@ -102,7 +105,7 @@ export function runWoodBeam(i: WoodBeamParsed): CalcOutput<WoodBeamResult> {
   const issues: CalcIssue[] = [
     info(WOOD_BEAM_NOTICE),
     info(WOOD_BEAM_NOT_CHECKED),
-    info("Written to the 2018 NDS. Check it against the edition the project's building code adopts."),
+    info(WOOD_BEAM_EDITION_NOTE),
     info("Shear is taken at the support, with no reduction for load within one depth of it. The dead load must already include the member's own weight, and any sustained part of the live load.", [nds("3.4.3.1", "uniform load near the support may be left out of the shear")]),
     ...failed.map((c): CalcIssue => ({ severity: "error", message: `${r.mark}: ${c.label} is over its limit, ${c.words} (${fmt(c.utilisation * 100, 1)}%)`, cite: c.cite })),
   ];

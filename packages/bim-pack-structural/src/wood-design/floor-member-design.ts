@@ -3,8 +3,9 @@ import { z } from "zod";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import type { CalcIssue, CalcValue } from "../aci-concrete";
 import { woodBeamInputSchema, type WoodBeamParsed, type WoodBeamResult } from "../wood-beam";
-import { runWoodBeam, WOOD_BEAM_NOT_CHECKED } from "../wood-beam-calc";
+import { runWoodBeam, WOOD_BEAM_EDITION_NOTE, WOOD_BEAM_NOT_CHECKED } from "../wood-beam-calc";
 import { iJoistInputSchema, runIJoist, type IJoistResult } from "./i-joist";
+import { citedTo } from "./nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "./nds-edition";
 
 /**
@@ -104,7 +105,7 @@ export function designFloorMember(raw: unknown): FloorMemberDesign {
   if (!a.success || !b.ok) return { ok: false, missing };
   const rule = ndsRuleFor(a.data.nds, WOOD_FLOOR_MEMBER_CALC_ID);
   if (!rule.ok) return { ok: false, missing: [`nds: ${rule.reason}`] };
-  return { ok: true, role: a.data.role, memberKey: a.data.member_key, loadSource: a.data.load_source, statedBearingAt: a.data.stated_bearing_at ?? null, product: a.data.product ?? null, nds: { edition: rule.edition, source: rule.source }, beam: b.size, output: b.run() };
+  return { ok: true, role: a.data.role, memberKey: a.data.member_key, loadSource: a.data.load_source, statedBearingAt: a.data.stated_bearing_at ?? null, product: a.data.product ?? null, nds: { edition: rule.edition, source: rule.source }, beam: b.size, output: citedTo(rule.edition, b.run()) };
 }
 
 /** Whether every check the design lists is within its limit. */
@@ -118,7 +119,7 @@ const ndsCite = (n: { readonly edition: string; readonly source: string }): Cita
 const stated = (code: string, detail: string): Citation => ({ source: "design_criteria", code, edition: null, clause: "stated", detail, text: `${code}: ${detail}` });
 
 export const WOOD_FLOOR_MEMBER_REVIEW =
-  "A design aid, not a finding of NDS compliance. It checks one floor member as a simply supported beam to the 2018 NDS, and only what it lists: compare the loads, the design values and every result with the project's own calculations before relying on it. It runs only when the input names NDS 2018 as the project's Code of Record, with its source.";
+  "A design aid, not a finding of NDS compliance. It checks one floor member as a simply supported beam to the NDS edition it names, and only what it lists: compare the loads, the design values and every result with the project's own calculations before relying on it. It runs only when the input names NDS 2018 or 2024 as the project's Code of Record, with its source.";
 
 export function runFloorMember(raw: unknown): CalcOutput<WoodBeamResult | IJoistResult | null> {
   const d = designFloorMember(raw);
@@ -143,7 +144,7 @@ export function runFloorMember(raw: unknown): CalcOutput<WoodBeamResult | IJoist
   return {
     values: [...extra, ...o.values.filter((x) => x.key !== "status")],
     steps: o.steps,
-    issues: [{ severity: "info", message: WOOD_FLOOR_MEMBER_REVIEW, cite: [] }, { severity: "info", message: WOOD_FLOOR_MEMBER_NOT_CHECKED, cite: [] }, ...o.issues.filter((x) => x.message !== WOOD_BEAM_NOT_CHECKED)],
+    issues: [{ severity: "info", message: WOOD_FLOOR_MEMBER_REVIEW, cite: [] }, { severity: "info", message: WOOD_FLOOR_MEMBER_NOT_CHECKED, cite: [] }, ...o.issues.filter((x) => x.message !== WOOD_BEAM_NOT_CHECKED && x.message !== WOOD_BEAM_EDITION_NOTE)],
     detail: o.detail,
   };
 }
@@ -178,7 +179,7 @@ export const WOOD_FLOOR_MEMBER_CALC = defineCalc({
   id: WOOD_FLOOR_MEMBER_CALC_ID,
   version: WOOD_FLOOR_MEMBER_VERSION,
   domain: "struct",
-  title: "Wood floor member (NDS 2018 ASD)",
+  title: "Wood floor member (NDS 2018 or 2024, ASD)",
   summary:
     "One member of a wood floor (joist, tail joist, trimmer, header or girder piece) as a simply supported rectangular beam with struct.wood_beam: bending with beam stability, shear, bearing and deflection. The floor framing gives the geometry; the engineer states the loads and their source, the design values and their source, and the limits. Runs only under a confirmed NDS 2018 Code of Record. I-joists and other proprietary products are not designed here. A design aid, not a finding of NDS compliance.",
   codeFamily: null,

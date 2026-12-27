@@ -8,7 +8,7 @@
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetBaseScene, buildViewScene, commandSchema, evaluateDiagram, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { connectorSetOf, fireBlockingOf, floorFramingOf, framingCutsOf, gravityTransferOf, lateralSheetSpec, lateralSystemOf, roofFramingOf, wallBracingOf, wallFramingOf, woodOrderOf } from "@permitzip/bim-pack-structural";
+import { connectorSetOf, fireBlockingOf, floorFramingOf, framingCutsOf, gravityTransferOf, lateralSheetSpec, lateralSystemOf, roofFramingOf, readWallBracingSettings, wallBracingOf, wallBracingValues, wallFramingOf, woodOrderOf } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { HOUSE_IDS, HOUSE_SHEETS, HOUSE_VIEWS, houseFloorFraming, houseTransfer } from "../src/seed/showcase-residential-house";
 
@@ -45,16 +45,32 @@ describe("Showcase S-615 to S-618: the house", () => {
     expect(floor(model).complete).toBe(true);
     expect(read(model, (e) => roofFramingOf(e, el(model, ids.roofFraming))).complete).toBe(true);
   });
-  it("carries every load to a footing, and says what the gable posts still need under them", () => {
+  it("carries every load to a footing, and says what the gable posts and the upper jambs still need under them", () => {
     const g = gravity(model);
     expect(g.complete).toBe(true);
-    expect(g.findings.filter((f) => f.severity !== "info").map((f) => f.message.slice(0, 10))).toEqual(["RB1-post-1", "RB1-post-5"]);
+    expect(g.findings.filter((f) => f.severity !== "info").map((f) => f.message.split(/[ :]/).slice(0, 2).join(" "))).toEqual(["Wall s615-w2-north", "Wall s615-w2-south", "RB1-post-1 puts", "RB1-post-5 puts"]);
   });
   it("checks one perforated wall and one with force transfer; refuses only the deflections SDPWS gives no equation for", () => {
     const r = lateral(model);
     expect(r.segments.flatMap((s) => (s.whole ? [s.whole.method] : [])).sort()).toEqual(["ftao", "perforated"]);
     expect(r.capacity.filter((c) => c.status === "over")).toEqual([]);
     expect([...new Set(r.capacity.filter((c) => c.status === "refused").map((c) => c.what))].sort()).toEqual(["drift", "story_drift"]);
+  });
+  it("counts a wall in one of the two, bracing by rule or a designed shear wall, unless each is said to carry the whole load", () => {
+    const { settings: s } = readWallBracingSettings(el(model, ids.bracing));
+    const { alsoDesigned: _a, ...basis } = s.basis!;
+    const restated = (lines: typeof s.lines) => {
+      const r = wallBracingValues({ basis, stories: s.stories, lines, constructions: s.constructions });
+      if ("refused" in r) throw new Error(r.refused);
+      return bracing(run(house, { type: "set_element_values", elementIds: [ids.bracing], values: r.values } as Command));
+    };
+    const twice = restated(s.lines);
+    expect(twice.lines.every((l) => l.providedFt === 0)).toBe(true);
+    expect(twice.findings.filter((f) => f.code === "engineered-too").length).toBeGreaterThan(7);
+    // Designed instead: the lateral system has the walls, and the drift it can't work out keeps the line open.
+    const designed = restated(s.lines.map((l) => ({ ...l, designed: { lateral: ids.lateral, source: "test" } })));
+    expect(designed.lines.every((l) => l.status === "engineered")).toBe(true);
+    expect([...new Set(designed.findings.filter((f) => f.severity === "error").map((f) => f.code))]).toEqual(["design-open"]);
   });
   it("braces every line by R602.10, places every connector and closes every concealed space", () => {
     expect(bracing(model).lines.map((l) => l.status)).toEqual(Array(8).fill("ok"));

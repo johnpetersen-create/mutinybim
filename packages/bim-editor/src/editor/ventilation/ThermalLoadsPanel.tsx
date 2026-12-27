@@ -120,7 +120,7 @@ export interface ThermalLoadsPanelProps {
 }
 
 /** Starter ASHRAE design-day conditions offered when a site has none configured yet. */
-export const DEFAULT_THERMAL_DESIGN_CONDITIONS: readonly SiteDesignCondition[] = [
+export const DEFAULT_THERMAL_DESIGN_CONDITIONS: readonly [SiteDesignCondition, SiteDesignCondition, SiteDesignCondition] = [
   {
     id: 'summer-0.4-db',
     label: 'Summer 0.4% Cooling (RTU DB)',
@@ -154,8 +154,8 @@ export const DEFAULT_THERMAL_DESIGN_CONDITIONS: readonly SiteDesignCondition[] =
   },
 ]
 
-const FALLBACK_SUMMER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[0]!
-const FALLBACK_WINTER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[2]!
+const FALLBACK_SUMMER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[0]
+const FALLBACK_WINTER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[2]
 
 /** Baseline ASHRAE 90.1 / Fundamentals fallback assumptions for deterministic design-day preview. */
 const DEFAULT_EXTERIOR_WALL_U_SI = 0.45 // W/(m²·K) (~R-13)
@@ -365,57 +365,58 @@ function computeConditionPsychrometrics(
   barometricPressurePa: number,
 ): ThermalConditionPsychrometrics {
   const candidates: Array<() => PsychrometricState> = []
+  const { enthalpyKJPerKg, dewPointC, wetBulbC, relativeHumidity } = condition
 
-  if (condition.basis === 'peak_enthalpy' && condition.enthalpyKJPerKg !== undefined) {
+  if (condition.basis === 'peak_enthalpy' && enthalpyKJPerKg !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        enthalpyKJPerKg: condition.enthalpyKJPerKg!,
+        enthalpyKJPerKg,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.basis === 'peak_dew_point' && condition.dewPointC !== undefined) {
+  if (condition.basis === 'peak_dew_point' && dewPointC !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        dewPointC: condition.dewPointC!,
+        dewPointC,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.wetBulbC !== undefined) {
+  if (wetBulbC !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        wetBulbC: condition.wetBulbC!,
+        wetBulbC,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.enthalpyKJPerKg !== undefined) {
+  if (enthalpyKJPerKg !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        enthalpyKJPerKg: condition.enthalpyKJPerKg!,
+        enthalpyKJPerKg,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.dewPointC !== undefined) {
+  if (dewPointC !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        dewPointC: condition.dewPointC!,
+        dewPointC,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.relativeHumidity !== undefined) {
+  if (relativeHumidity !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        relativeHumidity: Math.max(0.01, Math.min(1, condition.relativeHumidity!)),
+        relativeHumidity: Math.max(0.01, Math.min(1, relativeHumidity)),
         barometricPressurePa,
       }),
     )

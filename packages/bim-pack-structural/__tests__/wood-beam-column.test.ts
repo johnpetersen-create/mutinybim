@@ -1,0 +1,154 @@
+import { chooseStudPack, runWoodBeamColumn, WOOD_BEAM_COLUMN_EXAMPLE } from "../src/wood-member/beam-column-calc";
+import type { WoodBeamColumnInput } from "../src/wood-member/beam-column";
+import { axialWindows, studLoads } from "../src/gravity-transfer/path-members";
+import { NO_FORCE } from "../src/gravity-transfer/transfer-engine";
+import { runWoodStud, WOOD_STUD_EXAMPLE } from "../src/wood-design/wood-design-calc";
+import { woodStudInputSchema } from "../src/wood-design/stud-design";
+
+/**
+ * Hand calculations on sample values, not a real species: 2x6, b 1.5, d 5.5,
+ * A 8.25, S 7.5625; Fb 1000 x CF 1.3, Fc 1300 x CF 1.1, Emin 550 000.
+ */
+const Emin = 550_000;
+const base: WoodBeamColumnInput = {
+  ...WOOD_BEAM_COLUMN_EXAMPLE, mark: "Stud", plies: 1, length_in: 96,
+  axial: [{ case: "D", lb: 600 }, { case: "L", lb: 900 }], side_load: [{ case: "W", plf: 20 }],
+  bears_on: { top: "designed_elsewhere", bottom: "designed_elsewhere" },
+};
+/** Eq. 3.7-1, written out again here. */
+const cpBy = (fcE: number, star: number, c = 0.8) => { const a = fcE / star; return (1 + a) / (2 * c) - Math.sqrt(((1 + a) / (2 * c)) ** 2 - a / c); };
+const fcE1 = (0.822 * Emin) / (96 / 5.5) ** 2;
+const run = (i: WoodBeamColumnInput) => {
+  const o = runWoodBeamColumn(i);
+  const d = o.detail;
+  if (!d) throw new Error(o.issues.map((x) => x.message).join("\n"));
+  return { o, d, of: (name: string) => { const c = d.cases.find((x) => x.name === name); if (!c) throw new Error(`no ${name} in ${d.cases.map((x) => x.name).join("; ")}`); return c; }, check: (key: string) => d.checks.find((c) => c.key === key)?.utilisation ?? Number.NaN };
+};
+const status = (i: WoodBeamColumnInput) => runWoodBeamColumn(i).values.find((v) => v.key === "status")?.value;
+const messages = (i: WoodBeamColumnInput) => runWoodBeamColumn(i).issues.map((x) => x.message).join("\n");
+
+describe("a wall stud under gravity and wind", () => {
+  test("a lighter stud governs uplift independently of the most compressed stud", () => {
+    const lb = 4.4482216152605;
+    const loaded = (uplift: number) => axialWindows(studLoads({ packs: [], pointLoads: [
+      { from: "A", via: "bearing", station: 0, load: { ...NO_FORCE, dead: 200 * lb } },
+      { from: "B", via: "bearing", station: 600, load: { ...NO_FORCE, dead: 100 * lb, wind_up: -uplift * lb } },
+    ] }, 406.4));
+    const design = (uplift: number) => run({ ...base, ...loaded(uplift), method: "ASD", side_load: [], ft_psi: 500 });
+    const first = design(1100), revised = design(1400);
+    expect(loaded(1100).axial).toEqual(loaded(1400).axial);
+    expect(loaded(1100).axial_windows).not.toEqual(loaded(1400).axial_windows);
+    expect(Math.max(...first.d.cases.map((c) => c.axialLb))).toBe(200);
+    expect(Math.min(...first.d.cases.map((c) => c.axialLb))).toBeCloseTo(-600);
+    expect(Math.min(...revised.d.cases.map((c) => c.axialLb))).toBeCloseTo(-780);
+    expect(revised.check("tension")).toBeGreaterThan(first.check("tension"));
+  });
+
+  test("Eq. 3.9-3 for D + 0.75L + 0.45W", () => {
+    const { of } = run(base);
+    const c = of("D + 0.75L + 0.45W");
+    const fc = (600 + 0.75 * 900) / 8.25;
+    const star = 1300 * 1.1 * 1.6;
+    const fcAllow = star * cpBy(fcE1, star);
+    const fb = (((0.45 * 20) / 12) * 96 ** 2) / 8 / 7.5625;
+    const fbAllow = 1000 * 1.3 * 1.6;
+    expect(c.fcAllow).toBeCloseTo(fcAllow, 6);
+    expect(c.fb1).toBeCloseTo(fb, 6);
+    expect(c.interaction).toBeCloseTo((fc / fcAllow) ** 2 + fb / (fbAllow * (1 - fc / fcE1)), 9);
+  });
+
+  test("compression alone agrees with struct.wood_stud", () => {
+    const { of } = run({ ...base, side_load: [], compression_edge: undefined, side_deflection: undefined });
+    const old = runWoodStud(woodStudInputSchema.parse({ ...WOOD_STUD_EXAMPLE, values: base.values, nominal: "2x6", plies: 1, length_in: 96, ke: 1, weak_axis: "braced_by_sheathing", dead_lbf: 600, live_lbf: 900, load_duration_factor: 1 }));
+    const theirs = old.detail?.cases.find((c) => c.name === "D + L");
+    expect(of("D + L").fcAllow).toBeCloseTo(theirs?.fcAllow ?? 0, 6);
+    expect(of("D + L").fc).toBeCloseTo(theirs?.fc ?? 0, 9);
+  });
+
+  test("an eccentric load, Eq. 15.4-1: 6e/d and the 0.234 term", () => {
+    const { of } = run({ ...base, side_load: [], side_deflection: undefined, eccentricity_in: { strong: 1, weak: 0 } });
+    const c = of("D + L");
+    const fc = 1500 / 8.25;
+    const star = 1300 * 1.1;
+    const fcAllow = star * cpBy(fcE1, star);
+    expect(c.interaction).toBeCloseTo((fc / fcAllow) ** 2 + (fc * (6 / 5.5) * (1 + (0.234 * fc) / fcE1)) / (1300 * (1 - fc / fcE1)), 9);
+  });
+
+  test("LRFD: factored loads against KF, φ and λ, with Emin' in the buckling term", () => {
+    const { of } = run({ ...base, method: "LRFD" });
+    const c = of("1.2D + L + W");
+    const e = (0.822 * Emin * 1.76 * 0.85) / (96 / 5.5) ** 2;
+    const star = 1300 * 1.1 * 2.4 * 0.9;
+    const fc = (1.2 * 600 + 900) / 8.25;
+    const fb = ((20 / 12) * 96 ** 2) / 8 / 7.5625;
+    expect(c.interaction).toBeCloseTo((fc / (star * cpBy(e, star))) ** 2 + fb / (1000 * 1.3 * 2.54 * 0.85 * (1 - fc / e)), 9);
+  });
+
+  test("bow under the side load at the stated share of the wind", () => {
+    const { check } = run(base);
+    const I = (1.5 * 5.5 ** 3) / 12;
+    const y = (5 * ((0.42 * 20) / 12) * 96 ** 4) / (384 * 1.5e6 * I);
+    expect(check("side_deflection")).toBeCloseTo(y / (96 / 240), 9);
+  });
+});
+
+describe("uplift", () => {
+  const lifted: WoodBeamColumnInput = { ...base, axial: [{ case: "D", lb: 600 }, { case: "W", lb: -2000 }], side_load: [{ case: "W", plf: 20 }] };
+  test("net tension without Ft leaves the design open; with it, 3.9.1 is checked", () => {
+    expect(status(lifted)).toBe("incomplete");
+    expect(messages(lifted)).toMatch(/840 lb of net tension under 0\.6D \+ 0\.6W/);
+    const { check } = run({ ...lifted, ft_psi: 700 });
+    const fb = (((0.6 * 20) / 12) * 96 ** 2) / 8 / 7.5625;
+    expect(check("tension")).toBeCloseTo(840 / 8.25 / (700 * 1.6) + fb / (1300 * 1.6), 9);
+  });
+});
+
+describe("built-up packs free to buckle on the weak axis", () => {
+  const nailed = { kind: "nailed", nail_diameter_in: 0.148, nail_length_in: 4.5, end_distance_in: 2.5, spacing_in: 8, rows: 2, row_spacing_in: 2.5, edge_distance_in: 1.5, alternate_faces: true } as const;
+  const pack: WoodBeamColumnInput = { ...base, plies: 3, side_load: [], side_deflection: undefined, compression_edge: undefined, weak_axis: { unbraced_length_in: 96, ke: 1 }, fastening: nailed };
+  test("Kf 0.6 on the weak axis when nailed, 0.75 when bolted", () => {
+    const e2 = (0.822 * Emin) / (96 / 4.5) ** 2;
+    const star = 1430;
+    expect(run(pack).of("D + L").fcAllow).toBeCloseTo(star * Math.min(cpBy(fcE1, star), 0.6 * cpBy(e2, star)), 6);
+    const bolted = { kind: "bolted", bolt_diameter_in: 0.5, softwood: true, end_distance_in: 4, spacing_in: 8, rows: 2, row_spacing_in: 2.5, edge_distance_in: 1.5, washers_and_tight: true } as const;
+    expect(run({ ...pack, fastening: bolted }).of("D + L").fcAllow).toBeCloseTo(star * Math.min(cpBy(fcE1, star), 0.75 * cpBy(e2, star)), 6);
+  });
+  test("a pack never counts for less than its plies on their own", () => {
+    // A short pack: the plies alone, le/d = 12/1.5, beat 0.6 of the pack's CP.
+    const short = run({ ...pack, weak_axis: { unbraced_length_in: 12, ke: 1 } }).of("D + L");
+    const alone = Math.min(cpBy(fcE1, 1430), cpBy((0.822 * Emin) / 8 ** 2, 1430));
+    expect(short.fcAllow).toBeCloseTo(1430 * alone, 6);
+  });
+  test.each([
+    [{ ...nailed, nail_length_in: 3.5 }, /three quarters of the last/],
+    [{ ...nailed, spacing_in: 12 }, /Spacing in a row is 12/],
+    [{ ...nailed, rows: 1, row_spacing_in: undefined }, /two or more rows/],
+    [{ ...nailed, alternate_faces: false }, /opposite faces/],
+  ])("detailing outside 15.3.3 is refused", (fastening, message) => {
+    expect(messages({ ...pack, fastening })).toMatch(message);
+    expect(runWoodBeamColumn({ ...pack, fastening }).detail).toBeNull();
+  });
+  test("no fastening stated is refused", () => { expect(messages({ ...pack, fastening: undefined })).toMatch(/state its nailing or bolting/); });
+});
+
+describe("bearing and pack size", () => {
+  const heavy: WoodBeamColumnInput = { ...base, side_load: [], side_deflection: undefined, compression_edge: undefined, axial: [{ case: "D", lb: 3000 }, { case: "L", lb: 6000 }], bears_on: { top: "designed_elsewhere", bottom: { fc_perp_psi: 500, source: "SAMPLE plate", clear_of_end: true } } };
+  test("the plate governs a short pack: the fewest plies that pass is chosen, and every count tried is shown", () => {
+    const { chosen, tried } = chooseStudPack(heavy);
+    // 9000 lb on n plies of 1.5 x 5.5 at 500 psi x Cb: 2 plies carry 9281, 1 carries 5156.
+    expect(chosen?.plies).toBe(2);
+    expect(tried.map((t) => t.status)).toEqual(["fails", "passes", "passes", "passes", "passes"]);
+    expect(run({ ...heavy, plies: 2 }).check("bearing_bottom")).toBeCloseTo(9000 / (500 * (3.375 / 3) * 16.5), 9);
+  });
+  test("nothing is chosen when no count passes", () => {
+    expect(chooseStudPack({ ...heavy, axial: [{ case: "D", lb: 60_000 }] }).chosen).toBeNull();
+  });
+});
+
+test("2024 cites its own clauses, with the same numbers; the worked example runs", () => {
+  const a = run(WOOD_BEAM_COLUMN_EXAMPLE);
+  const b = run({ ...WOOD_BEAM_COLUMN_EXAMPLE, nds: { ...WOOD_BEAM_COLUMN_EXAMPLE.nds, edition: "2024" } });
+  expect(b.d.cases).toEqual(a.d.cases);
+  expect(JSON.stringify(b.o)).not.toMatch(/NDS 2018/);
+  expect(a.o.values.find((v) => v.key === "status")?.value).toBe("passes");
+});

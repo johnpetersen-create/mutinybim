@@ -378,7 +378,8 @@ export function sharePartitionIndex(
     if (!group) return false;
     const ids: string[] = [];
     const pos = group.pos.filter((_, i) => {
-      const id = group.ids[i]!;
+      const id = group.ids[i];
+      if (id === undefined) throw new Error("The partition index has a position with no element id.");
       if (dropped.has(id)) return false;
       ids.push(id);
       return true;

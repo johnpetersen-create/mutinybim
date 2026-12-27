@@ -34,7 +34,8 @@ function prismDepth(profile: readonly { x: number; y: number }[], z0: number, he
   const [x, y, z] = p
   let near = Infinity
   for (const [i, a] of profile.entries()) {
-    const b = profile[(i + 1) % profile.length]!
+    const b = profile[(i + 1) % profile.length]
+    if (!b) continue
     const dx = b.x - a.x, dy = b.y - a.y
     const length2 = dx * dx + dy * dy
     if (!length2) continue
@@ -51,8 +52,8 @@ function attached(geometry: Solid[], index: number, port: ReturnType<typeof reso
   const d = port.direction
   const length = Math.hypot(...d)
   const eps = 0.01 // mm, covers rounding of face picks without jumping a gap
-  const solid = geometry[index]!
-  if (length < 1e-9 || Math.abs(solidDepth(solid, at)) > eps) return false
+  const solid = geometry[index]
+  if (!solid || length < 1e-9 || Math.abs(solidDepth(solid, at)) > eps) return false
   if (geometry.some((g, i) => i !== index && solidDepth(g, at) >= -eps)) return false
   const along = (t: number): Vector => [at[0] + d[0]*t, at[1] + d[1]*t, at[2] + d[2]*t]
   const step = 3 * eps / length
@@ -65,7 +66,11 @@ function movement(def: Definition, index: number, next: Definition['geometry'][n
   if (!def.connectors.length) return { geometry }
   const solids = resolveGeometry(def)
   const ports = resolveConnectors(def)
-  const connectors = def.connectors.map((c, i) => attached(solids, index, ports[i]!) ? change(c) : c)
+  const connectors = def.connectors.map((c, i) => {
+    const port = ports[i]
+    if (!port) throw new Error(`${c.label} has no position in this part.`)
+    return attached(solids, index, port) ? change(c) : c
+  })
   return { geometry, connectors }
 }
 
@@ -103,8 +108,9 @@ export function sumDimensions(terms: [Dim, number][]): Dim {
   }
   const active = [...coefficients].filter(([, k]) => Math.abs(k) > 1e-12)
   if (!expressions.length && !active.length) return offset
-  if (!expressions.length && active.length === 1) {
-    const [param, scale] = active[0]!
+  const [only] = active
+  if (!expressions.length && only && active.length === 1) {
+    const [param, scale] = only
     return { param, ...(scale === 1 ? {} : { scale }), ...(offset ? { add: offset } : {}) }
   }
   for (const [param, scale] of active) expressions.push(param + ' * ' + scale)

@@ -159,8 +159,8 @@ function applyStep(def: ScheduleDefinitionV2, step: ScheduleStep): ScheduleDefin
     }
     case "patch_column_heading": {
       const at = indexOf(columns, step.columnId);
-      if (at < 0) return `There is no column "${step.columnId}" to patch.`;
-      const col = columns[at]!;
+      const col = columns[at];
+      if (!col) return `There is no column "${step.columnId}" to patch.`;
       try {
         const nextHeading = applyTextReplaces(columnLabel(col), step.replace, `schedule column "${step.columnId}"`, [], 60).trim();
         if (nextHeading.length === 0) return `Patching column "${step.columnId}" left an empty heading.`;
@@ -341,18 +341,18 @@ function applyFormStep(form: FormScheduleDefinition, step: ScheduleStep): FormSc
       }
       case "patch_form_header": {
         const idx = tpl.header.fields.findIndex((f) => f.label === step.label);
-        if (idx < 0) return `There is no header field "${step.label}" in form schedule "${tpl.name}".`;
-        const cur = tpl.header.fields[idx]!;
+        const cur = tpl.header.fields[idx];
+        if (!cur) return `There is no header field "${step.label}" in form schedule "${tpl.name}".`;
         const value = applyTextReplaces(cur.value, step.replace, `form schedule "${tpl.name}" header "${step.label}"`, [], 120);
         const fields = tpl.header.fields.map((f, i) => (i === idx ? { ...f, value } : f));
         return { ...form, template: { ...tpl, header: { ...tpl.header, fields } } };
       }
       case "patch_form_column_heading": {
         const cols = tpl.body.columns;
-        if (step.columnIndex < 0 || step.columnIndex >= cols.length) {
+        const cur = cols[step.columnIndex];
+        if (!cur) {
           return `Column index ${step.columnIndex} is out of range for form schedule "${tpl.name}" (0..${Math.max(0, cols.length - 1)}).`;
         }
-        const cur = cols[step.columnIndex]!;
         const heading = applyTextReplaces(cur.heading, step.replace, `form schedule "${tpl.name}" column ${step.columnIndex}`, [], 40).trim();
         if (heading.length === 0) return `Patching column ${step.columnIndex} left an empty heading.`;
         const columns = cols.map((c, i) => (i === step.columnIndex ? { ...c, heading } : c));

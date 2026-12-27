@@ -12,6 +12,7 @@ import { addOnRun, addOnTagCategory } from "./addon-kinds";
 import { MEMBER_TAG_CATEGORIES, memberCategoryOf, type MemberTagCategory } from "./members";
 import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinework } from "./callouts";
 import type { DrawingItem } from "../documents";
+import { gridArcOf, gridCurveSegments } from "../datums/grid-curve";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import type { Primitive } from "../drawing/sheet";
 import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, drawDimension, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTarget, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
@@ -532,7 +533,11 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     const straight = el.kind === "run_segment" || el.kind === "wall" || el.kind === "grid" || (el.kind === "beam" && isPlan) || addOn !== null;
     if (!nearCrop(mid) && !straight) continue;
     let seg: Candidate["seg"] = null;
-    if (straight) {
+    const arc = el.kind === "grid" ? gridArcOf(el) : null;
+    if (arc) {
+      // Along the arc as a plan draws it, never across its chord. A section draws its crossings, not its length.
+      for (const [a, b] of isPlan ? gridCurveSegments(arc, scale / 2) : []) obstacles.addSegment(toPaper(a), toPaper(b), 0.3, el.id, true);
+    } else if (straight) {
       const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });
       const b = anchorInView(model, view, { elementId: el.id, anchor: "end" });
       if (a && b) {
@@ -1254,6 +1259,11 @@ export function tagSituation(model: ModelState, viewId: string, item: DrawingIte
   for (const el of visibleViewLevelElements(model, view)) {
     if (("deleted" in el && el.deleted) || el.id === item.tag.elementId) continue;
     if (el.kind !== "run_segment" && el.kind !== "wall" && el.kind !== "grid" && !(el.kind === "beam" && isPlan) && addOnRun(el) === null) continue;
+    const arc = el.kind === "grid" ? gridArcOf(el) : null;
+    if (arc) {
+      if (isPlan && gridCurveSegments(arc, scale / 2).some(([a, b]) => segmentHitsBox(toPaper(a), toPaper(b), box))) crossesLines += 1;
+      continue;
+    }
     const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });
     const b = anchorInView(model, view, { elementId: el.id, anchor: "end" });
     if (!a || !b) continue;

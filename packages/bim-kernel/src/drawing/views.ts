@@ -62,6 +62,8 @@ import { FaceIndex, isoProjector, planProjector, projectSolid, projectSolidFaces
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
 import { isProjectAssetRecord, resolveElementFaceMaterials, resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
+import { activeClassRegistry } from "../registry";
+import { classSectionGraphicsFace } from "../registry/class-plan-graphics-point";
 import { isKernelElementKind } from "../registry/element-kinds";
 import type { PlanGraphic, PlanGraphicsContext, SectionGraphic, SectionGraphicsContext } from "../registry/kind-row-faces";
 import {
@@ -124,10 +126,12 @@ import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { linkedContextSolids } from "./linked-3d";
 import { drawViewGraphics } from "../layout/view-graphics-point";
 import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
-import { drawCallout, drawElevationMark, drawSectionMark, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewTitleInk } from "../annotation/callouts";
+import { drawCallout, drawElevationMark, drawSectionMark, GRID_BUBBLE_RADIUS_MM, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewTitleInk } from "../annotation/callouts";
 import { clipPolygonToConvex, clipPolygonToPieces, clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { proofViewports, withoutHiddenLines, type ProofViewports, type ProofViewport } from "./proof-viewports";
 import { cutHatchLines, cutRegionsOf, type CutRegion } from "./cut-materials";
+import { GRID_LINE_DASH, gridArcMarks } from "../annotation/grid-arc-marks";
+import { gridArcLineCrossings, gridArcOf } from "../datums/grid-curve";
 import { inkGreyTextOnFills } from "./text-ground";
 import { typicalCopiesOf } from "../organization/typicals";
 import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
@@ -373,6 +377,7 @@ function circleIn(p: Painter, center: Vec2, radius: number, pen: Pen, tone: Tone
 
 /** Use the same clipped bubble geometry for drawing a grid and reserving its labels. */
 function planGridBubbles(view: ViewElement, p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
+  if (gridArcOf(el)) return null;
   if (p.clipPoly && clipSegmentToPolygon(el.start, el.end, p.clipPoly).length === 0) return null;
   return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper, view.props?.gridHeadOffsetsMm?.[el.id]);
 }
@@ -893,12 +898,15 @@ function seedPartLabelObstacles(
     if (!near(el) || leftOutOfDisciplineView(view, el)) continue;
     if (el.kind === "grid") {
       if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
-      const geo = planGridBubbles(view, p, el);
-      if (!geo) continue;
-      const r = geo.radius * frame.scale;
-      const placed = geo.hasBubbleB ? (["a", "b"] as const) : (["a"] as const);
-      for (const end of placed) {
-        const bubble = gridHeads.heads.get(gridHeadKey(el.id, end))?.center ?? (end === "a" ? geo.bubbleA : geo.bubbleB);
+      const arc = gridArcOf(el);
+      const geo = arc ? null : planGridBubbles(view, p, el);
+      const bubbles = arc ? gridArcMarks(arc, p).flatMap((m) => m.bubbles) : [];
+      if (geo) {
+        bubbles.push(gridHeads.heads.get(gridHeadKey(el.id, "a"))?.center ?? geo.bubbleA);
+        if (geo.hasBubbleB) bubbles.push(gridHeads.heads.get(gridHeadKey(el.id, "b"))?.center ?? geo.bubbleB);
+      }
+      const r = (geo?.radius ?? GRID_BUBBLE_RADIUS_MM) * frame.scale;
+      for (const bubble of bubbles) {
         takenPartBoxes.add({ ...around(page.to(paperToModel(frame, bubble)), r, r), words: true });
       }
     } else if (el.kind === "wall") {
@@ -1404,26 +1412,35 @@ function drawPlan(
       }
       case "grid": {
         // Revit/AIA structural grid: chain-dash line extending past the crop box into the annotation margin with circular white-masked grid bubble.
-        const geo = planGridBubbles(view, p, el);
-        if (!geo) break;
         const pushGrid = (prim: Primitive) => {
           p.prims.push(prim);
           p.unclipped?.add(prim);
         };
-        const gridTone = tone === "ink" ? "halftone" : tone;
-        const headA = gridHeads.heads.get(gridHeadKey(el.id, "a"));
-        const headB = gridHeads.heads.get(gridHeadKey(el.id, "b"));
-        pushGrid({ kind: "line", a: headA?.shaft ?? geo.shaft.a, b: headB?.shaft ?? geo.shaft.b, pen: "thin", tone: gridTone, dash: [6, 1.5, 1, 1.5] });
         const drawBubble = (c: Vec2) => {
           const ring: Vec2[] = [];
           for (let i = 0; i < 24; i++) {
             const ang = (i / 24) * Math.PI * 2;
-            ring.push({ x: c.x + geo.radius * Math.cos(ang), y: c.y + geo.radius * Math.sin(ang) });
+            ring.push({ x: c.x + GRID_BUBBLE_RADIUS_MM * Math.cos(ang), y: c.y + GRID_BUBBLE_RADIUS_MM * Math.sin(ang) });
           }
           pushGrid({ kind: "fill", points: ring, grey: 1 });
-          pushGrid({ kind: "circle", at: c, r: geo.radius, pen: "thin", tone });
+          pushGrid({ kind: "circle", at: c, r: GRID_BUBBLE_RADIUS_MM, pen: "thin", tone });
           pushGrid({ kind: "text", at: { x: c.x, y: c.y + 1.05 }, text: el.label, size: 2.8, anchor: "middle", bold: true, tone });
         };
+        const gridTone = tone === "ink" ? "halftone" : tone;
+        const arc = gridArcOf(el);
+        if (arc) {
+          for (const mark of gridArcMarks(arc, p)) {
+            if (mark.circle) pushGrid({ kind: "circle", ...mark.circle, pen: "thin", tone: gridTone, dash: GRID_LINE_DASH });
+            for (const [a, b] of mark.strokes) pushGrid({ kind: "line", a, b, pen: "thin", tone: gridTone });
+            for (const c of mark.bubbles) drawBubble(c);
+          }
+          break;
+        }
+        const geo = planGridBubbles(view, p, el);
+        if (!geo) break;
+        const headA = gridHeads.heads.get(gridHeadKey(el.id, "a"));
+        const headB = gridHeads.heads.get(gridHeadKey(el.id, "b"));
+        pushGrid({ kind: "line", a: headA?.shaft ?? geo.shaft.a, b: headB?.shaft ?? geo.shaft.b, pen: "thin", tone: gridTone, dash: GRID_LINE_DASH });
         // A jogged head leaves the grid line with a slanted leader, then a short straight stub into the bubble.
         const jogLeader = (head: typeof headA) => {
           if (!head || head.lateral === 0) return;
@@ -2608,8 +2625,9 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   });
   const cutLen = length(sub(cut.end, cut.start));
 
+  const shownAs = organizationDisplay(model, view);
   const levelHeads = drawLevelLines(model, view, p, floor);
-  drawSectionGridLines(model, view, p, cut.start, cut.end, cutLen);
+  drawSectionGridLines(model, view, p, cut.start, cut.end, cutLen, shownAs);
   const matchesSectionUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
     !hidden(model, view, u) && underlayMatchesSectionView(model.elements, u, view, cut.start, cut.end, cut.direction, cut.depthMm);
   const sectionPt = (pt: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => {
@@ -2642,7 +2660,6 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     }
     return marked;
   };
-  const shownAs = organizationDisplay(model, view);
   const standing = organizationStanding(model, view);
   const cutMaterials = new Map<string, readonly CutRegion[]>();
   const cutLine = { start: cut.start, axis, from: p.min.x, to: p.max.x };
@@ -2673,6 +2690,14 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
       }
       continue;
     }
+    const secCtx = (): SectionGraphicsContext => ({
+      elements: model.elements, scale: p.scale, detail: display.detail, floorMm: ownFloor(model, el, floor), cutStart: cut.start, axis, look, depthMm: cut.depthMm, unitSystem: unitSystemOf(model),
+    });
+    const added = classSectionGraphicsFace(el, model.elements, activeClassRegistry())?.(el, secCtx());
+    if (added?.length) {
+      customSections.push({ el, items: added, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
+      display.note(el);
+    }
     // Before the reach test: a zone can stand in the strip when its part doesn't.
     if (el.kind === "part" && marksSupportsCached(el.typeId)) {
       for (const zone of partClearances(model, el)) {
@@ -2684,17 +2709,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     // Pack-extensible section/elevation graphics face (`KindRow.sectionGraphics`) — e.g. stepped-flight profiles, custom structural/MEP elevation details.
     const row = kindRowOf(el.kind);
     if (row?.sectionGraphics) {
-      const secCtx: SectionGraphicsContext = {
-        elements: model.elements,
-        scale: p.scale,
-        detail: display.detail,
-        floorMm: ownFloor(model, el, floor),
-        cutStart: cut.start,
-        axis,
-        look,
-        depthMm: cut.depthMm,
-      };
-      const items = row.sectionGraphics(el, secCtx);
+      const items = row.sectionGraphics(el, secCtx());
       if (items !== null) {
         customSections.push({ el, items, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
         display.note(el);
@@ -3186,30 +3201,34 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
 }
 
 /** Structural column grids crossing a building section cut plane, drawn with vertical centerlines & circular Revit bubbles above the roofline. */
-function drawSectionGridLines(model: ModelState, view: ViewElement, p: Painter, cutStart: Vec2, cutEnd: Vec2, cutLen: number): void {
+function drawSectionGridLines(model: ModelState, view: ViewElement, p: Painter, cutStart: Vec2, cutEnd: Vec2, cutLen: number, shownAs: DisplayResolver): void {
   const grids = elementsOfKind(model.elements, "grid");
   if (grids.length === 0) return;
   const r = 3.8;
   const yBot = p.min.y + 1.5 * p.scale;
   const yTop = p.max.y - (r * 2 + 1.2) * p.scale;
   for (const g of grids) {
-    if (hidden(model, view, g)) continue;
-    const t = crossing(cutStart, cutEnd, g.start, g.end);
-    if (t === null) continue;
-    const u = t * cutLen;
-    if (u < p.min.x - 500 || u > p.max.x + 500) continue;
-    const pBot = p.toPaper({ x: u, y: yBot });
-    const pTop = p.toPaper({ x: u, y: yTop });
-    p.prims.push({ kind: "line", a: pBot, b: pTop, pen: "thin", tone: "halftone", dash: [6, 1.5, 1, 1.5] });
-    const c = { x: pTop.x, y: pTop.y - r };
-    const ring: Vec2[] = [];
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
+    if (hidden(model, view, g) || !shownAs(g).visible) continue;
+    const arc = gridArcOf(g);
+    // An arc can meet the cut twice; each crossing has its own line and bubble.
+    const straight = arc ? null : crossing(cutStart, cutEnd, g.start, g.end);
+    const crossings = arc ? gridArcLineCrossings(arc, cutStart, cutEnd).flatMap(({ s }) => (s >= 0 && s <= 1 ? [s] : [])) : straight === null ? [] : [straight];
+    for (const t of crossings) {
+      const u = t * cutLen;
+      if (u < p.min.x - 500 || u > p.max.x + 500) continue;
+      const pBot = p.toPaper({ x: u, y: yBot });
+      const pTop = p.toPaper({ x: u, y: yTop });
+      p.prims.push({ kind: "line", a: pBot, b: pTop, pen: "thin", tone: "halftone", dash: [6, 1.5, 1, 1.5] });
+      const c = { x: pTop.x, y: pTop.y - r };
+      const ring: Vec2[] = [];
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2;
+        ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
+      }
+      p.prims.push({ kind: "fill", points: ring, grey: 1 });
+      for (let i = 0; i < ring.length; i++) p.prims.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
+      p.prims.push({ kind: "text", at: { x: c.x, y: c.y + 1.0 }, text: g.label, size: 2.6, anchor: "middle", bold: true });
     }
-    p.prims.push({ kind: "fill", points: ring, grey: 1 });
-    for (let i = 0; i < ring.length; i++) p.prims.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
-    p.prims.push({ kind: "text", at: { x: c.x, y: c.y + 1.0 }, text: g.label, size: 2.6, anchor: "middle", bold: true });
   }
 }
 

@@ -1145,6 +1145,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const words = (gone: boolean) => about.filter((el) => (working.elements[el.id] === undefined) === gone).map(describedRecordWords);
         ctx.report(`Step ${n} (delete_elements): records about what it deleted`, { deletedToo: words(true), keptWithoutIt: words(false) });
       }
+      // Values the new type doesn't take are gone from the part; name them.
+      if (step.type === "set_part_type" && result.summary && result.summary.length > 1) {
+        ctx.report(`Step ${n} (set_part_type): values left out`, result.summary.join(". "));
+      }
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));

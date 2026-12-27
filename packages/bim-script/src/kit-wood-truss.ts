@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   dressedLumber, planWoodTrussRun, readWoodTruss, WOOD_TRUSS_CONFIGURATIONS, woodTrussLayout, woodTrussPartType, woodTrussSeatMm,
-  type WoodTrussConfiguration, type WoodTrussData, type WoodTrussRole,
+  type TrussReactionCase, type WoodTrussConfiguration, type WoodTrussData, type WoodTrussRole,
 } from "@permitzip/bim-pack-structural";
 import { canonicalJson, elementsOfKind, unitSystemOf, type Command, type ModelState, type PartTypeElement } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
@@ -89,6 +89,11 @@ export interface WoodTrussBearingSpec {
   readonly down?: Measure;
   readonly uplift?: Measure;
   readonly horizontal?: Measure;
+  /**
+   * The supplier's reactions one load case at a time, unfactored: down positive, uplift negative; horizontal positive
+   * along the truss's x. The gravity load path carries these; `down` and `uplift` are the largest of the combinations.
+   */
+  readonly cases?: readonly { readonly case: TrussReactionCase; readonly vertical: Measure; readonly horizontal?: Measure }[];
 }
 
 export interface WoodTrussDesignLoads {
@@ -136,7 +141,7 @@ export interface WoodTrussSpec {
   readonly plates?: readonly WoodTrussPlateSpec[];
   readonly bearings: readonly WoodTrussBearingSpec[];
   readonly designLoads?: WoodTrussDesignLoads;
-  readonly supplier?: { readonly name?: string; readonly job?: string; readonly drawing?: string };
+  readonly supplier?: { readonly name?: string; readonly job?: string; readonly drawing?: string; readonly revision?: string; readonly date?: string };
   /** Where the reactions and loads were read ("Truss drawing T1, rev. 2"). Needed with any of them. */
   readonly source?: string;
   /** How many the supplier ships. */
@@ -197,7 +202,7 @@ const TRUSS_OPTIONS = knownOptionKeys<WoodTrussSpec>({
 });
 const RUN_OPTIONS = knownOptionKeys<PlaceWoodTrussesSpec>({ truss: true, level: true, at: true, rotationDeg: true, height: true, count: true, spacing: true, side: true, id: true });
 const PLATE_OPTIONS = knownOptionKeys<WoodTrussPlateSpec>({ at: true, length: true, width: true, angleDeg: true, offset: true, face: true, type: true, thickness: true });
-const BEARING_OPTIONS = knownOptionKeys<WoodTrussBearingSpec>({ id: true, from: true, width: true, elevation: true, support: true, down: true, uplift: true, horizontal: true });
+const BEARING_OPTIONS = knownOptionKeys<WoodTrussBearingSpec>({ id: true, from: true, width: true, elevation: true, support: true, down: true, uplift: true, horizontal: true, cases: true });
 const LOAD_OPTIONS = knownOptionKeys<WoodTrussDesignLoads>({ topLive: true, topSnow: true, topDead: true, bottomLive: true, bottomDead: true, wind: true, notes: true });
 
 const MAX_RUN = 500;
@@ -327,6 +332,7 @@ function dataOf(spec: WoodTrussSpec, fail: Fail): WoodTrussData {
       ...given("downN", b.down ? newtons(b.down, `Bearing ${id} down`, fail) : undefined),
       ...given("upliftN", b.uplift ? newtons(b.uplift, `Bearing ${id} uplift`, fail) : undefined),
       ...given("horizontalN", b.horizontal ? newtons(b.horizontal, `Bearing ${id} horizontal`, fail) : undefined),
+      ...given("cases", b.cases?.map((c) => ({ case: c.case, verticalN: newtons(c.vertical, `Bearing ${id} ${c.case} vertical`, fail), ...given("horizontalN", c.horizontal ? newtons(c.horizontal, `Bearing ${id} ${c.case} horizontal`, fail) : undefined) }))),
     };
   });
   const l = spec.designLoads;
@@ -360,7 +366,7 @@ const existingType = (ctx: ScriptContext, id: string): PartTypeElement | undefin
 };
 
 function save(ctx: ScriptContext, id: string, data: WoodTrussData, fail: Fail): WoodTrussInfo {
-  const stated = data.bearings.some((b) => b.downN !== undefined || b.upliftN !== undefined || b.horizontalN !== undefined) || Object.keys(data.designLoads ?? {}).length > 0;
+  const stated = data.bearings.some((b) => b.downN !== undefined || b.upliftN !== undefined || b.horizontalN !== undefined || (b.cases?.length ?? 0) > 0) || Object.keys(data.designLoads ?? {}).length > 0;
   if (stated && !data.source) return fail("reactions and design loads need `source`: the drawing they were read from. They are the supplier's; this tool calculates none.");
   const made = woodTrussPartType(data, onWorkingIfAny(ctx, unitSystemOf));
   if (!made.ok) return fail(`${data.mark} can't be made. ${made.problems.join(" ")}`);

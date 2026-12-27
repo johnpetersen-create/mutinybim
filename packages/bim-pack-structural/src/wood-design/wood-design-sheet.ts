@@ -14,6 +14,10 @@ import { designFloorMember, WOOD_FLOOR_MEMBER_NOT_CHECKED, WOOD_FLOOR_MEMBER_REV
 import { designRoofMember, WOOD_ROOF_MEMBER_NOT_CHECKED, WOOD_ROOF_MEMBER_REVIEW } from "./roof-member-design";
 import { roofFramingOf } from "../wood-roof/roof-framing-from-model";
 import { isRoofFraming } from "../wood-roof/roof-framing-settings";
+import { gravityTransferOf } from "../gravity-transfer/transfer-from-model";
+import { isGravityTransfer } from "../gravity-transfer/transfer-settings";
+import { isLoadingStandard } from "../governing-loading-standard";
+import { pathDesignSheet } from "./path-design-sheet";
 import { designHeader } from "./header-design";
 import { isNdsCodeOfRecord } from "./nds-edition";
 import { WOOD_STUD_NOT_CHECKED, woodStud } from "./stud-design";
@@ -26,7 +30,8 @@ import { WOOD_DESIGN_REVIEW, WOOD_HEADER_NOT_CHECKED } from "./wood-design-calc"
  * design is run again from its stored input, so the sheet and the record
  * cannot disagree, and the sheet says STALE when the framing has changed
  * since the design was saved. About a floor framing set, the `member` option
- * names the floor member whose stored design to print.
+ * names the floor member whose stored design to print. About a gravity
+ * transfer set, it names the member of the path.
  */
 
 export const WOOD_DESIGN_SHEET_ID = "struct.wood_design";
@@ -35,6 +40,7 @@ type Refusal = { readonly refused: string };
 export function woodDesignSheetSpec(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | Refusal {
   if (!request.subjectId) return { refused: "Pick a wall, floor or roof framing set for this block." };
   const framing = model.elements[request.subjectId];
+  if (framing && isGravityTransfer(framing)) return pathDesignSheet(model, framing, request, WOOD_DESIGN_SHEET_ID);
   if (framing && isFloorFraming(framing)) return floorSheet(model, framing, request);
   if (framing && isRoofFraming(framing)) return roofSheet(model, framing, request);
   if (!framing || !isWallFraming(framing)) return { refused: "Pick a wall, floor or roof framing set for this block." };
@@ -110,7 +116,7 @@ export function woodDesignSheetSpec(model: ModelState, request: CalcSheetBuildRe
     citations: [...citations, { section: "Design values", note: printableCalcText(`${st.source}; plates: ${st.plateSource}`) }, { section: "Not checked", note: WOOD_STUD_NOT_CHECKED.replace(/^Not checked: /, "") }],
     sections: [
       { title: `Design status: ${r.status}${stale}`, headers: ["Item", "Value"], rows: statusRows },
-      { title: "NDS 2018 checks", headers: ["Check", "Demand vs limit", "D/C", "", "NDS"], rows: st.checks.map((c) => [c.label, printableCalcText(c.words), fmt(c.utilisation, 3), c.utilisation <= 1 + 1e-9 ? "WITHIN" : "OVER", c.cite.map((x) => x.clause).join(", ")]) },
+      { title: `NDS ${r.codeOfRecord.edition} checks`, headers: ["Check", "Demand vs limit", "D/C", "", "NDS"], rows: st.checks.map((c) => [c.label, printableCalcText(c.words), fmt(c.utilisation, 3), c.utilisation <= 1 + 1e-9 ? "WITHIN" : "OVER", c.cite.map((x) => x.clause).join(", ")]) },
     ],
     result: { key: "max_utilisation", label: worst.utilisation <= 1 + 1e-9 ? "Largest demand / limit (within the limits listed)" : "Largest demand / limit (OVER: a listed check exceeds its limit)" },
   };
@@ -214,26 +220,28 @@ function roofSheet(model: ModelState, framing: BimElement, request: CalcSheetBui
 
 export const WOOD_DESIGN_SHEET: CalcSheetTemplateRow = {
   id: WOOD_DESIGN_SHEET_ID,
-  label: "Wood header, stud, floor or roof member design (NDS 2018)",
+  label: "Wood header, stud, floor, roof or load path member design (NDS)",
   discipline: "structure",
   subjectKinds: ["component"],
   build: (model, request) => woodDesignSheetSpec(model, request),
 };
+
+const designed = (el: BimElement): boolean => isWallFraming(el) || isFloorFraming(el) || isRoofFraming(el) || isGravityTransfer(el);
 
 /** A block about a framing set's design also depends on what the framing reads, the design records, and the NDS Code of Record they ran under and the project has now (its STALE wording). */
 export const WOOD_DESIGN_BLOCK_DEPENDENCY: BlockDependencyDef = {
   id: "struct.wood_design",
   collect(elements, id, out) {
     const el = elements[id];
-    if (!el || (!isWallFraming(el) && !isFloorFraming(el) && !isRoofFraming(el))) return false;
+    if (!el || !designed(el)) return false;
     out.add(el.id);
-    for (const dep of (isFloorFraming(el) ? floorFramingOf(elements, el)?.dependsOn : isRoofFraming(el) ? roofFramingOf(elements, el)?.dependsOn : wallFramingOf(elements, el)?.dependsOn) ?? []) if (elements[dep]) out.add(elements[dep].id);
+    for (const dep of (isGravityTransfer(el) ? gravityTransferOf(elements, el)?.dependsOn : isFloorFraming(el) ? floorFramingOf(elements, el)?.dependsOn : isRoofFraming(el) ? roofFramingOf(elements, el)?.dependsOn : wallFramingOf(elements, el)?.dependsOn) ?? []) if (elements[dep]) out.add(elements[dep].id);
     for (const dep of woodDesignDependencies({ elements }, el.id)) { const e = elements[dep]; if (e) out.add(e.id); }
     return true;
   },
   // An NDS record or a design of this set saved after the sheet was drawn.
   couldRead(elements, id, candidate) {
     const el = elements[id];
-    return !!el && (isWallFraming(el) || isFloorFraming(el) || isRoofFraming(el)) && (isNdsCodeOfRecord(candidate) || readWoodDesignRecord(candidate)?.framingId === el.id);
+    return !!el && designed(el) && ((isGravityTransfer(el) && isLoadingStandard(candidate)) || isNdsCodeOfRecord(candidate) || readWoodDesignRecord(candidate)?.framingId === el.id);
   },
 };

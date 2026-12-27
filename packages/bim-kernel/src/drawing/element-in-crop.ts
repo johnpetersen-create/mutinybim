@@ -1,3 +1,5 @@
+import { gridArcStretches } from "../annotation/grid-arc-marks";
+import { gridArcOf } from "../datums/grid-curve";
 import { clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { planProjector, projectSolidFaces, projectSolid, sectionProjector, type ProjectedSolid, type ProjPoint } from "./projection";
 import { elementSolid, planPointsOf } from "./solids";
@@ -37,6 +39,10 @@ export function elementInCrop(model: ModelState, view: ViewElement): (el: BimEle
   return (el) => {
     const z = ownFloor(model, el, floor);
     if (!projector || !cut) {
+      if (el.kind === "grid") {
+        const arc = gridArcOf(el);
+        return arc ? gridArcStretches(arc, polygon ?? [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }]).length > 0 : segment(el.start, el.end);
+      }
       const rings = planRings(el);
       if (rings) {
         return edges(rings.outline) || rings.holes.some(edges)

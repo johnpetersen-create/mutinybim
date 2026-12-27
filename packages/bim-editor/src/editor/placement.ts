@@ -308,12 +308,13 @@ export function describeElement(model: ModelState, el: BimElement): string {
  * A length as the editor's panels and hints print it: feet and inches to 1/4"
  * (`6'-0"`), or the kernel's `lengthText` in a metric model (`1 829 mm`).
  * Pass the model's units (`unitSystemOf(model)`); absent, feet and inches.
+ * `perInch` gives a finer step where a size is chosen in eighths.
  */
-export function feetInches(mm: number, units: UnitSystem = 'imperial'): string {
+export function feetInches(mm: number, units: UnitSystem = 'imperial', perInch = 4): string {
   if (units === 'metric') return lengthText(mm, 'metric')
   const totalIn = Math.abs(mm) / MM_PER_IN
   let ft = Math.floor(totalIn / 12)
-  let inches = Math.round((totalIn - ft * 12) * 4) / 4
+  let inches = Math.round((totalIn - ft * 12) * perInch) / perInch
   if (inches >= 12) {
     ft += 1
     inches = 0

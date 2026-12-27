@@ -160,23 +160,20 @@ export function compareModelSnapshots(
   for (const id of candidateIds) {
     const rawBefore = beforeElements[id];
     const rawAfter = afterElements[id];
-    const liveBefore = isLiveElement(rawBefore);
-    const liveAfter = isLiveElement(rawAfter);
-    if (!liveBefore && !liveAfter) continue;
-
-    if (!liveBefore && liveAfter) {
+    if (!isLiveElement(rawBefore)) {
+      if (!isLiveElement(rawAfter)) continue;
       const cleanAfter = withoutPrivateNote(rawAfter, null);
       added.push({ id, kind: cleanAfter.kind, label: recordLabel(cleanAfter), status: "added", fields: [] });
       continue;
     }
-    if (liveBefore && !liveAfter) {
+    if (!isLiveElement(rawAfter)) {
       const cleanBefore = withoutPrivateNote(rawBefore, null);
       removed.push({ id, kind: cleanBefore.kind, label: recordLabel(cleanBefore), status: "removed", fields: [] });
       continue;
     }
 
-    const cleanBefore = withoutPrivateNote(rawBefore!, null);
-    const cleanAfter = withoutPrivateNote(rawAfter!, null);
+    const cleanBefore = withoutPrivateNote(rawBefore, null);
+    const cleanAfter = withoutPrivateNote(rawAfter, null);
     const fields: ElementFieldDiff[] = [];
     collectFieldDiffs(cleanBefore, cleanAfter, "", fields, maxFields);
     if (fields.length > 0) {

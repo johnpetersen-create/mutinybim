@@ -21,7 +21,10 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
   games are for, and the rules they share
 - [Scripting](SCRIPTING.md) and the [script reference](reference/README.md)
 - [Residential wood structures](RESIDENTIAL-WOOD.md): a wood house from framing to
-  lumber list, and what is refused
+  lumber list, and what is refused. Its [coverage](RESIDENTIAL-WOOD-COVERAGE.md)
+  has a row for each capability
+- [Decisions: portal frames and narrow braced panels](structural-decisions/portal-frames.md)
+- [Decisions: concealed spaces and the space under a stair](structural-decisions/concealed-spaces.md)
 - [Writing an add-on](ADD-ON-CONTRACT.md) and [your first add-on](YOUR-FIRST-ADD-ON.md)
 - [Conformance suite](CONFORMANCE.md): show a pack, a build or an IFC export behaves
 - [Charts](CHARTS.md): how a chart follows the model, and adding a source or an axis system

@@ -177,4 +177,41 @@ describe("a building with a hundred times the lamps", () => {
     });
     expect(perLamp[1]).toBeLessThan(perLamp[0]! * 1.3);
   });
+
+  it("chooses a walker's lamps from the ones near them, and the same ones as if it had looked at all", () => {
+    const wide = Array.from({ length: 10_000 }, (_, i) => lamp(`l${i}`, (i % 100) * 3000, Math.floor(i / 100) * 3000, 3000));
+    const shown = (walking: boolean, x: number, y: number, turn: number) => {
+      const { controller, lamps } = room(wide, NIGHT);
+      const camera = new THREE.PerspectiveCamera(75, 1.6, 0.05, 500);
+      camera.position.set(x, 1.6, -y);
+      camera.rotation.y = turn;
+      camera.updateMatrixWorld();
+      const ahead = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(4).add(camera.position);
+      const looks = jest.spyOn(THREE.Frustum.prototype, "intersectsSphere");
+      controller.updateCameraFocus(camera, ahead, walking);
+      const looked = looks.mock.calls.length;
+      looks.mockRestore();
+      const at: string[] = [];
+      lamps.traverse((spot) => { if (spot instanceof THREE.SpotLight && spot.name === "direct-emitter") at.push(spot.position.toArray().map((n) => n.toFixed(2)).join()); });
+      return { at, looked };
+    };
+    for (const [x, y, turn] of [[150, 150, 0], [150, 150, 2], [4, 7, 1]] as const) {
+      const all = shown(false, x, y, turn), near = shown(true, x, y, turn);
+      expect(near.at).toEqual(all.at);
+      expect(all.looked).toBe(10_000);
+      expect(near.looked).toBeLessThan(900);
+    }
+  });
+
+  it("puts out the lights it has no lamp for, where a walker is far from most lamps", () => {
+    const far = Array.from({ length: 40 }, (_, i) => lamp(`far${i}`, 500_000 + i * 2000, 0, 3000));
+    const { controller, lamps } = room([lamp("a", 0, 0, 3000), ...far], NIGHT);
+    const camera = new THREE.PerspectiveCamera(75, 1.6, 0.05, 500);
+    camera.position.set(0, 1.6, 2);
+    camera.updateMatrixWorld();
+    controller.updateCameraFocus(camera, new THREE.Vector3(0, 1.6, -2), true);
+    const lit: number[] = [];
+    lamps.traverse((spot) => { if (spot instanceof THREE.SpotLight && spot.name === "direct-emitter" && spot.intensity > 0) lit.push(spot.position.x); });
+    expect(lit).toEqual([0]);
+  });
 });

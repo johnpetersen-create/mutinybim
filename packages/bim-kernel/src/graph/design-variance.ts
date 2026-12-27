@@ -107,10 +107,10 @@ function compare(a: DesignFactPin, b: DesignFactPin): "same" | "different" | "in
   if (typeof a.value !== typeof b.value) return "incompatible";
   if (a.unit === b.unit) return a.value === b.value ? "same" : "different";
   if (typeof a.value !== "number" || typeof b.value !== "number" || !a.unit || !b.unit) return "incompatible";
-  const from = unitCandidates(a.unit), to = unitCandidates(b.unit);
-  if (from.length !== 1 || to.length !== 1) return "incompatible";
+  const [from, otherFrom] = unitCandidates(a.unit), [to, otherTo] = unitCandidates(b.unit);
+  if (!from || otherFrom || !to || otherTo) return "incompatible";
   try {
-    const amount = convert(a.value, from[0]!, to[0]!);
+    const amount = convert(a.value, from, to);
     return Math.abs(amount - b.value) <= 8 * Number.EPSILON * Math.max(1, Math.abs(amount), Math.abs(b.value)) ? "same" : "different";
   } catch { return "incompatible"; }
 }
@@ -120,14 +120,17 @@ function resolveRow(context: Omit<NativeDesignVarianceRow, "state" | "reason">):
   const unresolved = (reason: NativeDesignVarianceRow["reason"]): NativeDesignVarianceRow => ({ ...context, state: "unresolved", reason });
   if (removal && (!before.length || after.length)) return unresolved("conflicting_removal");
   if ([...before, ...after].some((fact) => fact.status !== "recorded")) return unresolved("draft_evidence");
-  for (const values of [before, after]) for (const value of values.slice(1)) {
-    const result = compare(values[0]!, value);
+  const [was, ...otherBefore] = before, [now, ...otherAfter] = after;
+  // Each side's own facts must agree before the two sides are compared.
+  const pairs = [...(was ? otherBefore.map((value) => [was, value] as const) : []), ...(now ? otherAfter.map((value) => [now, value] as const) : [])];
+  for (const [first, value] of pairs) {
+    const result = compare(first, value);
     if (result !== "same") return unresolved(result === "incompatible" ? "incompatible_units" : "conflicting_values");
   }
   if (removal) return { ...context, state: "deleted" };
-  if (!after.length) return unresolved("missing_detail");
-  if (!before.length) return { ...context, state: "added" };
-  const result = compare(before[0]!, after[0]!);
+  if (!now) return unresolved("missing_detail");
+  if (!was) return { ...context, state: "added" };
+  const result = compare(was, now);
   return result === "incompatible" ? unresolved("incompatible_units") : { ...context, state: result === "same" ? "unchanged" : "changed" };
 }
 

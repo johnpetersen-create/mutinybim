@@ -227,7 +227,10 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
   const at = hostedPortsAt(elements, host, f.host, f.ports);
   // Inline accessories (valves, cleanouts) have no branch port: only their place on the pipe follows.
   if (f.ports.length === 0) return samePt(f.position, at.onAxis) ? null : { ...f, position: at.onAxis };
-  if (samePt(f.position, at.onAxis) && f.ports.every((p, i) => samePt(p.position, at.ports[i]!.position) && samePt(p.direction, at.ports[i]!.direction))) return null;
+  if (samePt(f.position, at.onAxis) && f.ports.every((p, i) => {
+    const now = at.ports[i];
+    return now !== undefined && samePt(p.position, now.position) && samePt(p.direction, now.direction);
+  })) return null;
   return { ...f, position: at.onAxis, ports: at.ports };
 }
 

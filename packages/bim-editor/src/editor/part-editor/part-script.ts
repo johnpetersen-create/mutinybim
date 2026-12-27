@@ -93,8 +93,8 @@ function decode(text: string, index: number) {
   const raw = types ? types[index]?.definition : payload
   const result = partTypeDefinitionSchema.safeParse(raw)
   if (!result.success) {
-    const issue = result.error.issues[0]!
-    throw new Error(issue.path.join(' · ') + ' — ' + issue.message)
+    const [issue] = result.error.issues
+    throw new Error(issue ? issue.path.join(' · ') + ' — ' + issue.message : 'Check the part definition.')
   }
   checkFields(raw, result.data)
   return result.data

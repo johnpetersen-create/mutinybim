@@ -273,7 +273,8 @@ const ASSET_DIGEST_RE = /^(?:sha384|sha512|sha256):[0-9a-f]{64,128}$/;
  * Optional high-fidelity visual mesh representation (glTF 2.0 / binary GLB with full
  * PBR materials, UVs, and textures) attached beside the part's parametric/clash body.
  * Kept strictly visual: clash checks, schedules, 2D plans, and clearances always read
- * the parametric geometry and connectors.
+ * the parametric geometry and connectors. A glTF material whose `extras.finish` names
+ * a material id wears that material, at its real size, in a Realistic view.
  */
 export const partVisualAssetSchema = z.object({
   format: z.enum(["glb", "gltf"]),
@@ -1358,7 +1359,8 @@ function takesText(def: PartTypeDefinition): string {
   return `it takes ${names.slice(0, 20).join(", ")}${names.length > 20 ? ", …" : ""}; add an instance parameter to the type to set another`;
 }
 
-function implicitInstanceParam(def: PartTypeDefinition, name: string): ParamDef | undefined {
+/** What a part of this type may hold without its type declaring it. */
+export function implicitInstanceParam(def: PartTypeDefinition, name: string): ParamDef | undefined {
   return name === CONNECTION_TYPE_PARAM.name && canNameConnectionType(def) ? CONNECTION_TYPE_PARAM : undeclaredEquipmentParam(def, name);
 }
 

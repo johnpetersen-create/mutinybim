@@ -183,8 +183,13 @@ export type PatternVariant =
   | "standing_seam"
   | "corten"
   | "brushed"
+  | "smooth"
+  | "planks"
+  | "veneer"
   | "fluted"
   | "board"
+  | "formed"
+  | "block"
   | "ceramic"
   | "acoustic"
   | "barrel"
@@ -298,6 +303,25 @@ export function synthesizePatternBuffers(
     }
 
     case "wood": {
+      if (variant === "veneer") {
+        // One continuous sheet with upright grain, as doors, cabinets, stairs and rails are made: no boards, no joints.
+        sobelStrength = 0.7;
+        normalScale = 0.4;
+        for (let y = 0; y < size; y++) {
+          const v = y / size;
+          for (let x = 0; x < size; x++) {
+            const u = x / size;
+            // Wide growth rings, drawn out along the grain, over fine pores.
+            const rings = Math.sin((u * 14 + (periodicFbm(u, v, 5, 2, 3, 71) - 0.5) * 9) * Math.PI * 2);
+            const late = Math.pow(rings * 0.5 + 0.5, 2.4);
+            const fiber = (periodicNoise(u, v, 128, 6, 89) - 0.5) * 12 + (periodicNoise(u, v, 220, 14, 97) - 0.5) * 8;
+            const cast = (periodicFbm(u, v, 6, 2, 2, 113) - 0.5) * 14;
+            const delta = cast + fiber - (late - 0.35) * 16;
+            setPixel(y * size + x, br + delta, bg + delta * 0.88, bb + delta * 0.7, 150 + fiber * 0.9 - late * 6, 214 + fiber * 0.7 + late * 10, 252);
+          }
+        }
+        break;
+      }
       sobelStrength = 1.65;
       normalScale = 0.95;
       const planks = 8;
@@ -401,17 +425,26 @@ export function synthesizePatternBuffers(
             shade += wave * 10;
             occ = lerp(162, 252, smoothstep(-0.9, 0.6, wave));
             rough = lerp(242, 206, smoothstep(-0.8, 0.8, wave)) + fine * 0.6;
-          } else {
+          } else if (variant === "block") {
+            // Running bond, about 400 x 200 mm: four blocks and eight courses to 1.5 m, with flush joints.
+            const course = v * 8, along = u * 4 + (Math.floor(course) % 2) * 0.5;
+            const up = Math.abs((course % 1) - 0.5), over = Math.abs((along % 1) - 0.5);
+            jointMask = 1 - Math.max(smoothstep(0.47, 0.49, up), smoothstep(0.485, 0.495, over));
+            const tone = (hash2(Math.floor(along) % 4, Math.floor(course), 157) - 0.5) * 9;
+            shade += tone * jointMask + (1 - jointMask) * 10;
+            relief = lerp(relief - 14, relief, jointMask);
+            rough = lerp(240, rough, jointMask);
+          } else if (variant === "board" || variant === "formed") {
             // Horizontal formwork seams (4 lifts) + vertical panel seam
             const panelRows = variant === "board" ? 10 : 4;
             const liftF = v * panelRows;
             const lift = Math.floor(liftF);
             const lv = liftF - lift;
             const seamDistV = Math.min(lv, 1 - lv);
-            const seamV = smoothstep(0.012, 0.032, seamDistV);
+            const seamV = smoothstep(0.004, 0.014, seamDistV);
 
             const seamDistU = Math.min(Math.abs(u - 0.5), Math.min(u, 1 - u));
-            const seamU = variant === "board" ? 1 : smoothstep(0.004, 0.012, seamDistU);
+            const seamU = variant === "board" ? 1 : smoothstep(0.001, 0.004, seamDistU);
             jointMask = seamV * seamU;
 
             if (variant === "board") {
@@ -427,17 +460,17 @@ export function synthesizePatternBuffers(
                 const d = Math.hypot(u - tx, v - ty);
                 if (d < 0.014) {
                   const cone = smoothstep(0.004, 0.014, d);
-                  relief = lerp(64, relief, cone);
-                  occ = Math.min(occ, lerp(118, 248, cone));
-                  shade -= (1 - cone) * 24;
+                  relief = lerp(112, relief, cone);
+                  occ = Math.min(occ, lerp(190, 248, cone));
+                  shade -= (1 - cone) * 14;
                   rough = lerp(248, rough, cone);
                 }
               }
             }
 
-            relief = lerp(74, relief, jointMask);
-            occ = Math.min(occ, lerp(136, 250, jointMask));
-            shade -= (1 - jointMask) * 20;
+            relief = lerp(128, relief, jointMask);
+            occ = Math.min(occ, lerp(210, 250, jointMask));
+            shade -= (1 - jointMask) * 9;
             rough = lerp(248, rough, jointMask);
           }
 
@@ -628,31 +661,20 @@ export function synthesizePatternBuffers(
           }
         }
       } else {
-        // Fine brushed directional anisotropic metal + subtle 2x2 architectural panel reveal
-        sobelStrength = 1.15;
-        normalScale = 0.55;
+        // One smooth sheet: a painted or anodized face shows only its faint tooth, a brushed one the lines of its brush.
+        // No joints: a pattern can't know where a column, a frame or a duct has them.
+        const brushed = variant === "brushed";
+        sobelStrength = brushed ? 0.8 : 0.4;
+        normalScale = brushed ? 0.35 : 0.2;
         for (let y = 0; y < size; y++) {
           const v = y / size;
-          const rowStreak = (hash2(0, y, 563) - 0.5) * 12;
-          const jointV = Math.min(Math.abs(v - 0.5), Math.min(v, 1 - v));
-          const maskV = smoothstep(0.002, 0.007, jointV);
-
           for (let x = 0; x < size; x++) {
             const u = x / size;
-            const jointU = Math.min(Math.abs(u - 0.5), Math.min(u, 1 - u));
-            const maskU = smoothstep(0.002, 0.007, jointU);
-            const panelMask = maskU * maskV;
-
-            const brush = (periodicNoise(u, v, 4, 128, 569) - 0.5) * 10 + rowStreak * 0.55;
-            const sheen = Math.sin(u * Math.PI * 2) * 5;
-            const micro = (hash2(x, y, 577) - 0.5) * 4;
-            const shade = lerp(-24, brush * 0.75 + sheen + micro, panelMask);
-
-            const h = lerp(96, 140 + brush * 1.4 + micro, panelMask);
-            const rough = lerp(236, 198 + brush * 1.8 + sheen * 0.8, panelMask);
-            const occ = lerp(172, 252, panelMask);
-
-            setPixel(y * size + x, br + shade, bg + shade, bb + shade, h, rough, occ);
+            const tooth = (hash2(x, y, 577) - 0.5) * 3;
+            const line = brushed ? (periodicNoise(u, v, 4, 192, 569) - 0.5) * 9 : (periodicNoise(u, v, 96, 96, 571) - 0.5) * 3;
+            const cloud = (periodicFbm(u, v, 3, 3, 2, 587) - 0.5) * 4;
+            const shade = line * 0.6 + tooth * 0.5 + cloud;
+            setPixel(y * size + x, br + shade, bg + shade, bb + shade, 140 + line + tooth * 0.5, 222 + line * 1.4 + cloud * 2, 254);
           }
         }
       }

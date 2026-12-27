@@ -214,6 +214,8 @@ export type UnitErrorCode = "kind_mismatch" | "unit_not_in_kind" | "dimension_mi
 /** A generated length caption shared by the model and schedule UI.
  * The display system is a fallback for previews without a model. */
 export interface LengthLabel {
+  /** A nominal component dimension in inches instead of feet and inches. */
+  readonly format?: "size";
   readonly kind: "length";
   readonly mm: number;
   readonly prefix: string;

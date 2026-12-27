@@ -1,6 +1,12 @@
 # Mutiny Meetings
 
-Meet in a walkable rooftop lobby. Talk, share a screen, chat and explore a building independently. A host can move everyone into the same space while each person controls their own view.
+**Reviewing a live project?** Open its model and branch and select **Meet** beside Compare. You can start from a plan. Walk opens in 3D and other people can join the same call. Use **Copy link** for teammates with project access. Point with **P** or bring everyone to the detail under discussion. Changes to the building appear in the walk.
+
+**Want a lobby of your own?** Create a blank model under your account. Ask your connected assistant to preview the [meeting-lobby example](../../packages/bim-script/examples/meeting-lobby.ts), review it and apply it. Share that model with the intended participants and press **Meet** there. Reopen it for the next call. Each owner's model has its own access list and meeting. Keep client projects separate. A lobby invitation grants no access to another model.
+
+## Standalone rooms
+
+The optional standalone service below is for invite-only gatherings and shared file snapshots. It runs on its own origin. Its host code and room limits apply only to this service. Project meetings need neither that code nor an export.
 
 ![A custom title, tagline and orange accent on the join card and lobby wall](images/lobby.jpg)
 

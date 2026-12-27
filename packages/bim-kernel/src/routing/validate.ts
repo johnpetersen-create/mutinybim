@@ -288,8 +288,9 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
       issues.push({ code: "disconnected", message: `${runLabel(elements, el)} lists a branch ${id} that isn't on it`, elementIds: [el.id] });
       continue;
     }
-    if (isFaceConnection(elements, b)) {
-      const opening = b.ports[0]!.size;
+    const [port] = b.ports;
+    if (port && isFaceConnection(elements, b)) {
+      const opening = port.size;
       // A side opening spans the diameter vertically. Check its height
       // on attachment and whenever the host is resized.
       if (!b.host.face && el.size.shape === "round" && opening.shape === "rect" && opening.height > el.size.diameter + 0.5) {
@@ -409,7 +410,7 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         if (fitProblem) {
           issues.push({
             code: "profile_incompatible",
-            message: fitProblem[0]!.toUpperCase() + fitProblem.slice(1),
+            message: fitProblem.charAt(0).toUpperCase() + fitProblem.slice(1),
             elementIds: [el.id, host.id],
           });
           break;

@@ -1,9 +1,9 @@
 import type { ClassSolidPart, ClassSolidsRow, OpenMotion } from "@permitzip/bim-kernel";
-import { doorBottomRailMm } from "./bottom-rail";
+import { doorLeafSizes } from "./leaf-sizes";
 import { CURTAIN_WALL_BODY, inStorefrontFinish } from "./curtain-wall";
 import { box, frame, holeOf, SILL_PROUD_MM, type Hole } from "./opening-body";
 import { hasGlazedLeaf, isPocketDoor, resolveDoorOperation, WINDOW_PARTITIONING_KEY } from "./graphics";
-import { DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
+import { DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, type GlazingDividers, type LeafSizes } from "./glazing-dividers";
 import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
 import { GLAZING_DIVIDERS_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
@@ -30,8 +30,7 @@ const GLASS_MM = 6;
 
 /** The moving panel, including the rails around the clear opening. Never
  * leave a solid backing behind the pane or invert the rails on a tiny leaf. */
-function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number, bottomRail: number, out: ClassSolidPart[], layout?: GlazingDividers | null): void {
-  const stile = STILE_MM;
+function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number, { bottomRailMm: bottomRail, stileMm: stile }: LeafSizes, out: ClassSolidPart[], layout?: GlazingDividers | null): void {
   const l0 = offset - LEAF_MM / 2;
   const l1 = offset + LEAF_MM / 2;
   // The validated grid accepts the exact pane minimum on an undivided axis.
@@ -114,10 +113,10 @@ export const DOOR_BODY: ClassSolidsRow = {
     };
     const first = out.length;
     const glazed = hasGlazedLeaf(el, ctx.elements);
-    const rail = doorBottomRailMm(el, ctx.elements);
+    const sizes = doorLeafSizes(el, ctx.elements);
     const leaf = (a: number, b: number, motion?: OpenMotion, layout?: GlazingDividers | null) => {
       const start = out.length;
-      if (glazed) glazedPanel(h, a, b, (d0 + d1) / 2, top, rail, out, layout);
+      if (glazed) glazedPanel(h, a, b, (d0 + d1) / 2, top, sizes, out, layout);
       else out.push(box(h, a, b, d0, d1, h.lo, top, "closure"));
       if (motion) move(start, motion);
     };
@@ -125,7 +124,7 @@ export const DOOR_BODY: ClassSolidsRow = {
       // Subtracting translated void bounds can round an exact minimum pane below 20 mm.
       const width = el.kind === "opening" ? el.width : h.b - h.a;
       const height = el.kind === "opening" ? el.height : h.hi - h.lo;
-      const layout = readGlazingDividers(valueOf(el, ctx.elements, GLAZING_DIVIDERS_KEY), width, height, rail);
+      const layout = readGlazingDividers(valueOf(el, ctx.elements, GLAZING_DIVIDERS_KEY), width, height, sizes);
       leaf(s0, s1, swing(op.endsWith("RIGHT")), layout);
     } else if (op.includes("SLIDING")) {
       const mid = (s0 + s1) / 2;
@@ -139,10 +138,10 @@ export const DOOR_BODY: ClassSolidsRow = {
           leaf(s0, s1, slide(right ? s1 - s0 : s0 - s1));
         }
       } else {
-        glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, rail, out);
+        glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, sizes, out);
         if (pair || right) move(first, slide(pair ? s0 - mid - 20 : mid - s0 - 20));
         const second = out.length;
-        glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, rail, out);
+        glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, sizes, out);
         if (!right) move(second, slide(pair ? s1 - mid + 20 : mid - s1 + 20));
       }
     } else if (op === "ROLLINGUP") {
