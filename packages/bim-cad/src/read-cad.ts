@@ -1,5 +1,6 @@
 import {
   ACadVersion,
+  AttachmentPointType,
   BlockTypeFlags,
   Arc,
   Circle,
@@ -37,6 +38,8 @@ import {
   UNDERLAY_MAX_LAYERS,
   UNDERLAY_MAX_SEGMENTS,
   UNDERLAY_MAX_TEXTS,
+  baselineDropMm,
+  paperTextWidth,
   type CadUnit,
   type UnderlayLayer,
   type UnderlayVectorData,
@@ -164,15 +167,25 @@ function colorToHex(color: Color | undefined | null): string | undefined {
 
 function cleanMText(raw: string): string {
   return raw
-    .replace(/\\P/gi, " ")
-    .replace(/\\~/g, " ")
-    .replace(/\\[A-Za-z][^;]*;/g, "")
-    .replace(/[{}]/g, "")
+    // A backslash before a brace or another backslash prints that character. Any other brace only groups formatting.
+    // \P starts a new line, and \L, \O and \K with their small letters turn a line under, over or through the words on and off. Every other code runs to its semicolon.
+    .replace(/\\([\\{}])|\\[PLlOoKk~]|\\[A-Za-z][^;]*;|[{}]/g, (code, printed?: string) => printed ?? (code === "\\P" || code === "\\~" ? " " : ""))
     .replace(/%%c/gi, "Ø")
     .replace(/%%d/gi, "°")
     .replace(/%%p/gi, "±")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Where an MTEXT's words start on their baseline. The file gives the point they are attached to: a corner, a side or the middle. */
+function mtextStart(ent: MText): { x: number; y: number; z: number } {
+  const at = xyzOf(ent.insertPoint);
+  const height = Math.abs(Number(ent.height ?? 100));
+  const place = (ent.attachmentPoint ?? AttachmentPointType.TopLeft) - 1;
+  const back = paperTextWidth(cleanMText(ent.value ?? ""), height) * (place % 3) / 2;
+  const down = place < 3 ? height : place < 6 ? baselineDropMm({ size: height, vAlign: "middle" }) : 0;
+  const turn = Number(ent.rotation ?? 0);
+  return { x: at.x - Math.cos(turn) * back + Math.sin(turn) * down, y: at.y - Math.sin(turn) * back - Math.cos(turn) * down, z: at.z };
 }
 
 function roundCoord(n: number): number {
@@ -507,7 +520,7 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
 
     if (ent instanceof TextEntity || ent instanceof MText) {
       const before = texts.length;
-      addText(xyzOf(ent.insertPoint), ent.value ?? "", Number(ent.height ?? 100), Number(ent.rotation ?? 0), layerIdx, xform);
+      addText(ent instanceof MText ? mtextStart(ent) : xyzOf(ent.insertPoint), ent.value ?? "", Number(ent.height ?? 100), Number(ent.rotation ?? 0), layerIdx, xform);
       noteCoverage(ent, "label", texts.length > before ? "label-only" : "not-read");
       return;
     }

@@ -1,5 +1,5 @@
 import { toJson } from "../pg-json";
-import { readModelSettings, type BimElement, type Changeset, type Connection, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { readModelSettings, writeModelSettings, type BimElement, type Changeset, type Connection, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { readLineageCheckpoint } from "@permitzip/bim-kernel/lineages";
 import { LINEAGE_CHECKPOINT_EVERY, lineageCheckpointBody, type LineageCheckpointBody, type LineageCheckpointStore } from "@permitzip/bim-sync/lineages";
 import type postgres from "postgres";
@@ -25,7 +25,7 @@ interface ChunkBody {
   readonly removedIds?: readonly string[];
   readonly addedConnections?: readonly Connection[];
   readonly removedConnections?: readonly Connection[];
-  readonly settings?: ModelSettings;
+  readonly settings?: ReturnType<typeof writeModelSettings>;
 }
 
 export function checkpointChunks(body: LineageCheckpointBody): ChunkBody[] {
@@ -35,7 +35,7 @@ export function checkpointChunks(body: LineageCheckpointBody): ChunkBody[] {
     removedIds: body.removedIds,
     addedConnections: body.addedConnections,
     removedConnections: body.removedConnections,
-    ...(body.settings ? { settings: body.settings } : {}),
+    ...(body.settings ? { settings: writeModelSettings(body.settings) } : {}),
   });
   return chunks;
 }

@@ -592,6 +592,16 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
 
   // Parts a product came in with (a roof's slabs), by the part's id: the product's id.
   const cameWith = new Map<string, string>();
+  const fallbackRulesByEntity = new Map<string, ImportRuleDef[]>();
+  for (const rule of rules) {
+    if (!rule.fallbackForEntities?.length) continue;
+    for (const ent of rule.fallbackForEntities) {
+      const list = fallbackRulesByEntity.get(ent) ?? [];
+      list.push(rule);
+      fallbackRulesByEntity.set(ent, list);
+    }
+  }
+
   for (const { product, choice } of chosen) {
     const { cls } = choice;
     const whole = cameWith.get(product.sourceId);
@@ -665,6 +675,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     const proposal = proposals.get(product.sourceId);
     let staged;
     let result;
+    let convertedClass = cls.id;
     try {
       staged = proposal ? stageFitting(product, proposal, ctx, hosts) : null;
       result = choice.rule.convert(staged?.product ?? product, staged?.ctx ?? ctx);
@@ -673,11 +684,33 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       result = { ok: false as const, reason: `the ${choice.rule.label.toLowerCase()} rule failed on it` };
     }
     if (!result.ok) {
+      const primaryReason = result.reason;
+      const fallbacks = fallbackRulesByEntity.get(product.entity);
+      if (fallbacks) {
+        for (const fb of fallbacks) {
+          try {
+            if (fb.canFallback && !fb.canFallback(product, primaryReason, source)) continue;
+            const fbRes = fb.convert(product, ctx);
+            if (fbRes.ok) {
+              const own = fbRes.records[fbRes.records.length - 1];
+              if (own && "classId" in own && typeof own.classId === "string" && registry.getClass(own.classId)) {
+                convertedClass = own.classId;
+              }
+              result = fbRes;
+              break;
+            }
+          } catch {
+            // Keep original refusal reason if fallback throws.
+          }
+        }
+      }
+    }
+    if (!result.ok) {
       stay(cls.id, cls.id, cls.label, result.reason);
       linkedEvidence(product, result.reason);
       continue;
     }
-    const named = namedClass(result.records, cls.id, product, registry, planned);
+    const named = namedClass(result.records, convertedClass, product, registry, planned);
     // Never stop the whole import on one product: one whose records would take an id already planned stays linked.
     const clash = takenId([...named.records, ...(result.hosted ?? [])]);
     if (clash) {
@@ -691,12 +724,18 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     const own = made.records[made.records.length - 1];
-    // Keep the rule's exact part identities on a single converted whole. When a rule
-    // splits the product into separate records each retains just its own source.
-    if (result.madeOf?.length && made.records.length === 1 && own && "provenance" in own && own.provenance?.ifcGlobalId === product.sourceId) {
-      push({ ...own, provenance: { ...own.provenance, ifcPartGlobalIds: result.madeOf } });
-    } else {
-      for (const r of made.records) push(r);
+    // Keep source metadata on the converted occurrence alone, never on a helper or split piece.
+    const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
+    const predefinedType = product.predefinedType;
+    const subtype = predefinedType && predefinedType !== "NOTDEFINED" && predefinedType !== "USERDEFINED" &&
+      landed.ifc?.entity === product.entity && !landed.ifc.predefinedType
+      ? { entity: product.entity, predefinedType, classId: landed.id }
+      : undefined;
+    const parts = result.madeOf?.length && made.records.length === 1 ? result.madeOf : undefined;
+    for (const r of made.records) {
+      if ((parts || subtype) && r === own && "provenance" in r && r.provenance?.ifcGlobalId === product.sourceId) {
+        push({ ...r, provenance: { ...r.provenance, ...(parts ? { ifcPartGlobalIds: parts } : {}), ...(subtype ? { ifcSubtype: subtype } : {}) } });
+      } else push(r);
     }
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
@@ -718,7 +757,6 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       }
     }
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
-    const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
       recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
       if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {

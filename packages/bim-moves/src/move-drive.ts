@@ -1,6 +1,6 @@
 import { DEFAULT_DRIVE_FORWARD_DEG, driveOf, elementsOfKind, mountPoint, partToWorld, type DrivePose, type LoadPlace, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, growAabb, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
-import { depthOf, goesDeeper } from "./goes-deeper";
+import { depthOf, goesDeeper, goesIn } from "./goes-deeper";
 import { moveHeldPieces } from "./move-held-part";
 import { boxed, loadReader, moved, openForks, placeOf, type DriveForks } from "./move-load";
 import { bodyReader, nonphysical } from "./moves";
@@ -21,14 +21,6 @@ export interface DriveCheck {
   readonly forks: DriveForks | null;
 }
 
-/** Pressed in less than this, two faces only touch. Tires and boxes stand on floors and slide along walls. */
-const TOUCH_MM = 0.01;
-/** In something by more than this already: it was put there, so it may drive out. */
-const INSIDE_MM = 1;
-/** How far short of the contact it stops. */
-const SHORT_MM = 0.001;
-/** Deeper by less than this is only rounding. */
-const ROUNDING_MM = 1e-6;
 const UP = p3(0, 0, 1);
 const ORIGIN = p3(0, 0, 0);
 
@@ -46,15 +38,6 @@ function carried(c: Convex, about: P3, deg: number, by: P3): Convex {
     }),
     normals: c.normals.map(turned), edges: c.edges.map(turned),
   };
-}
-
-/** The share of the step after which it goes into the solid. Null when it doesn't. `deeper` looks for it deeper than this on the way from a share on, and `meets` finds where they first touch. */
-function goesIn({ mm: parked, overlapMm }: ReturnType<typeof depthOf>, lengthMm: number, deeper: (thanMm: number, from: number) => boolean, meets: () => number | null): number | null {
-  if (overlapMm > INSIDE_MM) return null;
-  // Touching already: it may slide along or drive away, but go no deeper.
-  if (parked > -SHORT_MM * 2) return deeper(Math.max(TOUCH_MM, parked + ROUNDING_MM), 0) ? 0 : null;
-  const met = meets();
-  return met === null || !deeper(TOUCH_MM, met) ? null : Math.max(0, met - SHORT_MM / lengthMm);
 }
 
 /** Read a placed part to drive in this model. Null when it can't be driven or isn't upright. Each thing near it is read once, when it is first near. */

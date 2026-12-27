@@ -14,6 +14,7 @@ import {
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
@@ -106,6 +107,10 @@ export interface ScanDeviationReport {
   readonly beyond: number;
 }
 
+const SLICE_OPTIONS = knownOptionKeys<Parameters<typeof scanSlice>[1]>({ link: true, at: true, thickness: true, level: true });
+const FIT_OPTIONS = knownOptionKeys<FitWallsSpec>({ minLength: true, minThickness: true, maxThickness: true, faceTolerance: true, gap: true });
+const DEVIATION_OPTIONS = knownOptionKeys<ScanDeviationSpec>({ link: true, walls: true, tolerance: true, search: true });
+
 function lengthMm(m: Measure, what: string): number {
   if (!m || m.kind !== "length") throw new ScriptRunError(`${what} is a length, such as units.mm(50).`);
   const v = measureIn(m, "mm");
@@ -142,6 +147,7 @@ export function scanLinks(ctx: ScriptContext): readonly ScanLinkRead[] {
  * `level` when given, else above the model's zero.
  */
 export function scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string }): ScanSlice {
+  assertKnownOptions(spec, SLICE_OPTIONS, "building.scanSlice");
   const cloud = cloudOf(ctx, spec.link);
   const thicknessMm = spec.thickness === undefined ? 50 : lengthMm(spec.thickness, "Slice thickness");
   if (!(thicknessMm > 0) || thicknessMm > 2000) throw new ScriptRunError("Slice thickness is more than 0 and at most 2 m.");
@@ -157,6 +163,7 @@ export function scanSlice(ctx: ScriptContext, spec: { readonly link: string; rea
 
 /** Straight wall candidates in a cut, longest first. Proposes only: nothing is placed. */
 export function fitWalls(_ctx: ScriptContext, slice: ScanSlice, spec: FitWallsSpec = {}): readonly WallCandidate[] {
+  assertKnownOptions(spec, FIT_OPTIONS, "building.fitWalls");
   if (!slice || !Array.isArray(slice.xyMm)) throw new ScriptRunError("Pass the cut building.scanSlice returned.");
   const opt = (m: Measure | undefined, what: string) => (m === undefined ? undefined : lengthMm(m, what));
   const fits = fitWallCandidates({ atMm: slice.atMm, thicknessMm: slice.thicknessMm, xy: slice.xyMm }, {
@@ -179,6 +186,7 @@ export function fitWalls(_ctx: ScriptContext, slice: ScanSlice, spec: FitWallsSp
  * largest is within the tolerance. Reads the walls as they stand in this run, so walls the script just placed count.
  */
 export function scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): ScanDeviationReport {
+  assertKnownOptions(spec, DEVIATION_OPTIONS, "building.scanDeviation");
   const cloud = cloudOf(ctx, spec.link);
   const toleranceMm = lengthMm(spec.tolerance, "Tolerance");
   if (!(toleranceMm > 0)) throw new ScriptRunError("Tolerance is more than 0.");

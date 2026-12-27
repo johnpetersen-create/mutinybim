@@ -60,6 +60,7 @@ import {
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
   compareUnderlayLinework,
+  readRegisteredPlan, type PlanFrame, type RegisteredPlan,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
   defaultCamera,
@@ -322,10 +323,11 @@ import {
   listStandardNoteSets,
   type FormatStandardNoteOptions,
 } from "./standard-notes";
-import { drafting, type DetailViewSpec } from "./kit-drafting";
+import { dimensionTextFields, drafting, type DetailViewSpec, type DimensionTextSpec } from "./kit-drafting";
 import { resolveDrawingOwner, resolveSheetElement } from "./sheet-reference";
 import { checkKeynoteConsistency } from "./keynote-consistency";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf, withWorkingEdits } from "./working";
+import { DESIGN_OPTION_SHEET_ID, placeOptionComparisonSpec, type PlaceOptionComparisonSpec } from "./kit-design-options";
 import { SITE_SUMMARY_CONTROLS, siteSummary, siteSummaryNoteCommands, type ProFormaInput, type SiteSummary, type SiteSummaryControl, type SiteSummarySource, type SiteSummaryZoningRead } from "@permitzip/bim-pack-development";
 import { cost } from "./kit-cost";
 import { layoutPoints, layoutPointsForExport, type LayoutPointRow, type LayoutPointSet, type LayoutPointsSpec } from "./kit-layout-points";
@@ -342,6 +344,7 @@ import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingSchedule
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
 import { billOfMaterialsSchedule } from "./kit-bill-of-materials";
+import { assetRegisterSchedule } from "./kit-asset-register";
 export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
 
 /**
@@ -550,6 +553,8 @@ export interface AutoDimensionSpec {
   readonly overall?: boolean;
   /** Distance between the two strings on paper when overall is true (default 3/8"). */
   readonly overallSpacing?: Measure;
+  /** An opaque background under every dimension's text. */
+  readonly mask?: boolean;
   /** Leave out what this view already dimensions the same way (a saved dimension of the same kind and direction on the same element ends), so running the script again adds nothing. Needs "drawing_item" in reads.kinds. Default false. */
   readonly skipExisting?: boolean;
 }
@@ -832,7 +837,7 @@ export interface SpotElevationSpec {
   readonly label?: { readonly view: string; readonly head: { readonly x: Measure; readonly y: Measure }; readonly id?: string };
 }
 
-export interface DimensionInViewSpec {
+export interface DimensionInViewSpec extends DimensionTextSpec {
   /** The view (plan or detail) it is drawn in. */
   readonly view: string;
   /** The two ends, on plan. */
@@ -854,7 +859,7 @@ export interface DimensionInViewSpec {
  * camera makes of it on paper. Give the two ends (`from`, `to`), or `along`
  * for one edge of an element's body.
  */
-export interface Dimension3dSpec {
+export interface Dimension3dSpec extends DimensionTextSpec {
   /** The locked saved 3D view it is drawn in. */
   readonly view: string;
   /** The two ends: model points, or points on elements (they then follow the element). */
@@ -2315,7 +2320,11 @@ interface TemplateScheduleSpec {
   readonly id?: string;
 }
 
+const SITE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<SiteSummarySheetSpec>({ number: true, name: true, id: true, parcelId: true, sources: true, proForma: true, showAmounts: true });
+const SPOT_ELEVATION_OPTIONS = knownOptionKeys<SpotElevationSpec>({ elementId: true, anchor: true, label: true });
+const SPOT_LABEL_OPTIONS = knownOptionKeys<NonNullable<SpotElevationSpec["label"]>>({ view: true, head: true, id: true });
 const TEMPLATE_OPTIONS = knownOptionKeys<TemplateScheduleSpec>({ template: true, name: true, filters: true, id: true });
+const DIMENSION_TEXT_CHANGE_OPTIONS = knownOptionKeys<Parameters<typeof documents.updateDimensionText>[2]>({ textMove: true, mask: true });
 
 function templateDefinition(spec: TemplateScheduleSpec): ScheduleDefinitionV2 {
   assertKnownOptions(spec, TEMPLATE_OPTIONS, "documents.schedule (template form)");
@@ -3054,7 +3063,9 @@ export const documents = {
   },
   /** Return the project elevation of a native run, fitting or part and optionally label it. */
   spotElevation(ctx: ScriptContext, spec: SpotElevationSpec): Measure {
+    assertKnownOptions(spec, SPOT_ELEVATION_OPTIONS, "documents.spotElevation");
     const { label } = spec;
+    if (label) assertKnownOptions(label, SPOT_LABEL_OPTIONS, "documents.spotElevation label");
     const { elevation, ref, at, viewId } = onWorking(ctx, "documents.spotElevation", model => {
       const el = model.elements[spec.elementId];
       if (el?.kind !== "run_segment" && el?.kind !== "run_fitting" && el?.kind !== "part") {
@@ -3137,7 +3148,9 @@ export const documents = {
    * and left of the title block: the same rule and words as the warning an edit gets, and as
    * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
    * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet
-   * notes printing across the border or into the title strip. `labelsOnly` skips these layout checks.
+   * notes printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
+   * surfaces passing through each other to put in order, so some may print over nearer ones. `labelsOnly` skips these
+   * layout checks.
    * `printHash` names the sheet's native drawing as it prints now (not the model revision, nor linked backgrounds).
    * Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
    */
@@ -3165,6 +3178,7 @@ export const documents = {
     if (Array.isArray(ctx) || !spec || typeof spec !== "object") {
       throw new ScriptRunError('documents.siteSummarySheet(ctx, spec) takes your script\'s ctx, then { number, parcelId?, sources?, proForma?, showAmounts? }.');
     }
+    assertKnownOptions(spec, SITE_SUMMARY_SHEET_OPTIONS, "documents.siteSummarySheet");
     const number = typeof spec.number === "string" ? spec.number.trim() : "";
     if (!number) throw new ScriptRunError("documents.siteSummarySheet: give the sheet a number, like \"G-011\".");
     const name = spec.name ?? "SITE SUMMARY";
@@ -3279,6 +3293,8 @@ export const documents = {
   },
   /** Creates a live bill of materials schedule: one row per part type, linked cut sheets, LONG LEAD against `longLeadOver`. */
   billOfMaterialsSchedule,
+  /** Creates a live asset register schedule: one row per placed part, MISSING for each value the model doesn't hold, gaps totalled. */
+  assetRegisterSchedule,
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
@@ -5014,6 +5030,7 @@ export const documents = {
         ...(spec.at ? { at: { x: mm(spec.at.x, "Dimension line x"), y: mm(spec.at.y, "Dimension line y") } } : {}),
         ...(spec.overall ? { overall: true } : {}),
         ...(spec.overallSpacing ? { overallSpacingMm: mm(spec.overallSpacing, "Overall spacing") } : {}),
+        ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
         idPrefix: ctx.id("adim"),
         skipExisting: spec.skipExisting ?? false,
       });
@@ -5450,7 +5467,7 @@ export const documents = {
     });
     if (in3d) {
       const axis = (spec as Dimension3dSpec).axis;
-      ctx.edit({ type: "add_drawing_item", itemId, ownerId: spec.view, shape: "dimension", points: in3d.points, dim: { kind: "aligned", offsetMm: in3d.offsetMm, anchors3d: in3d.anchors3d, ...(axis ? { axis3d: axis } : {}) } });
+      ctx.edit({ type: "add_drawing_item", itemId, ownerId: spec.view, shape: "dimension", points: in3d.points, dim: { kind: "aligned", offsetMm: in3d.offsetMm, anchors3d: in3d.anchors3d, ...(axis ? { axis3d: axis } : {}), ...dimensionTextFields(spec, "documents.dimension") } });
       return itemId;
     }
     if (!("from" in spec) || !spec.from || !spec.to || isModel3dTarget(spec.from) || isModel3dTarget(spec.to) || "along" in spec) {
@@ -5466,9 +5483,28 @@ export const documents = {
         { x: mm(flat.from.x, "Dimension start x"), y: mm(flat.from.y, "Dimension start y") },
         { x: mm(flat.to.x, "Dimension end x"), y: mm(flat.to.y, "Dimension end y") },
       ],
-      dim: { kind: flat.kind ?? "aligned", offsetMm: flat.offset ? mm(flat.offset, "Dimension offset") : -8, ...(flat.direction ? { direction: flat.direction } : {}), ...(flat.refs ? { refs: flat.refs } : {}) },
+      dim: { kind: flat.kind ?? "aligned", offsetMm: flat.offset ? mm(flat.offset, "Dimension offset") : -8, ...(flat.direction ? { direction: flat.direction } : {}), ...(flat.refs ? { refs: flat.refs } : {}), ...dimensionTextFields(flat, "documents.dimension") },
     });
     return itemId;
+  },
+  /**
+   * Moves an existing dimension's text or gives it an opaque background. `textMove` replaces every move the
+   * dimension stores, and null puts all its text back where it prints by itself; `mask: null` makes it see-through.
+   */
+  updateDimensionText(ctx: ScriptContext, dimensionId: string, changes: { readonly textMove?: DimensionTextSpec["textMove"] | null; readonly mask?: boolean | null }): void {
+    assertKnownOptions(changes, DIMENSION_TEXT_CHANGE_OPTIONS, "documents.updateDimensionText");
+    const dim = onWorking(ctx, "documents.updateDimensionText", (m) => {
+      const el = m.elements[dimensionId];
+      if (el?.kind !== "drawing_item" || el.deleted || !el.dim) throw new ScriptRunError(`No dimension "${dimensionId}" on this model. Give its id, and add "drawing_item" to reads.kinds.`);
+      return el.dim;
+    });
+    const { textMoves, mask, ...rest } = dim;
+    const next = dimensionTextFields({ ...(changes.textMove ? { textMove: changes.textMove } : {}), ...(typeof changes.mask === "boolean" ? { mask: changes.mask } : {}) }, "documents.updateDimensionText");
+    ctx.edit({
+      type: "update_drawing_item",
+      itemId: dimensionId,
+      dim: { ...rest, ...(changes.textMove === undefined && textMoves ? { textMoves } : {}), ...(changes.mask === undefined && mask !== undefined ? { mask } : {}), ...next },
+    });
   },
   /**
    * Where a place in the model is in a saved 3D view's picture: the frame its notes' and tags' text is
@@ -6380,6 +6416,20 @@ export const documents = {
     });
     return itemId;
   },
+  /**
+   * Places design options side by side on a sheet as a live calculation block: the options are stored on the block,
+   * and each time the sheet is drawn the comparison runs on the model as it stands (an edit reprints it, an undo
+   * prints it as before). First cost reads "not compared" on a sheet, since prices are private: price with
+   * `checks.compareOptions` and your own book.
+   */
+  placeOptionComparison(ctx: ScriptContext, sheetRef: string, spec: PlaceOptionComparisonSpec): string {
+    const read = placeOptionComparisonSpec("documents.placeOptionComparison", spec);
+    return documents.placeCalcBlock(ctx, sheetRef, DESIGN_OPTION_SHEET_ID, read.spec.at, {
+      ...(read.spec.id !== undefined ? { id: read.spec.id } : {}),
+      title: read.spec.title ?? "DESIGN OPTIONS SIDE BY SIDE",
+      options: read.options,
+    });
+  },
   /** Updates a live calculation block's configurable options (e.g. `hunterCurve`, `supplyPsi`, `maxVelocityFps`, `maxFrictionPsi`, `useBuiltinFallback`) and optional `graphics` (`null` resets). */
   updateCalcBlock(
     ctx: ScriptContext,
@@ -7133,6 +7183,21 @@ export const documents = {
         return impactedSheetsForDiff(beforeModel, afterModel, synthetic);
       }
       return impactedSheetsForDiff(beforeModel, afterModel);
+    });
+  },
+  /**
+   * Reads wall candidates, doors and room labels from a checked window on a level-hosted vector PDF or CAD underlay.
+   * Read-only: places nothing. Each wall says why it was read (paired, gap_closed, single_face, layer_only) and which
+   * source segments it came from; anything else goes in notes with its segment ids. Place what the person accepts with
+   * building.wall and building.spaceInWalls.
+   */
+  readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan & { readonly underlayId: string; readonly levelId: string } {
+    return onWorking(ctx, "documents.readPlan", (model) => {
+      const underlay = allUnderlays(model.elements).find(u => u.id === id);
+      if (!underlay?.vectors) throw new ScriptRunError(`documents.readPlan: "${id}" is no linked drawing with stored vectors this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
+      if (underlay.placement && underlay.placement.kind !== "level")
+        throw new ScriptRunError(`documents.readPlan: "${id}" is hosted on a ${underlay.placement.kind.replace("_", " ")}, not a level. Read a plan linked to a level.`);
+      return { ...readRegisteredPlan(underlay.vectors, frame, unitSystemOf(model)), underlayId: underlay.id, levelId: underlay.levelId };
     });
   },
   /** Compares the stored linework of two placed drawing underlays, without editing either. */

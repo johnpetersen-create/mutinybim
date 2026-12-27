@@ -184,10 +184,13 @@ function shownInSection(model: ModelState, view: ViewElement, candidates: readon
   const nearestOn = (body: Body, front: FaceIndex, toward: Vec2): Vec2 | null => {
     let best: Vec2 | null = null;
     let bestMm = Infinity;
-    const offer = (line: Segment, past: FaceIndex) => {
+    /** Whether any of the line shows. */
+    const offer = (line: Segment, past: FaceIndex): boolean => {
+      let shows = false;
       for (const [s, e] of shownStretches(line, past).flat()) {
         const mm = Math.hypot(e.x - s.x, e.y - s.y);
         if (mm <= SLIVER_MM) continue;
+        shows = true;
         const edge = Math.min(inset, mm / 2) / mm;
         const along = ((toward.x - s.x) * (e.x - s.x) + (toward.y - s.y) * (e.y - s.y)) / (mm * mm);
         const t = Math.max(edge, Math.min(1 - edge, along));
@@ -195,13 +198,17 @@ function shownInSection(model: ModelState, view: ViewElement, candidates: readon
         const d = Math.hypot(at.x - toward.x, at.y - toward.y);
         if (d < bestMm) [best, bestMm] = [at, d];
       }
+      return shows;
     };
     for (const face of body.faces) {
       const seen = bandsOf(face, front);
       for (const [a, b] of seen?.bands ?? []) {
         const edge = Math.min(inset, (b - a) / 2);
-        const line = across(face, Math.max(a + edge, Math.min(b - edge, toward.y)));
-        if (line && seen) offer(line, seen.local);
+        // A band can narrow to nothing toward the head. Its middle still shows, as `faceShows` finds.
+        for (const v of [Math.max(a + edge, Math.min(b - edge, toward.y)), (a + b) / 2]) {
+          const line = across(face, v);
+          if (line && seen && offer(line, seen.local)) break;
+        }
       }
     }
     for (const line of body.lines) offer(line, front);

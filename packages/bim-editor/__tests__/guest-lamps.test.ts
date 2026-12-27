@@ -55,6 +55,22 @@ test("a guest gets the same lamps as a member", () => {
   expect(copy.leftOut.lamps).toBe(0);
 });
 
+test("wherever a guest comes in, every game's view has the building's lamps, breakers and mesh files", () => {
+  const views = elementsOfKind(model.elements, "view").filter((el) => el.props?.walkGame && !el.props.workingFor);
+  const files = (of: ModelState) => elementsOfKind(of.elements, "part_type").flatMap((type) => type.definition.model?.features.flatMap((f) => (f.kind === "imported" ? [f.body.contentHash] : [])) ?? []).sort();
+  // The 3D model as everyone else opens it, and then each of the games.
+  const [first, ...rest] = [null, ...views.map((el) => el.id)].map((start) => playCopy(model, start).model);
+  if (!first) throw new Error("no copy");
+  expect(views.length).toBeGreaterThan(1);
+  expect(elementsOfKind(first.elements, "view").map((el) => el.id)).toEqual(expect.arrayContaining(views.map((el) => el.id)));
+  expect(lampsOf(first)).toEqual(lampsOf(model));
+  expect(files(first).length).toBeGreaterThan(0);
+  for (const own of rest) {
+    expect(answers(own)).toEqual(answers(first));
+    expect(files(own)).toEqual(files(first));
+  }
+}, 180_000);
+
 test("a troffer's face covers its lens, not a bar of the frame round it", () => {
   const light = part("showcase-power-light-1");
   const lamp = lampsOf(model).find(({ id }) => id === light.id);

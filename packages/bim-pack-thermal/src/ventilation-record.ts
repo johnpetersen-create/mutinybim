@@ -16,6 +16,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
 import { chartAxis, clock, dayNames, hourKey, SUMMARY_KEY, unique } from "./saved-days";
+import { roomCapacitanceNotes } from "./epjson/room-capacitance";
 import type { ThermalSolveResult } from "./solver/types";
 import type { VentilationResult, VentilationRoomResult, VentilationUnitResult } from "./solver/ventilation-readback";
 import { thermalResultWatch } from "./unit-air-record";
@@ -92,7 +93,7 @@ function runNotes(run: VentilationResult): readonly string[] {
  * The commands that save a run's CO2 and outdoor airflow, one record for each
  * unit and each room. Put them last in the batch, with the air states.
  */
-export function ventilationCommands(model: ModelState, result: Pick<ThermalSolveResult, "status" | "engineVersion" | "watchedElementIds" | "ventilation">, run: { readonly ranAt: string }): readonly Command[] {
+export function ventilationCommands(model: ModelState, result: Pick<ThermalSolveResult, "status" | "engineVersion" | "watchedElementIds" | "ventilation" | "roomCapacitance">, run: { readonly ranAt: string }): readonly Command[] {
   const found = result.status === "succeeded" ? result.ventilation : undefined;
   if (!found || found.rooms.length === 0) return [];
   const modes = dayNames(unique(found.rooms.map((r) => r.designDay)));
@@ -104,7 +105,7 @@ export function ventilationCommands(model: ModelState, result: Pick<ThermalSolve
     watchedIds: [...watch.watchedIds], watchedKinds: [...(watch.watchedKinds ?? [])], ranOnInputs,
     values: values.slice(0, ANALYSIS_RESULT_LIMITS.values), notes: unique(notes).map((n) => n.slice(0, 600)).slice(0, ANALYSIS_RESULT_LIMITS.notes),
   });
-  const shared = runNotes(found);
+  const shared = [...runNotes(found), ...(result.roomCapacitance ? roomCapacitanceNotes(result.roomCapacitance) : [])];
   const units = unique(found.units.map((u) => u.equipmentId)).flatMap((id) => {
     const days = found.units.filter((u) => u.equipmentId === id);
     const [first] = days;

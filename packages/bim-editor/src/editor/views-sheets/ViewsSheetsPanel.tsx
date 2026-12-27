@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState } from 'react'
-import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
+import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
 import { MAY_BE_ON_SEVERAL_SHEETS, canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -60,8 +60,6 @@ export type PanelRequest =
   | { readonly kind: 'export_3d' }
   /** Sheets › Project info: the facts every title block prints, filled in once. */
   | { readonly kind: 'project_info' }
-  /** Open Cmd+J on a new thread with a drafted prompt to make sheets, views and schedules by script (nothing is sent or changed until the person approves). */
-  | { readonly kind: 'agent_make' }
 
 interface Props {
   readonly model: ModelState | null
@@ -166,11 +164,6 @@ export function NewMenuItems({ onRequest, disabled }: { onRequest: (request: Pan
       <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_sheet' })}>
         <FileText data-icon="inline-start" />
         New sheet
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'agent_make' })} data-testid="new-menu-agent-make">
-        <Sparkles data-icon="inline-start" />
-        Make sheets, views and schedules with the agent…
       </DropdownMenuItem>
     </>
   )
@@ -594,7 +587,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
           </Collapsible>
           <Group title="Sheets" count={sheets.length} root {...sheetsState}>
             {sheets.length === 0 ? (
-              <p className="px-2 py-1 text-xs text-muted-foreground">No sheets yet. Use + to make one, then drag views onto it, or have the agent make the set.</p>
+              <p className="px-2 py-1 text-xs text-muted-foreground">No sheets yet.{canEdit && ' Choose + → New sheet, then drag views onto it.'}</p>
             ) : sheetGroups ? (
               <div className="flex flex-col" data-testid="sheet-groups">
                 {sheetGroups.map((g) => (
@@ -606,19 +599,6 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
             ) : (
               sheets.map(renderSheet)
             )}
-            <div className="px-1 pt-1">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="flex">
-                    <Button variant="outline" size="sm" className="h-auto flex-1 py-1.5 whitespace-normal" disabled={!canEdit} onClick={() => onRequest({ kind: 'agent_make' })} data-testid="views-agent-make">
-                      <Sparkles data-icon="inline-start" />
-                      Make with the agent…
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>{canEdit ? 'Opens Cmd+J with a drafted request for sheets, views and schedules. Edit it, send it; nothing changes until you approve.' : blockedReason}</TooltipContent>
-              </Tooltip>
-            </div>
             {sheets.length > 0 && (
               <div className="flex flex-wrap gap-1 px-1 pt-1">
                 <Tooltip>
@@ -646,7 +626,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
               </div>
             )}
           </Group>
-          {(index?.views.length ?? 0) === 0 && (
+          {canEdit && (index?.views.length ?? 0) === 0 && (
             <p className="text-xs text-muted-foreground">Make a floor plan for a level, draw a section in it, then put both on a sheet.</p>
           )}
         </>

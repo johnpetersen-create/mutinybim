@@ -142,7 +142,7 @@ export function showcasePrecastBearing(): readonly Command[] {
     },
     // Past both tees' edges and clear of the columns, and taller than the tees, so only the phases keep it quiet.
     {
-      type: "create_element", elementId: ids.existingWall, levelId: "L1", kind: "wall", label: "EW-1 existing wall",
+      type: "create_element", elementId: ids.existingWall, levelId: "L1", kind: "wall",
       placement: { kind: "line", start: at(-4, 20), end: at(34, 20) },
       size: { thicknessMm: Math.round(8 * IN), heightMm: Math.round(16 * FT) }, values: { mark: "EW-1" },
     },

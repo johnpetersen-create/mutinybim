@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import type { ViewElement } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { TooltipProvider } from '../src/ui/tooltip'
-import { useWalk, type Walk, type WalkInput, type WalkView } from '../src/editor/walk/use-walk'
+import { useWalk, type Walk, type WalkInput } from '../src/editor/walk/use-walk'
 import { WalkLine } from '../src/editor/walk/walk-line'
 import { WalkShell } from '../src/editor/walk/WalkShell'
 
@@ -45,7 +46,7 @@ function viewerWith() {
   return { viewer, as3d: viewer as unknown as ModelViewer3D, set, say: (text: string) => hint(text, true), reach: (n: number) => reached(n) }
 }
 
-const VIEW = { id: 'v1', viewType: 'three_d', props: { walkProfile: { eyeHeightMm: 1200 }, walkCourse: { checkpoints: [{ x: 0, y: 0, z: 0, label: 'Lobby' }] } } } as unknown as WalkView
+const VIEW = { id: 'v1', viewType: 'three_d', props: { walkProfile: { eyeHeightMm: 1200 }, walkCourse: { checkpoints: [{ x: 0, y: 0, z: 0, label: 'Lobby' }] } } } as unknown as ViewElement
 const me = { id: 'ana', name: 'Ana' }
 const nothing = () => undefined
 
@@ -81,7 +82,7 @@ test('the game saved on the view is played from the shell, so a guest plays it t
   const startWalkGame = jest.fn(() => ({ missing: [], begin, gentle: nothing, end: nothing, dispose: nothing }))
   Object.assign(viewer, { startWalkGame })
   const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
-  render(<Page viewer={as3d} alone view={{ ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as WalkView} />)
+  render(<Page viewer={as3d} alone view={{ ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as ViewElement} />)
   expect(screen.queryByTestId('walk-game-roles')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Walk' }))
   expect(startWalkGame).toHaveBeenCalledWith(walkGame, expect.any(Function), 'v1')
@@ -89,11 +90,43 @@ test('the game saved on the view is played from the shell, so a guest plays it t
   expect(begin).toHaveBeenCalledWith('guard')
 })
 
+test('a game picked from another view shows the walk as its own view does, and never ends the walk', () => {
+  const { viewer, as3d, set } = viewerWith()
+  const order: string[] = []
+  const wearView = jest.fn((view: { readonly id: string } | null) => { order.push(`wear ${view?.id ?? 'nothing'}`) })
+  const startWalkGame = jest.fn(() => {
+    order.push('start')
+    return { missing: [], begin: nothing, gentle: nothing, end: nothing, dispose: () => { order.push('end') } }
+  })
+  Object.assign(viewer, { startWalkGame, wearView })
+  const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
+  const night = { id: 'night', viewType: 'three_d', props: { walkGame, hiddenElementIds: ['car'] } } as unknown as ViewElement
+  render(<Page viewer={as3d} views={[VIEW, night]} />)
+  expect(screen.queryByTestId('walk-game-offer')).toBeNull()
+  act(() => set(true))
+  const column = screen.getByTestId('walk-panels')
+  expect(column).toContainElement(screen.getByTestId('walk-game-offer'))
+  viewer.setGameWalkProfile.mockClear()
+  fireEvent.click(screen.getByRole('button', { name: 'Play Lights out' }))
+  expect(wearView).toHaveBeenLastCalledWith(night)
+  expect(startWalkGame).toHaveBeenCalledWith(walkGame, expect.any(Function), 'night')
+  // The open view's course isn't part of it.
+  expect(screen.queryByTestId('walk-course-progress')).toBeNull()
+  // Setting the page's own body would put them out of the walk.
+  expect(viewer.setGameWalkProfile).not.toHaveBeenCalled()
+  expect(viewer.gameWalking()).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Leave' }))
+  expect(wearView).toHaveBeenLastCalledWith(null)
+  // A round that is on moves whoever comes into it at once, so the viewer has to know where they stood by then.
+  expect(order.slice(-4)).toEqual(['wear night', 'start', 'end', 'wear nothing'])
+  expect(screen.getByTestId('walk-course-progress')).toBeInTheDocument()
+})
+
 test('the game and the meeting share one column, the game first, so neither lies over the other', async () => {
   const { viewer, as3d, set } = viewerWith()
   Object.assign(viewer, { startWalkGame: () => ({ missing: [], begin: nothing, gentle: nothing, end: nothing, dispose: nothing }) })
   const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
-  const view = { ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as WalkView
+  const view = { ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as ViewElement
   let now: object | null = {
     you: 'ana', host: 'ana', startedAt: 1, people: [{ id: 'ana', actorId: 'ana', name: 'Ana', muted: true, talking: false, voice: 'v' }], canEnd: false, muted: true, noVoice: null, direct: false,
     fading: false, chat: [], soundBlocked: false, failed: [], notice: null, passing: null,

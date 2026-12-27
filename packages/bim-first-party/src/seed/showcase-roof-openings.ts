@@ -5,10 +5,11 @@ import { convert } from "@permitzip/bim-units";
 
 /**
  * A-1109: openings through a pitched roof. A 40 x 24 ft gable roof on the
- * Roof level, 4 in 12, hosts four openings: a rectangular duct's, a round
- * duct's, a hatch's, and a skylight's that crosses the ridge. Each duct and
- * each curb comes up through its opening from below the roof with 1 in clear,
- * so the clash check is quiet; close an opening and it reports what stood in
+ * Roof level, 4 in 12, hosts five openings: a rectangular duct's, a round
+ * duct's, an L-shaped chase for two more, a hatch's, and a skylight's that
+ * crosses the ridge. Each duct and
+ * each curb comes up through its opening from below the roof with at least
+ * 1 in clear, so the clash check is quiet; close an opening and it reports what stood in
  * it. The roof takes its thickness from its roof type, and the roof schedule
  * gives the type and the areas less the openings. The skylight's type states
  * an SHGC and the hatch's a U-value, so the energy model reads one as glass and
@@ -33,10 +34,10 @@ export const ROOF_OPENINGS_VIEWS = {
   area: "view-a1109-roof-area",
 } as const;
 export const ROOF_OPENINGS_IDS = { type: "a1109-roof-type", roof: "a1109-roof", hatch: "a1109-hatch-curb", skylight: "a1109-skylight-curb" } as const;
-export const ROOF_OPENINGS_DUCTS = { rect: "a1109-supply", round: "a1109-exhaust" } as const;
+export const ROOF_OPENINGS_DUCTS = { rect: "a1109-supply", round: "a1109-exhaust", chaseEast: "a1109-chase-east", chaseNorth: "a1109-chase-north" } as const;
 const GROUP = "group-a1109-roof-openings";
-const SYSTEMS = { rect: "sys-a1109-supply", round: "sys-a1109-exhaust" } as const;
-/** The two ducts are isolated runs: kept out of the building's air schematics. */
+const SYSTEMS = { rect: "sys-a1109-supply", round: "sys-a1109-exhaust", chaseEast: "sys-a1109-chase-east", chaseNorth: "sys-a1109-chase-north" } as const;
+/** The ducts are isolated runs: kept out of the building's air schematics. */
 export const ROOF_OPENINGS_SYSTEMS: readonly string[] = Object.values(SYSTEMS);
 
 const W = 40;
@@ -52,6 +53,13 @@ export const ROOF_OPENINGS = {
   round: { x: 8, y: 18, widthIn: 14, depthIn: 14 },
   hatch: { x: 32, y: 6, widthIn: 38, depthIn: 32 },
   skylight: { x: 25, y: D / 2, widthIn: 50, depthIn: 50 },
+} as const;
+
+/** The L-shaped chase: its corners, ft from the same corner, and the 12 in riser in each leg. */
+export const ROOF_OPENINGS_CHASE = {
+  corners: [[14.5, 4.5], [17.5, 4.5], [17.5, 5.75], [15.75, 5.75], [15.75, 7.5], [14.5, 7.5]],
+  east: { x: 16.75, y: 5.125 },
+  north: { x: 15.125, y: 6.75 },
 } as const;
 
 const ROOF_AREA_SCHEDULE: ScheduleDefinitionV2 = {
@@ -99,7 +107,7 @@ function curbType(typeName: string, opening: { readonly widthIn: number; readonl
   };
 }
 
-/** The roof with its four openings, and the ducts and curbs that pass through them. */
+/** The roof with its five openings, and the ducts and curbs that pass through them. */
 export function showcaseRoofOpenings(): readonly Command[] {
   const { rect: supply, round, hatch, skylight } = ROOF_OPENINGS;
   const curb = (partId: string, typeId: string, partType: PartTypeDefinition, opening: { readonly x: number; readonly y: number }, bottomFt: number, mark: string): Command => ({
@@ -114,12 +122,14 @@ export function showcaseRoofOpenings(): readonly Command[] {
     { type: "create_element_type", typeId: ROOF_OPENINGS_IDS.type, name: "R-1", forKinds: ["architecture.roof"], size: { thicknessMm: Math.round(10 * IN) }, values: { "architecture.assembly_name": "A-1109 roof (gable)" } },
     {
       type: "create_element", kind: "architecture.roof", elementId: ROOF_OPENINGS_IDS.roof, levelId: "ROOF", typeId: ROOF_OPENINGS_IDS.type,
-      placement: { kind: "area", outline: rect(0, 0, W, D), holes: Object.values(ROOF_OPENINGS).map((o) => around(o.x, o.y, o.widthIn, o.depthIn)) },
+      placement: { kind: "area", outline: rect(0, 0, W, D), holes: [...Object.values(ROOF_OPENINGS).map((o) => around(o.x, o.y, o.widthIn, o.depthIn)), ROOF_OPENINGS_CHASE.corners.map(([x, y]) => at(x, y))] },
       values: { "architecture.roof_form": "gable", "architecture.slope_rise": RISE, "architecture.slope_direction_deg": 90 },
     },
     // Rectangular duct sides run with the plan axes: 20 in along x, 14 in along y.
     riser(ROOF_OPENINGS_DUCTS.rect, { id: SYSTEMS.rect, kind: "supply_air", name: "A-1109 supply" }, { shape: "rect", width: Math.round(14 * IN), height: Math.round(20 * IN) }, supply),
     riser(ROOF_OPENINGS_DUCTS.round, { id: SYSTEMS.round, kind: "exhaust_air", name: "A-1109 exhaust" }, { shape: "round", diameter: Math.round(12 * IN) }, round),
+    riser(ROOF_OPENINGS_DUCTS.chaseEast, { id: SYSTEMS.chaseEast, kind: "exhaust_air", name: "A-1109 chase, east" }, { shape: "round", diameter: Math.round(12 * IN) }, ROOF_OPENINGS_CHASE.east),
+    riser(ROOF_OPENINGS_DUCTS.chaseNorth, { id: SYSTEMS.chaseNorth, kind: "exhaust_air", name: "A-1109 chase, north" }, { shape: "round", diameter: Math.round(12 * IN) }, ROOF_OPENINGS_CHASE.north),
     curb(ROOF_OPENINGS_IDS.hatch, "showcase:a1109-hatch-curb@1", curbType("Hatch, 36 x 30 in", hatch, 3, ROOF_OPENINGS_THERMAL.hatch), hatch, underside(hatch.y) - 1, "RH-1"),
     curb(ROOF_OPENINGS_IDS.skylight, "showcase:a1109-skylight-curb@1", curbType("Skylight, 48 x 48 in", skylight, 3.5, ROOF_OPENINGS_THERMAL.skylight), skylight, underside(skylight.y) - 1.5, "SK-1"),
   ];
@@ -205,11 +215,11 @@ export function showcaseRoofOpeningsSheet(model: ModelState, run: SeedRunner, id
         { runs: [{ text: "SHOWCASE: OPENINGS THROUGH A PITCHED ROOF", bold: true }] },
         { runs: [{ text: "A flat, shed, gable or hip roof hosts openings as a floor slab does. Each opening is cut plumb, and its size is level, as a curb is measured, not along the slope." }] },
         { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
-        { runs: [{ text: "1. Plan: four openings. The ridge line stops at the skylight and carries on past it." }] },
-        { runs: [{ text: "2. Sections: each duct and curb comes up through its opening with 1 in clear, so the clash check has no finding for it." }] },
+        { runs: [{ text: "1. Plan: five openings, one an L-shaped chase for two ducts. The ridge line stops at the skylight and carries on past it." }] },
+        { runs: [{ text: "2. Sections: each duct and curb comes up through its opening with at least 1 in clear, so the clash check has no finding for it." }] },
         { runs: [{ text: "3. Schedule: areas less the openings. The roof's type, R-1, gives the 10 in thickness." }] },
         { runs: [{ text: energyWords(model, run) }] },
-        { runs: [{ text: "Script: building.roofOpening. Editor: Architecture, Roof opening. Examples: roof-opening, skylight-energy." }] },
+        { runs: [{ text: "Script: building.roofOpening, building.removeOpening. Editor: Architecture, Roof opening. Examples: roof-opening, skylight-energy." }] },
       ],
     },
   ];

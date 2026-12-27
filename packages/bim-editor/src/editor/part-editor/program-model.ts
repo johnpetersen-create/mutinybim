@@ -1,5 +1,5 @@
 import {
-  isSolidProgramModel, type PartModel, type PartModel2, type PartModel3, type PartFeature,
+  PART_EDITOR_COPY_VERSION, isSolidProgramModel, type PartModel, type PartModel2, type PartModel3, type PartFeature,
   type PartTypeDefinition as Definition, type Sketch,
 } from '@permitzip/bim-kernel'
 
@@ -112,5 +112,5 @@ export function programDefinition(def:Definition): ProgramDefinition {
   if (!m) throw new Error('Open this part in the sketch editor first.')
   if (isSolidProgramModel(m)) return {...def,model:m}
   const empty:PartModel2 = {...m,schema:2,profiles:[],features:[],sketches:[],symbols:[]}
-  return {...def, source:{kind:'builtin',libraryVersion:'part-editor-solid-copy'}, model:writeSketchControls(empty,m)}
+  return {...def, source:{kind:'builtin',libraryVersion:PART_EDITOR_COPY_VERSION}, model:writeSketchControls(empty,m)}
 }

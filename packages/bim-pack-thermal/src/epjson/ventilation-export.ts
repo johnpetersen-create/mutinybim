@@ -4,6 +4,7 @@ import { activePackSet } from "@permitzip/bim-pack/runtime";
 import { cfmWords, floorAreaBounds, OCCUPANT_DIVERSITY_POINT, readVentilationControl, roomOutdoorAirNeed, roomOutdoorAirRates, type FloorAreaBounds, type RoomOutdoorAirRates, type StatedVentilationControl, type UnitVentilationControlInput, type VentilationControl } from "../ventilation-control";
 import { byMembership } from "./air-loop-membership";
 import type { HvacTopologyAirLoopSummary, HvacTopologySummary } from "./hvac-topology";
+import { RunInputRefusal } from "./run-input-refusal";
 
 /**
  * Puts CO2, one other contaminant and each unit's outdoor airflow control into
@@ -53,9 +54,9 @@ export interface VentilationRunOptions {
 }
 
 /** The run can't be made as asked. Each problem says what to add. */
-export class VentilationControlRefusal extends Error {
-  constructor(readonly problems: readonly string[]) {
-    super(`The CO2 and ventilation run needs more: ${problems.join(" ")}`);
+export class VentilationControlRefusal extends RunInputRefusal {
+  constructor(problems: readonly string[]) {
+    super("The CO2 and ventilation run needs more", "ventilation_input", problems);
     this.name = "VentilationControlRefusal";
   }
 }

@@ -111,6 +111,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
 - [`building.roofOpening`](#buildingroofopening): Cut a through-hole in an existing roof (flat, shed, gable or hip) for a duct, curb, hatch or skylight.
 - [`building.opening`](#buildingopening): Place a cased passage with jambs and head trim and no door leaf.
+- [`building.removeOpening`](#buildingremoveopening): Close one opening in a floor slab or a roof: the one the plan point `at` is in.
 - [`building.planArea`](#buildingplanarea): Read only.
 - [`building.slabEdge`](#buildingslabedge): A turned-down or thickened edge on a slab: concrete `width` wide inside the slab's edge, hanging `depth` below its underside (`profile: "tapered"` narrows it to `bottomWidth` at the bottom).
 - [`building.removeSlabEdge`](#buildingremoveslabedge): Remove one turned-down edge (by its id) from a slab, including one left unbound because its edge was cut away.
@@ -227,7 +228,7 @@ export default defineScript({
 
 ## building.walls
 
-Walls along the points, one per leg; `closed` joins the last point to the first. A fixed `height`, or a `top`: `{ level, offset }` (up to a level; `topLevel` / `topOffset` say the same), "structure above" (the underside of the slab or deck over it), "ceiling", "roof" (sloped under a pitched roof), or `{ to, offset }`. To attach the wall to a particular slab, use `top: { to: "structure above", elementId: slabId, offset }`. The height then follows it. `base`: "slab below" (the top of the floor under it) or `{ offset }` off the level. Returns the chain (element(1) is the first wall).
+Walls along the points, one per leg; `closed` joins the last point to the first. A fixed `height`, or a `top`: `{ level, offset }` (up to a level; `topLevel` / `topOffset` say the same), "structure above" (the underside of the slab or deck over it), "ceiling", "roof" (sloped under a pitched roof), or `{ to, offset }`. To attach the wall to a particular slab, use `top: { to: "structure above", elementId: slabId, offset }`. The height then follows it. `base`: "slab below" (the top of the floor under it) or `{ offset }` off the level. Every wall gets the same `label` as its mark (`values.mark`). Returns the chain (element(1) is the first wall).
 
 ```ts
 walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle
@@ -259,13 +260,13 @@ export default defineScript({
 
 ## building.wall
 
-One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
+One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above. Tags and schedules print `label` as the wall's mark (`values.mark`). A conflicting mark is refused. See `wall-marks`.
 
 ```ts
 wall(ctx: ScriptContext, spec: WallSpec): string
 ```
 
-Topics: wall, partition, one wall, top, structure above, ceiling, roof
+Topics: wall, partition, one wall, wall label, wall mark, name a wall, top, structure above, ceiling, roof
 
 <details><summary>Example script</summary>
 
@@ -786,7 +787,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["architecture.roof", "element_type"] },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Cut a curb opening, and keep it and the courtyard open as the roof changes from assembly R1 to R2." });
+    ctx.note({ publicNote: "Cut a curb opening and an L-shaped chase, close a wrong cut, and keep the rest open as the roof changes from assembly R1 to R2." });
     const level = building.level(ctx, { name: "Courtyard roof", elevation: mm(5000), buildingStory: false });
     const r1 = building.roofType(ctx, { id: "courtyard-r1", name: "R1", thickness: mm(180) });
     const r2 = building.roofType(ctx, { id: "courtyard-r2", name: "R2", thickness: mm(240), values: { "architecture.assembly_name": "R2 insulated deck" } });
@@ -797,9 +798,14 @@ export default defineScript({
     });
     // An opening for a rooftop curb, 1 in clear all round. Its sides are plumb and its size is level, as the curb is.
     building.roofOpening(ctx, { roof, center: at(8000, 1500), width: units.in(50), depth: units.in(38) });
+    // Any other shape goes in by its corners: an L-shaped chase for two risers.
+    building.roofOpening(ctx, { roof, points: [at(1000, 5000), at(2500, 5000), at(2500, 5600), at(1600, 5600), at(1600, 6500), at(1000, 6500)] });
+    // One cut in the wrong place closes by a point in it. The others stay.
+    building.roofOpening(ctx, { roof, center: at(8000, 6500), diameter: units.in(14) });
+    building.removeOpening(ctx, { host: roof, at: at(8000, 6500) });
     building.setType(ctx, roof, r2);
     const covered = (x: number) => building.surfacesAt(ctx, { level, at: at(x, 4000) }).roof !== null;
-    ctx.report("Roof coverage", { courtyardOpen: !covered(5000), deckPresent: covered(2000) });
+    ctx.report("Roof coverage", { courtyardOpen: !covered(5000), deckPresent: covered(2000), openings: building.planArea(ctx, roof).holes.length });
   },
 });
 ```
@@ -3125,7 +3131,7 @@ export default defineScript({
 
 ## building.curtainWall
 
-A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial` and `glazingMaterial`; returns its id. A view at coarse detail draws the wall as one block. Host doors and windows in it: mullions land at each jamb, a bar at each head and raised sill, and no mullion, track or glass crosses them. A swinging door in it has a glazed leaf in the mullions' finish; `glazedLeaf: false` keeps it solid. `mullions` sets the spacing, positions, face width and transoms (see `building.setMullions`). Set in a `building.wallOpening` of another wall, it counts as that wall's glass in the envelope and load tools, with `architecture.thermal_transmittance` (W/(m²·K)) and `architecture.shgc` from its `values` (example `storefront-in-wall-opening`).
+A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial` and `glazingMaterial`; returns its id. A `label` sets its mark as for `building.wall`. A view at coarse detail draws the wall as one block. Host doors and windows in it: mullions land at each jamb, a bar at each head and raised sill, and no mullion, track or glass crosses them. A swinging door in it has a glazed leaf in the mullions' finish; `glazedLeaf: false` keeps it solid. `mullions` sets the spacing, positions, face width and transoms (see `building.setMullions`). Set in a `building.wallOpening` of another wall, it counts as that wall's glass in the envelope and load tools, with `architecture.thermal_transmittance` (W/(m²·K)) and `architecture.shgc` from its `values` (example `storefront-in-wall-opening`).
 
 ```ts
 curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string; readonly glazingMaterial?: string; readonly mullions?: MullionSpec }): string
@@ -3951,7 +3957,7 @@ export default defineScript({
 
 ## building.floorOpening
 
-Cut a through-hole in an existing floor slab. Supply a plan center and either a clear diameter (circumscribed 64-sided bore) or axis-aligned width and depth. Include sleeve outside diameter and installation allowance. Preserves prior cuts and returns the slab id.
+Cut a through-hole in an existing floor slab. Supply a plan center and either a clear diameter (circumscribed 64-sided bore) or axis-aligned width and depth, or give `points`, the corners in order, for any other shape. Include sleeve outside diameter and installation allowance. Preserves prior cuts and returns the slab id.
 
 ```ts
 floorOpening(ctx: ScriptContext, spec: FloorOpeningSpec): string
@@ -3979,7 +3985,7 @@ const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
 
 ## building.roofOpening
 
-Cut a through-hole in an existing roof (flat, shed, gable or hip) for a duct, curb, hatch or skylight. The sides are plumb and the size is level, as a curb is measured, not along the slope: give a center in plan and either a clear diameter or axis-aligned width and depth. It may cross a ridge. Preserves the slope and prior cuts and returns the roof id. The roof and the deck slab under it are separate: cut the slab with `building.floorOpening`. A move carries the openings. In the energy model an opening is a skylight when the part in it states an SHGC (`shgc`), an opaque hatch when it states only a U-value (`u_value`), and roof otherwise, with a warning when nothing is in it (example `skylight-energy`). To move or close one, send `set_element_placement` with the roof's outline and the `holes` to keep. The clash check reports a run, or a curb that starts below the roof, where no opening clears it.
+Cut a through-hole in an existing roof (flat, shed, gable or hip) for a duct, curb, hatch or skylight. The sides are plumb and the size is level, as a curb is measured, not along the slope: give a center in plan and either a clear diameter or axis-aligned width and depth, or `points`, the corners in order, for any other shape. It may cross a ridge. Preserves the slope and prior cuts and returns the roof id. The roof and the deck slab under it are separate: cut the slab with `building.floorOpening`. A move carries the openings. In the energy model an opening is a skylight when the part in it states an SHGC (`shgc`), an opaque hatch when it states only a U-value (`u_value`), and roof otherwise, with a warning when nothing is in it (example `skylight-energy`). Close one with `building.removeOpening`; to move one, close it and cut it again. The clash check reports a run, or a curb that starts below the roof, where no opening clears it.
 
 ```ts
 roofOpening(ctx: ScriptContext, spec: RoofOpeningSpec): string
@@ -4001,7 +4007,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["architecture.roof", "element_type"] },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Cut a curb opening, and keep it and the courtyard open as the roof changes from assembly R1 to R2." });
+    ctx.note({ publicNote: "Cut a curb opening and an L-shaped chase, close a wrong cut, and keep the rest open as the roof changes from assembly R1 to R2." });
     const level = building.level(ctx, { name: "Courtyard roof", elevation: mm(5000), buildingStory: false });
     const r1 = building.roofType(ctx, { id: "courtyard-r1", name: "R1", thickness: mm(180) });
     const r2 = building.roofType(ctx, { id: "courtyard-r2", name: "R2", thickness: mm(240), values: { "architecture.assembly_name": "R2 insulated deck" } });
@@ -4012,9 +4018,14 @@ export default defineScript({
     });
     // An opening for a rooftop curb, 1 in clear all round. Its sides are plumb and its size is level, as the curb is.
     building.roofOpening(ctx, { roof, center: at(8000, 1500), width: units.in(50), depth: units.in(38) });
+    // Any other shape goes in by its corners: an L-shaped chase for two risers.
+    building.roofOpening(ctx, { roof, points: [at(1000, 5000), at(2500, 5000), at(2500, 5600), at(1600, 5600), at(1600, 6500), at(1000, 6500)] });
+    // One cut in the wrong place closes by a point in it. The others stay.
+    building.roofOpening(ctx, { roof, center: at(8000, 6500), diameter: units.in(14) });
+    building.removeOpening(ctx, { host: roof, at: at(8000, 6500) });
     building.setType(ctx, roof, r2);
     const covered = (x: number) => building.surfacesAt(ctx, { level, at: at(x, 4000) }).roof !== null;
-    ctx.report("Roof coverage", { courtyardOpen: !covered(5000), deckPresent: covered(2000) });
+    ctx.report("Roof coverage", { courtyardOpen: !covered(5000), deckPresent: covered(2000), openings: building.planArea(ctx, roof).holes.length });
   },
 });
 ```
@@ -4056,6 +4067,39 @@ export default defineScript({
     }
     const rows = documents.scheduleRows(ctx, schedule).rows.filter(row => row.cells.mark === "CO201" || row.cells.mark === "D201");
     ctx.report("Opening operations", rows.map(row => ({ mark: row.cells.mark, operation: row.cells.swing })));
+  },
+});
+```
+
+</details>
+
+## building.removeOpening
+
+Close one opening in a floor slab or a roof: the one the plan point `at` is in. The others stay, and so do the slab or roof's id, slope and thickness. Returns its id. `building.planArea(ctx, id).holes` lists the corners of every opening. Refused where no opening is, or more than one, with a list of what is there. An opening that belongs to an element of its own, such as a door in a wall, isn't closed here: the refusal names the element to delete or move. To move an opening, close it and cut it again with `building.floorOpening` or `building.roofOpening`.
+
+```ts
+removeOpening(ctx: ScriptContext, spec: RemoveOpeningSpec): string
+```
+
+Topics: remove opening, close opening, delete hole, fill hole, patch slab, infill opening, holes, floor opening, roof opening, move opening, undo opening
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const floor = building.floor(ctx, { level: "L1", points: [p(0,0), p(20,0), p(20,10), p(0,10)], thickness: units.in(8) });
+    building.floorOpening(ctx, { floor, center: p(4,5), diameter: units.in(6) });
+    // An L-shaped chase, by its corners.
+    building.floorOpening(ctx, { floor, points: [p(10,2), p(14,2), p(14,4), p(12,4), p(12,7), p(10,7)] });
+    // Close the round one. The chase stays.
+    building.removeOpening(ctx, { host: floor, at: p(4,5) });
+    ctx.report("Openings left", building.planArea(ctx, floor).holes.length);
   },
 });
 ```
@@ -4415,13 +4459,13 @@ export default defineScript({
 
 ## building.space
 
-A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id. Loads, schedules and `{occupants}` space tags read spaces.
+A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id. Give one ring for `outline`. Unknown options such as `holes` are refused. Loads, schedules and `{occupants}` space tags read spaces.
 
 ```ts
 space(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline?: PlanPoint[]; ceilingHeight?: Measure; occupants?: number; occupantsBasis?: OccupantsBasis; use?: SpaceUseInput; id?: string }): string
 ```
 
-Topics: room, space, number, occupancy, occupants, space use
+Topics: room, space, space outline, space options, room holes, number, occupancy, occupants, space use
 
 <details><summary>Example script</summary>
 
@@ -4640,7 +4684,7 @@ export default defineScript({
 
 ## building.editSpace
 
-With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `occupantsBasis` (why the count stands: `source`, `justification`, `reference`, `approval`; a new count without one drops the old reason), `ceilingHeight`, `slabToSlab`, or `note`.
+With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `occupantsBasis` (why the count stands: `source`, `justification`, `reference`, `approval`; a new count without one drops the old reason), `ceilingHeight`, `slabToSlab`, or `note`. Unknown options such as `holes` are refused.
 
 ```ts
 editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void

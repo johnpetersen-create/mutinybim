@@ -37,10 +37,11 @@ export const CURATED_VISUAL_ASSET_ID = {
   loungeArmchair: "architecture.lounge_armchair",
   conferenceTable: "architecture.conference_table",
   taskWorkstation: "architecture.task_workstation",
-  // Civil / Site (4)
+  // Civil / Site (5)
   deciduousTree: "civil.deciduous_tree",
   palmTree: "civil.palm_tree",
   evergreenCypress: "civil.evergreen_cypress",
+  snowyPine: "civil.snowy_pine",
   architecturalBollard: "civil.architectural_bollard",
 } as const;
 
@@ -263,6 +264,20 @@ const MAT_FOLIAGE_EVERGREEN_PINE: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#306142"),
   metallicFactor: 0,
   roughnessFactor: 0.85,
+};
+
+const MAT_FOLIAGE_WINTER_PINE: GlbPbrMaterial = {
+  name: "foliage_winter_pine",
+  baseColorFactor: hexToLinearRgba("#36473c"),
+  metallicFactor: 0,
+  roughnessFactor: 0.95,
+};
+
+const MAT_SNOW_ON_BOUGHS: GlbPbrMaterial = {
+  name: "snow_on_boughs",
+  baseColorFactor: hexToLinearRgba("#cdd8e3"),
+  metallicFactor: 0,
+  roughnessFactor: 0.9,
 };
 
 function buildGlbDataUri(assetName: string, populate: (m: ProceduralMeshBuilder) => void): string {
@@ -1026,6 +1041,22 @@ function buildEvergreenCypressUri(): string {
   });
 }
 
+/** A pine in winter: tiers of drooping boughs with snow lying on them. Light enough to plant by the hundred (9 m tall). */
+function buildSnowyPineUri(): string {
+  return buildGlbDataUri("civil_snowy_pine", (m) => {
+    m.addTaperedCylinder(MAT_BARK_HARDWOOD, [0, 0, 0], [0, 0, 2600], 150, 90, 6, false);
+    const tiers = 11;
+    for (let i = 0; i < tiers; i++) {
+      const up = i / (tiers - 1);
+      const r = 1700 * (1 - up) ** 0.84 + 170, h = 1500 - 560 * up, z = 640 + 6980 * up ** 0.95;
+      // Each tier has its own number of boughs, so no two line up.
+      const boughs = 7 + (i % 3), flute = { radialSegments: boughs * 2, fluteCount: boughs, capTop: false } as const;
+      m.addLathe(MAT_FOLIAGE_WINTER_PINE, 0, 0, z, [[r, 0], [r * 0.5, h * 0.52], [r * 0.09 + 10, h]], { ...flute, fluteDepthMm: r * 0.2 });
+      m.addLathe(MAT_SNOW_ON_BOUGHS, 0, 0, z, [[r * 0.62, h * 0.31], [r * 0.4, h * 0.63], [r * 0.08, h * 0.98]], { ...flute, fluteDepthMm: r * 0.3, capBottom: false });
+    }
+  });
+}
+
 /** 17. Architectural Illuminated Site Bollard (260 × 260 × 1000 mm). */
 function buildArchitecturalBollardUri(): string {
   return buildGlbDataUri("civil_architectural_bollard", (m) => {
@@ -1120,7 +1151,7 @@ function buildArchitecturalBollardUri(): string {
 }
 
 // =============================================================================
-// 7. Curated Visual Asset Registry Catalog (17 Built-in Apache-2.0 Assets)
+// 7. Curated Visual Asset Registry Catalog (18 Built-in Apache-2.0 Assets)
 // =============================================================================
 
 const CURATED_ASSET_META = {
@@ -1420,6 +1451,22 @@ export const CURATED_VISUAL_ASSETS: readonly VisualAssetDef[] = [
       featured: true,
     },
     buildEvergreenCypressUri,
+  ),
+  lazyVisualAsset(
+    {
+      id: CURATED_VISUAL_ASSET_ID.snowyPine,
+      name: "Pine Tree with Snow",
+      domain: "civil",
+      category: "vegetation",
+      catalogKind: "vegetation",
+      description: "Winter pine with drooping tiers of boughs under snow, light enough to plant a whole belt of them.",
+      tags: ["civil", "site", "landscape", "pine", "spruce", "evergreen", "conifer", "snow", "winter", "vegetation"],
+      boundsMm: { widthMm: 4500, depthMm: 4500, heightMm: 8600 },
+      previewColor: "#26352b",
+      materialIds: ["civil.foliage_evergreen", "civil.tree_bark"],
+      featured: false,
+    },
+    buildSnowyPineUri,
   ),
   lazyVisualAsset(
     {

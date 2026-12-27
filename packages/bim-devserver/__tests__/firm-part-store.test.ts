@@ -24,9 +24,13 @@ it('rolls the revision back if its receipt cannot be stored, then accepts the sa
     expect(result).toMatchObject({ status: 200, body: { receipt: { revision: 1, requestId: 'save-1' } } })
     expect(catalog.publish(request)).toEqual(result)
     expect(catalog.list().partTypes[0]?.revisions).toHaveLength(1)
-    const future = { ...request.definition, category: 'future.fixture', extra: 'keep' }
+    const future = { ...request.definition, category: 'future.fixture', hosting: 'suspended', extra: 'keep' }
     fixture.prepare('UPDATE firm_part_revisions SET definition = ?').run(JSON.stringify(future))
-    expect(catalog.list().partTypes[0]?.definition).toMatchObject({ category: 'future.fixture', extra: 'keep' })
+    expect(catalog.list().partTypes[0]?.definition).toMatchObject({ category: 'future.fixture', hosting: 'suspended', extra: 'keep' })
+    // Kept when read; a new one is refused with the values it may be.
+    expect(catalog.publish({ definition: { ...request.definition, hosting: 'suspended' }, requestId: 'save-2', baseRevision: 1 })).toEqual({
+      status: 400, body: { error: "A part's mounting must be one of free, wall_face, ceiling, floor, or left blank." },
+    })
   } finally {
     fixture.close()
     observer.close()

@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { skinWears } from "../part-model/schema-2";
 import type { PartTypeDefinition } from "../parts";
+import { isRecord, type MayLack } from "../stored-record";
 import type { MaterialDef } from "./contract";
 import { MATERIAL_FIELDS } from "./material-fields";
 import { contentKey, PAINT_LAYERS, PAINT_LIMITS, paintingCost, paintPictures, texturesWithoutPictures, type PictureKept, type PictureRef } from "./painting";
@@ -109,20 +111,16 @@ export function picturesLeftWords(pictures: number): string {
   return pictures === 1 ? " Its picture stays in this project, so copies elsewhere show the color under it." : ` Its ${pictures} pictures stay in this project, so copies elsewhere show the color under them.`;
 }
 
-/** Every material the part type's solids, and the surfaces and spans of its skins, name now, each once. */
-export function partBodyMaterials({ geometry, model }: Pick<PartTypeDefinition, "geometry" | "model">): readonly string[] {
+/** Every material the part type's solids, and the surfaces and spans of its skins, name now, each once. A stored type can lack its solids. */
+export function partBodyMaterials({ geometry, model }: MayLack<Pick<PartTypeDefinition, "geometry" | "model">, "geometry">): readonly string[] {
   const names = new Set<string>();
-  const wears = (surface: object) => {
-    if ("material" in surface && typeof surface.material === "string") names.add(surface.material);
+  const wears = (surface: unknown) => {
+    if (isRecord(surface) && typeof surface.material === "string") names.add(surface.material);
   };
-  geometry.forEach(wears);
+  if (Array.isArray(geometry)) geometry.forEach(wears);
   for (const f of model?.features ?? []) {
     wears(f);
-    if (f.kind !== "skin") continue;
-    for (const patch of f.patches) {
-      wears(patch);
-      patch.materials?.forEach(wears);
-    }
+    if (f.kind === "skin") for (const m of skinWears(f)) if (m !== undefined) names.add(m);
   }
   return [...names];
 }
@@ -168,7 +166,8 @@ export function paintPart(definition: PartTypeDefinition, material: PartMaterial
   const features = model?.features.map((f) => {
     if (!("operation" in f) || f.operation !== "join" || (within && !within.has(f.id))) return f;
     if (f.kind !== "skin") return worn(f);
-    return worn({ ...f, patches: f.patches.map((p) => named({ ...p, ...(p.materials ? { materials: p.materials.map(named) } : {}) })) });
+    const surface = f.surface && { ...f.surface, ...(f.surface.materials ? { materials: f.surface.materials.map((m) => (takes(m) ? material.id : m)) } : {}) };
+    return worn({ ...f, ...(surface ? { surface } : {}), patches: f.patches.map((p) => named({ ...p, ...(p.materials ? { materials: p.materials.map(named) } : {}) })) });
   });
   const geometry = definition.geometry.map((solid) => (!within && takes(solid.material) ? { ...solid, material: material.id } : solid));
   if (found === 0) return null;

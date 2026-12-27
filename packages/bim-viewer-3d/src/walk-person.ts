@@ -82,14 +82,16 @@ function joined(pieces: readonly Placed[]): JointShape {
   const merge = (of: readonly Placed[]) => {
     if (of.length === 0) return null;
     const ready = of.map(({ geometry, tone }) => {
-      const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-      flat.deleteAttribute("uv");
+      // The merge needs one index format. Only the rounded boxes lack an index.
+      // Keep their face normals and the shared vertices of every curved piece.
+      geometry.deleteAttribute("uv");
       const color = new THREE.Color(tone === "own" ? 0xffffff : tone);
-      const count = flat.getAttribute("position").count;
+      const count = geometry.getAttribute("position").count;
+      if (!geometry.index) geometry.setIndex(Array.from({ length: count }, (_, i) => i));
       const colors = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) color.toArray(colors, i * 3);
-      flat.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-      return flat;
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      return geometry;
     });
     return mergeGeometries(ready);
   };

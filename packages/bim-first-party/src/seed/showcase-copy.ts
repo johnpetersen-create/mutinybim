@@ -1,4 +1,4 @@
-import { encodeMeshFile, meshFileBodies, meshFileDigestsOf, type ModelState } from "@permitzip/bim-kernel";
+import { meshFileBodies, meshFileDigestsOf, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "../index";
 import { createShowcaseDemoModel } from "./showcase";
 
@@ -12,7 +12,7 @@ let templateFiles: ReadonlyMap<string, Uint8Array> = new Map();
 export interface ShowcaseTemplate {
   /** The model as JSON, without its id. */
   readonly contents: string;
-  /** Each mesh file's digest and bytes (`encodeMeshFile`). */
+  /** Each mesh file's digest and bytes (`MeshFileBodies.file`). */
   readonly meshFiles: ReadonlyArray<readonly [digest: string, bytes: Uint8Array]>;
 }
 
@@ -47,9 +47,9 @@ export function buildShowcaseTemplate(): ShowcaseTemplate {
 /** The mesh files a build loaded for the parts it made. */
 function filesOf(elements: ModelState["elements"]): ShowcaseTemplate["meshFiles"] {
   return meshFileDigestsOf(elements).map((digest) => {
-    const mesh = meshFileBodies.exactMesh(null, digest);
-    if (!mesh) throw new Error(`The Showcase names a mesh file its build didn't load: ${digest}`);
-    return [digest, encodeMeshFile(mesh.positions, mesh.indices)] as const;
+    const bytes = meshFileBodies.file(null, digest);
+    if (!bytes) throw new Error(`The Showcase names a mesh file its build didn't load: ${digest}`);
+    return [digest, bytes] as const;
   });
 }
 

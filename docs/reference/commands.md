@@ -26,6 +26,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
+| [`civil.bucket_cut`](#civilbucket_cut) | add-on |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
 | [`civil.create_spot_elevation`](#civilcreate_spot_elevation) | add-on |
@@ -318,7 +319,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - points: { x: number; y: number }[]
 - text?: string
 - textSize?: number
-- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"|"edge_minx"|"edge_maxx"|"edge_miny"|"edge_maxy"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number }; anchors3d?: { point: {…}; elementId?: string }[]; axis3d?: "x"|"y"|"z" }
+- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"|"edge_minx"|"edge_maxx"|"edge_miny"|"edge_maxy"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number }; anchors3d?: { point: {…}; elementId?: string }[]; axis3d?: "x"|"y"|"z"; textMoves?: { along?: number; off?: number } | null[]; mask?: boolean }
 - tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string; anchor3d?: { x: number; y: number; z: number } }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
 - lineStyle?: { weight?: "thin"|"medium"|"wide"|"heavy"; pattern?: "solid"|"dashed"|"hidden"|"center"|"phantom"|"dotted"; tone?: "ink"|"halftone"|"screened"; colour?: string }
@@ -440,6 +441,19 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - toMm?: number
 - elevationMm: number
 - style: "45"|"90"
+
+## civil.bucket_cut
+
+- surfaceId: string (a proposed grading surface)
+- expectedVersion: number (the surface's version when you read it; a bite aimed at older ground is refused)
+- label: string (your name for this work; the haul totals are grouped by it)
+- phaseId?: string (the model phase of the cut; leave it out only while New construction is the active phase)
+- eastMm: number (centre of the bite, model x)
+- northMm: number (centre of the bite, model y)
+- widthMm: number (along model x)
+- lengthMm: number (along model y)
+- depthMm: number (at the centre, tapering to zero at the rim: volume is width × length × depth / 3)
+- haul: { swellLow: number; swellHigh: number; bankKgPerM3: number; payloadKg: number; bodyM3: number } (your site's figures, none are assumed: loose volume per in-place volume, in-place density, and one truck's payload and body volume)
 
 ## civil.build_grading_surface
 
@@ -2255,7 +2269,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - points?: { x: number; y: number }[]
 - text?: string
 - textReplace?: { old: string; new: string; all?: boolean }[]
-- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"|"edge_minx"|"edge_maxx"|"edge_miny"|"edge_maxy"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number }; anchors3d?: { point: {…}; elementId?: string }[]; axis3d?: "x"|"y"|"z" }
+- dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"|"edge_minx"|"edge_maxx"|"edge_miny"|"edge_maxy"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number }; anchors3d?: { point: {…}; elementId?: string }[]; axis3d?: "x"|"y"|"z"; textMoves?: { along?: number; off?: number } | null[]; mask?: boolean }
 - tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string; anchor3d?: { x: number; y: number; z: number } }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
 - lineStyle?: { weight?: "thin"|"medium"|"wide"|"heavy"; pattern?: "solid"|"dashed"|"hidden"|"center"|"phantom"|"dotted"; tone?: "ink"|"halftone"|"screened"; colour?: string }

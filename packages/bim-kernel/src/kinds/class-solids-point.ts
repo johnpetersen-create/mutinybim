@@ -25,7 +25,7 @@ import type { BimElement, SectionPoint } from "../types";
  */
 
 /** How one part of a class body looks in 3D. Absent: `solid`. */
-export const SOLID_LOOKS = ["solid", "glazing", "closure"] as const;
+export const SOLID_LOOKS = ["solid", "glazing", "closure", "translucent"] as const;
 export type SolidLook = (typeof SOLID_LOOKS)[number];
 
 /** Optional presentation motion from the authored pose to fully open. Coordinates

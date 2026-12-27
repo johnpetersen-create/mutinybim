@@ -5,6 +5,7 @@ import type { ViewGraphicsHints } from "../layout/view-graphics-point";
 import type { PhaseStanding } from "../organization/standing";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
+import type { SweptDiskPath } from "../math/swept-disk";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ConnectorRef, ElementId, Vec2 } from "../types";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
@@ -181,7 +182,9 @@ export type KindSolidShape =
    * `convex` (1.14.0, optional): the same body as convex pieces that fill it once, for clash and clearance checks. A mesh without them
    * has no exact body for those checks: a concave mesh's hull would fill its hollows (a double tee's troughs), so a check leaves it to the record's own box.
    */
-  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly uvs?: readonly number[]; readonly materialId?: string; readonly convex?: readonly ConvexLoft[]; readonly category: ViewCategory; readonly role: KindSolidRole };
+  | { readonly form: "mesh"; readonly positionsMm: ArrayLike<number>; readonly indices: ArrayLike<number>; readonly uvs?: readonly number[]; readonly materialId?: string; readonly convex?: readonly ConvexLoft[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  /** One or more circular-section 3D paths with optional corner fillets, in world millimetres. */
+  | { readonly form: "swept_disk"; readonly paths: readonly SweptDiskPath[]; readonly radialSegments?: number; readonly category: ViewCategory; readonly role: KindSolidRole };
 
 /**
  * One convex piece of a body, world mm: the hull of two rings of the same convex section, one at each end of a
@@ -344,10 +347,19 @@ export type KindMoveObstacleFace = (el: BimElement, elements: Elements) =>
   | { readonly mode: "unresolved"; readonly reason: string }
   | null;
 
+// Keep the validation order and accepted callback keys in one place. Creation is a structured face.
+const CALLBACK_FACES = [
+  "symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid",
+  "displaySupplement", "moveObstacle", "surfaceQuery",
+  "ifcPredefinedType", "ifcParameters", "ifcAttributes", "ifcAlignment",
+] as const;
+
+type UncheckedFaces = { readonly [K in (typeof CALLBACK_FACES)[number] | "create"]?: unknown };
+
 /** Problems with the faces on one row (pack conformance), in words. */
-export function kindRowFaceProblems(kind: string, row: { readonly symbol?: unknown; readonly tagText?: unknown; readonly pickShape?: unknown; readonly planGraphics?: unknown; readonly sectionGraphics?: unknown; readonly solid?: unknown; readonly displaySupplement?: unknown; readonly moveObstacle?: unknown; readonly surfaceQuery?: unknown; readonly ifcPredefinedType?: unknown; readonly create?: unknown }): string[] {
+export function kindRowFaceProblems(kind: string, row: UncheckedFaces): string[] {
   const out: string[] = [];
-  for (const face of ["symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid", "displaySupplement", "moveObstacle", "surfaceQuery", "ifcPredefinedType"] as const) {
+  for (const face of CALLBACK_FACES) {
     if (row[face] !== undefined && typeof row[face] !== "function") out.push(`element kind ${kind}: ${face} must be a function`);
   }
   if (row.create !== undefined) out.push(...createFaceProblems(kind, row.create));

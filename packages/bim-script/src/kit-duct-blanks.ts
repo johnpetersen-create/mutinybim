@@ -2,6 +2,7 @@
 import { catalogElementId } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure, type UnitCode } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptExportRequest } from "./output";
 
 /**
@@ -98,10 +99,19 @@ function amount(m: Measure, kind: Measure["kind"], unit: UnitCode, what: string)
   return measureIn(m, unit);
 }
 
+const LIST_KEYS = knownOptionKeys<DuctCutListSettings>({ elements: true, marks: true, sheet: true, jointLength: true, seam: true, connector: true });
+const SAVED_KEYS = new Set(["saved"]);
+const SHEET_KEYS = knownOptionKeys<DuctCutListSettings["sheet"]>({ gauge: true, thickness: true, density: true });
+const SEAM_KEYS = knownOptionKeys<DuctCutListSettings["seam"]>({ name: true, pocket: true, flange: true });
+const CONNECTOR_KEYS = knownOptionKeys<DuctCutListSettings["connector"]>({ name: true, allowance: true, cornerNotch: true });
+
 /** The settings as the model stores them. Every size has to be there: none has a default. */
 function stored(list: DuctCutListSettings) {
   const { sheet, seam, connector } = list;
   if (!sheet || !seam || !connector) throw new ScriptRunError("A duct cut list needs sheet, seam and connector. They are the shop's own sizes, so none is assumed.");
+  assertKnownOptions(sheet, SHEET_KEYS, "duct cut list sheet");
+  assertKnownOptions(seam, SEAM_KEYS, "duct cut list seam");
+  assertKnownOptions(connector, CONNECTOR_KEYS, "duct cut list connector");
   const mm = (m: Measure, what: string): number => amount(m, "length", "mm", what);
   return {
     elements: [...new Set(list.elements)],
@@ -130,12 +140,14 @@ function read(ctx: ScriptContext, input: { readonly saved: string } | { readonly
 }
 
 export function ductCutList(ctx: ScriptContext, list: DuctCutListSettings | { readonly saved: string }): DuctCutListReport {
+  assertKnownOptions(list, "saved" in list ? SAVED_KEYS : LIST_KEYS, "mechanical.ductCutList");
   return read(ctx, "saved" in list ? { saved: list.saved } : { list: stored(list) });
 }
 
 const CUT_LIST_TYPE = "mechanical.duct_cut_list";
 
 export function saveDuctCutList(ctx: ScriptContext, name: string, list: DuctCutListSettings): SavedDuctCutList {
+  assertKnownOptions(list, LIST_KEYS, "mechanical.saveDuctCutList");
   const saved = name.trim();
   if (saved === "" || saved.length > 40) throw new ScriptRunError("mechanical.saveDuctCutList: give the list a name of up to 40 characters.");
   const settings = stored(list);
@@ -145,7 +157,10 @@ export function saveDuctCutList(ctx: ScriptContext, name: string, list: DuctCutL
   return { name: saved, id: catalogElementId(CUT_LIST_TYPE, saved), report };
 }
 
+const EXPORT_DUCT_BLANKS_OPTIONS = knownOptionKeys<ExportDuctBlanksSpec>({ saved: true, unit: true, label: true, fileName: true });
+
 export function exportDuctBlanks(ctx: ScriptContext, spec: ExportDuctBlanksSpec): ScriptExportRequest {
+  assertKnownOptions(spec, EXPORT_DUCT_BLANKS_OPTIONS, "mechanical.exportDuctBlanks");
   // Read first, so a missing list or one that can't be laid out fails here and not at the file.
   const { rows } = read(ctx, { saved: spec.saved });
   if (rows.length === 0) throw new ScriptRunError(`mechanical.exportDuctBlanks: nothing on "${spec.saved}" can be laid flat. mechanical.ductCutList says why.`);

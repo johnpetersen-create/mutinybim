@@ -6,7 +6,7 @@
  * refuses a second, different build under a version it already holds.
  * Fails on round 10's code: pins were id + version only.
  */
-import { type ModelState } from "@permitzip/bim-kernel";
+import { readModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
 import { OutsideAddonLibrary, openWithOutsidePacks } from "../src/install";
 import { doorAddon, LICENCES, REVIEWER, registry, signedPackage } from "./fixtures/a11-outside";
@@ -26,6 +26,26 @@ describe("a11 digest mismatch refused", () => {
     const opened = openWithOutsidePacks(model([{ id: "acme", version: "1.2.0", digest: other, tier: "data" }]), [], library.installed());
     expect(opened.set.packs).toEqual([]);
     expect(opened.needs).toEqual(["This model needs add-on Acme doors 1.2.0: This model pinned a different build of Acme doors 1.2.0 than the one this firm installed. Ask whoever pinned it to send that build, or update the model to the installed one through update review."]);
+  });
+
+  it("never falls back to a legacy pin for a kept build or trust tier that cannot be checked", async () => {
+    const library = new OutsideAddonLibrary({ registry: registry(), licences: LICENCES });
+    const outcome = await library.install(signedPackage());
+    if (!outcome.ok) throw new Error(outcome.refused);
+    library.act("@acme/doors", "1.2.0", { kind: "approve", by: REVIEWER, at: "2026-11-02T13:00:00Z" });
+    const m = model([]);
+    for (const fields of [
+      { extensions: { extensions: { digest: "future:opaque" } } },
+      { digest: outcome.review.digest, tier: "isolate" },
+      { digest: outcome.review.digest, tier: { unknown: true } },
+      { digest: outcome.review.digest, tier: "code" },
+    ]) {
+      const settings = readModelSettings({ ...m.settings, packs: [{ id: "acme", version: "1.2.0", ...fields }] });
+      const opened = openWithOutsidePacks({ ...m, settings }, [], library.installed());
+      expect(opened.set.packs).toEqual([]);
+      expect(opened.blocked).toHaveLength(1);
+      expect(opened.warnings).toEqual([]);
+    }
   });
 
   it("a second, different build under an installed version is refused", async () => {

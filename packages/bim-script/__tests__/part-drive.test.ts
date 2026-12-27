@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { driveFollowers, driveOf, driveSeat, PARTS_BEHAVIORS_FEATURE, PARTS_INTERACTIONS_FEATURE, partPoser, partTypeIssues, partTypeProtocolFeatures, stepDriveFollowers } from "@permitzip/bim-kernel";
 import { PartBuildError, parts } from "../src/kit-parts";
-import { units } from "../src";
+import { searchReference, units } from "../src";
 
 const { mm } = units;
 
@@ -42,6 +42,32 @@ function pumped(more: object = {}, lever: object = {}) {
 }
 
 describe("PartBuilder.drive", () => {
+  it.each(["stationary controls", "gantry crane"])("finds the drive API and Showcase example for '%s'", (query) => {
+    const hits = searchReference(query, 3).map((hit) => hit.name);
+    expect(hits).toEqual(expect.arrayContaining(["PartBuilder.drive", "work-big-machines"]));
+  });
+
+  it("gives a lift table stationary controls without changing the mobile drive contract", () => {
+    const def = lift().drive({
+      ...how, topSpeed: mm(0), acceleration: mm(0), turnDegPerSec: 0,
+      controls: [{ name: "Deck", param: "raise", perSecond: mm(300) }],
+    }).build();
+    expect(def.behaviors?.[0]?.kind).toBe("stationary_drive");
+    expect(partTypeIssues(def)).toEqual([]);
+    expect(driveOf(def)).toMatchObject({ topSpeedMmPerSec: 0, controls: [{ param: "raise", perSecond: 300 }] });
+  });
+
+  it("says what to set when a lift table's speeds are left out, null or only partly 0", () => {
+    const controls = [{ name: "Deck", param: "raise", perSecond: mm(300) }];
+    const none = { topSpeed: mm(0), acceleration: mm(0), turnDegPerSec: 0 };
+    const tell = (speeds: object) => () => lift().drive({ ...how, ...none, controls, ...speeds }).build();
+    for (const value of [undefined, null]) {
+      expect(tell({ topSpeed: value, acceleration: value, turnDegPerSec: value })).toThrow("Lift table doesn't say its topSpeed, acceleration, turnDegPerSec. Set all three speeds: above 0 for a part that drives, or 0 for stationary controls on a fixed base.");
+      expect(tell({ turnDegPerSec: value })).toThrow(/doesn't say its turnDegPerSec\. Set all three speeds/);
+    }
+    expect(tell({ acceleration: mm(1200) })).toThrow(/On a fixed base, set the top speed, acceleration and turning speed to 0/);
+  });
+
   it("stores someone who walks with it and the strokes that raise it", () => {
     const def = pumped().build();
     expect(partTypeIssues(def)).toEqual([]);

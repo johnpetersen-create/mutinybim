@@ -241,7 +241,7 @@ describe("hidden lines under a seam", () => {
     const pts = poly.map(([u, v]) => ({ u, v, near }));
     const us = pts.map((q) => q.u);
     const vs = pts.map((q) => q.v);
-    return { owner, piece: -2, poly: pts, a: 0, b: 0, c: near, minU: Math.min(...us), minV: Math.min(...vs), maxU: Math.max(...us), maxV: Math.max(...vs), light: 1, meanNear: near };
+    return { owner, piece: -2, poly: pts, a: 0, b: 0, c: near, minU: Math.min(...us), minV: Math.min(...vs), maxU: Math.max(...us), maxV: Math.max(...vs), light: 1 };
   };
 
   test("a shallow face ending beside a real opening leaves that opening visible in either direction", () => {

@@ -891,7 +891,7 @@ export default defineScript({
 
 ## rendering.setViewAtmosphere
 
-Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view. It also sets the mood of a walk: `darkness` (0 to 1, daylight taken away; lamps stay), `fog` ({ visibilityMm, color? }), `flicker` (0 to 1, how far lamps dip; never over three flashes a second, and steady for people who ask for less motion) and `flashlight` ({ on?, beamDeg?, reachMm?, brightness?, color? }, which the walker switches with 1). It replaces the view's whole atmosphere; to change one field, spread `ctx.model.get(viewId).props.atmosphere` first. null for `fog` or `flashlight` takes it away. `renderStill` does not draw darkness, fog, flicker or the flashlight.
+Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view. It also sets the mood of a walk: `darkness` (0 to 1, daylight taken away; lamps stay), `fog` ({ visibilityMm, color?, sky? }; `sky: true` is low haze under an open sky), `flicker` (0 to 1, how far lamps dip; never over three flashes a second, and steady for people who ask for less motion) and `flashlight` ({ on?, beamDeg?, reachMm?, brightness?, color? }, which the walker switches with 1). It replaces the view's whole atmosphere; to change one field, spread `ctx.model.get(viewId).props.atmosphere` first. null for `fog` or `flashlight` takes it away. `renderStill` does not draw darkness, fog, flicker or the flashlight.
 
 ```ts
 setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void

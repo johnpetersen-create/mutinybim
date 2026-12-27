@@ -29,7 +29,7 @@ export interface PlayLeftOut {
   readonly fileParts: number;
   /** Pictures on finishes that are files or addresses. */
   readonly pictures: number;
-  /** Sounds of the starting view's game that are at an address. */
+  /** Sounds of the games that are at an address. */
   readonly sounds: number;
   /** Lamps that shine as plain ones, because the shape of their light is in a file of the project's. */
   readonly lamps: number;
@@ -46,6 +46,8 @@ export interface PlayCopy {
 }
 
 interface Following {
+  /** The saved views in the copy (`playViews`). */
+  readonly viewIds: ReadonlySet<string>;
   readonly readers: ReadIndex;
   /** When a record's kind or host stays behind, keep just that dependency metadata for deletion. */
   readonly omitted: Map<string, ReadSource>;
@@ -112,6 +114,16 @@ export function playStartView(model: Pick<ModelState, "elements">, wanted?: stri
   return named(wanted) ?? named("guest-start");
 }
 
+/** Whether a saved view has a game that anyone in a walk may play. Somebody's own working view stays theirs. */
+const hasGame = (el: BimElement | undefined): boolean => el?.kind === "view" && el.viewType === "three_d" && !el.deleted && !el.props?.workingFor && el.props?.walkGame !== undefined;
+
+/** The views that go: where guests start, and every game, which they can play from anywhere in a walk as everyone else can. */
+function playViews(model: Pick<ModelState, "elements">, startViewId: string | null): Set<string> {
+  const ids = new Set(elementsOfKind(model.elements, "view").filter(hasGame).map((view) => view.id as string));
+  if (startViewId !== null) ids.add(startViewId);
+  return ids;
+}
+
 /** Levels go by id here, because their names stay behind. A discipline somebody made up for the project is drawn like any general one. */
 function partitionFor(el: BimElement, elements: ModelState["elements"], byLevelName: Set<string>): Partition {
   const own = el.partition?.discipline;
@@ -148,7 +160,7 @@ function projected(el: BimElement, face: KindPlayFace, ctx: PlayContext, model: 
 }
 
 function leftOf(el: BimElement, face: KindPlayFace | false | undefined, model: ModelState, ctx: Omit<PlayContext, "elements">, given: (digest: string) => boolean): Left | null {
-  const { startViewId, viewWords } = ctx;
+  const { viewIds, viewWords } = ctx;
   if (face === undefined) return { kind: el.kind, fileParts: 0, pictures: 0, sounds: 0 };
   if (!face || gone(el)) return null;
   const type = typeOfPlaced(el);
@@ -156,7 +168,7 @@ function leftOf(el: BimElement, face: KindPlayFace | false | undefined, model: M
   if (def?.kind === "part_type" && def.definition.model && !playPartType(def.definition, viewWords).definition.model) return { kind: el.kind, fileParts: 0, pictures: 0, sounds: 0 };
   const fileParts = def?.kind === "part_type" && hasOutsideFile(def.definition, given) ? 1 : 0;
   const pictures = face.picturesLeft?.(el, ctx) ?? 0;
-  const sounds = el.id === startViewId && el.kind === "view" && el.props?.walkGame ? soundsLeft(el.props.walkGame) : 0;
+  const sounds = el.kind === "view" && viewIds.has(el.id) && el.props?.walkGame ? soundsLeft(el.props.walkGame) : 0;
   return fileParts + pictures + sounds > 0 ? { fileParts, pictures, sounds } : null;
 }
 
@@ -185,14 +197,18 @@ const levelName = (el: BimElement | undefined): string | undefined => (el?.kind 
 const levelNames = (elements: ModelState["elements"]) => new Map(elementsOfKind(elements, "level").flatMap((l) => (gone(l) ? [] : [[l.id as string, l.name] as const])));
 
 /** Makes one record of the copy at a time, noting what each one read on the way. */
-function maker(model: ModelState, startViewId: string | null, { readers, omitted, placed, left, byLevelName, files }: Following): (id: string) => BimElement | null {
-  const view = startViewId === null ? undefined : model.elements[asElementId(startViewId)];
-  const viewWords = wordsIn(view?.kind === "view" ? view.props : undefined);
+function maker(model: ModelState, startViewId: string | null, { viewIds, readers, omitted, placed, left, byLevelName, files }: Following): (id: string) => BimElement | null {
+  const viewWords = new Set<string>();
+  for (const id of viewIds) {
+    const view = model.elements[asElementId(id)];
+    // A game's own field names are no words of it: a part's "text" or "role" isn't asked for by a rule that says something.
+    if (view?.kind === "view") wordsIn([view.props?.walkGame, view.props?.walkCourse], viewWords, false);
+  }
   const usesType = (id: string) => {
     const type = model.elements[asElementId(id)];
     return viewWords.has(id) || (placed.get(id) ?? 0) > 0 || (type?.kind === "part_type" && avatarOf(type.definition) !== null);
   };
-  const ctx = { startViewId, viewWords, usesType };
+  const ctx = { startViewId, viewIds, viewWords, usesType };
   /** The records of mesh files that decided whether the one being made is drawn whole. */
   const asked = new Set<string>();
   /** Whether the model's own record names this mesh file, which is what lets it be given out. */
@@ -221,7 +237,7 @@ function maker(model: ModelState, startViewId: string | null, { readers, omitted
       own = result;
     } else {
       readers.put(id, null);
-      // The starting view's dependencies are handled by updatePlayCopy and needsNew.
+      // `updatePlayCopy` and `needsNew` know what the views read.
       if (el && face) own = projected(el, face, { ...ctx, elements: model.elements }, model, byLevelName);
     }
     if (el && (!own || el.kind !== own.kind || hostIdOf(el) !== hostIdOf(own))) omitted.set(id, { kind: el.kind, hostId: hostIdOf(el) });
@@ -250,7 +266,7 @@ export function* makePlayCopy(model: ModelState, wantedView?: string | null): Ge
   const elements: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
   const packs = modelStatePackSet(model);
   const answers = withPackSet(packs, () => new PlayAnswers());
-  const following: Following = { answers, readers: new ReadIndex(), omitted: new Map(), placed: new Map(), left: new Map(), levels: levelNames(model.elements), byLevelName: new Set(), files: new Files() };
+  const following: Following = { viewIds: playViews(model, startViewId), answers, readers: new ReadIndex(), omitted: new Map(), placed: new Map(), left: new Map(), levels: levelNames(model.elements), byLevelName: new Set(), files: new Files() };
   for (const part of elementsOfKind(model.elements, "part")) count(following.placed, typeOfPlaced(part), 1);
   const make = maker(model, startViewId, following);
   const all = elementKeys(model.elements);
@@ -289,15 +305,18 @@ export function* makePlayCopy(model: ModelState, wantedView?: string | null): Ge
 /** Fields that say an edit happened and nothing a walk shows. */
 const says = (el: BimElement | undefined): string => (el ? JSON.stringify({ ...el, version: 0 }) : "");
 
-/** Whether an edit reaches further than the records that read the ones it changed: the starting view, a level that is gone, or which add-ons are on. */
-function needsNew({ startViewId, model: own, following: { levels } }: PlayCopy, model: ModelState, ids: ReadonlySet<string>): boolean {
+/** Whether an edit reaches further than the records that read the ones it changed: a view that goes, a level that is gone, or which add-ons are on. */
+function needsNew({ model: own, following: { levels, viewIds } }: PlayCopy, model: ModelState, ids: ReadonlySet<string>): boolean {
   if (JSON.stringify(playSettings(model.settings)) !== JSON.stringify(own.settings)) return true;
-  const view = startViewId === null ? undefined : model.elements[asElementId(startViewId)];
-  const template = view?.kind === "view" ? view.props?.viewTemplateId : undefined;
-  if ((startViewId !== null && ids.has(startViewId)) || (template !== undefined && ids.has(template))) return true;
+  for (const viewId of viewIds) {
+    const view = model.elements[asElementId(viewId)];
+    const template = view?.kind === "view" ? view.props?.viewTemplateId : undefined;
+    if (ids.has(viewId) || (template !== undefined && ids.has(template))) return true;
+  }
   for (const id of ids) {
     const el = model.elements[asElementId(id)];
     if (levels.has(id) && levelName(el) === undefined) return true;
+    if (hasGame(el)) return true;
     const had = own.elements[asElementId(id)];
     if ([el, had].some((one) => one?.kind === "organization" && one.entry.type === "addon")) return true;
   }
@@ -313,7 +332,7 @@ function needsNew({ startViewId, model: own, following: { levels } }: PlayCopy, 
  */
 export function updatePlayCopy(copy: PlayCopy, model: ModelState, changedIds: Iterable<string>): { readonly copy: PlayCopy; readonly change: PlayChange } | null {
   const { startViewId, following } = copy;
-  const { readers, omitted, placed, left, levels, byLevelName, answers } = following;
+  const { viewIds, readers, omitted, placed, left, levels, byLevelName, answers } = following;
   const changed = new Set(changedIds);
   if (needsNew(copy, model, changed)) return null;
   const packs = modelStatePackSet(model);
@@ -327,7 +346,7 @@ export function updatePlayCopy(copy: PlayCopy, model: ModelState, changedIds: It
     if (called !== undefined && called !== levels.get(id)) {
       levels.set(id, called);
       for (const one of byLevelName) ids.add(one);
-      if (startViewId !== null) ids.add(startViewId);
+      for (const one of viewIds) ids.add(one);
     }
     const was = typeOfPlaced(elements[id]);
     const is = typeOfPlaced(model.elements[asElementId(id)]);

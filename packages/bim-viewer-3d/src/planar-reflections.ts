@@ -29,6 +29,8 @@ export interface PlanarReflectionSurfaceSpec {
   readonly heightM: number;
   readonly opacity: number;
   readonly roughness?: number;
+  /** A surface whose smoothness is painted on it (`planarReflectionPainted` on its `userData`): it mirrors only where the painting is smooth, as still water on a slab does. */
+  readonly painted?: THREE.Mesh;
 }
 
 export interface MirroredCameraResult {
@@ -53,12 +55,13 @@ interface SurfaceCandidate {
   readonly opacity: number;
   readonly roughness: number;
   readonly corners: readonly THREE.Vector3[];
+  readonly painted?: THREE.Mesh;
 }
 
 interface ActivePlanarReflector {
   readonly spec: PlanarReflectionSurfaceSpec;
   readonly renderTarget: THREE.WebGLRenderTarget;
-  readonly geometry: THREE.PlaneGeometry;
+  readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.ShaderMaterial;
   readonly mesh: THREE.Mesh;
 }
@@ -339,6 +342,7 @@ function buildSurfaceCandidate(mesh: THREE.Mesh, material: THREE.Material | null
     opacity,
     roughness,
     corners,
+    ...(mesh.userData.planarReflectionPainted === true ? { painted: mesh } : {}),
   };
 }
 
@@ -349,7 +353,8 @@ function mergeCoplanarCandidates(candidates: readonly SurfaceCandidate[]): Plana
     let matchedCluster: SurfaceCandidate[] | null = null;
     for (const cluster of clusters) {
       const rep = cluster[0];
-      if (!rep) continue;
+      // A painting is laid on one surface, so that one keeps a mirror of its own.
+      if (!rep || rep.painted || candidate.painted) continue;
       if (rep.normal.dot(candidate.normal) < COPLANAR_NORMAL_DOT_THRESHOLD) continue;
       const planeDelta = Math.abs(rep.normal.dot(candidate.center) - rep.normal.dot(rep.center));
       if (planeDelta <= COPLANAR_DISTANCE_TOLERANCE_M) {
@@ -424,6 +429,7 @@ function mergeCoplanarCandidates(candidates: readonly SurfaceCandidate[]): Plana
       heightM,
       opacity: clamp(totalArea > 0 ? weightedOpacity / totalArea : primary.opacity, 0.05, 1),
       roughness: clamp(totalArea > 0 ? weightedRoughness / totalArea : primary.roughness, 0, 1),
+      ...(primary.painted ? { painted: primary.painted } : {}),
     });
   }
 
@@ -512,12 +518,59 @@ void main() {
 }
 `;
 
+/** The same mirror on the surface itself, showing where the roughness painted on it is as low as still water's. */
+const PAINTED_VERTEX_SHADER = PLANAR_REFLECTION_VERTEX_SHADER.replace("varying vec3 vWorldPos;", `varying vec3 vWorldPos;
+#ifdef PAINT_ON_UV1
+attribute vec2 uv1;
+#endif
+uniform mat3 uPaintMatrix;
+varying vec2 vPaintUv;
+varying vec3 vFacing;`).replace("vWorldPos = worldPosition.xyz;", `vWorldPos = worldPosition.xyz;
+  #ifdef PAINT_ON_UV1
+  vPaintUv = (uPaintMatrix * vec3(uv1, 1.0)).xy;
+  #else
+  vPaintUv = (uPaintMatrix * vec3(uv, 1.0)).xy;
+  #endif
+  vFacing = mat3(modelMatrix) * normal;`);
+const PAINTED_FRAGMENT_SHADER = PLANAR_REFLECTION_FRAGMENT_SHADER.replace("varying vec3 vWorldPos;", `varying vec3 vWorldPos;
+uniform sampler2D tRoughness;
+varying vec2 vPaintUv;
+varying vec3 vFacing;`).replace("if (vReflectUv.w <= 0.0001) {", `float still = 1.0 - smoothstep(0.06, 0.3, texture2D(tRoughness, vPaintUv).g * uRoughness);
+  if (vReflectUv.w <= 0.0001 || still <= 0.0 || dot(normalize(vFacing), uPlaneNormal) < 0.99) {`)
+  // Water shows what is under it to someone looking down, and the sky to someone looking across.
+  .replace("0.25 + 0.75 * pow(1.0 - ndotv, 3.0)", "0.08 + 0.92 * pow(1.0 - ndotv, 3.0)")
+  .replace("float smoothness = 1.0 - clamp(uRoughness, 0.0, 1.0) * 0.65;", "float smoothness = still;");
+
 const CLIP_TO_UV_BIAS_MATRIX = new THREE.Matrix4().set(
   0.5, 0.0, 0.0, 0.5,
   0.0, 0.5, 0.0, 0.5,
   0.0, 0.0, 0.5, 0.5,
   0.0, 0.0, 0.0, 1.0,
 );
+
+function paintedRoughness(mesh: THREE.Mesh): { readonly map: THREE.Texture | null; readonly roughness: number } {
+  const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  return material instanceof THREE.MeshStandardMaterial ? { map: material.roughnessMap, roughness: material.roughness } : { map: null, roughness: 1 };
+}
+
+/**
+ * Have a mirrored camera see only what stands in front of the mirror: from
+ * below a floor, the floor itself is in the way. `plane` is in the camera's own
+ * axes. Lengyel's oblique near plane, as three.js's `Reflector` sets it.
+ */
+function clipNearTo(camera: THREE.PerspectiveCamera, plane: THREE.Plane, clip: THREE.Vector4): void {
+  const { elements } = camera.projectionMatrix;
+  const [a = 1, , , , , b = 1, , , c = 0, d = 0, e = 0, , , , f = 0] = elements;
+  clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+  const reach = clip.dot(new THREE.Vector4((Math.sign(clip.x) + c) / a, (Math.sign(clip.y) + d) / b, -1, (1 + e) / f));
+  if (Math.abs(reach) < 1e-9) return;
+  clip.multiplyScalar(2 / reach);
+  elements[2] = clip.x;
+  elements[6] = clip.y;
+  elements[10] = clip.z + 1;
+  elements[14] = clip.w;
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+}
 
 /**
  * Manages offscreen mirrored render targets and screen-projected reflector
@@ -532,6 +585,8 @@ export class PlanarReflectionController {
   private readonly tmpCamTarget = new THREE.Vector3();
   private readonly tmpCamUp = new THREE.Vector3();
   private readonly tmpToCam = new THREE.Vector3();
+  private readonly tmpPlane = new THREE.Plane();
+  private readonly tmpClip = new THREE.Vector4();
 
   private enabled = true;
   private resolutionPx = DEFAULT_RESOLUTION_PX;
@@ -580,10 +635,13 @@ export class PlanarReflectionController {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
+        // Brighter than white and darker than 8 bits hold: this is light, not a finished picture.
+        type: THREE.HalfFloatType,
         depthBuffer: true,
       });
 
-      const geometry = new THREE.PlaneGeometry(spec.widthM, spec.heightM);
+      const { painted } = spec;
+      const geometry = painted?.geometry ?? new THREE.PlaneGeometry(spec.widthM, spec.heightM);
       const material = new THREE.ShaderMaterial({
         uniforms: {
           tReflection: { value: renderTarget.texture },
@@ -591,9 +649,12 @@ export class PlanarReflectionController {
           uOpacity: { value: spec.opacity },
           uRoughness: { value: spec.roughness ?? 0.15 },
           uPlaneNormal: { value: spec.normal.clone() },
+          tRoughness: { value: null },
+          uPaintMatrix: { value: new THREE.Matrix3() },
         },
-        vertexShader: PLANAR_REFLECTION_VERTEX_SHADER,
-        fragmentShader: PLANAR_REFLECTION_FRAGMENT_SHADER,
+        defines: painted?.geometry.hasAttribute("uv1") ? { PAINT_ON_UV1: "" } : {},
+        vertexShader: painted ? PAINTED_VERTEX_SHADER : PLANAR_REFLECTION_VERTEX_SHADER,
+        fragmentShader: painted ? PAINTED_FRAGMENT_SHADER : PLANAR_REFLECTION_FRAGMENT_SHADER,
         transparent: true,
         depthWrite: false,
         polygonOffset: true,
@@ -606,8 +667,12 @@ export class PlanarReflectionController {
 
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = `planar-reflector:${spec.id}`;
-      mesh.position.copy(spec.center).addScaledVector(basis.normal, OVERLAY_NORMAL_OFFSET_M);
-      mesh.quaternion.setFromRotationMatrix(basisMatrix);
+      if (painted) painted.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      else {
+        mesh.position.copy(spec.center);
+        mesh.quaternion.setFromRotationMatrix(basisMatrix);
+      }
+      mesh.position.addScaledVector(basis.normal, OVERLAY_NORMAL_OFFSET_M);
       mesh.renderOrder = 2;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
@@ -656,6 +721,17 @@ export class PlanarReflectionController {
           continue;
         }
         mesh.visible = true;
+        if (spec.painted) {
+          // A painting is drawn some time after the surface it lies on.
+          const { map, roughness } = paintedRoughness(spec.painted);
+          mesh.visible = map !== null;
+          if (!map) continue;
+          const { tRoughness, uRoughness, uPaintMatrix } = material.uniforms;
+          if (tRoughness) tRoughness.value = map;
+          if (uRoughness) uRoughness.value = roughness;
+          map.updateMatrix();
+          (uPaintMatrix?.value as THREE.Matrix3 | undefined)?.copy(map.matrix);
+        }
 
         const mirrored = computeMirroredCamera(
           this.tmpCamPos,
@@ -683,6 +759,8 @@ export class PlanarReflectionController {
             .multiply(this.virtualCamera.projectionMatrix)
             .multiply(this.virtualCamera.matrixWorldInverse);
         }
+        this.tmpPlane.setFromNormalAndCoplanarPoint(spec.normal, spec.center).applyMatrix4(this.virtualCamera.matrixWorldInverse);
+        clipNearTo(this.virtualCamera, this.tmpPlane, this.tmpClip);
 
         renderer.setRenderTarget(renderTarget);
         if (typeof renderer.clear === "function") {
@@ -706,7 +784,7 @@ export class PlanarReflectionController {
   private clearPlanes(): void {
     for (const entry of this.planes) {
       entry.renderTarget.dispose();
-      entry.geometry.dispose();
+      if (!entry.spec.painted) entry.geometry.dispose();
       entry.material.dispose();
     }
     this.planes = [];

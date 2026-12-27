@@ -8,8 +8,8 @@
 # GitHub's runners, then waits longer each time before trying both again. Docker checks the digest,
 # so either registry gives the same image. Any other error, such as a wrong digest, stops it at once.
 #
-# It runs as its own step, so nothing here can retry the build. BASE_IMAGE_ARGS tells the build step
-# to use a copy from Docker Hub.
+# It runs as its own step, so nothing here can retry the build. CI takes --build-context flags
+# in BASE_IMAGE_ARGS. The release build action takes the same contexts, one per line.
 set -euo pipefail
 
 busy='429 Too Many Requests|toomanyrequests|rate exceeded|pull rate limit|registry: data limit exceeded[[:space:]]*$|: 5[0-9][0-9]\b|timeout|timed out|deadline exceeded|connection (reset|refused)|\bEOF\b|no such host|temporary failure in name resolution|network is unreachable|incorrect username or password'
@@ -22,7 +22,7 @@ pull() {
       status=0
       answer=$(timeout 60 docker pull --quiet "$from" 2>&1) || status=$?
       if [ "$status" = 0 ]; then
-        [ "$from" = "$ecr" ] || args+=" --build-context $ecr=docker-image://$hub"
+        [ "$from" = "$ecr" ] || contexts+=("$ecr=docker-image://$hub")
         return
       fi
       [ "$status" != 124 ] || answer="timeout: no complete download in 60 seconds"
@@ -39,8 +39,19 @@ pull() {
   exit 1
 }
 
-args=
+contexts=()
 for image in $(sed -nE 's/^FROM (public\.ecr\.aws\/docker\/library\/[^ ]+@sha256:[0-9a-f]{64}).*/\1/p' "$1" | sort -u); do
   pull "$image"
 done
+args=
+for context in "${contexts[@]}"; do
+  args+=" --build-context $context"
+done
 echo "BASE_IMAGE_ARGS=$args" >> "$GITHUB_ENV"
+if [[ -n "${GITHUB_OUTPUT:-}" && ${#contexts[@]} -gt 0 ]]; then
+  {
+    echo 'contexts<<EOF'
+    printf '%s\n' "${contexts[@]}"
+    echo EOF
+  } >> "$GITHUB_OUTPUT"
+fi

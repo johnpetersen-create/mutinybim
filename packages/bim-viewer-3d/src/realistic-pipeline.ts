@@ -57,6 +57,13 @@ const SKY_DOME_RADIUS = 1600;
  * whole scene a second time for that.
  */
 export class DepthGTAOPass extends GTAOPass {
+  /** The size it is worked out at, as a share of the picture's. It is blurred anyway, and at full size it costs more than the rest of the frame. */
+  scale = 1;
+
+  override setSize(width: number, height: number): void {
+    super.setSize(Math.max(1, Math.round(width * this.scale)), Math.max(1, Math.round(height * this.scale)));
+  }
+
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean): void {
     // The composer swaps its two targets, so the scene's depth is in whichever one it hands over.
     const depth = readBuffer.depthTexture;
@@ -64,6 +71,16 @@ export class DepthGTAOPass extends GTAOPass {
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
   }
 }
+
+/** Ambient occlusion's size in a walk. */
+const WALK_AO_SCALE = 0.5;
+/** Samples a pixel in a walk. Smoothing the finished picture can't mend a flange or a cable thinner than a pixel: it breaks into dashes that crawl. */
+const WALK_SAMPLES = 4;
+
+/** How deep haze lies on the ground, metres: a look up through it leaves it after this over the sine of its climb. */
+const HAZE_DEPTH_M = 10;
+/** Haze thickens to its own colour at the horizon, by the rule three.js fades what stands in it. Without any, the sky is as it was. */
+const HAZE_OVER_SKY = `texColor = mix( hazeColor, texColor, exp( - pow( hazeDensity * ${HAZE_DEPTH_M.toFixed(1)} / max( direction.y, 1e-4 ), 2.0 ) ) );`;
 
 /**
  * Three.js `Sky` outputs raw Preetham HDR radiance (~10–80 near the horizon and
@@ -79,10 +96,12 @@ function calibrateSkyRadiance(sky: Sky, radianceScale: number): void {
     const scale = radianceScale.toFixed(4);
     mat.fragmentShader = mat.fragmentShader.replace(
       marker,
-      `texColor *= ${scale} * daylight;\n\t\t\ttexColor = texColor / ( vec3( 1.0 ) + texColor * 0.45 );\n\t\t\t${marker}`,
+      `texColor *= ${scale} * daylight;\n\t\t\ttexColor = texColor / ( vec3( 1.0 ) + texColor * 0.45 );\n\t\t\t${HAZE_OVER_SKY}\n\t\t\t${marker}`,
     );
     mat.uniforms.daylight = { value: 1 };
-    mat.fragmentShader = `uniform float daylight;\n${mat.fragmentShader}`;
+    mat.uniforms.hazeColor = { value: new THREE.Color(0) };
+    mat.uniforms.hazeDensity = { value: 0 };
+    mat.fragmentShader = `uniform float daylight;\nuniform vec3 hazeColor;\nuniform float hazeDensity;\n${mat.fragmentShader}`;
     mat.needsUpdate = true;
   }
 }
@@ -316,7 +335,7 @@ export class PhysicalSkyController {
     const key =
       envSource === "room"
         ? "room"
-        : `${envSource}:${config.preset}:${azimuthDeg.toFixed(1)}:${elevationDeg.toFixed(1)}:${params.turbidity.toFixed(2)}:${params.rayleigh.toFixed(2)}:${params.mieCoefficient.toFixed(4)}:${params.mieDirectionalG.toFixed(2)}`;
+        : `${envSource}:${config.preset}:${azimuthDeg.toFixed(1)}:${elevationDeg.toFixed(1)}:${params.turbidity.toFixed(2)}:${params.rayleigh.toFixed(2)}:${params.mieCoefficient.toFixed(4)}:${params.mieDirectionalG.toFixed(2)}${config.fog?.sky ? `:${config.fog.colorHex}:${config.fog.density.toFixed(5)}` : ""}`;
 
     const cached = this.envCache.get(key);
     if (cached) {
@@ -373,6 +392,12 @@ export class PhysicalSkyController {
 
       const envSky = new Sky();
       calibrateSkyRadiance(envSky, 0.16);
+      const haze = config.fog?.sky ? config.fog : undefined;
+      if (haze) {
+        // Smooth things show the haze that is over the horizon, held back as this sky is beside the one overhead.
+        setSkyUniform(envSky, "hazeDensity", haze.density);
+        (envSky.material.uniforms.hazeColor?.value as THREE.Color | undefined)?.setHex(haze.colorHex).multiplyScalar(0.16 / 0.22);
+      }
       envSky.scale.setScalar(100);
       applyAtmosphericUniforms(envSky, params, sunDir, false);
       skyScene.add(envSky);
@@ -434,13 +459,16 @@ export class PhysicalSkyController {
 
     const useHdri = style.environment === "hdri" && Boolean(style.environmentMapUri && isSafeHdriUri(style.environmentMapUri));
     // Never leave the Preetham sky dome drawn over an explicit HDRI preset/custom environment.
-    // In fog there is no sky to see, only fog.
+    // In fog there is no sky to see, only fog, unless it lies low.
     const asBackground = style.environmentAsBackground === true && !config.fog;
     const backgroundHex = config.fog?.colorHex ?? config.backgroundHex;
     const daylight = config.daylight ?? 1;
     setSkyUniform(sky, "daylight", daylight);
-    const showSkyDome = !useHdri && params.visible && !config.fog && !(style.environmentAsBackground === true);
+    const haze = config.fog?.sky ? config.fog : undefined;
+    const showSkyDome = !useHdri && params.visible && (!config.fog || haze !== undefined) && !(style.environmentAsBackground === true);
     sky.visible = showSkyDome;
+    setSkyUniform(sky, "hazeDensity", haze?.density ?? 0);
+    if (haze) (sky.material.uniforms.hazeColor?.value as THREE.Color | undefined)?.setHex(haze.colorHex);
 
     if (useHdri && style.environmentMapUri) {
       if (!this.hdriLoader) this.hdriLoader = new HdriEnvironmentLoader();
@@ -569,7 +597,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
   private composer: EffectComposer | null = null;
   private composerTarget: THREE.WebGLRenderTarget | null = null;
   private renderPass: RenderPass | null = null;
-  private gtaoPass: GTAOPass | null = null;
+  private gtaoPass: DepthGTAOPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private smaaPass: SMAAPass | null = null;
   private outputPass: OutputPass | null = null;
@@ -578,6 +606,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
   private height = 1;
   private pixelRatio = 1;
   private lastGtaoSamples = 0;
+  private walking = false;
   private failed = false;
   private disposed = false;
 
@@ -614,7 +643,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
         const renderPass = new RenderPass(frame.scene, frame.camera);
         composer.addPass(renderPass);
 
-        let gtaoPass: GTAOPass | null = null;
+        let gtaoPass: DepthGTAOPass | null = null;
         try {
           gtaoPass = new DepthGTAOPass(frame.scene, frame.camera, Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { depthTexture });
           gtaoPass.output = GTAOPass.OUTPUT.Default;
@@ -679,9 +708,22 @@ export class RealisticPostProcessBackend implements RenderBackend {
       }
     }
 
-    if (w !== this.width || h !== this.height || pr !== this.pixelRatio) {
+    const walking = frame.walking === true;
+    if (w !== this.width || h !== this.height || pr !== this.pixelRatio || walking !== this.walking) {
+      this.walking = walking;
+      if (this.gtaoPass) this.gtaoPass.scale = walking ? WALK_AO_SCALE : 1;
+      const drawnInto = this.composer.renderTarget2;
+      const samples = walking ? Math.min(WALK_SAMPLES, frame.renderer.capabilities.maxSamples) : 0;
+      if (drawnInto.samples !== samples) {
+        drawnInto.dispose();
+        drawnInto.samples = samples;
+      }
       this.resize(w, h, pr);
     }
+
+    // The passes swap the two targets. The scene is always drawn into the second.
+    this.composer.writeBuffer = this.composer.renderTarget1;
+    this.composer.readBuffer = this.composer.renderTarget2;
 
     const post = frame.style.postProcess;
     if (this.renderPass) {
@@ -829,6 +871,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
     this.composer = null;
     this.composerTarget = null;
     this.lastGtaoSamples = 0;
+    this.walking = false;
   }
 
   dispose(): void {

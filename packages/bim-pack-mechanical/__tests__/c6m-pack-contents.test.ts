@@ -62,9 +62,11 @@ describe("the Mechanical add-on", () => {
     // One energy-code rule identifies missing equipment options.
     // One occupancy rule: fewer people than the table with no approval recorded.
     // One clearance rule: equipment that declares no zone for its outdoor or condenser air.
-    expect(lint).toHaveLength(23);
+    // One service rule: a unit with nowhere to stand and work on it.
+    expect(lint).toHaveLength(24);
     expect(lint).toContainEqual(expect.objectContaining({ id: "duct-tap-overhang", version: 1, severity: "error" }));
     expect(lint).toContainEqual(expect.objectContaining({ id: "energy-code-option-missing", version: 1, severity: "warning" }));
+    expect(lint).toContainEqual(expect.objectContaining({ id: "equipment-service-space", version: 1, severity: "warning" }));
     // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams; a unit's operating modes and settings; its cooling capacity tables.
     // A saved duct cut list must have both its graph reader and its printable layout.
     for (const point of [DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT]) {

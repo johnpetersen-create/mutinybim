@@ -17,6 +17,8 @@ export const STRUCTURAL_CODE_EDITIONS = {
   aisi_s100: ["2012", "2016", "2024"],
   /** AISI S240, cold-formed steel structural framing. */
   aisi_s240: ["2015", "2020"],
+  /** TMS 402, Building Code Requirements for Masonry Structures (with TMS 602, its specification). */
+  tms402: ["2013", "2016", "2022"],
 } as const;
 
 export type StructuralCodeFamily = keyof typeof STRUCTURAL_CODE_EDITIONS;
@@ -31,6 +33,7 @@ export const STRUCTURAL_CODE_IDENTITIES: Readonly<Record<StructuralCodeFamily, {
   irc: { instrument: "IRC", discipline: "structural.irc", label: "IRC" },
   aisi_s100: { instrument: "AISI S100", discipline: "structural.aisi_s100", label: "AISI S100" },
   aisi_s240: { instrument: "AISI S240", discipline: "structural.aisi_s240", label: "AISI S240" },
+  tms402: { instrument: "TMS 402", discipline: "structural.tms402", label: "TMS 402" },
 };
 
 export type StructuralEditionResolution =

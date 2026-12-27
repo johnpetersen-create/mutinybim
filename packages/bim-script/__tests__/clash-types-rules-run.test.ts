@@ -50,7 +50,7 @@ it("runs no rule of a type the report leaves out, and proofs sheets when it is n
   expect(all.runs["labels-collide-on-sheet"]).toBe(3);
   const hard = rulesRun(() => evaluateClashReport(model, { ruleset: "issue", types: ["hard"] }));
   // A pipe or duct riser through a ceiling is one of the hard checks: a ceiling has no body for `clash-hard` to meet.
-  expect(Object.keys(hard.runs)).toEqual(["clash-hard", "ceiling-riser-opening"]);
+  expect(Object.keys(hard.runs)).toEqual(["clash-hard", "clash-outline", "ceiling-riser-opening"]);
   expect(hard.report.total).toBe(6);
   const placement = rulesRun(() => evaluateClashReport(model, { ruleset: "issue", types: ["placement"] }));
   expect(Object.keys(placement.runs).filter((id) => !["outside-building", "floating-equipment", "buried-equipment", "no-host"].includes(id))).toEqual([]);

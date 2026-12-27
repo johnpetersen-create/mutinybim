@@ -1,9 +1,8 @@
 import { distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
+import { IFC_LABEL_MAX } from "./labels";
 import type { StepGraph, StepHeader, StepValue } from "./step";
 
 export const IFC4_ARCHITECTURE_SCHEMA = "IFC4" as const;
-/** The shared IFC writer limits labels and identifiers to this length. */
-export const IFC_LABEL_MAX = 255;
 
 export class Ifc4ArchitectureRefusal extends Error {
   constructor(reason: string) {

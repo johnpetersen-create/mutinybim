@@ -276,6 +276,11 @@ describe("loading a model's mesh files", () => {
       const record = { ...meshFileRecord(i), mesh: { ...i, bounds: { ...i.bounds, max } } };
       expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
     }
+    // Neither can one of a format this version doesn't know, or of the other kind of file.
+    for (const format of ["mbmesh2", "mbskin", undefined]) {
+      const record = { ...meshFileRecord(i), mesh: { ...i, format } } as unknown as BimElement;
+      expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
+    }
     const other = meshFileRecord(meshFileOf(checked(cube(500))).info);
     expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [meshFileId(i.digest)]: other } }, part)).toBeNull();
     expect(meshFileBodies.add(model.modelId, i.digest, bytes)).toBeNull();

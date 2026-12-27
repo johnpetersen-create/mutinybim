@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { partGeometryForChecks } from "@permitzip/bim-editor/contracts/bim/part-geometry";
 import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
 import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
@@ -872,6 +873,7 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
           return { status: "refused", message: answer.message };
         }
         const preview = answer.type === "merge_preview_result" ? answer.preview : null;
+        await partGeometryForChecks(session.model());
         // Check the branch head. Findings do not prevent recording the proposal.
         const changed = await branchChangedIds(session, current, preview);
         const head = session.model();

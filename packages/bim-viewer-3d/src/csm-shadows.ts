@@ -69,6 +69,9 @@ const DEFAULT_SHADOW_NORMAL_BIAS = 0.025;
  * (some metres of walking for the nearest one), not on every frame of a walk.
  */
 const HOLD_MARGIN = 0.12;
+/** The nearest cascade's map is at least this many texels a side: it draws what thin steel throws on itself, a few steps from the eye. */
+const NEAREST_MAP_SIZE = 2048;
+const NEAREST_RADIUS = 2.5;
 
 interface HeldCascade {
   readonly position: THREE.Vector3;
@@ -287,6 +290,10 @@ export class SunCsmController {
           lightMargin: Math.max(50, Math.min(200, maxFarM)),
         });
         csm.fade = true;
+        const nearest = csm.lights[0]?.shadow;
+        nearest?.mapSize?.setScalar(Math.max(shadowMapSize, NEAREST_MAP_SIZE));
+        // A little wider, so a thin flange's shadow has a soft edge and no teeth.
+        if (nearest) nearest.radius = NEAREST_RADIUS;
         this.fitCascades(csm);
         this.configureLights(csm, opts.sunColorHex, opts.sunIntensity);
 
@@ -404,6 +411,11 @@ export class SunCsmController {
   /** Something that casts a shadow moved, came or went: draw every cascade again on the next frame. */
   invalidate(): void {
     this.held.fill(null);
+  }
+
+  /** Something moved: draw the nearest `count` cascades again on the next frame, and leave the others as they are. */
+  refresh(count: number): void {
+    this.held.fill(null, 0, count);
   }
 
   private fitCascades(csm: CSM): void {

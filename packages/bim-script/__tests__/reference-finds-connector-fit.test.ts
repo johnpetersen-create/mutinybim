@@ -15,3 +15,7 @@ it.each(["connector position", "connector direction", "equipment fit", "plug", "
 it("still finds the connector-routing example for its dedicated query", () => {
   expect(searchReference("pipe square to a turned unit", 3).map((hit) => hit.name)).toContain("connector-square-route");
 });
+
+it("finds host supply for a busway plug, while plug alone still finds connector fit", () => {
+  expect(searchReference("busway plug", 3).map((hit) => hit.name)).toContain("electrical.supplyFromHost");
+});

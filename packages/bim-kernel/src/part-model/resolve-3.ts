@@ -201,7 +201,7 @@ export function preparePartModel3(model: PartModel3, num: (d: Dim, field: string
     baseBodies.push({ id, name: id === GROUND_BODY ? GROUND_BODY : name, program: { steps, circularSegments: segments }, drawnBounds: drawnOf.get(id) ?? [] });
   }
   solidModelIssues(model, sketches, postPlaceIssues);
-  const skins = model.features.some((f) => f.kind === "skin") ? resolveSkins(model, num, options, skinBodies(baseBodies, jointOfBody, num), prePlaceIssues) : [];
+  const skins = model.features.some((f) => f.kind === "skin") ? resolveSkins(model, num, options, skinBodies(baseBodies, jointOfBody, num), prePlaceIssues, unloaded) : [];
   for (const { id, boxes } of skins) {
     const listed = bodyOfFeature.get(id);
     if (listed !== undefined) prePlaceIssues.push({ field: id, message: `Body "${bodyNames.get(listed) ?? listed}" lists ${id}, a skin. A skin says which bodies it follows; leave it out of the body's features` });

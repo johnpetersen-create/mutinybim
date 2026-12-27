@@ -1,4 +1,4 @@
-import { hostState, isPartMount, sizeWidth, segmentOuterDiameterMm, END_INVERT_KEY, START_INVERT_KEY, isMemberPort, documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { partMountState, isPartMount, sizeWidth, segmentOuterDiameterMm, END_INVERT_KEY, START_INVERT_KEY, isMemberPort, documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { verticalSpan, aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
@@ -72,8 +72,9 @@ function meetsInsideJunction(a: BimElement | undefined, b: BimElement | undefine
   const first = band(u), second = band(v);
   const low = Math.max(first.low, second.low), high = Math.min(first.high, second.high);
   if (!(high > low)) return false;
+  // A junction with a chamber or pipe holes is split round them. The pipes meet inside its whole block, as if uncut.
   return body.pieces().some(piece => {
-    const span = verticalSpan(piece, part.position.x, part.position.y, 1e-6, radius);
+    const span = verticalSpan(piece.uncut ?? piece, part.position.x, part.position.y, 1e-6, radius);
     return span !== null && span.lo <= low && span.hi >= high;
   });
 }
@@ -413,7 +414,9 @@ export class LintEngine {
       const unknown = [...only].filter((id) => !known.has(id)).sort();
       if (unknown.length > 0) throw new Error(`No lint rule is named ${unknown.map((id) => `"${id}"`).join(", ")}. Check the rule id.`);
     }
-    const rules = rulesFor(this.rules, opts.config).filter((r) => (!only || only.has(r.id)) && (!r.available || r.available(avail) === null));
+    const on = rulesFor(this.rules, opts.config);
+    const softened = new Set(on.map((r) => r.id).filter((id) => !only || only.has(id)));
+    const rules = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)) && (!r.available || r.available(avail) === null));
     const found = new Map<string, Finding>();
     const ctx = this.context(model, state, opts, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
@@ -786,7 +789,7 @@ export class LintEngine {
 
   private context(model: ModelState, state: IndexState, opts: LintRunOptions, found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
     const seatedOn = (el: BimElement | undefined, id: string): boolean =>
-      el?.kind === "part" && isPartMount(el.host) && el.host.elementId === id && hostState(model, el).status === "seated";
+      el?.kind === "part" && isPartMount(el.host) && el.host.elementId === id && partMountState(model, el)?.status === "seated";
     const elements: Elements = model.elements;
     const neighbourCache = new Map<string, Set<string>>();
     const near = (id: string): Set<string> => {

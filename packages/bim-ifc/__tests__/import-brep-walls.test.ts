@@ -217,3 +217,14 @@ describe("a wall drawn as a faceted brep", () => {
     expect(plan.records.filter((r) => r.kind !== "level")).toMatchObject([{ kind: "beam", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, placement: { startOffsetMm: 3000 } }]);
   });
 });
+
+it("merges the triangles of a faceted solid before retrying its wall profile", () => {
+  const f = IfcText.start();
+  f.storey("Level 1", 0);
+  const faces = prismFaces([[0, -100], [8000, -100], [8000, 100], [0, 100]], 0, 3000);
+  const triangles = faces.flatMap(q => [[q[0]!, q[1]!, q[2]!], [q[0]!, q[2]!, q[3]!]]);
+  brepWall(f, "Triangulated", [0, 0, 0], brep(f, triangles));
+  const plan = importIfc(f.text(), opts);
+  expect(linkedReasons(plan)).toEqual([]);
+  expect(plan.records.find(r => r.kind === "wall")).toMatchObject({ thickness: 200, height: 3000 });
+});

@@ -269,3 +269,17 @@ another web-ifc version drew them. An invalid file or a score whose totals disag
 gets one line and exit 2. `--no-shapes` skips web-ifc. Run one file per process, because web-ifc keeps memory
 between files. The score is `scoreIfcImport` in `@permitzip/bim-ifc` (pure
 TypeScript); shapes reach it through the `IfcImportShapes` port.
+
+## Run the conformance suite
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs conformance --profile pack --target ./my-pack
+node packages/bim-cli/bin/mutiny.mjs conformance --profile kit --only small-office,resize-door
+node packages/bim-cli/bin/mutiny.mjs conformance --profile interchange --json
+```
+
+Each profile is a list of checks the repository already runs: pack
+conformance and an open-values check for a pack, every kit example through the
+core tools, and the IFC export of the Showcase read back. It prints one result
+per check and a summary with the suite version, and exits with 1 on any
+failure. See [the conformance suite](../../docs/CONFORMANCE.md).

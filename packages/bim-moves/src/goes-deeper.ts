@@ -31,26 +31,50 @@ export function depthOf({ points: ap, normals: an, edges: ae }: Convex, { points
 /** The lowest a solid comes along a direction. */
 export const lowest = (c: Convex, n: P3) => { let low = INF; for (const p of c.points) low = min(low, p.x * n.x + p.y * n.y + p.z * n.z); return low; };
 
-/** A smooth way of a solid: how far any corner goes, and the most any corner's way bows from its chord, seen along a direction. Over part of the way it bows by the square. */
-export interface Way { readonly poseAt: (share: number) => Convex; readonly goesMm: number; readonly bowMm: (along: P3) => number }
+/** A smooth way of a solid: how far any corner goes, and the most a corner's way, by its place in the list, bows from its chord, seen along a direction. Over part of the way it bows by the square. */
+export interface Way { readonly poseAt: (share: number) => Convex; readonly goesMm: number; readonly bowMm: (along: P3, corner: number) => number }
 
 /**
  * Where a solid on its way first goes deeper than `limitMm` into one that stands still: the last share it was seen no
  * deeper, and the next one it is, within `nearMm`. Null when it is never found to. Without `nearMm`, the first it comes on.
  * Seen along one fixed way out, each corner stays between where it is at both ends of a stretch, but for its bow. When
  * that leaves it no deeper all along, the stretch is done, however near it slides. Otherwise it is halved.
+ * `gaveUp` is called when null means it stopped looking, not that it never goes.
  */
-export function goesDeeper({ poseAt, goesMm, bowMm }: Way, still: Convex, limitMm: number, from = 0, nearMm?: number): readonly [number, number] | null {
+export function goesDeeper({ poseAt, goesMm, bowMm }: Way, still: Convex, limitMm: number, from = 0, nearMm?: number, gaveUp?: () => void): readonly [number, number] | null {
   let poses = 0;
   /** `deep`: it is too deep at the end of the stretch. */
   const visit = (lo: number, a: Convex, hi: number, b: Convex, deep: boolean): readonly [number, number] | null => {
     if ((deep && nearMm === undefined) || (hi - lo) * goesMm <= (nearMm ?? NEAR_MM) || poses++ >= MAX_POSES) return deep ? [lo, hi] : null;
     const mid = (lo + hi) / 2, m = poseAt(mid), { mm, out } = depthOf(m, still);
-    const here = lowest(m, out), bow = bowMm(out) * (hi - lo) ** 2 / 4;
+    const here = lowest(m, out), part = (hi - lo) ** 2 / 4;
     // `still` ends `mm` further on this way out.
-    const stays = (end: Convex) => mm + here - min(here, lowest(end, out)) + bow <= limitMm;
+    const stays = (end: Convex) => m.points.every((p, i) => {
+      const q = end.points[i] ?? p, low = min(p.x * out.x + p.y * out.y + p.z * out.z, q.x * out.x + q.y * out.y + q.z * out.z);
+      return mm + here - low + bowMm(out, i) * part <= limitMm;
+    });
     return (stays(a) ? null : visit(lo, a, mid, m, mm > limitMm)) ?? (stays(b) ? null : visit(mid, m, hi, b, deep));
   };
   const last = poseAt(1);
-  return visit(from, poseAt(from), 1, last, depthOf(last, still).mm > limitMm);
+  const found = visit(from, poseAt(from), 1, last, depthOf(last, still).mm > limitMm);
+  if (!found && poses > MAX_POSES) gaveUp?.();
+  return found;
+}
+
+/** Pressed in less than this, two faces only touch. Tires and boxes stand on floors and slide along walls. */
+const TOUCH_MM = 0.01;
+/** In something by more than this already: it was put there, so it may drive out. */
+export const INSIDE_MM = 1;
+/** How far short of the contact it stops. */
+const SHORT_MM = 0.001;
+/** Deeper by less than this is only rounding. */
+const ROUNDING_MM = 1e-6;
+
+/** The share of a way after which it goes into the solid. Null when it doesn't. `deeper` looks for it deeper than this on the way from a share on, and `meets` finds where they first touch. */
+export function goesIn({ mm: parked, overlapMm }: ReturnType<typeof depthOf>, lengthMm: number, deeper: (thanMm: number, from: number) => boolean, meets: () => number | null): number | null {
+  if (overlapMm > INSIDE_MM) return null;
+  // Touching already: it may slide along or drive away, but go no deeper.
+  if (parked > -SHORT_MM * 2) return deeper(Math.max(TOUCH_MM, parked + ROUNDING_MM), 0) ? 0 : null;
+  const met = meets();
+  return met === null || !deeper(TOUCH_MM, met) ? null : Math.max(0, met - SHORT_MM / lengthMm);
 }

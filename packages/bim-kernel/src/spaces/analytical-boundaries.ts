@@ -5,7 +5,9 @@ import { assemblyThermalSummary, MATERIAL_LAYER_SET_KEY, type AssemblyThermalSum
 import { cleanPolygon, clipPolygonToConvex, uncoveredPolygonPieces } from "../drawing/polygon-clip";
 import { readFirstValue } from "../elements/suffix-value";
 import { elementTypeValue } from "../elements/types";
-import { ceilingHeightAt } from "../ceilings/ceiling-index";
+import { ceilingsOnLevel } from "../ceilings/ceiling-index";
+import { isOpenToStructure } from "../ceilings/read";
+import type { Ceiling } from "../ceilings/types";
 import { distanceToOutline } from "../geometry";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
 import { hostVoidsOf } from "../hosting/voids";
@@ -274,9 +276,10 @@ export function unfilledExteriorOpenings(spaces: readonly Pick<SpaceAnalyticalBo
  * - `empty`: nothing is in it, as an empty hole in a wall counts as the wall.
  * - `unstated`: what fills it states neither an SHGC nor a U-value.
  * - `partly`: the part that states one leaves this much of the opening beside it.
- * - `ceiling`: a ceiling closes the room off from it.
+ * - `ceiling`: a ceiling closes the room off from this much of it.
+ * - `unresolved`: the part states one, but what other parts leave of it can't be worked out.
  */
-export type RoofedOpeningReason = "empty" | "unstated" | "partly" | "ceiling";
+export type RoofedOpeningReason = "empty" | "unstated" | "partly" | "ceiling" | "unresolved";
 
 /** An opening in a roof that is no sub-surface: its area stays in the roof's. */
 export interface RoofedOpening {
@@ -1697,12 +1700,33 @@ function fourCornered(piece: readonly Vec2[], inside: (p: Vec2) => boolean): Rea
   return strips;
 }
 
+const areaMm2Of = (pieces: readonly (readonly Vec2[])[]): number => pieces.reduce((sum, p) => sum + Math.abs(signedArea(p)), 0);
+
+/** What convex covers that don't overlap each other leave of a convex piece, or null when that and what they take don't add up to the piece. */
+function pieceOutside(piece: readonly Vec2[], covers: readonly (readonly Vec2[])[]): ReadonlyArray<readonly Vec2[]> | null {
+  const shared = sharedPieces([piece], covers);
+  if (shared.length === 0) return [piece];
+  const left = planPiecesOutside(piece, covers);
+  const whole = areaMm2Of([piece]);
+  return Math.abs(areaMm2Of(shared) + areaMm2Of(left) - whole) <= Math.sqrt(whole) ? left : null; // 1 mm along its side
+}
+
+/** What a ceiling leaves open of a region: what is beside it and what is over its cuts, as pieces that don't overlap. */
+function openPast(ceiling: Ceiling, region: readonly (readonly Vec2[])[]): ReadonlyArray<readonly Vec2[]> {
+  const cover = convexPiecesOf(ceiling.outline);
+  const open = region.flatMap((piece) => pieceOutside(piece, cover) ?? []);
+  // A cut is taken whole, not as what is left round it, so a round one stays one piece.
+  for (const cut of ceiling.holes ?? []) if (cut.length >= 3) open.push(...sharedPieces(region, convexPiecesOf(cut)).flatMap((piece) => pieceOutside(piece, open) ?? []));
+  return open;
+}
+
 /**
  * A room's roof facets with the openings over the room taken out of them. What
  * fills an opening decides: a part that states an SHGC is glass, one that
  * states only a U-value is opaque. Anything else, or nothing at all, leaves the
- * roof as it is and is listed in `roofedOpenings`. An opening over two facets
- * or two rooms gives each its own share.
+ * roof as it is and is listed in `roofedOpenings`. So does what a ceiling
+ * covers of the opening: only the area open to the room counts. An opening over
+ * two facets or two rooms gives each its own share.
  */
 function openTopFacets(
   model: ModelState, facets: readonly AnalyticalSurface[], space: Space, outline: readonly Vec2[], baseZ: number,
@@ -1717,7 +1741,8 @@ function openTopFacets(
     const plan = facet.verticesMm.map(([x, y]): Vec2 => ({ x, y }));
     return { facet, plan, pieces: convexPiecesOf(plan), subs: [] as AnalyticalSubSurface[], roofed: [] as RoofedOpening[] };
   });
-  const areaMm2Of = (pieces: readonly (readonly Vec2[])[]) => pieces.reduce((sum, p) => sum + Math.abs(signedArea(p)), 0);
+  const ceilings = (levelId ? ceilingsOnLevel(elements, levelId) : []).filter((c) => c.outline.length >= 3 && !isOpenToStructure(c))
+    .sort((a, b) => a.heightMm - b.heightMm || (a.id < b.id ? -1 : 1));
   const inOrOn = (plan: readonly Vec2[]) => (p: Vec2) => containsPoint(plan, p) || distanceToOutline(p, plan) <= SUB_SURFACE_TOL_MM;
   /** The pieces of a region on one facet: a piece wholly on it stays whole, however the facet itself is divided. */
   const onFacet = (region: readonly (readonly Vec2[])[], { plan, pieces }: (typeof planes)[number]) => region.flatMap((piece) => {
@@ -1731,9 +1756,10 @@ function openTopFacets(
     // A room on a level between here and the roof has the opening over it instead.
     if (findAdjacentSpaceOnLevel(elements, upperLevels.filter((l) => l.elevationMm < hole.undersideMm - SUB_SURFACE_TOL_MM), middle, space.id)) continue;
 
-    const roofed = (elementId: ElementId, reason: RoofedOpeningReason, less: readonly (readonly Vec2[])[] = []): void => {
+    /** Counts a region as roof, less a part of it. */
+    const roofed = (elementId: ElementId, reason: RoofedOpeningReason, region: readonly (readonly Vec2[])[], less: readonly (readonly Vec2[])[] = []): void => {
       for (const p of planes) {
-        const areaM2 = (areaMm2Of(onFacet(hole.pieces, p)) - areaMm2Of(onFacet(less, p))) / MM2_PER_M2 / p.facet.normal[2];
+        const areaM2 = (areaMm2Of(onFacet(region, p)) - areaMm2Of(onFacet(less, p))) / MM2_PER_M2 / p.facet.normal[2];
         if (areaM2 > 1e-4) p.roofed.push({ hostElementId: hole.hostId, elementId, reason, areaM2 });
       }
     };
@@ -1761,14 +1787,26 @@ function openTopFacets(
       }
     };
 
-    const ceiling = levelId ? ceilingHeightAt(elements, levelId, middle) : null;
-    if (ceiling) {
-      roofed(ceiling.ceilingId, "ceiling");
-      continue;
+    // The lowest ceiling takes what it covers first, then the ones above it.
+    let exposed = hole.pieces;
+    const closedOff: (() => void)[] = [];
+    for (const ceiling of ceilings) {
+      const before = exposed;
+      if (sharedPieces(before, convexPiecesOf(ceiling.outline)).length === 0) continue;
+      const after = openPast(ceiling, before);
+      exposed = after;
+      closedOff.push(() => roofed(ceiling.id, "ceiling", before, after));
     }
-    const fills = roofHoles.fillsOf(hole);
+    exposed = exposed.filter(wideEnough);
+    const exposedMm2 = areaMm2Of(exposed);
+    if (exposedMm2 < hole.areaMm2 * (1 - LEFT_BESIDE)) closedOff.forEach((say) => say());
+    if (exposed.length === 0) continue;
+    const fills = roofHoles.fillsOf(hole).flatMap((fill) => {
+      const pieces = closedOff.length > 0 ? sharedPieces(fill.pieces, exposed).filter(wideEnough) : fill.pieces;
+      return pieces.length > 0 ? [{ ...fill, pieces }] : [];
+    });
     if (fills.length === 0) {
-      roofed(hole.hostId, "empty");
+      roofed(hole.hostId, "empty", exposed);
       continue;
     }
     const stated = fills.flatMap((fill) => {
@@ -1779,20 +1817,27 @@ function openTopFacets(
       const glass = (shgc.parsedNumericSi ?? 0) > 0;
       return glass || (uValue.parsedNumericSi ?? 0) > 0 ? [{ fill, uValue, shgc, glass }] : [];
     }).sort((a, b) => Number(b.glass) - Number(a.glass));
+    const first = stated[0];
+    if (!first) {
+      roofed((fills[0] as RoofHoleFill).elementId, "unstated", exposed);
+      continue;
+    }
     const taken: (readonly Vec2[])[] = [];
-    for (const { fill, uValue, shgc, glass } of stated) {
+    let unresolved: ElementId | undefined;
+    const shares = stated.map(({ fill, uValue, shgc, glass }) => {
       // A frame and the glass it carries can overlap. Assign each patch once, glass first,
       // and keep any exposed opaque frame instead of rounding its area up or down.
-      const remaining = fill.pieces.flatMap((piece) => {
-        const cuts = sharedPieces([piece], taken);
-        return cuts.length ? uncoveredPolygonPieces(piece, cuts) ?? [] : [piece];
+      const region = fill.pieces.flatMap((piece) => {
+        const left = pieceOutside(piece, taken);
+        if (!left) unresolved ??= fill.elementId;
+        return left ?? [];
       }).filter(wideEnough);
-      taken.push(...remaining);
-      add(remaining, stated.length > 1, { elementId: fill.elementId, openingType: glass ? "skylight" : "door", role: "fill", uValue, shgc });
-    }
-    const first = stated[0];
-    if (!first) roofed((fills[0] as RoofHoleFill).elementId, "unstated");
-    else if (areaMm2Of(taken) < hole.areaMm2 * (1 - LEFT_BESIDE)) roofed(first.fill.elementId, "partly", taken);
+      taken.push(...region);
+      return { region, sub: { elementId: fill.elementId, openingType: glass ? "skylight" : "door", role: "fill" as const, uValue, shgc } };
+    });
+    for (const { region, sub } of shares) add(region, taken.length > 1, sub);
+    if (unresolved) roofed(unresolved, "unresolved", exposed, taken);
+    else if (areaMm2Of(taken) < exposedMm2 * (1 - LEFT_BESIDE)) roofed(first.fill.elementId, "partly", exposed, taken);
   }
 
   const byId = new Map(planes.map((p) => [p.facet.id, p]));

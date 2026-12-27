@@ -66,6 +66,85 @@ export function solidFromPiece(piece: ImportPiece, local: (p: ImportPoint) => Im
 }
 
 /**
+ * A rectangular projection fused to a rectangular solid. A writer can triangulate both as one rigid piece.
+ * Try the two end rectangles either side of the join, then prove the entire surface, including the rim.
+ * Work in the product's frame, rounded as the stored prisms are. Only the unsubdivided case is considered:
+ * two boxes have 16 corners, hence 28 triangles on their joined closed surface.
+ */
+export function joinedBoxes(piece: ImportPiece, local: (p: ImportPoint) => ImportPoint): PieceSolid[] | null {
+  const evidence = piece.boxEvidence;
+  if (piece.unread || piece.extrusions.length || !evidence || typeof evidence === "string") return null;
+  const { faces } = evidence;
+  if (faces.length !== 28 || faces.some((f) => f.length !== 3)) return null;
+  const triangles = faces.map((f) => f.map((p) => {
+    const q = local(p);
+    return { x: steady(q.x), y: steady(q.y), z: steady(q.z) };
+  }));
+  const vertices = triangles.flat();
+  if (!vertices.every(finite)) return null;
+  const axes = ["x", "y", "z"] as const;
+  const levels = (axis: keyof ImportPoint) => [...new Set(vertices.map((p) => p[axis]))].sort((a, b) => a - b);
+  const join = axes.find((axis) => levels(axis).length === 3);
+  if (!join) return null;
+  const [low, middle, high] = levels(join);
+  if (low === undefined || middle === undefined || high === undefined) return null;
+  const boxAt = (level: number, start: number, stop: number) => {
+    const end = vertices.filter((p) => p[join] === level);
+    return {
+      lo: { x: Math.min(...end.map((p) => p.x)), y: Math.min(...end.map((p) => p.y)), z: Math.min(...end.map((p) => p.z)), [join]: start },
+      hi: { x: Math.max(...end.map((p) => p.x)), y: Math.max(...end.map((p) => p.y)), z: Math.max(...end.map((p) => p.z)), [join]: stop },
+    };
+  };
+  const boxes = [boxAt(low, low, middle), boxAt(high, middle, high)] as const;
+  if (boxes.some(({ lo, hi }) => axes.some((axis) => !(hi[axis] - lo[axis] > EPS_MM)))) return null;
+  const across = axes.filter((axis) => axis !== join);
+  if (!boxes.some((outer, i) => {
+    const inner = i === 0 ? boxes[1] : boxes[0];
+    return across.every((axis) => outer.lo[axis] < inner.lo[axis] && inner.hi[axis] < outer.hi[axis]);
+  })) return null;
+
+  // On each plane cancel the directed edges of the triangles against the two boxes' outward rings.
+  // The smaller ring at the join runs backwards, leaving a hole. With all triangles on a plane facing
+  // the same way, equality of boundaries proves coverage exactly once, without gaps or double layers.
+  const edges = new Map<string, number>();
+  const ring = (plane: string, points: readonly Vec2[], sign: number) => {
+    for (const [i, a] of points.entries()) {
+      const b = points[(i + 1) % points.length];
+      if (!b) return;
+      const forward = a.x < b.x || (a.x === b.x && a.y < b.y);
+      const [u, v] = forward ? [a, b] : [b, a];
+      const key = `${plane}:${u.x},${u.y}:${v.x},${v.y}`;
+      edges.set(key, (edges.get(key) ?? 0) + (forward ? sign : -sign));
+    }
+  };
+  const rectangle = (x: number, y: number, u: number, v: number) => [{ x, y }, { x: u, y }, { x: u, y: v }, { x, y: v }];
+  const frames = [["x", "y", "z"], ["y", "z", "x"], ["z", "x", "y"]] as const;
+  for (const [axis, x, y] of frames) {
+    for (const { lo, hi } of boxes) {
+      const corners = rectangle(lo[x], lo[y], hi[x], hi[y]);
+      ring(axis + lo[axis], corners, -1);
+      ring(axis + hi[axis], corners, 1);
+    }
+  }
+  const winding = new Map<string, number>();
+  for (const triangle of triangles) {
+    const first = triangle[0];
+    if (!first) return null;
+    const frame = frames.find(([axis]) => triangle.every((q) => q[axis] === first[axis]));
+    if (!frame) return null;
+    const [axis, x, y] = frame;
+    const plane = axis + first[axis];
+    const points = triangle.map((q) => ({ x: q[x], y: q[y] }));
+    const sign = Math.sign(signedPolygonArea(points));
+    if (!sign || (winding.has(plane) && winding.get(plane) !== sign)) return null;
+    winding.set(plane, sign);
+    ring(plane, points, -1);
+  }
+  if ([...edges.values()].some((n) => n !== 0)) return null;
+  return boxes.map(({ lo, hi }) => prismAt(lo, { x: 0, y: 0, z: 1 }, { x: 1, y: 0, z: 0 }, rectangle(0, 0, hi.x - lo.x, hi.y - lo.y), hi.z - lo.z));
+}
+
+/**
  * A right prism from faces, pushed along any direction: a direction along one of its edges along which every corner is
  * at one of two ends. In the frame (across, up, along) it stands upright, so the upright reader finds its outline and
  * checks every face against it.

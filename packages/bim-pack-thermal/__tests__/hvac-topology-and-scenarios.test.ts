@@ -583,6 +583,39 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(res.summary.idealLoadsFallbackZones).toEqual([]);
   });
 
+  it("keeps a unit's outdoor air intake from serving the room that hosts it", () => {
+    const base = freshShowcase("hvac-outdoor-intake");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const office = zones[0]!;
+    const hall = zones[1]!;
+    const neck = { domain: "duct" as const, position: [0, 0, 0] as [number, number, number], direction: [1, 0, 0] as [number, number, number], shape: "round" as const, diameter: 152 };
+    const supply = { ...neck, id: "in", label: "Supply", systemKind: "supply_air", flowDirection: "in" as const };
+    const unit = makePart("ahu", "pt-ahu", levelId, "AHU-1", { x: 0, y: 0 });
+    const intake = makePart("intake", "pt-intake", levelId, "IH-1", { x: 0, y: 0 }, { space_id: hall.spaceId });
+    const compile = (alsoSupplies: boolean, serveOffice = true) => compileHvacTopologyToEpJson(withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-ahu", { familyName: "Ducted split heat pump air handler", typeName: "2 ton", category: "mechanical_equipment", connectors: [
+        { ...supply, id: "out", flowDirection: "out" },
+        { ...neck, id: "oa", label: "Outdoor air", systemKind: "outside_air", flowDirection: "in", role: "load" },
+      ] }),
+      makePartType("pt-intake", { familyName: "Exterior intake hood", typeName: "6 in", category: "air_terminal", connectors: [
+        { ...neck, id: "outlet", label: "Duct outlet", systemKind: "outside_air", flowDirection: "out", role: "source" },
+        ...(alsoSupplies ? [supply] : []),
+      ] }),
+      { ...unit, links: { oa: { elementId: intake.id, port: "outlet" } } },
+      { ...intake, links: { outlet: { elementId: unit.id, port: "oa" } } },
+      ...(serveOffice ? [makeMechLink("link", "ahu", alsoSupplies ? [office.spaceId, intake.id] : [office.spaceId], "AHU-1 supply")] : []),
+    ]), zones);
+    const { summary, objects } = compile(false);
+    expect(summary.equipment.find((e) => e.equipmentMark === "AHU-1")?.zoneNames).toEqual([office.zoneName]);
+    expect(summary.idealLoadsFallbackZones).toEqual([hall.zoneName]);
+    expect(Object.keys(objects["ZoneHVAC:AirDistributionUnit"] ?? {})).toHaveLength(1);
+    expect(compile(true).summary.idealLoadsFallbackZones).toEqual([]);
+    // Without a supply link the duct reaches only the intake. Neither room gets a distribution unit.
+    const isolated = compile(false, false);
+    expect(Object.keys(isolated.objects["ZoneHVAC:AirDistributionUnit"] ?? {})).toHaveLength(0);
+    expect(isolated.summary.idealLoadsFallbackZones).toHaveLength(2);
+  });
+
   it("retains service evidence across level filters and discloses independently autosized zone units", () => {
     const base = freshShowcase("hvac-scoped-service");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);
@@ -703,7 +736,7 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(compileModelToEpJson(model).warnings.join(" ")).not.toContain("Ideal loads include");
   });
 
-  it("merges the compiled HVAC topology into the compileModelToEpJson document (auto mode) and keeps every zone equipped", () => {
+  it("merges the compiled HVAC topology into the compileModelToEpJson document (auto mode) and equips every zone but a plenum and a room with exhaust alone", () => {
     const showcase = freshShowcase("hvac-merge-regression");
     const auto = compileModelToEpJson(showcase, { hvacMode: "auto" });
     expect(auto.hvacTopology?.airLoops.length ?? 0).toBeGreaterThanOrEqual(1);
@@ -718,7 +751,9 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     const connected = new Set(Object.values(auto.epJson["ZoneHVAC:EquipmentConnections"] ?? {}).map((c) => (c as { zone_name: string }).zone_name));
     // A return plenum has no equipment: its air comes and goes on the unit's return path.
     const plenums = Object.values(auto.epJson["AirLoopHVAC:ReturnPlenum"] ?? {}).map((p) => (p as { zone_name: string }).zone_name);
-    expect(zoneNames.filter((z) => !connected.has(z))).toEqual(plenums);
+    // Break room 219B is on RTU-81's zone with an exhaust grille and no supply diffuser.
+    expect(auto.hvacTopology?.zoneEquipments.filter((z) => z.equipmentKind === "exhaust_only").map((z) => z.zoneName)).toEqual(["Zone_219B_sp-219b"]);
+    expect(zoneNames.filter((z) => !connected.has(z))).toEqual(["Zone_219B_sp-219b", ...plenums]);
     expect(plenums).toEqual(["Zone_PL-1_sp-pl-1"]);
     expect(validateEpJsonDocument(auto.epJson).ok).toBe(true);
     expect(auto.jsonText).toContain("AirLoopHVAC");

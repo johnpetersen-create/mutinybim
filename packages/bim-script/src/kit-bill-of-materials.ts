@@ -5,6 +5,7 @@ import {
   type BillOfMaterialsOptions,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
@@ -25,6 +26,12 @@ export interface BillOfMaterialsReadOptions {
   readonly families?: readonly string[];
 }
 
+/** What `documents.billOfMaterialsSchedule` takes. */
+type BillOfMaterialsScheduleOptions = BillOfMaterialsReadOptions & { readonly name?: string; readonly id?: string };
+
+const READ_OPTIONS = knownOptionKeys<BillOfMaterialsReadOptions>({ longLeadOver: true, families: true });
+const SCHEDULE_OPTIONS = knownOptionKeys<BillOfMaterialsScheduleOptions>({ longLeadOver: true, families: true, name: true, id: true });
+
 const KINDS = ["part", "part_type", "submittal"] as const;
 
 function kernelOptions(helper: string, options: BillOfMaterialsReadOptions): BillOfMaterialsOptions {
@@ -40,6 +47,7 @@ function kernelOptions(helper: string, options: BillOfMaterialsReadOptions): Bil
 
 /** `schedule.billOfMaterials`: one row per part type with placed parts, with counts, product, cut sheet, basis, submittals and lead time. */
 export function billOfMaterialsRead(ctx: ScriptContext, options: BillOfMaterialsReadOptions = {}): BillOfMaterials {
+  assertKnownOptions(options, READ_OPTIONS, "schedule.billOfMaterials");
   const slice = sliceOf(ctx);
   const missing = slice ? KINDS.filter((k) => !sliceHoldsAll(slice, k)) : [];
   if (missing.length > 0) {
@@ -50,7 +58,8 @@ export function billOfMaterialsRead(ctx: ScriptContext, options: BillOfMaterials
 }
 
 /** `documents.billOfMaterialsSchedule`: a live schedule view printing the same rows, with linked cut sheets. Returns its view id. */
-export function billOfMaterialsSchedule(ctx: ScriptContext, input: BillOfMaterialsReadOptions & { readonly name?: string; readonly id?: string } = {}): string {
+export function billOfMaterialsSchedule(ctx: ScriptContext, input: BillOfMaterialsScheduleOptions = {}): string {
+  assertKnownOptions(input, SCHEDULE_OPTIONS, "documents.billOfMaterialsSchedule");
   const opts = kernelOptions("documents.billOfMaterialsSchedule", input);
   const definition = onWorking(ctx, "documents.billOfMaterialsSchedule", () =>
     billOfMaterialsScheduleDefinition({ ...(input.name ? { name: input.name } : {}), ...opts }),

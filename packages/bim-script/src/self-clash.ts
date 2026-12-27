@@ -20,7 +20,7 @@ export type SelfClashKind = (typeof SELF_CLASH_KINDS)[number];
 const SELF_CLASH_KIND_SET: ReadonlySet<string> = new Set(SELF_CLASH_KINDS);
 
 export interface SelfClashWarning {
-  readonly rule: "clash-hard" | "clash-self";
+  readonly rule: "clash-hard" | "clash-outline" | "clash-self";
   readonly severity: Severity;
   /** Element ids participating in the clash. */
   readonly elements: readonly string[];
@@ -128,7 +128,7 @@ function* stepsOnModel(after: ModelState, touchedIds: readonly string[], options
   const warnings: SelfClashWarning[] = filtered.slice(0, maxWarnings).map((f) => {
     const touchedElements = f.elementIds.filter((id) => checkedSet.has(id));
     return {
-      rule: f.rule === "clash-self" ? "clash-self" : "clash-hard",
+      rule: f.rule === "clash-self" || f.rule === "clash-outline" ? f.rule : "clash-hard",
       severity: f.severity,
       elements: f.elementIds,
       touchedElements,

@@ -138,7 +138,7 @@ export interface AddonSwitch {
  */
 function switchedPin(s: AddonSwitch, settingsPin: PackPin | undefined): PackPin {
   if (s.digest !== undefined) return { id: s.packId, version: s.version, digest: s.digest, ...(s.tier !== undefined ? { tier: s.tier } : {}) };
-  if (settingsPin && settingsPin.version === s.version && settingsPin.digest !== undefined) return { id: s.packId, version: s.version, digest: settingsPin.digest, ...(settingsPin.tier !== undefined ? { tier: settingsPin.tier } : {}) };
+  if (settingsPin && settingsPin.version === s.version) return settingsPin;
   return { id: s.packId, version: s.version };
 }
 

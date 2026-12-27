@@ -631,9 +631,26 @@ expired or revoked token gets 401, and a file outside the grant gets the same
 - Deleting a model deletes its rows and its stored sets. The model's own
   snapshot is still only set aside, as before.
 
+### Imported 3D shapes
+
+The exact shapes of imported objects (mesh files) are named by their sha384
+digest and kept once per model:
+
+- By default under `<data>/assistant-files/model-content/<model>/`. Nothing is
+  written unless 1 GiB of disk stays free.
+- In the same folder of the [private bucket](#private-bucket), when there is one.
+- With the model's uploads, on a host that has [uploads](#optional-hosted-uploads).
+  Shapes stored earlier in one of the two places above stay readable.
+
+A branch uses its model's files. Deleting a part keeps its file, so undo works,
+and deleting the model deletes them. An independent copy, a template
+and a model made from one each get their own files.
+If they don't fit, no copy is made. If storing one fails after that, the copy stays
+in My models without it, and submitting the same form again adds it.
+
 ### Private bucket
 
-Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports and copy receipts. Models still need disk.
+Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports, copy receipts and imported 3D shapes. Models still need disk.
 
 Set `MUTINYBIM_WEB_STORAGE=s3` and configure these variables with the prefix `MUTINYBIM_WEB_STORAGE_`.
 
@@ -654,8 +671,10 @@ retention and removal in its own backend.
 #### Managed storage and IFC references
 
 The hosted Fly configuration sets `MUTINYBIM_WEB_UPLOAD_BACKEND=managed-v1`.
-Apply every web migration, through `20261223000000_model_templates.sql`, before
-deploying. Configure Supabase Postgres and Auth as above. The server uses its
+Apply every web migration, through `20261227000000_model_mesh_files.sql`, before
+deploying. Without the last one everything works except storing imported 3D
+shapes, and the log says so at startup. Configure Supabase Postgres and Auth as
+above. The server uses its
 existing Supabase secret to provision and verify a private `mutinybim-files`
 bucket at startup and retry on first write. No client receives this secret. Do not grant direct
 access through Storage policies. File transfers pass through the authenticated
@@ -776,6 +795,15 @@ hash, with their existing format and size checks. Native models, versions,
 branches, issued sheets and generated exports are outside this allowance.
 These limits do not change the disk-only library policy.
 
+The exact shapes of imported objects ([mesh files](#imported-3d-shapes)) are
+kept with these uploads. They go where the model's owner stores model files:
+their own bucket, or else the included store, where they count against the
+owner's quota, whoever brought them. They aren't listed on the Files page. A
+handover always goes through. Files in the included store count against the new
+owner from then on. If that puts them over their quota, they can't store
+anything more there until there is room. Files in the earlier owner's bucket
+stay there, and are readable only while that person's credentials work.
+
 The browser posts `{name, size}` to `/api/models/<model>/uploads`, PUTs a Blob
 to the returned URL with the returned headers and posts to
 `/api/models/<model>/uploads/<id>/commit`. The signed URL is private and
@@ -799,6 +827,7 @@ applied, from the repository root:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/model-mesh-files.sql
 ```
 
 Run the provider contract with the test endpoint and disposable credentials
@@ -1328,7 +1357,10 @@ request and socket behavior.
 
 An embedded host can pass a `storage` factory to `createApp`. It receives
 `{ config, db }` and returns one complete `WebStorage` bundle: `models`,
-`creator`, `files`, `library`, and `close`. The structural contracts live in
+`creator`, `files`, `library`, and `close`. It may add `content`, which keeps
+[imported 3D shapes](#imported-3d-shapes): without it only the sample's are
+there. `ModelContent` in `src/model-content.ts` says what it has to do, and
+`__tests__/model-content.test.ts` checks it. The structural contracts live in
 `src/web-storage.ts`; the model publication capability needs only Main's
 sequencer reads and submit operation, plus confirmation that the model saved.
 

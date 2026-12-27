@@ -42,7 +42,7 @@ export function showcaseCeilingPlanHeaders(): readonly Command[] {
     { type: "assign_elements_to_group", groupId, ids: [wallId, ...openings, ...turned.flatMap((t) => [t.wallId, t.openingId])] },
     {
       type: "create_view", viewId: "view-a1105-elevation", name: "Wall over openings: elevation", viewType: "elevation",
-      crop: { min: { x: 300, y: -200 }, max: { x: 9400, y: 2900 } },
+      crop: { min: { x: 300, y: -200 }, max: { x: 9380, y: 2900 } },
       props: { ...props, section: { start: placed(-500, -1000), end: placed(8000, -1000), depthMm: 2000, direction: 1 } },
     },
     plan("view-a1105-ceiling-plan", "Wall over openings: ceiling plan", "ceiling_plan"),
@@ -61,7 +61,7 @@ export function showcaseCeilingPlanHeaders(): readonly Command[] {
         { runs: [{ text: "The floor plan looks down and shows none. The line along the middle of each opening is the opening's own symbol, in both plans. It follows the wall, so a north-south or angled wall shows it the same way." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-a1105-elevation", sheetId, viewId: "view-a1105-elevation", center: { x: 187, y: 108 }, scale: 50 },
+    { type: "place_viewport", viewportId: "vp-a1105-elevation", sheetId, viewId: "view-a1105-elevation", center: { x: 186.8, y: 108 }, scale: 50 },
     { type: "place_viewport", viewportId: "vp-a1105-ceiling-plan", sheetId, viewId: "view-a1105-ceiling-plan", center: { x: 175, y: 172 }, scale: 50 },
     { type: "place_viewport", viewportId: "vp-a1105-floor-plan", sheetId, viewId: "view-a1105-floor-plan", center: { x: 175, y: 218 }, scale: 50 },
     { type: "place_viewport", viewportId: "vp-a1105-turned-walls", sheetId, viewId: "view-a1105-turned-walls", center: { x: 291, y: 195 }, scale: 50 },

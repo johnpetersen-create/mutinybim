@@ -120,6 +120,52 @@ describe("a tag's leader in an elevation", () => {
     within(printed[0], { x: 1000, y: 0 }, { x: 5000, y: 2400 });
   });
 
+  describe("inside a sloped crop", () => {
+    const HEADS = [-2000, 200, 1500, 4000, 7000, 12_000].flatMap((x) => [-1000, 100, 1400, 2800, 6000].map((y) => ({ x, y })));
+    const cropped = (outline: readonly (readonly [number, number])[]) => {
+      const cropPolygon = outline.map(([x, y]) => ({ x, y }));
+      const max = { x: Math.max(...cropPolygon.map((q) => q.x)), y: Math.max(...cropPolygon.map((q) => q.y)) };
+      return { m: building({ cropView: true, cropPolygon }, { min: { x: 0, y: 0 }, max }), cropPolygon };
+    };
+    /** Counts the outline's crossings to the right of a point. */
+    const holds = (outline: readonly Vec2[], p: Vec2) =>
+      outline.filter((a, i) => {
+        const b = outline[(i + 1) % outline.length] ?? a;
+        return a.y > p.y !== b.y > p.y && p.x < a.x + ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y);
+      }).length % 2 === 1;
+
+    // The lower wall runs from x 1 m to 9 m and is 3 m high, with nothing in front of it.
+    it.each([
+      ["a triangle that only reaches the wall lower down", [[0, 0], [5000, 0], [0, 3000]]],
+      ["two sloped edges", [[0, 0], [6000, 0], [3000, 2900], [0, 1000]]],
+      ["a notch cut down into it", [[0, 0], [9500, 0], [9500, 2900], [5000, 300], [0, 3000]]],
+      ["a wedge 10 mm wide at its foot", [[0, 0], [1010, 0], [0, 3000]]],
+      ["a wedge 10 mm wide at its head", [[0, 0], [1010, 3000], [0, 3000]]],
+      ["a wedge 10 mm wide and half the wall tall, narrowing upward", [[0, 0], [1010, 0], [990, 3000], [0, 3000]]],
+      ["a wedge 40 mm wide and most of the wall tall, narrowing upward", [[0, 0], [1040, 0], [998, 3000], [0, 3000]]],
+      ["a wedge 100 mm wide and most of the wall tall, narrowing upward", [[0, 0], [1100, 0], [995, 3000], [0, 3000]]],
+      ["198 teeth of different heights, more than one face is looked at", [[0, 0], [9000, 0], ...Array.from({ length: 198 }, (_, i) => [9000 - i * 45, (i % 2 ? 1500 : 100) + i * 7] as const)]],
+    ] as const)("ends on the wall that shows, wherever the head is: %s", (_what, outline) => {
+      const { m, cropPolygon } = cropped(outline);
+      for (const head of HEADS) {
+        const at = end(m, "lower", head);
+        within(at, { x: 1000, y: 0 }, { x: 9000, y: 3000 });
+        expect({ head, at, inside: holds(cropPolygon, at ?? head) }).toMatchObject({ inside: true });
+      }
+    });
+
+    it("has nowhere to go only when the crop leaves out all of the wall", () => {
+      const { m } = cropped([[0, 0], [990, 0], [0, 3000]]);
+      for (const head of HEADS) expect(end(m, "lower", head)).toBeNull();
+    });
+  });
+
+  it("ends on the part of a sloped roof a plain crop leaves in, below a head level with the part it cuts off", () => {
+    const m = building({}, { min: { x: 0, y: 0 }, max: { x: 3000, y: 14_000 } });
+    m.ok({ type: "create_element", elementId: "shed", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: rect(1000, -900, 9000, 7000) }, size: { thicknessMm: 300 }, values: { "architecture.base_offset_mm": 4500, "architecture.roof_form": "shed", "architecture.slope_rise": 0.5, "architecture.slope_direction_deg": 0 } });
+    within(end(m, "shed", { x: 2500, y: 12_500 }), { x: 1000, y: 8000 }, { x: 3000, y: 10_000 });
+  });
+
   it("follows a crop that is only being tried out, before the model is saved with it", () => {
     const m = building();
     const saved = viewOf(m.head);

@@ -1,4 +1,4 @@
-import { modelEnvelopeSchema, readModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { modelEnvelopeSchema, readModelSettings, writeModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { PlainError } from "./options";
 
 /**
@@ -42,7 +42,7 @@ export function parseModelFile(text: string, path: string): ModelState {
 
 /** A model as its file holds it: indented JSON and a final newline, as `npm run example` writes it. */
 export function modelFileText(model: ModelState): string {
-  return `${JSON.stringify(model, null, 2)}\n`;
+  return `${JSON.stringify({ ...model, settings: writeModelSettings(model.settings) }, null, 2)}\n`;
 }
 
 /** The model id a new file gets from its name: `small-office.model.json` → `small-office`. */

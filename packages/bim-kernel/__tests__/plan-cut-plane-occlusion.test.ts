@@ -367,12 +367,12 @@ describe("a body the cut plane cuts hides with its seen part only", () => {
       // Wholly on the seen side: its face toward the eye, at its own height.
       const below = facesOf({ outline: OVER_TRUNK, z0: 12 * FT, z1: 13 * FT, ...form }, false);
       expect(total(below)).toBeCloseTo(footprint, 0);
-      expect(below.every((f) => Math.abs(f.meanNear - 13 * FT) < 1e-6)).toBe(true);
+      expect(below.every((f) => f.poly.every((q) => Math.abs(q.near - 13 * FT) < 1e-6))).toBe(true);
       // Cut by the plane: its section, at the cut. Looking up, `near` is minus the height.
       for (const ceiling of [false, true]) {
         const cut = facesOf({ outline: OVER_TRUNK, z0: 13 * FT, z1: 15 * FT, ...form }, ceiling);
         expect(total(cut)).toBeCloseTo(footprint, 0);
-        expect(cut.every((f) => Math.abs(f.meanNear - (ceiling ? -1 : 1) * CUT_FT * FT) < 1e-6)).toBe(true);
+        expect(cut.every((f) => f.poly.every((q) => Math.abs(q.near - (ceiling ? -1 : 1) * CUT_FT * FT) < 1e-6))).toBe(true);
       }
     }
     // An open sheet has no inside: above the cut it gives nothing, and below it, its own face and no section.

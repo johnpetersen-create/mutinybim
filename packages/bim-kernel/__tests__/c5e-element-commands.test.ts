@@ -12,6 +12,7 @@ import {
   asElementId,
   commandSchema,
   DEFAULT_SETTINGS,
+  knownHostingMode,
   partTypeDefinitionSchema,
   planCommit,
   readPartCategory,
@@ -234,5 +235,21 @@ describe("tolerant readers, strict writers", () => {
     const newer = { ...def, category: "struct.connection_plate" };
     expect(storedPartTypeDefinitionSchema.safeParse(newer).success).toBe(true);
     expect(partTypeDefinitionSchema.safeParse(newer).success).toBe(false);
+  });
+
+  it("a mounting this release doesn't know is read as saved and counts as blank; a writer is told what it may say", () => {
+    const def: PartTypeDefinition = { familyName: "Light", typeName: "Cable hung", category: "lighting_fixture", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], geometry: [], symbol: [], tagFields: [], source: { kind: "script" } };
+    const newer = { ...def, hosting: "suspended" };
+    expect(storedPartTypeDefinitionSchema.parse(newer)).toEqual(newer);
+    expect(knownHostingMode("suspended")).toBeUndefined();
+    expect(knownHostingMode("ceiling")).toBe("ceiling");
+    for (const command of [
+      { type: "save_part_types", label: "Save", types: [{ typeId: "firm:light", definition: newer }] },
+      { type: "place_part", partId: "p", typeId: "firm:light", partType: newer, levelId: "L1", position: { x: 0, y: 0 } },
+    ]) {
+      const parsed = commandSchema.safeParse(command);
+      expect(parsed.success).toBe(false);
+      expect(JSON.stringify(parsed.error?.issues)).toMatch(/free.*wall_face.*ceiling.*floor/);
+    }
   });
 });

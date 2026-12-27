@@ -24,8 +24,7 @@ function modelOf(...zones: BimElement[]): ModelState {
   return { modelId: "m", revision: 1, elements: Object.fromEntries(zones.map((z) => [z.id, z])), connections: new Map() } as unknown as ModelState;
 }
 
-function draw(model: ModelState, mode: Mode, props: ViewProps = {}, hints: CivilSiteViewProps = {}): Primitive[] {
-  const prims: Primitive[] = [];
+function draw(model: ModelState, mode: Mode, props: ViewProps = {}, hints: CivilSiteViewProps = {}, prims: Primitive[] = []): Primitive[] {
   const view = { id: "v", kind: "view", viewType: "floor_plan", name: "C-101", props } as unknown as ViewElement;
   withPackSet(SET, () => CIVIL_SITE_GRAPHICS_ROW.draw({
     model, view, shown: [], scale: 200, detail: "medium", prims,
@@ -92,4 +91,18 @@ describe("civil overlay view visibility", () => {
     expect(draw(model, "off")).toEqual([]);
     expect(draw(model, "off", { hiddenElementIds: [asElementId("z")] })).toEqual([]);
   });
+});
+
+it.each([false, true])("attaches a displaced plant label to the angled edge, not its bounding box (top blocked: %s)", (blockTop) => {
+  const outline = [[20, 20], [30, 20], [50, 40], [40, 40]].map(([x = 0, y = 0]) => ({ x: x * 200, y: y * 200 }));
+  const bed = { ...zone("garden", SITE_LAYOUT_CLASS.landscapeBed, 0), bounds: { kind: "outline", outline } } as BimElement;
+  const occupied: Primitive[] = (blockTop ? [30, 17] : [30]).map((y) => ({
+    kind: "text", text: "TO-11", at: { x: 35, y }, size: 1.5, anchor: "middle",
+  }));
+  const prims = draw(modelOf(bed), "landscaping", {}, { showLegend: false }, occupied);
+  const label = prims.find((p) => p.kind === "text" && p.text === "GARDEN");
+  expect(label).toMatchObject({ at: { x: 35, y: blockTop ? 43 : 17 } });
+  expect(prims).toContainEqual(expect.objectContaining({
+    kind: "line", a: { x: 35, y: blockTop ? 35 : 25 }, b: { x: 35, y: blockTop ? 41 : 17.7 },
+  }));
 });

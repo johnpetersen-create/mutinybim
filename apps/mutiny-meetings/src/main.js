@@ -2,6 +2,7 @@ import { GAME_WALK_HELP } from "@permitzip/bim-viewer-3d/walk-keys";
 import { mount, renderPeople } from "../shell.tsx";
 import { setupBanner } from "./banner.js";
 import { api } from "./api.js";
+import { createInbox } from "./inbox.js";
 import { readPose } from "../pose.ts";
 
 import { inspectBuilding, LIMIT, publishFile, receiveFile } from "./building.js";
@@ -51,7 +52,6 @@ let me,
   name,
   stage = "lobby",
   awaiting = [],
-  ack = 0,
   people = [],
   live = false,
   tipTimer,
@@ -117,7 +117,9 @@ function note(text) {
   tipTimer = setTimeout(() => (el.hidden = true), 4600);
 }
 let unread = 0;
-const receivedChat = new Set();
+const inbox = createInbox(message, () => {
+  if (live) note("Couldn’t connect voice. Open People to retry.");
+});
 const locations = new Map();
 function panel(id = "", title = "") {
   $("#panel").hidden = !id;
@@ -356,7 +358,7 @@ async function sync() {
     const result = await api("sync", {
       ...details(),
       signals: batch,
-      ack,
+      ack: inbox.ack,
       stage,
       pose: loading ? null : world.pose(),
       muted: rtc.muted(),
@@ -380,22 +382,7 @@ async function sync() {
     requestBuilding();
     for (const p of people) if (p.pose && (!rtc.connected(p.id) || loading)) receive(p.id, p.pose, stage);
     if (result.chatSkipped) note("Some messages could not be delivered. Try again in a moment.");
-    for (const signal of result.signals) {
-      try {
-        if (signal.payload.type === "chat") {
-          const sender = people.find((p) => p.id === signal.sender);
-          const key = signal.sender + "/" + (signal.payload.messageId ?? signal.id);
-          if (sender && !receivedChat.has(key)) {
-            receivedChat.add(key);
-            if (receivedChat.size > 256) receivedChat.delete(receivedChat.values().next().value);
-            message(sender.name, signal.payload.text);
-          }
-        } else await rtc.receive(signal);
-      } catch {
-        note("Couldn’t connect voice. Open People to retry.");
-      }
-      ack = signal.id;
-    }
+    inbox.accept(result.signals, people, rtc);
     list();
   } catch (err) {
     if (!live) return;

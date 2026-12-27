@@ -775,8 +775,16 @@ export class ModelSession {
     private readonly capabilities?: EditorHostCapabilities | null,
     private readonly visualAssetDecoderConfig?: VisualAssetDecoderConfig,
     /** Reads a picture file of the project, for what is painted on its parts. */
-    readonly readPicture?: (fileId: string, signal: AbortSignal) => Promise<Uint8Array>,
+    private readonly projectPicture?: (fileId: string, signal: AbortSignal) => Promise<Uint8Array>,
   ) {}
+
+  /** A picture painted on something: one a loaded surface brings with it, or a file of the project. */
+  readonly readPicture = async (fileId: string, signal: AbortSignal): Promise<Uint8Array> => {
+    const own = this.kernel?.meshFileBodies.picture(this.meshFilesOpen?.modelId ?? null, fileId)
+    if (own) return own
+    if (!this.projectPicture) throw new Error('this app keeps no pictures')
+    return this.projectPicture(fileId, signal)
+  }
 
   /** Why linked models can't be shown here, in words a person can act on. */
   private referencesUnavailable(): string {
@@ -897,13 +905,12 @@ export class ModelSession {
   }
 
   private createViewer(viewerModule: ViewerModule): ModelViewer3D {
-    const { readPicture } = this
     const viewer = new viewerModule.ModelViewer3D(this.container, {
       workerUrl: '/api/building-model/fragments-worker',
       visualAssetDecoderConfig: this.visualAssetDecoderConfig,
       onStats: (stats) => this.events.onStats(stats),
       colors: this.viewerColors,
-      ...(readPicture ? { pictures: ({ fileId }, signal) => readPicture(fileId, signal) } : {}),
+      pictures: ({ fileId }, signal) => this.readPicture(fileId, signal),
       onPictureProblem: ({ fileId }, why) => {
         console.error('[model-session] a painted picture failed to load', { fileId, why })
         this.events.onActivity(`A picture painted in this model can't be shown (${why}), so the color under it shows instead.`)
@@ -3436,7 +3443,7 @@ export class ModelSession {
     }
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
-      !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
+      !this.shiftHeld && !target.planeId && this.view && kernel.snapsToWall(spec.typeId, spec.definition)
         ? placementFaceAt(this.view, target.levelId, target.raw, linkedCandidates, undefined, undefined, target.offsetMm)
         : null
     if (typeof wallHit === 'string') {

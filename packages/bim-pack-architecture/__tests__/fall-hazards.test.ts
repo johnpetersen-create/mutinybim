@@ -106,6 +106,27 @@ describe("fall hazards: unguarded edges and openings", () => {
     expect(r.surfaces[0]!.guardIds).toEqual(expect.arrayContaining(["rail-h1", "rail-h2", "rail-h3", "rail-h4"]));
   });
 
+  it("walks every side of an L-shaped opening, in the notch too, and measures its own area", () => {
+    // 8 x 6 ft over all, with a 4 x 3 ft notch: 36 sq ft.
+    const L: [number, number][] = [[4, 3], [12, 3], [12, 6], [8, 6], [8, 9], [4, 9]];
+    const rails = L.map((a, i) => railing(`rail-${i}`, "L2", a, L[(i + 1) % L.length]!, 42));
+    const opening = (more: readonly Command[], kind: "slab" | "roof" = "slab") => {
+      const holes = [L.map(([x, y]) => at(x, y))];
+      const upper: Command = kind === "slab" ? slab("upper", "L2", rect(0, 0, 20, 12), 8, holes)
+        : { type: "create_element", kind: "architecture.roof", elementId: "upper", levelId: "L2", size: { thicknessMm: 8 * IN }, placement: { kind: "area", outline: rect(0, 0, 20, 12), holes } };
+      const [only, ...rest] = read(build([level("L1", 0), level("L2", 12), slab("ground", "L1", rect(-10, -10, 40, 30), 6), upper, ...more]), { ids: ["upper"] }).openings;
+      expect(rest).toEqual([]);
+      return only!;
+    };
+    for (const kind of ["slab", "roof"] as const) {
+      expect(opening([], kind)).toMatchObject({ widthMm: Math.round(8 * FT), depthMm: Math.round(6 * FT), hazard: true, guarded: "none", unguardedMm: Math.round(28 * FT) });
+      expect(opening([], kind).areaM2).toBeCloseTo((36 * FT * FT) / 1e6, 2);
+    }
+    expect(opening(rails)).toMatchObject({ hazard: false, guarded: "all", unguardedMm: 0 });
+    // Without the rails on the notch's two sides, it is open there.
+    expect(opening(rails.filter((_, i) => i !== 2 && i !== 3))).toMatchObject({ hazard: true, guarded: "partly" });
+  });
+
   it("lists a unit near an unguarded edge within the distance given, and not one further off", () => {
     const r = read(floor([unit("rtu-near", "L2", 10, 10), unit("rtu-far", "L2", 6, 3)]), { ids: ["upper"], nearMm: 5 * FT });
     const north = r.edges.find((e) => e.guard === "none")!;

@@ -14,25 +14,30 @@ export class IndexedFaces {
   readonly positionsMm: Float64Array;
   readonly faces: { outer: number[]; holes?: number[][] }[] = [];
   largestFace = 0;
+  // The exact mesh reader has stricter STEP requirements than the prism fitter.
+  // Leave noncanonical inputs to that reader, including unused malformed slots.
+  canonical = true;
   private corners = 0;
   private readonly pn: readonly StepToken[] | undefined;
 
   constructor(
     private readonly reader: GeometryReader,
-    scale: number,
     readonly source: ReadEntity,
     private readonly refs: readonly StepToken[],
     private readonly triangles: boolean,
   ) {
     const list = reader.entity(source.args[0]);
+    if (list?.type !== "IFCCARTESIANPOINTLIST3D") this.canonical = false;
     const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
     this.positionsMm = new Float64Array(3 * coords.length);
     for (let i = 0; i < coords.length; i++) {
       const row = coords[i];
       const xyz = row?.kind === "list" ? row.items : [];
-      for (let axis = 0; axis < 3; axis++) this.positionsMm[3 * i + axis] = (reader.num(xyz[axis]) ?? NaN) * scale;
+      if (xyz.length !== 3) this.canonical = false;
+      for (let axis = 0; axis < 3; axis++) this.positionsMm[3 * i + axis] = (reader.num(xyz[axis]) ?? NaN) * reader.scale;
     }
     const pn = source.args[triangles ? 4 : 3];
+    if (pn && pn.kind !== "list" && pn.kind !== "null") this.canonical = false;
     this.pn = pn?.kind === "list" ? pn.items : undefined;
   }
 
@@ -70,6 +75,7 @@ export class IndexedFaces {
       const ref = this.refs[i];
       const face = this.triangles ? null : this.reader.entity(ref);
       if (!this.triangles && face?.type !== "IFCINDEXEDPOLYGONALFACE" && face?.type !== "IFCINDEXEDPOLYGONALFACEWITHVOIDS") return unreadable;
+      if (face?.type === "IFCINDEXEDPOLYGONALFACE" && face.args[1]?.kind === "list") this.canonical = false;
       const outer = this.loop(face ? face.args[0] : ref, this.corners, limit);
       if (typeof outer === "string") return outer;
       let size = outer.length;

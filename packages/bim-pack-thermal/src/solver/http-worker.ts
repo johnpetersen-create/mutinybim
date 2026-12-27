@@ -255,6 +255,7 @@ export class HttpThermalSolver implements ThermalSolver {
         ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
         ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
         ...(parsed.stagedUnits ? { stagedUnits: parsed.stagedUnits } : {}),
+        ...(compiled.roomCapacitance ? { roomCapacitance: compiled.roomCapacitance } : {}),
         // What the loads cover comes first: hosts show only the first warnings of a long list.
         warnings: [...parsed.warnings, ...compiled.warnings, ...remoteWarnings],
         diagnostics,

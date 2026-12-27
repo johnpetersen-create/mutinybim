@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 import type { ViewFlashlight, ViewFog, ViewMood } from "@permitzip/bim-kernel";
-import type { ScenePresetConfig } from "./scene-lighting";
+import type { SceneFog, ScenePresetConfig } from "./scene-lighting";
 
 /** Clear air, in the light of day. */
 const FOG_HEX = 0xc6ced4;
@@ -76,12 +76,12 @@ export function exposedBy(cfg: ScenePresetConfig, offset: number): ScenePresetCo
   return offset === 0 ? cfg : { ...cfg, exposure: Math.max(0, cfg.exposure + offset) };
 }
 
-function fogOf(fog: ViewFog, cfg: ScenePresetConfig, day: number): { readonly colorHex: number; readonly density: number } {
+function fogOf(fog: ViewFog, cfg: ScenePresetConfig, day: number): SceneFog {
   // The fog of a dark preset is dark too, unless the view says its color.
   const color = new THREE.Color(fog.color ?? FOG_HEX);
   if (!fog.color && cfg.mood !== "day") color.multiply(new THREE.Color(cfg.backgroundHex));
   // three.js fades by 1 - exp(-(density x distance)²).
-  return { colorHex: color.multiplyScalar(day).getHex(), density: Math.sqrt(-Math.log(LOST_AT)) / (fog.visibilityMm / 1000) };
+  return { colorHex: color.multiplyScalar(day).getHex(), density: Math.sqrt(-Math.log(LOST_AT)) / (fog.visibilityMm / 1000), ...(fog.sky ? { sky: true } : {}) };
 }
 
 /** Lamps flicker in this many groups, so a room doesn't blink as one and a thousand lamps cost the same as four. */

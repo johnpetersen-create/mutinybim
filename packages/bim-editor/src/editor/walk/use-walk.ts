@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ViewElement } from '@permitzip/bim-kernel'
 import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
+import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { useMeet, type Meet, type MeetInput } from '../meet/use-meet'
+import { useWalkGames, type WalkGames, type WalkView } from './use-walk-games'
 
-/** The saved view people walk: how they move and what there is to play. */
-export type WalkView = Pick<ViewElement, 'id' | 'viewType' | 'props'>
+export type { WalkView } from './use-walk-games'
+
+const NO_VIEWS: readonly ViewElement[] = []
 
 export interface WalkInput extends Omit<MeetInput, 'walking' | 'goWalk' | 'onChange'> {
   readonly viewer: ModelViewer3D | null
   readonly me: { readonly id: string; readonly name: string }
   /** The open 3D view. Null while something else is open: the free model walks as itself. */
-  readonly view: WalkView | null
+  readonly view: ViewElement | null
+  /** Every saved view, for the games people can play wherever they walk. */
+  readonly views?: readonly ViewElement[] | undefined
   /** The 3D model is what this page shows, with its building in it. */
   readonly ready: boolean
   /** Show the 3D model, for someone who joins a meeting from a sheet. */
@@ -21,7 +25,9 @@ export interface WalkInput extends Omit<MeetInput, 'walking' | 'goWalk' | 'onCha
 export interface Walk {
   readonly viewer: ModelViewer3D | null
   readonly me: WalkInput['me']
+  /** The view this walk shows: the open one, or that of a game played from another. */
   readonly view: WalkView | null
+  readonly games: WalkGames
   readonly walking: boolean
   readonly meet: Meet
   /** Whose walk others can see when no meeting shares it. Null in a meeting, which does, and offline. */
@@ -46,15 +52,22 @@ export function useWalking(viewer: ModelViewer3D | null): boolean {
  * `WalkShell` draws the rest. The editor and the guest page both use these two, so what is added to walks
  * here reaches guests too.
  */
-export function useWalk({ viewer, me, view, ready, showModel, ...meeting }: WalkInput): Walk {
+export function useWalk({ viewer, me, view: open, views = NO_VIEWS, ready, showModel, ...meeting }: WalkInput): Walk {
   const { session, online } = meeting
   const walking = useWalking(viewer)
-  const profile = view?.props?.walkProfile
+  const profile = open?.props?.walkProfile
   useEffect(() => {
     if (!viewer || !profile) return
     viewer.setGameWalkProfile(profile)
     return () => viewer.setGameWalkProfile()
   }, [viewer, profile])
+
+  const games = useWalkGames(viewer, walking, open, views)
+  const { worn } = games
+  // On before its game starts, which can move them at once, and off after it ends: the viewer notes where they stood.
+  useLayoutEffect(() => { if (worn) viewer?.wearView?.(worn) }, [viewer, worn])
+  useEffect(() => { if (!worn) viewer?.wearView?.(null) }, [viewer, worn])
+  const view = worn ?? open
 
   // Moves is optional: without it a walk drives by its own look around. Fetched once someone is on their feet.
   useEffect(() => {
@@ -102,6 +115,6 @@ export function useWalk({ viewer, me, view, ready, showModel, ...meeting }: Walk
     else viewer.enterWalk()
   }, [viewer])
   const together = online && !meet.room ? session : null
-  return useMemo(() => ({ viewer, me, view, walking, meet, together, toggle, panelOpen, openPanel, closePanel }),
-    [viewer, me, view, walking, meet, together, toggle, panelOpen, openPanel, closePanel])
+  return useMemo(() => ({ viewer, me, view, games, walking, meet, together, toggle, panelOpen, openPanel, closePanel }),
+    [viewer, me, view, games, walking, meet, together, toggle, panelOpen, openPanel, closePanel])
 }

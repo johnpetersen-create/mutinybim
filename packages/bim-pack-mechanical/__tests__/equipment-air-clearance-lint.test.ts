@@ -7,7 +7,8 @@
  * check only measures zones a type declares and this one declared a single
  * service zone on another side.
  */
-import { DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type ClearanceZone, type Command, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, PART_TYPE_POINT, planCommit, withUpgradePolicy, type ClearanceZone, type Command, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { unitAirPath } from "@permitzip/bim-pack-thermal";
 import { mechanicalStarterTypes } from "../src/library/mechanical";
@@ -124,6 +125,20 @@ describe(RULE, () => {
     expect(found({ height: 1800, fromFloor: true }, 600)).toEqual(missing);
   });
 
+  it.each([
+    ["on_side", "top", [0, 0, 1], [0, 0, 30 * IN], "back"],
+    ["turned_over", "left", [0, 1, 0], [0, 15 * IN, 20 * IN], "right"],
+  ] as const)("reads a unit placed %s as it stands: its %s intake and the zone there turn together", (mount, face, direction, position, placedFace) => {
+    const intake = air("oa", "outside_air", "in", { position: [...position], direction: [...direction], width: 10 * IN, height: 10 * IN, openAsDesigned: true, endType: "mechanical.atmosphere" });
+    const unit = (clearances: ClearanceZone[]) => equipment("Outdoor air unit", { geometry: [{ kind: "box", center: [0, 0, 15 * IN], size: [30 * IN, 30 * IN, 30 * IN] }], connectors: [intake], clearances });
+    const placed = (clearances: ClearanceZone[]) => check(run(roof(), place("oau-1", unit(clearances), 0, { mount, rotationDeg: 30, offsetMm: 40 * IN })));
+    expect(placed([zone("intake", face)])).toEqual([]);
+    // Drawn on the side the intake is on once placed, the zone turns away from it.
+    for (const clearances of [[], [zone("elsewhere", placedFace)]]) {
+      expect(placed(clearances)).toEqual([[RULE, "warning", ["oau-1"], `OAU-1 declares no clearance at its outdoor air intake (${placedFace}), so that space isn't checked`]]);
+    }
+  });
+
   it("takes any three clear sides beside the intake for the condenser when none is called airflow", () => {
     const plain = (face: ClearanceZone["face"]) => zone(face, face, 36, "service_access");
     const found = (...faces: ClearanceZone["face"][]) => check(run(roof(), place("cu-1", condensingUnit(faces.map(plain)), 0))).length;
@@ -167,6 +182,18 @@ describe(RULE, () => {
       expect(check(m)).toEqual([]);
       expect(notChecked(m)).toMatchObject({ count: 5, elementIds: expect.arrayContaining(["cu-wall", "erv-ceiling", "vrf-1", "rtu-2", "hp-1"]) });
       expect(notChecked(m)?.message).toMatch(/^not checked for air clearance: 5 pieces of equipment/);
+    });
+
+    it("counts a saved copy as hung once the library says its type hangs from the ceiling", () => {
+      const saved = rooftopUnit([]);
+      const id = "zz:hung-unit@1";
+      const library = PackSet.create([definePack({ id: "zz", name: "Test pack", version: "1.0.0", kernel: "^1.0.0" }, [
+        contribute(PART_TYPE_POINT, [{ entry: { id, definition: { ...saved, hosting: "ceiling" } } }]),
+      ])]);
+      const m = run(roof(), { ...place("erv-1", saved, 0), typeId: id } as Command);
+      expect(check(m)).toHaveLength(1);
+      expect(withPackSet(library, () => check(m))).toEqual([]);
+      expect(withPackSet(library, () => notChecked(m))).toMatchObject({ count: 1, elementIds: ["erv-1"] });
     });
   });
 });

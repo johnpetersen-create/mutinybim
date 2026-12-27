@@ -46,7 +46,7 @@ export class WalkSign {
     lines.forEach((line, i) => ctx.fillText(line, PAD_PX, PAD_PX + (i + 0.5) * LINE_PX, canvas.width - 2 * PAD_PX));
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
-    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
+    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false, fog: false }));
     this.sprite.raycast = () => {};
     this.sprite.center.set(0.5, 0);
     this.aspect = canvas.width / canvas.height;

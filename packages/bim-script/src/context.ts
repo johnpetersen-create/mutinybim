@@ -1016,7 +1016,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         throw new ScriptRunError(`${words}${missingTradesWords(input.slice)}.`);
       }
       const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, {
-        complete: input.slice.complete === true,
+        complete: input.slice.complete === true && !input.slice.areaOnly,
         holdsAll: (kind) => sliceHoldsAll(input.slice, kind),
       }));
       if (isRefusal(out)) throw new ScriptRunError(`${def.label}: ${out.refused}`);

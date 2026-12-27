@@ -2,9 +2,8 @@ import type { ConvexPieceOptions, ConvexPieces, SolidProgram, TriangleMesh } fro
 import { canonicalJson } from "../canonical";
 import type { ParamValue } from "../types";
 import { timedWork } from "../work-clock";
-import { importedBodyGeometryKey } from "./bodies";
+import { fileShapeKeys, shapesFromFiles } from "./bodies";
 import type { DetailLevel } from "./schema";
-import type { ImportedBodyRef } from "./schema-2";
 import { isSolidProgramModel, type AnyPartModel } from "./schema-3";
 import { skinText } from "./skin";
 
@@ -25,7 +24,7 @@ export function registerPartMeshProvider(next: PartMeshProvider | null): void {
   partMeshProviderGeneration++;
 }
 
-const modelKeys = new WeakMap<AnyPartModel, { readonly shape: string; readonly imports: readonly ImportedBodyRef[] }>();
+const modelKeys = new WeakMap<AnyPartModel, { readonly shape: string; readonly imports: ReturnType<typeof shapesFromFiles> }>();
 
 /** The model's shape, without its types table (sizes don't change the recipe). */
 export function modelMeshKey(model: AnyPartModel, detail: DetailLevel): string {
@@ -35,12 +34,12 @@ export function modelMeshKey(model: AnyPartModel, detail: DetailLevel): string {
     // A skin is thousands of points, so its text is written once and shared.
     const skins = isSolidProgramModel(model) ? model.features.flatMap((f) => (f.kind === "skin" ? [skinText(f)] : [])) : [];
     const shape = skins.length > 0 ? { ...rest, features: model.features.map((f) => (f.kind === "skin" ? f.id : f)) } : rest;
-    const imports = isSolidProgramModel(model) ? model.features.flatMap((f) => f.kind === "imported" ? [f.body] : []) : [];
+    const imports = shapesFromFiles(model.features);
     key = { shape: [canonicalJson(shape), ...skins].join("|"), imports };
     modelKeys.set(model, key);
   }
   if (key.imports.length === 0) return key.shape;
-  return `${key.shape}|imports:${key.imports.map((ref) => importedBodyGeometryKey(ref, detail)).join(",")}`;
+  return `${key.shape}|imports:${fileShapeKeys(key.imports, detail).join(",")}`;
 }
 
 /** Everything the bodies' drawn solids depend on (each body adds its id). */

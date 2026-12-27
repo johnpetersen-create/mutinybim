@@ -1,10 +1,14 @@
 import { z } from "zod";
+import { convert } from "@permitzip/bim-units";
+import { readSurfacePonding } from "./ponding-model";
 import { civilStationText } from "./stationing";
 import {
   categoryLook,
+  clipSegmentToPolygon,
   displayContextOf,
   displayResolver,
   elementLook,
+  isLiveElement,
   elementsOfKind,
   estimatedTextBox,
   PartLabelIndex,
@@ -61,6 +65,8 @@ export interface CivilSiteViewProps {
   readonly showMetesAndBounds?: boolean;
   /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
+  /** On a grading plan, draw the live ponding result for this proposed surface (null clears it). */
+  readonly pondingSurfaceId?: string | null;
   /** Filter E&SC overlay to a specific construction stage id. */
   readonly escStageId?: string;
   /** Draw compact on-sheet civil legend box inside top-right corner of the viewport (default true on esc & landscaping). */
@@ -97,6 +103,7 @@ export const civilSiteViewPropsSchema = z
     showParkingStriping: z.boolean().optional(),
     showMetesAndBounds: z.boolean().optional(),
     showSweptPath: z.boolean().optional(),
+    pondingSurfaceId: z.string().trim().min(1).max(256).nullable().optional(),
     escStageId: z.string().max(120).optional(),
     showLegend: z.boolean().optional(),
     elevations: z.enum(CIVIL_ELEVATION_REFERENCES).optional(),
@@ -257,6 +264,22 @@ function drawHatchInRect(
 }
 
 type SiteTag = Extract<Primitive, { kind: "text" }>;
+
+/** Reserve the actual printed labels, including those already drawn by the plan.
+ * Paper coordinates become model millimetres only at the kernel index. */
+function siteLabelSpace(ctx: ViewGraphicsContext) {
+  const taken = new PartLabelIndex(ctx.scale);
+  const box = (points: readonly Vec2[]) => {
+    const b = polyBounds(points);
+    return { min: { x: (b.minX - 0.4) * ctx.scale, y: (b.minY - 0.4) * ctx.scale }, max: { x: (b.maxX + 0.4) * ctx.scale, y: (b.maxY + 0.4) * ctx.scale } };
+  };
+  const reserve = (points: readonly Vec2[]) => taken.add(box(points));
+  const clear = (points: readonly Vec2[]) => !taken.overlaps(box(points));
+  const fits = (points: readonly Vec2[]) => points.every((p) => insideWindow(p, ctx.window, 1)) && clear(points);
+  return { reserve, clear, fits };
+}
+
+type SiteLabelSpace = ReturnType<typeof siteLabelSpace>;
 
 function drawLabeledPolyline(
   prims: Primitive[],
@@ -458,7 +481,7 @@ function ffeText(ctx: ViewGraphicsContext, slab: Slab, frame: CivilElevationFram
 }
 
 /** The largest footprint can carry a general title, never an inferred finished floor. */
-function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext, lead: string, ffe?: { readonly frame: CivilElevationFrame; readonly separator: string; readonly slabId?: string | null }): void {
+function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext, lead: string, ffe?: { readonly frame: CivilElevationFrame; readonly separator: string; readonly slabId?: string | null }, space?: SiteLabelSpace): void {
   const slabs = [...elementsOfKind(ctx.model.elements, "slab")] as Slab[];
   const display = displayResolver(ctx.model, displayContextOf(ctx.view));
   const levels = viewLevelNames(ctx.model, ctx.view.props?.level, ctx.view.props?.levelElevationMm);
@@ -490,7 +513,7 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
     const b = polyBounds(largestSlab.outline);
     const c = ctx.toPaper({ x: b.cx, y: b.cy });
     if (insideWindow(c, ctx.window, 4)) {
-      prims.push({
+      const title: SiteTag = {
         kind: "text",
         at: { x: c.x, y: c.y - 1.2 },
         text: "PROPOSED BUILDING",
@@ -499,8 +522,8 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
         bold: true,
         color: "#0f172a",
         mask: true,
-      });
-      prims.push({
+      };
+      const subtitle: SiteTag = {
         kind: "text",
         at: { x: c.x, y: c.y + 1.8 },
         text: titleLine,
@@ -508,7 +531,13 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
         anchor: "middle",
         color: "#334155",
         mask: true,
-      });
+      };
+      const pair = (dy: number) => [title, subtitle].map((tag) => ({ ...tag, at: { x: tag.at.x, y: tag.at.y + dy } }));
+      // Move both lines together inside the footprint if the centre is occupied.
+      const offset = space && [0, 4, -4, 8, -8, 12, -12].find((dy) =>
+        Math.abs(dy) + 4 <= b.h / (2 * ctx.scale) && space.fits(pair(dy).flatMap(estimatedTextBox)));
+      prims.push(...pair(offset ?? 0));
+      space?.reserve(largestSlab.outline.map((p) => ctx.toPaper(p)));
     }
   }
 }
@@ -658,13 +687,17 @@ function drawCompactLegend(
   ctx: ViewGraphicsContext,
   title: string,
   items: readonly LegendRow[],
+  space?: SiteLabelSpace,
 ): void {
   const rowH = 3.2;
   const boxW = 48;
   const boxH = 5.8 + items.length * rowH;
   if (ctx.window.max.x - ctx.window.min.x < boxW + 14 || ctx.window.max.y - ctx.window.min.y < boxH + 14) return;
   const x = ctx.window.max.x - boxW - 14;
-  const y = ctx.window.min.y + 4;
+  const top = ctx.window.min.y + 4;
+  // Keep the legend on the right, clearing grid heads and plant canopies.
+  const y = space ? Array.from({ length: 12 }, (_, i) => top + i * boxH / 2)
+    .find((v) => space.fits([{ x, y: v }, { x: x + boxW, y: v + boxH }])) ?? top : top;
 
   prims.push({
     kind: "fill",
@@ -714,6 +747,63 @@ function drawCompactLegend(
       anchor: "start",
       color: "#1e293b",
     });
+  }
+}
+
+/** A selected proposal's live ponding receipt: the full model still decides overlaps and outlet evidence. */
+function drawPonding(ctx: ViewGraphicsContext, surfaceId: string): void {
+  const raw = ctx.model.elements[surfaceId];
+  const display = displayResolver(ctx.model, displayContextOf(ctx.view));
+  const selected = raw && isLiveElement(raw) && display(raw).visible && elementLook(ctx.model, ctx.view, raw).visible;
+  const row = selected ? readSurfacePonding(ctx.model.elements).find(r => r.surfaceId === surfaceId) : undefined;
+  const result = row?.result;
+  const unknown = result?.pockets.find(p => p.classification === "not-proven");
+  const labels: string[] = [];
+  const metric = unitSystemOf(ctx.model) === "metric";
+  const number = (n: number) => Number(n.toPrecision(5)).toString();
+  const length = (mm: number) => metric ? number(mm / 1000) + " m" : number(convert(mm, "mm", "ft")) + " ft";
+  const area = (mm2: number) => metric ? number(mm2 / 1e6) + " m²" : number(convert(mm2 / 1e6, "m2", "ft2")) + " ft²";
+  const volume = (mm3: number) => metric ? number(mm3 / 1e9) + " m³" : number(convert(mm3 / 1e9, "m3", "yd3")) + " yd³";
+  if (!row || !result || result.status !== "ok" || unknown) {
+    labels.push("NOT PROVEN", result?.reason ?? unknown?.unknownReasons?.[0] ?? "Selected proposed surface unavailable.");
+  } else {
+    const pockets = result.pockets.filter(p => p.classification === "ponding");
+    if (!pockets.length) {
+      labels.push(result.pockets.length ? "NO UNINTENDED POCKET ABOVE LIMIT" : "NO MODELLED POCKET",
+        "Drafting limit: " + length(result.thresholdMm), "Downstream drainage not checked.");
+    } else {
+      const single = pockets.length === 1 ? pockets[0] : undefined;
+      labels.push("PONDING  /  " + pockets.length + (pockets.length === 1 ? " pocket" : " pockets"),
+        "Max depth: " + length(Math.max(...pockets.map(p => p.depthMm))),
+        "Area: " + area(pockets.reduce((sum, p) => sum + p.areaMm2, 0)),
+        "Volume: " + volume(pockets.reduce((sum, p) => sum + p.volumeMm3, 0)),
+        single ? "Spill elevation (project): " + length(single.spillMm) : "Spill points marked where visible.");
+      for (const pocket of pockets) {
+        // Convex non-overlapping pieces are the native solver's footprint, not a second contour approximation.
+        for (const poly of pocket.footprint) {
+          const clipped = clipPolyToRect(poly.map(ctx.toPaper), ctx.window.min.x, ctx.window.min.y, ctx.window.max.x, ctx.window.max.y);
+          if (clipped.length >= 3) ctx.prims.push({ kind: "fill", points: clipped, grey: 0.77, color: "#93cde6" });
+        }
+        const at = ctx.toPaper(pocket.spillPoint);
+        if (insideWindow(at, ctx.window, 4)) {
+          ctx.prims.push({ kind: "circle", at, r: 2.4, pen: "wide", color: "#174b71" },
+            { kind: "line", a: { x: at.x - 3.6, y: at.y }, b: { x: at.x + 3.6, y: at.y }, pen: "wide", color: "#174b71" },
+            { kind: "line", a: { x: at.x, y: at.y - 3.6 }, b: { x: at.x, y: at.y + 3.6 }, pen: "wide", color: "#174b71" });
+        }
+      }
+    }
+  }
+  // Fit receipt text in the selected viewport. Long reasons remain in gradingDiagnostics.
+  const size = 3;
+  const x = ctx.window.min.x + 4;
+  const y0 = Math.max(ctx.window.min.y + 5, ctx.window.max.y - 4 - 5 * (labels.length - 1));
+  for (const [i, label] of labels.entries()) {
+    const tag = { kind: "text" as const, at: { x, y: y0 + 5 * i }, text: label, size, anchor: "start" as const, bold: i === 0, mask: true };
+    if (estimatedTextBox(tag).every(p => insideWindow(p, ctx.window, 0))) ctx.prims.push(tag);
+    else if (i > 0) {
+      const fallback = { ...tag, text: "See grading diagnostics." };
+      if (estimatedTextBox(fallback).every(p => insideWindow(p, ctx.window, 0))) ctx.prims.push(fallback);
+    }
   }
 }
 
@@ -860,11 +950,12 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
       const spFl = featureLines.find((fl) => fl.role === "swept_path");
       if (spFl) {
         const sp = evaluateSweptPath(ctx.model, { vehicle: "fire_apparatus", featureLineId: spFl.id, checkModelObstacles: false });
-        if (sp.clearanceEnvelopeMm.length >= 3) {
-          drawClosedPoly(prims, ctx, sp.clearanceEnvelopeMm, { pen: "thin", color: "#ef4444", dash: [1.6, 1.2], fill: "#fef2f2", grey: 0.96 });
+        for (const ring of sp.clearanceRingsMm) {
+          // Do not paint over a loop's unswept interior.
+          drawClosedPoly(prims, ctx, ring, { pen: "thin", color: "#ef4444", dash: [1.6, 1.2], ...(sp.clearanceRingsMm.length === 1 ? { fill: "#fef2f2", grey: 0.96 } : {}) });
         }
-        if (sp.bodyEnvelopeMm.length >= 3) {
-          drawClosedPoly(prims, ctx, sp.bodyEnvelopeMm, { pen: "medium", color: "#b91c1c" });
+        for (const ring of sp.bodyRingsMm) {
+          drawClosedPoly(prims, ctx, ring, { pen: "medium", color: "#b91c1c" });
         }
         // Inner & outer wheel tracks
         for (const track of [sp.leftTireTrackMm, sp.rightTireTrackMm]) {
@@ -887,7 +978,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
           color: CIVIL_INK.fireLane,
           dash: [3.2, 1.4],
         });
-        const spBounds = polyBounds(sp.bodyEnvelopeMm);
+        const spBounds = polyBounds(sp.bodyRingsMm.flat());
         if (spBounds) {
           const mid = ctx.toPaper({ x: spBounds.cx, y: spBounds.cy });
           prims.push({
@@ -970,15 +1061,12 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // Reserve printed boxes in the kernel index (model units) and paint tags
     // after the linework, so a coincident fence cannot cross out a limit code.
-    const taken = new PartLabelIndex(ctx.scale);
+    const space = siteLabelSpace(ctx);
     const tags: SiteTag[] = [];
     function placeTag(tag: SiteTag, alternatives: Vec2[]): void {
-      const boxAt = (at: Vec2) => {
-        const b = polyBounds(estimatedTextBox({ ...tag, at }));
-        return { min: { x: (b.minX - 0.4) * ctx.scale, y: (b.minY - 0.4) * ctx.scale }, max: { x: (b.maxX + 0.4) * ctx.scale, y: (b.maxY + 0.4) * ctx.scale } };
-      };
-      const at = [tag.at, ...alternatives].find((q) => insideWindow(q, ctx.window, 2) && !taken.overlaps(boxAt(q))) ?? tag.at;
-      taken.add(boxAt(at));
+      const boxAt = (at: Vec2) => estimatedTextBox({ ...tag, at });
+      const at = [tag.at, ...alternatives].find((q) => insideWindow(q, ctx.window, 2) && space.clear(boxAt(q))) ?? tag.at;
+      space.reserve(boxAt(at));
       tags.push({ ...tag, at });
     }
 
@@ -1119,6 +1207,9 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
   }
 
   if (mode === "landscaping") {
+    const space = siteLabelSpace(ctx);
+    for (const p of prims) if (p.kind === "text") space.reserve(estimatedTextBox(p));
+    const beds: { tag: SiteTag; outline: readonly Vec2[]; top: number; bottom: number }[] = [];
     // 1. Subtle parcel, paving & sidewalk context
     for (const z of styledZones()) {
       const outline = zoneOutlineOf(z);
@@ -1132,17 +1223,14 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         drawHatchInRect(prims, ctx, outline, 1100, "#86efac", "diag45");
         const b = polyBounds(outline);
         const c = ctx.toPaper({ x: b.cx, y: b.cy });
-        if (insideWindow(c, ctx.window, 2) && b.w > 2400) {
-          prims.push({
-            kind: "text",
-            at: c,
-            text: z.name.toUpperCase(),
-            size: 1.35,
-            anchor: "middle",
-            bold: true,
-            color: "#14532d",
-            mask: true,
-          });
+        if (insideWindow(c, ctx.window, 2) && b.w > 2400 && hints.showZoneLabels !== false) {
+          const paper = outline.map((p) => ctx.toPaper(p));
+          const bounds = polyBounds(paper);
+          const tag: SiteTag = {
+            kind: "text", at: c, text: z.name.toUpperCase(), size: 1.35, anchor: "middle",
+            bold: true, color: zoneInk(ctx.view, z, hints).colour ?? "#14532d", mask: true,
+          };
+          beds.push({ tag, outline: paper, top: bounds.minY, bottom: bounds.maxY });
         }
       }
     }
@@ -1178,8 +1266,10 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         grey: isEvergreen ? 0.88 : 0.93,
       });
       const cPaper = ctx.toPaper(p.position);
+      const r = rMm / ctx.scale;
+      if (insideWindow(cPaper, ctx.window, -r)) space.reserve([{ x: cPaper.x - r, y: cPaper.y - r }, { x: cPaper.x + r, y: cPaper.y + r }]);
       if (insideWindow(cPaper, ctx.window, 2) && p.mark) {
-        prims.push({
+        const key: SiteTag = {
           kind: "text",
           at: { x: cPaper.x, y: cPaper.y + 0.55 },
           text: p.mark,
@@ -1188,12 +1278,31 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
           bold: true,
           color: "#14532d",
           mask: true,
-        });
+        };
+        space.reserve(estimatedTextBox(key));
+        prims.push(key);
       }
     }
 
     if (maskBuilding) {
-      drawBuildingFootprintMask(prims, ctx, "COMMERCIAL BUILDING");
+      drawBuildingFootprintMask(prims, ctx, "COMMERCIAL BUILDING", undefined, space);
+    }
+
+    // Keep plant marks on their hosts. Move a crowded bed name to a clear edge,
+    // with a short leader back to the bed, after the canopies have been painted.
+    for (const { tag, outline, top, bottom } of beds) {
+      const x = tag.at.x;
+      const candidates = [tag.at.y, ...[3, 7, 11, 15, 19, 23].flatMap((gap) => [top - gap, bottom + gap])];
+      const y = candidates.find((v) => space.fits(estimatedTextBox({ ...tag, at: { x, y: v } }))) ?? tag.at.y;
+      const placed = { ...tag, at: { x, y } };
+      if (y !== tag.at.y) {
+        // The near side of an angled or concave bed may be well inside its box.
+        const b = { x, y: y < top ? y + 0.7 : y - 2 };
+        const edge = clipSegmentToPolygon(b, { x, y: y < top ? bottom : top }, outline)[0]?.[0];
+        if (edge) prims.push({ kind: "line", a: edge, b, pen: "thin", color: tag.color });
+      }
+      space.reserve(estimatedTextBox(placed));
+      prims.push(placed);
     }
 
     if (hints.showLegend !== false) {
@@ -1202,12 +1311,13 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         { code: "TO", label: "Evergreen Buffer Tree (8' Ht.)", color: CIVIL_INK.evergreenTree },
         { code: "IG", label: "Foundation / Island Shrubs (#3)", color: CIVIL_INK.shrub },
         { code: "BED", label: "Mulched Planting Bed (3\" Bark)", color: CIVIL_INK.plantingBed, classId: SITE_LAYOUT_CLASS.landscapeBed },
-      ], [SITE_LAYOUT_CLASS.parcel, SITE_LAYOUT_CLASS.pavementArea, SITE_LAYOUT_CLASS.parkingBay]));
+      ], [SITE_LAYOUT_CLASS.parcel, SITE_LAYOUT_CLASS.pavementArea, SITE_LAYOUT_CLASS.parkingBay]), space);
     }
     return;
   }
 
   if (mode === "grading") {
+    if (hints.pondingSurfaceId) drawPonding(ctx, hints.pondingSurfaceId);
     if (hints.showSweptPath) {
       for (const line of featureLines) {
         if (!line.sweptPathTerrain) continue;
@@ -1217,7 +1327,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         const start = plan.centerlineMm[0]!;
         const first = terrain.conflicts[0];
         const witness = first ? plan.poses.find(p => p.stationMm === first.stationMm) : plan.poses.at(-1);
-        drawClosedPoly(prims, ctx, plan.bodyEnvelopeMm, { pen: "medium" });
+        for (const ring of plan.bodyRingsMm) drawClosedPoly(prims, ctx, ring, { pen: "medium" });
         if (witness) {
           drawClosedPoly(prims, ctx, witness.tractorCorners, { pen: "wide" });
           const [left, right] = witness.tractorCorners;

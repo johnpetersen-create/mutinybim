@@ -12,7 +12,7 @@ test("a dark, foggy view is as dark and foggy for a guest, who gets the flashlig
   expect(viewAtmosphereSchema.parse(MOOD)).toEqual(MOOD);
   expect(forGuests(MOOD)).toEqual(MOOD);
   // A plain flashlight says nothing of itself, and null says the view has none.
-  for (const plain of [{ fog: null, flashlight: {} }, { fog: { visibilityMm: 9000 }, flashlight: null }]) expect(forGuests(plain)).toEqual(plain);
+  for (const plain of [{ fog: null, flashlight: {} }, { fog: { visibilityMm: 270_000, sky: true } }, { fog: { visibilityMm: 9000 }, flashlight: null }]) expect(forGuests(plain)).toEqual(plain);
 });
 
 test("what nobody has decided about in the fog and the flashlight stays behind", () => {

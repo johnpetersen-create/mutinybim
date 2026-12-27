@@ -20,6 +20,7 @@
   "peerDependencies": {
     "@permitzip/bim-editor": "*",
     "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-geometry": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-mcp": "*",
     "@permitzip/bim-mcp-packs": "*",

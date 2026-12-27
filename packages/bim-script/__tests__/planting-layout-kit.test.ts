@@ -1,0 +1,160 @@
+/**
+ * @jest-environment node
+ *
+ * civil.plantingLayout: a preview changes nothing, `create` places schedule-ready plants on stable ids, a second
+ * run adds none, and a layout that would strand an earlier one is refused.
+ */
+import { DEFAULT_SETTINGS, type ModelState, type PartInstance, type Revision } from "@permitzip/bim-kernel";
+import { PackSet, bindModelPacks, withPackSet } from "@permitzip/bim-pack";
+import { CIVIL_PACK, evaluateLandscaping } from "@permitzip/bim-pack-civil";
+import { serverProtocol } from "@permitzip/bim-sync";
+import { building, checkScriptOutput, civil, defineScript, runScript, sliceModel, units, type CivilPlantingLayout, type CivilPlantingLayoutSpec, type ScriptContext } from "../src";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const { features } = serverProtocol();
+const set = PackSet.create([CIVIL_PACK]);
+let n = 0;
+
+async function apply(start: ModelState | null, run: (ctx: ScriptContext) => void): Promise<ModelState> {
+  const modelId = start?.modelId ?? `planting-${++n}`;
+  bindModelPacks(modelId, set);
+  const from: ModelState = start ?? { modelId, revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) { run(ctx); ctx.report("done", true); } });
+  const out = await runScript(script, { slice: sliceModel(from, script.manifest.reads, [], features), scriptHash: `sha256:${modelId}`, values: {}, packs: set });
+  if (out.kind !== "edits") return from;
+  let after: ModelState | null = null;
+  const checked = withPackSet(set, () => checkScriptOutput(from, out, { features, onAfterEdits: (m) => { after = m; } }));
+  if (!checked.ok || !after) throw new Error(`script refused: ${JSON.stringify(checked).slice(0, 800)}`);
+  return after;
+}
+
+/** A 16 x 12 ft landscape bed zone on L1. */
+function zoneBed(ctx: ScriptContext): void {
+  building.level(ctx, { name: "Level 1", elevation: ft(0), id: "L1" });
+  const p = (x: number, y: number) => ({ x: x * 304.8, y: y * 304.8 });
+  ctx.edit({ type: "create_zone", zoneId: "bed", name: "Entry bed", purpose: "civil.landscape_bed", outline: { levelId: "L1", outline: [p(0, 0), p(16, 0), p(16, 12), p(0, 12)] } });
+}
+const spec: CivilPlantingLayoutSpec = { bed: "bed", plant: { species: "ornamental_grass", mark: "MC" }, spacing: ft(4), edgeSetback: ft(2), pattern: "square" };
+const grass = (model: ModelState): PartInstance[] => Object.values(model.elements).filter((el): el is PartInstance => el.kind === "part" && el.id.startsWith("bed-ornamental-grass-"));
+
+describe("civil.plantingLayout", () => {
+  it("previews by default: every place, and no plant", async () => {
+    let r: CivilPlantingLayout | undefined;
+    const model = await apply(null, (ctx) => { zoneBed(ctx); r = civil.plantingLayout(ctx, spec); });
+    expect(r).toMatchObject({ count: 12, open: 12, taken: 0, created: [], outOfPlace: [] });
+    expect(r?.spacingMm).toBeCloseTo(1219.2, 6);
+    expect(r?.places[0]).toEqual({ id: "bed-ornamental-grass-r1c1", row: 1, column: 1, xMm: 609.6, yMm: 609.6, status: "open" });
+    expect(grass(model)).toHaveLength(0);
+  });
+
+  it("places schedule-ready plants, and a later run places none", async () => {
+    const planted = await apply(null, (ctx) => { zoneBed(ctx); civil.plantingLayout(ctx, { ...spec, create: true, schedule: { container: "#3 Cont." } }); });
+    expect(grass(planted)).toHaveLength(12);
+    expect(evaluateLandscaping(planted).plantSchedule).toMatchObject([{ botanicalName: "Muhlenbergia capillaris", commonName: "Pink Muhly Grass", category: "shrub", container: "#3 Cont.", quantity: 12 }]);
+    let r: CivilPlantingLayout | undefined;
+    const again = await apply(planted, (ctx) => { r = civil.plantingLayout(ctx, { ...spec, create: true }); });
+    expect(r).toMatchObject({ count: 12, open: 0, taken: 12, created: [], outOfPlace: [] });
+    expect(grass(again)).toHaveLength(12);
+  });
+
+  it("puts back only what was deleted, and leaves room beside a plant someone else placed", async () => {
+    const planted = await apply(null, (ctx) => {
+      zoneBed(ctx);
+      civil.plant(ctx, { species: "foxtail_palm", level: "L1", at: at(2, 3), id: "palm" });
+      const r = civil.plantingLayout(ctx, { ...spec, create: true });
+      expect(r.places.filter((p) => p.status === "taken").map((p) => [p.id, p.takenBy])).toEqual([["bed-ornamental-grass-r1c1", "palm"], ["bed-ornamental-grass-r2c1", "palm"]]);
+    });
+    expect(grass(planted)).toHaveLength(10);
+    await apply(planted, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["bed-ornamental-grass-r3c4"], policy: "refuse" });
+      expect(civil.plantingLayout(ctx, { ...spec, create: true }).created).toEqual(["bed-ornamental-grass-r3c4"]);
+    });
+  });
+
+  it("refuses to strand an earlier layout, and lets a second one under another name fill what is free", async () => {
+    const planted = await apply(null, (ctx) => { zoneBed(ctx); civil.plantingLayout(ctx, { ...spec, create: true }); });
+    await apply(planted, (ctx) => {
+      const wider = { ...spec, spacing: ft(6) };
+      expect(civil.plantingLayout(ctx, wider).outOfPlace.length).toBeGreaterThan(0);
+      expect(() => civil.plantingLayout(ctx, { ...wider, create: true })).toThrow(/earlier "ornamental-grass" layout/);
+      const other = civil.plantingLayout(ctx, { ...spec, name: "Second", create: true });
+      expect(other).toMatchObject({ name: "second", created: [], taken: 12 });
+    });
+  });
+
+  it("finds a plant moved to another level, and refuses rather than reuse its id", async () => {
+    const planted = await apply(null, (ctx) => { zoneBed(ctx); building.level(ctx, { name: "Level 2", elevation: ft(12), id: "L2" }); civil.plantingLayout(ctx, { ...spec, create: true }); });
+    const id = "bed-ornamental-grass-r2c2";
+    const moved = (change: object): ModelState => ({ ...planted, elements: { ...planted.elements, [id]: { ...planted.elements[id], ...change } as PartInstance } });
+    // The same place in plan, a level up. Then a part with the id that is no longer a plant.
+    for (const model of [moved({ levelId: "L2" }), moved({ typeId: "bench", classId: "civil.bench" })]) {
+      await apply(model, (ctx) => {
+        expect(civil.plantingLayout(ctx, spec)).toMatchObject({ outOfPlace: [id], open: 1 });
+        expect(() => civil.plantingLayout(ctx, { ...spec, create: true })).toThrow(new RegExp(`out of place in this one \\(${id}\\).*Nothing was placed`));
+      });
+    }
+    await apply(planted, (ctx) => expect(civil.plantingLayout(ctx, { ...spec, create: true })).toMatchObject({ outOfPlace: [], created: [], taken: 12 }));
+  });
+
+  it("refuses a zone that isn't a landscape bed", async () => {
+    await apply(null, (ctx) => {
+      zoneBed(ctx);
+      const p = (x: number, y: number) => ({ x: x * 304.8, y: y * 304.8 });
+      for (const [zoneId, purpose] of [["lot", "civil.parcel"], ["fz", "fire_area"]] as const) {
+        ctx.edit({ type: "create_zone", zoneId, name: zoneId, purpose, outline: { levelId: "L1", outline: [p(0, 0), p(16, 0), p(16, 12), p(0, 12)] } });
+        for (const create of [false, true]) expect(() => civil.plantingLayout(ctx, { ...spec, bed: zoneId, create })).toThrow(/isn't a landscape bed.*civil\.landscape_bed/);
+      }
+    });
+  });
+
+  it("rejects placement and misspelled schedule options passed through variables before preview or creation", async () => {
+    const model = await apply(null, (ctx) => {
+      zoneBed(ctx);
+      civil.groundcover(ctx, { level: "L1", id: "other", points: [at(0, 0), at(16, 0), at(16, 12), at(0, 12)] });
+      const plant = { ...spec.plant, onSlab: "other" };
+      const schedule = { container: "#3 Cont.", botancialName: "test" };
+      for (const create of [false, true]) {
+        expect(() => civil.plantingLayout(ctx, { ...spec, plant, create })).toThrow(/plantingLayout\.plant option "onSlab"/);
+        for (const extra of [{ at: at(1, 1) }, { level: "L1" }, { id: "chosen" }]) {
+          const supplied = { ...spec.plant, ...extra };
+          expect(() => civil.plantingLayout(ctx, { ...spec, plant: supplied, create })).toThrow(/plantingLayout\.plant option/);
+        }
+        expect(() => civil.plantingLayout(ctx, { ...spec, schedule, create })).toThrow(/plantingLayout\.schedule option "botancialName".*botanicalName/);
+      }
+      expect(civil.plantingLayout(ctx, spec).open).toBe(12);
+      civil.plant(ctx, { ...plant, level: "L1", at: at(2, 2), id: "single" });
+    });
+    expect(grass(model)).toHaveLength(0);
+    expect(model.elements.single).toMatchObject({ kind: "part", host: { kind: "slab", elementId: "other" } });
+  });
+
+  it("leaves out a slab's holes and stands the plants on the slab", async () => {
+    const model = await apply(null, (ctx) => {
+      building.level(ctx, { name: "Level 1", elevation: ft(0), id: "L1" });
+      civil.groundcover(ctx, { level: "L1", id: "bed", points: [at(0, 0), at(16, 0), at(16, 12), at(0, 12)], holes: [[at(5, 5), at(7, 5), at(7, 7), at(5, 7)]] });
+      expect(civil.plantingLayout(ctx, { ...spec, create: true })).toMatchObject({ count: 11 });
+      expect(() => civil.plantingLayout(ctx, { ...spec, height: ft(1) })).toThrow(/stand on its top/);
+    });
+    expect(grass(model)[0]?.host).toMatchObject({ kind: "slab", elementId: "bed" });
+  });
+
+  it("refuses too many plants, a palm with no category, a hedge, an unknown bed and a bare number", async () => {
+    await apply(null, (ctx) => {
+      zoneBed(ctx);
+      const trying = (over: object) => () => civil.plantingLayout(ctx, { ...spec, ...over });
+      expect(trying({ maxPlants: 11 })).toThrow(/more than 11 plants fit.*Nothing was placed/);
+      expect(trying({ maxPlants: 5000 })).toThrow(/1 to 2000/);
+      expect(trying({ plant: { species: "royal_palm" } })).toThrow(/schedule.category/);
+      expect(trying({ plant: { species: "royal_palm", plantHeight: ft(3) }, schedule: { category: "ornamental_tree" } })).toThrow(/doesn't take plantHeight/);
+      expect(trying({ plant: { species: "clipped_hedge" } })).toThrow(/continuous run/);
+      expect(trying({ bed: "nowhere" })).toThrow(/no element "nowhere"/);
+      expect(trying({ bed: "L1" })).toThrow(/landscape bed zone/);
+      expect(trying({ spacing: 4 })).toThrow(/length with a unit/);
+      expect(trying({ spacing: ft(0) })).toThrow(/more than zero/);
+      expect(trying({ pattern: "hex" })).toThrow(/square.*triangular/);
+      expect(trying({ exclusions: [[at(0, 0), at(1, 1)]] })).toThrow(/exclusion 1/);
+      expect(trying({ colour: "red" })).toThrow(/colour/);
+    });
+  });
+});

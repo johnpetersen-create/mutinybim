@@ -4,11 +4,12 @@ import { matchesContentDigest, parseContentDigest } from "../authorship/canonica
 import { sha384Digest } from "../authorship/sha384";
 import { mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
 import { asElementId, type BimElement, type ElementId, type ModelElementBase, type ModelState, type Vec2 } from "../types";
-import { addImportedBodyFallback, importedBodiesChanged } from "./bodies";
+import { addImportedBodyFallback, importedBodiesChanged, type AnyFeature } from "./bodies";
 import { parseBranchModelId } from "../branches/types";
 import { modelInForce } from "../packs/scope";
 import type { PartTypeDefinition } from "../parts";
-import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2 } from "./schema-2";
+import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2, type SkinSurfaceRef } from "./schema-2";
+import { isSkinFile, readSkinFile, SKIN_FILE_FORMAT, skinFileInfoSchema, type SkinFile, type SkinFileInfo } from "./skin-file";
 import { storedField } from "../stored-record";
 
 /**
@@ -31,6 +32,8 @@ import { storedField } from "../stored-record";
  *   then         T × (a, b, c) uint32 vertex numbers from 0, counter-clockwise seen from outside
  *
  * Its digest is `sha384:` of the whole file. Float64, so an export writes back the numbers the file was read from.
+ *
+ * A surface that bends (`mbskin`, `skin-file.ts`) is kept, named and loaded the same way, and drawn by a `skin`.
  */
 
 export const MESH_FILE_KIND = "mesh_file";
@@ -76,8 +79,11 @@ export interface MeshFileRecord extends ModelElementBase {
    * Everything it holds, all read from the file. No import's provenance: a record is named and written by its content
    * alone, so two imports sharing a shape (two linked files, two branches) add the very same record.
    */
-  readonly mesh: MeshFileInfo;
+  readonly mesh: StoredFileInfo;
 }
+
+/** What a `mesh_file` record keeps: a solid's file, or a surface's that bends. */
+export type StoredFileInfo = MeshFileInfo | SkinFileInfo;
 
 /** A mesh read back from its file. */
 export interface MeshFileMesh {
@@ -428,17 +434,35 @@ export function meshFileOf(mesh: MeshFileMesh): { readonly bytes: Uint8Array; re
 }
 
 /** The record naming a mesh file: the same record for the same file, whoever adds it. */
-export function meshFileRecord(info: MeshFileInfo, partition?: ModelElementBase["partition"]): MeshFileRecord {
+export function meshFileRecord(info: StoredFileInfo, partition?: ModelElementBase["partition"]): MeshFileRecord {
   return { id: meshFileId(info.digest), kind: MESH_FILE_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), mesh: info };
 }
 
-/** What a `mesh_file` record keeps, when `el` is one. */
-export function meshFileInfoOf(el: object | undefined): MeshFileInfo | null {
+const skinInfos = new WeakMap<object, SkinFileInfo | null>();
+
+/** What a `mesh_file` record keeps, of either format, when `el` is one. A record of a format this version doesn't know is kept as it is. */
+export function storedFileInfoOf(el: object | undefined): StoredFileInfo | null {
   if (!el || String(storedField(el, "kind")) !== MESH_FILE_KIND) return null;
   const mesh = storedField(el, "mesh");
   if (typeof mesh !== "object" || mesh === null) return null;
   const digest: unknown = Reflect.get(mesh, "digest");
-  return typeof digest === "string" && parseContentDigest(digest) ? (mesh as MeshFileInfo) : null;
+  if (typeof digest !== "string" || !parseContentDigest(digest)) return null;
+  if (Reflect.get(mesh, "format") !== SKIN_FILE_FORMAT) return mesh as MeshFileInfo;
+  let info = skinInfos.get(mesh);
+  if (info === undefined) skinInfos.set(mesh, (info = skinFileInfoSchema.safeParse(mesh).data ?? null));
+  return info;
+}
+
+/** What a `mesh_file` record keeps about a solid's file, when `el` is one. */
+export function meshFileInfoOf(el: object | undefined): MeshFileInfo | null {
+  const info = storedFileInfoOf(el);
+  return info?.format === MESH_FILE_FORMAT ? info : null;
+}
+
+/** What a `mesh_file` record keeps about the file of a surface that bends, when `el` is one. */
+export function skinFileInfoOf(el: object | undefined): SkinFileInfo | null {
+  const info = storedFileInfoOf(el);
+  return info?.format === SKIN_FILE_FORMAT ? info : null;
 }
 
 /**
@@ -446,9 +470,9 @@ export function meshFileInfoOf(el: object | undefined): MeshFileInfo | null {
  * what says a model may be given a stored file. A part type naming the digest doesn't count: any script can write a
  * part type, and only a server writes the record (`refuseWrittenMeshFiles`).
  */
-export function meshFileNamed(elements: Readonly<Record<string, BimElement>>, digest: string): MeshFileInfo | null {
+export function meshFileNamed(elements: Readonly<Record<string, BimElement>>, digest: string): StoredFileInfo | null {
   if (!parseContentDigest(digest)) return null;
-  const info = meshFileInfoOf(elements[meshFileId(digest)]);
+  const info = storedFileInfoOf(elements[meshFileId(digest)]);
   return info?.digest === digest ? info : null;
 }
 
@@ -477,15 +501,15 @@ export function meshFileBodyOf(def: PartTypeDefinition): ImportedBodyRef | null 
   return f.body;
 }
 
+/** The stored files a part type names: its imported bodies' and its skins'. */
+export function storedFilesOf({ model }: Pick<PartTypeDefinition, "model">): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] {
+  const features: readonly AnyFeature[] = model?.features ?? [];
+  return features.flatMap((f): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] => (f.kind === "imported" && f.body.format === MESH_FILE_FORMAT ? [f.body] : f.kind === "skin" && f.surface ? [f.surface] : []));
+}
+
 /** The `mesh_file` record ids a part type names. */
 export function meshFileIdsOf(def: PartTypeDefinition): readonly ElementId[] {
-  const model = def.model;
-  if (!model || !("features" in model)) return [];
-  const out: ElementId[] = [];
-  for (const f of model.features as readonly { kind: string; body?: ImportedBodyRef }[]) {
-    if (f.kind === "imported" && f.body?.format === MESH_FILE_FORMAT) out.push(f.body.fileId as ElementId);
-  }
-  return out;
+  return storedFilesOf(def).map((f) => asElementId(f.fileId));
 }
 
 /**
@@ -511,10 +535,7 @@ export function meshFilePartModel(info: MeshFileInfo): PartModel2 {
 }
 
 /** One mesh file as read: what is drawn (float32) and what an export writes (float64, as stored). */
-interface ReadMeshFile {
-  readonly mesh: TriangleMesh;
-  readonly exact: MeshFileMesh;
-}
+type ReadMeshFile = { readonly mesh: TriangleMesh; readonly exact: MeshFileMesh; readonly skin?: undefined } | { readonly skin: SkinFile; readonly mesh?: undefined; readonly exact?: undefined };
 
 /** The model a file is held for: a branch is part of the model it came from. */
 const heldFor = (modelId: string): string => parseBranchModelId(modelId)?.baseModelId ?? modelId;
@@ -592,6 +613,13 @@ export class MeshFileBodies {
   /** The digest is checked already. */
   private *reading(digest: string, bytes: Uint8Array): Sliced<string | null> {
     if (this.files.has(digest)) return null;
+    if (isSkinFile(bytes)) {
+      if (bytes.length > MESH_FILE_MAX_BYTES) return `it is ${bytes.length} bytes; at most ${MESH_FILE_MAX_BYTES}`;
+      const skin = readSkinFile(digest, bytes);
+      if (typeof skin === "string") return skin;
+      this.files.set(digest, { skin });
+      return null;
+    }
     const mesh = yield* decodingMeshFile(bytes);
     if (typeof mesh === "string") return mesh;
     // Whoever wrote it, a file is drawn only as an import writes one: one closed solid, every corner once, wound out.
@@ -610,6 +638,7 @@ export class MeshFileBodies {
     else {
       this.release = addImportedBodyFallback({
         body: (ref) => (ref.format === MESH_FILE_FORMAT ? this.mesh(modelInForce(), ref.contentHash) : null),
+        skin: (digest) => this.skin(modelInForce(), digest),
         heldKey: () => this.heldKey(modelInForce()),
       });
     }
@@ -637,6 +666,23 @@ export class MeshFileBodies {
   /** The file's own numbers (float64, as stored), or null when it isn't loaded for this model: what an export writes. */
   exactMesh(modelId: string | null, digest: string): MeshFileMesh | null {
     return this.has(modelId, digest) ? this.files.get(digest)?.exact ?? null : null;
+  }
+
+  /** A surface that bends, as its file holds it, or null when it isn't loaded for this model. */
+  skin(modelId: string | null, digest: string): SkinFile | null {
+    return this.has(modelId, digest) ? this.files.get(digest)?.skin ?? null : null;
+  }
+
+  /** A picture a loaded surface brings, by the id its paint names it by (`skinPicture`). Null for any other. */
+  picture(modelId: string | null, fileId: string): Uint8Array | null {
+    const [digest = "", place] = fileId.split("#");
+    return place === undefined ? null : this.skin(modelId, digest)?.pictures[Number(place)] ?? null;
+  }
+
+  /** The file itself, of either format, to pass on to another process. Null when it isn't loaded for this model. */
+  file(modelId: string | null, digest: string): Uint8Array | null {
+    const mesh = this.exactMesh(modelId, digest);
+    return mesh ? encodeMeshFile(mesh.positions, mesh.indices) : this.skin(modelId, digest)?.bytes ?? null;
   }
 
   /**
@@ -734,13 +780,13 @@ export function memoryMeshFileStore(): MeshFileStore & { readonly files: Readonl
   };
 }
 
-/** Every mesh file digest a model names: its `mesh_file` records and its part types' mesh bodies. */
+/** Every mesh file digest a model names: its `mesh_file` records, and its part types' mesh bodies and skins. */
 export function meshFileDigestsOf(elements: Readonly<Record<string, BimElement>>): readonly string[] {
   const out = new Set<string>();
   for (const el of Object.values(elements)) {
-    const info = meshFileInfoOf(el);
+    const info = storedFileInfoOf(el);
     if (info) out.add(info.digest);
-    else if (el.kind === "part_type") for (const digest of meshFileDigestsIn(el.definition)) out.add(digest);
+    else if (el.kind === "part_type") for (const { contentHash } of storedFilesOf(el.definition)) if (parseContentDigest(contentHash)) out.add(contentHash);
   }
   return [...out];
 }

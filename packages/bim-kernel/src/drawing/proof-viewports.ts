@@ -2,7 +2,7 @@ import type { TextBlock } from "../annotation/text-note";
 import type { Viewport } from "../documents";
 import { activePackSet } from "../packs/scope";
 import type { Primitive, TagPlacement } from "./sheet";
-import type { ViewFrame } from "./views";
+import type { DrawnView, ViewFrame } from "./views";
 
 /** Private to a single proof call. Neither the scene nor its cache retains these inputs. */
 export const proofViewports = Symbol("proofViewports");
@@ -19,7 +19,7 @@ export const proofViewports = Symbol("proofViewports");
  */
 export const withoutHiddenLines = Symbol("withoutHiddenLines");
 
-export interface ProofViewport {
+export interface ProofViewport extends DrawnView {
   readonly frame: ViewFrame;
   readonly texts: Extract<Primitive, { kind: "text" }>[];
   readonly tags: TagPlacement[];

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { deviceSupplyLink, SUPPLY_FROM_HOST_KEY } from "./connections/host-supply";
 import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
-import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, linkServing, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { demandProfileEntries, demandProfileEntryOf, type DemandProfileEntry } from "./catalog/demand-profiles";
@@ -11,7 +12,7 @@ import { NEC_DEMAND_METHODS, demandChoiceProblem, electricalRulesForProfile, nec
 import { proposeFeederType } from "./calc/feeder-type";
 import { electricalCheck, nodesBelow } from "./connections/check";
 import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
-import { distributionEquipment } from "./connections/panel";
+import { deviceLoad, distributionEquipment } from "./connections/panel";
 import { connectedLoadFacts } from "./planned-row-facts";
 import { planRebalance } from "./connections/rebalance";
 import { modelCodeOutsideNec, readModelElectricalCodeRecord } from "./connections/recorded-code";
@@ -19,7 +20,7 @@ import { CONNECTED_LOAD_ONLY, connectedLoadsOnly } from "./connections/rules";
 import { outageFrom } from "./connections/outage";
 import { standbyReport, standbySources } from "./connections/standby";
 import { disconnectPlanInput, planDisconnect } from "./connections/disconnect";
-import { disconnectStarter, distributionOf } from "./connections/systems";
+import { disconnectStarter, distributionOf, electricalConnectorIds } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
 import { exportRadianceScene } from "./photometrics/radiance-export";
@@ -636,7 +637,37 @@ function disconnectStarterRead(model: ModelState, input: unknown) {
   return disconnectStarter(model.elements, sourceId, ratingA, fused, parsed.data.equipmentId);
 }
 
+const DEVICE_LOAD_INPUT = z.object({ partId: z.string().min(1) }).strict();
+const DEVICE_LOAD_KINDS = ["part_type", "service_link", "service_catalog"] as const;
+
+function deviceLoadRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  const parsed = DEVICE_LOAD_INPUT.safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  const part = model.elements[parsed.data.partId];
+  if (part?.kind !== "part") return { refused: "Read a device part before checking its load." };
+  if (scope && DEVICE_LOAD_KINDS.some((kind) => !scope.holdsAll(kind))) {
+    return { refused: "Include part_type, service_link and service_catalog in reads.kinds to resolve the circuit and its connection type." };
+  }
+  if (distributionOf(model.elements, part)) return null;
+  const connector = electricalConnectorIds(model.elements, part)[0];
+  if (!connector) return null;
+  const direct = linkServing(model.elements, part.id, connector);
+  if (!direct && part.values[SUPPLY_FROM_HOST_KEY] === true && part.host?.kind === "part") {
+    const host = model.elements[part.host.elementId];
+    if (host?.kind !== "part" || !model.elements[part.levelId] || !model.elements[host.levelId]) {
+      return { refused: 'Include the supply host and levels in reads to verify the mounted device.' };
+    }
+  }
+  const link = direct ?? deviceSupplyLink(model.elements, part, connector);
+  // An ID-only device read can omit the supply that selects the operating voltage.
+  if (link && model.elements[link.source.elementId]?.kind !== "part") {
+    return { refused: 'Include the supplying panel in reads.ids or add "part" to reads.kinds to resolve the circuit voltage.' };
+  }
+  return deviceLoad(model.elements, part, connector, link);
+}
+
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
+  { id: "electrical.device_load", label: "Apparent power on the first device connector", run: deviceLoadRead },
   { id: "electrical.disconnect_plan", label: "Plan inserting or removing an inline disconnect", run: disconnectRead },
   { id: "electrical.disconnect_starter", label: "Local disconnect type for the supply voltage and switch rating", run: disconnectStarterRead },
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters, internal areas and bend radii", run: conduitProductsRead },

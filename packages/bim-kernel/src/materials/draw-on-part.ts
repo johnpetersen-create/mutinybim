@@ -1,6 +1,7 @@
 import { simplifyStroke } from "../annotation/markups";
 import type { Command } from "../commands";
 import type { ClearanceFace } from "../part-model/faces";
+import { skinWears } from "../part-model/schema-2";
 import type { PartTypeDefinition } from "../parts";
 import { elementsOfKind } from "../store";
 import type { BimElement, Vec2 } from "../types";
@@ -45,8 +46,8 @@ export function partFinishes({ geometry, model }: PartTypeDefinition): (string |
   for (const f of model?.features ?? []) {
     if (!("operation" in f) || f.operation !== "join") continue;
     if (f.kind !== "skin") out.add(f.material?.trim() || null);
-    // A skin's own finish is what its patches wear that name none.
-    else for (const patch of f.patches) for (const { material } of [patch, ...(patch.materials ?? [])]) out.add(material?.trim() || f.material?.trim() || null);
+    // A skin's own finish is what its surfaces wear that name none.
+    else for (const material of skinWears(f)) out.add(material?.trim() || f.material?.trim() || null);
   }
   return [...out];
 }

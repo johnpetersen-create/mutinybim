@@ -51,10 +51,15 @@ function levelIds(model: ModelState, wanted: readonly string[]): string[] {
   });
 }
 
-/** `checks.fallHazards` on a whole model. */
-export function readFallHazards(model: ModelState, spec: FallHazardsSpec): FallHazardReport {
+/** Refuses a missing spec or an option nobody reads. */
+export function assertFallHazardsSpec(spec: FallHazardsSpec): void {
   if (!spec || typeof spec !== "object") throw new ScriptBuildError("checks.fallHazards: pass { guardHeight, minDrop }, such as { guardHeight: units.in(42), minDrop: units.in(30) }.");
   assertKnownOptions(spec, KEYS, "checks.fallHazards");
+}
+
+/** `checks.fallHazards` on a whole model. */
+export function readFallHazards(model: ModelState, spec: FallHazardsSpec): FallHazardReport {
+  assertFallHazardsSpec(spec);
   const guardHeightMm = mm(spec.guardHeight, "guardHeight");
   const minDropMm = mm(spec.minDrop, "minDrop");
   if (guardHeightMm === undefined || !(guardHeightMm > 0)) throw new ScriptBuildError("checks.fallHazards: supply guardHeight above zero, such as units.in(42). No height is assumed.");

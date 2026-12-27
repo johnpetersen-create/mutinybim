@@ -118,6 +118,8 @@ export type Primitive =
       readonly fontFamily?: string;
       /** Opaque paper-white background mask behind the text so crossing linework stays broken and readable. */
       readonly mask?: boolean;
+      /** A masked dimension number paints above rich-text notes as well as linework. */
+      readonly aboveNotes?: boolean;
       /** Vertical alignment of `at.y`: `"baseline"` (default) or `"middle"` (vertically centered on `at.y`, ideal for inline run codes). */
       readonly vAlign?: "baseline" | "middle";
       /** Optional clickable http(s) URL (e.g. a manufacturer cut sheet link in a schedule cell). */
@@ -278,6 +280,16 @@ export interface SheetScene {
   readonly unresolvedPartMarks?: readonly UnresolvedPartMark[];
   /** True when 2D plan line crossing breaks have already been applied to this scene (prevents redundant work in PDF export). */
   readonly crossingsBroken?: boolean;
+}
+
+/** SVG and PDF paint notes in one pass. Only masked dimension text belongs above that pass. */
+export function sheetPaintOrder({ primitives, textBlocks }: SheetScene) {
+  const raised = (p: Primitive) => p.kind === "text" && p.aboveNotes;
+  if (!textBlocks?.length || !primitives.some(raised)) return { primitives, notesAt: primitives.length };
+  const ordered = primitives.filter((p) => !raised(p));
+  const notesAt = ordered.length;
+  for (const p of primitives) if (raised(p)) ordered.push(p);
+  return { primitives: ordered, notesAt };
 }
 
 const INCH = 25.4;

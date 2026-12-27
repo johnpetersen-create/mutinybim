@@ -80,7 +80,7 @@ export {
   WHOLE_MODEL_READ_SCOPE,
   type PackRefusal,
 } from "./points";// Round 11 A11 (D5): pins with digest and tier, trust and review, and set.ts's install section.
-export { PACKS_OUTSIDE_PINS_FEATURE, PACK_TIERS, PackPinWriteError, isOutsidePin, isPackDigest, needsAddonWords, pinKey, readStoredPackPin, readStoredPackPins, samePin, writePackPin, type OutsidePackPin, type PackDigest, type PackTier, type PinRead } from "./pin";
+export { PACKS_OUTSIDE_PINS_FEATURE, PACK_TIERS, PackPinWriteError, isOutsidePin, isPackDigest, needsAddonWords, pinKey, readStoredPackPin, readStoredPackPins, samePin, storedPackPin, writePackPin, type OutsidePackPin, type PackDigest, type PackTier, type PinRead } from "./pin";
 export { CHECK_PASSED, DATA_ONLY_POLICY, REVIEW_STATES, ReviewActError, applyReviewAct, checkFailed, checkNotRun, checkProblems, checksPassed, codeTierRefusal, isReviewDigest, packTrustOf, readInstallChecks, tierProblem, type CheckResult, type CheckStatus, type HostTrustPolicy, type InstallChecks, type InstallReview, type PackTrust, type ReviewAct, type ReviewState } from "./trust";
 export { missingPinWords, outsidePacksForPins, type BlockedPin, type InstalledOutsidePack, type OutsidePinResolution } from "./set";
 // #447: the opt-in add-on list the script runner, model server and editor hosts read.

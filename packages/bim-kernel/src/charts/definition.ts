@@ -25,6 +25,10 @@ export type ChartScale = (typeof CHART_SCALES)[number];
 export const CHART_AGGREGATES = ["sum", "mean", "min", "max", "count"] as const;
 export type ChartAggregate = (typeof CHART_AGGREGATES)[number];
 
+/** Where a layer's name prints. */
+export const CHART_NAMED = ["legend", "end", "none"] as const;
+export type ChartNamed = (typeof CHART_NAMED)[number];
+
 export const CHART_DASHES = ["solid", "dashed", "dotted", "dash_dot", "long_dash"] as const;
 export type ChartDash = (typeof CHART_DASHES)[number];
 export const CHART_SYMBOLS = ["circle", "square", "diamond", "triangle", "cross", "plus"] as const;
@@ -89,6 +93,8 @@ const layerSchema = z
     /** What a line follows: `x` left to right, or `rows` as the source lists them (a process). Absent: the space's own. */
     order: z.enum(["x", "rows"]).optional(),
     label: words(120).optional(),
+    /** Where its name prints: in the legend, at its end, or nowhere (an extension that reads with the line it carries on). Absent: the legend. */
+    named: z.enum(CHART_NAMED).optional(),
     style: styleSchema.optional(),
   })
   .strict();
@@ -96,7 +102,8 @@ const layerSchema = z
 const referenceSchema = z
   .object({
     id: localId,
-    axis: z.enum(["x", "y"]),
+    /** `x`, `y`, or one of the space's own guides (`relative_humidity`). */
+    axis: key,
     /** A value, or one read from a source. */
     at: z.union([z.object({ value: num, unit: z.string().min(1).max(40).optional() }).strict(), z.object({ source: localId, field: key, aggregate: z.enum(CHART_AGGREGATES) }).strict()]),
     label: words(120).optional(),

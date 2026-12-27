@@ -1,6 +1,5 @@
 import { kindRowOf } from "../kinds/rows";
-import { importedBodyGeometryKey } from "../part-model/bodies";
-import type { ImportedBodyRef } from "../part-model/schema-2";
+import { fileShapeKeys, shapesFromFiles } from "../part-model/bodies";
 import { isSolidProgramModel } from "../part-model/schema-3";
 import { partSymbolLines } from "../part-model/symbols";
 import { placedGeometry, placedSymbol } from "../part-placed";
@@ -167,8 +166,8 @@ interface PartSize {
 /** What one part type's sizes hang on, and the sizes measured so far. */
 interface TypeSizes {
   readonly params: readonly string[];
-  /** Body files it is shaped by: one that loads later is a new size. */
-  readonly files: readonly ImportedBodyRef[];
+  /** What of it is shaped by a file: one that loads later is a new size. */
+  readonly files: ReturnType<typeof shapesFromFiles>;
   readonly sizes: Map<string, PartSize>;
 }
 
@@ -178,7 +177,7 @@ const SIZES_KEPT_PER_TYPE = 4096;
 function typeSizesOf(def: PartTypeDefinition): TypeSizes {
   let held = TYPE_SIZES.get(def);
   if (!held) {
-    const files = def.model && "features" in def.model ? def.model.features.flatMap((f) => (f.kind === "imported" ? [f.body] : [])) : [];
+    const files = shapesFromFiles(def.model?.features ?? []);
     TYPE_SIZES.set(def, (held = { params: drawnShapeParams(def), files, sizes: new Map() }));
   }
   return held;
@@ -194,7 +193,7 @@ function partSize(type: PartTypeElement, part: PartInstance): PartSize {
   }
   // A hood or louver sits on a connector, which reads values of its own.
   if (part.intakes) key += `\u0001${JSON.stringify([part.intakes, part.values])}`;
-  for (const f of files) key += `\u0001${importedBodyGeometryKey(f, "medium")}`;
+  for (const k of fileShapeKeys(files, "medium")) key += `\u0001${k}`;
   let size = sizes.get(key);
   if (!size) {
     if (sizes.size >= SIZES_KEPT_PER_TYPE) sizes.clear();

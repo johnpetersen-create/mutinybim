@@ -131,6 +131,8 @@ export interface RoomWallFinishesSpec {
   /** Space ids. Default: every room in the model. */
   readonly spaceIds?: readonly string[];
 }
+const AREA_ALLOWANCE_OPTIONS = knownOptionKeys<Parameters<typeof cost.areaAllowance>[1]>({ waste: true, packageArea: true, rows: true });
+
 const ROOM_WALL_FINISHES_OPTIONS = knownOptionKeys<RoomWallFinishesSpec>({ spaceIds: true });
 
 /**
@@ -175,6 +177,7 @@ export const cost = {
    * model quantities and never writes money. Read the whole model so a missing door cannot inflate net area.
    */
   areaAllowance(ctx: ScriptContext, spec: { readonly waste: Measure; readonly packageArea?: Measure; readonly rows?: readonly string[] }): readonly AreaAllowance[] {
+    if (spec) assertKnownOptions(spec, AREA_ALLOWANCE_OPTIONS, "cost.areaAllowance");
     if (spec?.waste?.kind !== "ratio") throw new ScriptRunError('cost.areaAllowance needs waste as a ratio, e.g. units.of("ratio", 10, "%").');
     if (spec.packageArea !== undefined && spec.packageArea?.kind !== "area") throw new ScriptRunError('cost.areaAllowance needs packageArea as an area, e.g. units.of("area", 2.88, "m2").');
     return onCompleteWorking(ctx, "cost.areaAllowance", (model) => {

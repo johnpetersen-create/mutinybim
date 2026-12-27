@@ -28,6 +28,27 @@ describe("a drive on a part type", () => {
     expect(partTypeProtocolFeatures(leaves)).not.toContain(PARTS_BEHAVIORS_FEATURE);
   });
 
+  it("keeps stationary controls at the placement and rejects ambiguous or empty controls", () => {
+    const fixed = { ...cart, kind: "stationary_drive", topSpeedMmPerSec: 0, accelerationMmPerSec2: 0, turnDegPerSec: 0 };
+    const def = driven(fixed);
+    expect(partTypeIssues(def)).toEqual([]);
+    const how = driveOf(partTypeDefinitionSchema.parse(def));
+    if (!how) throw new Error("the stationary controls must be readable");
+    expect(drive({ throttle: 1, steer: -1 }, 1, { how })).toEqual(DRIVE_START);
+    expect(steeredBy(how, DRIVE_START, { xMm: 40, yMm: 0, headingDeg: 5 }, 0.04)).toBe(0);
+    for (const extra of [{ controls: [] }, { topSpeedMmPerSec: 100 }, { turnsInPlace: true }, { rolled: "roll" }]) {
+      expect(partTypeDefinitionSchema.safeParse(driven({ ...fixed, ...extra })).success).toBe(false);
+    }
+    const why = (extra: object) => partTypeIssues(driven({ ...fixed, ...extra })).map(({ field, message }) => [field.replace("behaviors.stationary_drive.", ""), message]);
+    for (const speed of ["topSpeedMmPerSec", "accelerationMmPerSec2", "turnDegPerSec"]) for (const value of [undefined, null, 500]) {
+      expect(why({ [speed]: value })).toEqual([[speed, expect.stringMatching(/^Stationary controls: On a fixed base, set the top speed, acceleration and turning speed to 0/)]]);
+    }
+    expect(why({ rolled: "roll" })).toEqual([["rolled", expect.stringMatching(/leave out turning in place, reversing, rolled and steered/)]]);
+    for (const controls of [undefined, []]) expect(why({ controls })).toEqual([["controls", expect.stringMatching(/at least one control/)]]);
+    expect(partTypeIssues({ ...def, behaviors: [fixed, { ...cart, kind: "drive" }] }))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ message: expect.stringMatching(/either stationary controls or a mobile drive/) })]));
+  });
+
   it("says what each hand holds, whichever hands that is", () => {
     const grips = { right: { kind: "bar", at: [150, 200, 1100], out: [0, -0.5, 0.87], along: [0, 1, 0], thicknessMm: 28 } };
     const def = driven({ ...cart, grips });

@@ -1,10 +1,12 @@
 import type { Mat4Tuple, Vec3Tuple } from "@permitzip/bim-geometry";
 import { canonicalJson } from "../canonical";
 import type { Dim } from "../part-dim";
+import { loadedSkinFile } from "./bodies";
 import { must } from "./must";
 import type { ModelIssue } from "./resolve-common";
 import type { DetailLevel } from "./schema";
-import { DEFAULT_SKIN_AROUND, DEFAULT_SKIN_SMOOTH, SKIN_LIMITS, type SkinFeature, type SkinRing } from "./schema-2";
+import { DEFAULT_SKIN_AROUND, DEFAULT_SKIN_SMOOTH, SKIN_LIMITS, type SkinFeature, type SkinRing, type SkinSurfaceRef } from "./schema-2";
+import { fileSkin, type FileSkin } from "./skin-surface";
 import { edgesOf, fitMesh, limitMesh, NO_SIDE, refineMesh, splitVertices, type FaceEdges, type FaceMesh } from "./smooth-mesh";
 import { finishSteps, inBlocks, type Steps } from "../steps";
 
@@ -471,6 +473,9 @@ interface BuiltSkin {
   mesh(steps: number): Steps<SkinMesh>;
 }
 
+/** Surfaces from files built lately, by the file as loaded: a file no longer held takes its skins with it. */
+const fromFiles = new WeakMap<object, Map<string, FileSkin>>();
+
 /** Skins built lately, by everything they depend on: a type read twice, or worn by many, is built once. */
 const built = new Map<string, BuiltSkin | string>();
 const BUILT_KEPT = 128;
@@ -527,12 +532,14 @@ export interface SkinInputs {
 }
 
 /** A skin at these dimensions, or null with what is wrong with it added to `issues`. */
-export function resolveSkin(skin: SkinFeature, { num, bodies, shows, place, later }: SkinInputs, issues: ModelIssue[]): ResolvedSkin | null {
+export function resolveSkin(skin: SkinFeature, { num, bodies, shows, place, later }: SkinInputs, issues: ModelIssue[], unloaded: ModelIssue[]): ResolvedSkin | null {
   const label = `"${skin.name}"`;
   const wrong = (message: string): null => {
     issues.push({ field: skin.id, message: `${label}: ${message}` });
     return null;
   };
+  if (skin.surface) return resolveFromFile(skin, skin.surface, { bodies, shows, later }, wrong, (message) => unloaded.push({ field: skin.id, message: `${label}: ${message}` }));
+  if (skin.patches.length === 0) return wrong("it has no patches, and names no file to take its surface from");
   const rings = skin.patches.flatMap((p) => p.rings);
   const named = new Set([...(skin.follow ?? []), ...rings.flatMap((r) => Object.keys(r.follow ?? {})), ...(skin.regions ?? []).map((r) => r.body)]);
   const missing = [...named].filter((id) => !bodies.has(id));
@@ -642,6 +649,40 @@ export function resolveSkin(skin: SkinFeature, { num, bodies, shows, place, late
   const at = (detail: DetailLevel) => Math.max(0, smooth - LEVELS_BELOW[detail]);
   return { id: skin.id, name: skin.name, shows, key, bodies: followed, boxes, mesh: (detail) => finishSteps(mesh(at(detail))), *steps(detail) { return yield* (yield* mesh(at(detail))).drawSteps(); } };
 }
+
+/** A skin whose surface is in a file beside the model. */
+function resolveFromFile(skin: SkinFeature, surface: SkinSurfaceRef, { bodies, shows, later }: Pick<SkinInputs, "bodies" | "shows" | "later">, wrong: (message: string) => null, missing: (message: string) => void): ResolvedSkin | null {
+  if (skin.patches.length > 0 || skin.follow || skin.regions || skin.smooth !== undefined) return wrong("its surface is in a file, which says itself what is drawn and what follows what. Leave out its patches, follow, regions and smooth, or its surface");
+  const unknown = [...new Set(surface.bones)].filter((id) => !bodies.has(id));
+  if (unknown.length > 0) return wrong(`it follows ${unknown.join(", ")}, which the part doesn't have (it has ${[...bodies.keys()].join(", ")})`);
+  const file = loadedSkinFile(surface.contentHash);
+  if (!file) {
+    missing(`the file of its surface (${surface.contentHash.slice(0, 19)}…) isn't loaded here, so the part can't be drawn yet`);
+    return null;
+  }
+  const { bones, materials } = file.info;
+  if (surface.bones.length !== bones.length) return wrong(`it says which body ${surface.bones.length} bones go with; its file has ${bones.length}`);
+  if (surface.materials && surface.materials.length !== materials.length) return wrong(`it has ${surface.materials.length} materials for its surface; its file has ${materials.length}`);
+  const kept = fromFiles.get(file) ?? new Map<string, FileSkin>();
+  fromFiles.set(file, kept);
+  const key = skinText(skin);
+  let made = kept.get(key);
+  function* build(): Steps<FileSkin> {
+    const wears = materials.map((_, i) => surface.materials?.[i]);
+    const now = kept.get(key) ?? (yield* fileSkin(must(file), surface.bones, wears, skin.bothSides ?? false, SKIN_UV_UNIT_MM));
+    if (kept.size >= FROM_FILE_KEPT) kept.clear();
+    kept.set(key, now);
+    return now;
+  }
+  if (!made && later) {
+    later.push((function* () { yield* build(); })());
+    return null;
+  }
+  const { bodies: followed, boxes, mesh } = (made ??= finishSteps(build()));
+  return { id: skin.id, name: skin.name, shows, key: `${key}|${surface.contentHash}`, bodies: followed, boxes, mesh: (detail) => finishSteps(mesh(detail)), *steps(detail) { return yield* (yield* mesh(detail)).drawSteps(); } };
+}
+/** How many ways of wearing one file are kept at once. */
+const FROM_FILE_KEPT = 16;
 
 /** The largest shares of the point being settled, largest first. */
 const most = new Float64Array(SKIN_INFLUENCES);

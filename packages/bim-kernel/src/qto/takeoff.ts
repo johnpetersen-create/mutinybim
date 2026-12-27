@@ -161,7 +161,7 @@ function build(elements: Elements, set: PackSet, system: string | undefined): Ta
 }
 
 /** What an edit at `changedIds` may have changed the lines of: every measure that reads a changed record, and the members of a changed system (a line names its system's kind). */
-function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[], set: PackSet): Set<string> {
+export function affectedTakeoffIds(from: Elements, to: Elements, changedIds: readonly string[], set: PackSet = activePackSet()): Set<string> {
   const dirty = elementsToRemeasure(from, to, changedIds, set);
   for (const id of changedIds) {
     if (hasSystemKind(from[id]) || hasSystemKind(to[id])) {
@@ -176,7 +176,7 @@ function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[], s
 function derive(index: TakeoffIndex, from: Elements, to: Elements, changedIds: readonly string[], system: string | undefined): TakeoffIndex {
   const own = new Map<string, Contribution | null>();
   const totals = new Map(index.totals);
-  for (const id of dirtyIds(from, to, changedIds, index.set)) {
+  for (const id of affectedTakeoffIds(from, to, changedIds, index.set)) {
     const was = contributionOf(index.lines, id);
     const el = to[id];
     const now = el ? contribute(to, el, index.set, system) : null;

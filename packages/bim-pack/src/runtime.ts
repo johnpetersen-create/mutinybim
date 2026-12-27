@@ -115,9 +115,12 @@ export {
 } from "@permitzip/bim-kernel";
 
 // Contract 1.7.0 (round 9): add-on-owned element kinds, connector end types, IFC import rules.
+export { completeSolidSweeps } from "@permitzip/bim-kernel";
 export { ELEMENT_KIND_POINT, type ElementKindItem, type ElementKindValue, type ElementKindIssue, readKindValue, writeKindValue, kindValue, headlineKindValue, registerKindLiftSteps } from "@permitzip/bim-kernel";
 export { CONNECTOR_END_TYPE_POINT, type ConnectorEndTypeItem, type ConnectorEndTypeVia, type EndTypeJoin, connectorEndTypeTable, type ConnectorIntegrityIssue, type PartImportReport } from "@permitzip/bim-kernel";
-export { IFC_IMPORT_RULE_POINT, type ImportRuleDef, type ImportRuleContext, type ImportProduct, type ImportPort, type ImportJoin, type ImportGroup, type ImportGroupLink, type ImportGroupContext, type ImportWrittenValue, type ImportValue, type ImportValueParameter, type ImportValueSets } from "@permitzip/bim-kernel";
+export { IFC_IMPORT_RULE_POINT, MESH_GEOMETRY, isMeshOnlyBody, isSolidSweptDisk, mergeImportMeshes, singlePrismMesh, solidCylinder, type ImportIndexedMesh as ImportMesh, type ImportRuleDef, type ImportRuleContext, type ImportProduct, type ImportSweptDisk, type ImportPort, type ImportJoin, type ImportGroup, type ImportGroupLink, type ImportGroupContext, type ImportWrittenValue, type ImportValue, type ImportValueParameter, type ImportValueSets } from "@permitzip/bim-kernel";
+export { alignment3dLengthMm, alignmentSampleDistances, evaluateAlignmentFrame, evaluateCant, evaluateHorizontal2d, evaluateHorizontalSegment, evaluateVertical, sampleAlignment3d, stationAtDistanceMm, type Alignment3dSpec, type AlignmentFrame3d, type CantAlignmentSegment, type CantCurveKind, type CantReferenceMode, type HorizontalAlignmentSegment, type HorizontalCurveKind, type LinearPlacement, type StationEquation, type VerticalAlignmentSegment, type VerticalCurveKind } from "@permitzip/bim-kernel";
+export { closedTriangleMeshVolumeM3, computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type AlignmentProfileStation, type SectionFrame3d, type SectionedSolidMesh, type SectionedStation } from "@permitzip/bim-kernel";
 
 // Contract 1.8.0 (round 10).
 // P10: pipe products (kernel.pipe_product v1) and the stored-joint reader.
@@ -307,4 +310,13 @@ export {
   type Table2DColumn,
   type TableLookupOptions,
   type TableOutOfRange,
+  sampleSweptDiskCenterline,
+  sweptDiskArcs,
+  sweptDiskBends,
+  sweptDiskPathLengthMm,
+  sweptDiskBoundsMm,
+  tessellateSweptDisk,
+  type SweptDiskPath,
+  type SweptDiskMesh,
+  type SweptDiskTessellationOptions,
 } from "@permitzip/bim-kernel";

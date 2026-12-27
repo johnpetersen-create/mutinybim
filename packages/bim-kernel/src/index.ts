@@ -36,6 +36,7 @@ export * from "./routing/flex";
 export * from "./routing/levels-across";
 export * from "./routing/end-measurement";
 export * from "./library/builtin";
+export * from "./library/part-hosting";
 export * from "./library/product";
 export * from "./library/refresh";
 export * from "./library/revit-convert";
@@ -78,6 +79,7 @@ export * from "./drawing/views";
 export * from "./drawing/linked-3d";
 export * from "./drawing/plan-visibility";
 export { hasPartPlanSymbol } from "./drawing/part-outline";
+export { reachesPlanBox, type PlanBox } from "./drawing/plan-bounds";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export * from "./drawing/print-hash";
@@ -92,7 +94,7 @@ export * from "./construction/calendar-review";
 export * from "./annotation/keynotes";
 export * from "./annotation/keynote-consistency";
 export * from "./drawing/insulation";
-export { FaceIndex, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
+export { FaceIndex, planeOf, sectionProjector, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
 export * from "./walk/place";
@@ -240,6 +242,7 @@ export * from "./part-model/play";
 export * from "./use/usable";
 export * from "./play/face";
 export { sentOf, type Decided } from "./play/named";
+export { neverSeen } from "./play/values";
 export { PLAY_MODEL_ID, makePlayCopy, playCopy, playStartView, updatePlayCopy, type PlayChange, type PlayCopy, type PlayLeftOut } from "./play/copy";
 export * from "./use/settings";
 export * from "./use/ride-schema";
@@ -396,6 +399,11 @@ export * from "./annotation/markup-owners";
 export * from "./annotation/markup-commands";
 // Station-elevation profile views (`views:profile`), graphic scale bars, and survey/plan annotation primitives.
 export * from "./drawing/profile-view";
+export {
+  type CorridorMeshInput, type CorridorSectionSegment, type CorridorCrossSectionStrip,
+  type DevelopedElevationEnvelope, type ChainageFilterableElement, sliceCorridorCrossSections,
+  projectDevelopedElevation, buildAlignmentProfileBands, filterElementsByChainage,
+} from "./drawing/corridor-sections";
 export * from "./drawing/scale-bar";
 export * from "./annotation/survey-primitives";
 // Async analysis-run metadata, deterministic fingerprinting, and O(touched) staleness (#306).
@@ -404,11 +412,33 @@ export * from "./analysis/weather-asset";
 export * from "./requirements/scenario";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
+export { geometryAt } from "./math/geometry-index";
 export * from "./math/complete-sum";
 export * from "./performance";
 export * from "./part-model/sections";
 export * from "./part-model/schematic";
 export * from "./diagrams/schematic-glyphs";
+// Generic 3D swept-disk geometry (filleted 3D polylines -> watertight tube meshes).
+export {
+  type SweptDiskArc, type SweptDiskPath, validSweptDiskRadii, type SweptDiskMesh,
+  type SweptDiskTessellationOptions, sweptDiskArcs, sweptDiskBends, sampleSweptDiskCenterline,
+  sweptDiskPathLengthMm, sweptDiskBoundsMm, tessellateSweptDisk,
+} from "./math/swept-disk";
+// Generic 3D infrastructure alignment geometry (clothoids, vertical curves, cant, linear placements).
+export {
+  type Vec3Mm, type HorizontalCurveKind, type HorizontalAlignmentSegment, type VerticalCurveKind,
+  type VerticalAlignmentSegment, type CantCurveKind, type CantAlignmentSegment, type StationEquation,
+  type Alignment3dSpec, type CantReferenceMode, type LinearPlacement, type EvaluatedHorizontal2d,
+  type EvaluatedVertical, type EvaluatedCant, type AlignmentFrame3d, evaluateHorizontalSegment,
+  alignment3dLengthMm, evaluateHorizontal2d, evaluateVertical, evaluateCant, stationAtDistanceMm,
+  evaluateAlignmentFrame, alignmentSampleDistances, sampleAlignment3d,
+} from "./math/alignment-3d";
+// Multi-loop variable-section loft & alignment sweep solids (hollow box girders, decks, parapets).
+export {
+  type SectionFrame3d, type SectionedStation, type SectionedSolidMesh, type AlignmentProfileStation,
+  correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3,
+  computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
+} from "./math/sectioned-solid";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
 export * from "./drawing/external-plot";
@@ -469,7 +499,9 @@ export { areaConvexPieces, clipConvexHalfPlane, convexIntersectionArea, isConvex
 export { joinPlanPieces, wholePlates } from "./placement/join-pieces";
 export { coverFace, type CoveredFace } from "./drawing/cap-triangles";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";
+export { fillPoints, type FillPoint, type FillPointsResult, type FillPointsSpec } from "./placement/fill-points";
 export { planAreaCoverage, planUnionAreaMm2, type PlanAreaCoverage } from "./placement/plan-coverage";
+export { convexPlanUnionRings, sweptPlanRings } from "./placement/convex-plan-union";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";
 export * from "./camera-path";

@@ -269,7 +269,7 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a1110-axon", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.axon, center: { x: 218, y: 200 }, scale: 128 },
     { type: "place_viewport", viewportId: "vp-a1110-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.plan, center: { x: 95, y: 196 }, scale: 96 },
     { type: "place_viewport", viewportId: "vp-a1110-trim", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.trim, center: { x: 65, y: 118 } },
-    { type: "place_viewport", viewportId: "vp-a1110-roof-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.roofPlan, center: { x: 142, y: 112 }, scale: 192 },
+    { type: "place_viewport", viewportId: "vp-a1110-roof-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.roofPlan, center: { x: 142, y: 112 }, northArrowOffsetMm: { x: -20, y: 0 }, scale: 192 },
     { type: "place_viewport", viewportId: "vp-a1110-eave", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.eave, center: { x: 290, y: 140 }, scale: 32 },
     {
       type: "create_text_note", itemId: "note-a1110-mediterranean", ownerId: MEDITERRANEAN_SHEET, at: { x: 19, y: 20 },

@@ -11,6 +11,7 @@ import { canonicalJson } from "./canonical";
 import { refuse } from "./command-core";
 import { sourceTradeOf } from "./connections/model";
 import { unitSystemOf } from "./display-units";
+import { onlyAddsLibraryHosting } from "./library/part-hosting";
 import { TrackedReader, requireKind } from "./model";
 import { GLOBAL_PARTITION } from "./partition";
 import { instanceValueIssues, partTypeIssues, resolveConnectors, type ResolvedConnector } from "./parts";
@@ -24,7 +25,7 @@ export function partTypeFor(reader: TrackedReader, working: Record<string, BimEl
   if (existing) {
     const type = requireKind(existing, "part_type");
     const incoming = command.partType ? downgradeShippedBuiltinEndTypes(command.typeId, command.partType) : undefined;
-    if (incoming && canonicalJson(incoming) !== canonicalJson(type.definition)) {
+    if (incoming && canonicalJson(incoming) !== canonicalJson(type.definition) && !onlyAddsLibraryHosting(command.typeId, type.definition, incoming)) {
       refuse("already_exists", `This model already has a different part type with id ${command.typeId}; ${verb} that one or use a new type id`, [typeId]);
     }
     return type;

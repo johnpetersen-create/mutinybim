@@ -24,11 +24,13 @@ export interface KindPlayFace {
 export interface PlayContext {
   /** Every record read here is noted: when it changes, this one is looked at again. */
   readonly elements: ModelState["elements"];
-  /** The one saved view a guest starts in. */
+  /** The saved view a guest starts in. */
   readonly startViewId: string | null;
+  /** The saved views a guest gets: that one, and every one with a game to play. */
+  readonly viewIds: ReadonlySet<string>;
   /** Whether a placed part, a person or a game uses this part type. */
   usesType(typeId: string): boolean;
-  /** Every word the starting view's game and course say: ids and parameter names among them. */
+  /** Every word those views' games and courses say: ids and parameter names among them. */
   readonly viewWords: ReadonlySet<string>;
 }
 

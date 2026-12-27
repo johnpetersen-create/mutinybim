@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { extractModelAnalyticalBoundaries, type AnalyticalSurface, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import * as uncoveredPlan from "../../bim-kernel/src/spaces/uncovered-plan";
 import { compileModelToEpJson, evaluateAnalyticalDesignDaySpaces, extractThermalEnvelopeAndAssumptions, validateEpJsonDocument } from "../src";
 
 beforeAll(() => {
@@ -81,6 +82,24 @@ const all = (...steps: readonly ((m: Log) => void)[]) => (m: Log): void => steps
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
+type Fenestration = Readonly<Record<`vertex_${1 | 2 | 3 | 4}_${"x" | "y" | "z"}_coordinate`, number | undefined>> & { readonly surface_type: string; readonly building_surface_name: string; readonly construction_name: string };
+
+/** A written sub-surface's area from its own corners, m². */
+function writtenAreaM2(f: Fenestration): number {
+  const corners = ([1, 2, 3, 4] as const).flatMap((n) => {
+    const x = f[`vertex_${n}_x_coordinate`], y = f[`vertex_${n}_y_coordinate`], z = f[`vertex_${n}_z_coordinate`];
+    return x === undefined || y === undefined || z === undefined ? [] : [[x, y, z] as const];
+  });
+  const sum = [0, 0, 0];
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % corners.length]!;
+    sum[0]! += a[1] * b[2] - a[2] * b[1];
+    sum[1]! += a[2] * b[0] - a[0] * b[2];
+    sum[2]! += a[0] * b[1] - a[1] * b[0];
+  });
+  return Math.hypot(sum[0]!, sum[1]!, sum[2]!) / 2;
+}
+
 /** What the roof surfaces, the quick estimate, the envelope table and the export each make of it. */
 function read(model: ModelState, spaceId = "room0") {
   const boundaries = extractModelAnalyticalBoundaries(model);
@@ -91,7 +110,7 @@ function read(model: ModelState, spaceId = "room0") {
   expect([...checked.errors, ...checked.warnings].filter((i) => i.code.startsWith("polygon_"))).toEqual([]);
   const zone = compiled.spaceToZoneName.get(roofs[0]!.spaceId!)!;
   const surfaces = compiled.epJson["BuildingSurface:Detailed"] as Record<string, { surface_type: string; zone_name: string }>;
-  const written = Object.values((compiled.epJson["FenestrationSurface:Detailed"] ?? {}) as Record<string, { surface_type: string; building_surface_name: string; construction_name: string }>)
+  const written = Object.values((compiled.epJson["FenestrationSurface:Detailed"] ?? {}) as Record<string, Fenestration>)
     .filter((f) => surfaces[f.building_surface_name]!.zone_name === zone);
   const estimate = evaluateAnalyticalDesignDaySpaces({ model, boundaries: compiled.boundaries, designConditions: compiled.designConditions, spaceToZoneName: compiled.spaceToZoneName })
     .spaces.find((s) => s.spaceId === spaceId)!;
@@ -101,6 +120,7 @@ function read(model: ModelState, spaceId = "room0") {
     subs: subs.map((s) => [s.elementId, s.openingType, s.role, round2(s.grossAreaM2)]).sort(),
     roofed: roofs.flatMap((s) => s.roofedOpenings ?? []).map((o) => [o.elementId, o.reason, round2(o.areaM2)]),
     written: written.map((f) => [f.surface_type, f.construction_name]).sort(),
+    writtenGlassM2: round2(written.filter((f) => f.surface_type === "Window").reduce((sum, f) => sum + writtenAreaM2(f), 0)),
     notices: compiled.warnings.filter((w) => /counted as roof|counts as the roof/.test(w)),
     solar: estimate.components.glazingSolarW,
     glazingLoss: estimate.heatingComponents.glazingW,
@@ -209,13 +229,117 @@ describe("a roof opening in the energy model", () => {
     expect(read(model, "room1")).toMatchObject({ net: 50, subs: [], roofed: [] });
   });
 
-  it("stays roof over a ceiling, and opens where the ceiling is cut too", () => {
-    const ceiling = (holes: readonly (readonly Vec2[])[]) => (m: Log): void => { m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "act", levelId: "L1", outline: ROOM, heightMm: 2400, holes: holes.map((h) => [...h]) }] }); };
+  describe("over a ceiling", () => {
+    const ceiling = (holes: readonly (readonly Vec2[])[], outline: readonly Vec2[] = ROOM, more: Readonly<Record<string, unknown>> = {}, id = "act") => (m: Log): void => {
+      m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: id, levelId: "L1", outline: [...outline], heightMm: 2400, holes: holes.map((h) => [...h]), ...more }] });
+    };
     const skylight = part("sk", { x: 2000, y: 2000, w: 2100, values: GLASS });
-    const closed = read(building([HOLE], all(skylight, ceiling([]))));
-    expect(closed).toMatchObject({ net: 100, subs: [], roofed: [["act", "ceiling", 4]] });
-    expect(closed.notices).toEqual([expect.stringContaining("over ceiling act")]);
-    expect(read(building([HOLE], all(skylight, ceiling([HOLE]))))).toMatchObject({ net: 96, subs: [["sk", "skylight", "fill", 4]] });
+
+    /** The glass is this much everywhere: on the roof, in the export and the envelope table, and in the estimate, which has the sun and heat loss of an opening just this size with no cut under it. */
+    function expectExposed(r: ReturnType<typeof read>, areaM2: number): void {
+      const side = Math.sqrt(areaM2) * 1000;
+      const alone = read(building([rect(1000, 1000, 1000 + side, 1000 + side)], all(part("sk", { x: 1000 + side / 2, y: 1000 + side / 2, w: side, values: GLASS }), ceiling([HOLE]))));
+      expect(round2(r.subs.reduce((sum, s) => sum + (s[3] as number), 0))).toBe(areaM2);
+      expect(r.net).toBe(round2(100 - areaM2));
+      expect(r.writtenGlassM2).toBe(areaM2);
+      expect(Math.abs(r.solar - alone.solar)).toBeLessThan(1);
+      expect(Math.abs(r.glazingLoss - alone.glazingLoss)).toBeLessThan(1);
+      expect(r.table).toContainEqual(["Skylight", "Box sk", areaM2, 2.5]);
+    }
+
+    it("is roof where the ceiling is whole, and open where the ceiling is cut to match", () => {
+      const closed = read(building([HOLE], all(skylight, ceiling([]))));
+      expect(closed).toMatchObject({ net: 100, subs: [], roofed: [["act", "ceiling", 4]], solar: 0, writtenGlassM2: 0 });
+      expect(closed.notices).toEqual([expect.stringContaining("over ceiling act")]);
+      const cut = read(building([HOLE], all(skylight, ceiling([HOLE]))));
+      expect(cut).toMatchObject({ subs: [["sk", "skylight", "fill", 4]], roofed: [], notices: [] });
+      expectExposed(cut, 4);
+    });
+
+    it("counts only what a small cut under the middle of a large skylight exposes", () => {
+      const r = read(building([HOLE], all(skylight, ceiling([rect(1750, 1750, 2250, 2250)]))));
+      expect(r).toMatchObject({ subs: [["sk", "skylight", "fill", 0.25]], roofed: [["act", "ceiling", 3.75]] });
+      expect(r.notices).toEqual([expect.stringMatching(/^3\.75 m² of opening in roof is over ceiling act/)]);
+      expectExposed(r, 0.25);
+    });
+
+    it("counts a cut that misses the opening's middle, a ceiling over part of the room, and two cuts", () => {
+      const corner = read(building([HOLE], all(skylight, ceiling([rect(500, 500, 1500, 1500)]))));
+      expect(corner.roofed).toEqual([["act", "ceiling", 3.75]]);
+      expectExposed(corner, 0.25);
+      const half = read(building([HOLE], all(skylight, ceiling([], rect(1500, 0, 10_000, 10_000)))));
+      expect(half.roofed).toEqual([["act", "ceiling", 3]]);
+      expectExposed(half, 1);
+      const two = read(building([HOLE], all(skylight, ceiling([rect(1200, 1200, 1700, 1700), rect(2000, 2000, 3000, 2500)]))));
+      expectExposed(two, 0.75);
+    });
+
+    it("counts a round cut as its own area, in four corners", () => {
+      const round = Array.from({ length: 24 }, (_, i) => ({ x: 2000 + 150 * Math.cos((i * Math.PI) / 12), y: 2000 + 150 * Math.sin((i * Math.PI) / 12) }));
+      const model = building([HOLE], all(skylight, ceiling([round])));
+      expectExposed(read(model), round2(12 * Math.sin(Math.PI / 12) * 0.15 ** 2));
+      expect(roofsOf(model)[0]!.subSurfaces).toHaveLength(1);
+    });
+
+    it("counts a lower ceiling and the one above it once, and an area open to structure as open", () => {
+      const both = read(building([HOLE], all(skylight, ceiling([HOLE]), ceiling([], rect(1000, 1000, 2000, 3000), { heightMm: 2200, form: "cloud" }, "cloud"))));
+      expect(both.roofed).toEqual([["cloud", "ceiling", 2]]);
+      expectExposed(both, 2);
+      const lap = read(building([HOLE], all(skylight, ceiling([rect(1000, 1000, 2000, 3000)]), ceiling([], rect(1500, 1000, 3000, 3000), { heightMm: 2200, form: "cloud" }, "cloud"))));
+      expect(lap.roofed).toEqual([["cloud", "ceiling", 3]]);
+      expectExposed(lap, 1);
+      expectExposed(read(building([HOLE], all(skylight, ceiling([], ROOM, { form: "open_to_structure" })))), 4);
+    });
+
+    it("reads what is over the cut, not what is beside it", () => {
+      const beside = part("sk", { x: 1500, y: 2000, w: 1000, d: 2000, values: GLASS });
+      const r = read(building([HOLE], all(beside, ceiling([rect(2000, 1000, 3000, 3000)]))));
+      expect(r).toMatchObject({ net: 100, subs: [], roofed: [["act", "ceiling", 2], ["roof", "empty", 2]], solar: 0 });
+    });
+  });
+
+  describe("of another shape", () => {
+    // 2 x 2 m less its 1 x 1 m corner: 3 m². And half of a 2 x 2 m square: 2 m².
+    const L = [{ x: 1000, y: 1000 }, { x: 3000, y: 1000 }, { x: 3000, y: 2000 }, { x: 2000, y: 2000 }, { x: 2000, y: 3000 }, { x: 1000, y: 3000 }];
+    const TRIANGLE = [{ x: 1000, y: 1000 }, { x: 3000, y: 1000 }, { x: 1000, y: 3000 }];
+    const glass = (r: ReturnType<typeof read>) => round2(r.subs.reduce((sum, s) => sum + (s[3] as number), 0));
+    const skylight = part("sk", { x: 2000, y: 2000, w: 2100, values: GLASS });
+    const ceiling = (cut: readonly Vec2[]) => (m: Log): void => { m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "act", levelId: "L1", outline: ROOM, heightMm: 2400, holes: [[...cut]] }] }); };
+    /** The sun and heat loss of a square skylight this size over the same cut ceiling. */
+    const alone = (areaM2: number, cut: readonly Vec2[] | null) => {
+      const side = Math.sqrt(areaM2) * 1000;
+      const unit = part("sk", { x: 5000 + side / 2, y: 5000 + side / 2, w: side, values: GLASS });
+      const under = rect(5000, 5000, 5000 + side, 5000 + side);
+      return read(building([under], cut ? all(unit, ceiling(under)) : unit));
+    };
+    function expectGlass(r: ReturnType<typeof read>, areaM2: number, cut: readonly Vec2[] | null = null): void {
+      const same = alone(areaM2, cut);
+      expect({ glass: glass(r), written: r.writtenGlassM2, net: r.net }).toEqual({ glass: areaM2, written: areaM2, net: 100 - areaM2 });
+      expect(Math.abs(r.solar - same.solar)).toBeLessThan(1);
+      expect(Math.abs(r.glazingLoss - same.glazingLoss)).toBeLessThan(1);
+    }
+
+    it("gives each patch of an L or a triangle to one of two skylights that overlap", () => {
+      const panels = all(part("a", { x: 1375, y: 2000, w: 850, d: 2100, values: GLASS }), part("b", { x: 2275, y: 2000, w: 1550, d: 2100, values: GLASS }));
+      expectGlass(read(building([L], panels)), 3);
+      expectGlass(read(building([TRIANGLE], panels)), 2);
+    });
+
+    it("counts only what a ceiling leaves open of an L or a triangle", () => {
+      const cut = rect(1500, 1500, 2500, 2500);
+      const l = read(building([L], all(skylight, ceiling(cut))));
+      expect(l.roofed).toEqual([["act", "ceiling", 2.25]]);
+      expectGlass(l, 0.75, cut);
+      const triangle = read(building([TRIANGLE], all(skylight, ceiling(cut))));
+      expect(triangle.roofed).toEqual([["act", "ceiling", 1.5]]);
+      expectGlass(triangle, 0.5, cut);
+    });
+
+    it("counts a square skylight through an L-shaped cut as the L", () => {
+      const r = read(building([HOLE], all(skylight, ceiling(L))));
+      expect(r.roofed).toEqual([["act", "ceiling", 1]]);
+      expectGlass(r, 3, L);
+    });
   });
 
   describe("what counts as in the opening", () => {
@@ -262,6 +386,46 @@ describe("a roof opening in the energy model", () => {
       }
     });
 
+    it("never counts more glass than the opening when two skylights overlap", () => {
+      const one = read(building([rect(1000, 1000, 2000, 2000)], part("sk", { x: 1500, y: 1500, w: 1100, values: GLASS })));
+      const panels = all(part("a", { x: 1300, y: 1500, w: 600, d: 1000, values: GLASS }), part("b", { x: 1700, y: 1500, w: 600, d: 1000, values: GLASS }));
+      const r = read(building([rect(1000, 1000, 2000, 2000)], panels));
+      expect(r).toMatchObject({ net: 99, subs: [["a", "skylight", "fill", 0.6], ["b", "skylight", "fill", 0.4]], roofed: [], notices: [], writtenGlassM2: 1 });
+      expect(r.solar).toBeCloseTo(one.solar, 0);
+      expect(r.glazingLoss).toBeCloseTo(one.glazingLoss, 0);
+    });
+
+    it("never loses a panel sized in whole inches that laps another", () => {
+      // A 48 x 48 in opening. Each panel: its middle from the opening's corner, its width and its depth, in.
+      const cases = [
+        [[9, 9, 16, 41], [31, 5, 30, 26]], [[28, 42, 16, 38], [39, 37, 32, 16]],
+        [[21, 43, 36, 39], [30, 15, 25, 47]], [[29, 27, 30, 30], [32, 16, 26, 40]],
+      ] as const;
+      const mm = (inches: number) => inches * 25.4;
+      const opening = rect(mm(48), mm(48), mm(96), mm(96));
+      for (const [a, b] of cases) {
+        const box = ([x, y, w, d]: (typeof cases)[number][number]) => ({ x: mm(48 + x), y: mm(48 + y), w: mm(w), d: mm(d), values: GLASS });
+        const sides = ([x, y, w, d]: (typeof cases)[number][number]) => [Math.max(0, x - w / 2), Math.max(0, y - d / 2), Math.min(48, x + w / 2), Math.min(48, y + d / 2)] as const;
+        const [p, q] = [sides(a), sides(b)];
+        const area = (x0: number, y0: number, x1: number, y1: number) => Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+        const covered = area(...p) + area(...q) - area(Math.max(p[0], q[0]), Math.max(p[1], q[1]), Math.min(p[2], q[2]), Math.min(p[3], q[3]));
+        const r = read(building([opening], all(part("a", box(a)), part("b", box(b)))));
+        expect(Math.abs(r.writtenGlassM2 - (covered * 25.4 ** 2) / 1e6)).toBeLessThan(0.01);
+        expect(r.roofed.map(([, reason]) => reason)).toEqual(["partly"]);
+      }
+    });
+
+    it("names a panel whose share can't be worked out, and counts that share as roof", () => {
+      const subtract = jest.spyOn(uncoveredPlan, "planPiecesOutside").mockReturnValue([]);
+      try {
+        const r = read(building([HOLE], all(part("a", { x: 1900, y: 2000, w: 1800, d: 2000, values: GLASS }), part("b", { x: 2700, y: 2000, w: 600, d: 2000, values: GLASS }))));
+        expect(r).toMatchObject({ net: 96.4, subs: [["a", "skylight", "fill", 3.6]], roofed: [["b", "unresolved", 0.4]], writtenGlassM2: 3.6 });
+        expect(r.notices).toEqual([expect.stringMatching(/^B \(Box b\) overlaps another part in its opening in roof, .* so 0\.4 m² of the opening is counted as roof/)]);
+      } finally {
+        subtract.mockRestore();
+      }
+    });
+
     it("counts what a smaller skylight leaves of it as roof, and says so", () => {
       const r = read(building([HOLE], part("sk", { x: 1500, y: 2000, w: 1000, d: 2000, values: GLASS })));
       expect(r).toMatchObject({ net: 98, subs: [["sk", "skylight", "fill", 2]], roofed: [["sk", "partly", 2]] });
@@ -271,12 +435,18 @@ describe("a roof opening in the energy model", () => {
 
   const BIN = process.env.MUTINYBIM_ENERGYPLUS_BIN || "energyplus";
   const found = spawnSync(BIN, ["--version"], { encoding: "utf8" }).stdout?.includes("26.1") ?? false;
-  (found ? it : it.skip)("is a skylight and a hatch EnergyPlus runs, on a flat roof and across a ridge", () => {
+  (found ? it : it.skip)("is a skylight and a hatch EnergyPlus runs, on a flat roof, across a ridge and through a cut ceiling", () => {
     const gable = { "architecture.roof_form": "gable", "architecture.slope_rise": 0.5, "architecture.slope_direction_deg": 90 };
     const pentagon = [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 5000 }, { x: 10_000, y: 10_000 }, { x: 0, y: 10_000 }, { x: 0, y: 5000 }];
     const holes = [rect(4000, 4000, 6000, 6000), rect(1000, 1000, 2000, 2000), rect(7000, 1000, 8000, 2000)];
     const fill = all(part("sk", { x: 5000, y: 5000, w: 2100, from: UNDER, to: UNDER + 4000, values: GLASS }), part("rh", { x: 1500, y: 1500, w: 1100, from: UNDER, to: UNDER + 2000, values: INSULATED }));
-    for (const model of [building(holes, fill), building(holes, fill, { rooms: [pentagon], values: gable })]) {
+    // Two skylights that overlap, over a ceiling with a round cut and a square one.
+    const round = Array.from({ length: 24 }, (_, i) => ({ x: 4600 + 400 * Math.cos((i * Math.PI) / 12), y: 4600 + 400 * Math.sin((i * Math.PI) / 12) }));
+    const lapped = all(
+      part("a", { x: 4600, y: 5000, w: 1200, d: 2000, values: GLASS }), part("b", { x: 5200, y: 5000, w: 1600, d: 2000, values: GLASS, rotationDeg: 10 }),
+      (m) => m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "act", levelId: "L1", outline: ROOM, heightMm: 2400, holes: [round, rect(5200, 5200, 5800, 5800)] }] }),
+    );
+    for (const model of [building(holes, fill), building(holes, fill, { rooms: [pentagon], values: gable }), building(holes, lapped)]) {
       const dir = mkdtempSync(join(tmpdir(), "roof-opening-"));
       try {
         const input = join(dir, "in.epJSON");

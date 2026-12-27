@@ -545,6 +545,34 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
     ).rejects.toThrow(ScriptRunError);
   });
 
+  it("carries the room heat and moisture capacity from the script to the document and the run, and refuses a bad one in words", async () => {
+    const model = buildSampleOfficeModel(0);
+    const compiled: CompileEpJsonResult[] = [];
+    const run = (roomCapacitance: { heat?: number; moisture?: number; source?: string } | undefined) => {
+      const script = defineScript({
+        kind: "layout", reads: { all: true }, parameters: {},
+        run(ctx) {
+          const given = roomCapacitance === undefined ? {} : { roomCapacitance };
+          compiled.push(thermal.compileEpJson(ctx, given));
+          thermal.runEnergyPlus(ctx, given);
+        },
+      });
+      return runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "test-room-capacitance" });
+    };
+    const asked = { heat: 6, moisture: 12, source: "furniture schedule" };
+    const out = await run(asked);
+    if (out.kind !== "edits") throw new Error("expected edits");
+    expect(out.analyses?.[0]?.options).toMatchObject({ roomCapacitance: asked });
+    expect(compiled[0]?.summary.roomCapacitance).toEqual({ heat: { multiple: 6, source: "stated", from: "furniture schedule" }, moisture: { multiple: 12, source: "stated", from: "furniture schedule" }, rooms: [] });
+    const plain = await run(undefined);
+    if (plain.kind !== "edits") throw new Error("expected edits");
+    expect(plain.analyses?.[0]?.options).not.toHaveProperty("roomCapacitance");
+    expect(compiled[1]?.summary).not.toHaveProperty("roomCapacitance");
+    await expect(run({ heat: 0 })).rejects.toThrow(/roomCapacitance\.heat is a number from 1/);
+    // Found from a plain question.
+    for (const query of ["zone capacitance multiplier", "furniture thermal mass"]) expect(searchReference(query).map((r) => r.name).slice(0, 5)).toContain("thermal.runEnergyPlus");
+  });
+
   it("does not report or save a design-day response as a weather-file simulation", async () => {
     const model = buildSampleOfficeModel();
     const modes: unknown[] = [];

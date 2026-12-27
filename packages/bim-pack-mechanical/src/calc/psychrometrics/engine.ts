@@ -371,6 +371,20 @@ function buildState(
  * temperature, humidity ratio, or specific enthalpy).
  */
 export function psychrometricState(input: PsychrometricStateInput): PsychrometricState {
+  const { w, ...known } = moistureOf(input);
+  return buildState(input.dryBulbC, w, resolveBarometricPressurePa(input), known);
+}
+
+/**
+ * Humidity ratio alone, for drawing many points: the same equations and refusals
+ * as `psychrometricState` without solving the rest of the state. It isn't held
+ * to saturation, so a caller can tell an impossible pair.
+ */
+export function humidityRatioKgPerKg(input: PsychrometricStateInput): number {
+  return moistureOf(input).w;
+}
+
+function moistureOf(input: PsychrometricStateInput): { readonly w: number; readonly wetBulbC?: number; readonly dewPointC?: number } {
   assertTempInRange(input.dryBulbC, "Dry-bulb temperature");
   const barometricPressurePa = resolveBarometricPressurePa(input);
   const pWs = saturationVaporPressurePa(input.dryBulbC);
@@ -382,7 +396,7 @@ export function psychrometricState(input: PsychrometricStateInput): Psychrometri
     }
     const pW = input.relativeHumidity * pWs;
     const w = humidityRatioFromVaporPressure(pW, barometricPressurePa);
-    return buildState(input.dryBulbC, w, barometricPressurePa);
+    return { w };
   }
 
   if ("wetBulbC" in input) {
@@ -399,7 +413,7 @@ export function psychrometricState(input: PsychrometricStateInput): Psychrometri
         `Wet-bulb temperature (${twb} °C) is below the minimum physically possible wet-bulb for dry air at ${input.dryBulbC} °C.`,
       );
     }
-    return buildState(input.dryBulbC, Math.max(0, wRaw), barometricPressurePa, { wetBulbC: twb });
+    return { w: Math.max(0, wRaw), wetBulbC: twb };
   }
 
   if ("dewPointC" in input) {
@@ -412,7 +426,7 @@ export function psychrometricState(input: PsychrometricStateInput): Psychrometri
     const tdp = Math.min(input.dewPointC, input.dryBulbC);
     const pW = saturationVaporPressurePa(tdp);
     const w = humidityRatioFromVaporPressure(pW, barometricPressurePa);
-    return buildState(input.dryBulbC, w, barometricPressurePa, { dewPointC: tdp });
+    return { w, dewPointC: tdp };
   }
 
   if ("humidityRatioKgPerKg" in input) {
@@ -420,7 +434,7 @@ export function psychrometricState(input: PsychrometricStateInput): Psychrometri
     if (input.humidityRatioKgPerKg < 0) {
       throw new RangeError(`Humidity ratio cannot be negative, got ${input.humidityRatioKgPerKg} kg/kg.`);
     }
-    return buildState(input.dryBulbC, input.humidityRatioKgPerKg, barometricPressurePa);
+    return { w: input.humidityRatioKgPerKg };
   }
 
   // Enthalpy pair
@@ -432,7 +446,7 @@ export function psychrometricState(input: PsychrometricStateInput): Psychrometri
       `Enthalpy (${input.enthalpyKJPerKg} kJ/kg) is below dry-air enthalpy (${dryAirEnthalpy.toFixed(2)} kJ/kg) at ${input.dryBulbC} °C.`,
     );
   }
-  return buildState(input.dryBulbC, Math.max(0, wRaw), barometricPressurePa);
+  return { w: Math.max(0, wRaw) };
 }
 
 /**

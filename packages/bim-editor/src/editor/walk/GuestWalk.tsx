@@ -40,10 +40,10 @@ export default function GuestWalk({ line, relay, voiceWorker, onOut }: Props) {
 
 function Inside({ session, relay, voiceWorker }: Pick<Props, 'relay' | 'voiceWorker'> & { readonly session: GuestSession }) {
   const state = useSyncExternalStore(session.subscribe, session.snapshot)
-  const { viewer, model, view, ready, me, online } = state
+  const { viewer, model, view, views, ready, me, online } = state
   const nothing = useCallback(() => undefined, [])
   const walk = useWalk({
-    viewer, me, view, ready, showModel: nothing,
+    viewer, me, view, views, ready, showModel: nothing,
     session: session.walks, branch: null, online, denied: false,
     ...(relay ? { relay, relayInside: true } : {}),
     ...(voiceWorker ? { voiceWorker } : {}),

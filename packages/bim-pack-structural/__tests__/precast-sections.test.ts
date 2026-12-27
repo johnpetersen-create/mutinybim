@@ -23,7 +23,7 @@ const FT = 304.8;
 const IN2_PER_M2 = 1 / (IN * IN * 1e-6);
 
 /** Enclosed volume of a closed triangle mesh (divergence theorem), mm³; positive when its faces point out. */
-function meshVolume(positions: readonly number[], indices: readonly number[]): number {
+function meshVolume(positions: ArrayLike<number>, indices: ArrayLike<number>): number {
   let v = 0;
   for (let t = 0; t < indices.length; t += 3) {
     const p = (i: number) => [positions[3 * indices[t + i]!]!, positions[3 * indices[t + i]! + 1]!, positions[3 * indices[t + i]! + 2]!] as const;
@@ -209,7 +209,7 @@ describe("the body is what 3D and sections read", () => {
     const parts = PRECAST_BEAM_BODY.solids(el, { elements: model.elements, floorMm: 4000 } as Parameters<typeof PRECAST_BEAM_BODY.solids>[1]);
     const shape = parts?.[0]?.shape;
     if (shape?.form !== "mesh") throw new Error("not a mesh");
-    const zs = shape.positionsMm.filter((_, i) => i % 3 === 2);
+    const zs = Array.from(shape.positionsMm).filter((_, i) => i % 3 === 2);
     expect(Math.max(...zs)).toBeCloseTo(4000, 6);
     expect(Math.min(...zs)).toBeCloseTo(4000 - 30 * IN, 6);
     expect(shape.materialId).toBe("struct.precast_concrete");

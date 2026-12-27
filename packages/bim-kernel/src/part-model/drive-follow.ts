@@ -93,7 +93,7 @@ export function rolledMm(from: DrivePose, to: DrivePose): number {
  * time between them, which the part may not have moved for all of.
  */
 export function steeredBy(drive: PartDrive, from: DrivePose, to: DrivePose, seconds: number): number {
-  if (!(seconds > 0)) return 0;
+  if (drive.topSpeedMmPerSec === 0 || !(seconds > 0)) return 0;
   const rolled = rolledMm(from, to);
   const rolling = Math.abs(rolled) >= STILL_MM;
   if (!rolling && !drive.turnsInPlace) return 0;

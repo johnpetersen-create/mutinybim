@@ -188,18 +188,20 @@ function footprint(item: LayoutItem): Vec2 {
   return { x: reach.left + item.size.x + reach.right, y: reach.top + item.size.y + reach.bottom };
 }
 
-/** Measures a title that can take more room than the standard one. Others keep the standard band, so their sheets arrange as before. */
+/** Use the same ink as the printed sheet. Even a standard title can push its arrow past the frame. */
 function titleReach(model: ModelState, sheet: Sheet, viewportId: string, scale: number, size: Vec2): Pick<LayoutItem, "reach"> {
   const viewport = model.elements[viewportId];
   const view = viewport?.kind === "viewport" ? model.elements[viewport.viewId] : undefined;
-  if (viewport?.kind !== "viewport" || view?.kind !== "view" || view.viewType === "schedule" || !viewportHasTitle(viewport.title) || !viewTitleNeedsRoom(viewTitleLook(model))) return {};
+  if (viewport?.kind !== "viewport" || view?.kind !== "view" || view.viewType === "schedule" || !viewportHasTitle(viewport.title)) return {};
+  // Keep the standard row spacing unless the style or a vertical offset changes it.
+  const standardBand = !viewTitleNeedsRoom(viewTitleLook(model)) && !viewport.titleOffsetMm?.y && !viewport.northArrowOffsetMm?.y;
   const ink = viewTitleInk(model, { ...viewport, scale }, view, sheet.viewIds.indexOf(view.id) + 1, { center: { x: size.x / 2, y: size.y / 2 }, size });
   return {
     reach: {
       left: Math.max(0, ...ink.map((box) => -box.min.x)),
       right: Math.max(0, ...ink.map((box) => box.max.x - size.x)),
       top: Math.max(0, ...ink.map((box) => -box.min.y)),
-      bottom: Math.max(0, ...ink.map((box) => box.max.y - size.y)),
+      bottom: standardBand ? VIEW_TITLE_BAND_MM : Math.max(0, ...ink.map((box) => box.max.y - size.y)),
     },
   };
 }

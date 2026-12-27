@@ -1,7 +1,9 @@
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
 import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchorInView, spaceLabelLines, view3dShownElements, viewCropAndWindow, visibleViewLevelElements } from "../drawing/views";
+import { viewRotationDeg } from "../drawing/north";
 import { viewModelLevel } from "../levels";
+import { siteOf } from "../site";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
 import { elementSolid, meshAabbCorners, type ElementSolid } from "../drawing/solids";
@@ -565,7 +567,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     for (const space of labelLevel ? spacesOnLevel(model.elements, labelLevel.id) : []) {
       if (tagged.has(space.id) || taggedNow.has(space.id)) continue;
       const anchor = spaceLabelAnchorInView(model, view, space);
-      if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale) });
+      if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale, viewRotationDeg(siteOf(model), view)) });
     }
     for (const el of levelEls) {
       if (el.kind !== "room" || tagged.has(el.id) || taggedNow.has(el.id) || el.outline.length < 3) continue;

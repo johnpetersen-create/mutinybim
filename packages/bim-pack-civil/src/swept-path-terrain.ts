@@ -1,4 +1,4 @@
-import { gradingSurfaceQuery, GRADING_SURFACE_KIND } from "./surfaces";
+import { decodeGradingRecord, gradingSurfaceQuery, GRADING_SURFACE_KIND } from "./surfaces";
 import { footprintRise } from "./swept-footprint";
 import { z } from "zod";
 import { asElementId, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
@@ -57,6 +57,10 @@ export interface SweptPathTerrainResult {
   readonly limits: SweptPathLimits;
   /** Absolute peak over covered stations and both spans, null without measurements. */
   readonly peakGradePct: number | null;
+  /** Largest absolute fourth-corner offset from the plane through the other
+   * three tractor wheel heights. Null without a measurable discrepancy.
+   * A geometry diagnostic only. No suspension or tyre response is assumed. */
+  readonly peakWheelMismatch: { readonly gapMm: number; readonly stationMm: number } | null;
   readonly stations: readonly Station[];
   readonly conflicts: readonly SweptPathTerrainConflict[];
   readonly status: "PASS" | "CONFLICT" | "NOT_EVALUATED";
@@ -85,7 +89,7 @@ function checkBody(
   limits: SweptPathLimits, sample: (path: Vec2[]) => (number | null)[],
   terrain: ReturnType<typeof gradingSurfaceQuery>,
   flag: (kind: ConflictKind, marginMm: number) => void,
-): { report: BodyReport; support: Support } | "off_surface" | "ambiguous_surface" {
+): { report: BodyReport; support: Support; wheelGapMm: number } | "off_surface" | "ambiguous_surface" {
   const length = dims.wheelbaseFt * FT;
   const track = dims.widthFt * FT * SWEPT_PATH_TRACK_RATIO;
   const frontEnd = dims.frontOverhangFt * FT;
@@ -160,6 +164,9 @@ function checkBody(
   flag("rear_overhang_strike", departure);
   return {
     support,
+    // Coplanar corners have equal left-right rises at both axles. The
+    // trailer front is a hitch interpolation, not a pair of wheel contacts.
+    wheelGapMm: hitch ? 0 : Math.abs((f.slope - r.slope) * track),
     report: {
       gradePct: grade * 100, crossSlopePct: cross * 100, breakOverMarginMm: clearance,
       approachMarginMm: Number.isFinite(approach) ? approach : null,
@@ -186,18 +193,27 @@ export function evaluateSweptPathTerrain(
   const elementId = asElementId(surfaceId);
   const selected = elements[elementId];
   const terrain = selected && String(selected.kind) === GRADING_SURFACE_KIND ? gradingSurfaceQuery(selected) : null;
+  // Distinguish a rejected double-covered surface from an absent one once,
+  // before walking the stations. Neither can provide a usable wheel height.
+  const rejected = !terrain && selected && String(selected.kind) === GRADING_SURFACE_KIND ? decodeGradingRecord(selected) : null;
+  const ambiguous = rejected && !rejected.ok && rejected.overlappingFaces;
   // The kernel batch preserves uncovered slots and visits only the selected surface.
   const sample = (path: Vec2[]) => querySurfaceElevations(elements, path, {
     elementId, includeSlope: false,
   }).map(p => p?.elevationMm ?? null);
 
+  let peakWheelMismatch: SweptPathTerrainResult["peakWheelMismatch"] = null;
   const stations = result.poses.map((pose): Station => {
     const { stationMm, trailerCorners } = pose;
     const flag = (body: SweptPathTerrainConflict["body"]) => (kind: ConflictKind, marginMm: number) => {
       if (marginMm < -1e-6) conflicts.push({ stationMm, body, surfaceId, kind, marginMm });
     };
-    const tractorCheck = checkBody(vehicle, pose.rearAxle, pose.headingRad, undefined, !vehicle.trailer, limits, sample, terrain, flag("tractor"));
+    const tractorCheck = ambiguous ? "ambiguous_surface" : checkBody(vehicle, pose.rearAxle, pose.headingRad, undefined, !vehicle.trailer, limits, sample, terrain, flag("tractor"));
     const tractor = typeof tractorCheck === "string" ? null : tractorCheck;
+    // Keep the first witness on ties within the terrain margin tolerance.
+    if (tractor && tractor.wheelGapMm > (peakWheelMismatch?.gapMm ?? 0) + 1e-6) {
+      peakWheelMismatch = { gapMm: tractor.wheelGapMm, stationMm };
+    }
     let unavailable: ConflictKind = typeof tractorCheck === "string" ? tractorCheck : "off_surface";
     let trailer: BodyReport | null = null;
     if (vehicle.trailer && tractor && trailerCorners) {
@@ -226,5 +242,5 @@ export function evaluateSweptPathTerrain(
       peakGradePct = Math.max(peakGradePct ?? 0, Math.abs(station.tractor.gradePct), Math.abs(station.trailer?.gradePct ?? 0));
     }
   }
-  return { surfaceId, limits, stations, conflicts, status, peakGradePct, pass: status === "PASS" };
+  return { surfaceId, limits, stations, conflicts, status, peakGradePct, peakWheelMismatch, pass: status === "PASS" };
 }

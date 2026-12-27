@@ -877,12 +877,12 @@
   },
   "packages/bim-ifc/src/import/geometry.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
+      "count": 6
     }
   },
   "packages/bim-ifc/src/import/read-products.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 6
+      "count": 5
     },
     "no-restricted-syntax": {
       "count": 1
@@ -1193,11 +1193,6 @@
       "count": 8
     }
   },
-  "packages/bim-kernel/src/drawing/svg.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "packages/bim-kernel/src/drawing/table-blocks.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 32
@@ -1265,7 +1260,7 @@
   },
   "packages/bim-kernel/src/export/mesh-scene.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 29
+      "count": 27
     }
   },
   "packages/bim-kernel/src/export/mesh-writers.ts": {
@@ -2042,7 +2037,7 @@
   },
   "packages/bim-pack-civil/src/swept-path.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 35
+      "count": 31
     },
     "no-restricted-syntax": {
       "count": 1
@@ -2779,7 +2774,7 @@
   },
   "packages/bim-sheets/src/pdf-core.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 9
+      "count": 8
     }
   },
   "packages/bim-sheets/src/pdf-primitives.ts": {

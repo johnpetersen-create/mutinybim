@@ -6,7 +6,7 @@ const ATMOSPHERE: Decided<ViewAtmosphere> = {
   hdriAsBackground: true, exposureOffset: true, emitterDimmer: true, emitterColorTempK: true, interiorSpotShadows: true, siteContext: false,
   darkness: true, fog: false, flicker: true, flashlight: false,
 };
-const FOG: Decided<ViewFog> = { visibilityMm: true, color: true };
+const FOG: Decided<ViewFog> = { visibilityMm: true, color: true, sky: true };
 const FLASHLIGHT: Decided<ViewFlashlight> = { on: true, beamDeg: true, reachMm: true, brightness: true, color: true };
 const SITE_CONTEXT: Decided<ViewSiteContextVisibility> = { terrain: true, imagery: true, massing: true, scatter: true };
 

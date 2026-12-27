@@ -572,6 +572,15 @@ export class GameWalkController {
     return { x, y: this.footY, z, yaw: Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)), pitch: this.pitch, eyeHeight: this.currentEyeHeight, ...(stance ? { stance } : {}) };
   }
 
+  /** Walk in another body from here on, without ending the walk. Whoever was flying and no longer may falls to the floor. */
+  setBody(config?: Partial<GameWalkConfig>): void {
+    this.config = { ...DEFAULT_GAME_WALK_CONFIG, ...config };
+    if (!this.flying || this.config.abilities.fly) return;
+    this.flying = false;
+    this.verticalSpeed = 0;
+    this.onFlight?.(false);
+  }
+
   /** See from another height, as someone wearing an avatar does. The eyes ease there; clearances and steps stay the walk's own. */
   setEyeHeight(eyeHeightM: number, crouchEyeHeightM: number): void {
     this.config = { ...this.config, eyeHeightM, crouchEyeHeightM };
@@ -1221,6 +1230,11 @@ export class GameWalkController {
     }
     if (this.carried) {
       this.carried = false;
+      // No slice looks at the floor this time, and whoever asks what is near next must not get what was drawn before.
+      if (this.collidersDirty && this.getColliders) {
+        this.spatialIndex.rebuild(this.getColliders());
+        this.collidersDirty = false;
+      }
       camera.updateMatrixWorld();
       return true;
     }

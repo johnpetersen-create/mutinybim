@@ -6,6 +6,8 @@ import { readUnitOperation, unitControl, unitControlNumber, type UnitOperatingMo
 import { coolingModeTables, coolingTableEstimates, stageCapacityGrid, type CoolingMode, type StageCapacityGrid } from "./cooling-capacity-table";
 import { BTUH_TO_W } from "./hvac-product-data";
 import type { HvacTopologyAirLoopSummary, HvacTopologyEquipmentSummary, HvacTopologySummary } from "./hvac-topology";
+import { roomCapacitanceOf, type CompiledRoomCapacitance } from "./room-capacitance";
+import { RunInputRefusal } from "./run-input-refusal";
 import { conflictWarnings, planRecordIds } from "./unit-operation-plan";
 
 /**
@@ -36,9 +38,9 @@ import { conflictWarnings, planRecordIds } from "./unit-operation-plan";
 export type StagedUnitRunOptions = readonly string[];
 
 /** The staged run can't be made as asked. Each problem says what to add. */
-export class StagedUnitRefusal extends Error {
-  constructor(readonly problems: readonly string[]) {
-    super(`The staged run needs more: ${problems.join(" ")}`);
+export class StagedUnitRefusal extends RunInputRefusal {
+  constructor(problems: readonly string[]) {
+    super("The staged run needs more", "staged_unit_input", problems);
     this.name = "StagedUnitRefusal";
   }
 }
@@ -110,6 +112,8 @@ export interface CompiledStagedUnit {
   readonly stages: number;
   readonly rooms: readonly CompiledStagedRoom[];
   readonly controls: readonly StagedControlUsed[];
+  /** What its rooms hold against bare air, and where each number is from. `rooms` lists its rooms that state their own. */
+  readonly roomCapacitance: CompiledRoomCapacitance;
   /** The least time a compressor runs and stays off, in the run's minutes. */
   readonly minimumOnMinutes: number;
   readonly minimumOffMinutes: number;
@@ -145,6 +149,7 @@ export interface StagedUnitExportInput {
   readonly topology?: HvacTopologySummary;
   readonly rooms: ReadonlyMap<string, { readonly spaceId: ElementId; readonly label: string; readonly outdoorAirM3PerS: number | null }>;
   readonly indoorRelativeHumidity?: number;
+  readonly roomCapacitance: CompiledRoomCapacitance;
   readonly elevationM: number;
   /** Set by the caller. A staged run has its own step. */
   readonly timestepsPerHour?: number;
@@ -159,6 +164,13 @@ export interface StagedUnitExport {
   /** The topology as this run simulates it. */
   readonly topology: HvacTopologySummary;
   readonly watchedElementIds: readonly ElementId[];
+}
+
+/** What the room capacity does to the result, in the words a reader of the control room needs. */
+function capacitanceLimit(controlRoom: string, heat: number): string {
+  return heat === 1
+    ? `${controlRoom} holds the heat of its air alone, so its temperature moves degrees in minutes. Its swings, compressor starts and unmet hours are overstated. Give roomCapacitance.`
+    : "What a room holds takes up heat and moisture at once. Real furniture lags the air by minutes, so a room can swing further than this and its compressors start more often. Starts depend on this value most: compare a run with another roomCapacitance.";
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -271,7 +283,7 @@ function planUnit(doc: Doc, input: StagedUnitExportInput, equipment: HvacTopolog
     if (heatMode && loop.heatingCoilType) atMost(heatMode.label, heatFlow, outdoor.heat);
   }
   for (const t of equipment.terminals ?? []) {
-    if (number(doc[t.object]?.[t.name]?.maximum_air_flow_rate) === null) say(`the airflow to ${input.rooms.get(t.zoneName)?.label ?? t.zoneName} isn't stated, so a stage's airflow can't be shared between its rooms. Give its supply diffusers their airflow.`);
+    if (number(doc[t.object]?.[t.name]?.maximum_air_flow_rate) === null) say(`the airflow to ${input.rooms.get(t.zoneName)?.label ?? t.zoneName} isn't stated, so a stage's airflow can't be shared between its rooms. ${t.withoutDiffuser ? "The unit reaches no supply diffuser there. Connect one and give it its airflow. If the room is only exhausted, place its exhaust grille. If the unit doesn't serve the room, take it out of the unit's zone." : "Give its supply diffusers their airflow."}`);
     else if (t.airflow.source === "assumed") limits.push(`${input.rooms.get(t.zoneName)?.label ?? t.zoneName} gets ${t.airflow.detail}.`);
   }
   const unitary = doc["AirLoopHVAC:UnitarySystem"]?.[loop.unitarySystemName];
@@ -691,15 +703,19 @@ function writeUnit(doc: Doc, input: StagedUnitExportInput, plan: Plan, index: nu
     for (const v of Object.values(STAGED_ROOM_VARIABLES)) report(zoneName, v);
     return found ? [{ spaceId: found.spaceId, zoneName, label: found.label }] : [];
   });
+  const control = input.rooms.get(zone);
+  const controlRoom = control?.label ?? zone;
+  const controlHeat = (control ? roomCapacitanceOf(input.roomCapacitance, control.spaceId) : input.roomCapacitance).heat.multiple;
   const needs = loop.servedZoneNames.map((z) => input.rooms.get(z)?.outdoorAirM3PerS ?? null);
   return {
-    equipmentId: equipment.equipmentId, equipmentMark: equipment.equipmentMark, airLoopName: loop.name, controlRoom: input.rooms.get(zone)?.label ?? zone, controlZoneName: zone, stages: stageCount, rooms,
+    equipmentId: equipment.equipmentId, equipmentMark: equipment.equipmentMark, airLoopName: loop.name, controlRoom, controlZoneName: zone, stages: stageCount, rooms,
+    roomCapacitance: { ...input.roomCapacitance, rooms: input.roomCapacitance.rooms.filter((r) => rooms.some((x) => x.spaceId === r.spaceId)) },
     controls: [...new Set(plan.used)].flatMap((id) => {
       const c = unitControl(operation.model, id);
       return c?.text ? [{ id, label: c.label, text: c.text, from: c.from }] : [];
     }),
     minimumOnMinutes: plan.minutesOn, minimumOffMinutes: plan.minutesOff, humiditySetpointPct: plan.humidity?.on ?? null,
     outdoorAirNeedM3PerS: controller && needs.every((v) => v !== null) ? round(needs.reduce((a, v) => a + (v ?? 0), 0), 6) : null,
-    series: names, gaps: plan.gaps, limits: [...plan.limits, ...conflictWarnings(operation.model, plan.used, true)],
+    series: names, gaps: plan.gaps, limits: [capacitanceLimit(controlRoom, controlHeat), ...plan.limits, ...conflictWarnings(operation.model, plan.used, true)],
   };
 }

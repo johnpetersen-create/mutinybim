@@ -110,6 +110,7 @@ class PieceBatch extends THREE.BatchedMesh {
   private runs: number[] | null = null;
   /** This batch, as three sees it. */
   private readonly next: NextDraw = nextDrawOf(this);
+  /** What it was made from, by three's number. Copying a shape back out would cost a walk one copy for each square it stands in. */
   private readonly shapes = new Map<number, THREE.BufferGeometry>();
 
   protected constructor(pieces: readonly Piece[], shapeOf: (piece: Piece) => THREE.BufferGeometry, material: THREE.Material, origin: THREE.Vector3) {
@@ -121,6 +122,7 @@ class PieceBatch extends THREE.BatchedMesh {
     }
     super(pieces.length, vertices, indices, material);
     const ids = new Map([...shapes].map((shape) => [shape, this.addGeometry(shape)]));
+    for (const [shape, id] of ids) this.shapes.set(id, shape);
     const back = new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z);
     for (const piece of pieces) this.setMatrixAt(this.addInstance(ids.get(shapeOf(piece)) ?? 0), matrix.multiplyMatrices(back, piece.matrix));
     this.sortObjects = false;
@@ -128,22 +130,12 @@ class PieceBatch extends THREE.BatchedMesh {
     this.computeBoundingSphere();
   }
 
-  /** A piece's shape on its own, copied out once however many pieces have it. */
+  /** A piece's shape on its own. Groups made in one draw share it, so leave it as it is. */
   shapeOf(piece: number): THREE.BufferGeometry {
-    const id = this.getGeometryIdAt(piece);
-    let shape = this.shapes.get(id);
-    if (!shape) {
-      const { vertexStart, vertexCount, indexStart, indexCount } = this.getGeometryRangeAt(id);
-      shape = new THREE.BufferGeometry();
-      for (const [name, { array, itemSize, normalized }] of Object.entries(this.geometry.attributes)) {
-        shape.setAttribute(name, new THREE.BufferAttribute(array.slice(vertexStart * itemSize, (vertexStart + vertexCount) * itemSize), itemSize, normalized));
-      }
-      const index = this.geometry.index?.array;
-      if (index) shape.setIndex(new THREE.BufferAttribute(Uint32Array.from(index.slice(indexStart, indexStart + indexCount), (at) => at - vertexStart), 1));
-      shape.computeBoundingBox();
-      shape.computeBoundingSphere();
-      this.shapes.set(id, shape);
-    }
+    const shape = this.shapes.get(this.getGeometryIdAt(piece));
+    if (!shape) throw new Error(`no piece ${piece} in this group`);
+    if (!shape.boundingBox) shape.computeBoundingBox();
+    if (!shape.boundingSphere) shape.computeBoundingSphere();
     return shape;
   }
 

@@ -1,18 +1,19 @@
 /**
  * @jest-environment node
  *
- * Showcase A-1109: a gable roof hosts openings for two ducts, a hatch and a
- * skylight across its ridge. Each duct and curb comes up through its opening,
- * so the clash check is quiet; close the openings and it names all four.
+ * Showcase A-1109: a gable roof hosts openings for two ducts, an L-shaped chase
+ * for two more, a hatch and a skylight across its ridge. Each duct and curb comes up through its opening,
+ * so the clash check is quiet; close the openings and it names all six.
  */
 import { asElementId, buildViewScene, executeCommand, measureElement, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, elementShape, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
 import { installFirstPartyAddOns } from "../src";
-import { ROOF_OPENINGS, roofOpeningsEnergy, roofOpeningsRoom, ROOF_OPENINGS_DUCTS, ROOF_OPENINGS_IDS, ROOF_OPENINGS_SHEET, ROOF_OPENINGS_VIEWS } from "../src/seed/showcase-roof-openings";
+import { ROOF_OPENINGS, ROOF_OPENINGS_CHASE, roofOpeningsEnergy, roofOpeningsRoom, ROOF_OPENINGS_DUCTS, ROOF_OPENINGS_IDS, ROOF_OPENINGS_SHEET, ROOF_OPENINGS_VIEWS } from "../src/seed/showcase-roof-openings";
 
 const { roof, hatch, skylight } = ROOF_OPENINGS_IDS;
-const THROUGH = [`${ROOF_OPENINGS_DUCTS.rect}-s1`, `${ROOF_OPENINGS_DUCTS.round}-s1`, hatch, skylight];
+const DUCTS = Object.values(ROOF_OPENINGS_DUCTS).map((id) => `${id}-s1`);
+const THROUGH = [...DUCTS, hatch, skylight];
 
 function clashes(m: ModelState, host: string = roof, ids: readonly string[] = [roof, ...THROUGH]): string[] {
   const engine = new LintEngine();
@@ -39,21 +40,21 @@ describe("Showcase A-1109: openings through a pitched roof", () => {
     m = createShowcaseDemoModel();
   });
 
-  it("passes everything through its opening, and reports all four with the openings closed", () => {
+  it("passes everything through its opening, and reports each one with the openings closed", () => {
     expect(THROUGH.filter((id) => !m.elements[id])).toEqual([]);
     expect(clashes(m)).toEqual([]);
     expect(clashes(closeOpenings(m, roof))).toEqual([...THROUGH].sort());
   });
 
-  it("clears the ducts of Building B's rooftop unit and fan through the flat roofing, and reports them with it closed", () => {
+  it("clears the ducts of Building B's rooftop unit and fans through the flat roofing, and reports them with it closed", () => {
     const ids = ["roof-dh-flat"];
     expect(clashes(m, "roof-dh-flat", ids)).toEqual([]);
-    expect(clashes(closeOpenings(m, "roof-dh-flat"), "roof-dh-flat", ids)).toEqual(["ba201-exhaust-s1", "ba201-main-s1"]);
+    expect(clashes(closeOpenings(m, "roof-dh-flat"), "roof-dh-flat", ids)).toEqual(["ba201-break-s1", "ba201-exhaust-s1", "ba201-main-s1"]);
   });
 
   it("takes its thickness from its type, and keeps its openings when the type changes", () => {
     const before = m.elements[roof];
-    expect(before).toMatchObject({ typeId: ROOF_OPENINGS_IDS.type, thicknessMm: 254, holes: { length: 4 } });
+    expect(before).toMatchObject({ typeId: ROOF_OPENINGS_IDS.type, thicknessMm: 254, holes: { length: 5 } });
     expect(before).not.toHaveProperty("size");
     const changed = withUpgradePolicy(() => true, () => [
       { type: "create_element_type", typeId: "R-2", name: "R-2", forKinds: ["architecture.roof"], size: { thicknessMm: 300 } },
@@ -69,7 +70,8 @@ describe("Showcase A-1109: openings through a pitched roof", () => {
 
   it("measures the roof less its openings, on its slopes too", () => {
     const FT2 = 0.3048 ** 2;
-    const openings = Object.values(ROOF_OPENINGS).reduce((sum, o) => sum + (o.widthIn * o.depthIn) / 144, 0);
+    const openings = Object.values(ROOF_OPENINGS).reduce((sum, o) => sum + (o.widthIn * o.depthIn) / 144, 0)
+      + ROOF_OPENINGS_CHASE.corners.reduce((sum, [x, y], i, all) => { const [nx, ny] = all[(i + 1) % all.length]!; return sum + (x * ny - nx * y) / 2; }, 0);
     const values = measureElement(m.elements, m.elements[asElementId(roof)]!)?.values;
     // The kernel's plan unit is a whole millimetre, so the openings' edges round.
     expect((values?.["qto.area"] ?? 0) / FT2).toBeCloseTo(960 - openings, 0);
@@ -88,7 +90,9 @@ describe("Showcase A-1109: openings through a pitched roof", () => {
     const closed = roofOpeningsEnergy(roofOpeningsRoom(m, run, true));
     expect(drawn.skylightM2).toBeCloseTo(along(ROOF_OPENINGS.skylight), 2);
     expect(drawn.hatchM2).toBeCloseTo(along(ROOF_OPENINGS.hatch), 2);
-    expect(drawn.countedAsRoof).toEqual([`${ROOF_OPENINGS_DUCTS.round}-s1`, `${ROOF_OPENINGS_DUCTS.rect}-s1`]);
+    // The chase is one opening, so one of its two ducts stands for it.
+    expect(drawn.countedAsRoof).toHaveLength(3);
+    expect(DUCTS).toEqual(expect.arrayContaining(drawn.countedAsRoof));
     expect(closed).toMatchObject({ skylightM2: 0, hatchM2: 0, countedAsRoof: [] });
     expect(drawn.coolingW).toBeGreaterThan(closed.coolingW + 300);
     const note = m.elements["note-a1109-roof-openings"];
@@ -111,7 +115,7 @@ describe("Showcase A-1109: openings through a pitched roof", () => {
     for (const l of lines) at.set(l.a.y.toFixed(2), (at.get(l.a.y.toFixed(2)) ?? 0) + 1);
     expect([...at.values()].sort()).toEqual([1, 1, 2]);
     const schedule = JSON.stringify(buildViewScene(m, ROOF_OPENINGS_VIEWS.area).scene);
-    expect(schedule).toContain("930 ft²");
+    expect(schedule).toContain("924 ft²");
     expect(schedule).toContain("R-1");
     const near = Object.values(m.elements).filter((el) => {
       const points = elementShape(m.elements, el, () => 0)?.pieces().flatMap((piece) => piece.points) ?? [];

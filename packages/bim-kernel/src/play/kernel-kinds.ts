@@ -37,16 +37,23 @@ function play<K extends Kernel>(
 
 /** How the view looks. */
 const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "detailLevel", "phaseId", "phaseFilterId", "groupDisplay", "hiddenCategories", "hiddenElementIds", "categoryOverrides"];
-/** Where a walk starts and what there is to play in it. Never whose view it is. A game goes word by word (`playGame`). */
+/** Where a walk starts and what there is to play in it. Never what it is called, or whose view it is. A game goes word by word (`playGame`). */
 const VIEW_3D: Decided<Pick<ViewProps, keyof typeof view3dPropsShape>> = { camera3d: true, walkProfile: true, walkCourse: true, walkGame: false, cropBox3d: true, workingFor: false };
 const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(VIEW_3D) as (keyof typeof VIEW_3D)[]).filter((key) => VIEW_3D[key])];
 
 function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {
-  if (view.id !== ctx.startViewId) return null;
+  if (!ctx.viewIds.has(view.id)) return null;
   const from = resolveViewProps(ctx.elements, view).props;
   const { atmosphere, level, walkGame } = from;
   const props: Record<string, unknown> = {};
   for (const key of VIEW_PROPS) if (from[key] !== undefined) props[key] = from[key];
+  // A box that isn't cropping is the host's own, so a guest hears only that nothing is cut off. Left out, the view would be.
+  if (from.cropView === false) {
+    delete props.cropBox3d;
+    props.cropView = false;
+  }
+  // Nobody arrives in the others, so where they look from stays behind.
+  if (view.id !== ctx.startViewId) delete props.camera3d;
   const game = walkGame && playGame(walkGame);
   if (game) props.walkGame = game;
   if (atmosphere) props.atmosphere = playSky(atmosphere);

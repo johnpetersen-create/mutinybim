@@ -32,6 +32,14 @@ export type SceneLightingPreset =
 /** Whether a light is on, switched off, or has nothing to light it (its battery takes over if it has one). */
 export type EmitterState = "on" | "off" | "lost";
 
+export interface SceneFog {
+  readonly colorHex: number;
+  /** Per metre, as `THREE.FogExp2` has it. */
+  readonly density: number;
+  /** The sky shows above it: it lies low, and thins out from the horizon up. */
+  readonly sky?: true;
+}
+
 /** A lamp as the kernel has it (`kernel.lamp_source`). */
 export type SceneLightEmitter = Lamp;
 
@@ -65,7 +73,7 @@ export interface ScenePresetConfig {
   /** How much further than in full light eyes open here (`moodLight`), on top of `exposure`. Absent: 1. */
   readonly eyesOpen?: number;
   /** Fog, ready for three.js. Absent: clear air. */
-  readonly fog?: { readonly colorHex: number; readonly density: number };
+  readonly fog?: SceneFog;
   /** Lamps light the whole room they hang in: they reach the floor however high they are, and the room gives some of their light back. */
   readonly lightsRooms?: boolean;
 }
