@@ -51,7 +51,7 @@ import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
 import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
-import { deviceProducts } from "./library/device-products";
+import { deviceProducts, earlierDeviceProducts } from "./library/device-products";
 import { gearProducts } from "./library/gear-products";
 import { fireAlarmProducts } from "./library/fire-alarm-products";
 import { electricalStarterTypes, supersededElectricalStarterTypes } from "./library/electrical";
@@ -67,6 +67,7 @@ import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "
 import { ELECTRICAL_LAMPS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
 import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAMETER_SET } from "./controls/values";
+import { ELECTRICAL_SUPPLY_PARAMETER_SET } from "./connections/host-supply";
 
 const DISCONNECT_PARAM_CLASSES = [
   "mep.equipment",
@@ -333,14 +334,14 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...gearProducts(productBases).map((entry) => ({ entry })),
   ...fireAlarmStarters.map((entry) => ({ entry })),
   ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
-  ...[...earlierStarters, ...priorProducts].map((entry) => ({ entry, superseded: true })),
+  ...[...earlierStarters, ...priorProducts, ...earlierDeviceProducts(productBases)].map((entry) => ({ entry, superseded: true })),
 ];
 
 /** This pack's contributions: the wave-1 kernel rows in their order, then the demand rule sets, calcs, part types, lint rules and agent tools. */
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS, ELECTRICAL_SUPPLY_PARAMETER_SET]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(EFFECT_SOURCE_POINT, [ELECTRICAL_EFFECTS]),

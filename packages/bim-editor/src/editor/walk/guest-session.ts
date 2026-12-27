@@ -1,4 +1,4 @@
-import { displayContextOf, siteOf, viewCropBox3d, type Actor, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { displayContextOf, elementsOfKind, siteOf, viewCropBox3d, type Actor, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { GuestClient } from '@permitzip/bim-sync/guest-client'
 import { loadAddOns } from '../../contracts/building-model/add-ons'
@@ -19,6 +19,8 @@ export interface GuestState {
   readonly model: ModelState | null
   /** The view they start in, which says how they walk and what there is to play. */
   readonly view: ViewElement | null
+  /** That view, and the others with a game to play. */
+  readonly views: readonly ViewElement[]
   /** The building is drawn and they stand in it. */
   readonly ready: boolean
   readonly online: boolean
@@ -48,7 +50,7 @@ export class GuestSession {
   private readonly client: GuestClient
   private readonly shapes: GuestShapes | null
   private socket: WebSocket | null = null
-  private state: GuestState = { me: { id: 'guest', kind: 'human', name: 'Guest' }, viewer: null, model: null, view: null, ready: false, online: false, arrived: 0, problem: null, endsAt: null }
+  private state: GuestState = { me: { id: 'guest', kind: 'human', name: 'Guest' }, viewer: null, model: null, view: null, views: [], ready: false, online: false, arrived: 0, problem: null, endsAt: null }
   private readonly listeners = new Set<() => void>()
   private readonly walkers = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -79,7 +81,7 @@ export class GuestSession {
       onModel: (model, startViewId) => {
         const start = startViewId === null ? undefined : model.elements[startViewId]
         const view = start?.kind === 'view' ? start : null
-        this.change({ model, view, arrived: 1, problem: null })
+        this.change({ model, view, views: this.sameViews(elementsOfKind(model.elements, 'view')), arrived: 1, problem: null })
         this.draw()
         this.shapes?.building(model)
       },
@@ -121,6 +123,12 @@ export class GuestSession {
     }
   }
 
+  /** The list they had while its views are the same, so an edit elsewhere is no news to whoever reads it. */
+  private sameViews(views: readonly ViewElement[]): readonly ViewElement[] {
+    const had = this.state.views
+    return views.length === had.length && views.every((view, i) => view === had[i]) ? had : views
+  }
+
   private draw(): void {
     const { module, state: { viewer, model, view } } = this
     if (!viewer || !model || !module) return
@@ -146,6 +154,7 @@ export class GuestSession {
     viewer.setDisplayContext(view ? displayContextOf(view) : { phaseFilterId: 'pf-complete' })
     viewer.setCategoryView(view)
     viewer.setVisualStyle(view ? view.props?.visualStyle ?? 'shaded_edges' : 'realistic')
+    viewer.setWalkVisualStyle(view?.props?.visualStyle ? null : 'realistic')
     viewer.setProjection(view?.props?.projection ?? 'perspective')
     viewer.setAtmosphere(atmosphereStateFromView(view?.props?.atmosphere))
     viewer.setCropBox(view ? viewCropBox3d(model, view) : null, { crop: view?.props?.cropView !== false, show: false })

@@ -55,10 +55,12 @@ import { createElectricalDemoModel } from "./electrical-demo";
 import { createArchOverhaulDemoModel } from "./arch-overhaul-demo";
 import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
+import { createWinterSiteDemoModel } from "./winter-site-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
 import { createLocalLibraryHandler } from "./local-library";
 import { createLocalSiteContextHandler } from "./site-context";
+import { handleSkinFiles } from "./skin-files";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -120,6 +122,8 @@ if (optInAddOns.length) installOptInPacks(optInAddOns);
 const startingModel =
   process.env.BIM_DEV_MODEL === "showcase"
     ? createShowcaseDemoModel("showcase-demo", { optIn: optInAddOns, ...(process.env.BIM_DEV_UNITS === "metric" ? { unitSystem: "metric" as const } : {}) })
+    : process.env.BIM_DEV_MODEL === "winter-site"
+      ? createWinterSiteDemoModel("winter-site-demo")
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
       : process.env.BIM_DEV_MODEL === "electrical-plan"
@@ -375,6 +379,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     return;
   }
   if (meshFiles && (await meshFiles.handle(req, res, url))) return;
+  if (meshFiles && (await handleSkinFiles(req, res, url, { files: meshFiles, openModel: async (id) => (await models.open(id ?? mainModelId))?.sequencer ?? null }))) return;
   if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null, linkedModels !== null);
   if (localMerges && url.pathname === "/api/dev/merges" && req.method === "POST") {
     const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));

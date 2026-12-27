@@ -250,8 +250,7 @@ export function visibleUnderlayLayerSet(underlay: DrawingUnderlay): ReadonlySet<
   const hidden = new Set((underlay.hiddenLayers ?? []).map((n) => n.toLowerCase()));
   const visible = new Set<number>();
   if (!vectors) return visible;
-  for (let i = 0; i < vectors.layers.length; i++) {
-    const layer = vectors.layers[i]!;
+  for (const [i, layer] of vectors.layers.entries()) {
     if (layer.visible === false) continue;
     if (hidden.has(layer.name.toLowerCase())) continue;
     visible.add(i);

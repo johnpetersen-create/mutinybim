@@ -146,6 +146,7 @@ export function showcaseWalkGameSheet(): readonly Command[] {
       ],
     },
     { type: "place_viewport", viewportId: "vp-g443-walk", sheetId, viewId: walkId, center: { x: 115, y: 145 }, scale: 72 },
-    { type: "place_viewport", viewportId: "vp-g443-plan", sheetId, viewId: planId, center: { x: 272, y: 148 }, scale: 96 },
+    // Keep north below the long heading and clear of the title block on the right.
+    { type: "place_viewport", viewportId: "vp-g443-plan", sheetId, viewId: planId, center: { x: 272, y: 148 }, northArrowOffsetMm: { x: -32, y: 10 }, scale: 96 },
   ];
 }

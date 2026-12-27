@@ -17,6 +17,8 @@
  * Millimetres, world frame (plan x/y, z above project zero).
  */
 
+import { clearingMove, depthAfter, PairLimits } from "./clearing-move";
+
 export interface P3 {
   readonly x: number;
   readonly y: number;
@@ -31,6 +33,11 @@ export interface Convex {
   readonly edges: readonly P3[];
   /** For sectioning: two matching rings, or the original triangle indices. */
   readonly topology?: "loft" | ArrayLike<number>;
+  /**
+   * The block this was cut from, holes and notches filled (itself when
+   * nothing was cut): what an overlap that crosses this piece is measured on.
+   */
+  readonly uncut?: Convex;
 }
 
 export interface Aabb {
@@ -139,6 +146,33 @@ export function hullConvex(points: readonly P3[], indices: ArrayLike<number>): C
   return { points, normals, edges, topology: indices };
 }
 
+/** Walk the two rims and sides of a loft or the edges of a mesh, including
+ * triangle diagonals. False means the topology is missing or incomplete.
+ * Callers must discard partial results in that case. */
+export function visitConvexEdges(piece: Convex, visit: (i: number, j: number) => void): boolean {
+  const { points, topology } = piece;
+  if (!topology || points.length === 0) return false;
+  if (topology === "loft" ? points.length % 2 !== 0 : !topology.length || topology.length % 3 !== 0) return false;
+  if (topology === "loft") {
+    const n = points.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      visit(i, j);
+      visit(i + n, j + n);
+      visit(i, i + n);
+    }
+  } else {
+    for (let i = 0; i + 2 < topology.length; i += 3) {
+      const a = topology[i]!, b = topology[i + 1]!, c = topology[i + 2]!;
+      if (!points[a] || !points[b] || !points[c]) return false;
+      visit(a, b);
+      visit(b, c);
+      visit(c, a);
+    }
+  }
+  return true;
+}
+
 /**
  * Support points of a convex solid between two parallel planes. The clipped
  * hull consists of original vertices inside the band and intersections of
@@ -165,24 +199,19 @@ export function pointsInBand(piece: Convex, depth: (p: P3) => number, half: numb
     if (Math.min(a, b) < -half && Math.max(a, b) > -half) out.push(at(-half));
     if (Math.min(a, b) < half && Math.max(a, b) > half) out.push(at(half));
   };
-  if (topology === "loft") {
-    const n = points.length / 2;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      cut(i, j);
-      cut(i + n, j + n);
-      cut(i, i + n);
-    }
-  } else {
-    for (let i = 0; i + 2 < topology.length; i += 3) {
-      const a = topology[i]!, b = topology[i + 1]!, c = topology[i + 2]!;
-      if (!points[a] || !points[b] || !points[c]) return points;
-      cut(a, b);
-      cut(b, c);
-      cut(c, a);
-    }
-  }
+  if (!visitConvexEdges(piece, cut)) return points;
   return out;
+}
+
+/** Support points above a floor and up to and including the clear height.
+ * The floor itself is support. A horizontal face touching the upper plane
+ * still occupies that height, unlike the open bands used for penetration. */
+export function pointsInHeightBand(piece: Convex, floorMm: number, heightMm: number): readonly P3[] {
+  const top = floorMm + heightMm;
+  if (!(heightMm > 0) || !Number.isFinite(top)) return [];
+  if (piece.points.every(p => p.z >= top)) return piece.points.filter(p => p.z === top);
+  const half = heightMm / 2;
+  return pointsInBand(piece, p => p.z - floorMm - half, half, 0);
 }
 
 /** An upright prism over a convex plan outline (counter-clockwise or not), from z0 to z1. */
@@ -520,22 +549,173 @@ export function distance(a: Convex, b: Convex): number {
   return Math.sqrt(dot(v, v));
 }
 
-export type PairMeasure = { readonly kind: "overlap"; readonly depthMm: number } | { readonly kind: "gap"; readonly gapMm: number };
+/** `atLeast`: the bodies are proved to be this deep, and may be deeper. */
+export type PairMeasure = { readonly kind: "overlap"; readonly depthMm: number; readonly atLeast?: true } | { readonly kind: "gap"; readonly gapMm: number };
+
+/** The largest ball round the middle of a piece that stays inside it: the piece is at least twice as thick. */
+function innerRadius(piece: Convex): number {
+  const n = Math.max(piece.points.length, 1);
+  const middle = scale(piece.points.reduce(add, p3(0, 0, 0)), 1 / n);
+  let least = Infinity;
+  for (const axis of piece.normals) {
+    const at = dot(middle, axis);
+    let lo = Infinity, hi = -Infinity;
+    for (const point of piece.points) {
+      const d = dot(point, axis);
+      if (d < lo) lo = d;
+      if (d > hi) hi = d;
+    }
+    least = Math.min(least, at - lo, hi - at);
+  }
+  return least;
+}
+
+/**
+ * Whether what is left of a cut body passes right through `piece` along this
+ * way out: none of it reaches the faces of `piece` that would come out last.
+ */
+function goesThrough(cells: readonly Convex[], piece: Convex, out: P3): boolean {
+  for (const n of piece.normals) {
+    const lean = dot(n, out);
+    if (Math.abs(lean) < 1e-6) continue;
+    const back = lean > 0 ? scale(n, -1) : n;
+    let reach = -Infinity;
+    for (const p of piece.points) reach = Math.max(reach, dot(p, back));
+    let face: Convex | undefined;
+    for (const cell of cells) {
+      if (!cell.points.some((p) => dot(p, back) > reach + 1e-6)) continue;
+      face ??= { points: piece.points.filter((p) => dot(p, back) > reach - 1e-6), normals: [back], edges: piece.edges };
+      if (penetration(cell, face, "separation") > 1e-6) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether contacts hold a body from all sides: no one direction moves it
+ * away from every one of them. The directions that ease each contact then
+ * surround the origin.
+ */
+function allRound(ways: readonly P3[]): boolean {
+  const none: readonly P3[] = [];
+  return distance({ points: ways, normals: none, edges: none }, { points: [p3(0, 0, 0)], normals: none, edges: none }) < 1e-6;
+}
+
+/**
+ * How deep two overlapping bodies are when cuts have split one into cells.
+ *
+ * What only reaches in from one side is as deep as the shortest move that
+ * clears every cell. Two cases differ:
+ *
+ * - What touches all round, as a pipe does in a hole of its own size, can't
+ *   back out: any move makes some contact deeper. While the middle of what it
+ *   touches stays clear, it is as deep as its deepest contact.
+ * - What goes right through a narrow web is measured on the block before it
+ *   was cut. The web alone would make it a few millimetres deep.
+ *
+ * No case is less deep than the deepest single pair, measured either way:
+ * `proved` is the caller's. For two single pieces that is the depth. So once that, or the search for the move, is past
+ * `enoughMm`, the depth is given as "at least".
+ */
+function cutDepth(a: readonly Convex[], b: readonly Convex[], touching: readonly (readonly [Convex, Convex])[], proved: number, enoughMm: number): PairMeasure {
+  const atLeast = (depthMm: number): PairMeasure => ({ kind: "overlap", depthMm, atLeast: true });
+  const [only] = touching;
+  if (only && a.length === 1 && b.length === 1) return { kind: "overlap", depthMm: penetration(only[0], only[1], "separation") };
+  if (proved > enoughMm) return atLeast(proved);
+  const known = new PairLimits(enoughMm);
+  const pairs = touching.map(([pa, pb]) => {
+    const limits = known.of(pa, pb);
+    return { pa, pb, limits, depth: limits[0]?.at ?? known.furthest };
+  });
+  // Two cut parts can have more touching pairs than a function can take as arguments.
+  const contact = pairs.reduce((deepest, pair) => Math.max(deepest, pair.depth), 0);
+  if (contact > enoughMm) return atLeast(contact);
+  // Only a body in several cells can hide more depth in the next one.
+  const splitA = a.length > 1 && pairs.some(({ pa }) => pa.uncut), splitB = b.length > 1 && pairs.some(({ pb }) => pb.uncut);
+  const radii = new Map<Convex, number>();
+  const radiusOf = (piece: Convex): number => {
+    let r = radii.get(piece);
+    if (r === undefined) radii.set(piece, r = innerRadius(piece));
+    return r;
+  };
+  const middleClear = pairs.every(({ pa, pb, depth }) => depth < Math.min(splitA ? radiusOf(pb) : Infinity, splitB ? radiusOf(pa) : Infinity) - 1e-6);
+  if (middleClear && allRound(pairs.flatMap(({ limits }) => limits.slice(0, 1)))) return { kind: "overlap", depthMm: contact };
+  const { move, length } = clearingMove(a, b, boxesOf(a), boxesOf(b), known);
+  if (middleClear) {
+    // The cutoff can hide a way out that eases every contact, as in a
+    // widening slot. Only then retry without the distance cutoff. The step
+    // cap still applies, and the infinite cutoff cannot trigger another retry.
+    if (!move && length > enoughMm) {
+      const full = cutDepth(a, b, touching, proved, Infinity);
+      return full.kind === "overlap" && full.depthMm > enoughMm ? atLeast(Math.min(length, full.depthMm)) : full;
+    }
+    const start = move && scale(move, 1e-3);
+    if (!start || !pairs.every(({ limits, depth }) => depthAfter(limits, start) < depth - 1e-9)) return { kind: "overlap", depthMm: contact };
+  }
+  if (!move && length > enoughMm) return atLeast(Math.max(contact, length));
+  if (move) {
+    const back = scale(move, -1);
+    const answers = new Map<Convex, boolean>();
+    // Only what touches a piece can reach its faces.
+    const through = (piece: Convex, out: P3): boolean => {
+      let answer = answers.get(piece);
+      if (answer === undefined) answers.set(piece, answer = goesThrough(pairs.flatMap(({ pa, pb }) => (pa === piece ? [pb] : pb === piece ? [pa] : [])), piece, out));
+      return answer;
+    };
+    if (!pairs.some(({ pa, pb }) => (pa.uncut && through(pb, move)) || (pb.uncut && through(pa, back)))) return { kind: "overlap", depthMm: length };
+  }
+  const depthMm = pairs.reduce((deepest, { pa, pb }) => Math.max(deepest, penetration(pa.uncut ?? pa, pb.uncut ?? pb, "separation")), length);
+  return { kind: "overlap", depthMm };
+}
+
+/** Up to this many pairs of pieces, measuring them is as quick as boxing them first. */
+const FEW_PAIRS = 8;
+
+/** The pieces' boxes, kept for the next body this one is measured against. A body's pieces are never changed in place. */
+const boxesByPieces = new WeakMap<readonly Convex[], readonly Aabb[]>();
+function boxesOf(pieces: readonly Convex[]): readonly Aabb[] {
+  let boxes = boxesByPieces.get(pieces);
+  if (!boxes) boxesByPieces.set(pieces, boxes = pieces.map((piece) => aabbOfPoints(piece.points)));
+  return boxes;
+}
+
+/** The widest of the gaps between two boxes along the axes (negative: they overlap): never more than the gap between what they hold. */
+function widestGap(a: Aabb, b: Aabb): number {
+  return Math.max(a.min.x - b.max.x, b.min.x - a.max.x, a.min.y - b.max.y, b.min.y - a.max.y, a.min.z - b.max.z, b.min.z - a.max.z);
+}
 
 /**
  * The closest two bodies (each a union of convex pieces) come: the deepest
  * overlap of any two pieces, else the smallest gap. Gaps wider than
- * `farMm` are not measured exactly (only "farther than that").
+ * `farMm` are not measured exactly (only "farther than that"). Nor are cut
+ * bodies deeper than `enoughMm`: they are "at least" as deep as is proved by
+ * then. With 0, the answer is only whether they overlap.
  */
-export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: number, mode: DepthMode = "intersection"): PairMeasure {
+export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: number, mode: DepthMode = "intersection", enoughMm = Infinity): PairMeasure {
   let deepest = 0;
   let nearest = Infinity;
+  const touching: (readonly [Convex, Convex])[] = [];
+  const cut = a.some((p) => p.uncut) || b.some((p) => p.uncut);
+  // A part cut full of holes has hundreds of pieces, few of them near the other body. Their boxes rule out the rest.
+  const boxed = a.length * b.length > FEW_PAIRS;
+  const boxesA = boxed ? boxesOf(a) : [], boxesB = boxed ? boxesOf(b) : [];
+  let i = 0;
   for (const pa of a) {
+    const boxA = boxesA[i++];
+    let j = 0;
     for (const pb of b) {
-      // Once two pieces overlap, only a deeper pair changes the answer.
-      const s = penetration(pa, pb, mode, deepest);
-      if (s > deepest) {
-        deepest = s;
+      const boxB = boxesB[j++];
+      if (boxA && boxB) {
+        const apart = widestGap(boxA, boxB);
+        if (apart > 0 && (deepest > 0 || apart >= farMm || apart >= nearest)) continue;
+      }
+      // Once two pieces overlap, only a deeper pair changes the answer. A cut body needs every pair that touches.
+      const s = penetration(pa, pb, mode, cut ? 0 : deepest);
+      if (s > 0) {
+        if (s > deepest) deepest = s;
+        if (enoughMm <= 0) return { kind: "overlap", depthMm: 0, atLeast: true };
+        if (!cut) continue;
+        touching.push([pa, pb]);
         continue;
       }
       if (deepest > 0 || -s >= farMm || -s >= nearest) continue;
@@ -543,6 +723,6 @@ export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: n
       if (d < nearest) nearest = d;
     }
   }
-  if (deepest > 0) return { kind: "overlap", depthMm: deepest };
+  if (deepest > 0) return cut ? cutDepth(a, b, touching, deepest, enoughMm) : { kind: "overlap", depthMm: deepest };
   return { kind: "gap", gapMm: nearest };
 }

@@ -26,7 +26,7 @@ import {
 import { CIVIL_CLASS, CIVIL_PACK_ID, CIVIL_PARAM } from "./ids";
 import { manningNFor } from "./manning";
 import { solveStormNetwork, type StormNetworkResult, type StormOptions } from "./network";
-import { readGradingSurfaces } from "./surfaces";
+import { finishedGradingSurfaces } from "./surfaces";
 
 /**
  * FHWA HEC-22 (4th Edition) Storm Drain Hydraulics:
@@ -652,7 +652,7 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
   }
 
   // Optional proposed grading surfaces for ground/surface elevation lookup.
-  const proposedSurfaces = readGradingSurfaces(elements).surfaces.filter((s) => s.role === "proposed");
+  const proposedSurfaces = finishedGradingSurfaces(elements).filter((s) => s.role === "proposed");
   const surfaceElevFtOf = (structId: string): number | null => {
     const s = structById.get(structId);
     if (!s) return null;

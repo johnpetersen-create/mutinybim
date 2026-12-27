@@ -21,7 +21,7 @@ import { isGravityTransfer } from "./transfer-settings";
 
 export const GRAVITY_TRANSFER_SHEET_ID = "struct.gravity_transfer_schedule";
 
-const CASE_HEAD: Readonly<Record<(typeof TRANSFER_CASES)[number], string>> = { dead: "Dead", floor_live: "Floor live", roof_live: "Roof live", snow: "Snow" };
+const CASE_HEAD: Readonly<Record<(typeof TRANSFER_CASES)[number], string>> = { dead: "Dead", floor_live: "Floor live", roof_live: "Roof live", snow: "Snow", wind_down: "Wind down", wind_up: "Wind up" };
 const ROWS = 60;
 
 function targetText(t: Target): string {
@@ -58,6 +58,11 @@ export function gravityTransferReportSections(read: GravityTransferRead, units: 
       headers: ["Wall", "Opening", "Span", ...heads.map((h) => `${h} jamb 1 / jamb 2`)],
       rows: read.result.walls.flatMap((w) => w.headers.map((h) => [w.label, h.label, lengthText(h.spanMm, units), ...shown.map((c) => `${f(h.reactions[0][c])} / ${f(h.reactions[1][c])}`)])),
     },
+    ...(read.result.trusses.length ? [{
+      title: "Trusses (reactions stated by their supplier)", headers: ["Truss", "Bearing", "On", ...heads],
+      rows: read.result.trusses.flatMap((t) => t.bearings.map((b) => [t.label, b.id, targetText(b.target), ...row(b.load)])).slice(0, ROWS),
+    }] : []),
+    ...(read.result.walls.some((w) => w.packs.length) ? [{ title: "Stud packs under concentrated loads", headers: ["Wall", "Pack", "From", ...heads], rows: read.result.walls.flatMap((w) => w.packs.map((k) => [w.label, k.label, k.from.join(", "), ...row(k.load)])) }] : []),
     { title: "Posts", headers: ["Post", ...heads], rows: read.result.posts.filter((p) => forceSum(p.load) > 0).map((p) => [p.label, ...row(p.load)]) },
     { title: "Foundation reactions", headers: ["Foundation", "From", ...heads], rows: read.result.foundations.map((x) => [x.label, x.from.slice(0, 4).join(", ") + (x.from.length > 4 ? ` +${x.from.length - 4}` : ""), ...row(x.load)]) },
     ...(read.result.handoffs.length ? [{ title: "Left to another analysis (steel, concrete)", headers: ["Member", "From", ...heads], rows: read.result.handoffs.map((x) => [x.label, x.from.join(", "), ...row(x.load)]) }] : []),
@@ -102,7 +107,7 @@ export function gravityTransferSheetSpec(model: ModelState, request: CalcSheetBu
     sections: [
       { title: "Method", headers: ["Step", "How"], rows: [
       ["Applied", printableCalcText(`Stated area loads over each joist's and rafter's net tributary area (half way to the next member each side, less holes): total ${quantityText(units, "force", forceSum(eq.applied))} over ${read.result.spans.length} members.`)],
-      ["Members", "Each member is a simple span between its two bearings; reactions by statics (moment about one bearing). Plies of a built-up member are one member."],
+      ["Members", "Each member is a simple span between its two bearings, by statics, or continuous over its supports where the framing runs it over them, by the stiffness method for one section on supports that don't settle. Plies of a built-up member are one member."],
       ["Walls", `A wall takes each reaction at its station; over an opening the header spans jamb to jamb (lever rule); each load passes straight down to the wall, floor member, footing or other member under it (within ${lengthText(FLOOR_ZONE_MM, units)} below).`],
       ["Check", printableCalcText(`Residual (applied less what reaches a foundation, another analysis or no support): ${quantityText(units, "force", forceSum(eq.residual))}.`)],
       ] },

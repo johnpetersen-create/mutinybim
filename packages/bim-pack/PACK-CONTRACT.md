@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.38.0
+# MutinyBIM pack contract, version 1.40.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -21,6 +21,17 @@ export const STRUCTURAL = definePack(
 `definePack` throws `PackDefinitionError` listing **every** problem.
 `runPackConformance(pack)` returns `{ ok, problems }` and is what a host runs
 before loading a pack.
+
+### Grid lines
+
+A grid line may be a circular arc, up to a full circle.
+`gridCurveOf(grid)` answers the one curve a grid line is, straight or arc, from the arc segments its
+`path` placement could already hold; the flat `start` and `end` are only its two ends, so a pack that
+draws or measures along a grid line asks it instead of joining them. `gridArcOf` answers the arc or
+null. `create_element` takes an `arc` placement (`center`, `radiusMm`, `startAngleDeg`, `sweepDeg`) for
+kind `grid`; every other kind refuses it. The grid's `DatumRow.snapLines` leaves an arc out, because a
+snap line is straight. Sent only to a peer advertising `grids:arc`; an older peer is refused in words.
+Straight grids and stored records do not change.
 
 ### Manifest
 
@@ -1245,6 +1256,24 @@ own words. Every name is trade-neutral.
   says which parts are put on an element, and a mover may call the optional `riders` in place of `take`
   to get what goes along piece by piece (`WalkRider`: `mesh`, `ride`). A readout's optional `key` says where the
   use key shows so it doesn't cover the value. `viewer.walk_mover` and `kernel.usable_source` stay v1.
+- 1.40.0, additive. The kernel exposes alignment and sectioned solid geometry.
+  An element kind can supply `ifcParameters(el)` for
+  occurrence parameters derived from its own record. Return a map of
+  parameter keys to values in their stored units. The IFC writer uses
+  each key's usual property mapping, falling back to `MutinyBIM_Parameters`.
+  A derived value takes precedence over the same key in `el.values` on
+  export only. Returning `null` or omitting the function keeps the stored
+  values. Parts and load points keep their own exporters.
+
+- 1.39.0, additive. Class solids may use swept disks and a translucent finish.
+  An element kind can use `ifcAttributes(el, entity)` to map its own
+  fields to IFC occurrence attributes for the resolved entity. For `IfcReinforcingBar`,
+  the writer accepts positive `NominalDiameter` and `BarLength` in mm, `SteelGrade` as
+  text and `BarSurface` as `PLAIN` or `TEXTURED`. It writes the circular area in the
+  project's area unit. Return `null` to withhold attributes or omit individual fields
+  such as `BarLength` when bars in one occurrence differ. A kind with no callback
+  can provide `nominal_diameter_mm`, `bar_length_mm`, `steel_grade` and `bar_surface`.
+
 - 1.38.0 (Dec 26 2026), additive: `kernel.lamp_source` (`LAMP_SOURCE_POINT`), so any add-on's lamps
   light a 3D view and a walk. `LampIndex` keeps them across edits. The first-party row reads lighting
   fixtures. A guest gets the answers of `kernel.lamp_source` and `kernel.effect_source` that the
@@ -1315,6 +1344,8 @@ own words. Every name is trade-neutral.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
 - 1.18.0: joints and IFC pieces of an assembled part.
+- 1.40.0: linear geometry and derived IFC occurrence parameters.
+- 1.39.0: swept disks, translucent solids and IFC occurrence attributes.
 - 1.38.0: the lamps a 3D view is lit by.
 - 1.37.0: how far apart two people in a game are, and who can see whom.
 - 1.36.0: what moves to close an opening has a look of its own.

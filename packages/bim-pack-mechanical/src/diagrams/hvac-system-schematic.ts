@@ -1331,7 +1331,8 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     const range = ranges[n.id];
     if (!range) return [];
     const { min, max } = oneLineItemsExtent(items.slice(range[0], range[1]));
-    return [{ lo: min.y - 6, hi: max.y + 8 }];
+    // Above a box: a duct that turns back over it, with its airflow printed on top.
+    return [{ lo: min.y - 6, hi: max.y + 11 }];
   });
   const rowsTaken = [...terminals].flatMap((id) => centerById.get(id)?.y ?? []);
   const zoneIds = new Set(zoneNodes.map((n) => n.id));

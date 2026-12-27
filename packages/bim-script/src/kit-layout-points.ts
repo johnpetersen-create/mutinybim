@@ -2,6 +2,7 @@
 import { elementsOfKind, isReadonlyArray, layoutCoordinateText } from "@permitzip/bim-kernel";
 import { describeLayoutBasis, layoutBasisOf, layoutPointToSite, readLayoutPoints, type LayoutPoint } from "@permitzip/bim-kernel/formats";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptLayoutPoint } from "./output";
 import { onWorking } from "./working";
 
@@ -20,6 +21,7 @@ export interface LayoutPointsSpec {
   readonly level: string;
   readonly include: readonly LayoutPointInclude[];
 }
+const LAYOUT_POINTS_OPTIONS = knownOptionKeys<LayoutPointsSpec>({ level: true, include: true });
 
 /** One point: `local` in model millimetres, `site` in the saved CRS unit (null when the model has no survey basis). */
 export interface LayoutPointRow {
@@ -42,6 +44,7 @@ export interface LayoutPointSet {
 const r4 = (v: number) => Number(layoutCoordinateText(v));
 
 export function layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): LayoutPointSet {
+  if (spec) assertKnownOptions(spec, LAYOUT_POINTS_OPTIONS, "documents.layoutPoints");
   if (!spec || typeof spec.level !== "string" || !spec.level.trim()) throw new ScriptRunError('documents.layoutPoints needs a level: { level: "Level 1", include: ["grid_intersections"] }.');
   if (!isReadonlyArray(spec.include) || spec.include.length === 0) throw new ScriptRunError('documents.layoutPoints needs include: ["grid_intersections", "sleeves", { walls: [ids] }].');
   return onWorking(ctx, "documents.layoutPoints", (model): LayoutPointSet => {

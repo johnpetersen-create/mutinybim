@@ -61,8 +61,9 @@ From an add-on.
 | `civil.turf_slope_too_flat` | warning | 1 | `default`, `issue` | none | Turf or swale grading flatter than 2.0% minimum slope |
 | `civil.slope_too_steep` | warning | 1 | `default`, `issue` | none | Cut or fill grading slope steeper than 3:1 maximum |
 | `civil.ada_slope_violation` | error | 1 | `default`, `issue` | none | ADA accessible stall, route, or ramp exceeds maximum slope |
-| `civil.pad_drainage_toward_building` | error | 1 | `default`, `issue` | none | Proposed grade slopes toward building pad instead of away |
+| `civil.pad_drainage_toward_building` | error | 2 | `default`, `issue` | none | Proposed grade slopes toward building pad instead of away |
 | `civil.daylight_outside_parcel` | error | 1 | `default`, `issue` | none | Daylight grading extends outside the parcel boundary |
+| `civil.water_trapped` | warning | 1 | `default`, `issue` | [`minPondingDepthMm`](#civilwater_trapped) | Potential trapped surface water or incomplete ponding evidence |
 | `civil.terrain_wall_contact` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain does not meet its designated wall face |
 | `civil.terrain_wall_grade` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain differs from the intended height along a wall |
 | `civil.hgl_surcharge` | warning | 1 | `default`, `issue` | none | Storm HGL surcharges pipe crown or violates rim freeboard |
@@ -90,7 +91,8 @@ Built in.
 | `clearance-intrusion` | error | 3 | `default`, `coordination`, `issue` | none | Something inside a part's clearance or an opening's fixed keep-out zone |
 | `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
 | `duct-ceiling-clearance` | warning | 3 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step is too close to a duct or its outer wrap |
-| `equipment-air-clearance-missing` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment that takes in outdoor air or rejects heat, with no clearance declared where that air enters or leaves |
+| `equipment-air-clearance-missing` | warning | 2 | `default`, `coordination`, `issue` | none | Standing equipment that takes in outdoor air or rejects heat, with no clearance declared where that air enters or leaves |
+| `equipment-service-space` | warning | 1 | `default`, `coordination`, `issue` | [`depth_in`](#equipment-service-space), [`height_in`](#equipment-service-space), [`width_in`](#equipment-service-space) | Mechanical equipment with no clear space to service it, or a closed ceiling through its service access |
 | `typical-copy-intake-near-exhaust` | warning | 1 | `default`, `coordination`, `issue` | none | A typical copy's outdoor-air intake lands within 10 ft of another copy's exhaust or plumbing vent |
 
 ## coordination
@@ -100,10 +102,11 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 8 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 9 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-outline` | warning | 1 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
-| `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 7 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-self` | error | 2 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
+| `clash-soft` | warning | 8 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 1 | `default`, `coordination`, `issue` | none | Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
@@ -121,6 +124,8 @@ Built in.
 | `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
 | `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue` | none | A ceiling comes out through a roof, or lies above it |
+| `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
+| `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
 | `wall-thickness-differs-from-type` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's thickness differs from its type's |
 
 ## documents
@@ -137,7 +142,7 @@ Built in.
 | `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other, or the sheet couldn't be checked |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
-| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true |
+| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A dimension that stopped following its element, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there |
 | `question-anchor-gone` | warning | 1 | `default`, `documents`, `issue` | none | A question or assumption pinned to elements that were deleted |
 | `typicals-over-contract` | warning | 1 | `default`, `documents`, `issue` | none | More typical types than the contract covers |
 
@@ -174,7 +179,7 @@ Built in.
 | `outside-building` | error | 6 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
 | `floating-equipment` | warning | 4 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
-| `no-host` | warning | 3 | `default`, `coordination`, `issue` | none | A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height |
+| `no-host` | warning | 4 | `default`, `coordination`, `issue` | none | A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height |
 | `slab-opening-invalid` | warning | 1 | `default`, `coordination`, `issue` | none | A slab opening outside the slab, duplicated, overlapping another or crossing itself |
 | `lighting-control-plan-symbol` | warning | 1 | `default`, `coordination`, `issue` | none | A lighting control with no plan symbol at any detail level |
 | `client-layout-drift` | warning | 1 | `default`, `coordination`, `issue` | none | Room layout differs from the client review or cannot be verified |
@@ -224,15 +229,17 @@ From an add-on.
 | `struct.wood_connector_check` | error | 1 | `default`, `issue` | limits: Compares the capacities, fasteners, sizes and limits typed into the project's own library, from the product's source, with the reactions the gravity transfer and lateral system give. No rating is built in, and a foundation anchorage is never taken as adequate from the connector's rating. | Wood connector over its capacity, on the wrong connection or member size, or missing its fasteners or rating |
 | `struct.wood_connector_review` | warning | 1 | `default`, `issue` | limits: Only the framing and shear walls the set's gravity transfer and lateral system carry. | Wood connection to review: a hanging end or lifting chord with no connector, an unverified anchorage, an unstated limit or a stale choice |
 | `struct.fire_blocking_inputs` | error | 1 | `default`, `issue` | limits: IRC 2021 R302.11 and R302.12 only. Other editions are refused, not approximated. | Fire blocking that can't be worked out: no confirmed IRC 2021 Code of Record, or framing it names that is missing or has no members |
-| `struct.fire_blocking_review` | warning | 1 | `default`, `issue` | limits: Listed framing sets only. Chimneys, chases and soffits with no framing are not found, and no fire-resistance rating is checked. | Fire blocking to decide: a dropped ceiling, parallel studs, stairs, a cornice or draftstopping the model can't settle, or saved blocks out of date |
-| `struct.fire_blocking_services` | warning | 1 | `default`, `coordination`, `issue` | limits: Plates and blocks of the listed walls and the decks of the listed floors. It does not judge a sealant or a listed firestop system, and nothing is moved. | A pipe, duct or conduit through a plate, fire block or framed floor, with no statement of how the opening around it is sealed |
+| `struct.fire_blocking_review` | warning | 1 | `default`, `issue` | limits: Listed framing sets only. A chimney, chase or soffit the model has no element for is checked only once it is stated. No fire-resistance rating is worked out: a listed assembly is compared with what was supplied for it. | Fire blocking to decide: a dropped ceiling, parallel studs, stairs, the space under a stair, what closes it in and its lining, a soffit, a cornice, a chase or draftstopping the model can't settle, framing inside a chimney's or a fireplace's clearance, a listing out of date, or saved blocks out of date |
+| `struct.fire_blocking_services` | warning | 1 | `default`, `coordination`, `issue` | limits: Plates and blocks of the listed walls, blocks between stated stringers, stated linings and chimneys, and the decks of the listed floors. It does not judge a sealant. A listed firestop is compared only with the limits supplied for it: hours, host and its construction, size, material, gap, insulation, sleeve and last day. Nothing is moved. | A pipe, duct or conduit through a plate, fire block, framed floor, draftstop or the lining under a stair, or inside a chimney's or a fireplace's clearance, with no statement of how it is dealt with |
 | `struct.wall_bracing_inputs` | error | 1 | `default`, `issue` | limits: IRC 2021 R602.10 only, for the lines a wall bracing set names. Table lengths are the engineer's reading and are not checked against the code. | Wall bracing that can't be worked out: no confirmed IRC 2021 Code of Record, a building R602.10 doesn't cover, or something not stated |
-| `struct.wall_bracing_length` | error | 1 | `default`, `issue` | limits: Methods LIB, DWB, WSP, SFB, GB, PBS, PCP, HPS and CS-WSP. Portal frames, alternate panels, veneer over the first story, cripple walls and foundation anchorage are not checked. | A braced wall line with too little bracing, or panels too far from its ends or from each other (IRC 2021 R602.10) |
+| `struct.wall_bracing_length` | error | 1 | `default`, `issue` | limits: Every method of Table R602.10.4. How a panel is built is checked against its figure from the framing and what is stated. What the code's tables give (forces, header spans, stud counts) is as read by the engineer. Panel connections (R602.10.8) and panel support (R602.10.9) are not checked. | A braced wall line with too little bracing, or panels too far from its ends or from each other (IRC 2021 R602.10) |
 | `struct.framing_cut_limits` | error | 1 | `default`, `coordination`, `issue` | limits: Straight runs through wall, floor and roof framing sets, by the run's outside size. Judged only under a confirmed IRC 2021 Code of Record; without one, only a member cut right through or lengthwise is reported. Truss parts, flexible runs and the member's strength aren't checked. Nothing is moved or cut. | A pipe, duct or conduit cutting a stud, plate, joist, beam or rafter past the 2021 IRC's limits, right through it, or lengthwise |
 | `struct.framing_cut_review` | warning | 1 | `default`, `coordination`, `issue` | limits: Only under a confirmed IRC 2021 Code of Record. It can't see ties, plates or a manufacturer's hole chart, so accept the finding once one is in place. | A pipe, duct or conduit through wood framing that the 2021 IRC allows only with a tie, doubled studs, a shield plate, the manufacturer's word or a stated nonbearing wall |
 | `struct.cfs_wall_inputs` | error | 1 | `default`, `issue` | limits: Only the walls, sizes and loads an engineer states. Strength covers what struct.cfs_member and the systems stated for the wall check, to AISI S100-16, S240-15 and S400-15. | Steel wall framing that can't be framed, or a member over its strength |
 | `struct.cfs_wall_review` | warning | 1 | `default`, `issue` | limits: Track, headers as assembled, uplift, anchors and bracing panels are worked out from the wall once the engineer states their loads and connection strengths (struct.cfs_systems). Each stays open until its own checks are made or the engineer says where it is settled. Connections other than those are always the engineer's to state. | Steel wall framing to review: an unframed opening or corner, a member not checked, a size accepted for other loads, or a section the roll former can't make |
 | `struct.cfs_wall_clash` | error | 1 | `default`, `coordination`, `issue` | limits: One finding for each thing met. A punchout counts as open only as the engineer states it, and insulation, grommets and separation of metals are not checked. Nothing is cut or moved. | A pipe, duct, conduit, part, beam or column through a steel wall's studs, track or bridging |
+| `struct.masonry_wall_inputs` | error | 1 | `default`, `issue` | limits: Only the units, bars and loads an engineer states. Strength covers concrete masonry to the recorded edition of TMS 402, by the method the design states. | Masonry that can't be laid, is off its support, or does not meet a check |
+| `struct.masonry_wall_review` | warning | 1 | `default`, `issue` | limits: Movement joints, veneer ties and the strength of what is underneath are outside it. | Masonry to review: a missing lintel, one mark on two different lintels, a height or head off the coursing, a broken bond beam, bars nobody chose, a junction nobody decided, no declared support, a check not made, or a design accepted with something open or for other loads |
 | `struct.footing_outline_invalid` | error | 1 | `default`, `issue` | none | Footing with an outline that can't be used |
 | `struct.footing_butt_inactive` | warning | 1 | `default`, `issue` | none | Strip footing whose link to a pad no longer applies |
 | `struct.beam_section_unresolved` | warning | 1 | `default`, `coordination`, `issue` | none | Beam section isn't in the steel catalogue |
@@ -438,6 +445,24 @@ Open parking garage tier with openings under 20% of the perimeter wall area or 4
 | `band_in` | number | `24` | in | 0 to 72 | How far either side of the deck edge a spandrel, wall, column or beam counts as perimeter construction. |
 | `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
 
+### civil.water_trapped
+
+Potential trapped surface water or incomplete ponding evidence. Pack `civil`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `minPondingDepthMm` | number | `25` | mm | 0 to … | Report trapped water deeper than this drafting threshold (not a code limit). |
+
+### equipment-service-space
+
+Mechanical equipment with no clear space to service it, or a closed ceiling through its service access. Pack `clearance`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `depth_in` | number | `30` | in | 12 to 60 | How far out from the equipment the service space reaches, for equipment that states no service access of its own. IMC 306.1 asks for 30 in. |
+| `height_in` | number | `30` | in | 12 to 80 | How high the space beside the equipment is. IMC 306.1 gives no height. |
+| `width_in` | number | `30` | in | 12 to 60 | How wide that space is along the equipment. IMC 306.1 asks for 30 in. |
+
 ### wall-top-structure-gap
 
 A wall top stops short of the slab or flat roof over it. Pack `coordination`, warning.
@@ -446,6 +471,22 @@ A wall top stops short of the slab or flat roof over it. Pack `coordination`, wa
 | --- | --- | --- | --- | --- | --- |
 | `min_gap_in` | number | `0.5` | in | 0 to 12 | A gap up to this size between a wall top and the slab or roof over it is a fit-up allowance and is not reported. |
 | `max_gap_in` | number | `24` | in | 1 to 240 | A wall that stops more than this far under the slab or roof over it is taken as a deliberate low wall and is not reported. |
+
+### ceiling-no-opening
+
+A part passes through a ceiling with no opening that fits it. Pack `coordination`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `cover_up_to_in` | number | `6` | in | 0 to 48 | What is up to this wide each way at the ceiling (a pipe, a rod, a post) is finished with an escutcheon or a plate and is not reported. |
+
+### ceiling-riser-opening
+
+A pipe or duct riser passes through a ceiling with no opening that fits it. Pack `coordination`, info.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `cover_up_to_in` | number | `6` | in | 0 to 48 | What is up to this wide each way at the ceiling (a pipe, a rod, a post) is finished with an escutcheon or a plate and is not reported. |
 
 ### feeder-raceway
 

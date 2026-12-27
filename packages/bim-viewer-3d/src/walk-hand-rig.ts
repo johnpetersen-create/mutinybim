@@ -134,7 +134,7 @@ export class HandBones {
 
 /** Both hands as one mesh and one draw. It stands in the camera's space, casts no shadow and takes no pick. */
 export class HandMesh {
-  readonly mesh: THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshMatcapMaterial>;
+  readonly mesh: THREE.SkinnedMesh<THREE.BufferGeometry, GloveMaterial>;
   readonly hands = [new HandBones(-1), new HandBones(1)] as const;
   private readonly skeleton: RestingSkeleton;
 
@@ -144,6 +144,7 @@ export class HandMesh {
     const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(count * 6), normals = new Float32Array(count * 6);
     const skinIndex = new Uint16Array(count * 8), skinWeight = new Float32Array(count * 8);
+    const finish = new Float32Array(count * 8), glove = new Float32Array(count * 4);
     const index = new Uint32Array(shape.index.length * 2);
     for (const [h, sign] of [-1, 1].entries()) {
       for (let i = 0; i < count * 3; i++) {
@@ -154,6 +155,11 @@ export class HandMesh {
       for (let i = 0; i < count * 4; i++) {
         skinIndex[h * count * 4 + i] = (shape.skinIndex[i] ?? 0) + h * BONES;
         skinWeight[h * count * 4 + i] = shape.skinWeight[i] ?? 0;
+      }
+      for (let i = 0; i < count; i++) {
+        finish.set(FINISH[shape.zone[i] ?? 0] ?? FINISH[0], (h * count + i) * 4);
+        finish[(h * count + i) * 4 + 3] = sign;
+        glove.set([shape.grip[i] ?? -1, shape.joint[i] ?? -1], (h * count + i) * 2);
       }
       for (let i = 0; i < shape.index.length; i += 3) {
         const at = h * shape.index.length + i;
@@ -167,9 +173,13 @@ export class HandMesh {
     geometry.setAttribute("skinIndex", new THREE.BufferAttribute(skinIndex, 4));
     geometry.setAttribute("skinWeight", new THREE.BufferAttribute(skinWeight, 4));
     geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(count * 6), 3));
+    geometry.setAttribute("finish", new THREE.BufferAttribute(finish, 4));
+    geometry.setAttribute("glove", new THREE.BufferAttribute(glove, 2));
     geometry.setIndex(new THREE.BufferAttribute(index, 1));
-    this.mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshMatcapMaterial({ matcap: softLight(), vertexColors: true, toneMapped: false, fog: false }));
+    this.mesh = new THREE.SkinnedMesh(geometry, new GloveMaterial());
     this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+    this.mesh.onBeforeRender = (renderer) => this.mesh.material.exposed(renderer.toneMappingExposure);
     this.mesh.raycast = () => {};
     this.mesh.userData.nonPickable = true;
     this.mesh.bindMode = THREE.DetachedBindMode;
@@ -187,6 +197,35 @@ export class HandMesh {
     return this.hands.flatMap((hand) => hand.bones.map((bone) => bone.matrixWorld.clone().invert()));
   }
 
+  /** How far the left (x) and the right hand (y) are drawn in front of everything, from 0 to 1. */
+  get inFront(): THREE.Vector2 {
+    return this.mesh.material.inFront.value;
+  }
+
+  /** Build the shader for the lights `scene` has now, out of the way, and show the hands when it is done. */
+  warm(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene, offscreen: boolean, done: () => void): void {
+    const target = renderer.getRenderTarget(), buffer = offscreen ? new THREE.WebGLRenderTarget(1, 1) : null;
+    this.mesh.visible = false;
+    const show = () => {
+      this.mesh.visible = true;
+      done();
+    };
+    const failed = (error: unknown) => {
+      // Warming is optional. Restore normal drawing even if it could not finish.
+      console.warn("[Walk hands] shader warm-up failed; drawing normally", error);
+      show();
+    };
+    try {
+      if (buffer) renderer.setRenderTarget(buffer);
+      void renderer.compileAsync(this.mesh, camera, scene).then(show, failed);
+    } catch (error) {
+      failed(error);
+    } finally {
+      if (buffer) renderer.setRenderTarget(target);
+      buffer?.dispose();
+    }
+  }
+
   /** The bones moved: send them to the next draw. */
   moved(): void {
     this.skeleton.changed = true;
@@ -194,12 +233,12 @@ export class HandMesh {
 
   /** Colour each zone, in the order of HAND_ZONES. */
   tint(zones: readonly THREE.Color[]): void {
-    const { zone, palm, shade } = handShape();
+    const { zone, shade } = handShape();
     const color = this.mesh.geometry.getAttribute("color");
     for (let i = 0; i < color.count; i++) {
       const at = i % zone.length;
       const tint = zones[zone[at] ?? 0];
-      const light = (shade[at] ?? 1) * (1 - 0.24 * (palm[at] ?? 0));
+      const light = shade[at] ?? 1;
       if (tint) color.setXYZ(i, tint.r * light, tint.g * light, tint.b * light);
     }
     color.needsUpdate = true;
@@ -208,24 +247,25 @@ export class HandMesh {
   dispose(): void {
     this.mesh.removeFromParent();
     this.mesh.geometry.dispose();
-    this.mesh.material.matcap?.dispose();
     this.mesh.material.dispose();
     this.skeleton.dispose();
   }
 }
 
-/** Fabric, panel, ink, seam, rubber, silver, neon trim, sleeve, and the stripe down it: the order of HAND_ZONES. */
-const GLOVE = [0x087785, 0x20b2ba, 0x142235, 0x394f63, 0x263749, 0xc3d6dc, 0xd8f44a, 0x087785, 0x20b2ba] as const;
-/** How light each zone is beside an avatar's colour, so the glove keeps its seams and plates in any of them. */
-const SHADE = [1, 1.15, 0.6, 0.8, 0.72, 1.35, 1.5, 1, 1.15] as const;
+/** Fabric, the line on the shield, ink, seam, rubber, plates, trim, sleeve, the stripe down it and the lamp: the order of HAND_ZONES. */
+const GLOVE = [0x363a3f, 0x20b2ba, 0x24282d, 0x1b1e22, 0x3f464e, 0x3d444d, 0xd8f44a, 0x3a4048, 0x20b2ba, 0x9fe8ff] as const;
+/** How light each zone is beside an avatar's colour, so the glove keeps its seams and its darker plates in any of them. */
+const SHADE = [1, 1.25, 0.42, 0.5, 0.55, 0.56, 1.15, 1, 1.15, 1.6] as const;
+/** The parts that take a walker's colour. */
+const ACCENTS: ReadonlySet<number> = new Set([HAND_ZONES.panel, HAND_ZONES.trim, HAND_ZONES.stripe]);
+/** What each zone is like to light: how rough, which weave (0 none, 1 knit, 2 ribs, 3 twill), and how much of its colour it gives off. The last place is for the side it is on. */
+const FINISH = [
+  [0.82, 1, 0, 1], [0.35, 0, 0.2, 1], [0.86, 2, 0, 1], [0.7, 0, 0, 1], [0.6, 0, 0, 1], [0.34, 0, 0, 1], [0.4, 0, 0.2, 1], [0.78, 3, 0, 1], [0.5, 0, 0.12, 1], [0.3, 0, 1.4, 1],
+] as const;
 
-/** A walker's own gloves: their accent on the plates and stripe, over a dark fabric of the same hue. Teal without one. */
+/** A walker's own gloves: graphite, with the accent other walkers know them by in a line on the back, the cuff's trim and a stripe down the sleeve. Teal and neon without one. */
 export function gloveColors(accent?: THREE.Color): readonly THREE.Color[] {
-  return GLOVE.map((hex, zone) => {
-    if (!accent) return new THREE.Color(hex);
-    if (zone === HAND_ZONES.panel || zone === HAND_ZONES.stripe) return accent.clone();
-    return zone === HAND_ZONES.fabric || zone === HAND_ZONES.sleeve ? accent.clone().multiplyScalar(0.42) : new THREE.Color(hex);
-  });
+  return GLOVE.map((hex, zone) => (accent && ACCENTS.has(zone) ? accent.clone() : new THREE.Color(hex)));
 }
 
 /** An avatar's hands, all of one colour, and its sleeve. */
@@ -233,27 +273,165 @@ export function avatarColors({ hand, sleeve }: HandColors): readonly THREE.Color
   return SHADE.map((shade, zone) => (zone === HAND_ZONES.sleeve || zone === HAND_ZONES.stripe ? sleeve : hand).clone().multiplyScalar(shade));
 }
 
-/** Soft light from over the walker's left shoulder, as a picture of a lit ball. The hands then read the same in any view style, by day or night. */
-function softLight(): THREE.DataTexture {
-  const size = 64;
-  const data = new Uint8Array(size * size * 4);
-  const n = new THREE.Vector3();
-  const key = new THREE.Vector3(-0.42, 0.74, 0.53).normalize();
-  for (let i = 0; i < size * size; i++) {
-    const x = ((i % size) + 0.5) / size * 2 - 1, y = (Math.floor(i / size) + 0.5) / size * 2 - 1;
-    const r = Math.min(Math.hypot(x, y), 1);
-    n.set(x, y, Math.sqrt(Math.max(0, 1 - r * r)));
-    const lit = Math.max(0, n.dot(key) * 0.62 + 0.38);
-    const light = 0.37 + 0.66 * lit ** 1.25 + 0.05 * Math.max(0, n.dot(key)) ** 24 - 0.1 * r ** 6;
-    // A little cooler in shadow, as under a sky.
-    data[i * 4] = 255 * Math.min(1, light);
-    data[i * 4 + 1] = 255 * Math.min(1, light * 0.99 + 0.006);
-    data[i * 4 + 2] = 255 * Math.min(1, light * 0.96 + 0.03);
-    data[i * 4 + 3] = 255;
+/**
+ * What the gloves are made of. The place lights them as it does everything in
+ * it: sun, sky, lamps and shadows. The weave, the seams, the creases and the
+ * grip are worked out in the hand's own drawn metres, so they stay on it as
+ * the fingers bend, and fade out where they are finer than a pixel.
+ */
+class GloveMaterial extends THREE.MeshStandardMaterial {
+  /** 1 over the exposure, for what should look the same however dark the place is. */
+  private readonly steady = { value: 1 };
+  /** How far each hand, the left and the right, is drawn in front of everything: 1 at rest, 0 at its true depth. */
+  readonly inFront = { value: new THREE.Vector2(1, 1) };
+
+  constructor() {
+    super({ vertexColors: true, metalness: 0, fog: false });
   }
-  const texture = new THREE.DataTexture(data, size, size);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = texture.minFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
+
+  exposed(exposure: number): void {
+    this.steady.value = 1 / Math.max(exposure, 1e-3);
+  }
+
+  // On the class, as the sun's cascades put their own on the material and take it off again.
+  override onBeforeCompile(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    shader.uniforms.steady = this.steady;
+    shader.uniforms.inFront = this.inFront;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${GLOVE_PARS}\nattribute vec4 finish;\nattribute vec2 glove;\nuniform vec2 inFront;`)
+      .replace("#include <project_vertex>", `#include <project_vertex>
+	// Into the nearest twentieth of the depth there is, so a post beside a walker doesn't slice a resting hand.
+	gl_Position.z = mix( gl_Position.z, 0.05 * gl_Position.z - 0.95 * gl_Position.w, finish.w < 0.0 ? inFront.x : inFront.y );
+	// An arm that comes nearer than the view can see is still whole.
+	gl_Position.z = max( gl_Position.z, - 0.999 * gl_Position.w );`)
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+	vec3 drawnSide = vec3( finish.w, 1.0, 1.0 );
+	vDrawn = position * drawnSide;
+	vDrawnNormal = normal * drawnSide;
+	vFinish = finish.xyz;
+	vGlove = glove;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${GLOVE_PARS}\n${GLOVE_SURFACE}`)
+      // A walker's own flashlight starts among their hands and shines past them. Nothing so near burns them white.
+      .replace("#include <lights_pars_begin>", THREE.ShaderChunk.lights_pars_begin.replaceAll("getDistanceAttenuation( lightDistance,", "smoothstep( 0.15, 1.2, lightDistance ) * getDistanceAttenuation( max( lightDistance, 1.2 ),"))
+      // A view's crop box is for the model. The walker stands outside it sometimes, hands and all.
+      .replace("#include <clipping_planes_fragment>", "")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+	Glove glove = gloveAt( vDrawn, vDrawnNormal );
+	diffuseColor.rgb *= glove.tint;`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = glove.roughness;")
+      .replace("#include <normal_fragment_maps>", "normal = gloveNormal( normal, glove.slope );")
+      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += vColor.rgb * vFinish.z * steady;")
+      .replace("#include <opaque_fragment>", `// Never a black shape: where the place hardly lights them, a soft light of their own takes over.
+	float softly = 0.5 + 0.5 * dot( normal, vec3( -0.42, 0.74, 0.53 ) );
+	vec3 least = ( diffuseColor.rgb + 0.004 ) * ( 0.2 + 0.6 * softly * softly ) * steady;
+	outgoingLight += least * saturate( 1.0 - luminance( outgoingLight ) / max( luminance( least ), 1e-5 ) );
+	#include <opaque_fragment>`);
+  }
+
+  override customProgramCacheKey(): string {
+    return "walk-gloves";
+  }
 }
+
+const GLOVE_PARS = /* glsl */ `
+varying vec3 vDrawn;
+varying vec3 vDrawnNormal;
+varying vec3 vFinish;
+varying vec2 vGlove;`;
+
+const GLOVE_SURFACE = /* glsl */ `
+uniform float steady;
+
+struct Glove {
+	vec3 tint;
+	float roughness;
+	/** How the relief rises from this pixel to the next, across and down (m). */
+	vec2 slope;
+};
+
+/** 1 on a line where 'at' is 0, 'width' wide in metres, whatever 'at' counts. */
+float gloveLine( float at, float width, float pixel ) {
+	float across = max( length( vec2( dFdx( at ), dFdy( at ) ) ), 1e-6 );
+	float away = abs( at ) / across * pixel;
+	return ( 1.0 - smoothstep( width * 0.5, width * 0.5 + pixel, away ) ) * min( 1.0, width / pixel );
+}
+
+/** The height of the weave at a point of the drawn hand, from 0 to 1. */
+float gloveWeave( vec3 p, vec3 n, float kind, float grip ) {
+	vec3 a = abs( n );
+	if ( kind > 1.5 ) {
+		// Whole numbers of ribs and of twill lines go round the arm, so neither has a join.
+		float round = atan( p.z * 1.3, p.x );
+		return 0.5 + 0.5 * sin( kind < 2.5 ? round * 78.0 : round * 120.0 + p.y * 3600.0 );
+	}
+	vec2 on = a.z > a.x ? p.xy : p.zy;
+	// The grip is a field of small raised cells.
+	if ( grip > 0.0 ) {
+		vec2 q = on / 0.0021;
+		q.x += 0.5 * mod( floor( q.y ), 2.0 );
+		q = fract( q ) - 0.5;
+		return 1.0 - smoothstep( 0.22, 0.42, length( q ) );
+	}
+	// Knit: columns of small Vs.
+	vec2 q = on / vec2( 0.0017, 0.0013 );
+	float side = abs( fract( q.x ) - 0.5 );
+	float stitch = abs( fract( q.y + side * 1.7 ) - 0.5 ) * 2.0;
+	return smoothstep( 0.1, 0.75, stitch ) * smoothstep( 0.0, 0.14, side ) * ( 1.0 - smoothstep( 0.4, 0.5, side ) );
+}
+
+/** The folds of the sleeve (m): it bunches behind the cuff and in the crook of the elbow. */
+float sleeveFolds( vec3 p ) {
+	float round = atan( p.z, p.x ), back = - p.y;
+	float cuff = ( back - 0.062 ) / 0.03, elbow = ( back - ${FOREARM_M} ) / 0.07;
+	return 0.0011 * exp( - cuff * cuff ) * sin( back * 390.0 + 1.7 * sin( round + 0.6 ) + 0.8 * sin( 2.0 * round ) )
+		+ 0.0015 * exp( - elbow * elbow ) * sin( back * 190.0 + 2.2 * sin( round - 0.8 ) )
+		+ 0.0004 * sin( back * 47.0 + 2.0 * sin( round + 1.0 ) + round );
+}
+
+Glove gloveAt( vec3 p, vec3 n ) {
+	vec3 px = dFdx( p ), py = dFdy( p );
+	float pixel = max( length( px ), length( py ) );
+	float kind = vFinish.y, grip = vGlove.x, joint = vGlove.y;
+	Glove g = Glove( vec3( 1.0 ), vFinish.x, vec2( 0.0 ) );
+	if ( kind < 0.5 ) return g;
+	float near = 1.0 - ( kind > 2.5 ? smoothstep( 0.0003, 0.0006, pixel ) : smoothstep( 0.00035, 0.0009, pixel ) );
+	float depth = near * ( kind > 2.5 ? 0.00008 : grip > 0.0 && kind < 1.5 ? 0.0003 : 0.00022 );
+	float h = gloveWeave( p, n, kind, grip );
+	g.slope = vec2( gloveWeave( p + px, n, kind, grip ), gloveWeave( p + py, n, kind, grip ) ) - h;
+	g.slope *= depth;
+	g.tint *= mix( 1.0, kind > 2.5 ? 0.94 + 0.12 * h : 0.78 + 0.34 * h, near );
+	if ( kind > 2.5 ) {
+		float fold = sleeveFolds( p );
+		g.slope += vec2( sleeveFolds( p + px ), sleeveFolds( p + py ) ) - fold;
+		g.tint *= 1.0 + 70.0 * fold;
+	}
+	if ( kind > 1.5 ) return g;
+
+	float held = smoothstep( -0.02, 0.02, grip );
+	g.tint *= mix( 1.0, 0.55, held );
+	g.roughness = mix( g.roughness, 0.95, held );
+
+	// Every line is worked out everywhere, as its width needs the pixels beside it, and then kept to its own part.
+	float digit = step( 0.12, joint );
+	float seams = gloveLine( grip, 0.0006, pixel );
+	// Creases over each digit's two joints.
+	float creases = 0.0;
+	for ( int i = -1; i <= 1; i ++ ) creases = max( creases, max( gloveLine( joint - 1.0 - float( i ) * 0.085, 0.0008, pixel ), gloveLine( joint - 2.0 - float( i ) * 0.11, 0.0006, pixel ) ) );
+	seams = max( seams, digit * creases * mix( 0.75, 0.4, held ) );
+	// A panel line either side of the shield, from the cuff up to the knuckles.
+	seams = max( seams, step( 0.0, n.z ) * step( p.y, 0.082 ) * ( 1.0 - held ) * gloveLine( abs( p.x - 0.001 ) - 0.0195 - 0.09 * p.y, 0.0006, pixel ) );
+	// The palm's own folds.
+	float folds = max( gloveLine( length( p.xy - vec2( -0.034, 0.03 ) ) - 0.034, 0.0008, pixel ), gloveLine( p.y - 0.07 - 0.25 * p.x, 0.0008, pixel ) );
+	seams = max( seams, 0.7 * ( 1.0 - digit ) * held * folds );
+	g.tint *= 1.0 - 0.62 * seams;
+	return g;
+}
+
+/** Bump the surface by its relief (Mikkelsen's unparametrized surfaces). */
+vec3 gloveNormal( vec3 n, vec2 slope ) {
+	vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition );
+	vec3 r1 = cross( sy, n ), r2 = cross( n, sx );
+	float det = dot( sx, r1 );
+	return normalize( abs( det ) * n - sign( det ) * ( slope.x * r1 + slope.y * r2 ) );
+}`;

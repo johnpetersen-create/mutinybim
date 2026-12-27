@@ -30,14 +30,14 @@ function connector(from: PartConnector): Record<string, unknown> {
   return out;
 }
 
-/** Every text in some JSON: its words and its keys. */
-export function wordsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
+/** Every text in some JSON: its words and, unless `keys` is false, its keys. */
+export function wordsIn(value: unknown, out: Set<string> = new Set(), keys = true): Set<string> {
   if (typeof value === "string") out.add(value);
-  else if (Array.isArray(value)) for (const v of value) wordsIn(v, out);
+  else if (Array.isArray(value)) for (const v of value) wordsIn(v, out, keys);
   else if (typeof value === "object" && value !== null) {
     for (const [key, v] of Object.entries(value)) {
-      out.add(key);
-      wordsIn(v, out);
+      if (keys) out.add(key);
+      wordsIn(v, out, keys);
     }
   }
   return out;
@@ -54,7 +54,7 @@ function unnamed<T>(value: T): T {
 
 /**
  * The part's drawing without its names, its table of sizes, its plan symbols
- * or where an imported body's file is kept: the file's digest says which one
+ * or where a file that shapes it is kept: the file's digest says which one
  * it is. Its sketches and features are hundreds of fields deep and nearly all
  * of them draw, so what is sent is what the drawing's schema names, less
  * these. The play copy's test lists every text in that schema.
@@ -65,7 +65,9 @@ function playedModel(model: AnyPartModel): AnyPartModel {
     ...unnamed(model),
     types: [],
     ...("symbols" in model ? { symbols: [] } : {}),
-    features: features.map((f) => (f.kind === "imported" ? { ...unnamed(f), body: { ...f.body, fileId: "guest" } } : unnamed(f))),
+    features: features.map((f) => f.kind === "imported" ? { ...unnamed(f), body: { ...f.body, fileId: "guest" } }
+      : f.kind === "skin" && f.surface ? { ...unnamed(f), surface: { ...f.surface, fileId: "guest" } }
+      : unnamed(f)),
   } as AnyPartModel;
 }
 
@@ -95,11 +97,11 @@ function playedBehaviors(stored: readonly PartBehavior[]): PartBehavior[] {
 
 /**
  * Drawn all or partly from a file guests can't have. They get what travels inside the definition, and a mesh file the
- * model's own record names (`given`), which their page asks for by its digest.
+ * model's own record names (`given`), which their page asks for by its digest. A surface file isn't given yet.
  */
 export function hasOutsideFile(def: PartTypeDefinition, given: (digest: string) => boolean): boolean {
   if (def.visualAsset !== undefined && !travels(def.visualAsset.uri)) return true;
-  return def.model?.features.some((f) => f.kind === "imported" && !(f.body.format === MESH_FILE_FORMAT && given(f.body.contentHash))) ?? false;
+  return def.model?.features.some((f) => (f.kind === "skin" && f.surface !== undefined) || (f.kind === "imported" && !(f.body.format === MESH_FILE_FORMAT && given(f.body.contentHash)))) ?? false;
 }
 
 interface PlayedPartType {

@@ -4,6 +4,7 @@ import type { DetailLevel, PartFeature, PartModel } from "./schema";
 import { isPartModel2, isPartModel3, type AnyPartModel } from "./schema-3";
 import { modelDims2, resolvePartModel2 } from "./resolve-2";
 import { modelDims3, resolvePartModel3 } from "./resolve-3";
+import { skinWears } from "./schema-2";
 import { boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, resolveSketchSet, safeNum, type ModelIssue, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
 import { sketchProfile } from "./sketch";
 
@@ -26,7 +27,7 @@ export function featureMaterials(model: AnyPartModel) {
   for (const feature of model.features) {
     if (!("operation" in feature) || feature.operation !== "join") continue;
     const material = feature.material?.trim() || undefined;
-    if (feature.kind === "skin") for (const { material: own, materials = [] } of feature.patches) for (const m of [own, ...materials.map((x) => x.material)]) if (m) finishes.add(m);
+    if (feature.kind === "skin") for (const m of skinWears(feature)) if (m) finishes.add(m);
     if (material) byId.set(feature.id, material);
     finishes.add(material);
   }

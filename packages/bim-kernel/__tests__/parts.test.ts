@@ -4,6 +4,9 @@
 import {
   CONNECTOR_END_TYPES_FEATURE,
   withUpgradePolicy,
+  assetRegister,
+  withAssetCare,
+  WARRANTY_START_PARAM,
   builtinPartTypes,
   applyChangeset,
   asElementId,
@@ -326,6 +329,33 @@ describe("delete_elements dependency policy", () => {
 });
 
 describe("collaborative undo", () => {
+  it("keeps both installed units' dates through a switch to per-unit starts and restores the shared date on undo", () => {
+    withUpgradePolicy((feature) => feature === CONNECTOR_END_TYPES_FEATURE, () => {
+      const m = withLevel();
+      const shared = withAssetCare(DIFFUSER.definition, { warrantyStart: "2027-07-15", warrantyYears: 2 });
+      for (const [partId, x] of [["a", 1000], ["b", 2000]] as const) {
+        m.ok(PRIYA, {
+          type: "place_part", partId, typeId: "primary", partType: shared, levelId: "lvl-1",
+          position: { x, y: 2000 }, values: { airflow: 180 },
+        });
+      }
+      const ends = () => assetRegister(m.head.elements).rows.filter((r) => r.type.id === "primary").map((r) => r.warrantyEnd);
+      const sharedEnd = { value: "2029-07-15", basis: "type" };
+      expect(ends()).toEqual([sharedEnd, sharedEnd]);
+      const definition = withAssetCare(shared, { warrantyStartPerUnit: true });
+      const cs = m.ok(PRIYA, { type: "save_part_types", preserveInstanceParams: true, types: [{ typeId: "primary", definition }] });
+      const unitEnd = { ...sharedEnd, basis: "instance" };
+      expect(ends()).toEqual([unitEnd, unitEnd]);
+      for (const id of ["a", "b"]) expect(m.el(id)).toMatchObject({ values: { airflow: 180, [WARRANTY_START_PARAM]: "2027-07-15" } });
+      expect(validateModel(m.head)).toEqual([]);
+      m.ok(PRIYA, { type: "undo", revision: cs.revision });
+      expect(ends()).toEqual([sharedEnd, sharedEnd]);
+      expect(m.el("primary")).toMatchObject({ definition: shared });
+      for (const id of ["a", "b"]) expect(m.el(id)).not.toHaveProperty(`values.${WARRANTY_START_PARAM}`);
+    });
+  });
+
+
   it("drops only explicitly retired instance values and restores them with the type on undo", () => {
     // Use one connector schema throughout placement, library reload and undo.
     withUpgradePolicy((feature) => feature === CONNECTOR_END_TYPES_FEATURE, () => {

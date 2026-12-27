@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 export { cutList, frameWall, headerOf, isComplete, lumberOf, missingSettings, type CutRow, type FramingEnd, type FramingFinding, type FramingInput, type FramingMember, type FramingOpeningInput, type FramingResult, type FramingRole, type FramingSettings, type FramingTee, type Lumber, type OpeningOverride } from "./wall-framing-members";
-export { DEFAULT_KINGS_PER_SIDE, DEFAULT_SILL_PLIES, encodeOpeningOverrides, encodeSaved, FRAMING_KEYS, FRAMING_OPENINGS_KEYS, FRAMING_OPENINGS_MAX_LENGTH, openingOverrideValues, FRAMING_PART_KEYS, FRAMING_SAVED_MAX_LENGTH, isWallFraming, readFramingSettings, readOpeningOverrides, WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS, type ReadFramingSettings, type SavedFraming } from "./wall-framing-settings";
+export { DEFAULT_KINGS_PER_SIDE, DEFAULT_SILL_PLIES, encodeOpeningOverrides, encodeSaved, FRAMING_KEYS, FRAMING_OPENINGS_KEYS, FRAMING_OPENINGS_MAX_LENGTH, openingOverrideValues, readStudPacks, studPackValue, FRAMING_PART_KEYS, FRAMING_SAVED_MAX_LENGTH, isWallFraming, readFramingSettings, readOpeningOverrides, WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS, type ReadFramingSettings, type SavedFraming } from "./wall-framing-settings";
 export { framingSetsByWall } from "../wall-material";
 export { framingMemberId, wallFramingOf, type PlacedMember, type WallFramingRead } from "./wall-framing-from-model";
 export { planWallFramingSave, planWallFramingUnsave, savedFramingPartIds, type WallFramingSavePlan } from "./wall-framing-save";

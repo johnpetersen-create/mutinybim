@@ -140,7 +140,12 @@ describe("rebase keeps a stored record it never changed (legacy part type materi
     const reply = expectAnswer(await onBranch.client.request({ type: "branch_rebase" }), "branch_rebase_result");
     expect(reply.status).toBe("conflict");
     expect(reply.warnings).toBeUndefined();
-    expect(reply.conflicts).toEqual([{ elementId: "t-finished-panel", words: expect.stringContaining(`"project.panel_finish" is not a material in this model`) }]);
+    // The shared dependency reader now catches the removal before replaying edits.
+    expect(reply.conflicts).toEqual([{
+      kind: "deleted_on_main", elementKind: "part_type", elementId: "t-finished-panel",
+      dependentIds: ["etype:material:PROJECT.PANEL_FINISH"],
+      words: expect.stringContaining("Access Panel Finished uses Panel finish, which the receiving side removed"),
+    }]);
   });
 
   it("still refuses when the rebase changes the record: a conflict resolved to the branch's stale body", async () => {

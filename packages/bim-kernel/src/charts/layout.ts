@@ -1,12 +1,13 @@
 import { clipPolygonToConvex } from "../drawing/polygon-clip";
 import type { Primitive } from "../drawing/sheet";
 import { estimateTextWidthMm, fitTextToWidth, wrapTextToWidth } from "../drawing/table-blocks";
+import { segmentSpansInOutline } from "../geometry";
 import { clipSegment } from "../reference";
 import type { Vec2 } from "../types";
 import { axisPosition, type ChartTick } from "./axis";
 import type { ChartStatus } from "./contract";
 import type { ChartPoint, ChartResult, ChartSeriesDrawn } from "./evaluate";
-import { areaInk, drawArea, drawPath, drawSymbol, lineInk, pointInk } from "./style";
+import { drawArea, drawPath, drawSymbol, lineInk, seriesInks, type SeriesInk } from "./style";
 
 /** A chart on paper, in mm from `min` with y down. Text keeps its size however small the chart is; marks give way first. */
 
@@ -23,6 +24,8 @@ const OFF_AXIS = 2.4;
 const BAR = 24;
 const LINE = 1.5;
 const SYMBOL_R = 1.1;
+/** The part of a symbol no name may cover; its own name starts just past it. */
+const MARK_R = 0.9;
 /** More points than this in one series are shaded by how many share a square. */
 const SINGLE_POINTS = 2000;
 const CELL = 1.5;
@@ -85,17 +88,6 @@ interface Box {
   readonly y1: number;
 }
 const touching = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
-
-type Ink = { readonly kind: "line"; readonly index: number } | { readonly kind: "point"; readonly index: number } | { readonly kind: "fill"; readonly index: number };
-
-/** Each series' place among the marks it must be told apart from. */
-function inks(series: readonly ChartSeriesDrawn[]): readonly Ink[] {
-  const next = { line: 0, point: 0, fill: 0 };
-  return series.map((s) => {
-    const kind = s.mark === "line" || s.mark === "step" ? "line" : s.mark === "scatter" ? "point" : "fill";
-    return { kind, index: next[kind]++ };
-  });
-}
 
 /** One path per unbroken run of points. */
 function runs(points: readonly (ChartPoint | null)[]): ChartPoint[][] {
@@ -166,13 +158,13 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
   }
   if (footnotes.length) foot -= GAP;
 
-  const ink = inks(c.series);
+  const ink = seriesInks(c.series);
   const swatch = 8;
   const legendRows: { readonly at: number; readonly index: number; readonly text: string }[][] = [[]];
   if (c.legend) {
     let x = 0;
     c.series.forEach((s, index) => {
-      if (!s.points.some(Boolean)) return;
+      if (!s.points.some(Boolean) || (s.named ?? "legend") !== "legend") return;
       const text = fitTextToWidth(s.label, TICK, size.x - swatch - 6);
       const width = swatch + 1.5 + wide(text, TICK) + 4;
       if (x > 0 && x + width > size.x - 2) {
@@ -239,17 +231,31 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
   const xShown = spaced(c.x.ticks, sx, (t) => (upright ? TICK : wide(t.label, TICK)));
   const yShown = spaced(c.y.ticks, syOf, () => TICK);
   const taken: Box[] = [];
-  if (!c.grid.length || c.x.scale !== "category") {
-    for (const t of c.x.scale === "category" ? [] : c.x.ticks) out.push({ kind: "line", a: { x: sx(t.at), y: y0 }, b: { x: sx(t.at), y: y1 }, pen: "thin", dash: [0.5, 1], tone: "halftone" });
+  const region = c.region?.map(place);
+  const gridline = (a: Vec2, b: Vec2) => {
+    // Only over the part of the plot that means anything.
+    const [ux, uy] = [Math.sign(b.x - a.x), Math.sign(b.y - a.y)];
+    const at = (s: number): Vec2 => ({ x: a.x + ux * s, y: a.y + uy * s });
+    const spans = region ? segmentSpansInOutline(region, a, b) : [[0, Math.hypot(b.x - a.x, b.y - a.y)] as const];
+    for (const [from, to] of spans) out.push({ kind: "line", a: at(from), b: at(to), pen: "thin", dash: [0.5, 1], tone: "halftone" });
+  };
+  for (const t of c.x.scale === "category" ? [] : c.x.ticks) gridline({ x: sx(t.at), y: y0 }, { x: sx(t.at), y: y1 });
+  for (const t of c.y.scale === "category" ? [] : c.y.ticks) gridline({ x: x0, y: sy(t.at) }, { x: x1, y: sy(t.at) });
+  const curves = c.grid.map((line) => ({ ...line, path: line.points.map(place) }));
+  const inGrid = new Busy(lo);
+  for (const { path, dash = "solid", pen = "thin" } of curves) {
+    // A heavier line is a boundary (saturation), so it prints full.
+    clipped(path, { ...lineInk({ dash, pen }), ...(pen === "thin" ? { tone: "halftone" } : {}) });
+    inGrid.path(path);
   }
-  for (const t of c.y.scale === "category" ? [] : c.y.ticks) out.push({ kind: "line", a: { x: x0, y: sy(t.at) }, b: { x: x1, y: sy(t.at) }, pen: "thin", dash: [0.5, 1], tone: "halftone" });
-  for (const line of c.grid) {
-    const path = line.points.map(place);
-    clipped(path, { ...lineInk(0, { dash: line.dash ?? "solid", pen: line.pen ?? "thin" }), tone: "halftone" });
-    if (!line.label) continue;
+  const namedCurves = c.references.flatMap((r) => (r.path && r.label ? [r.path.map(place)] : []));
+  for (const line of curves) {
+    const { path } = line;
+    // A reference on this very curve says its own name.
+    if (!line.label || namedCurves.some((r) => runsAlong(path.filter((p) => inside(p, lo, hi)), r))) continue;
     const seen = path.filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1);
     const end = seen[seen.length - 1];
-    if (end) label(out, taken, line.label, end, lo, hi, TICK);
+    if (end) label(out, taken, inGrid, line.label, end, lo, hi);
   }
   const bars = c.barSlots || 1;
   const centres = (p: ChartPoint) => (c.barsLieDown ? p.y : p.x);
@@ -262,7 +268,7 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
   c.series.forEach((s, i) => {
     const mine = ink[i];
     if (mine?.kind !== "fill") return;
-    const area = areaInk(mine.index, s.style);
+    const area = mine.ink;
     const fill = (outline: readonly Vec2[]) => {
       const kept = clipPolygonToConvex(outline, plot);
       if (kept.length >= 3) drawArea(out, kept, area);
@@ -308,12 +314,24 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
     else out.push({ kind: "text", at: { x: sx(at) + TICK / 2, y: y1 - 1.4 }, text, size: TICK, anchor: "start", rotate: -90, italic: true });
   }
 
+  /** Names that go beside a line: placed once every line is down, so none is printed through. */
+  const named: { readonly text: string; readonly path: readonly Vec2[] }[] = [];
+  const busy = new Busy(lo);
+  for (const n of numbers) busy.box(n.box);
   for (const r of c.references) {
+    if (r.path) {
+      const path = r.path.map(place);
+      clipped(path, lineInk({ pen: "wide", dash: "long_dash", ...r.style }));
+      busy.path(path);
+      if (r.label) named.push({ text: r.label, path });
+      continue;
+    }
     const p = r.axis === "x" ? sx(r.at) : syOf(r.at);
     if (r.axis === "x" ? p < x0 - 0.01 || p > x1 + 0.01 : p < y0 - 0.01 || p > y1 + 0.01) continue;
     const path = r.axis === "x" ? [{ x: p, y: y1 }, { x: p, y: y0 }] : [{ x: x0, y: p }, { x: x1, y: p }];
-    drawPath(out, path, lineInk(0, { pen: "wide", dash: "long_dash", ...r.style }));
-    if (r.label) label(out, taken, r.label, path[1] ?? lo, lo, hi, TICK, true);
+    drawPath(out, path, lineInk({ pen: "wide", dash: "long_dash", ...r.style }));
+    busy.path(path);
+    if (r.label) named.push({ text: r.label, path });
   }
 
   // Lines and points, over everything.
@@ -325,12 +343,14 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
     const paper = s.points.map((p) => (p ? { ...p, ...place(p) } : null));
     for (const p of paper) if (p?.label && inside(p, lo, hi)) labels.push({ at: p, text: p.label });
     if (mine.kind === "line") {
-      const line = lineInk(mine.index, s.style);
-      const symbol = line.symbol ? pointInk(0, { symbol: line.symbol, ...(line.color ? { color: line.color } : {}) }) : null;
+      const line = mine.ink;
+      const symbol = line.symbol ? { symbol: line.symbol, solid: true, ...(line.color ? { color: line.color } : {}) } : null;
       for (const run of runs(paper)) {
-        clipped(thin(s.mark === "step" ? stairs(run, c.x.scale === "category" ? pitch : null) : run), line);
+        const path = thin(s.mark === "step" ? stairs(run, c.x.scale === "category" ? pitch : null) : run);
+        clipped(path, line);
+        busy.path(path);
         if (!symbol) continue;
-        let since = 6 + mine.index;
+        let since = 6 + i;
         let before: Vec2 | null = null;
         for (const p of run) {
           since += before ? Math.hypot(p.x - before.x, p.y - before.y) : 0;
@@ -342,13 +362,31 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
       }
       return;
     }
+    if (mine.kind === "fill" && s.mark !== "bar") {
+      for (const run of runs(paper)) {
+        busy.path(run);
+        busy.path(run.flatMap((p) => (p.from === undefined ? [] : [{ x: p.x, y: syOf(p.from) }])));
+      }
+    }
     if (mine.kind !== "point") return;
     const shown = paper.filter((p): p is ChartPoint => p !== null && inside(p, lo, hi));
     if (shown.length > SINGLE_POINTS) densest = Math.max(densest, cloud(out, shown, lo));
-    else for (const p of shown) drawSymbol(out, p, shown.length > 300 ? SYMBOL_R / 2 : SYMBOL_R, pointInk(mine.index, s.style));
+    else for (const p of shown) drawSymbol(out, p, shown.length > 300 ? SYMBOL_R / 2 : SYMBOL_R, mine.ink);
+    for (const p of shown) {
+      const mark = { x0: p.x - MARK_R, y0: p.y - MARK_R, x1: p.x + MARK_R, y1: p.y + MARK_R };
+      busy.box(mark);
+      // A name never hides a point. Among hundreds there may be no other place.
+      if (shown.length <= 300) taken.push(mark);
+    }
   });
+  c.series.forEach((s) => {
+    if (s.named !== "end") return;
+    const path = runs(s.points).at(-1)?.map(place);
+    if (path) named.push({ text: s.label, path });
+  });
+  for (const n of named) labelAlong(out, taken, busy, n.text, n.path, lo, hi);
   let unlabeled = 0;
-  for (const l of labels) if (!label(out, taken, l.text, l.at, lo, hi, TICK)) unlabeled++;
+  for (const l of labels) if (!label(out, taken, busy, l.text, l.at, lo, hi)) unlabeled++;
   const small = [...(densest ? [`Darker squares hold more points, up to ${densest}`] : []), ...(unlabeled ? [`${unlabeled} labels don't fit`] : [])].join(". ");
   if (small) out.push({ kind: "text", at: { x: x1 - 0.5, y: y0 + NOTE }, text: small, size: NOTE, anchor: "end", mask: true });
   return out;
@@ -442,42 +480,140 @@ function cloud(out: Primitive[], points: readonly Vec2[], origin: Vec2): number 
   return most;
 }
 
-/** Text beside a point where nothing else is printed; false when there is no such place. A forced one takes the first place that is on the plot. */
-function label(out: Primitive[], taken: Box[], text: string, at: Vec2, lo: Vec2, hi: Vec2, size: number, force = false): boolean {
-  const w = wide(text, size, true);
+/** Where lines and points already are, by the square millimetre. */
+class Busy {
+  private readonly cells = new Set<string>();
+  constructor(private readonly origin: Vec2) {}
+
+  private cell(x: number, y: number): readonly [number, number] {
+    return [Math.floor(x - this.origin.x), Math.floor(y - this.origin.y)];
+  }
+
+  path(points: readonly Vec2[]): void {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      if (!a || !b) continue;
+      const steps = Math.min(4000, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2));
+      for (let s = 0; s <= steps; s++) this.cells.add(this.cell(a.x + ((b.x - a.x) * s) / (steps || 1), a.y + ((b.y - a.y) * s) / (steps || 1)).join());
+    }
+  }
+
+  box(b: Box): void {
+    this.some(b, (key) => {
+      this.cells.add(key);
+      return false;
+    });
+  }
+
+  under(b: Box): boolean {
+    return this.some(b, (key) => this.cells.has(key));
+  }
+
+  private some(b: Box, test: (key: string) => boolean): boolean {
+    const [x0, y0] = this.cell(b.x0, b.y0);
+    const [x1, y1] = this.cell(b.x1, b.y1);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) if (test(`${x},${y}`)) return true;
+    return false;
+  }
+}
+
+/** The places a label may stand beside a point, best first, that are on the plot. */
+function besides(text: string, at: Vec2, lo: Vec2, hi: Vec2, bold: boolean): Box[] {
+  const w = wide(text, TICK, bold);
   const gap = 1.4;
   const spots: readonly (readonly [number, number])[] = [
     [at.x + gap, at.y - gap],
     [at.x - gap - w, at.y - gap],
-    [at.x + gap, at.y + gap + size],
-    [at.x - gap - w, at.y + gap + size],
+    [at.x + gap, at.y + gap + TICK],
+    [at.x - gap - w, at.y + gap + TICK],
+    [at.x + gap * 1.3, at.y + TICK / 2],
+    [at.x - gap * 1.3 - w, at.y + TICK / 2],
     [at.x - w / 2, at.y - gap * 1.4],
-    [at.x - w / 2, at.y + gap * 1.4 + size],
+    [at.x - w / 2, at.y + gap * 1.4 + TICK],
   ];
-  const boxes = spots.map(([x, y]) => ({ x0: x - 0.4, y0: y - size - 0.4, x1: x + w + 0.4, y1: y + 0.5 })).filter((b) => b.x0 >= lo.x && b.x1 <= hi.x && b.y0 >= lo.y - size && b.y1 <= hi.y);
-  const box = boxes.find((b) => !taken.some((t) => touching(b, t))) ?? (force ? boxes[0] : undefined);
-  if (!box) return false;
+  return spots.map(([x, y]) => ({ x0: x - 0.4, y0: y - TICK - 0.4, x1: x + w + 0.4, y1: y + 0.5 })).filter((b) => b.x0 >= lo.x && b.x1 <= hi.x && b.y0 >= lo.y - TICK && b.y1 <= hi.y);
+}
+
+function print(out: Primitive[], taken: Box[], text: string, box: Box, bold: boolean): void {
   taken.push(box);
   // Its own white ground: a text mask is sized by letter count, too narrow for capitals over a hatch.
   out.push(
     { kind: "fill", points: [{ x: box.x0, y: box.y0 }, { x: box.x1, y: box.y0 }, { x: box.x1, y: box.y1 }, { x: box.x0, y: box.y1 }], grey: 1 },
-    { kind: "text", at: { x: box.x0 + 0.4, y: box.y1 - 0.5 }, text, size, anchor: "start", ...(force ? { bold: true } : {}) },
+    { kind: "text", at: { x: box.x0 + 0.4, y: box.y1 - 0.5 }, text, size: TICK, anchor: "start", ...(bold ? { bold: true } : {}) },
   );
+}
+
+const free = (taken: readonly Box[]) => (b: Box) => !taken.some((t) => touching(b, t));
+
+/** Text beside a point, off every line where it can be and over one on white where it can't; false when other text leaves no place. */
+function label(out: Primitive[], taken: Box[], busy: Busy, text: string, at: Vec2, lo: Vec2, hi: Vec2): boolean {
+  const open = besides(text, at, lo, hi, false).filter(free(taken));
+  const box = open.find((b) => !busy.under(b)) ?? open[0];
+  if (!box) return false;
+  print(out, taken, text, box, false);
   return true;
 }
 
-function drawSwatch(out: Primitive[], s: ChartSeriesDrawn | undefined, ink: Ink | undefined, at: Vec2, width: number, text: string): void {
+/** A line's own name, from its far end back to the first place no other line or text is. It always prints. */
+function labelAlong(out: Primitive[], taken: Box[], busy: Busy, text: string, path: readonly Vec2[], lo: Vec2, hi: Vec2): void {
+  const every = 3;
+  const own = new Busy(lo);
+  own.path(path);
+  let fallback: Box | undefined;
+  for (const at of backAlong(path, every)) {
+    if (!inside(at, lo, hi)) continue;
+    const spots = besides(text, at, lo, hi, true);
+    const open = spots.filter(free(taken));
+    const clear = open.find((b) => !busy.under(b));
+    if (clear) return print(out, taken, text, clear, true);
+    // With other lines everywhere, over one of those, never over the line it names.
+    fallback ??= open.find((b) => !own.under(b));
+  }
+  const end = path.findLast((p) => inside(p, lo, hi));
+  const box = fallback ?? (end && besides(text, end, lo, hi, true)[0]);
+  if (box) print(out, taken, text, box, true);
+}
+
+/** Whether every one of these points is on the path, within what a pen covers. */
+function runsAlong(points: readonly Vec2[], path: readonly Vec2[]): boolean {
+  const on = (p: Vec2) =>
+    path.some((b, i) => {
+      const a = path[i - 1];
+      if (!a) return false;
+      const [dx, dy] = [b.x - a.x, b.y - a.y];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) < 0.2;
+    });
+  return points.length > 0 && points.every(on);
+}
+
+/** Points along a path from its last, `every` mm apart. */
+function* backAlong(path: readonly Vec2[], every: number): Generator<Vec2> {
+  let due = 0;
+  for (let i = path.length - 1; i > 0; i--) {
+    const a = path[i];
+    const b = path[i - 1];
+    if (!a || !b) continue;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    for (; due <= length; due += every) yield length ? { x: a.x + ((b.x - a.x) * due) / length, y: a.y + ((b.y - a.y) * due) / length } : a;
+    due -= length;
+  }
+  const only = path[0];
+  if (path.length === 1 && only) yield only;
+}
+
+function drawSwatch(out: Primitive[], s: ChartSeriesDrawn | undefined, ink: SeriesInk | undefined, at: Vec2, width: number, text: string): void {
   if (!s || !ink) return;
   const end = { x: at.x + width, y: at.y };
   const middle = { x: at.x + width / 2, y: at.y };
   if (ink.kind === "line") {
-    const line = lineInk(ink.index, s.style);
-    drawPath(out, [at, end], line);
-    if (line.symbol) drawSymbol(out, middle, SYMBOL_R, pointInk(0, { symbol: line.symbol }));
-  } else if (ink.kind === "point") drawSymbol(out, middle, SYMBOL_R, pointInk(ink.index, s.style));
+    drawPath(out, [at, end], ink.ink);
+    if (ink.ink.symbol) drawSymbol(out, middle, SYMBOL_R, { symbol: ink.ink.symbol, solid: true });
+  } else if (ink.kind === "point") drawSymbol(out, middle, SYMBOL_R, ink.ink);
   else {
     const h = TICK * 0.55;
-    drawArea(out, [{ x: at.x, y: at.y - h }, { x: end.x, y: at.y - h }, { x: end.x, y: at.y + h }, { x: at.x, y: at.y + h }], areaInk(ink.index, s.style));
+    drawArea(out, [{ x: at.x, y: at.y - h }, { x: end.x, y: at.y - h }, { x: end.x, y: at.y + h }, { x: at.x, y: at.y + h }], ink.ink);
   }
   out.push({ kind: "text", at: { x: end.x + 1.5, y: at.y + TICK / 2 }, text, size: TICK, anchor: "start" });
 }

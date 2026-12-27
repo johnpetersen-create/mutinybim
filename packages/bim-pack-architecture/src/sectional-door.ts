@@ -23,14 +23,18 @@ function sectionalBody(el: BimElement, ctx: KindSolidContext): readonly ClassSol
   const panels: ClassSolidPart[] = [];
   frame(h, h.lo, panels);
   const panelHeight = el.height / sectionCount;
-  for (let index = 0; index < sectionCount; index += 1) {
-    const low = h.lo + index * panelHeight + PANEL_GAP_MM / 2;
-    const high = h.lo + (index + 1) * panelHeight - PANEL_GAP_MM / 2;
-    if (high > low) panels.push(box(h, h.a, h.b, -wallHalf, wallHalf, low, high, "closure"));
-  }
   const headroom = positive(elementTypeValue(ctx.elements, el, "architecture.keep_out_headroom_mm"), 450);
   const trackTop = h.hi + Math.max(0, headroom - 270);
   const trackBase = trackTop - TRACK_HEIGHT_MM;
+  // Walk turns each section along the horizontal track. Report the rise of
+  // the bottom hinge from its half-gap above the sill to the track centre.
+  const rise = (trackBase + trackTop) / 2 - (h.lo + PANEL_GAP_MM / 2);
+  const openMotion = { shiftMm: { x: 0, y: 0, z: rise } };
+  for (let index = 0; index < sectionCount; index += 1) {
+    const low = h.lo + index * panelHeight + PANEL_GAP_MM / 2;
+    const high = h.lo + (index + 1) * panelHeight - PANEL_GAP_MM / 2;
+    if (high > low) panels.push({ ...box(h, h.a, h.b, -wallHalf, wallHalf, low, high, "closure"), openMotion });
+  }
   // Same side as the fixed keep-out zones. Keep prism outlines counterclockwise on either face.
   const inside = el.values?.["host.side"] === -1 ? -1 : 1;
   for (const at of [h.a - SECTIONAL_TRACK_WIDTH_MM, h.b]) {

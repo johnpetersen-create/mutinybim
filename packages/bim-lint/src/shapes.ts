@@ -36,6 +36,7 @@ import {
   partHollowPrisms,
   PartModelError,
   partGeometryReady,
+  partClashCells,
   partClashGeometry,
   partThroughRings,
   partLabelOf,
@@ -43,6 +44,9 @@ import {
   placedIntakePrimitives,
   resolveGeometry,
   runLabel,
+  sampleSweptDiskCenterline,
+  validSweptDiskRadii,
+  type SweptDiskPath,
   sizeHeight,
   sizeWidth,
   sweepWitnessPrisms,
@@ -50,7 +54,9 @@ import {
   type BimElement,
   type Vec2,
   type ClassSolidPart,
+  type ConvexCell,
   type ConvexLoft,
+  type CutBlock,
   type ModelState,
   type PartInstance,
   type PartTypeElement,
@@ -284,14 +290,66 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
   return out;
 }
 
+/** A type + size's cells with their face and edge directions, in the part's own frame. The kernel keeps one list per type + size. */
+const cellHulls = new WeakMap<readonly CutBlock[], readonly { readonly whole: Convex; readonly cells: readonly Convex[] }[]>();
+
+function hullsOf(blocks: readonly CutBlock[]) {
+  let hulls = cellHulls.get(blocks);
+  if (!hulls) {
+    const solid = ({ points, faces }: ConvexCell) => hullConvex(points.map(([x, y, z]) => p3(x, y, z)), faces.flatMap(([first = 0, ...rest]) => rest.slice(1).flatMap((id, i) => [first, rest[i] ?? first, id])));
+    hulls = blocks.filter(({ cells }) => cells.length > 0).map(({ whole, cells }) => {
+      const uncut = solid(whole);
+      return { whole: uncut, cells: cells.map((cell) => (cell === whole ? uncut : solid(cell))) };
+    });
+    cellHulls.set(blocks, hulls);
+  }
+  return hulls;
+}
+
+/** A part with holes, notches, bends or turned shapes as its exact convex cells, placed. */
+function placedCells(blocks: readonly CutBlock[], part: PartInstance, baseMm: number): Convex[] {
+  const at = prismPlacement(part, baseMm);
+  // A placement turns and moves, so directions only turn. Turned about the origin, they keep their precision far out on a site.
+  const turned = prismPlacement({ ...part, position: { x: 0, y: 0 } }, 0);
+  const place = (hull: Convex, uncut?: Convex): Convex => ({
+    points: hull.points.map(({ x, y, z }) => at([x, y, z])),
+    normals: hull.normals.map(({ x, y, z }) => turned([x, y, z])),
+    edges: hull.edges.map(({ x, y, z }) => turned([x, y, z])),
+    topology: hull.topology,
+    uncut,
+  });
+  return hullsOf(blocks).flatMap(({ whole, cells }) => {
+    const uncut = place(whole);
+    return cells.map((cell) => place(cell, uncut));
+  });
+}
+
 /** Mark only a fallback actually used by the narrow phase, for reporting. */
 const approximations = new WeakMap<readonly Convex[], "mesh" | "features" | "loft envelopes">();
 export function usesMeshHulls(pieces: readonly Convex[]): boolean {
   return approximations.get(pieces) === "mesh";
 }
-export function partApproximation(pieces: readonly Convex[]): string | undefined {
+function partApproximation(pieces: readonly Convex[]): string | undefined {
   const source = approximations.get(pieces);
   return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source;
+}
+
+/** Whether a part was measured on boxes round its features, holes filled, and not on its own shape. */
+export function measuredOnOutline(pieces: readonly Convex[]): boolean {
+  const source = approximations.get(pieces);
+  return source === "features" || source === "loft envelopes";
+}
+
+/**
+ * A clash finding as far as the measured shapes bear it out. Without the solid
+ * engine, a part whose shape can't be split exactly is measured on boxes round
+ * its features, holes filled. An overlap with those is a place to look: it
+ * says so, and is a warning at most.
+ */
+export function measuredFinding<S extends "error" | "warning" | "info">(severity: S, message: string, bodies: readonly (readonly Convex[])[], nominal?: string): { readonly severity: S | "warning"; readonly message: string } {
+  const basis = [...new Set(bodies.map(partApproximation).filter(Boolean).sort()), nominal].filter(Boolean).join(", ");
+  if (bodies.some(measuredOnOutline)) return { severity: severity === "error" ? "warning" : severity, message: `Measured on an outline box (${basis}): ${message}` };
+  return { severity, message: basis ? `Approximate (${basis}): ${message}` : message };
 }
 
 /** Narrow phase metadata shares the lifetime of the spatial index's cached pieces.
@@ -374,6 +432,36 @@ function tiltedZAt(z: number, tilt: { readonly at: { readonly x: number; readonl
   return tilt ? z + tilt.rise.x * (q.x - tilt.at.x) + tilt.rise.y * (q.y - tilt.at.y) : z;
 }
 
+/** Match the drawing's whole-set radius check, then use the same clipping
+ * as straight round tracks on each sampled span of a hosted sweep. */
+function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallBody): void {
+  if (paths.some(p => !validSweptDiskRadii(p.radiusMm, p.innerRadiusMm))) return;
+  const samples = paths.map(path => sampleSweptDiskCenterline(path, 2));
+  if (samples.some(pts => pts.length < 2)) return;
+  for (const [index, path] of paths.entries()) {
+    const pts = samples[index];
+    if (!pts) return;
+    const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
+    // Test the full section of each track independently, as for a straight run.
+    if (wall && pts.every((p, i) => {
+      const previous = pts[i - 1];
+      return !previous || runWithinWall(previous, p, size, wall);
+    })) continue;
+    let a: RunPoint | undefined;
+    for (const b of pts) {
+      if (a) {
+        // The centreline sampler already removes coincident stations.
+        if (wall) runOutsideWall(a, b, size, wall, out);
+        else {
+          const along = sub3(b, a);
+          out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
+        }
+      }
+      a = b;
+    }
+  }
+}
+
 /**
  * A member's section swept as convex pieces (the kernel's `sweptSectionPieces`: a precast tee's mesh carries them, a
  * member with its own outline gives them), each as its convex body. The one way a member is tested by its section.
@@ -403,6 +491,8 @@ export function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
           out.push(prismConvex(b.outline, b.z0, b.z1));
         }
       }
+    } else if (s.form === "swept_disk") {
+      diskPieces(s.paths, out);
     } else if (s.form === "mesh" && s.convex) {
       // A mesh is tested by the convex pieces its add-on gives (a double tee's flange and each stem), never by its hull,
       // which would fill the troughs between the stems. A mesh with none gives no piece here: the record keeps its own box.
@@ -464,16 +554,18 @@ function pointWithinWall(x: number, y: number, z: number, w: WallBody): boolean 
   return along >= -t && along <= w.length + t && Math.abs(across) <= w.half + t && z >= w.baseZ - t && z <= w.topZ + t;
 }
 
+function runWithinWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody): boolean {
+  const along = sub3(b, a);
+  if (len3(along) < 1e-6) return true;
+  return [a, b].every(p => ring(p, along, size).every(q => pointWithinWall(q.x, q.y, q.z, w)));
+}
+
 /** True when a class body part stays in the wall: every corner of its outline, at its bottom and its top, or of a run's section at both its ends. Other forms are kept. */
 function partWithinWall(part: ClassSolidPart, w: WallBody): boolean {
   const s = part.shape;
   if (s.form === "prism") return s.outline.every((q) => pointWithinWall(q.x, q.y, s.z0, w) && pointWithinWall(q.x, q.y, s.z1, w));
   if (s.form === "prisms") return s.blocks.every((b) => b.outline.every((q) => pointWithinWall(q.x, q.y, tiltedZAt(b.z0, b.tilt0, q), w) && pointWithinWall(q.x, q.y, tiltedZAt(b.z1, b.tilt1, q), w)));
-  if (s.form === "run") {
-    const along = sub3(s.b, s.a);
-    if (len3(along) < 1e-6) return true;
-    return [...ring(s.a, along, s.size), ...ring(s.b, along, s.size)].every((q) => pointWithinWall(q.x, q.y, q.z, w));
-  }
+  if (s.form === "run") return runWithinWall(s.a, s.b, s.size, w);
   return false;
 }
 
@@ -615,6 +707,8 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
       prismOutsideWall(s.outline, s.z0, s.z1, w, out);
     } else if (s.form === "run") {
       runOutsideWall(s.a, s.b, s.size, w, out);
+    } else if (s.form === "swept_disk") {
+      diskPieces(s.paths, out, w);
     } else if (s.form === "prisms") {
       for (const b of s.blocks) {
         if (b.outline.length < 3) continue;
@@ -852,6 +946,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       return { role, box, pieces: () => {
         if (type.definition.model) {
           const geometry = partClashGeometry(type.definition, el.values);
+          const cells = geometry?.kind === "prisms" ? null : partClashCells(type.definition, el.values);
+          if (cells) return [...placedCells(cells, el, z), ...partPieces(el, extras, z)];
           if (geometry) {
             const prisms = geometry.pieces;
             const pieces = placePrisms(prisms, el, z);

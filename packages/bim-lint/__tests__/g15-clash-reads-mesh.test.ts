@@ -27,6 +27,13 @@ function withUnit(): Model {
   return m;
 }
 
+/** The same unit, trimmed to its footprint by an intersection: a shape only the solid engine can give. */
+function intersected(unit: PartTypeDefinition): PartTypeDefinition {
+  const model = unit.model;
+  if (!model || "schema" in model) throw new Error("Expected the sketch example");
+  return { ...unit, model: { ...model, features: [...model.features, { kind: "extrude", id: "trim", name: "Trim", operation: "intersect", sketch: "footprint", start: 0, end: 5000 }] } };
+}
+
 const small = { shape: "rect", width: 6 * IN, height: 4 * IN } as const;
 
 describe("g15-clash-reads-mesh", () => {
@@ -41,15 +48,17 @@ describe("g15-clash-reads-mesh", () => {
   it("the same duct through the casing above still clashes", () => {
     const m = withUnit();
     m.duct("sa", SUPPLY, [[20 - 300 / FT, 20], [20 + 300 / FT, 20]], ((14 + 20) * IN) / FT, small, "lvl-roof");
-    const engine = new LintEngine();
     const hard = () => {
+      const engine = new LintEngine();
       engine.build(m.head);
       return engine.check({ config: config() }).find(f => f.rule === "clash-hard");
     };
-    expect(hard()?.message).toContain("mesh hulls");
+    // Its real casing either way: nothing approximate to report, with the solid engine or without.
+    const withEngine = hard();
+    expect(withEngine).toMatchObject({ severity: "error", message: expect.not.stringMatching(/Approximate|outline box/) });
     setPartMeshProvider(null);
     try {
-      expect(hard()?.message).toContain("feature boxes");
+      expect(hard()).toEqual(withEngine);
     } finally {
       setPartMeshProvider(mesh);
     }
@@ -62,8 +71,9 @@ it("keeps a possible travel contact when the modeled obstacle's solid cannot be 
     type: "place_part", partId: "door", typeId: "folding-door", partType: exampleFoldingLeaves(),
     levelId: "lvl-1", position: { x: 10_000, y: 10_000 }, mark: "FD-1",
   }));
+  // An intersected shape: one only the solid engine can give.
   m.ok({
-    type: "place_part", partId: "rtu", typeId: "g15-rtu", partType: exampleRooftopUnit(),
+    type: "place_part", partId: "rtu", typeId: "g15-rtu", partType: intersected(exampleRooftopUnit()),
     levelId: "lvl-1", position: { x: 10_350, y: 10_550 }, mark: "RTU-1",
   });
   const engine = new LintEngine(clearanceRules);
@@ -131,7 +141,7 @@ it.each([[0, "clash-soft"], [-0.05, "clash-soft"], [7, "clash-hard"], [-60, null
         // A hard-clash inspection only certifies positive separation, never face contact.
         if (offsetMm === 0) await expect(inspection).rejects.toThrow(/separation/);
         else await expect(inspection).resolves.toMatchObject({ decision: { verdict: offsetMm > 0 ? "blocked" : "clear" } });
-        if (expected) expect(hits[0]!.message).toContain(provider ? "mesh hulls" : "feature boxes");
+        if (expected) expect(hits[0]!.message).not.toMatch(/Approximate|outline box/);
       } finally {
         setPartMeshProvider(mesh);
       }

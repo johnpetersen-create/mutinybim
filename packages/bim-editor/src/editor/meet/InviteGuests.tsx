@@ -46,6 +46,7 @@ export function InviteGuests({ invite: { link, busy, copied, byHand, copy, endsS
       <p className="text-muted-foreground">
         Anyone with this link can walk, play and talk in this building {link ? `until ${clockTime(link.expires)}` : 'for two hours'}, without an account.
         They get a copy of its 3D model and parts, hidden ones too, and the names shown on parts. No drawings, notes or files.
+        Guests can play every game in this model.
       </p>
       {link && endsSoon && (
         <div className="flex items-center gap-2" role="status">

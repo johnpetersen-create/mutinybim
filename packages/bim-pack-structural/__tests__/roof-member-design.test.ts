@@ -65,7 +65,9 @@ describe("struct.wood_roof_member, worked by hand", () => {
     expect(no({ span_ft: 12 }).join(" ")).toMatch(/span_ft: comes from the framing/);
     expect(no({ bearing_length_in: 3 }).join(" ")).toMatch(/bearing_length_in: comes from the framing/);
     expect(no({ role: "hip_rafter" }).join(" ")).toMatch(/role/);
-    expect(no({ nds: { edition: "2024", source_reference: "x" } }).join(" ")).toMatch(/NDS 2018 only/);
+    expect(no({ nds: { edition: "2015", source_reference: "x" } }).join(" ")).toMatch(/NDS 2015 is not in/);
+    const d24 = designRoofMember({ ...WOOD_ROOF_MEMBER_EXAMPLE, nds: { edition: "2024", source_reference: "x" } });
+    expect(d24.ok && JSON.stringify(d24.output)).not.toMatch(/"NDS 2018/);
     expect(no({ nds: undefined }).join(" ")).toMatch(/nds/);
     expect(no({ point_loads: [{ at_ft: 2, dead_lb: 100, live_lb: 0 }] }).join(" ")).toMatch(/point_loads|point/);
   });

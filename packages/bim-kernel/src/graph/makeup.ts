@@ -2,6 +2,7 @@ import { boundingElementRow } from "../spaces/boundaries/rows";
 import { spaceAreaM2 } from "../spaces/space-geometry";
 import { spaceAt } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
+import { gridCurveMiddle, gridCurveOf } from "../datums/grid-curve";
 import type { BimElement, ElementId, Vec2 } from "../types";
 import { listWords, nameOf } from "./names";
 
@@ -71,6 +72,7 @@ function segmentSpaces(elements: Elements, levelId: ElementId, a: Vec2, b: Vec2,
 
 function pointOf(el: BimElement): Vec2 | null {
   if ("position" in el && el.position && typeof el.position === "object" && "x" in el.position) return { x: el.position.x, y: el.position.y };
+  if (el.kind === "grid") return gridCurveMiddle(gridCurveOf(el));
   if ("start" in el && "end" in el && el.start && el.end) return { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 };
   return null;
 }

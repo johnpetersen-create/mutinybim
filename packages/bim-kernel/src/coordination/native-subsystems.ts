@@ -3,10 +3,11 @@ import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { CONNECTOR_DOMAINS } from "../parts";
 import { PART_MOUNTS } from "../part-mount";
 import { integrityPortsOf, jointIntegrityIssues, type IntegrityPort, type PortProfile } from "../connections/integrity";
-import { angleBetween, connectorAccepts, dist3, len3, partConnector, portInfo, worldConnector, type PortInfo, type WorldConnector } from "../routing/geometry";
+import { connectorAccepts, dist3, len3, partConnector, portInfo, worldConnector, type PortInfo, type WorldConnector } from "../routing/geometry";
 import { connectorDomainOf, sameSize } from "../routing/rules";
 import { RUN_DOMAINS, type RunPoint, type RunSize } from "../routing/types";
 import type { ModelState, PartInstance } from "../types";
+import { connectorGap } from "./connector-fit";
 
 const id = z.string().min(1).max(200).refine((value) => value.trim() === value);
 const point = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict();
@@ -122,8 +123,9 @@ const jsonPoint = ({ x, y, z }: RunPoint): RunPoint => ({ x: x + 0, y: y + 0, z:
 
 function facing(issues: Issue[], left: NativeJoint, right: NativeJoint, spec: Interface): void {
   const subject = `${keyOf(left.ref)} / ${keyOf(right.ref)}`;
-  if (dist3(left.atMm, right.atMm) > spec.toleranceMm) issues.push({ code: "joint_position", subject });
-  if (len3(left.direction) === 0 || len3(right.direction) === 0 || 180 - angleBetween(left.direction, right.direction) > spec.toleranceDeg) {
+  const gap = connectorGap(left, right, "opposed");
+  if (gap.offByMm > spec.toleranceMm) issues.push({ code: "joint_position", subject });
+  if (len3(left.direction) === 0 || len3(right.direction) === 0 || gap.turnedDeg > spec.toleranceDeg) {
     issues.push({ code: "joint_direction", subject });
   }
 }

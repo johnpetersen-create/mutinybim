@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Vec2 } from "@permitzip/bim-kernel";
+import { analyseBeam, BeamAnalysisError } from "../wood-member/beam-analysis";
 
 /**
  * Residential gravity load transfer: the pure engine.
  *
  * The graph is spans (joists, rafters, headers, girders, ridge beams: each
- * simply supported between two bearings), walls (bearing walls, with their
+ * simply supported between two bearings, or continuous over more), trusses
+ * (with the reactions their supplier states), walls (bearing walls, with their
  * openings), posts and the foundations, steel or concrete members and the
  * nothing that loads end on. Each span carries the load the
  * engineer's stated area loads give it over its own span, and the reactions
@@ -19,22 +21,28 @@ import type { Vec2 } from "@permitzip/bim-kernel";
  * again at a foundation, at a member another analysis must carry, or at a
  * missing support: `equilibrium.residual` is zero to rounding.
  *
+ * A case keeps its sign: down is positive, and wind that lifts is negative all
+ * the way down. A reaction can be negative too, where a load past a support
+ * lifts the far end.
+ *
  * It sizes nothing and checks no capacity. Each case is carried on its own;
  * no load combination is formed. Everything here is geometric bearing: a
  * transfer is verified only when an engineer's review says so (the model
  * reader marks it).
  */
 
-export const TRANSFER_CASES = ["dead", "floor_live", "roof_live", "snow"] as const;
+/** `wind_down` and `wind_up` are the vertical wind on the roof acting down and lifting, which never act together. */
+export const TRANSFER_CASES = ["dead", "floor_live", "roof_live", "snow", "wind_down", "wind_up"] as const;
 export type TransferCase = (typeof TRANSFER_CASES)[number];
 /** Newtons (or N/mm for a line load) by case. */
 export type CaseForces = Readonly<Record<TransferCase, number>>;
 
-export const NO_FORCE: CaseForces = { dead: 0, floor_live: 0, roof_live: 0, snow: 0 };
-export const addForces = (a: CaseForces, b: CaseForces): CaseForces => ({ dead: a.dead + b.dead, floor_live: a.floor_live + b.floor_live, roof_live: a.roof_live + b.roof_live, snow: a.snow + b.snow });
-export const scaleForces = (a: CaseForces, k: number): CaseForces => ({ dead: a.dead * k, floor_live: a.floor_live * k, roof_live: a.roof_live * k, snow: a.snow * k });
-/** Every case added: a size of the load, never a load combination. */
-export const forceSum = (a: CaseForces): number => a.dead + a.floor_live + a.roof_live + a.snow;
+export const byCase = (f: (c: TransferCase) => number): CaseForces => ({ dead: f("dead"), floor_live: f("floor_live"), roof_live: f("roof_live"), snow: f("snow"), wind_down: f("wind_down"), wind_up: f("wind_up") });
+export const NO_FORCE: CaseForces = byCase(() => 0);
+export const addForces = (a: CaseForces, b: CaseForces): CaseForces => byCase((c) => a[c] + b[c]);
+export const scaleForces = (a: CaseForces, k: number): CaseForces => byCase((c) => a[c] * k);
+/** Every case added, the larger wind once: a size of the load, never a load combination. */
+export const forceSum = (a: CaseForces): number => a.dead + a.floor_live + a.roof_live + a.snow + Math.max(Math.abs(a.wind_down), Math.abs(a.wind_up));
 const isZero = (a: CaseForces) => TRANSFER_CASES.every((c) => Math.abs(a[c]) < 1e-9);
 
 /** What a load lands on. */
@@ -68,11 +76,22 @@ export interface SpanNode {
   readonly ownLoad: CaseForces;
   /** Where that load's centroid is, mm from `a` along the span (it can be past an end: an overhang). */
   readonly ownAt: number;
+  /** The same load as uniform stretches, stations in mm from `a`: where it is along the member. They can run past an end. */
+  readonly ownPieces?: readonly { readonly from: number; readonly to: number; readonly load: CaseForces }[];
   readonly loadIds: readonly string[];
   /** A rafter on a ridge board: its tributary load goes to its low bearing (the ties take the thrust). */
   readonly allToA?: boolean;
   /** Its end reactions are concentrated loads on what carries them (a girder, a header, a ridge beam). */
   readonly concentrated?: boolean;
+  /**
+   * A member over three or more supports: those between its ends, and its own load as uniform stretches (stations in mm
+   * from `a`; they can run past an end). Reactions are then those of a continuous member of one section on supports that
+   * don't settle.
+   */
+  readonly continuous?: {
+    readonly between: readonly { readonly station: number; readonly target: Target; readonly via: TransferVia }[];
+    readonly pieces: readonly { readonly from: number; readonly to: number; readonly load: CaseForces }[];
+  };
   /** Its plies' framing keys, and their width together, for what connects to it. */
   readonly keys?: readonly string[];
   readonly widthMm?: number;
@@ -93,9 +112,28 @@ export interface WallNode {
   readonly reach?: readonly [number, number];
   /** Openings along it, mm from `a`, each spanned by a header from jamb to jamb. */
   readonly openings: readonly { readonly id: string; readonly label: string; readonly u0: number; readonly u1: number }[];
+  readonly packs?: readonly WallPack[];
+}
+
+/** A stud pack in a wall, put there to carry a concentrated load. */
+export interface WallPack { readonly id: string; readonly label: string; readonly u0: number; readonly u1: number }
+
+/** A truss with the reactions its supplier states: nothing about it is worked out here. */
+export interface TrussNode {
+  readonly kind: "truss";
+  readonly id: string;
+  readonly label: string;
+  readonly setId: string;
+  readonly topZ: number;
+  readonly concentrated: boolean;
+  readonly bearings: readonly { readonly id: string; readonly at: Vec2; readonly z: number; readonly target: Target; readonly load: CaseForces; readonly horizontal: CaseForces }[];
 }
 
 export interface PostNode {
+  /** Its size as the framing states it, and the dressed dimensions, mm. */
+  readonly size?: string;
+  readonly widthMm?: number;
+  readonly depthMm?: number;
   readonly kind: "post";
   readonly id: string;
   readonly label: string;
@@ -105,7 +143,10 @@ export interface PostNode {
   readonly topZ: number;
 }
 
-export type TransferNode = SpanNode | WallNode | PostNode;
+export type TransferNode = SpanNode | WallNode | PostNode | TrussNode;
+
+/** A load the engineer adds by hand: a wall's own weight, a rim, a chimney. */
+export interface AddedLoad { readonly id: string; readonly label: string; readonly at: Vec2; readonly z: number; readonly target: Target; readonly load: CaseForces; readonly concentrated: boolean }
 
 /** What carries a load leaving a wall or post at a point: one target, or a few sharing it (shares add to 1). */
 export type BelowResolver = (node: WallNode | PostNode, at: Vec2) => readonly { readonly target: Target; readonly share: number; readonly via: TransferVia }[];
@@ -117,6 +158,7 @@ export interface TransferGraph {
   readonly below: BelowResolver;
   /** A wall a load reaches that is not in `nodes`: made when first reached. */
   readonly wall?: (id: string) => WallNode | null;
+  readonly added?: readonly AddedLoad[];
 }
 
 export interface TransferFormat {
@@ -145,6 +187,21 @@ export interface SpanResult {
   readonly reactionA: CaseForces;
   readonly reactionB: CaseForces;
   readonly supports: readonly [Target, Target];
+  /** A continuous member's supports between its ends. */
+  readonly between: readonly { readonly station: number; readonly target: Target; readonly reaction: CaseForces }[];
+}
+
+/** What a stud pack receives. */
+export interface PackResult {
+  readonly wallId: string;
+  readonly packId: string;
+  readonly label: string;
+  readonly load: CaseForces;
+  readonly from: readonly string[];
+  /** How far the load's line is from the pack's centre along the wall, mm: the largest of the loads on it. */
+  readonly offsetMm: number;
+  /** The narrowest thing bearing on it, mm along the wall, when known. */
+  readonly bearingWidthMm: number | null;
 }
 
 export interface HeaderResult {
@@ -178,6 +235,7 @@ export interface WallResult {
   readonly received: CaseForces;
   readonly pointLoads: readonly PointLoadIn[];
   readonly headers: readonly HeaderResult[];
+  readonly packs: readonly PackResult[];
 }
 
 export interface TerminalResult {
@@ -214,6 +272,10 @@ export type TransferFindingCode =
   | "wall-on-span"
   | "post-on-span"
   | "off-wall-end"
+  | "concentrated-from-above"
+  | "off-pack"
+  | "end-lifts"
+  | "continuous-not-solved"
   | "transfer-cycle";
 
 export interface TransferFinding {
@@ -227,7 +289,7 @@ export interface TransferFinding {
 
 /** A framing change the path needs, for an engineer to review. Nothing here is applied. */
 export interface TransferProposal {
-  readonly kind: "post" | "header" | "support";
+  readonly kind: "post" | "header" | "support" | "blocking";
   /** The wall or member it is in, or where the load is left. */
   readonly in: string;
   readonly at: Vec2;
@@ -250,6 +312,7 @@ export interface TransferResult {
   readonly spans: readonly SpanResult[];
   readonly walls: readonly WallResult[];
   readonly posts: readonly TerminalResult[];
+  readonly trusses: readonly TrussNode[];
   readonly foundations: readonly TerminalResult[];
   readonly handoffs: readonly TerminalResult[];
   readonly missing: readonly MissingResult[];
@@ -278,6 +341,8 @@ interface Packet {
 const MAX_HOPS = 64;
 /** A post this close to a member's bearing stands on the support, not on the member's span. */
 const SUPPORT_SLACK_MM = 150;
+/** A stud pack whose edge is within this of a concentrated load was meant for it. */
+const PACK_REACH_MM = 150;
 /** A wall load this far past an end of the wall is reported. */
 const WALL_END_SLACK_MM = 50;
 
@@ -291,12 +356,27 @@ function stationOn(a: Vec2, b: Vec2, p: Vec2): { readonly s: number; readonly le
   return { s: ((p.x - a.x) * dx + (p.y - a.y) * dy) / length, length };
 }
 
-const kindOfNode = (n: TransferNode): "span" | "wall" | "post" => n.kind;
+/**
+ * How a load at a station shares out among a continuous member's supports: the influence of a unit load, by the
+ * stiffness method, for a member of one section on supports that don't settle.
+ */
+function continuousShares(stations: readonly number[], loads: readonly ({ readonly at: number } | { readonly from: number; readonly to: number })[]): readonly (readonly number[])[] | null {
+  const xs = [...stations, ...loads.flatMap((l) => ("at" in l ? [l.at] : [l.from, l.to]))];
+  const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
+  try {
+    return analyseBeam({ lengthIn: hi - lo, ei: 1, supports: stations.map((s) => ({ atIn: s - lo })) }, loads.map((l) => ["at" in l ? { kind: "point" as const, atIn: l.at - lo, lb: 1 } : { kind: "line" as const, fromIn: l.from - lo, toIn: l.to - lo, startPli: 1 / (l.to - l.from), endPli: 1 / (l.to - l.from) }])).map((r) => r.reactions);
+  } catch (e) {
+    if (e instanceof BeamAnalysisError) return null;
+    throw e;
+  }
+}
 
 export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): TransferResult {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const spanIn = new Map<string, PointLoadIn[]>();
   const spanR = new Map<string, { a: CaseForces; b: CaseForces }>();
+  const betweenR = new Map<string, CaseForces[]>();
+  const packIn = new Map<string, { wallId: string; pack: WallPack; load: CaseForces; from: Set<string>; offset: number; width: number | null }>();
   const wallIn = new Map<string, PointLoadIn[]>();
   const wallReceived = new Map<string, CaseForces>();
   const wallLeaving = new Map<string, WallLeaving[]>();
@@ -310,7 +390,7 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   const proposals = new Map<string, { -readonly [K in keyof TransferProposal]: TransferProposal[K] }>();
   let applied: CaseForces = NO_FORCE;
 
-  const labelOf = (id: string) => byId.get(id)?.label ?? graph.foundations.get(id) ?? graph.handoffs.get(id) ?? id;
+  const labelOf = (id: string) => byId.get(id)?.label ?? graph.added?.find((a) => a.id === id)?.label ?? graph.foundations.get(id) ?? graph.handoffs.get(id) ?? id;
   const where = (p: Vec2) => `(${fmt.length(p.x)}, ${fmt.length(p.y)})`;
   const find = (key: string, f: TransferFinding) => { if (!findings.has(key)) findings.set(key, f); };
   const propose = (key: string, p: TransferProposal) => {
@@ -329,14 +409,35 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   const queue: Packet[] = [];
   const push = (p: Packet) => { if (!isZero(p.load)) queue.push(p); };
 
+  for (const a of graph.added ?? []) {
+    applied = addForces(applied, a.load);
+    push({ to: a.target, from: a.id, at: a.at, z: a.z, load: a.load, via: "bearing", concentrated: a.concentrated, hops: 1, through: [] });
+  }
   for (const n of graph.nodes) {
+    if (n.kind === "truss") {
+      for (const b of n.bearings) {
+        applied = addForces(applied, b.load);
+        push({ to: b.target, from: n.id, at: b.at, z: b.z, load: b.load, via: "bearing", concentrated: n.concentrated, hops: 1, through: [] });
+      }
+      continue;
+    }
     if (n.kind !== "span") continue;
     const length = Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y);
     const total = n.ownLoad;
     applied = addForces(applied, total);
     spanIn.set(n.id, []);
     spanR.set(n.id, { a: NO_FORCE, b: NO_FORCE });
+    if (n.continuous) betweenR.set(n.id, n.continuous.between.map(() => NO_FORCE));
     if (isZero(total)) continue;
+    if (n.continuous && n.continuous.pieces.length > 0) {
+      const pieces = n.continuous.pieces.filter((x) => x.to - x.from > 1e-6);
+      const shares = continuousShares([0, ...n.continuous.between.map((b) => b.station), length], pieces);
+      if (shares) {
+        shares.forEach((k, i) => share(n, k, (pieces[i] as { load: CaseForces }).load, 0, []));
+        continue;
+      }
+      find(`cont:${n.id}`, { code: "continuous-not-solved", severity: "error", ids: [n.id], at: n.a, z: n.baseZ, message: `${n.label} is continuous, and its reactions can't be worked out from its supports: it is carried as a simple span between its ends. Check its bearings.` });
+    }
     // Statics: the end b takes the load's moment about a over the span; a takes the rest.
     const toB = n.allToA || length < 1e-9 ? NO_FORCE : scaleForces(total, n.ownAt / length);
     const toA = addForces(total, scaleForces(toB, -1));
@@ -351,6 +452,22 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
     const to = n.allToA && end === 1 ? n.supports[0] : n.supports[end];
     const at = end === 0 ? n.a : n.b;
     push({ to, from: n.id, at, z: n.baseZ, load, via: n.allToA ? "ridge_board" : n.vias[end], concentrated: !!n.concentrated, hops: hops + 1, through });
+  }
+
+  /** Put a load on a continuous member's supports by their shares of it. */
+  function share(n: SpanNode, k: readonly number[], load: CaseForces, hops: number, through: readonly WallPass[]) {
+    const r = spanR.get(n.id) as { a: CaseForces; b: CaseForces };
+    const between = n.continuous?.between ?? [];
+    k.forEach((f, i) => {
+      const part = scaleForces(load, f);
+      if (i === 0) { r.a = addForces(r.a, part); send(n, 0, part, hops, through); return; }
+      const mid = between[i - 1];
+      if (!mid) { r.b = addForces(r.b, part); send(n, 1, part, hops, through); return; }
+      const had = betweenR.get(n.id) as CaseForces[];
+      had[i - 1] = addForces(had[i - 1] as CaseForces, part);
+      const t = mid.station / (Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y) || 1);
+      push({ to: mid.target, from: n.id, at: lerp(n.a, n.b, t), z: n.baseZ, load: part, via: mid.via, concentrated: !!n.concentrated, hops: hops + 1, through });
+    });
   }
 
   const order = (p: Packet) => {
@@ -417,11 +534,11 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
       const w = graph.wall?.(t.id);
       if (w) byId.set(w.id, (n = w));
     }
-    if (!n) {
-      land({ ...p, to: { kind: "missing", why: `it names ${t.id}, which the transfer does not include` } });
+    if (!n || n.kind === "truss") {
+      land({ ...p, to: { kind: "missing", why: n ? `it is truss ${n.label}, which carries only what its supplier designed it for` : `it names ${t.id}, which the transfer does not include` } });
       return;
     }
-    edge(p.from, n.id, kindOfNode(n), p.at, p.z, p.load, p.via);
+    edge(p.from, n.id, n.kind, p.at, p.z, p.load, p.via);
     if (n.kind === "span") landOnSpan(n, p);
     else if (n.kind === "wall") landOnWall(n, p);
     else landOnPost(n, p);
@@ -435,6 +552,11 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
     if (n.allToA || length < 1e-9) {
       r.a = addForces(r.a, p.load);
       send(n, 0, p.load, p.hops, p.through);
+      return;
+    }
+    const shares = n.continuous ? continuousShares([0, ...n.continuous.between.map((b) => b.station), length], [{ at: station }]) : null;
+    if (shares) {
+      share(n, shares[0] as readonly number[], p.load, p.hops, p.through);
       return;
     }
     const toB = scaleForces(p.load, station / length);
@@ -456,8 +578,25 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
     wallReceived.set(n.id, addForces(wallReceived.get(n.id) ?? NO_FORCE, p.load));
     const fromNode = byId.get(p.from);
     const opening = n.openings.find((o) => station > o.u0 + 1e-6 && station < o.u1 - 1e-6);
-    if (p.concentrated && !opening && fromNode?.kind !== "wall") {
-      find(`conc:${n.id}:${p.from}`, { code: "concentrated-on-wall", severity: "warning", ids: [n.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} puts a concentrated load on wall ${n.label} at ${fmt.length(station)} from its start: it needs a post or stud pack under it, carried down to the foundation. Not checked here.` });
+    // A stud pack under it: within the pack's width, or close enough that the pack was meant for it.
+    const near = p.concentrated && !opening ? (n.packs ?? []).map((k) => ({ k, off: Math.abs(station - (k.u0 + k.u1) / 2) })).filter((x) => x.off <= (x.k.u1 - x.k.u0) / 2 + PACK_REACH_MM).sort((x, y) => x.off - y.off)[0] : undefined;
+    if (near) {
+      const key = `${n.id}/${near.k.id}`;
+      const had = packIn.get(key) ?? { wallId: n.id, pack: near.k, load: NO_FORCE, from: new Set<string>(), offset: 0, width: null };
+      had.load = addForces(had.load, p.load);
+      had.from.add(p.from);
+      had.offset = Math.max(had.offset, near.off);
+      if (fromNode?.kind === "span" && fromNode.widthMm) had.width = Math.min(had.width ?? Infinity, fromNode.widthMm);
+      packIn.set(key, had);
+      const half = (near.k.u1 - near.k.u0) / 2;
+      if (near.off > half + 1e-6) find(`offpack:${key}:${p.from}`, { code: "off-pack", severity: "error", ids: [n.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} lands ${fmt.length(near.off - half)} beyond the edge of stud pack ${near.k.label} in wall ${n.label}: move the pack to ${fmt.length(station)} from the wall's start.` });
+      else if (near.off > half / 3) find(`offpack:${key}:${p.from}`, { code: "off-pack", severity: "warning", ids: [n.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} lands ${fmt.length(near.off)} off the centre of stud pack ${near.k.label} in wall ${n.label}: its plies don't share the load evenly. Centre the pack at ${fmt.length(station)} from the wall's start.` });
+    } else if (p.concentrated && !opening && fromNode?.kind === "wall") {
+      find(`above:${n.id}:${p.from}`, { code: "concentrated-from-above", severity: "warning", ids: [n.id, p.from], at: p.at, z: p.z, message: `Wall ${labelOf(p.from)} puts concentrated loads (its stud packs' and its headers' jambs) on wall ${n.label} with no stud pack under them: carry each one down, with solid blocking through the floor.` });
+      propose(`post:${n.id}:${Math.round(station)}`, { kind: "post", in: n.id, at: p.at, z: n.baseZ, load: p.load, reason: `a concentrated load carried down from wall ${labelOf(p.from)} on wall ${n.label}` });
+    }
+    if (p.concentrated && !opening && fromNode?.kind !== "wall" && !near) {
+      find(`conc:${n.id}:${p.from}`, { code: "concentrated-on-wall", severity: "warning", ids: [n.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} puts a concentrated load on wall ${n.label} at ${fmt.length(station)} from its start: it needs a post or stud pack under it, carried down to the foundation.` });
       propose(`post:${n.id}:${Math.round(station)}`, { kind: "post", in: n.id, at: p.at, z: n.baseZ, load: p.load, reason: `a concentrated load from ${labelOf(p.from)} on wall ${n.label}` });
     }
     if (opening) {
@@ -473,14 +612,14 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
       h.r1 = addForces(h.r1, r1);
       byWall.set(opening.id, h);
       if (p.concentrated) {
-        find(`over:${n.id}:${opening.id}:${p.from}`, { code: "concentrated-over-opening", severity: "warning", ids: [n.id, opening.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} puts a concentrated load over opening ${opening.label} in wall ${n.label}: its header must be designed for the point load, or a post added. Not checked here.` });
+        find(`over:${n.id}:${opening.id}:${p.from}`, { code: "concentrated-over-opening", severity: "warning", ids: [n.id, opening.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} puts a concentrated load over opening ${opening.label} in wall ${n.label}: its header must be designed for the point load, or a post added.` });
         propose(`header:${n.id}:${opening.id}`, { kind: "header", in: n.id, at: p.at, z: n.baseZ, load: p.load, reason: `design the header over ${opening.label} for the point load from ${labelOf(p.from)}, or add a post` });
       }
       down(n, lerp(n.a, n.b, length > 0 ? opening.u0 / length : 0), r0, p, true, "header", leave(n, opening.u0, r0, p));
       down(n, lerp(n.a, n.b, length > 0 ? opening.u1 / length : 0), r1, p, true, "header", leave(n, opening.u1, r1, p));
       return;
     }
-    down(n, lerp(n.a, n.b, length > 0 ? station / length : 0), p.load, p, p.concentrated && fromNode?.kind !== "wall", "bearing", leave(n, station, p.load, p));
+    down(n, lerp(n.a, n.b, length > 0 ? station / length : 0), p.load, p, p.concentrated, "bearing", leave(n, station, p.load, p));
   }
 
   /** Record a load leaving a wall at `station`, and give back the walls it has now come through. */
@@ -511,6 +650,7 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
         find(`postonspan:${n.id}`, { code: "post-on-span", severity: "warning", ids: [n.id, below.id], at, z: n.baseZ, message: `Post ${n.label} stands on ${below.label} between its supports: a concentrated load on a floor member. Carry the post down to a wall, beam or footing (blocking under it), or design ${below.label} for it.` });
         propose(`post:${n.id}`, { kind: "post", in: below.id, at, z: n.baseZ, load: part, reason: `carry post ${n.label} down through the floor to a support` });
       }
+      if (concentrated && sh.via === "through_floor") propose(`blocking:${n.id}:${Math.round(at.x)},${Math.round(at.y)}`, { kind: "blocking", in: n.id, at, z: n.baseZ, load: part, reason: `solid blocking or squash blocks through the floor under ${n.label}, so its concentrated load doesn't bear on the rim or sheathing alone` });
       push({ to: target, from: n.id, at, z: n.baseZ, load: part, via: sh.via, concentrated, hops: p.hops + 1, through });
     }
   }
@@ -530,18 +670,23 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
     if (n.kind === "span") {
       const length = Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y);
       const r = spanR.get(n.id) as { a: CaseForces; b: CaseForces };
-      spans.push({ id: n.id, label: n.label, setId: n.setId, role: n.role, spanMm: length, applied: n.ownLoad, uniform: length > 0 ? scaleForces(n.ownLoad, 1 / length) : NO_FORCE, pointLoads: spanIn.get(n.id) ?? [], reactionA: r.a, reactionB: r.b, supports: n.supports });
+      spans.push({ id: n.id, label: n.label, setId: n.setId, role: n.role, spanMm: length, applied: n.ownLoad, uniform: length > 0 ? scaleForces(n.ownLoad, 1 / length) : NO_FORCE, pointLoads: spanIn.get(n.id) ?? [], reactionA: r.a, reactionB: r.b, supports: n.supports, between: (n.continuous?.between ?? []).map((b, i) => ({ station: b.station, target: b.target, reaction: betweenR.get(n.id)?.[i] ?? NO_FORCE })) });
+      const ends: readonly (readonly [string, CaseForces])[] = [["start", r.a], ["end", r.b], ...(betweenR.get(n.id) ?? []).map((x, i) => [`interior support ${i + 1}`, x] as const)];
+      for (const [which, x] of ends) {
+        const live = Math.min(x.floor_live, 0) + Math.min(x.roof_live, x.snow, 0);
+        if (x.dead + live < -1) find(`lift:${n.id}:${which}`, { code: "end-lifts", severity: "warning", ids: [n.id], at: which === "end" ? n.b : n.a, z: n.baseZ, message: `${n.label} lifts at its ${which} under its stated loads (${fmt.force(-(x.dead + live))} net): it needs a connection that holds it down, and what is under it must have that weight.` });
+      }
     } else if (n.kind === "wall") {
       const hs = [...(headers.get(n.id) ?? new Map<string, { label: string; spanMm: number; loads: PointLoadIn[]; r0: CaseForces; r1: CaseForces }>())].map(([openingId, h]): HeaderResult => ({ openingId, label: h.label, spanMm: h.spanMm, pointLoads: h.loads, reactions: [h.r0, h.r1] }));
-      walls.push({ id: n.id, label: n.label, received: wallReceived.get(n.id) ?? NO_FORCE, leaving: wallLeaving.get(n.id) ?? [], pointLoads: wallIn.get(n.id) ?? [], headers: hs });
-    } else {
+      walls.push({ id: n.id, label: n.label, received: wallReceived.get(n.id) ?? NO_FORCE, packs: [...packIn.values()].filter((x) => x.wallId === n.id).map((x) => ({ wallId: n.id, packId: x.pack.id, label: x.pack.label, load: x.load, from: [...x.from].sort(), offsetMm: x.offset, bearingWidthMm: x.width })), leaving: wallLeaving.get(n.id) ?? [], pointLoads: wallIn.get(n.id) ?? [], headers: hs });
+    } else if (n.kind === "post") {
       posts.push({ id: n.id, label: n.label, load: postLoad.get(n.id) ?? NO_FORCE, from: [] });
     }
   }
   const residual = addForces(applied, scaleForces(addForces(addForces(atFoundations, handedOff), missed), -1));
   const severity = (f: TransferFinding) => (f.severity === "error" ? 0 : 1);
   return {
-    spans, walls, posts, foundations, handoffs, missing,
+    spans, walls, posts, trusses: graph.nodes.filter((n): n is TrussNode => n.kind === "truss"), foundations, handoffs, missing,
     edges: [...edges.values()],
     findings: [...findings.values()].sort((a, b) => severity(a) - severity(b) || a.code.localeCompare(b.code) || a.message.localeCompare(b.message)),
     proposals: [...proposals.values()],

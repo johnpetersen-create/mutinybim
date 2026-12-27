@@ -52,7 +52,7 @@ export function tagMoveCommand(model: ModelState, view: ViewElement | null, item
     }
     return plain
   }
-  const target = tagTarget(model, view, tag)
+  const target = tagTarget(model, view, tag, head)
   if (!target || paperDistance(view, head, target) <= TAG_AWAY_MM) return plain
   if (tagHasLeader(model, tag) && tag.elbow !== undefined) return plain
   return { command: { type: 'update_drawing_item', itemId: item.id, points: [head], tag: { ...tag, leader: true, elbow: tag.elbow ?? 'auto' } }, label: 'move the tag out on an elbow leader' }

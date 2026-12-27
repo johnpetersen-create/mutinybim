@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { VisibleInstances } from "./visible-instances";
 import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-objects";
 import {
   elementKindTable,
@@ -391,6 +392,13 @@ export class SiteContextRenderer {
   readonly massingGroup: THREE.Group;
   readonly scatterGroup: THREE.Group;
 
+  private readonly scatterView = new VisibleInstances();
+
+  drawInView(camera: THREE.Camera, render: () => void): void {
+    if (!this.group.visible || !this.scatterGroup.visible) return render();
+    this.scatterView.draw(camera, render);
+  }
+
   private assetManager: VisualAssetManager | null;
   private readonly onNeedsRender?: () => void;
   private readonly textureLoader?: SiteContextRendererOptions["textureLoader"];
@@ -533,6 +541,7 @@ export class SiteContextRenderer {
   }
 
   private clearBuiltContent(): void {
+    this.scatterView.clear();
     disposeObjectSubtree(this.imageryGroup);
     disposeObjectSubtree(this.massingGroup);
     disposeObjectSubtree(this.scatterGroup);
@@ -865,6 +874,7 @@ export class SiteContextRenderer {
 
         disposeObjectSubtree(holder);
         for (const instancedMesh of upgraded) {
+          this.scatterView.add(instancedMesh);
           holder.add(instancedMesh);
         }
         holder.userData.isFallback = false;

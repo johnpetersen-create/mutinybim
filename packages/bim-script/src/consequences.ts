@@ -95,7 +95,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "remove_viewport": "delete", "struct.delete_pad_calc": "delete", "struct.delete_wood_design": "delete", "unplace_part": "delete",
   // geometry
   "align_elements": "geometry", "attach_run_face": "geometry", "auto_connect_runs": "geometry",
-  "calibrate_underlay": "geometry", "change_elevation": "geometry", "connect_into": "geometry",
+  "calibrate_underlay": "geometry", "change_elevation": "geometry", "civil.bucket_cut": "geometry", "connect_into": "geometry",
   "connect_runs": "geometry", "disconnect_run": "geometry", "drag_run": "geometry", "elbow_to_tee": "geometry",
   "join_parts": "geometry", "merge_space_children": "geometry", "move_elements": "geometry",
   "move_equipment": "geometry", "move_line_end": "geometry", "move_load": "geometry", "move_tag": "geometry",

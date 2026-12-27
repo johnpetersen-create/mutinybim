@@ -92,6 +92,14 @@ describe("struct.wood_connection", () => {
     expect(value(short, "z_adjusted")).toBeCloseTo(Number(value(full, "z_adjusted")) / 2, 0);
   });
 
+  it("gives the same connection under NDS 2024, cited to 2024", () => {
+    const under = (edition: string) => run({ nds: { edition, source_reference: "Test record" }, withdrawal_lb: 40, fastener: { ...WOOD_CONNECTION_EXAMPLE.fastener, head_diameter_in: 0.344 } });
+    const [a, b] = [under("2018"), under("2024")];
+    expect(value(b, "max_utilisation")).toBe(value(a, "max_utilisation"));
+    expect(value(b, "nds_edition")).toBe("2024");
+    expect(b.values.flatMap((v) => v.cite).filter((c) => c.code === "NDS").every((c) => c.edition === "2024")).toBe(true);
+  });
+
   it.each<[string, Partial<WoodConnectionInput>, RegExp, string]>([
     ["an end distance under half the full one", { ...lag, layout: { ...lag.layout!, end_distance_in: 1.7 } }, /end distance is 1\.70 in\., under the least allowed 1\.75/, "refused"],
     ["a point that doesn't reach six diameters", { fastener: { ...WOOD_CONNECTION_EXAMPLE.fastener, length_in: 2.4 } }, /0\.90 in\. into the member that holds it, under the least allowed 0\.97/, "refused"],
@@ -100,7 +108,7 @@ describe("struct.wood_connection", () => {
     ["small fasteners with nothing said about splitting", { splitting_prevented: undefined }, /keep the wood from splitting/, "incomplete"],
     ["CD over 1.6", { load_duration_factor: 2 }, /at most 1\.6/, "incomplete"],
     ["wet service with no factor", { service: "other" }, /wet service factors/, "incomplete"],
-    ["NDS 2024", { nds: { edition: "2024", source_reference: "Test record" } }, /2018/, "refused"],
+    ["NDS 2015", { nds: { edition: "2015", source_reference: "Test record" } }, /2015 is not in/, "refused"],
   ])("refuses %s and gives no number", (_name, over, why, status) => {
     const o = run(over);
     expect(errors(o)).toMatch(why);
@@ -175,7 +183,7 @@ describe("engineered floor members", () => {
     ["Rr for more bearing than there is", { reaction_bearing_length_in: 3.5 }, /that length or less/],
     ["point loads", { point_loads: [{ live_lbf: 100, at_ft: 3 }] }, /point_loads/],
     ["sawn design values on a composite joist", { product_kind: "lvl", material: "sawn_lumber" }, /State|leave material out/],
-    ["an unimplemented edition", { nds: { edition: "2024", source_reference: "Test record" } }, /2018/],
+    ["an unimplemented edition", { nds: { edition: "2015", source_reference: "Test record" } }, /2015 is not in/],
   ])("refuses %s", (_n, over, why) => {
     const d = designFloorMember({ ...joist, ...over });
     expect(d.ok).toBe(false);

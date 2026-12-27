@@ -36,6 +36,7 @@ export * from "./calc/working-space";
 export * from "./connections/adapter";
 export * from "./connections/balance";
 export * from "./connections/check";
+export * from "./connections/host-supply";
 export * from "./connections/dedicated-circuits";
 export * from "./connections/engine";
 export * from "./connections/demand-area";

@@ -9,6 +9,7 @@ import { AgentSession, type PullRequestAction, type PullRequestResult } from "@p
 import WebSocket from "ws";
 import { createApp } from "../src/app";
 import { digest, randomToken } from "../src/secrets";
+import { roomyStorage } from "./support/roomy-storage";
 
 test.each(["owner", "admin"])("a destination can allow a signed-in %s to land a peer's reviewed changes", async role => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "merge-roles-"));
@@ -16,7 +17,7 @@ test.each(["owner", "admin"])("a destination can allow a signed-in %s to land a 
     port: 0, host: "127.0.0.1", origin: "http://127.0.0.1:0", dataDir: dir, modelLimit: 2,
     signupOpen: false, providers: [], quote: null, secure: false, scripts: { mode: "off" as const },
   };
-  const app = createApp(config, { editor: false, linkKeys: null, mailer: null });
+  const app = createApp(config, { editor: false, linkKeys: null, mailer: null, storage: roomyStorage });
   const projectId = "m-merge-roles";
   async function signIn(displayName: string) {
     const id = randomUUID();

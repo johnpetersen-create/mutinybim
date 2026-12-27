@@ -288,14 +288,13 @@ describe("the project's NDS Code of Record", () => {
     expect((await header(model)).missing.join(" ")).toMatch(/is a draft, not confirmed\. Confirm its edition and source/);
   });
 
-  it("refuses NDS 2024 rather than running 2018 provisions, in the kit and in the save", async () => {
+  it("designs under NDS 2024 when that is the project's record, and refuses an edition nobody has read", async () => {
     const model = await framedWall("2024");
     const d = await header(model);
-    expect(d.status).toBe("incomplete");
-    expect(d.missing.join(" ")).toMatch(/NDS 2024: struct\.wood_header_design has no verified calculation implementation\. The selected edition is recorded, not automatically calculated\. This release designs wood headers, studs, floor members, sawn roof members, connections and bearing to NDS 2018 only/);
-    expect((await studs(model)).missing.join(" ")).toMatch(/NDS 2024: struct\.wood_stud has no verified/);
-    const full = { ...d.input, nds: { edition: "2024", source_reference: "Test project NDS adoption record" } };
-    expect(() => rawSave(model, full)).toThrow(/header design is incomplete, so it is not saved: nds: NDS 2024/);
+    expect(d.status).toBe("selected");
+    expect(d.input.nds).toMatchObject({ edition: "2024" });
+    expect((await studs(model)).missing).toEqual([]);
+    expect(() => rawSave(model, { ...d.input, nds: { edition: "2018", source_reference: "Test project NDS adoption record" } })).toThrow(/names NDS 2018/);
   });
 
   it("refuses a save whose input names another edition or source than the project's record, and an nds from the caller", async () => {

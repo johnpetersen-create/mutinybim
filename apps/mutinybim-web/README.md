@@ -631,9 +631,26 @@ expired or revoked token gets 401, and a file outside the grant gets the same
 - Deleting a model deletes its rows and its stored sets. The model's own
   snapshot is still only set aside, as before.
 
+### Imported 3D shapes
+
+The exact shapes of imported objects (mesh files) are named by their sha384
+digest and kept once per model:
+
+- By default under `<data>/assistant-files/model-content/<model>/`. Nothing is
+  written unless 1 GiB of disk stays free.
+- In the same folder of the [private bucket](#private-bucket), when there is one.
+- With the model's uploads, on a host that has [uploads](#optional-hosted-uploads).
+  Shapes stored earlier in one of the two places above stay readable.
+
+A branch uses its model's files. Deleting a part keeps its file, so undo works,
+and deleting the model deletes them. An independent copy, a template
+and a model made from one each get their own files.
+If they don't fit, no copy is made. If storing one fails after that, the copy stays
+in My models without it, and submitting the same form again adds it.
+
 ### Private bucket
 
-Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports and copy receipts. Models still need disk.
+Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports, copy receipts and imported 3D shapes. Models still need disk.
 
 Set `MUTINYBIM_WEB_STORAGE=s3` and configure these variables with the prefix `MUTINYBIM_WEB_STORAGE_`.
 
@@ -654,8 +671,10 @@ retention and removal in its own backend.
 #### Managed storage and IFC references
 
 The hosted Fly configuration sets `MUTINYBIM_WEB_UPLOAD_BACKEND=managed-v1`.
-Apply the web migrations through `20261218000001_ifc_references.sql` before
-deploying. Configure Supabase Postgres and Auth as above. The server uses its
+Apply every web migration, through `20261227000000_model_mesh_files.sql`, before
+deploying. Without the last one everything works except storing imported 3D
+shapes, and the log says so at startup. Configure Supabase Postgres and Auth as
+above. The server uses its
 existing Supabase secret to provision and verify a private `mutinybim-files`
 bucket at startup and retry on first write. No client receives this secret. Do not grant direct
 access through Storage policies. File transfers pass through the authenticated
@@ -776,6 +795,15 @@ hash, with their existing format and size checks. Native models, versions,
 branches, issued sheets and generated exports are outside this allowance.
 These limits do not change the disk-only library policy.
 
+The exact shapes of imported objects ([mesh files](#imported-3d-shapes)) are
+kept with these uploads. They go where the model's owner stores model files:
+their own bucket, or else the included store, where they count against the
+owner's quota, whoever brought them. They aren't listed on the Files page. A
+handover always goes through. Files in the included store count against the new
+owner from then on. If that puts them over their quota, they can't store
+anything more there until there is room. Files in the earlier owner's bucket
+stay there, and are readable only while that person's credentials work.
+
 The browser posts `{name, size}` to `/api/models/<model>/uploads`, PUTs a Blob
 to the returned URL with the returned headers and posts to
 `/api/models/<model>/uploads/<id>/commit`. The signed URL is private and
@@ -799,6 +827,7 @@ applied, from the repository root:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/model-mesh-files.sql
 ```
 
 Run the provider contract with the test endpoint and disposable credentials
@@ -1118,6 +1147,39 @@ memory.
   takes about 3 s. It is given the model for one job and none of the app's
   secrets.
 
+### A branch's checks
+
+The automated checks of a pull request or a proposed branch lay out every sheet
+the branch changes. One sheet can take seconds in one piece, so they run in the
+drawing processes above too (`proposalChecksApart` in the same file, started by
+`src/hosted-checks.ts`). A made-up branch that adds a whole building (7,900
+elements, 75 sheets) takes 70 to 105 s. In the web process, one request in ten
+waited 2 to 6 s meanwhile and the longest 8 to 23 s. With the checks apart,
+half of them take 15 ms or less. Comparing the branch with its parent is still
+the web process's own work, and holds it for up to 3 s on a branch that size.
+
+- **Memory.** Checks add nothing to the 4 GB above. They take the place of a
+  print, so one or the other runs, beside one picture at most. That made-up
+  branch takes 0.9 to 1.2 GB. They also give way: they don't start unless the machine has
+  3 GB free (2 GB for them and 1 GB to spare), and stop if less than 1 GB is
+  left, whatever took it. The answer is then "The server is short of memory,
+  so it couldn't check the branch."
+- **Time.** 10 minutes for one run (`checkTimeoutMs`), not counting its wait
+  for a turn. People who ask about the same branch head share one run. A PDF
+  asked for behind a very long check can run out of time waiting, as it can
+  behind a long set, and says so.
+- **When they can't finish** (short of memory, a crash, a limit, add-ons that
+  differ from the server's) the answer says "The checks could not finish" and
+  why. It never counts as passed. They can run again after a minute if memory
+  was short, otherwise after 5, or as soon as the branch changes. Nothing runs
+  them again by itself for a pull request that already holds the answer: its
+  author or owner chooses **Recheck revisions**, as the answer says.
+- **A save on the branch** stops the run and starts one for the new head. **A
+  restart** stops it as well. Nothing is saved, and whoever waits loses the
+  connection, so they ask again once the server is back.
+- **The log** gets the model's id, its revision and the reason, never what the
+  process printed.
+
 ### Render machine
 
 Presentation renders (`rendering.renderStill`, `rendering.renderFlythrough`)
@@ -1295,7 +1357,10 @@ request and socket behavior.
 
 An embedded host can pass a `storage` factory to `createApp`. It receives
 `{ config, db }` and returns one complete `WebStorage` bundle: `models`,
-`creator`, `files`, `library`, and `close`. The structural contracts live in
+`creator`, `files`, `library`, and `close`. It may add `content`, which keeps
+[imported 3D shapes](#imported-3d-shapes): without it only the sample's are
+there. `ModelContent` in `src/model-content.ts` says what it has to do, and
+`__tests__/model-content.test.ts` checks it. The structural contracts live in
 `src/web-storage.ts`; the model publication capability needs only Main's
 sequencer reads and submit operation, plus confirmation that the model saved.
 

@@ -103,10 +103,9 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: I
     }
   }
   if (nominalMm === undefined) {
-    const listed = product?.sizes.filter((size) => Math.abs(size.odMm - outsideMm) < PIPE_BODY_MATCH_MM);
-    const only = listed?.length === 1 ? listed[0] : undefined;
-    if (!only) return "the file doesn't give a nominal diameter and its outside diameter doesn't identify a size in its material";
-    nominalMm = Number((only.nominalIn * 25.4).toPrecision(15));
+    const [listed, another] = product?.sizes.filter((size) => Math.abs(size.odMm - outsideMm) < PIPE_BODY_MATCH_MM) ?? [];
+    if (!listed || another) return "the file doesn't give a nominal diameter and its outside diameter doesn't identify a size in its material";
+    nominalMm = Number((listed.nominalIn * 25.4).toPrecision(15));
   }
   const size = runSizeSchema.safeParse({ shape: "pipe", nominalMm, ...selection });
   return size.success ? size.data : "the file's nominal diameter, material or product spec isn't a size this model can store";

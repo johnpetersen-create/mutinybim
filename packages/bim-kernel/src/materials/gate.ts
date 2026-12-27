@@ -4,6 +4,7 @@ import type { BimElement, ElementId } from "../types";
 import { MATERIALS_PAINT_FEATURE } from "./painting";
 import { partBodyMaterials, partOwnMaterial } from "./part-materials";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "./project";
+import { layerMaterials } from "./record-refs";
 import { allMaterials, materialIn } from "./registry";
 
 /**
@@ -25,19 +26,6 @@ import { allMaterials, materialIn } from "./registry";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-const NO_REFS: readonly string[] = [];
-
-function layerMaterials(el: BimElement | undefined): readonly string[] {
-  if (el?.kind !== "service_catalog") return NO_REFS;
-  const entry: object = el.entry;
-  if (!("type" in entry) || entry.type !== PROJECT_LAYER_SET_ENTRY_TYPE || !("layers" in entry) || !Array.isArray(entry.layers)) return NO_REFS;
-  const out: string[] = [];
-  for (const l of entry.layers as readonly unknown[]) {
-    if (typeof l === "object" && l !== null && "materialId" in l && typeof l.materialId === "string") out.push(l.materialId);
-  }
-  return out;
-}
-
 function paintOf(entry: object): boolean {
   const textures: unknown = "textures" in entry ? entry.textures : undefined;
   return typeof textures === "object" && textures !== null && "paint" in textures && textures.paint !== undefined;
@@ -49,7 +37,7 @@ const unknownMaterial = (ref: string) =>
 function checkPartBodies(working: Elements, next: Extract<BimElement, { kind: "part_type" }>, prior: BimElement | undefined): void {
   const refs = partBodyMaterials(next.definition);
   if (refs.length === 0) return;
-  const before = new Set(prior?.kind === "part_type" ? partBodyMaterials(prior.definition) : NO_REFS);
+  const before = new Set(prior?.kind === "part_type" ? partBodyMaterials(prior.definition) : []);
   for (const ref of refs) {
     if (before.has(ref) || partOwnMaterial(next.definition, ref) || materialIn(working, ref)) continue;
     const name = `${next.definition.familyName} ${next.definition.typeName}`.trim() || next.id;

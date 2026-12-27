@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ElementId } from "@permitzip/bim-kernel";
+import type { CompiledRoomCapacitance } from "../epjson/room-capacitance";
 import { EMS_KEY } from "../epjson/ventilation-export";
 import { readStagedState, STAGED_NODE_VARIABLES, STAGED_ROOM_VARIABLES, type CompiledStagedUnit, type CompiledStagedUnits, type StagedControlUsed, type StagedUnitState } from "../epjson/staged-unit-export";
 import { runSeries, type EsoSeries, type RunSeries } from "./eso-series";
@@ -85,6 +86,8 @@ export interface StagedUnitResult {
   readonly coilEnergyWh: { readonly total: number; readonly sensible: number; readonly latent: number };
   readonly hours: readonly StagedUnitHour[];
   readonly controls: readonly StagedControlUsed[];
+  /** What its rooms held against bare air, and where each number is from. */
+  readonly roomCapacitance: CompiledRoomCapacitance;
   readonly gaps: readonly string[];
   readonly limits: readonly string[];
 }
@@ -213,7 +216,7 @@ function readUnit(unit: CompiledStagedUnit, eso: EsoSeries): readonly StagedUnit
         temperatureC: round(mean(group, control.temperature), 2), relativeHumidityPct: round(mean(group, control.humidity), 1),
         outdoorAirM3PerS: outdoor === null ? null : round(mean(group, outdoor), 6),
       })),
-      controls: unit.controls, gaps: unit.gaps, limits: unit.limits,
+      controls: unit.controls, roomCapacitance: unit.roomCapacitance, gaps: unit.gaps, limits: unit.limits,
     };
   });
 }

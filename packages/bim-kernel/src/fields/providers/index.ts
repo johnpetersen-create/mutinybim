@@ -7,6 +7,7 @@ import type { UnitCatalog } from "../../registry/units";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { PackSet } from "../../packs/set";
+import { ASSET_FIELD_PROVIDER } from "./asset";
 import { LOADS_FIELD_PROVIDER } from "./loads";
 import { PART_CLASSES, PLACEMENT_FIELD_PROVIDER } from "./placement";
 import { SERVES_PROVIDER } from "./serves";
@@ -16,6 +17,7 @@ import { useFieldProvider } from "../../use/settings";
 import { USABLE_SOURCE_POINT } from "../../use/usable";
 
 export * from "./support";
+export { ASSET_FIELD_PROVIDER } from "./asset";
 export { LOADS_FIELD_PROVIDER, estimateVsDevicesText } from "./loads";
 export { PLACEMENT_FIELD_PROVIDER, PLACEMENT_PLACED, PLACEMENT_PLANNED } from "./placement";
 export { RISER_FIELD_PROVIDER } from "./riser";
@@ -53,6 +55,7 @@ const BUILTIN_PROVIDERS: readonly FieldProviderRow[] = [
   { id: "spatial", provider: SPATIAL_FIELD_PROVIDER, rank: 0 },
   { id: "serves", provider: SERVES_PROVIDER, rank: 50 },
   { id: "placement", provider: PLACEMENT_FIELD_PROVIDER, rank: 60 },
+  { id: "asset", provider: ASSET_FIELD_PROVIDER, rank: 65 },
   { id: "loads", provider: LOADS_FIELD_PROVIDER, rank: 70 },
 ];
 

@@ -4,6 +4,7 @@ import {
   findLevelByName,
   normalizeLevelName,
   outlineAreaMm2,
+  partHosting,
   planRings,
   pointInPolygon2D,
   polygonOverlapAreaMm2,
@@ -584,7 +585,7 @@ export function placedLuminaire(
       ? "pole"
       : /\b(bollard)\b/.test(label)
         ? "bollard"
-        : def.hosting === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
+        : partHosting(part.typeId, def)?.mode === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
           ? "wall"
           : /\b(pendant|suspended|linear)\b/.test(label)
             ? "pendant"

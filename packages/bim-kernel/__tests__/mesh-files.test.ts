@@ -11,6 +11,7 @@ import {
   MESH_FILE_LIMITS,
   MeshFileBodies,
   PartModelError,
+  asElementId,
   checkMesh,
   decodeMeshFile,
   encodeMeshFile,
@@ -27,11 +28,14 @@ import {
   partBodyMeshes,
   partMesh,
   partModelReady,
+  unloadedMeshBoundsMm,
+  type PartInstance,
   withModelInForce,
   type BimElement,
   type MeshFileInfo,
   type PartTypeDefinition,
 } from "../src";
+import { twoLevels } from "./a13a-fixtures";
 
 /** A unit cube of side `s` (mm): 8 corners, 12 outward triangles. */
 function cube(s = 1000, at: readonly [number, number, number] = [0, 0, 0]): { positions: number[]; indices: number[] } {
@@ -254,6 +258,35 @@ describe("loading a model's mesh files", () => {
     return { [record.id]: record };
   };
   const modelOf = (i: MeshFileInfo) => ({ modelId: "m", elements: elements(i) });
+
+  it("bounds an unloaded mesh at its placed angle and world height only with matching metadata", () => {
+    const { info: i, bytes } = info();
+    const m = twoLevels("mesh-bounds").head;
+    const part: PartInstance = { id: asElementId("box"), typeId: asElementId("cube"), kind: "part", levelId: asElementId("L2"),
+      position: { x: 2000, y: 3000 }, rotationDeg: 90, offsetMm: -3500, mark: "M", values: {}, version: 1, authoredRev: {} };
+    const type: BimElement = { id: part.typeId, kind: "part_type", definition: typeOf(i), version: 1, authoredRev: {} };
+    const model = { ...m, elements: { ...m.elements, ...elements(i), cube: type, box: part } };
+    const span = unloadedMeshBoundsMm(model, part);
+    expect(span?.min.x).toBeCloseTo(1000, 2);
+    expect(span?.max.y).toBeCloseTo(4000, 2);
+    expect(span?.min.z).toBeCloseTo(500, 2);
+    expect(span?.max.z).toBeCloseTo(1500, 2);
+    // A malformed remote record cannot be used to rule out a nearby obstacle.
+    for (const max of [[1000, 1000], [1000, 1000, 0], [1000, Infinity, 1000], [1000, 1000, 1000, 1000]]) {
+      const record = { ...meshFileRecord(i), mesh: { ...i, bounds: { ...i.bounds, max } } };
+      expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
+    }
+    // Neither can one of a format this version doesn't know, or of the other kind of file.
+    for (const format of ["mbmesh2", "mbskin", undefined]) {
+      const record = { ...meshFileRecord(i), mesh: { ...i, format } } as unknown as BimElement;
+      expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
+    }
+    const other = meshFileRecord(meshFileOf(checked(cube(500))).info);
+    expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [meshFileId(i.digest)]: other } }, part)).toBeNull();
+    expect(meshFileBodies.add(model.modelId, i.digest, bytes)).toBeNull();
+    expect(withModelInForce(model.modelId, () => unloadedMeshBoundsMm(model, part))).toBeNull();
+    expect(withModelInForce("other-model", () => unloadedMeshBoundsMm(model, part))).toEqual(span);
+  });
 
   it("loads each file the model names from the store, checked against its digest", async () => {
     const { info: i, bytes } = info();

@@ -59,11 +59,12 @@ function describeChange(model: ModelState, id: ElementId, parent?: ParentItems) 
   const previous = parent[id]
   const current = model.elements[id]
   const diff = compareModelSnapshots(parent, model.elements, [id])
-  if (diff.removed.length && previous) {
+  const [gone] = diff.removed
+  if (gone && previous) {
     const removed = summary(model, previous)
     if (removed) return { name: removed.name, detail: 'Removed · ' + removed.detail }
     const detail = previous.kind === 'level' ? 'Level · ' + elevation(previous.elevationMm) : previous.kind.replaceAll('_', ' ')
-    return { name: diff.removed[0]!.label === id ? 'Item' : diff.removed[0]!.label, detail: 'Removed · ' + detail }
+    return { name: gone.label === id ? 'Item' : gone.label, detail: 'Removed · ' + detail }
   }
   if (diff.added.length) return { ...item, detail: 'Added · ' + item.detail }
   if (diff.modified.length) {

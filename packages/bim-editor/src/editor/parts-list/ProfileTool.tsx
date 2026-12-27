@@ -195,6 +195,12 @@ function ProfilePlan({ scene, draft, snapMm, edit, focusSize }: {
   </svg>
 }
 
+function draftAt(stack: readonly Draft[], step: number): Draft {
+  const draft = stack[step]
+  if (!draft) throw new Error('This step is no longer in the outline history.')
+  return draft
+}
+
 export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
   const scene = useMemo(() => sceneFor(def), [def])
   const original = index == null ? undefined : def.geometry[index]
@@ -211,12 +217,12 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
     }
     return [{...empty,height:Math.max(1,Math.round(Math.min(scene.width,scene.height)/4)),link:'',z:scene.max[2]}]
   })
-  const [initial] = useState(stack[0]!)
+  const [initial] = useState(draftAt(stack, 0))
   const [step, setStep] = useState(0)
   const [angle, setAngle] = useState(0)
   const [message, setMessage] = useState('')
   const xSize = useRef<HTMLInputElement>(null), ySize = useRef<HTMLInputElement>(null)
-  const draft = stack[step]!
+  const draft = draftAt(stack, step)
   const { points, closed, z, height, link } = draft
   const bounds = boxOf(points)
   const problem = outlineError(points)

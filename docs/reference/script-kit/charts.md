@@ -12,11 +12,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`charts.values`](#chartsvalues): What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units, reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it.
 - [`charts.update`](#chartsupdate): Replaces what a chart shows (data, layers, axes, references), keeping its view, name, size and place on the sheet.
 - [`charts.sources`](#chartssources): Every kind of data a chart can read in this model, add-ons' included, with what there is to pick from each.
-- [`charts.spaces`](#chartsspaces): The axis systems a chart can use in this model (`xy`, and any an add-on brings), with the sets of fields that place a point on each.
+- [`charts.spaces`](#chartsspaces): The axis systems a chart can use in this model (`xy`, and any an add-on brings, such as `mech.psychrometric`), with the sets of fields that place a point on each, and the curves (`guides`) a reference can follow besides `x` and `y`, such as `relative_humidity`.
 
 ## charts.create
 
-Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place. Give it `data` (or several named `sources`), and layers that say which column goes on `x`, `y` and `series`. Marks: line, step, bar, area, band, scatter. Bars lie down when `y` is the text column. Scales: linear, log, category, time (hours). `references` draw a set value or one read from a column across the chart. Rows that share a place need `aggregate`. Bars print their numbers while there are 24 or fewer (`values` decides otherwise). A chart that can't be drawn is refused in words. Never draw a graph with lines or detail items: they don't follow the model.
+Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place. Give it `data` (or several named `sources`), and layers that say which column goes on `x`, `y` and `series`. Marks: line, step, bar, area, band, scatter. Bars lie down when `y` is the text column. Scales: linear, log, category, time (hours). `references` draw a set value or one read from a column across the chart. Rows that share a place need `aggregate`. Bars print their numbers while there are 24 or fewer (`values` decides otherwise). A layer's name goes in the legend, at the line's end (`named: "end"`) or nowhere (`named: "none"`). For a psychrometric chart set `space: "mech.psychrometric"` and see the psychrometric-chart example. A chart that can't be drawn is refused in words. Never draw a graph with lines or detail items: they don't follow the model.
 
 ```ts
 create(ctx: ScriptContext, spec: ChartSpec): string
@@ -436,13 +436,15 @@ export default defineScript({
 
 ## charts.spaces
 
-The axis systems a chart can use in this model (`xy`, and any an add-on brings), with the sets of fields that place a point on each.
+The axis systems a chart can use in this model (`xy`, and any an add-on brings, such as `mech.psychrometric`), with the sets of fields that place a point on each, and the curves (`guides`) a reference can follow besides `x` and `y`, such as `relative_humidity`.
 
 ```ts
-spaces(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly fields: readonly (readonly string[])[] }[]
+spaces(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly fields: readonly (readonly string[])[]; readonly guides: readonly string[] }[]
 ```
 
-Topics: chart, chart axes, coordinate system, axis
+Topics: chart, chart axes, coordinate system, axis, psychrometric chart, psychrometrics, guides
+
+Search phrases: draw a psychrometric chart, plot air states, plot room and supply air
 
 <details><summary>Example script</summary>
 

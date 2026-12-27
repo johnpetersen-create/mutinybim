@@ -74,6 +74,43 @@ describe("parts over live sync", () => {
     expect(canonicalJson(b.client.confirmedModel())).toBe(canonicalJson(head));
   });
 
+  it.each(["part", "point_component"] as const)("deleting and undoing a %s carrier preserves the mount on a second client", async (kind) => {
+    const { hub, store } = await startHub();
+    const a = attach(hub, avery, "a");
+    const b = attach(hub, priya, "b");
+    await settle();
+    const submit = async (command: Command) => {
+      expect(a.client.submit(command).ok).toBe(true);
+      await settle();
+      expect(last(a.outcomes).status).toBe("committed");
+    };
+    await submit({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    if (kind === "part") await submit(place("carrier", PANEL));
+    else await submit({ type: "create_element", kind: "component", elementId: "carrier", levelId: "lvl-1", placement: { kind: "point", position: { x: 2000, y: 1000 } } });
+    const host = { kind, elementId: "carrier", at: { x: 100, y: 0 }, heightMm: 200 } as const;
+    await submit({ ...place("guest"), host } as Command);
+    await submit({ type: "delete_elements", ids: ["carrier"], policy: "disconnect" });
+    expect(b.client.confirmedModel()?.elements.carrier).toBeUndefined();
+    const deletedAt = (await store.head()).revision;
+    const guest = () => b.client.confirmedModel()?.elements.guest;
+    const version = guest()?.version;
+    expect(guest()).toMatchObject({ host });
+    // The part remains editable while its support is missing. Restoring the
+    // carrier must not roll back this independent change to the guest.
+    await submit({ type: "set_parameters", id: "guest", scope: "instance", mark: "NEW-1" });
+    expect(guest()?.version).toBeGreaterThan(version!);
+    await submit({ type: "undo", revision: deletedAt });
+    expect(guest()).toMatchObject({ host, mark: "NEW-1" });
+    const mountedVersion = guest()?.version;
+    await submit({ type: "move_elements", ids: ["carrier"], delta: { x: 300, y: 0 } });
+    expect(guest()).toMatchObject({ host, position: { x: 2400, y: 1000 } });
+    expect(guest()?.version).toBeGreaterThan(mountedVersion!);
+    await submit({ type: "undo", revision: (await store.head()).revision });
+    expect(guest()).toMatchObject({ host, mark: "NEW-1", position: { x: 2100, y: 1000 } });
+    expect(guest()).toEqual(a.client.confirmedModel()?.elements.guest);
+    expect(guest()).toEqual((await store.head()).elements.guest);
+  });
+
   it("the same request key twice (a retry after a lost answer) places one part and gets the first answer", async () => {
     const { hub, store } = await startHub();
     const answers: string[] = [];

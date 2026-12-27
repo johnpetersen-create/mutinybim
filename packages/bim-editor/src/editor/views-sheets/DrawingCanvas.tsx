@@ -9,7 +9,7 @@ import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, viewPlacement, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridArcOf, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
   formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
@@ -453,7 +453,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
     noteEdit?.itemId ??
     (drag?.kind === 'note-size' || drag?.kind === 'note-move'
       ? drag.id
-      : drag?.kind === 'grip' && (drag.grip.kind === 'leader-tip' || drag.grip.kind === 'leader-elbow' || drag.grip.kind === 'dim-offset' || drag.grip.kind === 'dim-point')
+      : drag?.kind === 'grip' && (drag.grip.kind === 'leader-tip' || drag.grip.kind === 'leader-elbow' || drag.grip.kind === 'dim-offset' || drag.grip.kind === 'dim-text' || drag.grip.kind === 'dim-point')
         ? drag.id
         : drag?.kind === 'items-move' && drag.started && drag.ids.length === 1 && model.elements[drag.ids[0]!]?.kind === 'drawing_item' && Boolean((model.elements[drag.ids[0]!] as DrawingItem).dim)
           ? drag.ids[0]!
@@ -910,7 +910,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
         toast(`${lockMessage(lock, selfActorId)}. You can edit it when that's finished.`)
         return
       }
-      const resolved = resolveNote(item)
+      const resolved = resolveNote(item, unitSystemOf(model))
       const block = blocks.get(item.id)
       if (!resolved || !block) return
       setNoteEdit({
@@ -931,7 +931,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
       setSelection({ kind: 'item', id: item.id })
       setTool('select')
     },
-    [canEdit, blockedReason, locks, blocks, setTool, selfActorId],
+    [canEdit, blockedReason, locks, blocks, setTool, selfActorId, model],
   )
 
   /** Save the open note: one create, or one edit (plus a resize if its box changed while open). A refusal keeps the editor open with your text. */
@@ -1320,7 +1320,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
           } else if (active) {
             toast.info('Markups live on the sheet. Press Esc or double-click outside the viewport to exit in-place editing first.')
           } else {
-            const hostViewport = targetViewId ? documentIndex(model).viewportByView.get(targetViewId) : undefined
+            const hostViewport = targetViewId ? viewPlacement(documentIndex(model), targetViewId) : undefined
             const hostSheet = hostViewport ? model.elements[hostViewport.sheetId] : undefined
             if (hostSheet?.kind === 'sheet' && !hostSheet.deleted && onOpenSheet) {
               toast.info(`Markups live on sheets — open ${hostSheet.number} to redline this view.`, {
@@ -1810,7 +1810,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
           setActiveSnap(null)
           setDrag({ ...drag, to: at })
         } else {
-          setDrag({ ...drag, to: drag.grip.kind === 'dim-point' ? (nearestSnap(snaps, at, snapReach)?.at ?? at) : drag.grip.kind === 'dim-offset' ? at : draftInput.constrain(at, null).at })
+          setDrag({ ...drag, to: drag.grip.kind === 'dim-point' ? (nearestSnap(snaps, at, snapReach)?.at ?? at) : drag.grip.kind === 'dim-offset' || drag.grip.kind === 'dim-text' ? at : draftInput.constrain(at, null).at })
         }
         break
       case 'boundary-edge': {
@@ -2303,7 +2303,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
 
   /** Live dimension preview while dragging a dimension body, offset grip, or endpoint grip. */
   const liveDimPrims = useMemo<Primitive[]>(() => {
-    if (drag?.kind === 'grip' && (drag.grip.kind === 'dim-offset' || drag.grip.kind === 'dim-point')) {
+    if (drag?.kind === 'grip' && (drag.grip.kind === 'dim-offset' || drag.grip.kind === 'dim-text' || drag.grip.kind === 'dim-point')) {
       const item = items.find((i) => i.id === drag.id)
       if (!item?.dim) return []
       const cmd = gripCommand({
@@ -5180,7 +5180,7 @@ function SectionMarkerLinks({
         const elevGeo = refView.viewType === 'elevation' ? elevationMarkCenter(cut, (pt) => modelToPaper(frame, pt)) : null
         const head = refView.viewType === 'section' ? { x: p0.x - ax.x * HEAD_RADIUS_MM, y: p0.y - ax.y * HEAD_RADIUS_MM } : (elevGeo?.head ?? { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 })
         const radius = refView.viewType === 'section' ? HEAD_RADIUS_MM + 0.5 : ELEV_RADIUS_MM + 0.5
-        const vp = index.viewportByView.get(refView.id)
+        const vp = viewPlacement(index, refView.id)
         const sheet = vp ? model.elements[vp.sheetId] : undefined
         const sheetId = sheet?.kind === 'sheet' && !sheet.deleted ? sheet.id : null
         const sheetNum = sheet?.kind === 'sheet' && !sheet.deleted ? sheet.number : null
@@ -5321,6 +5321,8 @@ function SectionMarkerLinks({
       const pending: Array<{ readonly g: (typeof allGrids)[number]; readonly geo: NonNullable<ReturnType<typeof gridBubbleEndpoints>>; readonly levelId: string }> = []
       for (const g of allGrids) {
         if (!shown.has(g.id)) continue
+        // These drags write straight ends. An arc is picked and selected like any element, and redrawn from its centre and radius.
+        if (gridArcOf(g)) continue
         const geo = gridBubbleEndpoints(g.start, g.end, frame.scale, bMin, bMax, (pt) => modelToPaper(frame, pt), view.props?.gridHeadOffsetsMm?.[g.id])
         if (!geo) continue
         pending.push({ g, geo, levelId: g.placement?.kind === 'line' ? g.placement.levelId : firstLevel })

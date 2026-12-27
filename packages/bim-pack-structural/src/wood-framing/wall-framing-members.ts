@@ -46,6 +46,7 @@ export type FramingRole =
   | "tee_backing"
   | "king_stud"
   | "jack_stud"
+  | "pack_stud"
   | "header"
   | "sill"
   | "cripple";
@@ -142,6 +143,15 @@ export interface OpeningOverride {
   readonly skip?: boolean;
 }
 
+/** A stud pack put under a concentrated load: a girder's end, a post above, a ridge beam's post. */
+export interface StudPack {
+  readonly id: string;
+  /** Its centre along the wall from the wall's start, mm. */
+  readonly atMm: number;
+  /** Studs side by side, each the wall's stud size. */
+  readonly plies: number;
+}
+
 export interface FramingSettings {
   readonly studSize: Lumber | null;
   readonly studSpacingMm: number | null;
@@ -154,6 +164,8 @@ export interface FramingSettings {
   readonly sillPlies: number;
   readonly layoutFrom: "start" | "end";
   readonly openings: Readonly<Record<string, OpeningOverride>>;
+  /** Stud packs under concentrated loads. Left out when there are none. */
+  readonly packs?: readonly StudPack[];
 }
 
 export interface FramingInput {
@@ -193,6 +205,13 @@ export function lumberOf(label: string): Lumber | null {
   const b = DRESSED_IN[y];
   if (a === undefined || b === undefined || a > b) return null;
   return { label: `${x}x${y}`, thicknessMm: a * 25.4, depthMm: b * 25.4 };
+}
+
+/** The nominal name of a dressed size in inches ("2x10" for 1.5 x 9.25), or null when no sawn size is that big. */
+export function nominalOf(thicknessIn: number, depthIn: number): string | null {
+  const name = (inches: number) => Object.keys(DRESSED_IN).find((k) => Math.abs((DRESSED_IN[k] ?? 0) - inches) < 0.005);
+  const [a, b] = [name(Math.min(thicknessIn, depthIn)), name(Math.max(thicknessIn, depthIn))];
+  return a && b ? `${a}x${b}` : null;
 }
 
 /** A header size: "2-2x10" (plies-lumber) or "4x10" / "2x10" (one piece). Null when it is neither. */
@@ -289,7 +308,7 @@ export function frameWall(input: FramingInput): FramingResult {
   const clearHi = uEnd - endTake(input.end);
   const put = (key: string, role: FramingRole, size: string, b: Box, v0: number, v1: number, openingId?: string, built?: { readonly assembly: string; readonly ply: number }) => {
     if (b.u1 - b.u0 < EPS || b.z1 - b.z0 < EPS) return;
-    const vertical = role === "stud" || role === "end_stud" || role === "corner_stud" || role === "tee_backing" || role === "king_stud" || role === "jack_stud" || role === "cripple";
+    const vertical = role === "stud" || role === "end_stud" || role === "corner_stud" || role === "tee_backing" || role === "king_stud" || role === "jack_stud" || role === "pack_stud" || role === "cripple";
     members.push({
       key, role, size, ...(openingId ? { openingId } : {}), ...(built ?? {}),
       lengthMm: r1(vertical ? b.z1 - b.z0 : b.u1 - b.u0),
@@ -443,6 +462,31 @@ export function frameWall(input: FramingInput): FramingResult {
     vStud(`tee-${tee.otherId}-a`, "tee_backing", a, plateZ0, plateZ1);
     vStud(`tee-${tee.otherId}-b`, "tee_backing", b, plateZ0, plateZ1);
     keepOut.push([a - t / 2, a + t / 2], [b - t / 2, b + t / 2]);
+  }
+
+  // ---- stud packs under concentrated loads ----
+  for (const p of s.packs ?? []) {
+    const lo = p.atMm - (p.plies * t) / 2;
+    const hi = p.atMm + (p.plies * t) / 2;
+    const where = `Stud pack ${p.id} (${p.plies}-${stud.label} at ${len(p.atMm)})`;
+    if (lo < uStart - EPS || hi > uEnd + EPS) {
+      findings.push({ code: "pack-off-wall", severity: "error", subject: `pack:${p.id}`, message: `${where} runs past the wall's framing, which is from ${len(uStart)} to ${len(uEnd)}: not framed. Move it in, or carry the load on the wall it meets.` });
+      continue;
+    }
+    const inOpening = roughOpenings.some(([a, b]) => hi > a + EPS && lo < b - EPS);
+    const zone = zones.find((z) => hi > z.lo + EPS && lo < z.hi - EPS);
+    if (inOpening || zone) {
+      findings.push({ code: "pack-at-opening", severity: "error", subject: `pack:${p.id}`, message: `${where} is ${inOpening ? "over an opening" : `in opening ${zone?.id}'s kings and jacks`}: not framed. ${inOpening ? "Design the header for the load" : "Give that opening the kings and jacks the load needs, or move the pack clear"}.` });
+      continue;
+    }
+    const other = keepOut.find(([a, b]) => hi > a + EPS && lo < b - EPS);
+    if (other) {
+      // An end stud, corner, tee backing or another pack is in the way: the pack takes no wood that is already there.
+      findings.push({ code: "pack-overlaps", severity: "error", subject: `pack:${p.id}`, message: `${where} overlaps the studs already between ${len(other[0])} and ${len(other[1])} (an end, corner, tee or another pack): not framed. Move it ${len(Math.min(hi - other[0], other[1] - lo))} clear.` });
+      continue;
+    }
+    for (let k = 0; k < p.plies; k++) put(`pack-${p.id}-${k + 1}`, "pack_stud", stud.label, { u0: lo + k * t, u1: lo + (k + 1) * t, z0: plateZ0, z1: plateZ1 }, -halfV, halfV, undefined, p.plies > 1 ? { assembly: `${p.plies}-${stud.label}`, ply: k + 1 } : undefined);
+    keepOut.push([lo, hi]);
   }
 
   // ---- common studs ----

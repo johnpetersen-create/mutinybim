@@ -367,7 +367,7 @@ export class WalkAvatars {
     this.costume = typeId;
   }
 
-  /** The colours of the hands this person sees in front of them. Null, for the default person and an avatar that names none: gloves in the colour others see them in. */
+  /** The colours of the hands this person sees in front of them. Null, for the default person and an avatar that names none: dark gloves with the colour others see them in as an accent. */
   hands(): HandColors | null {
     const type = this.wardrobe.wearable(this.worn());
     const hands = type && avatarOf(type)?.hands;

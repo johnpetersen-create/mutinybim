@@ -517,7 +517,7 @@ export function roofBlocks(outline: readonly Vec2[], holes: readonly (readonly V
 }
 
 /** The stretches of a line that no ring covers. Rings that overlap leave one gap. */
-function outsideRings(a: Vec2, b: Vec2, rings: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
+export function outsideRings(a: Vec2, b: Vec2, rings: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
   const len = Math.hypot(b.x - a.x, b.y - a.y);
   const covered = rings.flatMap((ring) => segmentSpansInOutline(ring, a, b)).sort((p, q) => p[0] - q[0]);
   if (!covered.length) return [[a, b]];

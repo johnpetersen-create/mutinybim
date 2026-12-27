@@ -45,7 +45,18 @@ export function resolveNote(item: DrawingItem, units?: UnitSystem): ResolvedNote
   const at = item.points[0];
   if (!at) return null;
   const size = item.textSize ?? DEFAULT_NOTE_SIZE_MM;
-  if (item.note) return { note: item.note, size, anchor: at, liftMm: 0 };
+  if (item.note) {
+    const note = item.note;
+    if (!units || !note.paragraphs.some(p => p.runs.some(r => r.lengthLabel && r.lengthLabel.units !== units))) {
+      return { note, size, anchor: at, liftMm: 0 };
+    }
+    const paragraphs = note.paragraphs.map(p => ({ ...p, runs: p.runs.map(run => {
+      const label = run.lengthLabel;
+      if (!label || run.text !== lengthLabelText(label)) return run;
+      return { ...run, text: lengthLabelText(label, units), lengthLabel: { ...label, units } };
+    }) }));
+    return { note: { ...note, paragraphs }, size, anchor: at, liftMm: 0 };
+  }
   // Written before notes were rich: one unwrapped line, as wide as its text, its baseline where it always was.
   // A person's edit takes precedence over the generated wording, including on replay.
   const label = item.lengthLabel;

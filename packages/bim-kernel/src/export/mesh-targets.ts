@@ -32,10 +32,16 @@ function parseMeshOptions(raw: Readonly<Record<string, unknown>> | undefined): E
   const detail = typeof raw.detail === "string" && VALID_DETAILS.has(raw.detail as ExportDetail) ? (raw.detail as ExportDetail) : undefined;
   const centerAtOrigin = typeof raw.centerAtOrigin === "boolean" ? raw.centerAtOrigin : undefined;
   const creaseAngleDeg = typeof raw.creaseAngleDeg === "number" && Number.isFinite(raw.creaseAngleDeg) ? raw.creaseAngleDeg : undefined;
+  const shift = raw.originShiftMm;
+  const originShiftMm = Array.isArray(shift) && shift.length === 3 && shift.every(Number.isFinite)
+    ? [shift[0], shift[1], shift[2]] as const : undefined;
+  const threshold = raw.autoRebaseThresholdMm;
   const unit = typeof raw.unit === "string" && VALID_UNITS.has(raw.unit as ExportUnit) ? (raw.unit as ExportUnit) : undefined;
   const upAxis = raw.upAxis === "y" || raw.upAxis === "z" ? raw.upAxis : undefined;
   return {
     ...(detail !== undefined ? { detail } : {}),
+    ...(originShiftMm ? { originShiftMm } : {}),
+    ...(typeof threshold === "number" && Number.isFinite(threshold) && threshold > 0 ? { autoRebaseThresholdMm: threshold } : {}),
     ...(centerAtOrigin !== undefined ? { centerAtOrigin } : {}),
     ...(creaseAngleDeg !== undefined ? { creaseAngleDeg } : {}),
     ...(unit !== undefined ? { unit } : {}),

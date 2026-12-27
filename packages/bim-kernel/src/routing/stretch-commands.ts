@@ -547,12 +547,13 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
           put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size: sizeFor(p.size) })) }));
           continue;
         }
-        if (outsidePorts.length === 1) {
-          const op = outsidePorts[0]!;
-          const far = op.link ? current(ctx, op.link.elementId) : null;
-          if (far?.kind === "run_fitting" && far.fittingType === "transition" && op.link) {
+        const [op] = outsidePorts;
+        if (op && outsidePorts.length === 1) {
+          const outside = op.link;
+          const far = outside ? current(ctx, outside.elementId) : null;
+          if (far?.kind === "run_fitting" && far.fittingType === "transition" && outside) {
             put(ctx, follow({ ...other, ports: other.ports.map((p) => ({ ...p, size: sizeFor(p.size) })) }));
-            const tPorts = far.ports.map((p) => (p.id === op.link!.port || inStretch(p.link?.elementId) ? { ...p, size: sizeFor(p.size) } : p));
+            const tPorts = far.ports.map((p) => (p.id === outside.port || inStretch(p.link?.elementId) ? { ...p, size: sizeFor(p.size) } : p));
             const [ta, tb] = tPorts;
             if (ta && tb && sameSize(ta.size, tb.size) && ta.link && tb.link) {
               put(ctx, { ...far, ports: tPorts });
@@ -660,7 +661,11 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         const each = slides.map((sl) => `the ${sl.name} (${sl.id}) ${hostedSlideWords(sl, units)}`);
         refuse("outside_host", `The ${oldName} can't be ${sizeLabel(size)} with its fittings where they are: at that size ${slides.length === 1 ? "one runs" : "they run"} into the next fitting. Slide ${each.join("; ")}. Or resize with slideHosted: true to slide ${slides.length === 1 ? "it" : "them"} for you`, [fresh.id, ...slides.map((sl) => sl.id)]);
       }
-      for (const id of touched) put(ctx, trial[id]!);
+      for (const id of touched) {
+        const moved = trial[id];
+        if (!moved) throw new Error(`Sliding the fittings on ${oldName} lost ${id}.`);
+        put(ctx, moved);
+      }
       break;
     }
     for (const sl of slides) {

@@ -90,7 +90,7 @@ describe("a15-door-window-bodies", () => {
 
   it("paints a leaf with no finish plain and light, and leaves its frame and any finish of its own alone", () => {
     const viewer = Object.assign(Object.create(ModelViewer3D.prototype) as { material(g: Solid["group"], tint?: number, of?: { materialId?: string }): THREE.MeshStandardMaterial }, {
-      visualStyle: "shaded", tieStep: 1, materials: new Map(), palette: new ViewerPalette(), finishOf: ({ materialId }: { materialId?: string }) => registeredMaterialById(materialId ?? "") ?? null,
+      visualStyle: "shaded", materials: new Map(), palette: new ViewerPalette(), finishOf: ({ materialId }: { materialId?: string }) => registeredMaterialById(materialId ?? "") ?? null,
     });
     const look = ({ color, metalness, map }: THREE.MeshStandardMaterial) => ({ color: `#${color.getHexString()}`, metalness, plain: map === null });
     expect(look(viewer.material("closure"))).toEqual({ color: "#b7b1a6", metalness: 0, plain: true });

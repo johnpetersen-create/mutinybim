@@ -109,7 +109,7 @@ function bracing(): Record<string, string | number> {
   const line = (id: string, direction: "x" | "y", wall: string, ft: number, spacingFt: number) => ({ id, direction, walls: [{ wall, method: "WSP" as const }], wind: { ft, spacingFt, source: "Synthetic, in place of Table R602.10.3(1)'s" }, gypsumInside: true, blocked: true });
   return ok(wallBracingValues({
     basis: {
-      dwelling: { kind: "detached", source: SYN }, wind: { mph: 115, exposure: "B", source: SYN }, seismic: { sdc: "B", source: SYN }, veneer: { kind: "none", source: SYN }, upliftPath: { text: "roof ties at each rafter, straps between stories", source: SYN },
+      dwelling: { kind: "detached", source: SYN }, wind: { mph: 115, exposure: "B", source: SYN }, seismic: { sdc: "B", source: SYN }, veneer: { kind: "none", source: SYN }, alsoDesigned: { lateral: ids.lateral, source: "Both checks are run in full for comparison" }, upliftPath: { text: "roof ties at each rafter, straps between stories", source: SYN },
     },
     stories: [
       { level: "L1", supports: "roof_1_floor", heightFt: 11.2, eaveToRidgeFt: 6, source: SYN },

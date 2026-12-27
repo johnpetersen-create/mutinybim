@@ -208,6 +208,7 @@ export function showcasePoweredRoomSheet(): readonly Command[] {
       ],
     },
     { type: "place_viewport", viewportId: "vp-g447-walk", sheetId, viewId: walkId, center: { x: 106, y: 150 }, scale: 64 },
-    { type: "place_viewport", viewportId: "vp-g447-plan", sheetId, viewId: planId, center: { x: 266, y: 150 }, scale: 64 },
+    // Keep north below the long heading and clear of the title block on the right.
+    { type: "place_viewport", viewportId: "vp-g447-plan", sheetId, viewId: planId, center: { x: 266, y: 150 }, northArrowOffsetMm: { x: -32, y: 10 }, scale: 64 },
   ];
 }

@@ -8,7 +8,7 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { aabbOfPoints, aabbOverlap, loftConvex, p3, penetration, pointsInBand, type Aabb, type Convex, type P3 } from "../../geometry/convex";
 import type { BodyRecord, Surface } from "../../index-state";
-import { convexHull2, partApproximation, roofRegions, wallHeightsAt } from "../../shapes";
+import { convexHull2, measuredFinding, measuredOnOutline, roofRegions, wallHeightsAt } from "../../shapes";
 import { clip, feet } from "../format";
 import type { LintElementKind, RuleContext, RuleDef } from "../registry";
 import type { solidInWallOpening } from "./coordination";
@@ -35,6 +35,8 @@ import { isSiteSlabName, standsOn } from "./footprint";
  */
 
 export const CEILING_THROUGH_ROOF = "ceiling-through-roof";
+/** What `clash-hard` says of a part measured on its outline box, under an id of its own. */
+export const CLASH_OUTLINE = "clash-outline";
 
 const MM_PER_IN = 25.4;
 /** Rounding between faces that are drawn flush. */
@@ -270,11 +272,11 @@ interface Piece {
 }
 
 function emitFraming(ctx: RuleContext, el: BimElement, body: BodyRecord, otherId: string, at: P3, message: string, hint: string): void {
-  const basis = partApproximation(body.pieces());
+  const found = measuredFinding("error", message, [body.pieces()]);
   ctx.emit({
-    rule: "clash-hard", severity: "error", elementIds: [el.id, otherId],
+    rule: measuredOnOutline(body.pieces()) ? CLASH_OUTLINE : "clash-hard", severity: found.severity, elementIds: [el.id, otherId],
     at: { level: ctx.levelNameOf(el), x_ft: feet(at.x), y_ft: feet(at.y), z_ft: feet(at.z) },
-    message: clip(basis ? `Approximate (${basis}): ${message}` : message),
+    message: clip(found.message),
     fix: { tool: "bim_move_elements", hint: clip(hint, 120) },
   });
 }
@@ -435,13 +437,13 @@ function framingThroughWall(ctx: RuleContext, el: BimElement, body: BodyRecord, 
 }
 
 /**
- * `clash-hard` for a beam or a part in the structure role. It starts no clash
+ * `clash-hard` (or `clash-outline`) for a beam or a part in the structure role. It starts no clash
  * with services, other framing or partitions: only with the shell. A beam is
  * checked against roofs only: `struct.member_clash` reads it against walls
  * and slabs. `inOpening` is the clash rules' own test for a part in a wall
  * opening.
  */
-export function framingThroughShell(ctx: RuleContext, el: BimElement, inOpening: typeof solidInWallOpening): void {
+export function framingThroughShell(ctx: RuleContext, el: BimElement, inOpening: typeof solidInWallOpening, rule: "clash-hard" | typeof CLASH_OUTLINE): void {
   if ((el.kind !== "part" && el.kind !== "beam") || (ctx.pairsFrom !== null && !ctx.pairsFrom.has(el.id)) || isAnalyticalStandIn(el)) return;
   const body = ctx.body(el.id);
   if (body?.kind !== "structure") return;
@@ -450,6 +452,7 @@ export function framingThroughShell(ctx: RuleContext, el: BimElement, inOpening:
     const met = other.elementId ? ctx.model.elements[other.elementId] : undefined;
     if (!met || (other.kind !== "roof" && (met.kind !== "wall" || el.kind === "beam")) || isAnalyticalStandIn(met) || !ctx.coexists(el.id, met.id)) continue;
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
+    if (measuredOnOutline(body.pieces()) !== (rule === CLASH_OUTLINE)) return;
     pieces ??= body.pieces().map((solid) => ({ solid, box: aabbOfPoints(solid.points) }));
     if (met.kind === "wall") framingThroughWall(ctx, el, body, pieces, met, other, inOpening);
     else framingThroughRoof(ctx, el, body, pieces, met);

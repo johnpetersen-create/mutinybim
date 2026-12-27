@@ -2,11 +2,20 @@ import {
   builtinPartType,
   withLeadTime,
   type LeadTimeInput,
+  ASSET_CARE_KEYS,
+  withAssetCare,
+  warrantyStartProblem,
+  WARRANTY_START_PARAM,
+  type AssetCareInput,
   avatarOf,
   BUILTIN_SERVICES,
   BUILTIN_SYSTEM_KIND_IDS,
   CLEARANCE_FACES,
   DEFAULT_SKIN_AROUND,
+  PAINT_LIMITS,
+  skinFileInfoOf,
+  skinPicture,
+  type SkinFileInfo,
   FormulaError,
   SERVICE_LINE_CODE_POINT,
   activeServiceRegistry,
@@ -52,6 +61,7 @@ import {
   type PartConnector,
   AVATAR_BEHAVIOR,
   DRIVE_BEHAVIOR,
+  STATIONARY_DRIVE_BEHAVIOR,
   LOAD_BEHAVIOR,
   RIDES_BEHAVIOR,
   type PartBehavior,
@@ -125,13 +135,13 @@ import {
 import { ScriptRunError, type ScriptContext } from "./context";
 import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, type MaterialSpec } from "./kit-material-spec";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
-import { partConnectorAt, partPlacement } from "./kit-part-reads";
+import { partConnectorAt, partConnectorFit, partHostingRead, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
-export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
+export type { ConnectorFitInput, ConnectorFitRead, ConnectorOnPart, ConnectorPoseRead, PartConnectorRead, PartHostingRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
 
 /**
  * `parts`: the kit's part helpers. A script builds one size of a part and
@@ -560,6 +570,31 @@ export interface PartSkinSpec extends Omit<BodyOptions, "cut" | "support"> {
   readonly bothSides?: boolean;
 }
 
+/** A character or other surface that bends, drawn in another program and kept in a file beside the model (`parts.skinFiles`). Millimetres, z up, facing +x. */
+export interface SkinFileRead {
+  readonly fileId: string;
+  readonly digest: string;
+  /** Who made it and what they allow. */
+  readonly source: { readonly title: string; readonly author: string; readonly license: string; readonly url?: string };
+  /** What its points follow: each one's name, the one it hangs from and where it turns. */
+  readonly bones: readonly { readonly name: string; readonly parent: string | null; readonly at: readonly [x: number, y: number, z: number] }[];
+  /** `picture`: its colors are in a picture, which comes with it. */
+  readonly materials: readonly { readonly name: string; readonly color: string; readonly roughness: number; readonly metalness: number; readonly picture: boolean }[];
+  readonly bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
+  readonly vertices: number;
+  readonly triangles: number;
+}
+
+/** How a part wears a surface from a file (`PartBuilder.skinFile`). */
+export interface PartSkinFileSpec extends Omit<BodyOptions, "cut" | "material" | "support"> {
+  /** The body each bone goes with, by the bone's name. One left out goes with the nearest it hangs from that is named, so fingers can go with a hand. */
+  readonly bodies: Readonly<Record<string, string>>;
+  /** Another material for one of the file's, by its name there. The others come as the file has them, as materials of the part's own. */
+  readonly materials?: Readonly<Record<string, string>>;
+  /** Drawn from inside too. */
+  readonly bothSides?: boolean;
+}
+
 export type PathSegment = { readonly straight: Length } | { readonly bend: { readonly radius: Length; readonly angle: number; readonly turn: "left" | "right" } };
 
 export interface SweepPath {
@@ -640,6 +675,7 @@ const slug = (s: string) => {
   return /^[a-z]/.test(out) ? out : `p_${out}`.slice(0, 40);
 };
 
+const ASSET_CARE_OPTIONS = new Set<string>(ASSET_CARE_KEYS);
 const PART_BODY_OPTIONS = knownOptionKeys<BodyOptions>({
   cut: true,
   show: true,
@@ -649,6 +685,7 @@ const PART_BODY_OPTIONS = knownOptionKeys<BodyOptions>({
 });
 
 const SKIN_OPTIONS = knownOptionKeys<PartSkinSpec>({ patches: true, follow: true, regions: true, smooth: true, bothSides: true, show: true, material: true, id: true });
+const SKIN_FILE_OPTIONS = knownOptionKeys<PartSkinFileSpec>({ bodies: true, materials: true, bothSides: true, show: true, id: true });
 const SKIN_PATCH_OPTIONS = knownOptionKeys<PartSkinPatch>({ rings: true, around: true, sheet: true, ends: true, holes: true, material: true, materials: true });
 const SKIN_RING_OPTIONS = knownOptionKeys<{ [K in "points" | "at" | "radius" | "across" | "facing" | "toward" | keyof SkinRingFollow]: unknown }>({ points: true, at: true, radius: true, across: true, facing: true, toward: true, follow: true, sharp: true });
 const SKIN_REGION_OPTIONS = knownOptionKeys<PartSkinRegion>({ body: true, at: true, radius: true, strength: true });
@@ -668,6 +705,25 @@ interface SkinMirror {
 const hundredth = (v: number): number => Math.round(v * 100) / 100 + 0;
 
 const isPoint = (r: Length | SkinPoint): r is SkinPoint => Array.isArray(r);
+
+/** Which body each bone goes with: the one named for it, or for the nearest named bone it hangs from, or else that hangs from it. */
+function bodiesOfBones(bones: SkinFileInfo["bones"], named: Readonly<Record<string, string>>): string[] {
+  const known = new Set(bones.map((b) => b.name));
+  const wrong = Object.keys(named).filter((name) => !known.has(name));
+  if (wrong.length > 0) throw new PartBuildError(`PartBuilder.skinFile: the file has no bone ${wrong.map((n) => `"${n}"`).join(", ")}. Its bones are ${[...known].join(", ")}.`);
+  const out = bones.map((b) => (Object.hasOwn(named, b.name) ? named[b.name] : undefined));
+  // Each bone is listed after the one it hangs from.
+  bones.forEach((b, i) => { out[i] ??= out[b.parent]; });
+  for (let i = bones.length - 1; i > 0; i--) {
+    const above = bones[i]?.parent ?? -1;
+    if (above >= 0) out[above] ??= out[i];
+  }
+  bones.forEach((b, i) => { out[i] ??= out[b.parent]; });
+  return out.map((body, i) => {
+    if (body === undefined) throw new PartBuildError(`PartBuilder.skinFile: say which body the bone "${bones[i]?.name}" goes with. Nothing it hangs from or holds is named.`);
+    return body;
+  });
+}
 
 /** An outline stood in a part at `at`, square to `facing`, as a ring of a skin. */
 function skinRing(outline: readonly (readonly [Length, Length])[], place: SkinRingPlace): PartSkinRing {
@@ -1326,7 +1382,7 @@ export interface PartDriveSpec {
   readonly onFoot?: boolean;
   /** Which way is forward, degrees counterclockwise from the part's x axis. Default 90, along its y axis. */
   readonly forwardDeg?: number;
-  /** How far it goes in a second at full speed. */
+  /** How far it goes in a second at full speed. For a stationary base set topSpeed, acceleration and turnDegPerSec to zero and supply at least one joint control. */
   readonly topSpeed: Length;
   /** Speed gained each second, as a distance: 2.5 m is 2.5 m/s². */
   readonly acceleration: Length;
@@ -1403,6 +1459,9 @@ function ownMaterial(spec: PartMaterialSpec, helper: string): PartMaterial {
   if (!read.success) throw new ScriptRunError(`${helper} ${word}: ${firstIssue(read.error)}.`);
   return read.data;
 }
+
+/** What each file read by `parts.skinFiles` is, for `PartBuilder.skinFile`. */
+const readSkinFiles = new WeakMap<SkinFileRead, SkinFileInfo>();
 
 /** A part type by id, by family and type name, or by a placed part's id or mark. */
 function partTypeAt(model: ModelState, ref: string) {
@@ -1558,6 +1617,9 @@ export class PartBuilder {
    */
   drive(spec: PartDriveSpec): this {
     const { seat, topSpeed, acceleration, controls, grips, ...stored } = spec;
+    const speeds: readonly (readonly [string, Length | null | undefined])[] = [["topSpeed", topSpeed], ["acceleration", acceleration], ["turnDegPerSec", spec.turnDegPerSec]];
+    const missing = speeds.flatMap(([field, value]) => (value === undefined || value === null ? [field] : []));
+    if (missing.length > 0) throw new PartBuildError(`${spec.name} doesn't say its ${missing.join(", ")}. Set all three speeds: above 0 for a part that drives, or 0 for stationary controls on a fixed base.`);
     const drive: PartDrive = {
       ...stored,
       seat: { x: fixedMm(seat.x ?? 0, "Seat x"), y: fixedMm(seat.y ?? 0, "Seat y"), z: fixedMm(seat.z, "Seat height") },
@@ -1572,7 +1634,8 @@ export class PartBuilder {
       } : {}),
       ...(grips ? { grips: { ...(grips.left ? { left: heldGrip(grips.left) } : {}), ...(grips.right ? { right: heldGrip(grips.right) } : {}) } } : {}),
     };
-    return this.behavior({ kind: DRIVE_BEHAVIOR.kind, ...drive });
+    const behavior = drive.topSpeedMmPerSec === 0 ? STATIONARY_DRIVE_BEHAVIOR : DRIVE_BEHAVIOR;
+    return this.behavior({ ...drive, kind: behavior.kind });
   }
 
   /** Nobody can use this part while walking, whatever positions it has. */
@@ -2269,6 +2332,36 @@ export class PartBuilder {
     return this;
   }
 
+  /**
+   * A character drawn in another program, on this part's bodies: `file` is one
+   * of `parts.skinFiles`, and `bodies` says which body each of its bones goes
+   * with. Draw nothing else for those bodies: give each a joint where its bone
+   * turns (`file.bones`), then move them as any part moves.
+   */
+  skinFile(file: SkinFileRead, spec: PartSkinFileSpec): this {
+    assertKnownOptions(spec, SKIN_FILE_OPTIONS, "PartBuilder.skinFile");
+    const info = readSkinFiles.get(file);
+    if (!info) throw new PartBuildError("PartBuilder.skinFile needs a file from parts.skinFiles(ctx), as it was read.");
+    const { bodies, materials: named = {}, bothSides, ...opts } = spec;
+    const wrong = Object.keys(named).filter((name) => !info.materials.some((m) => m.name === name));
+    if (wrong.length > 0) throw new PartBuildError(`PartBuilder.skinFile: the file has no material ${wrong.map((n) => `"${n}"`).join(", ")}. Its materials are ${info.materials.map((m) => m.name).join(", ")}.`);
+    const bones = bodiesOfBones(info.bones, bodies);
+    const materials = info.materials.map((m, i) => {
+      if (Object.hasOwn(named, m.name)) return named[m.name] ?? "";
+      const picture = m.picture === undefined ? undefined : info.pictures[m.picture];
+      const ref = m.picture === undefined ? null : skinPicture(info, m.picture);
+      const fits = picture && Math.min(1, PAINT_LIMITS.maxSide / Math.max(picture.width, picture.height));
+      const [width, height] = picture && fits ? [picture.width, picture.height].map((side) => Math.max(PAINT_LIMITS.minSide, Math.round(side * fits))) : [];
+      const word = m.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "surface";
+      return this.material({
+        id: this.materials.has(`part.${word}`) ? `${word}_${i + 1}` : word, name: m.name, color: m.color, roughness: m.roughness, metalness: m.metalness,
+        ...(ref && width && height ? { fit: "once" as const, paint: { color: { width, height, marks: [{ kind: "picture" as const, picture: ref, x: 0, y: 0, width, height }] } } } : {}),
+      });
+    });
+    this.body({ kind: "skin", ...this.base(opts, info.source.title), operation: "join", patches: [], surface: { fileId: file.fileId, contentHash: info.digest, bones, materials }, ...(bothSides ? { bothSides } : {}) });
+    return this;
+  }
+
   /** A box standing on the base, centred on the insertion point unless `at` (its centre on plan, and its base height) says otherwise. The first box is the part's envelope: faces for connectors are its faces. */
   box(size: { readonly length: Length; readonly width: Length; readonly height: Length }, at?: { readonly x?: Length; readonly y?: Length; readonly base?: Length } & BodyOptions): this {
     assertKnownOptions(size, PART_BOX_SIZE_OPTIONS, "PartBuilder.box");
@@ -2794,6 +2887,7 @@ function fixedPoint(frame: ReturnType<typeof planeFrame>, u: number, v: number):
 export type { InteractionGrip } from "@permitzip/bim-kernel";
 export type { TypeChangeImpact, TypeChangeImpactSpec, TypeChangeInstance, TypeChangeValue } from "@permitzip/bim-kernel";
 
+const LEAD_TIME_OPTIONS = knownOptionKeys<LeadTimeInput>({ weeks: true, source: true, basis: true });
 const TYPE_CHANGE_IMPACT_OPTIONS = knownOptionKeys<TypeChangeImpactSpec>({ typeId: true, values: true });
 
 export interface PartTypeReloadSpec {
@@ -2964,6 +3058,7 @@ export const parts = {
    * materials schedule read it back. One undo step.
    */
   setLeadTime(ctx: ScriptContext, partTypeRef: string, input: LeadTimeInput): { readonly typeId: string } {
+    assertKnownOptions(input, LEAD_TIME_OPTIONS, "parts.setLeadTime");
     const resolved = onWorking(ctx, "parts.setLeadTime", (model) => {
       let pt;
       try {
@@ -2979,6 +3074,55 @@ export const parts = {
     });
     ctx.edit({ type: "save_part_types", label: `Set the lead time of ${resolved.definition.familyName} ${resolved.definition.typeName}`, types: [{ typeId: resolved.typeId, definition: resolved.definition }] });
     return { typeId: resolved.typeId };
+  },
+  /**
+   * Stores handover care on a part type already in the model (#2263): when its warranty starts
+   * (`YYYY-MM-DD`), how many years it runs (whole months), its expected life in years and its maintenance
+   * tasks (task, interval in months, reference). Each field left out keeps what is stored; an empty task
+   * list clears the tasks. `warrantyStartPerUnit: true` keeps the start on each unit instead, set with
+   * `parts.setWarrantyStart`. Plain type values: geometry, connectors and every other value are kept.
+   * `schedule.assetRegister` and the asset register schedule read them back. One undo step.
+   */
+  setAssetCare(ctx: ScriptContext, partTypeRef: string, input: AssetCareInput): { readonly typeId: string } {
+    assertKnownOptions(input, ASSET_CARE_OPTIONS, "parts.setAssetCare");
+    const resolved = onWorking(ctx, "parts.setAssetCare", (model) => {
+      let pt;
+      try {
+        pt = partTypeAt(model, partTypeRef);
+      } catch (err) {
+        throw new ScriptRunError(`parts.setAssetCare: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      try {
+        return { typeId: pt.id, definition: withAssetCare(pt.definition, input) };
+      } catch (err) {
+        throw new ScriptRunError(`parts.setAssetCare: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    ctx.edit({ type: "save_part_types", label: `Set the warranty and maintenance of ${resolved.definition.familyName} ${resolved.definition.typeName}`, preserveInstanceParams: true, types: [{ typeId: resolved.typeId, definition: resolved.definition }] });
+    return { typeId: resolved.typeId };
+  },
+  /**
+   * Sets one placed unit's own warranty start (`YYYY-MM-DD`, #2263). Its type must keep the start per unit
+   * (`parts.setAssetCare(ctx, type, { warrantyStartPerUnit: true })`); the register then reads this
+   * unit's start as an instance value. `null` clears it (the unit's warranty end then reads missing).
+   */
+  setWarrantyStart(ctx: ScriptContext, partRef: string, date: string | null): { readonly partId: string } {
+    const partId = onWorking(ctx, "parts.setWarrantyStart", (model) => {
+      const low = partRef.trim().toLowerCase();
+      const part = Object.values(model.elements).find((e): e is Extract<typeof e, { kind: "part" }> => e.kind === "part" && (e.id === partRef || e.mark.trim().toLowerCase() === low));
+      if (!part) throw new ScriptRunError(`parts.setWarrantyStart: no placed part "${partRef}" (by id or mark).`);
+      const type = model.elements[part.typeId];
+      if (type?.kind !== "part_type" || !type.definition.instanceParams.some((p) => p.name === WARRANTY_START_PARAM)) {
+        throw new ScriptRunError(`parts.setWarrantyStart: ${part.mark || part.id}'s type keeps one warranty start for every unit. Call parts.setAssetCare(ctx, "${part.typeId}", { warrantyStartPerUnit: true }) first, or set the type's warrantyStart.`);
+      }
+      if (date !== null) {
+        const problem = warrantyStartProblem(date);
+        if (problem) throw new ScriptRunError(`parts.setWarrantyStart: ${problem}.`);
+      }
+      return part.id;
+    });
+    ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: { [WARRANTY_START_PARAM]: date === null ? null : date.trim() } });
+    return { partId };
   },
   setPlanSymbol(
     ctx: ScriptContext,
@@ -3067,8 +3211,15 @@ export const parts = {
    * facing, for route points square to a turned part.
    */
   connectorAt: partConnectorAt,
+  /**
+   * Does one named connector on a placed part land on another and face the right way? `facing: "opposed"` for ports
+   * that meet, `"same"` for a plug's mouth and the opening it comes out through. Too close to a limit, or a part,
+   * connector or level that isn't there, is `unknown` with a `reason`, never `pass`.
+   */
+  connectorFit: partConnectorFit,
   /** Where a placed part stands: insertion point, `base` height above its level, level elevation and rotation. */
   placement: partPlacement,
+  hosting: partHostingRead,
   /** Start one size of a part: `parts.part("Plenum", { type: "24x12", category: "duct_accessory" })`. */
   part: (name: string, start: PartStart): PartBuilder => new PartBuilder(name, start),
   /** A rectangle (width along the view's first axis, height along its second), centred unless `center` moves it; corners filleted or chamfered. */
@@ -3083,6 +3234,27 @@ export const parts = {
   pieceAlong,
   /** Any closed polygon of fixed corners, wound either way; corners filleted or chamfered. */
   polygon: polygonProfile,
+
+  /**
+   * The characters and other surfaces that bend which were brought into the
+   * model from another program, each with its bones, materials and maker.
+   * Reads the model only; a script needs `reads: { kinds: ["mesh_file"] }`.
+   */
+  skinFiles(ctx: ScriptContext): readonly SkinFileRead[] {
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "mesh_file")) throw new ScriptReadError('To list the files with parts.skinFiles, include "mesh_file" in reads.kinds or set reads.all to true.');
+    return onWorking(ctx, "parts.skinFiles", (model) => Object.values(model.elements).flatMap((el): SkinFileRead[] => {
+      const info = skinFileInfoOf(el);
+      if (!info) return [];
+      const file: SkinFileRead = {
+        fileId: el.id, digest: info.digest, source: info.source, bounds: info.bounds, vertices: info.vertices, triangles: info.triangles,
+        bones: info.bones.map(({ name, parent, at }) => ({ name, parent: info.bones[parent]?.name ?? null, at })),
+        materials: info.materials.map(({ name, color, roughness, metalness, picture }) => ({ name, color, roughness, metalness, picture: picture !== undefined })),
+      };
+      readSkinFiles.set(file, info);
+      return [file];
+    }));
+  },
 
   /**
    * An outline stood in a part as one ring of `PartBuilder.skin`: at `at`,

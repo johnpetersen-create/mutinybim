@@ -572,17 +572,17 @@ export function solidModelIssues(model: SolidProgramModel, sketches: ReadonlyMap
 }
 
 /** Every skin of a model at these dimensions, following `bodies` as drawn. Costs nothing for a skin built before. */
-export function resolveSkins(model: SolidProgramModel, num: (d: Dim, field: string) => number, options: ResolveOptions, bodies: ReadonlyMap<string, SkinBody>, issues: ModelIssue[]): ResolvedSkin[] {
+export function resolveSkins(model: SolidProgramModel, num: (d: Dim, field: string) => number, options: ResolveOptions, bodies: ReadonlyMap<string, SkinBody>, issues: ModelIssue[], unloaded: ModelIssue[]): ResolvedSkin[] {
   const safe = safeNum(num, issues);
   const place = (p: Vec3Tuple) => p.map((v) => lengthText(v, options.units)).join(", ");
-  return model.features.flatMap((f) => (f.kind === "skin" ? resolveSkin(f, { num: safe, bodies, shows: shows(f, options.detail ?? "fine"), place, later: options.later }, issues) ?? [] : []));
+  return model.features.flatMap((f) => (f.kind === "skin" ? resolveSkin(f, { num: safe, bodies, shows: shows(f, options.detail ?? "fine"), place, later: options.later }, issues, unloaded) ?? [] : []));
 }
 
 export function resolvePartModel2(model: PartModel2, num: (d: Dim, field: string) => number, options: ResolveOptions = {}): ResolvedPartModel {
   const { sketches, stepsBy, boundsBy, order, segments, issues, notes, unloaded } = resolveSolidFeatures(model, num, options);
   // A repeated feature's own steps stay; its copies follow it in the program, in feature order.
   const steps = order.flatMap((id) => stepsBy.get(id) ?? []);
-  const skins = resolveSkins(model, num, options, new Map([[GROUND, { name: GROUND, lines: [] }]]), issues);
+  const skins = resolveSkins(model, num, options, new Map([[GROUND, { name: GROUND, lines: [] }]]), issues, unloaded);
   const skinBounds = new Map(skins.map((s) => [s.id, s.boxes.map(({ min, max }) => ({ id: s.id, min, max }))]));
   const featureBounds = order.flatMap((id) => skinBounds.get(id) ?? boundsBy.get(id) ?? []);
   const firstShown = steps[0];

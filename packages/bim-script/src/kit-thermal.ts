@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   SPACE_ROLE_KEY,
   spaceRoleOf,
@@ -30,9 +31,8 @@ import {
   UNIT_AIR_ANALYSIS,
   unitOperatingModel,
   STAGED_UNIT_CHART_ID,
-  StagedUnitRefusal,
+  RunInputRefusal,
   UNIT_VENTILATION_CHART_ID,
-  VentilationControlRefusal,
   buildApplyScenarioCommands,
   compareScenarios,
   compileModelToEpJson,
@@ -73,8 +73,10 @@ import {
   type ScenarioEvaluationEntry,
   type ThermalLoadBasis,
   type ThermalMassMode,
+  type CompiledRoomCapacitance,
   type CompiledStagedUnits,
   type CompiledVentilation,
+  type RoomCapacitanceRunOptions,
   type SavedStagedRun,
   type SavedVentilation,
   type StagedUnitChartShows,
@@ -92,12 +94,16 @@ import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
 import { onCompleteWorking, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 export type {
+  CompiledRoomCapacitance,
   CompiledStagedRoom,
   CompiledStagedUnit,
   CompiledStagedUnits,
   CompiledUnitVentilation,
   CompiledVentilation,
   ContaminantRunInput,
+  RoomCapacitanceMultiples,
+  RoomCapacitanceRunOptions,
+  RoomCapacitanceValue,
   RoomContaminantInput,
   SavedStagedDay,
   SavedStagedRun,
@@ -210,6 +216,13 @@ export interface CompileEpJsonSpec {
    * missing is refused, and the message names it. Design-day runs only.
    */
   readonly stagedUnits?: StagedUnitRunOptions;
+  /**
+   * How much heat and moisture a room holds at once, as multiples of what its air alone holds, for every room and by room
+   * in `rooms`. Furniture, books and finishes store both. An ordinary run uses bare air unless this is given. A run with
+   * `stagedUnits` assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and says so: state your
+   * own with its `source`, and compare two values, because compressor starts depend on it.
+   */
+  readonly roomCapacitance?: RoomCapacitanceRunOptions;
   /** Include the full epJSON document object in the result (default `true`; pass `false` for compact `ctx.report` payloads). */
   readonly includeEpJson?: boolean;
   /** Maximum number of `surfaceThermalAssemblies` entries returned (default `50`, max `500`). */
@@ -271,6 +284,8 @@ export interface CompileEpJsonSummary {
   readonly ventilation?: CompiledVentilation;
   /** Each unit run in whole stages: the settings used, the optional ones nobody states (`gaps`), and what the simulation leaves out (`limits`). */
   readonly stagedUnits?: CompiledStagedUnits;
+  /** What each room holds against bare air, and where each number is from (`stated`, `assumed`, or `air_alone`). Absent: an ordinary run that states none, so bare air. */
+  readonly roomCapacitance?: CompiledRoomCapacitance;
   readonly annualRunPeriod?: EpJsonCompileResult["annualRunPeriod"];
   /** The site's climate zone and where it came from; `warning` is set unless it was authored. */
   readonly climate: ResolvedSiteClimate;
@@ -396,6 +411,13 @@ export interface RunEnergyPlusSpec {
    * the hours a table was held at its edge. With `writeback`, `stagedRunResult` reads them from the model. Design-day runs only.
    */
   readonly stagedUnits?: StagedUnitRunOptions;
+  /**
+   * How much heat and moisture a room holds at once, as multiples of what its air alone holds, for every room and by room
+   * in `rooms`. Furniture, books and finishes store both. An ordinary run uses bare air unless this is given. A run with
+   * `stagedUnits` assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and says so: state your
+   * own with its `source`, and compare two values, because compressor starts depend on it.
+   */
+  readonly roomCapacitance?: RoomCapacitanceRunOptions;
   /** Worker request timeout in milliseconds. */
   readonly timeoutMs?: number;
   /**
@@ -418,6 +440,8 @@ export interface VentilationChartSpec {
 }
 
 /** What `placeStagedRunChart` draws. */
+const STAGED_CHART_OPTIONS = knownOptionKeys<StagedRunChartSpec>({ unit: true, show: true, designDay: true, id: true, title: true });
+
 export interface StagedRunChartSpec {
   readonly unit: string | { readonly id: string };
   /** `modes`: the minutes of each hour in each mode. `temperature` or `humidity`: its control room's. */
@@ -428,12 +452,12 @@ export interface StagedRunChartSpec {
   readonly title?: string;
 }
 
-/** The model compiled, with missing CO2, ventilation or staging inputs refused in the kit's own words. */
+/** The model compiled, with missing or unusable run inputs refused in the kit's own words. */
 function compileOrRefuse(where: string, model: ModelState, options: EpJsonCompileOptions): EpJsonCompileResult {
   try {
     return compileModelToEpJson(model, options);
   } catch (error) {
-    if (error instanceof VentilationControlRefusal || error instanceof StagedUnitRefusal) throw new ScriptRunError(`${where}: ${error.message}`);
+    if (error instanceof RunInputRefusal) throw new ScriptRunError(`${where}: ${error.message}`);
     throw error;
   }
 }
@@ -705,6 +729,7 @@ export const thermal = {
         ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
         ...(opts.ventilation !== undefined ? { ventilation: opts.ventilation } : {}),
         ...(opts.stagedUnits !== undefined ? { stagedUnits: opts.stagedUnits } : {}),
+        ...(opts.roomCapacitance !== undefined ? { roomCapacitance: opts.roomCapacitance } : {}),
       };
       const compiled = compileOrRefuse("thermal.compileEpJson", model, compileOpts);
       const validation = validateEpJsonDocument(compiled.epJson);
@@ -785,6 +810,7 @@ export const thermal = {
         ...(compiled.hvacTopology !== undefined ? { hvacTopology: compiled.hvacTopology } : {}),
         ...(compiled.ventilation !== undefined ? { ventilation: compiled.ventilation } : {}),
         ...(compiled.stagedUnits !== undefined ? { stagedUnits: compiled.stagedUnits } : {}),
+        ...(compiled.roomCapacitance !== undefined ? { roomCapacitance: compiled.roomCapacitance } : {}),
         ...(compiled.annualRunPeriod !== undefined ? { annualRunPeriod: compiled.annualRunPeriod } : {}),
         climate: compiled.climate,
         defaultDesignDays: compiled.defaultDesignDays,
@@ -903,6 +929,7 @@ export const thermal = {
       ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
       ...(opts.ventilation !== undefined ? { ventilation: opts.ventilation } : {}),
       ...(opts.stagedUnits !== undefined ? { stagedUnits: opts.stagedUnits } : {}),
+      ...(opts.roomCapacitance !== undefined ? { roomCapacitance: opts.roomCapacitance } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: Math.round(opts.timeoutMs) } : {}),
     };
 
@@ -993,6 +1020,7 @@ export const thermal = {
 
   /** Places a live chart of a unit's saved staged run over a design day. It says so when the model changed after the run. */
   placeStagedRunChart(ctx: ScriptContext, sheet: string, box: { readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure }, spec: StagedRunChartSpec): string {
+    if (spec) assertKnownOptions(spec, STAGED_CHART_OPTIONS, "thermal.placeStagedRunChart");
     return documents.placeChart(ctx, sheet, STAGED_UNIT_CHART_ID, box, {
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       ...(spec.title !== undefined ? { title: spec.title } : {}),

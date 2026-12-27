@@ -239,6 +239,22 @@ it("sends a door type's bottom rail height out in the body and as a property, an
   expect(again.parts).toEqual(classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry()));
 });
 
+it("sends a door type's stile width out in the body and as a property, and reads it back", () => {
+  const m = twoLevels("stiles");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_element_type", typeId: "type", name: "Wide stile", forKinds: ["opening"], values: { [KEY]: true, "architecture.door_stile_mm": 125, "architecture.door_operation": "SINGLE_SWING_LEFT" } });
+  m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", typeId: "type", s: 1900, side: 1, size: { widthMm: 1000, heightMm: 2100 } });
+  const { file, text: output } = exported(m.head);
+  const body = doorBody(file, "SINGLE_SWING_LEFT");
+  // Two 125 mm stiles, and between them the 120 mm bottom rail, the matching top rail and the pane.
+  expect(body.filter(([width]) => width === 125)).toHaveLength(2);
+  expect(body.filter(([width]) => width === 650)).toEqual([[650, 45, 120, 0], [650, 45, 125, 0], [650, 6, 1805, 0.72]]);
+  expect(output).toMatch(/'StileWidth',\$,IFC\w+\(125\.?\)/);
+  const { elements } = m.head;
+  expect(convert(output).parts).toEqual(classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry()));
+});
+
 it("leaves other operations to their own geometry", () => {
   const input = source(0.72).replace(".SINGLE_SWING_LEFT.", ".DOUBLE_DOOR_SINGLE_SWING.");
   expect(convert(input).door.values?.[KEY]).toBeUndefined();

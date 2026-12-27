@@ -83,8 +83,8 @@ export function measureZoneSpaceAreas(
     floor.sort((a, b) => a.box.minX - b.box.minX);
     for (const [i, a] of floor.entries()) {
       for (let j = i + 1; j < floor.length; j++) {
-        const b = floor[j]!;
-        if (b.box.minX >= a.box.maxX) break;
+        const b = floor[j];
+        if (!b || b.box.minX >= a.box.maxX) break;
         if (b.box.minY >= a.box.maxY || b.box.maxY <= a.box.minY) continue;
         if (polygonOverlapAreaMm2(a.outline, b.outline) > 1e-6) return fail(`Zone ${zoneId} counts overlapping floor area in ${a.id} and ${b.id}.`);
       }

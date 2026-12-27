@@ -1,4 +1,4 @@
-import { productBody, productOption, type Dim, type LibraryEntry, type PartConnector, type ProductOption } from "@permitzip/bim-kernel";
+import { productBody, productOption, wallRecessOf, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type Dim, type LibraryEntry, type PartConnector, type ProductOption } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIAL as mat } from "../materials";
 
 const IN = 25.4;
@@ -40,7 +40,30 @@ const OUTLETS = "https://leviton.com/content/dam/leviton/commercial-industrial/p
 const DUPLEX = "https://ideadigitalcontent.com/files/10962/ID-SPE-v1-5362-SW.pdf";
 const GFCI = "https://leviton.com/content/dam/leviton/residential/product_documents/product_bulletin/GFCI-Product-Bulletin.pdf";
 
-function junction(base: LibraryEntry, equipment: boolean): LibraryEntry {
+/** The wall pocket a manufacturer body needs, centred `z` above the insertion point.
+ * It holds everything the body draws behind the finish face, so the clash check
+ * clears the box itself and still reports whatever reaches past it. It is a
+ * changed definition, so it takes the next version (see `earlierDeviceProducts`). */
+function recessed(entry: LibraryEntry, width: number, height: number, depth: number, z: number): LibraryEntry {
+  const [w, h, d] = WALL_RECESS_PARAMS;
+  const params = [{ ...w, default: width }, { ...h, default: height }, { ...d, default: depth }, { ...WALL_RECESS_OFFSET, default: z }];
+  return { id: atVersion(entry.id, 1), definition: { ...entry.definition, typeParams: [...entry.definition.typeParams, ...params] } };
+}
+
+/** The same id, `step` versions on. */
+const atVersion = (id: string, step: number): string => id.replace(/@(\d+)$/, (_, v: string) => `@${Number(v) + step}`);
+
+/** The bodies as published before they declared a wall pocket. A model may pin one,
+ * so each stays readable under its own id, unchanged. */
+export function earlierDeviceProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
+  return deviceProducts(bases).flatMap((entry) => {
+    if (!wallRecessOf(entry.definition)) return [];
+    const typeParams = entry.definition.typeParams.filter((p) => !p.name.startsWith("wall_recess_"));
+    return [{ id: atVersion(entry.id, -1), definition: { ...entry.definition, typeParams } }];
+  });
+}
+
+function junction(base: LibraryEntry, equipment: boolean, pocket = false): LibraryEntry {
   const { box, cylinder, geometry } = productBody();
   const size = 4 * IN, d = 2.125 * IN, h = size / 2;
   box(metal, 0, -d + 0.8, h, size, 1.6, size);
@@ -64,12 +87,14 @@ function junction(base: LibraryEntry, equipment: boolean): LibraryEntry {
   const outlet = leg(line, "out", equipment ? "Equipment whip" : "Branch continuation", [0, -d / 2, -0.4], "out");
   outlet.direction = down;
   const suffix = equipment ? " · " + line.poles + "P" : "";
-  return productOption(base, {
+  const product = productOption(base, {
     version: base.id.endsWith("@2") ? 2 : 1,
     manufacturer: "Orbit Industries", model: "4SDB-MKO" + suffix, sheet: ORBIT, material: metal, geometry,
     reference: "A9 • 4″ square, 2⅛″ deep welded box, 30.3 in³. Eight ½″ and four multi-size side knockouts. Two of each in back. Wiring points are project selections. Cover and whip by installer.",
     connectors: [line, outlet],
   });
+  // Knockouts stand 0.4 mm proud of each edge, and the rear ones 0.2 mm behind the back.
+  return pocket ? recessed(product, size + 0.8, size + 0.8, d + 0.2, h) : product;
 }
 
 function wallDevice(base: LibraryEntry, slug: string): LibraryEntry {
@@ -180,7 +205,9 @@ function wallDevice(base: LibraryEntry, slug: string): LibraryEntry {
     line.direction = up;
     line.position = [0, -12, depth];
   }
-  return productOption(dimmer ? withProtocol(base, "0-10v") : base, { ...detail, manufacturer: "Leviton", material: white, geometry, connectors, values: dimmer ? { rating: 10 } : {} });
+  const product = productOption(dimmer ? withProtocol(base, "0-10v") : base, { ...detail, manufacturer: "Leviton", material: white, geometry, connectors, values: dimmer ? { rating: 10 } : {} });
+  // The yoke is the widest and tallest thing behind the face; the body is the deepest.
+  return ceiling ? product : recessed(product, breadth, strap, depth, h);
 }
 
 function quad(base: LibraryEntry): LibraryEntry {
@@ -200,11 +227,11 @@ function quad(base: LibraryEntry): LibraryEntry {
       box(dark, x - sign * 6.35, 10.55, z + sign * 4, 8, 0.9, 2);
     }
   }
-  return productOption(base, {
+  return recessed(productOption(base, {
     manufacturer: "Leviton", model: "21254-W", sheet: OUTLETS, material: white, geometry,
     reference: "Straight blade catalog p. 45 and 21254 dimensional diagram • 4-in-1, 20 A 125 V. 114.3 mm square face and 85.9 mm mounting pattern. Box by installer.",
     connectors: [power(base, [0, -6.4, 60], back)],
-  });
+  }), 99, 99, 6.4, 60);
 }
 
 function floorBox(base: LibraryEntry, dual: boolean): LibraryEntry {
@@ -473,7 +500,9 @@ export function deviceProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   return bases.flatMap(base => {
     if (!base.id.startsWith("builtin:")) return [];
     if (!base.id.endsWith("@1") && !/^builtin:equipment-connection-[123]p@2$/.test(base.id)) return [];
-    // Manufacturer bodies replace the generic box and its mounting dimensions.
+    // Manufacturer bodies replace the generic box and its mounting dimensions,
+    // so each declares its own pocket in place of the generic one.
+    const pocket = wallRecessOf(base.definition) !== null;
     const typeParams = base.definition.typeParams.filter(p => !p.name.startsWith("wall_recess_"));
     if (typeParams.length !== base.definition.typeParams.length) base = { ...base, definition: { ...base.definition, typeParams } };
     const slug = base.id.slice(8, -2);
@@ -493,7 +522,7 @@ export function deviceProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
       case "equipment-connection-1p":
       case "equipment-connection-2p":
       case "equipment-connection-3p":
-      case "hardwired-connection": return junction(base, true);
+      case "hardwired-connection": return junction(base, true, pocket);
       case "occupancy-sensor-ceiling": return [sensor(base, true), lineVoltageSensor(base)];
       case "daylight-sensor": return sensor(base, false);
       case "quad-receptacle": return quad(base);

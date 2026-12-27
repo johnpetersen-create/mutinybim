@@ -197,6 +197,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
     [rawView, resolvedTemplate],
   )
   const props = resolvedTemplate.props
+  const { schedule: scheduleV1, scheduleV2 } = props
   const boundTemplate = resolvedTemplate.template
   const locked = resolvedTemplate.lockedGroups
   const disabledHint = canEdit ? undefined : blockedReason
@@ -361,9 +362,9 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
         props.chart && <ChartViewFacts chart={props.chart} elements={elements} units={units} />
       ) : view.viewType === 'schedule' ? (
         <>
-          {!props.formSchedule && props.scheduleV2 && (
+          {!props.formSchedule && scheduleV2 && (
             <SheetTableGraphicsSection
-              graphics={props.scheduleV2.display.graphics}
+              graphics={scheduleV2.display.graphics}
               canEdit={canEdit}
               defaults={{
                 border: 'box',
@@ -372,20 +373,19 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
                 headerFill: 'none',
                 zebraStripe: false,
                 titleAlign: 'center',
-                textSizeMm: props.scheduleV2.display.textSizeMm,
+                textSizeMm: scheduleV2.display.textSizeMm,
                 cellPaddingMm: 1.5,
               }}
               onChange={(next, label) => {
-                const v2 = props.scheduleV2!
-                const { graphics: _prev, ...restDisplay } = v2.display
+                const { graphics: _prev, ...restDisplay } = scheduleV2.display
                 const display = next ? { ...restDisplay, graphics: next } : restDisplay
-                set({ scheduleV2: { ...v2, display } }, `${view.name}: ${label}`)
+                set({ scheduleV2: { ...scheduleV2, display } }, `${view.name}: ${label}`)
               }}
             />
           )}
-          {!props.formSchedule && !props.scheduleV2 && props.schedule && (
+          {!props.formSchedule && !scheduleV2 && scheduleV1 && (
             <SheetTableGraphicsSection
-              graphics={props.schedule.graphics}
+              graphics={scheduleV1.graphics}
               canEdit={canEdit}
               defaults={{
                 border: 'box',
@@ -394,12 +394,11 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
                 headerFill: 'none',
                 zebraStripe: false,
                 titleAlign: 'center',
-                textSizeMm: props.schedule.textSizeMm ?? 2.5,
+                textSizeMm: scheduleV1.textSizeMm ?? 2.5,
                 cellPaddingMm: 1.5,
               }}
               onChange={(next, label) => {
-                const v1 = props.schedule!
-                const { graphics: _prev, ...rest } = v1
+                const { graphics: _prev, ...rest } = scheduleV1
                 set({ schedule: next ? { ...rest, graphics: next } : rest }, `${view.name}: ${label}`)
               }}
             />

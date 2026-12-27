@@ -33,7 +33,8 @@ const MAX_BASELINE = {
 /** Products with no body and no warning, by entity. An entity not listed may have none. */
 const MAX_BODILESS_SILENT_BY_ENTITY: Readonly<Record<string, number>> = {
   IfcSpatialZone: 25,
-  IfcStairFlight: 2,
+  // One for each Showcase stair: the stair carries the body, and its flight only its risers and treads.
+  IfcStairFlight: 3,
 };
 
 /** The products counted when those limits were set. A failure leaves them out, to name the new ones; this limits nothing. */
@@ -44,8 +45,8 @@ const KNOWN: Partial<Record<IfcScoreFindingKind, readonly string[]>> = {
     "esc-lod-1", "esc-ps-1", "esc-stockpile-1", "esc-ts-1", "ls-buffer-north", "ls-island-east", "ls-island-south",
     "open-space-campus-courtyard", "open-space-campus-north", "open-space-north", "open-space-nw-lawn", "open-space-south-lawn",
     "parking-bay-dc-south", "parking-bay-east", "parking-bay-south", "pave-fire-lane-west", "region-fit-a", "region-fit-b", "sidewalk-front",
-    // Two stair flights, which the export gives no element id.
-    "16G1vVUaLUEemGsgTPYlxA", "0GeaBDOOPQpulPNt0Y2Log",
+    // Three stair flights, which the export gives no element id. The last is S-623's stair (s623-stair).
+    "16G1vVUaLUEemGsgTPYlxA", "0GeaBDOOPQpulPNt0Y2Log", "1a$Ea6RcLTwhQHH0wRbhGl",
   ],
 };
 

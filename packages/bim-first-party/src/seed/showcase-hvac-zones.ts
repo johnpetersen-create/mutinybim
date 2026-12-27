@@ -140,6 +140,7 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
       const objects = [...new Set(e.terminals.map((t) => t.object))].join(" / ");
       lines.push(`  Terminals (${e.terminals.length}, ${objects}): ${e.terminals.map((t) => `${room(t.zoneName)} ${t.airflow.source === "autosized" ? "autosized" : `${t.airflow.detail.split(",")[0]} ${SOURCE_WORDS[t.airflow.source]}`}`).join("; ")}.`);
     }
+    if (e.exhaustOnlyZoneNames?.length) lines.push(`  No supply air: ${rooms(e.exhaustOnlyZoneNames)}, exhausted with no supply diffuser from this unit. Its own loads stay in the model; the exhaust and the transfer air into it don't.`);
     if (e.controlZone) lines.push(`  Control zone: ${room(e.controlZone)}, ${e.controlZoneDetail ?? e.controlZoneBasis}.`);
     else if (e.controlZoneDetail) lines.push(`  Control: ${e.controlZoneDetail}.`);
     if (e.heating) lines.push(`  Heating: ${e.heating.type.replace(/_/g, " ")} (${e.heating.from}).`);

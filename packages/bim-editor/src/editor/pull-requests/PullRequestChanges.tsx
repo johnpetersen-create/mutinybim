@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { documentIndex, type BranchRef, type ModelState } from '@permitzip/bim-kernel'
+import { documentIndex, viewPlacement, type BranchRef, type ModelState } from '@permitzip/bim-kernel'
 import type { PullAnchor, PullChecks, PullRequestView } from '@permitzip/bim-sync'
 import { Badge, Button } from '@permitzip/bim-ui'
 import { FileText, Focus } from 'lucide-react'
@@ -80,7 +80,7 @@ export function findingTarget(model: ModelState, finding: Pick<Finding, 'sheet' 
     if (item.kind === 'view' || item.kind === 'drawing_item') {
       const owner = item.kind === 'view' ? item : model.elements[item.ownerId]
       if (owner?.kind === 'sheet' && !owner.deleted) return { sheetId: owner.id }
-      const viewport = owner && docs.viewportByView.get(owner.id)
+      const viewport = owner && viewPlacement(docs, owner.id)
       if (viewport) return { sheetId: viewport.sheetId }
     } else ids.push(id)
   }

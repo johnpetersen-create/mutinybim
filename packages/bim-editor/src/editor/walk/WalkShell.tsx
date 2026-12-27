@@ -18,17 +18,15 @@ import type { AssistantTarget } from '../meet/Asks'
 import { MeetButton } from '../meet/MeetButton'
 import type { GuestInvite } from '../meet/use-guest-link'
 import { WalkControls } from '../WalkControls'
-import { WalkGames, type GameView } from '../WalkGameHud'
+import { WalkGames } from '../WalkGameHud'
+import { WalkStressPanel } from './WalkStressPanel'
 import { WalkTools } from './WalkTools'
 import type { Walk } from './use-walk'
 
-const NO_VIEWS: readonly GameView[] = []
 const MeetPanel = clientOnly(() => import('../meet/MeetPanel'), { ssr: false })
 
 interface Props {
   readonly walk: Walk
-  /** The saved views, for a game others in the walk play on another one. */
-  readonly views?: readonly GameView[] | undefined
   /** The 3D model is showing, not a drawing or a plan laid over it. */
   readonly shown: boolean
   readonly units: UnitSystem
@@ -43,14 +41,15 @@ interface Props {
 }
 
 /** Everything drawn over a walk: what you can use, the course, the meeting and the keys. */
-export function WalkShell({ walk, views, shown, units, link, invite, assistant, alone = false }: Props) {
+export function WalkShell({ walk, shown, units, link, invite, assistant, alone = false }: Props) {
   const { viewer, walking, meet } = walk
   return (
     <>
       {walking && viewer && shown && <OnFoot viewer={viewer} walk={walk} />}
       {/* One column between the walk's own controls, so the meeting never lies over the game. In a short window the meeting shrinks and scrolls first. */}
       <div className={cn('pointer-events-none absolute bottom-26 left-1 top-12 z-30 flex max-w-[calc(100%-0.5rem)] flex-col items-start gap-2 overflow-y-auto p-2 pointer-coarse:bottom-48', alone && 'max-sm:top-32')} data-testid="walk-panels">
-        {walking && viewer && shown && <WalkGames viewer={viewer} view={walk.view} views={views ?? NO_VIEWS} units={units} />}
+        {walking && viewer && shown && <WalkGames viewer={viewer} games={walk.games} units={units} />}
+        {walking && viewer && shown && <WalkStressPanel viewer={viewer} />}
         {meet.room && <MeetPanel meet={meet} room={meet.room} link={link} invite={invite} assistant={assistant} open={walk.panelOpen} onOpen={walk.openPanel} onClose={walk.closePanel} />}
       </div>
       {alone && viewer && (

@@ -25,6 +25,8 @@ import {
   quantityHandoff,
   type HandoffAreaBasis,
   repeatingAssemblyTakeoff,
+  roomTrimTakeoff,
+  type RoomTrimTakeoff,
   type AssemblyPattern,
   type AssemblyTakeoff,
   type AuditPricingIntegrityOptions,
@@ -43,13 +45,23 @@ import {
   type TakeoffTotal,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { roofEdgeTakeoff, type RoofEdgeTakeoff } from "@permitzip/bim-pack-architecture";
 import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
-import type { Measure } from "@permitzip/bim-units";
+import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 
+export type { RoofEdge, RoofEdgeKind, RoofEdgeSet, RoofEdgeTakeoff, RoofEdgeUnclassifiedReason, RoofNotMeasuredReason } from "@permitzip/bim-pack-architecture";
 export type {
+  RoomNotMeasuredReason,
+  RoomTrim,
+  RoomTrimTakeoff,
+  TrimBand,
+  TrimIssue,
+  TrimOpening,
+  TrimProblem,
+  TrimRun,
   AssemblyPattern,
   AssemblyTakeoff,
   AuditPricingIntegrityOptions,
@@ -131,6 +143,11 @@ export interface RoomWallFinishesSpec {
   /** Space ids. Default: every room in the model. */
   readonly spaceIds?: readonly string[];
 }
+const ROOF_EDGE_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof cost.roofEdges>[1]>>({ roofIds: true });
+const ROOM_TRIM_OPTIONS = knownOptionKeys<RoomTrimSpec>({ spaceIds: true, baseboardHeight: true, crown: true });
+const CROWN_OPTIONS = knownOptionKeys<NonNullable<RoomTrimSpec["crown"]>>({ top: true, height: true });
+const AREA_ALLOWANCE_OPTIONS = knownOptionKeys<Parameters<typeof cost.areaAllowance>[1]>({ waste: true, packageArea: true, rows: true });
+
 const ROOM_WALL_FINISHES_OPTIONS = knownOptionKeys<RoomWallFinishesSpec>({ spaceIds: true });
 
 /**
@@ -140,6 +157,16 @@ const ROOM_WALL_FINISHES_OPTIONS = knownOptionKeys<RoomWallFinishesSpec>({ space
  * bids, capture baselines, make edits, and audit pricing drift in one run without
  * ever storing money in the shared BIM model.
  */
+/** What `cost.roomTrim` measures. Heights are above the room's level. Give a baseboard, a crown, or both. */
+export interface RoomTrimSpec {
+  /** Space ids. Default: every space in the model. */
+  readonly spaceIds?: readonly string[];
+  /** Height of the baseboard. An opening lower than it breaks the run. */
+  readonly baseboardHeight?: Measure;
+  /** Top of the crown, and how far it comes down the wall (default 0). An opening that reaches it breaks the run. */
+  readonly crown?: { readonly top: Measure; readonly height?: Measure };
+}
+
 /** One gross/net face-area pair with a waste allowance and, when a package area is given, full packages. */
 export interface AreaAllowance {
   readonly basis: HandoffAreaBasis;
@@ -169,12 +196,51 @@ export const cost = {
     return onWorking(ctx, "cost.takeoff", (model) => takeoffTotals(model.elements, options));
   },
   /**
+   * Ridge, hip, valley, eave and rake lengths of the given roofs (default: every roof), along the slope, in mm, less
+   * their openings. Reads only. Each roof is measured alone: no valley is made up between two of them. Needs the complete model.
+   */
+  roofEdges(ctx: ScriptContext, spec: { readonly roofIds?: readonly string[] } = {}): RoofEdgeTakeoff {
+    assertKnownOptions(spec, ROOF_EDGE_OPTIONS, "cost.roofEdges");
+    if (spec.roofIds !== undefined && !Array.isArray(spec.roofIds)) throw new ScriptRunError("cost.roofEdges: roofIds must be a list of roof ids.");
+    return onCompleteWorking(ctx, "cost.roofEdges", (model) => roofEdgeTakeoff(model.elements, spec.roofIds));
+  },
+  /**
+   * Baseboard and crown lengths by room, along the inside wall faces: gross, openings taken out and net, in mm,
+   * with the walls and openings behind them. Reads only: it draws no trim. Needs the complete model.
+   */
+  roomTrim(ctx: ScriptContext, spec: RoomTrimSpec): RoomTrimTakeoff {
+    if (!spec) throw new ScriptRunError("cost.roomTrim needs a baseboard height, a crown, or both.");
+    if (spec.spaceIds !== undefined && !Array.isArray(spec.spaceIds)) throw new ScriptRunError("cost.roomTrim: spaceIds must be a list of space ids.");
+    assertKnownOptions(spec, ROOM_TRIM_OPTIONS, "cost.roomTrim");
+    if (spec.crown) assertKnownOptions(spec.crown, CROWN_OPTIONS, "cost.roomTrim.crown");
+    const lengthMm = (m: Measure, what: string): number => {
+      try {
+        return measureIn(m, "mm");
+      } catch {
+        throw new ScriptRunError(`cost.roomTrim: ${what} must be a length, like units.mm(100).`);
+      }
+    };
+    const options = {
+      ...(spec.spaceIds ? { spaceIds: spec.spaceIds } : {}),
+      ...(spec.baseboardHeight ? { baseboardHeightMm: lengthMm(spec.baseboardHeight, "baseboardHeight") } : {}),
+      ...(spec.crown ? { crown: { topMm: lengthMm(spec.crown.top, "crown.top"), ...(spec.crown.height ? { heightMm: lengthMm(spec.crown.height, "crown.height") } : {}) } } : {}),
+    };
+    return onCompleteWorking(ctx, "cost.roomTrim", (model) => {
+      try {
+        return roomTrimTakeoff(model.elements, options);
+      } catch (error) {
+        throw new ScriptRunError(`cost.roomTrim: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  },
+  /**
    * Waste and full packages on the model's native face areas, gross and net from the same walls. One row per
    * gross/net pair (or only the `rows` keys named): the basis with its contributors and opening deduction, the waste
    * area, the area required, and with `packageArea` the full package count and the rounding it adds. Never changes
    * model quantities and never writes money. Read the whole model so a missing door cannot inflate net area.
    */
   areaAllowance(ctx: ScriptContext, spec: { readonly waste: Measure; readonly packageArea?: Measure; readonly rows?: readonly string[] }): readonly AreaAllowance[] {
+    if (spec) assertKnownOptions(spec, AREA_ALLOWANCE_OPTIONS, "cost.areaAllowance");
     if (spec?.waste?.kind !== "ratio") throw new ScriptRunError('cost.areaAllowance needs waste as a ratio, e.g. units.of("ratio", 10, "%").');
     if (spec.packageArea !== undefined && spec.packageArea?.kind !== "area") throw new ScriptRunError('cost.areaAllowance needs packageArea as an area, e.g. units.of("area", 2.88, "m2").');
     return onCompleteWorking(ctx, "cost.areaAllowance", (model) => {

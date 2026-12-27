@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
+import { PICTURE_SLOTS, UV_UNIT_MM, wearPictures } from "./material-pictures";
 import type { PaintTextures } from "./paint-textures";
 import { requestPattern } from "./pattern-painter";
 import { heightFieldToNormalRgba, patternRelief, type PatternVariant } from "./pattern-synthesis";
@@ -10,8 +11,7 @@ import { buildWaterMaterial, clearWaterTextureCache } from "./water-surface";
 /**
  * Physically based 4-map procedural texture synthesis (albedo, tangent-space
  * Sobel normal, spatial roughness, and micro-crevice ambient occlusion),
- * external PBR texture loading with real-world UV scaling, and unified
- * `MeshStandardMaterial` / `MeshPhysicalMaterial` construction.
+ * and unified `MeshStandardMaterial` / `MeshPhysicalMaterial` construction.
  *
  * Pure heightfield normal generation works in headless Node without DOM;
  * canvas-backed texture generation returns `null` when `document` is absent.
@@ -26,16 +26,6 @@ export interface PbrTextureSet {
   /** Calls `then` once the pattern replaces its plain colour; never if it already has. Returns what stops it. */
   readonly whenPainted: (then: () => void) => () => void;
   readonly dispose: () => void;
-}
-
-export interface ExternalPbrMaps {
-  map?: THREE.Texture;
-  normalMap?: THREE.Texture;
-  roughnessMap?: THREE.Texture;
-  aoMap?: THREE.Texture;
-  metalnessMap?: THREE.Texture;
-  emissiveMap?: THREE.Texture;
-  bumpMap?: THREE.Texture;
 }
 
 export interface BuildPbrMaterialOptions {
@@ -58,25 +48,12 @@ export interface BuildPbrMaterialOptions {
 
 export { heightFieldToNormalRgba };
 
-const SAFE_TEXTURE_URI_RE =
-  /^(?:https:\/\/[^\s]+|\/[^\s]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/;
-
-const DEFAULT_TILE_MM = 1500;
-
 interface CachedPbrEntry {
   readonly set: PbrTextureSet | null;
   readonly release: () => void;
 }
 
-interface CachedExternalTexture {
-  readonly texture: THREE.Texture;
-  loaded: boolean;
-  readonly listeners: Set<() => void>;
-}
-
 const PBR_CACHE = new Map<string, CachedPbrEntry>();
-const EXTERNAL_CACHE = new Map<string, CachedExternalTexture>();
-let sharedTextureLoader: THREE.TextureLoader | null = null;
 
 function hexToRgb(hex: string): readonly [number, number, number] {
   const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
@@ -155,6 +132,8 @@ function disposeCanvasTexture(tex: THREE.Texture): void {
 function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): PatternVariant {
   const id = materialId ?? "";
   switch (pattern) {
+    case "wood":
+      return /(floor|plank|deck|siding|slat|parquet|fence)/i.test(id) ? "planks" : "veneer";
     case "stone":
       if (/(marble|carrara|calacatta|onyx)/i.test(id)) return "marble";
       if (/terrazzo/i.test(id)) return "terrazzo";
@@ -162,10 +141,12 @@ function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): P
     case "metal":
       if (/(standing|roof|cladding|zinc|seam)/i.test(id)) return "standing_seam";
       if (/(corten|rust|weather)/i.test(id)) return "corten";
-      return "brushed";
+      return /(brush|stainless|satin|hairline)/i.test(id) ? "brushed" : "smooth";
     case "concrete":
       if (/flut/i.test(id)) return "fluted";
       if (/board/i.test(id)) return "board";
+      if (/(cmu|block|masonry)/i.test(id)) return "block";
+      if (/(precast|formed|tilt)/i.test(id)) return "formed";
       return "default";
     case "tile":
       if (BARREL_TILE_ID.test(id)) return "barrel";
@@ -183,19 +164,13 @@ function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): P
   }
 }
 
-/** Dispose and evict every cached procedural and external PBR texture. */
+/** Dispose and evict every cached procedural PBR texture. */
 export function clearPbrTextureCache(): void {
   for (const entry of PBR_CACHE.values()) {
     entry.release();
   }
   PBR_CACHE.clear();
   clearWaterTextureCache();
-
-  for (const entry of EXTERNAL_CACHE.values()) {
-    entry.listeners.clear();
-    entry.texture.dispose();
-  }
-  EXTERNAL_CACHE.clear();
 }
 
 /**
@@ -304,153 +279,6 @@ export function proceduralPbrMaps(
   return set;
 }
 
-function loadCachedExternalTexture(
-  uri: string,
-  srgb: boolean,
-  isAo: boolean,
-  repeatX: number,
-  repeatY: number,
-  rotationRad: number,
-  onUpdate?: () => void,
-): THREE.Texture | null {
-  if (!SAFE_TEXTURE_URI_RE.test(uri)) return null;
-  if (typeof document === "undefined" || typeof Image === "undefined") return null;
-
-  const constrained = getDeviceBudgets().tier === "constrained";
-  const maxEntries = constrained ? 32 : 64;
-  const key = `${uri}|${srgb ? "s" : "l"}|${isAo ? "ao" : "uv"}|${repeatX.toFixed(4)}|${repeatY.toFixed(4)}|${rotationRad.toFixed(4)}`;
-
-  const existing = EXTERNAL_CACHE.get(key);
-  if (existing) {
-    EXTERNAL_CACHE.delete(key);
-    EXTERNAL_CACHE.set(key, existing);
-    if (onUpdate) {
-      if (existing.loaded) {
-        onUpdate();
-      } else {
-        existing.listeners.add(onUpdate);
-      }
-    }
-    return existing.texture;
-  }
-
-  if (!sharedTextureLoader) {
-    sharedTextureLoader = new THREE.TextureLoader();
-    sharedTextureLoader.setCrossOrigin("anonymous");
-  }
-
-  const listeners = new Set<() => void>();
-  if (onUpdate) listeners.add(onUpdate);
-
-  let entryRef: CachedExternalTexture | null = null;
-  const texture = sharedTextureLoader.load(
-    uri,
-    (loadedTex) => {
-      loadedTex.needsUpdate = true;
-      if (entryRef) {
-        entryRef.loaded = true;
-        for (const cb of entryRef.listeners) cb();
-        entryRef.listeners.clear();
-      }
-    },
-    undefined,
-    () => {
-      if (entryRef) entryRef.listeners.clear();
-    },
-  );
-
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  texture.anisotropy = 8;
-  texture.repeat.set(repeatX, repeatY);
-  if (rotationRad !== 0) {
-    texture.center.set(0.5, 0.5);
-    texture.rotation = rotationRad;
-  }
-  if (isAo) texture.channel = 0;
-
-  entryRef = { texture, loaded: false, listeners };
-  EXTERNAL_CACHE.set(key, entryRef);
-
-  while (EXTERNAL_CACHE.size > maxEntries) {
-    const oldest = EXTERNAL_CACHE.keys().next();
-    if (oldest.done) break;
-    const evicted = EXTERNAL_CACHE.get(oldest.value);
-    EXTERNAL_CACHE.delete(oldest.value);
-    if (evicted) {
-      evicted.listeners.clear();
-      evicted.texture.dispose();
-    }
-  }
-
-  return texture;
-}
-
-/**
- * Load external PBR texture maps (`https://`, relative `/...`, or `data:image/...`)
- * via `THREE.TextureLoader`, applying real-world UV scaling (`tileWidthMm` /
- * `tileHeightMm` relative to the default 1500 mm box UV tile), rotation,
- * anisotropy, color space, and LRU caching.
- *
- * Returns an empty object in headless Node environments.
- */
-export function loadExternalPbrMaps(
-  textures: MaterialTextureMaps,
-  onUpdate?: () => void,
-): ExternalPbrMaps {
-  if (typeof document === "undefined" || typeof Image === "undefined") return {};
-
-  const tileW =
-    textures.tileWidthMm !== undefined && Number.isFinite(textures.tileWidthMm) && textures.tileWidthMm > 0
-      ? textures.tileWidthMm
-      : DEFAULT_TILE_MM;
-  const tileH =
-    textures.tileHeightMm !== undefined && Number.isFinite(textures.tileHeightMm) && textures.tileHeightMm > 0
-      ? textures.tileHeightMm
-      : DEFAULT_TILE_MM;
-  const repeatX = DEFAULT_TILE_MM / tileW;
-  const repeatY = DEFAULT_TILE_MM / tileH;
-  const rotationRad =
-    textures.rotationDeg !== undefined && Number.isFinite(textures.rotationDeg)
-      ? (textures.rotationDeg * Math.PI) / 180
-      : 0;
-
-  const out: ExternalPbrMaps = {};
-
-  if (textures.albedo) {
-    const tex = loadCachedExternalTexture(textures.albedo, true, false, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.map = tex;
-  }
-  if (textures.normal) {
-    const tex = loadCachedExternalTexture(textures.normal, false, false, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.normalMap = tex;
-  } else if (textures.bump) {
-    const tex = loadCachedExternalTexture(textures.bump, false, false, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.bumpMap = tex;
-  }
-  if (textures.roughness) {
-    const tex = loadCachedExternalTexture(textures.roughness, false, false, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.roughnessMap = tex;
-  }
-  if (textures.ao) {
-    const tex = loadCachedExternalTexture(textures.ao, false, true, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.aoMap = tex;
-  }
-  if (textures.metalness) {
-    const tex = loadCachedExternalTexture(textures.metalness, false, false, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.metalnessMap = tex;
-  }
-  if (textures.emissive) {
-    const tex = loadCachedExternalTexture(textures.emissive, true, false, repeatX, repeatY, rotationRad, onUpdate);
-    if (tex) out.emissiveMap = tex;
-  }
-
-  return out;
-}
-
-const TEXTURE_URI_SLOTS = ["albedo", "normal", "roughness", "ao", "metalness", "emissive", "bump"] as const;
-
 /** How a material's tiling scales and turns its procedural pattern. */
 export interface ProceduralTileTransform {
   readonly repeatX: number;
@@ -464,15 +292,15 @@ const tileMm = (v: number | undefined): number | undefined => (v !== undefined &
  * The repeat and turn a material's `textures` tiling asks of its procedural
  * pattern, on the same scale external maps use (relative to the default
  * 1500 mm box UV tile), or null when it asks for none. A material with image
- * maps tiles those instead (`loadExternalPbrMaps`), so it gets null here.
+ * maps tiles those instead (`wearPictures`), so it gets null here.
  */
 export function proceduralTileTransform(textures: MaterialTextureMaps | undefined): ProceduralTileTransform | null {
-  if (!textures || TEXTURE_URI_SLOTS.some((slot) => textures[slot] !== undefined)) return null;
+  if (!textures || PICTURE_SLOTS.some((slot) => textures[slot] !== undefined)) return null;
   const w = tileMm(textures.tileWidthMm);
   const h = tileMm(textures.tileHeightMm);
   const rotationDeg = textures.rotationDeg !== undefined && Number.isFinite(textures.rotationDeg) ? textures.rotationDeg : 0;
   if (w === undefined && h === undefined && rotationDeg === 0) return null;
-  return { repeatX: DEFAULT_TILE_MM / (w ?? DEFAULT_TILE_MM), repeatY: DEFAULT_TILE_MM / (h ?? DEFAULT_TILE_MM), rotationRad: (rotationDeg * Math.PI) / 180 };
+  return { repeatX: UV_UNIT_MM / (w ?? UV_UNIT_MM), repeatY: UV_UNIT_MM / (h ?? UV_UNIT_MM), rotationRad: (rotationDeg * Math.PI) / 180 };
 }
 
 /** `material`'s copy of a shared procedural texture with its own repeat and turn (the image is shared, not copied). */
@@ -493,8 +321,8 @@ const reliefNormals = (height: Uint8Array, width: number, rows: number) => heigh
 
 /**
  * Build a `THREE.MeshStandardMaterial` or `THREE.MeshPhysicalMaterial` with
- * full procedural PBR maps (in physical mode), optional external texture map
- * overlays, clearcoat, optical transmission/IOR, microfiber sheen, and emissive
+ * full procedural PBR maps (in physical mode), the pictures the
+ * material names, clearcoat, optical transmission/IOR, microfiber sheen, and emissive
  * parameters. Safe in headless Node environments without DOM.
  */
 export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshStandardMaterial {
@@ -542,11 +370,8 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     !options.physical && pattern && !isTransparent
       ? proceduralMaterialMaps(pattern, colorHex, options.materialId)
       : null;
-  const externalMaps: ExternalPbrMaps = matDef?.textures
-    ? loadExternalPbrMaps(matDef.textures, options.onTextureLoaded)
-    : {};
 
-  const hasColorMap = Boolean(externalMaps.map ?? pbrMaps?.map ?? basicMaps?.map);
+  const hasColorMap = Boolean(pbrMaps?.map ?? basicMaps?.map);
   const baseColor = hasColorMap ? 0xffffff : options.color;
 
   const mat: THREE.MeshStandardMaterial = usePhysical
@@ -579,7 +404,7 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
 
   // Apply procedural base maps first (3 samplers: map + normalMap + roughnessMap — keeping WebGL2 fragment
   // texture unit count well below MAX_TEXTURE_IMAGE_UNITS(16) alongside PMREM + sun/spot shadows + IES cookies),
-  // then overlay any explicit external texture maps.
+  // until the pictures the material names have come (`wearPictures`).
   if (pbrMaps) {
     mat.map = pbrMaps.map;
     mat.normalMap = pbrMaps.normalMap;
@@ -609,28 +434,8 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     mat.addEventListener("dispose", forget);
   }
 
-  if (externalMaps.map) mat.map = externalMaps.map;
-  if (externalMaps.normalMap) {
-    mat.normalMap = externalMaps.normalMap;
-    const scale = matDef?.textures?.normalScale ?? 1;
-    mat.normalScale.set(scale, scale);
-  } else if (externalMaps.bumpMap) {
-    mat.bumpMap = externalMaps.bumpMap;
-    mat.bumpScale = 0.012;
-  } else if (matDef?.textures?.normalScale !== undefined && mat.normalMap) {
-    const scale = matDef.textures.normalScale;
-    mat.normalScale.set(scale, scale);
-  }
-  if (externalMaps.roughnessMap) mat.roughnessMap = externalMaps.roughnessMap;
-  if (externalMaps.aoMap) {
-    mat.aoMap = externalMaps.aoMap;
-    mat.aoMap.channel = 0;
-    mat.aoMapIntensity = 0.65;
-  }
-  if (externalMaps.metalnessMap) mat.metalnessMap = externalMaps.metalnessMap;
-  if (externalMaps.emissiveMap) {
-    mat.emissiveMap = externalMaps.emissiveMap;
-    if (!matDef?.emissive) mat.emissive.set(0xffffff);
+  if (matDef?.textures?.normalScale !== undefined && matDef.textures.normal === undefined && mat.normalMap) {
+    mat.normalScale.setScalar(matDef.textures.normalScale);
   }
 
   const painted = matDef && paint ? (options.paintings?.maps(matDef, mat, reliefNormals) ?? {}) : {};
@@ -657,8 +462,6 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
   if (matDef?.emissive !== undefined) {
     mat.emissive.set(matDef.emissive);
     mat.emissiveIntensity = matDef.emissiveIntensity ?? 1;
-  } else if (matDef?.emissiveIntensity !== undefined && externalMaps.emissiveMap) {
-    mat.emissiveIntensity = matDef.emissiveIntensity;
   }
 
   if (mat instanceof THREE.MeshPhysicalMaterial) {
@@ -697,5 +500,6 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
   }
 
   mat.needsUpdate = true;
+  if (matDef) wearPictures(mat, matDef, { color: options.color, roughness: options.roughness, realistic: options.physical }, options.onTextureLoaded);
   return mat;
 }

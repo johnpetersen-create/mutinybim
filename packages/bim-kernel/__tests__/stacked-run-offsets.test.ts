@@ -377,6 +377,23 @@ describe("2D schematic stacked-run offsets and combined callouts (#1060)", () =>
     expect(minDistToOffsetMain).toBeLessThan(2.0);
   });
 
+  it.each([13.75, 14.25])("keeps the entire painted stack and both rows within a 45° plan cropped at %f ft", (top) => {
+    const m = commit(addStackedCwHw(baseModel()), { type: "set_true_north", angleDeg: 45 });
+    const crop = { min: { x: -2 * FT, y: 2 * FT }, max: { x: 22 * FT, y: top * FT } };
+    const plan = commit(m, {
+      type: "create_view", viewId: "turned", name: "Turned", viewType: "floor_plan", crop,
+      props: { level: "Level 1", scale: 48, detailLevel: "medium", orientation: "true_north", offsetStackedRuns: true, stackedRunCallout: true },
+    });
+    const { scene, frame } = buildViewScene(plan, "turned");
+    expect(textsOf(scene.primitives).filter((t) => t.text.includes("@"))).toHaveLength(2);
+    const corners = scene.primitives.flatMap((p) => p.kind === "fill" && p.grey === 1 ? p.points : []);
+    expect(corners).toHaveLength(4);
+    for (const corner of corners) {
+      const { x, y } = paperToModel(frame, corner);
+      expect(Math.min(x - crop.min.x, y - crop.min.y, crop.max.x - x, crop.max.y - y)).toBeGreaterThanOrEqual(0.8 * frame.scale - 1e-6);
+    }
+  });
+
   it("emits combined multi-line stacked-run callouts in display units (imperial & metric) and inherits via view templates", () => {
     let mImp = addStackedCwHw(baseModel("imperial"), { withWall: true });
     mImp = commit(mImp, {

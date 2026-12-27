@@ -1,6 +1,7 @@
 import { canonicalJson } from "../canonical";
-import { GLAZING_CATEGORY, MATERIAL_BOTTOM_ID_KEY, MATERIAL_EXTERIOR_ID_KEY, MATERIAL_GLAZING_ID_KEY, MATERIAL_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_LAYER_SET_KEY, MATERIAL_TOP_ID_KEY } from "../materials/contract";
+import { GLAZING_CATEGORY, MATERIAL_GLAZING_ID_KEY } from "../materials/contract";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_LAYER_SET_ID_PREFIX, PROJECT_MATERIAL_ENTRY_TYPE, PROJECT_MATERIAL_ID_PREFIX, projectLayerSetEntrySchema, projectMaterialEntrySchema } from "../materials/project";
+import { LAYER_SET_VALUE_KEYS, MATERIAL_VALUE_KEYS } from "../materials/record-refs";
 import type { PartTypeDefinition } from "../parts";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
@@ -16,10 +17,6 @@ import { isRecord } from "../stored-record";
  * what names it; saving one under a new id (`replaces`) renames every use in
  * the same edit, so no reference is left pointing at nothing.
  */
-
-/** Value keys naming a material (`material.id`, the per-face keys, the glass and the older `material_id`). */
-const MATERIAL_VALUE_KEYS: readonly string[] = [MATERIAL_ID_KEY, "material_id", MATERIAL_EXTERIOR_ID_KEY, MATERIAL_INTERIOR_ID_KEY, MATERIAL_TOP_ID_KEY, MATERIAL_BOTTOM_ID_KEY, MATERIAL_GLAZING_ID_KEY];
-const LAYER_SET_VALUE_KEYS: readonly string[] = [MATERIAL_LAYER_SET_KEY];
 
 type Values = Readonly<Record<string, unknown>>;
 type Rename = { readonly element: BimElement; readonly authored?: { readonly field: string; readonly value: string } } | null;

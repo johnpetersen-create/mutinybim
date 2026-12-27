@@ -59,7 +59,8 @@ const THUMB_AT = 16;
 function degrees(fingers: readonly (readonly [number, number, number, number])[], thumb: readonly [number, number, number, number]): HandPose {
   return Float32Array.from([...fingers.flat(), ...thumb], degToRad);
 }
-export const REST_POSE = degrees([[5, 16, 26, 12], [1, 22, 32, 15], [-3, 28, 36, 17], [-8, 33, 38, 18]], [30, 26, 16, 18]);
+/** A loose fist, the thumb along the first finger. */
+export const REST_POSE = degrees([[2, 50, 84, 46], [1, 56, 86, 47], [-1, 61, 87, 48], [-2, 65, 88, 48]], [12, 16, 8, 10]);
 const OPEN_POSE = degrees([[5, 4, 22, 10], [1, 4, 24, 10], [-2, 6, 25, 10], [-6, 8, 26, 10]], [48, 22, 4, 6]);
 const FLAT_POSE = degrees([[7, 4, 2, 2], [2, 4, 2, 2], [-3, 4, 2, 2], [-9, 5, 3, 2]], [50, 4, 6, 4]);
 const POINT_POSE = degrees([[1, 2, 10, 6], [1, 78, 98, 52], [-1, 82, 100, 54], [-3, 84, 98, 54]], [34, 44, 40, 40]);

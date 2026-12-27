@@ -74,7 +74,6 @@
     "./contracts/bim/signing/words": "./src/contracts/bim/signing/words.ts",
     "./contracts/bim/underlays/formats": "./src/contracts/bim/underlays/formats.ts",
     "./contracts/building-model/add-ons": "./src/contracts/building-model/add-ons.ts",
-    "./contracts/building-model/agent-drawing-prompt": "./src/contracts/building-model/agent-drawing-prompt.ts",
     "./contracts/building-model/air-pressure": "./src/contracts/building-model/air-pressure.ts",
     "./contracts/building-model/branch-compare": "./src/contracts/building-model/branch-compare.ts",
     "./contracts/building-model/branch-follow": "./src/contracts/building-model/branch-follow.ts",

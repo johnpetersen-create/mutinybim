@@ -35,6 +35,11 @@ describe("library parts for a script run", () => {
     expect(libraryPartTypesFor(items, [])).toEqual({});
   });
 
+  it("a part whose mounting a newer version wrote is still offered, with it as saved", () => {
+    const newer = { ...plain(exampleFloorDrain()), hosting: "suspended" };
+    expect(libraryPartTypesFor([item("lib.drain", newer)], ["*"])["lib.drain"]).toMatchObject({ hosting: "suspended" });
+  });
+
   it("an item whose definition no longer parses is left out, and says so", () => {
     const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
     expect(libraryPartTypesFor([item("lib.broken", { typeName: 3 })], ["lib.*"])).toEqual({});

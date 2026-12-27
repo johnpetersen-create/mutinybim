@@ -1,10 +1,12 @@
 import { asCeiling, ceilingHeightAtPoint } from "../ceilings/read";
+import { readFirstValue } from "../elements/suffix-value";
 import { levelOf } from "../fields/providers/level-room";
 import { supportsPlacement } from "../materials/registry";
 import { slabTopAt } from "../placement/slab-top";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
+import { isRoofDatumLevel } from "../routing/levels-across";
 import type { BimElement, Level, Vec2 } from "../types";
 
 /**
@@ -100,6 +102,14 @@ export function elementLevel(elements: Elements, el: BimElement): Level | null {
   const placed = p && typeof p === "object" && "levelId" in p && typeof p.levelId === "string" ? elements[p.levelId] : undefined;
   if (placed?.kind === "level") return placed;
   return levelOf(elements, el);
+}
+
+/** A slab that is a roof: its function says so, or it is drawn on a level that is a roof's datum. */
+export function isRoofSlab(elements: Elements, slab: BimElement): boolean {
+  if (slab.kind !== "slab") return false;
+  if (readFirstValue(elements, slab, ["slab_function"], [".slab_function"]) === "ROOF") return true;
+  const level = elementLevel(elements, slab);
+  return level !== null && isRoofDatumLevel(level);
 }
 
 const SLAB_FACE_ROW: SurfaceFaceRow = {

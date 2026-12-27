@@ -379,7 +379,8 @@ export class ImportLayerPlanner {
     const out = this.existingMaterials;
     const records = this.ctx.records();
     while (this.indexedRecords < records.length) {
-      const r = records[this.indexedRecords++]!;
+      const r = records[this.indexedRecords++];
+      if (!r) throw new Error("The import plan is missing one of its records.");
       if (r.kind !== "service_catalog") continue;
       const entry = storedFields(r.entry);
       if (entry.type === PROJECT_MATERIAL_ENTRY_TYPE && typeof entry.name === "string" && typeof entry.id === "string" && entry.name !== UNNAMED_MATERIAL) {

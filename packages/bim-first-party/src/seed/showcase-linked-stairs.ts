@@ -38,6 +38,7 @@ export const IMPORTED_STAIR = {
   partition: { level: "Level 1", zone: "Z1", discipline: "architecture" },
   provenance: {
     ifcGlobalId: "3000000000000000000005", ifcReferenceId: LINK, source: "stair-1",
+    ifcSubtype: { classId: "arch.stair", entity: "IfcStair", predefinedType: "HALF_TURN_STAIR" },
     ifcPartGlobalIds: ["3000000000000000000006", "3000000000000000000007", "3000000000000000000008"],
   },
   kind: "architecture.stair", levelId: "L1", topLevelId: "L2", start: { x: -74400, y: 60000 }, end: { x: -74400, y: 62800 },

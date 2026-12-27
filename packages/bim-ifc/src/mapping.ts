@@ -178,10 +178,10 @@ const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
 ]);
 
 /**
- * The classes whose body of several separate solids (a railing's posts, rails and balusters) is read piece by piece,
+ * The classes whose body of several separate solids (a railing's posts or a proxy's rigid bodies) is read piece by piece,
  * so the product can come in as one part of all its exact pieces. Others keep reading a body as one solid.
  */
-export const PIECED_ENTITIES: ReadonlySet<string> = new Set(["IfcRailing"]);
+export const PIECED_ENTITIES: ReadonlySet<string> = new Set(["IfcRailing", PROXY]);
 
 /** Shared by the source reader and the exporter. Stored provenance alone never selects a STEP entity. */
 export function boxClass(entity: string, values: PartExportClass, schema = "IFC4X3_ADD2"): Pick<ResolvedIfcClass, "entity" | "typeEntity" | "predefinedType" | "typePredefinedType"> | null {
@@ -247,6 +247,12 @@ export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimEl
   const members = predefinedTypes(entity);
   const byKind = home && kindRowOf(el.kind)?.ifcPredefinedType?.(el, home.owner);
   let predefinedType: string | null = byKind && ifcEntityName(byKind.entity) === entity ? byKind.predefinedType : refined.predefinedType ?? null;
+  // Only fill a missing enum on the same class and entity. Neither stored metadata nor a
+  // subtype from an older schema may change the target entity or override a current mapping.
+  const source = "provenance" in el ? el.provenance?.ifcSubtype : undefined;
+  if (predefinedType === null && !routeHint && !refined.objectType && source && source.classId === cls?.id &&
+      source.entity === entity && source.predefinedType !== "USERDEFINED" && source.predefinedType !== "NOTDEFINED" &&
+      members.has(source.predefinedType)) predefinedType = source.predefinedType;
   let objectType: string | null = refined.objectType ?? null;
   let note: string | null = null;
   if (predefinedType !== null && !members.has(predefinedType)) {

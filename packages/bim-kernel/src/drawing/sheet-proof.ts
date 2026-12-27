@@ -12,7 +12,9 @@
  *   or one is at least half covered. `tight`: they
  *   cross by 0.3 to 1 mm, touching rather than illegible. Text boxes are
  *   estimated from the kernel's glyph widths, not measured from a font, so a
- *   near miss can read as a hit and the other way round. A view where so
+ *   near miss can read as a hit and the other way round. A dimension whose
+ *   number is covered by a filled area drawn after it is a collision too: it
+ *   prints as a line with no number. A view where so
  *   many labels collide that its scale can't hold them is `dense`.
  * - `part_mark_omitted`: every candidate for an automatic part mark fell
  *   outside the annotation crop. Deliberately hidden marks are excluded.
@@ -34,6 +36,8 @@
  *   so it prints cut short with "…". The sheet is not issuable as drawn.
  *   A value that wrapped or shrank to fit is not a finding.
  * - `note_overhang`: a sheet note prints outside the border or into the title strip.
+ * - `faces_unordered`: a shaded view has so many surfaces passing through each
+ *   other that they could not all be put in order (`paint-order.ts`).
  * - `viewport_overhang`: a viewport's printed frame runs past the sheet's
  *   drawing area (inside the border, left of the title block), the same rule
  *   and words as the warning an edit gets (`frameOverhang`).
@@ -61,13 +65,13 @@ import { spaceOutlines } from "../spaces/space-geometry";
 import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
-import { proofViewports, ProofViewports, type ProofViewport } from "./proof-viewports";
-import type { Primitive } from "./sheet";
+import { proofViewports, ProofViewports, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
+import { sheetPaintOrder, type Primitive, type SheetScene } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
 export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, sheetViewportOverhangs, sheetViewportOverlaps, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelAnchorInView, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "note_overhang";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "note_overhang" | "faces_unordered";
 
 /** Where an imperial string on a metric sheet came from. */
 export type UnitLeakSource = "generated" | "typed" | "nominal";
@@ -337,7 +341,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   const hasSheetNotes = index.itemsByOwner.get(sheet.id)?.some((item) => item.shape === "text");
 
   const collected = new ProofViewports();
-  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected };
+  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected, [withoutHiddenLines]: true };
   const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
 
   // A cached sheet has no per-viewport boundaries or original text blocks.
@@ -346,9 +350,9 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     const prims: Primitive[] = [];
     const tags: Parameters<typeof drawView>[1] = [];
     const blocks: NonNullable<Parameters<typeof drawView>[6]> = [];
-    drawView(prims, tags, model, rawView, frame, drawOpts.backgrounds?.[rawView.id] ?? [], blocks);
+    const drawn = drawView(prims, tags, model, rawView, frame, drawOpts.backgrounds?.[rawView.id] ?? [], blocks, undefined, [], undefined, undefined, true);
     const texts = prims.filter((p): p is TextPrim => p.kind === "text");
-    return { frame, texts, tags, blocks };
+    return { ...drawn, frame, texts, tags, blocks };
   }
 
   // Grid labels are the same for every view on the sheet: read them once, on the first view that needs them.
@@ -361,9 +365,12 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   for (const { viewport, view: rawView } of sheetViewports(model, sheet)) {
     const vp = vpIndex++;
     const view = resolveViewElement(model.elements, rawView);
-    const { frame, texts, tags, blocks } = collected.get(viewport) ?? drawForProof(viewport, rawView);
+    const { frame, texts, tags, blocks, facesUnordered } = collected.get(viewport) ?? drawForProof(viewport, rawView);
     markFrames?.set(view.id, frame);
     for (const t of texts) viewTextKeys.add(key(t.text, t.at));
+    if (facesUnordered && !opts.labelsOnly) {
+      findings.push({ kind: "faces_unordered", ids: [rawView.id], viewId: rawView.id, at: round(frame.center), message: `Too many surfaces in view ${rawView.id} pass through each other to put in order, so a far one may print over a near one. Hide the parts that overlap, crop the view tighter, or print it in the hidden line style.` });
+    }
 
     if (view.viewType === "schedule") {
       // Lint needs only printed ink, and only where a sheet note could cover it.
@@ -406,6 +413,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
       message: "A review label covers printed text. Move the markup before printing the check set.",
     });
   }
+  coveredDimensions(model, scene, findings);
   for (const p of scene.primitives) {
     if (p.kind !== "text" || viewTextKeys.has(key(p.text, p.at))) continue;
     allTexts.push(printed(p, null, "view", null, -1));
@@ -490,7 +498,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     }
   }
 
-  const counts: Record<SheetProofKind, number> = { collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0, title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, note_overhang: 0 };
+  const counts: Record<SheetProofKind, number> = { collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0, title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, note_overhang: 0, faces_unordered: 0 };
   for (const f of findings) counts[f.kind] += 1;
   return { sheetId, sheetNumber: sheet.number, findings, counts, crowdedLabels: crowded.size, views };
 }
@@ -547,7 +555,7 @@ function attribute(
         if (!elementLook(model, view, space).visible) continue;
         const mid = spaceLabelAnchorInView(model, view, space);
         if (!mid) continue;
-        const lines = spaceLabelLines(model, space, mid, frame.scale).map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));
+        const lines = spaceLabelLines(model, space, mid, frame.scale, frame.rotationDeg).map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));
         if (lines.length > 0) spaceAt.push({ id: space.id, lines });
       }
     }
@@ -570,6 +578,42 @@ function attribute(
     if (grid && t.bold) return { owner: grid, kind: "grid" as const };
     return { owner: null, kind: "view" as const };
   });
+}
+
+/** Dimensions whose number prints under a filled area drawn after it (a loose white patch, a hatch's backing). */
+function coveredDimensions(model: ModelState, scene: SheetScene, findings: SheetProofFinding[]): void {
+  const numbers: Array<{ readonly id: string; readonly text: string; readonly at: Vec2; readonly spots: readonly Vec2[]; readonly box: PrintedText["box"]; covered: boolean }> = [];
+  for (const p of sheetPaintOrder(scene).primitives) {
+    if (p.kind === "text") {
+      if (!p.noteId || !p.text.trim()) continue;
+      const item = elementOf(model, p.noteId);
+      if (item?.kind !== "drawing_item" || item.shape !== "dimension") continue;
+      const poly = estimatedTextBox(p);
+      const at = centerOf(poly);
+      numbers.push({ id: p.noteId, text: p.text, at, spots: [at, ...poly.map((c) => ({ x: (c.x + at.x) / 2, y: (c.y + at.y) / 2 }))], box: bboxOf(poly), covered: false });
+      continue;
+    }
+    if (p.kind !== "fill" || numbers.length === 0) continue;
+    const box = bboxOf(p.points);
+    const clip = p.clipId ? scene.clipRegions?.[p.clipId] : undefined;
+    // A detail can crop the patch while leaving the dimension in the margin.
+    const covers = (s: Vec2) => {
+      if (!pointInPolygon(s, p.points)) return false;
+      if (!clip) return true;
+      if (clip.polygon && clip.polygon.length >= 3) return pointInPolygon(s, clip.polygon);
+      return s.x >= clip.min.x && s.x <= clip.max.x && s.y >= clip.min.y && s.y <= clip.max.y;
+    };
+    for (const n of numbers) {
+      if (n.covered || n.box.minX > box.maxX || n.box.maxX < box.minX || n.box.minY > box.maxY || n.box.maxY < box.minY) continue;
+      // The middle and most of the points round it: a patch over one end leaves a number that can still be read.
+      if (!covers(n.at) || n.spots.filter(covers).length < 4) continue;
+      findings.push({
+        kind: "collision", ids: [n.id], at: round(n.at),
+        message: `A filled area drawn after dimension ${n.id} covers its number "${n.text}", so it prints as a line with no number. Delete the filled area and give the dimension its own opaque background, which always sits under its number.`,
+      });
+      n.covered = true;
+    }
+  }
 }
 
 function safeMarks(model: ModelState, view: ViewElement, frame: ViewFrame) {

@@ -1,7 +1,7 @@
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { z } from "zod";
 import {
-  clipPolygonToConvex, hostVoidsOf, localBounds, onMountingPlane, partDefinition, partGroupName, partToWorld, placedGeometry,
+  clipPolygonToConvex, hostVoidsOf, localBounds, onMountingPlane, partDefinition, partGroupName, partHosting, partToWorld, placedGeometry,
   polygonBounds, sampleWallProfileMm, signedPolygonArea, wallBodyProfile, wallFaceFrame, type BimElement, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 
@@ -103,7 +103,8 @@ function mountedBox(el: PartInstance, elements: Elements) {
   // A missing gap draws flush but remains ineligible for evidence or simulation.
   const gap = el.values.ac_gap ?? 0;
   if (typeof gap !== "number" || gap < 0 || !near(min[0], -width / 2) || !near(max[0], width / 2)) return null;
-  if (def.hosting === "wall_face") {
+  const mode = partHosting(el.typeId, def)?.mode;
+  if (mode === "wall_face") {
     const face = el.host;
     if (face?.kind !== "wall_face" || el.planeId || (face.faceOffsetMm ?? 0) !== 0 ||
         !near(min[1], gap) || !near(max[1], gap + depth) || !near(min[2], 0) || !near(max[2], length)) return null;
@@ -133,7 +134,7 @@ function mountedBox(el: PartInstance, elements: Elements) {
     })) return null;
   } else {
     const plane = el.planeId ? elements[el.planeId] : undefined;
-    if (def.hosting !== "ceiling" || el.host || plane?.kind !== "mounting_plane" || plane.levelId !== el.levelId ||
+    if (mode !== "ceiling" || el.host || plane?.kind !== "mounting_plane" || plane.levelId !== el.levelId ||
         plane.heightMm !== el.offsetMm || !onMountingPlane(plane, el.position) || !near(min[1], -length / 2) ||
         !near(max[1], length / 2) || !near(min[2], -gap - depth) || !near(max[2], -gap)) return null;
     for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) {
@@ -152,7 +153,7 @@ export function installedTreatment(el: BimElement, elements: Elements) {
   const { ac_width: widthMm, ac_length: lengthMm, ac_thickness: thicknessMm, ac_role: treatment } = def.typeValues;
   const { ac_gap: gap, ac_backing: backing } = el.values;
   const face = el.host?.kind === "wall_face" ? el.host : undefined;
-  const wall = def.hosting === "wall_face";
+  const wall = partHosting(el.typeId, def)?.mode === "wall_face";
   const bounds = mountedBox(el, elements);
   const sources = readReports(def.typeValues.ac_reports);
   const matching = (sources ?? []).filter((s) =>

@@ -17,6 +17,7 @@ export const DOOR_OPERATION_KEY = "architecture.door_operation";
 export const GLAZED_LEAF_KEY = "architecture.glazed_leaf";
 /** The height of the rail under a door's glass, mm. */
 export const BOTTOM_RAIL_KEY = "architecture.door_bottom_rail_mm";
+export const STILE_KEY = "architecture.door_stile_mm";
 export const GLAZING_DIVIDERS_KEY = "architecture.glazing_dividers";
 export const MULLION_SPACING_KEY = "architecture.mullion_spacing";
 export const MULLION_WIDTH_KEY = "architecture.mullion_width";
@@ -91,6 +92,7 @@ export const ARCHITECTURE_PARAMETER_SET: PackParameterSet = {
     { key: GLAZED_LEAF_KEY, label: "Glazed leaf", classes: ["arch.door"], valueType: "boolean", group: "Identity", description: "Fit a glass pane in each swinging leaf. Blank: glazed in a storefront or curtain wall, solid in any other wall.", ifc: { pset: OWN_PSET, property: "GlazedLeaf" } },
     { key: GLAZING_DIVIDERS_KEY, label: "Glazing dividers", classes: ["arch.door"], valueType: "text", group: "Identity", description: "Horizontal and vertical divider positions as fractions of the clear glass in a single swing leaf.", ifc: { pset: OWN_PSET, property: "GlazingDividers" } },
     { key: BOTTOM_RAIL_KEY, label: "Bottom rail height", classes: ["arch.door"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "The height of the rail under the glass in a glazed or sliding door's leaves. Blank: 120 mm. A rail too tall for the door draws at 120 mm.", ifc: { pset: OWN_PSET, property: "BottomRailHeight" } },
+    { key: STILE_KEY, label: "Stile width", classes: ["arch.door"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "The width of the uprights beside the glass in a glazed or sliding door's leaves, and the height of the rail over it. Blank: 60 mm. Stiles too wide for the door draw at 60 mm.", ifc: { pset: OWN_PSET, property: "StileWidth" } },
     { key: DOOR_SWING_KEY, label: "Swing direction", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_SWING_DIRECTIONS], group: "Identity", description: "Which side of the host wall the door opens toward (INWARD = wall left face +1, OUTWARD = wall right face -1; overridden by explicit host.side).", ifc: { pset: OWN_PSET, property: "SwingDirection" } },
     { key: DOOR_HANDING_KEY, label: "Handing", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_HANDINGS], group: "Identity", description: "Standard hardware handing (LH, RH, LHR, RHR); defaults hinge and swing side when operation/side are unset.", ifc: { pset: OWN_PSET, property: "Handing" } },
     { key: DOOR_POCKET_KEY, label: "Pocket", classes: ["arch.door"], valueType: "boolean", group: "Identity", description: "A sliding door (SLIDING_TO_LEFT, SLIDING_TO_RIGHT or DOUBLE_DOOR_SLIDING) whose leaf slides into a pocket inside the wall; the plan draws the pocket.", ifc: { pset: OWN_PSET, property: "Pocket", trueWhen: { key: DOOR_OPERATION_KEY, oneOf: POCKET_OPERATIONS } } },

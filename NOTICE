@@ -64,6 +64,13 @@ Jost and Questrial fonts (the sample firm's title block fonts)
   Licensed under the SIL Open Font License, Version 1.1. The full licenses are
   beside the fonts.
 
+Poly Haven scans of real finishes (what a Realistic 3D view shows)
+  Files: public/mutinybim/finishes/*.webp (resized, evened out and recolored)
+  By Amal Kumar, Charlotte Baglioni, colormass, Dario Barresi, Dimitrios Savva,
+  Jenelle van Heerden, Rico Cilliers and Rob Tuytel.
+  https://polyhaven.com (dedicated to the public domain, CC0 1.0). Each scan and
+  who made it is listed in public/mutinybim/finishes/README.md.
+
 shadcn/ui components
   Files: packages/bim-ui/src/ui/ (adapted and restyled)
   Copyright (c) 2023 shadcn

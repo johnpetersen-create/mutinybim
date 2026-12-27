@@ -81,3 +81,15 @@ it.each(["floor_plan", "ceiling_plan"])("a %s still reads the ground under the p
   expect(read(viewId, spot()).values).toEqual([-2 * FT]);
   expect(read(viewId, spot()).prints).toBe(`EL. -2'-0"`);
 });
+
+it("a new spot elevation can still be tied to the ground, and reads its height", () => {
+  const ground = Object.values(model.elements).find((el) => "name" in el && el.name === "Finished Grade");
+  if (!ground) throw new Error("no ground");
+  const done = withPackSet(SET, () => withUpgradePolicy(() => true, () => executeCommand(model, {
+    type: "add_drawing_item", itemId: "s", ownerId: "floor_plan", shape: "dimension", points: [{ x: 6000, y: 6000 }, { x: 6500, y: 6500 }],
+    dim: { kind: "spot_elevation", offsetMm: 0, refs: [{ elementId: ground.id, anchor: "center" }, null] },
+  } as Command)));
+  if (!done.ok) throw new Error(done.error.message);
+  const values = withPackSet(SET, () => dimensionValues(done.model, done.model.elements[asElementId("floor_plan")] as ViewElement, done.model.elements[asElementId("s")] as DrawingItem));
+  expect(values).toEqual([expect.closeTo(-2 * FT, 3)]);
+});

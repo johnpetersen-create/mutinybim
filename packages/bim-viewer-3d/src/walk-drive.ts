@@ -265,6 +265,7 @@ export class DrivenPart {
 
   /** Go on from where this part had got to, now that it drives another way. */
   goOnFrom({ state, floor, drawn, feet }: DrivenPart): this {
+    if (this.drive.topSpeedMmPerSec === 0) return this;
     this.state = state;
     Object.assign(this.feet, feet);
     Object.assign(this.floor, floor);
@@ -361,6 +362,11 @@ export class DrivenPart {
   /** What is around it changed while it was driven. It keeps its speed. */
   lookRound(near: (radius: number) => THREE.Object3D[]): void {
     const around = near(this.reach());
+    // Stationary equipment keeps its authored base even when the terrain or drawing changes.
+    if (this.drive.topSpeedMmPerSec === 0) {
+      this.stoodIn = this.middlesIn(around);
+      return;
+    }
     const [front, back] = [this.floorAt(this.state, this.front, 0, around), this.floorAt(this.state, this.back, 0, around)];
     this.floating = front === null || back === null;
     if (front !== null && back !== null) Object.assign(this.floor, { front, back });
@@ -462,6 +468,7 @@ export class DrivenPart {
   /** Move for one frame. True when it went anywhere or is still settling on the floor. `near` reads what is around its middle. */
   step(input: DriveInput, seconds: number, near: (radius: number) => THREE.Object3D[]): boolean {
     const before = this.state;
+    if (this.drive.topSpeedMmPerSec === 0) return false;
     this.travel = { rolledMm: 0, seconds };
     const idle = before.speedMmPerSec === 0 && input.throttle === 0 && input.steer === 0;
     if (!idle) {
@@ -527,6 +534,7 @@ export class DrivenPart {
    */
   follow(to: DrivePose, { backMm, frontMm }: DriveFloor, seconds: number, first: boolean): boolean {
     const { state } = this;
+    if (this.drive.topSpeedMmPerSec === 0) return false;
     const gap = Math.hypot(to.xMm - state.xMm, to.yMm - state.yMm) * MM;
     const jump = first || gap > JUMP_M + this.drive.topSpeedMmPerSec * MM * JUMP_SECONDS;
     const moved = first || gap > 0 || to.headingDeg !== state.headingDeg;

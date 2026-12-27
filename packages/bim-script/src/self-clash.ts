@@ -9,8 +9,8 @@ import { parseScriptOutput, type ScriptOutput } from "./output";
  * Automatic Self-Clash Guard for `@permitzip/bim-script`.
  *
  * Whenever a script creates or edits routed runs or placed parts
- * (`run_segment`, `run_fitting`, `part`), evaluates hard clashes
- * (`clash-hard`, `clash-self`) scoped to the elements created/edited by the
+ * (`run_segment`, `run_fitting`, `part`), evaluates hard and self clashes
+ * (including registered add-on rules) scoped to the elements touched by the
  * script itself and produces concise structured warnings so agents immediately
  * see if their own routed pipes/ducts/equipment clash before applying.
  */
@@ -20,7 +20,8 @@ export type SelfClashKind = (typeof SELF_CLASH_KINDS)[number];
 const SELF_CLASH_KIND_SET: ReadonlySet<string> = new Set(SELF_CLASH_KINDS);
 
 export interface SelfClashWarning {
-  readonly rule: "clash-hard" | "clash-self";
+  /** Lint rule ID matching the key in `byRule`, including add-on rules. */
+  readonly rule: string;
   readonly severity: Severity;
   /** Element ids participating in the clash. */
   readonly elements: readonly string[];
@@ -65,7 +66,7 @@ export interface SelfClashOptions {
 }
 
 /**
- * Evaluates hard/self clashes (`clash-hard`, `clash-self`) on an already-computed
+ * Evaluates hard/self clashes on an already-computed
  * post-script model, scoped strictly to `touchedIds` whose element kind is
  * `run_segment`, `run_fitting`, or `part`.
  */
@@ -128,7 +129,7 @@ function* stepsOnModel(after: ModelState, touchedIds: readonly string[], options
   const warnings: SelfClashWarning[] = filtered.slice(0, maxWarnings).map((f) => {
     const touchedElements = f.elementIds.filter((id) => checkedSet.has(id));
     return {
-      rule: f.rule === "clash-self" ? "clash-self" : "clash-hard",
+      rule: f.rule,
       severity: f.severity,
       elements: f.elementIds,
       touchedElements,

@@ -27,7 +27,7 @@ import {
   type PartInstance,
   type PartTypeElement,
 } from "@permitzip/bim-kernel";
-import { exportIfc, importIfc } from "../src";
+import { exportIfc, importIfc, readIfcSource } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "mesh", sourceId: "v1", label: "Other tool", disciplines: ["architecture"], meshFiles: true };
@@ -94,6 +94,23 @@ function onlyMeshPart(plan: ReturnType<typeof importIfc>): { part: PartInstance;
 afterEach(() => meshFileBodies.clear());
 
 describe("importIfc: a generic model shaped by a free-form mesh comes in with its mesh file", () => {
+  it("keeps an indexed mesh in world coordinates and a reusable mesh file in local coordinates", () => {
+    const t = start();
+    const origin: V = [2000, 3000, 200];
+    proxy(t, origin, faceSet(t, PYRAMID.corners, PYRAMID.tris));
+    const source = readIfcSource(text(t), { sourceId: "mesh", label: "Pyramid", disciplines: ["architecture"] });
+    const geometry = source.products.find(p => p.entity === "IfcBuildingElementProxy")?.geometry;
+    const indexed = geometry?.meshes?.[0];
+    expect(indexed?.indices).toHaveLength(18);
+    expect(Array.from(indexed?.positionsMm ?? [])).toEqual(PYRAMID.corners.flatMap(
+      ([x, y, z]) => [x + origin[0], y + origin[1], z + origin[2]],
+    ));
+    const local = geometry?.mesh;
+    if (!local || !("triangles" in local)) throw new Error("Missing local pyramid");
+    expect(local.triangles).toHaveLength(54);
+    expect(Math.max(...local.triangles)).toBe(1200);
+  });
+
   it("IFC4: a triangulated face set comes in as a part named by its mesh file, measured from the mesh", () => {
     const t = start();
     proxy(t, [2000, 3000, 0], faceSet(t, PYRAMID.corners, PYRAMID.tris));

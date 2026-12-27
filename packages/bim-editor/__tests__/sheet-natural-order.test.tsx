@@ -17,10 +17,10 @@ function modelWithLevel(): ModelState {
   return run(empty, { type: 'create_level', levelId: 'lvl-1', name: 'L1', elevationMm: 0 })
 }
 
-function panel(model: ModelState) {
+function panel(model: ModelState, onRequest = jest.fn(), canEdit = true) {
   return (
     <TooltipProvider>
-      <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'model', mode: '3d' }} onOpen={jest.fn()} onRequest={jest.fn()} onRenameView={jest.fn()} />
+      <ViewsSheetsPanel model={model} canEdit={canEdit} blockedReason={canEdit ? '' : 'Read only'} open={{ kind: 'model', mode: '3d' }} onOpen={jest.fn()} onRequest={onRequest} onRenameView={jest.fn()} />
     </TooltipProvider>
   )
 }
@@ -39,6 +39,30 @@ describe('Sheet browser order', () => {
     HTMLElement.prototype.setPointerCapture = () => undefined
     HTMLElement.prototype.releasePointerCapture = () => undefined
     HTMLElement.prototype.scrollIntoView = () => undefined
+  })
+
+  test('an empty sheet list leads to manual sheet creation without an agent shortcut', async () => {
+    const onRequest = jest.fn()
+    render(panel(modelWithLevel(), onRequest))
+    expect(screen.getByText(/No sheets yet/)).toHaveTextContent('Choose + → New sheet')
+    expect(screen.queryByRole('button', { name: /with the agent/i })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'New view or sheet' }), { key: 'Enter' })
+    const create = await screen.findByRole('menuitem', { name: 'New sheet' })
+    expect(screen.queryByRole('menuitem', { name: /with the agent/i })).not.toBeInTheDocument()
+    fireEvent.click(create)
+    expect(onRequest).toHaveBeenCalledWith({ kind: 'new_sheet' })
+  })
+
+  test('read-only browsers offer no creation hints and keep new sheet disabled', async () => {
+    const onRequest = jest.fn()
+    render(panel(modelWithLevel(), onRequest, false))
+    expect(screen.getByText('No sheets yet.')).toBeInTheDocument()
+    expect(screen.queryByText(/Make a floor plan/)).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'New view or sheet' }), { key: 'Enter' })
+    const create = await screen.findByRole('menuitem', { name: 'New sheet' })
+    expect(create).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(create)
+    expect(onRequest).not.toHaveBeenCalled()
   })
 
   test('sheets created out of order list in number order, even when only some carry a sortOrder', () => {

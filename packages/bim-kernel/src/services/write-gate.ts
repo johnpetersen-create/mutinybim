@@ -11,8 +11,8 @@ import { peerReads } from "../elements/feature";
 import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
 import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
-import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
-import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel, partModelHasSkins } from "../part-model/schema-3";
+import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_PART_SKIN_2_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
+import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel, partModelHasFileSkins, partModelHasSkins } from "../part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
 import { PARTS_MATERIALS_FEATURE } from "../materials/part-materials";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "../part-model/grips";
@@ -282,6 +282,12 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     needed: (d) => partModelHasSkins(d.model),
     unchanged: (n, p) => sameJson(p.model, n.model),
     cant: "doesn't store smooth skins that follow a part's bodies",
+  },
+  {
+    feature: GEOMETRY_PART_SKIN_2_FEATURE,
+    needed: (d) => partModelHasFileSkins(d.model),
+    unchanged: (n, p) => sameJson(p.model, n.model),
+    cant: "doesn't store skins whose surface is in a file",
   },
   {
     feature: PARTS_POSITION_VALUES_FEATURE,

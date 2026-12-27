@@ -374,13 +374,13 @@ describe("roof member design (struct.wood_roof_member) from the framing", () => 
     expect(d.values.fc_perp).toBeCloseTo(42.1, 0);
   });
 
-  it("refuses with no Code of Record or under NDS 2024, and for members it does not design", async () => {
+  it("refuses with no Code of Record, runs under NDS 2024, and refuses for members it does not design", async () => {
     const m = await gable();
     const design = async (mm: ModelState, member: string) => (await run(mm, (ctx) => { ctx.report("d", structural.designRoofMember(ctx, { framing: "RFF", member, ...ROOF_LOADS, ...(member.startsWith("R5") ? { bearing_seat_in: 2 } : {}) })); })).output.report?.find((x) => x.label === "d")?.value as { status: string; missing: string[] };
     expect((await design(m, "R5-f0")).status).toBe("incomplete");
     const d24 = await design(recordNds(m, "2024"), "R5-f0");
-    expect(d24.status).toBe("incomplete");
-    expect(d24.missing.join(" ")).toMatch(/NDS 2018 only/);
+    expect(["passes", "fails"]).toContain(d24.status);
+    expect(d24.missing).toEqual([]);
     const board = recordNds(await gable({ ridge: { kind: "board", size: "2x10" } }), "2018");
     expect(await failure(board, (ctx) => { structural.designRoofMember(ctx, { framing: "RFF", member: "R5-f0", ...ROOF_LOADS }); })).toMatch(/ridge board/);
     expect(await failure(m, (ctx) => { structural.designRoofMember(ctx, { framing: "RFF", member: "RB1-post-1", ...ROOF_LOADS }); })).toMatch(/not designed|does not design|post/);

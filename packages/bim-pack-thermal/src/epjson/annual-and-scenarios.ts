@@ -94,6 +94,8 @@ export type TwelveMonthNumbers = readonly [
 ];
 
 export interface AnnualEnergyReport {
+  /** Partial readings with no independent annual total must not be ranked as a full year. */
+  readonly incompleteYear?: true;
   readonly totalSiteKwh: number;
   readonly totalSiteKbtu: number;
   readonly conditionedAreaM2: number;
@@ -382,7 +384,7 @@ export function parseAnnualEnergyResults(
   let peakDemandKw: number | null = null;
   const monthly = new Array<number>(12).fill(0);
   const summaryMonths = new Set<number>();
-  let hasTabularMonthly = false;
+  const tabularMonths = new Set<number>();
 
   let heatingKwh = 0;
   let coolingKwh = 0;
@@ -650,7 +652,7 @@ export function parseAnnualEnergyResults(
           // A summary reading (including zero) takes precedence only for its own month.
           if (sumMonth !== undefined && sumMonth >= 0 && !summaryMonths.has(mIdx)) {
             monthly[mIdx] = (monthly[mIdx] ?? 0) + sumMonth;
-            hasTabularMonthly = true;
+            tabularMonths.add(mIdx);
           }
         }
       }
@@ -799,6 +801,8 @@ export function parseAnnualEnergyResults(
     otherKwh;
   const monthlySum = monthly.reduce((a, b) => a + b, 0);
 
+  const reportedMonths = new Set([...summaryMonths, ...tabularMonths, ...meterMonthly.keys()]);
+  const incompleteYear = totalSiteKwh <= 0 && endUseSum <= 0 && reportedMonths.size > 0 && reportedMonths.size < 12;
   if (totalSiteKwh <= 0) {
     // A few metered months cannot stand in for an annual end-use total.
     const fullMeterYear = meterMonthly.size === 12 && monthlySum > 0;
@@ -829,7 +833,7 @@ export function parseAnnualEnergyResults(
     // price below does not identify the energy source.
     warnings.push("The cost estimate uses the electricity rate for all site energy. Check the energy sources and rates before using this estimate.");
   }
-  if (totalSiteKwh > 0 && summaryMonths.size === 0 && !hasTabularMonthly && meterMonthly.size === 0) {
+  if (totalSiteKwh > 0 && summaryMonths.size === 0 && tabularMonths.size === 0 && meterMonthly.size === 0) {
     warnings.push("Monthly energy was estimated by splitting the annual total evenly across 12 months.");
     const avg = totalSiteKwh / 12;
     for (let i = 0; i < 12; i += 1) monthly[i] = avg;
@@ -869,6 +873,7 @@ export function parseAnnualEnergyResults(
     peakDemandKw: peakDemandKw === null ? null : roundN(peakDemandKw, 2),
     estimatedAnnualEnergyCostUsd: roundN(estimatedAnnualEnergyCostUsd, 2),
     source,
+    ...(incompleteYear ? { incompleteYear: true } : {}),
     warnings,
   };
 }
@@ -927,9 +932,9 @@ export interface ScenarioComparisonRow extends ScenarioEvaluationEntry {
   readonly coolingLoadDeltaPct: number;
   readonly heatingLoadDeltaW: number;
   readonly heatingLoadDeltaPct: number;
-  readonly annualSiteKwhDelta: number;
-  readonly siteEuiDeltaKbtuPerFt2Yr: number;
-  readonly annualEnergyCostSavingsUsd: number;
+  readonly annualSiteKwhDelta: number | null;
+  readonly siteEuiDeltaKbtuPerFt2Yr: number | null;
+  readonly annualEnergyCostSavingsUsd: number | null;
   readonly incrementalCapexUsd?: number;
   readonly simplePaybackYears: number | null;
 }
@@ -1117,6 +1122,7 @@ function estimateAnnualEnergyAnalytically(
   envelope: ReturnType<typeof extractThermalEnvelopeAndAssumptions>,
   peakCoolingW: number,
   peakHeatingW: number,
+  ventilation: { readonly coolingW: number; readonly heatingW: number },
   station: BuiltInWeatherStation | null,
   options: CompareScenariosOptions,
 ): AnnualEnergyReport {
@@ -1147,8 +1153,10 @@ function estimateAnnualEnergyAnalytically(
   const coolEflh = Math.max(250, Math.min(2600, 320 + cdd * 0.65));
   const heatEflh = Math.max(120, Math.min(2800, 140 + hdd * 0.42));
 
-  const coolingThermalKwh = (peakCoolingW / 1000) * coolEflh * 0.62 * (1 - ervCredit * 0.6);
-  const heatingThermalKwh = (peakHeatingW / 1000) * heatEflh * 0.56 * (1 - ervCredit);
+  // The modeled effectiveness is sensible. Recovery cannot reduce conduction,
+  // internal gains, infiltration or latent loads. Keep the annual use factors.
+  const coolingThermalKwh = ((peakCoolingW - ventilation.coolingW * ervCredit * 0.6) / 1000) * coolEflh * 0.62;
+  const heatingThermalKwh = ((peakHeatingW - ventilation.heatingW * ervCredit) / 1000) * heatEflh * 0.56;
 
   const coolingKwh = coolingThermalKwh / coolCop;
   const heatingKwh = heatingThermalKwh / heatEff;
@@ -1258,6 +1266,20 @@ function estimateScenarioCapex(
   return matched ? roundN(sum, 2) : undefined;
 }
 
+/** Only the sensible outdoor-air part of each peak is eligible for the
+ * analytical recovery estimate. Helpful outdoor air cannot earn a credit. */
+export function recoveryEligibleWatts(space: {
+  readonly coolingSensibleW: number;
+  readonly heatingTotalW: number;
+  readonly components: { readonly ventilationSensibleW: number };
+  readonly heatingComponents: { readonly ventilationW: number };
+}) {
+  return {
+    coolingW: Math.max(0, Math.min(space.coolingSensibleW, space.components.ventilationSensibleW)),
+    heatingW: Math.max(0, Math.min(space.heatingTotalW, space.heatingComponents.ventilationW)),
+  };
+}
+
 function evaluateOneModelState(
   targetModel: ModelState,
   id: string,
@@ -1275,7 +1297,11 @@ function evaluateOneModelState(
 
   let peakCoolingW = 0;
   let peakHeatingW = 0;
+  const ventilation = { coolingW: 0, heatingW: 0 };
   for (const sp of designDay.spaces) {
+    const eligible = recoveryEligibleWatts(sp);
+    ventilation.coolingW += eligible.coolingW;
+    ventilation.heatingW += eligible.heatingW;
     peakCoolingW += sp.coolingTotalW;
     peakHeatingW += sp.heatingTotalW;
   }
@@ -1283,7 +1309,7 @@ function evaluateOneModelState(
   const suppliedReport = lookupInLibrary(options.annualReportsByScenarioId, id);
   const annualEnergy =
     suppliedReport ??
-    estimateAnnualEnergyAnalytically(targetModel, envelope, peakCoolingW, peakHeatingW, station, options);
+    estimateAnnualEnergyAnalytically(targetModel, envelope, peakCoolingW, peakHeatingW, ventilation, station, options);
 
   return {
     id,
@@ -1308,6 +1334,8 @@ function evaluateOneModelState(
  * alternatives without mutating `model`, evaluating envelope UA/WWR, cooling
  * and heating peak design loads, annual EUI and energy cost, QTO quantity
  * deltas, and optional incremental capex / simple payback.
+ * Partial years stay visible but unranked. Annual deltas, savings and
+ * payback are null if either report covers only part of the year.
  */
 export function compareScenarios(
   model: ModelState,
@@ -1356,23 +1384,23 @@ export function compareScenarios(
     const heatingLoadDeltaPct =
       baseline.peakHeatingW > 0 ? roundN((heatingLoadDeltaW / baseline.peakHeatingW) * 100, 2) : 0;
 
-    const annualSiteKwhDelta = roundN(
-      evaluated.annualEnergy.totalSiteKwh - baseline.annualEnergy.totalSiteKwh,
-      2,
-    );
-    const siteEuiDeltaKbtuPerFt2Yr = roundN(
-      evaluated.annualEnergy.siteEuiKbtuPerFt2Yr - baseline.annualEnergy.siteEuiKbtuPerFt2Yr,
-      2,
-    );
-    const annualEnergyCostSavingsUsd = roundN(
-      baseline.annualEnergy.estimatedAnnualEnergyCostUsd -
-        evaluated.annualEnergy.estimatedAnnualEnergyCostUsd,
-      2,
-    );
+    const comparable = !baseline.annualEnergy.incompleteYear && !evaluated.annualEnergy.incompleteYear;
+    const annualSiteKwhDelta = comparable
+      ? roundN(evaluated.annualEnergy.totalSiteKwh - baseline.annualEnergy.totalSiteKwh, 2)
+      : null;
+    const siteEuiDeltaKbtuPerFt2Yr = comparable
+      ? roundN(evaluated.annualEnergy.siteEuiKbtuPerFt2Yr - baseline.annualEnergy.siteEuiKbtuPerFt2Yr, 2)
+      : null;
+    const annualEnergyCostSavingsUsd = comparable
+      ? roundN(
+          baseline.annualEnergy.estimatedAnnualEnergyCostUsd - evaluated.annualEnergy.estimatedAnnualEnergyCostUsd,
+          2,
+        )
+      : null;
 
     const incrementalCapexUsd = estimateScenarioCapex(overlay, applied.changedIds, quantityDeltas, options);
     const simplePaybackYears =
-      incrementalCapexUsd !== undefined && annualEnergyCostSavingsUsd > 0
+      incrementalCapexUsd !== undefined && annualEnergyCostSavingsUsd !== null && annualEnergyCostSavingsUsd > 0
         ? roundN(incrementalCapexUsd / annualEnergyCostSavingsUsd, 2)
         : null;
 
@@ -1396,11 +1424,17 @@ export function compareScenarios(
     });
   }
 
-  const allEntries: readonly ScenarioEvaluationEntry[] = [baseline, ...rows];
-  const rankedByEui = [...allEntries]
+  const rankedEntries = [baseline, ...rows].filter((entry) => {
+    if (!entry.annualEnergy.incompleteYear) return true;
+    warnings.push(
+      `Scenario "${entry.id}" covers only part of the year. Supply an annual total or a complete year of readings to compare energy use and cost.`,
+    );
+    return false;
+  });
+  const rankedByEui = [...rankedEntries]
     .sort((a, b) => a.annualEnergy.siteEuiKbtuPerFt2Yr - b.annualEnergy.siteEuiKbtuPerFt2Yr || a.id.localeCompare(b.id))
     .map((e) => e.id);
-  const rankedByAnnualCost = [...allEntries]
+  const rankedByAnnualCost = [...rankedEntries]
     .sort(
       (a, b) =>
         a.annualEnergy.estimatedAnnualEnergyCostUsd - b.annualEnergy.estimatedAnnualEnergyCostUsd ||

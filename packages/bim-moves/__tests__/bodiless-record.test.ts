@@ -39,6 +39,13 @@ it("lists a record it left out, with the reason", () => {
   expect(other(past("struct.pad_calc_record"))).toEqual({ id: "other", grade: "reference", reason: "intent-not-a-built-thing" });
 });
 
+it("leaves out what an add-on says is never part of the building, and a ceiling with no board", () => {
+  expect(other(past("vertical_run", { role: "stack", number: "1", pipeId: "p" }))).toEqual({ id: "other", grade: "reference", reason: "record-not-a-built-thing" });
+  const ceiling = { levelId: "floor", outline: [{ x: 0, y: -500 }, { x: 900, y: -500 }, { x: 900, y: 500 }, { x: 0, y: 500 }], heightMm: 100 };
+  expect(other(past("ceiling", { ...ceiling, form: "open_to_structure" }))).toEqual({ id: "other", grade: "reference", reason: "ceiling-without-a-board" });
+  expect(past("ceiling", { ...ceiling, form: "flat" }).state).toBe("not-proven");
+});
+
 it("a physical kind with an unreadable body still stops a clear answer", () => {
   const physical = kinds.filter(row => kindNatureOf(row) === "physical").map(row => row.kind);
   expect(physical.filter(kind => past(kind).state === "clear").sort()).toEqual(DATUMS);

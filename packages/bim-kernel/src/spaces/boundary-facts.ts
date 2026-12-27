@@ -250,12 +250,16 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
   });
 }
 
-/** Every record the facts read: the bounding elements and what they host. A change to any re-reads them. */
+/** Every record the facts read: the bounding elements, their types and what they host. A change to any re-reads them. */
 export function boundaryFactReads(elements: Elements, space: Space): string[] {
   if (space.bounds.kind !== "bounded") return [];
   const ids = new Set<string>();
   for (const ref of space.bounds.boundary) {
     ids.add(ref.elementId);
+    // A rating can be inherited from the bounding element's type.
+    const el = elements[ref.elementId];
+    const typeId = el && typeIdOf(el);
+    if (typeId) ids.add(typeId);
     for (const v of hostVoidsOf(elements, ref.elementId)) ids.add(v.elementId);
   }
   return [...ids];

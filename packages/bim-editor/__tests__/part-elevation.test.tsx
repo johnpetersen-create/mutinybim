@@ -53,7 +53,7 @@ test('a resize on a directly linked length drives all consumers and respects the
 })
 
 test('object edges and centers take priority within six pixels, while disabled snap is free', () => {
-  const scene = { solids: [{ min: [-50, -50, 0], max: [50, 50, 100] }, { min: [113, 0, 0], max: [153, 0, 50] }], ports: [] }
+  const scene: Parameters<typeof snapCatalogAxis>[0] = { solids: [{ min: [-50, -50, 0], max: [50, 50, 100] }, { min: [113, 0, 0], max: [153, 0, 50] }], ports: [] }
   const target = { kind: 'solid' as const, index: 0 }
   expect(snapCatalogAxis(scene, target, 0, 1, 65, 2, 10)).toEqual({ by: 63, guide: { at: 113, label: 'Edge' } })
   expect(snapCatalogAxis(scene, target, 0, 0, 131, 2, 10)).toEqual({ by: 133, guide: { at: 133, label: 'Center' } })
@@ -117,7 +117,7 @@ test.each([cylinder, { ...box, size: [{ param: 'span' }, { param: 'span' }, 30] 
 )
 
 test('a grid step measures the overall size even with a fractional origin', () => {
-  const scene = { solids: [{ min: [2.3, 0, 0], max: [104, 100, 100] }], ports: [] }
+  const scene: Parameters<typeof snapCatalogAxis>[0] = { solids: [{ min: [2.3, 0, 0], max: [104, 100, 100] }], ports: [] }
   const target = { kind: 'solid' as const, index: 0 }
   expect(snapCatalogAxis(scene, target, 0, -1, -10, 2, 5).by).toBeCloseTo(-8.3)
   expect(snapCatalogAxis(scene, target, 0, 1, 10, 2, 5).by).toBeCloseTo(8.3)

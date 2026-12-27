@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { lengthLabelSchema, lengthLabelText, type LengthLabel } from "../length-label";
+import { DEFAULT_UNIT_SYSTEM } from "../display-units";
 import { anchor3dSchema, type Anchor3d } from "./anchor3d";
 import { NOTE_FONT_CODEPOINTS } from "./font-metrics.generated";
 
@@ -56,6 +58,8 @@ export const NOTE_SIZE_CHOICES: ReadonlyArray<{ readonly mm: number; readonly la
 ];
 
 export interface NoteRun {
+  /** An authored measurement. A manual edit to its text removes the link. */
+  readonly lengthLabel?: LengthLabel;
   readonly text: string;
   readonly bold?: boolean;
   readonly italic?: boolean;
@@ -65,6 +69,22 @@ export interface NoteRun {
   readonly font?: NoteFontFamily;
   /** "#rrggbb". Absent: black. */
   readonly color?: string;
+}
+
+/** Compose a generated note with exact dimensions. Plain strings remain literal, including numbers. */
+export function measuredRuns(strings: TemplateStringsArray, ...dimensions: (number | { sizeMm: number })[]): NoteRun[] {
+  const runs: NoteRun[] = [];
+  strings.forEach((text, i) => {
+    if (text) runs.push({ text });
+    const value = dimensions[i];
+    if (value === undefined) return;
+    const lengthLabel: LengthLabel = {
+      kind: "length", units: DEFAULT_UNIT_SYSTEM, prefix: "", suffix: "",
+      ...(typeof value === "number" ? { mm: value } : { mm: value.sizeMm, format: "size" }),
+    };
+    runs.push({ text: lengthLabelText(lengthLabel), lengthLabel });
+  });
+  return runs;
 }
 
 export interface NoteList {
@@ -148,6 +168,7 @@ const sizeMm = z.number().finite().min(NOTE_LIMITS.minSizeMm).max(NOTE_LIMITS.ma
 export const noteRunSchema = z
   .object({
     text: z.string().max(NOTE_LIMITS.maxRunChars),
+    lengthLabel: lengthLabelSchema.optional(),
     bold: z.boolean().optional(),
     italic: z.boolean().optional(),
     underline: z.boolean().optional(),
@@ -223,7 +244,7 @@ export function normalizeParagraphs(paragraphs: readonly NoteParagraph[]): NoteP
       if (raw.text.length === 0) continue;
       const run = cleanRun(raw);
       const last = runs[runs.length - 1];
-      if (last && sameStyle(last, run)) runs[runs.length - 1] = { ...last, text: last.text + run.text };
+      if (last && !last.lengthLabel && !run.lengthLabel && sameStyle(last, run)) runs[runs.length - 1] = { ...last, text: last.text + run.text };
       else runs.push(run);
     }
     const align = p.align && p.align !== "left" ? p.align : undefined;
@@ -235,6 +256,7 @@ export function normalizeParagraphs(paragraphs: readonly NoteParagraph[]): NoteP
 function cleanRun(run: NoteRun): NoteRun {
   return {
     text: run.text,
+    ...(run.lengthLabel && run.text === lengthLabelText(run.lengthLabel) ? { lengthLabel: run.lengthLabel } : {}),
     ...(run.bold ? { bold: true } : {}),
     ...(run.italic ? { italic: true } : {}),
     ...(run.underline ? { underline: true } : {}),

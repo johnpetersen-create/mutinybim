@@ -3,7 +3,7 @@ import { statedBeamDimensions } from "../elements/read";
 import { elementTypeValue } from "../elements/types";
 import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
-import type { PackSet } from "../packs/set";
+import { packSetReadsRecorded, type PackSet } from "../packs/set";
 import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
@@ -448,6 +448,13 @@ function readIdsOf(rule: MeasureRuleDef | null, el: BimElement, elements: Elemen
     }
   }
   return ids;
+}
+
+/** The records an element's measure reads beyond itself (its type, then what its rule names), without measuring it. */
+export function measureReadIds(elements: Elements, el: BimElement, set: PackSet = activePackSet()): readonly string[] {
+  const hit = cache.get(el);
+  const rule = hit?.set === set && !packSetReadsRecorded() && hit.measure ? hit.measure.rule : measureRuleFor(elements, el, set);
+  return readIdsOf(rule, el, elements);
 }
 
 function stillValid(hit: Cached, set: PackSet, el: BimElement, elements: Elements): boolean {

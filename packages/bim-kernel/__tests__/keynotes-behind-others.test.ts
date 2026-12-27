@@ -102,6 +102,16 @@ describe("a keyed element behind others in an elevation", () => {
     expect(listed(m)).toEqual(["B"]);
   });
 
+  it("stays on the list where a sloped crop shows only its foot", () => {
+    // The box stands from 3.5 m to 4.5 m along the cut and 1.5 m high. The crop's edge falls to the right.
+    const downTo = (x: number) => ({ cropView: true, cropPolygon: [{ x: 0, y: 0 }, { x, y: 0 }, { x: 0, y: 3000 }] });
+    const m = boxBehindWall({ wall: false });
+    view(m, "past", downTo(3400));
+    expect(listed(m)).toEqual([]);
+    view(m, "foot", downTo(4000));
+    expect(listed(m)).toEqual(["B"]);
+  });
+
   it.each([
     ["wireframe", { visualStyle: "wireframe" }],
     ["hidden edges dashed", { showHiddenLines: true }],

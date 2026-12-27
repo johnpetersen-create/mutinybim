@@ -76,7 +76,7 @@ import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits } from "./working";
-import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { runFlowReadIssue, ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
 import { ductCutList, exportDuctBlanks, saveDuctCutList, type DuctCutListReport, type DuctCutListSettings, type ExportDuctBlanksSpec, type SavedDuctCutList } from "./kit-duct-blanks";
 import { fabricDuct, fabricDuctOutlets, type FabricDuctOutletsResult, type FabricDuctOutletsSpec, type FabricDuctResult, type FabricDuctSpec } from "./kit-fabric-duct";
@@ -2199,7 +2199,8 @@ export const mechanical = {
             throw new ScriptRunError(`${helper}: select an air terminal and its duct connector. Check ${id} and port "${port}".`);
           }
           if (el.links?.[port]) {
-            if (!slice?.complete && TERMINAL_RUN_READS.some((kind) => !slice?.reads.kinds?.includes(kind))) {
+            // On one level or zone, naming more kinds doesn't help: the whole run is checked below.
+            if (!slice?.complete && !slice?.areaOnly && TERMINAL_RUN_READS.some((kind) => !slice?.reads.kinds?.includes(kind))) {
               throw new ScriptReadError(`${helper}: include ${TERMINAL_RUN_READS.join(", ")} in reads.kinds to report upstream airflow.`);
             }
             const role = connectorRoleOf(m.elements, el, port);
@@ -2217,7 +2218,7 @@ export const mechanical = {
             nodes.set(id, node);
           }
         } else if (el?.kind === "terminal") {
-          if (!slice?.complete) throw new ScriptReadError(`${helper}: use reads: { all: true } on the full model to include the terminal's complete duct tree.`);
+          if (!slice?.complete || slice.areaOnly) throw new ScriptReadError(`${helper}: use reads: { all: true } on the full model, without a level or zone, to include the terminal's complete duct tree.`);
           if (el.service && el.service !== "air") throw new ScriptRunError(`${helper}: ${id} does not carry air.`);
           const path = upstreamPath(m, el.id);
           if (!path) throw new ScriptRunError(`${helper}: the duct tree above ${id} contains a cycle, a broken connection or multiple parents. Repair the connections first.`);
@@ -2235,7 +2236,13 @@ export const mechanical = {
       // Validate every routed path before staging edits so a caught ScriptReadError leaves no partial batch.
       const runs = upstreamRunSegments(m.elements, [...nodes.values()]);
       for (const [id, node] of nodes) {
-        if (!runs.has(node)) throw new ScriptReadError(`${helper}: incomplete duct run at ${id}. Check the linked elements before reporting flow.`);
+        const upstream = runs.get(node);
+        // One level or zone keeps the flows its runs came with, so the answer would be the flow before this change.
+        if (slice?.areaOnly && upstream) requireWholeRuns(ctx, helper, [upstream], "report the airflow of");
+        if (runs.has(node)) continue;
+        // The rest of the run may be on a level the script wasn't given, not broken.
+        const issue = slice?.areaOnly ? runFlowReadIssue(slice, helper, `the duct run at ${id}`, "report the airflow of") : null;
+        throw new ScriptReadError(issue ?? `${helper}: incomplete duct run at ${id}. Check the linked elements before reporting flow.`);
       }
       return { edits: planned, routedTrunks: runs };
     });

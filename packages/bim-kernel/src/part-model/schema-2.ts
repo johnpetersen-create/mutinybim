@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 import { dimSchema } from "../part-dim";
+import { SKIN_FILE_LIMITS } from "./skin-file";
 import { DETAIL_LEVELS, PLANE_AXES, partTypeRowSchema, referencePlaneSchema, sketchSchema } from "./schema";
 
 /**
@@ -97,6 +98,9 @@ const repeatBase = {
 /** A peer that advertises this stores and draws skins; an older one refuses the feature, so writers refuse first. */
 export const GEOMETRY_PART_SKIN_1_FEATURE = "geometry:part_skin_1";
 
+/** As above, for skins whose surface is in a file beside the model (`surface`). */
+export const GEOMETRY_PART_SKIN_2_FEATURE = "geometry:part_skin_2";
+
 /** The most one skin holds as written, and draws once smoothed. */
 export const SKIN_LIMITS = { patches: 1000, rings: 400, around: 256, points: 24_000, regions: 200, smooth: 3, drawnVertices: 200_000 } as const;
 export const DEFAULT_SKIN_SMOOTH = 2;
@@ -160,6 +164,19 @@ export const skinRegionSchema = z.object({
   strength: z.number().min(0).max(1).optional(),
 });
 export type SkinRegion = z.infer<typeof skinRegionSchema>;
+
+const materialNameSchema = z.string().trim().min(1).max(80);
+/** A surface drawn in another program, in a file beside the model (`skin-file.ts`). */
+export const skinSurfaceSchema = z.object({
+  /** The `mesh_file` record that keeps it. */
+  fileId: z.string().min(1).max(200),
+  contentHash: z.string().regex(CONTENT_DIGEST_RE, "a content digest such as sha384:<96 hex>"),
+  /** The body each of the file's bones goes with, in the file's order. Several may go with one. */
+  bones: z.array(idSchema).min(1).max(SKIN_FILE_LIMITS.bones),
+  /** What each of the file's materials is here, in the file's order. Absent: the skin's own. */
+  materials: z.array(materialNameSchema).min(1).max(SKIN_FILE_LIMITS.materials).optional(),
+});
+export type SkinSurfaceRef = z.infer<typeof skinSurfaceSchema>;
 
 export const featureSchema2 = z.discriminatedUnion("kind", [
   z.object({
@@ -233,12 +250,19 @@ export const featureSchema2 = z.discriminatedUnion("kind", [
     smooth: z.number().int().min(0).max(SKIN_LIMITS.smooth).optional(),
     /** Drawn from inside too. A patch that is a sheet always is. */
     bothSides: z.boolean().optional(),
-    patches: z.array(skinPatchSchema).min(1).max(SKIN_LIMITS.patches),
+    /** Empty when `surface` says where its shape is. */
+    patches: z.array(skinPatchSchema).max(SKIN_LIMITS.patches),
+    surface: skinSurfaceSchema.optional(),
     regions: z.array(skinRegionSchema).max(SKIN_LIMITS.regions).optional(),
   }),
 ]);
 export type PartFeature2 = z.infer<typeof featureSchema2>;
 export type SkinFeature = Extract<PartFeature2, { kind: "skin" }>;
+
+/** What each of a skin's surfaces wears, in turn: undefined for one that wears the skin's own. */
+export function skinWears({ patches, surface }: SkinFeature): (string | undefined)[] {
+  return [...patches.flatMap((p) => [p.material, ...(p.materials ?? []).map((m) => m.material)]), ...(surface ? (surface.materials ?? [undefined]) : [])];
+}
 
 /** Directions a symbol is drawn for: from above (plans), from below (reflected ceiling plans), and the four sides. */
 export const PART_SYMBOL_VIEWS = ["plan", "below", "front", "back", "left", "right"] as const;

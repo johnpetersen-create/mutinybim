@@ -71,28 +71,52 @@ export function samePin(a: PackPin, b: PackPin): boolean {
 export type PinRead = { readonly ok: true; readonly pin: PackPin; readonly notes: readonly string[] } | { readonly ok: false; readonly reason: string };
 
 /**
+ * A stored pin with fields saved under `extensions` back on the pin itself, at
+ * any depth: older saves nested them one level deeper each time. The outer
+ * field wins.
+ */
+function flatPinFields(value: object): Record<string, unknown> {
+  // JSON property names such as "__proto__" are ordinary data. Never assign them through an object's setters.
+  const fields = new Map<string, unknown>();
+  const seen = new Set<object>();
+  let level: unknown = value;
+  while (typeof level === "object" && level !== null && !Array.isArray(level)) {
+    // An in-memory caller can pass a cycle even though a saved JSON file cannot.
+    if (seen.has(level)) return Object.fromEntries(fields);
+    seen.add(level);
+    for (const [k, v] of Object.entries(level as Record<string, unknown>)) {
+      if (k !== "extensions" && !fields.has(k)) fields.set(k, v);
+    }
+    level = Object.hasOwn(level, "extensions") ? (level as Record<string, unknown>).extensions : undefined;
+  }
+  if (level !== undefined) fields.set("extensions", level);
+  return Object.fromEntries(fields);
+}
+
+/**
  * Tolerant reader for one stored pin. Keeps a digest of another algorithm or
  * an unknown tier (said in a note, and such a pin opens nothing it can't
  * check), and any extra field. Refuses only what can't be a pin.
  */
 export function readStoredPackPin(value: unknown): PinRead {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { ok: false, reason: "An add-on pin must be an object." };
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== "string" || raw.id === "") return { ok: false, reason: "An add-on pin has no add-on id." };
-  if (typeof raw.version !== "string" || raw.version === "") return { ok: false, reason: `The pin for ${raw.id} has no version.` };
+  // Older writers only nested kept fields. A pin's identity must be on the pin itself.
+  const raw = flatPinFields(value);
+  if (!Object.hasOwn(value, "id") || typeof raw.id !== "string" || raw.id === "") return { ok: false, reason: "An add-on pin has no add-on id." };
+  if (!Object.hasOwn(value, "version") || typeof raw.version !== "string" || raw.version === "") return { ok: false, reason: `The pin for ${raw.id} has no version.` };
   const notes: string[] = [];
   let digest: PackDigest | undefined;
   if (raw.digest !== undefined) {
     if (isPackDigest(raw.digest)) digest = raw.digest;
-    else notes.push(`The pin for ${raw.id} ${raw.version} names its build as "${String(raw.digest)}", which this release can't check; it is kept and the add-on isn't loaded.`);
+    else if (typeof raw.digest !== "string") notes.push(`The pin for ${raw.id} ${raw.version} has an unreadable build identifier. It is kept and the add-on isn't loaded.`);
+    else notes.push(`The pin for ${raw.id} ${raw.version} names its build as "${raw.digest}", which this release can't check; it is kept and the add-on isn't loaded.`);
   }
   let tier: PackTier | undefined;
   if (raw.tier !== undefined) {
     if (typeof raw.tier === "string" && raw.tier !== "") tier = raw.tier;
     else notes.push(`The pin for ${raw.id} ${raw.version} has an unreadable trust tier; it is kept as written.`);
   }
-  const extensions: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(raw)) if (!KNOWN_FIELDS.has(k)) extensions[k] = v;
+  const extensions = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_FIELDS.has(k)));
   if (digest === undefined && raw.digest !== undefined) extensions.digest = raw.digest;
   if (tier === undefined && raw.tier !== undefined) extensions.tier = raw.tier;
   if (tier !== undefined && !(PACK_TIERS as readonly string[]).includes(tier)) notes.push(`${raw.id} ${raw.version} was installed at trust tier "${tier}", which this release doesn't load.`);
@@ -133,19 +157,28 @@ export class PackPinWriteError extends Error {
   }
 }
 
-/** Strict writer: a digest is `sha256:` hex and comes with a tier; kept extensions go back unchanged. */
+/**
+ * A read pin as it is stored: its kept fields back on the pin under their own
+ * names, a digest or tier this release can't read included. Checks nothing, so
+ * a save keeps whatever pin the model had.
+ */
+export function storedPackPin(pin: PackPin): Record<string, unknown> {
+  // Models assembled in memory can already have flat fields from a newer writer.
+  return flatPinFields(pin);
+}
+
+/** Strict writer: a digest is `sha256:` hex and comes with a tier; kept extensions go back unchanged, a digest or tier the reader couldn't check included. */
 export function writePackPin(pin: PackPin): Record<string, unknown> {
   if (pin.id === "" || pin.version === "") throw new PackPinWriteError("An add-on pin needs an id and a version.");
   if (pin.digest !== undefined && !isPackDigest(pin.digest)) throw new PackPinWriteError(`The pin for ${pin.id} ${pin.version} must name its build as sha256:<64 lowercase hex>.`);
-  if ((pin.digest === undefined) !== (pin.tier === undefined)) throw new PackPinWriteError(`The pin for ${pin.id} ${pin.version} must carry its digest and its trust tier together.`);
-  const out: Record<string, unknown> = { id: pin.id, version: pin.version };
-  if (pin.digest !== undefined) out.digest = pin.digest;
-  if (pin.tier !== undefined) out.tier = pin.tier;
-  for (const [k, v] of Object.entries(pin.extensions ?? {})) {
-    if (KNOWN_FIELDS.has(k)) throw new PackPinWriteError(`A kept pin field can't be named "${k}".`);
-    out[k] = v;
+  const kept = flatPinFields(pin.extensions ?? {});
+  if (((pin.digest ?? kept.digest) === undefined) !== ((pin.tier ?? kept.tier) === undefined)) throw new PackPinWriteError(`The pin for ${pin.id} ${pin.version} must carry its digest and its trust tier together.`);
+  for (const k of Object.keys(kept)) {
+    const unreadable = (k === "digest" && pin.digest === undefined && !isPackDigest(kept.digest)) ||
+      (k === "tier" && pin.tier === undefined && (typeof kept.tier !== "string" || kept.tier === ""));
+    if (KNOWN_FIELDS.has(k) && !unreadable) throw new PackPinWriteError(`A kept pin field can't be named "${k}".`);
   }
-  return out;
+  return storedPackPin(pin);
 }
 
 /** "This model needs add-on Door library 1.2.0" (by display name when the host knows it). */

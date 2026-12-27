@@ -9,6 +9,7 @@ import {
   type ElementId,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import { roomCapacitanceNotes } from "./epjson/room-capacitance";
 import type { ThermalSolveResult } from "./solver/types";
 import { UNIT_AIR_MODE_LABELS, type UnitAirStatesResult } from "./solver/unit-air-states";
 import { isCalculatedRoomLoad } from "./saved-loads";
@@ -41,12 +42,13 @@ export function thermalResultWatch(model: Pick<ModelState, "elements">, watched:
   return { watchedIds: named().sort(), watchedKinds: [...kinds].sort() };
 }
 
-function notesOf(model: ModelState, unit: UnitAirStatesResult): readonly string[] {
+function notesOf(model: ModelState, unit: UnitAirStatesResult, run: readonly string[]): readonly string[] {
   const part = model.elements[unit.equipmentId];
   const type = part?.kind === "part" ? model.elements[part.typeId] : undefined;
   const sections = type?.kind === "part_type" ? (type.definition.sections ?? []) : [];
   const label = (id: string): string => sections.find((s) => s.id === id)?.name ?? id;
   const notes = [
+    ...run,
     ...unit.modes.flatMap(({ mode, at, occupied, settled }) => (at ? [`${UNIT_AIR_MODE_LABELS[mode]}: ${at.designDay}, ${at.time}${occupied === undefined ? "" : occupied ? `, occupied${settled === false ? ", with the room still more than 1 °C from its setpoint. It did not run in this mode with the room at setpoint" : ""}` : ", unoccupied, with the room at its setback setpoint. It did not run in this mode while occupied"}.`] : [])),
     ...(unit.modes.some((m) => m.at) ? [`Each mode is read at its largest load${unit.modes.some((m) => m.occupied !== undefined) ? " while occupied, with the room at its setpoint if it gets there" : ""}. Values are averages over that timestep.`] : []),
     ...unit.mismatches.map((m) => m.message),
@@ -61,7 +63,7 @@ function notesOf(model: ModelState, unit: UnitAirStatesResult): readonly string[
  * object list. Put them last in the batch. A model edited since the run is
  * refused by the command, not saved as current.
  */
-export function unitAirStatesCommands(model: ModelState, result: Pick<ThermalSolveResult, "status" | "engineVersion" | "watchedElementIds" | "unitAirStates">, run: { readonly ranAt: string }): readonly Command[] {
+export function unitAirStatesCommands(model: ModelState, result: Pick<ThermalSolveResult, "status" | "engineVersion" | "watchedElementIds" | "unitAirStates" | "roomCapacitance">, run: { readonly ranAt: string }): readonly Command[] {
   const units = result.status === "succeeded" ? (result.unitAirStates ?? []) : [];
   if (units.length === 0) return [];
   const watch = thermalResultWatch(model, result.watchedElementIds);
@@ -79,6 +81,6 @@ export function unitAirStatesCommands(model: ModelState, result: Pick<ThermalSol
     ranOnInputs,
     values: unit.values.map((v) => ({ ...v })),
     parts: unit.parts.map((p) => ({ ...p })),
-    notes: [...notesOf(model, unit)],
+    notes: [...notesOf(model, unit, result.roomCapacitance ? roomCapacitanceNotes(result.roomCapacitance) : [])],
   }));
 }

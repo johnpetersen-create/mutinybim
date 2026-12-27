@@ -45,7 +45,7 @@ import {
   type LineageStore,
 } from "@permitzip/bim-sync/lineages";
 import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
-import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
+import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { authorityProtocol } from "./authority-protocol";
 import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, touchesModelSetup } from "./packs";
@@ -592,7 +592,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   const warm = config.prewarm ? withModelPacks(modelId, () => warmModel(head)) : null;
   const conns = new Map<string, LiveConn>();
   const storage = store.storageFeatures();
-  // The head as last committed, for what a host holds now (quantity deltas read openings through it).
+  // The head as last committed, for what a comparison left unchanged (quantity deltas measure it from here).
   let headNow: ModelState = head;
   onRebased = (next) => {
     headNow = next;
@@ -674,7 +674,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     lineages,
     ...(merge ? { merge } : {}),
     quantityDelta: async (msg) =>
-      (await handleQuantityDeltaMessage(msg, { history: ownHistory, ...(mainHistory ? { main: mainHistory } : {}), branch: service.current() ?? branchRef, hostedNow: (hostId) => hostedIds(headNow.elements, hostId) }, modelId)) ?? {
+      (await handleQuantityDeltaMessage(msg, { history: ownHistory, ...(mainHistory ? { main: mainHistory } : {}), branch: service.current() ?? branchRef, headNow: headNow.elements }, modelId)) ?? {
         type: "quantity_delta_refused",
         requestId: msg.requestId,
         reason: "That comparison request wasn't understood. Reload and try again.",

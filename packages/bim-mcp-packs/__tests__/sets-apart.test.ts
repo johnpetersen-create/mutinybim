@@ -158,23 +158,45 @@ describe("printed sheets and sets, apart", () => {
     expect(localDrawingSetToolsHost(dir).drawings).toBe(savedDrawingsApart);
   });
 
-  it("prints, checks and issues the same, byte for byte, with pictures, linked plans, firm classes, Verify codes and live blocks", async () => {
-    // One clock for both, so the records they name by time compare too.
+  /** Compare independent hosts with one clock so time-based records match too.
+   * Start the separate renderer first so it can load and draw while the local
+   * host works. Each host has its own model server, files and issue history. */
+  async function compareDrawings<T>(act: (h: Awaited<ReturnType<typeof host>>) => Promise<T>) {
     jest.spyOn(Date.prototype, "toISOString").mockReturnValue("2026-12-21T12:00:00.000Z");
     const run = async (drawings: SavedDrawings) => {
       const h = await host(drawings);
-      const sheet = await h.call("bim_print_sheet_pdf", { sheet: "M-101" });
+      try {
+        const answers = await act(h);
+        const { sheetPdfs, ...stored } = left(h);
+        return {
+          result: { answers, ...stored, pictures: h.pictures, reserved: h.reserved },
+          bytes: [...h.files.files.values(), ...sheetPdfs],
+        };
+      } finally { await h.close(); }
+    };
+    const [apart, here] = await Promise.all([run(renderers), run(savedDrawingsHere)]);
+    expect(apart.result).toEqual(here.result);
+    expect(apart.bytes).toHaveLength(here.bytes.length);
+    for (const [i, bytes] of here.bytes.entries()) expect(Buffer.compare(apart.bytes[i]!, bytes)).toBe(0);
+    return here;
+  }
+
+  it("prints the same single-sheet PDF byte for byte with a host picture and firm classes", async () => {
+    const { result, bytes } = await compareDrawings((h) => h.call("bim_print_sheet_pdf", { sheet: "M-101" }));
+    expect(result.answers).toMatchObject({ status: "printed", sheet: "M-101" });
+    expect(result.pictures).toEqual(["f-logo"]);
+    expect(bytes).toHaveLength(1);
+  }, 120_000);
+
+  it("prints, checks, issues and retries the same set byte for byte, including Verify codes and live blocks", async () => {
+    const { result: here } = await compareDrawings(async (h) => {
       const printed = await h.call("bim_print_set_pdf", { sheets: SHEETS });
       const status = await h.call("bim_set_issue_status", { sheets: SHEETS });
       const issued = await h.call("bim_issue_set", { name: "Permit", sheets: SHEETS, expected_revision: printed.revision, add_revision: ROW });
       const retried = await h.call("bim_issue_set", { name: "Permit", sheets: SHEETS, expected_revision: printed.revision, add_revision: ROW });
-      await h.close();
-      return { answers: { sheet, printed, status, issued, retried }, ...left(h), pictures: h.pictures, reserved: h.reserved, bytes: [...h.files.files.values(), ...h.sheetPdfs].map((b) => Buffer.from(b)) };
-    };
-    const here = await run(savedDrawingsHere);
-    const apart = await run(renderers);
+      return { printed, status, issued, retried };
+    });
     expect(here.answers).toMatchObject({
-      sheet: { status: "printed", sheet: "M-101" },
       printed: { status: "printed", sheets: SHEETS.map((number, i) => expect.objectContaining({ number, page: i + 1 })) },
       status: { print_check: "matches_print" },
       issued: { status: "issued", print_check: "matches_print" },
@@ -182,20 +204,19 @@ describe("printed sheets and sets, apart", () => {
     });
     expect(here.recorded[0]!.sheets).toHaveLength(3);
     expect(here.blocks.length).toBeGreaterThan(2);
-    // The sheet, the set, the issue and its retry: each picture asked of the host, never of the renderer.
-    expect(here.pictures).toEqual(["f-logo", "f-logo", "f-logo", "f-logo"]);
-    const { bytes: hereBytes, sheetPdfs: _here, ...hereRest } = here;
-    const { bytes: apartBytes, sheetPdfs: _apart, ...apartRest } = apart;
-    expect(apartRest).toEqual(hereRest);
-    expect(apartBytes).toHaveLength(hereBytes.length);
-    for (const [i, bytes] of hereBytes.entries()) expect(apartBytes[i]!.equals(bytes)).toBe(true);
+    // The set, the issue and its retry each ask the host for the picture.
+    expect(here.pictures).toEqual(["f-logo", "f-logo", "f-logo"]);
+  }, 120_000);
 
+  it("includes a linked wall in the digest in either renderer", async () => {
     // The linked wall is part of the set: without it M-101 draws differently.
     const sheetIds = ["sheet-m101"];
     const linked = await renderers.sheetDigests(model, { sheetIds, sheet: { projectName: "", backgrounds: LINKED } }, {});
     expect(linked).toEqual(await savedDrawingsHere.sheetDigests(model, { sheetIds, sheet: { projectName: "", backgrounds: LINKED } }, {}));
     expect(await renderers.sheetDigests(model, { sheetIds, sheet: { projectName: "" } }, {})).not.toEqual(linked);
+  }, 120_000);
 
+  it("uses the firm's own class when printing the plan", async () => {
     // The firm's own class decided the single sheet: the built-in categories draw another one.
     const drawing = { sheetId: "sheet-m101", title: "M-101", sheet: { projectName: "" }, snapshotSha256: "x", renderer: "r", fontDir: join(__dirname, "../../bim-sheets/fonts") };
     const images = { load: async () => PNG };

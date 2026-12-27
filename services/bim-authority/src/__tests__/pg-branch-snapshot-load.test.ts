@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, ForkHistoryError, asRevision, type Changeset, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { readModelSettings, DEFAULT_SETTINGS, ForkHistoryError, asRevision, type Changeset, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { lineageStateDigest } from "@permitzip/bim-kernel/lineages";
 import { PgLineageCheckpointStore, checkpointChunks } from "../lineages/checkpoints";
 import { loadBranchHead, type BaseSource } from "../pg-branches";
@@ -122,7 +122,11 @@ describe("loadBranchHead atomic snapshot & ForkHistoryError handling", () => {
   });
 
   test("#828 checkpointChunks and PgLineageCheckpointStore round-trip ModelSettings", async () => {
-    const branchSettings: ModelSettings = { ...DEFAULT_SETTINGS, unitSystem: "metric", strictProvenance: true };
+    const stored = {
+      ...DEFAULT_SETTINGS, unitSystem: "metric", strictProvenance: true, future: { count: 5 },
+      packs: [{ id: "outside", version: "1.0.0", tier: "future", digest: "future:opaque", catalogue: "west" }],
+    };
+    const branchSettings = readModelSettings(stored);
     const headModel = modelAt("site-1~br-cp", 12, branchSettings);
     const digest = lineageStateDigest(headModel);
     const body = {
@@ -136,7 +140,7 @@ describe("loadBranchHead atomic snapshot & ForkHistoryError handling", () => {
     };
 
     const chunks = checkpointChunks(body);
-    expect(chunks.at(-1)?.settings).toEqual(branchSettings);
+    expect(chunks.at(-1)?.settings).toEqual(stored);
     expect(checkpointChunks({ ...body, settings: undefined }).at(-1)?.settings).toBeUndefined();
 
     // Round-trip through PgLineageCheckpointStore against an in-memory fake Sql.

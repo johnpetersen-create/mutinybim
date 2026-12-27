@@ -14,13 +14,17 @@ import { partTypeItemSchema } from "@permitzip/bim-library";
 import { SHOWCASE_SKINS } from "../../bim-first-party/src/seed/showcase-skins.recorded";
 import person from "../examples/person";
 import skins from "../examples/skins";
-import { madeBy } from "./support/record-part";
+import riggedCharacter from "../examples/rigged-character";
+import { withSkinFiles } from "../../bim-first-party/src/seed/showcase-skins";
+import { EMPTY, madeBy } from "./support/record-part";
 
 const made = new Map<string, PartTypeDefinition>();
 beforeAll(async () => {
   for (const [example, ids] of [[skins, ["example.lifting-arm", "example.avatar-fox"]], [person, ["example.avatar-person"]]] as const) {
     for (const [i, definition] of (await madeBy(example, ids)).entries()) made.set(ids[i] ?? "", definition);
   }
+  const [newt] = await madeBy(riggedCharacter, ["example.avatar-newt"], withSkinFiles(EMPTY));
+  if (newt) made.set("example.avatar-newt", newt);
 });
 afterAll(() => setPartMeshProvider(null));
 const type = (id: string): PartTypeDefinition => {
@@ -30,21 +34,21 @@ const type = (id: string): PartTypeDefinition => {
 };
 
 it("is what the Showcase keeps", () => {
-  const [arm, fox] = ["example.lifting-arm", "example.avatar-fox"].map((id) => ({ typeId: id.replace("example.", "showcase-"), definition: type(id) }));
+  const [arm, fox, newt] = ["example.lifting-arm", "example.avatar-fox", "example.avatar-newt"].map((id) => ({ typeId: id.replace("example.", "showcase-"), definition: type(id) }));
   if (process.env.RECORD_SKINS === "1") {
     writeFileSync(join(__dirname, "../../bim-first-party/src/seed/showcase-skins.recorded.ts"), `// SPDX-License-Identifier: Apache-2.0
 // Recorded from the skins script example by packages/bim-script/__tests__/skins-example.test.ts. Don't edit it by hand.
 import type { PartTypeDefinition } from "@permitzip/bim-kernel";
 
-export const SHOWCASE_SKINS: Record<"arm" | "fox", { readonly typeId: string; readonly definition: PartTypeDefinition }> = ${JSON.stringify({ arm, fox })};
+export const SHOWCASE_SKINS: Record<"arm" | "fox" | "newt", { readonly typeId: string; readonly definition: PartTypeDefinition }> = ${JSON.stringify({ arm, fox, newt })};
 `);
     return;
   }
-  expect(JSON.parse(JSON.stringify(SHOWCASE_SKINS))).toEqual(JSON.parse(JSON.stringify({ arm, fox })));
+  expect(JSON.parse(JSON.stringify(SHOWCASE_SKINS))).toEqual(JSON.parse(JSON.stringify({ arm, fox, newt })));
 });
 
 describe("examples with skins", () => {
-  it.each(["example.lifting-arm", "example.avatar-fox", "example.avatar-person"])("%s has nothing wrong with it", (id) => {
+  it.each(["example.lifting-arm", "example.avatar-fox", "example.avatar-newt", "example.avatar-person"])("%s has nothing wrong with it", (id) => {
     expect(partTypeIssues(type(id))).toEqual([]);
     expect(partDrawnSkins(type(id)).length).toBeGreaterThan(0);
   });

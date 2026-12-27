@@ -18,7 +18,6 @@ import { glazingMaterialProblem, isKernelMaterialValueKey, validateKernelMateria
 import { runLabel } from "../routing/run-label";
 import type { RunFitting } from "../routing/types";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
-import "../part-model/unit-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
@@ -32,6 +31,8 @@ import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
 import "../placement/anchor-follow";
+// Edit hooks run in registration order. Mounted parts follow the final placement of their carriers.
+import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
@@ -48,8 +49,10 @@ import { usablesOf } from "../use/usable";
 import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
+import { GRIDS_ARC_FEATURE } from "./create-feature";
+import { gridArcOf, gridArcOfPath, gridArcProblem } from "../datums/grid-curve";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, FITTING_FINISH_FEATURE, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
-import { checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
+import { ARC_GRID_OLDER_SERVER, checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
@@ -906,6 +909,17 @@ function checkPlacement(reader: TrackedReader, el: CoreElement, p: GeometricPlac
   if ((p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined && reader.find(asElementId(p.topLevelId))?.kind !== "level") refuse("element_not_found", `${name}'s top level ${p.topLevelId} isn't a level in this model`, [el.id]);
   if (p.kind === "line") checkSurfaceBindings(reader, el.kind, name, el.id, p);
   if (p.kind === "line" && sameVec(p.start, p.end)) refuse("invalid_value", `${name} would start and end at the same point`, [el.id]);
+  if (p.kind === "path" && el.kind === "grid") {
+    const arc = gridArcOfPath(p);
+    if (arc) {
+      if (!peerReads(GRIDS_ARC_FEATURE)) refuse("invalid_value", ARC_GRID_OLDER_SERVER, [el.id]);
+      const problem = gridArcProblem({ center: arc.center, radiusMm: arc.radiusMm, startAngleDeg: arc.startAngle * 180 / Math.PI, sweepDeg: arc.sweep * 180 / Math.PI }, unitSystemOf(reader.model));
+      if (problem) refuse("invalid_value", problem, [el.id]);
+    } else {
+      if (p.segments.length !== 1 || p.segments[0]?.kind !== "line") refuse("unsupported_geometry", `${name} can't follow that path: a grid line is one straight line or one circular arc`, [el.id]);
+      if (sameVec(p.start, pathEnd(p))) refuse("invalid_value", `${name} would start and end at the same point`, [el.id]);
+    }
+  }
   if (p.kind === "path" && p.profile) {
     for (let i = 1; i < p.profile.length; i++) {
       const a = p.profile[i - 1];
@@ -1447,6 +1461,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         if (!el) refuse("element_not_found", `${command.elementId} doesn't exist`);
         const base = current(el);
         if (command.placement === null) {
+          if (el.kind === "grid" && gridArcOf(el)) refuse("unsupported_geometry", `${coreElementName(el)} is drawn on an arc, and its placement is that arc; place it on another arc or on a line instead`, [el.id]);
           write(el, without(base, "placement"));
           summary = `Cleared the placement of ${coreElementName(el)}`;
           break;

@@ -1,10 +1,12 @@
 import { partInventoryOf, type PartInventoryReport, type PartInventorySpec } from "@permitzip/bim-calc";
 export type { PartInventoryReport, PartInventorySpec } from "@permitzip/bim-calc";
 import { readSprinklered } from "./sprinklered";
+import { compareOptions, type CompareOptionsSpec, type DesignOptionComparison } from "./kit-design-options";
 import type { SprinkleredReport } from "@permitzip/bim-pack-architecture";
 export type { ExitMeasurement, ExitWidthSpec, ExitWidthRow, ExitWidthReport } from "@permitzip/bim-pack-architecture";
 import { evaluateExitWidth, type ExitWidthReport, type ExitWidthSpec } from "@permitzip/bim-pack-architecture";
 import {
+  checkOpenSpaceBoundaries, type OpenSpaceBoundariesSpec, type OpenSpaceBoundary, type OpenSpaceBoundariesResult,
   asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
@@ -13,7 +15,7 @@ import { withDefaultModelStatePacks, withModelStatePacks } from "@permitzip/bim-
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
-import { clashComparisonKey, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { clashComparisonKey, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -74,14 +76,15 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
-import { move } from "./kit-move";
+import { move, uses } from "./kit-move";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
-import { ScriptBuildError, comparingResults, onCompleteWorking, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
+import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
+import { servicesIn } from "./services-in";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
-import { readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
+import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
@@ -89,7 +92,9 @@ export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindi
 export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
 export type { RiskBucket, RiskBucketKind, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
 
+export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
+export type { ServiceCircuit, ServiceInZone, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -208,8 +213,8 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   hard: ["clash-hard"],
   self: ["clash-self"],
   soft: ["clash-soft"],
-  // The second one, from the Mechanical add-on, reports the zones the first has nothing to measure for.
-  clearance: ["clearance-intrusion", "equipment-air-clearance-missing"],
+  // Mechanical also checks for missing air clearances and usable service space.
+  clearance: ["clearance-intrusion", "equipment-air-clearance-missing", "equipment-service-space"],
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
@@ -600,6 +605,11 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
   return out;
 }
 
+/** The check type a rule belongs to: its own group, else the first type that runs it. Undefined for a rule only its name reaches. */
+function typeOfRule(rule: Pick<RuleDef, "id" | "coordinationGroup">): ClashType | undefined {
+  return CLASH_TYPES.find((type) => type === rule.coordinationGroup) ?? CLASH_TYPES.find((type) => allowedRules([type])?.has(rule.id));
+}
+
 /** Kinds with no body, that size, place or type nothing with one: drawings, and records of what was asked or decided. */
 const BODILESS_KINDS: ReadonlySet<string> = new Set([
   "view", "view_template", "sheet", "viewport", "tag", "dimension", "drawing_item",
@@ -775,9 +785,13 @@ function* scopedClashSteps(
   });
   // Ask the engine that just ran, so the linked models, settings and words are the ones the editor's coverage panel shows.
   for (const { rule, title, reason } of unavailable ? engine.availability(config) : []) {
-    if (rules && !rules.has(rule)) {
-      if (only?.includes(rule)) unavailable?.push({ rule, title, reason: `The types asked for (${options.types?.join(", ")}) leave it out` });
-    } else if (reason !== null) unavailable?.push({ rule, title, reason: slice && !slice.complete ? `${reason} (in what this script read)` : reason });
+    if (reason !== null && (!rules || rules.has(rule))) unavailable?.push({ rule, title, reason: slice && !slice.complete ? `${reason} (in what this script read)` : reason });
+  }
+  // Not from the engine: with a review run on request it holds only the rules the types keep.
+  if (rules && only) {
+    for (const { id, title } of [...activeLintRules(), ...REVIEWS_ON_REQUEST]) {
+      if (only.includes(id) && !rules.has(id)) unavailable?.push({ rule: id, title, reason: `The types asked for (${options.types?.join(", ")}) leave it out` });
+    }
   }
 
   const { idPrefix } = options;
@@ -860,7 +874,8 @@ function namedNotRun(options: RawClashReportOptions, unavailable: readonly RuleN
 
 /** Part of a check that had nothing to evaluate. Other rules can still report findings. */
 export interface ClashNotChecked {
-  readonly type: ClashType;
+  /** Absent for a rule that no type runs. */
+  readonly type?: ClashType;
   /** The rule that skipped them, when it was one rule. */
   readonly rule?: string;
   readonly count: number;
@@ -890,7 +905,9 @@ function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touc
     if ((allowed && !allowed.has(rule.id)) || (options.onlyRules && !options.onlyRules.includes(rule.id))) return [];
     if (unavailable.some((r) => r.rule === rule.id)) return [];
     const skipped = ruleNotChecked(rule, model, asked);
-    return skipped ? [{ type: rule.pack === "clearance" ? "clearance" as const : "placement" as const, ...skipped }] : [];
+    if (!skipped) return [];
+    const type = typeOfRule(rule);
+    return [{ ...(type ? { type } : {}), ...skipped }];
   });
 }
 
@@ -1396,7 +1413,7 @@ function contactPointMm(p: Point3Spec) {
   return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
 }
 
-export type { DriveSegmentSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
+export type { DriveSegmentSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
 export interface RiskReportSpec extends RiskReportOptions {
@@ -1415,9 +1432,21 @@ const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: t
 
 const REGISTER_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
 const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
+const OPEN_SPACE_BOUNDARY_OPTIONS = knownOptionKeys<OpenSpaceBoundariesSpec>({ slabId: true, spaceIds: true });
 
 export const checks = {
   move,
+  /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
+  openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
+    assertKnownOptions(spec, OPEN_SPACE_BOUNDARY_OPTIONS, "checks.openSpaceBoundaries");
+    return onUneditedInput(ctx, "checks.openSpaceBoundaries", (model, slice) => {
+      if (!model || !slice?.complete || slice.reads.all !== true || slice.linkedSources?.length) {
+        return { status: "not_verified", reason: "Use reads.all on a complete native model without linked references before staging edits." };
+      }
+      return checkOpenSpaceBoundaries(model, spec);
+    });
+  },
+  uses,
   /** Attach the current sprinkler evidence tag to every dependent code note. */
   sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {
     return readSprinklered(ctx, notes);
@@ -1448,6 +1477,13 @@ export const checks = {
   },
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
+  /**
+   * What runs inside a wall, behind its face, or in a box: every pipe, duct, conduit, fitting and service part whose body
+   * passes through the zone (or comes within `margin`, default 1 in.), nearest the face first, with its system, what it
+   * carries, its size, its depth from the face and the panel circuit it is on. Give `{ opening }` to list what a planned
+   * wall opening in the same script would cut. Read only, from the model: it never says a circuit is off. Needs `reads: { all: true }`.
+   */
+  servicesIn,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
   insulationPenetration(ctx: ScriptContext, spec: InsulationPenetrationSpec): InsulationPenetrationResult {
     return onWorking(ctx, "checks.insulationPenetration", model =>
@@ -1520,6 +1556,7 @@ export const checks = {
    * code compliance check or a safety certification.
    */
   fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport {
+    assertFallHazardsSpec(spec);
     return onCompleteWorking(ctx, "checks.fallHazards", (model) => readFallHazards(model, spec));
   },
   /**
@@ -1787,6 +1824,15 @@ export const checks = {
     };
     return onWorking(ctx, "checks.riskReport", (model) =>
       evaluateRiskReport(model, inputs, sources.has("questions:open") ? openQuestionsOf(model) : null, options));
+  },
+  /**
+   * Design options side by side: the baseline and one to four `ScenarioOverlay` options on energy
+   * (`thermal.compareScenarios`, value for value), quantity changes and first cost with your own price book,
+   * all from one model revision. A metric that can't run for a row is `notCompared` with the reason; ranking
+   * is per metric, never a blended score. Reads the whole model; writes nothing.
+   */
+  compareOptions(ctx: ScriptContext, spec: CompareOptionsSpec): DesignOptionComparison {
+    return compareOptions(ctx, spec);
   },
   /** Collapse consecutive repetitive micro-commits on the same lane & actor into expandable groups while preserving tips, tags, fork points, and merge endpoints. */
   collapseHistoryRows(

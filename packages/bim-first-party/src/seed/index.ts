@@ -8,8 +8,15 @@ export { adoptShowcaseTemplate, buildShowcaseTemplate, copyOfShowcase, prepareSh
 export { SHOWCASE_MOVES, SHOWCASE_MOVES_DRIVE } from "./showcase-moves";
 export { SHOWCASE_YARD } from "./showcase-yard";
 export { SHOWCASE_CARRY } from "./showcase-carry";
+export { SHOWCASE_DIGGER } from "./showcase-digger";
+export { SHOWCASE_SERVICE } from "./showcase-service";
+export { RED_OXIDE_STEEL, WINTER_LIGHT, winterBlocks, winterPines, winterSite, winterSiteOffice, type WinterSiteBounds, type WinterSiteOptions } from "./winter-site";
 export { showcaseVehicleType } from "./showcase-site-vehicles";
+export { SHOWCASE_BIG_MOVERS } from "./showcase-big-movers";
+export { SHOWCASE_PLUG_CHECK } from "./showcase-plug-check";
 export { SHOWCASE_OUTLINE } from "./showcase-outline";
+export { HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, type HiddenServiceRow } from "./showcase-hidden-services";
+export { RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED } from "./showcase-hidden-services.recorded";
 export { starterOutlineOf, type StarterOutline } from "./starter-outline";
 export { RISER_TAKEOFF_SYSTEM } from "./showcase-duct-riser-takeoffs";
 export { RISK_REPORT_LEVEL, RISK_REPORT_MODEL_PLAN, RISK_REPORT_PLAN, RISK_REPORT_PLANT_DUCT, RISK_REPORT_QUESTIONS, RISK_REPORT_ROOMS, RISK_REPORT_SHADING, RISK_REPORT_SHEET } from "./showcase-risk-report";
@@ -19,6 +26,7 @@ export { SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET } f
 export { SHOWCASE_PROPOSED_BRANCH } from "./branch-proposals-showcase";
 export { SHOWCASE_ASKED_BRANCH, SHOWCASE_ASKING_BRANCH, SHOWCASE_BRANCH_QUESTION } from "./branch-messages-showcase";
 export { SHOWCASE_STORED_BRANCH, SHOWCASE_STORED_MATERIAL, SHOWCASE_STORED_TYPE, SHOWCASE_STORED_TYPE_DEFINITION } from "./branch-rebase-stored-showcase";
+export { SCAN_SHOWCASE_CUT, SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_SHOWCASE_SHEET, showcaseScanCloud, syntheticScanLas, syntheticScanPoints } from "./showcase-scan";
 export { FIXTURE_TAGS_PLAN, FIXTURE_TAGS_SCHEDULE, FIXTURE_TAGS_SHEET, FIXTURE_TAGS_TABLE, showcaseFixtureScheduleRows, showcaseFixtureTagRows } from "./showcase-fixture-tags";
 export { LINKED_ROOMS_SHOWCASE_PLACEMENT, LINKED_ROOMS_SHOWCASE_SHEET, LINKED_ROOMS_SHOWCASE_SOURCE } from "./showcase-linked-rooms";
 export { LINKED_ROOFS_SHOWCASE_SOURCE, LOCAL_LINKED_OBJECTS_SHEET, showcaseLocalLinkedObjectRows } from "./showcase-local-linked-objects";

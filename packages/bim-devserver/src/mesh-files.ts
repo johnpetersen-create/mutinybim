@@ -9,7 +9,7 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { CONTENT_DIGEST_RE, encodeMeshFile, meshFileBodies, meshFileKey, type MeshFileStore } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, meshFileBodies, meshFileKey, type MeshFileStore } from "@permitzip/bim-kernel";
 
 export const MESH_FILES_ROUTE = "/api/local/mesh-files/";
 
@@ -28,8 +28,7 @@ export function localMeshFiles(dir: string): LocalMeshFiles {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
     // The Showcase's, which its build makes in memory: the same bytes, written again.
-    const loaded = meshFileBodies.exactMesh(null, digest);
-    return loaded ? encodeMeshFile(loaded.positions, loaded.indices) : null;
+    return meshFileBodies.file(null, digest);
   };
   return {
     get,

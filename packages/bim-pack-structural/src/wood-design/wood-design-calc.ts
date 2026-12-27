@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { citedTo } from "./nds-cite";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { fmt, ratio, round, type CalcIssue, type CalcStep, type CalcValue } from "../aci-concrete";
 import { nds } from "../wood-beam";
@@ -12,7 +13,7 @@ import type { SawnValueSet } from "./wood-materials";
 type Citation = CalcValue["cite"][number];
 
 export const WOOD_DESIGN_REVIEW =
-  "A design aid, not a finding of NDS compliance. It checks only what it lists, to the 2018 NDS: compare the loads, the design values and every result with the project's own calculations before relying on it. It runs only when the input names NDS 2018 as the project's Code of Record, with its source; any other edition is refused.";
+  "A design aid, not a finding of NDS compliance. It checks only what it lists, to the NDS edition it names: compare the loads, the design values and every result with the project's own calculations before relying on it. It runs only when the input names NDS 2018 or 2024 as the project's Code of Record, with its source; any other edition is refused.";
 
 export const WOOD_HEADER_NOT_CHECKED =
   "Not checked: load combinations beyond dead plus one live load and dead alone, wind or seismic load on the header, uplift, the jack and king studs (use struct.wood_stud with the reaction), fastening between plies, connections, notches and holes, continuous or cantilevered headers, glulam.";
@@ -64,11 +65,11 @@ export function runHeaderDesign(i: HeaderDesignParsed): CalcOutput<HeaderDesignR
     info(WOOD_DESIGN_REVIEW),
     info(WOOD_BEAM_NOTICE),
     info(WOOD_HEADER_NOT_CHECKED),
-    info("Each size is checked with struct.wood_beam (NDS 2018 ASD) as a simply supported header on its jack studs, with no bearing area factor at its ends. Sizes are tried from the shallowest; the first that passes every check is selected, so a deeper or wider size may also pass."),
+    info("Each size is checked with struct.wood_beam (NDS ASD) as a simply supported header on its jack studs, with no bearing area factor at its ends. Sizes are tried from the shallowest; the first that passes every check is selected, so a deeper or wider size may also pass."),
     ...r.skipped.map((s) => ({ severity: "warning" as const, message: s, cite: [] })),
   ];
   if (r.status === "none_passes") issues.push({ severity: "error", message: `${r.mark}: no candidate size passes. ${r.candidates.map((c) => `${c.size.label}: ${c.reason}`).join("; ")}`, cite: beamClauses });
-  return { values, steps, issues, detail: r };
+  return citedTo(r.nds.edition, { values, steps, issues, detail: r });
 }
 
 export function runWoodStud(i: WoodStudParsed): CalcOutput<WoodStudResult | null> {
@@ -121,7 +122,7 @@ export function runWoodStud(i: WoodStudParsed): CalcOutput<WoodStudResult | null
     ...(r.size.plies > 1 ? [{ severity: "warning" as const, message: `The ${r.size.plies} studs are counted as sharing the load equally, each braced on its weak axis as stated. Design their fastening separately.`, cite: [] }] : []),
     ...r.checks.filter((c) => c.utilisation > 1 + 1e-9).map((c): CalcIssue => ({ severity: "error", message: `${r.mark}: ${c.label} is over its limit, ${c.words} (${fmt(c.utilisation * 100, 1)}%)`, cite: c.cite })),
   ];
-  return { values, steps, issues, detail: r };
+  return citedTo(r.nds.edition, { values, steps, issues, detail: r });
 }
 
 /** Round sample numbers, not the values of any species, grade or product. */
@@ -174,9 +175,9 @@ export const WOOD_HEADER_DESIGN_CALC = defineCalc({
   id: WOOD_HEADER_DESIGN_CALC_ID,
   version: WOOD_HEADER_DESIGN_VERSION,
   domain: "struct",
-  title: "Wood header design and size selection (NDS 2018)",
+  title: "Wood header design and size selection (NDS 2018 or 2024)",
   summary:
-    "Selects a header size for one opening: every size the stated design value sets are made in, within the depth, breadth and ply limits, is checked with struct.wood_beam (bending, shear, bearing, deflection; NDS 2018 ASD) under stated loads, from the shallowest. Returns the selected size, its governing check, and every rejected size with why. Selects nothing when no size passes or an input is missing.",
+    "Selects a header size for one opening: every size the stated design value sets are made in, within the depth, breadth and ply limits, is checked with struct.wood_beam (bending, shear, bearing, deflection; NDS 2018 or 2024, ASD) under stated loads, from the shallowest. Returns the selected size, its governing check, and every rejected size with why. Selects nothing when no size passes or an input is missing.",
   codeFamily: null,
   needsModel: false,
   input: headerDesignInputSchema,
@@ -188,9 +189,9 @@ export const WOOD_STUD_CALC = defineCalc({
   id: WOOD_STUD_CALC_ID,
   version: WOOD_STUD_VERSION,
   domain: "struct",
-  title: "Wood stud in axial compression (NDS 2018)",
+  title: "Wood stud in axial compression (NDS 2018 or 2024)",
   summary:
-    "A wood stud or group of studs in concentric axial compression to the 2018 NDS: compression with the column stability factor CP, le/d ≤ 50, and bearing on the plates. Loads, Ke, weak-axis bracing and design values are stated. Bending with axial load (NDS 3.9) is refused as not designed here.",
+    "A wood stud or group of studs in concentric axial compression to the NDS, 2018 or 2024: compression with the column stability factor CP, le/d ≤ 50, and bearing on the plates. Loads, Ke, weak-axis bracing and design values are stated. For bending with axial load use struct.wood_beam_column.",
   codeFamily: null,
   needsModel: false,
   input: woodStudInputSchema,

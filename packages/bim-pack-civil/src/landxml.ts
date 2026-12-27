@@ -1,6 +1,6 @@
 import { qty, type UnitFor } from "@permitzip/bim-units";
 import type { GradingSurface, SurfaceRole, TinFace, TinVertex } from "./surfaces";
-import { duplicateTinFootprint } from "./tin-face-footprints";
+import { duplicateTinFootprint, overlappingTinFaces } from "./tin-face-footprints";
 
 /**
  * LandXML 1.2 TIN import (Pnts + Faces only).
@@ -380,9 +380,9 @@ function readSurface(node: XmlNode, unit: FileUnit, roles: LandXmlOptions["roles
     problems.push(`${name} has no visible triangles.`);
     return null;
   }
-  const duplicate = duplicateTinFootprint(points, faces, sourceFaceNumbers);
-  if (duplicate) {
-    problems.push(`${name}: ${duplicate}`);
+  const repeated = duplicateTinFootprint(points, faces, sourceFaceNumbers) ?? overlappingTinFaces(points, faces, sourceFaceNumbers);
+  if (repeated) {
+    problems.push(`${name}: ${repeated}`);
     return null;
   }
   if (planArea(points, faces) <= 0) {

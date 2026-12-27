@@ -70,6 +70,7 @@ export * from "./heat-gain/kitchen";
 // Round 14 M14: route checks on the Checklist, kitchen heat on the room, top / bottom taps.
 export * from "./lint/route-crossings";
 export * from "./lint/opposed-takeoffs";
+export { EQUIPMENT_SERVICE_SPACE_RULE_ID, serviceSpaceRule } from "./lint/service-space";
 export * from "./facets/heat-gain-row";
 export * from "./connections/taps-faces";
 export * from "./diagrams/air-schematic";

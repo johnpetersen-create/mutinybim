@@ -301,13 +301,12 @@ export function WireContextMenu({
               )
             }
             if (!panelId) return null
-            const peers = homeRuns.filter((other) => {
+            const peer = homeRuns.find((other) => {
               if (other.linkId === hr.linkId) return false
               const el = model.elements[other.linkId]
               return el?.kind === 'service_link' && el.source.elementId === panelId
             })
-            if (peers.length === 0) return null
-            const peer = peers[0]!
+            if (!peer) return null
             return (
               <Button
                 type="button"

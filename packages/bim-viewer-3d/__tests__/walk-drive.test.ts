@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { asElementId, DEFAULT_SETTINGS, DRIVE_USE_ID, elementsOfKind, executeCommand, partDefinition, partTypeIssues, setPartMeshProvider, withUpgradePolicy, type ModelState, type PartDrive, type PartTypeDefinition, type Usable } from "@permitzip/bim-kernel";
 import { showcaseVehicleType } from "@permitzip/bim-first-party/seed";
+import { gantryCraneType } from "../../bim-first-party/src/seed/big-mover-gantry-crane";
 import { MeshCache } from "@permitzip/bim-geometry";
 import { presenceSchema, type WalkState } from "@permitzip/bim-sync";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
@@ -83,10 +84,10 @@ function block(size: readonly [number, number, number], at: readonly [number, nu
   return mesh;
 }
 
-type Key = "W" | "A" | "S" | "D" | "R" | "F" | "T" | "Space";
+type Key = "W" | "A" | "S" | "D" | "R" | "F" | "T" | "G" | "U" | "J" | "Space";
 
 /** The truck at the origin, its front toward -z, and a person at its left side facing it. */
-function yard(obstacles: readonly THREE.Mesh[] = [], place: { readonly drive?: PartDrive; /** Drive this in place of the truck. */ readonly type?: PartTypeDefinition; /** The walker's eyes at the start. */ readonly at?: readonly [number, number, number]; readonly mount?: "on_side"; readonly floor?: readonly [number, number]; /** This many more of them, far away. */ readonly parked?: number; readonly people?: readonly THREE.Vector3[]; readonly uses?: readonly Usable[]; /** What other parts draw that goes along with it. */ readonly riders?: () => WalkRider[] } = {}) {
+function yard(obstacles: readonly THREE.Mesh[] = [], place: { readonly drive?: PartDrive; /** Drive this in place of the truck. */ readonly type?: PartTypeDefinition; /** The walker's eyes at the start. */ readonly at?: readonly [number, number, number]; readonly mount?: "on_side"; readonly floor?: readonly [number, number]; /** This many more of them, far away. */ readonly parked?: number; readonly people?: readonly THREE.Vector3[]; readonly uses?: readonly Usable[]; /** What other parts draw that goes along with it. */ readonly riders?: () => WalkRider[]; readonly shadowsFollow?: boolean } = {}) {
   // One walk has the keys at a time.
   stopAll();
   let model: ModelState = { modelId: "walk-drive", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -122,6 +123,7 @@ function yard(obstacles: readonly THREE.Mesh[] = [], place: { readonly drive?: P
     people: () => (place.people ?? []).map((feet, i) => ({ connection: `person-${i}`, feet })),
     ...(place.uses ? { usesOf: (id: string) => (id === "truck" ? place.uses ?? [] : []) } : {}),
     settled,
+    shadowsFollow: () => place.shadowsFollow === true,
     ...(place.riders ? { riders: (id) => (id === "truck" ? place.riders?.() ?? [] : []) } : {}),
   });
   const camera = new THREE.PerspectiveCamera();
@@ -166,6 +168,25 @@ function heldAt({ play, camera }: { readonly play: WalkPlay; readonly camera: TH
 }
 
 describe("driving a part while walking", () => {
+  it("shares stationary controls but ignores movement keys and stale vehicle poses", () => {
+    const type = { ...truck(), behaviors: [{ ...HOW, kind: "stationary_drive", topSpeedMmPerSec: 0, accelerationMmPerSec2: 0, turnDegPerSec: 0 }] };
+    const local = yard([], { type });
+    expect(local.play.current()).toMatchObject({ name: "Truck", action: "Operate" });
+    local.use();
+    local.tick(0.6);
+    expect(local.play.current()).toMatchObject({ name: "Truck · R / F Forks", action: "Get off" });
+    local.tick(1, "W", "A", "R");
+    const said = local.play.said();
+    if (!said?.drive) throw new Error("the driver must share the controls");
+    expect(said.drive.pose).toEqual({ xMm: 0, yMm: 0, headingDeg: 0 });
+    expect(said.drive.controls?.["lift"]).toBeCloseTo(1000);
+    const box = local.where();
+    const peer = yard([], { type });
+    peer.play.hear(wire([{ ...said, drive: { ...said.drive, pose: { xMm: 4000, yMm: 3000, headingDeg: 90 }, floor: { backMm: 500, frontMm: 700 } } }]), BEN);
+    peer.tick(2);
+    for (const end of ["min", "max"] as const) expect(peer.where()[end].distanceTo(box[end])).toBeLessThan(0.01);
+  });
+
   it("drives off with a sign on its mast and a box fixed to its body, before the forks have moved", () => {
     const names = ["sign", "box"] as const;
     // Over the plate, 1.6 m ahead of its middle, and over the body, 1.2 m up.
@@ -527,6 +548,14 @@ describe("driving a part while walking", () => {
     tick(3, "Space");
     expect(settled).toHaveBeenCalledTimes(2);
     expect(casting()).toEqual(casting().map(() => true));
+  });
+
+  it("keeps its shadow as it rolls where shadows follow what moves", () => {
+    const { play, tick, use } = yard([], { shadowsFollow: true });
+    use();
+    tick(0.1);
+    tick(1, "W");
+    expect(play.root.children.map((mesh) => mesh.castShadow)).not.toContain(false);
   });
 
   it("moves nothing, and asks for no drawing, while it stands still with someone in it", () => {
@@ -1319,6 +1348,194 @@ describe("the Showcase's lift and dock", () => {
     };
     expect(by("person-0")).toBe(90);
     expect(by("someone else")).toBeLessThan(25);
+  });
+});
+
+describe("a part with stationary controls", () => {
+  const standing = (definition: PartTypeDefinition): PartTypeDefinition =>
+    ({ ...definition, behaviors: [{ ...HOW, kind: "stationary_drive", topSpeedMmPerSec: 0, accelerationMmPerSec2: 0, turnDegPerSec: 0 }] });
+  const liftOf = ({ play }: { readonly play: WalkPlay }) => Number(play.play.valuesOf("truck").lift ?? 0);
+  const ANA = { connection: "ana", name: "Ana" };
+  /** The first anyone hears of somebody who got on and has touched nothing. */
+  const justOn = (type: PartTypeDefinition, at?: readonly [number, number, number]) => {
+    const ana = yard([], { type, ...(at ? { at } : {}) });
+    expect(ana.use()).toMatchObject({ state: 1 });
+    ana.tick(0.2);
+    return wire([ana.play.said()]);
+  };
+  const onCrane = () => justOn(gantryCraneType(), [0, 1.65, 4]);
+  /** Over the plate, which is 250 mm up at its top. Its underside is at 1,000 mm. */
+  const slab = () => block([4, 0.1, 1.5], [0, 1.05, -2.2]);
+  /** Reaches 100 mm into the side of the body, and nowhere near the plate. */
+  const beside = () => block([0.5, 0.6, 0.5], [0.65, 0.5, 0.5]);
+
+  it("is as solid as before to someone who hears that somebody got on", () => {
+    const type = standing(truck());
+    const aboard = justOn(type);
+    const across = (told: boolean) => {
+      const ben = yard([], { type });
+      if (told) ben.play.hear(aboard, ANA);
+      ben.camera.rotation.set(0, -Math.PI / 2, 0);
+      ben.tick(3, "W");
+      return ben.camera.position.x;
+    };
+    expect(across(false)).toBeLessThan(-0.5);
+    expect(across(true)).toBeCloseTo(across(false), 3);
+  });
+
+  it.each([
+    ["R", "travel", 900], ["F", "travel", -900],
+    ["T", "trolley", 900], ["G", "trolley", -900],
+    ["U", "raise", 2300], ["J", "raise", 1300],
+  ] as const)("runs the real gantry cab key %s for one second", (key, param, value) => {
+    const here = yard([], { type: gantryCraneType(), at: [0, 1.65, 4] });
+    expect(here.use()).toMatchObject({ state: 1 });
+    here.tick(0.2);
+    here.tick(1, key);
+    expect(here.play.play.valuesOf("truck")[param]).toBeCloseTo(value);
+    expect(here.play.current()?.text ?? "").not.toContain("contact depth");
+  });
+
+  it.each(["redraw", "handoff"])("keeps the gantry wheels rolling over the floor after a %s", (event) => {
+    const aboard = event === "handoff" ? onCrane() : null;
+    const here = yard([], { type: gantryCraneType(), at: [0, 1.65, 4] });
+    if (aboard) {
+      here.play.hear(aboard, ANA);
+      here.tick(0.2);
+      expect(here.use()).toBeNull();
+      here.play.left("ana");
+      // Take over before the next frame clears the departed operator.
+    }
+    expect(here.use()).toMatchObject({ state: 1 });
+    here.tick(0.2);
+    if (event === "redraw") here.redraw();
+    // At 180 mm the wheel's rotated bounds reach below the floor, but its rim stays 85 mm above it.
+    here.tick(0.2, "R");
+    expect(here.play.play.valuesOf("truck").travel).toBeCloseTo(180);
+    expect(here.play.current()?.text ?? "").not.toContain("contact depth");
+  });
+
+  it("still stops the redrawn gantry against a block at wheel height", () => {
+    const here = yard([block([0.1, 0.1, 0.1], [6.05, 0.37, -1.8])], { type: gantryCraneType(), at: [0, 1.65, 4] });
+    expect(here.use()).toMatchObject({ state: 1 });
+    here.tick(0.2);
+    here.redraw();
+    here.tick(0.2, "R");
+    expect(here.play.play.valuesOf("truck").travel ?? 0).toBe(0);
+    expect(here.play.current()?.text).toContain("contact depth not proven");
+  });
+
+  it("offers the crane's levers on the ground while somebody is aboard, and after", () => {
+    const aboard = onCrane();
+    const ben = yard([], { type: gantryCraneType(), at: [0, 1.65, 4] });
+    const travel = () => {
+      // On the side of the levers away from the crane, looking at the red knob.
+      ben.camera.position.set(-4.22, 1.65, 8.2);
+      ben.camera.lookAt(-4.22, 1.3, 7.2);
+      ben.tick(0.2);
+      return ben.play.current();
+    };
+    const offered = { interactionId: "travel", action: "Send far" };
+    expect(travel()).toMatchObject(offered);
+    ben.play.hear(aboard, ANA);
+    expect(travel()).toMatchObject(offered);
+    ben.play.left("ana");
+    expect(travel()).toMatchObject(offered);
+    expect(ben.use()).toMatchObject({ state: 2 });
+  });
+
+  it("holds up whoever stands on it when the first word of somebody aboard arrives", () => {
+    const aboard = onCrane();
+    // On the landing behind the cab, 3.7 m up.
+    const ben = yard([], { type: gantryCraneType(), at: [-5, 3.7 + 1.65, 1.7] });
+    ben.play.hear(aboard, ANA);
+    ben.tick(0.02, "Space");
+    ben.tick(2);
+    expect(ben.camera.position.y).toBeCloseTo(5.35, 2);
+    // With nothing under them they couldn't take a step.
+    const from = ben.camera.position.clone();
+    ben.tick(0.3, "W");
+    expect(ben.camera.position.distanceTo(from)).toBeGreaterThan(0.05);
+    expect(ben.camera.position.y).toBeCloseTo(5.35, 2);
+  });
+
+  it("stops its controls at what it wasn't touching, though it was placed against something", () => {
+    const raised = (obstacles: readonly THREE.Mesh[]) => {
+      const here = yard(obstacles, { type: standing(truck()) });
+      here.use();
+      here.tick(0.5);
+      here.tick(3, "R");
+      return liftOf(here);
+    };
+    expect(raised([beside()])).toBe(1500);
+    const stopped = raised([slab()]);
+    expect(stopped).toBeGreaterThan(600);
+    expect(stopped).toBeLessThan(800);
+    expect(raised([slab(), beside()])).toBe(stopped);
+  });
+
+  it("does not drive farther into the same obstacle from an existing contact", () => {
+    // At lift 0, plate y=150..250 mm, obstacle y=190..590 mm; overlap 60 mm.
+    // At lift 20 mm, overlap is 80 mm and contact is with the SAME obstacle.
+    const here = yard([block([0.4, 0.4, 0.4], [0, 0.39, -1.5])], { type: standing(truck()) });
+    here.use();
+    here.tick(0.5);
+    expect(liftOf(here)).toBe(0);
+    here.tick(0.02, "R");
+    expect(liftOf(here)).toBe(0);
+  });
+
+  it("refuses starting contact that goes deeper at a tangent, even before the old sparse probe sees it", () => {
+    const here = yard([block([0.4, 0.4, 0.4], [0, 0.45, -1.5])], { type: standing(truck()) });
+    here.use();
+    here.tick(0.5);
+    here.tick(0.02, "R");
+    expect(liftOf(here)).toBe(0);
+    expect(here.play.current()?.text).toContain("deepen contact");
+  });
+
+  it("checks every existing contact and reports unsupported depth", () => {
+    const down = block([0.4, 0.4, 0.4], [-0.21, 0.2, -1.5]);
+    const up = block([0.4, 0.4, 0.4], [0.21, 0.39, -1.5]);
+    const opposed = yard([down, up], { type: standing(truck()) });
+    opposed.use();
+    opposed.tick(0.5);
+    opposed.tick(0.02, "R");
+    expect(liftOf(opposed)).toBe(0);
+    const notBox = new THREE.Mesh(new THREE.SphereGeometry(0.2), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    notBox.position.set(0, 0.39, -1.5);
+    const unknown = yard([notBox], { type: standing(truck()) });
+    unknown.use();
+    unknown.tick(0.5);
+    unknown.tick(0.02, "R");
+    expect(liftOf(unknown)).toBe(0);
+    expect(unknown.play.current()?.text).toContain("contact depth not proven");
+  });
+
+  it("works its way out of what it was placed in, and is stopped by that too once it is out", () => {
+    // The plate starts inside this, 150 to 250 mm up, and is clear of it from 400 mm.
+    const here = yard([block([0.4, 0.4, 0.4], [0, 0.2, -1.5])], { type: standing(truck()) });
+    here.use();
+    here.tick(0.5);
+    here.tick(1, "R");
+    expect(liftOf(here)).toBeCloseTo(1000, -1);
+    here.tick(3, "F");
+    expect(liftOf(here)).toBeGreaterThan(150);
+    expect(liftOf(here)).toBeLessThan(300);
+  });
+
+  it("can be worked clear of what a use of its own sent it into, and stops there from then on", () => {
+    // A button isn't stopped by a slab, only by a person.
+    const here = yard([slab()], { type: standing(truck()), uses: [{ id: "forks", name: "Forks", trigger: "use", seconds: 1, states: [{ name: "Down", values: { lift: 0 } }, { name: "Up", values: { lift: 800 } }] }] });
+    here.use();
+    here.tick(0.5);
+    here.play.play.use("truck", "forks", 1);
+    here.tick(1.2);
+    expect(liftOf(here)).toBe(800);
+    here.tick(0.5, "F");
+    expect(liftOf(here)).toBeLessThan(400);
+    here.tick(3, "R");
+    expect(liftOf(here)).toBeLessThan(800);
   });
 });
 

@@ -32,7 +32,7 @@ import { qty, to } from "@permitzip/bim-units";
 import { MANNING_EQUATION, type CivilCitation } from "./citations";
 import { circularPartialFlow } from "./hec22";
 import { CIVIL_PACK_ID, CIVIL_PARAM, CIVIL_STORM_SERVICE } from "./ids";
-import { GRADING_SURFACE_KIND, gradingSurfaceQuery, readGradingSurfaces } from "./surfaces";
+import { finishedGradingSurfaces, GRADING_SURFACE_KIND, gradingSurfaceQuery } from "./surfaces";
 import {
   GPM_PER_CFS,
   HAZEN_WILLIAMS_CITATION,
@@ -315,7 +315,7 @@ export function resolveGradingSurfaceEvaluator(elements: Elements): {
   readonly elevationAt: ((xMm: number, yMm: number) => number | null) | null;
   readonly profileAlong?: (a: Vec2, b: Vec2) => readonly SurfaceProfilePiece[] | null;
 } {
-  const { surfaces } = readGradingSurfaces(elements);
+  const surfaces = finishedGradingSurfaces(elements);
   if (surfaces.length === 0) {
     return { proposedIds: [], surfaceId: null, surfaceRole: null, elevationAt: null };
   }

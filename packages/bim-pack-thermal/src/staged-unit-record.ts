@@ -15,6 +15,7 @@ import {
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
+import { roomCapacitanceNotes, roomCapacitanceOf } from "./epjson/room-capacitance";
 import { StagedUnitRefusal } from "./epjson/staged-unit-export";
 import { chartAxis, dayNames, hourKey, keyHour, SUMMARY_KEY, unique } from "./saved-days";
 import { stagedModeLabel, type StagedUnitResult } from "./solver/staged-unit-readback";
@@ -59,7 +60,10 @@ function valuesOf(u: StagedUnitResult, mode: string): readonly AnalysisValue[] {
         throw new StagedUnitRefusal([`Cannot save staged results for room id "${key}". Use 1 to 80 characters without leading or trailing spaces. The day and hour keys (day, hour_1 and other numbered hours) are reserved.`]);
       }
       const room = (quantity: string, value: number, unit: string): AnalysisValue => v(key, quantity, value, unit);
+      const holds = roomCapacitanceOf(u.roomCapacitance, r.spaceId);
       return [
+        // Multiples of what the room's air alone holds.
+        room("heat_capacitance", holds.heat.multiple, "x air"), room("moisture_capacitance", holds.moisture.multiple, "x air"),
         room("temperature_least", r.temperatureC.least, "degC"), room("temperature_most", r.temperatureC.most, "degC"),
         room("relative_humidity_least", r.relativeHumidityPct.least, "%"), room("relative_humidity_most", r.relativeHumidityPct.most, "%"),
         ...(r.hoursAboveHumiditySetpoint === null ? [] : [room("hours_above_humidity_setpoint", r.hoursAboveHumiditySetpoint, "h")]),
@@ -91,7 +95,7 @@ export function stagedUnitCommands(model: ModelState, result: Pick<ThermalSolveR
     const notes = [
       `Whole stages in one-minute steps, from the unit's operating model and published tables. The thermostat and humidity sensor are in ${first.controlRoom}. An hour's value is its average.`,
       `Settings: ${first.controls.map((c) => `${c.label.charAt(0).toLowerCase()}${c.label.slice(1)} ${c.text}`).join(", ")}.`,
-      ...first.gaps, ...first.limits,
+      ...roomCapacitanceNotes(first.roomCapacitance), ...first.gaps, ...first.limits,
     ];
     return [{
       type: "save_analysis_result", subjectId: first.equipmentId, analysis: STAGED_UNIT_ANALYSIS, source: "simulation", engine: "EnergyPlus", engineVersion: result.engineVersion, ranAt: run.ranAt,
@@ -108,7 +112,7 @@ export interface SavedStagedDay {
   readonly designDay: string;
   /** By quantity, in the units they are saved in: `hours_<mode>`, `stage_1_starts`, `outdoor_air_least` (m³/s), `supply_air_least` (°C) and more. Null: see `reasons`. */
   readonly values: Values;
-  /** By room id: temperatures (°C), relative humidity (%), and unmet hours. */
+  /** By room id: temperatures (°C), relative humidity (%), unmet hours, and the heat and moisture it held as multiples of bare air (`heat_capacitance`, `moisture_capacitance`). */
   readonly rooms: Readonly<Record<string, Values>>;
   /** One row for each hour, by the hour it ends: `minutes_<mode>`, and the control room's `temperature` and `relative_humidity`. */
   readonly hours: readonly (Readonly<Record<string, number>> & { readonly hour: number })[];

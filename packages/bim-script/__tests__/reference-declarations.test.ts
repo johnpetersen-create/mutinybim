@@ -21,6 +21,10 @@ it("requires a runnable source for each named reference example", () => {
 });
 
 const NEEDS_MODEL_CONTENT = new Set([
+  // These read a linked point cloud, which only a host sends (#2272): the scan-to-walls example runs them.
+  "building.scanSlice",
+  "building.fitWalls",
+  "building.scanDeviation",
   "routes.atConnector",
   "routes.connectInto",
   "equipment.place",

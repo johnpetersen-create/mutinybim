@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, type BimElement } from "@permitzip/bim-kernel";
 import { cfsWallFramingIndex } from "./cfs/cfs-wall-settings";
+import { masonryWallIndex } from "./masonry/masonry-wall-settings";
 import { isWallFraming, readFramingSettings } from "./wood-framing/wall-framing-settings";
 
 /**
@@ -12,8 +13,8 @@ import { isWallFraming, readFramingSettings } from "./wood-framing/wall-framing-
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
-export type WallMaterial = "wood" | "steel";
-const NAMES: Readonly<Record<WallMaterial, string>> = { wood: "framed in wood", steel: "framed in steel" };
+export type WallMaterial = "wood" | "steel" | "masonry";
+const NAMES: Readonly<Record<WallMaterial, string>> = { wood: "framed in wood", steel: "framed in steel", masonry: "built in masonry" };
 
 /** Every wood framing set in the model by the wall it frames. A wall framed twice keeps both: a finding says so. */
 export function framingSetsByWall(elements: Elements): Map<string, BimElement[]> {
@@ -45,6 +46,7 @@ export function otherWallMaterial(elements: Elements, wallId: string, mine: Wall
   const all: readonly (readonly [WallMaterial, readonly string[]])[] = [
     ["wood", (woodSets(elements).get(wallId) ?? []).map((e) => e.id)],
     ["steel", cfsWallFramingIndex(elements).get(wallId)?.setIds ?? []],
+    ["masonry", (masonryWallIndex(elements).get(wallId) ?? []).map((e) => e.id)],
   ];
   for (const [material, setIds] of all) {
     if (material !== mine && setIds.length) return { material, setIds, words: `wall ${wallId} is already ${NAMES[material]} by ${setIds[0]}. Delete one of them: a wall takes one structural material` };

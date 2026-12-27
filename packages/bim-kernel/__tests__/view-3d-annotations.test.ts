@@ -17,12 +17,14 @@ import {
   bodyInView,
   bodySeenAt,
   buildSheetSceneFor,
+  buildViewScene,
   dimensionLabels,
   dimensionValues,
   elementBodyBox,
   frameForViewport,
   isKind,
   pointInView3d,
+  sceneToSvg,
   seenBodyPoints,
   type DrawingItem,
   type ModelState,
@@ -249,6 +251,22 @@ describe("dimensions read the model, not the paper", () => {
 });
 
 describe("printing with the view", () => {
+  test.each([true, false])("an opaque dimension prints above the note and its leader (dimension first: %s)", (first) => {
+    let m = lock(base());
+    const mid = onTrunk(m, { x: 0.5, y: 0.5, z: 0.5 });
+    const note = { ...NOTE({ x: mid.x - 960, y: mid.y + 600 }, onTrunk(m, { x: 0.25, y: 0.5, z: 1 })), mask: true };
+    const dim = DIM(m, { mask: true });
+    m = commit(commit(m, first ? dim : note), first ? note : dim);
+    const { scene, leaders } = printed(placed(m, 48));
+    expect(leaders.length).toBeGreaterThan(0);
+    const number = scene.primitives.findIndex((p) => p.kind === "text" && p.noteId === "d-1" && p.mask);
+    expect(number).toBeGreaterThan(scene.primitives.indexOf(leaders[0]!));
+    const svg = sceneToSvg(scene);
+    const block = svg.indexOf('data-note-id="n-1"');
+    expect(block).toBeGreaterThan(-1);
+    expect(svg.indexOf(`>40'-0&quot;<`)).toBeGreaterThan(block);
+  });
+
   test("the annotation prints wherever the view is placed, black on white, and survives re-placing at another scale", () => {
     let m = placed(annotated(), 48);
     const at48 = printed(m);
@@ -405,4 +423,21 @@ describe("a dimension along a body's edge", () => {
     const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
     expect(far(mid(line.a, line.b))).toBeGreaterThan(far(mid(paper(edge.points[0]), paper(edge.points[1]))) + 10);
   });
+});
+
+it("moves a slanted dimension's text along its own line, and hides what is behind it", () => {
+  const spec = { kind: "aligned", offsetMm: -10, anchors3d: LENGTH };
+  const add = (dim: object) => commit(lock(base()), { type: "add_drawing_item", itemId: "d-1", ownerId: "v-3d", shape: "dimension", points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], dim });
+  const text = (m: ModelState) => {
+    const found = buildViewScene(m, "v-3d").scene.primitives.find((p): p is Extract<Primitive, { kind: "text" }> => p.kind === "text" && p.noteId === "d-1");
+    if (!found) throw new Error("the dimension prints no text");
+    return found;
+  };
+  const before = text(add(spec));
+  const after = text(add({ ...spec, textMoves: [{ along: 10 }], mask: true }));
+  const slope = ((before.rotate ?? 0) * Math.PI) / 180;
+  expect(Math.abs(slope)).toBeGreaterThan(0.1);
+  expect(after.at.x - before.at.x).toBeCloseTo(10 * Math.cos(slope), 6);
+  expect(after.at.y - before.at.y).toBeCloseTo(10 * Math.sin(slope), 6);
+  expect([before.mask, after.mask, after.rotate, after.text]).toEqual([undefined, true, before.rotate, before.text]);
 });

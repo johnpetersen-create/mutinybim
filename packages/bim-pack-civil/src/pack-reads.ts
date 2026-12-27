@@ -8,22 +8,24 @@ import {
   type ModelState,
   type PackReadDef,
 } from "@permitzip/bim-pack/runtime";
+import { bucketHaulSummary } from "./bucket-cut";
 import { inletOverloadFindings, slopeFindings } from "./checks";
 import { unitSystemOf } from "@permitzip/bim-kernel";
 import { CIVIL_STORM_SERVICE } from "./ids";
 import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { generateGradingAnnotations } from "./grading-annotations";
 import { civilElevationReferenceOf } from "./vertical-datum";
-import { evaluateGradingChecks } from "./grading-checks";
+import { evaluateGradingDiagnostics } from "./grading-checks";
 import { solveStormHydraulics } from "./hec22";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
-import { gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
+import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
 import { analyzeSiteUtilities, resolveGradingSurfaceEvaluator } from "./utility-checks";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
 import { CIVIL_SITE_CONSTRAINTS_READ, CIVIL_SITE_EVIDENCE_PINS_READ } from "./site-constraints";
+import { CIVIL_SITE_YIELD_READ } from "./site-yield";
 import { readTerrainWallContact, TERRAIN_WALL_CONTACT_KIND } from "./terrain-wall-intent";
 import { evaluateTerrainWallContact, terrainWallReadIssue } from "./wall-terrain-checks";
 
@@ -173,12 +175,15 @@ export const CIVIL_STORM_NETWORK_READ: PackReadDef = {
 
 export const CIVIL_GRADING_SURFACES_READ: PackReadDef = {
   id: "civil.grading_surfaces",
-  label: "Civil LandXML grading TIN surfaces (metadata, bounds, plan area)",
+  label: "Civil LandXML grading TIN surfaces (metadata, bounds, plan area, and what bucket cuts hauled)",
   run(model: ModelState) {
     const { surfaces, problems } = readGradingSurfaces(model.elements);
+    const damaged: string[] = [];
     return {
       surfaces: surfaces.map((s) => {
         const stats = gradingSurfaceStats(s);
+        const haul = bucketHaulSummary(model.elements[s.id] ?? {});
+        if (!haul) damaged.push(`${s.name}: the bites saved on this surface can't be read, so its haul isn't totalled.`);
         return {
           id: s.id,
           name: s.name,
@@ -190,9 +195,10 @@ export const CIVIL_GRADING_SURFACES_READ: PackReadDef = {
           plan_area_ft2: stats ? round(stats.planAreaM2 * 10.763910416709722, 1) : 0,
           min_elevation_ft: stats ? round(stats.minElevationMm / 304.8, 2) : null,
           max_elevation_ft: stats ? round(stats.maxElevationMm / 304.8, 2) : null,
+          ...(haul?.length ? { haul } : {}),
         };
       }),
-      problems,
+      problems: [...problems, ...damaged],
     };
   },
 };
@@ -357,12 +363,18 @@ export const CIVIL_STORM_HYDRAULICS_READ: PackReadDef = {
 
 export const CIVIL_GRADING_DIAGNOSTICS_READ: PackReadDef = {
   id: "civil.grading_diagnostics",
-  label: "Civil feature lines, live grading spot/slope annotations, and ADA/drainage slope findings",
-  run(model: ModelState, input: unknown) {
-    const opts = typeof input === "object" && input !== null ? (input as { surfaceId?: unknown; elevations?: unknown }) : {};
+  label: "Civil feature lines, live grading spot/slope annotations, and ADA/drainage/ponding findings",
+  run(model, input, scope) {
+    const opts = typeof input === "object" && input !== null ? (input as { surfaceId?: unknown; elevations?: unknown; minPondingDepthMm?: unknown }) : {};
     const surfaceId = typeof opts.surfaceId === "string" && opts.surfaceId.trim() ? opts.surfaceId.trim() : undefined;
     const { featureLines, problems } = readFeatureLines(model.elements);
-    const findings = evaluateGradingChecks(model.elements, { units: unitSystemOf(model) });
+    const threshold = opts.minPondingDepthMm === undefined ? undefined :
+      typeof opts.minPondingDepthMm === "number" ? opts.minPondingDepthMm : NaN;
+    const missing = scope?.complete ? [] : [GRADING_SURFACE_KIND, "part", "slab"].filter(kind => !scope?.holdsAll(kind));
+    const issue = missing.length ? `Ponding not proven. Add ${missing.join(", ")} to reads.kinds.` : undefined;
+    const { findings, ponding } = evaluateGradingDiagnostics(model.elements, {
+      units: unitSystemOf(model), minPondingDepthMm: threshold,
+    }, issue);
     const annotations = generateGradingAnnotations(model.elements, {
       units: unitSystemOf(model),
       elevations: civilElevationReferenceOf(opts.elevations),
@@ -389,13 +401,15 @@ export const CIVIL_GRADING_DIAGNOSTICS_READ: PackReadDef = {
       feature_line_elevations: "project",
       spot_labels: annotations.spots.slice(0, 200).map((spot) => spot.label),
       slope_arrow_count: annotations.slopeArrows.length,
+      // Geometry and quantities remain exact model mm/mm²/mm³, not display units.
+      ponding: ponding.filter(s => surfaceId === undefined || s.surfaceId === surfaceId),
       findings: findings.map((f) => ({
         rule: f.rule,
         severity: f.severity,
         elementIds: f.elementIds,
         message: f.message,
       })),
-      problems,
+      problems: issue ? [...problems, issue] : problems,
     };
   },
 };
@@ -562,6 +576,7 @@ export const CIVIL_PACK_READS: readonly PackReadDef[] = [
   CIVIL_SITE_DIAGNOSTICS_READ,
   CIVIL_SITE_CONSTRAINTS_READ,
   CIVIL_SITE_EVIDENCE_PINS_READ,
+  CIVIL_SITE_YIELD_READ,
   CIVIL_STORM_HYDRAULICS_READ,
   CIVIL_GRADING_DIAGNOSTICS_READ,
   CIVIL_SITE_UTILITIES_READ,

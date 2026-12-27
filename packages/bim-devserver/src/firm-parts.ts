@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { DatabaseSync } from 'node:sqlite'
-import { canonicalJson, isLibraryPicture, partPictures, partTypeDefinitionSchema, partTypeIssues, partWithoutPictures, PICTURE_LIMITS, readPictureFile, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
+import { canonicalJson, isLibraryPicture, PART_HOSTING_MODES, partPictures, partTypeDefinitionSchema, partTypeIssues, partWithoutPictures, PICTURE_LIMITS, readPictureFile, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorPartPublishReceipt } from '@permitzip/bim-editor-host'
 import { drawnPartItemId, sizeHashes, type LibraryPartTypeEntry } from '@permitzip/bim-editor/contracts/bim/firm-part-versions'
 
@@ -158,6 +158,10 @@ export class LocalFirmParts {
       }
 
       const parsed = partTypeDefinitionSchema.safeParse(input.definition)
+      if (parsed.error?.issues.some(i => i.path[0] === 'hosting')) {
+        db.exec('ROLLBACK')
+        return { status: 400, body: { error: `A part's mounting must be one of ${PART_HOSTING_MODES.join(', ')}, or left blank.` } }
+      }
       const family = parsed.success && parsed.data.model?.id
       if (!parsed.success || !family || parsed.data.source.kind === 'script') {
         db.exec('ROLLBACK')

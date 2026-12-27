@@ -8,7 +8,7 @@ import { draftElements } from "../store";
 import { instanceValueIssues, partTypeIssues, type PartTypeDefinition } from "../parts";
 import { PARTS_POSITION_VALUES_FEATURE, clearanceOverrideIssues, clearanceOverrideSchema, clearanceZoneSchema, type ClearanceOverride } from "../part-model/clearance";
 import { peerReads } from "../elements/feature";
-import { MAX_CURB_MM, hostName, hostSupport, hostWord, partHostSchema, linkedWallFrame, surfaceSupportTopMm, wallFaceFrame } from "../spatial";
+import { isPartMount, mountCarrier, MAX_CURB_MM, hostName, hostSupport, hostWord, partHostSchema, partOnPartFrame, linkedWallFrame, surfaceSupportTopMm, wallFaceFrame } from "../spatial";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
@@ -137,6 +137,10 @@ function partName(p: PartInstance): string {
 function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type: "set_part_host" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const host = command.host;
+  if (host?.kind === "slab") {
+    const named = reader.find(asElementId(host.elementId));
+    if (named?.kind === "component" && named.placement?.kind === "point") refuse("invalid_value", `${host.elementId} is a point component. Use host kind "point_component" with at and heightMm.`, [named.id]);
+  }
   const surface = host?.kind === "slab" ? standingHost(reader, host, command.ids.length === 1 ? "the part" : "the parts", []) : null;
   if (host && surface && !supportsPlacement(model, surface)) refuse("invalid_value", `The material of ${hostName(model, host)} cannot support placement. Choose another slab or roof.`, [surface.id]);
   const hostWall =
@@ -174,9 +178,22 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
         }
         position = frame.position;
         rotationDeg = frame.rotationDeg;
+      } else if (isPartMount(host)) {
+        const carrier = mountCarrier(reader.find(asElementId(host.elementId)), host.kind);
+        if (!carrier) refuse("element_not_found", `There is no ${host.kind === "part" ? "placed part" : "point component"} ${host.elementId} to mount ${partName(part)} on`, [part.id]);
+        const frame = partOnPartFrame(model, carrier, host, part.levelId);
+        if (frame.rotationDeg !== part.rotationDeg && part.links && Object.keys(part.links).length > 0) {
+          refuse("anchored_would_move", `${partName(part)} has runs connected to it; disconnect them before turning it onto ${carrier.mark || carrier.id}`, [part.id, carrier.id]);
+        }
+        position = frame.position;
+        rotationDeg = frame.rotationDeg;
+        offsetMm = frame.offsetMm;
       } else {
         // Over an opening in a slab, the part's footprint decides: a curb bearing on the slab round it stands on the slab.
         const { topMm: top, opening } = hostSupport(model, part, host);
+        if (top === null && host.kind === "element" && model.elements[host.elementId]) {
+          refuse("invalid_value", `${host.elementId} is not a line host. Use a beam, wall, grid or component with a line or path. For a placed part, use host kind "part". For a point component, use "point_component". Both take at and heightMm.`, [part.id]);
+        }
         const word = hostWord(model, host);
         if (opening === "clear") refuse("invalid_value", `${partName(part)} is over an opening in ${hostName(model, host)}, with none of the ${word} under it; move it so its curb bears on the ${word} round the opening`, [part.id]);
         // A roof's planes carry on past its edges, so off the roof there is a height but nothing to stand on.

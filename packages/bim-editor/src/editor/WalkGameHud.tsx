@@ -1,9 +1,12 @@
 'use client'
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import X from 'lucide-react/icons/x'
 import { walkGameStartles, walkRoleOf, type UnitSystem, type WalkGame, type WalkGameRoleReport, type WalkGameStatus } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Switch } from '@permitzip/bim-ui'
 import type { ModelViewer3D, WalkGameControls, WalkGameView } from '@permitzip/bim-viewer-3d'
+import type { WalkGames as Games } from './walk/use-walk-games'
+import { useWalkControlsHidden } from './walk-controls-hidden'
 
 const MM_PER_FT = 304.8
 
@@ -83,7 +86,7 @@ function Standings({ people, counters }: { readonly people: ReturnType<typeof st
   )
 }
 
-function Playing({ view, softer, onPlay, onEnd }: { readonly view: WalkGameView; /** Their own choice of a gentle game, where one can startle. */ readonly softer: ReactNode; readonly onPlay: (() => void) | null; readonly onEnd: () => void }) {
+function Playing({ view, softer, leave, onPlay, onEnd }: { readonly view: WalkGameView; readonly leave: ReactNode; /** Their own choice of a gentle game, where one can startle. */ readonly softer: ReactNode; readonly onPlay: (() => void) | null; readonly onEnd: () => void }) {
   const { status, role, seat, lastPenalty, said, others, waits } = view
   // What this person has of their own, in a game that keeps people's apart.
   const own = seat === null ? undefined : status.each?.[seat]
@@ -143,7 +146,7 @@ function Playing({ view, softer, onPlay, onEnd }: { readonly view: WalkGameView;
       {/* Out of sight, not gone: tabbing to it shows it all again. */}
       <CardFooter className={quiet ? 'sr-only' : undefined}>
         {role === null && others > 0 && !waits
-          ? onPlay && <Button size="sm" onClick={onPlay}>Play</Button>
+          ? <>{onPlay && <Button size="sm" onClick={onPlay}>Play</Button>}{leave}</>
           : <Button size="sm" variant="ghost" onClick={onEnd}>{others > 0 ? 'Sit out' : 'Stop game'}</Button>}
       </CardFooter>
     </Card>
@@ -151,7 +154,7 @@ function Playing({ view, softer, onPlay, onEnd }: { readonly view: WalkGameView;
 }
 
 /** The game saved on the open view, while walking: pick a role, play, and see what the run cost each role. Everything a game says is drawn as text. */
-export function WalkGameHud({ viewer, game, viewId, units }: { readonly viewer: ModelViewer3D; readonly game: WalkGame; /** The view it is saved on, which everyone in the walk plays one round of. */ readonly viewId?: string; readonly units: UnitSystem }) {
+export function WalkGameHud({ viewer, game, viewId, units, onRound, onLeave = null }: { /** Told when a round begins on this screen, and when it is over. */ readonly onRound?: (on: boolean) => void; /** Set when the game was brought into a walk from another view: go on walking without it. */ readonly onLeave?: (() => void) | null; readonly viewer: ModelViewer3D; readonly game: WalkGame; /** The view it is saved on, which everyone in the walk plays one round of. */ readonly viewId?: string; readonly units: UnitSystem }) {
   const [view, setView] = useState<WalkGameView | null>(null)
   /** Choosing a role over a round that ended, which stays everyone's. */
   const [choosing, setChoosing] = useState(false)
@@ -189,6 +192,14 @@ export function WalkGameHud({ viewer, game, viewId, units }: { readonly viewer: 
     // Someone else may begin the next round.
     else setChoosing(false)
   }, [phase])
+
+  const inRound = phase === 'playing'
+  useEffect(() => {
+    if (!inRound) return
+    onRound?.(true)
+    return () => onRound?.(false)
+  }, [inRound, onRound])
+  const leave = onLeave && <Button size="sm" variant="ghost" onClick={onLeave}>Leave</Button>
 
   const begin = (role: string | null) => {
     setChoosing(false)
@@ -229,11 +240,12 @@ export function WalkGameHud({ viewer, game, viewId, units }: { readonly viewer: 
         <CardFooter>
           {playable.map((role) => <Button key={role.id} size="sm" className="max-w-full" onClick={() => begin(role.id)}><span className="truncate">Play {role.name}</span></Button>)}
           <Button size="sm" variant="outline" onClick={() => begin(null)}>Watch</Button>
+          {leave}
         </CardFooter>
       </Card>
     )
   } else if (view.status.phase === 'playing') {
-    body = <Playing view={view} softer={softer} onPlay={playable[0] ? () => begin(playable[0]?.id ?? null) : null} onEnd={end} />
+    body = <Playing view={view} softer={softer} leave={leave} onPlay={playable[0] ? () => begin(playable[0]?.id ?? null) : null} onEnd={end} />
   } else {
     const { status } = view
     const late = status.objectives.filter((o) => o.late).length
@@ -256,6 +268,7 @@ export function WalkGameHud({ viewer, game, viewId, units }: { readonly viewer: 
         <CardFooter>
           <Button size="sm" onClick={() => begin(view.role)}>{view.role === null ? 'Watch again' : 'Play again'}</Button>
           <Button size="sm" variant="outline" onClick={view.others > 0 ? () => setChoosing(true) : end}>Change role</Button>
+          {leave}
         </CardFooter>
       </Card>
     )
@@ -263,18 +276,41 @@ export function WalkGameHud({ viewer, game, viewId, units }: { readonly viewer: 
   return <div className="max-w-full shrink-0">{body}</div>
 }
 
-/** A saved view, as far as a game on it goes. */
-export type GameView = { readonly id: string; readonly viewType: string; readonly props?: { readonly walkGame?: WalkGame | undefined } | undefined }
+/** The model's games, for someone who walked in from a view without one. It goes away with the walk's keys, or for the rest of this walk. */
+function GameOffer({ games: { offer, pick, dismiss } }: { readonly games: Pick<Games, 'offer' | 'pick' | 'dismiss'> }) {
+  if (useWalkControlsHidden() || offer.length === 0) return null
+  const one = offer.length === 1
+  return (
+    <Card className="pointer-events-auto relative w-64 max-w-full gap-1 p-2" role="region" aria-label={one ? 'A game to play' : 'Games to play'} data-testid="walk-game-offer">
+      {!one && <CardDescription className="px-1 pr-8 text-xs">Games in this model</CardDescription>}
+      <Button size="icon-sm" variant="ghost" className="absolute right-1 top-1" aria-label={one ? 'Hide this game for now' : 'Hide games for now'} onClick={dismiss}><X /></Button>
+      <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+        {offer.map(({ id, props }) => (
+          <li key={id} className={one ? 'flex items-center gap-2 pr-8' : 'flex items-center gap-2'}>
+            <span className="min-w-0 flex-1 line-clamp-2 break-words px-1 text-sm" title={props?.walkGame?.title}>{props?.walkGame?.title}</span>
+            <Button size="sm" variant="outline" aria-label={`Play ${props?.walkGame?.title ?? ''}`} onClick={() => pick(id)}>Play</Button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
 
-/**
- * The game to play on this walk: the open view's, or else the one others in
- * the walk are playing. Whoever is in the walk is in the game, whichever view
- * they walked in from.
- */
-export function WalkGames({ viewer, view, views, units }: { readonly viewer: ModelViewer3D; readonly view: GameView | null; readonly views: readonly GameView[]; readonly units: UnitSystem }) {
-  const [played, setPlayed] = useState<string | null>(null)
-  useEffect(() => viewer.onWalkRound?.(setPlayed), [viewer])
-  const found = view?.viewType === 'three_d' && view.props?.walkGame ? view : views.find((v) => v.id === played && v.viewType === 'three_d')
-  const game = found?.props?.walkGame
-  return found && game ? <WalkGameHud key={found.id} viewer={viewer} game={game} viewId={found.id} units={units} /> : null
+/** The game on this screen and, while no round of it is on, the others this model has. Which game that is, `useWalkGames` says. */
+export function WalkGames({ viewer, games, units }: { readonly viewer: ModelViewer3D; readonly games: Games; readonly units: UnitSystem }) {
+  const { on, pick, leave } = games
+  const game = on?.props?.walkGame
+  const viewId = on?.id
+  const [inRound, setInRound] = useState(false)
+  const onRound = useCallback((began: boolean) => {
+    setInRound(began)
+    // Whoever is in a round stays in it, whatever others start.
+    if (began && viewId !== undefined) pick(viewId)
+  }, [pick, viewId])
+  return (
+    <>
+      {on && game && <WalkGameHud key={on.id} viewer={viewer} game={game} viewId={on.id} units={units} onRound={onRound} onLeave={leave} />}
+      {!(on && inRound) && <GameOffer games={games} />}
+    </>
+  )
 }

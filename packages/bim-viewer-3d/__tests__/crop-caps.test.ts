@@ -4,6 +4,7 @@ import { asElementId, type CropBox3d } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { firstKeptHit } from "../src/crop-box";
+import { batchMeshSolids } from "../src/mesh-batches";
 import { KeptDraws } from "../src/kept-draws";
 import { DEFAULT_ELEVATIONS, type Solid } from "../src/native-geometry";
 import { prismsSolid } from "../src/prism-mesh";
@@ -175,6 +176,57 @@ it("keeps a through-hole open and includes the second wall in a shared draw", ()
   expect(above(0.4)?.point.y).toBeCloseTo(0.08, 2);
   expect(above(0)).toBeNull();
   expect(above(1)).toBeNull();
+});
+
+it("keeps millimetre details and pick ownership on distant walls sharing a level with local walls", () => {
+  const { view, hit } = fixture();
+  const log = twoLevels("distant joined walls");
+  for (const x of [0, 450_000_000]) {
+    const joint = { x, y: 0 };
+    const legs = [{ x: x + 5000, y: 0 }, { x, y: 5000 }];
+    for (const [i, end] of legs.entries()) {
+      log.ok({
+        type: "create_element", kind: "wall", elementId: `wall-${x}-${i}`, levelId: "L1",
+        size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: joint, end },
+      });
+    }
+  }
+  view.setAuthored(log.head);
+  const pick = view as unknown as { hitElementId(h: THREE.Intersection): string | null };
+  // At 450 km the next representable Float32 world X is 31.25 mm away.
+  // The second leg's east face is 100 mm from the axis. Probe 1 mm either side.
+  for (const x of [0, 450_000]) {
+    const above = (dx: number) => hit(new THREE.Vector3(x + dx, 5, -2), new THREE.Vector3(0, -1, 0));
+    const inside = above(0.099);
+    expect(inside?.point.y).toBeCloseTo(3, 4);
+    expect(pick.hitElementId(inside!)).toBe(`wall-${x * 1000}-1`);
+    expect(above(0.101)).toBeNull();
+  }
+});
+
+it("draws explicitly shifted batches at their world location and leaves default batches unshifted", () => {
+  const { view, nativeRoot, material, hit } = fixture();
+  const wall = prismsSolid(asElementId("wall"), 1, "wall", [{ outline, z0: 0, z1: 160 }])!;
+  expect(batchMeshSolids([wall], () => "wall").batches[0]?.originM).toBeUndefined();
+  const batch = batchMeshSolids([wall], () => "wall", [5, 1, -3]).batches[0]!;
+  expect(batch.originM).toEqual([5, 1, -3]);
+  nativeRoot.add(view["drawBatch"](batch, wall.elementId, material, true).object);
+  const down = new THREE.Vector3(0, -1, 0);
+  expect(hit(new THREE.Vector3(0, 1, 0), down)?.point.y).toBeCloseTo(0.16, 5);
+  expect(hit(new THREE.Vector3(-5, 1, 3), down)).toBeNull();
+});
+
+it("keeps a damaged mesh out of the shared buffer and preserves the concrete material", () => {
+  const shape = prismsSolid(beam.elementId, 1, "structure", [{ outline, z0: 0, z1: 160 }])!;
+  const valid = { ...shape, materialId: "concrete" };
+  const broken = [
+    { ...shape, mesh: { ...shape.mesh!, positions: shape.mesh!.positions.slice(1) } },
+    { ...shape, mesh: { ...shape.mesh!, indices: shape.mesh!.indices.slice(1) } },
+  ];
+  const { batches, rest } = batchMeshSolids([...broken, valid], () => "structure");
+  expect(rest).toEqual(broken);
+  expect(batches[0]?.materialId).toBe("concrete");
+  expect(batches[0]?.indices).toEqual(shape.mesh!.indices);
 });
 
 it("uses the piece where it stands in its batch, and repeated crop edits skip distant bins", () => {

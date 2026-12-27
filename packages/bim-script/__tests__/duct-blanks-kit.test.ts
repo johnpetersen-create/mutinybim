@@ -65,6 +65,10 @@ describe("duct cut lists from a script", () => {
   it("refuses a missing size, a wrong measure, an empty list and too few reads", async () => {
     const missing = await inScript((ctx, duct) => { const { seam: _seam, ...rest } = shop(duct); return mechanical.ductCutList(ctx, rest as never); });
     expect(missing.error).toMatch(/needs sheet, seam and connector.*none is assumed/);
+    const typo = await inScript((ctx, duct) => mechanical.saveDuctCutList(ctx, "Typo", { ...shop(duct), seam: { ...shop(duct).seam, pockett: units.in(1) } } as never));
+    expect(typo.error).toMatch(/"pockett" \(did you mean "pocket"\?\)/);
+    const mixed = await inScript((ctx, duct) => mechanical.ductCutList(ctx, { ...shop(duct), saved: "Do not drop the shop settings" }));
+    expect(mixed.error).toMatch(/Unknown mechanical.ductCutList options.*jointLength.*Use saved/);
     const number = await inScript((ctx, duct) => mechanical.ductCutList(ctx, { ...shop(duct), jointLength: 60 as never }));
     expect(number.error).toMatch(/jointLength is a measure of length/);
     const nothing = await inScript((ctx, duct) => mechanical.saveDuctCutList(ctx, "Empty", { ...shop(duct), elements: ["nope"] }));

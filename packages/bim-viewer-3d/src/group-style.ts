@@ -20,8 +20,29 @@ export const GROUP_STYLE: Record<RenderGroup, { color: number; roughness: number
   mounting_plane: { color: 0x8fb3d9, roughness: 0.9, metalness: 0, opacity: 0.25 },
   filler: { color: 0x3c3a37, roughness: 0.42, metalness: 0.32 },
   closure: { color: 0xb7b1a6, roughness: 0.5, metalness: 0 },
+  translucent: { color: 0xb8c0c8, roughness: 0.78, metalness: 0.05, opacity: 0.28 },
   glazing: { color: 0x7ba9c4, roughness: 0.06, metalness: 0.28, opacity: 0.36 },
 };
+
+/** A see-through envelope must not shadow the parts inside it, drawn alone or in a batch. */
+export function castsShadow(group: RenderGroup | undefined): boolean {
+  return group !== "glazing" && group !== "translucent" && group !== "mounting_plane";
+}
+
+/** What a thing with no finish of its own is made of where the picture is meant to look real. The colors above tell systems apart in a drawing. */
+const REAL_LOOK: Partial<typeof GROUP_STYLE> = {
+  duct: { color: 0xb4babd, roughness: 0.42, metalness: 0.85 },
+  duct_fitting: { color: 0xaeb4b7, roughness: 0.45, metalness: 0.85 },
+  terminal: { color: 0xeceeec, roughness: 0.5, metalness: 0 },
+  equipment: { color: 0xc3c8cb, roughness: 0.42, metalness: 0.35 },
+  pipe: { color: 0xe6e8e6, roughness: 0.28, metalness: 0 },
+  electrical: { color: 0xe3e4e1, roughness: 0.42, metalness: 0.05 },
+  sprinkler: { color: 0xb23a30, roughness: 0.45, metalness: 0.1 },
+  riser: { color: 0xb4babd, roughness: 0.42, metalness: 0.85 },
+};
+
+/** How a group looks when nothing says what it is made of. */
+export const groupLook = (group: RenderGroup, real: boolean) => (real ? REAL_LOOK[group] : undefined) ?? GROUP_STYLE[group];
 
 export const PART_GROUP: Readonly<Record<PartCategory, RenderGroup>> = {
   mechanical_equipment: "equipment",

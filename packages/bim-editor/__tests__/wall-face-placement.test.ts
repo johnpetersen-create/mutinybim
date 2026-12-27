@@ -233,4 +233,74 @@ describe("native wall opening snaps", () => {
     if (!far.ok || far.model.elements.p0?.kind !== "part") throw new Error("expected free move");
     expect(far.model.elements.p0.host).toBeUndefined();
   });
+
+  it("keeps an old floor switchboard at the free drag position when the move is saved", () => {
+    const board = builtinPartType("builtin:switchboard-800-480-square-d-qed-2-800-a-combination@1")!;
+    const { hosting, ...old } = board.definition;
+    expect(hosting).toBe("floor");
+    expect(isWallFaceMountable(old)).toBe(true);
+    const setup: Command[] = [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "add_architecture", levelId: "L1", walls: [{ wallId: "w", start: { x: 0, y: 0 }, end: { x: 8000, y: 0 }, thicknessMm: 150, heightMm: 3000 }], openings: [], casework: [], rooms: [] },
+      { type: "place_part", partId: "p", typeId: board.id, partType: old, levelId: "L1", position: { x: 2000, y: 1500 } },
+    ];
+    const delta = { x: 100, y: -1200 };
+    const placed = runCmds(setup);
+    expect(nearestWallFace(placed, "L1", { x: 2100, y: 300 })?.wallId).toBe("w");
+    expect(dragWallFace(placed, ["p"], delta)).toBeNull();
+    const result = withUpgradePolicy(() => true, () => executeCommand(placed, { type: "move_elements", ids: ["p"], delta }));
+    if (!result.ok) throw new Error(result.error.message);
+    const moved = result.model.elements.p;
+    if (moved?.kind !== "part") throw new Error("missing switchboard");
+    expect(moved.position).toEqual({ x: 2100, y: 300 });
+    expect(moved.host).toBeUndefined();
+    expect(result.model.elements[board.id]).toEqual(placed.elements[board.id]);
+  });
+
+  it.each(["wall_face", "linked_wall_face"] as const)("previews the saved %s on an old floor switchboard until the drag leaves the wall", (kind) => {
+    const board = builtinPartType("builtin:switchboard-800-480-square-d-qed-2-800-a-combination@1")!;
+    const { hosting: _said, ...old } = board.definition;
+    const setup: Command[] = [{ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 }];
+    if (kind === "wall_face") setup.push({
+      type: "add_architecture", levelId: "L1", openings: [], casework: [], rooms: [],
+      walls: [{ wallId: "w", start: { x: 0, y: 0 }, end: { x: 8000, y: 0 }, thicknessMm: 150, heightMm: 3000 }],
+    });
+    // The linked face survives without a loaded IFC. Its saved offset still applies.
+    const host = kind === "wall_face"
+      ? { kind, elementId: "w", stationMm: 2000, side: 1 } as const
+      : { kind, linkedModelId: "arch", globalId: "partition", start: { x: 0, y: 100 }, end: { x: 8000, y: 100 }, stationMm: 2000, side: 1, faceOffsetMm: 25 } as const;
+    const y = kind === "wall_face" ? 75 : 125;
+    setup.push({ type: "place_part", partId: "p", typeId: board.id, partType: old, levelId: "L1", position: { x: 2000, y }, host });
+    const placed = runCmds(setup);
+    const delta = { x: 100, y: 300 - y };
+    const expected = { host: { ...host, stationMm: 2100 }, position: { x: 2100, y }, rotationDeg: 0 };
+    const preview = dragWallFace(placed, ["p"], delta);
+    expect(preview).toMatchObject(expected);
+    if (!preview) throw new Error("missing wall preview");
+    const saved = runCmds([...setup, { type: "set_part_host", ids: ["p"], host: preview.host }]);
+    expect(saved.elements.p).toMatchObject(expected);
+    expect(runCmds([...setup, { type: "move_elements", ids: ["p"], delta }]).elements.p).toMatchObject(expected);
+    expect(saved.elements[board.id]).toEqual(placed.elements[board.id]);
+    const away = { x: 100, y: 900 };
+    expect(dragWallFace(placed, ["p"], away)).toBeNull();
+    const free = runCmds([...setup, { type: "move_elements", ids: ["p"], delta: away }]).elements.p;
+    expect(free).toMatchObject({ position: { x: 2100, y: y + 900 } });
+    expect(free).not.toHaveProperty("host");
+  });
+
+  it("a person's drag puts an old wall box on the wall, as it does a new one", () => {
+    // Saved before the library said "wall_face", and its shape alone doesn't say so.
+    const box = builtinPartType("builtin:junction-box-4sq@1")!;
+    const { hosting: _said, ...old } = box.definition;
+    const drag = (typeId: string, partType: typeof box.definition) => dragWallFace(runCmds([
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "add_architecture", levelId: "L1", walls: [{ wallId: "w", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 }, thicknessMm: 160, heightMm: 3000 }], openings: [], casework: [], rooms: [] },
+      { type: "place_part", partId: "p", typeId, partType, levelId: "L1", position: { x: 2000, y: 1500 }, offsetMm: 1200 },
+    ]), ["p"], { x: 0, y: -1390 });
+    expect(isWallFaceMountable(old)).toBe(false);
+    expect(drag(box.id, old)).toMatchObject({ host: { kind: "wall_face", elementId: "w" } });
+    expect(drag(box.id, old)).toEqual(drag(box.id, box.definition));
+    // A firm's own blank type is still left where it is dropped.
+    expect(drag("firm:box", old)).toBeNull();
+  });
 });

@@ -161,6 +161,56 @@ export function segmentSpansInOutline(outline: readonly Vec2[], a: Vec2, b: Vec2
   return out;
 }
 
+/**
+ * True when the whole segment lies inside or no farther than toleranceMm
+ * outside a simple closed outline. A concave corner can cut across a segment
+ * between two inside endpoints. Cover the segment with the exact interior
+ * intervals plus each edge's tolerance strip and round end caps.
+ */
+export function segmentWithinOutline(outline: readonly Vec2[], a: Vec2, b: Vec2, toleranceMm = 0): boolean {
+  const len = distance(a, b);
+  if (outline.length < 3 || !Number.isFinite(len) || !Number.isFinite(toleranceMm) || toleranceMm < 0) return false;
+  const eps = 1e-6;
+  if (len < eps) return pointInOutline(a, outline) || distanceToOutline(a, outline) <= toleranceMm + eps;
+  const spans = segmentSpansInOutline(outline, a, b);
+  if (spans.some(([lo, hi]) => lo <= eps && hi >= len - eps)) return true;
+
+  const along = scale(sub(b, a), 1 / len);
+  for (let i = 0; i < outline.length; i++) {
+    const c = outline[i], d = outline[(i + 1) % outline.length];
+    if (!c || !d) return false;
+    // Each vertex contributes one disk between its adjoining strips.
+    const relative = sub(c, a);
+    const offset = Math.abs(cross(relative, along));
+    if (offset <= toleranceMm + eps) {
+      const center = dot(relative, along);
+      const half = Math.sqrt(Math.max(0, (toleranceMm - offset) * (toleranceMm + offset)));
+      spans.push([center - half, center + half]);
+    }
+    const edge = sub(d, c), size = length(edge);
+    if (size < eps) continue;
+    // Clip the distance t along a→b in the edge's local axes.
+    const axis = scale(edge, 1 / size);
+    let lo = 0, hi = len;
+    const clip = (start: number, slope: number, min: number, max: number) => {
+      if (Math.abs(slope) * len < eps) return start >= min - eps && start <= max + eps;
+      const t0 = (min - start) / slope, t1 = (max - start) / slope;
+      lo = Math.max(lo, Math.min(t0, t1));
+      hi = Math.min(hi, Math.max(t0, t1));
+      return hi >= lo;
+    };
+    if (clip(-dot(relative, axis), dot(along, axis), 0, size)
+      && clip(-cross(relative, axis), cross(along, axis), -toleranceMm, toleranceMm)) spans.push([lo, hi]);
+  }
+  let covered = 0;
+  for (const [lo, hi] of spans.sort((x, y) => x[0] - y[0])) {
+    if (lo > covered + eps) return false;
+    covered = Math.max(covered, hi);
+    if (covered >= len - eps) return true;
+  }
+  return false;
+}
+
 const ANGLE_EPS = 1e-6;
 
 export function isParallel(direction: Vec2, axis: Vec2): boolean {

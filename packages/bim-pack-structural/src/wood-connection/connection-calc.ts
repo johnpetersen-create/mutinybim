@@ -3,6 +3,7 @@ import { z } from "zod";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { fmt, passes, ratio, round, type CalcIssue, type CalcStep, type CalcValue, type Check } from "../aci-concrete";
 import { nds } from "../wood-beam";
+import { citedTo } from "../wood-design/nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "../wood-design/nds-edition";
 import { combinedValue, dowelBearingStrength, geometryFactor, groupActionFactor, headPullThrough, SMALL_DOWEL_IN, withdrawalPerInch, yieldValues, type YieldMode } from "./dowel";
 
@@ -271,7 +272,7 @@ export function runWoodConnection(raw: unknown): CalcOutput<WoodConnectionResult
   const rule = ndsRuleFor(i.nds, WOOD_CONNECTION_CALC_ID);
   if (!rule.ok) return refusedOutput(WOOD_CONNECTION_NOTICE, "refused", [{ message: `nds: ${rule.reason}` }]);
   const o = woodConnection(i);
-  if (!o.ok) return refusedOutput(WOOD_CONNECTION_NOTICE, "refused", o.refusals.map((r) => ({ message: r.message, cite: [nds(r.clause, "fastener placement and penetration")] })));
+  if (!o.ok) return citedTo(rule.edition, refusedOutput(WOOD_CONNECTION_NOTICE, "refused", o.refusals.map((r) => ({ message: r.message, cite: [nds(r.clause, "fastener placement and penetration")] }))));
   const r = o.result;
   const worst = r.checks.reduce((a, c) => (c.utilisation > a.utilisation ? c : a));
   const failed = r.checks.filter((c) => !passes(c));
@@ -305,7 +306,7 @@ export function runWoodConnection(raw: unknown): CalcOutput<WoodConnectionResult
     { severity: "info", message: WOOD_CONNECTION_NOT_CHECKED, cite: [] },
     ...failed.map((c): CalcIssue => ({ severity: "error", message: `${i.mark ?? "Connection"}: ${c.label} is over its limit, ${c.words} (${fmt(c.utilisation * 100, 1)}%)`, cite: c.cite })),
   ];
-  return { values, steps, issues, detail: r };
+  return citedTo(rule.edition, { values, steps, issues, detail: r });
 }
 
 /** Three 16d common nails, 2x to 2x. AWC tabulates 141 lb for each at G 0.50 with 10 diameters of penetration. */
@@ -331,9 +332,9 @@ export const WOOD_CONNECTION_CALC = defineCalc({
   id: WOOD_CONNECTION_CALC_ID,
   version: WOOD_CONNECTION_VERSION,
   domain: "struct",
-  title: "Wood connection (NDS 2018 ASD)",
+  title: "Wood connection (NDS 2018 or 2024, ASD)",
   summary:
-    "Nails, wood screws, lag screws or bolts joining wood to wood, or a steel side plate to wood, by the 2018 NDS: the yield limit equations in single or double shear, withdrawal, head pull-through and the combined load, with the duration, wet service, group action, geometry, end grain and toe-nail factors. The engineer states the loads, specific gravities, bending yield strength, sizes and distances with their sources. Too little penetration, distances under the least allowed, end-grain withdrawal of nails and an edition other than 2018 are refused.",
+    "Nails, wood screws, lag screws or bolts joining wood to wood, or a steel side plate to wood, by the NDS, 2018 or 2024: the yield limit equations in single or double shear, withdrawal, head pull-through and the combined load, with the duration, wet service, group action, geometry, end grain and toe-nail factors. The engineer states the loads, specific gravities, bending yield strength, sizes and distances with their sources. Too little penetration, distances under the least allowed, end-grain withdrawal of nails and an edition this calc has no rules for are refused.",
   codeFamily: null,
   needsModel: false,
   input: woodConnectionInputSchema,

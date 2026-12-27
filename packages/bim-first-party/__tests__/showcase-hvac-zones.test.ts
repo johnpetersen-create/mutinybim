@@ -50,6 +50,17 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     for (const e of mapped) expect(e.sizing).toBeDefined();
   });
 
+  it("gives break room 219B no supply air from RTU-81, whose zone it is on with only an exhaust grille", () => {
+    const { mapped, roomOfZone } = showcaseHvacZones(model);
+    const unit = mapped.find((e) => e.equipmentMark === "RTU-81");
+    expect(unit?.zoneNames.map((z) => roomOfZone.get(z))).toEqual(["218 NOC / OPERATIONS CENTER"]);
+    expect(unit?.exhaustOnlyZoneNames?.map((z) => roomOfZone.get(z))).toEqual(["219B OPS OFFICE & BREAK"]);
+    expect(unit?.terminals).toEqual([expect.objectContaining({ airflow: expect.objectContaining({ source: "design_data", detail: expect.stringContaining("1600 cfm") }) })]);
+    expect(JSON.stringify(model.elements[HVAC_ZONES_NOTE])).toContain("No supply air: 219B OPS OFFICE & BREAK, exhausted with no supply diffuser from this unit.");
+    expect(JSON.stringify(model.elements["note-m319-basis"])).toContain("Break room 219B is on the unit's zone with only an exhaust grille");
+    expect(sheetProof(model, "sheet-m319", { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
+  });
+
   it("shows a six-ton candidate awaiting selection", () => {
     const unit = model.elements["rtu-1"];
     if (unit?.kind !== "part") throw new Error("Missing rooftop unit");

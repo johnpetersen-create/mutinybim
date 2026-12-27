@@ -14,6 +14,7 @@ describe('Message units dialog', () => {
       <MessageUnitsDialog model={model} canEdit blockedReason="" submit={submit} onClose={close} />
     </MutinyThemeProvider>)
     const dialog = screen.getByRole('dialog', { name: 'Message units' })
+    expect(dialog.textContent).toContain('linked measurements in drawing notes')
     const themeRoot = dialog.closest<HTMLElement>('[data-mutiny-root]')
     const backdrop = themeRoot?.querySelector('[data-slot="dialog-backdrop"]')
     const theme = colorScheme === 'dark' ? mutinyDarkTheme : mutinyDefaultTheme

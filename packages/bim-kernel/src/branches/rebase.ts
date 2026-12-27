@@ -130,8 +130,15 @@ function findRebaseDuplicateDocument(
   after: ModelState,
   changedIds: readonly ElementId[],
 ): { readonly message: string; readonly elementIds: readonly string[] } | null {
-  const existingViews = elementsOfKind(before.elements, "view");
-  const existingViewports = elementsOfKind(before.elements, "viewport");
+  // As the step leaves them: one step may take a view off a sheet and place it again, or move it out of the way.
+  const existingViews = elementsOfKind(before.elements, "view").flatMap((v) => {
+    const now = after.elements[v.id];
+    return now?.kind === "view" ? [now] : [];
+  });
+  const existingViewports = elementsOfKind(before.elements, "viewport").flatMap((v) => {
+    const now = after.elements[v.id];
+    return now?.kind === "viewport" ? [now] : [];
+  });
   const lookupBeforeView = (id: ElementId) => {
     const el = before.elements[id];
     return el?.kind === "view" && !el.deleted ? el : null;

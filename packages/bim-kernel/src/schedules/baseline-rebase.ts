@@ -143,8 +143,11 @@ function shift(value: string, count: number, unit: Lane["unit"]): string | null 
 function origins(lanes: ReadonlyMap<string, Lane>, anchor: string): (axis: Lane) => string | null {
   const memo = new Map<string, string | null>();
   function resolve(axis: Lane): string | null {
-    if (memo.has(axis.id)) return memo.get(axis.id)!;
-    const parentOrigin = axis.parentId ? resolve(lanes.get(axis.parentId)!) : anchor;
+    const known = memo.get(axis.id);
+    if (known !== undefined) return known;
+    const parent = axis.parentId ? lanes.get(axis.parentId) : undefined;
+    if (axis.parentId && !parent) throw new Error(`Lane ${axis.id} refers to missing parent ${axis.parentId}.`);
+    const parentOrigin = parent ? resolve(parent) : anchor;
     const own = parentOrigin ? shift(parentOrigin, axis.offset, axis.unit) : null;
     memo.set(axis.id, own);
     return own;
@@ -173,7 +176,8 @@ function preparationOverlap(rows: readonly ScheduleRebaseChange[]): (window: Dat
     let lo = 0, hi = prep.length;
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
-      if (prep[mid]!.start < window.endExclusive) lo = mid + 1;
+      const item = prep[mid];
+      if (item && item.start < window.endExclusive) lo = mid + 1;
       else hi = mid;
     }
     const hit = maxEnd[lo - 1];
@@ -252,16 +256,22 @@ function scheduleDependencies(
     outbound.set(from, after);
     remaining.set(to, (remaining.get(to) ?? 0) + 1);
   }
+  const timingAt = (key: string): Timing => {
+    const timing = timings.get(key);
+    if (!timing) throw new Error(`The schedule has no activity ${key}.`);
+    return timing;
+  };
   const queue = [...timings.keys()].filter((key) => !remaining.has(key));
   const done = new Set<string>();
-  for (let i = 0; i < queue.length; i++) {
-    const key = queue[i]!, timing = timings.get(key)!;
+  // Activities join the end of the queue as their last dependency clears.
+  for (const key of queue) {
+    const timing = timingAt(key);
     const { row, lane } = timing;
     done.add(key);
     let periods = 0;
     for (const link of inbound.get(key) ?? []) {
       const priorKey = timingKey(link.from);
-      const prior = (changed.get(priorKey) ?? timings.get(priorKey)!.row).after;
+      const prior = (changed.get(priorKey) ?? timingAt(priorKey).row).after;
       const proposed = row.after;
       const stop = (kind: ScheduleLogicBlocker["kind"]) => {
         blockers.push({ kind, activity: timing.key, dependencyId: link.id });
@@ -289,7 +299,9 @@ function scheduleDependencies(
       }
     }
     for (const next of outbound.get(key) ?? []) {
-      const count = remaining.get(next)! - 1;
+      const waiting = remaining.get(next);
+      if (waiting === undefined) continue;
+      const count = waiting - 1;
       remaining.set(next, count);
       if (count === 0) queue.push(next);
     }

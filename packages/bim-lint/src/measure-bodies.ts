@@ -1,7 +1,26 @@
-import { isPartModel3, type ModelState } from "@permitzip/bim-kernel";
+import { isPartModel3, lengthText, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import { measurePair, type PairMeasure } from "./geometry/convex";
 import type { BodyRecord } from "./index-state";
 import { usesMeshHulls } from "./shapes";
+
+/** Past 2 in. a clash is rerouted or accepted whatever the exact depth is (mm). */
+const DEEP_MM = 50.8;
+
+/** How deep the checks measure a cut part exactly: well past the tolerance that decides hard or soft. */
+export const enoughDepthMm = (toleranceIn: number): number => Math.max(DEEP_MM, 2 * toleranceIn * 25.4);
+
+type Overlap = Extract<PairMeasure, { kind: "overlap" }>;
+
+/** An overlap's depth in a message: "at least" where only a bound was proved, rounded down so it stays true. */
+export function depthText(m: Overlap, units: UnitSystem, exact: (mm: number, units: UnitSystem) => string = lengthText): string {
+  return m.atLeast ? `at least ${lengthText(m.depthMm, units, { round: "down" })}` : exact(m.depthMm, units);
+}
+
+/** How far to move something out of an overlap, and `extraMm` further. */
+export function moveOutText(m: Overlap, extraMm: number, units: UnitSystem): string {
+  const mm = m.depthMm + extraMm;
+  return m.atLeast ? `more than ${lengthText(mm, units, { round: "down" })}` : `at least ${lengthText(mm, units, { round: "up" })}`;
+}
 
 export function boxGap(a: BodyRecord["box"], b: BodyRecord["box"]): number {
   const dx = Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x);
@@ -24,7 +43,7 @@ function hasExtrusionBounds(model: ModelState, body: BodyRecord): boolean {
 }
 
 /** The clash rules and direct inspection must use the same separation proof. */
-export function measureBodyPair(model: ModelState, body: BodyRecord, other: BodyRecord, far: number): PairMeasure {
+export function measureBodyPair(model: ModelState, body: BodyRecord, other: BodyRecord, far: number, enoughMm = Infinity): PairMeasure {
   const a = body.pieces();
   const b = other.pieces();
   // A thin face on a placed part can project deeply into a wall. Judge
@@ -33,7 +52,7 @@ export function measureBodyPair(model: ModelState, body: BodyRecord, other: Body
   const first = body.elementId && model.elements[body.elementId]?.kind;
   const second = other.elementId && model.elements[other.elementId]?.kind;
   const partWall = (first === "part" && second === "wall") || (first === "wall" && second === "part");
-  const result = measurePair(a, b, far, partWall ? "separation" : "intersection");
+  const result = measurePair(a, b, far, partWall ? "separation" : "intersection", enoughMm);
   // Hull vertices are Float32. Rounding out past a flat bearing face can
   // turn contact into a hard clash. A separating plane in the original
   // double-precision bounds proves there's no penetration. Keep the gap

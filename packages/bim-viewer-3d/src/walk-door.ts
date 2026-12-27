@@ -1,9 +1,10 @@
 import * as THREE from "three";
-import { gripOnFace, type GripBox, type PartGrip, type RideOf, type Vec2 } from "@permitzip/bim-kernel";
+import { gripOnFace, type GripBox, type OpenMotion, type PartGrip, type RideOf, type Vec2 } from "@permitzip/bim-kernel";
 import { MM, kernelToScene } from "./coords";
 import type { Solid } from "./native-geometry";
 import { isMesh } from "./scene-objects";
 import { leafBox, outerPart } from "./walk-door-grips";
+import { leafMotion } from "./walk-doors";
 import { looseBodies } from "./walk-fittings";
 import type { HandGrip, HandHold } from "./walk-grip";
 import { handGrip } from "./walk-hold";
@@ -27,6 +28,7 @@ const LEVER_TURN = THREE.MathUtils.degToRad(42);
 
 interface Piece {
   mesh: THREE.Mesh;
+  motion?: OpenMotion;
   bounds: THREE.Box3;
   /** Drawn by another part that is said to be put on the door. */
   putOn?: boolean;
@@ -42,6 +44,7 @@ function pieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4): Piec
   const body = solid.mesh;
   if (!body?.prismEnds) return [];
   let start = 0;
+  let range = 0;
   const point = new THREE.Vector3();
   return body.prismEnds.map(end => {
     const positions = new Float32Array((end - start) * 3);
@@ -57,6 +60,11 @@ function pieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4): Piec
       point.z += solid.center[2];
       bounds.expandByPoint(point.applyMatrix4(axes));
     }
+    // Prisms are emitted in vertex order, even when their caps are ear-clipped.
+    const first = body.indices[start] ?? -1;
+    let travel = body.travel?.[range];
+    while (travel && travel.to <= first) travel = body.travel?.[++range];
+    const motion = travel && travel.from <= first ? travel.motion : undefined;
     start = end;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
@@ -64,7 +72,7 @@ function pieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4): Piec
     geometry.computeVertexNormals();
     const mesh = new THREE.Mesh(geometry, finish);
     mesh.position.fromArray(solid.center);
-    return { mesh, bounds, closes: solid.group === "closure" };
+    return { mesh, bounds, motion, closes: solid.group === "closure" };
   });
 }
 
@@ -203,35 +211,49 @@ export class WalkDoor {
       this.roll(moving, axes, along, normal);
     } else {
       const sweeps = spec.sweeps.slice(0, spec.operation.startsWith("DOUBLE_DOOR") ? 2 : 1);
-      const names = new Set(["leaf", ...sweeps.map((_, i) => `leaf_${i + 1}`)]);
-      for (const [i, sweep] of sweeps.entries()) {
+      // Keep the old plan-based fallback for add-ons that supply only sweeps.
+      const groups = new Map<OpenMotion, Piece[]>();
+      for (const piece of all) if (piece.motion) {
+        const parts = groups.get(piece.motion) ?? [];
+        parts.push(piece);
+        groups.set(piece.motion, parts);
+      }
+      const leaves = groups.size ? [...groups] : sweeps.flatMap((sweep): [OpenMotion, Piece[]][] => {
         const hinge = new THREE.Vector3(...kernelToScene(sweep.hinge.x, sweep.hinge.y, 0)).dot(along);
         const sign = Math.sign(direction(sweep.toward).dot(along));
         const side = Math.sign(direction(sweep.out).dot(normal));
-        const parts = moving.filter(({ bounds }) => {
-          const middle = (bounds.min.x + bounds.max.x) / 2;
-          return (middle - hinge) * sign < sweep.r * MM;
-        });
-        if (!parts.length) continue;
+        const parts = moving.filter(({ bounds }) => ((bounds.min.x + bounds.max.x) / 2 - hinge) * sign < sweep.r * MM);
+        if (!parts.length) return [];
         const box = extent(parts);
-        // Seat the pivot on the actual leaf, even when the plan symbol's
-        // nominal jamb depth differs from the installed frame.
-        const x = sign > 0 ? box.min.x : box.max.x;
-        const z = side > 0 ? box.max.z : box.min.z;
-        // The door draws a frame inside its opening, so its leaf is narrower than one the hardware is set out for.
-        const middle = (opening.min.x + opening.max.x) / 2;
-        const from = sweeps.length > 1 && sign < 0 ? middle : opening.min.x;
-        const to = sweeps.length > 1 && sign > 0 ? middle : opening.max.x;
-        const middleOf = ({ bounds: b }: Piece) => (b.min.x + b.max.x) / 2;
+        const at = new THREE.Vector3(sign > 0 ? box.min.x : box.max.x, 0, side > 0 ? box.max.z : box.min.z).applyMatrix4(axes);
+        return [[{ pivotMm: { x: at.x / MM, y: -at.z / MM }, angleDeg: sign * side * 90 }, parts]];
+      });
+      const names = new Set(["leaf", ...leaves.map((_, i) => `leaf_${i + 1}`)]);
+      const boxes = leaves.map(([, parts]) => extent(parts));
+      const nearest = (p: Piece) => {
+        const centre = p.bounds.getCenter(new THREE.Vector3());
+        let best = Infinity, index = -1;
+        for (const [i, box] of boxes.entries()) {
+          const d = box.distanceToPoint(centre);
+          if (d < best) { best = d; index = i; }
+        }
+        return index;
+      };
+      for (const [i, [motion, parts]] of leaves.entries()) {
+        const box = boxes[i];
+        if (!box) continue;
+        const { origin, sign, side, step } = leafMotion(motion, along, axes, box);
+        // Let hardware at the jamb ride too, but leave fittings on a fixed panel behind.
+        const from = box.min.x - opening.min.x < .05 ? opening.min.x : box.min.x;
+        const to = opening.max.x - box.max.x < .05 ? opening.max.x : box.max.x;
         const on = this.fittings.filter((p) => {
           if (p.ride === "stays") return false;
-          if (!p.ride || !names.has(p.ride.piece)) return rides(from, to, box, head, p);
-          // "leaf" on a pair is whichever leaf it is nearer.
-          return p.ride.piece === `leaf_${i + 1}` || (p.ride.piece === "leaf" && (sweeps.length === 1 || (middleOf(p) - middle) * sign <= 0));
+          if (!p.ride || !names.has(p.ride.piece)) return nearest(p) === i && rides(from, to, box, head, p);
+          return p.ride.piece === `leaf_${i + 1}` || (p.ride.piece === "leaf" && nearest(p) === i);
         });
-        const pivot = this.mount([...parts, ...on], new THREE.Vector3(x, box.min.y, z).applyMatrix4(axes));
+        const pivot = this.mount([...parts, ...on], origin);
         if (!this.grips(pivot, axes, box, sign, on, side)) this.plainHandles(pivot, axes, box, sign);
-        this.motions.push(t => { pivot.rotation.y = side * sign * t * Math.PI / 2; });
+        this.motions.push(t => step(pivot, t));
       }
     }
     this.group.traverse(obj => {

@@ -14,6 +14,7 @@ Model settings record the Structural code basis in the existing model-wide
 | IRC | `code_of_record.structural.irc` | `structural.irc` |
 | AISI S100 | `code_of_record.structural.aisi_s100` | `structural.aisi_s100` |
 | AISI S240 | `code_of_record.structural.aisi_s240` | `structural.aisi_s240` |
+| TMS 402 | `code_of_record.structural.tms402` | `structural.tms402` |
 
 Each record uses the kernel's existing `CodeOfRecord` fields and determination
 history. The source or project reference is saved in the determination's

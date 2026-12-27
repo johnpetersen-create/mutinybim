@@ -2,9 +2,9 @@
 import type { BimElement, UnitSystem } from "@permitzip/bim-kernel";
 import {
   forceSum, GRAVITY_TRANSFER_CATEGORY, GRAVITY_TRANSFER_CLASS, gravityTransferOf, gravityTransferPlacement, gravityTransferSets, isFloorFraming, isGravityTransfer, isRoofFraming, LOAD_SOURCE_MAX, readTransferSettings, reviewValues,
-  transferSettingValues, type CaseForces, type Target,
+  transferSettingValues, type CaseForces, type StatedAddedLoad, type Target, type TransferCase,
 } from "@permitzip/bim-pack-structural";
-import { measure, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { elementsOf, unitsOf } from "./kit-wall-framing";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -23,8 +23,9 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * supports, discontinuous walls and concentrated loads are findings with the
  * framing the path needs proposed, never added. Bearing is geometric until an
  * engineer's current review verifies it; a change to the geometry, loads or
- * supports makes the review stale. Nothing is sized, no load combination is
- * formed, and no capacity is checked.
+ * supports makes the review stale. A truss carries the reactions its supplier
+ * states; wind that lifts keeps its sign. Nothing is sized, no load combination
+ * is formed, and no capacity is checked.
  */
 
 export interface StatedLoad {
@@ -34,11 +35,31 @@ export interface StatedLoad {
   readonly source: string;
 }
 
+export interface AddedLoadSpec {
+  readonly id: string;
+  /** The wall it sits on. */
+  readonly on: string;
+  readonly case: TransferCase;
+  /** Pounds per foot along the wall. Give this or `lb`. */
+  readonly plf?: number;
+  /** One load, in pounds. */
+  readonly lb?: number;
+  readonly from?: Measure;
+  readonly to?: Measure;
+  readonly at?: Measure;
+  readonly source: string;
+}
+
 export interface GravityTransferSpec {
   /** The floor and roof framing sets whose loads this carries. Each set in one transfer only. */
   readonly framing: readonly string[];
   readonly floorLoads?: { readonly dead?: StatedLoad; readonly live?: StatedLoad };
-  readonly roofLoads?: { readonly dead?: StatedLoad; readonly roofLive?: StatedLoad; readonly snow?: StatedLoad };
+  readonly roofLoads?: { readonly dead?: StatedLoad; readonly roofLive?: StatedLoad; readonly snow?: StatedLoad; readonly windDown?: StatedLoad; readonly windUp?: StatedLoad };
+  /**
+   * Loads on walls that no framing set gives: a wall's own weight, a rim, a chimney. A line load runs the wall's length,
+   * or from `from` to `to` along it; a point load sits at `at`. Listing them replaces those it had.
+   */
+  readonly addedLoads?: readonly AddedLoadSpec[];
   /** Change this transfer set; leave out to create one. A new one is placed on the lowest level its framing bears on. */
   readonly id?: string;
 }
@@ -48,6 +69,9 @@ export interface TransferForces {
   readonly floorLive: Measure;
   readonly roofLive: Measure;
   readonly snow: Measure;
+  readonly windDown: Measure;
+  /** Wind that lifts: negative. */
+  readonly windUp: Measure;
 }
 
 export interface GravityTransferInfo {
@@ -56,8 +80,10 @@ export interface GravityTransferInfo {
   readonly review: { readonly state: "none" | "current" | "stale"; readonly changed: readonly string[]; readonly by: string | null; readonly date: string | null; readonly source: string | null };
   readonly loads: readonly { readonly id: string; readonly psf: number; readonly source: string }[];
   readonly framing: readonly { readonly id: string; readonly kind: "floor" | "roof"; readonly members: number; readonly carried: boolean }[];
-  readonly members: readonly { readonly id: string; readonly label: string; readonly role: string; readonly span: Measure; readonly on: readonly [string, string]; readonly reactions: readonly [TransferForces, TransferForces]; readonly pointLoads: number }[];
-  readonly walls: readonly { readonly id: string; readonly carries: TransferForces; readonly pointLoads: number; readonly headers: readonly { readonly openingId: string; readonly span: Measure; readonly jambs: readonly [TransferForces, TransferForces] }[] }[];
+  readonly members: readonly { readonly id: string; readonly label: string; readonly role: string; readonly span: Measure; readonly on: readonly [string, string]; readonly reactions: readonly [TransferForces, TransferForces]; /** A continuous member's supports between its ends. */ readonly between: readonly { readonly on: string; readonly at: Measure; readonly reaction: TransferForces }[]; readonly pointLoads: number }[];
+  readonly walls: readonly { readonly id: string; readonly carries: TransferForces; readonly pointLoads: number; readonly headers: readonly { readonly openingId: string; readonly span: Measure; readonly jambs: readonly [TransferForces, TransferForces] }[]; readonly packs: readonly { readonly id: string; readonly label: string; readonly carries: TransferForces; readonly from: readonly string[]; readonly offset: Measure }[] }[];
+  /** Trusses, with the reactions their supplier states. */
+  readonly trusses: readonly { readonly part: string; readonly mark: string; readonly bearings: readonly { readonly id: string; readonly on: string; readonly reaction: TransferForces }[] }[];
   readonly posts: readonly { readonly id: string; readonly label: string; readonly carries: TransferForces }[];
   readonly foundations: readonly { readonly id: string; readonly reaction: TransferForces; readonly from: readonly string[] }[];
   readonly handedOff: readonly { readonly id: string; readonly load: TransferForces; readonly from: readonly string[] }[];
@@ -68,14 +94,15 @@ export interface GravityTransferInfo {
   readonly findings: readonly { readonly severity: "error" | "warning" | "info"; readonly code: string; readonly message: string; readonly ids: readonly string[] }[];
 }
 
-const SPEC_OPTIONS = knownOptionKeys<GravityTransferSpec>({ framing: true, floorLoads: true, roofLoads: true, id: true });
+const SPEC_OPTIONS = knownOptionKeys<GravityTransferSpec>({ framing: true, floorLoads: true, roofLoads: true, addedLoads: true, id: true });
 const FLOOR_OPTIONS = knownOptionKeys<NonNullable<GravityTransferSpec["floorLoads"]>>({ dead: true, live: true });
-const ROOF_OPTIONS = knownOptionKeys<NonNullable<GravityTransferSpec["roofLoads"]>>({ dead: true, roofLive: true, snow: true });
+const ROOF_OPTIONS = knownOptionKeys<NonNullable<GravityTransferSpec["roofLoads"]>>({ dead: true, roofLive: true, snow: true, windDown: true, windUp: true });
+const ADDED_OPTIONS = knownOptionKeys<AddedLoadSpec>({ id: true, on: true, case: true, plf: true, lb: true, from: true, to: true, at: true, source: true });
 const LOAD_OPTIONS = knownOptionKeys<StatedLoad>({ psf: true, source: true });
 
 const fail = (call: string, message: string): never => { throw new ScriptRunError(`${call}: ${message}`); };
 const force = (n: number): Measure => measure("force", Math.round(n * 10) / 10, "N");
-const forces = (f: CaseForces): TransferForces => ({ dead: force(f.dead), floorLive: force(f.floor_live), roofLive: force(f.roof_live), snow: force(f.snow) });
+const forces = (f: CaseForces): TransferForces => ({ dead: force(f.dead), floorLive: force(f.floor_live), roofLive: force(f.roof_live), snow: force(f.snow), windDown: force(f.wind_down), windUp: force(f.wind_up) });
 const targetName = (t: Target) => (t.kind === "missing" ? "nothing" : t.id);
 
 function stated(call: string, what: string, l: StatedLoad | undefined): StatedLoad | undefined {
@@ -85,6 +112,20 @@ function stated(call: string, what: string, l: StatedLoad | undefined): StatedLo
   if (typeof l.source !== "string" || l.source.trim().length < 3) fail(call, `${what}.source says where the load comes from (a code table, a takeoff): at least 3 characters.`);
   if (l.source.length > LOAD_SOURCE_MAX) fail(call, `${what}.source is at most ${LOAD_SOURCE_MAX} characters.`);
   return { psf: l.psf, source: l.source.trim() };
+}
+
+function addedLoad(call: string, i: number, l: AddedLoadSpec, elements: Readonly<Record<string, BimElement>>): StatedAddedLoad {
+  const what = `addedLoads[${i}]`;
+  assertKnownOptions(l, ADDED_OPTIONS, `${call} ${what}`);
+  if (elements[l.on]?.kind !== "wall") fail(call, `${what}.on is ${l.on}, which is not a wall in the model.`);
+  const mm = (k: "from" | "to" | "at") => {
+    const m = l[k];
+    if (m === undefined) return {};
+    if (m.kind !== "length") fail(call, `${what}.${k} is a length along the wall, such as units.ft(6).`);
+    return { [`${k}_mm`]: Math.round(measureIn(m, "mm") * 10) / 10 };
+  };
+  if ((l.plf === undefined) === (l.lb === undefined)) fail(call, `${what} is a line load (plf) or a point load (lb), one of them.`);
+  return { id: l.id, on: l.on, case: l.case, ...(l.plf !== undefined ? { plf: l.plf } : {}), ...(l.lb !== undefined ? { lb: l.lb } : {}), ...mm("from"), ...mm("to"), ...mm("at"), source: l.source };
 }
 
 function transferElement(ctx: ScriptContext, call: string, id: string): BimElement {
@@ -102,12 +143,15 @@ function info(call: string, elements: Readonly<Record<string, BimElement>>, el: 
     framing: read.framing.map((f) => ({ id: f.id, kind: f.kind, members: f.members, carried: f.carried })),
     members: r.spans.filter((s) => forceSum(s.applied) > 0 || s.pointLoads.length > 0).map((s) => ({
       id: s.id, label: s.label, role: s.role, span: measure("length", Math.round(s.spanMm), "mm"), on: [targetName(s.supports[0]), targetName(s.supports[1])] as const,
-      reactions: [forces(s.reactionA), forces(s.reactionB)] as const, pointLoads: s.pointLoads.length,
+      reactions: [forces(s.reactionA), forces(s.reactionB)] as const,
+      between: s.between.map((b) => ({ on: targetName(b.target), at: measure("length", Math.round(b.station), "mm"), reaction: forces(b.reaction) })), pointLoads: s.pointLoads.length,
     })),
     walls: r.walls.filter((w) => forceSum(w.received) > 0).map((w) => ({
       id: w.id, carries: forces(w.received), pointLoads: w.pointLoads.length,
       headers: w.headers.map((h) => ({ openingId: h.openingId, span: measure("length", Math.round(h.spanMm), "mm"), jambs: [forces(h.reactions[0]), forces(h.reactions[1])] as const })),
+      packs: w.packs.map((k) => ({ id: k.packId, label: k.label, carries: forces(k.load), from: k.from, offset: measure("length", Math.round(k.offsetMm), "mm") })),
     })),
+    trusses: r.trusses.map((t) => ({ part: t.id, mark: t.label, bearings: t.bearings.map((b) => ({ id: b.id, on: targetName(b.target), reaction: forces(b.load) })) })),
     posts: r.posts.map((p) => ({ id: p.id, label: p.label, carries: forces(p.load) })),
     foundations: r.foundations.map((f) => ({ id: f.id, reaction: forces(f.load), from: f.from })),
     handedOff: r.handoffs.map((h) => ({ id: h.id, load: forces(h.load), from: h.from })),
@@ -143,9 +187,10 @@ export const gravityTransfer = {
       if (dup) fail(call, `${dup} is already carried by gravity transfer ${other.id}: its loads would be counted twice. Change that set, or take ${dup} out of it.`);
     }
     const floor = { dead: stated(call, "floorLoads.dead", spec.floorLoads?.dead), floor_live: stated(call, "floorLoads.live", spec.floorLoads?.live) };
-    const roof = { dead: stated(call, "roofLoads.dead", spec.roofLoads?.dead), roof_live: stated(call, "roofLoads.roofLive", spec.roofLoads?.roofLive), snow: stated(call, "roofLoads.snow", spec.roofLoads?.snow) };
+    const roof = { dead: stated(call, "roofLoads.dead", spec.roofLoads?.dead), roof_live: stated(call, "roofLoads.roofLive", spec.roofLoads?.roofLive), snow: stated(call, "roofLoads.snow", spec.roofLoads?.snow), wind_down: stated(call, "roofLoads.windDown", spec.roofLoads?.windDown), wind_up: stated(call, "roofLoads.windUp", spec.roofLoads?.windUp) };
+    const added = spec.addedLoads?.map((l, i) => addedLoad(call, i, l, elements));
     const drop = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
-    const encoded = transferSettingValues({ framing: spec.framing, floorLoads: drop(floor), roofLoads: drop(roof) });
+    const encoded = transferSettingValues({ framing: spec.framing, floorLoads: drop(floor), roofLoads: drop(roof), ...(added ? { added } : {}) });
     if ("refused" in encoded) return fail(call, encoded.refused);
     if (spec.id !== undefined) {
       const had = elements[spec.id];

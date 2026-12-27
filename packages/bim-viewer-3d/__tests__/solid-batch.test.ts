@@ -237,6 +237,23 @@ describe("finding one of many", () => {
   });
 });
 
+it("hands a walk the shapes it was made from, so groups with the same shape don't each copy it", () => {
+  const shape = new THREE.BoxGeometry(2, 1, 1);
+  const [one, other] = [batchOf([piece("a", [0, 0, 0], { shape }), piece("b", [5, 0, 0])]), batchOf([piece("c", [90, 0, 0], { shape })])];
+  const place = (batch: SolidBatch, id: string) => batch.solids.findIndex(({ elementId }) => elementId === id);
+  expect(one.shapeOf(place(one, "a"))).toBe(shape);
+  expect(other.shapeOf(place(other, "c"))).toBe(shape);
+  expect(one.shapeOf(place(one, "b"))).toBe(unit);
+  expect(shape.boundingBox?.max.toArray()).toEqual([1, 0.5, 0.5]);
+  // Letting go of one group leaves the shape to the others. A disposed shape keeps its points, so listen for it.
+  const letGo = jest.fn();
+  shape.addEventListener("dispose", letGo);
+  one.dispose();
+  expect(letGo).not.toHaveBeenCalled();
+  expect(other.shapeOf(place(other, "c"))).toBe(shape);
+  expect(other.shapeOf(0).getAttribute("position").count).toBe(24);
+});
+
 describe("lines that are made after the solids stand", () => {
   /** `count` different shapes from `x` on, and which of them have been outlined, in order. */
   const shapes = (x: number, count: number, made: string[]) => Array.from({ length: count }, (_, i) => {

@@ -111,7 +111,7 @@ function refusal(err: unknown): ScheduleOpenResult {
  * (`circuit`, `load`) must read as v1 printed them.
  */
 export function openModelSchedule(model: ModelState, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  return withModelPacks(model.modelId, () => openScheduleWithFallback(model, definition, ctx));
+  return withModelPacks(model.modelId, () => openScheduleWithFallback(model, definition, { ...ctx, grid: true }));
 }
 
 export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "registry"> = {}): ScheduleEvaluator {

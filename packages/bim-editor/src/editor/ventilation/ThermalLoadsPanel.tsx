@@ -120,7 +120,7 @@ export interface ThermalLoadsPanelProps {
 }
 
 /** Starter ASHRAE design-day conditions offered when a site has none configured yet. */
-export const DEFAULT_THERMAL_DESIGN_CONDITIONS: readonly SiteDesignCondition[] = [
+export const DEFAULT_THERMAL_DESIGN_CONDITIONS: readonly [SiteDesignCondition, SiteDesignCondition, SiteDesignCondition] = [
   {
     id: 'summer-0.4-db',
     label: 'Summer 0.4% Cooling (RTU DB)',
@@ -154,8 +154,8 @@ export const DEFAULT_THERMAL_DESIGN_CONDITIONS: readonly SiteDesignCondition[] =
   },
 ]
 
-const FALLBACK_SUMMER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[0]!
-const FALLBACK_WINTER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[2]!
+const FALLBACK_SUMMER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[0]
+const FALLBACK_WINTER_CONDITION: SiteDesignCondition = DEFAULT_THERMAL_DESIGN_CONDITIONS[2]
 
 /** Baseline ASHRAE 90.1 / Fundamentals fallback assumptions for deterministic design-day preview. */
 const DEFAULT_EXTERIOR_WALL_U_SI = 0.45 // W/(m²·K) (~R-13)
@@ -365,57 +365,58 @@ function computeConditionPsychrometrics(
   barometricPressurePa: number,
 ): ThermalConditionPsychrometrics {
   const candidates: Array<() => PsychrometricState> = []
+  const { enthalpyKJPerKg, dewPointC, wetBulbC, relativeHumidity } = condition
 
-  if (condition.basis === 'peak_enthalpy' && condition.enthalpyKJPerKg !== undefined) {
+  if (condition.basis === 'peak_enthalpy' && enthalpyKJPerKg !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        enthalpyKJPerKg: condition.enthalpyKJPerKg!,
+        enthalpyKJPerKg,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.basis === 'peak_dew_point' && condition.dewPointC !== undefined) {
+  if (condition.basis === 'peak_dew_point' && dewPointC !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        dewPointC: condition.dewPointC!,
+        dewPointC,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.wetBulbC !== undefined) {
+  if (wetBulbC !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        wetBulbC: condition.wetBulbC!,
+        wetBulbC,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.enthalpyKJPerKg !== undefined) {
+  if (enthalpyKJPerKg !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        enthalpyKJPerKg: condition.enthalpyKJPerKg!,
+        enthalpyKJPerKg,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.dewPointC !== undefined) {
+  if (dewPointC !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        dewPointC: condition.dewPointC!,
+        dewPointC,
         barometricPressurePa,
       }),
     )
   }
-  if (condition.relativeHumidity !== undefined) {
+  if (relativeHumidity !== undefined) {
     candidates.push(() =>
       psychrometricState({
         dryBulbC: condition.dryBulbC,
-        relativeHumidity: Math.max(0.01, Math.min(1, condition.relativeHumidity!)),
+        relativeHumidity: Math.max(0.01, Math.min(1, relativeHumidity)),
         barometricPressurePa,
       }),
     )
@@ -456,6 +457,9 @@ function computeConditionPsychrometrics(
     relativeHumidityPct: state.relativeHumidity * 100,
   }
 }
+
+/** On a roof near noon on a clear summer day: a round figure, as the walls' are, whichever way the roof slopes. */
+const PEAK_ROOF_SOLAR_W_PER_M2 = 800
 
 function peakSolarIrradianceWPerM2(azimuthDeg: number): number {
   const az = ((azimuthDeg % 360) + 360) % 360
@@ -634,7 +638,7 @@ function computeSpaceDesignDayLoads(
         const storefront = storefrontFenestration(model, sub)
         const uWin = storefront?.uSi ?? sub.uValue.parsedNumericSi ?? DEFAULT_WINDOW_U_SI
         const shgc = storefront?.shgc ?? sub.shgc.parsedNumericSi ?? DEFAULT_WINDOW_SHGC
-        const solarWPerM2 = peakSolarIrradianceWPerM2(surf.azimuthDeg)
+        const solarWPerM2 = surf.category === 'roof' ? PEAK_ROOF_SOLAR_W_PER_M2 : peakSolarIrradianceWPerM2(surf.azimuthDeg)
         envCoolSensibleW += uWin * sub.grossAreaM2 * deltaTCoolK + sub.grossAreaM2 * shgc * solarWPerM2
         envHeatW += uWin * sub.grossAreaM2 * deltaTHeatK
       }
@@ -1880,7 +1884,7 @@ export function ThermalLoadsPanel({
                     <span className="font-medium">{item.elementId}</span>
                     <span className="text-muted-foreground">
                       {' '}
-                      — {FMT_DEC1.format(convert(item.areaM2, 'm2', 'ft2'))} ft² open to outdoors, counted as wall
+                      — {FMT_DEC1.format(convert(item.areaM2, 'm2', 'ft2'))} ft² open to outdoors, counted as {item.in}
                     </span>
                   </span>
                   <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">

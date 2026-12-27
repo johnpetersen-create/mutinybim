@@ -8,6 +8,8 @@ import { bindWalkGame, WalkGamePlay, type WalkGame } from '@permitzip/bim-kernel
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import type { ModelViewer3D, WalkGameView } from '@permitzip/bim-viewer-3d'
 import { clockText, walkedText, WalkGameHud, WalkGames } from '../src/editor/WalkGameHud'
+import { setWalkControlsHidden } from '../src/editor/walk-controls-hidden'
+import { useWalkGames, type WalkView } from '../src/editor/walk/use-walk-games'
 
 const at = (x: number) => ({ x, y: 0, z: 0 })
 const start = (x: number) => ({ x, y: 0 })
@@ -190,13 +192,106 @@ it('says so when every role is taken', () => {
   expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sit out'])
 })
 
+const three = (id: string, walkGame?: WalkGame, more: object = {}) => ({ id, viewType: 'three_d', props: { ...(walkGame ? { walkGame } : {}), ...more } }) as unknown as WalkView
+const titled = (title: string): WalkGame => ({ ...game, title })
+const offered = () => [...(screen.queryByTestId('walk-game-offer')?.querySelectorAll('li') ?? [])].map((li) => li.querySelector('span')?.textContent)
+const button = (name: string) => screen.getByRole('button', { name })
+
+/** What `useWalk` and the shell do with the games of a model. */
+function walked(viewer: ModelViewer3D, views: readonly WalkView[], view: WalkView | null = null, theme = mutinyDefaultTheme) {
+  const now: { worn: string | null; walks: (on: boolean) => void } = { worn: null, walks: () => {} }
+  const Walk = ({ walking }: { walking: boolean }) => {
+    const games = useWalkGames(viewer, walking, view, views)
+    now.worn = games.worn?.id ?? null
+    return walking && <WalkGames viewer={viewer} games={games} units="metric" />
+  }
+  const at = (walking: boolean) => <MutinyThemeProvider theme={theme}><Walk walking={walking} /></MutinyThemeProvider>
+  const { rerender, container } = render(at(true))
+  now.walks = (on) => rerender(at(on))
+  return { now, container }
+}
+
+it.each([['light', mutinyDefaultTheme], ['dark', mutinyDarkTheme]])('offers the only game by name to whoever walks in from another view, and plays it as itself (%s)', (_name, theme) => {
+  const { viewer, startWalkGame, begin } = playing()
+  const { now, container } = walked(viewer, [three('hall'), three('dinner', game)], three('hall'), theme)
+  expect(offered()).toEqual([game.title])
+  expect(container.querySelector('img')).toBeNull()
+  expect(screen.queryByText('Games in this model')).toBeNull()
+  expect(startWalkGame).not.toHaveBeenCalled()
+  fireEvent.click(button(`Play ${game.title}`))
+  // The view it is saved on names the round, so everyone who picks it is in the same one.
+  expect(startWalkGame).toHaveBeenCalledWith(game, expect.any(Function), 'dinner')
+  expect([now.worn, offered()]).toEqual(['dinner', []])
+  fireEvent.click(button('Play Chef'))
+  expect(begin).toHaveBeenCalledWith('chef')
+  expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull()
+  fireEvent.click(button('Stop game'))
+  fireEvent.click(button('Leave'))
+  expect([now.worn, offered()]).toEqual([null, [game.title]])
+})
+
+it('lists several games, never somebody\'s own working view or a plan, and nothing where there is none', () => {
+  const { viewer } = playing()
+  const views = [three('a', titled('Hide')), three('b', titled('Seek')), three('mine', titled('Draft'), { workingFor: 'ana' }), { ...three('plan', titled('Flat')), viewType: 'floor_plan' } as WalkView]
+  const { container } = walked(viewer, views)
+  expect(offered()).toEqual(['Hide', 'Seek'])
+  expect(screen.getByText('Games in this model')).toBeTruthy()
+  expect(container.querySelectorAll('[data-testid]')).toHaveLength(1)
+  expect(walked(viewer, [three('hall')]).container.querySelector('[data-testid], button')).toBeNull()
+})
+
+it('goes away with H, and once put away stays away until the next walk', () => {
+  const { viewer, played } = playing()
+  const { now } = walked(viewer, [three('a', titled('Hide'))])
+  act(() => setWalkControlsHidden(true))
+  expect(offered()).toEqual([])
+  act(() => setWalkControlsHidden(false))
+  expect(offered()).toEqual(['Hide'])
+  fireEvent.click(button('Hide this game for now'))
+  expect(offered()).toEqual([])
+  // Others can still bring this person into theirs, and leaving it is no reason to offer again.
+  act(() => played.tell?.('a'))
+  fireEvent.click(button('Leave'))
+  expect(offered()).toEqual([])
+  now.walks(false)
+  now.walks(true)
+  expect(offered()).toEqual(['Hide'])
+})
+
+it('shows a round that is on before the open view\'s own game, and leaves whoever has begun one alone', () => {
+  const { viewer, startWalkGame, played } = playing()
+  const own = three('hall', titled('Own'))
+  const { now } = walked(viewer, [own, three('a', titled('Hide')), three('b', titled('Seek'))], own)
+  expect([startWalkGame.mock.lastCall?.[2], offered()]).toEqual(['hall', ['Hide', 'Seek']])
+  act(() => played.tell?.('b'))
+  expect([startWalkGame.mock.lastCall?.[2], now.worn]).toEqual(['b', 'b'])
+  // Out of it: the round goes on, and says so again and again.
+  fireEvent.click(button('Leave'))
+  act(() => played.tell?.('b'))
+  expect([startWalkGame.mock.lastCall?.[2], now.worn, offered()]).toEqual(['hall', null, ['Seek', 'Hide']])
+  fireEvent.click(button('Play Chef'))
+  expect(offered()).toEqual([])
+  act(() => played.tell?.('a'))
+  expect([startWalkGame.mock.lastCall?.[2], now.worn]).toEqual(['hall', null])
+  expect(screen.getByTestId('walk-game-playing')).toBeTruthy()
+})
+
+it('reads the views once for as long as the list is the same', () => {
+  const { viewer } = playing()
+  let read = 0
+  const list = Array.from({ length: 300 }, (_, i) => { const view = three(`v${i}`); return { ...view, get props() { read += 1; return view.props } } })
+  const { now } = walked(viewer, list)
+  const first = read
+  for (let i = 0; i < 20; i++) now.walks(true)
+  expect([first > 0, read]).toEqual([true, first])
+})
+
 it('joins the game others in the walk play, whichever view someone walked in from', () => {
   const { viewer, startWalkGame, played } = playing()
-  const views = [{ id: 'plan', viewType: 'floor_plan' }, { id: 'dinner', viewType: 'three_d', props: { walkGame: game } }]
-  const { container } = render(<MutinyThemeProvider theme={mutinyDefaultTheme}><WalkGames viewer={viewer} view={null} views={views} units="metric" /></MutinyThemeProvider>)
+  walked(viewer, [three('dinner', game)])
   expect(startWalkGame).not.toHaveBeenCalled()
   act(() => played.tell?.('gone'))
-  expect(container.querySelector('[data-testid]')).toBeNull()
+  expect(screen.queryByTestId('walk-game-roles')).toBeNull()
   act(() => played.tell?.('dinner'))
   expect(startWalkGame).toHaveBeenCalledWith(game, expect.any(Function), 'dinner')
   act(() => played.tell?.('dinner'))

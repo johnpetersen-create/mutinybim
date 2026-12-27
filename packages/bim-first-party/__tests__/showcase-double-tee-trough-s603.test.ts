@@ -17,20 +17,25 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { BLOCKOUTS_KEY } from "@permitzip/bim-pack-structural";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { DOUBLE_TEE_JOINT_COLUMN, DOUBLE_TEE_TROUGH_CLASHES, DOUBLE_TEE_TROUGH_IDS, DOUBLE_TEE_TROUGH_SHEET } from "../src/seed/showcase-double-tee-trough";
 
 const model = createShowcaseDemoModel("showcase-s603");
 const mark = new Map<string, string>([...Object.entries(DOUBLE_TEE_TROUGH_IDS.tees), ...Object.entries(DOUBLE_TEE_TROUGH_IDS.walls), ...Object.entries(DOUBLE_TEE_TROUGH_IDS.fans)].map(([m, id]) => [id, m]));
 
 describe("Showcase S-603: jet fans in double tee troughs", () => {
-  it("reports JF-3 across a stem as the only clash of the bay", () => {
+  it("reports JF-3 as the only hard clash and the only fan without service space", () => {
     const found = withModelStatePacks(model, () => {
       const engine = new LintEngine();
       engine.build(model, []);
       return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" } });
     }).filter((f) => f.elementIds.some((id) => mark.has(id)));
-    expect(found.map((f) => [f.rule, ...f.elementIds.map((id) => mark.get(id) ?? id).sort()])).toEqual(DOUBLE_TEE_TROUGH_CLASHES.map(([a, b]) => ["clash-hard", a, b]));
+    expect(found.map((f) => [f.rule, ...f.elementIds.map((id) => mark.get(id) ?? id).sort()])).toEqual([
+      ...DOUBLE_TEE_TROUGH_CLASHES.map(([a, b]) => ["clash-hard", a, b]),
+      ["equipment-service-space", "JF-3"],
+    ]);
+    expect(found[1]?.severity).toBe("warning");
+    expect(found[1]?.message).toContain("service space");
     expect(found[0]?.severity).toBe("error");
     // The fan straddles the whole stem. Moving it by the stem width still leaves a clash.
     expect(found[0]?.message).toContain("intersects the section");
@@ -75,5 +80,10 @@ describe("Showcase S-603: jet fans in double tee troughs", () => {
     expect(svg).toContain("ENLARGED PLAN 3");
     const proof = sheetProof(model, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" });
     expect(proof.counts).toMatchObject({ unit_leak: 0 });
+    const metric = showcaseInUnits(model, "metric");
+    const page = sceneToSvg(buildSheetSceneFor(metric, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(page).toContain("508 mm x 254 mm");
+    expect(page).toContain("12DT34");
+    expect(sheetProof(metric, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, note_overhang: 0 });
   });
 });

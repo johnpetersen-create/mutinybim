@@ -10,7 +10,7 @@
  * Fails on main: every one of these stayed linked as "its shape is a mesh".
  */
 import { landImport, signedArea, type Column, type Slab } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import { importIfc, readIfcSource } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Mesh", disciplines: ["architecture", "structure"] };
@@ -82,6 +82,27 @@ function start(): IfcText {
 const tessellation = (f: IfcText, items: readonly number[]) => f.body(items, "Body", "Tessellation");
 
 describe("a member or slab written as a closed triangulated or polygonal face set", () => {
+  it.each(["IFCBRIDGE", "IFCRAILWAY"])("retains face winding in %s while fitting its building-storey twin", (kind) => {
+    const f = start();
+    const placement = f.place(null, f.axis3([0, 0, 0]));
+    const facility = f.add(kind, `${f.guid()},$,'Facility',$,$,#${placement},$,$,.ELEMENT.,.NOTDEFINED.`);
+    f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${f.project},(#${facility})`);
+    f.storeys.set("Facility", facility);
+    f.storeyPlacements.set("Facility", placement);
+    const prism = triangulatedTube(f, upward([0, 3000], [[0, 0], [400, 0], [400, 300], [0, 300]]));
+    const body = tessellation(f, [prism]);
+    f.product("Facility", "IFCCOLUMN", "Pier", [5000, 0, 0], body, ".COLUMN.");
+    f.product("Level 1", "IFCCOLUMN", "Post", [0, 0, 0], body, ".COLUMN.");
+    const source = readIfcSource(f.text().replace("('IFC4')", "('IFC4X3_ADD2')"), opts);
+    const pier = source.products.find((p) => p.name === "Pier")?.geometry;
+    const post = source.products.find((p) => p.name === "Post")?.geometry;
+    expect(pier?.meshes?.[0]?.indices).toHaveLength(36);
+    expect(Array.from(pier?.meshes?.[0]?.indices ?? []).slice(0, 3)).toEqual([0, 1, 5]);
+    expect(pier?.extrusions).toHaveLength(0);
+    expect(post?.extrusions).toHaveLength(1);
+    expect(post?.meshes).toBeUndefined();
+  });
+
   it.each([
     { form: "triangles", closed: ".F.", converts: false },
     { form: "polygons", closed: ".F.", converts: false },
@@ -112,7 +133,10 @@ describe("a member or slab written as a closed triangulated or polygonal face se
     f.product("Level 1", "IFCCOLUMN", "C1", [0, 0, 0], tessellation(f, [set]), ".COLUMN.");
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "column")).toHaveLength(converts ? 1 : 0);
-    expect(linkedReasons(plan)).toEqual(converts ? [] : ["its shape is a mesh"]);
+    // A malformed item cannot even supply a fallback mesh. Keep it distinct
+    // from intact faces that the file explicitly declines to call a solid.
+    const malformed = form === "four indices per triangle" || form === "missing void loops";
+    expect(linkedReasons(plan)).toEqual(converts ? [] : [malformed ? "its shape is an incomplete mesh" : "its shape is a mesh"]);
   });
 
   it.each(["IFCBEAM", "IFCCOLUMN"])("keeps a rectangular %s linked when a separate opening cuts it", (entity) => {

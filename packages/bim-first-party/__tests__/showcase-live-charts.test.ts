@@ -6,7 +6,7 @@
  */
 import { buildSheetSceneFor, evaluateChart, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { LIVE_CHARTS, LIVE_CHARTS_SHEET } from "../src/seed/showcase-live-charts";
+import { LIVE_CHARTS, LIVE_CHARTS_SHEET, REPEATED_CHART_SHEET } from "../src/seed/showcase-live-charts";
 
 describe("Showcase G-032 live charts", () => {
   const model = createShowcaseDemoModel("showcase-live-charts");
@@ -37,7 +37,14 @@ describe("Showcase G-032 live charts", () => {
     expect(totalAreaM2(fewer)).toBeLessThan(totalAreaM2(model));
   });
 
-  it("fits its sheet", () => {
-    expect(sheetProof(model, LIVE_CHARTS_SHEET)).toMatchObject({ findings: [] });
+  it("prints one chart the same on both of its sheets", () => {
+    const bars = (sheetId: string) => buildSheetSceneFor(model, sheetId, { projectName: "Showcase" }).primitives.flatMap((p) => (p.kind === "text" && /^[\d,]+$/.test(p.text) ? [p.text] : []));
+    const again = bars(REPEATED_CHART_SHEET);
+    expect(again.length).toBeGreaterThan(5);
+    expect(bars(LIVE_CHARTS_SHEET)).toEqual(expect.arrayContaining(again));
+  });
+
+  it.each([LIVE_CHARTS_SHEET, REPEATED_CHART_SHEET])("fits its sheet: %s", (sheetId) => {
+    expect(sheetProof(model, sheetId)).toMatchObject({ findings: [] });
   });
 });

@@ -52,7 +52,7 @@ export function nameTag(name: string, accent: THREE.Color) {
   ctx.fillText(name, 56, 39, canvas.width - 80);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false, fog: false }));
   tag.raycast = () => {};
   return { sprite: tag, aspect: canvas.width / canvas.height };
 }
@@ -103,6 +103,13 @@ const spotOf = (hold: HandHold | null) => {
   return { x, y, z };
 };
 
+/** Suppress tiny changes on the wire, but draw every distinct pose that arrived. */
+function changedPose(p: WalkPose, last: WalkPose, tolerance = 0): boolean {
+  return p.avatar !== last.avatar || p.stance !== last.stance ||
+    Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z, p.eyeHeight - last.eyeHeight) > tolerance ||
+    Math.abs(p.yaw - last.yaw) + Math.abs(p.pitch - last.pitch) > tolerance;
+}
+
 /** A ledge can move under the same hands. Use the same 2 mm tolerance as for the body. */
 function moved(a: WalkClimb["hands"][number], b: WalkClimb["hands"][number]): boolean {
   return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.002 : a !== b;
@@ -117,17 +124,25 @@ const SETTLE_SECONDS = 0.6;
 const PACE_RATE = 10;
 
 /** Whether any of a figure this tall, standing here, can be in the picture. */
-function inSight(feet: THREE.Vector3, topM: number, camera: THREE.Camera): boolean {
+function inSight(feet: THREE.Vector3, topM: number, camera: THREE.Camera, labelRadius: number): boolean {
   // Where it looks now, not in the picture before: whoever they turned to face must be posed before they are drawn.
   camera.updateWorldMatrix(true, false);
-  const radius = Math.max(1, topM) * ROUND_THEM;
+  const radius = Math.max(Math.max(1, topM) * ROUND_THEM, labelRadius);
   const { x, y, z } = middle.set(feet.x, feet.y + topM / 2, feet.z).applyMatrix4(camera.matrixWorldInverse);
   const { elements } = camera.projectionMatrix;
   // A camera without a lens, or one looking square on, is never far enough off to matter.
-  if (elements[15] !== 0) return true;
+  if (elements[15] !== 0 || elements[8] !== 0 || elements[9] !== 0) return true;
   const [across, up] = [elements[0], elements[5]];
   return z < radius && Math.abs(x) * across <= -z + radius * Math.hypot(1, across) && Math.abs(y) * up <= -z + radius * Math.hypot(1, up);
 }
+
+/** People this near cast a shadow that goes with them. Further off, one is a few pixels. */
+const SHADOW_REACH_M = 40;
+/** A shadow is drawn again once its person has gone this far, metres, or turned this much, radians. */
+const SHADOW_STEP = 0.02;
+
+/** A walker's name, held at a size that reads however far off they are: metres tall for each metre away, and the least and most. */
+const TAG_SIZE = { perMetre: 0.032, least: 0.12, most: 2.4 } as const;
 
 /** Someone else in the walk, in what they wear. Local forward is -Z, just like the walk camera. A frame costs one matrix per body of it. */
 export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
@@ -162,6 +177,9 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
   root.rotation.y = person.pose.yaw;
   let pitch = person.pose.pitch;
   let eye = person.pose.eyeHeight;
+  let wasInSight = false;
+  let previous = person.pose;
+  let settling = person.pose.stance === "air" ? SETTLE_SECONDS : 0;
   let elapsed = Infinity;
   let hold = 0;
   let aboard = false;
@@ -171,6 +189,9 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
   const aside = new THREE.Vector3();
   const walkedAt = new THREE.Vector3();
   const seat = new THREE.Vector3();
+  // Where their shadow was last drawn, and how they faced. NaN: they have none.
+  const shadowAt = new THREE.Vector4(NaN, 0, 0, 0);
+  let shadowFigure: Figure | null = null;
   // What they said they climb by, and what they hold of what they drive.
   let climbed: [left: FigureHold | null, right: FigureHold | null] | null = null;
   const driven: [left: FigureHold | null, right: FigureHold | null] = [null, null];
@@ -196,6 +217,23 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
     target: person.pose,
     seen: now,
     root,
+    get casting() { return !Number.isNaN(shadowAt.x); },
+    /** Stand in the sun as the model does, lit by `lit` (null: no sun follows people). True when the shadow they cast is out of date. */
+    cast(eye: THREE.Vector3, lit: ((material: THREE.Material) => void) | null): boolean {
+      const { x, y, z } = root.position, turn = root.rotation.y;
+      const casts = root.visible && lit !== null && root.position.distanceTo(eye) < SHADOW_REACH_M;
+      figure.root.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        o.castShadow = casts;
+        o.receiveShadow = lit !== null;
+        if (lit && o.material instanceof THREE.MeshStandardMaterial) lit(o.material);
+      });
+      const had = !Number.isNaN(shadowAt.x);
+      if (casts === had && (!casts || (shadowFigure === figure && Math.max(Math.hypot(x - shadowAt.x, y - shadowAt.y, z - shadowAt.z), Math.abs(turn - shadowAt.w)) < SHADOW_STEP))) return false;
+      shadowFigure = casts ? figure : null;
+      shadowAt.set(casts ? x : NaN, y, z, turn);
+      return true;
+    },
     reach(kind: WalkInteraction["kind"]) {
       elapsed = 0;
       hold = kind === "door" ? .60 : .32;
@@ -219,7 +257,15 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
     },
     step(dt: number, camera: THREE.Camera, driver: ReturnType<SharedDriving["seatOf"]> = null) {
       const p = this.target;
+      const before = figure;
       dressed(dt, p.avatar);
+      // Keep the clock running for breathing, but don't repaint a whole building for it.
+      // A custom figure, a seat or a grip can animate independently of the pose stream.
+      const moving = (p !== previous && changedPose(p, previous)) || wears || before !== figure || driver || climbed;
+      previous = p;
+      const release = hold + .33;
+      const redraw = !!moving || settling > 0 || elapsed < release;
+      settling = moving ? SETTLE_SECONDS : Math.max(0, settling - dt);
       const alpha = 1 - Math.exp(-16 * dt);
       let stride = 0;
       const wasAt = root.position.y;
@@ -260,8 +306,8 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
       // The pose stream carries aim, not a hand target. Blend the reach into
       // the stride without sending extra samples or moving the walker.
       elapsed += dt;
-      const reach = elapsed >= hold + .33 ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, .26)
-        * (1 - THREE.MathUtils.smoothstep(elapsed, hold, hold + .33));
+      const reach = elapsed >= release ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, .26)
+        * (1 - THREE.MathUtils.smoothstep(elapsed, hold, release));
       const distance = root.position.distanceTo(camera.position);
       unseen.seconds += dt;
       unseen.movedM += stride;
@@ -269,7 +315,11 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
       if (dt > 0) paceMPerS += (stride / dt - paceMPerS) * (1 - Math.exp(-PACE_RATE * dt));
       // Out of sight nobody moves. When they come back into view, the first frame shows them as they are now: one step
       // for what they did meanwhile, and one at the pace they have come to, so nobody stands who has started to walk.
-      if (inSight(root.position, figure.topM, camera)) {
+      // Include the far corner of a wide name plate even if the wearer is outside the picture.
+      const h = THREE.MathUtils.clamp(distance * TAG_SIZE.perMetre, TAG_SIZE.least, TAG_SIZE.most);
+      const labelRadius = tag ? Math.hypot(h * tag.aspect / 2, figure.topM / 2 + .2 + h * 1.1) : 0;
+      const visible = inSight(root.position, figure.topM, camera, labelRadius);
+      if (visible) {
         const now = { pitch, yaw: root.rotation.y, eyeHeightM: eye, crouched: p.stance === "crouch", airborne: p.stance === "air", seated: driver?.standing === false, reach, holds: driver ? driven : climbed ?? undefined, awayM: distance };
         const rising = (risenM: number) => (climbed && !driver ? { risenM } : undefined);
         if (unseen.seconds > SETTLE_SECONDS) {
@@ -290,11 +340,14 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
       if (!root.visible || driver) shadow?.hide();
       else shadow?.lay(root.position, off ? wardrobe?.floorUnder(root.position) ?? null : root.position.y, root.rotation.y, figure.spread, figure.touches);
       if (tag) {
-        const h = THREE.MathUtils.clamp(distance * .032, .12, .68);
         // Over the roof of what they drive, where it can be read.
         tag.sprite.position.y = Math.max(figure.topM, driver ? driver.topM - root.position.y : 0) + .2 + h * .6;
         tag.sprite.scale.set(h * tag.aspect, h, 1);
       }
+      // Clear the frame they leave. A seat or a shadow can still be in view.
+      const draw = redraw && (visible || wasInSight || !!shadow || this.casting || !!driver);
+      wasInSight = visible;
+      return draw;
     },
     /** Nobody sees them until they step again. */
     hide() {
@@ -318,12 +371,15 @@ export const listenerOf = (pose: WalkPose): SoundListener => ({ at: headOf(pose)
 
 /** Session-only objects live outside all authored/pick/collision roots. */
 export class WalkTogether {
+  private lostShadow = false;
   private readonly peers = new Map<string, ReturnType<typeof avatar>>();
+  private redraw = false;
   private last: WalkPose | null = null;
   private lastSentSeq = -1;
   private readonly lastReceivedSeq = new Map<string, number>();
   private sent = -Infinity;
   private sampled = -Infinity;
+  private stepped?: number;
   /** Someone joined since the last pose: the next one says where everything used so far stands. */
   private greet = false;
   /** The spot to send with the next pose. */
@@ -362,8 +418,10 @@ export class WalkTogether {
     const peer = this.peers.get(connection);
     if (!person) {
       if (!peer) return;
+      if (peer.casting) this.lostShadow = true;
       peer.dispose();
       this.peers.delete(connection);
+      this.redraw = true;
       this.driving?.left(connection);
       this.rounds?.left(connection);
       this.guests.delete(connection);
@@ -381,17 +439,22 @@ export class WalkTogether {
       const next = avatar({ ...person, pose }, now, this.wardrobe);
       this.group.add(next.root);
       this.peers.set(connection, next);
+      this.redraw = true;
       if (person.guest) this.guests.add(connection);
       this.count(this.peers.size);
       this.greet = true;
     }
     if (climb !== undefined) this.peers.get(connection)?.climbs(climb);
+    if (states?.length || round) this.redraw = true;
     if (states) this.receiveStates?.(states, { connection, name: person.name });
     if (point && point.seq > (this.lastPointed.get(connection) ?? -1)) {
+      this.redraw = true;
       this.lastPointed.set(connection, point.seq);
       this.receivePoint?.(connection, person, point);
     }
     if (action && action.seq > (this.lastReceivedSeq.get(connection) ?? -1)) {
+      // What they use can be visible even while they are behind the camera.
+      this.redraw = true;
       this.lastReceivedSeq.set(connection, action.seq);
       this.peers.get(connection)?.reach(action.kind);
       this.receiveAction?.(action, pose, connection);
@@ -432,6 +495,7 @@ export class WalkTogether {
     return heardFrom(listenerOf(you), headOf(them), range);
   }
 
+  /** Maintain presence every tick. True when the shared walk needs a new frame. */
   step(controller: GameWalkController, camera: THREE.Camera, dt: number, now = performance.now()) {
     // At most 12 updates/s while moving. A stationary person still greets new arrivals.
     if (now - this.sampled >= 1000 / 12) {
@@ -471,8 +535,7 @@ export class WalkTogether {
         }
       }
       const { point } = this;
-      if (p && (action || drove || climbs || point || greeting.length > 0 || !l || p.avatar !== l.avatar || p.stance !== l.stance || now - this.sent >= 1000 || Math.hypot(p.x-l.x, p.y-l.y, p.z-l.z, p.eyeHeight-l.eyeHeight) > .002 ||
-          Math.abs(p.yaw-l.yaw) + Math.abs(p.pitch-l.pitch) > .002)) {
+      if (p && (action || drove || climbs || point || greeting.length > 0 || !l || now - this.sent >= 1000 || changedPose(p, l, .002))) {
         this.sent = now;
         this.last = p;
         if (action) this.lastSentSeq = action.seq;
@@ -481,12 +544,30 @@ export class WalkTogether {
         for (const round of this.unsaid.splice(0)) this.say(round);
       }
     }
-    const hadPeers = this.peers.size > 0;
+    // Local collision steps are capped. Remote interpolation can catch up after a
+    // slow frame, with at most one settling interval to make up, no replay loop.
+    const elapsed = (now - (this.stepped ?? now)) / 1000;
+    this.stepped = now;
+    const peerDelta = Math.max(dt, Math.min(SETTLE_SECONDS, elapsed));
     for (const [id, peer] of this.peers) {
       if (now - peer.seen > WALKER_GONE_MS) this.receive(id, null);
-      else peer.step(dt, camera, this.driving?.seatOf(id));
+      else if (peer.step(peerDelta, camera, this.driving?.seatOf(id))) this.redraw = true;
     }
-    return hadPeers;
+    const redraw = this.redraw;
+    this.redraw = false;
+    return redraw;
+  }
+
+  /**
+   * After `step`: light the others by the sun the model has, through `lit`, and
+   * have those near the eye cast a shadow. Null where no sun follows people.
+   * True when a shadow is out of date. Grows with the people in the walk.
+   */
+  castNear(eye: THREE.Vector3, lit: ((material: THREE.Material) => void) | null): boolean {
+    let stale = this.lostShadow;
+    this.lostShadow = false;
+    for (const peer of this.peers.values()) stale = peer.cast(eye, lit) || stale;
+    return stale;
   }
 
   /** The others, where they are drawn. */

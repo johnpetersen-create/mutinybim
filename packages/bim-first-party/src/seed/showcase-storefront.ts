@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { commandSchema, MATERIAL_GLAZING_ID_KEY, type Command } from "@permitzip/bim-kernel";
-import { BOTTOM_RAIL_KEY, mullionValues } from "@permitzip/bim-pack-architecture";
+import { BOTTOM_RAIL_KEY, mullionValues, STILE_KEY } from "@permitzip/bim-pack-architecture";
 
 export const STOREFRONT_GROUP = "group-a1111-storefront";
 
@@ -93,7 +93,7 @@ export function showcaseStorefront(): readonly Command[] {
 
 /**
  * A-1112: a storefront framed by its own settings, stored on its wall type: exact mullion positions, one face width and
- * two transoms, the lower one in line with the bar over a single glazed door. The door has its own bottom rail height. Beside A-1111's, in the same group, so it
+ * two transoms, the lower one in line with the bar over a single glazed door. The door has its own bottom rail and stiles. Beside A-1111's, in the same group, so it
  * stays out of the building's schedules too.
  */
 export function showcaseMullionSettings(): readonly Command[] {
@@ -120,7 +120,7 @@ export function showcaseMullionSettings(): readonly Command[] {
     {
       type: "create_hosted", elementId: doorId, kind: "opening", openingType: "door", hostId: wallId,
       s: 3600, side: 1, mark: "SF-2", size: { widthMm: 1000, heightMm: 2134 },
-      values: { "architecture.door_operation": "SINGLE_SWING_RIGHT", [BOTTOM_RAIL_KEY]: 255 },
+      values: { "architecture.door_operation": "SINGLE_SWING_RIGHT", [BOTTOM_RAIL_KEY]: 255, [STILE_KEY]: 90 },
     },
     { type: "assign_elements_to_group", groupId: STOREFRONT_GROUP, ids: [wallId, doorId] },
     { type: "create_view", viewId, name: "Mullion settings in 3D", viewType: "three_d", props: { ...show, visualStyle: "realistic", projection: "perspective", detailLevel: "fine" } },
@@ -143,7 +143,7 @@ export function showcaseMullionSettings(): readonly Command[] {
         { runs: [{ text: "Mullions stand 900, 1800, 2700, 4950 and 5800 mm from the wall's start, and at each side of door SF-2." }] },
         { runs: [{ text: "Exact positions win over a spacing. To use a spacing, clear the positions in the same edit." }] },
         { runs: [{ text: "Every bar is 50 mm wide. The transoms are at 2159 mm, in line with the bar over the door, and 2750 mm." }] },
-        { runs: [{ text: "The door's glazed leaf takes the mullions' finish. Its bottom rail is 255 mm high. Left blank, it is 120 mm." }] },
+        { runs: [{ text: "The door's glazed leaf takes the mullions' finish. Its bottom rail is 255 mm high (120 mm if left blank), and its stiles and top rail are 90 mm wide (60 mm if left blank)." }] },
         { runs: [{ text: "Run the example storefront-mullions, or call building.setMullions(ctx, ids, spec) on a wall or a wall type." }] },
       ],
     },

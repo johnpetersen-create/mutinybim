@@ -100,7 +100,8 @@ function roundBottom(p: Convex): number {
 }
 /** A regular INSCRIBED ring from the analytic drawing is not an outer bound. Move its vertices
  * to the circumscribed ring in the same plane (any circle at this radius is then contained). */
-function outerCylinder(p: Convex): Convex {
+/** Its corners moved out until its flats touch the true round. */
+export function outerCylinder(p: Convex): Convex {
   const n = p.points.length/2;
   const points: P3[] = [];
   for (let k=0; k<2; k++) {
@@ -328,33 +329,52 @@ export function bodyReader(model: ModelState, native: readonly BimElement[]): (e
   return (e, obstacle) => { try { return body(model,e,byName,obstacle,levels); } catch { return unknown("geometry-unavailable"); } };
 }
 
+/** Everything solid in the model by id, its typical copies and its links too. `moverId` itself is left out, its copies are not. */
+function bodiesOf(model: ModelState, native: readonly BimElement[], links: readonly MoveLink[], read: ReturnType<typeof bodyReader>, moverId?: string): [string, Body][] {
+  const bodies: [string, Body][]=[];
+  for (const e of native) {
+    if (nonphysical.has(e.kind)) continue;
+    const typical = typicalOf(model.elements, e);
+    if (e.id === moverId && !typical?.spec.copies.length) continue;
+    const original = read(e, true);
+    if (e.id !== moverId) bodies.push([e.id, original]);
+    if (!typical) continue;
+    for (const copy of typical.spec.copies) {
+      const id = virtualCopyId(typical.groupId, { mark: copy.mark, copy }, e.id);
+      bodies.push([id, copiedBody(original, typical.spec, copy)]);
+    }
+  }
+  for(const l of links) {
+    if (l.emptySource && !l.bound) continue; // Still included in the basis of a move.
+    const b=l.bound;
+    const ok=b && finite(b.min) && finite(b.max) && b.max.x>b.min.x && b.max.y>b.min.y && b.max.z>b.min.z;
+    bodies.push([l.id,ok?parts([boxConvex(b)],"outer","host-world-outer-bound"):unknown("no-trusted-link-bound")]);
+  }
+  return bodies;
+}
+
+/** Everything that could be in the way of anything, read once for any number of questions about one model.
+ * A part of several bodies stands as its joints hold it, not only as the outline a drive is limited by. */
+export function openScene(model: ModelState, links: readonly MoveLink[]): readonly [string, Body][] {
+  const native = elementValues(model.elements).sort((a,b)=>byCodePoint(a.id,b.id)), read = bodyReader(model, native);
+  const held = (e: BimElement): Body => {
+    const parked = read(e, true);
+    if (e.kind !== "part" || parked.grade === "exact" || parked.grade === "reference") return parked;
+    const as = read(e, false);
+    return as.grade === "unknown" ? parked : as;
+  };
+  return bodiesOf(model, native, !links.length && modelNamesLink(model, native) ? linkedMoveBounds([]) : links, held);
+}
+
 /** Only the moving instance is projected. All stationary copies and indexes
  * continue to use the saved model, including when parked at the other end. */
 export function moveScene(model: ModelState, spec: { readonly partId: string }, links: readonly MoveLink[], movers: BimElement | undefined) {
-  const obstacleBodies: [string, Body][]=[];
   const native = elementValues(model.elements).sort((a,b)=>byCodePoint(a.id,b.id));
   // Check the same snapshot as the geometry, including changes made since the host read its registry.
   if (!links.length && modelNamesLink(model, native)) links = linkedMoveBounds([]);
   const read = bodyReader(model, native);
   const moving = movers?.kind==="part" ? read(movers,false) : unknown("missing-moving-part");
-  for (const e of native) {
-    if (nonphysical.has(e.kind)) continue;
-    const typical = typicalOf(model.elements, e);
-    if (e.id === spec.partId && !typical?.spec.copies.length) continue;
-    const original = read(e, true);
-    if (e.id !== spec.partId) obstacleBodies.push([e.id, original]);
-    if (!typical) continue;
-    for (const copy of typical.spec.copies) {
-      const id = virtualCopyId(typical.groupId, { mark: copy.mark, copy }, e.id);
-      obstacleBodies.push([id, copiedBody(original, typical.spec, copy)]);
-    }
-  }
-  for(const l of links) {
-    if (l.emptySource && !l.bound) continue; // Still included in the basis below.
-    const b=l.bound;
-    const ok=b && finite(b.min) && finite(b.max) && b.max.x>b.min.x && b.max.y>b.min.y && b.max.z>b.min.z;
-    obstacleBodies.push([l.id,ok?parts([boxConvex(b)],"outer","host-world-outer-bound"):unknown("no-trusted-link-bound")]);
-  }
+  const obstacleBodies = bodiesOf(model, native, links, read, spec.partId);
   const hash=(v:unknown)=>sha256HexOf(canonicalJson(v));
   const basis:MoveAnswer["basis"]={modelId:model.modelId, revision:Number(model.revision),moveKey:hash(spec),
     geometryKey:hash([moving,obstacleBodies,links]),contact:"closed",toleranceMm:0};

@@ -453,9 +453,9 @@ function directAutoRoutePaths(
       return;
     }
     const chain = [{ x: r3(a.at.x), y: r3(a.at.y) }, ...clean, { x: r3(b.at.x), y: r3(b.at.y) }];
-    for (let i = 0; i + 1 < chain.length; i++) {
-      const u = chain[i]!;
-      const v = chain[i + 1]!;
+    for (const [i, u] of chain.entries()) {
+      const v = chain[i + 1];
+      if (!v) break;
       if (Math.hypot(v.x - u.x, v.y - u.y) < 2 * minStraightMm) continue;
       const mid = { x: r3((u.x + v.x) / 2), y: r3((u.y + v.y) / 2), elevationMm: r3(b.at.z) };
       out.push([...clean.slice(0, i), mid, ...clean.slice(i)]);

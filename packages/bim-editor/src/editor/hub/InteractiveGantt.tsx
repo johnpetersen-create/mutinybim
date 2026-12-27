@@ -70,7 +70,7 @@ const NO_PHASE = '__none__'
 
 type DisplayRow =
   | { readonly kind: 'phase'; readonly phaseId: string; readonly phaseName: string; readonly plannedStart?: string; readonly plannedFinish?: string; readonly elementCount: number; readonly percentComplete: number; readonly hasCritical: boolean; readonly childCount: number }
-  | { readonly kind: 'stage'; readonly stage: GanttStageAnalysis; readonly raw: ConstructionStageElement }
+  | { readonly kind: 'stage'; readonly stage: GanttStageAnalysis }
 
 /**
  * The schedule inputs a cascade preview depends on: every stage's dependency links, and the kind and dates of every
@@ -170,7 +170,7 @@ export function InteractiveGantt({
   // Build visible WBS rows (optional collapsible phase rollup headers + stage rows)
   const rows = useMemo<readonly DisplayRow[]>(() => {
     if (!groupByPhase) {
-      return analysis.stages.map((stage) => ({ kind: 'stage', stage, raw: rawById.get(stage.id)! }))
+      return analysis.stages.map((stage) => ({ kind: 'stage', stage }))
     }
     const out: DisplayRow[] = []
     const rollupById = new Map(analysis.phaseRollups.map((r) => [r.phaseId, r]))
@@ -191,9 +191,8 @@ export function InteractiveGantt({
       if (!collapsedPhases.has(rollup.phaseId)) {
         for (const sid of rollup.stageIds) {
           const st = analysis.stages.find((s) => s.id === sid)
-          const raw = rawById.get(sid)
-          if (st && raw) {
-            out.push({ kind: 'stage', stage: st, raw })
+          if (st && rawById.has(sid)) {
+            out.push({ kind: 'stage', stage: st })
             usedStages.add(sid)
           }
         }
@@ -204,8 +203,7 @@ export function InteractiveGantt({
 
     const unlinked = analysis.stages.filter((s) => !usedStages.has(s.id) && (!s.phaseId || !rollupById.has(s.phaseId)))
     for (const st of unlinked) {
-      const raw = rawById.get(st.id)
-      if (raw) out.push({ kind: 'stage', stage: st, raw })
+      if (rawById.has(st.id)) out.push({ kind: 'stage', stage: st })
     }
     return out
   }, [analysis.phaseRollups, analysis.stages, collapsedPhases, groupByPhase, rawById])

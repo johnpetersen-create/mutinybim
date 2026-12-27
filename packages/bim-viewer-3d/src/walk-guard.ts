@@ -1,4 +1,4 @@
-import type { DrivePose, LiftRefusal, LoadPlace, ModelState, PartInstance } from "@permitzip/bim-kernel";
+import type { BimElement, DrivePose, LiftRefusal, LoadPlace, ModelState, PartInstance } from "@permitzip/bim-kernel";
 
 /** What a driven part would go into, found before it does. `share` of the way there is free of it. */
 export interface DriveStop {
@@ -37,6 +37,14 @@ export interface DriveCheck {
   step(from: DrivePose, to: DrivePose, values: PartInstance["values"], upMm: number, nearIds: Iterable<string>, loads?: ReadonlyMap<string, LoadPlace>): DriveStop | null;
   /** Absent or null: its forks lift nothing. */
   readonly forks?: DriveForks | null;
+}
+
+/** What to tell a driver they met: its mark, else what kind of thing it is. Never its id, which means nothing to them. */
+export function metName(element: BimElement | undefined): string {
+  if (!element) return "something";
+  if ("mark" in element && typeof element.mark === "string" && element.mark.trim()) return element.mark;
+  const words = element.kind === "slab" ? "floor slab" : element.kind.replaceAll("_", " ");
+  return `${/^[aeiou]/.test(words) ? "an" : "a"} ${words}`;
 }
 
 /**

@@ -3,6 +3,7 @@ import { areaRingsProblem, derivedId, elementsOfKind, hostVoidsOf, lengthText, l
 import type { PartTypeDefinition } from "@permitzip/bim-kernel";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
 import { wallCornerReach } from "../wood-framing/wall-corner";
+import type { WoodTrussData } from "../wood-truss";
 import { readWoodTruss } from "../wood-truss-part";
 import { frameRoof, isConvex, planeZ, type RoofFacetInput, type RoofFramingInput, type RoofMember, type RoofOpeningInput, type RoofPlane, type RoofSupportInput } from "./roof-framing-members";
 import { isRoofFraming, missingRoofSettings, readRoofSettings, type ReadRoofSettings } from "./roof-framing-settings";
@@ -42,7 +43,9 @@ export interface RoofTrussFit {
   readonly spanMm: number;
   readonly plies: number;
   /** Each bearing: the wall it sits on, or null. */
-  readonly bearings: readonly { readonly id: string; readonly on: string | null }[];
+  readonly bearings: readonly { readonly id: string; readonly on: string | null; readonly at: Vec2; readonly zMm: number }[];
+  /** What its shop drawing says, as entered. */
+  readonly data: WoodTrussData;
 }
 
 export interface RoofFramingRead {
@@ -275,13 +278,13 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
         const c = planAt(b.fromMm + b.widthMm / 2);
         const z = zSeat + b.elevationMm;
         const wall = supports.find((w) => inside(w.footprint, c));
-        if (!wall) { findings.push({ code: "truss-bearing", severity: "error", message: `Truss ${id} (${d.mark}) bearing ${b.id} is over no listed wall.`, incomplete: true }); return { id: b.id, on: null }; }
+        if (!wall) { findings.push({ code: "truss-bearing", severity: "error", message: `Truss ${id} (${d.mark}) bearing ${b.id} is over no listed wall.`, incomplete: true }); return { id: b.id, on: null, at: c, zMm: z }; }
         const top = wall.topAt(c);
         if (top === null || Math.abs(top - z) > ROOF_BEARING_TOLERANCE_MM) {
           findings.push({ code: "truss-bearing", severity: "error", message: `Truss ${id} (${d.mark}) bearing ${b.id}: the top of ${wall.id} is ${top === null ? "unreadable" : `${say(top - z)} ${top > z ? "above" : "below"} the truss's seat`}.`, incomplete: true });
-          return { id: b.id, on: null };
+          return { id: b.id, on: null, at: c, zMm: z };
         }
-        return { id: b.id, on: wall.id };
+        return { id: b.id, on: wall.id, at: c, zMm: z };
       });
       const withSlope = facets.some((f) => { const l = Math.hypot(f.plane.rise.x, f.plane.rise.y) || 1; return Math.abs((dir.x * f.plane.rise.y - dir.y * f.plane.rise.x) / l) < 0.02; });
       if (!withSlope) findings.push({ code: "truss-direction", severity: "warning", message: `Truss ${id} (${d.mark}) does not span with the roof's slope: check it is the truss for this roof.` });
@@ -295,7 +298,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
         findings.push({ code: "truss-height", severity: "warning", message: `Truss ${id} (${d.mark}): its peak is ${say(off)} ${off > 0 ? "above" : "below"} the roof's underside.` });
       }
       const supplier = [d.supplier?.name, d.supplier?.job, d.supplier?.drawing].filter(Boolean).join(", ") || null;
-      fits.push({ partId: id, mark: d.mark, supplier, spanMm: d.spanMm, plies: d.plies, bearings });
+      fits.push({ partId: id, mark: d.mark, supplier, spanMm: d.spanMm, plies: d.plies, bearings, data: d });
       placed.push({ id, at: part.position, dir, spacing: d.spacingMm ?? null });
     }
     // Spacing: neighbours along the run, against what the supplier designed for.
@@ -311,7 +314,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
       }
     }
     findings.push({ code: "trusses-by-supplier", severity: "info", message: "The trusses are designed by their supplier: their members, plates, bracing and reactions are not checked here." });
-    return finish([], findings, { trusses: fits }, [fits]);
+    return finish([], findings, { trusses: fits }, [fits.map(({ data: _data, ...f }) => ({ ...f, bearings: f.bearings.map((b) => ({ id: b.id, on: b.on })) }))]);
   }
 
   const rafter = s.rafter;

@@ -27,7 +27,8 @@ function orient(heading: number, tilt: number, roll: number) {
   const a = heading*deg, b = tilt*deg, r = roll*deg
   const direction: Vec = [clean(Math.cos(a)*Math.cos(b)), clean(Math.sin(a)*Math.cos(b)), clean(Math.sin(b))]
   const w = horizontal(a), h = cross(direction,w)
-  const widthAxis = w.map((v,i) => clean(v*Math.cos(r) + h[i]!*Math.sin(r))) as Vec
+  const rolled = (i: 0 | 1 | 2) => clean(w[i]*Math.cos(r) + h[i]*Math.sin(r))
+  const widthAxis: Vec = [rolled(0), rolled(1), rolled(2)]
   return { direction, widthAxis }
 }
 

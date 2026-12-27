@@ -1,17 +1,20 @@
 import { withModelPacks, withModelStatePacks } from "../packs/scope";
 import { pushTo } from "../collections";
-import { displayUnit, formatter, fromSI, pinnedForProfile, type DisplayOverride, type DisplayProfile, type Measure, type UnitCode } from "@permitzip/bim-units";
+import { displayUnit, fromSI, type DisplayProfile, type Measure, type UnitCode } from "@permitzip/bim-units";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
-import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type StaticScheduleAlign } from "./definition";
+import { type ScheduleColumnDef, type ScheduleDefinitionV2, type StaticScheduleAlign } from "./definition";
 import { openScheduleWithFallback, ScheduleDefinitionError, scheduleProfile, type ScheduleEngineContext, type ScheduleModel } from "./engine/session";
 import { scheduleRowsOf } from "./rows";
+import { columnDisplayOverride, columnText } from "./engine/cell-text";
 import { cellAt } from "./engine/column-values";
 import { SCHEDULE_VARIES_TEXT, type CellValue, type RowGroup, type RowSet, type RowSetColumn } from "./engine/types";
 import { drawFormTable, formTable, type FormTable } from "./forms/layout";
 import { builtinFormTemplate, formScheduleRow } from "./forms/evaluate";
 import type { FormScheduleDefinition } from "./forms/types";
 import { drawScheduleTable, layoutScheduleTable, type DocumentUrlResolver, type EvaluatedSchedule, type ScheduleRowStyle, type ScheduleTable } from "./schedule";
+
+export { columnDisplayOverride };
 
 export interface SchedulePaperOptions {
   /** Host-neutral resolver for logical cut-sheet / document refs carried in schedule cells. */
@@ -68,41 +71,6 @@ interface PaperColumn {
   readonly total?: (totals: ReadonlyMap<string, Measure | null>) => string;
 }
 
-/**
- * Resolves the display override for a schedule column under a display profile.
- * When a length column explicitly requests a unit matching the profile's feet-inches
- * base unit (e.g. `unit: "ft"`) or explicit decimal precision, switches to decimal format
- * so decimal-feet columns print e.g. `"2.00 ft"` / `"12.00 ft"` instead of staying feet-inches.
- */
-export function columnDisplayOverride(
-  column: RowSetColumn,
-  def: ScheduleColumnDef | undefined,
-  profile: DisplayProfile,
-): DisplayOverride | undefined {
-  const kind = column.quantityKind;
-  if (!kind) return undefined;
-  const base = profile.kinds[kind];
-  // A unit pinned from the other system reads in its pair (a template's `ft` is `m` on a metric model).
-  const pin = scheduleColumnPin(def, column.unit);
-  const pinned = pin === undefined ? undefined : pinnedForProfile(pin, def?.precision, kind, profile);
-  const explicitUnit = pinned?.unit;
-  const unit = explicitUnit ?? (base ? undefined : column.unit);
-  const explicitPrecision = pinned ? (pinned.precision ?? column.precision) : (def?.precision ?? column.precision);
-  const wantsDecimalLength =
-    kind === "length" &&
-    ((explicitUnit !== undefined && base?.format === "feet_inches" && explicitUnit === base.unit) ||
-      (explicitPrecision !== undefined && explicitPrecision.kind === "decimals"));
-  const precision =
-    explicitPrecision ??
-    (wantsDecimalLength && base?.precision?.kind === "fraction" ? ({ kind: "decimals", digits: 2 } as const) : undefined);
-  if (!unit && !precision && !wantsDecimalLength) return undefined;
-  return {
-    ...(unit ? { unit } : {}),
-    ...(precision ? { precision } : {}),
-    ...(wantsDecimalLength ? { format: "decimal" as const } : {}),
-  };
-}
-
 /** The resolved display unit for a quantity column under `profile` and column overrides. */
 export function scheduleColumnDisplayUnit(
   column: RowSetColumn,
@@ -133,22 +101,7 @@ export function formatSchedulePaperCell(
   profile: DisplayProfile,
   value: CellValue,
 ): string {
-  return textOf(column, def, profile)(value);
-}
-
-/** A column's printed text: its own unit and precision when the definition sets them, else the profile's, else the field's unit. */
-function textOf(column: RowSetColumn, def: ScheduleColumnDef | undefined, profile: DisplayProfile): (v: CellValue) => string {
-  const kind = column.quantityKind;
-  let format: ((si: number) => string) | null = null;
-  if (kind) {
-    format = formatter(kind, profile, columnDisplayOverride(column, def, profile));
-  }
-  return (v) => {
-    if (v === null || v === "") return "";
-    if (typeof v === "number") return format ? format(v) : String(v);
-    if (typeof v === "boolean") return v ? "YES" : "NO";
-    return v;
-  };
+  return columnText(column, def, profile)(value);
 }
 
 function paperColumns(rows: RowSet, def: ScheduleDefinitionV2, profile: DisplayProfile): PaperColumn[] {
@@ -180,7 +133,7 @@ function paperColumns(rows: RowSet, def: ScheduleDefinitionV2, profile: DisplayP
       }
       continue;
     }
-    const text = textOf(column, d, profile);
+    const text = columnText(column, d, profile);
     const values = rows.values.get(column.id);
     const varying = rows.varying?.get(column.id);
     const kind = column.quantityKind;
@@ -261,7 +214,7 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
     for (const expandId of nestedIds) {
       const set = rows.children.get(expandId)?.get(key);
       if (!set) continue;
-      const childText = new Map(columns.flatMap((c) => (c.child?.expandId === expandId ? [[c, textOf(c.child.column, undefined, profile)] as const] : [])));
+      const childText = new Map(columns.flatMap((c) => (c.child?.expandId === expandId ? [[c, columnText(c.child.column, undefined, profile)] as const] : [])));
       for (let k = 0; k < set.rowCount; k++) {
         const cells = columns.map((c) => {
           const text = childText.get(c);

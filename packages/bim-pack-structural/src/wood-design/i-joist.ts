@@ -6,7 +6,7 @@ import { CD_PERMANENT, nds } from "../wood-beam";
 
 /**
  * A prefabricated wood I-joist as a simply supported floor member, by the
- * 2018 NDS chapter 7: moment, shear and reaction resistances, stiffness and
+ * NDS chapter 7: moment, shear and reaction resistances, stiffness and
  * web-hole shear are the maker's, stated by the engineer with the report
  * they come from. Loads are uniform on the top flange, service is dry and
  * the top flange is held along its length; anything else is refused.

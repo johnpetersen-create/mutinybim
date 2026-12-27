@@ -125,6 +125,11 @@ export function partModelSchemaVersion(model: AnyPartModel): 1 | 2 | 3 {
   return isPartModel3(model) ? 3 : isSolidProgramModel(model) ? 2 : 1;
 }
 
+/** A model with a skin whose surface is in a file. */
+export function partModelHasFileSkins(model: AnyPartModel | undefined): boolean {
+  return model?.features.some((f) => f.kind === "skin" && f.surface !== undefined) ?? false;
+}
+
 /** A model an older reader refuses: it has a skin, or a body that draws nothing of its own. */
 export function partModelHasSkins(model: AnyPartModel | undefined): boolean {
   if (!model || !isSolidProgramModel(model)) return false;

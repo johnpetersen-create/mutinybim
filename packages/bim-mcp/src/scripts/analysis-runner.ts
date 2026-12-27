@@ -15,6 +15,7 @@ import {
   type AnnualRunPeriodOptions,
   type EpJsonCompileOptions,
   type HvacTopologyOptions,
+  type RoomCapacitanceRunOptions,
   type StagedUnitRunOptions,
   type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
@@ -175,6 +176,9 @@ function readVentilation(obj: Readonly<Record<string, unknown>> | undefined): Ve
 /** The units to run in whole stages, checked where the model is compiled. */
 const readStagedUnits = (obj: Readonly<Record<string, unknown>> | undefined): StagedUnitRunOptions | undefined => obj?.stagedUnits as StagedUnitRunOptions | undefined;
 
+/** What a room holds against bare air, checked where the model is compiled. */
+const readRoomCapacitance = (obj: Readonly<Record<string, unknown>> | undefined): RoomCapacitanceRunOptions | undefined => obj?.roomCapacitance as RoomCapacitanceRunOptions | undefined;
+
 function readHvacOptions(obj: Readonly<Record<string, unknown>> | undefined): HvacTopologyOptions | undefined {
   if (!obj) return undefined;
   const raw = obj.hvacOptions;
@@ -325,6 +329,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const hvacOptions = readHvacOptions(opts);
       const ventilation = readVentilation(opts);
       const stagedUnits = readStagedUnits(opts);
+      const roomCapacitance = readRoomCapacitance(opts);
       const { annualRequested, annualCompileOptions, resolvedEpwText, syntheticWeatherRef, weatherWarning } = resolveAnnualAndEpw(
         model,
         opts,
@@ -372,6 +377,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(annualCompileOptions !== undefined ? { annual: annualCompileOptions } : {}),
         ...(ventilation !== undefined ? { ventilation } : {}),
         ...(stagedUnits !== undefined ? { stagedUnits } : {}),
+        ...(roomCapacitance !== undefined ? { roomCapacitance } : {}),
       };
 
       const rawNorth = -siteOf(model).trueNorthDeg;
@@ -499,6 +505,8 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
           : {}),
         // How each unit run in whole stages ran. The writeback saves every hour.
         ...(solved.stagedUnits ? { stagedUnits: { ...solved.stagedUnits, units: solved.stagedUnits.units.map(({ hours: _hours, ...unit }) => unit) } } : {}),
+        // What each room held against bare air, and where each number is from.
+        ...(solved.roomCapacitance ? { roomCapacitance: solved.roomCapacitance } : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
         ...(saveProblem ? { writebackError: saveProblem } : {}),

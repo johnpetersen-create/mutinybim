@@ -4,13 +4,14 @@ import { passes, type Check } from "../aci-concrete";
 import { measure, say } from "../calc-words";
 import { nds, temperatureFactors } from "../wood-beam";
 import { issuesOf } from "./header-design";
+import { citedTo, type NdsEdition } from "./nds-cite";
 import { ndsBasisSchema, ndsRuleFor } from "./nds-edition";
 import { sizesOf, sourceLine, woodValueSetSchema, type WoodSize, type WoodValueSet } from "./wood-materials";
 
 /**
  * `struct.wood_stud`: allowable stress design of a wood stud, or a group of
  * studs side by side (jacks under a header), in concentric axial compression
- * only, to the 2018 NDS:
+ * only, to the NDS:
  *
  * - compression parallel to grain on the gross area, fc = P/A ≤ Fc' (3.6.3,
  *   3.7.1), with the column stability factor CP (Eq. 3.7-1);
@@ -141,7 +142,7 @@ export interface WoodStudResult {
   readonly source: string;
   readonly plateSource: string;
   /** The NDS edition the design ran under, and its Code of Record source. */
-  readonly nds: { readonly edition: string; readonly source: string };
+  readonly nds: { readonly edition: NdsEdition; readonly source: string };
 }
 
 /** Column stability factor, Eq. 3.7-1. `c` is 0.8 for sawn lumber, 0.9 for structural composite lumber and glulam. */
@@ -223,15 +224,15 @@ export function woodStud(input: unknown): { readonly ok: true; readonly result: 
     { key: "slenderness", label: "Column slenderness", utilisation: slenderness / SLENDERNESS_MAX, cite: [nds("3.7.1.4", "le/d at most 50")], ...say(() => `le/d ${slenderness.toFixed(1)} vs ${SLENDERNESS_MAX} (${axis === "weak" ? "weak axis" : "strong axis"})`) },
     { key: "plate_bearing", label: "Bearing on the plates", utilisation: fcPerp / fcPerpAllow, cite: [nds("3.10.2", "bearing perpendicular to grain on the net bearing area"), ...(f.cb > 1 ? [nds("3.10.4", "bearing area factor")] : [])], ...say((w) => w`fc-perp ${psi(fcPerp)} psi vs plate Fc-perp' ${psi(fcPerpAllow)} psi (Cb ${f.cb.toFixed(3)})`) },
   ];
-  return {
-    ok: true,
+  return citedTo(edition.edition, {
+    ok: true as const,
     result: {
       mark: i.mark ?? "Stud", size, areaIn2: area, factors, axis, leIn: governs.le, dIn: governs.d, slenderness, eminAdjusted, fcE,
       cases, compression, fcPerp, fcPerpAllow, checks,
       source: sourceLine(set), plateSource: i.plate_values === "same_as_stud" ? "same as the studs" : sourceLine(plate),
       nds: { edition: edition.edition, source: edition.source },
     },
-  };
+  });
 }
 
 export const studPasses = (r: WoodStudResult): boolean => r.checks.every(passes);

@@ -9,7 +9,6 @@ import {
   clearPbrTextureCache,
   heightFieldToNormalCanvas,
   heightFieldToNormalRgba,
-  loadExternalPbrMaps,
   proceduralPbrMaps,
 } from "../src/pbr-textures";
 import {
@@ -166,7 +165,6 @@ describe("heightFieldToNormalRgba", () => {
     const flat = new Uint8Array(16).fill(100);
     expect(heightFieldToNormalCanvas(flat, 4, 1)).toBeNull();
     expect(proceduralPbrMaps("brick", "#8f5446", "architecture.brick_red")).toBeNull();
-    expect(loadExternalPbrMaps({ albedo: "https://example.com/tex.png", tileWidthMm: 1000 })).toEqual({});
     expect(() => clearPbrTextureCache()).not.toThrow();
   });
 });

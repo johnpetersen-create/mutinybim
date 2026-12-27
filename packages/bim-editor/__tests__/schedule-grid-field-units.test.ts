@@ -11,6 +11,8 @@
  * before. The columns come from a real schedule session, so
  * they carry the metadata the grid gets from the model server.
  */
+import { openModelSchedule } from '@permitzip/bim-sync'
+import { twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { fieldProviderRegistry, formatSchedulePaperCell, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import { openSchedule, scheduleProfile, type RowSet } from '@permitzip/bim-kernel/schedules'
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
@@ -51,6 +53,23 @@ const csv = (def: ScheduleDefinitionV2, units: ScheduleUnits) => rowSetToCsv(row
 
 describe('schedule grid: a field stored in US units on a metric model', () => {
   beforeAll(() => installFirstPartyAddOns())
+
+  it('S-301 distinguishes widths in the US grid even when both print as eight inches', () => {
+    const model = twoLevels('column-pieces')
+    for (const [i, widthMm] of [203, 203.2].entries()) {
+      model.ok({ type: 'create_element', elementId: 'c' + i, levelId: 'L1', kind: 'column', classId: 'struct.column_steel', placement: { kind: 'point', position: { x: i * 4000, y: 0 } }, size: { widthMm, depthMm: 203 }, values: { mark: 'C' + i } })
+    }
+    const pieces: ScheduleDefinitionV2 = {
+      ...base, name: 'Column pieces', source: { kind: 'classes', classes: ['struct.column_steel'], includeSubclasses: true },
+      columns: [{ id: 'width', kind: 'field', path: 'width' }],
+      groups: [{ path: 'section', header: false, footer: false, totals: false }], itemize: false,
+    }
+    const context = { viewId: 'pieces', revision: model.head.revision }
+    const grid = (itemize: boolean) => rowSetToCsv(openModelSchedule(model.head, { ...pieces, itemize }, context).rows(), scheduleGridUnits(pieces, 'imperial'))
+    expect(grid(true)).toContain('203.2')
+    expect(grid(false)).toContain('<varies>')
+    expect(openSchedule(model.head, pieces, { ...context, registry: fieldProviderRegistry() }).rows().varying).toBeUndefined()
+  })
 
   it('the engine puts the field own unit on the column (what the grid used to take as its display unit)', () => {
     const units = Object.fromEntries(rowSet(GAS).columns.map((c) => [c.id, c.unit]))

@@ -6,7 +6,7 @@ import {
   branchModelId, canonicalJson, disciplineLabel, projectModelForAudience, timedWork, type ModelState, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
   MODEL_SETTINGS_MERGE_ID, summarizeMergeConflicts, type MergeConflictSummary,
 } from "@permitzip/bim-kernel";
-import { ProposalCheckReuse, mergeProposalChecksAsync } from "@permitzip/bim-lint";
+import { ProposalCheckReuse, mergeProposalChecksAsync, type ProposalCheckRunner } from "@permitzip/bim-lint";
 import { returnPolicyAllows } from "@permitzip/bim-kernel/lineages";
 import {
   type PullPerson, type PullRequestAction, type PullRequestView, type PullRequestResult, type PullChecks,
@@ -15,6 +15,7 @@ import {
 } from "@permitzip/bim-sync";
 import { canAct, rightsOn } from "@permitzip/bim-sync/lineages";
 import { proposalView, toApprovalRecord, type MergeApprovalRowForView } from "../../../packages/bim-editor/src/contracts/bim/merge/model";
+import { partGeometryForChecks } from "../../../packages/bim-editor/src/contracts/bim/part-geometry";
 import { decideSchema, forkProposalSchema, landedSchema, proposeSchema } from "../../../packages/bim-editor/src/contracts/bim/responsibilities/requests";
 import type { Db } from "./db";
 import { errorSummary, MergeRefusal, stale, unavailable, verifiedAgent, type AgentMergeLogin } from "./hosted-pull-access";
@@ -226,6 +227,8 @@ export class HostedMerges {
     private readonly read: () => MergeRecords,
     private readonly save: (next: MergeRecords) => Promise<void>,
     private readonly stage: (next: MergeRecords) => void,
+    /** Who runs the checks. Absent: this process, which then answers others only between their steps. */
+    private readonly runChecks?: ProposalCheckRunner,
   ) {}
 
   private serialize<T>(run: () => Promise<T>) {
@@ -483,7 +486,9 @@ export class HostedMerges {
     const stop = source.sequencer.onCommit(() => moved.abort(new BranchMoved()));
     try {
       const head = await this.sourceHead(preview);
-      return await mergeProposalChecksAsync(this.sharedHead(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview, removedOpeningHostIds, reuse: this.checkReuse }, moved.signal);
+      // Checks run apart load the solid engine themselves, and refuse without it.
+      if (!this.runChecks) await partGeometryForChecks(head);
+      return await mergeProposalChecksAsync(this.sharedHead(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview, removedOpeningHostIds, reuse: this.checkReuse, ...(this.runChecks ? { run: this.runChecks } : {}) }, moved.signal);
     } finally {
       stop();
       keepIndexOf(this.checkReuse);

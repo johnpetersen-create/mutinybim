@@ -176,7 +176,7 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned", "window-as-drawn", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis",
+  "untouched", "turned", "window-as-drawn", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis", "missing-placement", "wrong-placement",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
   const drawn = variant === "window-as-drawn";
@@ -213,6 +213,8 @@ it.each([
     : variant === "unread-body" ? rewrite(solid.id, `#${solid.id}=IFCEXTRUDEDAREASOLID(#${profile.id},#999999,#${ref(solid, 2)},1200.);`)
     : variant === "ambiguous" ? rewrite(fill.id, `#${fill.id}=IFCRELFILLSELEMENT('0000000000000000000001',$,$,$,#${ref(fill, 4)},#${opening.id});\n#999999=IFCRELFILLSELEMENT('0000000000000000000002',$,$,$,#${ref(fill, 4)},#${opening.id});`)
     : variant === "unread-placement" ? rewrite(placement.id, `#${placement.id}=IFCLOCALPLACEMENT(#999999,#${axis.id});`)
+    : variant === "missing-placement" ? rewrite(placement.id, "")
+    : variant === "wrong-placement" ? rewrite(placement.id, `#${placement.id}=IFCCARTESIANPOINT((1500.,0.));`)
     // A valid 2D local placement resolves an origin, but cannot attest a full 3D frame.
     : variant === "unmeasured-axis" ? rewrite(axis.id, `#${axis.id}=IFCAXIS2PLACEMENT2D(#999997,$);\n#999997=IFCCARTESIANPOINT((1500.,0.));`)
     : variant === "unfilled-void" ? rewrite(fill.id, "")
@@ -222,29 +224,38 @@ it.each([
   const measured = readIfcSource(text, { ...opts, collectObjectEvidence: true });
   const ordinary = readIfcSource(text, opts);
   const ordinaryOpening = ordinary.products.find((p) => p.sourceId === openingGuid);
-  expect(ordinaryOpening).toBeDefined();
-  expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
-  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
-  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
+  const skipped = variant === "missing-placement" || variant === "wrong-placement";
+  if (skipped) expect(ordinaryOpening).toBeUndefined();
+  else {
+    expect(ordinaryOpening).toBeDefined();
+    expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
+    expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
+    expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
+  }
   const host = await InMemoryBranchHost.start(main());
   const starting = await host.main.store.head();
   const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
   expect((await host.main.store.head()).revision).toBe(starting.revision);
   const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
   const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
-  if (variant === "unread-placement" || variant === "unfilled-void") {
-    // An unreadable door leaves a cut too large to omit. Removing only the fill link
-    // leaves both the empty cut and a door inferred at that same spot (#859).
-    const cut = variant === "unread-placement" ? "unplaced" : "empty";
+  if (skipped || variant === "unread-placement" || variant === "unfilled-void") {
+    // An unplaced door leaves a cut too large to omit. Removing just the fill link
+    // leaves an empty cut overlapping the door inferred at the same spot (#859).
+    const cut = variant === "unfilled-void" ? "empty" : "unplaced";
+    if (variant === "unread-placement") {
+      expect(ordinaryOpening?.placement).toBeNull();
+      expect(measured.products.find((p) => p.sourceId === openingGuid)?.placement).toBeNull();
+    }
     expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.features).toMatchObject([{ kind: cut }]);
     expect(result.status).toBe("nothing");
     expect(await host.registry.list("site-1")).toHaveLength(0);
     expect(wall).toMatchObject({
       outcome: "linked",
-      reason: variant === "unread-placement" ? expect.stringContaining("would come in solid")
+      reason: variant !== "unfilled-void" ? expect.stringContaining("would come in solid")
         : "an opening with nothing in it overlaps another opening in it, and a wall here keeps its openings apart",
     });
-    expect(row).toMatchObject({ outcome: "linked", reason: expect.stringContaining(variant === "unread-placement" ? "placement that is missing" : "wall it is in stays") });
+    if (skipped) expect(row).toMatchObject({ outcome: "unreadable" });
+    else expect(row).toMatchObject({ outcome: "linked", reason: expect.stringContaining(variant === "unread-placement" ? "placement that is missing" : "wall it is in stays") });
     return;
   }
   expect(result.status).toBe("done");

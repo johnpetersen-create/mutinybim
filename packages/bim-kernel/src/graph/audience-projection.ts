@@ -11,7 +11,7 @@
  * override and keeps everything.
  */
 import { elementValues } from "../store";
-import { asRevision, type BimElement, type ModelState } from "../types";
+import { asRevision, DEFAULT_BRANCH_APPROVALS, type BimElement, type ModelState } from "../types";
 import { filterPrivateNotesFor, type PartyPrivateNote } from "./record-bedrock";
 
 /** Who will read the projected model. Omit (or pass null) for an outside audience. */
@@ -78,7 +78,9 @@ export function independentFork(source: ModelState, modelId: string): ModelState
   for (const element of elementValues(source.elements)) {
     elements[element.id] = { ...filterPrivateNotesFor(element, null), version: 0, authoredRev: {} };
   }
-  return { modelId, revision: asRevision(0), elements, connections: source.connections, settings: source.settings };
+  // Permission for unattended branch edits belongs to the original model alone.
+  const settings: ModelState["settings"] = source.settings.branchApprovals === "none" ? { ...source.settings, branchApprovals: DEFAULT_BRANCH_APPROVALS } : source.settings;
+  return { modelId, revision: asRevision(0), elements, connections: source.connections, settings };
 }
 
 /**

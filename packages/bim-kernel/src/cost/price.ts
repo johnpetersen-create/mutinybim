@@ -609,6 +609,21 @@ export function priceTakeoff(model: ModelState, sourceId: string, reader: Reader
   return evaluatePriceTakeoff(model, sourceId, reader, options).priced;
 }
 
+/** Compare like-for-like scope only for the contributors a change can affect.
+ * Reuse actual matches from the pricing pass, including class splits, phases and
+ * competing classifications. A replacement rate may differ if it still prices
+ * the same element by the same measure. An unpriced replacement is unknown. */
+export function priceTakeoffWithScope(model: ModelState, sourceId: string, reader: ReaderParty, elementIds: ReadonlySet<string>, options: PriceTakeoffOptions = {}) {
+  const scope = new Map<string, string>();
+  const { priced } = evaluatePriceTakeoff(model, sourceId, reader, options, { elementIds, scope });
+  return { priced, scope };
+}
+
+interface PricingTrace {
+  readonly elementIds: ReadonlySet<string>;
+  readonly scope: Map<string, string>;
+}
+
 /** One model revision's takeoff by kind of work, shared by every price list priced against it. */
 export interface PricingTakeoff {
   readonly scope: PhaseWorkScope | null;
@@ -664,6 +679,7 @@ export function evaluatePriceTakeoff(
   sourceId: string,
   reader: ReaderParty,
   options: PriceTakeoffOptions,
+  trace?: PricingTrace,
 ): { readonly priced: PricedTakeoff; readonly systems: ReadonlySet<string>; readonly usesNativeScope: boolean; readonly pricedElsewhere: ReadonlySet<string> } {
   return withPackSet(modelPackSet(model.modelId), () => {
     const set = activePackSet();
@@ -681,7 +697,7 @@ export function evaluatePriceTakeoff(
     const systems = new Set(rates.flatMap((r) => (r.classification ? [r.classification.system] : [])));
     const usesNativeScope = rates.some((r) => !r.classification && hasNativeSelector(r));
     const price = (work: CostWork) =>
-      priceWork(model, source, rates.filter((r) => (r.work ?? "new") === work), { work, systems, usesNativeScope, only: elementsOfWork(scope, work), takeoffBySystem: takeoff.bySystem[work] });
+      priceWork(model, source, rates.filter((r) => (r.work ?? "new") === work), { work, trace, systems, usesNativeScope, only: elementsOfWork(scope, work), takeoffBySystem: takeoff.bySystem[work] });
     const passes = [price("new"), ...(scope && scope.demolished.size > 0 ? [price("demolition")] : [])];
     const lines = passes.flatMap((p) => p.lines);
     const unpriced = passes.flatMap((p) => p.unpriced);
@@ -726,6 +742,7 @@ export function evaluatePriceTakeoff(
 }
 
 interface WorkToPrice {
+  readonly trace?: PricingTrace;
   readonly work: CostWork;
   /** Every code system the list rates, for either kind of work. */
   readonly systems: ReadonlySet<string>;
@@ -746,7 +763,7 @@ interface PricedWork {
 }
 
 /** Price one kind of work with the list's rates for it. */
-function priceWork(model: ModelState, source: CostSourceDef, rates: readonly CostRate[], { work, systems, usesNativeScope, only, takeoffBySystem }: WorkToPrice): PricedWork {
+function priceWork(model: ModelState, source: CostSourceDef, rates: readonly CostRate[], { work, trace, systems, usesNativeScope, only, takeoffBySystem }: WorkToPrice): PricedWork {
   const demolition = work === "demolition" ? ({ work: "demolition" } as const) : {};
   const within = only ? { only } : {};
   const keyOf = (key: string): string => (work === "demolition" ? `demolition\u0000${key}` : key);
@@ -1097,6 +1114,26 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
         (a.sizeGroup ?? "").localeCompare(b.sizeGroup ?? "") ||
         (a.systemId ?? "").localeCompare(b.systemId ?? ""),
     );
+  if (trace) {
+    for (const id of trace.elementIds) {
+      if (only && !only.has(id)) continue;
+      const measures: string[] = [];
+      if (!across.conflictIds.has(id)) {
+        for (const [system, keys] of pricedKeys) {
+          for (const line of linesFor(id, system)) {
+            if (keys.has(line.key)) measures.push(line.measure.key);
+          }
+        }
+      }
+      // A type-only book can omit a whole group without emitting a no-rate
+      // line. Track the actual takeoff key (includes type) and SI amount.
+      if (measures.length) trace.scope.set(keyOf(id), JSON.stringify(measures.sort()));
+      else {
+        const missing = linesFor(id, "").map((line) => [line.key, line.value]);
+        if (missing.length) trace.scope.set(keyOf(id), JSON.stringify(missing));
+      }
+    }
+  }
   const pricedTwice = findPricedTwice(model.elements, pricedKeys, across.conflictIds, linesFor, only).map((t) => ({ ...demolition, ...t }));
   return { lines, unpriced, noRate: noRateSorted, total, pricedTwice, breakdownGaps, pricedElsewhere: across.pricedElsewhere };
 }

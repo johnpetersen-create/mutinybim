@@ -1,6 +1,6 @@
 import { categoryOverridesWritable } from "../categories/feature";
 import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
-import { documentIndex, type ViewCommand } from "../commands/views";
+import { documentIndex, viewPlacement, type ViewCommand } from "../commands/views";
 import { disciplineListCovers } from "../disciplines/registry";
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, dualScaleLabel, resolveViewElement, scaleLabel, viewportHasTitle, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type Viewport, type ViewportTitle } from "../documents";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
@@ -12,6 +12,7 @@ import { resolveTextStyle, type ResolvedTextLook } from "../organization/model";
 import { unitSystemOf } from "../display-units";
 import { paperTextWidth } from "./text-layout";
 import type { ModelState, Vec2, ViewElement } from "../types";
+import { GRID_MARGIN_MM } from "../view-extents";
 
 /**
  * Callouts and view references (G14): a box drawn around part of a plan,
@@ -38,7 +39,7 @@ export function calloutHead(model: Pick<ModelState, "elements" | "connections">,
   const view = model.elements[spec.viewId];
   if (view?.kind !== "view" || view.deleted) return { top: spec.label ?? "?", bottom: "—", viewName: "", sheetId: null, resolved: false };
   const index = documentIndex(model);
-  const vp = index.viewportByView.get(view.id);
+  const vp = viewPlacement(index, view.id);
   const sheet = vp ? model.elements[vp.sheetId] : undefined;
   if (!vp || sheet?.kind !== "sheet" || sheet.deleted) return { top: spec.label ?? "?", bottom: "—", viewName: view.name.toUpperCase(), sheetId: null, resolved: false };
   // Numbered as the sheet numbers its views (`sheetViewports`): live views, in the sheet's order.
@@ -664,11 +665,11 @@ export interface ReferencingSheet {
  */
 export function referencingSheet(model: Pick<ModelState, "elements" | "connections">, view: ViewElement): ReferencingSheet | null {
   const index = documentIndex(model);
-  const ownVp = index.viewportByView.get(view.id);
+  const ownVp = viewPlacement(index, view.id);
   const ownSheetId = ownVp?.sheetId ?? null;
 
   const sheetOf = (sourceViewId: string): ReferencingSheet | null => {
-    const vp = index.viewportByView.get(sourceViewId);
+    const vp = viewPlacement(index, sourceViewId);
     const sheet = vp ? model.elements[vp.sheetId] : undefined;
     if (!vp || sheet?.kind !== "sheet" || sheet.deleted) return null;
     return { sheetNumber: sheet.number, sheetId: sheet.id, sourceViewId };
@@ -763,9 +764,9 @@ const bubbleTextOffsetMm = (look: ViewTitleLook): number => HEAD_RADIUS_MM * 2 +
 /** Whether a title in this look can take more room than the standard one: larger or wider letters, or an opaque background. */
 export const viewTitleNeedsRoom = (look: ViewTitleLook): boolean => look.mask || look.nameSizeMm > STANDARD_VIEW_TITLE.nameSizeMm || usesCourier(look.fontFamily);
 
-/** How far a title's text runs from the left edge of its frame, paper mm; 0 for a look no wider than the standard one. */
+/** How far the printed text runs from the frame's left edge, in paper mm. Even standard titles can outgrow the rule. */
 function viewTitleWidthMm(look: ViewTitleLook, title: ViewportTitle | undefined, viewName: string, hasBackRef: boolean, scaleText: string): number {
-  if (!viewTitleNeedsRoom(look) || !viewportHasTitle(title)) return 0;
+  if (!viewportHasTitle(title)) return 0;
   const shown = viewportTitleShows(title);
   const bubble = hasBackRef && shown.number;
   const measured = (text: string, size: number, bold: boolean) => {
@@ -824,11 +825,11 @@ export function viewportTitleLayout(
   const defaultRuleLen = Math.min(frame.size.x, 120);
   const bubbleCenter = { x: left + HEAD_RADIUS_MM, y: ruleY };
   const textX = bubble ? left + bubbleTextOffsetMm(look) : left;
-  // The rule, the arrow and the pick area clear the text.
+  // Keep standard rule lengths stable. The arrow and pick area must clear even a heading that runs past its rule.
   const textEndX = Math.max(left, left + viewTitleWidthMm(look, viewport.title, viewName, hasBackRef, scaleText));
   const ruleStartX = bubble ? left + HEAD_RADIUS_MM * 2 : left;
   const autoRuleEnd = bubble ? Math.max(left + defaultRuleLen, textX + Math.max(shownName.length * 2.2, 48)) : Math.max(left + defaultRuleLen, left + Math.max((shownName.length + 3) * 2.2, 48));
-  const ruleEndX = viewport.titleRuleMm !== undefined ? ruleStartX + Math.max(20, viewport.titleRuleMm) : Math.max(autoRuleEnd, textEndX);
+  const ruleEndX = viewport.titleRuleMm !== undefined ? ruleStartX + Math.max(20, viewport.titleRuleMm) : viewTitleNeedsRoom(look) ? Math.max(autoRuleEnd, textEndX) : autoRuleEnd;
   const titleEndX = Math.max(ruleEndX, textEndX);
   const mask = look.mask ? textMaskReach(look.nameSizeMm) : undefined;
   const leftPad = bubble ? 1.5 : Math.max(1.5, mask?.side ?? 0);
@@ -965,7 +966,7 @@ export function gridBubbleEndpoints(
   const ux = gdx / glen;
   const uy = gdy / glen;
   const ext = 7 * scale;
-  const pad = 22 * scale;
+  const pad = GRID_MARGIN_MM * scale;
   const gA = { x: start.x - ux * ext, y: start.y - uy * ext };
   const gB = { x: end.x + ux * ext, y: end.y + uy * ext };
   const clipped = clipSegmentToRect(gA, gB, {

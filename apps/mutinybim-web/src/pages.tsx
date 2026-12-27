@@ -22,7 +22,7 @@ import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
 import type { LinkedProvider, LinkedView } from "./linked-hosts";
-import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
+import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, TEMPLATE_START, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, type ModelFileDetail } from "./model-files";
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
@@ -526,10 +526,116 @@ function ModelEmpty({ title, children }: { title: string; children: ReactNode })
   );
 }
 
+/** Anchor the form to the full row so wrapped buttons cannot push the input off screen. */
+function NamePopover({ label, action, submit, field, variant = "ghost", children }: {
+  label: string; action: string; submit: string; field: ComponentProps<typeof Input>; variant?: "ghost" | "default"; children?: ReactNode;
+}) {
+  return (
+    <details name="model-name" className="group">
+      <summary data-slot="button" className={cn(buttonVariants({ variant, size: "sm" }), "cursor-pointer list-none")}>
+        {label}
+      </summary>
+      <form method="post" action={action} className="absolute right-0 top-full z-10 mt-1 flex w-72 max-w-full gap-1.5 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-panel) p-2 shadow-md">
+        {children}
+        <Input name="name" required maxLength={120} className="h-8" {...field} />
+        <Button type="submit" size="sm">
+          {submit}
+        </Button>
+      </form>
+    </details>
+  );
+}
+
+function OwnTemplate({ m, canStart }: { m: ModelRow; canStart: boolean }) {
+  return (
+    <li className="relative flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
+      <div className="flex min-w-0 basis-36 grow flex-col">
+        <a href={`/m/${m.id}?view=plan`} className="truncate font-semibold">
+          {m.name}
+        </a>
+        <span className="text-xs text-(--mutiny-muted)">Changed {formatWhen(m.updated_at)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {canStart && (
+          <NamePopover label="Start a model" action="/models" submit="Make" variant="default" field={{ placeholder: "Sample Warehouse", "aria-label": "Name of the new model" }}>
+            <input type="hidden" name="creation_key" value={randomUUID()} />
+            <input type="hidden" name="start" value={`${TEMPLATE_START}${m.id}`} />
+          </NamePopover>
+        )}
+        <Button asChild size="sm" variant="outline">
+          <a href={`/m/${m.id}?view=plan`}>Edit</a>
+        </Button>
+        <NamePopover label="Rename" action={`/models/${m.id}/rename`} submit="Save" field={{ defaultValue: m.name, "aria-label": "New name" }} />
+        <ConfirmForm action={`/models/${m.id}/delete`} question={`Delete the template “${m.name}”? Models already made from it stay as they are. This can't be undone from here.`}>
+          <Button type="submit" size="sm" variant="ghost" className="text-(--mutiny-danger)">
+            Delete
+          </Button>
+        </ConfirmForm>
+      </div>
+    </li>
+  );
+}
+
+function TemplatesCard({ templates, models, canMake }: { templates: readonly ModelRow[]; models: readonly ModelRow[]; canMake: boolean }) {
+  return (
+    <Card id="templates">
+      <CardHeader>
+        <CardTitle>Templates</CardTitle>
+        <CardDescription>
+          Set up title blocks, text styles, view templates and levels once, then start models with them in place.
+          Changing a template never changes models already made from it. Each template uses one of your model slots.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {templates.length > 0 && (
+          <ul className="flex flex-col gap-2" data-testid="own-templates">
+            {templates.map((m) => <OwnTemplate key={m.id} m={m} canStart={canMake} />)}
+          </ul>
+        )}
+        {canMake && (
+          <details>
+            <summary data-slot="button" className={cn(buttonVariants({ variant: "outline" }), "cursor-pointer list-none")}>New template</summary>
+            <form method="post" action="/models/templates" className="mt-4 flex flex-col gap-4">
+              <input type="hidden" name="creation_key" value={randomUUID()} />
+              <Field>
+                <Label htmlFor="template-name">Template name</Label>
+                <Input id="template-name" name="name" required maxLength={120} placeholder="Office standard" />
+              </Field>
+              <Field>
+                <Label htmlFor="template-from">Make it from</Label>
+                <NativeSelect id="template-from" name="from" defaultValue="">
+                  <option value="">A blank model</option>
+                  {[...models, ...templates].map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </NativeSelect>
+              </Field>
+              {models.length + templates.length > 0 && (
+                <Field>
+                  <Label htmlFor="template-keeps">Copy from that model</Label>
+                  <NativeSelect id="template-keeps" name="keeps" aria-describedby="template-keeps-hint" defaultValue="setup">
+                    <option value="setup">Its drawing setup, without the building</option>
+                    <option value="everything">Everything in it</option>
+                  </NativeSelect>
+                  <FieldHint id="template-keeps-hint">
+                    The drawing setup is its title blocks, sheets, views, details, levels, types and styles. The project&apos;s
+                    number, address, client, engineer, dates, revisions, and placed pictures and PDFs are left out. The original model is not changed.
+                  </FieldHint>
+                </Field>
+              )}
+              <div>
+                <Button type="submit">Make the template</Button>
+              </div>
+            </form>
+          </details>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function OwnModel({ m }: { m: ModelRow }) {
   return (
-    <li className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
-      <div className="flex min-w-0 flex-1 flex-col">
+    <li className="relative flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
+      <div className="flex min-w-0 basis-36 grow flex-col">
         <a href={`/m/${m.id}?view=plan`} className="truncate font-semibold">
           {m.name}
         </a>
@@ -551,17 +657,7 @@ function OwnModel({ m }: { m: ModelRow }) {
         <Button asChild size="sm" variant="ghost">
           <a href={`/models/${m.id}/fork`}>Fork</a>
         </Button>
-        <details className="group relative">
-          <summary data-slot="button" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "cursor-pointer list-none")}>
-            Rename
-          </summary>
-          <form method="post" action={`/models/${m.id}/rename`} className="absolute right-0 z-10 mt-1 flex w-72 gap-1.5 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-panel) p-2 shadow-md">
-            <Input name="name" required maxLength={120} defaultValue={m.name} aria-label="New name" className="h-8" />
-            <Button type="submit" size="sm">
-              Save
-            </Button>
-          </form>
-        </details>
+        <NamePopover label="Rename" action={`/models/${m.id}/rename`} submit="Save" field={{ defaultValue: m.name, "aria-label": "New name" }} />
         <ConfirmForm action={`/models/${m.id}/delete`} question={`Delete “${m.name}”? People editing it are disconnected and lose access, and its printed and issued sets are deleted. This can't be undone from here.`}>
           <Button type="submit" size="sm" variant="ghost" className="text-(--mutiny-danger)">
             Delete
@@ -767,6 +863,8 @@ function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) 
 export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage, offer?: EarlyAccessProvider["offer"]): string {
   const atLimit = models.length + pending.length >= config.modelLimit;
   const starters = atLimit ? [] : previewsOfStarters();
+  const templates = models.filter((m) => m.is_template);
+  const projects = models.filter((m) => !m.is_template);
   return page(
     <>
       <PageTitle>My models</PageTitle>
@@ -838,15 +936,15 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
         <CardHeader>
           <CardTitle>Yours</CardTitle>
           <CardDescription>
-            {models.length} of {config.modelLimit} on a free account.{usage && <StorageLink usage={usage} />}
+            {models.length} of {config.modelLimit} on a free account{templates.length > 0 && ", templates included"}.{usage && <StorageLink usage={usage} />}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {models.length === 0 ? (
+          {projects.length === 0 ? (
             <ModelEmpty title="No models yet">Preview the available starters below before making your first model.</ModelEmpty>
           ) : (
             <ul className="flex flex-col gap-2" data-testid="own-models">
-              {models.map((m) => (
+              {projects.map((m) => (
                 <OwnModel key={m.id} m={m} />
               ))}
             </ul>
@@ -928,9 +1026,17 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
                 <Label htmlFor="model-starter">Start from</Label>
                 <NativeSelect id="model-starter" name="start" aria-describedby="model-starter-hint"
                   defaultValue={starters.some(({ kind }) => kind === DEFAULT_STARTER) ? DEFAULT_STARTER : starters[0]?.kind}>
+                  {templates.length > 0 && (
+                    <optgroup label="Your templates">
+                      {templates.map(({ id, name }) => <option key={id} value={`${TEMPLATE_START}${id}`}>{name}</option>)}
+                    </optgroup>
+                  )}
                   {starters.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
                 </NativeSelect>
-                <FieldHint id="model-starter-hint">Preview the starter contents below. Nothing is created until you press Make the model.</FieldHint>
+                <FieldHint id="model-starter-hint">
+                  Preview the starter contents below. Nothing is created until you press Make the model.{" "}
+                  {templates.length === 0 && <>To start with your own title block and styles, <a href="#templates">make a template</a>.</>}
+                </FieldHint>
               </Field>
               <section className="grid gap-3 sm:grid-cols-2" aria-label="Starter previews">
                 {starters.map((starter) => <ModelStarterPreview key={starter.kind} starter={starter} />)}
@@ -946,6 +1052,7 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
           )}
         </Card>
       )}
+      <TemplatesCard templates={templates} models={projects} canMake={!atLimit} />
     </>,
     { title: "My models", user: frameUser(user), quote: config.quote, current: "models", flash: flash ?? null, scripts: ["/static/confirm.js"] },
   );

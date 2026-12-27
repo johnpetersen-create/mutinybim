@@ -2,10 +2,14 @@ import {
   BOX_EDGE_ANCHORS,
   PLACEMENT_ANCHORS_FEATURE,
   anchorInView,
+  dimensionParts,
   dimensionPoints,
   defaultTagStyleFor,
   elementBodyInView,
   elementsOfKind,
+  gridArcSnapPoints,
+  gridCurveOf,
+  gridCurveSegments,
   hostAreaOutlinesInView,
   organizationOf,
   tagHasLeader,
@@ -14,12 +18,14 @@ import {
   tagStyleCategoryOf,
   tagStyleName,
   viewLevelElements,
+  viewScale,
   visibleViewLevelElements,
   type AnchorName,
   type AnchorRef,
   type BimElement,
   type DimSpec,
   type DrawingItem,
+  type GridCurve,
   type ModelState,
   type TagSpec,
   type Vec2,
@@ -59,12 +65,14 @@ function bodyOutline(model: ModelState, view: ViewElement, el: BimElement): read
 }
 
 /** Distance from a paper point to a closed outline, and whether the point is inside it. */
-function paperBodyHit(poly: readonly Vec2[], p: Vec2): { inside: boolean; dist: number; closest: Vec2 } {
+function paperBodyHit(poly: readonly Vec2[], p: Vec2): { inside: boolean; dist: number; closest: Vec2 } | null {
   let best = Infinity
-  let closest = poly[0]!
+  let [closest] = poly
+  if (!closest) return null
   for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!
-    const b = poly[(i + 1) % poly.length]!
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    if (!a || !b) continue
     const cp = closestPointOnSegment(a, b, p)
     if (cp.dist < best) {
       best = cp.dist
@@ -269,7 +277,7 @@ export function tagTargetAt(
       const outline = bodyOutline(model, view, el)
       if (outline && outline.length >= 3) {
         const on = paperBodyHit(outline.map(toPaper), at)
-        if (on.inside || on.dist <= reachMm) {
+        if (on && (on.inside || on.dist <= reachMm)) {
           // The leader lands on the edge. The highlight stays under the pointer, so any part of the cabinet lights up.
           hitAt = on.closest
           dist = on.inside ? 0.35 : on.dist
@@ -474,6 +482,7 @@ export function buildGraphicsSnapIndex(model: ModelState, view: ViewElement, toP
   const points: { at: Vec2; label: string; kind: 'corner' | 'intersection' }[] = []
   const segments: { a: Vec2; b: Vec2; label: string }[] = []
   const grids: { a: Vec2; b: Vec2; label: string }[] = []
+  const gridCurves: GridCurve[] = []
 
   for (const el of viewLevelElements(model, view)) {
     if ('deleted' in el && el.deleted) continue
@@ -507,6 +516,14 @@ export function buildGraphicsSnapIndex(model: ModelState, view: ViewElement, toP
         { a: sC, b: eC, label: 'wall centerline' },
       )
     } else if (el.kind === 'grid') {
+      const curve = gridCurveOf(el)
+      gridCurves.push(curve)
+      if (curve.kind === 'arc') {
+        // Short pieces within 0.02 mm of the arc on paper, never the straight line between its ends.
+        for (const [a, b] of gridCurveSegments(curve, 0.02 * viewScale(view))) segments.push({ a: toPaper(a), b: toPaper(b), label: `grid ${el.label}` })
+        if (!curve.full) points.push({ at: toPaper(curve.start), label: `grid ${el.label} end`, kind: 'corner' }, { at: toPaper(curve.end), label: `grid ${el.label} end`, kind: 'corner' })
+        continue
+      }
       const a = toPaper(el.start)
       const b = toPaper(el.end)
       grids.push({ a, b, label: `grid ${el.label}` })
@@ -539,17 +556,26 @@ export function buildGraphicsSnapIndex(model: ModelState, view: ViewElement, toP
 
   // Exact structural grid intersections + perpendicular wall-face intersections
   for (let i = 0; i < grids.length; i++) {
+    const first = grids[i]
+    if (!first) continue
     for (let j = i + 1; j < grids.length; j++) {
-      const hit = lineIntersection2(grids[i]!.a, grids[i]!.b, grids[j]!.a, grids[j]!.b)
+      const second = grids[j]
+      if (!second) continue
+      const hit = lineIntersection2(first.a, first.b, second.a, second.b)
       if (hit) points.push({ at: hit, label: 'grid intersection', kind: 'intersection' })
     }
   }
+  for (const p of gridArcSnapPoints(gridCurves)) points.push({ at: toPaper(p), label: 'grid intersection', kind: 'intersection' })
   // Wall-face corner intersections (e.g. L/T wall joints where two wall faces meet)
   const wallFaces = segments.filter((s) => s.label === 'wall face')
   if (wallFaces.length <= 240) {
     for (let i = 0; i < wallFaces.length; i++) {
+      const first = wallFaces[i]
+      if (!first) continue
       for (let j = i + 1; j < wallFaces.length; j++) {
-        const hit = lineIntersection2(wallFaces[i]!.a, wallFaces[i]!.b, wallFaces[j]!.a, wallFaces[j]!.b)
+        const second = wallFaces[j]
+        if (!second) continue
+        const hit = lineIntersection2(first.a, first.b, second.a, second.b)
         if (hit) points.push({ at: hit, label: 'wall face intersection', kind: 'intersection' })
       }
     }
@@ -607,7 +633,7 @@ export function snapToGraphics(
     }
     if (bestPt) {
       const snapped = lockAxis === 'x' ? { x: bestPt.at.x, y: query.y } : lockAxis === 'y' ? { x: query.x, y: bestPt.at.y } : bestPt.at
-      return { at: snapped, label: bestPt.label, kind: bestPt.kind, ...(orthoGuide ? { guideLine: [opts!.orthoFrom!, snapped] } : {}) }
+      return { at: snapped, label: bestPt.label, kind: bestPt.kind, ...(orthoGuide ? { guideLine: [orthoGuide[0], snapped] } : {}) }
     }
   }
 
@@ -643,20 +669,20 @@ export function snapToGraphics(
         : bestAlignY
           ? ([bestAlignY.ref, snapped] as const)
           : orthoGuide
-            ? ([opts!.orthoFrom!, snapped] as const)
+            ? ([orthoGuide[0], snapped] as const)
             : undefined
       return { at: snapped, label: bestSeg.label, kind: 'edge', ...(guide ? { guideLine: guide } : {}) }
     }
   }
 
   // 4. Pure alignment / ortho snap when no graphic is under the pointer
-  if (bestAlignX || bestAlignY) {
+  const nearestAlign = bestAlignX && (!bestAlignY || bestAlignX.d <= bestAlignY.d) ? bestAlignX : bestAlignY
+  if (nearestAlign) {
     const snapped = {
       x: bestAlignX ? bestAlignX.ref.x : query.x,
       y: bestAlignY ? bestAlignY.ref.y : query.y,
     }
-    const ref = bestAlignX && (!bestAlignY || bestAlignX.d <= bestAlignY.d) ? bestAlignX.ref : bestAlignY!.ref
-    return { at: snapped, label: 'square alignment', kind: 'ortho', guideLine: [ref, snapped] }
+    return { at: snapped, label: 'square alignment', kind: 'ortho', guideLine: [nearestAlign.ref, snapped] }
   }
   if (orthoGuide) {
     return { at: query, label: 'ortho 90°', kind: 'ortho', guideLine: orthoGuide }
@@ -674,42 +700,18 @@ export function annotationBox(model: ModelState, view: ViewElement | null, item:
     const pts = dimensionPoints(model, view, item).points.map(toPaper)
     if (pts.length === 0) return null
     const spec = item.dim
-    const [p0, p1] = pts
-    if (p0 && p1 && (spec.kind === 'linear' || spec.kind === 'aligned')) {
-      const dx = p1.x - p0.x
-      const dy = p1.y - p0.y
-      const dist = Math.hypot(dx, dy) || 1
-      const axis = spec.kind === 'aligned' ? { x: dx / dist, y: dy / dist } : spec.direction === 'vertical' ? { x: 0, y: 1 } : { x: 1, y: 0 }
-      const n = { x: -axis.y, y: axis.x }
-      const lineAt = (p: Vec2) => {
-        const along = (p.x - p0.x) * axis.x + (p.y - p0.y) * axis.y
-        return { x: p0.x + axis.x * along + n.x * spec.offsetMm, y: p0.y + axis.y * along + n.y * spec.offsetMm }
-      }
-      const a2 = lineAt(p0)
-      const b2 = lineAt(p1)
-      const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 }
-      const vertical = Math.abs(axis.x) < 0.3
-      const side = n.x * (spec.offsetMm >= 0 ? 1 : -1) >= 0 ? 1 : -1
-      // Tight band around the actual dimension line + its text label so clicking the dimension
-      // selects it immediately without creating a giant invisible box over surrounding geometry.
-      const labelHalfW = Math.max(8, ((spec.prefix?.length ?? 0) + (spec.suffix?.length ?? 0) + 6) * 1.4)
-      const xs = [a2.x, b2.x, ...(vertical ? [mid.x + side * (labelHalfW * 1.6)] : [mid.x - labelHalfW, mid.x + labelHalfW])]
-      const ys = [a2.y, b2.y, ...(vertical ? [mid.y - 3, mid.y + 3] : [mid.y - 5.5, mid.y + 2.5])]
-      const minX = Math.min(...xs) - 2
-      const maxX = Math.max(...xs) + 2
-      const minY = Math.min(...ys) - 2
-      const maxY = Math.max(...ys) + 2
-      return { x: minX, y: minY, w: Math.max(4, maxX - minX), h: Math.max(4, maxY - minY) }
-    }
-    const xs = pts.map((p) => p.x)
-    const ys = pts.map((p) => p.y)
-    const pad = Math.max(4, Math.abs(spec.offsetMm) + 3)
-    return {
-      x: Math.min(...xs) - pad,
-      y: Math.min(...ys) - pad,
-      w: Math.max(...xs) - Math.min(...xs) + pad * 2,
-      h: Math.max(...ys) - Math.min(...ys) + pad * 2,
-    }
+    const straight = spec.kind === 'linear' || spec.kind === 'aligned'
+    // A straight dimension is a tight band round its lines and text where they print, so picking it doesn't cover
+    // the geometry it measures. Any other kind takes in its measured points too.
+    const parts = dimensionParts({ model, view, toPaper, scale: 1 }, item)
+    const drawn = parts.flatMap((part) => [part.text.min, part.text.max, ...(part.line ?? [])])
+    const around = straight && drawn.length > 0 ? drawn : [...pts, ...drawn]
+    const pad = straight ? 2 : Math.max(4, Math.abs(spec.offsetMm) + 3)
+    const xs = around.map((p) => p.x)
+    const ys = around.map((p) => p.y)
+    const x = Math.min(...xs) - pad
+    const y = Math.min(...ys) - pad
+    return { x, y, w: Math.max(4, Math.max(...xs) + pad - x), h: Math.max(4, Math.max(...ys) + pad - y) }
   }
   return null
 }

@@ -6,12 +6,13 @@
  * exactly as if the file weren't there.
  */
 import {
-  DEFAULT_SETTINGS, asRevision, executeCommand, importedBodiesEpoch, loadMeshFiles, meshFileBodies, meshFileLoaded, meshFileOf,
+  DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, importedBodiesEpoch, loadMeshFiles, meshFileBodies, meshFileLoaded, meshFileOf,
   buildSheetBaseScene, meshFilePartModel, meshFileRecord, partMesh, setOpenModel, withModelInForce,
-  type Command, type ModelState, type PartTypeDefinition, type PartTypeElement,
+  type Command, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement,
 } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { extractExportScene } from "../src/export/mesh-scene";
+import { travelObstacles } from "../src/part-model/travel-obstacles";
 import { withDefaultModelStatePacks, withModelPacks, withModelStatePacks, withPackSet, BUILTIN_PACK_SET } from "../src/packs";
 
 /** A closed four-sided solid, `size` mm on its edges. */
@@ -181,4 +182,12 @@ it("a sheet drawn before its file arrives is drawn again with the shape, and kep
   const drawn = sheet();
   expect(drawn.primitives.length).toBeGreaterThan(without.primitives.length);
   expect(sheet()).toBe(drawn);
+});
+
+it("a part whose file isn't loaded is in the way at the size its record says, and nowhere else", () => {
+  const { min, max } = priv.info.bounds;
+  const part = owner.elements.p1 as PartInstance;
+  const near = (x: number) => travelObstacles(owner, { ...part, id: asElementId("mover") }, { min: [part.position.x + min[0] + x, part.position.y + min[1], min[2]], max: [part.position.x + max[0] + x, part.position.y + max[1], max[2]] });
+  expect(near(0)).toEqual([{ id: "p1" }]);
+  expect(near(5 * (max[0] - min[0]) + 5000)).toEqual([]);
 });

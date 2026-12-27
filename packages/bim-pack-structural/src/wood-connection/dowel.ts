@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Dowel-type fasteners in wood by the 2018 NDS, chapter 12: the yield limit
+ * Dowel-type fasteners in wood by the NDS, chapter 12: the yield limit
  * equations, withdrawal, head pull-through and the group action factor. Pure
  * arithmetic in inches, pounds and psi. Every property (specific gravity,
  * bending yield strength, sizes) is an argument; nothing is looked up by

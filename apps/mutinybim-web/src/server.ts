@@ -50,6 +50,8 @@ async function hostedStorage() {
   return { uploads, library, catalog: postgresLibrary(db) };
 }
 const hosted = await hostedStorage();
+// Says in the log when the database isn't ready for imported shapes. The app starts either way.
+void hosted?.uploads.contentReady().catch((err: unknown) => console.error("[mutinybim-web] couldn't check whether imported shapes can be stored", err));
 let cleanup: Promise<void> | undefined;
 const timer = hosted && setInterval(() => {
   cleanup ??= hosted.uploads.reap().then(() => hosted.ifc?.reap()).catch(() => console.error("Upload cleanup failed. Will retry."))

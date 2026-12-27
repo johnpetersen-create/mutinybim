@@ -149,16 +149,35 @@ export type ApprovalDecision = { readonly approved: true; readonly by: string } 
 };
 
 /**
+ * How long a person may take to answer an approval box during
+ * `bim_apply_output`, which answers `pending` meanwhile and carries on. As long
+ * as the hosted approvals page keeps a request open (`APPROVAL_KEEP_MS` in the
+ * web app), so a person has the same time wherever they approve. Then the box closes
+ * and a later yes lands nothing. A caller that waits for the save must
+ * outlast this (`applyAndWait` in examples.ts).
+ */
+export const APPROVAL_ANSWER_MS = 30 * 60_000;
+/**
+ * The same during a call that can't answer `pending` (saving part types, an
+ * edit from a pack tool): the caller's client gives up on it after about 60 s,
+ * so a longer wait could only save after the caller has gone.
+ */
+export const APPROVAL_IN_CALL_MS = 60_000;
+
+/**
  * How asking the person through the client ended. Only "approved" may land
  * anything, and only "declined" is the person's no. "unanswered": the box
- * closed or was dismissed without a choice. "unsupported": the client can't ask.
+ * closed or was dismissed without a choice. "timed_out": nobody answered in
+ * time, and a later answer is ignored. "unsupported": the client can't ask.
  */
-export type ApprovalAnswer = "approved" | "declined" | "unanswered" | "unsupported";
+export type ApprovalAnswer = "approved" | "declined" | "unanswered" | "timed_out" | "unsupported";
 
 /** What the tool server can do to reach the person during a call. */
 export interface ApprovalIo {
   /** Ask the person yes or no through the client. */
   confirm(message: string): Promise<ApprovalAnswer>;
+  /** How long `confirm` waits for an answer. */
+  readonly answerMs?: number;
   /**
    * Present inside `bim_apply_output`, which answers `pending` in time while
    * the person decides and carries on. A gate names where the person approves
@@ -200,6 +219,12 @@ export const ELICITATION_UNSUPPORTED =
 /** Said when the approval box closed without a choice. */
 export const ELICITATION_UNANSWERED = "Not applied: the approval box closed without an answer. Nobody approved or declined it. Ask the person, then send exactly the same request again. Nothing changed.";
 
+/** Said when nobody answered the approval box in time. */
+export function elicitationTimedOut(answerMs: number): string {
+  const minutes = Math.round(answerMs / 60_000);
+  return `Not applied: time ran out before anyone approved or declined it. The approval box stays open for ${minutes} minute${minutes === 1 ? "" : "s"} at most, and an answer after that does nothing. Ask the person, then send exactly the same request again. Nothing changed.`;
+}
+
 export function elicitationApproval(): ApprovalGate {
   return {
     mode: "elicitation",
@@ -220,6 +245,7 @@ export function elicitationApproval(): ApprovalGate {
         ? "Not applied: exporting files from a script with changes requires explicit approval. Use an agent client with MCP elicitation. Nothing changed."
         : ELICITATION_UNSUPPORTED };
       if (answer === "unanswered") return { approved: false, message: ELICITATION_UNANSWERED };
+      if (answer === "timed_out") return { approved: false, message: elicitationTimedOut(io.answerMs ?? APPROVAL_IN_CALL_MS) };
       return { approved: false, declined: true, message: "Not applied: you declined it. Nothing changed." };
     },
   };
@@ -293,6 +319,19 @@ export function elicitationAnswer(result: { readonly action: string; readonly co
   return approve === true ? "approved" : approve === false ? "declined" : "unanswered";
 }
 
+/** What the MCP SDK rejects a request with when its time runs out (`ErrorCode.RequestTimeout`). By then it ignores any answer. */
+const REQUEST_TIMED_OUT = -32001;
+
+/** Waits for the box's answer. Running out of time is an answer; any other failure is thrown. */
+export async function boxAnswer(asked: Promise<Parameters<typeof elicitationAnswer>[0]>): Promise<ApprovalAnswer> {
+  try {
+    return elicitationAnswer(await asked);
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === REQUEST_TIMED_OUT) return "timed_out";
+    throw err;
+  }
+}
+
 const APPROVE_SCHEMA = { type: "object" as const, properties: { approve: { type: "boolean" as const, title: "Approve", description: "Land this change" } }, required: ["approve"] };
 
 /**
@@ -302,13 +341,13 @@ const APPROVE_SCHEMA = { type: "object" as const, properties: { approve: { type:
  */
 export function approvalIoFromRequest(extra: unknown): ApprovalIo {
   return {
+    answerMs: APPROVAL_IN_CALL_MS,
     async confirm(message) {
       const send = typeof extra === "object" && extra !== null && "sendRequest" in extra ? (extra as { sendRequest: unknown }).sendRequest : undefined;
       if (typeof send !== "function") return "unsupported";
       const { ElicitResultSchema } = await import("@modelcontextprotocol/sdk/types.js");
       try {
-        const answer = await (send as (r: unknown, s: typeof ElicitResultSchema) => Promise<{ action: string; content?: Record<string, unknown> }>)({ method: "elicitation/create", params: { message, requestedSchema: APPROVE_SCHEMA } }, ElicitResultSchema);
-        return elicitationAnswer(answer);
+        return await boxAnswer((send as (r: unknown, s: typeof ElicitResultSchema, options: { timeout: number }) => Promise<{ action: string; content?: Record<string, unknown> }>)({ method: "elicitation/create", params: { message, requestedSchema: APPROVE_SCHEMA } }, ElicitResultSchema, { timeout: APPROVAL_IN_CALL_MS }));
       } catch (err) {
         if (err instanceof Error && /elicitation/i.test(err.message)) return "unsupported";
         throw err;

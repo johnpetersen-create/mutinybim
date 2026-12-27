@@ -97,7 +97,9 @@ export function switchMarkupTool(brush: MarkupBrushState, nextTool: MarkupTool):
       closestIdx = i
     }
   })
-  const nextWidth = nextPresets[closestIdx]?.widthMm ?? nextPresets[1]!.widthMm
+  const nextPreset = nextPresets[closestIdx] ?? nextPresets[1]
+  if (!nextPreset) throw new Error(`The ${nextTool} has no stroke widths to choose from.`)
+  const nextWidth = nextPreset.widthMm
   // Highlighter defaults to vivid yellow if the person was on default red marker; marker switches back to red if they were on yellow highlighter.
   const nextColor =
     nextTool === 'highlighter' && brush.color === DEFAULT_MARKER_COLOR
@@ -135,25 +137,22 @@ export function simplifyMarkupStroke(points: readonly Vec2[], toleranceMm = 0.55
  * Leaves handwriting, arrows, leaders and irregular sketches untouched.
  */
 export function recognizeSmartShape(points: readonly Vec2[]): { readonly points: Vec2[]; readonly smartShape?: MarkupSmartShape } {
-  if (points.length < 3) return { points: [...points] }
-  const first = points[0]!
-  const last = points[points.length - 1]!
+  const first = points[0], last = points.at(-1)
+  if (!first || !last || points.length < 3) return { points: [...points] }
 
   let pathLen = 0
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!
+  let prev: Vec2 | null = null
+  for (const p of points) {
     if (p.x < minX) minX = p.x
     if (p.y < minY) minY = p.y
     if (p.x > maxX) maxX = p.x
     if (p.y > maxY) maxY = p.y
-    if (i > 0) {
-      const prev = points[i - 1]!
-      pathLen += Math.hypot(p.x - prev.x, p.y - prev.y)
-    }
+    if (prev) pathLen += Math.hypot(p.x - prev.x, p.y - prev.y)
+    prev = p
   }
   const bw = maxX - minX
   const bh = maxY - minY
@@ -164,7 +163,9 @@ export function recognizeSmartShape(points: readonly Vec2[]): { readonly points:
   if (chord >= 10 && pathLen <= chord * 1.18) {
     let maxDev = 0
     for (let i = 1; i < points.length - 1; i++) {
-      const d = pointToSegmentDistance(points[i]!, first, last)
+      const p = points[i]
+      if (!p) continue
+      const d = pointToSegmentDistance(p, first, last)
       if (d > maxDev) maxDev = d
     }
     if (maxDev <= Math.max(2.5, chord * 0.05)) {
@@ -312,9 +313,8 @@ export class LiveStrokePathBuilder {
 
   /** Append one paper-mm sample in O(1). Returns true if accepted (moved past threshold). */
   append(at: Vec2): boolean {
-    const n = this.points.length
-    if (n > 0) {
-      const prev = this.points[n - 1]!
+    const prev = this.points[this.points.length - 1]
+    if (prev) {
       const dx = at.x - prev.x
       const dy = at.y - prev.y
       if (dx * dx + dy * dy < this.minStepSq) return false
@@ -352,20 +352,23 @@ export class LiveStrokePathBuilder {
     const pts = this.points
     if (this.activePrefix.length === 0) {
       if (this.chunkStart === 0) {
-        const p0 = pts[0]!
+        const p0 = pts[0]
+        if (!p0) return
         this.activePrefix = `M${r2(p0.x)} ${r2(p0.y)}`
       } else {
         // Begin at the exact midpoint where the prior sealed chunk ended.
-        const p0 = pts[this.chunkStart]!
-        const p1 = pts[this.chunkStart + 1]!
+        const p0 = pts[this.chunkStart]
+        const p1 = pts[this.chunkStart + 1]
+        if (!p0 || !p1) return
         this.activePrefix = `M${r2((p0.x + p1.x) * 0.5)} ${r2((p0.y + p1.y) * 0.5)}`
       }
       this.activeCurveEnd = this.chunkStart
     }
     const lastCurveIdx = endExclusive - 2
     for (let i = this.activeCurveEnd + 1; i <= lastCurveIdx; i++) {
-      const cur = pts[i]!
-      const next = pts[i + 1]!
+      const cur = pts[i]
+      const next = pts[i + 1]
+      if (!cur || !next) return
       this.activePrefix += ` Q${r2(cur.x)} ${r2(cur.y)} ${r2((cur.x + next.x) * 0.5)} ${r2((cur.y + next.y) * 0.5)}`
     }
     if (lastCurveIdx > this.activeCurveEnd) this.activeCurveEnd = lastCurveIdx
@@ -373,13 +376,14 @@ export class LiveStrokePathBuilder {
 
   private activeChunkPath(endExclusive: number): string {
     const pts = this.points
+    const last = pts[endExclusive - 1]
+    if (!last) throw new Error('A live stroke path needs every point it covers.')
     if (this.chunkStart === 0 && endExclusive === 2) {
-      const p0 = pts[0]!
-      const p1 = pts[1]!
-      return `M${r2(p0.x)} ${r2(p0.y)} L${r2(p1.x)} ${r2(p1.y)}`
+      const p0 = pts[0]
+      if (!p0) throw new Error('A live stroke path needs its first point.')
+      return `M${r2(p0.x)} ${r2(p0.y)} L${r2(last.x)} ${r2(last.y)}`
     }
     this.advanceActivePrefix(endExclusive)
-    const last = pts[endExclusive - 1]!
     return `${this.activePrefix} L${r2(last.x)} ${r2(last.y)}`
   }
 }

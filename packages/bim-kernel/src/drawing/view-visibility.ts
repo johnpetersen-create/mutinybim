@@ -9,6 +9,7 @@ import { phaseStandingOf, type PhaseStanding } from "../organization/standing";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { type BimElement, type Level, type ModelState, type ViewElement } from "../types";
 import { kindRowOf, storedField } from "../kinds";
+import { classesOnOtherLevels, classOnLevels } from "../registry/class-plan-graphics-point";
 import { elementKindTable } from "../registry/element-kind-point";
 import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across";
 import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
@@ -95,6 +96,16 @@ export function levelElements(model: ModelState, view: ViewElement, selected?: B
     const columns = selected ? selected.filter(el => el.kind === "column") : elementsOfKind(model.elements, "column");
     const spanningKinds = view.viewType === "floor_plan" ? elementKindTable().kinds.filter((k) => kindRowOf(k)?.spansLevels) : [];
     const spanning = selected ? selected.filter(el => spanningKinds.includes(el.kind)) : recordsOfKinds(model.elements, spanningKinds);
+    // A record whose class draws on other levels too (a chase stated once, shown on every floor it passes through).
+    const wide = view.viewType === "floor_plan" ? classesOnOtherLevels() : null;
+    if (wide && wide.size > 0) {
+      const levelIds: ReadonlySet<string> = new Set(modelLevels(model).filter((l) => names.has(l.name)).map((l) => l.id));
+      const have = new Set(own.map((e) => e.id));
+      for (const el of selected ?? elementsOfKind(model.elements, "component")) {
+        if (el.kind !== "component" || el.classId === undefined || !wide.has(el.classId) || have.has(el.id)) continue;
+        if (classOnLevels(el.classId, el, model.elements).some((id) => levelIds.has(id))) own.push(el);
+      }
+    }
     if (grids.length > 0 || spanning.length > 0 || columns.length > 0) {
       const seen = new Set(own.map((e) => e.id));
       for (const g of grids) {

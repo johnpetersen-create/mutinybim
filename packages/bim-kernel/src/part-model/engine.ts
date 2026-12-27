@@ -3,6 +3,7 @@ import { canonicalJson } from "../canonical";
 import { modelShapeParams, paramValue, resolveDim, type PartTypeDefinition } from "../parts";
 import type { ParamValue } from "../types";
 import { effectiveImportedBody } from "./bodies";
+import { convexCells, type CutBlock } from "./convex-cells";
 import { meshFileBodyOf } from "./mesh-file";
 import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPartMeshProvider, type PartMeshProvider } from "./mesh-provider";
 import { areaRingsProblem } from "../placement/area-holes";
@@ -693,6 +694,37 @@ export function partClashGeometry(
     }
   }
   return remember(clashPieces, key, result);
+}
+
+const cellPieces = new Map<string, readonly CutBlock[] | null>();
+
+/**
+ * The part's solid as exact convex cells, with every hole and notch open, or
+ * null when it can't be split that way (`convex-cells.ts`). Needs no solid
+ * engine, so every host measures the same shape. Medium detail is the body
+ * sheets draw: fine-only grooves and louvres only take material away.
+ */
+export function partClashCells(
+  def: PartTypeDefinition,
+  values: Readonly<Record<string, ParamValue>> = {},
+  detail: DetailLevel = "medium",
+): readonly CutBlock[] | null {
+  const model = def.model;
+  // An imported body has no profile to split. It may not be loaded here either, which must not stop the check.
+  if (!model || model.features.some((f) => f.kind === "imported") || meshFileBodyOf(def)) return null;
+  const key = partMeshKey(def, values, detail);
+  const hit = recent(cellPieces, key);
+  if (hit !== undefined) return hit;
+  let blocks: readonly CutBlock[] | null = null;
+  try {
+    blocks = convexCells(isPartModel3(model)
+      ? posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0)
+      : [{ program: programOf(def, model, values, detail) }]);
+  } catch (err) {
+    // The reader falls back to the general solid, which reports a part that doesn't resolve.
+    if (!(err instanceof PartModelError)) throw err;
+  }
+  return remember(cellPieces, key, blocks);
 }
 
 /**

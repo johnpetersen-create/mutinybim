@@ -109,7 +109,7 @@ export function bearsOnWall(ctx: RuleContext, part: BimElement): BodyRecord | nu
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId !== null && !ctx.coexists(part.id, other.elementId)) continue;
     pieces ??= body.pieces();
-    if (meets(measurePair(pieces, other.pieces(), tol + 1), tol)) return other;
+    if (meets(measurePair(pieces, other.pieces(), tol + 1, "intersection", tol), tol)) return other;
   }
   return null;
 }

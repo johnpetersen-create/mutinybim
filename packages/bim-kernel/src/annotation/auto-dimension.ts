@@ -5,6 +5,7 @@ import { resolveViewElement } from "../documents";
 import { modelToPaper, turnedFrame, viewCropAndWindow, viewScale } from "../drawing/views";
 import { viewRotationDeg } from "../drawing/north";
 import { siteOf } from "../site";
+import { gridArcOf } from "../datums/grid-curve";
 import type { ModelState, Vec2, ViewElement } from "../types";
 import { DIMENSION_MAX_OFFSET_MM, anchorInView, dimensionChainLimitProblem, type AnchorRef, type DimSpec } from "./annotations";
 import { gridBubbleEndpoints } from "./callouts";
@@ -54,6 +55,8 @@ export interface AutoDimensionOptions {
   readonly overall?: boolean;
   /** Paper mm between the bay and overall strings (default 3/8"). */
   readonly overallSpacingMm?: number;
+  /** An opaque background under every dimension's text. */
+  readonly mask?: boolean;
   /** Prefix for new item ids (stable per call, so a retry makes the same ids). */
   readonly idPrefix: string;
   /**
@@ -155,6 +158,7 @@ export function autoDimensionPlan(model: ModelState, viewId: string, view: ViewE
       steps.push({ ...step, dim: { ...dim, offsetMm } });
     } else steps.push(step);
   }
+  if (opts.mask !== undefined) for (const [i, step] of steps.entries()) if (step.type === "add_drawing_item" && step.dim) steps[i] = { ...step, dim: { ...step.dim, mask: opts.mask } };
   const command = steps.length === 0 ? null : steps.length === 1 && steps[0] ? steps[0] : { type: "batch_documents" as const, label: `Dimension ${steps.length} element${steps.length === 1 ? "" : "s"}`, commands: steps };
   return { command, skipped };
 }
@@ -165,6 +169,10 @@ function autoDimensionSteps(model: ModelState, viewId: string, view: ViewElement
   if (opts.mode === "each" && (opts.side || opts.at || opts.overall)) return 'Side, at and overall place a chain; use mode: "chain".';
   if (opts.side !== undefined && !AUTO_DIMENSION_SIDES.includes(opts.side)) return `Choose a side from ${AUTO_DIMENSION_SIDES.join(", ")}.`;
   if (opts.overallSpacingMm !== undefined && !opts.overall) return "To set the spacing between strings, include the overall dimension.";
+  for (const id of elementIds) {
+    const el = model.elements[id];
+    if (el?.kind === "grid" && gridArcOf(el)) return `Grid line ${el.label} is drawn on an arc, so a straight dimension between its ends wouldn't measure it. Leave it out, and dimension the rings where a straight grid line crosses them.`;
+  }
   if (opts.mode === "each") {
     const steps: Array<{ readonly step: ViewCommand; readonly covers: readonly string[] }> = [];
     const offsetMm = opts.offsetMm ?? AUTO_DIMENSION_DEFAULT_OFFSET_MM;

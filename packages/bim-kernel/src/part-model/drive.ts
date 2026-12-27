@@ -4,7 +4,7 @@ import { PARAM_NAME } from "../part-dim";
 import type { PartIssue, PartTypeDefinition } from "../parts";
 import { DEFAULT_WALKER_BODY } from "../walk/body";
 import { FREE_WALK_PAIRS, type FreeWalkPair } from "../walk/keys";
-import { behaviorReader, type PartBehaviorRow, type PartBehaviorSubject } from "./behaviors";
+import { behaviorReader, type BehavingDefinition, type PartBehaviorRow, type PartBehaviorSubject } from "./behaviors";
 import { partGripSchema } from "./grips";
 import { applyMat4, IDENTITY_MAT4 } from "./mat4";
 import type { ResolvedBody } from "./resolve-common";
@@ -221,8 +221,36 @@ function driveIssues(drive: PartDrive, part: PartBehaviorSubject): PartIssue[] {
 }
 
 export const DRIVE_BEHAVIOR: PartBehaviorRow<PartDrive> = { kind: "drive", label: "How it is driven", schema: partDriveSchema, issues: driveIssues };
+
+const ON_A_FIXED_BASE = { error: "On a fixed base, set the top speed, acceleration and turning speed to 0, and leave out turning in place, reversing, rolled and steered" };
+const NO_CONTROLS = { error: "Give it at least one control for people to work" };
+
+/** A fixed base with a seat and joint controls. A distinct kind lets older readers
+ * preserve the data without trying to move the base or rejecting its zero speeds. */
+export const STATIONARY_DRIVE_BEHAVIOR: PartBehaviorRow<PartDrive> = {
+  kind: "stationary_drive",
+  label: "Stationary controls",
+  schema: partDriveSchema.extend({
+    topSpeedMmPerSec: z.literal(0, ON_A_FIXED_BASE),
+    accelerationMmPerSec2: z.literal(0, ON_A_FIXED_BASE),
+    turnDegPerSec: z.literal(0, ON_A_FIXED_BASE),
+    turnsInPlace: z.literal(false, ON_A_FIXED_BASE).optional(),
+    reverses: z.literal(false, ON_A_FIXED_BASE).optional(),
+    rolled: z.never(ON_A_FIXED_BASE).optional(),
+    steered: z.never(ON_A_FIXED_BASE).optional(),
+    controls: z.array(driveControlSchema, NO_CONTROLS).min(1, NO_CONTROLS).max(MAX_DRIVE_CONTROLS),
+  }),
+  issues(drive, part) {
+    if (mobileDrive(part.definition)) return [{ field: "", message: "Choose either stationary controls or a mobile drive." }];
+    return driveIssues(drive, part);
+  },
+};
+const mobileDrive = behaviorReader(DRIVE_BEHAVIOR);
+const stationaryDrive = behaviorReader(STATIONARY_DRIVE_BEHAVIOR);
 /** How a person drives this type, null when nobody can. */
-export const driveOf = behaviorReader(DRIVE_BEHAVIOR);
+export function driveOf(definition: BehavingDefinition): PartDrive | null {
+  return mobileDrive(definition) ?? stationaryDrive(definition);
+}
 
 /** Getting on and off is a use too, by this id, so no interaction of a part to drive can have it. */
 export const DRIVE_USE_ID = "drive";
@@ -294,6 +322,7 @@ const one = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 
 
 /** How much of the steering takes at this speed, less than nothing going backward. */
 export function steerGrip({ turnsInPlace, topSpeedMmPerSec }: PartDrive, speedMmPerSec: number): number {
+  if (topSpeedMmPerSec === 0) return 0;
   return turnsInPlace ? (speedMmPerSec < 0 ? -1 : 1) : one(speedMmPerSec / (topSpeedMmPerSec * FULL_LOCK_SPEED));
 }
 
@@ -308,6 +337,7 @@ export function stepDrive(drive: PartDrive, state: DriveState, input: DriveInput
 
 /** `stepDrive`, with what the step covered: wheels turn by that (drive-follow.ts). */
 export function travelDrive(drive: PartDrive, state: DriveState, input: DriveInput, seconds: number, fits: (pose: DrivePose) => boolean): { readonly state: DriveState; readonly travel: DriveTravel } {
+  if (drive.topSpeedMmPerSec === 0) return { state: DRIVE_START, travel: { rolledMm: 0, seconds: 0 } };
   if (!(seconds > 0)) return { state, travel: { rolledMm: 0, seconds: 0 } };
   const elapsed = Math.min(seconds, MAX_STEP_SECONDS);
   const throttle = one(input.throttle);

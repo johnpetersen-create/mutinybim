@@ -152,3 +152,19 @@ function get(byName: ReadonlyMap<string, BimElement>, name: string): BimElement 
   if (!r) throw new Error(`${name} didn't convert`);
   return r;
 }
+
+it.each([1, 1.008])("checks the drawn corners of a mapped rectangular wall after Y scale %s", (scale) => {
+  const f = IfcText.start();
+  f.storey("Level 1", 0);
+  const piece = f.extrude(f.rect(4000, 400, [0, 0], [1, 1]), 3000);
+  const rep = f.add("IFCSHAPEREPRESENTATION", `#${f.context},'Body','SweptSolid',(#${piece})`);
+  const map = f.add("IFCREPRESENTATIONMAP", `#${f.axis3([0, 0, 0])},#${rep}`);
+  const transform = f.add("IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM", `$,$,#${f.pt(0, 0, 0)},1.,$,${num(scale)},1.`);
+  const item = f.add("IFCMAPPEDITEM", `#${map},#${transform}`);
+  f.product("Level 1", "IFCWALL", "Mapped", [0, 0, 0], f.body([item], "Body", "MappedRepresentation"), ".STANDARD.");
+  const { byName, notes } = plan(f);
+  expect(byName.get("Mapped")?.kind).toBe("wall");
+  // A skew of less than half a degree still moves each corner by 1.6 mm.
+  if (scale === 1) expect(notes).toEqual([]);
+  else expect(notes.join(" ")).toContain("drawn square");
+});

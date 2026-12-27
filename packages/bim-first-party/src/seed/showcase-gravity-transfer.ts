@@ -103,7 +103,7 @@ export function showcaseGravityTransfer(): readonly Command[] {
     upper(w2, [2.75, 5.5], [2.75, W - 5.5]),
     upper(e2, [W - 2.75, 5.5], [W - 2.75, W - 5.5]),
     { type: "create_hosted", elementId: ids.door, kind: "opening", openingType: "door", hostId: s1, s: Math.round(4 * FT), side: 1, mark: "S611-D1", size: { widthMm: Math.round(36 * IN), heightMm: Math.round(80 * IN) } } as Command,
-    { type: "create_hosted", elementId: ids.window, kind: "opening", openingType: "window", hostId: s2, s: Math.round(14 * FT), side: 1, mark: "S611-W1", size: { widthMm: Math.round(48 * IN), heightMm: Math.round(48 * IN) }, values: { "opening.sill_mm": Math.round(36 * IN) } } as Command,
+    { type: "create_hosted", elementId: ids.window, kind: "opening", openingType: "window", hostId: s2, s: Math.round(18.5 * FT), side: 1, mark: "S611-W1", size: { widthMm: Math.round(48 * IN), heightMm: Math.round(48 * IN) }, values: { "opening.sill_mm": Math.round(36 * IN) } } as Command,
     footing(f1, W / 2, 2.75, W + 24, 24, "S611-F1", 10),
     footing(f2, W / 2, W - 2.75, W + 24, 24, "S611-F2", 10),
     footing(f3, 2.75, W / 2, 24, W - 24, "S611-F3", 10),

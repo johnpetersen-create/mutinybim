@@ -104,7 +104,7 @@ describe("Showcase title blocks fit their slots", () => {
     }
     // The long sheet titles that used to run under the border, S-301 among them, and G-025's contract number; A-202's
     // title is long too and is fitted from the start.
-    expect(changed.sort()).toEqual(["A-151 sheet_title", "A-202 sheet_title", "E-152 sheet_title", "E-153 sheet_title", "G-025 contract_number", "M-152 sheet_title", "P-001 sheet_title", "P-105 sheet_title", "P-106 sheet_title", "S-151 sheet_title", "S-301 sheet_title"]);
+    expect(changed.sort()).toEqual(["A-151 sheet_title", "A-202 sheet_title", "E-152 sheet_title", "E-153 sheet_title", "G-025 contract_number", "G-970 sheet_title", "M-152 sheet_title", "P-001 sheet_title", "P-105 sheet_title", "P-106 sheet_title", "S-151 sheet_title", "S-301 sheet_title"]);
   });
 
   it("no Showcase sheet has a title block overflow, a viewport past the drawing area, or overlapping viewports", () => {
