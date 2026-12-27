@@ -4,6 +4,7 @@ import type { BimElement } from "../types";
 import { carryHostedIndex, hostIdOf } from "./hosted";
 import { measureClassOf, measureElement } from "./measure";
 import { qtoGroupOf, type QtoGroup } from "./group";
+import { carryReaders, elementsToRemeasure } from "./readers";
 import type { MeasureDef } from "./types";
 
 /**
@@ -11,11 +12,12 @@ import type { MeasureDef } from "./types";
  * "-2 doors". Lane G's `dependsOn` carries these next to what a change
  * re-opens (NEXT-BATCH-7 §3 lane Q, "Impact in quantities").
  *
- * Reads only the given ids and the hosts they name, before and after,
- * through the measure rules: never the whole model. `ids` must be every
- * element that differs between `before` and `after` (what a changeset or a
- * scenario overlay touched); a host whose hosted openings changed is
- * re-measured even when it isn't listed.
+ * Measures only the given ids and the elements whose quantities read them,
+ * before and after: never the whole model. `ids` must be every element that
+ * differs between `before` and `after` (what a changeset or a scenario
+ * overlay touched). An unlisted element is re-measured when what it reads
+ * changed: a host's openings, its type's weight or cost code, a room a space
+ * takes its area from, the level a column stops at.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -173,32 +175,26 @@ function classIn(elements: Elements, id: string): string | null {
   return el ? measureClassOf(elements, el) : null;
 }
 
-/** Quantity changes between two records of a model over the elements `ids` (and the hosts they name). */
+/** Quantity changes between two records of a model over the elements `ids` (and those whose quantities read them). */
 export function quantityDeltasBetween(before: Readonly<Record<string, BimElement>>, after: Readonly<Record<string, BimElement>>, ids: readonly string[], options: QuantityDeltaOptions = {}): QuantityDeltaEvidence[] {
-  const touched = new Set<string>(ids);
-  /** Hosts named by a changed element: re-measured even when their own record is unchanged (a door removed changes its wall's net area). */
-  const hosts = new Set<string>();
+  /** The changed elements hosted on each element, for `explain`. */
   const causes = options.explain ? new Map<string, Set<string>>() : undefined;
-  for (const id of ids) {
-    const hb = hostIdOf(before[id]);
-    const ha = hostIdOf(after[id]);
-    if (hb !== null) hosts.add(hb);
-    if (ha !== null) hosts.add(ha);
-    if (causes) for (const host of [hb, ha]) {
-      if (host === null) continue;
-      const changed = causes.get(host) ?? new Set<string>();
-      changed.add(id);
-      causes.set(host, changed);
-    }
+  if (causes) for (const id of ids) for (const host of [hostIdOf(before[id]), hostIdOf(after[id])]) {
+    if (host === null) continue;
+    const changed = causes.get(host) ?? new Set<string>();
+    changed.add(id);
+    causes.set(host, changed);
   }
-  for (const h of hosts) touched.add(h);
-  carryHostedIndex(before, after, ids);
+  // An id listed but unchanged at both ends (an edit undone in the range) reaches nothing.
+  const changedIds = ids.filter((id) => before[id] !== after[id]);
+  carryHostedIndex(before, after, changedIds);
+  const touched = elementsToRemeasure(before, after, changedIds);
+  carryReaders(before, after, changedIds);
   const acc = new Map<string, Acc>();
   const measuredByGroup = new Map<string, Map<string, Set<string>>>();
   for (const id of touched) {
     const b = before[id];
     const a = after[id];
-    if (b === a && !hosts.has(id)) continue;
     if (b) addMeasured(acc, before, b, -1, options, measuredByGroup);
     if (a) addMeasured(acc, after, a, 1, options, measuredByGroup);
   }

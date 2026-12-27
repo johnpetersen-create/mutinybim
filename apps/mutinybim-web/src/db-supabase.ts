@@ -412,6 +412,11 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         { method: "PATCH", body: { name, updated_at: now() }, prefer: "return=representation" });
       return Array.isArray(data) && data.length === 1;
     },
+    async markTemplate(id, ownerId) {
+      const { data } = await request(`/rest/v1/models?${new URLSearchParams({ id: eq(id), owner_id: eq(ownerId), select: "id" })}`,
+        { method: "PATCH", body: { is_template: true }, prefer: "return=representation" });
+      return Array.isArray(data) && data.length === 1;
+    },
     async touchModel(id) {
       await request(`/rest/v1/models?${new URLSearchParams({ id: eq(id) })}`, { method: "PATCH", body: { updated_at: now() } });
     },

@@ -107,7 +107,7 @@ import { kernelToScene, MM, planAngleToSceneYaw, type Vec3Tuple } from "./coords
 import { buildProfileRunSolids } from "./cable-tray-geometry";
 import { PART_GROUP } from "./group-style";
 import type { PaintSurface } from "./paint-uvs";
-import { clipHalfPlane2d, prismsSolid, type PrismBlock } from "./prism-mesh";
+import { clipHalfPlane2d, prismsSolid, type PrismBlock, type TravelRange } from "./prism-mesh";
 import { wallPlateSolid } from "./wall-plate";
 
 export type SolidShape = "box" | "cylinder" | "mesh";
@@ -162,6 +162,7 @@ export interface Solid {
     readonly uvs?: Float32Array;
     /** Exclusive index limits of closed prisms. Arbitrary meshes (terrain, sheet metal) may be open. */
     readonly prismEnds?: readonly number[];
+    readonly travel?: readonly TravelRange[];
   };
   /** 0xRRGGBB: the run's system colour, over the group's (pipe and duct runs on a system). */
   readonly tint?: number;
@@ -1514,7 +1515,8 @@ export function classBodySolids(el: BimElement, parts: readonly ClassSolidPart[]
     const into = merged.get(key) ?? { group, ...finish, blocks: [] };
     merged.set(key, into);
     const list = into.blocks;
-    if (shape.form === "prism") list.push({ outline: shape.outline, z0: shape.z0, z1: shape.z1 });
+    if (shape.form === "prism") list.push({ outline: shape.outline, z0: shape.z0, z1: shape.z1, motion: part.openMotion });
+    else if (part.openMotion) for (const block of shape.blocks) list.push({ ...block, motion: part.openMotion });
     else list.push(...shape.blocks);
   }
   for (const { group, materialId, blocks } of merged.values()) {

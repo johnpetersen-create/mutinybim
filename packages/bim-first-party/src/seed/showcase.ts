@@ -208,12 +208,14 @@ import { EXCLUDE_PLAYABLE_PARTS, showcasePlayablePartsSheet } from "./showcase-p
 import { showcaseAvatarsSheet } from "./showcase-avatars";
 import { showcaseChaseGameSheet } from "./showcase-chase-game";
 import { showcasePaintedPartsSheet } from "./showcase-painted-trampoline";
+import { showcasePlugCheckParts, showcasePlugCheckSheet } from "./showcase-plug-check";
 import { showcaseSiteVehiclesSheet } from "./showcase-site-vehicles";
 import { showcaseSkinsSheet } from "./showcase-skins";
 import { EXCLUDE_WALK_GAME, showcaseWalkGameSheet } from "./showcase-walk-game";
 import { showcaseMovesSheet } from "./showcase-moves";
 import { showcaseCarrySheet } from "./showcase-carry";
 import { showcaseYardSheet } from "./showcase-yard";
+import { showcaseDiggerSheet } from "./showcase-digger";
 import { POWERED_ROOM, POWERED_ROOM_GROUP, showcasePoweredRoomSheet } from "./showcase-powered-room";
 import { showcasePlenumRooftopSheet } from "./showcase-plenum-rooftop";
 import { showcaseSchoolVentilationSheet } from "./showcase-school-ventilation";
@@ -247,6 +249,7 @@ import { showcaseShellCrossings } from "./showcase-shell-crossings";
 import { showcaseStudSpace } from "./showcase-stud-space";
 import { EXCLUDE_INDOOR_DECKS, showcaseIndoorDecks } from "./showcase-indoor-decks";
 import { CEILING_CLEARANCE_SYSTEM, showcaseCeilingClearance } from "./showcase-ceiling-clearance";
+import { showcaseCeilingCrossings } from "./showcase-ceiling-crossings";
 import { EQUIPMENT_AIR_UNITS, showcaseEquipmentAir } from "./showcase-equipment-air";
 import { HUNG_PANELS_SYSTEM, showcaseHungPanels } from "./showcase-hung-panels";
 import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
@@ -265,6 +268,7 @@ import { showcaseKeptIfcDataSheet, showcaseKeptIfcWall } from "./showcase-kept-i
 import { showcaseIfcHoles, showcaseIfcHolesSheet } from "./showcase-ifc-holes";
 import { showcaseQuantityAllowanceSheet } from "./showcase-quantity-allowance";
 import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
+import { showcaseScanToWallsSheet } from "./showcase-scan";
 import { showcaseIfcRooms, showcaseIfcRoomsSheet } from "./showcase-ifc-rooms";
 import { showcaseHiddenLinkedElementsSheet } from "./showcase-hidden-linked-elements";
 import { showcaseLocalLinkedObjectsSheet } from "./showcase-local-linked-objects";
@@ -407,6 +411,17 @@ import { zoningLimitNote } from "./showcase-zoning-limits";
 
 const FT = 304.8;
 const IN = 25.4;
+// A C-301 storm pipe between two inverts, in feet. The model's storm ports sit at
+// the same whole-millimetre inverts, so the grade printed here is the one the
+// C-101 pipe schedule reads from the modelled pipe.
+function stormProfileRun(id: string, label: string, start: { stationFt: number; invertFt: number }, end: { stationFt: number; invertFt: number }, diameterIn: number) {
+  const startStationMm = Math.round(start.stationFt * FT);
+  const endStationMm = Math.round(end.stationFt * FT);
+  const startInvertMm = Math.round(start.invertFt * FT);
+  const endInvertMm = Math.round(end.invertFt * FT);
+  const grade = (100 * (startInvertMm - endInvertMm)) / (endStationMm - startStationMm);
+  return { id, label, startStationMm, startInvertMm, endStationMm, endInvertMm, diameterMm: Math.round(diameterIn * IN), slopeLabel: `${grade.toFixed(2)}%` };
+}
 const pvc4: RunSize = { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc" };
 const dbOutsideMm = conduitOutsideDiameterMm(pvc4);
 const dbArea = conduitInternalAreas(pvc4).find((row) => row.type === "pvc40");
@@ -418,11 +433,14 @@ const EXCLUDE_CONTROLS_STUDY = { path: "group_id", op: "not_equals", value: CONT
 const EXCLUDE_SEQUENCE_STUDY = { path: "group_id", op: "not_equals", value: SEQUENCE_GROUP } as const;
 
 const OVERHEAD_DOOR_SUPPLY_SYSTEM = "showcase-ohdoor-supply";
+// M-101 VAV inlet dogleg detail: a trunk and one VAV with no unit.
+const VAV_DETAIL_SYSTEM = "detail-air";
 
 // These detail sheets illustrate isolated runs without equipment. Keep them out of
 // the building air schematics while preserving normal disconnected-unit checks.
 const STANDALONE_AIR_SYSTEMS = [
   OVERHEAD_DOOR_SUPPLY_SYSTEM,
+  VAV_DETAIL_SYSTEM,
   RISER_TAKEOFF_SYSTEM,
   RISER_DATUM_SYSTEM,
   RISER_CAP_SYSTEM,
@@ -1429,7 +1447,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_element", elementId: "col-l1-4c", levelId: "L1", kind: "column", classId: "struct.column_steel", typeId: "type-col-w8x31", material: "steel", placement: { kind: "point", position: pt(W_ALL, D_ALL) }, size: { widthMm: 203, depthMm: 203 }, topLevelId: "L2", topOffsetMm: -Math.round(4 * IN), values: { mark: "C4C" } },
     // Explicit fixed-height exterior balcony columns supporting L2 South Terrace (11'-4" clear underside)
     { type: "create_element", elementId: "col-l1-2s", levelId: "L1", kind: "column", classId: "struct.column_steel", typeId: "type-col-w8x31", material: "steel", placement: { kind: "point", position: pt(W_WEST, -4.5 * FT) }, size: { widthMm: 203, depthMm: 203, heightMm: H1 - Math.round(8 * IN) }, values: { mark: "C2S" } },
-    { type: "create_element", elementId: "col-l1-3s", levelId: "L1", kind: "column", classId: "struct.column_steel", typeId: "type-col-w8x31", material: "steel", placement: { kind: "point", position: pt(W_MAIN, -4.5 * FT) }, size: { widthMm: 203, depthMm: 203, heightMm: H1 - Math.round(8 * IN) }, values: { mark: "C3S" } },
+    // C3S is stored at its nominal 8 in. (203.2 mm), the other W8×31 columns at the catalogue's rounded 203 mm. Both print 0'-8" on S-301.
+    { type: "create_element", elementId: "col-l1-3s", levelId: "L1", kind: "column", classId: "struct.column_steel", typeId: "type-col-w8x31", material: "steel", placement: { kind: "point", position: pt(W_MAIN, -4.5 * FT) }, size: { widthMm: 203.2, depthMm: 203.2, heightMm: H1 - Math.round(8 * IN) }, values: { mark: "C3S" } },
 
     // Level 2 West Wing steel columns (spliced above L2 floor, top tied to ROOF underside)
     { type: "create_element", elementId: "col-l2-1a", levelId: "L2", kind: "column", classId: "struct.column_steel", typeId: "type-col-w8x31", material: "steel", placement: { kind: "point", position: pt(0, 0) }, size: { widthMm: 203, depthMm: 203 }, topLevelId: "ROOF", topOffsetMm: -Math.round(4 * IN), values: { mark: "C1A-2" } },
@@ -1883,6 +1902,36 @@ function buildShowcase(modelId: string): ModelState {
   const sedimentTrap = mustBuiltin("builtin:plumbing-sediment-trap@1");
   const whGasTankless = withCutSheetParam(mustBuiltin("builtin:plumbing-water-heater-gas-tankless@1"));
   const condNeutralizer = mustBuiltin("builtin:plumbing-condensate-neutralizer@1");
+  // Stationing is centre to centre. Preserve the 52 ft reach while rotating it west of north.
+  const skew = 7 * Math.PI / 180;
+  const branchX = -Math.sin(skew);
+  const branchY = Math.cos(skew);
+  // Each storm structure's ports sit at its C-301 design inverts, so a pipe routed between two of them takes the pitch and bearing they set.
+  const atInverts = (def: PartTypeDefinition, inverts: Record<string, number>): PartTypeDefinition => ({
+    ...def,
+    connectors: def.connectors.map((c) => {
+      const invert = inverts[c.id];
+      return invert === undefined ? c : {
+        ...c,
+        direction: c.id === "in_n" ? [branchX, branchY, 0] as [number, number, number] : c.direction,
+        position: [0, 0, 1900 + Math.round(invert * FT) + Number(c.diameter) / 2] as [number, number, number],
+      };
+    }),
+  });
+  const stormInverts: Record<string, Record<string, number>> = {
+    "civil-inlet-grate": { out: -4.40 },
+    "civil-manhole-48": { in_e: -4.85, in_n: -4.75, out: -4.95 },
+    "civil-outfall-hw": { in: -5.25 },
+  };
+  const civilTypes = showcaseCivilTypes().flatMap((t) => {
+    const inverts = stormInverts[t.typeId];
+    if (!inverts) return [t];
+    const placed = [{ typeId: t.typeId, definition: atInverts(t.definition, inverts) }];
+    // CI-2 is the same inlet with its outlet 0.05 ft lower.
+    if (t.typeId === "civil-inlet-grate") placed.push({ typeId: "civil-inlet-branch", definition: atInverts(t.definition, { out: -4.45 }) });
+    return placed;
+  });
+
   m = runCmds(m, [
     {
       type: "save_part_types",
@@ -1915,7 +1964,17 @@ function buildShowcase(modelId: string): ModelState {
               }
             : t.definition,
         })),
-        ...showcaseCivilTypes(),
+        ...civilTypes,
+        {
+          typeId: "site-reader-type",
+          definition: {
+            familyName: "Site card reader", typeName: "Pedestal mount", typeMark: "RDR", category: "electrical_device",
+            geometry: [{ kind: "box", center: [0, 20, 0], size: [80, 40, 120] }],
+            symbol: [{ kind: "rect", center: [0, 20], size: [80, 40] }],
+            connectors: [], typeParams: [], instanceParams: [], typeValues: {}, tagFields: ["mark"],
+            source: { kind: "builtin", libraryVersion: "1.0.0" },
+          },
+        },
         {
           typeId: "elec-site-pole-20ft-led",
           definition: siteLight("pole", CIVIL_MATERIAL.darkBronzeMetal),
@@ -2113,6 +2172,23 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseRtuBranches(H1, PLENUM_Z));
   m = runCmds(m, showcaseRtuDamper(m));
   m = runCmds(m, showcaseReturnDucts(H1, rg));
+
+  // M-101 connection detail, isolated from the building's air systems.
+  // Leave 400 mm between the 12-inch supply duct and the 500 mm wide VAV.
+  const detailPoint = (x: number, y: number) => ({ x: x - 25000, y: y - 30000 });
+  const vav = mustBuiltin("builtin:vav-8@2");
+  m = runCmds(m, [
+    // Bare sheet metal throughout this clearance detail, independent of the building's supply-air liner.
+    { type: "route_run", idPrefix: "detail-trunk", levelId: "L1", domain: "duct", insulation: null,
+      size: { shape: "round", diameter: 304.8 }, elevationMm: 3200,
+      system: { id: VAV_DETAIL_SYSTEM, kind: "supply_air", name: "VAV detail supply" },
+      points: [detailPoint(0, 0), detailPoint(6000, 0)] },
+    { type: "place_part", partId: "detail-vav", typeId: vav.id, partType: vav.definition, levelId: "L1",
+      position: detailPoint(4000, 802.4), offsetMm: 3200, mark: "VAV-D" },
+    { type: "connect_into", from: [{ elementId: "detail-vav", port: "inlet" }],
+      into: "detail-trunk-s1", idPrefix: "detail-path",
+      points: [detailPoint(2950, 802.4), detailPoint(2550, 402.4)] },
+  ]);
 
   // =========================================================================
   // 5. PLUMBING — Exterior Water Meter MTR-1 → RPZ-1 → WH-1 + ET-1 + RP-1 (DHWR) → Stacked L1/L2 Wet Wall
@@ -3619,6 +3695,20 @@ function buildShowcase(modelId: string): ModelState {
     },
     {
       type: "create_3d_view",
+      viewId: "view-3d-walkthrough-door",
+      name: "3D Walkthrough — D101",
+      projection: "perspective",
+      camera: {
+        // Stand on the slab so Walk keeps the saved position instead of picking a room.
+        eye: { x: Math.round(9 * FT), y: 1750, z: 1650 },
+        target: { x: Math.round(9 * FT), y: 0, z: 1300 },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 70,
+        orthoHeightMm: 3000,
+      },
+    },
+    {
+      type: "create_3d_view",
       viewId: "view-3d-walkthrough-reception",
       name: "3D Walkthrough — Reception & Lounge (Realistic Eye-Level)",
       projection: "perspective",
@@ -4039,7 +4129,8 @@ function buildShowcase(modelId: string): ModelState {
     {
       type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
       at: { x: 125, y: 581 }, width: 215, textSize: 2.5,
-      paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] }],
+      paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] },
+        { runs: [{ text: "Open 3D Walkthrough — D101. Face the doorway and press E to open or close both leaves. Esc ends the walk." }] }],
     },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 408 } },
@@ -4155,9 +4246,9 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-elev-south", sheetId: "sheet-a301", viewId: "view-elev-south", center: { x: 390, y: 185 } },
     { type: "place_viewport", viewportId: "vp-elev-east", sheetId: "sheet-a301", viewId: "view-elev-east", center: { x: 390, y: 430 } },
     // A-301's own keynotes. The air devices inside carry M1 to M3 (M-101): both elevations reach them, and the walls hide them, so this list leaves them off.
-    ...([["w-l2-s-cedar", "A1", 38, 18.7], ["rail-l2-balcony", "A2", 26, 13.6], ["roof-west-shed", "A3", 27, 26.8]] as const).flatMap(([elementId, keynote, uFt, vFt]): Command[] => [
+    ...([["w-l2-s-cedar", "A1", 47, 19.5], ["rail-l2-balcony", "A2", 21.5, 14.5], ["roof-west-shed", "A3", 47, 26]] as const).flatMap(([elementId, keynote, uFt, vFt]): Command[] => [
       { type: "set_element_values", elementIds: [elementId], values: { keynote } },
-      { type: "add_drawing_item", itemId: `ktag-a301-${keynote.toLowerCase()}`, ownerId: "view-elev-south", shape: "tag", points: [pt(uFt * FT, vFt * FT)], tag: { elementId, template: "fields", fields: ["keynote"], leader: false } },
+      { type: "add_drawing_item", itemId: `ktag-a301-${keynote.toLowerCase()}`, ownerId: "view-elev-south", shape: "tag", points: [pt(uFt * FT, vFt * FT)], tag: { elementId, template: "fields", fields: ["keynote"], leader: true } },
     ]),
     {
       type: "add_field_block", itemId: "keynotes-a301", sheetId: "sheet-a301", at: { x: 560, y: 400 }, textSize: 2.3,
@@ -4273,6 +4364,7 @@ function buildShowcase(modelId: string): ModelState {
     // Piece schedule by section (itemize off, grouped): QTY counts each section's pieces and TOTAL LENGTH,
     // a total column, shows the sum of their lengths on the grouped row; HEIGHT has no total, so it reads <varies>
     // where the pieces differ.
+    // WIDTH: C3S is stored 203.2 mm wide and the other W8×31 pieces 203 mm. All print 0'-8", so the row prints 0'-8".
     {
       type: "create_view",
       viewId: "view-sched-column-pieces",
@@ -4293,6 +4385,7 @@ function buildShowcase(modelId: string): ModelState {
             { id: "section", kind: "field", path: "section", heading: "SECTION" },
             { id: "grade", kind: "field", path: "grade", heading: "GRADE" },
             { id: "count", kind: "field", path: "count", heading: "QTY", total: true },
+            { id: "width", kind: "field", path: "width", heading: "WIDTH" },
             { id: "height", kind: "field", path: "height", heading: "HEIGHT" },
             { id: "total_length", kind: "field", path: "qto.length", heading: "TOTAL LENGTH", total: true },
           ],
@@ -4642,6 +4735,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-air", sheetId: "sheet-m101", viewId: "view-sched-air", center: { x: 635, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sched-rtu", sheetId: "sheet-m101", viewId: "view-sched-rtu", center: { x: 410, y: 395 } },
     { type: "place_viewport", viewportId: "vp-sched-ef", sheetId: "sheet-m101", viewId: "view-sched-ef", center: { x: 410, y: 515 } },
+    {
+      type: "create_view", viewId: "view-vav-detail", name: "VAV inlet dogleg - 400 mm clearance",
+      viewType: "floor_plan", crop: { min: detailPoint(-300, -600), max: detailPoint(6300, 1400) },
+      props: { level: "Level 1", scale: 25, viewTemplateId: "vt-mech-hvac" },
+    },
+    { type: "place_viewport", viewportId: "vp-vav-detail", sheetId: "sheet-m101", viewId: "view-vav-detail", center: { x: 630, y: 85 } },
     // Plan Reference Notes (Keynotes) on placed mechanical parts in view-mech-l1 + live Keynotes table on M-101
     { type: "set_element_values", elementIds: ["sd-1"], values: { keynote: "M1" } },
     { type: "set_element_values", elementIds: ["rg-1"], values: { keynote: "M2" } },
@@ -5952,19 +6051,23 @@ function buildShowcase(modelId: string): ModelState {
   const pavedRimMm = (xFt: number, yFt: number, fallbackFt: number): number =>
     Math.max(proposedGradeMm(xFt, yFt, fallbackFt), -130);
   const ci1RimMm = pavedRimMm(40, -14, -1.33);
-  const ci2RimMm = pavedRimMm(-14, 38, -0.91);
+  const lineBXy = (station: number) => ({
+    x: -14 + (62 - station) * branchX, y: -14 + (62 - station) * branchY,
+  });
+  const ci2 = lineBXy(10);
+  const ci2RimMm = pavedRimMm(ci2.x, ci2.y, -0.91);
   const smh1RimMm = pavedRimMm(-14, -14, -1.77);
   const of1RimMm = proposedGradeMm(-32, -14, -2.20);
   // 3D cylinder center Z is offsetMm (-1900) + barrel_height/2 - 600, so top sits at offsetMm - 600 + barrel_height; solve barrel_height so 3D rim sits flush with proposed grade.
   const barrelHeightForRim = (rimMm: number) => Math.max(1200, Math.round(rimMm - (-1900 - 600)));
 
   m = runCmds(m, [
-    // Exterior precast gray concrete storm structures with rims dead-flush with proposed TIN grade and level -1600 mm pipe connections straight into barrels!
+    // Exterior precast gray concrete storm structures with rims dead-flush with proposed TIN grade and pitched pipe connections.
     { type: "place_part", partId: "ci-1", typeId: "civil-inlet-grate", levelId: "L1", discipline: "civil", position: pt(40 * FT, -14 * FT), offsetMm: -1900, rotationDeg: 0, mark: "CI-1", values: { barrel_height: barrelHeightForRim(ci1RimMm) } },
-    { type: "place_part", partId: "ci-2", typeId: "civil-inlet-grate", levelId: "L1", discipline: "civil", position: pt(-14 * FT, 38 * FT), offsetMm: -1900, rotationDeg: 90, mark: "CI-2", values: { barrel_height: barrelHeightForRim(ci2RimMm) } },
+    { type: "place_part", partId: "ci-2", typeId: "civil-inlet-branch", levelId: "L1", discipline: "civil", position: pt(ci2.x * FT, ci2.y * FT), offsetMm: -1900, rotationDeg: 97, mark: "CI-2", values: { barrel_height: barrelHeightForRim(ci2RimMm) } },
     { type: "place_part", partId: "smh-1", typeId: "civil-manhole-48", levelId: "L1", discipline: "civil", position: pt(-14 * FT, -14 * FT), offsetMm: -1900, rotationDeg: 0, mark: "SMH-1", values: { barrel_height: barrelHeightForRim(smh1RimMm) } },
     { type: "place_part", partId: "of-1", typeId: "civil-outfall-hw", levelId: "L1", discipline: "civil", position: pt(-32 * FT, -14 * FT), offsetMm: -1900, rotationDeg: 0, mark: "OF-1", values: { barrel_height: barrelHeightForRim(of1RimMm) } },
-    // Reinforced concrete storm pipes routed connector-to-connector on sys-storm. The structures' ports sit at one height, so the pipes are drawn level; the design fall (>= 0.55% min) is in the end inverts below.
+    // Each concrete storm reach slopes between its two fixed ports on sys-storm.
     { type: "route_run", idPrefix: "st-101", levelId: "L1", domain: "pipe", size: rcpSize(15), system: stormSys, points: [], from: { kind: "part", partId: "ci-1", connectorId: "out" }, to: { kind: "part", partId: "smh-1", connectorId: "in_e" } },
     { type: "route_run", idPrefix: "st-102", levelId: "L1", domain: "pipe", size: rcpSize(15), system: stormSys, points: [], from: { kind: "part", partId: "ci-2", connectorId: "out" }, to: { kind: "part", partId: "smh-1", connectorId: "in_n" } },
     { type: "route_run", idPrefix: "st-103", levelId: "L1", domain: "pipe", size: rcpSize(18), system: stormSys, points: [], from: { kind: "part", partId: "smh-1", connectorId: "out" }, to: { kind: "part", partId: "of-1", connectorId: "in" } },
@@ -6159,7 +6262,7 @@ function buildShowcase(modelId: string): ModelState {
   });
 
   // Sample real Existing Grade and Proposed Grade elevations along Storm Line A (CI-1 at STA 0+10 / x=40' -> SMH-1 at STA 0+64 / x=-14' -> OF-1 at STA 0+82 / x=-32', y=-14')
-  // and Storm Branch B (CI-2 at STA 0+10 / y=38' -> SMH-1 at STA 0+62 / y=-14', x=-14') via kernel `querySurfaceElevation`.
+  // and Storm Branch B (CI-2 at STA 0+10 -> SMH-1 at STA 0+62 / y=-14', x=-14') via kernel `querySurfaceElevation`.
   // Lead-in/lead-out padding keeps every structure barrel strictly inside the profile grid, and band elevations sample at exact major grid stations.
   const sampleProfileLine = (
     surfaceId: string,
@@ -6179,7 +6282,6 @@ function buildShowcase(modelId: string): ModelState {
   const lineAFg = sampleProfileLine(proposedTin.id, lineABandStations, lineAXy, -1.6);
 
   const lineBBandStations = [0, 20, 40, 60, 80] as const;
-  const lineBXy = (staFt: number) => ({ x: -14, y: Math.max(-22, Math.min(50, 48 - staFt)) });
   const lineBEg = sampleProfileLine(existingTin.id, lineBBandStations, lineBXy, -1.2);
   const lineBFg = sampleProfileLine(proposedTin.id, lineBBandStations, lineBXy, -1.4);
 
@@ -6801,8 +6903,8 @@ function buildShowcase(modelId: string): ModelState {
             { id: "of-1", label: "OF-1", stationMm: Math.round(82 * FT), topMm: of1RimMm, bottomMm: Math.round(-5.35 * FT), widthMm: Math.round(4 * FT), inverts: [{ label: "INV IN (18\")", elevationMm: Math.round(-5.25 * FT) }] },
           ],
           runs: [
-            { id: "st-101", label: "54 LF 15\" RCP CL III", startStationMm: Math.round(10 * FT), startInvertMm: Math.round(-4.40 * FT), endStationMm: Math.round(64 * FT), endInvertMm: Math.round(-4.85 * FT), diameterMm: Math.round(15 * IN), slopeLabel: "0.83%" },
-            { id: "st-103", label: "18' 18\" RCP", startStationMm: Math.round(64 * FT), startInvertMm: Math.round(-4.95 * FT), endStationMm: Math.round(82 * FT), endInvertMm: Math.round(-5.25 * FT), diameterMm: Math.round(18 * IN), slopeLabel: "1.67%" },
+            stormProfileRun("st-101", "54 LF 15\" RCP CL III", { stationFt: 10, invertFt: -4.40 }, { stationFt: 64, invertFt: -4.85 }, 15),
+            stormProfileRun("st-103", "18' 18\" RCP", { stationFt: 64, invertFt: -4.95 }, { stationFt: 82, invertFt: -5.25 }, 18),
           ],
           crossings: [
             { id: "xing-san-1", label: "4\" SANITARY CROSSING", stationMm: Math.round(42 * FT), elevationMm: Math.round(-2.60 * FT), diameterMm: Math.round(4 * IN) },
@@ -6842,7 +6944,7 @@ function buildShowcase(modelId: string): ModelState {
             { id: "smh-1-b", label: "SMH-1", stationMm: Math.round(62 * FT), topMm: smh1RimMm, bottomMm: Math.round(-5.10 * FT), widthMm: Math.round(4 * FT), inverts: [{ label: "INV IN N (15\")", elevationMm: Math.round(-4.75 * FT) }, { label: "INV OUT (18\")", elevationMm: Math.round(-4.95 * FT) }] },
           ],
           runs: [
-            { id: "st-102", label: "52 LF 15\" RCP CL III", startStationMm: Math.round(10 * FT), startInvertMm: Math.round(-4.45 * FT), endStationMm: Math.round(62 * FT), endInvertMm: Math.round(-4.75 * FT), diameterMm: Math.round(15 * IN), slopeLabel: "0.58%" },
+            stormProfileRun("st-102", "52 LF 15\" RCP CL III", { stationFt: 10, invertFt: -4.45 }, { stationFt: 62, invertFt: -4.75 }, 15),
           ],
           bands: [
             { label: "PROPOSED", values: lineBFg.map((pt) => ({ stationMm: pt.stationMm, text: (pt.elevationMm / FT).toFixed(2) })) },
@@ -6904,7 +7006,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "1. HORIZONTAL DATUM: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995). VERTICAL DATUM: NAVD88 (BM-1 EL = 100.00')." }] },
         { runs: [{ text: "2. SCALES: 1\" = 10' H, 1\" = 2' V (5X EXAGGERATION). EG & FG SAMPLED LIVE FROM LANDXML TIN SURFACES." }] },
         { runs: [{ text: "3. LIVE 10-YR HGL & EGL OVERLAYS VIA FHWA HEC-22 BACKWATER ENERGY METHOD (SEE C-302 TABLES)." }] },
-        { runs: [{ text: "4. SMH-1 MULTI-PORT INVERTS: INV IN E (-4.85'), INV IN N (-4.75'), INV OUT (-4.95') WITH 0.10' DROP." }] },
+        { runs: [{ text: "4. BRANCH B N 7 W. SMH-1 INVERTS: INV IN E (-4.85'), INV IN N (-4.75'), INV OUT (-4.95') WITH 0.10'/0.20' DROPS." }] },
         { runs: [{ text: "5. CROSSING CLEARANCE: 4\" SANITARY CROSSING AT STA 0+42 ABOVE 15\" RCP CROWN; 8\" DIP FIRE MAIN MAINTAINS >= 3.5' FROST COVER." }] },
       ],
     },
@@ -7217,6 +7319,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "site-de-1", typeId: "civil-dumpster-enclosure", levelId: "L1", discipline: "civil", position: pt(78 * FT, 46 * FT), offsetMm: 0, rotationDeg: 0, mark: "DE-1" },
     { type: "place_part", partId: "site-cr-1", typeId: "civil-ada-curb-ramp", levelId: "L1", discipline: "civil", position: pt(30 * FT, -8 * FT), offsetMm: 0, rotationDeg: 0, mark: "CR-1" },
     { type: "place_part", partId: "site-bol-1", typeId: "civil-site-bollard", levelId: "L1", discipline: "civil", position: pt(71.5 * FT, 38.5 * FT), offsetMm: 0, rotationDeg: 0, mark: "BOL-1" },
+    { type: "place_part", partId: "site-reader", typeId: "site-reader-type", levelId: "L1", discipline: "civil", position: pt(71.5 * FT, 38.5 * FT + 85), mark: "RDR-1",
+      host: { kind: "part", elementId: "site-bol-1", at: { x: 0, y: 85 }, heightMm: 900 } },
+    { type: "create_element", kind: "component", elementId: "site-point-post", levelId: "L1", label: "Access pedestal",
+      placement: { kind: "point", position: pt(74.5 * FT, 38.5 * FT) }, size: { widthMm: 130, depthMm: 130 } },
+    { type: "place_part", partId: "site-point-reader", typeId: "site-reader-type", levelId: "L1", discipline: "civil", position: pt(74.5 * FT, 38.5 * FT + 85), mark: "RDR-2",
+      host: { kind: "point_component", elementId: "site-point-post", at: { x: 0, y: 85 }, heightMm: 900 } },
     { type: "place_part", partId: "site-bol-2", typeId: "civil-site-bollard", levelId: "L1", discipline: "civil", position: pt(84.5 * FT, 38.5 * FT), offsetMm: 0, rotationDeg: 0, mark: "BOL-2" },
     { type: "set_element_class", elementIds: ["site-de-1"], classId: SITE_LAYOUT_CLASS.dumpsterEnclosure },
     { type: "set_element_class", elementIds: ["site-cr-1"], classId: SITE_LAYOUT_CLASS.adaCurbRamp },
@@ -7319,7 +7427,7 @@ function buildShowcase(modelId: string): ModelState {
     } as unknown as Command,
     { type: "place_part", partId: "esc-ce-1", typeId: "civil-esc-ce", levelId: "L1", discipline: "civil", position: pt(44 * FT, -28 * FT), offsetMm: 0, rotationDeg: 90, mark: "CE-1" },
     { type: "place_part", partId: "esc-ip-1", typeId: "civil-esc-ip", levelId: "L1", discipline: "civil", position: pt(40 * FT, -14 * FT), offsetMm: 0, rotationDeg: 0, mark: "IP-1" },
-    { type: "place_part", partId: "esc-ip-2", typeId: "civil-esc-ip", levelId: "L1", discipline: "civil", position: pt(-14 * FT, 38 * FT), offsetMm: 0, rotationDeg: 0, mark: "IP-2" },
+    { type: "place_part", partId: "esc-ip-2", typeId: "civil-esc-ip", levelId: "L1", discipline: "civil", position: pt(ci2.x * FT, ci2.y * FT), offsetMm: 0, rotationDeg: 0, mark: "IP-2" },
     { type: "set_element_class", elementIds: ["esc-ce-1"], classId: SITE_LAYOUT_CLASS.escConstructionEntrance },
     { type: "set_element_class", elementIds: ["esc-ip-1", "esc-ip-2"], classId: SITE_LAYOUT_CLASS.escInletProtection },
     { type: "set_construction_stage", elementIds: ["esc-lod-1", "esc-stockpile-1", "esc-ts-1", "esc-ce-1", "esc-ip-1", "esc-ip-2"], stageId: "esc-stage-1" },
@@ -7584,6 +7692,8 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
     { type: "create_sheet", sheetId: "sheet-c100", number: "C-100", name: "SITE PLAN & ZONING COMPLIANCE", discipline: "civil", group: "Civil", sortOrder: 49 },
+    { type: "create_text_note", itemId: "site-reader-note", ownerId: "sheet-c100", at: { x: 55, y: 490 }, width: 420, textSize: 4,
+      paragraphs: [{ runs: [{ text: "BOL-1 carries card reader RDR-1. The access pedestal beside it, a point component, carries RDR-2. Move either post and its reader follows at 900 mm." }] }] },
     { type: "place_viewport", viewportId: "vp-civil-site-plan", sheetId: "sheet-c100", viewId: "view-civil-site-plan", center: { x: 255, y: 235 } },
     { type: "place_viewport", viewportId: "vp-sched-civil-parking", sheetId: "sheet-c100", viewId: "view-sched-civil-parking", center: { x: 650, y: 120 } },
     { type: "place_viewport", viewportId: "vp-sched-civil-easements", sheetId: "sheet-c100", viewId: "view-sched-civil-easements", center: { x: 650, y: 245 } },
@@ -8649,8 +8759,13 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseMovesSheet());
   // G-452: forklifts and dumpers to race round a yard whose short way goes under a low beam.
   m = runCmds(m, showcaseYardSheet());
+  // G-453: a digger to drive in a walk: boom, stick, bucket and slew on keys, rams that stay on their pins, and a test weight that hangs plumb.
+  m = runCmds(m, showcaseDiggerSheet());
   // G-456: crates to lift with a forklift, and a gate it passes empty and not with the long one on.
   m = runCmds(m, showcaseCarrySheet());
+  // G-457: two circuit boards in their boxes, one turned around, and how far each plug lands from its opening.
+  m = runCmds(m, showcasePlugCheckParts());
+  m = runCmds(m, showcasePlugCheckSheet());
   // G-061: sheet edits a script makes with the kit: a viewport moved down the sheet, a static table's rows edited, a sheet note on the frame, a custom title block.
   m = runCmds(m, showcaseSheetScripting());
   // Every view title on the set prints in this text type: edit it once (Annotate › Text styles) and all of them follow.
@@ -8722,6 +8837,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseIndoorDecks());
   // M-316: ducts under a sloped ceiling, one with an opening in it and a stepped one, checked along their whole length.
   m = runCmds(m, showcaseCeilingClearance());
+  // A-206: roof ladders and a post through a lay-in ceiling, for the check that says which opening each one needs.
+  m = runCmds(m, showcaseCeilingCrossings());
   // M-318: ceiling panels on their own wires, the space above them measured from the housing.
   m = runCmds(m, showcaseHungPanels());
   m = runCmds(m, showcaseBuildingCodeGarage());
@@ -9007,7 +9124,7 @@ function buildShowcase(modelId: string): ModelState {
   {
     const before = m.elements;
     m = runCmds(m, showcaseRoofOpenings());
-    m = runCmds(m, showcaseRoofOpeningsSheet(Object.values(m.elements).filter((el) => !before[el.id] && ["architecture.roof", "part", "run_segment", "run_fitting"].includes(String(el.kind))).map((el) => el.id)));
+    m = runCmds(m, showcaseRoofOpeningsSheet(m, runCmds, Object.values(m.elements).filter((el) => !before[el.id] && ["architecture.roof", "part", "run_segment", "run_fitting"].includes(String(el.kind))).map((el) => el.id)));
   }
   // G-940: open clashes and open questions counted by room and shaded on a plan by density.
   {
@@ -9674,6 +9791,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLocalLinkedObjectsSheet());
   // Sheet G-923: a linked element with no properties; the panel's advice names the program the file says wrote it.
   m = runCmds(m, showcaseLinkedPropertiesAdviceSheet());
+  // Sheet G-928: a made-up point cloud linked as a reference, cut at 1.2 m, with the straight wall candidates fitted to the
+  // cut and how far each would sit from the scan. Nothing is placed.
+  m = runCmds(m, showcaseScanToWallsSheet());
   // Sheet G-924 (#1933): a linked stair's code check at each stage: linked, brought in, and the link updated after that.
   m = runCmds(m, showcaseLinkedStairsSheet(m));
   // Sheet G-914: a wall and a slab from an IFC file whose openings nothing fills, landed as the importer lands them:

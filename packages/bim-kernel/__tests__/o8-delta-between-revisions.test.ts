@@ -2,16 +2,14 @@
  * @jest-environment node
  *
  * Round 8b lane O: the quantity change between two revisions, read the way
- * the model server reads it (ids changed in the range, then those elements
- * and what they name at both ends through `stateAt`), equals the delta over
- * the two full rebuilt models, on 120 random edits and 80 random ranges. It
- * never asks for more than the changed ids, their hosts, their types, what
- * those hosts hold now and what changed after the range.
+ * the model server reads it (the ids changed in the range and after it, at
+ * both ends through `stateAt`; the rest from the head), equals the delta over
+ * the two full rebuilt models, on 120 random edits and 80 random ranges.
  *
  * Fails on round 8's code: there is no `quantityDeltaFromReads`,
  * `readForQuantityDelta` or `deltaDigest`.
  */
-import { changedBetween, deltaDigest, hostedIds, quantityDeltaFromReads, quantityDeltasBetween, readForQuantityDelta, stateAt, type QuantityDelta } from "../src";
+import { changedBetween, deltaDigest, quantityDeltaFromReads, quantityDeltasBetween, readForQuantityDelta, stateAt, type QuantityDelta } from "../src";
 import { historyOf, randomOfficeSteps, rng, TWO_HOUR_TYPE } from "./o8-fixtures";
 import { FT, openingRecord, threeOffices, wallRecord } from "./q7-fixtures";
 import { asElementId } from "../src";
@@ -32,7 +30,7 @@ describe("o8-delta-between-revisions", () => {
         asked.push(...want);
         return stateAt(head, end === "from" ? from : to, changesets, want.map(asElementId));
       },
-      { hostedNow: (host) => hostedIds(head.elements, host), laterChanged: changedBetween(changesets, to, head.revision) },
+      { headNow: head.elements, laterChanged: changedBetween(changesets, to, head.revision) },
     );
     return { deltas: quantityDeltaFromReads(reads, ids, { all }), ids, asked };
   }
@@ -51,26 +49,10 @@ describe("o8-delta-between-revisions", () => {
     }
   });
 
-  it("reads only changed ids, their hosts and types, and what those hosts hold now", async () => {
+  it("reads only what changed in the range or after it", async () => {
     const { ids, asked } = await viaReads(10, 40);
-    const allowed = new Set<string>(ids);
-    for (const id of ids) {
-      for (const snap of [snapshots[10], snapshots[40]]) {
-        const el = snap?.elements[id];
-        if (el && "hostId" in el && typeof el.hostId === "string") {
-          allowed.add(el.hostId);
-          for (const h of hostedIds(head.elements, el.hostId)) allowed.add(h);
-        }
-        for (const h of hostedIds(head.elements, id)) allowed.add(h);
-        if (el && "typeId" in el && typeof el.typeId === "string") allowed.add(el.typeId);
-      }
-    }
-    for (const id of changedBetween(changesets, 40, head.revision)) allowed.add(id);
-    for (const id of [...allowed]) {
-      const el = snapshots[40]?.elements[id] ?? snapshots[10]?.elements[id];
-      if (el && "typeId" in el && typeof el.typeId === "string") allowed.add(el.typeId);
-    }
-    for (const id of asked) expect(allowed.has(id)).toBe(true);
+    const allowed = new Set<string>([...ids, ...changedBetween(changesets, 40, head.revision)]);
+    expect(asked.filter((id) => !allowed.has(id))).toEqual([]);
   });
 
   it("names the change in quantities: a new wall with a door between two versions", async () => {

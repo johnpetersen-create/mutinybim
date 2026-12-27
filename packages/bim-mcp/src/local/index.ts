@@ -3,6 +3,7 @@ export { CONTAINER_RUNS_WHERE, createLocalHost, LOCAL_RUNS_WHERE, type LocalHost
 export { localScriptFileExporter } from "./export-files";
 export { devServerLinkedSurfaces, devServerOrigin } from "./linked-surfaces";
 export { MemoryScriptLibrary } from "./library";
+export { demoPointCloudLinks, localPointClouds, type LocalPointCloudLink } from "./point-clouds";
 export { remoteModelServer, startInMemoryModelServer, type InMemoryModelServerOptions, type LocalModelServer } from "./model-server";
 export { LOCAL_AGENT_NAME, localCaller, localModelAccess, READ_ONLY_REFUSAL, type LocalModelAccessOptions } from "./models";
 export { cliLinkedSurfaces, cliScriptRunner, parseArgs, startCli, starterModel, USAGE, type CliOptions, type CliScriptRunner, type GivenModelServer, type LocalPacksFactory, type Started } from "../cli";

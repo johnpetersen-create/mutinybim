@@ -233,6 +233,50 @@ function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height
 }
 
 /**
+ * Cut any number of rectangular strips with the same rectangular host voids.
+ * Station runs along the host. Heights use the caller's datum, including
+ * the host base at each opening's centre when it varies along the host.
+ * Overlapping voids are merged once, independent of the order of records.
+ */
+export function rectangularHostCutter(voids: readonly HostVoid[], baseAt?: (station: number) => number) {
+  const spans = voids.map(v => {
+    const s = spanOf(v);
+    const base = baseAt?.((s.a + s.b) / 2) ?? 0;
+    return base ? { ...s, lo: s.lo + base, hi: s.hi + base } : s;
+  }).filter(s => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a);
+  const cuts = cutsOf(spans).map(c => ({ a: c.a, b: c.b, heights: mergedHeights(c.holes.map(s => [s.lo, s.hi])) }));
+  return (start: number, end: number, bottom: number, top: number,
+    emit: (a: number, b: number, lo: number, hi: number) => void): void => {
+    if (end <= start || top <= bottom) return;
+    // A narrow strip only needs the cuts that cross its stations.
+    let first = 0, last = cuts.length;
+    while (first < last) {
+      const mid = (first + last) >>> 1;
+      if ((cuts[mid]?.b ?? Infinity) <= start) first = mid + 1;
+      else last = mid;
+    }
+    let from = start;
+    for (let i = first; i < cuts.length; i++) {
+      const c = cuts[i];
+      if (!c || c.a >= end) break;
+      if (!c.heights.some(([lo, hi]) => hi > bottom && lo < top)) continue;
+      const a = Math.max(c.a, start), b = Math.min(c.b, end);
+      if (a > from) emit(from, a, bottom, top);
+      let z = bottom;
+      for (const [lo, hi] of c.heights) {
+        if (hi <= z) continue;
+        if (lo >= top) break;
+        if (lo > z) emit(a, b, z, lo);
+        z = hi;
+      }
+      if (top > z) emit(a, b, z, top);
+      from = b;
+    }
+    if (end > from) emit(from, end, bottom, top);
+  };
+}
+
+/**
  * A line-placed host's body with its ends joined and its voids cut out, as
  * blocks: full height between voids, under each sill and over each head.
  * Null when nothing joins it and nothing cuts it (draw it as it always was).
@@ -254,27 +298,12 @@ export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: 
     return p.x !== q.x && p.y !== q.y;
   }))) return polygonBlocks(j, host, voids, heightMm, profile);
   if (voids.length === 0 && joinsChangeNothing(j)) return null;
-  const spans = voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a);
   const out: HostBlock[] = [];
-  const block = (s0: number, s1: number, z0: number, z1: number): void => {
+  rectangularHostCutter(voids)(-Infinity, Infinity, 0, heightMm, (s0, s1, z0, z1) => {
     if (z1 - z0 < 1e-6) return;
     const outline = outlineBetween(j, s0, s1);
     if (outline) out.push({ outline, z0, z1 });
-  };
-  let from = -Infinity;
-  for (const c of cutsOf(spans)) {
-    block(from, c.a, 0, heightMm);
-    // Under the lowest void, between the voids over this stretch, and over the highest.
-    const open = mergedHeights(c.holes.map((s) => [Math.min(heightMm, Math.max(0, s.lo)), Math.max(0, Math.min(heightMm, s.hi))]));
-    let z = 0;
-    for (const [lo, hi] of open) {
-      block(c.a, c.b, z, lo);
-      z = hi;
-    }
-    block(c.a, c.b, z, heightMm);
-    from = Math.max(from, c.b);
-  }
-  block(from, Infinity, 0, heightMm);
+  });
   return out;
 }
 

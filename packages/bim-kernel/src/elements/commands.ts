@@ -18,7 +18,6 @@ import { glazingMaterialProblem, isKernelMaterialValueKey, validateKernelMateria
 import { runLabel } from "../routing/run-label";
 import type { RunFitting } from "../routing/types";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
-import "../part-model/unit-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
@@ -32,6 +31,8 @@ import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
 import "../placement/anchor-follow";
+// Edit hooks run in registration order. Mounted parts follow the final placement of their carriers.
+import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";

@@ -2,7 +2,7 @@ import { gradingSurfaceQuery, GRADING_SURFACE_KIND } from "./surfaces";
 import { footprintRise } from "./swept-footprint";
 import { z } from "zod";
 import { asElementId, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
-import { sampleSurfaceAlongPath } from "@permitzip/bim-pack/runtime";
+import { querySurfaceElevations } from "@permitzip/bim-pack/runtime";
 import type { DesignVehicleSpec, SweptPathResult } from "./swept-path";
 
 // The existing swept-path template approximates wheel spacing from body width.
@@ -82,7 +82,7 @@ function overhangHeight(run: number, pitch: number, degrees: number): number {
  */
 function checkBody(
   dims: Dimensions, rear: Vec2, heading: number, hitch: Support | undefined, last: boolean,
-  limits: SweptPathLimits, sample: (path: Vec2[]) => number[],
+  limits: SweptPathLimits, sample: (path: Vec2[]) => (number | null)[],
   terrain: ReturnType<typeof gradingSurfaceQuery>,
   flag: (kind: ConflictKind, marginMm: number) => void,
 ): { report: BodyReport; support: Support } | "off_surface" | "ambiguous_surface" {
@@ -111,15 +111,18 @@ function checkBody(
   for (const y of [-edge, edge]) positions.push({ x: -rearEnd, y }, { x: length + frontEnd, y });
   const path = positions.map(({ x, y }) => point(x, y));
   const z = sample(path);
-  // The kernel omits uncovered samples. Never close up a gap by reindexing.
-  if (z.length !== path.length) return "off_surface";
+  // Each probe keeps its own slot, even if the terrain ends between two wheels.
   const axle = (x: number, support?: Support) => {
     const i = offsets.indexOf(x) * 3;
-    const right = support ? support(path[i]!) : z[i]!;
-    const left = support ? support(path[i + 2]!) : z[i + 2]!;
+    const rightAt = path[i], leftAt = path[i + 2];
+    if (!rightAt || !leftAt) return null;
+    const right = support ? support(rightAt) : z[i];
+    const left = support ? support(leftAt) : z[i + 2];
+    if (left == null || right == null) return null;
     return { mid: (left + right) / 2, slope: (left - right) / track };
   };
   const r = axle(0), f = axle(length, hitch);
+  if (!r || !f) return "off_surface";
   const support = (p: Vec2) => {
     const dx = p.x - rear.x, dy = p.y - rear.y;
     const t = (dx * c + dy * s) / length;
@@ -128,11 +131,13 @@ function checkBody(
   };
   const cross = worst(r.slope, f.slope);
   let grade = 0, rise = 0, approach = Infinity, departure = Infinity;
+  let missingProbe = false;
   for (const [i, { x, y }] of positions.entries()) {
     const start = r.mid + y * r.slope, end = f.mid + y * f.slope;
     const pitch = (end - start) / length;
-    const ground = z[i]!;
     if (x === 0 && Math.abs(y) <= track / 2) grade = worst(grade, pitch);
+    const ground = z[i];
+    if (ground == null) { missingProbe = true; continue; }
     if (x >= 0 && x <= length) {
       rise = Math.max(rise, ground - (start + pitch * x));
     } else if (x > length && !hitch && limits.approachAngleDeg !== undefined) {
@@ -141,15 +146,15 @@ function checkBody(
       departure = Math.min(departure, start + overhangHeight(-x, -pitch, limits.departureAngleDeg) - ground);
     }
   }
-  if (terrain) {
-    const peak = footprintRise(terrain, rear, heading, length, edge, rearEnd, frontEnd, support);
-    if (peak === null) return "off_surface";
-    if (peak === "ambiguous_surface") return peak;
-    rise = Math.max(rise, peak);
-  }
-  const clearance = limits.groundClearanceMm === undefined ? null : limits.groundClearanceMm - rise;
+  const peak = terrain ? footprintRise(terrain, rear, heading, length, edge, rearEnd, frontEnd, support) : 0;
+  // Ambiguous ground prevents a reliable support check. A gap away from the
+  // wheels leaves coverage incomplete but preserves known axle measurements.
+  if (peak === "ambiguous_surface") return peak;
   if (limits.maxGradePct !== undefined) flag("grade_exceeded", (limits.maxGradePct / 100 - Math.abs(grade)) * length);
   if (limits.maxCrossSlopePct !== undefined) flag("cross_slope_exceeded", (limits.maxCrossSlopePct / 100 - Math.abs(cross)) * track);
+  if (missingProbe || peak === null) return "off_surface";
+  rise = Math.max(rise, peak);
+  const clearance = limits.groundClearanceMm === undefined ? null : limits.groundClearanceMm - rise;
   if (clearance !== null) flag("high_centred", clearance);
   flag("front_overhang_strike", approach);
   flag("rear_overhang_strike", departure);
@@ -181,11 +186,10 @@ export function evaluateSweptPathTerrain(
   const elementId = asElementId(surfaceId);
   const selected = elements[elementId];
   const terrain = selected && String(selected.kind) === GRADING_SURFACE_KIND ? gradingSurfaceQuery(selected) : null;
-  // Batch explicit vertices in one kernel query per span, without resampling
-  // the connecting zigzag or scanning other (e.g. existing) surfaces.
-  const sample = (path: Vec2[]) => sampleSurfaceAlongPath(elements, path, Number.MAX_VALUE, {
+  // The kernel batch preserves uncovered slots and visits only the selected surface.
+  const sample = (path: Vec2[]) => querySurfaceElevations(elements, path, {
     elementId, includeSlope: false,
-  }).map(p => p.elevationMm);
+  }).map(p => p?.elevationMm ?? null);
 
   const stations = result.poses.map((pose): Station => {
     const { stationMm, trailerCorners } = pose;

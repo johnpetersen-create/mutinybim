@@ -46,7 +46,7 @@ async function chunked(read: (ids: readonly string[]) => Promise<Readonly<Record
 export async function readQuantityDelta(
   reads: HistoryReads,
   target: ChangeTarget,
-  input: { readonly head: number; readonly onBranch: boolean; readonly hostedNow?: (hostId: string) => readonly string[] },
+  input: { readonly head: number; readonly onBranch: boolean; readonly headNow?: Readonly<Record<string, BimElement>> },
 ): Promise<QuantityDeltaRead> {
   let changedIds: readonly string[]
   let laterChanged: readonly string[] = []
@@ -62,7 +62,7 @@ export async function readQuantityDelta(
     readEnd = (end, ids) => chunked((part) => reads.stateAt("head", part, end === "from"), ids)
   }
   if (changedIds.length > DELTA_MAX_CHANGED) throw new Error(`${changedIds.length.toLocaleString("en-US")} elements changed, more than one comparison reads. Pick a shorter range.`)
-  const both = await readForQuantityDelta(changedIds, readEnd, { hostedNow: input.hostedNow, laterChanged })
+  const both = await readForQuantityDelta(changedIds, readEnd, { headNow: input.headNow, laterChanged })
   const reviewDeltas = quantityDeltaFromReads(both, changedIds, { all: true, explain: true })
   const deltas = quantityDeltaFromReads(both, changedIds)
   const changedRecords: BimElement[] = []

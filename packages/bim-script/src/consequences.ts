@@ -64,7 +64,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "add_field_block": "create", "add_local_rule": "create", "add_question": "create", "add_sheet_markup": "create",
   "add_submittal": "create", "civil.build_grading_surface": "create", "civil.create_feature_line": "create",
   "civil.create_spot_elevation": "create", "civil.create_terrain_wall_contact": "create",
-  "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create",
+  "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create", "civil.layout_storm": "create",
   "copy_drawing_items": "create", "copy_elements": "create", "copy_to_levels": "create",
   "copy_wall_face_device_with_branch": "create", "copy_wall_face_part_to_storey": "create",
   "create_3d_view": "create", "create_ceiling": "create", "create_element": "create",

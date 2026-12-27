@@ -6,7 +6,7 @@ import { withModelInForce } from "../packs/scope";
 import { elementsOfKind, isLiveElement } from "../store";
 import { resolvePartModel } from "./resolve";
 import { boundsOf } from "./resolve-common";
-import { meshFileBodyOf } from "./mesh-file";
+import { MESH_FILE_FORMAT, meshFileBodyOf, meshFileInfoOf, meshFileLoaded } from "./mesh-file";
 import type { RigidContactObstacle } from "./rigid-contact";
 
 import { enclosurePad, overlaps, travelCopies, type TravelBounds as Bounds, type TravelQuery } from "./travel-instances";
@@ -21,6 +21,34 @@ function placedBox(part: PartInstance, base: number, box: Bounds): Vec3[] {
     const xy = partToWorld(part, { x, y });
     return [xy.x, xy.y, base + z];
   });
+}
+
+/** World enclosure for a missing mesh body, for ruling out distant objects only.
+ * An intersection with this box supplies no evidence of contact or solid volume. */
+export function unloadedMeshBoundsMm(model: ModelState, part: PartInstance) {
+  if (part.planned !== undefined || part.mount || part.curbMm || part.intakes || part.positionId) return null;
+  const type = model.elements[part.typeId];
+  const level = model.elements[part.levelId];
+  if (type?.kind !== "part_type" || level?.kind !== "level" || type.definition.connectors.some(c => c.intake)) return null;
+  const body = meshFileBodyOf(type.definition);
+  if (!body || body.mmPerUnit !== 1 || body.upAxis !== "z" || meshFileLoaded(type.definition)) return null;
+  const file = model.elements[body.fileId];
+  const info = meshFileInfoOf(file);
+  if (file?.id !== body.fileId || !info || info.digest !== body.contentHash || info.unit !== "mm" || info.format !== MESH_FILE_FORMAT) return null;
+  const box = info.bounds;
+  if (!box || !Array.isArray(box.min) || !Array.isArray(box.max) || box.min.length !== 3 || box.max.length !== 3) return null;
+  for (const axis of [0, 1, 2] as const) {
+    const lo = box.min[axis], hi = box.max[axis];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return null;
+  }
+  const vertices = placedBox(part, partBaseMm(model, part), box);
+  if (!vertices.every(v => v.every(Number.isFinite))) return null;
+  const { min, max } = boundsOf(vertices);
+  const pad = enclosurePad({ min, max });
+  return {
+    min: { x: min[0] - pad, y: min[1] - pad, z: min[2] - pad },
+    max: { x: max[0] + pad, y: max[1] + pad, z: max[2] + pad },
+  };
 }
 
 export function travelObstacles(model: ModelState, mover: PartInstance, reach: Bounds): RigidContactObstacle[] {

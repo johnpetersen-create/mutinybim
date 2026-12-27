@@ -21,7 +21,7 @@ function modelTarget(origin: string, value?: string, branch?: string) {
   return branch ? id + "~" + branch : id;
 }
 
-export async function runRemote(command: string, p: Parsed, io: MutinyIo, print: Out, readScript: () => Promise<Script>) {
+export async function runRemote(command: string, p: Parsed, io: MutinyIo, print: Out, readScript: () => Promise<Script>, prepareModel: () => Promise<void>) {
   const origin = serverOrigin(p.named.get("server") ?? process.env.MUTINYBIM_SERVER ?? hosted);
   if (typeof origin !== "string") return origin;
   const native = p.on.has("native");
@@ -93,15 +93,17 @@ export async function runRemote(command: string, p: Parsed, io: MutinyIo, print:
   if (!target) return failure("usage", "Give --model for this server.");
   const granted = /^cli:(?:read|member|branch|files|links):([a-zA-Z0-9_~-]+)$/.exec(account.scope)?.[1];
   if (granted && granted !== target) return failure("denied", `This login only covers ${granted}. Use a login for the requested model or copy.`);
+  if (command === "files" && account.scope !== scope && account.scope !== "cli:links:" + target)
+    return failure("denied", "Sign in with auth login " + (links ? "--links" : "--files") + " --model " + target);
+  if (command === "run" && account.scope !== scope && !(main && ["cli:files:" + target, "cli:links:" + target].includes(account.scope))) return failure("denied", "Sign in for the requested model and edit scope.");
+  await prepareModel();
   let prepared: Script | undefined;
   if (command === "files") {
-    if (account.scope !== scope && account.scope !== "cli:links:" + target) return failure("denied", "Sign in with auth login " + (links ? "--links" : "--files") + " --model " + target);
     const { remoteFiles } = await import("./remote-files");
     const result = await remoteFiles(origin, target, token, p, io, print);
     if (typeof result === "number" || !("source" in result)) return result;
     prepared = result;
   }
-  if (command === "run" && account.scope !== scope && !(main && ["cli:files:" + target, "cli:links:" + target].includes(account.scope))) return failure("denied", "Sign in for the requested model and edit scope.");
   const standalone = native ? (await import("./native")).nativeModel(origin, token, account.name, target) : null;
   if (command === "export" || command === "render") {
     let model: ModelState;
@@ -117,10 +119,11 @@ export async function runRemote(command: string, p: Parsed, io: MutinyIo, print:
   }
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const { fetchWithClosedAnswers } = await import("./answer-stream");
   const { LOCAL_PROJECT_ID } = await import("@permitzip/bim-mcp");
   const { callCore, runConnectedScript } = await import("@permitzip/bim-mcp/examples");
   const client = new Client({ name: "mutiny-cli", version: "1" }, { capabilities: native ? { elicitation: {} } : {} });
-  const transport = standalone ? null : new StreamableHTTPClientTransport(new URL("/mcp", origin), { requestInit: { headers, redirect: "error" } });
+  const transport = standalone ? null : new StreamableHTTPClientTransport(new URL("/mcp", origin), { fetch: fetchWithClosedAnswers, requestInit: { headers, redirect: "error" } });
   const args = { project_id: native ? LOCAL_PROJECT_ID : account.project_id, model_id: target };
   // Read the script before connecting, so no connection waits while it loads.
   const script = prepared ?? (command === "run" ? await readScript() : undefined);

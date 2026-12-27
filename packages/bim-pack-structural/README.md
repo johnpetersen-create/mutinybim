@@ -101,6 +101,14 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   their source, and the calc refuses if one is missing. The same check is a
   live calculation sheet block that reads the span, size and mark from a beam.
   A design aid.
+- **A jointed arm's stress** (`struct.arm`, `struct.arm_stress`): a part type
+  with bodies says which of them are an arm, where its pins and rams are, what
+  its boxes are made of and what hangs from it. `solveArm` takes the bodies
+  where the part's joints have them and gives each ram's push or pull, its oil
+  pressure, and the forces and stress anywhere in each box. The calc gives a
+  script the same numbers from the arm's data and how far each link is turned.
+  `ArmLink`'s comment has the rule for a cut, so the sum can be done another
+  way.
 
 ## Secondary beams framing into girders
 
@@ -424,6 +432,11 @@ and criteria records.
   sections inside the development length, ledges, bearing, connections or
   handling. Section properties are typed until precast sections are in the
   catalogue (#1209); load factors are plain numbers (no combination engine).
+- `struct.arm_stress`: elastic beam stress in welded steel boxes, held still,
+  one ram to a link, in one upright plane. It leaves out the weight of the rams
+  and hangers, hydraulic limits, brackets, welds, pins, shock, slewing,
+  buckling, fatigue and tipping. A box's weight is taken as steel. The peak is
+  sampled every 50 mm and at each place a force enters. Not a rating.
 - `struct.wood_beam`: dead plus one live load, and dead load alone at a load
   duration factor of 0.9; no other combinations. The full shear at the support
   is used. No posts or axial load, uplift, notches, holes, connections, ply

@@ -50,6 +50,7 @@
       "@permitzip/bim-sync/lineages": ["../../packages/bim-sync/src/lineages/index.ts"],
       "@permitzip/bim-sync/import-land": ["../../packages/bim-sync/src/branches/import-land.ts"],
       "@permitzip/bim-ifc": ["../../packages/bim-ifc/src/index.ts"],
+      "@permitzip/bim-authorship": ["../../packages/bim-authorship/src/index.ts"],
       "@permitzip/bim-units": ["../../packages/bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["../../packages/bim-units/src/kind-point.ts"],
       "@permitzip/bim-formula": ["../../packages/bim-formula/src/index.ts"],

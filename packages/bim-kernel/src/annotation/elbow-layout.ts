@@ -56,7 +56,7 @@ export function planTagSpread(model: ModelState, viewId: string, itemIds: readon
   const requests: ElbowTagRequest[] = [];
   for (const item of moving.values()) {
     const box = tagItemBox(model, view, item, toPaper);
-    const target = tagTarget(model, view, item.tag);
+    const target = tagTarget(model, view, item.tag, item.points[0]);
     if (!box || !target) {
       kept.push({ itemId: item.id, reason: target ? "the tag has no head to place" : "the tagged element is not in this view" });
       moving.delete(item.id);

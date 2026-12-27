@@ -35,6 +35,7 @@ export function footprintRise(
   const triangle = (t: Face) => makePlanTri(local(t.ax, t.ay), local(t.bx, t.by), local(t.cx, t.cy));
   const height = (t: Face, p: Vec2) => t.az + (p.x - t.ax) * t.riseX + (p.y - t.ay) * t.riseY;
   let peak = 0;
+  let incomplete = false;
   for (const [lo, hi] of [[0, length], [-rearEnd, 0], [length, length + frontEnd]] as const) {
     if (hi <= lo) continue;
     const rectangle: ValuedPt[] = [
@@ -95,7 +96,7 @@ export function footprintRise(
     // corresponding area uncertainty by that distance around the perimeter.
     // A constant area threshold rejects complete, rotated survey meshes.
     const perimeter = 2 * (hi - lo + 2 * edge);
-    if (!Number.isFinite(covered) || Math.abs((hi - lo) * 2 * edge - covered) > perimeter * LENGTH_EPS_MM) return null;
+    if (!Number.isFinite(covered) || Math.abs((hi - lo) * 2 * edge - covered) > perimeter * LENGTH_EPS_MM) incomplete = true;
   }
-  return Number.isFinite(peak) ? peak : null;
+  return !incomplete && Number.isFinite(peak) ? peak : null;
 }

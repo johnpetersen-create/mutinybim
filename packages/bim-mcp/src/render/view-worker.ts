@@ -5,6 +5,7 @@ import { ensureFirstPartyAddOns } from "@permitzip/bim-editor/contracts/building
 import { buildCategoryRegistry, builtinCategoryRegistry, builtinRegistry, elementsFromRows, meshFileBodies, type BimElement, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ObjectClass, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
+import { mergeProposalChecksAsync, type MergeProposalChecks, type ProposalCheckInput } from "@permitzip/bim-lint";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
 import type { RenderedSheetPdf, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import type { ScriptRenderedImage } from "../host";
@@ -36,7 +37,9 @@ export type RenderTask =
   | { readonly viewPdf: ViewPdfDrawing; readonly classes?: readonly ObjectClass[] }
   | { readonly sheetPdf: SheetPdfDrawing; readonly classes?: readonly ObjectClass[] }
   | { readonly drawingSet: SetDrawing }
-  | { readonly digests: SheetDigestsDrawing };
+  | { readonly digests: SheetDigestsDrawing }
+  /** The automated checks of a merge proposal: nothing is drawn for a reader, but every changed sheet is laid out. */
+  | { readonly checks: ProposalCheckInput };
 
 /** Server to renderer. A model comes as `job`, any number of pieces, then `draw`. */
 export type ViewRenderInput =
@@ -73,6 +76,7 @@ export type ViewRenderAnswer =
   | { readonly drawnSet: DrawnSet; readonly index: number }
   | { readonly sheetFile: RenderedSheetPdf; readonly index: number }
   | { readonly digests: readonly SheetDigest[]; readonly index: number }
+  | { readonly checks: MergeProposalChecks; readonly index: number }
   /** A picture placed on a sheet, by its file id: only the server may read it, as its caller. */
   | { readonly picture: number; readonly fileId: string }
   /** This part was refused, or there is nothing of that id to draw (no words). */
@@ -136,7 +140,19 @@ async function draw(): Promise<void> {
   const here = new Set(modelStatePackSet(model)?.packs.map((p) => `${p.manifest.id}@${p.manifest.version}`));
   const missing = addOns.filter((id) => !here.has(id));
   if (missing.length > 0) return answer({ failed: `This model draws with add-ons the view renderer doesn't have (${missing.join(", ")}). List them in MUTINYBIM_OPT_IN_ADDONS and restart the server.` });
-  await solidEngineFor(model);
+  const noSolids = await solidEngineFor(model);
+  if ("checks" in task) {
+    // A picture without an add-on or the solids is still worth seeing. A check without them would miss findings.
+    const extra = [...here].filter((id) => !addOns.includes(id));
+    if (extra.length > 0) return answer({ failed: `This model is checked with add-ons the server doesn't use for it (${extra.join(", ")}).` });
+    if (noSolids) return answer({ failed: "The solid geometry engine didn't load, so modeled parts couldn't be checked." });
+    const { changedIds, ...options } = task.checks;
+    // In steps, so this process hears at the next one that the server has gone. An error's own words can name parts of the model, and the server logs why checks stopped.
+    const checks = await mergeProposalChecksAsync(model, changedIds, options).catch(() => null);
+    if (!checks) return answer({ failed: "The checks stopped on an error." });
+    await answer({ checks, index: 0 });
+    return answer({ done: true });
+  }
   if ("pictures" in task) {
     for (const [index, request] of task.pictures.entries()) {
       try {

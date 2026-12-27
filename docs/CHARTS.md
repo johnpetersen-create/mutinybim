@@ -12,6 +12,10 @@ Make one from a script with `charts.create`, then put it on a sheet with
 `documents.place`. See the
 [live-charts example](../packages/bim-script/examples/live-charts.ts).
 
+A chart can go on several sheets, once on each. Every copy is the same chart, so
+they all change together. Taking it off one sheet leaves the others. Other views
+still go on one sheet, because callouts name the sheet a view is on.
+
 ## What prints about the data
 
 | Under the chart | When |

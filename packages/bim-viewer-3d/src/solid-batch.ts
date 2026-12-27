@@ -8,15 +8,15 @@
 import * as THREE from "three";
 import type { ElementId } from "@permitzip/bim-kernel";
 import type { Solid } from "./native-geometry";
-import { isInstancedMesh } from "./scene-objects";
+import { holdStill, isInstancedMesh } from "./scene-objects";
 
 /** One solid to draw: its shape, and where that goes in the scene. */
 export interface Piece {
   readonly solid: Solid;
   readonly shape: THREE.BufferGeometry;
   readonly matrix: THREE.Matrix4;
-  /** The lines along its edges, in the shape's own place. */
-  readonly edges?: THREE.BufferGeometry;
+  /** The lines along its edges, in the shape's own place, or how to make them: that takes longer than all else about a shape. */
+  readonly edges?: THREE.BufferGeometry | (() => THREE.BufferGeometry);
 }
 
 /** A square of the plan is halved while it holds more pieces than this. */
@@ -236,12 +236,11 @@ class PieceBatch extends THREE.BatchedMesh {
 }
 
 const NO_LINES = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(0), 3));
-const edgesOf = ({ edges }: Piece): THREE.BufferGeometry => (edges?.getAttribute("position")?.count ? edges : NO_LINES);
 
 /** The lines along the edges of a batch's pieces, in one draw. Never picked. */
 class BatchEdges extends PieceBatch {
-  constructor(pieces: readonly Piece[], material: THREE.LineBasicMaterial, origin: THREE.Vector3) {
-    super(pieces, edgesOf, material, origin);
+  constructor(pieces: readonly Piece[], linesOf: (piece: Piece) => THREE.BufferGeometry, material: THREE.LineBasicMaterial, origin: THREE.Vector3) {
+    super(pieces, linesOf, material, origin);
     // three reads these flags to choose between triangles and lines.
     Object.assign(this, { isMesh: false, isLine: true, isLineSegments: true });
     this.userData.nonPickable = true;
@@ -282,15 +281,18 @@ function middleOf(pieces: readonly Piece[]): THREE.Vector3 {
 /** Solids of one finish in one draw. A piece is known by its place in `solids`: what three calls a batch id. */
 export class SolidBatch extends PieceBatch {
   readonly solids: readonly Solid[];
-  readonly edges: BatchEdges | null;
+  /** Its lines. None until `outline` has made them. */
+  edges: BatchEdges | null = null;
+  /** What `outline` still has to do: the pieces in the order of `solids`, and the lines of each shape so far. */
+  private unlined: { readonly pieces: readonly Piece[]; readonly lines: Map<THREE.BufferGeometry, THREE.BufferGeometry>; next: number } | null;
   private readonly hidden = new Set<number>();
   /** Leave a solid out of a shadow map in which its shadow would be too thin to see. */
   leaveOutThin = false;
   private readonly breadths: Float32Array;
   private readonly thinnest: number;
 
-  /** All shapes have the same attributes, and an index or none (`drawnAlike`). */
-  constructor(pieces: readonly Piece[], material: THREE.Material, edgeMaterial: THREE.LineBasicMaterial) {
+  /** All shapes have the same attributes, and an index or none (`drawnAlike`). Lines that must be made first wait for `outline`. */
+  constructor(pieces: readonly Piece[], material: THREE.Material, private readonly edgeMaterial: THREE.LineBasicMaterial) {
     const list = byShape(pieces);
     // The graphics card adds up places in single precision. Measured from their own middle they stay exact however far
     // from the scene's origin the building stands: only this one place is large, and that is worked out in double.
@@ -300,8 +302,33 @@ export class SolidBatch extends PieceBatch {
     this.solids = list.map(({ solid }) => solid);
     this.breadths = Float32Array.from(list, shadowBreadth);
     this.thinnest = this.breadths.reduce((least, breadth) => Math.min(least, breadth), Infinity);
-    this.edges = list.some((piece) => edgesOf(piece) !== NO_LINES) ? new BatchEdges(list, edgeMaterial, origin) : null;
-    if (this.edges) this.add(this.edges);
+    this.unlined = list.some(({ edges }) => edges) ? { pieces: list, lines: new Map(), next: 0 } : null;
+    if (!list.some(({ edges }) => typeof edges === "function")) this.outline();
+  }
+
+  /** Whether its lines still have to be made. */
+  get bare(): boolean {
+    return this.unlined !== null;
+  }
+
+  /** Make its lines, as far as `more` gives time: it is asked before each shape. True once they are in the picture. */
+  outline(more: () => boolean = () => true): boolean {
+    const { unlined } = this;
+    if (!unlined) return true;
+    const { pieces, lines } = unlined;
+    for (; unlined.next < pieces.length; unlined.next++) {
+      const { shape, edges } = pieces[unlined.next] as Piece;
+      if (lines.has(shape)) continue;
+      if (!more()) return false;
+      const made = typeof edges === "function" ? edges() : edges;
+      lines.set(shape, made?.getAttribute("position")?.count ? made : NO_LINES);
+    }
+    this.unlined = null;
+    if (![...lines.values()].some((one) => one !== NO_LINES)) return true;
+    this.edges = new BatchEdges(pieces, ({ shape }) => lines.get(shape) ?? NO_LINES, this.edgeMaterial, this.position);
+    for (const piece of this.hidden) this.edges.setVisibleAt(piece, false);
+    this.add(holdStill(this.edges));
+    return true;
   }
 
   elementAt(piece: number | undefined): ElementId | null {
@@ -349,6 +376,7 @@ export class SolidBatch extends PieceBatch {
 
   /** The same picture as ordinary meshes, for readers that know no batches: each shaped piece alone, stretched ones as instances. */
   apart(): THREE.Object3D[] {
+    this.outline();
     this.updateMatrix();
     const shown = this.solids.map((solid, piece) => ({ solid, piece })).filter(({ piece }) => this.getVisibleAt(piece));
     const placeOf = (piece: number) => this.getMatrixAt(piece, new THREE.Matrix4()).premultiply(this.matrix);
@@ -394,4 +422,17 @@ export function placeOfHit({ object, instanceId, batchId }: Pick<THREE.Intersect
     return into.premultiply(object.matrixWorld);
   }
   return into.copy(object.matrixWorld);
+}
+
+const near = new THREE.Sphere();
+
+/**
+ * Make lines for those of `batches` that lack them, nearest to `eye` first,
+ * while `more` gives time. The answer is the ones that still lack them.
+ */
+export function outlineNearest(batches: readonly SolidBatch[], eye: THREE.Vector3, more: () => boolean): SolidBatch[] {
+  const away = (batch: SolidBatch) => (batch.boundingSphere ? near.copy(batch.boundingSphere).applyMatrix4(batch.matrixWorld).distanceToPoint(eye) : 0);
+  const left = batches.filter(({ bare }) => bare).map((batch) => ({ batch, far: away(batch) })).sort((a, b) => a.far - b.far);
+  while (left[0]?.batch.outline(more)) left.shift();
+  return left.map(({ batch }) => batch);
 }

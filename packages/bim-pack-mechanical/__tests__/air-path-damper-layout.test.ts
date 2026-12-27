@@ -68,11 +68,13 @@ const wordsOf = (items: readonly OneLineItem[]) =>
     return { text: line.text, x1: x, x2: x + wide, y1: top - ONE_LINE_TEXT_MM, y2: top };
   }) : []));
 
-/** Words that print on other words, and words a duct's upright strikes through. */
+/** Words that print on other words, and words a duct strikes through. */
 function crowdedWords({ items, edges }: ReturnType<typeof drawn>): string[] {
   const words = wordsOf(items);
-  const uprights = edges.flatMap((e) => stretchesOf(items, e)).filter(([a, b]) => a.x === b.x);
-  const crossed = words.filter((w) => uprights.some(([a, b]) => a.x > w.x1 && a.x < w.x2 && Math.min(a.y, b.y) < w.y1 && Math.max(a.y, b.y) > w.y2)).map((w) => `a duct on ${w.text}`);
+  const ducts = edges.flatMap((e) => stretchesOf(items, e));
+  const crossed = words
+    .filter((w) => ducts.some(([a, b]) => Math.max(a.x, b.x) > w.x1 + 0.1 && Math.min(a.x, b.x) < w.x2 - 0.1 && Math.max(a.y, b.y) > w.y1 + 0.1 && Math.min(a.y, b.y) < w.y2 - 0.1))
+    .map((w) => `a duct on ${w.text}`);
   return [...crossed, ...words.flatMap((a, i) => words.slice(i + 1).filter((b) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2).map((b) => `${a.text} on ${b.text}`))];
 }
 

@@ -8,6 +8,7 @@
  * Fails before: the mark placer only saw double-line runs, so a pipe drawn
  * through the mark's first choice of spot printed over the mark.
  */
+import { planTagRunOffset } from "../src/drawing/views";
 import {
   DEFAULT_SETTINGS,
   withUpgradePolicy,
@@ -86,12 +87,12 @@ function segmentMeetsBox(a: Vec2, b: Vec2, box: Box): boolean {
   return true;
 }
 
-function plan(): ModelState {
+function plan(offsetMm = 0): ModelState {
   const empty: ModelState = { modelId: "mark-clear-of-lines", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   return apply(empty, [
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
     { type: "save_part_types", label: "Manhole", types: [{ typeId: "t-mh", definition: MANHOLE }] },
-    { type: "place_part", partId: "mh", typeId: "t-mh", levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, mark: "MH-1" },
+    { type: "place_part", partId: "mh", typeId: "t-mh", levelId: "L1", position: { x: 0, y: 0 }, offsetMm, mark: "MH-1" },
     { type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", crop: { min: { x: -5000, y: -5000 }, max: { x: 5000, y: 5000 } }, props: { level: "Level 1", scale: SCALE } },
   ]);
 }
@@ -101,6 +102,47 @@ const markOf = (m: ModelState) => {
   expect(found).toHaveLength(1);
   return found[0]!;
 };
+
+describe("automatic marks of parts outside the plan height range", () => {
+  const inspect = (model: ModelState, id = "plan") => {
+    const view = model.elements[id];
+    if (view?.kind !== "view") throw new Error("missing view");
+    const { frame, scene } = buildViewScene(model, id);
+    const printed = scene.primitives.filter((p): p is Text => p.kind === "text" && p.text.startsWith("MH-"));
+    return { printed, picks: planAutoPartMarks(model, view, frame) };
+  };
+
+  it.each([4000, -1000])("picks the printed part when the first part at the same spot is at %d mm", offset => {
+    const model = apply(plan(offset), [
+      { type: "set_view_properties", viewId: "plan", props: { viewBottomMm: 0, viewTopMm: 2000 } },
+      { type: "place_part", partId: "second", typeId: "t-mh", levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, mark: "MH-2" },
+    ]);
+    const { printed, picks } = inspect(model);
+    expect(printed.map(p => p.text)).toEqual(["MH-2"]);
+    expect(picks.map(p => p.partId)).toEqual(["second"]);
+    expect(picks[0]!.at.x).toBeCloseTo(printed[0]!.at.x);
+    expect(picks[0]!.at.y).toBeCloseTo(printed[0]!.at.y - printed[0]!.size * 0.35);
+  });
+
+  it("only reserves space for a nearby part when the plan includes it", () => {
+    const base = apply(plan(), [{ type: "set_view_properties", viewId: "plan", props: { viewTopMm: 2000 } }]);
+    const position = paperToModel(buildViewScene(base, "plan").frame, markOf(base).at);
+    const high = apply(base, [{ type: "place_part", partId: "high", typeId: "t-mh", levelId: "L1", position, offsetMm: 4000, mark: "MH-2" }]);
+    const shown = apply(high, [{ type: "set_view_properties", viewId: "plan", props: { viewTopMm: 5000 } }]);
+    expect(markOf(high).at).toEqual(markOf(base).at);
+    expect(markOf(shown).at).not.toEqual(markOf(base).at);
+    expect(inspect(shown).picks.map(p => p.partId).sort()).toEqual(["high", "mh"]);
+  });
+
+  it.each([false, true])("matches the ceiling plan with floor underlay set to %s", showFloorUnderlay => {
+    const model = apply(plan(300), [{ type: "create_view", viewId: "rcp", viewType: "ceiling_plan", name: "Ceiling",
+      crop: { min: { x: -5000, y: -5000 }, max: { x: 5000, y: 5000 } },
+      props: { level: "Level 1", scale: SCALE, cutHeightMm: 2400, viewBottomMm: 2000, showFloorUnderlay } }]);
+    const { printed, picks } = inspect(model, "rcp");
+    expect(printed.map(p => p.text)).toEqual(showFloorUnderlay ? ["MH-1"] : []);
+    expect(picks.map(p => p.partId)).toEqual(showFloorUnderlay ? ["mh"] : []);
+  });
+});
 
 describe("an automatic part mark and the single-line runs on its plan", () => {
   it("moves off a pipe line drawn through the spot it would take", () => {
@@ -206,5 +248,28 @@ it("does not build line obstacles for an empty crop or divide an off-sheet pipe 
     expect(add).toHaveBeenCalledTimes(1);
   } finally {
     add.mockRestore();
+  }
+});
+
+it("keeps a selected pipe tag grip on the printed side of the wall when a fixture is above the view", () => {
+  let m = apply(plan(4000), [
+    { type: "set_view_properties", viewId: "plan", props: { viewTopMm: 2000, offsetStackedRuns: true, stackedRunSpacingMm: 2 } },
+    { type: "create_element", elementId: "chase", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: { x: -4000, y: 0 }, end: { x: 4000, y: 0 } },
+      size: { thicknessMm: 150, heightMm: 3000 } },
+  ]);
+  for (const elevationMm of [300, 500]) m = apply(m, [{
+    type: "route_run", idPrefix: "stack" + elevationMm, levelId: "L1", domain: "pipe", size: PIPE,
+    elevationMm, system: CW, points: [{ x: -3500, y: 0 }, { x: 3500, y: 0 }],
+  }]);
+  const run = Object.values(m.elements).find(e => e.kind === "run_segment");
+  const view = m.elements.plan;
+  if (!run || view?.kind !== "view") throw new Error("missing stacked run");
+  const offset = planTagRunOffset(m, view, run.id);
+  expect(offset?.y).toBeTruthy();
+  for (const sign of [-1, 1]) {
+    const high = apply(m, [{ type: "place_part", partId: "upper", typeId: "t-mh", levelId: "L1",
+      position: { x: 0, y: sign * 200 }, offsetMm: 4000, mark: "MH-2" }]);
+    expect(planTagRunOffset(high, view, run.id)).toEqual(offset);
   }
 });

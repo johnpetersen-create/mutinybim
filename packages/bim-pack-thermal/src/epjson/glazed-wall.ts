@@ -123,9 +123,11 @@ export function storefrontFenestration(model: Pick<ModelState, "elements">, sub:
 
 /** One message for each opening to outdoors with no door, window or storefront in all or part of it. The loads count that part as the wall around it. */
 export function unfilledOpeningWarnings(model: Pick<ModelState, "elements">, spaces: readonly Pick<SpaceAnalyticalBoundaries, "spaceId" | "surfaces">[]): readonly string[] {
-  return unfilledExteriorOpenings(spaces).map(({ elementId, hostSurfaceId, areaM2 }) => {
+  return unfilledExteriorOpenings(spaces).map(({ elementId, in: host, hostSurfaceId, areaM2 }) => {
     const el = model.elements[elementId];
     const mark = el && "mark" in el && typeof el.mark === "string" ? el.mark.trim() : "";
-    return `Opening ${mark ? `${mark} (${elementId})` : elementId} is a hole to outdoors with no door, window or storefront in ${Math.round(areaM2 * 100) / 100} m² of it, in wall face ${hostSurfaceId}. That part counts as the wall around it, not as glass, so the sun, air and extra heat through it are not in the loads. Put its window, door or storefront in it, unless a duct or louver fills it. If the room goes on past it, draw the room out to the real exterior wall, so the doors and windows there count.`;
+    const who = mark ? `${mark} (${elementId})` : elementId;
+    if (host === "roof") return `Roof ${who} has ${Math.round(areaM2 * 100) / 100} m² of opening with nothing in it, over roof face ${hostSurfaceId}. That part counts as the roof around it, so the sun, air and extra heat through it are not in the loads. Place what fills it: a part whose type states an SHGC (shgc) counts as a skylight, and one that states only a U-value (u_value) as a hatch.`;
+    return `Opening ${who} is a hole to outdoors with no door, window or storefront in ${Math.round(areaM2 * 100) / 100} m² of it, in wall face ${hostSurfaceId}. That part counts as the wall around it, not as glass, so the sun, air and extra heat through it are not in the loads. Put its window, door or storefront in it, unless a duct or louver fills it. If the room goes on past it, draw the room out to the real exterior wall, so the doors and windows there count.`;
   });
 }

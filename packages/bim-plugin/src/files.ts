@@ -212,7 +212,13 @@ export function syncSkill(pack: BimToolPack, current: string | undefined): strin
  */
 export function renderPackageFiles(baseUrl: string = DEFAULT_BIM_BASE_URL, current: Readonly<Record<string, string>> = SKILL_FILES): ReadonlyMap<string, string> {
   const files = new Map<string, string>();
-  files.set("plugin.json", `${JSON.stringify(renderPluginJson(), null, 2)}\n`);
+  const plugin = renderPluginJson();
+  files.set("plugin.json", `${JSON.stringify(plugin, null, 2)}\n`);
+  // Cursor discovers each marketplace entry through this nested manifest.
+  // Its default skills/ and mcp.json are the same files the core package ships.
+  const { name, version, description, author, license, keywords } = plugin;
+  const cursor = { name, displayName: "MutinyBIM", version, description, author, license, keywords };
+  files.set(".cursor-plugin/plugin.json", `${JSON.stringify(cursor, null, 2)}\n`);
   files.set("mcp.json", `${JSON.stringify(renderMcpJson(baseUrl), null, 2)}\n`);
   for (const pack of BIM_TOOL_PACKS) files.set(`skills/${pack.skill}/SKILL.md`, syncSkill(pack, current[pack.skill]));
   return files;

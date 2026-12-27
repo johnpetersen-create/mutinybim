@@ -83,10 +83,16 @@ export const CIVIL_STORM_NETWORK_READ: PackReadDef = {
       const surfaceCfs = solved.surfaceRunoff.get(s.id);
       const totalCfs = solved.totalRunoff.get(s.id);
       const next = solved.downstream.get(s.id);
+      const part = model.elements[s.id];
+      const values = part?.kind === "part" ? part.values : {};
       return {
         id: s.id,
         name: s.name,
         classId: s.classId,
+        structureKind: values["civil.structure_kind"] ?? null,
+        sump_elevation_mm: values["civil.sump_elevation_mm"] ?? null,
+        orifice_diameter_mm: values["civil.orifice_diameter_mm"] ?? null,
+        storage_m3: values["civil.storage_m3"] ?? null,
         rim_ft: s.rim === null ? null : round(to(s.rim, "ft"), 2),
         invert_ft: s.invert === null ? null : round(to(s.invert, "ft"), 2),
         inlet_capacity_cfs: s.capacity === null ? null : round(to(s.capacity, "cfs"), 2),
@@ -123,6 +129,8 @@ export const CIVIL_STORM_NETWORK_READ: PackReadDef = {
         diameter_in: rawPipe?.diameter ? round(to(rawPipe.diameter, "in"), 1) : null,
         material: rawPipe?.material ?? null,
         length_ft: round(to(p.length, "ft"), 2),
+        upstream_invert_mm: p.gravity?.upstreamInvertMm ?? null,
+        downstream_invert_mm: p.gravity?.downstreamInvertMm ?? null,
         slope_pct: p.gravity?.slope === null || p.gravity?.slope === undefined ? null : round(p.gravity.slope * 100, 3),
         meetsMinSlope: p.gravity ? p.gravity.status !== "too_flat" : null,
         flow_cfs: p.flow === null ? null : round(to(p.flow, "cfs"), 3),

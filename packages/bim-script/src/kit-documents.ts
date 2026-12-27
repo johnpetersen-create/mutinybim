@@ -90,6 +90,7 @@ import {
   generatedBoundScheduleName,
   fieldText,
   documentIndex,
+  viewPlacement,
   DEFAULT_PLAN_SCALE,
   frameForViewport,
   viewportPrintBoxes,
@@ -311,7 +312,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -429,7 +430,7 @@ export interface ClassScheduleSpec {
    * False: combine matching/grouped rows into one row with a count column (default true). With `groups`,
    * one row per group; without, elements whose shown cells all match. On such a row a total column (see
    * `totals`, or a column with `total: true`) shows its members' aggregate (sum, or max/min by the field's
-   * rule); any other column shows the members' shared value, or `<varies>` when they differ.
+   * rule); any other column shows the members' shared value, or `<varies>` when they print differently.
    */
   readonly itemize?: boolean;
   /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
@@ -450,6 +451,7 @@ export interface ScheduleRow {
   readonly element: string;
   /** Every element combined into a grouped (`itemize: false`) row. Absent on itemized rows. */
   readonly elements?: readonly string[];
+  /** A non-total column reads `<varies>` when the members differ, even when their formatted display strings agree. */
   readonly cells: Readonly<Record<string, number | string | boolean | null>>;
   /** Every cell formatted using the schedule's display profile and column unit/precision overrides (e.g. `"2.00 ft"`, `"12'-0\""`). */
   readonly display: Readonly<Record<string, string>>;
@@ -761,7 +763,7 @@ export interface TagSpec {
   readonly template?: TagSpecOf["template"];
   /** With template "fields": the field paths it prints, one per line ("pipe.size", "pipe.slope", "pipe.carries.dfu"). */
   readonly fields?: readonly string[];
-  /** A leader line to the element (default yes). */
+  /** A leader line to the element (default yes). On a section or elevation it ends where the view shows the element. */
   readonly leader?: boolean;
   /** Override the tag style's leader choice for this tag only. */
   readonly leaderOverride?: boolean;
@@ -2392,6 +2394,7 @@ function cellAt(values: ColumnValues | undefined, i: number): number | string | 
 function rowsOut(
   name: string,
   set: RowSet,
+  session: ReturnType<typeof openScheduleWithFallback>,
   def: ScheduleDefinitionV2,
   unitSystem: "imperial" | "metric" | undefined,
   unitMode: "si" | "display" = "si",
@@ -2411,6 +2414,7 @@ function rowsOut(
   });
   const rows = set.rowKeys.map((key, i) => {
     const rowEls = set.rowElementIds?.[i];
+    const rawDifferences = rowEls ? session.rawDifferences?.(key) : undefined;
     const cellsEntries: [string, number | string | boolean | null][] = [];
     const displayEntries: [string, string][] = [];
     for (const c of set.columns) {
@@ -2427,7 +2431,7 @@ function rowsOut(
         continue;
       }
       const raw = cellAt(set.values.get(c.id), i);
-      cellsEntries.push([c.id, unitMode === "display" ? scheduleColumnDisplayValue(c, colDef, profile, raw) : raw]);
+      cellsEntries.push([c.id, rawDifferences?.has(c.id) ? SCHEDULE_VARIES_TEXT : unitMode === "display" ? scheduleColumnDisplayValue(c, colDef, profile, raw) : raw]);
       displayEntries.push([c.id, formatSchedulePaperCell(c, colDef, profile, raw)]);
     }
     return {
@@ -2706,7 +2710,7 @@ export interface PrintedSize {
   readonly heightMm: number;
   /** The drawing scale it prints at (48 = 1/4" = 1'-0"); null for a live diagram or schedule (not to scale). */
   readonly scale: number | null;
-  /** Where it prints when it is on a sheet: its viewport and printed frame (top-left from the sheet's top-left, y down); null when not placed. */
+  /** Where it prints when it is on a sheet: its viewport and printed frame (top-left from the sheet's top-left, y down); null when not placed. For a chart on several sheets, the first in the model. */
   readonly placed: {
     readonly viewportId: ElementId;
     readonly sheetId: ElementId;
@@ -3323,6 +3327,10 @@ export const documents = {
   /** Visible title block guides in paper mm. Hidden sheets have no snap targets. */
   alignmentGuides(ctx: ScriptContext, sheet: string): AlignmentGrid | null {
     return onWorking(ctx, "documents.alignmentGuides", model => sheetAlignmentGuides(resolveSheetElement(ctx, model, sheet)));
+  },
+  /** The title blocks this model's sheets print with, most used first: give a new sheet the first so it matches the set. */
+  titleBlocksInUse(ctx: ScriptContext): readonly TitleBlockUse[] {
+    return onWorking(ctx, "documents.titleBlocksInUse", (model) => kernelTitleBlocksInUse(documentIndex(model).sheets));
   },
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
@@ -4069,7 +4077,7 @@ export const documents = {
     return onWorking(ctx, "documents.printedSize", (model) => {
       const view = viewIn(model, viewRef, "view");
       const ownSize = printsAtOwnSize(view);
-      const vp = documentIndex(model).viewportByView.get(view.id);
+      const vp = viewPlacement(documentIndex(model), view.id);
       const r2 = (n: number) => Math.round(n * 100) / 100;
       const frame = vp ? frameForViewport(model, vp, view) : null;
       let placed: PrintedSize["placed"] = null;
@@ -4318,6 +4326,7 @@ export const documents = {
       return rowsOut(
         view.name,
         session.window(Math.max(0, window.offset ?? 0), Math.min(Math.max(1, window.limit ?? 200), 2000)),
+        session,
         def,
         model.settings?.unitSystem,
         window.units ?? "si",

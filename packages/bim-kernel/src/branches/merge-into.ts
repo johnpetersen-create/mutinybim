@@ -1,6 +1,6 @@
 import type { Changeset } from "../changeset";
 import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
-import { resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
+import { keptPlacementConflicts, resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
 import { mergeTargetLocks } from "./merge-locks";
 import { danglingReferenceConflicts, mergeElementName, requiredMergeIds, resolvedJointConflicts } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
@@ -294,6 +294,12 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
       const refs = danglingReferenceConflicts({ base: input.base, ours: input.target, changedOnOurs: [...kept, ...stranded], writes: removals, sides });
       conflicts.push(...refs.conflicts);
       for (const id of refs.blocked) stranded.add(id);
+    }
+    // The target keeps a placed view the source took off or moved: the source's new placement can't go on top of it.
+    for (const c of keptPlacementConflicts([...kept, ...stranded], input.target, input.source, writes, sides)) {
+      if (stranded.has(c.elementId)) continue;
+      conflicts.push(c);
+      stranded.add(c.elementId);
     }
     if (stranded.size > 0) {
       writes = writes.filter((w) => !stranded.has(w.elementId));

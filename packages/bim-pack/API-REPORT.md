@@ -790,6 +790,7 @@ Contract version: **1.38.0**
 - `PUMPED_SEGMENT_KEY`
 - `quantityRecordMonoid`
 - `querySurfaceElevation`
+- `querySurfaceElevations`
 - `querySurfaceProfile`
 - `QUESTION_FORWARD_PERSON_FEATURE`
 - `questionAddresseePeople`

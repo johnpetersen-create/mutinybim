@@ -1,0 +1,153 @@
+/**
+ * @jest-environment node
+ *
+ * In a section or elevation, a tag's leader ends on what the view draws of its element: at the element's own height,
+ * inside the crop, and where nothing nearer hides it. The same end is used by the drawing, the editor's grips and
+ * Spread tags. A tag standing on its element draws no leader.
+ *
+ * Fails on the previous code: a wall's leader ran to project zero under the middle of the wall whatever level it stood
+ * on, and a roof, railing or stair had no point to run to, so no leader was drawn.
+ */
+import { buildViewScene, planTagSpread, tagLeaderTarget, type ModelState, type TagSpec, type Vec2, type ViewElement } from "../src";
+import { element, twoLevels, type Log } from "./a13a-fixtures";
+
+type Raw = Readonly<Record<string, unknown>>;
+
+/** Seen from the south, so a drawing point is model x and elevation. */
+const SECTION = { start: { x: 0, y: -3000 }, end: { x: 10_000, y: -3000 }, depthMm: 15_000, direction: 1 };
+const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+
+const wall = (m: Log, id: string, levelId: string, x0: number, x1: number, y: number, heightMm = 3000) =>
+  m.ok({ type: "create_element", elementId: id, kind: "wall", levelId, placement: { kind: "line", start: { x: x0, y }, end: { x: x1, y } }, size: { heightMm, thicknessMm: 200 } });
+
+/** Two storeys of wall, a railing on the upper floor's edge and a flat roof whose underside is 7.5 m up. */
+function building(props: Raw = {}, crop: Raw = { min: { x: -4000, y: -500 }, max: { x: 14_000, y: 12_000 } }): Log {
+  const m = twoLevels("elevation-tag-leaders");
+  wall(m, "lower", "L1", 1000, 9000, 0);
+  wall(m, "upper", "L2", 1000, 9000, 0);
+  m.ok({ type: "create_element", elementId: "rail", kind: "architecture.railing", levelId: "L2", placement: { kind: "line", start: { x: 2000, y: -1500 }, end: { x: 5000, y: -1500 } }, size: { heightMm: 1067 }, values: { "architecture.railing_style": "glass" } });
+  m.ok({ type: "create_element", elementId: "roof", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: rect(500, -500, 9500, 8000) }, size: { thicknessMm: 300 }, values: { "architecture.base_offset_mm": 3500, "architecture.roof_form": "flat" } });
+  m.ok({ type: "create_view", viewId: "south", name: "South", viewType: "elevation", crop, props: { scale: 50, section: SECTION, ...props } });
+  return m;
+}
+
+const viewOf = (m: ModelState): ViewElement => {
+  const v = element(m, "south");
+  if (v.kind !== "view") throw new Error("not a view");
+  return v;
+};
+const spec = (elementId: string, more: Partial<TagSpec> = {}): TagSpec => ({ elementId, template: "mark", leader: true, ...more });
+const end = (m: Log, elementId: string, head: Vec2, more: Partial<TagSpec> = {}) => tagLeaderTarget(m.head, viewOf(m.head), spec(elementId, more), head);
+const addTag = (m: Log, elementId: string, head: Vec2, tag: Raw = {}) =>
+  m.ok({ type: "add_drawing_item", itemId: `tag-${elementId}`, ownerId: "south", shape: "tag", points: [head], tag: { ...spec(elementId), ...tag } });
+
+/** Where each leader's dot prints, back in drawing millimetres. */
+function dots(m: Log): Vec2[] {
+  const { frame, scene } = buildViewScene(m.head, "south");
+  return scene.primitives.flatMap((p) => {
+    if (p.kind !== "fill" || p.points.length !== 10) return [];
+    const at = p.points.reduce((s, q) => ({ x: s.x + q.x / 10, y: s.y + q.y / 10 }), { x: 0, y: 0 });
+    return [{ x: (at.x - frame.center.x) * frame.scale + frame.modelCenter.x, y: (frame.center.y - at.y) * frame.scale + frame.modelCenter.y }];
+  });
+}
+const within = (p: Vec2 | null | undefined, min: Vec2, max: Vec2) => {
+  if (!p) throw new Error("no leader end");
+  expect(p.x).toBeGreaterThan(min.x);
+  expect(p.x).toBeLessThan(max.x);
+  expect(p.y).toBeGreaterThan(min.y);
+  expect(p.y).toBeLessThan(max.y);
+};
+
+describe("a tag's leader in an elevation", () => {
+  it.each([
+    ["a wall on the upper level", "upper", { x: 11_000, y: 5500 }, { x: 8800, y: 4000 }, { x: 9000, y: 7000 }],
+    ["a wall on the lower level", "lower", { x: 11_000, y: 1500 }, { x: 8800, y: 0 }, { x: 9000, y: 3000 }],
+    ["a roof", "roof", { x: 5000, y: 10_000 }, { x: 500, y: 7500 }, { x: 9500, y: 7800 }],
+    ["a railing", "rail", { x: 500, y: 3000 }, { x: 1900, y: 4000 }, { x: 5100, y: 5100 }],
+  ])("ends on %s", (_what, id, head, min, max) => {
+    const m = building();
+    within(end(m, id, head), min, max);
+    addTag(m, id, head);
+    const printed = dots(m);
+    expect(printed).toHaveLength(1);
+    within(printed[0], min, max);
+  });
+
+  it("runs the short way, level with the head when it can", () => {
+    expect(end(building(), "upper", { x: 11_000, y: 5500 })?.y).toBeCloseTo(5500, 0);
+  });
+
+  it("is not drawn when the head stands on its element", () => {
+    const m = building();
+    addTag(m, "upper", { x: 7000, y: 5500 });
+    expect(dots(m)).toEqual([]);
+  });
+
+  it("ends where the element shows, not behind what stands in front of it", () => {
+    const m = building();
+    wall(m, "screen", "L2", 6000, 9500, -1000, 3200);
+    within(end(m, "upper", { x: 11_000, y: 5500 }), { x: 5000, y: 4000 }, { x: 6000, y: 7000 });
+    // Drawn as wireframe, nothing hides it.
+    const w = building({ visualStyle: "wireframe" });
+    wall(w, "screen", "L2", 6000, 9500, -1000, 3200);
+    within(end(w, "upper", { x: 11_000, y: 5500 }), { x: 8800, y: 4000 }, { x: 9000, y: 7000 });
+  });
+
+  it("ends at the element's place when all of it is hidden", () => {
+    const m = building();
+    wall(m, "screen", "L2", 0, 10_000, -2000, 3400);
+    within(end(m, "upper", { x: 11_000, y: 5500 }), { x: 8800, y: 4000 }, { x: 9000, y: 7000 });
+  });
+
+  it("stays inside the crop, and has nowhere to go when the crop leaves the element out", () => {
+    const crop = { min: { x: 0, y: 0 }, max: { x: 7000, y: 5000 } };
+    const m = building({}, crop);
+    within(end(m, "upper", { x: 11_000, y: 8000 }), { x: 6800, y: 4000 }, { x: 7000, y: 5000 });
+    expect(end(m, "roof", { x: 5000, y: 4500 })).toBeNull();
+  });
+
+  it("keeps the dot on the visible wall below a sloping crop as the head moves", () => {
+    const cropPolygon = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 0, y: 3000 }];
+    const m = building({ cropPolygon });
+    for (const y of [900, 2300, 2500, 2800]) {
+      const target = end(m, "lower", { x: 200, y });
+      within(target, { x: 1000, y: 0 }, { x: 5000, y: 2400 });
+      expect((target?.x ?? Infinity) * 0.6 + (target?.y ?? Infinity)).toBeLessThan(3000);
+    }
+    addTag(m, "lower", { x: 200, y: 2800 });
+    const printed = dots(m);
+    expect(printed).toHaveLength(1);
+    within(printed[0], { x: 1000, y: 0 }, { x: 5000, y: 2400 });
+  });
+
+  it("follows a crop that is only being tried out, before the model is saved with it", () => {
+    const m = building();
+    const saved = viewOf(m.head);
+    const head = { x: 11_000, y: 5000 };
+    within(tagLeaderTarget(m.head, saved, spec("upper"), head), { x: 8800, y: 4900 }, { x: 9000, y: 5100 });
+    within(tagLeaderTarget(m.head, { ...saved, cropMax: { x: 7000, y: 12_000 } }, spec("upper"), head), { x: 6800, y: 4900 }, { x: 7000, y: 5100 });
+  });
+
+  it("ends in the same place when the cut line was drawn the other way and looks right of it", () => {
+    const head = { x: 11_000, y: 5000 };
+    const other = building({ section: { ...SECTION, start: SECTION.end, end: SECTION.start, direction: -1 } });
+    for (const id of ["upper", "roof", "rail"]) expect(end(other, id, head)).toEqual(end(building(), id, head));
+  });
+
+  it("bends at a hand-placed elbow and still ends on the element", () => {
+    const m = building();
+    addTag(m, "upper", { x: 11_000, y: 9000 }, { elbow: { x: 10_000, y: 6000 } });
+    const [dot] = dots(m);
+    within(dot, { x: 8800, y: 5900 }, { x: 9000, y: 6100 });
+  });
+
+  it("spreads tags beside their elements, not at project zero", () => {
+    const m = building();
+    addTag(m, "upper", { x: 5000, y: 5500 });
+    addTag(m, "roof", { x: 5000, y: 7650 });
+    const { updates, kept } = planTagSpread(m.head, "south", ["tag-upper", "tag-roof"]);
+    expect(kept).toEqual([]);
+    expect(updates).toHaveLength(2);
+    for (const u of updates) expect(u.at.y).toBeGreaterThan(3000);
+  });
+});

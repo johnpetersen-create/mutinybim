@@ -217,6 +217,7 @@ export {
   type SurfaceSlope,
   type SurfaceQueryOptions,
   querySurfaceElevation,
+  querySurfaceElevations,
   querySurfaceProfile,
   sampleSurfaceAlongPath,
   surfaceProfileAlong,

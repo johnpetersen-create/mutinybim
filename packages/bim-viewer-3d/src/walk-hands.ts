@@ -4,6 +4,7 @@ import { walkerAccent } from "./walk-colors";
 import { avatarColors, gloveColors, HandMesh, MAX_WRIST_BEND, relaxedForearm, type HandBones, type HandColors } from "./walk-hand-rig";
 
 const { smoothstep, lerp, clamp } = THREE.MathUtils;
+const FINGERWARD = new THREE.Vector3(0, 1, 0);
 
 /** Seconds from the walker acting to the hand being there. What they act on may already be moving: the hand meets it. */
 export const CONTACT_SECONDS = 0.2;
@@ -41,6 +42,17 @@ const POINTS: ReadonlySet<HandShapeKind> = new Set(["press", "flick"]);
 /** The lens the resting hands were laid out for: 45°. Another lens shows them the same. */
 const REST_HALF_LENS = Math.tan(Math.PI / 8);
 
+/** At rest one hand is a little lower, further back and more closed than the other, as nobody's are a mirror of each other. */
+const LEFT_REST_POSE = REST_POSE.map((angle, i) => (i % 4 === 0 || i > 15 ? angle : angle * 1.08));
+/** How far resting hands trail a turning view, and how fast they catch up. */
+const TRAIL = 0.18;
+const MOST_TRAIL_M = 0.028;
+const CATCH_UP = 20;
+/** How far resting hands drop out of the way of someone looking up or down (m). */
+const REST_DROP_M = 0.045;
+/** Where arms start to swing as they do at a run, and where they do so fully (m/s). */
+const RUN_MPS = [4, 8] as const;
+
 const view = new THREE.Matrix4();
 const frame = new THREE.Matrix4();
 const up = new THREE.Vector3();
@@ -50,12 +62,17 @@ const goal = new THREE.Vector3();
 const goalTurn = new THREE.Quaternion();
 const restAt = new THREE.Vector3();
 const restTurn = new THREE.Quaternion();
+const roll = new THREE.Quaternion();
+const ahead = new THREE.Vector3();
 const centre = new THREE.Vector3();
 const stray = new THREE.Vector3();
 const out = new THREE.Vector3();
 const outTurn = new THREE.Quaternion();
 const euler = new THREE.Euler();
 const now = { at: new THREE.Vector3(), out: new THREE.Vector3(), along: new THREE.Vector3(), free: new THREE.Vector3() } satisfies GripNow;
+
+/** How near the eye resting hands are drawn, beside their true place. */
+const atRest = (near: number) => clamp(near / 0.27, 0.2, 1);
 
 /** One hand: what it holds, and how far along it is. */
 class Hand {
@@ -76,7 +93,8 @@ class Hand {
   private fromReach = 0;
   private readonly at = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
-  private readonly pose: HandPose = REST_POSE.slice();
+  private readonly rest: HandPose;
+  private readonly pose: HandPose;
   /** 0 at rest, 1 on what it holds. */
   private reach = 0;
   /** How far off square it lies across that, from -1 to 1. */
@@ -101,6 +119,8 @@ class Hand {
 
   constructor(private readonly side: 1 | -1, private readonly bones: HandBones) {
     this.at.set(side * 0.2, -0.23, -0.47);
+    this.rest = side < 0 ? LEFT_REST_POSE : REST_POSE;
+    this.pose = this.rest.slice();
   }
 
   busy(): boolean {
@@ -167,12 +187,13 @@ class Hand {
     return now.at.distanceToSquared(this.posedAt) < 1e-9 && now.out.distanceToSquared(this.posedOut) < 1e-8 && now.along.distanceToSquared(this.posedAlong) < 1e-8;
   }
 
-  /** Advance and pose. `halfWidth` and `lens` are the view's: half its width a metre off, and how wide the lens is beside the one the resting hands were drawn for. */
-  step(dt: number, near: number, halfWidth: number, lens: number, swing: number, bob: number): void {
+  /** Advance and pose. Answers how far it is drawn in front of everything, from 0 to 1. `halfWidth` and `lens` are the view's: half its width a metre off, and how wide the lens is beside the one the resting hands were drawn for. */
+  step(dt: number, near: number, halfWidth: number, lens: number, swing: number, bob: number): number {
     const { side } = this;
-    // At rest: low in the view, fingers forward and a little in, backs of the hands up and out.
-    restAt.set(side * Math.min(0.215, (halfWidth / lens) * 0.36), -0.196 + bob + swing * 0.012, -0.53 - swing * 0.018);
-    restTurn.setFromEuler(euler.set(-0.78 + swing * 0.05, side * 0.2, side * 0.36, "YXZ"));
+    const left = side < 0 ? 1 : 0;
+    // At rest: low in the view, fingers forward and a little in, thumbs up and backs of the hands out.
+    restAt.set(side * Math.min(0.215, (halfWidth / lens) * 0.36), -0.245 - left * 0.012 + bob + swing * 0.012, -0.54 + left * 0.022 - swing * 0.018);
+    restTurn.setFromEuler(euler.set(-1.3 + swing * 0.05, side * 0.05, 0, "YXZ")).multiply(roll.setFromAxisAngle(FINGERWARD, side * 0.4));
     this.elapsed += dt;
     const { hold, grasp } = this;
     let reach = 0;
@@ -202,18 +223,23 @@ class Hand {
     // On the way there it leaves from where it was; on the way back it goes to rest.
     this.at.copy(back ? this.fromAt : restAt).lerp(goal, reach);
     this.turn.copy(back ? this.fromTurn : restTurn).slerp(goalTurn, reach);
+    // Uncurl the resting fist in the first quarter of the approach, before
+    // aiming at something out of reach. Let it relax slowly on the way back.
+    const open = Math.min(1, reach * (back ? 2 : 1.25));
     for (let i = 0; i < POSE_SIZE; i++) {
-      const start = (back ? this.fromPose[i] : REST_POSE[i]) ?? 0;
+      const start = (back ? this.fromPose[i] : this.rest[i]) ?? 0;
       const held = grasp && this.hold ? lerp(grasp.open[i] ?? 0, this.closedAt(grasp, i), closed) : start;
-      this.pose[i] = lerp(start, held, Math.min(1, reach * 1.25));
+      this.pose[i] = lerp(start, held, open);
     }
     this.reach = back ? lerp(this.fromReach, 1, reach) : reach;
     this.shoulderFor(this.at);
     this.bones.pose(this.at, this.turn, this.pose, shoulder);
     // Resting hands draw close to the eye, in front of any wall. Reaching ones come out to their true place, so what they hold can stand in front of them.
-    const s = Math.exp(Math.log(clamp(near / 0.27, 0.2, 1)) * (1 - smoothstep(this.reach, 0, 0.75)));
+    const inFront = 1 - smoothstep(this.reach, 0, 0.75);
+    const s = Math.exp(Math.log(atRest(near)) * inFront);
     const wide = lerp(lens, 1, smoothstep(this.reach, 0, 0.8));
     this.bones.scale(s * wide, s * wide, s);
+    return inFront;
   }
 
   /** The grip as it stands now, seen from the eye. */
@@ -365,12 +391,21 @@ export class WalkHands {
   private readonly hands: readonly [Hand, Hand];
   private phase = 0;
   private gait = 0;
+  /** 0 at a walk, 1 at a run. */
+  private run = 0;
+  /** How far a turning view has left resting hands behind. */
+  private readonly trail = new THREE.Vector2();
+  private readonly eyeWas = new THREE.Vector3(NaN);
+  private readonly aheadWas = new THREE.Vector3();
+  /** Whether they asked for less motion, as of the last frame. */
+  private calm = false;
+  private warmed = false;
   /** The view's shape and lens the hands were last posed for. NaN while they move, so the next frame poses them. */
-  private posedAspect = NaN;
+  private posedWidth = NaN;
   private posedLens = NaN;
 
   /** `actorId` is whose hands these are: their gloves take the colour other walkers see them in. */
-  constructor(private readonly scene: THREE.Scene, private readonly actorId?: string, private readonly reduced: () => boolean = prefersReducedMotion) {
+  constructor(private readonly scene: THREE.Scene, private readonly actorId?: string, private readonly reduced: () => boolean = motionPreference()) {
     const [left, right] = this.body.hands;
     this.hands = [new Hand(-1, left), new Hand(1, right)];
     this.group.name = "Walk hands";
@@ -378,7 +413,24 @@ export class WalkHands {
     this.group.matrixAutoUpdate = false;
     this.group.add(this.body.mesh);
     this.wear(null);
+    this.calm = reduced();
     scene.add(this.group);
+  }
+
+  /** What both are made of, for the sun's cascades to light like the rest of the place. */
+  get material(): THREE.Material {
+    return this.body.mesh.material;
+  }
+
+  /**
+   * Have the gloves' shader built off to the side when they are first to be
+   * drawn, so nobody waits for it on their way in. They show when it is done.
+   * `offscreen` is for a view drawn by way of a buffer, which needs another.
+   */
+  warm(renderer: THREE.WebGLRenderer, camera: THREE.Camera, offscreen: boolean, done: () => void): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    this.body.warm(renderer, camera, this.scene, offscreen, done);
   }
 
   /** Take these colours, an avatar's own. Null: the walker's gloves. */
@@ -436,25 +488,60 @@ export class WalkHands {
   /** Follow the camera. True when the hands themselves moved: resting hands cost nothing but their place. */
   step(camera: THREE.PerspectiveCamera, dt: number, moving: boolean): boolean {
     this.look(camera);
-    this.group.matrix.copy(camera.matrixWorld);
-    this.group.matrixWorldNeedsUpdate = true;
     const { elements } = camera.projectionMatrix;
     const lens = 1 / (elements[5] * REST_HALF_LENS);
-    const aspect = elements[5] / elements[0];
+    const calm = this.reduced();
+    const changed = calm !== this.calm;
+    this.calm = calm;
+    if (changed && calm) {
+      this.trail.set(0, 0);
+      this.run = 0;
+    }
+    const trailing = this.follow(camera, dt);
+    const posed = this.pose(camera.near, 1 / elements[0], lens, dt, moving);
+    // Looking about moves them as a whole, and only while both are at rest.
+    const { x, y } = this.body.inFront, drop = this.calm ? 0 : REST_DROP_M * smoothstep(Math.abs(up.z), 0.2, 0.9);
+    const by = Math.min(x, y) * atRest(camera.near) * lens;
+    this.group.matrix.copy(camera.matrixWorld).multiply(frame.makeTranslation(this.trail.x * by, (this.trail.y - drop) * by, 0));
+    this.group.matrixWorldNeedsUpdate = true;
+    return posed || trailing || changed;
+  }
+
+  /** Pose what moves of them. False when nothing did. */
+  private pose(near: number, halfWidth: number, lens: number, dt: number, moving: boolean): boolean {
     this.gait += (Number(moving) - this.gait) * (1 - Math.exp(-10 * dt));
     if (!moving && this.gait < 1e-3) this.gait = 0;
     const still = this.gait === 0 && this.hands.every((hand) => hand.settled());
-    if (still && aspect === this.posedAspect && lens === this.posedLens) return false;
-    this.phase += this.gait * 8.6 * dt;
-    const swing = Math.sin(this.phase) * this.gait;
-    const bob = Math.cos(2 * this.phase) * this.gait * 0.005;
-    for (const [i, hand] of this.hands.entries()) hand.step(dt, camera.near, 1 / elements[0], lens, i ? swing : -swing, bob);
+    if (still && halfWidth === this.posedWidth && lens === this.posedLens) return false;
+    this.phase += this.gait * lerp(8.6, 12.5, this.run) * dt;
+    const swing = Math.sin(this.phase) * this.gait * lerp(1, 2.8, this.run);
+    const bob = Math.cos(2 * this.phase) * this.gait * lerp(0.005, 0.011, this.run);
+    const [left, right] = this.hands;
+    this.body.inFront.set(left.step(dt, near, halfWidth, lens, -swing, bob), right.step(dt, near, halfWidth, lens, swing, bob));
     this.body.moved();
     // Posed once where they stay, and not again until something moves.
     const posed = this.gait === 0 && this.hands.every((hand) => hand.settled());
-    this.posedAspect = posed ? aspect : NaN;
+    this.posedWidth = posed ? halfWidth : NaN;
     this.posedLens = posed ? lens : NaN;
     return true;
+  }
+
+  /** How the walker has moved since the last frame: how fast, and which way they turned. True while the hands trail behind. For someone who asked for less motion, neither. */
+  private follow(camera: THREE.Camera, dt: number): boolean {
+    const eye = goal.setFromMatrixPosition(camera.matrixWorld);
+    const pace = this.calm ? 0 : Math.hypot(eye.x - this.eyeWas.x, eye.z - this.eyeWas.z) / Math.max(dt, 1e-4);
+    // The first frame has none before it.
+    if (Number.isNaN(this.eyeWas.x)) this.aheadWas.setFromMatrixColumn(camera.matrixWorld, 2);
+    this.run += (smoothstep(pace || 0, RUN_MPS[0], RUN_MPS[1]) - this.run) * (1 - Math.exp(-8 * dt));
+    this.eyeWas.copy(eye);
+    // What was straight ahead has gone to one side, and the hands with it.
+    ahead.copy(this.aheadWas).transformDirection(view);
+    this.aheadWas.setFromMatrixColumn(camera.matrixWorld, 2);
+    const { trail } = this;
+    trail.multiplyScalar(Math.exp(-CATCH_UP * dt));
+    if (!this.calm) trail.set(trail.x - ahead.x * TRAIL, trail.y - ahead.y * TRAIL).clampLength(0, MOST_TRAIL_M);
+    if (trail.lengthSq() < 1e-7) trail.set(0, 0);
+    return trail.x !== 0 || trail.y !== 0;
   }
 
   dispose(): void {
@@ -463,6 +550,9 @@ export class WalkHands {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Keep one live query for the walk, even when the preference changes between frames. */
+function motionPreference(): () => boolean {
+  const query = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  return () => query?.matches ?? false;
 }

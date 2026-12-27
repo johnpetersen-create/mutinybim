@@ -9,7 +9,7 @@ import { asElementId, buildViewScene, executeCommand, measureElement, withUpgrad
 import { DEFAULT_LINT_CONFIG, elementShape, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
 import { installFirstPartyAddOns } from "../src";
-import { ROOF_OPENINGS, ROOF_OPENINGS_DUCTS, ROOF_OPENINGS_IDS, ROOF_OPENINGS_SHEET, ROOF_OPENINGS_VIEWS } from "../src/seed/showcase-roof-openings";
+import { ROOF_OPENINGS, roofOpeningsEnergy, roofOpeningsRoom, ROOF_OPENINGS_DUCTS, ROOF_OPENINGS_IDS, ROOF_OPENINGS_SHEET, ROOF_OPENINGS_VIEWS } from "../src/seed/showcase-roof-openings";
 
 const { roof, hatch, skylight } = ROOF_OPENINGS_IDS;
 const THROUGH = [`${ROOF_OPENINGS_DUCTS.rect}-s1`, `${ROOF_OPENINGS_DUCTS.round}-s1`, hatch, skylight];
@@ -74,6 +74,25 @@ describe("Showcase A-1109: openings through a pitched roof", () => {
     // The kernel's plan unit is a whole millimetre, so the openings' edges round.
     expect((values?.["qto.area"] ?? 0) / FT2).toBeCloseTo(960 - openings, 0);
     expect((values?.["qto.area_surface"] ?? 0) / (values?.["qto.area"] ?? 1)).toBeCloseTo(Math.hypot(1, 1 / 3), 3);
+  });
+
+  it("reads the skylight as glass, the hatch as opaque and the ducts' openings as roof in the energy model", () => {
+    const run = (model: ModelState, commands: readonly Command[]) => commands.reduce((state, command) => {
+      const result = executeCommand(state, command);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.model;
+    }, model);
+    // Each unit is 1 in clear of its opening all round, and longer along its slope than in plan.
+    const along = (o: { readonly widthIn: number; readonly depthIn: number }) => (o.widthIn - 2) * (o.depthIn - 2) * 0.0254 ** 2 * Math.hypot(1, 1 / 3);
+    const drawn = roofOpeningsEnergy(roofOpeningsRoom(m, run));
+    const closed = roofOpeningsEnergy(roofOpeningsRoom(m, run, true));
+    expect(drawn.skylightM2).toBeCloseTo(along(ROOF_OPENINGS.skylight), 2);
+    expect(drawn.hatchM2).toBeCloseTo(along(ROOF_OPENINGS.hatch), 2);
+    expect(drawn.countedAsRoof).toEqual([`${ROOF_OPENINGS_DUCTS.round}-s1`, `${ROOF_OPENINGS_DUCTS.rect}-s1`]);
+    expect(closed).toMatchObject({ skylightM2: 0, hatchM2: 0, countedAsRoof: [] });
+    expect(drawn.coolingW).toBeGreaterThan(closed.coolingW + 300);
+    const note = m.elements["note-a1109-roof-openings"];
+    expect(JSON.stringify(note)).toMatch(/peak cooling goes from [\d,]+ Btu\/h uncut to [\d,]+ Btu\/h/);
   });
 
   it("fills each slope as one piece in the sections, with no seam where another opening divides the body", () => {

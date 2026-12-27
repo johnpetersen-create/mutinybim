@@ -448,6 +448,11 @@ export class WalkUse {
     if (clear) this.markers.clearOf(clear);
   }
 
+  /** Get what the hands are made of ready to draw, with the place's lights as they are now. */
+  warm(renderer: THREE.WebGLRenderer, offscreen: boolean) {
+    this.hands.warm(renderer, this.camera, offscreen, () => { this.changed = true; });
+  }
+
   show(visible: boolean) {
     this.hands.group.visible = this.markers.root.visible = visible;
     const t = visible && !this.target?.problem ? this.target : undefined;

@@ -3,7 +3,9 @@
 import { convert } from "@permitzip/bim-units";
 import { assemblyThermalSummary, MATERIAL_LAYER_SET_KEY, type AssemblyThermalSummary } from "../elements/material-layers";
 import { cleanPolygon, clipPolygonToConvex, uncoveredPolygonPieces } from "../drawing/polygon-clip";
+import { readFirstValue } from "../elements/suffix-value";
 import { elementTypeValue } from "../elements/types";
+import { ceilingHeightAt } from "../ceilings/ceiling-index";
 import { distanceToOutline } from "../geometry";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
 import { hostVoidsOf } from "../hosting/voids";
@@ -12,11 +14,13 @@ import { layerSetIn, materialLayerSetCatalogue, materialIn } from "../materials/
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { Vec3 } from "../parts";
+import { polygonAreaAndCentroid } from "../placement/geometric-math";
 import { sampleWallProfileMm, wallBodyProfile } from "../placement/surface-bind";
 import { signedArea } from "../propose/perimeter";
-import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across";
+import { isBuildingStoryLevel } from "../routing/levels-across";
 import { elementsOfKind, recordsOfKinds } from "../store";
-import { elementLevel, surfaceFaceKinds, surfaceFaceRow } from "../surfaces/faces";
+import { elementLevel, isRoofSlab, surfaceFaceKinds, surfaceFaceRow } from "../surfaces/faces";
+import { convexPiecesOf, RoofHoles, sharedPieces, type RoofHoleFill } from "../surfaces/roof-holes";
 import { roofedPointIn, surfacesAt, type LinkedSurfaceSource, type SurfaceOrigin } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, Level, MaterialLayerSet, ModelState, Opening, Vec2, Wall, WallBodyPoint } from "../types";
 import { boundaryFactsIn, sideBeyondEdge, type BoundaryFact } from "./boundary-facts";
@@ -242,23 +246,46 @@ export function subSurfaceKey(sub: Pick<AnalyticalSubSurface, "elementId" | "par
   return sub.part ? `${sub.elementId}:${sub.part}` : sub.elementId;
 }
 
-/** An empty hole in the outside wall of a room. */
+/** An empty hole in the outside wall or the roof of a room. */
 export interface UnfilledExteriorOpening {
+  /** The opening, or the roof when the hole is one of its own. */
   readonly elementId: ElementId;
+  readonly in: "wall" | "roof";
   readonly spaceId: ElementId;
   readonly hostSurfaceId: string;
   /** The part of the hole with nothing in it, m². */
   readonly areaM2: number;
 }
 
-/** Every opening to outdoors that has a part with nothing in it, by room and wall face. */
+/** Every opening to outdoors that has a part with nothing in it, by room and wall face or roof slope. */
 export function unfilledExteriorOpenings(spaces: readonly Pick<SpaceAnalyticalBoundaries, "spaceId" | "surfaces">[]): readonly UnfilledExteriorOpening[] {
   return spaces.flatMap((sp) => sp.surfaces.flatMap((s) => {
-    if (s.category !== "exterior_wall" || s.adjacency.kind !== "outside") return [];
+    if ((s.category !== "exterior_wall" && s.category !== "roof") || s.adjacency.kind !== "outside") return [];
     const areas = new Map<ElementId, number>();
     for (const sub of s.subSurfaces) if (isUnfilledOpening(sub)) areas.set(sub.elementId, (areas.get(sub.elementId) ?? 0) + sub.grossAreaM2);
-    return [...areas].map(([elementId, areaM2]) => ({ elementId, spaceId: sp.spaceId, hostSurfaceId: s.id, areaM2 }));
+    for (const o of s.roofedOpenings ?? []) if (o.reason === "empty") areas.set(o.elementId, (areas.get(o.elementId) ?? 0) + o.areaM2);
+    const host = s.category === "roof" ? "roof" as const : "wall" as const;
+    return [...areas].map(([elementId, areaM2]) => ({ elementId, in: host, spaceId: sp.spaceId, hostSurfaceId: s.id, areaM2 }));
   }));
+}
+
+/**
+ * Why an opening in a roof, or some of it, is counted as the roof around it:
+ * - `empty`: nothing is in it, as an empty hole in a wall counts as the wall.
+ * - `unstated`: what fills it states neither an SHGC nor a U-value.
+ * - `partly`: the part that states one leaves this much of the opening beside it.
+ * - `ceiling`: a ceiling closes the room off from it.
+ */
+export type RoofedOpeningReason = "empty" | "unstated" | "partly" | "ceiling";
+
+/** An opening in a roof that is no sub-surface: its area stays in the roof's. */
+export interface RoofedOpening {
+  readonly hostElementId: ElementId;
+  /** The part or run in the opening, or the ceiling under it. The roof when nothing is in it. */
+  readonly elementId: ElementId;
+  readonly reason: RoofedOpeningReason;
+  /** Of this surface, along its slope. */
+  readonly areaM2: number;
 }
 
 export interface AnalyticalSurface {
@@ -290,6 +317,8 @@ export interface AnalyticalSurface {
    */
   readonly glazedWall?: GlazedWallReason;
   readonly subSurfaces: readonly AnalyticalSubSurface[];
+  /** On a roof: the openings over the room that are counted as roof, and why. Absent when there are none. */
+  readonly roofedOpenings?: readonly RoofedOpening[];
 }
 
 /** Why a wall counts as fenestration rather than opaque wall. */
@@ -935,40 +964,6 @@ function originElementId(o: SurfaceOrigin): ElementId | undefined {
   return undefined;
 }
 
-function findNamespacedSuffixValue(elements: Elements, el: BimElement, suffixes: readonly string[]): unknown {
-  const checkMap = (vals: Readonly<Record<string, unknown>> | undefined): unknown => {
-    if (!vals) return undefined;
-    for (const suf of suffixes) {
-      for (const [k, v] of Object.entries(vals)) {
-        if (k.endsWith(suf) && v !== undefined) return v;
-      }
-    }
-    return undefined;
-  };
-  if ("values" in el) {
-    const direct = checkMap(el.values as Readonly<Record<string, unknown>> | undefined);
-    if (direct !== undefined) return direct;
-  }
-  const typeId = "typeId" in el && typeof el.typeId === "string" ? el.typeId : undefined;
-  if (typeId !== undefined) {
-    const typeEl = elements[typeId];
-    if (typeEl && "values" in typeEl) {
-      const fromType = checkMap(typeEl.values as Readonly<Record<string, unknown>> | undefined);
-      if (fromType !== undefined) return fromType;
-    }
-  }
-  return undefined;
-}
-
-function readFirstValue(elements: Elements, el: BimElement, keys: readonly string[], suffixes?: readonly string[]): unknown {
-  for (const key of keys) {
-    const v = elementTypeValue(elements, el, key);
-    if (v !== undefined) return v;
-  }
-  if (suffixes && suffixes.length > 0) return findNamespacedSuffixValue(elements, el, suffixes);
-  return undefined;
-}
-
 /** Prefer the supplied catalogue, otherwise resolve active and project materials together. */
 function layerSetFor(elements: Elements, id: string | undefined, opts?: AnalyticalBoundaryOptions): MaterialLayerSet | undefined {
   return id ? layerSetIn(elements, id, undefined, opts?.materialLayerSets) ?? undefined : undefined;
@@ -1102,9 +1097,7 @@ export function resolveSpaceVerticalBounds(
     if (!hasRoofAbove && at.structureAbove && at.structureAbove.elevationMm > baseElevationMm + LEN_EPS_MM && at.structureAbove.source.kind === "slab") {
       const slabEl = elements[at.structureAbove.source.id];
       if (slabEl?.kind === "slab") {
-        const slabFn = readFirstValue(elements, slabEl, ["slab_function"], [".slab_function"]);
-        const slabLvl = elementLevel(elements, slabEl);
-        if (slabFn === "ROOF" || (slabLvl !== null && isRoofDatumLevel(slabLvl))) {
+        if (isRoofSlab(elements, slabEl)) {
           hasRoofAbove = true;
           roofElementId = slabEl.id;
         }
@@ -1667,6 +1660,154 @@ function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?
   };
 }
 
+/** The least of an opening left beside a stated part that is worth saying, as a share of the opening. An inch of clearance round a small curb leaves about a tenth. */
+const LEFT_BESIDE = 0.15;
+/** An opening's piece narrower than this is where two outlines meet, not part of the opening, mm. An energy model drops corners under 10 mm apart. */
+const LEAST_PIECE_MM = 20;
+
+/** Whether a convex piece is wide enough to be part of an opening: its area over its longest reach. */
+function wideEnough(piece: readonly Vec2[]): boolean {
+  const reach = Math.max(...piece.flatMap((p, i) => piece.slice(i + 1).map((q) => Math.hypot(q.x - p.x, q.y - p.y))));
+  return Math.abs(signedArea(piece)) / reach > LEAST_PIECE_MM;
+}
+
+/** A convex piece as four corners or fewer, which is all an energy model's sub-surface takes: itself, a rectangle of its area, or strips. */
+function fourCornered(piece: readonly Vec2[], inside: (p: Vec2) => boolean): ReadonlyArray<readonly Vec2[]> {
+  const ring = cleanOutline(piece);
+  if (ring.length <= 4) return ring.length < 3 ? [] : [ring];
+  const { centroid, areaMm2 } = polygonAreaAndCentroid(ring);
+  if (centroid) {
+    const sides = ring.map((p, i) => {
+      const q = ring[(i + 1) % ring.length] as Vec2;
+      return { x: q.x - p.x, y: q.y - p.y, length: Math.hypot(q.x - p.x, q.y - p.y) };
+    });
+    const longest = sides.reduce((a, b) => (b.length > a.length ? b : a));
+    const ux = longest.x / longest.length, uy = longest.y / longest.length;
+    const us = ring.map((p) => (p.x - centroid.x) * ux + (p.y - centroid.y) * uy);
+    const vs = ring.map((p) => (p.y - centroid.y) * ux - (p.x - centroid.x) * uy);
+    const w = Math.max(...us) - Math.min(...us), h = Math.max(...vs) - Math.min(...vs);
+    const half = Math.sqrt(Math.abs(areaMm2) / (w * h)) / 2;
+    const box = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([u, v]): Vec2 => ({
+      x: centroid.x + (u * w * ux - v * h * uy) * half, y: centroid.y + (u * w * uy + v * h * ux) * half,
+    }));
+    if (box.every(inside)) return [box];
+  }
+  const strips: Vec2[][] = [];
+  for (let i = 1; i < ring.length - 1; i += 2) strips.push([ring[0], ring[i], ring[i + 1], ring[i + 2]].filter((p): p is Vec2 => p !== undefined));
+  return strips;
+}
+
+/**
+ * A room's roof facets with the openings over the room taken out of them. What
+ * fills an opening decides: a part that states an SHGC is glass, one that
+ * states only a U-value is opaque. Anything else, or nothing at all, leaves the
+ * roof as it is and is listed in `roofedOpenings`. An opening over two facets
+ * or two rooms gives each its own share.
+ */
+function openTopFacets(
+  model: ModelState, facets: readonly AnalyticalSurface[], space: Space, outline: readonly Vec2[], baseZ: number,
+  upperLevels: readonly Level[], roofHoles: RoofHoles,
+): readonly AnalyticalSurface[] {
+  const holes = roofHoles.over(outline, baseZ);
+  if (holes.length === 0) return facets;
+  const { elements } = model;
+  const levelId = spaceLevelIdOf(space);
+  const room = convexPiecesOf(outline);
+  const planes = facets.filter((f) => f.normal[2] > 0.05).map((facet) => {
+    const plan = facet.verticesMm.map(([x, y]): Vec2 => ({ x, y }));
+    return { facet, plan, pieces: convexPiecesOf(plan), subs: [] as AnalyticalSubSurface[], roofed: [] as RoofedOpening[] };
+  });
+  const areaMm2Of = (pieces: readonly (readonly Vec2[])[]) => pieces.reduce((sum, p) => sum + Math.abs(signedArea(p)), 0);
+  const inOrOn = (plan: readonly Vec2[]) => (p: Vec2) => containsPoint(plan, p) || distanceToOutline(p, plan) <= SUB_SURFACE_TOL_MM;
+  /** The pieces of a region on one facet: a piece wholly on it stays whole, however the facet itself is divided. */
+  const onFacet = (region: readonly (readonly Vec2[])[], { plan, pieces }: (typeof planes)[number]) => region.flatMap((piece) => {
+    const cut = sharedPieces([piece], pieces);
+    return areaMm2Of(cut) >= areaMm2Of([piece]) * (1 - 1e-6) && piece.every(inOrOn(plan)) ? [piece] : cut;
+  }).filter(wideEnough);
+
+  for (const hole of holes) {
+    const inRoom = sharedPieces(hole.pieces, room);
+    const middle = [...inRoom].sort((a, b) => areaMm2Of([b]) - areaMm2Of([a])).map((p) => polygonAreaAndCentroid(p).centroid)[0] ?? hole.middle;
+    // A room on a level between here and the roof has the opening over it instead.
+    if (findAdjacentSpaceOnLevel(elements, upperLevels.filter((l) => l.elevationMm < hole.undersideMm - SUB_SURFACE_TOL_MM), middle, space.id)) continue;
+
+    const roofed = (elementId: ElementId, reason: RoofedOpeningReason, less: readonly (readonly Vec2[])[] = []): void => {
+      for (const p of planes) {
+        const areaM2 = (areaMm2Of(onFacet(hole.pieces, p)) - areaMm2Of(onFacet(less, p))) / MM2_PER_M2 / p.facet.normal[2];
+        if (areaM2 > 1e-4) p.roofed.push({ hostElementId: hole.hostId, elementId, reason, areaM2 });
+      }
+    };
+    const add = (region: readonly (readonly Vec2[])[], exact: boolean, sub: Pick<AnalyticalSubSurface, "elementId" | "openingType" | "role" | "uValue" | "shgc">): void => {
+      for (const p of planes) {
+        const { facet } = p;
+        const [x0, y0, z0] = facet.verticesMm[0] as Vec3;
+        const [nx, ny, nz] = facet.normal;
+        // An equal-area rectangle can extend over a neighbour in the same opening.
+        const quads = onFacet(region, p).flatMap((piece) => fourCornered(piece, exact ? inOrOn(piece) : inOrOn(p.plan))).filter(wideEnough);
+        for (const quad of quads) {
+          const ring = signedArea(quad) < 0 ? [...quad].reverse() : quad;
+          const verticesMm = ring.map(({ x, y }): Vec3 => [x, y, z0 - (nx * (x - x0) + ny * (y - y0)) / nz]);
+          const a = verticesMm[0] as Vec3, b = verticesMm[1] as Vec3;
+          const widthMm = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          const areaMm2 = areaMm2Of([ring]) / nz;
+          const nth = p.subs.filter((s) => s.elementId === sub.elementId).length;
+          const part = nth > 0 ? { part: nth } : {};
+          p.subs.push({
+            ...sub, ...part, id: `${facet.id}:sub:${subSurfaceKey({ elementId: sub.elementId, ...part })}`, hostSurfaceId: facet.id, verticesMm, normal: facet.normal,
+            grossAreaM2: areaMm2 / MM2_PER_M2, widthMm, heightMm: areaMm2 / widthMm, sillMm: 0, alongStartMm: 0, alongEndMm: roundCoord(widthMm),
+            withinHostBounds: true, overlapsSiblingIds: [],
+          });
+        }
+      }
+    };
+
+    const ceiling = levelId ? ceilingHeightAt(elements, levelId, middle) : null;
+    if (ceiling) {
+      roofed(ceiling.ceilingId, "ceiling");
+      continue;
+    }
+    const fills = roofHoles.fillsOf(hole);
+    if (fills.length === 0) {
+      roofed(hole.hostId, "empty");
+      continue;
+    }
+    const stated = fills.flatMap((fill) => {
+      const el = elements[fill.elementId];
+      if (!el || fill.kind !== "part") return [];
+      const uValue = parseThermalTextValue(readFirstValue(elements, el, U_VALUE_KEYS, U_VALUE_SUFFIXES), "u_value");
+      const shgc = parseThermalTextValue(readFirstValue(elements, el, SHGC_KEYS, SHGC_SUFFIXES), "shgc");
+      const glass = (shgc.parsedNumericSi ?? 0) > 0;
+      return glass || (uValue.parsedNumericSi ?? 0) > 0 ? [{ fill, uValue, shgc, glass }] : [];
+    }).sort((a, b) => Number(b.glass) - Number(a.glass));
+    const taken: (readonly Vec2[])[] = [];
+    for (const { fill, uValue, shgc, glass } of stated) {
+      // A frame and the glass it carries can overlap. Assign each patch once, glass first,
+      // and keep any exposed opaque frame instead of rounding its area up or down.
+      const remaining = fill.pieces.flatMap((piece) => {
+        const cuts = sharedPieces([piece], taken);
+        return cuts.length ? uncoveredPolygonPieces(piece, cuts) ?? [] : [piece];
+      }).filter(wideEnough);
+      taken.push(...remaining);
+      add(remaining, stated.length > 1, { elementId: fill.elementId, openingType: glass ? "skylight" : "door", role: "fill", uValue, shgc });
+    }
+    const first = stated[0];
+    if (!first) roofed((fills[0] as RoofHoleFill).elementId, "unstated");
+    else if (areaMm2Of(taken) < hole.areaMm2 * (1 - LEFT_BESIDE)) roofed(first.fill.elementId, "partly", taken);
+  }
+
+  const byId = new Map(planes.map((p) => [p.facet.id, p]));
+  return facets.map((facet) => {
+    const p = byId.get(facet.id);
+    if (!p || (p.subs.length === 0 && p.roofed.length === 0)) return facet;
+    return {
+      ...facet,
+      netAreaM2: Math.max(0, facet.grossAreaM2 - p.subs.reduce((sum, s) => sum + s.grossAreaM2, 0)),
+      subSurfaces: p.subs,
+      ...(p.roofed.length > 0 ? { roofedOpenings: p.roofed } : {}),
+    };
+  });
+}
+
 function buildTopFacets(
   topLoop: readonly Vec3[],
   spaceId: ElementId,
@@ -1786,6 +1927,7 @@ function extractOutlineSurfaces(
   idPrefix: string,
   allLevels: readonly Level[],
   lowestStoryElevationMm: number,
+  roofHoles: RoofHoles,
   opts?: AnalyticalBoundaryOptions,
   wallFaces?: WallFace[],
 ): {
@@ -2116,7 +2258,7 @@ function extractOutlineSurfaces(
     topRawR !== undefined ? parseThermalTextValue(topRawR, "r_value") : undefined,
     topBoundaryOverride,
   );
-  surfaces.push(...topFacets);
+  surfaces.push(...(topAdjacency.kind === "outside" ? openTopFacets(model, topFacets, space, outline2, baseZ, upperLevels, roofHoles) : topFacets));
 
   const refPt: Vec3 = floorVerts[0] ?? [0, 0, baseZ];
   return { surfaces, floorAreaM2: floorMetrics.areaM2, topRefPoint: refPt, voidLinks };
@@ -2566,6 +2708,7 @@ function extractSpaceBoundariesInternal(
   space: Space,
   allLevels: readonly Level[],
   lowestStoryElevationMm: number,
+  roofHoles: RoofHoles,
   opts?: AnalyticalBoundaryOptions,
 ): ExtractedSpaceInternal | null {
   if (space.bounds.kind === "none") return null;
@@ -2589,7 +2732,7 @@ function extractSpaceBoundariesInternal(
   if (space.bounds.kind === "bounded" && space.bounds.boundary.length >= 3) {
     const edges = buildEdgesForBoundedSpace(elements, space, opts);
     if (edges.length < 3) return null;
-    const res = extractOutlineSurfaces(model, space, edges, verticalBounds, space.id, allLevels, lowestStoryElevationMm, opts);
+    const res = extractOutlineSurfaces(model, space, edges, verticalBounds, space.id, allLevels, lowestStoryElevationMm, roofHoles, opts);
     allSurfaces.push(...res.surfaces);
     shellSurfaces.push(...res.surfaces);
     voidLinks.push(...res.voidLinks);
@@ -2603,7 +2746,7 @@ function extractSpaceBoundariesInternal(
       if (edges.length < 3) continue;
       const prefix = normalizedOutlines.length === 1 ? space.id : `${space.id}:outline:${oIdx}`;
       const faces: WallFace[] = [];
-      const res = extractOutlineSurfaces(model, space, edges, verticalBounds, prefix, allLevels, lowestStoryElevationMm, opts, faces);
+      const res = extractOutlineSurfaces(model, space, edges, verticalBounds, prefix, allLevels, lowestStoryElevationMm, roofHoles, opts, faces);
       shellSurfaces.push(...res.surfaces);
       voidLinks.push(...res.voidLinks);
       allSurfaces.push(...subdivideOutlineWalls(elements, space, faces, wallsOnLvl, verticalBounds, opts), ...res.surfaces.slice(faces.length));
@@ -2951,7 +3094,7 @@ export function extractSpaceAnalyticalBoundaries(
   if (el?.kind !== "space") return null;
   const allLevels = elementsOfKind(model.elements, "level");
   const lowestStoryZ = lowestBuildingStoryElevation(allLevels);
-  return extractSpaceBoundariesInternal(model, el, allLevels, lowestStoryZ, opts)?.boundary ?? null;
+  return extractSpaceBoundariesInternal(model, el, allLevels, lowestStoryZ, new RoofHoles(model), opts)?.boundary ?? null;
 }
 
 /**
@@ -2976,6 +3119,7 @@ export function extractModelAnalyticalBoundaries(
   const allLevels = elementsOfKind(model.elements, "level");
   const lowestStoryZ = lowestBuildingStoryElevation(allLevels);
   const rawSpaces = leafSpaces(model.elements);
+  const roofHoles = new RoofHoles(model);
 
   const spaces: SpaceAnalyticalBoundaries[] = [];
   const bySpaceId = new Map<ElementId, SpaceAnalyticalBoundaries>();
@@ -2988,7 +3132,7 @@ export function extractModelAnalyticalBoundaries(
   let nonConvexCount = 0;
 
   for (const sp of rawSpaces) {
-    const extracted = extractSpaceBoundariesInternal(model, sp, allLevels, lowestStoryZ, opts);
+    const extracted = extractSpaceBoundariesInternal(model, sp, allLevels, lowestStoryZ, roofHoles, opts);
     if (!extracted) continue;
     const { boundary, voidLinks } = extracted;
     spaces.push(boundary);

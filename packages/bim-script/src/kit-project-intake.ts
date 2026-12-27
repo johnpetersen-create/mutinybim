@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { disciplineBriefMarkdown, prepareDisciplineBrief, projectIntakeBoard } from "@permitzip/bim-kernel";
+import { reviewedLayout, disciplineBriefMarkdown, prepareDisciplineBrief, projectIntakeBoard } from "@permitzip/bim-kernel";
 
 export const projectIntake = {
+  reviewedLayout,
   projectIntakeBoard,
   portableDisciplineBrief(input: unknown) {
     const brief = prepareDisciplineBrief(input);

@@ -7,7 +7,8 @@
  *
  * - S-301's Steel Column Pieces schedule groups columns by section: QTY counts
  *   the pieces and TOTAL LENGTH sums their lengths on each grouped row, while
- *   HEIGHT (no total) still reads `<varies>` where the pieces differ.
+ *   HEIGHT (no total) still reads `<varies>` where the pieces differ. WIDTH
+ *   prints one width where the stored widths differ but print the same.
  * - E-202's Lighting Fixture Schedule (rows combined by type, no groups) keeps
  *   each fixture's WATTS and adds TOTAL W, which shows QTY × WATTS per type.
  */
@@ -60,17 +61,21 @@ describe("Showcase: grouped schedule rows show the aggregate of their total colu
     expect(rows.varying?.has("total_length") ?? false).toBe(false);
     // HEIGHT has no total: the pieces differ, so it still reads <varies>.
     expect(rows.varying?.get("height")).toEqual(new Set(rows.rowKeys));
+    // WIDTH has no total either. The W8×31 pieces are stored at two widths that print the same, so the row prints that width.
+    const stored = (ids: readonly string[]) => [...new Set(ids.map((id) => { const el = model.elements[id]; return el?.kind === "column" ? el.size.x : NaN; }))].sort();
+    expect(stored(members[0] ?? [])).toEqual([203, 203.2]);
+    expect(rows.varying?.has("width") ?? false).toBe(false);
     // The grand total walks the element rows once, so it equals the sum of the grouped rows.
     expect(rows.totals?.get("total_length")?.value).toBeCloseTo((expected[0] ?? 0) + (expected[1] ?? 0), 6);
 
     const view = model.elements["view-sched-column-pieces"] as ViewElement;
     const paper = scheduleV2Paper(model, view.props!.scheduleV2!);
     if (paper.kind !== "list") throw new Error("expected a list schedule");
-    expect(paper.table.evaluated.headings).toEqual(["SECTION", "GRADE", "QTY", "HEIGHT", "TOTAL LENGTH"]);
+    expect(paper.table.evaluated.headings).toEqual(["SECTION", "GRADE", "QTY", "WIDTH", "HEIGHT", "TOTAL LENGTH"]);
     expect(paper.table.evaluated.rows).toEqual([
-      ["W8×31", "A992", "14 ea", SCHEDULE_VARIES_TEXT, `144'-7 7/8"`],
-      ["W10×33", "A992", "34 ea", SCHEDULE_VARIES_TEXT, `408'-2"`],
-      ["GRAND TOTAL", "", "48 ea", "", `552'-9 7/8"`],
+      ["W8×31", "A992", "14 ea", `0'-8"`, SCHEDULE_VARIES_TEXT, `144'-7 7/8"`],
+      ["W10×33", "A992", "34 ea", `0'-10"`, SCHEDULE_VARIES_TEXT, `408'-2"`],
+      ["GRAND TOTAL", "", "48 ea", "", "", `552'-9 7/8"`],
     ]);
 
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-s301", { projectName: "MutinyBIM Showcase" }));
@@ -81,7 +86,7 @@ describe("Showcase: grouped schedule rows show the aggregate of their total colu
     if (!metric.ok) throw new Error(metric.error.message);
     const metricPaper = scheduleV2Paper(metric.model, view.props!.scheduleV2!);
     if (metricPaper.kind !== "list") throw new Error("expected a list schedule");
-    expect(metricPaper.table.evaluated.rows.map((row) => row[4])).toEqual(["44 092 mm", "124 409 mm", "168 501 mm"]);
+    expect(metricPaper.table.evaluated.rows.map((row) => row[5])).toEqual(["44 092 mm", "124 409 mm", "168 501 mm"]);
   });
 
   it("E-202's fixture schedule keeps each fixture's WATTS and shows QTY × WATTS in TOTAL W", () => {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { z } from "zod";
 import { MODEL_SETTINGS_MERGE_ID, elementEntries, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModelSteps, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
 import { activePackSet, withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { LintEngine } from "./engine";
@@ -127,7 +128,63 @@ export interface MergeProposalCheckOptions {
   readonly projectName?: string;
   /** The queue `mergeProposalChecksAsync` waits its turn in: a host's own, shared with its other heavy work. Default: one for all proposal checks of the process. */
   readonly queue?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** Who runs the checks for `mergeProposalChecksAsync`: a server's process apart, for one. Default: this process, in steps. */
+  readonly run?: ProposalCheckRunner;
 }
+
+/** What shapes the checks of one branch head, besides the model: plain values a process apart can be sent. */
+export type ProposalCheckInput = { readonly changedIds: readonly string[] } &
+  Pick<MergeProposalCheckOptions, "removedOpeningHostIds" | "top" | "maxSheets" | "maxClashIds" | "projectName">;
+
+/**
+ * Answers what `mergeProposalChecks` would for this input. One that can't
+ * finish answers `unfinishedProposalChecks`, or throws when `signal` aborted.
+ */
+export type ProposalCheckRunner = (model: ModelState, input: ProposalCheckInput, signal?: AbortSignal) => Promise<MergeProposalChecks>;
+
+/** Derive the same totals when running checks and reading the worker's report. */
+function proposalTotals(summary: MergeProposalChecks["checks"]) {
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const kind of MERGE_CHECK_KINDS) {
+    counts.error += summary[kind].error;
+    counts.warning += summary[kind].warning;
+    counts.info += summary[kind].info;
+  }
+  return {
+    counts,
+    total: counts.error + counts.warning + counts.info,
+    complete: MERGE_CHECK_KINDS.every((kind) => summary[kind].ran && !summary[kind].note),
+  };
+}
+
+const count = z.number().int().nonnegative();
+const countsShape = { error: count, warning: count, info: count };
+const summarySchema = z.looseObject({ ...countsShape, ran: z.boolean(), note: z.string().optional() });
+
+/** The checks as another process or a file answers them. */
+export const mergeProposalChecksSchema: z.ZodType<MergeProposalChecks> = z.looseObject({
+  scope: z.looseObject({ model: z.literal("source"), baseRevision: z.number(), targetRevision: z.number() }).optional(),
+  version: z.literal(MERGE_CHECKS_VERSION),
+  revision: z.number(),
+  checked: count,
+  removed: count,
+  sheets: z.array(z.string()),
+  counts: z.looseObject(countsShape),
+  total: count,
+  complete: z.boolean(),
+  checks: z.looseObject({ clash: summarySchema, validation: summarySchema, sheet: summarySchema }),
+  top: z.array(z.looseObject({
+    check: z.enum(["clash", "validation", "sheet"]), rule: z.string(), severity: z.enum(["error", "warning", "info"]),
+    message: z.string(), elementIds: z.array(z.string()), sheet: z.string().optional(), level: z.string().optional(),
+  })),
+  blocking: z.literal(false),
+  words: z.string(),
+}).refine((report) => {
+  // A failed check cannot be a pass, nor can reported errors disappear in transit.
+  const { counts, complete, total } = proposalTotals(report.checks);
+  return report.complete === complete && report.total === total && report.top.length <= total
+    && report.counts.error === counts.error && report.counts.warning === counts.warning && report.counts.info === counts.info;
+});
 
 const RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
 const CHECK_ORDER: Readonly<Record<MergeCheckKind, number>> = { clash: 0, validation: 1, sheet: 2 };
@@ -379,18 +436,44 @@ const oneProposalCheckAtATime = oneAtATime();
  * steps and run one at a time (`options.queue`), so several people's checks
  * never hold several indexes at once. A kept answer waits for nobody, and two
  * who ask the same share one run. An aborted `signal` stops the checks at the
- * next step.
+ * next step. `options.run` runs them elsewhere, with the same queue and the
+ * same kept answers.
  */
 export async function mergeProposalChecksAsync(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}, signal?: AbortSignal): Promise<MergeProposalChecks> {
   const key = answerKey(changedIds, options);
   const kept = key === null ? undefined : options.reuse?.answer(model, key);
   if (kept) return withScope(model, changedIds, kept, options);
-  return (options.queue ?? oneProposalCheckAtATime)(() => inTurns(proposalSteps(model, changedIds, options), signal));
+  return (options.queue ?? oneProposalCheckAtATime)(async () => {
+    const { run } = options;
+    // Nothing changed is nothing to lay out: not worth another process.
+    if (!run || !changedIds?.length) return inTurns(proposalSteps(model, changedIds, options), signal);
+    signal?.throwIfAborted();
+    // Someone ahead in the queue may have asked the same.
+    let checks = key === null ? undefined : options.reuse?.answer(model, key);
+    if (!checks) {
+      const { removedOpeningHostIds, top, maxSheets, maxClashIds, projectName } = options;
+      checks = await run(model, { changedIds, removedOpeningHostIds, top, maxSheets, maxClashIds, projectName }, signal);
+      signal?.throwIfAborted();
+      if (key !== null) options.reuse?.keep(model, key, checks);
+    }
+    return withScope(model, changedIds, checks, options);
+  });
+}
+
+/** Checks that never ran or were stopped: nothing about the branch is known, so they never count as passed. */
+export function unfinishedProposalChecks(model: ModelState, note: string, words = `The checks could not finish. ${note}`): MergeProposalChecks {
+  const counts = { error: 0, warning: 0, info: 0 };
+  const skipped = { ...counts, ran: false, note };
+  return {
+    version: MERGE_CHECKS_VERSION, revision: model.revision, checked: 0, removed: 0, sheets: [], counts, total: 0,
+    complete: false, checks: { clash: skipped, validation: skipped, sheet: skipped }, top: [],
+    blocking: false, words,
+  };
 }
 
 /** What a kept answer is found by: everything that shapes it but the head it is kept on. Null: it isn't kept. */
 function answerKey(changedIds: readonly string[] | null, options: MergeProposalCheckOptions): string | null {
-  const { comparison: _comparison, reuse, queue: _queue, ...rest } = options;
+  const { comparison: _comparison, reuse, queue: _queue, run: _run, ...rest } = options;
   // JSON turns NaN and both infinities into null, although they give different
   // check limits. Answer those uncommon requests directly.
   return reuse && changedIds && Object.values(rest).every(value => typeof value !== "number" || Number.isFinite(value))
@@ -418,13 +501,7 @@ function withScope(model: ModelState, changedIds: readonly string[] | null, chec
 function* sourceSteps(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): Steps<MergeProposalChecks> {
   if (changedIds === null) {
     const note = "The server couldn't identify the branch changes.";
-    const counts = { error: 0, warning: 0, info: 0 };
-    const skipped = { ...counts, ran: false, note };
-    return {
-      version: MERGE_CHECKS_VERSION, revision: model.revision, checked: 0, removed: 0, sheets: [], counts, total: 0,
-      complete: false, checks: { clash: skipped, validation: skipped, sheet: skipped }, top: [],
-      blocking: false, words: `Checks didn't run. ${note}`,
-    };
+    return unfinishedProposalChecks(model, note, `Checks didn't run. ${note}`);
   }
   const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
   const present = unique.filter((id) => live(model, id) !== undefined);
@@ -490,13 +567,8 @@ function* sourceSteps(model: ModelState, changedIds: readonly string[] | null, o
     failed("sheet", err);
   }
 
-  const counts = { error: 0, warning: 0, info: 0 };
-  for (const kind of MERGE_CHECK_KINDS) {
-    counts.error += summary[kind].error;
-    counts.warning += summary[kind].warning;
-    counts.info += summary[kind].info;
-  }
-  let words = wordsFor(counts, summary, present.length, numbers.length, hosts.length);
+  const totals = proposalTotals(summary);
+  let words = wordsFor(totals.counts, summary, present.length, numbers.length, hosts.length);
   if (removed > 0) {
     const note = mergeCheckRemovalWords(removed);
     words = present.length || hosts.length ? `${words} ${note}` : note;
@@ -507,9 +579,7 @@ function* sourceSteps(model: ModelState, changedIds: readonly string[] | null, o
     checked: present.length,
     removed,
     sheets: numbers,
-    counts,
-    total: counts.error + counts.warning + counts.info,
-    complete: MERGE_CHECK_KINDS.every((kind) => summary[kind].ran && !summary[kind].note),
+    ...totals,
     checks: summary,
     top,
     blocking: false,

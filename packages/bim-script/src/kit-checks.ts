@@ -5,6 +5,7 @@ import type { SprinkleredReport } from "@permitzip/bim-pack-architecture";
 export type { ExitMeasurement, ExitWidthSpec, ExitWidthRow, ExitWidthReport } from "@permitzip/bim-pack-architecture";
 import { evaluateExitWidth, type ExitWidthReport, type ExitWidthSpec } from "@permitzip/bim-pack-architecture";
 import {
+  checkOpenSpaceBoundaries, type OpenSpaceBoundariesSpec, type OpenSpaceBoundary, type OpenSpaceBoundariesResult,
   asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
@@ -76,7 +77,7 @@ import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { move } from "./kit-move";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
-import { ScriptBuildError, comparingResults, onCompleteWorking, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
+import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
@@ -89,6 +90,7 @@ export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindi
 export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
 export type { RiskBucket, RiskBucketKind, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
 
+export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
@@ -1418,6 +1420,15 @@ const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: 
 
 export const checks = {
   move,
+  /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
+  openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
+    return onUneditedInput(ctx, "checks.openSpaceBoundaries", (model, slice) => {
+      if (!model || !slice?.complete || slice.reads.all !== true || slice.linkedSources?.length) {
+        return { status: "not_verified", reason: "Use reads.all on a complete native model without linked references before staging edits." };
+      }
+      return checkOpenSpaceBoundaries(model, spec);
+    });
+  },
   /** Attach the current sprinkler evidence tag to every dependent code note. */
   sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {
     return readSprinklered(ctx, notes);

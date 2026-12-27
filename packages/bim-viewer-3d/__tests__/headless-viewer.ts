@@ -22,6 +22,9 @@ export function headlessThree(actual: typeof THREE): typeof THREE {
     setPixelRatio() {}
     setSize() {}
     setAnimationLoop() {}
+    getRenderTarget() { return null; }
+    setRenderTarget() {}
+    compileAsync() { return Promise.resolve(); }
     render() {}
     dispose() {}
     forceContextLoss() {}

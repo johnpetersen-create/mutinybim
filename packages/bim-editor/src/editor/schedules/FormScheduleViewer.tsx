@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { ArrowLeft, Crosshair, FileText, Pencil, Plus, Printer, Search, SlidersHorizontal } from 'lucide-react'
 import {
   documentIndex,
+  viewPlacement,
   evaluateFormSchedule,
   formScheduleKindLabel,
   formScheduleRow,
@@ -190,7 +191,7 @@ export function FormScheduleViewer({
 
   const evaluated = useMemo(() => evaluateFormSchedule(model, form), [model, form])
   const kindLabel = formScheduleKindLabel(form.kind)
-  const viewport = useMemo(() => documentIndex(model).viewportByView.get(view.id), [model, view.id])
+  const viewport = useMemo(() => viewPlacement(documentIndex(model), view.id), [model, view.id])
   const sheet = useMemo(() => (viewport ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined), [model, viewport])
   const readOnlyHint = formScheduleRow(form.kind)?.readOnlyHint
   const canOpenFormEditor = Boolean(!readOnlyHint && form.kind && form.elementId && onOpenFormEditor)

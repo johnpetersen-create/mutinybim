@@ -54,7 +54,7 @@ function wallBehind(host: LinkedWallHost, frame: WallFaceFrame, wall: BodyRecord
 
 /** How a part stands to a linked wall, or null when this isn't the wall it is mounted on. */
 export function linkedMountOf(model: ModelState, links: readonly LinkedModelIndex[], el: BimElement, pieces: readonly Convex[], wall: BodyRecord): LinkedMount | null {
-  if (el.kind !== "part" || el.host?.kind !== "linked_wall_face") return null;
+  if (el.kind !== "part" || el.host?.kind !== "linked_wall_face" || wall.linkedKind !== "wall") return null;
   const { host } = el;
   const ref = wall.linked;
   if (!ref || ref.globalId !== host.globalId) return null;

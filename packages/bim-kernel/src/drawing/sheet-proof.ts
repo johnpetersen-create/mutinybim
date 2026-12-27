@@ -61,7 +61,7 @@ import { spaceOutlines } from "../spaces/space-geometry";
 import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
-import { proofViewports, ProofViewports, type ProofViewport } from "./proof-viewports";
+import { proofViewports, ProofViewports, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
 import type { Primitive } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
 export { estimatedTextBox } from "./printed-text";
@@ -337,7 +337,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   const hasSheetNotes = index.itemsByOwner.get(sheet.id)?.some((item) => item.shape === "text");
 
   const collected = new ProofViewports();
-  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected };
+  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected, [withoutHiddenLines]: true };
   const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
 
   // A cached sheet has no per-viewport boundaries or original text blocks.
@@ -346,7 +346,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     const prims: Primitive[] = [];
     const tags: Parameters<typeof drawView>[1] = [];
     const blocks: NonNullable<Parameters<typeof drawView>[6]> = [];
-    drawView(prims, tags, model, rawView, frame, drawOpts.backgrounds?.[rawView.id] ?? [], blocks);
+    drawView(prims, tags, model, rawView, frame, drawOpts.backgrounds?.[rawView.id] ?? [], blocks, undefined, [], undefined, undefined, true);
     const texts = prims.filter((p): p is TextPrim => p.kind === "text");
     return { frame, texts, tags, blocks };
   }

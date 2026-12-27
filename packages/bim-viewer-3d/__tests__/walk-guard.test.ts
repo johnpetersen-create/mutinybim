@@ -8,12 +8,14 @@ import * as THREE from "three";
 import { asElementId, DEFAULT_SETTINGS, elementsOfKind, executeCommand, partDefinition, setPartMeshProvider, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
 import { openDrive } from "@permitzip/bim-moves";
+import { diggerType, showcaseDiggerSheet } from "../../bim-first-party/src/seed/showcase-digger";
 import { showcaseDrivablePartsSheet } from "../../bim-first-party/src/seed/showcase-drivable-parts";
 import { showcaseMovesSheet } from "../../bim-first-party/src/seed/showcase-moves";
 import { showcaseYardSheet } from "../../bim-first-party/src/seed/showcase-yard";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { GameWalkController } from "../src/game-walk";
 import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, type Solid } from "../src/native-geometry";
+import { metName } from "../src/walk-guard";
 import { WalkPlay, type WalkPlayHost } from "../src/walk-play";
 
 beforeAll(async () => {
@@ -61,10 +63,10 @@ function meshOf(solid: Solid): THREE.Mesh {
   return mesh;
 }
 
-type Key = "W" | "A" | "S" | "D" | "R" | "F" | "Space";
+type Key = "W" | "A" | "S" | "D" | "R" | "F" | "T" | "G" | "Space";
 interface Ride { readonly mark: string; readonly type: PartTypeDefinition; readonly values?: Readonly<Record<string, number>> }
-/** The forklift, or another machine, at the origin facing +y, someone beside it, and things placed in front. */
-function yard(things: Record<string, { readonly at: readonly [number, number]; readonly type: PartTypeDefinition }>, guarded = true, ride: Ride = { mark: "FORKLIFT-A", type: typeIn(showcaseDrivablePartsSheet(), "TRUCK-1") }) {
+/** The forklift, or another machine, at the origin facing +y, someone beside it, and things placed in front. `slabTo`: a floor slab in the model, from behind it to this far ahead. */
+function yard(things: Record<string, { readonly at: readonly [number, number]; readonly type: PartTypeDefinition }>, guarded = true, ride: Ride = { mark: "FORKLIFT-A", type: typeIn(showcaseDrivablePartsSheet(), "TRUCK-1") }, slabTo = 0) {
   stopAll();
   let model: ModelState = { modelId: "walk-guard", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const run = (command: Command) => {
@@ -74,6 +76,7 @@ function yard(things: Record<string, { readonly at: readonly [number, number]; r
   };
   run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
   run({ type: "place_part", partId: "truck", typeId: "truck-type", partType: ride.type, levelId: "L1", position: { x: 0, y: 0 }, mark: ride.mark, ...(ride.values ? { values: ride.values } : {}) });
+  if (slabTo) run({ type: "create_element", elementId: "ground", levelId: "L1", kind: "slab", placement: { kind: "area", outline: [{ x: -9000, y: -9000 }, { x: 9000, y: -9000 }, { x: 9000, y: slabTo }, { x: -9000, y: slabTo }] }, size: { thicknessMm: 150 } });
   for (const [mark, { at: [x, y], type }] of Object.entries(things)) run({ type: "place_part", partId: mark.toLowerCase(), typeId: `${mark}-type`, partType: type, levelId: "L1", position: { x, y }, mark });
 
   const still = new THREE.Group();
@@ -84,8 +87,8 @@ function yard(things: Record<string, { readonly at: readonly [number, number]; r
   let checked: { model: ModelState; check: ReturnType<typeof openDrive> } | null = null;
   const guard: Pick<WalkPlayHost, "driveCheck" | "drawnNear" | "nameOf"> = {
     driveCheck: (id) => { if (checked?.model !== model) checked = { model, check: openDrive(model, id) }; return checked.check; },
-    drawnNear: () => still.children.filter((o) => o.visible).map((o) => String(o.userData.elementId)),
-    nameOf: (id) => { const e = model.elements[asElementId(id)]; return e?.kind === "part" ? e.mark : id; },
+    drawnNear: () => ["ground", ...still.children.filter((o) => o.visible).map((o) => String(o.userData.elementId))],
+    nameOf: (id) => metName(model.elements[asElementId(id)]),
   };
   const play = new WalkPlay({
     part: (id) => {
@@ -340,4 +343,37 @@ describe("driving in G-452's yard", () => {
     expect(pose()).toMatchObject({ xMm: 9350, yMm: 0 });
     expect(says()).toBe("Get off · Skip against BARRIER-2, 9,350 mm from where it was placed");
   });
+});
+
+describe("driving G-453's digger", () => {
+  const BARRIER = { "BARRIER-1": { at: [0, 11_000] as const, type: typeIn(showcaseDiggerSheet(), "BARRIER-1") } };
+  const DIGGER: Ride = { mark: "DIGGER-1", type: diggerType() };
+
+  it("gives the keys back once the arm has moved off what stopped it", () => {
+    const { tick, pose, says } = yard(BARRIER, true, DIGGER);
+    tick(5, "W");
+    // The pins put the weight's face 6,686.5 ahead, and the barrier's is at 11,000.
+    expect(pose().xMm).toBeCloseTo(4313.5, 1);
+    expect(says()).toBe("Get off · Test weight against BARRIER-1, 4,313 mm from where it was placed");
+    tick(1);
+    expect(says()).toContain("against BARRIER-1");
+    tick(0.5, "G");
+    expect(says()).toBeNull();
+    expect(pose().xMm).toBeCloseTo(4313.5, 1);
+  });
+
+  it("calls a floor slab that, never by its id", () => {
+    const { tick, says } = yard({}, true, { ...DIGGER, values: { boom: 17, stick: -40 } }, 8000);
+    // Down past the slab's far edge at 8,000, then back into it. The pins put the weight's near face at 9,161.9.
+    tick(3, "S");
+    expect(says()).toBe("Get off · Test weight against a floor slab, 1,162 mm from where it was placed");
+    tick(3, "R");
+    expect(says()).toBeNull();
+  });
+});
+
+it("names what a driver met by its mark, else by its kind, and never by its id", () => {
+  const named = (element: object) => metName({ id: "x-1", ...element } as Parameters<typeof metName>[0]);
+  expect([named({ kind: "part", mark: "RAIL-A" }), named({ kind: "part", mark: " " }), named({ kind: "slab" }), named({ kind: "opening" }), named({ kind: "run_fitting" }), metName(undefined)])
+    .toEqual(["RAIL-A", "a part", "a floor slab", "an opening", "a run fitting", "something"]);
 });

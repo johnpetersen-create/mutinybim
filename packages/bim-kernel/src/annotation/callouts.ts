@@ -1,6 +1,6 @@
 import { categoryOverridesWritable } from "../categories/feature";
 import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
-import { documentIndex, type ViewCommand } from "../commands/views";
+import { documentIndex, viewPlacement, type ViewCommand } from "../commands/views";
 import { disciplineListCovers } from "../disciplines/registry";
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, dualScaleLabel, resolveViewElement, scaleLabel, viewportHasTitle, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type Viewport, type ViewportTitle } from "../documents";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
@@ -38,7 +38,7 @@ export function calloutHead(model: Pick<ModelState, "elements" | "connections">,
   const view = model.elements[spec.viewId];
   if (view?.kind !== "view" || view.deleted) return { top: spec.label ?? "?", bottom: "—", viewName: "", sheetId: null, resolved: false };
   const index = documentIndex(model);
-  const vp = index.viewportByView.get(view.id);
+  const vp = viewPlacement(index, view.id);
   const sheet = vp ? model.elements[vp.sheetId] : undefined;
   if (!vp || sheet?.kind !== "sheet" || sheet.deleted) return { top: spec.label ?? "?", bottom: "—", viewName: view.name.toUpperCase(), sheetId: null, resolved: false };
   // Numbered as the sheet numbers its views (`sheetViewports`): live views, in the sheet's order.
@@ -664,11 +664,11 @@ export interface ReferencingSheet {
  */
 export function referencingSheet(model: Pick<ModelState, "elements" | "connections">, view: ViewElement): ReferencingSheet | null {
   const index = documentIndex(model);
-  const ownVp = index.viewportByView.get(view.id);
+  const ownVp = viewPlacement(index, view.id);
   const ownSheetId = ownVp?.sheetId ?? null;
 
   const sheetOf = (sourceViewId: string): ReferencingSheet | null => {
-    const vp = index.viewportByView.get(sourceViewId);
+    const vp = viewPlacement(index, sourceViewId);
     const sheet = vp ? model.elements[vp.sheetId] : undefined;
     if (!vp || sheet?.kind !== "sheet" || sheet.deleted) return null;
     return { sheetNumber: sheet.number, sheetId: sheet.id, sourceViewId };

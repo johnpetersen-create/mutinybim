@@ -110,6 +110,22 @@ box** to see the full members again. The crop only changes the view.
   <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
 </picture>
 
+## Opening doors in Walk
+
+In first-person **Walk**, face a door within 2.4 m and press **E** when
+you see **Open door**. Walk through, turn around and press **E** again
+while looking at the doorway. Press **Esc** to leave Walk. People in the
+same walk can see the door move. The saved model stays unchanged.
+
+Try the double doors in **3D Walkthrough — D101** in the Showcase model.
+Swing, sliding, pocket, folding and overhead doors can move. Revolving
+doors, doors without a defined motion and linked IFC doors stay still.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/walk-doors-dark.png">
+  <img alt="A pair of open doors in Walk with the E shortcut at the bottom of the view" src="images/walk-doors-light.png" width="720">
+</picture>
+
 ## Levels
 
 Parts and runs sit on a level. A blank model starts with one.
@@ -332,6 +348,7 @@ These are the keys the tooltips name.
 | `S` | Split a run |
 | `F` | Fit everything in view |
 | `5` | Orthographic on or off (3D) |
+| `E` | Open or close a nearby door in first-person Walk |
 | `]` / `[` | Rise / drop 1 ft while routing |
 | `O` | Offset around, while routing |
 | Enter | Finish the route here |

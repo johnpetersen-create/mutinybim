@@ -457,6 +457,9 @@ function computeConditionPsychrometrics(
   }
 }
 
+/** On a roof near noon on a clear summer day: a round figure, as the walls' are, whichever way the roof slopes. */
+const PEAK_ROOF_SOLAR_W_PER_M2 = 800
+
 function peakSolarIrradianceWPerM2(azimuthDeg: number): number {
   const az = ((azimuthDeg % 360) + 360) % 360
   if (az < 45 || az >= 315) return 140 // North
@@ -634,7 +637,7 @@ function computeSpaceDesignDayLoads(
         const storefront = storefrontFenestration(model, sub)
         const uWin = storefront?.uSi ?? sub.uValue.parsedNumericSi ?? DEFAULT_WINDOW_U_SI
         const shgc = storefront?.shgc ?? sub.shgc.parsedNumericSi ?? DEFAULT_WINDOW_SHGC
-        const solarWPerM2 = peakSolarIrradianceWPerM2(surf.azimuthDeg)
+        const solarWPerM2 = surf.category === 'roof' ? PEAK_ROOF_SOLAR_W_PER_M2 : peakSolarIrradianceWPerM2(surf.azimuthDeg)
         envCoolSensibleW += uWin * sub.grossAreaM2 * deltaTCoolK + sub.grossAreaM2 * shgc * solarWPerM2
         envHeatW += uWin * sub.grossAreaM2 * deltaTHeatK
       }
@@ -1880,7 +1883,7 @@ export function ThermalLoadsPanel({
                     <span className="font-medium">{item.elementId}</span>
                     <span className="text-muted-foreground">
                       {' '}
-                      — {FMT_DEC1.format(convert(item.areaM2, 'm2', 'ft2'))} ft² open to outdoors, counted as wall
+                      — {FMT_DEC1.format(convert(item.areaM2, 'm2', 'ft2'))} ft² open to outdoors, counted as {item.in}
                     </span>
                   </span>
                   <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">

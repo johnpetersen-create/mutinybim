@@ -54,6 +54,7 @@ import { clearOfPeople, turnedBox } from "./walk-people";
 import { isTyping } from "./walk-keys";
 import { WalkLoads, type LoadPage } from "./walk-load";
 import { WalkNear, type WalkUsable } from "./walk-near";
+import { WalkPaint } from "./walk-paint";
 import type { SharedDriving, WalkSender } from "./walk-together";
 import { pieceBoxes } from "./walk-touch";
 
@@ -191,7 +192,7 @@ export interface WalkPlayHost {
   driveCheck?(id: string): DriveCheck | null;
   /** The elements drawn within `radiusM` of a place in plan. */
   drawnNear?(x: number, z: number, radiusM: number): Iterable<string>;
-  /** What people call an element. */
+  /** What to call an element a driver met, in words they know. */
   nameOf?(id: string): string;
 }
 
@@ -328,6 +329,16 @@ class Rig {
       mesh.updateMatrixWorld(true);
     }
     this.placeSkins();
+  }
+
+  /** From a body's own points to the part's frame as drawn, millimetres. */
+  get toDrawn(): THREE.Matrix4 {
+    return this.unplace;
+  }
+
+  /** What draws a body, without what another part draws on it. */
+  meshesOf(bodyId: string): readonly THREE.Mesh[] {
+    return this.bodies.get(bodyId)?.filter((mesh) => mesh.userData.carriedBy === undefined) ?? [];
   }
 
   /** The part's own frame, millimetres, to the scene where it was placed. */
@@ -539,6 +550,8 @@ export class WalkPlay implements SharedDriving {
   /** Whether this walker may use something by hand now. Null: always. */
   allows: ((id: string, useId: string) => boolean) | null = null;
   play: PartPlay;
+  /** Color on what this walker drives. */
+  readonly paint = new WalkPaint();
   /** What the model's links turn on and off in this walk. */
   private links: EffectRun | null = null;
   private readonly rigs = new Map<string, Rig>();
@@ -1170,7 +1183,7 @@ export class WalkPlay implements SharedDriving {
   /** What stopped the part being driven. Without an exact check nothing is said, as before. */
   private stoppedBy({ id: truck, drive, against, guard, state }: DrivenPart): string | null {
     if (!against || !guard) return null;
-    const named = (id: string) => this.host.nameOf?.(id) || id;
+    const named = (id: string) => this.host.nameOf?.(id) || "something";
     if ("found" in against) {
       const { obstacleId, loadId } = against.found;
       // A piece can be named for one thing or several, so its line has no verb to agree with it.
@@ -1251,11 +1264,13 @@ export class WalkPlay implements SharedDriving {
       this.runNear(camera.position);
       this.aim(walker, camera);
     }
-    return drove || followed || moved.length > 0;
+    const painted = this.paint.follow(this.ride && this.rig(this.ride.driven.id), this.ride?.driven.floorNow());
+    return painted || drove || followed || moved.length > 0;
   }
 
   /** The model was drawn again: put the parts still in use back where play has them. */
   redraw(walker: GameWalkController): void {
+    this.paint.drop();
     for (const rig of this.rigs.values()) rig.dispose(false);
     this.rigs.clear();
     this.standable = null;
@@ -1308,6 +1323,7 @@ export class WalkPlay implements SharedDriving {
 
   stop(): void {
     this.endRide(null);
+    this.paint.drop();
     this.straightening.clear();
     this.lastSaid = undefined;
     this.peers.clear();

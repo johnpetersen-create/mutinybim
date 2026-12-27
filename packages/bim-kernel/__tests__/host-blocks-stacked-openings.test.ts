@@ -12,7 +12,7 @@
  * block over a door's head filled the window above it and the block under a
  * window's sill filled the door below it.
  */
-import { OPENING_SILL_KEY, asElementId, hostSolidBlocks, type BimElement, type ElementId, type HostBlock, type ModelState, type Opening, type Wall } from "../src";
+import { OPENING_SILL_KEY, asElementId, hostSolidBlocks, hostVoidsOf, rectangularHostCutter, type BimElement, type ElementId, type HostBlock, type ModelState, type Opening, type Wall } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { wallBodyProfile } from "../src/placement/surface-bind";
 import { element, twoLevels } from "./a13a-fixtures";
@@ -186,4 +186,21 @@ describe("a wall's body is cut by all its openings together", () => {
     expect(inHole).toEqual([]);
     expect(area).toBeCloseTo(openArea(holes), 0);
   });
+});
+
+it("cuts narrow strips once through overlapping imported openings, in either record order", () => {
+  const model = wallWith([
+    { id: "a", type: "door", offset: 1500, width: 1000, sill: 0, height: 2100 },
+    { id: "b", type: "door", offset: 2200, width: 1000, sill: 200, height: 2200 },
+  ]);
+  const voids = hostVoidsOf(model.elements, "w");
+  for (const order of [voids, [...voids].reverse()]) {
+    const cut = rectangularHostCutter(order);
+    const ranges: number[][] = [];
+    const record = (...span: number[]) => ranges.push(span);
+    cut(1800, 1900, 0, 3000, record);
+    cut(2650, 2750, 0, 70, record);
+    cut(1600, 2050, 1000, 1100, record);
+    expect(ranges).toEqual([[1800, 1900, 2400, 3000], [2650, 2750, 0, 70]]);
+  }
 });

@@ -357,6 +357,15 @@ export class SunCsmController {
     this.patchedMaterials.add(material);
     try {
       this.csm.setupMaterial(material);
+      // The rig sets its hook on the material, over the one of the material's class. That one still runs.
+      const own = (Object.getPrototypeOf(material) as THREE.Material).onBeforeCompile;
+      if (own !== THREE.Material.prototype.onBeforeCompile) {
+        const cascades = material.onBeforeCompile;
+        material.onBeforeCompile = (shader, renderer) => {
+          own.call(material, shader, renderer);
+          cascades.call(material, shader, renderer);
+        };
+      }
       material.needsUpdate = true;
     } catch {
       // Ignore unsupported material types in non-WebGL or mock environments.

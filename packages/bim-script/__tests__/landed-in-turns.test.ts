@@ -6,7 +6,7 @@
  * toward the limit, the rest runs in turns with a time limit, and whatever is
  * left out is said, never passed off as checked.
  */
-import { DEFAULT_SETTINGS, executeCommand, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { LintEngine } from "@permitzip/bim-lint";
 import { LANDED_FINDINGS_MAX_RECORDS, landedNeedsClashCheck, verifyLanded, verifyLandedInTurns, type VerifyLandedInput } from "../src";
 
@@ -17,7 +17,8 @@ function apply(model: ModelState, ...commands: unknown[]): { model: ModelState; 
   const changedIds: string[] = [];
   let m = model;
   for (const c of commands) {
-    const made = executeCommand(m, c as Command);
+    const at = m;
+    const made = withUpgradePolicy(() => true, () => executeCommand(at, c as Command));
     if (!made.ok) throw new Error(made.error.message);
     changedIds.push(...made.changedIds, ...made.removedIds);
     m = made.model;
@@ -65,6 +66,49 @@ describe("the check after a save", () => {
     expect(verified).toMatchObject({ verdict: "verified", findings: { introduced: [] } });
     expect(verified.findings.note).toBeUndefined();
     expect(verified.summary).toContain("no new findings");
+  });
+
+  it("adds no clash check for a keynote on a duct, and checks only the duct that moved beside it", async () => {
+    const id = Object.values(base.elements).find((el) => el.kind === "run_segment")?.id;
+    const keynote = { type: "set_element_values", elementIds: [id], values: { keynote: "M1" } };
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
+    const noted = edit(keynote);
+    expect(landedNeedsClashCheck(noted.before, noted.after)).toBe(false);
+    const verified = await verifyLandedInTurns(noted);
+    expect(build).not.toHaveBeenCalled();
+    expect(verified).toMatchObject({ verdict: "verified", landed: { changed: 1 }, findings: { introduced: [] } });
+    expect(verified.findings.note).toBeUndefined();
+    const both = edit(keynote, CROSSING);
+    expect(landedNeedsClashCheck(both.before, both.after)).toBe(true);
+    expect(verifyLanded(both).findings.introduced.length).toBeGreaterThan(0);
+  });
+
+  it("reports a new clash when keynote is a part width, not a drawing note", async () => {
+    const partType = {
+      familyName: "Cabinet", typeName: "Standard", category: "generic", typeParams: [], typeValues: {},
+      instanceParams: [{ name: "keynote", label: "Width", kind: "length", unit: "mm", default: 100 }],
+      tagFields: ["mark"], connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 300], size: [{ param: "keynote" }, 600, 600] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [100, 600] }],
+      source: { kind: "builtin", libraryVersion: "test" },
+    };
+    const place = (id: string, x: number) => ({
+      type: "place_part", partId: id, typeId: "cabinet", levelId: "l1", position: { x, y: 0 }, mark: id, values: { keynote: 100 },
+    });
+    const before = apply(base, { ...place("a", 0), partType }, place("b", 450)).model;
+    const { model: after, changedIds } = apply(before, { type: "set_parameters", id: "a", scope: "instance", values: { keynote: 1000 } });
+    expect(landedNeedsClashCheck(before, after)).toBe(true);
+    const result = await verifyLandedInTurns({ before, after, preview: { base: before, after, changedIds } });
+    expect(result.verdict).toBe("verified with new findings");
+    expect(result.findings.introduced.length).toBeGreaterThan(0);
+  });
+
+  it("still checks a keynoted duct when a joint or a model setting changed in the same save", () => {
+    const id = Object.values(base.elements).find((el) => el.kind === "run_segment")?.id;
+    const { before, after } = edit({ type: "set_element_values", elementIds: [id], values: { keynote: "M1" } });
+    expect(landedNeedsClashCheck(before, after)).toBe(false);
+    expect(landedNeedsClashCheck(before, { ...after, connections: [...after.connections, ...after.connections.slice(0, 1), { a: "x", b: "y" } as never] })).toBe(true);
+    expect(landedNeedsClashCheck(before, { ...after, settings: { ...after.settings, changed: true } as never })).toBe(true);
   });
 
   it("still finds the clash a duct introduces, the same in turns as in one go", async () => {
@@ -148,7 +192,8 @@ describe("the check after a save", () => {
     expect(build).not.toHaveBeenCalled();
     expect(late.findings).toMatchObject({ introduced: [], already_present: 0, resolved: 0 });
     expect(late.findings.note).toContain("The clash check did not run or finish");
-    expect(late.summary).toContain("findings incomplete");
+    expect(late.findings.note).toContain("run checks.clashes on the changed elements in a read-only script");
+    expect(late.summary).toContain("findings incomplete: saved, not checked for clashes");
     expect(late.summary).not.toContain("no new findings");
     const wrong = await verifyLandedInTurns({ ...input, preview: { ...input.preview, changedIds: [] } }, { endsAt: 0 });
     expect(wrong.verdict).toBe("mismatch");
@@ -158,7 +203,7 @@ describe("the check after a save", () => {
     const cut = await verifyLandedInTurns(edit(CROSSING), { endsAt: Infinity, clashStepMs: -1 });
     expect(cut.findings.introduced).toEqual([]);
     expect(cut.findings.note).toContain("The clash check did not finish");
-    expect(cut.summary).toContain("findings incomplete");
+    expect(cut.summary).toContain("saved, not checked for clashes");
   });
 
   it("counts linked elements toward the limit", () => {
@@ -167,7 +212,7 @@ describe("the check after a save", () => {
     const big = verifyLanded({ ...input, linked: linkedOf(LANDED_FINDINGS_MAX_RECORDS) });
     expect(build).not.toHaveBeenCalled();
     expect(big.findings.note).toContain("Clashes were not checked");
-    expect(big.summary).toContain("findings incomplete");
+    expect(big.summary).toContain("saved, not checked for clashes");
     expect(verifyLanded({ ...input, linked: linkedOf(10) }).findings.note).toBeUndefined();
   });
 });

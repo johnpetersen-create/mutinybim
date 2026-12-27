@@ -4,11 +4,20 @@ import { round } from "../geometry";
 import { TrackedReader } from "../model";
 import { isUnitCodeOnly, PARAM_TEXT_DEFAULT_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, type ParamDef } from "../parts";
 import { carryConnectedRuns, RunPropagator } from "../routing/propagate";
+import type { RunPoint } from "../routing/types";
 import {
   lineHostTopMm,
   PARTS_LINE_HOST_FEATURE,
   PARTS_LINKED_WALL_FACE_FEATURE,
+  PARTS_PART_HOST_FEATURE,
+  PARTS_POINT_COMPONENT_HOST_FEATURE,
+  isPartMount,
+  mountCarrier,
   PARTS_WALL_FACE_HOST_FEATURE,
+  partBaseMm,
+  partOnPartFrame,
+  partOnPartRef,
+  partsHostedOnParts,
   partsHostedOnWalls,
   resolveMovedWallFacePart,
   wallFaceFrame,
@@ -287,10 +296,112 @@ function checkLongText(base: Readonly<Record<string, BimElement>>, working: Read
   }
 }
 
+/**
+ * A part mounted on another part: the host must be a placed part, not the
+ * part itself and not itself mounted on a part (one level of mounting), and
+ * a new mount requires the matching part or point component protocol feature.
+ */
+function checkPartHosts(base: ModelState, working: Readonly<Record<string, BimElement>>, touchedIds: readonly ElementId[]): void {
+  if (decidingUndo()) return;
+  for (const id of touchedIds) {
+    const next = working[id];
+    if (next?.kind !== "part" || !isPartMount(next.host)) continue;
+    const name = next.mark || "The part";
+    // The mount height already locates the base. A curb can survive a change of host or an earlier placement.
+    if ((next.curbMm ?? 0) !== 0) refuse("invalid_value", `${name} can't use a curb on a part or point component. Set curbMm to 0 and use heightMm for the mounting height.`, [id]);
+    if (next.host.kind === "point_component" && !peerReads(PARTS_POINT_COMPONENT_HOST_FEATURE)) refuse("invalid_value", "Mounting on point components requires an updated server and clients.", [id]);
+    const carrier = mountCarrier(working[next.host.elementId], next.host.kind);
+    const prior = base.elements[id];
+    // Deleting the carrier keeps the reference for repair or undo. A mark,
+    // service or other metadata edit must not try to mount the guest again.
+    if (!carrier && prior?.kind === "part" && isPartMount(prior.host) && prior.host.kind === next.host.kind &&
+        prior.host.elementId === next.host.elementId && prior.host.heightMm === next.host.heightMm &&
+        prior.host.at.x === next.host.at.x && prior.host.at.y === next.host.at.y && prior.host.turnDeg === next.host.turnDeg &&
+        prior.position.x === next.position.x && prior.position.y === next.position.y && prior.levelId === next.levelId &&
+        prior.rotationDeg === next.rotationDeg && prior.offsetMm === next.offsetMm) continue;
+    if (!carrier) refuse("element_not_found", `${name} can't mount on ${next.host.elementId}: it isn't a placed part in this model`, [id]);
+    if (carrier.id === next.id) refuse("invalid_value", `${name} can't be mounted on itself`, [id]);
+    if (isPartMount(carrier.host)) refuse("invalid_value", `${name} can't mount on ${carrier.mark || carrier.id}: that part is itself mounted on ${carrier.host.elementId}. Mount it on ${carrier.host.elementId} instead`, [id, carrier.id]);
+    if (prior?.kind === "part" && isPartMount(prior.host) && prior.host.kind === next.host.kind && prior.host.elementId === next.host.elementId) continue;
+    // Check both directions. An existing carrier cannot itself become a guest.
+    const child = partsHostedOnParts(base.elements, working, new Set([id]), touchedIds)[0];
+    if (child) refuse("invalid_value", `${name} already carries ${child.mark || child.id}. Detach it before mounting ${name} on another part`, [id, child.id]);
+    if (next.host.kind === "part" && !peerReads(PARTS_PART_HOST_FEATURE)) refuse("invalid_value", `${name} can't be saved mounted on another part yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
+  }
+}
+
+/**
+ * When a carrier moves, turns, rises or changes
+ * level, every part on it follows in the same edit (its runs carried along);
+ * when a mounted part is moved on its own, it stays mounted where it now is.
+ */
+function followPartHosts(base: ModelState, working: Record<string, BimElement>, touchedIds: ElementId[]): void {
+  if (decidingUndo()) return;
+  const model: ModelState = { ...base, elements: working };
+  const moved = new Set<string>();
+  for (const id of touchedIds) {
+    const kind = working[id]?.kind === "component" ? "point_component" : "part";
+    const next = mountCarrier(working[id], kind);
+    if (!next) continue;
+    const prev = mountCarrier(base.elements[id], kind);
+    if (!prev || prev.position.x !== next.position.x || prev.position.y !== next.position.y || prev.rotationDeg !== next.rotationDeg || prev.levelId !== next.levelId || partBaseMm(base, prev) !== partBaseMm(model, next)) moved.add(id);
+  }
+  if (moved.size === 0) return;
+  const alreadyTouched = new Set<string>(touchedIds);
+  const hookTouched = new Set<ElementId>(touchedIds);
+  const linked = new Map<ElementId, { guest: PartInstance; delta: RunPoint }>();
+  for (const id of moved) {
+    const guest = working[id];
+    if (guest?.kind !== "part" || !isPartMount(guest.host) || moved.has(guest.host.elementId)) continue;
+    // Moved on its own: it stays on its host, mounted where it now is.
+    const carrier = mountCarrier(working[guest.host.elementId], guest.host.kind);
+    if (carrier) working[guest.id] = { ...guest, host: { ...partOnPartRef(model, carrier, guest), kind: guest.host.kind } };
+  }
+  const followers = partsHostedOnParts(base.elements, working, moved, touchedIds);
+  const moving = new Set([...alreadyTouched, ...followers.map((guest) => guest.id)]);
+  for (const guest of followers) {
+    if (!isPartMount(guest.host)) continue;
+    const carrier = mountCarrier(working[guest.host.elementId], guest.host.kind);
+    if (!carrier) continue;
+    if (guest.host.kind === "point_component" && !peerReads(PARTS_POINT_COMPONENT_HOST_FEATURE)) refuse("invalid_value", "Moving a mounted point component requires an updated server and clients.", [guest.id]);
+    const frame = partOnPartFrame(model, carrier, guest.host, guest.levelId);
+    if (guest.position.x === frame.position.x && guest.position.y === frame.position.y && guest.rotationDeg === frame.rotationDeg && guest.offsetMm === frame.offsetMm) continue;
+    if (guest.links && Object.keys(guest.links).length > 0) {
+      if (frame.rotationDeg !== guest.rotationDeg) refuse("anchored_would_move", `${guest.mark || guest.id} has runs connected to it; disconnect them before turning ${carrier.mark || carrier.id}, the part it is mounted on`, [guest.id, carrier.id]);
+      const delta = { x: round(frame.position.x - guest.position.x), y: round(frame.position.y - guest.position.y), z: round(frame.offsetMm - guest.offsetMm) };
+      linked.set(guest.id, { guest, delta });
+    }
+    working[guest.id] = { ...guest, position: frame.position, rotationDeg: frame.rotationDeg, offsetMm: frame.offsetMm };
+    hookTouched.add(guest.id);
+  }
+  if (linked.size > 0) {
+    // Two guests translating together carry their connecting segment whole. Pushing one
+    // end first would stretch it and make the other end look like a conflicting move.
+    const bridges = new Map<ElementId, RunPoint>();
+    for (const { guest, delta } of linked.values()) {
+      for (const link of Object.values(guest.links ?? {})) {
+        const seg = working[link.elementId];
+        if (seg?.kind !== "run_segment" || seg.links.start?.elementId !== guest.id || !seg.links.end) continue;
+        const other = linked.get(seg.links.end.elementId)?.delta;
+        if (!other || other.x !== delta.x || other.y !== delta.y || other.z !== delta.z) continue;
+        bridges.set(seg.id, delta);
+        moving.add(seg.id);
+      }
+    }
+    const runs = new RunPropagator(new TrackedReader(base), working, hookTouched, moving);
+    for (const [id, delta] of bridges) runs.moveWhole(id, delta);
+    for (const [id, delta] of bridges) runs.pushOutOf(id, delta);
+    for (const { guest, delta } of linked.values()) carryConnectedRuns(runs, guest, delta);
+  }
+  for (const id of hookTouched) if (!alreadyTouched.has(id)) touchedIds.push(id);
+}
+
 registerEditHook("part-unit-codes", (base, working, touchedIds) => {
   checkUnits(base.elements, working, touchedIds);
   checkLongText(base.elements, working, touchedIds);
   checkLineHosts(base, working, touchedIds);
   checkWallFaceHosts(base, working, touchedIds);
   followWallFaceHosts(base, working, touchedIds);
+  checkPartHosts(base, working, touchedIds);
+  followPartHosts(base, working, touchedIds);
 });

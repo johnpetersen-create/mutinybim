@@ -13,7 +13,7 @@ import { spaceAt } from "../spaces/space-index";
 import { hostSupport, partBaseMm, standsOnRow, standsOnWord } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
-import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
+import { faceHoldsUp, isRoofSlab, surfaceFaceKinds, surfaceFaceRow, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
 
 /**
  * What is under and over a point (ROADMAP S3, NEXT-BATCH 5b-4): the floor or
@@ -276,12 +276,12 @@ const ROOF_STRIP_MM = 1;
 
 /**
  * Where to ask for the roof over a room outline: `middle`, a point of the
- * room, unless one of our roofs has an opening there. One opening doesn't
+ * room, unless one of our roofs or roof slabs has an opening there. One opening doesn't
  * unroof the whole room, so then it is the middle of the largest piece the room
  * shares with what is left of that roof. `middle` when nothing is left of it.
  */
 export function roofedPointIn(model: Pick<ModelState, "elements">, outline: readonly Vec2[], middle: Vec2): Vec2 {
-  const openedAt = (p: Vec2) => nativeFaceGrid(model).at(p).filter((f) => f.row.role === "roof" && inDrawnHole(f.el, p));
+  const openedAt = (p: Vec2) => nativeFaceGrid(model).at(p).filter((f) => (f.row.role === "roof" || isRoofSlab(model.elements, f.el)) && inDrawnHole(f.el, p));
   const opened = openedAt(middle);
   if (opened.length === 0) return middle;
   const room = areaConvexPieces(outline);

@@ -154,3 +154,12 @@ it("schedules each sweep's length and section, in both unit systems", () => {
     for (const length of m === model ? ["82'-8", "24'-8", "27'-0", "9'-5"] : ["25 197 mm", "8 230 mm", "2 870 mm"]) expect(page).toContain(length);
   }
 });
+
+it("cuts and fills the cornice in the north eave section, across from where its loop starts and ends", () => {
+  const fills = (elements: typeof model.elements) => buildViewScene({ ...model, elements }, MEDITERRANEAN_VIEWS.eave).scene.primitives.filter((p) => p.kind === "fill").length;
+  const without = (id: string) => Object.fromEntries(Object.entries(model.elements).filter(([key]) => key !== id));
+  const all = fills(model.elements);
+  // The controls: the wall and the roof are cut in the same view.
+  for (const id of ["a1110-wall-3", MEDITERRANEAN_IDS.roof, MEDITERRANEAN_IDS.cornice]) expect(all).toBeGreaterThan(fills(without(id)));
+  expect(storedViewportOverhangs(model, ["vp-a1110-eave"])).toEqual([]);
+});

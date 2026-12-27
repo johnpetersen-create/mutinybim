@@ -51,7 +51,7 @@ import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
 import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
-import { deviceProducts } from "./library/device-products";
+import { deviceProducts, earlierDeviceProducts } from "./library/device-products";
 import { gearProducts } from "./library/gear-products";
 import { fireAlarmProducts } from "./library/fire-alarm-products";
 import { electricalStarterTypes, supersededElectricalStarterTypes } from "./library/electrical";
@@ -333,7 +333,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...gearProducts(productBases).map((entry) => ({ entry })),
   ...fireAlarmStarters.map((entry) => ({ entry })),
   ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
-  ...[...earlierStarters, ...priorProducts].map((entry) => ({ entry, superseded: true })),
+  ...[...earlierStarters, ...priorProducts, ...earlierDeviceProducts(productBases)].map((entry) => ({ entry, superseded: true })),
 ];
 
 /** This pack's contributions: the wave-1 kernel rows in their order, then the demand rule sets, calcs, part types, lint rules and agent tools. */

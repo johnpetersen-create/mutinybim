@@ -28,6 +28,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { outputHash, toolFamily } from "@permitzip/bim-mcp";
 import { KIT_EXAMPLE_SOURCES, parseScriptOutput, starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -48,6 +49,7 @@ import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
 import { createUploads, type Upload } from "../src/uploads";
 import { createLocalWebStorage } from "../src/web-storage";
+import { roomyStorage } from "./support/roomy-storage";
 import { hostedPlans } from "../src/ifc-plan-backgrounds";
 import { hostedSurfaces, registeredRevisions } from "@permitzip/bim-mcp/linked-ifc";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
@@ -80,7 +82,7 @@ async function start(approvalWaitMs = 1_500, applyAnswerMs?: number): Promise<vo
     port = address.port;
     await probe.close();
   }
-  app = createApp(config(port), { editor: false, approvalWaitMs, scripts, ...(applyAnswerMs !== undefined ? { applyAnswerMs } : {}) });
+  app = createApp(config(port), { editor: false, approvalWaitMs, scripts, storage: roomyStorage, ...(applyAnswerMs !== undefined ? { applyAnswerMs } : {}) });
   await app.listen();
   base = `http://127.0.0.1:${port}`;
 }
@@ -1910,16 +1912,18 @@ test("concurrent first calls after a restart keep both tool families through the
     });
     const read = db.assistantSession;
     const save = db.saveAssistantSession;
-    const reads = jest.spyOn(db, "assistantSession").mockImplementationOnce(async (id) => {
+    const reads = jest.fn(read).mockImplementationOnce(async (id) => {
       const row = await read(id);
       await bothPosted;
       return row;
     });
     // A slower first write must not overwrite the combined list.
-    jest.spyOn(db, "saveAssistantSession").mockImplementationOnce(async (row) => {
+    const saves = jest.fn(save).mockImplementationOnce(async (row) => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await save(row);
     });
+    // Not with a spy: a file with one builds the whole Showcase for itself (tools/jest/shared-showcase.js).
+    Object.assign(db, { assistantSession: reads, saveAssistantSession: saves });
     const replies = await Promise.all(["drafting", "model"].map((family) => call(client, "bim_enable_pack", { family })));
     for (const reply of replies) expect(reply.message).toContain("Turned on");
     expect(await tools()).toEqual(expect.arrayContaining(expected));
@@ -2735,8 +2739,8 @@ test("CLI saves only to the approved copy or explicitly authorized Main", async 
       const reason = stderr.includes("timed out") ? "timeout"
         : stderr.includes("Cannot read the CLI account") ? "account request failed"
         : stderr.includes("Unexpected response") ? "unexpected response"
-        // The CLI writes this line from safe facts only: a code or an HTTP status, never a message or address.
-        : /^Remote command failed.*$/m.exec(stderr)?.[0] ?? "no JSON output";
+        // The CLI writes these lines from safe facts only: a code or an HTTP status, never a message or address.
+        : /^(?:Remote command failed|File operation failed|Could not parse the input).*$/m.exec(stderr)?.[0] ?? "no JSON output";
       throw new Error(`CLI on ${onMain ? "Main" : "the copy"} failed ${step}: ${reason}`);
     }
     expect(failure).toMatchObject({ code: 1, stdout: expect.stringContaining("not_approved") });
@@ -2755,20 +2759,25 @@ async function cli(access: string | undefined, ...argv: string[]) {
   return JSON.parse(stdout);
 }
 
-test("a read grant exports Showcase IFC and a sheet from the selected model", async () => {
-  const owner = await signUp("exports@example.test", "Exporter");
-  const created = await post("/models", { name: "Sample", start: "sample" }, owner);
-  const id = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
-  if (!id) throw new Error("No sample model");
-  const access = await signInAssistant(owner, "cli:read:" + id);
-  await expect(cli(access, "info", "--model", "other")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(`only covers ${id}`) });
-  const ifc = path.join(dataDir, "sample.ifc");
-  const svg = path.join(dataDir, "sheet.svg");
-  await cli(access, "export", "ifc", "--model", id, "--out", ifc);
-  await cli(access, "render", "sheet", "A-103", "--server", base, "--model", id, "--out", svg);
-  expect(await readFile(ifc, "utf8")).toContain("IFCWALL");
-  expect(await readFile(svg, "utf8")).toContain("A-103");
-}, 90000);
+describe("with the sample project", () => {
+  // A run builds the Showcase once, for whichever file asks first. That takes longer than the exports, so it isn't on their clock.
+  beforeAll(() => { createShowcaseDemoModel(); }, 180_000);
+
+  test("a read grant exports Showcase IFC and a sheet from the selected model", async () => {
+    const owner = await signUp("exports@example.test", "Exporter");
+    const created = await post("/models", { name: "Sample", start: "sample" }, owner);
+    const id = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+    if (!id) throw new Error("No sample model");
+    const access = await signInAssistant(owner, "cli:read:" + id);
+    await expect(cli(access, "info", "--model", "other")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(`only covers ${id}`) });
+    const ifc = path.join(dataDir, "sample.ifc");
+    const svg = path.join(dataDir, "sheet.svg");
+    await cli(access, "export", "ifc", "--model", id, "--out", ifc);
+    await cli(access, "render", "sheet", "A-103", "--server", base, "--model", id, "--out", svg);
+    expect(await readFile(ifc, "utf8")).toContain("IFCWALL");
+    expect(await readFile(svg, "utf8")).toContain("A-103");
+  }, 90000);
+});
 
 if (process.env.MUTINY_TEST_KEYCHAIN === "1") test("CLI keychain survives a process restart and logout revokes the grant", async () => {
   const { credential } = await import("../../../packages/bim-cli/src/login");

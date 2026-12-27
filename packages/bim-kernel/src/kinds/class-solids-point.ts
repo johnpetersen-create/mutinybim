@@ -28,7 +28,17 @@ import type { BimElement, SectionPoint } from "../types";
 export const SOLID_LOOKS = ["solid", "glazing", "closure"] as const;
 export type SolidLook = (typeof SOLID_LOOKS)[number];
 
+/** Optional presentation motion from the authored pose to fully open. Coordinates
+ * are world mm, positive rotation is counterclockwise about model Z. Parts
+ * sharing a motion move together. No pose is stored in the document. */
+export type OpenMotion =
+  | { readonly pivotMm: { readonly x: number; readonly y: number }; readonly angleDeg: number;
+      /** A sliding hinge on a folding pair travels toward its fixed hinge as the pair folds. */
+      readonly foldTowardMm?: { readonly x: number; readonly y: number } }
+  | { readonly shiftMm: { readonly x: number; readonly y: number; readonly z: number } };
+
 export interface ClassSolidPart {
+  readonly openMotion?: OpenMotion;
   readonly shape: KindSolidShape;
   readonly look?: SolidLook;
   /** Contract 1.20.0. This part's own material (a storefront's bars beside its glass). Absent: the record's. */

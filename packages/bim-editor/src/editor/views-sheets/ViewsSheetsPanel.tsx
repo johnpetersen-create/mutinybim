@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { ArrowUpDown, Box, ChartColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
-import { canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { MAY_BE_ON_SEVERAL_SHEETS, canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
@@ -233,7 +233,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     const map = new Map<string, string>()
     if (!index) return map
     const numbers = new Map(index.sheets.map((s) => [s.id as string, s.number]))
-    for (const [viewId, vp] of index.viewportByView) map.set(viewId, numbers.get(vp.sheetId) ?? '')
+    for (const [viewId, placements] of index.placementsByView) map.set(viewId, placements.map((vp) => numbers.get(vp.sheetId) ?? '').join(', '))
     return map
   }, [index])
   const visibleViews = useMemo(
@@ -769,7 +769,7 @@ function ViewRow({
   const Icon = view.props?.diagram ? Network : VIEW_ICONS[view.viewType] ?? Layers
   const [renaming, setRenaming] = useState(false)
   const [draftName, setDraftName] = useState(view.name)
-  const draggable = canEdit && onSheet === null && !renaming
+  const draggable = canEdit && (onSheet === null || MAY_BE_ON_SEVERAL_SHEETS[view.viewType]) && !renaming
   const viewTypeLabel = VIEW_TYPE_LABEL[view.viewType]
   const levelSuffix = viewRowLevelSuffix(view.name, levelName, groupedByLevel)
   const boundElementSuffix = boundElementName?.trim() || null

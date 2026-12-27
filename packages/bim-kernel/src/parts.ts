@@ -1763,9 +1763,10 @@ export function resolveSymbol(def: PartTypeDefinition, values: Readonly<Record<s
   return out;
 }
 
-export function resolveConnectors(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}): ResolvedConnector[] {
+/** Every connector with its sizes worked out, or the one named `only`, so another's formula with no value can't stop it. */
+export function resolveConnectors(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, only?: string): ResolvedConnector[] {
   const r = (d: Dim | undefined) => (d === undefined ? undefined : resolveDim(def, values, d));
-  return def.connectors.map((c) => ({
+  return (only === undefined ? def.connectors : def.connectors.filter((c) => c.id === only)).map((c) => ({
     id: c.id,
     label: c.label,
     domain: c.domain,

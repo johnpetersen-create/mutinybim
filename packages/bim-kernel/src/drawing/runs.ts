@@ -176,6 +176,8 @@ export interface UnresolvedPartMark {
 }
 
 export interface DrawPartSymbolOptions {
+  /** Leave out the body seen from above, whose own edges are tested for what hides them. */
+  readonly noHiddenLines?: boolean;
   /** A matching plan already resolved for this draw pass when choosing paint order. */
   readonly resolvedPlan?: ReturnType<typeof resolvePartPlan>;
   /** View scale (model mm per paper mm). Used to size paper-space symbols and smart label offsets. Default 48. */
@@ -1777,7 +1779,7 @@ export function drawPartSymbol(
   const resolved = opts.resolvedPlan === undefined ? resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale) : opts.resolvedPlan;
   if (!resolved) return;
   const w = (q: Vec2) => partToWorld(part, q);
-  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line, detail);
+  if (!opts.noHiddenLines && (resolved.planDisplay === "model" || resolved.planDisplay === "both")) drawPartModelPlan(model, part, line, detail);
   const symbols = resolved.symbols;
   const fill = opts.fill;
   const bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };

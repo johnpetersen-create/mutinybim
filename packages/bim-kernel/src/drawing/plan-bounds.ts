@@ -1,3 +1,4 @@
+import { kindRowOf } from "../kinds/rows";
 import { importedBodyGeometryKey } from "../part-model/bodies";
 import type { ImportedBodyRef } from "../part-model/schema-2";
 import { isSolidProgramModel } from "../part-model/schema-3";
@@ -6,9 +7,11 @@ import { placedGeometry, placedSymbol } from "../part-placed";
 import { drawnShapeParams, localBounds, partToWorld, type PartTypeDefinition, type ResolvedSymbol } from "../parts";
 import { activePackSet, withModelInForce } from "../packs/scope";
 import type { PackSet } from "../packs/set";
+import { convexIntersectionArea } from "../placement/area-pieces";
+import { elementsOfKind } from "../store";
 import type { BimElement, Component, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { growBox } from "./part-outline";
-import { elementSolid } from "./solids";
+import { elementSolid, hull2, type ElementSolid } from "./solids";
 
 /**
  * Where an element is in plan, for the test every drawing makes before it
@@ -21,6 +24,10 @@ import { elementSolid } from "./solids";
  * An element whose point is outside is judged by its size: a part's is worked
  * out once per type and set of sizes, never from its mesh, and most are ruled
  * out by how far that size could reach at any turn.
+ *
+ * An add-on's element is not always the straight line from its start to its
+ * end: a curb or a railing turns corners, a stair turns at its landing. One
+ * whose ends miss the window is judged by its path and its body.
  */
 
 export interface PlanBox {
@@ -37,7 +44,8 @@ const nothing = (): Growing => ({ minX: Infinity, minY: Infinity, maxX: -Infinit
 /** Can any of the element reach the box? Null for one with no place in plan (each drawing decides what that means). */
 export function reachesPlanBox(model: ModelState, el: BimElement, box: PlanBox): boolean | null {
   if ("start" in el && "end" in el) {
-    return !(Math.max(el.start.x, el.end.x) < box.minX || Math.min(el.start.x, el.end.x) > box.maxX || Math.max(el.start.y, el.end.y) < box.minY || Math.min(el.start.y, el.end.y) > box.maxY);
+    const between = !(Math.max(el.start.x, el.end.x) < box.minX || Math.min(el.start.x, el.end.x) > box.maxX || Math.max(el.start.y, el.end.y) < box.minY || Math.min(el.start.y, el.end.y) > box.maxY);
+    return between || addOnReaches(model, el, box);
   }
   if ("position" in el) return within(el.position, 0, box) || bodyReaches(model, el, box);
   if ("outline" in el) {
@@ -77,21 +85,57 @@ function bodyReaches(model: ModelState, el: Extract<BimElement, { readonly posit
       return overlap(ports, box);
     }
     default:
-      return false;
+      return addOnReaches(model, el, box);
   }
 }
 
-/** Records never change in place, so a box stands until its record, its type's or the add-ons drawing it are replaced. */
-const COMPONENT_BOXES = new WeakMap<Component, { readonly type: BimElement | undefined; readonly packs: PackSet; readonly box: PlanBox }>();
+/** An add-on's element outside the box by the points it was placed by: does its path or body reach in? The kernel's own rows have neither. */
+function addOnReaches(model: ModelState, el: BimElement, box: PlanBox): boolean {
+  const row = kindRowOf(el.kind);
+  if (!row?.solid && !row?.shape?.points) return false;
+  return overlap(measuredBody(model, el, (own) => {
+    for (const q of row.shape?.points?.(el) ?? []) growBox(own, q);
+  }), box);
+}
 
-/** A component: its size at any turn, with its class's body (a joined footing's outline reaches past its size). */
-function componentBox(model: ModelState, el: Component): PlanBox {
-  const type = el.typeId === undefined ? undefined : model.elements[el.typeId];
+/**
+ * Does the actual visible solid meet the window? A bounding box can include an empty
+ * courtyard, and the placement path itself may be offset from the profile it carries.
+ * Test the same phase, detail and geometry that will be projected on the sheet.
+ */
+export function solidInPlanBox(solid: ElementSolid, box: PlanBox): boolean {
+  const window = [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }];
+  const inside = (ring: readonly Vec2[]) => convexIntersectionArea(ring, window) > 0;
+  if (solid.pieces.some((piece) => inside(hull2([...piece.r0, ...piece.r1])))) return true;
+  const mesh = solid.mesh;
+  if (!mesh) return false;
+  const corner = (i: number): Vec2 => ({ x: mesh.positions[3 * (mesh.indices[i] ?? 0)] ?? NaN, y: mesh.positions[3 * (mesh.indices[i] ?? 0) + 1] ?? NaN });
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) if (inside([corner(i), corner(i + 1), corner(i + 2)])) return true;
+  return false;
+}
+
+/** Every level and its height, as one key: a stair is as long as the storey it climbs. */
+const LEVEL_HEIGHTS = new WeakMap<ModelState["elements"], string>();
+
+function levelHeights(elements: ModelState["elements"]): string {
+  let key = LEVEL_HEIGHTS.get(elements);
+  if (key === undefined) LEVEL_HEIGHTS.set(elements, (key = elementsOfKind(elements, "level").map((l) => `${l.id}=${l.elevationMm}`).join("\u0001")));
+  return key;
+}
+
+/** Records never change in place, so a box stands until its record, its type's, a level's height or the add-ons drawing it change. */
+const BODY_BOXES = new WeakMap<BimElement, { readonly type: BimElement | undefined; readonly packs: PackSet; readonly levels: string; readonly box: PlanBox }>();
+
+/** An element's body in plan, and whatever `placed` adds to it from the record itself. */
+function measuredBody(model: ModelState, el: BimElement, placed: (box: Growing) => void): PlanBox {
+  const typeId = "typeId" in el ? el.typeId : undefined;
+  const type = typeId === undefined ? undefined : model.elements[typeId];
   const packs = activePackSet();
-  const held = COMPONENT_BOXES.get(el);
-  if (held && held.type === type && held.packs === packs) return held.box;
-  const reach = Math.hypot(el.size.x, el.size.y) / 2;
-  const box: Growing = { minX: el.position.x - reach, minY: el.position.y - reach, maxX: el.position.x + reach, maxY: el.position.y + reach };
+  const levels = levelHeights(model.elements);
+  const held = BODY_BOXES.get(el);
+  if (held && held.type === type && held.packs === packs && held.levels === levels) return held.box;
+  const box = nothing();
+  placed(box);
   // Heights don't matter here, so neither does the floor.
   const solid = elementSolid(model, el, 0);
   for (const piece of solid?.pieces ?? []) for (const ring of [piece.r0, piece.r1]) for (const q of ring) growBox(box, q);
@@ -101,8 +145,17 @@ function componentBox(model: ModelState, el: Component): PlanBox {
     const y = at[i + 1];
     if (x !== undefined && y !== undefined) growBox(box, { x, y });
   }
-  COMPONENT_BOXES.set(el, { type, packs, box });
+  BODY_BOXES.set(el, { type, packs, levels, box });
   return box;
+}
+
+/** A component: its size at any turn, with its class's body (a joined footing's outline reaches past its size). */
+function componentBox(model: ModelState, el: Component): PlanBox {
+  const reach = Math.hypot(el.size.x, el.size.y) / 2;
+  return measuredBody(model, el, (box) => {
+    growBox(box, { x: el.position.x - reach, y: el.position.y - reach });
+    growBox(box, { x: el.position.x + reach, y: el.position.y + reach });
+  });
 }
 
 /** A part's box in its own plan frame, and how far that is from its insertion point at any turn. */

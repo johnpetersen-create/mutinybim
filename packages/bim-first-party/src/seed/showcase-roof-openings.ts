@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, PartTypeDefinition, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { extractSpaceAnalyticalBoundaries, type Command, type ElementId, type ModelState, type PartTypeDefinition, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { evaluateAnalyticalDesignDaySpaces } from "@permitzip/bim-pack-thermal";
+import { convert } from "@permitzip/bim-units";
 
 /**
  * A-1109: openings through a pitched roof. A 40 x 24 ft gable roof on the
@@ -8,8 +10,10 @@ import type { Command, PartTypeDefinition, ScheduleDefinitionV2 } from "@permitz
  * each curb comes up through its opening from below the roof with 1 in clear,
  * so the clash check is quiet; close an opening and it reports what stood in
  * it. The roof takes its thickness from its roof type, and the roof schedule
- * gives the type and the areas less the openings. Synthetic, far outside the
- * campus.
+ * gives the type and the areas less the openings. The skylight's type states
+ * an SHGC and the hatch's a U-value, so the energy model reads one as glass and
+ * the other as opaque; the note gives the result for a room under the roof.
+ * Synthetic, far outside the campus.
  */
 const FT = 304.8;
 const IN = 25.4;
@@ -68,13 +72,17 @@ const ROOF_AREA_SCHEDULE: ScheduleDefinitionV2 = {
   display: { textSizeMm: 2.3, emptyText: "NONE" },
 };
 
-/** An open curb, 2 in thick, 1 in clear of its opening all round. */
-function curbType(typeName: string, opening: { readonly widthIn: number; readonly depthIn: number }, heightFt: number): PartTypeDefinition {
+/** What the units on the curbs state: U-value in W/(m²·K), and the solar heat gain coefficient of the glass. */
+export const ROOF_OPENINGS_THERMAL = { hatch: { u_value: 1.1 }, skylight: { u_value: 2.8, shgc: 0.35 } } as const;
+const THERMAL_LABELS: Readonly<Record<string, string>> = { u_value: "U-value, W/(m²·K)", shgc: "Solar heat gain coefficient (SHGC)" };
+
+/** An open curb, 2 in thick, 1 in clear of its opening all round, with the thermal values of the unit on it. */
+function curbType(typeName: string, opening: { readonly widthIn: number; readonly depthIn: number }, heightFt: number, thermal: Readonly<Record<string, number>>): PartTypeDefinition {
   const width = Math.round((opening.widthIn - 2) * IN), depth = Math.round((opening.depthIn - 2) * IN), wall = Math.round(2 * IN);
   const rings = [["outer", width, depth], ["bore", width - 2 * wall, depth - 2 * wall]] as const;
   const corners = (w: number, d: number) => [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]] as const;
   return {
-    familyName: "Roof curb", typeName, category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], geometry: [],
+    familyName: "Roof curb", typeName, category: "generic", typeParams: Object.keys(thermal).map((name) => ({ name, label: THERMAL_LABELS[name] ?? name, kind: "number" as const })), typeValues: { ...thermal }, instanceParams: [], connectors: [], geometry: [],
     symbol: rings.map(([, w, d]) => ({ kind: "rect", center: [0, 0], size: [w, d] })),
     tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase" },
     model: {
@@ -112,13 +120,52 @@ export function showcaseRoofOpenings(): readonly Command[] {
     // Rectangular duct sides run with the plan axes: 20 in along x, 14 in along y.
     riser(ROOF_OPENINGS_DUCTS.rect, { id: SYSTEMS.rect, kind: "supply_air", name: "A-1109 supply" }, { shape: "rect", width: Math.round(14 * IN), height: Math.round(20 * IN) }, supply),
     riser(ROOF_OPENINGS_DUCTS.round, { id: SYSTEMS.round, kind: "exhaust_air", name: "A-1109 exhaust" }, { shape: "round", diameter: Math.round(12 * IN) }, round),
-    curb(ROOF_OPENINGS_IDS.hatch, "showcase:a1109-hatch-curb@1", curbType("Hatch, 36 x 30 in", hatch, 3), hatch, underside(hatch.y) - 1, "RH-1"),
-    curb(ROOF_OPENINGS_IDS.skylight, "showcase:a1109-skylight-curb@1", curbType("Skylight, 48 x 48 in", skylight, 3.5), skylight, underside(skylight.y) - 1.5, "SK-1"),
+    curb(ROOF_OPENINGS_IDS.hatch, "showcase:a1109-hatch-curb@1", curbType("Hatch, 36 x 30 in", hatch, 3, ROOF_OPENINGS_THERMAL.hatch), hatch, underside(hatch.y) - 1, "RH-1"),
+    curb(ROOF_OPENINGS_IDS.skylight, "showcase:a1109-skylight-curb@1", curbType("Skylight, 48 x 48 in", skylight, 3.5, ROOF_OPENINGS_THERMAL.skylight), skylight, underside(skylight.y) - 1.5, "SK-1"),
   ];
 }
 
+type SeedRunner = (model: ModelState, commands: readonly Command[]) => ModelState;
+const STUDY_ROOM = "a1109-study-room" as ElementId;
+
+/**
+ * A room under the whole roof in a copy of `model`, one story up to its eaves:
+ * with the openings as drawn, or closed. A corner under each end of the ridge
+ * gives the room both slopes as its top. Nothing is saved.
+ */
+export function roofOpeningsRoom(model: ModelState, run: SeedRunner, closed = false): ModelState {
+  const outline = [at(0, 0), at(W, 0), at(W, D / 2), at(W, D), at(0, D), at(0, D / 2)];
+  return run(model, [
+    { type: "create_space", spaces: [{ spaceId: STUDY_ROOM, levelId: "L2", number: "A1109", name: "ROOM UNDER THE ROOF", outline }] },
+    ...(closed ? [{ type: "set_element_placement", elementId: ROOF_OPENINGS_IDS.roof, placement: { kind: "area", levelId: "ROOF", vertical: "bottom", offsetMm: 0, outline: rect(0, 0, W, D), holes: [] } } as Command] : []),
+  ]);
+}
+
+/** The roof over that room as the energy model reads it, and the room's peak cooling load, W. */
+export function roofOpeningsEnergy(model: ModelState) {
+  const space = evaluateAnalyticalDesignDaySpaces({ model, allowedSpaceIds: new Set([STUDY_ROOM]) }).spaces[0];
+  const roofs = extractSpaceAnalyticalBoundaries(model, STUDY_ROOM)?.surfaces.filter((s) => s.category === "roof") ?? [];
+  if (!space || roofs.length === 0) throw new Error("Showcase A-1109: the room under the roof has no load or no roof.");
+  const subs = roofs.flatMap((s) => s.subSurfaces);
+  const areaM2 = (id: string) => subs.filter((s) => s.elementId === id).reduce((sum, s) => sum + s.grossAreaM2, 0);
+  return {
+    coolingW: space.coolingTotalW,
+    skylightM2: areaM2(ROOF_OPENINGS_IDS.skylight),
+    hatchM2: areaM2(ROOF_OPENINGS_IDS.hatch),
+    countedAsRoof: [...new Set(roofs.flatMap((s) => s.roofedOpenings ?? []).map((o) => o.elementId))].sort(),
+  };
+}
+
+/** What the note says of the energy model, worked in a copy when the Showcase is made. */
+function energyWords(model: ModelState, run: SeedRunner): string {
+  const drawn = roofOpeningsEnergy(roofOpeningsRoom(model, run));
+  const closed = roofOpeningsEnergy(roofOpeningsRoom(model, run, true));
+  const btuh = (w: number) => `${(Math.round(convert(w, "W", "Btu/h") / 10) * 10).toLocaleString("en-US")} Btu/h`;
+  return `4. Energy model: the skylight counts as glass, the hatch as opaque and the duct openings as roof. For a trial room under this roof, not in this model, peak cooling goes from ${btuh(closed.coolingW)} uncut to ${btuh(drawn.coolingW)}.`;
+}
+
 /** A-1109's group, plan, two sections, 3D view, roof area schedule, sheet and note. Run after `showcaseRoofOpenings`. */
-export function showcaseRoofOpeningsSheet(ids: readonly string[]): readonly Command[] {
+export function showcaseRoofOpeningsSheet(model: ModelState, run: SeedRunner, ids: readonly string[]): readonly Command[] {
   const show = { [GROUP]: "show" } as const;
   const section = (viewId: string, name: string, xFt: number): Command => ({
     type: "create_view", viewId, name, viewType: "section",
@@ -132,7 +179,7 @@ export function showcaseRoofOpeningsSheet(ids: readonly string[]): readonly Comm
       crop: { min: at(-3, -7), max: at(W + 3, D + 3) }, props: { level: "Roof", discipline: "architecture", scale: 96, showLineCodes: false, groupDisplay: show },
     },
     section(ROOF_OPENINGS_VIEWS.ducts, "Section through the ducts", ROOF_OPENINGS.rect.x),
-    section(ROOF_OPENINGS_VIEWS.ridge, "Section through the skylight at the ridge", ROOF_OPENINGS.skylight.x + 1.5),
+    section(ROOF_OPENINGS_VIEWS.ridge, "Section at the ridge skylight", ROOF_OPENINGS.skylight.x + 1.5),
     {
       type: "create_3d_view", viewId: ROOF_OPENINGS_VIEWS.body, name: "Roof openings from the south-west", lookFrom: "south_west", projection: "orthographic", showCropBox: false,
       cropBox: { center: { ...at(W / 2, D / 2), z: mm(26) }, halfSize: { x: mm(W / 2 + 2), y: mm(D / 2 + 2), z: mm(7) }, rotationDeg: 0 },
@@ -160,8 +207,9 @@ export function showcaseRoofOpeningsSheet(ids: readonly string[]): readonly Comm
         { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
         { runs: [{ text: "1. Plan: four openings. The ridge line stops at the skylight and carries on past it." }] },
         { runs: [{ text: "2. Sections: each duct and curb comes up through its opening with 1 in clear, so the clash check has no finding for it." }] },
-        { runs: [{ text: "3. Schedule: the roof's plan and surface areas are less its openings. Its type, R-1, gives it its 10 in thickness." }] },
-        { runs: [{ text: "Run it: building.roofOpening(ctx, { roof, center, width, depth }) cuts a roof already drawn. In the editor: Architecture, Roof opening. building.roofType makes a type and building.setType changes a roof to it: the openings stay. The roof-opening example runs all three." }] },
+        { runs: [{ text: "3. Schedule: areas less the openings. The roof's type, R-1, gives the 10 in thickness." }] },
+        { runs: [{ text: energyWords(model, run) }] },
+        { runs: [{ text: "Script: building.roofOpening. Editor: Architecture, Roof opening. Examples: roof-opening, skylight-energy." }] },
       ],
     },
   ];

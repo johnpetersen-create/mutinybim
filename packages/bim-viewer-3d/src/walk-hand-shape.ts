@@ -16,12 +16,12 @@ export interface Digit {
 
 /** Index to little finger. Each length ends at the middle of the fingertip's ball. */
 export const FINGERS: readonly [Digit, Digit, Digit, Digit] = [
-  { at: [-0.0285, 0.091, 0.001], bones: [0.043, 0.025, 0.015], radii: [0.0098, 0.0092, 0.0085, 0.0074], fan: 0.2 },
-  { at: [-0.0095, 0.094, 0.003], bones: [0.046, 0.029, 0.014], radii: [0.01, 0.0095, 0.0087, 0.0076], fan: 0.045 },
-  { at: [0.0095, 0.091, 0.002], bones: [0.043, 0.028, 0.0145], radii: [0.0097, 0.0091, 0.0083, 0.0073], fan: -0.11 },
-  { at: [0.0275, 0.083, -0.001], bones: [0.035, 0.02, 0.013], radii: [0.0088, 0.0081, 0.0074, 0.0065], fan: -0.29 },
+  { at: [-0.0276, 0.091, 0.001], bones: [0.0445, 0.0238, 0.0142], radii: [0.0092, 0.0084, 0.0075, 0.0057], fan: 0.2 },
+  { at: [-0.0092, 0.094, 0.003], bones: [0.048, 0.0272, 0.0145], radii: [0.0094, 0.0086, 0.0076, 0.0058], fan: 0.045 },
+  { at: [0.0092, 0.091, 0.002], bones: [0.0445, 0.0262, 0.0142], radii: [0.0091, 0.0083, 0.0074, 0.0056], fan: -0.11 },
+  { at: [0.0264, 0.083, -0.001], bones: [0.036, 0.0195, 0.013], radii: [0.0082, 0.0074, 0.0065, 0.005], fan: -0.29 },
 ];
-export const THUMB = { at: [-0.021, 0.022, -0.008], bones: [0.044, 0.032, 0.02], radii: [0.0145, 0.0118, 0.0106, 0.0088], fan: 0.82, forward: 0.4 } as const;
+export const THUMB = { at: [-0.021, 0.022, -0.008], bones: [0.044, 0.032, 0.0205], radii: [0.0138, 0.0106, 0.0095, 0.0072], fan: 0.82, forward: 0.4 } as const;
 /** Half the palm's thickness where a bar crosses it, below the knuckles. */
 export const PALM_HALF_M = 0.0135;
 /** Wrist to elbow, and elbow to shoulder. */
@@ -74,57 +74,76 @@ function blend(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 
+/** One digit as drawn, straight out from its knuckle. `out` is the way its nail faces. */
 interface Chain {
-  readonly tubes: readonly Tube[];
   readonly at: THREE.Vector3;
+  readonly across: THREE.Vector3;
   readonly along: THREE.Vector3;
+  readonly out: THREE.Vector3;
   readonly bones: readonly [number, number, number];
+  readonly radii: readonly [number, number, number, number];
   readonly bone: number;
 }
 
 function chains(): readonly Chain[] {
-  const make = (at: THREE.Vector3, along: THREE.Vector3, { bones, radii }: Pick<Digit, "bones" | "radii">, bone: number): Chain => {
-    let s = 0;
-    const tubes = bones.map((length, i) => {
-      const a = at.clone().addScaledVector(along, s);
-      s += length;
-      return { a, b: at.clone().addScaledVector(along, s), from: radii[i] ?? 0, to: radii[i + 1] ?? 0 };
-    });
-    return { tubes, at, along, bones, bone };
+  const make = (at: readonly [number, number, number], frame: THREE.Matrix4, { bones, radii }: Pick<Digit, "bones" | "radii">, bone: number): Chain => {
+    const across = new THREE.Vector3(), along = new THREE.Vector3(), out = new THREE.Vector3();
+    frame.extractBasis(across, along, out);
+    return { at: new THREE.Vector3(...at), across, along, out, bones, radii, bone };
   };
-  const thumb = thumbFrame(new THREE.Matrix4(), THUMB.fan, THUMB.forward);
   return [
-    make(new THREE.Vector3(...THUMB.at), new THREE.Vector3().setFromMatrixColumn(thumb, 1), THUMB, THUMB_BONE),
-    ...FINGERS.map((f, i) => make(new THREE.Vector3(...f.at), new THREE.Vector3(-Math.sin(f.fan), Math.cos(f.fan), 0), f, fingerBone(i))),
+    make(THUMB.at, thumbFrame(new THREE.Matrix4(), THUMB.fan, THUMB.forward), THUMB, THUMB_BONE),
+    ...FINGERS.map((f, i) => make(f.at, new THREE.Matrix4().makeRotationZ(f.fan), f, fingerBone(i))),
   ];
+}
+
+/** How far along a digit a point is, counted in bones: 0 at the knuckle, 1 and 2 at its joints, 3 at the end. */
+function jointsAlong({ at, along, bones: [a, b, c] }: Chain, x: number, y: number, z: number): number {
+  const s = (x - at.x) * along.x + (y - at.y) * along.y + (z - at.z) * along.z;
+  return s < a ? s / a : s < a + b ? 1 + (s - a) / b : 2 + (s - a - b) / c;
+}
+
+/** Distance to one digit. Each bone is a little slimmer than its joints and fuller on the palm side, and the end is flatter than it is wide. */
+function toDigit({ at, across, along, out, bones, radii }: Chain, x: number, y: number, z: number): number {
+  const px = x - at.x, py = y - at.y, pz = z - at.z;
+  const s = px * along.x + py * along.y + pz * along.z;
+  const a = px * across.x + py * across.y + pz * across.z;
+  const b = px * out.x + py * out.y + pz * out.z;
+  const [first, second, third] = bones, length = first + second + third;
+  const t = Math.min(length, Math.max(0, s));
+  const i = t < first ? 0 : t < first + second ? 1 : 2;
+  const u = i === 0 ? t / first : i === 1 ? (t - first) / second : (t - first - second) / third;
+  const belly = 4 * u * (1 - u), flat = b * (1 + (0.17 * t) / length);
+  const round = Math.sqrt(a * a + flat * flat);
+  const radius = (radii[i] ?? 0) * (1 - u) + (radii[i + 1] ?? 0) * u + belly * (flat < 0 ? (0.0011 * -flat) / Math.max(round, 1e-6) : 0) - belly * 0.0006;
+  const past = s - t;
+  // Called hundreds of thousands of times, and Math.hypot is many times slower.
+  return (past === 0 ? round : Math.sqrt(round * round + past * past)) - radius;
 }
 
 /** Everything of the hand but its digits. */
 const PALM_TUBES: readonly Tube[] = [
-  tube([-0.011, 0.012, 0], [-0.027, 0.086, 0], 0.0145, 0.0122),
+  tube([-0.011, 0.012, 0], [-0.027, 0.086, 0], 0.0145, 0.0112),
   tube([-0.004, 0.012, 0.001], [-0.0095, 0.088, 0.002], 0.0145, 0.0126),
   tube([0.004, 0.012, 0], [0.0095, 0.086, 0.001], 0.0145, 0.0122),
-  tube([0.011, 0.012, -0.002], [0.0265, 0.077, -0.002], 0.0145, 0.0112),
+  tube([0.011, 0.012, -0.002], [0.0268, 0.08, -0.002], 0.0145, 0.0104),
   // The heel of the hand, below the little finger and below the thumb.
-  tube([0.017, 0.018, -0.006], [0.026, 0.05, -0.006], 0.0125, 0.0105),
+  tube([0.0165, 0.018, -0.005], [0.0272, 0.06, -0.0045], 0.0125, 0.0103),
   tube([-0.014, 0.018, -0.006], [-0.024, 0.045, -0.009], 0.013, 0.0125),
 ];
-const WRIST_TUBES: readonly Tube[] = [tube([-0.012, -0.055, 0], [-0.0105, 0.012, 0], 0.0185, 0.0165), tube([0.012, -0.055, 0], [0.0105, 0.012, 0], 0.0185, 0.0165)];
+const WRIST_TUBES: readonly Tube[] = [tube([-0.0125, -0.055, 0], [-0.0105, 0.012, 0], 0.0158, 0.0155), tube([0.0125, -0.055, 0], [0.0105, 0.012, 0], 0.0158, 0.0155)];
 
 function handDistance(digits: readonly Chain[], x: number, y: number, z: number): number {
   let palm = Infinity;
   for (const t of WRIST_TUBES) palm = Math.min(palm, palm === Infinity ? toTube(t, x, y, z) : blend(palm, toTube(t, x, y, z), 0.012));
   for (const t of PALM_TUBES) palm = blend(palm, toTube(t, x, y, z), 0.01);
-  let fingers = Infinity;
-  digits.forEach(({ tubes }, i) => {
-    if (i === 0) return;
-    let finger = Infinity;
-    for (const t of tubes) finger = Math.min(finger, toTube(t, x, y, z));
-    fingers = Math.min(fingers, finger);
+  let fingers = Infinity, thumb = Infinity;
+  digits.forEach((digit, i) => {
+    const away = toDigit(digit, x, y, z);
+    if (i === 0) thumb = away;
+    else fingers = Math.min(fingers, away);
   });
-  let thumb = Infinity;
-  for (const t of digits[0]?.tubes ?? []) thumb = Math.min(thumb, toTube(t, x, y, z));
-  return blend(blend(palm, fingers, 0.007), thumb, 0.011);
+  return blend(blend(palm, fingers, 0.009), thumb, 0.013);
 }
 
 /** One closed surface around everything `distance` says is inside: a point in each cell the surface crosses, joined to its neighbours (surface nets). */
@@ -176,8 +195,8 @@ function surface(min: THREE.Vector3, max: THREE.Vector3, cell: number, distance:
   return { points, faces };
 }
 
-/** What a corner is made of, on the glove and then on the arm. */
-export const HAND_ZONES = { fabric: 0, panel: 1, ink: 2, seam: 3, rubber: 4, silver: 5, trim: 6, sleeve: 7, stripe: 8 } as const;
+/** What a corner is made of, on the glove and then on the arm. `silver` is the hard plates, `panel` the walker's colour on them, and `light` the lamp at the wrist. */
+export const HAND_ZONES = { fabric: 0, panel: 1, ink: 2, seam: 3, rubber: 4, silver: 5, trim: 6, sleeve: 7, stripe: 8, light: 9 } as const;
 export type HandZone = (typeof HAND_ZONES)[keyof typeof HAND_ZONES];
 
 export interface HandShape {
@@ -186,19 +205,16 @@ export interface HandShape {
   readonly skinIndex: Uint16Array;
   readonly skinWeight: Float32Array;
   readonly zone: Uint8Array;
-  /** 0 on the back of the hand, 1 on the palm side. */
-  readonly palm: Float32Array;
+  /** More than 0 where the palm and fingertips have their grip, and less where they don't. */
+  readonly grip: Float32Array;
+  /** How far along its digit a corner is, counted in bones (`jointsAlong`). Less than 0 off the digits. */
+  readonly joint: Float32Array;
   /** How light each corner is beside its colour. */
   readonly shade: Float32Array;
   readonly index: Uint32Array;
 }
 
-const CELL_M = 0.0027;
-/** Each finger bone is a piece of its own, from the knuckle out. The thumb is fabric as far as its first joint. */
-const FINGER_ZONES = [HAND_ZONES.rubber, HAND_ZONES.ink, HAND_ZONES.seam] as const;
-/** How far up each digit its first piece starts. */
-const FINGER_FROM = 0.006, THUMB_FROM = 0.014;
-const THUMB_ZONES = [HAND_ZONES.fabric, HAND_ZONES.rubber, HAND_ZONES.seam] as const;
+const CELL_M = 0.0023;
 
 /** Corners being gathered, with the bones each follows. */
 class Corners {
@@ -207,7 +223,8 @@ class Corners {
   readonly skinIndex: number[] = [];
   readonly skinWeight: number[] = [];
   readonly zone: number[] = [];
-  readonly palm: number[] = [];
+  readonly grip: number[] = [];
+  readonly joint: number[] = [];
   readonly shade: number[] = [];
   readonly index: number[] = [];
   private readonly weights = new Float32Array(BONES);
@@ -216,7 +233,8 @@ class Corners {
     this.position.push(p.x, p.y, p.z);
     this.normal.push(n.x, n.y, n.z);
     this.zone.push(zone);
-    this.palm.push(0);
+    this.grip.push(-1);
+    this.joint.push(-1);
     this.shade.push(shade);
     this.weights.fill(0);
     follow(this.weights);
@@ -238,20 +256,9 @@ class Corners {
   }
 }
 
-/** A corner within half a cell of where a digit's colour changes moves along the digit onto that line, so the edge runs straight. */
-function alignToJoints(digits: readonly Chain[], p: THREE.Vector3): void {
-  digits.forEach(({ tubes, at, along, bones }, d) => {
-    if (Math.min(...tubes.map((t) => toTube(t, p.x, p.y, p.z))) > 0.0005) return;
-    const s = (p.x - at.x) * along.x + (p.y - at.y) * along.y + (p.z - at.z) * along.z;
-    for (const edge of [d === 0 ? THUMB_FROM : FINGER_FROM, bones[0], bones[0] + bones[1]]) {
-      if (Math.abs(s - edge) < CELL_M / 2) p.addScaledVector(along, edge - s);
-    }
-  });
-}
-
 /** The glove itself. Fingers fan out here, so each has a surface of its own before the bones bring them together. */
 function addHand(out: Corners, digits: readonly Chain[], distance: Distance): void {
-  const { points, faces } = surface(new THREE.Vector3(-0.108, -0.052, -0.066), new THREE.Vector3(0.068, 0.2, 0.026), CELL_M, distance);
+  const { points, faces } = surface(new THREE.Vector3(-0.108, -0.052, -0.066), new THREE.Vector3(0.068, 0.202, 0.026), CELL_M, distance);
   const p = new THREE.Vector3(), n = new THREE.Vector3();
   const slope = () => {
     const e = 0.0006, d = distance(p.x, p.y, p.z);
@@ -262,21 +269,23 @@ function addHand(out: Corners, digits: readonly Chain[], distance: Distance): vo
   for (let i = 0; i < points.length; i += 3) {
     p.set(points[i] ?? 0, points[i + 1] ?? 0, points[i + 2] ?? 0);
     p.addScaledVector(slope(), -distance(p.x, p.y, p.z));
-    alignToJoints(digits, p);
     slope();
     // Skin that something else is close in front of is darker: between the fingers, in the crook of the thumb.
     const open = clamp(distance(p.x + n.x * 0.009, p.y + n.y * 0.009, p.z + n.z * 0.009) / 0.009, 0, 1);
     let shade = lerp(0.55, 1, open);
     let total = 0;
-    let zone: HandZone = HAND_ZONES.fabric;
-    digits.forEach(({ tubes }, d) => {
-      const away = Math.min(...tubes.map((t) => toTube(t, p.x, p.y, p.z)));
+    let joint = -1;
+    // The palm side has the grip, down to the wrist.
+    let grip = Math.min(-n.z - 0.3, (p.y - 0.004) * 60);
+    digits.forEach((digit, d) => {
+      const away = toDigit(digit, p.x, p.y, p.z);
       total += near[d] = Math.exp(-Math.max(away, 0) / 0.004);
     });
     const add = out.add(p, n, HAND_ZONES.fabric, 1, (weights) => {
       const wrist = smoothstep(p.y, -0.022, 0.01);
       weights[FOREARM] = 1 - wrist;
-      digits.forEach(({ at, along, bones, bone }, d) => {
+      digits.forEach((digit, d) => {
+        const { at, along, out: nail, bones, bone } = digit;
         const share = ((near[d] ?? 0) / Math.max(total, 1e-6)) * wrist;
         const s = (p.x - at.x) * along.x + (p.y - at.y) * along.y + (p.z - at.z) * along.z;
         const soft = d === 0 ? 0.011 : 0.0075;
@@ -290,23 +299,37 @@ function addHand(out: Corners, digits: readonly Chain[], distance: Distance): vo
         weights[bone + 1] = (weights[bone + 1] ?? 0) + share * own * joins[1] * (1 - joins[2]);
         weights[bone + 2] = (weights[bone + 2] ?? 0) + share * own * joins[2];
         if (total < 1e-3 || share < 0.5 * wrist) return;
-        // Corners on a line between two pieces belong to the outer one.
-        const on = s + CELL_M / 4;
-        if (on > (d === 0 ? THUMB_FROM : FINGER_FROM)) zone = (d === 0 ? THUMB_ZONES : FINGER_ZONES)[on < bones[0] ? 0 : on < bones[0] + bones[1] ? 1 : 2];
-        // Creases where the digit bends.
-        for (const joint of [bones[0], bones[0] + bones[1]]) shade *= 1 - 0.09 * Math.exp(-(((s - joint) / 0.0022) ** 2));
+        joint = jointsAlong(digit, p.x, p.y, p.z);
+        // Along a finger the grip keeps to the palm side, and at its end it wraps right over.
+        grip = lerp(grip, Math.max(-n.dot(nail) - 0.12, (joint - 2.42) * 2), own);
       });
       if (total < 1e-6) weights[PALM] = wrist;
     });
-    out.zone[add] = zone;
-    out.palm[add] = smoothstep(-n.z, -0.05, 0.45);
+    out.grip[add] = grip;
+    out.joint[add] = joint;
     out.shade[add] = shade;
   }
   for (const f of faces) out.index.push(first + f);
+  soften(out.grip, faces);
+}
+
+/** Level each value a little with its neighbours', so the edge drawn where the grip starts runs smooth. */
+function soften(values: number[], faces: readonly number[]): void {
+  const sum = new Float32Array(values.length), count = new Uint8Array(values.length);
+  for (let round = 0; round < 9; round++) {
+    sum.fill(0);
+    count.fill(0);
+    faces.forEach((a, i) => {
+      const b = faces[i % 3 === 2 ? i - 2 : i + 1] ?? a;
+      sum[a] = (sum[a] ?? 0) + (values[b] ?? 0);
+      count[a] = (count[a] ?? 0) + 1;
+    });
+    count.forEach((n, i) => { if (n > 0) values[i] = ((values[i] ?? 0) + (sum[i] ?? 0) / n) / 2; });
+  }
 }
 
 type Distance = (x: number, y: number, z: number) => number;
-const { fabric, panel, ink, seam, rubber, silver, trim, sleeve, stripe } = HAND_ZONES;
+const { panel, ink, seam, rubber, silver, trim, sleeve, stripe, light: lamp } = HAND_ZONES;
 
 /** A pad lying on a surface: its middle, which way its width and height run, its size, and how far it stands up. */
 interface Plate {
@@ -317,28 +340,34 @@ interface Plate {
   readonly rise: number;
   readonly zone: HandZone;
   readonly bone: number;
+  /** How much narrower it is at its near end than at its far end, from 0 to 1. */
+  readonly taper?: number;
 }
 
 /** Rings of a plate from the rim in: how many bevels in, what share of its rise, and how much of what is left of its size. The last ones close it. */
-const PLATE_RINGS = [[0, -0.6, 1], [0, 0.45, 1], [0.35, 0.85, 1], [1, 1, 1], [1.3, 1, 1], [1.3, 1, 0.6], [1.3, 1, 0.2]] as const;
-const PLATE_SIDES = 20;
+const PLATE_RINGS = [[0, -0.8, 1], [0, 0.35, 1], [0.25, 0.75, 1], [1, 1, 1], [1.25, 1, 1], [1.25, 1, 0.6], [1.25, 1, 0.2]] as const;
+const PLATE_SIDES = 36;
+/** Light on each ring of a hard plate: dark where it meets the glove, bright along the bevel. */
+const PLATE_LIGHT = [0.4, 0.9, 2.1, 1.7, 1] as const;
 
 /** One plate, bent to what is under it, with a rounded outline and a soft bevel. It follows one bone, so it never stretches. */
-function addPlate(out: Corners, distance: Distance, { at, x, y, size, rise, zone, bone }: Plate): void {
+function addPlate(out: Corners, distance: Distance, { at, x, y, size, rise, zone, bone, taper = 0 }: Plate): void {
   const z = new THREE.Vector3().crossVectors(x, y).normalize();
-  const bevel = Math.min(size[0], size[1]) * 0.16;
+  const hard = zone === silver || zone === rubber;
+  const bevel = Math.min(Math.min(size[0], size[1]) * 0.2, 0.0014);
   const p = new THREE.Vector3(), n = new THREE.Vector3();
   const position: number[] = [], index: number[] = [];
   for (const [inset, up, share] of PLATE_RINGS) {
     const w = (size[0] / 2 - inset * bevel) * share, h = (size[1] / 2 - inset * bevel) * share;
     for (let i = 0; i < PLATE_SIDES; i++) {
-      // A square with well rounded corners.
+      // A square with round corners, and more points where it turns.
       const a = ((i + 0.5) / PLATE_SIDES) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-      p.set(...at).addScaledVector(x, Math.sign(c) * Math.sqrt(Math.abs(c)) * w).addScaledVector(y, Math.sign(s) * Math.sqrt(Math.abs(s)) * h).addScaledVector(z, 0.03);
+      const u = Math.sign(c) * Math.sqrt(Math.abs(c)), v = Math.sign(s) * Math.sqrt(Math.abs(s));
+      p.set(...at).addScaledVector(x, u * w * (1 - taper * (0.5 - v / 2))).addScaledVector(y, v * h).addScaledVector(z, 0.03);
       // Down onto the surface, and no further than its middle where a plate hangs over an edge.
       for (let step = 0, left = 0.03; step < 24 && left > 0; step++) {
         const d = Math.min(distance(p.x, p.y, p.z), left);
-        if (d < 1e-5) break;
+        if (Math.abs(d) < 1e-5) break;
         p.addScaledVector(z, -d);
         left -= d;
       }
@@ -358,9 +387,22 @@ function addPlate(out: Corners, distance: Distance, { at, x, y, size, rise, zone
   shape.computeVertexNormals();
   const normal = shape.getAttribute("normal");
   const first = out.zone.length;
+  // Inside its bevel a plate is a smooth low dome to the light, whatever small waves the glove under it has.
+  const face = new THREE.Vector3(), middle = new THREE.Vector3();
+  for (let i = top; i < normal.count; i++) {
+    face.add(n.fromBufferAttribute(normal, i));
+    middle.add(p.fromArray(position, i * 3));
+  }
+  face.normalize();
+  middle.divideScalar(PLATE_SIDES);
+  for (let i = 4 * PLATE_SIDES; i < normal.count; i++) {
+    p.fromArray(position, i * 3).sub(middle);
+    n.copy(face).addScaledVector(p.addScaledVector(face, -p.dot(face)), 0.7 / Math.max(size[0], size[1])).normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
   for (let i = 0; i < normal.count; i++) {
     const ring = Math.floor(i / PLATE_SIDES);
-    out.add(p.fromArray(position, i * 3), n.fromBufferAttribute(normal, i), zone, ring === 0 ? 0.5 : ring === 1 ? 0.8 : 1, (weights) => { weights[bone] = 1; });
+    out.add(p.fromArray(position, i * 3), n.fromBufferAttribute(normal, i), zone, ring > 0 && !hard ? 1 : PLATE_LIGHT[ring] ?? 1, (weights) => { weights[bone] = 1; });
   }
   for (const i of index) out.index.push(first + i);
   shape.dispose();
@@ -368,28 +410,28 @@ function addPlate(out: Corners, distance: Distance, { at, x, y, size, rise, zone
 
 const ACROSS = new THREE.Vector3(1, 0, 0), ALONG = new THREE.Vector3(0, 1, 0);
 
-/** What is moulded onto the back of the glove: a panel, a guard over each knuckle and a pad along each finger. */
+/** What is moulded onto the back of the glove: a shield with the walker's colour along it, a guard over each knuckle and a pad along each finger. */
 function handPlates(digits: readonly Chain[]): readonly Plate[] {
-  const out: Plate[] = [{ at: [0.0005, 0.044, 0], x: ACROSS, y: ALONG, size: [0.057, 0.043], rise: 0.0032, zone: panel, bone: PALM }];
-  for (const [i, { at, along, bones, bone }] of digits.slice(1).entries()) {
-    const x = new THREE.Vector3(along.y, -along.x, 0), width = 2 * (FINGERS[i]?.radii[0] ?? 0);
+  const out: Plate[] = [
+    { at: [0.001, 0.047, 0], x: ACROSS, y: ALONG, size: [0.042, 0.034], rise: 0.0019, zone: silver, bone: PALM, taper: 0.34 },
+    { at: [0.001, 0.047, 0], x: ACROSS, y: ALONG, size: [0.0026, 0.024], rise: 0.0031, zone: panel, bone: PALM },
+  ];
+  for (const [i, { at, along, across, bones, bone }] of digits.slice(1).entries()) {
+    const width = 2 * (FINGERS[i]?.radii[0] ?? 0);
     const on = (s: number) => [at.x + along.x * s, at.y + along.y * s, 0] as const;
-    out.push({ at: on(-0.0095), x, y: along, size: [width * 0.98, 0.0165], rise: 0.0034, zone: silver, bone: PALM });
-    out.push({ at: on(bones[0] * 0.52), x, y: along, size: [width * 0.74, bones[0] * 0.52], rise: 0.0018, zone: fabric, bone });
+    out.push({ at: on(-0.0085), x: across, y: along, size: [width * 0.84, 0.0135], rise: 0.002, zone: silver, bone: PALM, taper: 0.2 });
+    out.push({ at: on(bones[0] * 0.55), x: across, y: along, size: [width * 0.56, bones[0] * 0.4], rise: 0.0012, zone: rubber, bone });
   }
   return out;
 }
 
 /** Half the width and half the depth of the cuff. */
-const CUFF = [0.0385, 0.0318] as const;
+const CUFF = [0.0322, 0.0232] as const;
 const cuffDistance: Distance = (x, _y, z) => (Math.hypot(x / CUFF[0], z / CUFF[1]) - 1) * CUFF[1];
-/** A tab on the back of the cuff with three slanted bars on it. */
+/** A small housing on the back of the cuff with a thin lamp across it. */
 const CUFF_PLATES: readonly Plate[] = [
-  { at: [-0.004, -0.027, 0], x: ACROSS, y: ALONG, size: [0.03, 0.022], rise: 0.0026, zone: rubber, bone: FOREARM },
-  ...[-1, 0, 1].map((i): Plate => ({
-    at: [-0.004 + i * 0.0068, -0.027, 0], x: new THREE.Vector3(Math.cos(0.36), -Math.sin(0.36), 0), y: new THREE.Vector3(Math.sin(0.36), Math.cos(0.36), 0),
-    size: [0.0032, 0.0125], rise: 0.0042, zone: silver, bone: FOREARM,
-  })),
+  { at: [0, -0.022, 0], x: ACROSS, y: ALONG, size: [0.028, 0.015], rise: 0.0022, zone: silver, bone: FOREARM },
+  { at: [0, -0.0245, 0], x: ACROSS, y: ALONG, size: [0.017, 0.0016], rise: 0.0026, zone: lamp, bone: FOREARM },
 ];
 
 /** One ring round the arm: how far back from the wrist, half its width and depth, how light it is, and what it is made of. */
@@ -401,27 +443,26 @@ interface Ring {
   readonly zone: HandZone;
 }
 
-/** The cuff and the sleeve: a tapering tube round each arm bone, a neon band round the cuff and a stripe down the arm. */
+/** The cuff and the sleeve: a slim tapering tube round each arm bone, a neon band round the cuff and a stripe down the arm. Its folds are the material's, so its outline stays clean. */
 function addSleeve(out: Corners): void {
   const cuff = (back: number, proud: number, light: number, zone: HandZone): Ring => ({ back, width: CUFF[0] + proud, depth: CUFF[1] + proud, light, zone });
   // Two rings at one place where the material changes, so the edge between them is sharp.
   const rings: Ring[] = [
     // Its mouth closes on the wrist inside it.
-    { back: 0.014, width: 0.027, depth: 0.016, light: 0.3, zone: ink }, cuff(0.008, -0.007, 0.45, ink), cuff(0.0065, -0.003, 0.8, ink), cuff(0.0085, 0, 1.05, ink), cuff(0.041, 0, 1, ink),
-    cuff(0.041, 0, 1, trim), cuff(0.042, 0.0012, 1, trim), cuff(0.0465, 0.0012, 1, trim), cuff(0.0475, 0, 0.9, trim),
-    cuff(0.0475, 0.0004, 0.8, seam), cuff(0.049, 0.002, 1, seam), cuff(0.056, 0.002, 1, seam), cuff(0.0575, 0, 0.7, seam), cuff(0.0585, -0.0022, 0.5, seam),
+    { back: 0.012, width: 0.026, depth: 0.0145, light: 0.3, zone: ink }, cuff(0.0065, -0.0045, 0.45, ink), cuff(0.0055, -0.002, 0.8, ink), cuff(0.007, 0, 1.05, ink), cuff(0.034, 0.0006, 1, ink),
+    cuff(0.034, 0.0006, 1, trim), cuff(0.0346, 0.0013, 1, trim), cuff(0.0364, 0.0013, 1, trim), cuff(0.037, 0.0006, 0.9, trim),
+    cuff(0.037, 0.0008, 0.8, seam), cuff(0.0382, 0.0024, 1, seam), cuff(0.0455, 0.0026, 1, seam), cuff(0.047, 0.001, 0.7, seam), cuff(0.048, -0.0012, 0.5, seam),
   ];
-  const STEPS = 26, FROM = 0.0585;
+  const STEPS = 28, FROM = 0.048;
   for (let i = 0; i <= STEPS; i++) {
     const t = i / STEPS;
-    const fold = (Math.sin(t * 37 + 2 * Math.sin(t * 9)) * 0.0006 + Math.sin(t * 13 + 1) * 0.0009) * Math.min(1, t * 8);
-    const swell = Math.sin(Math.PI * Math.min(1, t * 1.25)) * 0.006 + fold;
-    rings.push({ back: FROM + t * (FOREARM_M - FROM + 0.045), width: 0.0363 + 0.0097 * t + swell, depth: 0.0296 + 0.0136 * t + swell, light: i === 0 ? 0.55 : 0.94 + fold * 60, zone: sleeve });
+    const swell = Math.sin(Math.PI * Math.min(1, t * 1.25)) * 0.0025;
+    rings.push({ back: FROM + t * (FOREARM_M - FROM + 0.045), width: 0.0295 + 0.005 * t + swell, depth: 0.0215 + 0.011 * t + swell, light: i === 0 ? 0.55 : 0.94, zone: sleeve });
   }
   // The upper arm carries on past the elbow to the shoulder.
-  rings.push({ back: FOREARM_M + UPPER_ARM_M, width: 0.052, depth: 0.048, light: 0.9, zone: sleeve });
-  // Round the arm from the little finger's side over the back. The stripe's edges are doubled to keep them sharp.
-  const STRIPE = [0.55, 1.05] as const, REST = 26;
+  rings.push({ back: FOREARM_M + UPPER_ARM_M, width: 0.038, depth: 0.036, light: 0.9, zone: sleeve });
+  // Round the arm from the little finger's side over the back, where the walker sees the stripe. Its edges are doubled to keep them sharp.
+  const STRIPE = [1.2, 1.32] as const, REST = 26;
   const round: { readonly a: number; readonly striped: boolean }[] = [];
   for (let i = 0; i <= 3; i++) round.push({ a: lerp(...STRIPE, i / 3), striped: true });
   for (let i = 0; i <= REST; i++) round.push({ a: lerp(STRIPE[1], Math.PI * 2 + STRIPE[0], i / REST), striped: false });
@@ -467,6 +508,6 @@ export function handShape(): HandShape {
   return (built = {
     position: Float32Array.from(out.position), normal: Float32Array.from(out.normal),
     skinIndex: Uint16Array.from(out.skinIndex), skinWeight: Float32Array.from(out.skinWeight),
-    zone: Uint8Array.from(out.zone), palm: Float32Array.from(out.palm), shade: Float32Array.from(out.shade), index: Uint32Array.from(out.index),
+    zone: Uint8Array.from(out.zone), grip: Float32Array.from(out.grip), joint: Float32Array.from(out.joint), shade: Float32Array.from(out.shade), index: Uint32Array.from(out.index),
   });
 }

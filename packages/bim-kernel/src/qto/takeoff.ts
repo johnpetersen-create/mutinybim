@@ -1,20 +1,21 @@
-import { instancesOfType } from "../elements/types";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
 import { constructionStageIdOf, qtoGroupOf, type QtoGroup } from "./group";
-import { hostIdOf } from "./hosted";
+import { carryHostedIndex } from "./hosted";
 import { measureClassOf, measureElement } from "./measure";
+import { carryReaders, elementsToRemeasure, warmReaders } from "./readers";
 import type { MeasureDef } from "./types";
 
 /**
  * The model's takeoff: every measured quantity totalled by classification
  * code (or type, or class), size, construction stage, type and system. Built
  * once per element record and code system, then carried to the next revision by
- * re-measuring only the changed elements, the hosts they name and, when a
- * type or system changed, its instances; totals move by the difference. This is
+ * re-measuring only the changed elements and those whose quantities read them
+ * (`readers.ts`: a host, a type's instances, a space made from rooms) or, when
+ * a system changed, its members; totals move by the difference. This is
  * what a takeoff schedule summarises and what a price source multiplies (in the
  * reader's process only, `cost/price.ts`).
  */
@@ -155,22 +156,14 @@ function build(elements: Elements, set: PackSet, system: string | undefined): Ta
     own.set(el.id, c);
     apply(totals, c, 1);
   }
+  warmReaders(elements, set);
   return { set, lines: { parent: null, own, depth: 0 }, totals };
 }
 
-/** What an edit at `changedIds` may have changed the measure of. */
-function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[]): Set<string> {
-  const dirty = new Set<string>(changedIds);
+/** What an edit at `changedIds` may have changed the lines of: every measure that reads a changed record, and the members of a changed system (a line names its system's kind). */
+function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[], set: PackSet): Set<string> {
+  const dirty = elementsToRemeasure(from, to, changedIds, set);
   for (const id of changedIds) {
-    const hb = hostIdOf(from[id]);
-    const ha = hostIdOf(to[id]);
-    if (hb !== null) dirty.add(hb);
-    if (ha !== null) dirty.add(ha);
-    if (from[id]?.kind === "element_type" || to[id]?.kind === "element_type") {
-      // A type edit reaches its instances: one pass over the model, the model's own `instancesOfType`.
-      for (const inst of instancesOfType(to, id)) dirty.add(inst.id);
-      for (const inst of instancesOfType(from, id)) dirty.add(inst.id);
-    }
     if (hasSystemKind(from[id]) || hasSystemKind(to[id])) {
       // A system record edit reaches every element assigned to that system.
       for (const el of elementValues(to)) if (systemIdOf(el) === id) dirty.add(el.id);
@@ -183,7 +176,7 @@ function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[]): 
 function derive(index: TakeoffIndex, from: Elements, to: Elements, changedIds: readonly string[], system: string | undefined): TakeoffIndex {
   const own = new Map<string, Contribution | null>();
   const totals = new Map(index.totals);
-  for (const id of dirtyIds(from, to, changedIds)) {
+  for (const id of dirtyIds(from, to, changedIds, index.set)) {
     const was = contributionOf(index.lines, id);
     const el = to[id];
     const now = el ? contribute(to, el, index.set, system) : null;
@@ -290,6 +283,8 @@ export function takeoffWithContributors(elements: Elements): readonly (TakeoffTo
 export function carryTakeoff(from: Elements, to: Elements, changedIds: readonly string[]): void {
   const bySystem = cache.get(from);
   if (!bySystem || from === to) return;
+  carryHostedIndex(from, to, changedIds);
+  carryReaders(from, to, changedIds);
   let next = cache.get(to);
   if (!next) {
     next = new Map();

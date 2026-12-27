@@ -36,6 +36,15 @@ export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
 const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+const mountFields = {
+  elementId: idSchema,
+  /** Where on the host, in its frame, mm. */
+  at: z.object({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).strict(),
+  /** Its base above the host's base, mm. */
+  heightMm: z.number().finite().min(-100_000).max(100_000),
+  /** Its turn from the host's rotation, degrees. Absent: 0. */
+  turnDeg: z.number().finite().min(-360).max(360).optional(),
+};
 
 export const partHostSchema = z.discriminatedUnion("kind", [
   /**
@@ -97,8 +106,37 @@ export const partHostSchema = z.discriminatedUnion("kind", [
       faceOffsetMm: z.number().finite().min(-1000).max(1000).optional(),
     })
     .strict(),
+  /**
+   * Mounted on another placed part (a reader on a bollard) at a point in that
+   * part's own frame (+X along its rotation), and moves, turns and rises with
+   * it. Written only to peers advertising `parts:part_host`
+   * (part-model/unit-gate.ts).
+   */
+  z.object({ kind: z.literal("part"), ...mountFields }).strict(),
+  /** Native point component. Requires parts:point_component_host on both peers. */
+  z.object({ kind: z.literal("point_component"), ...mountFields }).strict(),
 ]);
 export type PartHost = z.infer<typeof partHostSchema>;
+export type PartOnPartHost = Extract<PartHost, { kind: "part" }>;
+
+/** The protocol feature for a part mounted on another part (`PartHost` kind `part`). */
+export const PARTS_PART_HOST_FEATURE = "parts:part_host";
+export const PARTS_POINT_COMPONENT_HOST_FEATURE = "parts:point_component_host";
+
+export type PartMountHost = Extract<PartHost, { kind: "part" | "point_component" }>;
+export function isPartMount(ref: PartHost | undefined): ref is PartMountHost {
+  return ref?.kind === "part" || ref?.kind === "point_component";
+}
+
+type MountCarrier = Pick<PartInstance, "id" | "mark" | "position" | "levelId" | "offsetMm" | "rotationDeg" | "host">;
+
+/** Only an explicit point placement supplies the component's level and base. */
+export function mountCarrier(el: BimElement | undefined, kind: PartMountHost["kind"]): MountCarrier | null {
+  if (kind === "part") return el?.kind === "part" && el.planned === undefined ? el : null;
+  if (el?.kind !== "component" || el.placement?.kind !== "point") return null;
+  // Plan edits update the native fields. The placement supplies the vertical datum.
+  return { id: el.id, mark: el.typeName, position: el.position, rotationDeg: el.rotationDeg, levelId: el.placement.levelId, offsetMm: el.placement.offsetMm ?? 0 };
+}
 
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
@@ -393,6 +431,77 @@ export function partsHostedOnWalls(
   return out;
 }
 
+// ── Parts mounted on parts (carried across revisions, like the wall-host index) ──
+
+/** Carrier id to mounted part ids, including point components. */
+const partHostCache = new WeakMap<SpatialElements, Map<string, Set<ElementId>>>();
+
+function guestHostOf(el: BimElement | undefined): string | undefined {
+  return el?.kind === "part" && el.planned === undefined && isPartMount(el.host) ? el.host.elementId : undefined;
+}
+
+function partHostIndexFor(elements: SpatialElements): Map<string, Set<ElementId>> {
+  const cached = partHostCache.get(elements);
+  if (cached) return cached;
+  const idx = new Map<string, Set<ElementId>>();
+  for (const part of elementsOfKind(elements, "part")) {
+    const h = guestHostOf(part);
+    if (h === undefined) continue;
+    let set = idx.get(h);
+    if (!set) idx.set(h, (set = new Set()));
+    set.add(part.id);
+  }
+  partHostCache.set(elements, idx);
+  return idx;
+}
+
+registerRevisionCarry("spatial.part-hosts", (from, to, changedIds) => {
+  const prev = partHostCache.get(from);
+  if (!prev) return;
+  const moved = [...changedIds].filter((id) => guestHostOf(from[id]) !== guestHostOf(to[id]));
+  if (moved.length === 0) {
+    partHostCache.set(to, prev);
+    return;
+  }
+  const next = new Map<string, Set<ElementId>>();
+  for (const [k, s] of prev) next.set(k, new Set(s));
+  for (const id of moved) {
+    const was = guestHostOf(from[id]);
+    const now = guestHostOf(to[id]);
+    if (was !== undefined) {
+      const set = next.get(was);
+      set?.delete(id as ElementId);
+      if (set?.size === 0) next.delete(was);
+    }
+    if (now !== undefined) {
+      let set = next.get(now);
+      if (!set) next.set(now, (set = new Set()));
+      set.add(id as ElementId);
+    }
+  }
+  partHostCache.set(to, next);
+});
+
+/**
+ * Every placed part mounted on a part in `hostIds`, without scanning the
+ * model's parts: the index on `baseElements`, reconciled with `touchedIds`
+ * against `working`.
+ */
+export function partsHostedOnParts(baseElements: SpatialElements, working: SpatialElements, hostIds: ReadonlySet<string>, touchedIds: readonly ElementId[] = []): PartInstance[] {
+  if (hostIds.size === 0) return [];
+  const idx = partHostIndexFor(baseElements);
+  const candidates = new Set<ElementId>();
+  for (const h of hostIds) for (const id of idx.get(h) ?? []) candidates.add(id);
+  for (const id of touchedIds) candidates.add(id);
+  const out: PartInstance[] = [];
+  for (const id of candidates) {
+    const el = working[id];
+    const h = guestHostOf(el);
+    if (el?.kind === "part" && h !== undefined && hostIds.has(h)) out.push(el);
+  }
+  return out;
+}
+
 /**
  * Nearest wall finish face to `point` on `levelId`'s level within `maxDistanceMm`
  * (default 450 mm). Uses the incremental per-level spatial wall grid so lookups
@@ -655,7 +764,7 @@ export interface HostState {
 }
 
 /** Model elevation of a placed part's base (its insertion point). */
-export function partBaseMm(model: ModelState, part: PartInstance): number {
+export function partBaseMm(model: ModelState, part: Pick<PartInstance, "levelId" | "offsetMm">): number {
   const level = model.elements[part.levelId];
   return (level?.kind === "level" ? level.elevationMm : 0) + part.offsetMm;
 }
@@ -698,6 +807,46 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
   return null;
 }
 
+/** A placed part that can carry another: a part, and placed. */
+export function partHostOf(model: ModelState, elementId: string): PartInstance | null {
+  const el = model.elements[elementId];
+  return el?.kind === "part" && el.planned === undefined ? el : null;
+}
+
+/**
+ * Where a part mounted on `host` stands: its plan point and rotation from the
+ * host's position and rotation, and its height above `levelId`'s floor from
+ * the host's base. Plan rounding as every placed position.
+ */
+export function partOnPartFrame(model: ModelState, host: MountCarrier, ref: Pick<PartOnPartHost, "at" | "heightMm" | "turnDeg">, levelId: string): { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number } {
+  const rad = (host.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const position = roundVec({ x: host.position.x + ref.at.x * cos - ref.at.y * sin, y: host.position.y + ref.at.x * sin + ref.at.y * cos });
+  const level = model.elements[levelId];
+  const floor = level?.kind === "level" ? level.elevationMm : 0;
+  return { position, rotationDeg: normalizeAngleDeg(host.rotationDeg + (ref.turnDeg ?? 0)), offsetMm: round(partBaseMm(model, host) + ref.heightMm - floor) };
+}
+
+/** The `part` host a part at `position`, `rotationDeg` and `offsetMm` on `levelId` has on `host`: the inverse of `partOnPartFrame`. */
+export function partOnPartRef(model: ModelState, host: MountCarrier, placed: { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number; readonly levelId: string }): PartOnPartHost {
+  const rad = (-host.rotationDeg * Math.PI) / 180;
+  const dx = placed.position.x - host.position.x;
+  const dy = placed.position.y - host.position.y;
+  const level = model.elements[placed.levelId];
+  const floor = level?.kind === "level" ? level.elevationMm : 0;
+  const turn = round(normalizeAngleDeg(placed.rotationDeg - host.rotationDeg), 6);
+  const at = roundVec({ x: dx * Math.cos(rad) - dy * Math.sin(rad), y: dx * Math.sin(rad) + dy * Math.cos(rad) });
+  return {
+    kind: "part",
+    elementId: host.id,
+    // A quarter turn can round to -0. Keep the same coordinates before and after JSON sync.
+    at: { x: at.x === 0 ? 0 : at.x, y: at.y === 0 ? 0 : at.y },
+    heightMm: round(floor + placed.offsetMm - partBaseMm(model, host)),
+    ...(turn !== 0 ? { turnDeg: turn > 180 ? turn - 360 : turn } : {}),
+  };
+}
+
 /**
  * The face row of an element whose top a placed part can stand on: a slab, or
  * an add-on's roof or deck (`kernel.surface_face`). Null for a ceiling, a
@@ -723,6 +872,10 @@ export function hostWord(model: ModelState, host: PartHost): string {
 export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): number | null {
   if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
+  if (isPartMount(host)) {
+    const carrier = mountCarrier(model.elements[host.elementId], host.kind);
+    return carrier ? partBaseMm(model, carrier) + host.heightMm : null;
+  }
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
@@ -798,6 +951,14 @@ export function hostSupport(model: ModelState, part: PartInstance, host: PartHos
 export function hostName(model: ModelState, host: PartHost): string {
   if (host.kind === "linked_wall_face") return `linked wall ${host.globalId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
+  if (host.kind === "point_component") {
+    const carrier = model.elements[host.elementId];
+    return carrier?.kind === "component" ? "component " + (carrier.typeName || carrier.id) : "component " + host.elementId + " (deleted)";
+  }
+  if (host.kind === "part") {
+    const carrier = model.elements[host.elementId];
+    return carrier?.kind === "part" ? `part ${carrier.mark || carrier.id}` : `part ${host.elementId} (deleted)`;
+  }
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
     const station = `${Math.round((host.stationMm / 304.8) * 100) / 100} ft along`;
@@ -829,6 +990,19 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
     const gap = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
     if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
+  }
+  if (isPartMount(part.host)) {
+    const carrier = mountCarrier(model.elements[part.host.elementId], part.host.kind);
+    if (!carrier) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
+    const expected = partOnPartFrame(model, carrier, part.host, part.levelId);
+    const off = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
+    if (off > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(off)} off ${name}`, topMm: hostTopMm(model, part.host), curbMm, gapMm: off };
+    const top = hostTopMm(model, part.host);
+    if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
+    const gap = partBaseMm(model, part) - (top + curbMm);
+    if (Math.abs(gap) <= SEATED_TOLERANCE_MM) return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
+    if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} above ${name}`, topMm: top, curbMm, gapMm: gap };
+    return { status: "buried", label: `${len(-gap)} below ${name}`, topMm: top, curbMm, gapMm: gap };
   }
   const { topMm: top, opening, unsupported } = hostSupport(model, part);
   if (unsupported) return { status: "unsupported", label: `The material of ${name} cannot support placement`, topMm: null, curbMm, gapMm: null };
@@ -1023,11 +1197,11 @@ export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): 
   let hostGone = false;
   for (const id of removed) {
     const el = model.elements[id];
-    if (el && (standsOnRow(el) || LINE_HOST_KINDS.has(el.kind))) hostGone = true;
+    if (el && (standsOnRow(el) || el.kind === "part" || el.kind === "component" || LINE_HOST_KINDS.has(el.kind))) hostGone = true;
   }
   if (!hostGone) return [];
   return elementsOfKind(model.elements, "part")
-    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face") && removed.has(el.host.elementId) && !removed.has(el.id))
+    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face" || isPartMount(el.host)) && removed.has(el.host.elementId) && !removed.has(el.id))
     .map((el) => el.id);
 }
 

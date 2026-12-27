@@ -232,12 +232,13 @@ models, so use the script there.
 
 Every change asks you before it lands. The server asks through your
 assistant (MCP elicitation): you see what will land and approve or decline;
-the assistant cannot answer for you. If the box closes before you answer,
-nothing lands and nothing is declined: ask your assistant to send the same
-request again. If your assistant cannot ask (it does
-not support elicitation), changes are refused in words and nothing lands.
-`--approve auto` lands changes without asking; use it only for a local demo
-on your own computer.
+the assistant cannot answer for you. You have 30 minutes to answer a change to
+the model, and one minute to answer a part type save. If the box closes before
+you answer, nothing lands and nothing is declined, and a later answer does
+nothing: ask your assistant to send the same request again. If your assistant
+cannot ask (it does not support elicitation), changes are refused in words and
+nothing lands. `--approve auto` lands changes without asking; use it only for a
+local demo on your own computer.
 
 ### Where scripts run
 
@@ -640,6 +641,38 @@ renderMcpJson("https://your-host.example/bim");  // mcp.json for your server
 The tool server in this repository (section 1) serves the core pack. The
 other packs in the catalogue are served today by host applications that
 embed MutinyBIM; they move into this repository as tool server packs.
+
+### Install it as a plugin
+
+The plugin connects your assistant to `https://app.mutinybim.com/mcp` and
+teaches it how to work with a model. You sign in to MutinyBIM the first time
+it connects.
+
+**Claude Code**
+
+```bash
+claude plugin marketplace add permitzip/mutinybim
+claude plugin install mutinybim@mutinybim
+```
+
+This installs the core skill only. If you already added the server with
+`claude mcp add`, remove that entry with `claude mcp remove mutinybim` so the
+connection isn't listed twice.
+
+**Codex**
+
+```bash
+codex plugin marketplace add permitzip/mutinybim
+codex plugin add mutinybim@mutinybim
+```
+
+**Cursor** reads `.cursor-plugin/marketplace.json` at the root of this
+repository.
+
+The marketplace files are `.claude-plugin/marketplace.json`,
+`.agents/plugins/marketplace.json` and `.cursor-plugin/marketplace.json`.
+`packages/bim-plugin/__tests__/marketplace-files.test.ts` fails if one of them
+stops matching the package.
 
 ## Coming next
 

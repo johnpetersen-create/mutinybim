@@ -22,7 +22,7 @@ import { mergedPhaseOrderProblem } from "../organization/phase-order";
 import { currentSchemaVersion, schemaSteps, schemaVersionOf } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { treeNetwork } from "../tree-network";
-import { MAX_VIEW_HIDDEN_ELEMENTS, type DrawingItem, type Viewport } from "../documents";
+import { MAX_VIEW_HIDDEN_ELEMENTS, MAY_BE_ON_SEVERAL_SHEETS, type DrawingItem, type Viewport } from "../documents";
 import { viewVisibilitySchema } from "../view-visibility";
 import { noteText } from "../annotation/rich-text";
 import { textBlockFor } from "../annotation/text-note";
@@ -591,7 +591,7 @@ export type DuplicateViewportReason = "same_view" | "duplicate_schedule_on_sheet
 
 /**
  * Find an existing live viewport duplicated or stacked over by `candidate`:
- * - same `viewId` (one view can sit on at most one sheet),
+ * - same `viewId` on the same sheet, or on any sheet when views of its type go on only one,
  * - same `sheetId` + equivalent schedule view,
  * - same `sheetId` + same schedule category/kind with overlapping frames, OR
  * - same `sheetId` + schedule viewports heavily overlapping on paper (>= 25% of smaller frame or centers within 25 mm).
@@ -605,7 +605,7 @@ export function findDuplicateOrOverlappingViewport(
   if (candidate.deleted) return null;
   for (const existing of existingViewports) {
     if (existing.id === candidate.id || existing.deleted) continue;
-    if (existing.viewId === candidate.viewId) {
+    if (existing.viewId === candidate.viewId && (existing.sheetId === candidate.sheetId || !candidateView || !MAY_BE_ON_SEVERAL_SHEETS[candidateView.viewType])) {
       return { viewport: existing, reason: "same_view" };
     }
     if (existing.sheetId !== candidate.sheetId) continue;
@@ -668,6 +668,42 @@ function mixedScheduleTitle(a: Placement, b: Placement, readView: ElementAt): st
   const { width, height } = block.layout;
   const center = { x: block.origin.x + width / 2, y: block.origin.y + height / 2 };
   return framesOverlap(vp, { center, size: { x: width, y: height } }, 0.25) ? table.title : null;
+}
+
+/**
+ * New schedules and placed views in `writes` that would sit on one the merge
+ * keeps after all: `kept` lists records whose removal or move from the incoming
+ * side does not land. The first comparison counted them as gone or moved.
+ */
+export function keptPlacementConflicts(kept: Iterable<ElementId>, main: ElementAt, incoming: ElementAt, writes: readonly MergeWrite[], sides?: MergeSideNames): MergeConflict[] {
+  const viewports: Viewport[] = [];
+  const schedules: ViewElement[] = [];
+  for (const id of kept) {
+    const el = main(id);
+    if (el?.kind === "viewport" && !el.deleted) viewports.push(el);
+    else if (el?.kind === "view" && el.viewType === "schedule" && !el.deleted) schedules.push(el);
+  }
+  if (viewports.length === 0 && schedules.length === 0) return [];
+  const { r, i, onI } = sideNames(sides);
+  const viewOf = (at: ElementAt) => (id: ElementId): ViewElement | null => {
+    const el = at(id);
+    return el?.kind === "view" && !el.deleted ? el : null;
+  };
+  const conflicts: MergeConflict[] = [];
+  for (const { elementId, record } of writes) {
+    if (!isNewlyAddedLiveRecord(main(elementId), record)) continue;
+    if (record?.kind === "view") {
+      const dup = findDuplicateScheduleView(record, schedules);
+      if (dup) conflicts.push({ elementId, kind: "duplicate_document", duplicateOfElementId: dup.id, words: `${r} keeps schedule view "${dup.name}" (${dup.id}); adding "${record.name}" (${elementId}) from ${i} would create a duplicate schedule. Remove the duplicate ${onI} or resolve the conflict before merging.` });
+    } else if (record?.kind === "viewport") {
+      const view = viewOf(incoming)(record.viewId) ?? viewOf(main)(record.viewId);
+      const dup = findDuplicateOrOverlappingViewport(record, view, viewports, viewOf(main));
+      const sheet = main(record.sheetId);
+      const sheetLabel = `sheet ${sheet?.kind === "sheet" ? sheet.number : record.sheetId}`;
+      if (dup) conflicts.push({ elementId, kind: "duplicate_document", duplicateOfElementId: dup.viewport.id, words: duplicateViewportWords(record, view, dup.viewport, viewOf(main)(dup.viewport.viewId), sheetLabel, dup.reason, sides) });
+    }
+  }
+  return conflicts;
 }
 
 /** Compare incoming paper placements with retained Main placements after all
@@ -780,6 +816,29 @@ export function threeWayMerge(
     for (const el of mainElements) collectMainDoc(el);
   }
   for (const mid of mainSet) collectMainDoc(main(mid));
+  // Compare with the paper as this merge leaves it. A view the branch took off a sheet and placed again under a new id
+  // is one placement, and a schedule it moved is no longer in the old spot.
+  const landed = new Set<ElementId>();
+  const removedPlacements = new Set<string>();
+  for (const id of changedOnBranch) {
+    if (base.uncertainLandings?.has(id) || (reviewReverts && mainSet.has(id))) continue;
+    const before = base(id);
+    if (before?.kind !== "viewport" && before?.kind !== "view") continue;
+    // Changed on both sides: the merge below decides, so Main's stands.
+    if (mainSet.has(id) && content(main(id)) !== content(before)) continue;
+    const after = branch(id);
+    landed.add(id);
+    if (after?.kind === "viewport" && !after.deleted) {
+      if (mainViewportById.has(id)) mainViewportById.set(id, after);
+    } else if (before.kind === "viewport") {
+      mainViewportById.delete(id);
+      removedPlacements.add(`${before.sheetId}|${before.viewId}`);
+    } else if (after?.kind === "view" && !after.deleted && after.viewType === "schedule") {
+      if (mainScheduleViewById.has(id)) mainScheduleViewById.set(id, after);
+    } else {
+      mainScheduleViewById.delete(id);
+    }
+  }
   const lookupMainView = (vid: ElementId): ViewElement | null => {
     const cached = mainScheduleViewById.get(vid);
     if (cached) return cached;
@@ -853,6 +912,7 @@ export function threeWayMerge(
           if (branchView?.viewType === "schedule" && mainSheetEl?.kind === "sheet" && !mainSheetEl.deleted) {
             let dupSheetView: ViewElement | null = null;
             for (const vid of mainSheetEl.viewIds) {
+              if (removedPlacements.has(`${mainSheetEl.id}|${vid}`)) continue;
               const existingView = lookupMainView(vid);
               if (existingView && (vid === theirs.viewId || isEquivalentScheduleView(existingView, branchView))) {
                 dupSheetView = existingView;
@@ -944,8 +1004,14 @@ export function threeWayMerge(
   const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: mainSet, writes, alreadyConflicting: new Set(conflicts.map((c) => c.elementId)), ...(sides ? { sides } : {}) });
   if (refs.conflicts.length > 0) {
     conflicts.push(...refs.conflicts);
-    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
-    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+    const blocked = new Set<ElementId>(refs.blocked);
+    for (const c of keptPlacementConflicts([...refs.blocked].filter((id) => landed.has(id)), main, branch, writes, sides)) {
+      if (blocked.has(c.elementId)) continue;
+      conflicts.push(c);
+      blocked.add(c.elementId);
+    }
+    for (let i = writes.length - 1; i >= 0; i--) if (blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
   }
   const merged = connections ? mergeConnections(base, main, connections.branch, connections.main, conflicts, sides) : { add: [], remove: [] };
   return {
@@ -1021,7 +1087,7 @@ export function resolveMergeConflicts(
     byElement.set(r.elementId, list);
   }
 
-  const writes: MergeWrite[] = [...initial.writes];
+  let writes: MergeWrite[] = [...initial.writes];
   const alreadyOnMain: ElementId[] = [...initial.alreadyOnMain];
   const autoMerged: ElementId[] = [...(initial.autoMerged ?? [])];
   const remainingConflicts: MergeConflict[] = [];
@@ -1166,6 +1232,24 @@ export function resolveMergeConflicts(
     remainingConflicts.push(...refs.conflicts);
     for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
     for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
+  // A move that looked certain can itself conflict (for example with a
+  // legacy table). Compare added schedules against the actual positions
+  // left by the choices, including a custom move or a move kept out.
+  const retained = new Map<ElementId, BimElement | null>();
+  for (const { elementId } of initial.conflicts) {
+    const prior = main(elementId);
+    if (prior?.kind === "viewport" || (prior?.kind === "view" && prior.viewType === "schedule")) retained.set(elementId, prior);
+  }
+  if (retained.size) {
+    for (const { elementId, record } of writes) if (retained.has(elementId)) retained.set(elementId, record);
+    const effective: ElementAt = (id) => retained.has(id) ? retained.get(id) ?? null : main(id);
+    const overlap = keptPlacementConflicts(retained.keys(), effective, branch, writes, sides);
+    if (overlap.length) {
+      remainingConflicts.push(...overlap);
+      const blocked = new Set(overlap.map((c) => c.elementId));
+      writes = writes.filter((w) => !blocked.has(w.elementId));
+    }
   }
   return {
     writes,

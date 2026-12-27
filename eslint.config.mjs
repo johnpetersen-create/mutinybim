@@ -196,4 +196,12 @@ export default [
       "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-kernel", "@permitzip/bim-kernel/*", "@permitzip/bim-calc", "@permitzip/bim-lint", "@permitzip/bim-sync", "@permitzip/bim-sheets", "@permitzip/bim-library", "**/bim-kernel/**"], allowTypeImports: true, message: "L0 primitives (bim-units, bim-formula, bim-geometry) import nothing above them." }] }],
     },
   },
+  {
+    // bim-authorship sits under the kernel, which re-exports it: an import back up (even a type) would make a cycle.
+    files: ["packages/bim-authorship/src/**/*.ts"],
+    plugins: { "@typescript-eslint": tseslint },
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/*", "!@permitzip/bim-authorship", "**/bim-kernel/**", "../../*"], message: "bim-authorship imports nothing from the kernel or other MutinyBIM packages; the kernel re-exports it." }] }],
+    },
+  },
 ];

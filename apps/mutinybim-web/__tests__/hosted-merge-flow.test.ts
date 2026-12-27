@@ -9,6 +9,7 @@ import WebSocket from "ws";
 import { confirmAddress } from "../__fixtures__/invitation";
 import { hostedPullRequests, hostedResponsibilities } from "../client/merges";
 import { createApp, type App } from "../src/app";
+import { roomyStorage } from "./support/roomy-storage";
 
 let app: App, dataDir: string, origin: string;
 const sessions = new Set<AgentSession>();
@@ -18,7 +19,7 @@ async function start() {
     port: 0, host: "127.0.0.1", origin: "http://127.0.0.1:0", dataDir, modelLimit: 2,
     signupOpen: true, providers: [], quote: null, secure: false, scripts: { mode: "off" as const },
   };
-  app = createApp(config, { editor: false, linkKeys: null, mailer: null });
+  app = createApp(config, { editor: false, linkKeys: null, mailer: null, storage: roomyStorage });
   await app.listen();
   const address = app.server.address();
   if (!address || typeof address === "string") throw new Error("Missing HTTP port");
