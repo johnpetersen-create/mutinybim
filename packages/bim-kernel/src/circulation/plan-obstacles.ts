@@ -83,7 +83,7 @@ export function convexHull2D(points: readonly Vec2[]): Vec2[] {
 const KERNEL_SOLID_KINDS: ReadonlySet<string> = new Set(["wall", "column", "beam"]);
 
 /** Whether a kind is expected to have a body: one without a solid is then unread, not empty. */
-function expectsBody(el: BimElement): boolean {
+export function expectsBody(el: BimElement): boolean {
   return kindHasBody(el.kind) || KERNEL_SOLID_KINDS.has(el.kind);
 }
 

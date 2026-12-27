@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { MAX_WALK_STATES, WALKER_GONE_MS, type WalkClimb, type WalkInteraction, type WalkPoint, type WalkRoundMessage, type WalkState } from "@permitzip/bim-sync";
-import { heardFrom, type Heard, type Point3, type HearingRange, type SoundListener } from "@permitzip/bim-kernel";
+import { MAX_WALK_HISTORY, MAX_WALK_STATES, WALKER_GONE_MS, type WalkClimb, type WalkInteraction, type WalkHistoryPage, type WalkPoint, type WalkRoundMessage, type WalkState } from "@permitzip/bim-sync";
+import { MAX_WALK_ACTIONS, heardFrom, type Heard, type HearingRange, type Point3, type SoundListener } from "@permitzip/bim-kernel";
 import { MM, sceneToKernel } from "./coords";
 import { walkerAccent } from "./walk-colors";
 import type { GameWalkController } from "./game-walk";
@@ -16,6 +16,10 @@ export type WalkPose = Omit<NonNullable<ReturnType<GameWalkController["pose"]>>,
   readonly stance?: "crouch" | "air" | undefined;
   readonly action?: WalkInteraction | undefined;
   readonly states?: WalkState[] | undefined;
+  readonly orderedWalk?: true | undefined;
+  readonly history?: WalkInteraction[] | undefined;
+  readonly historyPage?: WalkHistoryPage | undefined;
+  readonly historyRequest?: true | undefined;
   /** A spot this person points at, sent once. */
   readonly point?: WalkPoint | undefined;
   /** What they say of the round everyone is in (walk-game.ts). */
@@ -76,6 +80,11 @@ export interface SharedDriving {
 }
 
 const MAX_UNSAID = 8;
+/** Wait at most three seconds for initial complete journals. Long/incomplete
+ * greetings may fall back; ordinary Walk controls never wait indefinitely. */
+export const WALK_HISTORY_WAIT_MS = 3000;
+const legacyAction = ({ order: _order, ...action }: WalkInteraction): WalkInteraction => action;
+const legacyState = ({ ordered: _ordered, ...state }: WalkState): WalkState => state;
 
 /** The round of a game everyone in the walk is in: what others say of it, and who left. */
 export interface SharedRounds {
@@ -390,6 +399,16 @@ export class WalkTogether {
   private stepped?: number;
   /** Someone joined since the last pose: the next one says where everything used so far stands. */
   private greet = false;
+  private history: readonly WalkInteraction[] = [];
+  private historyAt = 0;
+  private historySerial = 0;
+  private sendingHistory = false;
+  private readonly histories = new Map<string, { serial: number; count: number; seen: number; requests: number; ready: boolean; done: boolean; pages: Map<number, readonly WalkInteraction[]> }>();
+  private requestedHistory = -Infinity;
+  private historyWaitUntil: number | null = null;
+  private legacyWalk = false;
+  /** Marked state-only greetings can still help an untouched part on fallback. */
+  private readonly fallbackStates = new Map<string, { states: readonly WalkState[]; from: WalkSender }>();
   /** The spot to send with the next pose. */
   private point?: WalkPoint;
   private readonly lastPointed = new Map<string, number>();
@@ -417,6 +436,7 @@ export class WalkTogether {
     private rounds?: SharedRounds,
     /** What this walker's hands hold to climb: the same object until a hand moves on, null while they climb nothing. */
     private readClimb?: () => Held | null,
+    private ordered?: { read(): readonly WalkInteraction[]; receive(actions: readonly WalkInteraction[]): void; fallback?(): void; canOrder?(id: string): boolean | undefined },
   ) {
     this.group.visible = false;
     scene.add(this.group);
@@ -435,11 +455,19 @@ export class WalkTogether {
       this.guests.delete(connection);
       this.lastReceivedSeq.delete(connection);
       this.lastPointed.delete(connection);
+      this.histories.delete(connection);
+      this.fallbackStates.delete(connection);
+      this.updateHistoryWait(now);
+      this.expireHistory(now);
       this.count(this.peers.size);
       return;
     }
     // Keep only the pose for interpolation. Never relay a peer's action to the next walker.
-    const { action, states, point, round, climb, ...pose } = person.pose;
+    const { action, states, point, round, climb, history, historyPage, historyRequest, orderedWalk, ...pose } = person.pose;
+    // Absence is the legacy protocol, including a hub that strips the marker.
+    // Check this before its greeting/action changes anything.
+    if (!orderedWalk) this.fallback();
+    this.expireHistory(now);
     if (peer) {
       peer.target = pose;
       peer.seen = now;
@@ -451,23 +479,121 @@ export class WalkTogether {
       if (person.guest) this.guests.add(connection);
       this.count(this.peers.size);
       this.greet = true;
+      if (this.ordersHistory()) this.histories.set(connection, {serial: -1, count: 0, seen: now, requests: 0, ready: false, done: false, pages: new Map()});
+      this.updateHistoryWait(now);
+    }
+    if (states) {
+      const from = { connection, name: person.name };
+      if (this.ordersHistory()) {
+        const marked = states.filter((state) => state.ordered && !state.drive && this.ordered?.canOrder?.(state.id) !== false);
+        if (marked.length > 0) this.fallbackStates.set(connection, { states: marked, from });
+      }
+      this.receiveStates?.(states.map((state) => this.ordersHistory() && this.ordered?.canOrder?.(state.id) !== false ? state : legacyState(state)), from);
     }
     if (climb !== undefined) this.peers.get(connection)?.climbs(climb);
     if (states?.length || round) this.redraw = true;
-    if (states) this.receiveStates?.(states, { connection, name: person.name });
     if (point && point.seq > (this.lastPointed.get(connection) ?? -1)) {
       this.redraw = true;
       this.lastPointed.set(connection, point.seq);
       this.receivePoint?.(connection, person, point);
     }
-    if (action && action.seq > (this.lastReceivedSeq.get(connection) ?? -1)) {
-      // What they use can be visible even while they are behind the camera.
-      this.redraw = true;
-      this.lastReceivedSeq.set(connection, action.seq);
-      this.peers.get(connection)?.reach(action.kind);
-      this.receiveAction?.(action, pose, connection);
+    if (action) {
+      const first = action.seq > (this.lastReceivedSeq.get(connection) ?? -1);
+      if (first) {
+        this.redraw = true;
+        this.lastReceivedSeq.set(connection, action.seq);
+        this.peers.get(connection)?.reach(action.kind);
+      }
+      // Ordered actions have their own stable identity in the part journal.
+      // Do not discard an older packet (or a conflicting copy) here.
+      const ordered = this.ordersHistory() && this.ordered?.canOrder?.(action.id) !== false;
+      if (first || (action.order && ordered)) this.receiveAction?.(ordered ? action : legacyAction(action), pose, connection);
     }
+    if (historyRequest && this.ordersHistory() && !this.sendingHistory) this.greet = true;
+    if (historyPage && history && this.ordersHistory()) this.hearHistory(connection, historyPage, history, now);
     if (round) this.rounds?.heard(connection, round);
+  }
+
+  /** Drop queued greeting state when a game starts over. */
+  resetHistory(): void { this.history = []; this.historyAt = 0; this.sendingHistory = false; }
+
+  /** Once downgraded, this walk keeps ordinary controls even if pages arrive
+   * late or all its old peers leave. Every following pose tells new peers. */
+  ordersHistory(): boolean { return !!this.ordered && !this.legacyWalk; }
+
+  /** A game reset is already on its own ordinary transport: never announce
+   * capability or restore prior greeting snapshots across that reset. */
+  stopOrderedHistory(): void { this.fallback(false); }
+
+  private fallback(useGreetings = true): void {
+    if (!this.ordersHistory()) return;
+    this.legacyWalk = true;
+    this.historyWaitUntil = null;
+    this.histories.clear();
+    this.resetHistory();
+    this.ordered?.fallback?.();
+    if (useGreetings) for (const { states, from } of this.fallbackStates.values()) this.receiveStates?.(states.map(legacyState), from);
+    this.fallbackStates.clear();
+    this.greet = true;
+    this.sent = -Infinity;
+    if (this.last) {
+      const { orderedWalk: _ordered, ...plain } = this.last;
+      this.last = plain;
+    }
+  }
+
+  private updateHistoryWait(now: number): void {
+    if (!this.ordersHistory() || [...this.histories.values()].every((h) => h.ready)) this.historyWaitUntil = null;
+    else this.historyWaitUntil ??= now + WALK_HISTORY_WAIT_MS;
+  }
+
+  private expireHistory(now: number): void {
+    if (this.historyWaitUntil !== null && now >= this.historyWaitUntil) this.fallback();
+  }
+
+  historyReady(now = performance.now()): boolean {
+    this.expireHistory(now);
+    return this.historyWaitUntil === null;
+  }
+
+  private hearHistory(connection: string, page: WalkHistoryPage, history: readonly WalkInteraction[], now: number): void {
+    if (page.count > Math.ceil(MAX_WALK_ACTIONS / MAX_WALK_HISTORY) || history.length > MAX_WALK_HISTORY) return this.fallback();
+    const h = this.histories.get(connection);
+    if (!h || page.serial < h.serial) return;
+    if (page.serial > h.serial) {
+      h.serial = page.serial;
+      h.count = page.count;
+      h.pages.clear();
+      h.done = false;
+    }
+    if (h.done || page.count !== h.count || h.pages.has(page.index)) return;
+    h.seen = now;
+    h.requests = 0;
+    h.pages.set(page.index, history);
+    if (h.pages.size !== h.count) return;
+    const all: WalkInteraction[] = [];
+    for (let i = 0; i < h.count; i++) {
+      const one = h.pages.get(i);
+      if (!one) return;
+      all.push(...one);
+    }
+    h.done = true;
+    h.ready = true;
+    h.pages.clear();
+    this.updateHistoryWait(now);
+    this.ordered?.receive(all);
+    if (all.length) this.redraw = true;
+  }
+
+  /** Ask again only when incomplete coverage has made no progress. Neither a
+   * request nor an arriving page extends the fixed first-greeting deadline. */
+  private needsHistory(now: number): boolean {
+    if (!this.ordersHistory() || now - this.requestedHistory < 1000) return false;
+    const waiting = [...this.histories.values()].filter((h) => !h.done && h.requests < 3 && now - h.seen >= 1000);
+    if (waiting.length === 0) return false;
+    for (const h of waiting) h.requests++;
+    this.requestedHistory = now;
+    return true;
   }
 
   /** Say something of the round at once, with where this walker was last. */
@@ -505,16 +631,17 @@ export class WalkTogether {
 
   /** Maintain presence every tick. True when the shared walk needs a new frame. */
   step(controller: GameWalkController, camera: THREE.Camera, dt: number, now = performance.now(), otherView = false) {
+    this.expireHistory(now);
     // At most 12 updates/s while moving. A stationary person still greets new arrivals.
     if (now - this.sampled >= 1000 / 12) {
       this.sampled = now;
       const at = controller.pose();
       const worn = this.readWorn?.();
-      const p: WalkPose | null = at && worn !== undefined ? { ...at, avatar: worn } : at;
+      const p: WalkPose | null = at && { ...at, ...(worn !== undefined ? { avatar: worn } : {}), ...(this.ordersHistory() ? { orderedWalk: true as const } : {}) };
       const l = this.last;
       // A new action wakes a stationary walker for one sample only. No heartbeat or replay.
       const pending = p ? this.readAction?.() : undefined;
-      const action = pending && pending.seq > this.lastSentSeq ? pending : undefined;
+      const action = pending && pending.seq > this.lastSentSeq ? this.ordersHistory() && this.ordered?.canOrder?.(pending.id) !== false ? pending : legacyAction(pending) : undefined;
       const drive = p ? this.driving?.said() : undefined;
       const driveNow = drive && JSON.stringify(drive);
       const drove = drive !== undefined && driveNow !== this.lastDrive;
@@ -533,7 +660,17 @@ export class WalkTogether {
         const loads = greeting.find(same(s))?.drive?.loads;
         return s.drive && loads ? { ...s, drive: { ...s.drive, loads } } : s;
       });
-      const told = [...driven, ...greeting.filter((s) => !states.some(same(s)))].slice(0, MAX_WALK_STATES);
+      const standing = [...driven, ...greeting.filter((s) => !states.some(same(s)))].slice(0, MAX_WALK_STATES);
+      const told = this.ordersHistory() ? standing : standing.map(legacyState);
+      if (p && this.greet && this.ordersHistory() && this.ordered && !this.sendingHistory) {
+        this.history = this.ordered.read();
+        this.historyAt = 0;
+        this.historySerial++;
+        this.sendingHistory = true;
+      }
+      const history = p && this.sendingHistory ? this.history.slice(this.historyAt, this.historyAt + MAX_WALK_HISTORY) : undefined;
+      const historyPage = history ? { serial: this.historySerial, index: Math.floor(this.historyAt / MAX_WALK_HISTORY), count: Math.max(1, Math.ceil(this.history.length / MAX_WALK_HISTORY)) } : undefined;
+      const historyRequest = p && this.needsHistory(now);
       if (p) {
         this.greet = false;
         this.lastDrive = driveNow;
@@ -543,12 +680,14 @@ export class WalkTogether {
         }
       }
       const { point } = this;
-      if (p && (action || drove || climbs || point || greeting.length > 0 || !l || now - this.sent >= 1000 || changedPose(p, l, .002))) {
+      if (p && (action || drove || climbs || historyPage || historyRequest || point || greeting.length > 0 || !l || now - this.sent >= 1000 || changedPose(p, l, .002))) {
         this.sent = now;
         this.last = p;
         if (action) this.lastSentSeq = action.seq;
         this.point = undefined;
-        this.publish(action || told.length > 0 || point || climbs ? { ...p, ...(climbs ? { climb } : {}), ...(action ? { action } : {}), ...(told.length > 0 ? { states: told } : {}), ...(point ? { point } : {}) } : p);
+        this.historyAt += history?.length ?? 0;
+        this.publish(action || told.length > 0 || point || climbs || historyPage || historyRequest ? { ...p, ...(climbs ? { climb } : {}), ...(action ? { action } : {}), ...(told.length > 0 ? { states: told } : {}), ...(point ? { point } : {}), ...(historyPage ? { history, historyPage } : {}), ...(historyRequest ? { historyRequest: true } : {}) } : p);
+        if (this.sendingHistory && this.historyAt >= this.history.length) this.resetHistory();
         for (const round of this.unsaid.splice(0)) this.say(round);
       }
     }
@@ -558,7 +697,7 @@ export class WalkTogether {
     this.stepped = now;
     const peerDelta = Math.max(dt, Math.min(SETTLE_SECONDS, elapsed));
     for (const [id, peer] of this.peers) {
-      if (now - peer.seen > WALKER_GONE_MS) this.receive(id, null);
+      if (now - peer.seen > WALKER_GONE_MS) this.receive(id, null, now);
       else if (peer.step(peerDelta, camera, this.driving?.seatOf(id), otherView)) this.redraw = true;
     }
     const redraw = this.redraw;
@@ -591,6 +730,10 @@ export class WalkTogether {
     this.peers.clear();
     this.lastReceivedSeq.clear();
     this.lastPointed.clear();
+    this.histories.clear();
+    this.fallbackStates.clear();
+    this.resetHistory();
+    this.historyWaitUntil = null;
     this.group.removeFromParent();
     this.publish(null);
   }

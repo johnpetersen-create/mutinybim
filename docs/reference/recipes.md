@@ -313,7 +313,8 @@ Close an open end of a duct or pipe run with a cap: `routes.capEnd` on a run alr
 1. A run already in the model that ends open: routes.capEnd(ctx, { at: routes.atRunEnd(segmentId, "end") }) caps it where it is ("top" / "bottom" on a riser). Nothing moves; checks.openEnds stops listing it.
 2. Shorten an open dead leg and cap it in one step: routes.trimExtend({ mode: "axis", primaryId, end: "bottom", toHeight, cap: true }). Trim back to a takeoff and cap at its end clearance: routes.trimExtend({ mode: "axis", primaryId, toFitting, closeWith: "cap" }).
 3. Draw a new run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }). The caps routes.fittingTypes lists (duct.cap.flat) are what both place.
-4. bim_validation_issues doesn't list open ends. Run checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }) for open-run-end and open-part-connector findings, and mark intentionally open part ports with parts.setConnectorDisposition.
+4. A removal that leaves an open end (a fixture or a branch taken off a run that stays, or a run taken off a part): say what happens with `openEnds` on delete_elements, routes.removeBranch or routes.deleteRun. "cap" caps the run ends, "leave" leaves the ends open on purpose, "refuse" stops the script and names each end it would open. Absent: cascade caps, disconnect leaves open. A part port left open on purpose: parts.setConnectorDisposition, so checks.openEnds stops listing it.
+5. bim_validation_issues doesn't list open ends. Run checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }) for open-run-end and open-part-connector findings, and mark intentionally open part ports with parts.setConnectorDisposition.
 
 Uses: `routes.capEnd`, `routes.trimExtend`, `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
 

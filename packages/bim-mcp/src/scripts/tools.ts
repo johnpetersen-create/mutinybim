@@ -37,7 +37,7 @@ import {
   clashReportSteps,
   inTurns,
   previewPlacementSteps,
-  selfClashSteps,
+  selfClashStepsOnModel,
   formatKitNamespaceLine,
   jsonBytes,
   junctionInputFilter,
@@ -1619,10 +1619,21 @@ async function checkRun(
   if ("refused" in change) return change;
   // What the discard puts back, by id (#1335): restored elements keep their original ids.
   const reported = discardStep && "after" in change ? withDiscardReport(output, run.head, change.after, change.changedIds, branchBase) : output;
+  // Apply rechecks every edit and verifies the saved revision independently.
+  // Only preview displays the optional reports. Replaying them on apply would
+  // re-run the commands and check the simulated model again, then discard both.
+  const checkedEdits = {
+    output: reported,
+    check,
+    change,
+    // The commands can stay identical while the storey they reach changes.
+    hash: outputHash(reported, change.resolvedStoreys),
+  };
+  if (clashOptions === undefined) return checkedEdits;
   // WS-5 automatic self-clash guard: when the script creates/edits runs or parts, surface any hard self-clashes automatically.
   let selfClashes: SelfClashReport | undefined;
   try {
-    const sc = await oneClashCheckAtATime(() => inTurns(selfClashSteps(run.head, output, { features: run.slice.features }), signal));
+    const sc = await oneClashCheckAtATime(() => inTurns(selfClashStepsOnModel(change.after, change.changedIds), signal));
     if (sc.scopeWarning || (sc.evaluated && sc.total > 0)) selfClashes = sc;
   } catch {
     signal?.throwIfAborted();
@@ -1637,11 +1648,7 @@ async function checkRun(
     // Non-fatal preview enrichment.
   }
   return {
-    output: reported,
-    check,
-    change,
-    // The commands can stay identical while the storey they reach changes.
-    hash: outputHash(reported, change.resolvedStoreys),
+    ...checkedEdits,
     ...(clashes ? { clashes } : {}),
     ...(placement ? { placement } : {}),
     ...(clashLinkedNote ? { linkedNote: clashLinkedNote } : {}),

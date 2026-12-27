@@ -365,6 +365,19 @@ describe("a part used while walking", () => {
     walk.stop();
   });
 
+  it("tells the others the state it went to, when an earlier one has the same values and leads somewhere else", () => {
+    const [door] = leaves.interactions ?? [];
+    if (!door?.states) throw new Error("the door has states");
+    const model = modelWith({ door: { partType: { ...leaves, interactions: [{ ...door, states: [...door.states, { name: "Shut again", values: { fold_q: 0 } }] }] } } });
+    const { play, walk, camera, tick } = walkIn(model, [1.9, 1.65, 1.5], [1.9, 1.65, 0]);
+    tick(0.02);
+    expect(play.use(walk, camera)).toMatchObject({ state: 1 });
+    // Turned round before the leaves are out of reach.
+    tick(0.1);
+    expect(play.use(walk, camera)).toMatchObject({ state: 2 });
+    walk.stop();
+  });
+
   it("stays open through another person's edit, and closes for good when the door is deleted", () => {
     const model = modelWith({ door: { partType: leaves } });
     const { play, walk, camera, still, tick, redrawWith } = walkIn(model, [1.9, 1.65, 1.5], [1.9, 1.65, 0]);

@@ -92,6 +92,10 @@ rule reads, so no existing rule's `version` moves.
   it draws. The Showcase adds OP-5, a 45 min rolling door in the 1-hour wall. The shape lives in this
   add-on for now; whether it belongs in the add-on contract, so another door add-on can fill it, is an open question.
 
+0.10.1 adds OP-6 to the Showcase: an exit door whose hardware set is the one on the working door of the Showcase's sheet
+G-455. Like that door it is left hand reverse. Its deadbolt draws with the latch, so `openings.egress_single_motion` finds nothing. A test works that door's own
+formulas and holds the set to them. No rule or field changes.
+
 The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
 accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
 
@@ -110,7 +114,8 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
    OP-4 on a short wall 14 m south of the first: a base cabinet in its leaf swing raises the plan-overlap warning,
    and a second cabinet just past its hinge stays clear. 0.10.0 adds OP-5, a 45 min rolling door in the 1-hour wall:
    the rating rule reads it like the hinged doors, and its only finding says pair hardware and leaf closing aren't
-   checked, since its operation doesn't say how many leaves it has. Sheet OP-101 also gets two notes, one on the rating
+   checked, since its operation doesn't say how many leaves it has. 0.10.1 adds OP-6, an exit door with a deadbolt that
+   draws with the latch. Sheet OP-101 also gets two notes, one on the rating
    handover read and one on the access-gaps read. Called
    directly, `openingsShowcaseCommands({ levelId, elements })` takes `origin` and `idPrefix` to keep them clear of
    the host's own content. Batch 18: the example rating and exit tables go in once per model, under fixed ids, and

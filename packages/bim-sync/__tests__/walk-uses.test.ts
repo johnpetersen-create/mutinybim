@@ -72,7 +72,7 @@ it("says where a use left the things it reaches, within what one message holds, 
   expect(sentTo(SERVER_FEATURES.filter((f) => f !== PROTOCOL_FEATURES.walkUses), { action })).toEqual({ kind: "idle", walk: { ...pose, action: { kind: "part", ...press } } });
 });
 
-function sentTo(features: readonly string[], walk: { action?: WalkInteraction; states?: typeof states; round?: WalkRoundMessage }): Presence["activity"] {
+function sentTo(features: readonly string[], walk: { action?: WalkInteraction; states?: typeof states; round?: WalkRoundMessage; orderedWalk?: true; history?: WalkInteraction[] }): Presence["activity"] {
   const sent: ClientMessage[] = [];
   const client = new SyncClient({ send: data => void sent.push(JSON.parse(data)), close: () => {} }, avery, {}, 60_000, { modelId: "m", meter: null });
   client.opened();
@@ -95,4 +95,36 @@ it("sends an older hub nothing it would refuse, so the walker is never lost over
   expect(sentTo(SERVER_FEATURES.filter(f => f !== PROTOCOL_FEATURES.walkRound), { action: breaker, round })).toEqual({ kind: "idle", walk: { ...pose, action: breaker } });
   expect(sentTo([], { round })).toEqual({ kind: "idle", walk: pose });
   expect(sentTo(old, { action: door, states })).toEqual({ kind: "idle", walk: { ...pose, action: door } });
+});
+
+it("keeps ordered history and stamp in the new wire, but not an older hub", () => {
+  const action = { ...walkUseMessage({id:"p",use:"key",value:1,seq:2}, true), order: {at:1000,origin:"one",seq:2} };
+  const walk = { orderedWalk: true as const, action, history: [action], states: [{id:"p",use:"key",value:1,ordered:true as const}] };
+  const parsed = presence(walk);
+  expect(parsed.data?.activity).toMatchObject({walk});
+  expect(presence({action: {...action,order:{...action.order,seq:1}}}).success).toBe(false);
+  expect(presence({history: Array.from({length:5},()=>action)}).data?.activity).not.toMatchObject({walk:{history:expect.anything()}});
+  expect(sentTo(SERVER_FEATURES, walk)).toMatchObject({walk});
+  const old = sentTo(SERVER_FEATURES.filter((f) => f !== PROTOCOL_FEATURES.walkOrderedUses), walk);
+  expect(old).not.toMatchObject({walk:{history:expect.anything()}});
+  expect(old).toMatchObject({walk:{action:{id:"p",use:"key",value:1,seq:2},states:[{id:"p",use:"key",value:1}]}});
+  expect(old).not.toMatchObject({walk:{action:{order:expect.anything()}}});
+});
+
+
+it("retains bounded elapsed time only in ordered greetings and still accepts old greetings", () => {
+  const action = { id: "p", use: "press", value: 1, seq: 1, order: { at: 1000, origin: "first", seq: 1 } };
+  const aged = { ...action, elapsedMs: 10000 };
+  const history = [action, aged];
+  expect(presence({ history }).data?.activity).toMatchObject({ walk: { history } });
+  expect(presence({ action: aged }).success).toBe(false);
+  for (const elapsedMs of [-1, 1.5, Number.MAX_SAFE_INTEGER]) {
+    expect(presence({ history: [{ ...action, elapsedMs }] }).data?.activity).not.toMatchObject({ walk: { history: expect.anything() } });
+  }
+});
+
+it("keeps the capability marker on a pose even without a greeting, and strips it on older hubs", () => {
+  expect(presence({ orderedWalk:true }).data?.activity).toMatchObject({walk:{orderedWalk:true}});
+  expect(sentTo(SERVER_FEATURES, { orderedWalk:true })).toMatchObject({walk:{orderedWalk:true}});
+  expect(sentTo(SERVER_FEATURES.filter(f => f !== PROTOCOL_FEATURES.walkOrderedUses), { orderedWalk:true })).toEqual({kind:"idle",walk:pose});
 });

@@ -718,6 +718,14 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     });
   }, 180_000);
 
+  test("withBranchRouting calls the handler the host has now, not the one it had when wrapped", async () => {
+    const host: { edit: NonNullable<Parameters<typeof withBranchRouting>[0]["edit"]> } = { edit: async () => ({ content: [{ type: "text", text: "first" }] }) };
+    const routed = withBranchRouting(host);
+    host.edit = async () => ({ content: [{ type: "text", text: "second" }] });
+    const reply = await routed.edit("edit", {}, { project_id: "local", model_id: "demo", branch: "main" }, {}, () => { throw new Error("not built"); });
+    expect(reply.content).toEqual([{ type: "text", text: "second" }]);
+  });
+
   test("withBranchRouting resolves branch by name, id, or main automatically for custom hosts that ignore args.branch", async () => {
     const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await routingModels.seed(starterModel("demo"));

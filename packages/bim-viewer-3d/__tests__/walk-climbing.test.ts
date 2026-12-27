@@ -238,8 +238,21 @@ function edited(change: (rung: THREE.Mesh, i: number) => void) {
   rig.walk.modelChanging();
   things.splice(0, things.length, ...ladder().map((rung, i) => (change(rung, i), rung)));
   rig.run(1);
-  return { ...rig, before, after: rig.hands.holding(rig.walk), looks: looks.mock.calls.length };
+  return { ...rig, things, before, after: rig.hands.holding(rig.walk), looks: looks.mock.calls.length };
 }
+
+test("a climber lets go when a second edit removes the ladder and pointing rebuilds the colliders first", () => {
+  const { walk, things, hands } = edited(() => undefined);
+  try {
+    expect(walk.isClimbing()).toBe(true);
+    walk.modelChanging();
+    things.length = 0;
+    expect(walk.firstHit(new THREE.Vector3(0, -1, 0), 10)).toBeDefined();
+    walk.step(1 / 60);
+    expect(walk.isClimbing()).toBe(false);
+    expect(hands.holding(walk)).toBeNull();
+  } finally { walk.stop(); }
+});
 
 test("after an edit, a hand looks once and stays on a rung that is still there", () => {
   const { walk, before, after, looks } = edited(() => undefined);

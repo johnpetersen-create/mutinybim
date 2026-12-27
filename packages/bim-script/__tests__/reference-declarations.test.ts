@@ -100,6 +100,24 @@ describe("kit reference declarations and examples", () => {
     expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
+  it("declares moves on a part and the values the working door example reads", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/work-door-hardware.ts", kitExampleSource("work-door-hardware")],
+      ["/ex/moves.ts", `
+        import type { PartBuilder, UseOutcome } from "@permitzip/bim-script";
+        declare const builder: PartBuilder, result: UseOutcome;
+        builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: ["leaf"] });
+        const angle: number | string | boolean = result.values["door"]["leaf_turn"];
+        // @ts-expect-error each target is an interaction id
+        builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: [1] });
+        // @ts-expect-error parameter values are read-only
+        result.values["door"]["leaf_turn"] = 90;
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
   it("declares the view mood a script can save and clear", () => {
     const files = new Map<string, string>([
       ["/kit/bim-script.d.ts", kitDeclarations()],

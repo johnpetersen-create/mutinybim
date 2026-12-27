@@ -2,7 +2,7 @@ import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
 import { seenCut } from "../section-cut";
 import type { Vec2 } from "../types";
-import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { evenOddStrips, meshCutLoops, meshCutSegments, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
 import type { ElementSolid, Piece } from "./solids";
 
@@ -576,7 +576,13 @@ function projectMesh(owner: string, mesh: WorldMesh, proj: Projector, faces: Fac
     nearest = Math.max(nearest, c[0].near, c[1].near);
     farthest = Math.min(farthest, c[0].near, c[1].near);
   }
-  if (Number.isFinite(hi)) {
+  if (Number.isFinite(hi) && mesh.surface) {
+    for (const [a, b] of meshCutSegments(mesh.indices, projected, (q) => hi - q.near, lerp)) {
+      edges.push({ a, b, owner, piece: -2 });
+      nearest = Math.max(nearest, hi);
+      farthest = Math.min(farthest, hi);
+    }
+  } else if (Number.isFinite(hi)) {
     const loops = meshCutLoops(mesh.indices, projected, (q) => hi - q.near, lerp);
     for (const l of loops) if (Math.abs(signedArea(l)) > 1) cutOutlines.push(l);
     cutFills.push(...evenOddStrips(cutOutlines, (u, v) => ({ u, v, near: hi })));

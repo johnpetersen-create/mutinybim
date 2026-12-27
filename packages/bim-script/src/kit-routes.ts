@@ -993,6 +993,8 @@ export const routes = {
       readonly includeSubBranches?: boolean;
       /** Deletion policy for any remaining external links (default `"disconnect"`). */
       readonly policy?: "disconnect" | "cascade";
+      /** An end the removal leaves open (a run end, or a part port the run fed): `"refuse"` stops the script and names each one (a part port marked with `parts.setConnectorDisposition` doesn't count), `"cap"` caps run ends, `"leave"` leaves them open on purpose. Absent: cascade caps, disconnect leaves open. List what stays open with `checks.openEnds`. */
+      readonly openEnds?: "refuse" | "cap" | "leave";
     },
   ): BranchCollection & { readonly removedIds: readonly ElementId[] } {
     const seed =
@@ -1009,7 +1011,7 @@ export const routes = {
         `routes.removeBranch found no run segments or fittings at ${typeof spec.from === "string" ? spec.from : "segment" in spec.from ? spec.from.prefix : `${typeof spec.from.part === "string" ? spec.from.part : spec.from.part.id}.${spec.from.connector}`}. Make sure \`run_segment\` and \`run_fitting\` are in \`reads.kinds\`.`,
       );
     }
-    ctx.edit({ type: "delete_elements", ids: [...collected.elementIds], policy: spec.policy ?? "disconnect" });
+    ctx.edit({ type: "delete_elements", ids: [...collected.elementIds], policy: spec.policy ?? "disconnect", ...(spec.openEnds ? { openEnds: spec.openEnds } : {}) });
     return { ...collected, removedIds: collected.elementIds };
   },
 
@@ -1033,6 +1035,8 @@ export const routes = {
       readonly includeSubBranches?: boolean;
       /** Deletion policy for any remaining external links (default `"disconnect"`). */
       readonly policy?: "disconnect" | "cascade";
+      /** An end the removal leaves open (a run end, or a part port the run fed): `"refuse"` stops the script and names each one (a part port marked with `parts.setConnectorDisposition` doesn't count), `"cap"` caps run ends, `"leave"` leaves them open on purpose. Absent: cascade caps, disconnect leaves open. List what stays open with `checks.openEnds`. */
+      readonly openEnds?: "refuse" | "cap" | "leave";
     },
   ): RunCollection & { readonly removedIds: readonly ElementId[] } {
     const prefix = spec.prefix ?? spec.handle?.prefix;
@@ -1053,7 +1057,7 @@ export const routes = {
         `routes.deleteRun found no run segments or fittings matching ${prefix ?? spec.segment ?? spec.ids?.join(", ")}.${hint} Make sure \`run_segment\` and \`run_fitting\` are in \`reads.kinds\`.`,
       );
     }
-    ctx.edit({ type: "delete_elements", ids: [...collected.elementIds], policy: spec.policy ?? "disconnect" });
+    ctx.edit({ type: "delete_elements", ids: [...collected.elementIds], policy: spec.policy ?? "disconnect", ...(spec.openEnds ? { openEnds: spec.openEnds } : {}) });
     return { ...collected, removedIds: collected.elementIds };
   },
 

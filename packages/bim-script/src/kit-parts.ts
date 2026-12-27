@@ -1305,7 +1305,7 @@ export interface PartInteractionSpec {
   readonly id: string;
   /** What the person uses, as the prompt names it: "Panel door". */
   readonly name: string;
-  /** `use`: they face it and press E. `stand`: their feet come down on it. `signal`: a part with the same link value was used. `climb`: they walk into it and climb it. `carry`: they carry the part in a game, and `grip` says how a hand holds it: one for one hand, two for both. `run`: it goes round its states while the part runs. `follow`: it stands in its last state while the part runs, and in its first while it doesn't. */
+  /** `use`: they face it and press E. `stand`: their feet come down on it. `signal`: a part with the same link value was used, or something on this part that `moves` it. `climb`: they walk into it and climb it. `carry`: they carry the part in a game, and `grip` says how a hand holds it: one for one hand, two for both. `run`: it goes round its states while the part runs. `follow`: it stands in its last state while the part runs, and in its first while it doesn't. */
   readonly trigger: InteractionTrigger;
   /** The one body this is about. Absent: any of the part. */
   readonly body?: string;
@@ -1328,6 +1328,8 @@ export interface PartInteractionSpec {
   readonly bounce?: Length;
   /** The text parameter whose value links it to other parts. */
   readonly signal?: string;
+  /** Other interactions of this same part that it also moves, by id: a lever and the leaf it opens. A second part of the type is left alone. */
+  readonly moves?: string[];
   /** Where a hand takes hold. Absent: worked out from the shape of the body that moves. */
   readonly grip?: PartGripSpec;
   /** It moves only while the part's circuit is on (a door with a motor). Absent: it moves by hand. */

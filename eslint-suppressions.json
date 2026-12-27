@@ -788,39 +788,9 @@
       "count": 2
     }
   },
-  "packages/bim-mcp-packs/src/drawings/external-plot.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
-    }
-  },
-  "packages/bim-mcp-packs/src/drawings/reviewed-title-block.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "packages/bim-mcp-packs/src/local.ts": {
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "packages/bim-mcp/src/branches.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
-    }
-  },
-  "packages/bim-mcp/src/linked-ifc/elevations.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 15
-    }
-  },
-  "packages/bim-mcp/src/linked-ifc/faces.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
-  "packages/bim-mcp/src/linked-ifc/stated.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
     }
   },
   "packages/bim-mcp/src/linked-ifc/surface-worker.ts": {
@@ -836,67 +806,12 @@
       "count": 1
     }
   },
-  "packages/bim-mcp/src/local/host.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-mcp/src/local/models.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "packages/bim-mcp/src/machine/scripts.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 6
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "packages/bim-mcp/src/render/encode.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 8
-    }
-  },
-  "packages/bim-mcp/src/render/job.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 17
-    }
-  },
-  "packages/bim-mcp/src/render/path-tracer.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 191
-    }
-  },
-  "packages/bim-mcp/src/render/service.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 9
-    }
-  },
-  "packages/bim-mcp/src/render/worker.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 10
-    }
-  },
-  "packages/bim-mcp/src/scripts/example-index.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-mcp/src/scripts/export-files.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-mcp/src/scripts/previews.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-mcp/src/scripts/source-inspect.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
     }
   },
   "packages/bim-mcp/src/scripts/tools.ts": {

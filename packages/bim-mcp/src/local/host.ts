@@ -88,8 +88,12 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
   const models = localModelAccess(access);
   const library = new MemoryScriptLibrary(person);
   const kept = new MemoryScriptPreviewStore();
-  const ownedRunner = options.runner ? null : new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
-  const runner = options.runner ?? ownedRunner!;
+  let runner = options.runner;
+  let ownedRunner: LocalScriptRunner | undefined;
+  if (!runner) {
+    ownedRunner = new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
+    runner = ownedRunner;
+  }
   let unwatchServer: (() => void) | undefined;
   const dispose = () => {
     unwatchServer?.();

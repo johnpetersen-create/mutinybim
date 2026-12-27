@@ -121,6 +121,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["rectangular transition", "duct transition", "reducer", "taper", "offset transition", "flat faces", "flat sides", "creased faces", "twisted faces", "sheet metal", "rectangle to rectangle", "PartBuilder.transition", "PartBuilder.loft", "loft", "G-909"] },
   { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
     builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
+  { name: "work-door-hardware", title: "Work the door hardware with the inside lever, outside lever, thumbturn and key", fixture: "showcase",
+    builds: "Works each control on DOOR-1 on G-455, latched and bolted, and reports how far its latch and bolt drew and how far the leaf opened. It uses the door by the walk's own rules, reads the values its formulas give, and changes nothing.",
+    topics: ["door hardware", "door lever", "inside lever", "outside lever", "mortise lock", "deadbolt", "latch", "lever", "thumbturn", "key", "closer", "interaction", "moves", "part formula", "use.play", "G-455"] },
   { name: "rtu-drawings", title: "Generate Building Automation drawings", fixture: "showcase",
     builds: "Create five coordinated RTU-1 sheets with a controls schematic, sequence, alarms, commissioning, BACnet objects, trends and state points.",
     topics: ["automation.drawings", "RTU", "controls flow diagram", "BAS", "Building Automation", "HVAC controls", "BA-101", "sheet generator"] },
@@ -1965,6 +1968,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check for coincident elements and duplicate pipes",
     builds: "Review overlapping slabs, two diffusers and parallel pipes. The clear option separates the placements.",
     topics: ["duplicate footprint", "coincident elements", "slab overlap", "duplicate pipe", "double counting", "nearby family", "duplicate review", "same category"],
+  },
+  {
+    name: "delete-open-ends",
+    title: "Remove a pipe extension and settle the end it opens",
+    builds: "Draws a cold-water main with an extension, removes the extension, and caps, leaves or refuses to open the main's end (routes.deleteRun openEnds). Reports the main's open ends.",
+    topics: ["open end", "delete run", "remove branch", "cap end", "leave open", "refuse delete", "openEnds", "teardown"],
   },
   {
     name: "passage-widths",

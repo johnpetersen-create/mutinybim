@@ -26,6 +26,7 @@ import {
   stepDriveControl,
   stepDriveFollowers,
   type ParamValue,
+  hasLocalControls,
   type RideOf,
   type PartInstance,
   type DriveFloor,
@@ -38,6 +39,8 @@ import {
   type Usable,
   useStep,
   type UseEvent,
+  type UseOrder,
+  type OrderedUse,
   type UseState,
 } from "@permitzip/bim-kernel";
 import type { WalkState } from "@permitzip/bim-sync";
@@ -110,6 +113,7 @@ export interface WalkPartUse {
   readonly hold?: HandHold | null;
   /** Getting on or off something they drive, or picking up something they carry: seen in this walk alone. */
   readonly local?: boolean;
+  readonly ordered?: boolean;
 }
 
 interface Ride {
@@ -618,13 +622,14 @@ export class WalkPlay implements SharedDriving {
     return new PartPlay((id) => {
       const found = this.host.part(id);
       const uses = this.host.usesOf?.(id);
-      if (found) return { definition: found.definition, values: found.part.values, ...(uses ? { uses } : {}) };
+      if (found) return { definition: found.definition, values: found.part.values,
+        geometryRevision: JSON.stringify([found.part.version, this.host.placed?.(found.part)?.elements]), ...(uses ? { uses } : {}) };
       return uses && uses.length > 0 ? { uses, values: {} } : null;
     }, () => this.host.usableIds?.() ?? this.host.partIds(), (event) => {
       // A signal moves it, or it goes back: nobody has a hand on it.
       if (event.cause === "signal" || event.cause === "returned") this.inHand.delete(handKey(event.element, event.use));
       this.host.used?.(event);
-    });
+    }, (id) => this.orderedAdmission(id), hasLocalControls);
   }
 
   /** Someone used this, here (null) or somewhere else. */
@@ -685,7 +690,7 @@ export class WalkPlay implements SharedDriving {
   }
 
   /** Use what the walker faces. Null when they face nothing they can use. */
-  use(walker: GameWalkController, camera: THREE.Camera, delta = 0): WalkPartUse | null {
+  use(walker: GameWalkController, camera: THREE.Camera, delta = 0, order?: UseOrder): WalkPartUse | null {
     const { ride } = this;
     if (ride) {
       if (delta) return null;
@@ -705,12 +710,18 @@ export class WalkPlay implements SharedDriving {
     if (!prompt || !use || (delta && !use.level) || this.allows?.(prompt.partId, prompt.interactionId) === false) return null;
     const { level } = use;
     const at = this.play.valueOf(prompt.partId, use);
+    const to = useStep(use, at, delta || 1);
     const hold = (level ?? use.states) ? this.hold(prompt, use, at, delta || 1, camera.position) : null;
     // The hand sets off at once, and what it moves goes as the fingers close on it.
-    if (!this.play.use(prompt.partId, prompt.interactionId, level && useStep(use, at, delta || 1), "used", undefined, HAND_LEAD_SECONDS)) return null;
+    const ordered = order !== undefined && !!(level || use.states) && this.play.canOrder(prompt.partId) && this.host.part(prompt.partId) !== null;
+    const moved = ordered
+      ? this.play.orderedUse({ element: prompt.partId, use: prompt.interactionId, value: to, order, lead: HAND_LEAD_SECONDS }, "used")
+      : this.play.use(prompt.partId, prompt.interactionId, level || use.states ? to : undefined, "used", undefined, HAND_LEAD_SECONDS);
+    if (!moved) return null;
     this.took(prompt.partId, use, null);
     this.sinceAim = Infinity;
-    return { prompt, state: Math.max(level ? -Infinity : 0, this.play.valueOf(prompt.partId, use)), hold };
+    // The state it went to: another with the same values can come first, and leads somewhere else.
+    return { prompt, state: to, hold, ...(ordered ? { ordered: true } : {}) };
   }
 
   private hold(prompt: WalkPrompt, use: Usable, at: number, turn: number, eye: THREE.Vector3): HandHold | null {
@@ -1229,10 +1240,11 @@ export class WalkPlay implements SharedDriving {
   }
 
   /** Someone else in the walk used a part: move it here too. Refused unless it is within their reach. */
-  receive(id: string, interactionId: string, state: number, eye: THREE.Vector3, reached?: readonly UseState[], connection = ""): boolean {
+  receive(id: string, interactionId: string, state: number, eye: THREE.Vector3, reached?: readonly UseState[], connection = "", order?: UseOrder): boolean {
     const use = this.interaction(id, interactionId);
-    if (use?.trigger !== "use" || !this.near(id, [eye])) return false;
-    if (!this.play.use(id, interactionId, state, "peer", reached)) return false;
+    const stamp = this.play.canOrder(id) ? order : undefined;
+    if (use?.trigger !== "use" || (stamp ? !stamp.eye : !this.near(id, [eye]))) return false;
+    if (!(stamp ? this.play.orderedUse({ element: id, use: interactionId, value: state, order: stamp, lead: HAND_LEAD_SECONDS, ...(reached ? { reached } : {}) }) : this.play.use(id, interactionId, state, "peer", reached))) return false;
     this.took(id, use, connection);
     return true;
   }
@@ -1244,6 +1256,26 @@ export class WalkPlay implements SharedDriving {
 
   private interaction(id: string, interactionId: string): Usable | undefined {
     return this.usesOf(id).find((i) => i.id === interactionId);
+  }
+
+  /** Replay the same reach predicate against event-time geometry. One
+   * temporary rig per replay, never attached to the live scene. */
+  private orderedAdmission(id: string): { accepts(action: OrderedUse, values: Readonly<Record<string, ParamValue>>): boolean; close(): void } {
+    const found = this.host.part(id);
+    const rig = found && new Rig(this.host, found.part, found.definition);
+    // A host's part bounds, when supplied, are the authored drawing.
+    const authored = rig && this.host.bounds?.(id)?.clone();
+    return {
+      accepts: (action, values) => {
+        const eye = action.order.eye;
+        if (!rig || !eye || eye.some((n) => !Number.isFinite(n)) || !rig.pose(values)) return false;
+        const box = rig.bounds();
+        if (box.isEmpty() || ![...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite)) return false;
+        if (authored) box.union(authored);
+        return !box.isEmpty() && box.distanceToPoint(new THREE.Vector3(...eye)) <= REACH_M + 0.5;
+      },
+      close: () => rig?.dispose(false),
+    };
   }
 
   private near(id: string, eyes: readonly THREE.Vector3[], reach = REACH_M + 0.5): boolean {

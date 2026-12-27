@@ -2,7 +2,7 @@ import { clipPolygon3, mix, planeCrossing, side } from "../polygon-clip3";
 import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
 import { centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
-import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { evenOddStrips, meshCutLoops, meshCutSegments, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
 import type { ElementSolid } from "./solids";
 
@@ -137,16 +137,24 @@ function projectMeshInBox(
     const front = facing[e.t0] || (e.t1 >= 0 && facing[e.t1]);
     keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, front ? undefined : "back");
   }
-  if (!mesh.closed) return;
+  if (!mesh.closed && !mesh.surface) return;
+  const crossing = (a: RunPoint, b: RunPoint, t: number) => {
+    const point = mix(a, b, t);
+    return { ...proj.project(point), point };
+  };
   for (const pl of active) {
+    // A crop entirely inside one face still has a perimeter. Keep only the
+    // surface crossings, clipped to the other planes, without a solid cap.
+    if (mesh.surface) {
+      const segments = meshCutSegments(mesh.indices, corners, (p) => side(pl, p), crossing);
+      for (const [a, b] of segments) keep(a.point, b.point, MESH_PIECE);
+      continue;
+    }
     const toward = -(pl.normal.x * tv.x + pl.normal.y * tv.y + pl.normal.z * tv.z);
     if (toward <= 1e-6) continue;
     // As for sections, stroke only the true contours. Fill and occlude
     // convex strips between them so a hole in the cap stays open.
-    const rings = meshCutLoops(mesh.indices, corners, (p) => side(pl, p), (a, b, t) => {
-      const point = mix(a, b, t);
-      return { ...proj.project(point), point };
-    });
+    const rings = meshCutLoops(mesh.indices, corners, (p) => side(pl, p), crossing);
     const others = active.filter((p) => p !== pl);
     const loops = rings.map((r) => clipPolygon3(r.map((q) => q.point), others).map(proj.project))
       .filter((loop) => Math.abs(signedArea(loop)) > 1);

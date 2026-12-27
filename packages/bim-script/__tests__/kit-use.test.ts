@@ -4,11 +4,15 @@
  * `use`: a script lists what people can use in a walk, changes it on an
  * ordinary door or on every door of a type, and tries it out with no viewer.
  */
-import { DEFAULT_SETTINGS, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_BEHAVIORS_FEATURE, usablesOf, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_INTERACTIONS_3_FEATURE, PARTS_INTERACTIONS_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_BEHAVIORS_FEATURE, usablesOf, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { building, defineScript, equipment, parts, runScript, sliceModel, units, use, type ScriptContext } from "../src";
+import { building, defineScript, equipment, parts, runScript, searchReference, sliceModel, units, use, type ScriptContext } from "../src";
 
 beforeAll(() => { installFirstPartyAddOns(); });
+
+it.each(["door hardware", "inside lever", "mortise lock"])("finds the working door for %s", (query) => {
+  expect(searchReference(query, 3).map((hit) => hit.name)).toContain("work-door-hardware");
+});
 
 const EMPTY: ModelState = { modelId: "kit-use", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const mm = units.mm;
@@ -23,7 +27,7 @@ function apply(start: ModelState, commands: readonly Command[]): ModelState {
 
 async function run(start: ModelState, work: (ctx: ScriptContext) => void) {
   const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run: work });
-  return runScript(script, { slice: sliceModel(start, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_BEHAVIORS_FEATURE]), values: {}, scriptHash: "sha256:kit-use" });
+  return runScript(script, { slice: sliceModel(start, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_INTERACTIONS_FEATURE, PARTS_INTERACTIONS_3_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_BEHAVIORS_FEATURE]), values: {}, scriptHash: "sha256:kit-use" });
 }
 
 /** Two doors in one wall, saved. */
@@ -75,6 +79,37 @@ it("plays what people would do, and saves nothing", async () => {
   ]);
   expect(second?.changed).toEqual([{ element: "door-1", use: "door", value: 1, state: "Open" }]);
   expect(out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []).toEqual([]);
+});
+
+it("gives back what a part's formulas say where the steps leave it, and works one placed part and not the next", async () => {
+  const model = await doors((ctx) => {
+    const press = parts.part("Press", { type: "Lever press", category: "generic" });
+    for (const name of ["down", "drop"]) press.instanceParam(name, { label: name, kind: "number", min: 0, max: 1, default: 0 });
+    press.instanceParam("travel", { label: "Travel", kind: "length", formula: "40*drop" });
+    press.instanceParam("share", { label: "Share", kind: "number", formula: "1/(1-down)" });
+    for (const id of ["arm", "ram"]) press.box({ length: mm(100), width: mm(100), height: mm(100) }, { id, base: mm(id === "arm" ? 300 : 100) });
+    press.mechanism({
+      bodies: [{ id: "arm", name: "Arm", features: ["arm"] }, { id: "ram", name: "Ram", features: ["ram"] }],
+      joints: [["arm", "10*down"], ["ram", "-travel"]].map(([child = "", formula = ""]) => ({ kind: "prismatic" as const, id: `${child}_joint`, name: child, parent: "ground", child, axis: { at: { x: 0, y: 0, z: 0 }, along: "z" as const }, value: { formula } })),
+      closures: [],
+    });
+    const goes = (name: string) => [{ name: "Up", values: { [name]: 0 } }, { name: "Down", values: { [name]: 1 } }];
+    press.interaction({ id: "arm", name: "Arm", trigger: "use", body: "arm", moves: ["ram"], seconds: 0.2, returnAfterSeconds: 0.2, states: goes("down") });
+    press.interaction({ id: "ram", name: "Ram", trigger: "signal", body: "ram", seconds: 1, states: goes("drop") });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "acme.press", definition: press.build() }] });
+    for (const id of ["press-1", "press-2"]) equipment.place(ctx, { id, level: "L1", type: "acme.press", at: { x: mm(1500), y: mm(3000) }, mark: id });
+  });
+  let half: ReturnType<typeof use.play> | undefined, whole: ReturnType<typeof use.play> | undefined;
+  await run(model, (ctx) => {
+    half = use.play(ctx, [{ element: "press-1", wait: 0.5 }]);
+    whole = use.play(ctx, [{ element: "press-1", wait: 2 }]);
+    ctx.report("done", 1);
+  });
+  expect(half?.values["press-1"]?.travel).toBeCloseTo(20, 6);
+  expect(whole?.values).toEqual({ "press-1": { down: 0, drop: 1, travel: 40, share: 1 } });
+  // A formula with no answer where the part stands is left out, and stops nothing.
+  await run(model, (ctx) => { half = use.play(ctx, [{ element: "press-1", wait: 0.3 }]); ctx.report("done", 1); });
+  expect(half?.values["press-1"]).toEqual({ down: 1, drop: expect.any(Number), travel: expect.any(Number) });
 });
 
 it.each<[string, (ctx: ScriptContext, wall: string) => void, RegExp]>([

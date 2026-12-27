@@ -16,7 +16,7 @@ const expected = {
 
 const pt = (mm: number) => mm * 72 / 25.4;
 
-async function authorPdf(opts: { paper?: number; span?: number; titleOnPaper?: boolean; missing?: boolean; crop?: number } = {}) {
+async function authorPdf(opts: { paper?: number; span?: number; titleOnPaper?: boolean; missing?: boolean; repeated?: boolean; crop?: number } = {}) {
   const scale = opts.paper ?? 1;
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([pt(841 * scale), pt(594 * scale)]);
@@ -28,6 +28,7 @@ async function authorPdf(opts: { paper?: number; span?: number; titleOnPaper?: b
   ] as const) {
     page.drawText(text, { x: pt(x), y: pt(y), size: 12, font });
   }
+  if (opts.repeated) page.drawText("PLOT CONTROL A", { x: pt(100), y: pt(400), size: 12, font });
   if (opts.crop) page.setCropBox(0, 0, pt(841 * opts.crop), pt(594 * opts.crop));
   return pdf.save();
 }
@@ -72,6 +73,9 @@ it("checks original author bytes and refuses physical A1 shrink, content-only sh
   const absent = await check("unobserved", await authorPdf({ titleOnPaper: false, missing: true }));
   expect(absent).toMatchObject({ exit: 1, receipt: { assessment: { status: "needs_review",
     issues: ["title_block", "scale_unobserved"], measuredSpanMm: null } } });
+
+  const repeated = await check("repeated", await authorPdf({ repeated: true }));
+  expect(repeated).toMatchObject({ exit: 1, receipt: { evidence: { scaleAnchors: null }, assessment: { issues: ["scale_unobserved"], measuredSpanMm: null } } });
 }, 90_000);
 
 it("reads an author PDF without loading model commands, add-ons or rendering", async () => {

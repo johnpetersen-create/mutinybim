@@ -184,6 +184,25 @@ describe("CPU path tracer", () => {
     expect(mean(traceFrame(covered, cropped, NOON, SETTINGS))).toBeCloseTo(open, 4);
   });
 
+  it("finishes a damaged mesh: a bad material spoils the half that uses it, a bad vertex index the whole picture", () => {
+    const settings = { ...SETTINGS, bounces: 0 };
+    // Two halves of the ground, left (x below 0) and right, with the left half's material given.
+    const halves = (left: number) => quads([[-20000, -20000, 0, 20000, 0, left], [0, -20000, 20000, 20000, 0, 0]]);
+    const pixel = (mesh: TraceMesh, x: number) => {
+      const at = (SETTINGS.width * 8 + x) * 3;
+      return [...toneMap(traceFrame(buildTraceScene(mesh), LOOK_DOWN, NOON, settings), 1).subarray(at, at + 3)];
+    };
+    const left = 2, right = SETTINGS.width - 3;
+    const sound = pixel(halves(0), right);
+    expect(Math.min(...sound)).toBeGreaterThan(100);
+    // Material 9 isn't in the scene.
+    expect(pixel(halves(9), left)).toEqual([0, 0, 0]);
+    expect(pixel(halves(9), right)).toEqual(sound);
+    const badIndex = halves(0);
+    badIndex.indices[0] = 99;
+    expect(pixel(badIndex, right)).toEqual([0, 0, 0]);
+  });
+
   it("is black with no sun and no sky, and tone maps to sRGB bytes", () => {
     const dark = { ...NOON, sunIrradiance: [0, 0, 0] as const, skyZenith: [0, 0, 0] as const, skyHorizon: [0, 0, 0] as const, ground: [0, 0, 0] as const };
     const radiance = traceFrame(buildTraceScene(quads([GROUND])), LOOK_DOWN, dark, SETTINGS);
