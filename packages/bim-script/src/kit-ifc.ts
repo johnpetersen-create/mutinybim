@@ -1,4 +1,4 @@
-import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, readonlyElementValues, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
@@ -124,7 +124,7 @@ export const ifc = {
       return { elementId: el.id, ifcGlobalId: typeof globalId === "string" ? globalId : null, choices: provenance?.importChoices?.map((choice) => ({ ...choice })) ?? [] };
     };
     if (elementId !== undefined) return [read(elementOf(ctx, "ifc.importChoices", elementId))];
-    return onWorking(ctx, "ifc.importChoices", (model) => Object.values(model.elements)
+    return onWorking(ctx, "ifc.importChoices", (model) => readonlyElementValues(model.elements)
       .filter((el) => !("deleted" in el && el.deleted) && "provenance" in el && el.provenance?.importChoices?.length)
       .map(read)
       .sort((a, b) => a.elementId.localeCompare(b.elementId)));

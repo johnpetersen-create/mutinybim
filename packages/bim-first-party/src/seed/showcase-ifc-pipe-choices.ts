@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { importElementId, landImport, planIfcImport, type Command, type ImportDecision, type ImportGroup, type ImportProduct, type ImportSource, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { elementsOfKind, importElementId, landImport, planIfcImport, type Command, type ImportDecision, type ImportGroup, type ImportProduct, type ImportSource, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 
 /**
  * G-919: pipes come in as the person chose where the file is unclear.
@@ -111,8 +111,8 @@ export function landIfcPipeChoices(model: ModelState): { readonly model: ModelSt
   return { model: landed.model, linked: plan.linked ?? new Map() };
 }
 
-const runs = (model: ModelState): RunSegment[] => Object.values(model.elements)
-  .filter((e): e is RunSegment => e.kind === "run_segment" && e.id.startsWith(`imp.${IFC_PIPE_CHOICES_SOURCE_KEY}.`))
+const runs = (model: ModelState): RunSegment[] => elementsOfKind(model.elements, "run_segment")
+  .filter((e) => e.id.startsWith(`imp.${IFC_PIPE_CHOICES_SOURCE_KEY}.`))
   .sort((a, b) => a.id.localeCompare(b.id));
 
 const mark = (sourceId: string): string => sourceId.slice("g919-".length).toUpperCase().replace(/^([A-Z])(\d)/, "$1-$2");
