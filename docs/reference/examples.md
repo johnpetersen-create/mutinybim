@@ -1773,6 +1773,61 @@ export default defineScript({
 });
 ```
 
+## Work the door hardware with the inside lever, outside lever, thumbturn and key
+
+Works each control on DOOR-1 on G-455, latched and bolted, and reports how far its latch and bolt drew and how far the leaf opened. It uses the door by the walk's own rules, reads the values its formulas give, and changes nothing.
+
+Run it: `npm run example -- work-door-hardware --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/work-door-hardware.ts`](../../packages/bim-script/examples/work-door-hardware.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Work every control on the door of Showcase sheet G-455, latched and bolted,
+ * and report how far the latch and the bolt drew and how far the leaf opened.
+ *
+ * `use.play` uses the door the way someone walking would, by the walk's own
+ * rules, and gives back where the door's own formulas put each piece. It
+ * leaves the model as it was.
+ *
+ * Change a formula on the door's type, such as `leaf_turn`, and run it again.
+ *
+ * Run it: `npm run example -- work-door-hardware --showcase`.
+ */
+import { defineScript, use } from "@permitzip/bim-script";
+
+/** Seconds after a control is used: a lever is still down, then everything has gone as far as it goes and the closer still waits. */
+const HELD = 0.6, OPEN = 2.4;
+
+export default defineScript({
+  kind: "layout",
+  // Anything in the model may answer a signal, so use.play reads all of it.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const door = ctx.model.ofKind("part").find((part) => part.mark === "DOOR-1");
+    if (!door) {
+      ctx.report("Open Showcase", "Use the working door on G-455 for this check.");
+      return;
+    }
+    const controls = use.list(ctx, door).filter(({ trigger }) => trigger === "use");
+    for (const control of controls) for (const bolted of [false, true]) {
+      const stands = (wait: number) => {
+        return use.play(ctx, [{ element: door, use: "thumbturn", to: bolted ? "Thrown" : "Drawn", wait: 1 }, { element: door, use: control.use, wait }]).values[door.id] ?? {};
+      };
+      const held = stands(HELD), after = stands(OPEN);
+      const read = (values: typeof held, name: string) => {
+        const value = values[name];
+        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`DOOR-1's type has no number called ${name}, so this can't say where that piece went. Put the parameter back, or read its new name here.`);
+        return Math.round(value * 10) / 10;
+      };
+      ctx.report(`${control.name}, ${bolted ? "bolted" : "latched"}`, {
+        latchDrawnMm: read(held, "latch_back"), boltDrawnMm: read(after, "bolt_back"), leafOpenDeg: read(after, "leaf_turn"),
+      });
+    }
+  },
+});
+```
+
 ## Generate Building Automation drawings
 
 Create five coordinated RTU-1 sheets with a controls schematic, sequence, alarms, commissioning, BACnet objects, trends and state points.
@@ -16329,7 +16384,7 @@ export default defineScript({
 
 ## Proof a printed sheet against the model
 
-Print Proof locates two overlapping room labels and a sheet note printed across the left border (note_overhang).
+Print Proof locates two overlapping room labels, and a sheet note and a keynote list that print across the border (note_overhang).
 
 Run it: `npm run example -- print-proof`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/print-proof.ts`](../../packages/bim-script/examples/print-proof.ts).
 
@@ -16338,7 +16393,8 @@ Run it: `npm run example -- print-proof`, or paste it to an assistant connected 
 /**
  * Print Proof: put a plan on a sheet, then check the printed sheet against the model.
  * A storage room drawn in the middle of an office prints its name and number on top of the
- * office's, so the proof reports two collisions. A separate sheet note crosses the left border.
+ * office's, so the proof reports two collisions. A separate sheet note crosses the left border, and
+ * a keynote list placed too low runs off the bottom of the sheet.
  * The proof also gives the sheet's print hash: keep it with the checked page to tell later which pages changed.
  */
 import { building, defineScript, documents, drafting, units } from "@permitzip/bim-script";
@@ -16355,7 +16411,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.label("Print a plan on a sheet and proof it against the model");
-    ctx.note({ publicNote: "Print Proof locates overlapping room labels and a note that crosses the sheet border." });
+    ctx.note({ publicNote: "Print Proof locates overlapping room labels, and a note and a keynote list that cross the sheet border." });
     const level = building.level(ctx, { name: "Proof Level", elevation: units.ft(0) });
     building.space(ctx, { level, number: "101", name: "Office", outline: square(2, 2, 12) });
     building.space(ctx, { level, number: "102", name: "Storage", outline: square(6, 6, 4) });
@@ -16364,6 +16420,9 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
     // The built-in ARCH D border is 12.7 mm in. Keep the note clear of the plan.
     drafting.note(ctx, { view: sheet, at: { x: units.mm(8), y: units.mm(60) }, width: units.mm(120), text: "VERIFY CLEARANCES" });
+    // The border's bottom edge is 596.9 mm down the sheet, so the end of this list prints past it.
+    const keynotes = ["PATCH AND PAINT", "NEW DOOR AND FRAME", "MATCH EXISTING BASE"].map((text, i) => ({ key: String(i + 1), text }));
+    documents.keynoteList(ctx, sheet, { x: units.mm(60), y: units.mm(585) }, { title: "PLAN KEYNOTES", keynotes, keyScope: "all_defined" });
     const proof = documents.proofSheet(ctx, sheet, { kinds: ["collision", "note_overhang"] });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s), ${proof.counts.note_overhang} note overhang(s)`, proof);
     // The hash covers the native drawing. Check linked backgrounds, host-supplied pictures and the finished PDF separately.
@@ -33336,6 +33395,44 @@ export default defineScript({
 });
 ```
 
+## Remove a pipe extension and settle the end it opens
+
+Draws a cold-water main with an extension, removes the extension, and caps, leaves or refuses to open the main's end (routes.deleteRun openEnds). Reports the main's open ends.
+
+Run it: `npm run example -- delete-open-ends`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/delete-open-ends.ts`](../../packages/bim-script/examples/delete-open-ends.ts).
+
+```ts
+/** Take an extension off a cold-water main and say what happens to the end it opens. See Showcase P-116. */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
+  parameters: {
+    openEnds: {
+      type: "choice", label: "The end the removal opens", default: "cap",
+      choices: [
+        { value: "cap", label: "Cap it" },
+        { value: "leave", label: "Leave it open on purpose" },
+        { value: "refuse", label: "Stop and name it" },
+      ],
+    },
+  },
+  run(ctx, { openEnds }) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const cw = { id: ctx.id("cw"), kind: "domestic_cold_water" } as const;
+    const pipe = { level, domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: cw, height: units.ft(9) } as const;
+    const at = (x: number) => ({ x: units.ft(x - 200), y: units.ft(-200) });
+    const main = routes.along(ctx, { ...pipe, id: ctx.id("main"), points: [at(0), at(20)] });
+    const ext = routes.along(ctx, { ...pipe, id: ctx.id("ext"), from: routes.atRunEnd(main.segment(1), "end"), points: [at(30)] });
+    // "refuse" stops the script here and names the end it would open; "cap" closes it; "leave" keeps it open on purpose.
+    routes.deleteRun(ctx, { handle: ext, openEnds: openEnds as "cap" | "leave" | "refuse" });
+    ctx.report("Open ends on the main", checks.openEnds(ctx, { ids: [main.segment(1)] }));
+    ctx.note({ publicNote: "Remove a pipe extension and settle the end it leaves open on the main." });
+  },
+});
+```
+
 ## Compare a passage section with a door opening
 
 Report the limiting modeled width of a 1200 mm corridor and a 900 mm door. The Showcase option reads the existing print room on A-103.
@@ -35826,9 +35923,9 @@ export default defineScript({
 });
 ```
 
-## Read the end cap and duct branches on imported IFC fittings sheet G-925
+## Read the end cap and duct branches on imported IFC fittings sheet G-927
 
-Reads the imported supply duct on Showcase G-925: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Then reads which way an upright duct beside it is turned. Makes no edits.
+Reads the imported supply duct on Showcase G-927: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Then reads which way an upright duct beside it is turned. Makes no edits.
 
 Run it: `npm run example -- ifc-fittings --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-fittings.ts`](../../packages/bim-script/examples/ifc-fittings.ts).
 
@@ -35837,7 +35934,7 @@ Run it: `npm run example -- ifc-fittings --showcase`, or paste it to an assistan
 /**
  * Run with npm run example -- ifc-fittings --showcase
  *
- * Lists the fittings an imported duct run came in with. Showcase sheet G-925
+ * Lists the fittings an imported duct run came in with. Showcase sheet G-927
  * has a supply duct from an IFC file that leaves its fittings' kind unsaid, as
  * Revit's IFC2X3 export does: a 25 mm plate on its west end, a takeoff out of
  * its side 60 mm above the centre line, and one up out of its top 150 mm off
@@ -35861,7 +35958,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     if (!ctx.model.find(TRUNK)) {
-      ctx.report("No imported duct", "This model has no imported supply trunk from G-925. Run with --showcase.");
+      ctx.report("No imported duct", "This model has no imported supply trunk from G-927. Run with --showcase.");
       return;
     }
     const run = ifc.fittings(ctx, TRUNK);

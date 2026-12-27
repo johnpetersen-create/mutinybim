@@ -198,20 +198,26 @@ function cropOf(model: ModelState, view: ViewElement | null): TraceCropBox | und
   return box ? { center: [box.center.x, box.center.y, box.center.z], halfSize: [box.halfSize.x, box.halfSize.y, box.halfSize.z], rotationDeg: box.rotationDeg } : undefined;
 }
 
+/** The model's extent, mm. */
+interface Bounds {
+  readonly min: Rgb;
+  readonly max: Rgb;
+}
+
 /** A camera for the whole model from the south-west, 30° up, framing its bounding sphere. */
-function overviewCamera(bounds: { readonly min: readonly number[]; readonly max: readonly number[] }, aspect: number): TraceCamera {
-  const c = [0, 1, 2].map((i) => (bounds.min[i]! + bounds.max[i]!) / 2) as [number, number, number];
-  const r = Math.max(1000, Math.hypot(bounds.max[0]! - bounds.min[0]!, bounds.max[1]! - bounds.min[1]!, bounds.max[2]! - bounds.min[2]!) / 2);
+function overviewCamera({ min, max }: Bounds, aspect: number): TraceCamera {
+  const c: Rgb = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const r = Math.max(1000, Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2);
   const fovDeg = 45;
   const half = (fovDeg * Math.PI) / 360;
   const fit = Math.min(half, Math.atan(Math.tan(half) * aspect));
   const d = (r / Math.sin(fit)) * 1.02;
   const el = (30 * Math.PI) / 180;
-  const dir = [-Math.cos(el) * Math.SQRT1_2, -Math.cos(el) * Math.SQRT1_2, Math.sin(el)];
-  return { eye: [c[0] + dir[0]! * d, c[1] + dir[1]! * d, c[2] + dir[2]! * d], target: c, fovDeg, projection: "perspective", orthoHeightMm: 2 * r };
+  const dir: Rgb = [-Math.cos(el) * Math.SQRT1_2, -Math.cos(el) * Math.SQRT1_2, Math.sin(el)];
+  return { eye: [c[0] + dir[0] * d, c[1] + dir[1] * d, c[2] + dir[2] * d], target: c, fovDeg, projection: "perspective", orthoHeightMm: 2 * r };
 }
 
-function stillCamera(model: ModelState, job: Extract<PresentationRenderJob, { kind: "still" }>, view: ViewElement | null, bounds: { readonly min: readonly number[]; readonly max: readonly number[] }): TraceCamera {
+function stillCamera(model: ModelState, job: Extract<PresentationRenderJob, { kind: "still" }>, view: ViewElement | null, bounds: Bounds): TraceCamera {
   const crop = cropOf(model, view);
   const viewCam = view ? viewCamera3d(model, view) : null;
   const viewProjection = view?.props?.projection === "orthographic" ? "orthographic" : "perspective";
@@ -237,7 +243,7 @@ function stillCamera(model: ModelState, job: Extract<PresentationRenderJob, { ki
 const STILL_GROUND_DROP_MM = 3;
 
 /** The saved model's triangles as the trace mesh, on shared memory when threads share it. */
-function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolean, maxTriangles: number): { readonly mesh: TraceMesh; readonly bounds: { readonly min: readonly number[]; readonly max: readonly number[] } | null; readonly warnings: readonly string[]; readonly skippedNoGeometry: number; readonly glowingTriangles: number } {
+function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolean, maxTriangles: number): { readonly mesh: TraceMesh; readonly bounds: Bounds | null; readonly warnings: readonly string[]; readonly skippedNoGeometry: number; readonly glowingTriangles: number } {
   // Each part's own surface materials (a light's glowing lens apart from its housing), as the GLB export and the 3D viewer read them.
   const scene = extractExportScene(model, view ? { kind: "view", viewId: view.id } : { kind: "model" }, { detail: "fine", separatePartMaterials: true });
   if (scene.triangleCount > maxTriangles) {
@@ -257,7 +263,7 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
     positions.set(node.positions, v * 3);
     normals.set(node.normals, v * 3);
     if (groundKinds.has(node.kind)) for (let i = 2; i < node.positions.length; i += 3) positions[v * 3 + i] = (node.positions[i] ?? 0) - STILL_GROUND_DROP_MM;
-    for (let i = 0; i < node.indices.length; i += 1) indices[t * 3 + i] = node.indices[i]! + v;
+    for (let i = 0; i < node.indices.length; i += 1) indices[t * 3 + i] = (node.indices[i] ?? NaN) + v;
     const tris = node.indices.length / 3;
     triMaterials.fill(node.materialIndex, t, t + tris);
     // Surfaces of one element with their own finishes (a light's lens and its housing).
@@ -274,11 +280,12 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
   let emission: Float32Array | undefined;
   let glowingTriangles = 0;
   if (glowing.some((g) => g !== null)) {
-    emission = f32(Math.max(1, scene.materials.length) * 3);
+    const radiance = f32(Math.max(1, scene.materials.length) * 3);
     glowing.forEach((g, i) => {
-      if (g) emission!.set(g, i * 3);
+      if (g) radiance.set(g, i * 3);
     });
-    for (let i = 0; i < triMaterials.length && i < scene.triangleCount; i += 1) if (glowing[triMaterials[i]!]) glowingTriangles += 1;
+    emission = radiance;
+    for (let i = 0; i < triMaterials.length && i < scene.triangleCount; i += 1) if (glowing[triMaterials[i] ?? NaN]) glowingTriangles += 1;
   }
   return {
     mesh: { positions, normals, indices, triMaterials, materials, ...(emission && glowingTriangles > 0 ? { emission } : {}) },
@@ -312,8 +319,8 @@ function defaultThreads(): number {
 }
 
 /** Words for a trace stopped by its caller's signal. */
-function stoppedError(signal: AbortSignal): RenderJobError {
-  return signal.reason instanceof RenderJobError ? signal.reason : new RenderJobError("The render was stopped before it finished. Nothing was saved.");
+function stoppedError(signal: AbortSignal | undefined): RenderJobError {
+  return signal?.reason instanceof RenderJobError ? signal.reason : new RenderJobError("The render was stopped before it finished. Nothing was saved.");
 }
 
 /** Run the job's thread, stopping it at its limit (`timeoutMs`, or sooner at `deadlineAt`) or when `signal` aborts. */
@@ -341,7 +348,7 @@ function runThread(data: RenderJobData, limit: { readonly timeoutMs: number; rea
       const starved = lastCpu && lastCpu.wallMs >= CPU_STARVED_MIN_MS ? cpuStarvedWords(lastCpu.cpuMs / lastCpu.wallMs, data.threads) : "";
       reject(ranPast(starved));
     }), waitMs);
-    const onAbort = () => finish(() => reject(stoppedError(signal!)));
+    const onAbort = () => finish(() => reject(stoppedError(signal)));
     signal?.addEventListener("abort", onAbort, { once: true });
     worker.on("message", (answer: RenderJobAnswer | RenderJobProgress) => {
       if ("progress" in answer) {
@@ -403,7 +410,9 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
   } else {
     const crop = cropOf(model, view);
     const count = flythroughFrameCount(job.path, job.fps);
-    const t0 = job.path.keyframes[0]!.timeSec;
+    const [start] = job.path.keyframes;
+    if (!start) throw new Error("A flythrough's camera path has no keyframes.");
+    const t0 = start.timeSec;
     const words = new Set<string>();
     for (let i = 0; i < count; i += 1) {
       const pose = sampleCameraPath(job.path, t0 + i / job.fps);
@@ -414,7 +423,10 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
         lighting: light.lighting,
       });
     }
-    lightWords = words.size === 1 ? [...words][0]! : `${[...words][0]} to ${[...words][words.size - 1]}`;
+    const [firstWords, ...laterWords] = words;
+    if (firstWords === undefined) throw new Error("A flythrough has no frames.");
+    const lastWords = laterWords.at(-1);
+    lightWords = lastWords === undefined ? firstWords : `${firstWords} to ${lastWords}`;
   }
   if (glowingTriangles > 0) lightWords += `, with ${glowingTriangles.toLocaleString("en-US")} glowing triangle${glowingTriangles === 1 ? "" : "s"} lighting the scene`;
   const triangles = Math.floor(mesh.indices.length / 3);

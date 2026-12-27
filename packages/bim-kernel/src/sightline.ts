@@ -306,6 +306,37 @@ function occluderOf(model: ModelState, id: string): Occluder | null {
   return built;
 }
 
+/** A body as the sightlines read it: upright prisms with flat or sloped ends, and triangles for the rest. World mm. */
+export interface SightBody {
+  readonly prisms: readonly {
+    readonly outline: readonly Vec2[];
+    readonly holes: readonly (readonly Vec2[])[];
+    /** The elevation of the prism's bottom and top at a plan point, mm above project zero. */
+    readonly bottomAt: (p: Vec2) => number;
+    readonly topAt: (p: Vec2) => number;
+  }[];
+  /** Nine numbers a triangle: three corners of x, y and z. */
+  readonly triangles: Float64Array;
+  readonly min: Point3;
+  readonly max: Point3;
+}
+
+/** The body an element blocks a view with, or null when it has none this module can read. */
+export function sightBodyOf(model: ModelState, id: string): SightBody | null {
+  const occ = occluderOf(model, id);
+  if (!occ) return null;
+  // The occluder is shared between reads. Slab loops can even point into the model.
+  const copyLoop = (loop: readonly Vec2[]) => loop.map(({ x, y }) => ({ x, y }));
+  return {
+    prisms: occ.prisms.map((pr) => ({
+      outline: copyLoop(pr.outline), holes: pr.holes.map(copyLoop),
+      bottomAt: (p) => zOn(pr.bottom, p.x, p.y),
+      topAt: (p) => zOn(pr.top, p.x, p.y),
+    })),
+    triangles: occ.tris.slice(), min: { ...occ.min }, max: { ...occ.max },
+  };
+}
+
 function isDeleted(el: BimElement): boolean {
   return "deleted" in el && el.deleted === true;
 }

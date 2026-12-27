@@ -179,6 +179,24 @@ describe("what people use, joined to what the model's links turn on and off", ()
     expect(late.run.isSupplied("part")).toBe(false);
   });
 
+  it("turns nothing when it is told again where something stands, or of a use that only shares its value", () => {
+    const works = two({ turns: { off: "On" }, works: { node: "way", startsOff: false } });
+    const { run, play } = playing([works]);
+    play.place({ element: "part", use: "flap", value: 1 });
+    // Another switch on the same node has turned it back on since.
+    run.put("way", true);
+    expect(play.place({ element: "part", use: "flap", value: 1 })).toBe(true);
+    expect(run.isSupplied("part")).toBe(true);
+    // The one used turns nothing; the one beside it would, and nobody used it.
+    const plain = two({ id: "plain" });
+    for (const uses of [[plain, works], [works, plain]]) {
+      const here = playing(uses), late = playing(uses);
+      here.play.use("part", "plain", 1);
+      for (const state of here.play.states()) late.play.place(state);
+      expect([here.run.isSupplied("part"), late.run.isSupplied("part")]).toEqual([true, true]);
+    }
+  });
+
   it("goes round while it runs, rests where it stops, and goes on from there", () => {
     const { run, play } = playing([two({ id: "blades", trigger: "run", seconds: 2 })]);
     expect(play.step(1)).toEqual({ moved: [], settled: false });
@@ -450,6 +468,7 @@ describe("an edit while people walk", () => {
     play.step(1);
     uses = [stays, two({ id: "c" })];
     play.modelChanged();
-    expect([play.valuesOf("part"), play.states().map((s) => s.use)]).toEqual([{ q: 1 }, ["a", "c"]]);
+    // The new one shares its value, and nobody has used it.
+    expect([play.valuesOf("part"), play.states().map((s) => s.use)]).toEqual([{ q: 1 }, ["a"]]);
   });
 });

@@ -463,9 +463,7 @@ export class SunCsmController {
    * `CSM_CASCADES + 1` shadow-casting directional lights.
    */
   private suppressReplacedLights(): void {
-    const lights = this.replacedLights;
-    for (let i = 0; i < lights.length; i++) {
-      const light = lights[i]!;
+    for (const light of this.replacedLights) {
       if (light.castShadow) light.castShadow = false;
       if (light.intensity !== 0) light.intensity = 0;
     }

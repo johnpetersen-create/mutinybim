@@ -31,6 +31,8 @@ export function playInteractions(def: PartTypeDefinition): readonly PartInteract
 /** Something placed in the model, as play reads it: a part, or anything else people can use. */
 export interface PlayablePart {
   readonly definition?: PartTypeDefinition;
+  /** Placement/geometry revision when a host binds reach to historical geometry. */
+  readonly geometryRevision?: string;
   /** What people can do with it. Absent: what its type says. Keep the same list while it means the same. */
   readonly uses?: readonly Usable[];
   readonly values: Readonly<Record<string, ParamValue>>;
@@ -61,6 +63,49 @@ export interface UseEvent {
 
 /** Where one use stands: the same three facts an event carries. */
 export type UseState = Pick<UseEvent, "element" | "use" | "value">;
+
+/** Sender's wall clock and an identity unique to one walk. A clock offset may
+ * change which action wins, but never changes the order another peer reads. */
+export interface UseOrder { readonly at: number; readonly origin: string; readonly seq: number; readonly eye?: readonly [number, number, number]; }
+export interface OrderedUse extends UseState {
+  readonly order: UseOrder;
+  readonly reached?: readonly UseState[];
+  readonly lead: number;
+  /** Playback time since the last action, sent only in a greeting. Outside the action identity. */
+  readonly elapsedMs?: number;
+}
+// Maximum delay and travel in each direction, plus the longest hold (interactions.ts).
+export const MAX_WALK_ELAPSED_MS = (2 * (60 + 60) + 600) * 1000;
+// Four actions per presence at twelve poses/sec. Leave a full second for
+// delivery and retries before the three-second greeting deadline. The budget
+// covers the entire session including unreachable actions and both sides of
+// quarantined identities. Never discard a prefix and replay from the wrong base.
+export const MAX_WALK_ACTIONS = 96;
+
+/** A local control that drives other controls needs ordered replay. Discover
+ * the dependency on the part itself, including custom and renamed mechanisms. */
+export function hasLocalControls(_part: PlayablePart, uses: readonly Usable[]): boolean {
+  return uses.some(u => u.trigger === "use" && u.moves?.length) &&
+    uses.every(u => (u.states || u.level) && (u.moves ?? []).every(id =>
+      uses.some(target => target.id === id && target.trigger === "signal")));
+}
+
+const orderOf = (a: UseOrder, b: UseOrder): number => a.at - b.at || (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : a.seq - b.seq);
+const keyOf = ({ origin, seq }: UseOrder): string => JSON.stringify([origin, seq]);
+const sameAction = (a: OrderedUse, b: OrderedUse): boolean => a.element === b.element && a.use === b.use &&
+  a.value === b.value && a.lead === b.lead && a.order.at === b.order.at &&
+  JSON.stringify(a.reached ?? []) === JSON.stringify(b.reached ?? []) &&
+  JSON.stringify(a.order.eye) === JSON.stringify(b.order.eye);
+
+interface OrderedPart {
+  readonly base: PlayablePart;
+  readonly actions: OrderedUse[];
+  readonly conflicts: Map<string, readonly OrderedUse[]>;
+  latest?: { readonly order: UseOrder; readonly started: number };
+  at: number;
+  clock: number;
+}
+interface WriteIntent { readonly use: Usable; readonly seconds: number; readonly clearMm: number | undefined; }
 
 /** What is on and off around the things people use (`EffectRun`). */
 export interface PlayEffects {
@@ -95,11 +140,16 @@ interface Played {
   part: PlayablePart;
   /** Values play has changed. The part's own stand for the rest. */
   readonly changed: Record<string, ParamValue>;
+  /** Values that stand where someone else said (`place`), and nobody here has worked since. */
+  readonly told: Set<string>;
   readonly tweens: Map<string, Tween>;
   /** Interactions on their way back to their first state, by id: seconds left. */
   readonly returning: Map<string, number>;
   /** The `run` uses going round now, by id, and how far round each is from 0 to 1. */
   readonly running: Map<string, number>;
+  /** The state or level each use was last put in, by id. Several states, and several uses, can have the same values. */
+  readonly went: Map<string, number>;
+  readonly written: Map<string, WriteIntent>;
   /** Used since the last step, so the host hears of it even when nothing has to move. */
   touched: boolean;
 }
@@ -111,8 +161,13 @@ interface Going {
   readonly by: number;
 }
 
+interface Heard {
+  readonly id: string;
+  readonly interaction: Usable;
+}
+
 /** Interactions waiting on each signal value. */
-type Listeners = Map<string, { readonly id: string; readonly interaction: Usable }[]>;
+type Listeners = Map<string, Heard[]>;
 
 const posers = new WeakMap<PartTypeDefinition, ReturnType<typeof partPoser>>();
 
@@ -209,10 +264,241 @@ export class PartPlay {
   private readonly played = new Map<string, Played>();
   private readonly moving = new Set<string>();
   private listeners: Listeners | null = null;
+  /** The last use's targets in the order they moved, before a later one could overwrite an earlier one's values. */
+  private lastReached: { element: string; use: string; states: UseState[] } | undefined;
   private effects: PlayEffects | null = null;
   private unhear: (() => void) | null = null;
   /** Something that went round has stopped since the last step. */
   private stopped = false;
+  private readonly ordered = new Map<string, OrderedPart>();
+  private readonly unordered = new Set<string>();
+  private orderStopped = false;
+  /** Only an arithmetic increment per frame, never a walk over the history. */
+  private clock = 0;
+
+  /** Ordered replay is for one independently worked part, with no external
+   * effect/supply/signal. Linked machines need their own shared authority. */
+  canOrder(id: string): boolean {
+    if (this.orderStopped || this.unordered.has(id)) return false;
+    const part = this.find(id);
+    const uses = part && usesOf(part);
+    return !!part && !!uses?.length && (this.orderedScope?.(part, uses) ?? true) && uses.every((u) =>
+      (u.trigger === "use" || u.trigger === "signal") &&
+      !u.works && !u.needsSupply && !u.hears && !u.link && !u.signal && u.mover === undefined && (u.moves?.length ?? 0) <= 16);
+  }
+
+  orderingAvailable(): boolean { return !this.orderStopped; }
+
+  /** A mixed or incomplete walk falls back to ordinary use. Retain the actual
+   * drawing, values and running tweens; never restart from a lost journal. */
+  stopOrdering(): void {
+    this.orderStopped = true;
+    this.ordered.clear();
+  }
+
+  orderedActions(): OrderedUse[] {
+    return [...this.ordered.values()].flatMap(({ actions, conflicts, latest }) => {
+      const elapsedMs = latest ? Math.min(MAX_WALK_ELAPSED_MS, Math.round((this.clock - latest.started) * 1000)) : 0;
+      const greeting = actions.map((action) => elapsedMs > 0 && action.order === latest?.order ? { ...action, elapsedMs } : action);
+      return [...greeting, ...[...conflicts.values()].flat()];
+    });
+  }
+
+  hasOrdered(id: string): boolean { return this.ordered.has(id); }
+
+  /** Replay a complete greeting once per part, rather than replaying each
+   * prefix and rebuilding the geometry for every intermediate state. */
+  joinOrdered(history: readonly OrderedUse[]): number {
+    if (history.length > MAX_WALK_ACTIONS) return 0;
+    const groups = new Map<string, OrderedUse[]>();
+    for (const input of history) {
+      const group = groups.get(input.element) ?? [];
+      group.push(input);
+      groups.set(input.element, group);
+    }
+    let at = 0;
+    for (const [id, group] of groups) {
+      let changed: OrderedUse | undefined;
+      for (const input of group) {
+        if (this.remember(input)) changed = input;
+        if (this.journalFull()) break;
+      }
+      const record = this.ordered.get(id);
+      if (!record) continue;
+      record.actions.sort((a, b) => orderOf(a.order, b.order));
+      // Only an exact match of the complete part journal can age a duplicate.
+      // In particular, never age a new live press on a shorter prefix.
+      const coherent = !record.conflicts.size && record.actions.length === group.length &&
+        group.every((input, i) => {
+          const local = record.actions[i];
+          return local && keyOf(local.order) === keyOf(input.order) && sameAction(local, input);
+        });
+      const aged = coherent ? group.find(a => a.elapsedMs && Number.isSafeInteger(a.elapsedMs) &&
+        a.elapsedMs > 0 && a.elapsedMs <= MAX_WALK_ELAPSED_MS) : undefined;
+      const fresher = aged?.elapsedMs && record.latest && keyOf(aged.order) === keyOf(record.latest.order)
+        && aged.elapsedMs > (this.clock - record.latest.started) * 1000;
+      const input = changed ?? (fresher ? aged : undefined);
+      if (!input) continue;
+      this.replay(record, input, "join", false, aged);
+      if (record.latest) at = Math.max(at, record.latest.order.at);
+      if (this.journalFull()) {
+        this.stopOrdering();
+        break;
+      }
+    }
+    return at;
+  }
+
+  private journalFull(): boolean {
+    let retained = 0;
+    for (const item of this.ordered.values()) retained += item.actions.length + 2 * item.conflicts.size;
+    return retained >= MAX_WALK_ACTIONS;
+  }
+
+  /** Work one independent part in the order its actions have, not the order
+   * packets arrived. A scratch PartPlay calculates target/return intent from
+   * the authored baseline; only this part's physical movement is retargeted.
+   * The real frame still runs collision/near tests. No replayed work or scores. */
+  orderedUse(input: OrderedUse, cause: "used" | "peer" | "join" = "peer"): boolean {
+    const added = this.remember(input);
+    if (!added) return false;
+    const { record, action, conflict } = added;
+    record.actions.sort((a, b) => orderOf(a.order, b.order));
+    const admitted = this.replay(record, action, cause, conflict, cause === "join" ? input : undefined);
+    // Keep current values and motion when returning to ordinary controls.
+    if (this.journalFull()) this.stopOrdering();
+    return admitted;
+  }
+
+  private remember(input: OrderedUse) {
+    const { elapsedMs = 0, ...action } = input;
+    if (!Number.isSafeInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > MAX_WALK_ELAPSED_MS) return null;
+    const { element: id, use: useId, order, value, lead } = action;
+    if (!this.canOrder(id) || !Number.isSafeInteger(order.at) || order.at < 0 ||
+        !Number.isSafeInteger(order.seq) || order.seq < 0 || !order.origin ||
+        !Number.isFinite(value) || !Number.isFinite(lead) || lead < 0 || lead > 1) return null;
+    const part = this.find(id);
+    const use = part && usesOf(part).find((u) => u.id === useId);
+    if (!part || use?.trigger !== "use" || (!use.states && !use.level)) return null;
+    const record: OrderedPart = this.ordered.get(id) ?? { base: part, actions: [], conflicts: new Map<string, readonly OrderedUse[]>(), at: order.at, clock: this.clock };
+    const key = keyOf(order);
+    if (record.conflicts.has(key)) return null;
+    const earlier = record.actions.find((a) => keyOf(a.order) === key);
+    if (earlier && sameAction(earlier, action)) return null;
+    // A repeated identity must describe exactly one action. Neither conflicting
+    // version is replayed; pass both along in greetings so a late peer can
+    // reach the same quarantine decision.
+    const conflict = earlier !== undefined;
+    if (earlier) {
+      record.conflicts.set(key, [earlier, action]);
+      record.actions.splice(record.actions.indexOf(earlier), 1);
+    } else record.actions.push(action);
+    this.ordered.set(id, record);
+    return { record, action, conflict };
+  }
+
+  private replay(record: OrderedPart, action: OrderedUse, cause: "used" | "peer" | "join", conflict: boolean, aged?: OrderedUse): boolean {
+    const { element: id, use: useId, order } = action;
+    const part = record.base;
+    const events: UseEvent[] = [];
+    let hearing = false;
+    const shadow = new PartPlay((element) => element === id ? record.base : null, () => [id],
+      (event) => { if (hearing) events.push(event); });
+    let at = record.actions[0]?.order.at ?? order.at;
+    let reached: UseState[] = [];
+    let admitted = false;
+    let latest: OrderedUse | undefined;
+    const admission = this.orderedAdmission?.(id);
+    try {
+      for (const one of record.actions) {
+        shadow.advance(id, Math.max(0, (one.order.at - at) / 1000));
+        at = one.order.at;
+        // Keep candidate packets even when not reachable yet: an earlier late
+        // action can change the event-time geometry. Re-evaluate every event
+        // from the same authored baseline, not today's scene pose.
+        if (admission && !admission.accepts(one, shadow.valuesOf(id))) continue;
+        latest = one;
+        if (one === action) admitted = true;
+        hearing = one === action && cause !== "join";
+        shadow.use(id, one.use, one.value, hearing && cause === "used" ? "used" : "peer", one.reached, one.lead);
+        hearing = false;
+        if (one === action) reached = shadow.reachedBy(id, one.use);
+      }
+    } finally {
+      admission?.close();
+    }
+    // An old packet must not restart a return that had already finished.
+    if (cause === "used" && !conflict && !admitted) {
+      record.actions.splice(record.actions.indexOf(action), 1);
+      if (!record.actions.length && !record.conflicts.size) this.ordered.delete(id);
+      return false;
+    }
+    const now = Math.max(at, record.at + (this.clock - record.clock) * 1000);
+    // An idle room can have a long-settled last action. Carry only the
+    // simulation time a peer has actually stepped since that action. A
+    // duplicate, live action or rejected entry cannot advance the greeting.
+    if (!latest) delete record.latest;
+    else {
+      const age = aged?.elapsedMs && keyOf(aged.order) === keyOf(latest.order) ? aged.elapsedMs / 1000 : 0;
+      const started = record.latest?.order === latest.order ? record.latest.started : this.clock;
+      record.latest = { order: latest.order, started: Math.min(started, this.clock - age) };
+    }
+    // Keep this relative age out of the timestamp used to order future actions.
+    const playedSince = record.latest ? this.clock - record.latest.started - (at - record.latest.order.at) / 1000 : 0;
+    shadow.advance(id, Math.max((now - at) / 1000, playedSince));
+    record.at = now;
+    record.clock = this.clock;
+    const planned = shadow.played.get(id) ?? shadow.playedOf(id, part);
+    const actual = this.playedOf(id, part);
+    // An old unversioned greeting may have drawn another value before the
+    // ordered journal reached us. It is not an action; return those values to
+    // the authored baseline unless a real ordered action names them.
+    for (const [name, writer] of actual.written) {
+      if (planned.written.has(name)) continue;
+      const target = authored(part, writer.use, name);
+      if (target !== undefined) this.set(actual, writer.use, name, target, writer.seconds, 0, writer.clearMm);
+    }
+    for (const [name, writer] of planned.written) {
+      const target = goal(planned, planned.part, writer.use, name);
+      if (target === undefined) continue;
+      const pending = actual.tweens.get(name);
+      if (pending?.to === target && pending.use === writer.use) continue;
+      this.set(actual, writer.use, name, target, writer.seconds, Math.max(0, planned.tweens.get(name)?.wait ?? 0), writer.clearMm);
+    }
+    actual.returning.clear();
+    for (const [name, left] of planned.returning) actual.returning.set(name, left);
+    actual.went.clear();
+    for (const [name, value] of planned.went) actual.went.set(name, value);
+    this.touch(id);
+    this.lastReached = { element: id, use: useId, states: reached };
+    // The local sender records the exact reached states it chose, so another
+    // arrival order does not turn a "next" signal into a different action.
+    if (cause === "used" && !conflict && admitted) record.actions[record.actions.indexOf(action)] = { ...action, reached };
+    for (const event of events) this.heard?.(event);
+    return !conflict && admitted;
+  }
+
+  /** Advance a shadow without a frame loop over a long idle gap. In the
+   * independent scope it has only finite tweens and one-shot returns. */
+  private advance(id: string, seconds: number): void {
+    while (seconds > 1e-9 && this.moving.has(id)) {
+      const played = this.played.get(id);
+      if (!played) break;
+      let by = seconds;
+      for (const t of played.tweens.values()) {
+        const left = Math.max(0, t.wait) + Math.max(0, t.seconds - t.elapsed);
+        if (left > 1e-9) by = Math.min(by, left);
+      }
+      for (const left of played.returning.values()) if (left > 1e-9) by = Math.min(by, left);
+      this.step(by);
+      seconds -= by;
+    }
+  }
+
+  private forgetOrder(id: string): void {
+    this.ordered.delete(id);
+    this.unordered.add(id);
+  }
 
   /**
    * `find` reads one element people can use, null when there is none. `ids`
@@ -223,6 +509,9 @@ export class PartPlay {
     private readonly find: (id: string) => PlayablePart | null,
     private readonly ids: () => Iterable<string>,
     private readonly heard?: (event: UseEvent) => void,
+    private readonly orderedAdmission?: (id: string) => { accepts(action: OrderedUse, values: Readonly<Record<string, ParamValue>>): boolean; close(): void },
+    /** A host's explicit policy can limit ordering to a proven family of parts. */
+    private readonly orderedScope?: (part: PlayablePart, uses: readonly Usable[]) => boolean,
   ) {}
 
   /**
@@ -415,8 +704,8 @@ export class PartPlay {
   }
 
   /**
-   * Move an interaction to its next state (or to state `to`), and whatever its
-   * signal reaches. A level goes up a step, or to the value nearest `to`.
+   * Move an interaction to its next state (or to state `to`), and whatever it
+   * moves on its own part or its signal reaches. A level goes up a step, or to the value nearest `to`.
    * False when it has nothing to move, or nothing to move by. Its state is the new one at once; what
    * is drawn sets off no sooner than `lead` seconds later, when a hand is
    * there to move it.
@@ -434,6 +723,7 @@ export class PartPlay {
       if (cause === "used") this.tell(id, interaction, Math.max(interaction.level ? -Infinity : 0, this.valueOf(id, interaction)), cause, true, without);
       return false;
     }
+    this.forgetOrder(id);
     let next = -1;
     const before = this.valueOf(id, interaction);
     if (interaction.level) {
@@ -445,35 +735,50 @@ export class PartPlay {
     }
     const moved = Boolean(interaction.level ?? interaction.states);
     const signal = this.sentBy(part, interaction);
-    if (moved || signal || interaction.bounceMm !== undefined) this.tell(id, interaction, interaction.level ? next : Math.max(0, next), cause, moved && next === before);
-    if (signal) {
+    const reaches = this.reaches(id, part, interaction);
+    const sent: UseState[] = [];
+    if (moved || signal || reaches.length > 0 || interaction.bounceMm !== undefined) this.tell(id, interaction, interaction.level ? next : Math.max(0, next), cause, moved && next === before);
+    if (reaches.length > 0) {
       // A button that springs back says "next", so one press opens a gate and another shuts it. A switch that stays says which state.
       const latched = interaction.states !== undefined && next >= 0 && interaction.returnAfterSeconds === undefined;
-      for (const heard of this.listening().get(signal) ?? []) {
-        if (heard.id === id && heard.interaction.id === interactionId) continue;
+      for (const heard of reaches) {
         const other = this.find(heard.id);
         const states = heard.interaction.states?.length ?? 0;
         if (!other || states === 0 || !this.able(heard.id, heard.interaction)) continue;
         const was = this.stateIndex(heard.id, heard.interaction);
+        const stood = this.putAt(heard.id, heard.interaction) ?? was;
         const said = reached?.find((r) => r.element === heard.id && r.use === heard.interaction.id)?.value;
         const told = said !== undefined && heard.interaction.states?.[said] !== undefined;
         const goes = told ? said : latched ? Math.min(next, states - 1) : (was + 1) % states;
+        sent.push({ element: heard.id, use: heard.interaction.id, value: goes });
         this.move(heard.id, other, heard.interaction, goes, lead);
-        if (!told || goes !== was) this.tell(heard.id, heard.interaction, goes, "signal", goes === was);
+        if (!told || (goes !== was && goes !== stood)) this.tell(heard.id, heard.interaction, goes, "signal", goes === was);
       }
     }
-    return moved || Boolean(signal);
+    this.lastReached = { element: id, use: interactionId, states: sent };
+    return moved || Boolean(signal) || reaches.length > 0;
   }
 
-  /** Where the things a use's signal reaches stand, or are on their way to. Read it right after `use`, to tell someone else. */
+  /** What using this moves besides itself: what it names on its own part, then whatever answers its signal, each once. */
+  private reaches(id: string, part: PlayablePart, use: Usable): readonly Heard[] {
+    const signal = this.sentBy(part, use);
+    // Only a signal has to know what listens in the whole model.
+    const heard = (signal && this.listening().get(signal)) || [];
+    const { moves } = use;
+    const own = moves ? usesOf(part).flatMap((interaction) => (moves.includes(interaction.id) ? [{ id, interaction }] : [])) : [];
+    return [...own, ...heard.filter((h) => h.id !== id || (h.interaction.id !== use.id && !moves?.includes(h.interaction.id)))];
+  }
+
+  /** Where the things a use reaches stand, or are on their way to. Read it right after `use`, to tell someone else. */
   reachedBy(id: string, interactionId: string): UseState[] {
+    const last = this.lastReached;
+    if (last?.element === id && last.use === interactionId) return last.states.slice();
     const part = this.find(id);
     const use = part && usesOf(part).find((i) => i.id === interactionId);
-    const signal = use && this.sentBy(part, use);
-    if (!signal) return [];
-    return (this.listening().get(signal) ?? []).flatMap((heard) => {
-      if (heard.id === id && heard.interaction.id === interactionId) return [];
-      const value = this.stateIndex(heard.id, heard.interaction);
+    if (!use) return [];
+    return this.reaches(id, part, use).flatMap((heard) => {
+      // The state it was sent to, not the first with the same values: someone else goes on from what they are told.
+      const value = this.putAt(heard.id, heard.interaction) ?? this.stateIndex(heard.id, heard.interaction);
       return value < 0 ? [] : [{ element: heard.id, use: heard.interaction.id, value }];
     });
   }
@@ -483,36 +788,79 @@ export class PartPlay {
     return [...this.played].flatMap(([id, played]) => this.statesOf(id, played));
   }
 
+  /**
+   * Several uses can move one value. One that was put where it stands speaks
+   * for its values, and another that only matches them is left out: told of
+   * it, someone would start a return or turn a switch that nobody worked.
+   */
   private statesOf(id: string, played: Played): UseState[] {
-    return usesOf(played.part).flatMap((use) => {
+    const { part } = played;
+    const moved = (use: Usable, name: string) => goal(played, part, use, name) !== authored(part, use, name);
+    const standing = usesOf(part).flatMap((use) => {
       // What follows something is worked out from it again by whoever joins.
       if (use.trigger === "run" || use.trigger === "follow") return [];
-      if (namesOf(use).every((name) => goal(played, played.part, use, name) === authored(played.part, use, name))) return [];
-      return [{ element: id, use: use.id, value: this.valueOf(id, use) }];
+      const put = this.putAt(id, use);
+      const value = put ?? this.valueOf(id, use);
+      // A state can move parameters the first state leaves alone. Keep the first state's values too for a pending return.
+      if (![...Object.keys(useValues(use, 0)), ...Object.keys(useValues(use, value))].some((name) => moved(use, name))) return [];
+      // One that would go back by itself is the last to speak for what it didn't move.
+      return [{ use, value, rank: put !== undefined ? 0 : use.returnAfterSeconds === undefined ? 1 : 2 }];
+    });
+    const spoken = new Set<string>();
+    return standing.sort((a, b) => a.rank - b.rank).flatMap(({ use, value, rank }) => {
+      const names = Object.keys(useValues(use, value)).filter((name) => moved(use, name) && !spoken.has(name));
+      if (rank > 0 && names.length === 0) return [];
+      for (const name of names) spoken.add(name);
+      return [{ element: id, use: use.id, value }];
     });
   }
 
-  /** Stand one use of something where another person has it, at once: no signal, no event. False when that use already moved here, or can't be. */
+  /** The state or level this use was last put in, while everything it moves still stands so. */
+  private putAt(id: string, use: Usable): number | undefined {
+    const played = this.played.get(id);
+    const at = played?.went.get(use.id);
+    if (!played || at === undefined) return undefined;
+    return Object.entries(useValues(use, at)).every(([name, value]) => goal(played, played.part, use, name) === value) ? at : undefined;
+  }
+
+  /**
+   * Stand one use of something where another person has it, at once: no
+   * signal, no event. False when what it moves was already worked here, or it
+   * can't be. Several uses can move one value, as a key and a thumbturn move a
+   * bolt: one of them placed is no reason to refuse the next, unless that one
+   * would move the value somewhere else.
+   */
   place({ element, use: useId, value }: UseState): boolean {
+    if (this.ordered.has(element)) return false;
     if (!Number.isFinite(value)) return false;
     const part = this.find(element);
     const use = part && usesOf(part).find((u) => u.id === useId);
     if (!use) return false;
-    // Each use by itself: one thing can have a door and a row of switches.
-    if (namesOf(use).some((name) => this.worked(element, name))) return false;
+    const values = use.level ? { [use.level.param]: levelValue(use.level, value) } : (use.states?.[value]?.values ?? {});
+    const { told, returning } = this.played.get(element) ?? {};
+    // Already on its way back here: hearing of it again doesn't start its wait over.
+    if (returning?.has(useId)) return false;
+    const agrees = (name: string) => told?.has(name) && (values[name] ?? this.goalOf(element, name)) === this.goalOf(element, name);
+    // Check this state and where it returns, leaving parameters of unrelated states alone.
+    if ([...Object.keys(useValues(use, 0)), ...Object.keys(values)].some((name) => this.worked(element, name) && !agrees(name))) return false;
+    // Told the same again, as when someone else arrives: it stands so, and what it works may have been turned by another since.
+    if (Object.keys(values).length > 0 && Object.keys(values).every((name) => told?.has(name)) && this.putAt(element, use) === (use.level ? levelValue(use.level, value) : value)) return true;
     if (use.level) this.turn(element, part, use, use.level, levelValue(use.level, value), 0, true);
     else if (use.states?.[value]) this.move(element, part, use, value, 0, true);
     else return false;
+    for (const name of Object.keys(values)) this.played.get(element)?.told.add(name);
     return true;
   }
 
   /** Put values on a part at once, over whatever it was moving to: a driver working its controls. */
   put(id: string, values: Readonly<Record<string, ParamValue>>): void {
+    this.forgetOrder(id);
     const part = this.find(id);
     if (!part) return;
     const played = this.playedOf(id, part);
     for (const [name, value] of Object.entries(values)) {
       played.tweens.delete(name);
+      played.told.delete(name);
       played.changed[name] = value;
     }
   }
@@ -531,6 +879,8 @@ export class PartPlay {
     const moved: string[] = [];
     let settled = false;
     if (!(seconds > 0)) return { moved, settled };
+    this.clock += seconds;
+    this.lastReached = undefined;
     if (this.stopped) settled = true;
     this.stopped = false;
     for (const id of this.moving) {
@@ -604,6 +954,12 @@ export class PartPlay {
    * very same stays as people left it, whatever changed beside it.
    */
   modelChanged(): void {
+    for (const [id, ordered] of this.ordered) {
+      const part = this.find(id);
+      if (!part || part.definition !== ordered.base.definition || part.geometryRevision !== ordered.base.geometryRevision || usesOf(part) !== usesOf(ordered.base) ||
+          Object.keys({...part.values, ...ordered.base.values}).some((name) => part.values[name] !== ordered.base.values[name])) this.forgetOrder(id);
+    }
+    this.lastReached = undefined;
     this.listeners = null;
     for (const [id, played] of this.played) {
       const part = this.find(id);
@@ -613,9 +969,12 @@ export class PartPlay {
       if (part && kept.length === before.length) played.part = part;
       else if (part && kept.some((use) => namesOf(use).some((name) => Object.hasOwn(played.changed, name)))) {
         const names = new Set(kept.flatMap(namesOf));
-        for (const name of Object.keys(played.changed)) if (!names.has(name)) delete played.changed[name];
+        for (const name of Object.keys(played.changed)) if (!names.has(name)) {
+          delete played.changed[name];
+          played.told.delete(name);
+        }
         for (const name of played.tweens.keys()) if (!names.has(name)) played.tweens.delete(name);
-        for (const map of [played.returning, played.running]) for (const useId of map.keys()) if (!kept.some((use) => use.id === useId)) map.delete(useId);
+        for (const map of [played.returning, played.running, played.went]) for (const useId of map.keys()) if (!kept.some((use) => use.id === useId)) map.delete(useId);
         played.part = part;
         this.moving.add(id);
       } else {
@@ -633,7 +992,7 @@ export class PartPlay {
 
   private playedOf(id: string, part: PlayablePart): Played {
     let played = this.played.get(id);
-    if (!played) this.played.set(id, (played = { part, changed: {}, tweens: new Map(), returning: new Map(), running: new Map(), touched: false }));
+    if (!played) this.played.set(id, (played = { part, changed: {}, told: new Set(), tweens: new Map(), returning: new Map(), running: new Map(), went: new Map(), written: new Map(), touched: false }));
     return played;
   }
 
@@ -642,6 +1001,7 @@ export class PartPlay {
     // A hand already on it turns it on from there, so quick presses keep it moving.
     const left = played.tweens.get(level.param)?.wait ?? lead;
     this.set(played, use, level.param, to, use.seconds ?? 0, Math.min(lead, Math.max(0, left)), undefined, atOnce);
+    played.went.set(use.id, to);
     this.touch(id);
     this.work(part, use, to);
   }
@@ -673,7 +1033,9 @@ export class PartPlay {
   }
 
   private set(played: Played, use: Usable, name: string, to: ParamValue, seconds: number, wait: number, clearMm: number | undefined, atOnce = false): void {
+    played.written.set(name, { use, seconds, clearMm });
     const from = played.changed[name] ?? authored(played.part, use, name);
+    played.told.delete(name);
     if (from === to) {
       played.tweens.delete(name);
       // It was told to be here, so an older account of where it stands doesn't move it.
@@ -690,6 +1052,7 @@ export class PartPlay {
     for (const [name, to] of Object.entries(state.values)) this.set(played, interaction, name, to, seconds, wait, index === 0 ? interaction.clearMm : undefined, atOnce);
     if (interaction.returnAfterSeconds !== undefined && index !== 0) played.returning.set(interaction.id, wait + seconds + interaction.returnAfterSeconds);
     else played.returning.delete(interaction.id);
+    played.went.set(interaction.id, index);
     this.touch(id);
     this.work(part, interaction, index);
   }
@@ -761,7 +1124,8 @@ function roundTo(use: Usable, valueOf: (name: string) => ParamValue | undefined)
   return 0;
 }
 
-const namesOf = (use: Usable): string[] => (use.level ? [use.level.param] : Object.keys(use.states?.[0]?.values ?? {}));
+/** All parameters this use can move, for checking rest and keeping values across edits. */
+const namesOf = (use: Usable): string[] => (use.level ? [use.level.param] : [...new Set(use.states?.flatMap((state) => Object.keys(state.values)))]);
 
 /** What a value is, or is on its way to. */
 function goal(played: Played | undefined, part: PlayablePart, use: Usable, name: string): ParamValue | undefined {

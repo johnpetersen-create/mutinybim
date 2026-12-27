@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { GameWalkController } from "../src/game-walk";
 import { PersonFigure } from "../src/walk-person";
 import { Wardrobe } from "../src/walk-avatars";
-import { WalkTogether } from "../src/walk-together";
+import { WalkTogether, WALK_HISTORY_WAIT_MS, type Walker, type WalkPose } from "../src/walk-together";
 import { HAND_ZONES, handShape, type HandZone } from "../src/walk-hand-shape";
 import { WalkHands } from "../src/walk-hands";
 
@@ -353,4 +353,172 @@ it("accents both first-person gloves in the colour other walkers see, over the s
   expect(palette.size).toBe(2);
   expect(graphite.size).toBe(1);
   share.dispose();
+});
+
+it("lets ordered older and conflicting copies through and sends every greeting chunk", () => {
+  const controller = new GameWalkController();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.65, 0);
+  controller.start(camera, null, () => []);
+  const send = jest.fn();
+  const got = jest.fn();
+  const joined = jest.fn();
+  const pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, eyeHeight: 1.65, orderedWalk: true as const };
+  const action = (seq: number) => ({ id: "p", kind: "part" as const, use: "key", value: seq % 2, seq, order: { at: 1000 + seq, origin: "one", seq } });
+  const history = Array.from({length: 513}, (_, i) => action(i));
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn(), undefined, got, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { read: () => history, receive: joined });
+  try {
+    share.receive("peer", {id:"a",name:"A",pose:{...pose,action:action(2)}}, 0);
+    share.receive("peer", {id:"a",name:"A",pose:{...pose,action:action(1)}}, 1);
+    share.receive("peer", {id:"a",name:"A",pose:{...pose,action:action(2)}}, 2);
+    expect(got.mock.calls.map(([a]) => a.seq)).toEqual([2,1,2]);
+    share.receive("peer", {id:"a",name:"A",pose:{...pose,history:[],historyPage:{serial:0,index:0,count:1}}}, 3);
+    joined.mockClear();
+    for (let i = 0; i < 135; i++) {
+      const now = i * 100;
+      share.receive("peer", {id:"a",name:"A",pose}, now);
+      share.step(controller,camera,.1,now);
+    }
+    const chunks = send.mock.calls.flatMap(([p]) => p?.history ? [p.history] : []);
+    expect(chunks.flat()).toEqual(history);
+    expect(chunks.every((c) => c.length <= 4)).toBe(true);
+    share.receive("joiner", {id:"b",name:"B",pose:{...pose,history:history.slice(-1),historyPage:{serial:1,index:1,count:2}}}, 14000);
+    expect(joined).not.toHaveBeenCalled();
+    expect(share.historyReady(14000)).toBe(false);
+    share.receive("joiner", {id:"b",name:"B",pose:{...pose,history:history.slice(0,4),historyPage:{serial:1,index:0,count:2}}}, 14001);
+    expect(joined).toHaveBeenCalledWith([...history.slice(0,4), ...history.slice(-1)]);
+    expect(share.historyReady(14001)).toBe(true);
+    share.receive("peer", {id:"a",name:"A",pose:{...pose,history:history.slice(0,4),historyPage:{serial:2,index:0,count:2}}}, 14002);
+    expect(share.historyReady(14002)).toBe(true); // known complete peer's new greeting cannot relock controls
+    share.receive("peer", null, 14003);
+    expect(share.historyReady(14003)).toBe(true);
+  } finally { share.dispose(); controller.stop(); }
+});
+
+const quietPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+const peer = (id: string, extra: Partial<WalkPose> = {}, capable = true): Walker => ({ id, name: id,
+  pose: { ...quietPose, ...(capable ? { orderedWalk: true as const } : {}), ...extra } });
+const press = (seq: number) => ({ id: "door", kind: "part" as const, use: "key", value: seq % 2, seq,
+  order: { at: 1000 + seq, origin: "test", seq, eye: [0,1.65,0] as [number,number,number] } });
+const page = (serial: number, index: number, count: number, history = [press(index + 1)]) => ({ history, historyPage: { serial, index, count } });
+function historyWalk(canOrder?: (id: string) => boolean | undefined) {
+  const controller = new GameWalkController(), camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.65, 0);
+  controller.start(camera, null, () => []);
+  const send = jest.fn(), got = jest.fn(), joined = jest.fn(), fallback = jest.fn(), states = jest.fn();
+  let pending: ReturnType<typeof press> | undefined;
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn(), () => pending, got, undefined, undefined,
+    () => [{id:"local",use:"key",value:1,ordered:true}], states, undefined, undefined, undefined, undefined,
+    { read: () => [press(1)], receive: joined, fallback, ...(canOrder ? { canOrder } : {}) });
+  return { share, send, got, joined, fallback, states, pending: (a: ReturnType<typeof press>) => { pending = a; },
+    step: (now: number) => share.step(controller, camera, .016, now), done: () => { share.dispose(); controller.stop(); } };
+}
+
+it("returns immediately to today's controls when an older walker enters, and never relocks", () => {
+  const f = historyWalk();
+  try {
+    f.step(0);
+    expect(f.send.mock.calls.at(-1)?.[0]).toMatchObject({ orderedWalk: true });
+    f.share.receive("old", peer("old", {}, false), 1);
+    expect(f.share.historyReady(1)).toBe(true);
+    expect(f.fallback).toHaveBeenCalledTimes(1);
+    f.share.say({id:"game",said:"a"});
+    expect(f.send.mock.calls.at(-1)?.[0]).not.toHaveProperty("orderedWalk");
+    f.step(100);
+    expect(f.send.mock.calls.at(-1)?.[0]).toMatchObject({states:[{id:"local",use:"key",value:1}]});
+    expect(f.send.mock.calls.at(-1)?.[0]).not.toHaveProperty("history");
+    f.share.receive("new", peer("new", {action:press(2)}), 101);
+    f.share.receive("new", peer("new", {action:press(1)}), 102);
+    f.share.receive("new", peer("new", {action:press(2)}), 103);
+    expect(f.got.mock.calls.map(([a]) => a.seq)).toEqual([2]);
+    expect(f.got.mock.calls[0]?.[0]).not.toHaveProperty("order");
+    f.share.receive("old", null, 104);
+    f.share.receive("new", peer("new", page(1,0,1)), 105);
+    expect(f.joined).not.toHaveBeenCalled();
+    expect(f.share.historyReady(105)).toBe(true);
+    expect(f.share.ordersHistory()).toBe(false);
+  } finally { f.done(); }
+});
+
+it("lets a background peer send poses but never holds controls for longer than the fixed deadline", () => {
+  const f = historyWalk();
+  try {
+    const state = {id:"door",use:"key",value:1,ordered:true as const};
+    f.share.receive("bg", peer("bg", {states:[state]}), 0);
+    for (let t = 0; t < WALK_HISTORY_WAIT_MS; t += 100) {
+      f.share.receive("bg", peer("bg"), t);
+      f.step(t);
+    }
+    expect(f.share.historyReady(WALK_HISTORY_WAIT_MS - 1)).toBe(false);
+    f.share.receive("new", peer("new"), WALK_HISTORY_WAIT_MS - 1);
+    expect(f.share.historyReady(WALK_HISTORY_WAIT_MS)).toBe(true);
+    expect(f.fallback).toHaveBeenCalledTimes(1);
+    expect(f.states.mock.calls.at(-1)?.[0]).toEqual([{id:"door",use:"key",value:1}]);
+    f.pending(press(3));
+    f.step(WALK_HISTORY_WAIT_MS);
+    const sent = f.send.mock.calls.at(-1)?.[0];
+    expect(sent?.action?.seq).toBe(3);
+    expect(sent?.action).not.toHaveProperty("order");
+    expect(sent).not.toHaveProperty("orderedWalk");
+    f.share.receive("bg", peer("bg", page(1,0,1)), WALK_HISTORY_WAIT_MS + 1);
+    expect(f.joined).not.toHaveBeenCalled();
+    expect(f.share.historyReady(60000)).toBe(true);
+  } finally { f.done(); }
+});
+
+it.each([false,true])("forgets a departed partial greeting (other complete peer: %s)", complete => {
+  const f = historyWalk();
+  try {
+    f.share.receive("a", peer("a", page(1,0,2)), 0);
+    if (complete) f.share.receive("b", peer("b", page(1,0,1)), 100);
+    expect(f.share.historyReady(100)).toBe(false);
+    f.share.receive("a", null, 101);
+    expect(f.share.historyReady(101)).toBe(true);
+    expect(f.share.ordersHistory()).toBe(true);
+    expect(f.fallback).not.toHaveBeenCalled();
+    expect(f.joined).toHaveBeenCalledTimes(complete ? 1 : 0);
+  } finally { f.done(); }
+});
+
+it("does not extend the wait on page progress, duplicate pages, or a replacement serial", () => {
+  const f = historyWalk();
+  try {
+    f.share.receive("a", peer("a", page(1,0,3)), 0);
+    f.share.receive("a", peer("a", page(1,1,3)), 2500);
+    f.share.receive("a", peer("a", page(1,1,3)), 2800);
+    f.share.receive("a", peer("a", page(2,0,2)), 2990);
+    expect(f.share.historyReady(2999)).toBe(false);
+    f.share.receive("a", peer("a", page(2,1,2)), 3000);
+    expect(f.share.historyReady(3000)).toBe(true);
+    expect(f.joined).not.toHaveBeenCalled();
+    expect(f.fallback).toHaveBeenCalledTimes(1);
+  } finally { f.done(); }
+});
+
+it("ends ordered capability at an explicit game reset without restoring a stale greeting", () => {
+  const f = historyWalk();
+  try {
+    f.share.receive("a", peer("a", {states:[{id:"old",use:"key",value:1,ordered:true}]}), 0);
+    f.share.stopOrderedHistory();
+    expect(f.share.historyReady(0)).toBe(true);
+    expect(f.states).toHaveBeenCalledTimes(1);
+    expect(f.share.ordersHistory()).toBe(false);
+    f.step(0);
+    expect(f.send.mock.calls.at(-1)?.[0]).not.toHaveProperty("orderedWalk");
+  } finally { f.done(); }
+});
+
+it("keeps a non-lock part on the old sequence/state protocol even in an ordered-capable walk", () => {
+  const f = historyWalk(id=>id==="door");
+  try {
+    f.share.receive("a",peer("a",page(1,0,1)),0);
+    f.got.mockClear();
+    const fold = {...press(4),id:"fold"};
+    f.share.receive("a",peer("a",{action:fold,states:[{id:"fold",use:"key",value:0,ordered:true}]}),10);
+    f.share.receive("a",peer("a",{action:{...fold,seq:3,order:{...fold.order,seq:3}}}),11);
+    expect(f.got).toHaveBeenCalledTimes(1);
+    expect(f.got.mock.calls[0]?.[0]).not.toHaveProperty("order");
+    expect(f.states.mock.calls.at(-1)?.[0]).toEqual([{id:"fold",use:"key",value:0}]);
+    expect(f.share.ordersHistory()).toBe(true);
+  } finally { f.done(); }
 });

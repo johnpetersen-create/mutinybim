@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, saidLoadsSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
+import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, MAX_WALK_ACTIONS, MAX_WALK_ELAPSED_MS, saidLoadsSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
 import { protocolSchema, type Protocol } from "./protocol-version";
 import { scheduleClientMessageSchemas, type ScheduleServerMessage } from "./schedules/protocol";
 import { branchClientMessageSchemas, type BranchServerMessage } from "./branches/protocol";
@@ -20,6 +20,8 @@ const walkUse = { id: z.string().trim().min(1).max(200), use: z.string().min(1).
  */
 const walkStateSchema = z.object({
   ...walkUse,
+  /** The newer reader gets this part's ordered history rather than a state-only greeting. */
+  ordered: z.literal(true).optional(),
   /**
    * A part to drive: where it is, measured from where the model has it, the
    * floor its driver has under it there, its controls, and the steering they hold, 1 left to -1 right. Its `value` is 1 while the sender is at the wheel, else 0.
@@ -52,10 +54,22 @@ const walkInteractionSchema = z.object({
   use: walkUse.use.optional(),
   value: walkUse.value,
   seq: z.number().int().nonnegative(),
+  /** Bounded simulation time in a greeting. Never supplied with a live press. */
+  elapsedMs: z.number().int().nonnegative().max(MAX_WALK_ELAPSED_MS).optional(),
+  /** Immutable origin and time, not a receiver's local frame time. */
+  order: z.object({ at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), origin: z.string().min(1).max(80), seq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), eye: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).readonly().optional() }).optional(),
   /** Where its signal left everything it reaches, so hearing of it twice moves nothing twice. Absent: it reaches nothing, or the sender didn't say. */
   reached: z.array(z.object(walkUse)).max(MAX_WALK_STATES).optional(),
-}).refine(a => a.kind === undefined ? a.use !== undefined : saidBefore(a.kind, a.use, a.value));
+}).refine(a => (a.kind === undefined ? a.use !== undefined : saidBefore(a.kind, a.use, a.value)) && (!a.order || (a.use !== undefined && a.order.seq === a.seq)));
 export type WalkInteraction = z.infer<typeof walkInteractionSchema>;
+/** Histories come in successive small messages; no silent prefix truncation. */
+export const MAX_WALK_HISTORY = 4;
+const historyPageSchema = z.object({
+  serial: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  count: z.number().int().positive().max(Math.ceil(MAX_WALK_ACTIONS / MAX_WALK_HISTORY)),
+}).refine(p => p.index < p.count);
+export type WalkHistoryPage = z.infer<typeof historyPageSchema>;
 
 /** Whether the older form has room for this. */
 function saidBefore(kind: (typeof OLD_WALK_KINDS)[number], use: string | undefined, value: number): boolean {
@@ -114,7 +128,7 @@ export const presenceSchema = z.object({
       stance: z.enum(["crouch", "air"]).optional().catch(undefined),
       /** The part type this person wears, by id: never its shape. A reader whose model has no such type draws its own default. */
       avatar: z.string().min(1).max(200).optional().catch(undefined),
-      action: walkInteractionSchema.optional(),
+      action: walkInteractionSchema.refine((a) => a.elapsedMs === undefined).optional(),
       /** "Look at this", sent once. An older server or page drops it and shows nothing. */
       point: walkPointSchema.optional().catch(undefined),
       /** One that is too long or can't be read costs the round's update, never the position. */
@@ -123,6 +137,12 @@ export const presenceSchema = z.object({
       climb: walkClimbSchema.nullable().optional().catch(undefined),
       /** Where everything used so far stands, sent when someone joins. A driver sends the one thing they drive each time. */
       states: z.array(walkStateSchema).max(MAX_WALK_STATES).optional(),
+      /** Independent, already accepted actions for a late arrival. */
+      /** Every capable pose says so, even when there is no history to send. Absent means use ordinary Walk. */
+      orderedWalk: z.literal(true).optional().catch(undefined),
+      history: z.array(walkInteractionSchema.refine((a) => a.order !== undefined)).max(MAX_WALK_HISTORY).optional().catch(undefined),
+      historyPage: historyPageSchema.optional().catch(undefined),
+      historyRequest: z.literal(true).optional().catch(undefined),
     }).optional() }),
     z.object({
       kind: z.literal("dragging_tap"),

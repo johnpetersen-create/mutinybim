@@ -157,10 +157,11 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
   const ctx: KindSolidContext = { elements: model.elements, floorMm, ...(standing ? { standing } : {}), ...(detail ? { detail } : {}) };
   const byClass = hasClassSolids() ? classSolidsOf(el, ctx, activeClassRegistry(), purpose) : null;
   if (byClass) return solidOfParts(el.id, byClass);
-  const face = kindRowOf(el.kind)?.solid;
-  if (face) {
-    const shape = face(el, ctx);
-    return shape ? solidOfShape(el.id, shape) : null;
+  const row = kindRowOf(el.kind);
+  if (row?.solid) {
+    const shape = row.solid(el, ctx);
+    const solid = shape ? solidOfShape(el.id, shape) : null;
+    return row.surfaceQuery && solid?.mesh ? { ...solid, mesh: { ...solid.mesh, surface: true } } : solid;
   }
   switch (el.kind) {
     case "run_segment": {

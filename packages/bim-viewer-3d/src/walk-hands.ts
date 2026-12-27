@@ -13,6 +13,8 @@ const REDUCED = { contact: 0.12, hold: 0.12, release: 0.16 } as const;
 /** How far off something a hand keeps hold of may go before it lets go, and how much further than where it was taken (m). */
 const LET_GO_M = 0.9;
 const FOLLOW_M = 0.3;
+/** Maximum wrist distance from the eye for a continuous hold, including a carried part (m). */
+const KEPT_REACH_M = 1.45;
 /** How far out to its side the shoulder of a raised arm is. */
 const RAISED_M = 0.65;
 /** An arm that is out for a single use is raised from this much lower down, so that it is clear of the face by the time it gets there (m). */
@@ -215,8 +217,10 @@ class Hand {
         // Off at once, and slowing as it arrives.
         reach = (1 - (1 - arrive) ** 2.4) * (1 - smoothstep(left, release * 0.12, release));
         closed = smoothstep(this.elapsed, contact * 0.55, contact * 1.35) * (1 - smoothstep(left, 0, release * 0.32));
-        this.aim(hold, grasp, side, left, contact, release, dt);
-        if (!this.keeps()) closed *= this.reachOut(left, dt);
+        // A slow first frame can span the entire contact. Capture this grip's pose before releasing it.
+        const poseLeft = this.away === Infinity && !this.keeps() ? Math.min(left, 0) : left;
+        this.aim(hold, grasp, side, poseLeft, contact, release, dt);
+        if (!this.keeps()) closed *= this.reachOut(poseLeft, dt);
       }
     }
     const back = this.hold && this.elapsed < this.until;
@@ -320,6 +324,7 @@ class Hand {
       slantBy(goalTurn, side * this.lean);
       this.wrist(grasp, side);
     }
+    if (this.keeps() && goal.lengthSq() > KEPT_REACH_M * KEPT_REACH_M) goal.setLength(KEPT_REACH_M);
     if (this.reduced) return;
     const off = 1 - smoothstep(this.elapsed, contact * 0.35, contact * 1.1) + smoothstep(left, 0, release * 0.45);
     if (off <= 0) return;

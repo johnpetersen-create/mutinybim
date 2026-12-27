@@ -61,7 +61,10 @@ export function reachesPlanBox(model: ModelState, el: BimElement, box: PlanBox):
     for (const q of el.outline) growBox(area, q);
     return overlap(area, box);
   }
-  return null;
+  // A queryable surface can have neither an outline nor a placement point.
+  // Its centroid may be far beyond a close-up that still cuts the surface.
+  const surface = kindRowOf(el.kind)?.surfaceQuery?.(el, model.elements);
+  return surface ? overlap(surface.boundsMm(), box) : null;
 }
 
 /** False for a box with nothing in it, or one that isn't finite. */

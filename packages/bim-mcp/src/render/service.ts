@@ -263,15 +263,17 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
   };
 
   const pump = () => {
-    while (running < maxRunning && queue.length > 0) {
-      const job = queue.shift()!;
+    while (running < maxRunning) {
+      const job = queue.shift();
+      if (!job) break;
       if (job.status !== "queued") continue;
       start(job);
     }
   };
 
   const start = (job: Job) => {
-    const input = job.input!;
+    const { input } = job;
+    if (!input) throw new Error("A queued render has no request.");
     const flythrough = input.request.render?.kind === "flythrough";
     if (job.deadlineAt <= now()) {
       settle(job, { message: ranPastWords(job.limitMs, flythrough) });
@@ -336,7 +338,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const existing = jobs.get(id);
     if (existing) {
       req.resume();
-      return existing.status === "done" ? reply.result(existing.result!) : reply.json(200, stateOf(existing));
+      return existing.result ? reply.result(existing.result) : reply.json(200, stateOf(existing));
     }
     if (taken() >= maxRunning + maxQueued) {
       req.resume();
@@ -421,7 +423,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
         req.on("close", done);
       });
     }
-    return job.status === "done" ? reply.result(job.result!) : reply.json(200, stateOf(job));
+    return job.result ? reply.result(job.result) : reply.json(200, stateOf(job));
   }
 
   function cancel(id: string, reply: Reply): void {
@@ -481,8 +483,8 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
       res.end("ok");
       return;
     }
-    const match = JOB_PATH.exec(url.pathname);
-    if (!match) {
+    const id = JOB_PATH.exec(url.pathname)?.[1];
+    if (id === undefined) {
       req.resume();
       return plain(res, 404, "not_found", "Nothing here.");
     }
@@ -497,7 +499,8 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const left = header(H.left) ?? "";
     const textToVerify = time && bodyHash ? requestText(req.method ?? "", url.pathname + url.search, time, left, bodyHash) : null;
     const matchedSecret = signingSecret(textToVerify, signature, secret, previousSecret);
-    if (!matchedSecret) {
+    // A secret only matches a request that carries both, so the first two checks just tell the compiler so.
+    if (bodyHash === undefined || signature === undefined || !matchedSecret) {
       req.resume();
       log(`request refused: its signature doesn't match this machine's secret`);
       return plain(res, 401, "unauthorized", "The render machine refused the request: its signature doesn't match the render machine's secret. Nothing was rendered.");
@@ -506,20 +509,19 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
       req.resume();
       return plain(res, 401, "stale", "The render machine refused the request: it was signed more than two minutes before it arrived, so the two machines' clocks disagree or it was sent again. Nothing was rendered.");
     }
-    const reply = signedReply(res, signature!, matchedSecret);
+    const reply = signedReply(res, signature, matchedSecret);
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
       return reply.refuse(409, "build", `The render machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was rendered.`);
     }
-    const id = match[1]!;
     if (req.method === "PUT") {
       const leftMs = Number(left);
       if (!(leftMs > 0)) {
         req.resume();
         return reply.refuse(400, "bad_request", "The request gives no time left to render. Nothing was rendered.");
       }
-      return put(id, req, bodyHash!, leftMs, reply);
+      return put(id, req, bodyHash, leftMs, reply);
     }
     req.resume();
     if (req.method === "GET") return status(id, url, req, reply);
@@ -591,8 +593,9 @@ export async function startRenderService(options: RenderServiceOptions & { reado
  *   MUTINYBIM_BUILD           this build's commit; a request from another build is refused (optional)
  */
 export function renderServiceOptionsFromEnv(env: NodeJS.ProcessEnv): RenderServiceOptions & { readonly host: string; readonly port: number } {
-  const issue = secretIssue(env.MUTINYBIM_RENDER_SECRET, "MUTINYBIM_RENDER_SECRET");
-  if (issue) throw new Error(`[mutinybim-render] ${issue}`);
+  const secret = env.MUTINYBIM_RENDER_SECRET;
+  const issue = secretIssue(secret, "MUTINYBIM_RENDER_SECRET");
+  if (!secret || issue) throw new Error(`[mutinybim-render] ${issue}`);
   const previousSecret = env.MUTINYBIM_RENDER_SECRET_PREVIOUS?.trim() || undefined;
   if (previousSecret) {
     const prevIssue = secretIssue(previousSecret, "MUTINYBIM_RENDER_SECRET_PREVIOUS");
@@ -612,7 +615,7 @@ export function renderServiceOptionsFromEnv(env: NodeJS.ProcessEnv): RenderServi
   const threads = count("MUTINYBIM_RENDER_THREADS", 1);
   const build = env.MUTINYBIM_BUILD?.trim();
   return {
-    secret: env.MUTINYBIM_RENDER_SECRET!,
+    secret,
     ...(previousSecret ? { previousSecret } : {}),
     host: env.MUTINYBIM_RENDER_HOST?.trim() || "127.0.0.1",
     port,
@@ -753,9 +756,8 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
     // same id, which renders at most once however many times it arrives.
     let lastReason = "no answer";
     let attempt = 0;
-    let accepted = false;
     let first: Heard | undefined;
-    while (!accepted) {
+    while (!first) {
       if (signal?.aborted) {
         stopRemote();
         throw stoppedWords();
@@ -767,7 +769,6 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
       const heard = await call("PUT", path, body, Math.min(30_000, left()), left(), signal);
       if (heard.kind === "answer") {
         if (heard.status === 200 || heard.status === 202) {
-          accepted = true;
           first = heard;
           break;
         }
@@ -802,7 +803,7 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
     // Read its progress until it ends.
     let seen = -1;
     let lastHeard = Date.now();
-    let heard: Heard = first!;
+    let heard: Heard = first;
     for (;;) {
       if (heard.kind === "answer") {
         lastHeard = Date.now();

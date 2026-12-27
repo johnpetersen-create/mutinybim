@@ -8,7 +8,10 @@ import { loadPdfjs, type PdfTextItemLike } from "../support/cut-sheet/pdfjs";
 export const MAX_EXTERNAL_PLOT_BYTES = 25 * 1024 * 1024;
 const MAX_PAGE_TEXT_ITEMS = 30_000;
 
-function isPlacedText(item: unknown): item is PdfTextItemLike {
+/** Text whose position on the page (the last two numbers of its transform) can be read. */
+type PlacedText = PdfTextItemLike & { readonly transform: { readonly 4: number; readonly 5: number } };
+
+function isPlacedText(item: unknown): item is PlacedText {
   if (typeof item !== "object" || item === null) return false;
   const transform: unknown = Reflect.get(item, "transform");
   return typeof Reflect.get(item, "str") === "string" && Array.isArray(transform) && Number.isFinite(transform[4]) && Number.isFinite(transform[5]);
@@ -28,8 +31,8 @@ function wordsInBlock(items: readonly TextAt[]): string[] {
   const ordered = [...items].sort((a, b) => a.yMm - b.yMm || a.xMm - b.xMm);
   const rows: TextAt[][] = [];
   for (const text of ordered) {
-    const row = rows.at(-1);
-    if (row && Math.abs(row[0]!.yMm - text.yMm) <= 1) row.push(text);
+    const row = rows.at(-1), first = row?.[0];
+    if (row && first && Math.abs(first.yMm - text.yMm) <= 1) row.push(text);
     else rows.push([text]);
   }
   return [...items.map((item) => item.text), ...rows.map((row) => row.sort((a, b) => a.xMm - b.xMm).map((text) => text.text).join(" "))];
@@ -58,20 +61,24 @@ export async function inspectReceivedPlot(original: Uint8Array, input: unknown) 
     const text = content.items.filter(isPlacedText).flatMap((t): TextAt[] => {
       const content = norm(t.str);
       if (!content) return [];
-      const [x, y] = viewport.convertToViewportPoint(t.transform[4]!, t.transform[5]!);
+      const [x, y] = viewport.convertToViewportPoint(t.transform[4], t.transform[5]);
       const xMm = pdfPointsToMm(x), yMm = pdfPointsToMm(y);
       return xMm >= 0 && xMm <= visiblePaper.widthMm && yMm >= 0 && yMm <= visiblePaper.heightMm ? [{ xMm, yMm, text: content }] : [];
     });
     const box = expected.titleBlock.region;
     const block = wordsInBlock(text.filter(({ xMm, yMm }) => xMm >= box.left * visiblePaper.widthMm && xMm <= box.right * visiblePaper.widthMm &&
       yMm >= box.top * visiblePaper.heightMm && yMm <= box.bottom * visiblePaper.heightMm));
-    const a = text.filter((t) => t.text === norm(expected.scale.firstLabel));
-    const b = text.filter((t) => t.text === norm(expected.scale.secondLabel));
+    // A label found twice doesn't say which end of the interval it marks.
+    const onlyAnchor = (label: string): TextAt | undefined => {
+      const [found, ...others] = text.filter((t) => t.text === norm(label));
+      return others.length ? undefined : found;
+    };
+    const a = onlyAnchor(expected.scale.firstLabel), b = onlyAnchor(expected.scale.secondLabel);
     const evidence: ExternalPlotEvidence = {
       page: expected.page, visiblePaper, mediaPaper,
       titleBlock: { number: hasText(expected.titleBlock.numberText, block), title: hasText(expected.titleBlock.titleText, block),
         revision: hasText(expected.titleBlock.revisionText, block) },
-      scaleAnchors: a.length === 1 && b.length === 1 ? [{ xMm: a[0]!.xMm, yMm: a[0]!.yMm }, { xMm: b[0]!.xMm, yMm: b[0]!.yMm }] : null,
+      scaleAnchors: a && b ? [{ xMm: a.xMm, yMm: a.yMm }, { xMm: b.xMm, yMm: b.yMm }] : null,
     };
     const receipt = {
       schema: "external-plot-receipt/v1" as const, renderOrigin: "external_author_pdf" as const, number: expected.sheetNumber,

@@ -24,12 +24,14 @@ import { positionValuesMatch, type PartPosition } from "./clearance";
 export const PARTS_INTERACTIONS_FEATURE = "parts:interactions_1";
 /** A peer that advertises this also reads a value turned up and down, a wait, a clear distance and a named mover. */
 export const PARTS_INTERACTIONS_2_FEATURE = "parts:interactions_2";
+/** A peer that advertises this also works the other interactions of a part that one of them `moves`. */
+export const PARTS_INTERACTIONS_3_FEATURE = "parts:interactions_3";
 
 /**
  * What sets an interaction off. `use`: a person faces it within reach and
  * presses the use key. `stand`: a person's feet come down on it. `signal`:
- * another part's interaction with the same signal value. `climb`: a person
- * walking into it climbs it. `carry`: a person carries the part, and its
+ * another part's interaction with the same signal value, or one of its own
+ * part's that `moves` it. `climb`: a person walking into it climbs it. `carry`: a person carries the part, and its
  * `grip` says how a hand holds it; two of them are for two hands. `run`: it
  * goes round its states, over and over, while the element runs. `follow`: it
  * stands in its last state while the element runs and in its first while it
@@ -97,6 +99,12 @@ export const partInteractionSchema = z.looseObject({
    * state (a button and the gate it opens). An empty value links nothing.
    */
   signal: z.string().regex(PARAM_NAME).optional(),
+  /**
+   * Other interactions of this same part that using this one moves, by id: a
+   * lever and the leaf it opens. They answer as they would a signal, but it
+   * stays inside the part, so a second one of the type is left alone.
+   */
+  moves: z.array(z.string().min(1).max(40)).min(1).max(MAX_INTERACTIONS).optional(),
   /** Where a hand takes hold of it. Absent: worked out from the shape of the body that moves, or of what is in reach on a `climb`. */
   grip: partGripSchema.optional(),
   /** It moves only while the element has what it works from (a door with a motor). Absent: it moves by hand. */
@@ -127,6 +135,9 @@ interface InteractiveDefinition {
 export function interactionNeedsFeature2(i: PartInteraction): boolean {
   return i.level !== undefined || i.delaySeconds !== undefined || i.clearMm !== undefined || i.mover !== undefined || i.how !== undefined;
 }
+
+/** Whether a peer without `parts:interactions_3` would leave what this one moves still. */
+export const interactionNeedsFeature3 = (i: PartInteraction): boolean => i.moves !== undefined;
 
 const NONE: readonly PartInteraction[] = Object.freeze([]);
 const resolved = new WeakMap<InteractiveDefinition, readonly PartInteraction[]>();

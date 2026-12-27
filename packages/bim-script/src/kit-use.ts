@@ -1,4 +1,4 @@
-import { DRIVE_USE_ID, effectLinksOf, EffectRun, elementsOfKind, levelValue, PartPlay, rideOn, type Command, type InteractionLevel, type ModelState, type ParamValue, type Usable, type UseEvent } from "@permitzip/bim-kernel";
+import { DRIVE_USE_ID, effectLinksOf, EffectRun, elementsOfKind, FormulaError, levelValue, paramValue, PartPlay, rideOn, type Command, type InteractionLevel, type ModelState, type ParamValue, type Usable, type UseEvent } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking } from "./working";
@@ -70,8 +70,13 @@ export interface UseOutcome {
   readonly events: readonly UseEvent[];
   /** Steps that did nothing for want of power, and what is off above them. */
   readonly stopped: readonly { readonly step: number; readonly element: string; readonly use: string; readonly why: string }[];
-  /** What no longer stands where the model has it. */
+  /** What no longer stands where the model has it. Where two uses can move one value, this names the one that did. */
   readonly changed: readonly { readonly element: string; readonly use: string; readonly value: number; readonly state?: string }[];
+  /**
+   * How each part that moved stands as the steps end, by element id: every parameter of its type, worked formulas too,
+   * in millimetres and degrees. A formula with no answer there is left out. To read one partway, end the steps there.
+   */
+  readonly values: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
 }
 
 /** How a placed part goes along with something else that moves. null puts back what its type or its place says. */
@@ -241,8 +246,25 @@ export const use = {
         // A frame at a time, so what goes back by itself starts when it would in a walk.
         for (let left = wait; left > 1e-9; left -= 0.1) play.step(Math.min(0.1, left));
       });
+      const valuesNow = (id: string): readonly [string, Readonly<Record<string, ParamValue>>][] => {
+        const el = model.elements[id];
+        const type = el?.kind === "part" ? model.elements[el.typeId] : undefined;
+        if (type?.kind !== "part_type") return [];
+        const { definition } = type, now = play.valuesOf(id);
+        const values: Record<string, ParamValue> = {};
+        for (const { name } of [...definition.typeParams, ...definition.instanceParams]) {
+          try {
+            const value = paramValue(definition, now, name);
+            if (value !== undefined) values[name] = value;
+          } catch (err) {
+            if (!(err instanceof FormulaError)) throw err;
+          }
+        }
+        return [[id, values]];
+      };
       return {
         events, stopped,
+        values: Object.fromEntries(play.usedIds().flatMap(valuesNow)),
         changed: play.states().map(({ element, use: useId, value }) => {
           const state = index.usesOf(element).find((u) => u.id === useId)?.states?.[value]?.name;
           return { element, use: useId, value, ...(state !== undefined ? { state } : {}) };

@@ -57,8 +57,8 @@ export function encodePng(rgb: Uint8Array, width: number, height: number, text: 
     raw[o] = 1; // Sub filter
     const r = y * stride;
     for (let x = 0; x < stride; x += 1) {
-      const left = x >= 3 ? rgb[r + x - 3]! : 0;
-      raw[o + 1 + x] = (rgb[r + x]! - left) & 0xff;
+      const left = x >= 3 ? rgb[r + x - 3] ?? NaN : 0;
+      raw[o + 1 + x] = ((rgb[r + x] ?? NaN) - left) & 0xff;
     }
   }
   const texts = Object.entries(text).map(([k, val]) => chunk("tEXt", latin1(`${k}\0${val}`)));
@@ -79,6 +79,6 @@ export function readPngHeader(bytes: Uint8Array): { readonly width: number; read
   if (bytes.length < 33) return null;
   for (let i = 0; i < PNG_SIGNATURE.length; i += 1) if (bytes[i] !== PNG_SIGNATURE[i]) return null;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (String.fromCharCode(bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!) !== "IHDR") return null;
-  return { width: v.getUint32(16, false), height: v.getUint32(20, false), bitDepth: bytes[24]!, colorType: bytes[25]! };
+  if (String.fromCharCode(...bytes.subarray(12, 16)) !== "IHDR") return null;
+  return { width: v.getUint32(16, false), height: v.getUint32(20, false), bitDepth: v.getUint8(24), colorType: v.getUint8(25) };
 }

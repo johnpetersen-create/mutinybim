@@ -203,6 +203,11 @@ function presenceFor(server: Protocol | undefined, activity: Presence["activity"
     const { round: _round, ...alone } = activity.walk;
     return presenceFor(server, { ...activity, walk: alone });
   }
+  if (!peerHas(server, PROTOCOL_FEATURES.walkOrderedUses) && (activity.walk.orderedWalk || activity.walk.history || activity.walk.historyPage || activity.walk.historyRequest || activity.walk.action?.order || activity.walk.states?.some(s => s.ordered))) {
+    const { orderedWalk: _orderedWalk, history: _history, historyPage: _historyPage, historyRequest: _historyRequest, action, states, ...walk } = activity.walk;
+    const legacy = action && (({ order: _order, ...rest }) => rest)(action);
+    return presenceFor(server, { ...activity, walk: { ...walk, ...(legacy ? { action: legacy } : {}), ...(states ? { states: states.map(({ ordered: _ordered, ...state }) => state) } : {}) } });
+  }
   const { states, action, ...walk } = activity.walk;
   if (!peerHas(server, PROTOCOL_FEATURES.walkUses)) {
     if (action?.kind === undefined) return { ...activity, walk };

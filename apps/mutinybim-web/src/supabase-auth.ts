@@ -59,10 +59,11 @@ function parseUser(raw: unknown): SupabaseUser | null {
   const meta = isRecord(raw.user_metadata) ? raw.user_metadata : {};
   const displayName = (str(meta.display_name) ?? str(meta.full_name) ?? str(meta.name) ?? email.split("@")[0] ?? "You").slice(0, 80);
   const appMeta = isRecord(raw.app_metadata) ? raw.app_metadata : {};
+  const provider = str(appMeta.provider);
   const providers = Array.isArray(appMeta.providers)
     ? appMeta.providers.filter((p): p is string => typeof p === "string")
-    : str(appMeta.provider)
-      ? [str(appMeta.provider)!]
+    : provider
+      ? [provider]
       : [];
   // app_metadata.provider names only the first provider. Use the full list
   // and Google's identity data to establish which address Google verified.

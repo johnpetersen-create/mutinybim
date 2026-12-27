@@ -92,16 +92,22 @@ export function triangulatePolygon(points: readonly Vec2[]): number[] {
 /** Clip a 2D polygon to the half-plane `distance(p) >= 0` (Sutherland-Hodgman). */
 export function clipHalfPlane2d(poly: readonly Vec2[], distance: (p: Vec2) => number): Vec2[] {
   const out: Vec2[] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    const da = distance(a);
+  const n = poly.length;
+  const first = poly[0];
+  if (first === undefined) return out;
+  let a = first;
+  let da = distance(first);
+  for (let i = 1; i <= n; i++) {
+    const b = i < n ? poly[i] : first;
+    if (b === undefined) throw new Error("A plan outline has a missing corner.");
     const db = distance(b);
     if (da >= -1e-6) out.push(a);
     if ((da >= 0) !== (db >= 0) && Math.abs(da - db) > 1e-9) {
       const t = da / (da - db);
       out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
     }
+    a = b;
+    da = db;
   }
   return out;
 }

@@ -1,4 +1,4 @@
-import { bounceSpeedMps, exampleFoldingLeaves, interactionAction, levelValue, movedByHand, partInteractions, PartPlay, partTypeDefinitionSchema, partTypeIssues, partTypeProtocolFeatures, PARTS_INTERACTION_GRIPS_FEATURE, PARTS_INTERACTIONS_FEATURE, playInteractions, useStep, type PartTypeDefinition, type PlayablePart } from "../src";
+import { bounceSpeedMps, exampleFoldingLeaves, interactionAction, levelValue, movedByHand, partInteractions, PartPlay, partTypeDefinitionSchema, partTypeIssues, partTypeProtocolFeatures, PARTS_INTERACTION_GRIPS_FEATURE, PARTS_INTERACTIONS_3_FEATURE, PARTS_INTERACTIONS_FEATURE, playInteractions, useStep, type PartTypeDefinition, type PlayablePart } from "../src";
 
 const leaves = exampleFoldingLeaves();
 const states = [{ name: "Flat", action: "Close", values: { fold_q: 0 } }, { name: "Folded", action: "Open", values: { fold_q: 1 } }];
@@ -64,6 +64,9 @@ describe("what a part type lets people do in a walk", () => {
     ["the same id twice", [{ id: "a", name: "Door", trigger: "use", states }, { id: "a", name: "Again", trigger: "use", states }], /twice/],
     ["nothing to do", [{ id: "a", name: "Door", trigger: "use" }], /does nothing/],
     ["a link that isn't a text parameter", [{ id: "a", name: "Door", trigger: "use", states, signal: "fold_q" }], /text/],
+    ["moving something it hasn't got", [{ id: "a", name: "Lever", trigger: "use", states, moves: ["leaf"] }], /Lever moves leaf, which the part doesn't have \(it has a\)/],
+    ["moving itself", [{ id: "a", name: "Lever", trigger: "use", states, moves: ["a"] }], /Lever moves itself/],
+    ["moving what only running moves", [{ id: "a", name: "Lever", trigger: "use", states, moves: ["b"] }, { id: "b", name: "Fan", trigger: "run", states }], /Fan, which moves only while the part runs/],
     ["a listener with no link", [{ id: "a", name: "Gate", trigger: "signal", states }], /signal/],
   ])("refuses %s", (_why, interactions, message) => {
     const issues = partTypeIssues(door(interactions as PartTypeDefinition["interactions"]));
@@ -255,6 +258,146 @@ describe("PartPlay", () => {
     expect(at("gate")).toBe(1);
     expect(at("other")).toBe(0);
     expect(at("unlinked")).toBe(0);
+  });
+
+  it("moves what a use names on its own part, and nothing on a second part of the type", () => {
+    const own: PartTypeDefinition["interactions"] = [
+      { id: "lever", name: "Lever", trigger: "use", moves: ["leaf"], seconds: 0, returnAfterSeconds: 0, states: [{ name: "Level", values: { lever: 0 } }, { name: "Turned", values: { lever: 1 } }] },
+      { id: "leaf", name: "Leaf", trigger: "signal", states, seconds: 0 },
+    ];
+    const base = door(own), params = [...base.instanceParams, { name: "lever", label: "Lever", kind: "number" as const, min: 0, max: 1, default: 0 }];
+    const def: PartTypeDefinition = { ...base, instanceParams: params };
+    expect(partTypeIssues(def)).toEqual([]);
+    expect(partTypeDefinitionSchema.parse(def).interactions).toEqual(own);
+    expect(partTypeProtocolFeatures(def)).toContain(PARTS_INTERACTIONS_3_FEATURE);
+    expect(partTypeProtocolFeatures(door([{ id: "a", name: "Door", trigger: "use", states }]))).not.toContain(PARTS_INTERACTIONS_3_FEATURE);
+    const { play, reads } = playing({ a: { definition: def, values: {} }, b: { definition: def, values: {} } });
+    play.use("a", "lever");
+    expect(play.reachedBy("a", "lever")).toEqual([{ element: "a", use: "leaf", value: 1 }]);
+    for (let i = 0; i < 3; i++) play.step(0.1);
+    expect([play.valuesOf("a"), play.valuesOf("b")]).toEqual([{ lever: 0, fold_q: 1 }, {}]);
+    // Nothing else in the model is asked whether it listens.
+    expect(reads.ids).toBe(0);
+    play.use("b", "lever");
+    play.use("a", "lever");
+    for (let i = 0; i < 3; i++) play.step(0.1);
+    expect([play.valuesOf("a").fold_q, play.valuesOf("b").fold_q]).toEqual([0, 1]);
+    // Told by both a signal and its own part, it moves once.
+    const signalled = own.map((i) => ({ ...i, signal: "link" }));
+    const both = playing({ a: { definition: { ...def, interactions: signalled }, values: { link: "x" } }, b: { definition: { ...def, interactions: signalled }, values: { link: "x" } } }).play;
+    both.use("a", "lever");
+    both.step(0.1);
+    expect([both.valuesOf("a").fold_q, both.valuesOf("b").fold_q]).toEqual([1, 1]);
+  });
+
+  it("stands someone who joins where the others are when two uses move one value, and keeps what they worked themselves", () => {
+    const bolt = (more: Record<string, number> = {}) => [{ name: "In", values: { fold_q: 0, ...(more.turned === undefined ? {} : { turned: 0 }) } }, { name: "Out", values: { fold_q: 1, ...more } }];
+    const base = door([{ id: "key", name: "Key", trigger: "use", states: bolt() }, { id: "thumb", name: "Thumbturn", trigger: "use", states: bolt({ turned: 1 }) }, { id: "bell", name: "Bell", trigger: "use", seconds: 0, returnAfterSeconds: 1, states: [{ name: "Up", values: { bell: 0 } }, { name: "Down", values: { bell: 1 } }] }]);
+    const part = { definition: base, values: {} };
+    const here = playing({ d: part }).play, late = playing({ d: part }).play;
+    here.use("d", "thumb");
+    here.use("d", "bell");
+    const said = here.states();
+    // The key stands where the thumbturn put the bolt, but nobody used it.
+    expect(said.map(({ use }) => use)).toEqual(["thumb", "bell"]);
+    expect([{ element: "d", use: "key", value: 1 }, ...said].map((state) => late.place(state))).toEqual([true, true, true]);
+    late.step(0.6);
+    expect(late.valuesOf("d")).toMatchObject({ fold_q: 1, turned: 1, bell: 1 });
+    // Someone else arrives and everyone hears it again: the bell's wait doesn't start over.
+    for (const state of said) late.place(state);
+    late.step(0.6);
+    late.step(0.1);
+    expect(late.valuesOf("d").bell).toBe(0);
+    // An account that says otherwise comes too late, and so does any once they worked it themselves.
+    expect(late.place({ element: "d", use: "key", value: 0 })).toBe(false);
+    late.use("d", "key");
+    expect(late.place({ element: "d", use: "thumb", value: 1 })).toBe(false);
+    late.step(1);
+    expect(late.valuesOf("d").fold_q).toBe(0);
+  });
+
+  it.each([["first", ["stay", "spring"]], ["last", ["spring", "stay"]]])("tells someone who joins what was used, not what only shares its value, with the one that stays listed %s", (_which, order) => {
+    const uses = { stay: { id: "stay", name: "Latch", trigger: "use" as const, states }, spring: { id: "spring", name: "Button", trigger: "use" as const, states, returnAfterSeconds: 1 } };
+    const part = { definition: door(order.map((id) => (id === "stay" ? uses.stay : uses.spring))), values: {} };
+    for (const [used, ends] of [["stay", 1], ["spring", 0]] as const) {
+      const here = playing({ d: part }).play, late = playing({ d: part }).play;
+      here.use("d", used);
+      expect(here.states()).toEqual([{ element: "d", use: used, value: 1 }]);
+      for (const state of here.states()) late.place(state);
+      for (const play of [here, late]) for (let i = 0; i < 50; i++) play.step(0.1);
+      expect([here.valuesOf("d").fold_q, late.valuesOf("d").fold_q]).toEqual([ends, ends]);
+    }
+  });
+
+  it("leaves a bolt out for someone who joins when what threw it has moved on and a button shares it", () => {
+    // Its turn is set back at once, as a key's is, so the key no longer stands in the state it was put in.
+    const key: NonNullable<PartTypeDefinition["interactions"]>[number] = { id: "key", name: "Key", trigger: "use", moves: ["home"], states: [{ name: "Out", values: { fold_q: 1 } }, { name: "Turned to draw", values: { fold_q: 0, spun: 1 } }, { name: "In", values: { fold_q: 0 } }, { name: "Turned to throw", values: { fold_q: 1, spun: 1 } }] };
+    const home = { id: "home", name: "Key, upright", trigger: "signal" as const, seconds: 0, states: [{ name: "Upright", values: { spun: 0 } }, { name: "Again", values: { spun: 0 } }] };
+    const base = door([{ id: "button", name: "Button", trigger: "use", states, returnAfterSeconds: 1 }, key, home]);
+    const part = { definition: { ...base, instanceParams: [...base.instanceParams, { name: "spun", label: "Spun", kind: "number" as const, min: 0, max: 1, default: 0 }] }, values: {} };
+    expect(partTypeIssues(part.definition)).toEqual([]);
+    const here = playing({ d: part }).play, late = playing({ d: part }).play;
+    here.use("d", "key");
+    expect(here.states()).toEqual([{ element: "d", use: "key", value: 0 }]);
+    for (const state of here.states()) late.place(state);
+    for (const play of [here, late]) for (let i = 0; i < 50; i++) play.step(0.1);
+    expect([here.valuesOf("d").fold_q, late.valuesOf("d").fold_q]).toEqual([1, 1]);
+  });
+
+  it("shares a parameter only the destination sets, leaving another state's control alone", () => {
+    const base = door([
+      { id: "press", name: "Button", trigger: "use", moves: ["catch"] },
+      { id: "catch", name: "Catch", trigger: "signal", states: [
+        { name: "Ready", values: { fold_q: 0 } },
+        { name: "Set", values: { fold_q: 0, held: 1 } },
+        { name: "Test", values: { lamp: 1 } },
+      ] },
+      { id: "light", name: "Light", trigger: "use", states: [{ name: "Off", values: { lamp: 0 } }, { name: "On", values: { lamp: 1 } }] },
+    ]);
+    const params = ["held", "lamp"].map((name) => ({ name, label: name, kind: "number" as const, min: 0, max: 1, default: 0 }));
+    const part = { definition: { ...base, instanceParams: [...base.instanceParams, ...params] }, values: {} };
+    expect(partTypeIssues(part.definition)).toEqual([]);
+    const here = playing({ d: part }).play, late = playing({ d: part }).play;
+    here.use("d", "press");
+    here.step(1);
+    expect(here.atHome("d")).toBe(false);
+    expect(here.states()).toEqual([{ element: "d", use: "catch", value: 1 }]);
+    late.use("d", "light");
+    for (const state of here.states()) expect(late.place(state)).toBe(true);
+    late.step(1);
+    expect(late.valuesOf("d")).toMatchObject({ held: 1, lamp: 1 });
+    const home = playing({ d: { ...part, values: { held: 1 } } }).play;
+    home.use("d", "press");
+    home.step(1);
+    expect(home.atHome("d")).toBe(true);
+    expect(home.states()).toEqual([]);
+  });
+
+  it("replays each target of a button even if the next target changes a shared value", () => {
+    const base = door([
+      { id: "press", name: "Button", trigger: "use", moves: ["catch", "reset"] },
+      { id: "catch", name: "Catch", trigger: "signal", states: [{ name: "Ready", values: { fold_q: 0 } }, { name: "Set", values: { fold_q: 1, held: 1 } }] },
+      { id: "reset", name: "Reset", trigger: "signal", states },
+    ]);
+    const definition: PartTypeDefinition = { ...base, instanceParams: [...base.instanceParams, { name: "held", label: "Held", kind: "number", min: 0, max: 1, default: 0 }] };
+    expect(partTypeIssues(definition)).toEqual([]);
+    const part = { definition, values: { fold_q: 0, held: 0 } };
+    const here = playing({ d: part }).play, there = playing({ d: part }).play;
+    here.use("d", "press");
+    const reached = here.reachedBy("d", "press");
+    there.use("d", "press", 0, "peer", reached);
+    for (const play of [here, there]) play.step(1);
+    expect(here.valuesOf("d")).toEqual({ fold_q: 0, held: 1 });
+    expect(there.valuesOf("d")).toEqual(here.valuesOf("d"));
+    expect(reached.map(({ use, value }) => [use, value])).toEqual([["catch", 1], ["reset", 0]]);
+  });
+
+  it("says which state a signal sent something to, when an earlier one has the same values", () => {
+    const gate = door([{ id: "gate", name: "Gate", trigger: "signal", signal: "link", states: [...states, { name: "Folded still", values: { fold_q: 1 } }] }]);
+    const lever = door([{ id: "lever", name: "Lever", trigger: "use", signal: "link", states: [...states, { name: "Held", values: { fold_q: 0.5 } }] }]);
+    const { play } = playing({ lever: { definition: lever, values: { link: "yard" } }, gate: { definition: gate, values: { link: "yard" } } });
+    play.use("lever", "lever", 2);
+    expect(play.reachedBy("lever", "lever")).toEqual([{ element: "gate", use: "gate", value: 2 }]);
   });
 
   it("costs the parts that move, not the parts in the model", () => {

@@ -21,7 +21,7 @@ import { createShowcaseDemoModel } from "../src/seed/showcase";
 
 const PROJECT = "MutinyBIM Showcase";
 
-const COUNTS = ["collisions", "crowdedLabels", "labelsOffHost", "valueMismatches", "generatedUnitLeaks", "titleBlockOverflows", "viewportOverhangs", "viewportOverlaps"] as const;
+const COUNTS = ["collisions", "crowdedLabels", "labelsOffHost", "valueMismatches", "generatedUnitLeaks", "titleBlockOverflows", "viewportOverhangs", "viewportOverlaps", "noteOverhangs"] as const;
 type PrintCounts = Record<(typeof COUNTS)[number], number>;
 
 /** Every sheet's counts, by sheet number. */
@@ -32,7 +32,7 @@ function countBySheet(model: ModelState): Map<string, PrintCounts> {
   for (const el of Object.values(model.elements)) {
     if (el.kind !== "sheet" || el.deleted) continue;
     const r = sheetProof(model, el.id, { projectName: PROJECT });
-    const n = sheets.get(r.sheetNumber) ?? { collisions: 0, crowdedLabels: 0, labelsOffHost: 0, valueMismatches: 0, generatedUnitLeaks: 0, titleBlockOverflows: 0, viewportOverhangs: 0, viewportOverlaps: 0 };
+    const n = sheets.get(r.sheetNumber) ?? { collisions: 0, crowdedLabels: 0, labelsOffHost: 0, valueMismatches: 0, generatedUnitLeaks: 0, titleBlockOverflows: 0, viewportOverhangs: 0, viewportOverlaps: 0, noteOverhangs: 0 };
     sheets.set(r.sheetNumber, n);
     n.collisions += r.counts.collision;
     n.crowdedLabels += r.crowdedLabels;
@@ -42,6 +42,7 @@ function countBySheet(model: ModelState): Map<string, PrintCounts> {
     n.titleBlockOverflows += r.counts.title_block_overflow;
     n.viewportOverhangs += r.counts.viewport_overhang;
     n.viewportOverlaps += r.counts.viewport_overlap;
+    n.noteOverhangs += r.counts.note_overhang;
     // The lint rule already proves title-block fields print; reuse it rather than check twice.
     const ctx = { model, projectName: PROJECT, emit: () => (n.valueMismatches += 1) } as unknown as RuleContext;
     titleRule.run(ctx, el);
@@ -75,6 +76,7 @@ const IMPERIAL: Record<keyof PrintCounts, Limit> = {
   titleBlockOverflows: NONE,
   viewportOverhangs: NONE,
   viewportOverlaps: NONE,
+  noteOverhangs: NONE,
 };
 const METRIC: Record<keyof PrintCounts, Limit> = {
   ...IMPERIAL,

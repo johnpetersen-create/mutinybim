@@ -92,8 +92,8 @@ function sanitizeFileName(raw: string, fallbackStem: string, mime: string): stri
 function defaultFileStem(model: ModelState, req: ScriptExportRequest): string {
   const modelPart = (typeof model.modelId === "string" && model.modelId ? model.modelId : "model").replace(/[^A-Za-z0-9._-]/g, "-");
   if (req.scope.kind === "elements") {
-    if (req.scope.ids.length === 1) {
-      const id = req.scope.ids[0]!;
+    const [id] = req.scope.ids;
+    if (id !== undefined && req.scope.ids.length === 1) {
       const el = model.elements[id];
       if (el && el.kind === "part" && el.mark.trim()) return el.mark.trim();
       if (el && el.kind === "part_type" && el.definition.typeName.trim()) return el.definition.typeName.trim();

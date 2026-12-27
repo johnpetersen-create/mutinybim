@@ -36,7 +36,7 @@ import { PARTS_INTERACTION_GRIPS_FEATURE } from "./part-model/grips";
 import { partBehaviorIssues, partBehaviorsSchema } from "./part-model/behavior-point";
 import { isPartMaterialRef, partBodyMaterials, PARTS_MATERIALS_FEATURE, partMaterialsSchema, partOwnMaterial } from "./materials/part-materials";
 import { PARTS_BEHAVIORS_FEATURE, type PartBehaviorSubject } from "./part-model/behaviors";
-import { CARRY_TRIGGER, interactionNeedsFeature2, PARTS_INTERACTIONS_2_FEATURE, PARTS_INTERACTIONS_FEATURE, partInteractionsSchema } from "./part-model/interactions";
+import { CARRY_TRIGGER, interactionNeedsFeature2, interactionNeedsFeature3, PARTS_INTERACTIONS_2_FEATURE, PARTS_INTERACTIONS_3_FEATURE, PARTS_INTERACTIONS_FEATURE, partInteractionsSchema } from "./part-model/interactions";
 import { PARTS_SECTIONS_FEATURE, partSectionCurveRefSchema, partSectionIssues, partSectionLinkSchema, partSectionLinksIssues, partSectionSchema } from "./part-model/sections";
 import { PARTS_SCHEMATIC_FEATURE, partSchematicIssues, partSchematicSchema } from "./part-model/schematic";
 
@@ -950,18 +950,27 @@ function interactionIssues(def: PartTypeDefinition, pose: boolean, units: UnitSy
   const bodies = new Set(model ? [GROUND_BODY, ...model.bodies.map((b) => b.id)] : []);
   const problem = model && pose ? poseProblem(def, model, units) : null;
   const seen = new Set<string>();
+  const moved = new Set(def.interactions.flatMap((i) => i.moves ?? []));
   for (const i of def.interactions) {
     const at = `interactions.${i.id}`;
     if (seen.has(i.id)) issues.push({ field: at, message: `Interaction ${i.id} is defined twice` });
     seen.add(i.id);
     if (i.body !== undefined && !bodies.has(i.body)) issues.push({ field: `${at}.body`, message: `${i.name} names the body ${i.body}, which the part doesn't have${bodies.size > 0 ? ` (it has ${[...bodies].join(", ")})` : "; give the part bodies and joints"}` });
-    if (!i.states && !i.level && i.bounceMm === undefined && i.signal === undefined && i.trigger !== "climb" && i.trigger !== CARRY_TRIGGER) issues.push({ field: at, message: `${i.name} does nothing; give it states to move between, a level to turn, a bounce or a signal` });
+    if (!i.states && !i.level && i.bounceMm === undefined && i.signal === undefined && !i.moves && i.trigger !== "climb" && i.trigger !== CARRY_TRIGGER) issues.push({ field: at, message: `${i.name} does nothing; give it states to move between, a level to turn, a bounce, a signal or something it moves` });
     if (i.states && i.level) issues.push({ field: `${at}.level`, message: `${i.name} has both states and a level; give it one of them` });
     if (i.level && modelShapeParams(def).has(i.level.param)) issues.push({ field: `${at}.level`, message: `${i.name}: ${i.level.param} changes a body's drawn shape rather than only moving its joints; a level sets a joint parameter, or a name of its own` });
     if (i.how !== undefined && i.mover === undefined) issues.push({ field: `${at}.how`, message: `${i.name} says how to move but not what moves it; name a mover` });
     if (i.bounceMm !== undefined && i.trigger !== "stand") issues.push({ field: `${at}.bounceMm`, message: `${i.name} throws a person standing on it, so its trigger is stand` });
     if (i.returnAfterSeconds !== undefined && !i.states) issues.push({ field: `${at}.returnAfterSeconds`, message: `${i.name} has no states to go back to` });
-    if (i.trigger === "signal" && (i.signal === undefined || !i.states)) issues.push({ field: `${at}.signal`, message: `${i.name} answers a signal, so it names the signal parameter and the states it moves between` });
+    if (i.trigger === "signal" && ((i.signal === undefined && !moved.has(i.id)) || !i.states)) issues.push({ field: `${at}.signal`, message: `${i.name} answers a signal, so it names the states it moves between, and the signal parameter unless another interaction of the part moves it` });
+    for (const id of i.moves ?? []) {
+      const other = def.interactions.find((o) => o.id === id);
+      const why = !other ? `${id}, which the part doesn't have (it has ${def.interactions.map((o) => o.id).join(", ")})`
+        : other === i ? "itself"
+        : !other.states ? `${other.name}, which has no states to move between`
+        : other.trigger === "run" || other.trigger === "follow" ? `${other.name}, which moves only while the part runs` : null;
+      if (why) issues.push({ field: `${at}.moves`, message: `${i.name} moves ${why}; name another interaction of the part that has states` });
+    }
     if (i.signal !== undefined) {
       const link = [...def.instanceParams, ...def.typeParams].find((p) => p.name === i.signal);
       if (!link || (link.kind !== "text" && link.kind !== "choice")) issues.push({ field: `${at}.signal`, message: `${i.name}'s signal is ${i.signal}, which ${link ? "isn't a text parameter" : "isn't a parameter of the part"}; name a text parameter, whose value is shared by the parts that work together` });
@@ -2124,6 +2133,7 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (def.interactions) out.push(PARTS_INTERACTIONS_FEATURE);
   if (def.interactions?.some((i) => i.grip)) out.push(PARTS_INTERACTION_GRIPS_FEATURE);
   if (def.interactions?.some(interactionNeedsFeature2)) out.push(PARTS_INTERACTIONS_2_FEATURE);
+  if (def.interactions?.some(interactionNeedsFeature3)) out.push(PARTS_INTERACTIONS_3_FEATURE);
   if (def.behaviors) out.push(PARTS_BEHAVIORS_FEATURE);
   if (def.materials) out.push(PARTS_MATERIALS_FEATURE);
   if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {

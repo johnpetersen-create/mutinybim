@@ -178,7 +178,7 @@ function ReviewDialog({ modelName, modelId, branchId, userId, onOpen, onComparis
     const detail = result && 'detail' in result ? result.detail : undefined
     if (open && publicationComparison?.detail.comparison && pending.current && !pending.current.signal.aborted) {
       const { detail, returnToConfirmation } = publicationComparison
-      onComparison?.({ review: { modelId, branchId, revision: detail.revision, comparison: detail.comparison!, publicationPreview: true },
+      onComparison?.({ review: { modelId, branchId, revision: detail.revision, comparison: publicationComparison.detail.comparison, publicationPreview: true },
         close, details: returnToConfirmation, detailsLabel: 'Return to publication' })
     } else if (open && showComparison && detail?.comparison && pending.current && !pending.current.signal.aborted) {
       onComparison?.({ review: { modelId, branchId, revision: detail.revision, comparison: detail.comparison }, close, details: () => setShowComparison(false) })

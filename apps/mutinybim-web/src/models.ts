@@ -472,7 +472,11 @@ export class ModelStore {
     return (branchId: string, userId: string) => {
       if (!rows.has(branchId)) return null;
       const links = lineageChain(id => rows.get(id)?.lineage, branchId);
-      const chain = links.map(({ lineage }) => rows.get(lineage.id)!);
+      const chain = links.map(({ lineage }) => {
+        const row = rows.get(lineage.id);
+        if (!row) throw new Error(`Copy ${lineage.id} is missing from this model's own list of copies.`);
+        return row;
+      });
       const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
       const source = chain[0]?.lineage;
       // An open branch whose parent already merged goes where the parent went (re-parent on merge).

@@ -5,6 +5,8 @@
  * strictProvenance blocking_decisions, reference index, and linked-detail
  * staleness paths across bim-mcp + bim-script + bim-kernel.
  */
+import { RUNNER_CONTRACT } from "@permitzip/bim-script";
+import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -41,12 +43,19 @@ describe("script governance coordination (MCP + bim-script + bim-kernel)", () =>
   ];
 
   const freshShowcase = withShowcaseFixture();
+  // Compile once for this suite. Each call still runs in its own capped process
+  // with a fresh host and model for each test, as in the private-note suite.
+  const runner = new LocalScriptRunner({ repoRoot: process.cwd(), limits: RUNNER_CONTRACT });
+  beforeAll(async () => {
+    expect(await runner.availability()).toMatchObject({ ok: true });
+  });
+  afterAll(() => runner.dispose());
 
   async function openShowcaseClient() {
     const models = startInMemoryModelServer();
     const showcase = freshShowcase();
     await models.seed(showcase);
-    const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto" });
+    const host = createLocalHost({ runner, server: models, repoRoot: process.cwd(), approve: "auto" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "script-governance-test", version: "1.0.0" });

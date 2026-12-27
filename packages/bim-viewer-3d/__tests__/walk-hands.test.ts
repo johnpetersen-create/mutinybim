@@ -160,6 +160,14 @@ test("the hand on the free side is the one that goes, or else the nearer", () =>
   expect(goes(v(0, 1.05, -0.6))).toBe("right");
 });
 
+test("a distant grip on a carried part keeps the wrist within 1.45 m of the eye", () => {
+  const { hands, camera, step, bone } = rig();
+  const part = hold("carry", v(0.18, 1.3, -2), { out: v(1, 0, 0), along: v(0, 0, 1) }, Infinity);
+  step(0.4, () => hands.keep([null, part], camera));
+  const wrist = v(0, 0, 0).setFromMatrixPosition(bone(1, FOREARM));
+  expect(wrist.distanceTo(camera.position)).toBeCloseTo(1.45, 3);
+});
+
 test("two hands keep hold of one thing until there is nothing to hold", () => {
   const { hands, camera, palm, step } = rig();
   const left = hold("carry", v(-0.18, 1.3, -0.5), { out: v(-1, 0, 0), along: v(0, 0, 1) }, Infinity);
@@ -387,6 +395,18 @@ test("a hand lets go of what swings behind the walker or out of reach", () => {
     held.frame.position.copy(gone);
     step(0.6);
     expect(step(0.02)).toBe(false);
+  }
+});
+
+test("a slow first frame releases the current button when reduced motion shortens the press", () => {
+  const { hands, camera, palm, step } = rig(true);
+  for (const x of [0.1, 0.35]) {
+    const button = hold("press", v(x, 1.3, -0.5));
+    hands.take(button, camera);
+    // One viewer frame can outlast the 0.24 s press. Exercise both a fresh and a reused hand.
+    hands.step(camera, 0.25, false);
+    expect(palm(1, button).distanceTo(heldAt(button))).toBeLessThan(0.004);
+    expect(step(0.2)).toBe(false);
   }
 });
 

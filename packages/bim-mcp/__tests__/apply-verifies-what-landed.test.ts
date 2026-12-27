@@ -163,7 +163,11 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
   }, 120_000);
 
   it("an apply that makes a clash returns verified with new findings, listing only the new clash", async () => {
-    const { saved } = await previewAndApply(call, "returns", CROSSING_SUPPLY);
+    const { preview, saved } = await previewAndApply(call, "returns", CROSSING_SUPPLY);
+    // The simulated clash stays visible before approval. The save independently
+    // reports the actual clash on fresh readback, not the preview's report.
+    expect(preview.self_clashes).toMatchObject({ total: 1, byRule: { "clash-hard": 1 } });
+    expect(saved.verification).toMatchObject({ evidence: { source: "fresh_session", model_id: "returns" } });
     const v = saved.verification as Verification;
     expect(v.verdict).toBe("verified with new findings");
     expect(v.preservation.ok).toBe(true);

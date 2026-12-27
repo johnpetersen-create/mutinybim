@@ -56,10 +56,11 @@ import type { Changeset } from "./changeset";
 import type { MergeWrite } from "./branches/merge-types";
 import { RunPropagator, carryConnectedRuns } from "./routing/propagate";
 import { refuseShrunkPieces } from "./routing/shrunk-pieces";
-import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing } from "./routing/delete";
+import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing, type RunCut } from "./routing/delete";
 import { runLabel } from "./routing/validate";
 import { organizationUsers } from "./organization/commands";
 import { applyServiceDelete, planServiceDelete } from "./connections/delete";
+import { openEndsOf, type OpenEnd } from "./connections/open-ends";
 import { withZoneSpaceIds, zoneSpaceIds } from "./spaces/zone-bounds";
 import type { Zone } from "./spaces/types";
 import { serviceDependents } from "./connections/validate";
@@ -168,6 +169,17 @@ export const partCommandSchemas = [
      * cascade: dependents (tags, hosted parts, a type's parts, records about it) are deleted too, connections cut and zones stop naming it.
      */
     policy: z.enum(["refuse", "disconnect", "cascade"]),
+    /**
+     * What happens to an end the delete leaves open on something that stays:
+     * a run end (a part or a branch removed from a run that stays) or a part
+     * port whose run is removed. Absent: as before (cascade caps run ends,
+     * disconnect leaves them open). refuse: nothing is deleted and each end
+     * it would open is listed, read as checks.openEnds reads them, so a part
+     * port marked open on purpose (parts.setConnectorDisposition) doesn't
+     * count; cap: each run end gets the system's cap; leave: they stay open
+     * on purpose.
+     */
+    openEnds: z.enum(["refuse", "cap", "leave"]).optional(),
   }),
   z.object({
     type: z.literal("set_parameters"),
@@ -325,6 +337,40 @@ function rotateAbout(p: Vec2, about: Vec2, deg: number): Vec2 {
   const dx = p.x - about.x;
   const dy = p.y - about.y;
   return roundVec({ x: about.x + dx * c - dy * s, y: about.y + dx * s + dy * c });
+}
+
+/**
+ * `openEnds: "refuse"`: a delete that would open an end on something that
+ * stays (a run end, or a part port that loses its run) names each one and the
+ * ways to settle it, and deletes nothing. It reads ends the way checks.openEnds
+ * does (`openEndsOf`), so a part port already marked open on purpose with
+ * parts.setConnectorDisposition does not stop the delete, and an end that was
+ * open before the delete is not its doing.
+ */
+function refuseOpenEnds(model: ModelState, working: Readonly<Record<string, BimElement>>, cuts: readonly RunCut[]): void {
+  const ids = [...new Set(cuts.map((c) => c.keep.elementId))].filter((id) => working[id] !== undefined);
+  if (ids.length === 0) return;
+  const key = (e: OpenEnd): string => `${e.elementId}\u0000${e.port}`;
+  const before = new Set(openEndsOf(model.elements, { ids }).map(key));
+  const opened = openEndsOf(working, { ids }).filter((e) => !before.has(key(e)));
+  if (opened.length === 0) return;
+  const runEnds = opened.filter((e) => e.kind === "run_end").length;
+  const partPorts = opened.length - runEnds;
+  const names = opened.slice(0, 5).map((e) => (e.kind === "run_end" ? `${e.elementName} (${e.elementId}) at its ${e.port}` : `${e.elementName} (${e.elementId}) port ${e.label}`));
+  const them = (n: number): string => (n === 1 ? "it" : "them");
+  const ways = [
+    ...(runEnds > 0 ? [`Cap the run ${runEnds === 1 ? "end" : "ends"} (openEnds "cap")`] : []),
+    `connect ${them(opened.length)} to something else first`,
+    `or leave ${them(opened.length)} open on purpose (openEnds "leave")`,
+  ];
+  const partHint = partPorts > 0
+    ? ` To keep a part port open on purpose and off the open-ends list, mark it with parts.setConnectorDisposition (open_as_designed, capped or future) first.`
+    : "";
+  refuse(
+    "has_dependents",
+    `Nothing deleted: this would leave ${plural(opened.length, "open end")}: ${names.join(", ")}${opened.length > 5 ? ", …" : ""}. ${ways.join(", ")}.${partHint} checks.openEnds lists every open end in the model`,
+    [...new Set(opened.map((e) => e.elementId))],
+  );
 }
 
 function label(el: BimElement): string {
@@ -1118,7 +1164,9 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     viewsUnhidden.push(view.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.
-  const runs = applyRunDelete(working, runPlan, command.policy === "cascade");
+  const runs = applyRunDelete(working, runPlan, command.openEnds === undefined ? command.policy === "cascade" : command.openEnds === "cap");
+  // Read the ends the delete opens on the result, the way checks.openEnds reads them.
+  if (command.openEnds === "refuse") refuseOpenEnds(model, working, runPlan.cuts);
   const served = applyServiceDelete(reader, working, plan.removed, servicePlan);
   // A zone outlives its serving unit and its member spaces: it stops naming them (refuse stopped above).
   const unservedZones: ElementId[] = [];

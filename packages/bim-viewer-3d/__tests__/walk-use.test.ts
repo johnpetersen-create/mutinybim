@@ -279,6 +279,21 @@ it("keeps a door and a thermostat a game has locked shut under the hand, and say
   }
 });
 
+it("tells the others the state a door went to, when an earlier one has the same values", () => {
+  const door: Usable = { id: "door", name: "Door", trigger: "use", seconds: 0, aim: { missMm: 800 }, states: [{ name: "Closed", values: { open: 0 } }, { name: "Open", values: { open: 1 } }, { name: "Closed again", values: { open: 0 } }] };
+  const play = new PartPlay((id) => (id === "door" ? { uses: [door], values: {} } : null), () => ["door"]);
+  const use = new WalkUse(new THREE.Scene(), camera, document.createElement("canvas"), () => true, jest.fn(), { play, facing: () => null, use: () => null, receive: () => false });
+  try {
+    use.setTargets([{ ...fixture, use: door }]);
+    const said = [1, 2].map(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE" }));
+      for (let i = 0; i < 12; i++) use.step(.1);
+      return use.pending?.value;
+    });
+    expect(said).toEqual([1, 2]);
+  } finally { use.dispose(); }
+});
+
 it("shuts a door again when a game starts over, and the same key opens it afterwards", () => {
   const door: Usable = { id: "door", name: "Door", trigger: "use", seconds: 0, aim: { missMm: 800 }, states: [{ name: "Closed", values: { open: 0 } }, { name: "Open", values: { open: 1 } }] };
   const fresh = () => new PartPlay((id) => (id === "door" ? { uses: [door], values: {} } : null), () => ["door"]);
@@ -298,4 +313,51 @@ it("shuts a door again when a game starts over, and the same key opens it afterw
     key();
     expect([play.stateOf("door", "door"), open.mock.calls.length]).toEqual(["Open", 2]);
   } finally { use.dispose(); }
+});
+
+it("passes a settled return through a Walk greeting without starting its hold again", () => {
+  const button: Usable = { id: "button", name: "Button", trigger: "use", seconds: 0, returnAfterSeconds: 1,
+    states: [{ name: "Up", values: { down: 0 } }, { name: "Down", values: { down: 1 } }] };
+  const walker = () => {
+    const play = new PartPlay(() => ({ uses: [button], values: {} }), () => ["panel"]);
+    const use = new WalkUse(new THREE.Scene(), camera, document.createElement("canvas"), () => true, jest.fn(),
+      { play, facing: () => null, use: () => null, receive: () => false, ordered: () => true });
+    return { play, use };
+  };
+  const host = walker(), late = walker();
+  try {
+    host.play.orderedUse({ element: "panel", use: "button", value: 1, order: { at: 1200, origin: "first", seq: 1 }, lead: .16 }, "used");
+    host.play.step(2);
+    host.play.step(.1);
+    const history = host.use.history();
+    expect(history).toMatchObject([{ elapsedMs: 2100 }]);
+    late.use.joinHistory(history);
+    expect(late.play.stateOf("panel", "button")).toBe("Up");
+  } finally {
+    host.use.dispose();
+    late.use.dispose();
+  }
+});
+
+it("restores the ordinary use prompt without another key press when history becomes ready", () => {
+  const door: Usable = {id:"door",name:"Door",trigger:"use",states:[{name:"Closed",values:{open:0}},{name:"Open",values:{open:1}}]};
+  const play = new PartPlay(id => id === "door" ? {uses:[door],values:{}} : null, () => ["door"]);
+  const prompt = {partId:"door",interactionId:"door",name:"Panel door",action:"Open",at:new THREE.Vector3(0,1.5,-1)};
+  const use = jest.fn(() => ({prompt,state:1}));
+  const report = jest.fn();
+  let ready = false;
+  const controller = new WalkUse(new THREE.Scene(), camera, document.createElement("canvas"), () => true, report,
+    {play,facing:()=>prompt,use,receive:()=>false,ordered:()=>true,historyReady:()=>ready});
+  const press = () => window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyE"}));
+  try {
+    controller.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Waiting for shared controls",false);
+    press();
+    expect(use).not.toHaveBeenCalled();
+    ready = true;
+    controller.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Open · Panel door",true);
+    press();
+    expect(use).toHaveBeenCalledTimes(1);
+  } finally { controller.dispose(); }
 });

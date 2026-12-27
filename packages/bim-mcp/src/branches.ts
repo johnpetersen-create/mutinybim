@@ -334,13 +334,15 @@ export function resolveBranchTarget(
 
   const lower = target.toLowerCase();
   const byName = branches.filter((b) => b.name.toLowerCase() === lower);
-  if (byName.length === 1) {
-    return { ok: true, branchId: byName[0]!.branchId, branch: byName[0]! };
+  const [named] = byName;
+  if (named && byName.length === 1) {
+    return { ok: true, branchId: named.branchId, branch: named };
   }
   if (byName.length > 1) {
     const openMatches = byName.filter((b) => branchAcceptsEdits(b.state));
-    if (openMatches.length === 1) {
-      return { ok: true, branchId: openMatches[0]!.branchId, branch: openMatches[0]! };
+    const [open] = openMatches;
+    if (open && openMatches.length === 1) {
+      return { ok: true, branchId: open.branchId, branch: open };
     }
     const ids = byName.map((b) => `${b.name} (${b.branchId}, ${b.state})`).join(", ");
     return {
@@ -1026,7 +1028,9 @@ export function withBranchRouting<H extends BranchRoutableHost>(
       ? {
           withModel: async (extra, args, work) => {
             const targetArgs = await resolveRoutedModelArgs(openProbe, extra, args, activeBranches);
-            return host.withModel!(extra, targetArgs, work);
+            // Read again on each call, so a handler the host swapped after wrapping is the one that runs.
+            if (!host.withModel) throw new TypeError("host.withModel is not a function");
+            return host.withModel(extra, targetArgs, work);
           },
         }
       : {}),
@@ -1034,7 +1038,8 @@ export function withBranchRouting<H extends BranchRoutableHost>(
       ? {
           withArea: async (extra, args, work) => {
             const targetArgs = await resolveRoutedModelArgs(openProbe, extra, args, activeBranches);
-            return host.withArea!(extra, targetArgs, work);
+            if (!host.withArea) throw new TypeError("host.withArea is not a function");
+            return host.withArea(extra, targetArgs, work);
           },
         }
       : {}),
@@ -1042,7 +1047,8 @@ export function withBranchRouting<H extends BranchRoutableHost>(
       ? {
           edit: async (tool, extra, args, editArgs, build, afterSave) => {
             const targetArgs = await resolveRoutedModelArgs(openProbe, extra, args, activeBranches);
-            return host.edit!(tool, extra, targetArgs, editArgs, build, afterSave);
+            if (!host.edit) throw new TypeError("host.edit is not a function");
+            return host.edit(tool, extra, targetArgs, editArgs, build, afterSave);
           },
         }
       : {}),

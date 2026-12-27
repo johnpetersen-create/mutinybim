@@ -79,9 +79,9 @@ export function clearProceduralTextureCache(): void {
 }
 
 function hexToRgb(hex: string): [number, number, number] {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
-  if (!m) return [210, 206, 198];
-  const n = parseInt(m[1]!, 16);
+  const digits = /^#([0-9a-fA-F]{6})$/.exec(hex)?.[1];
+  if (digits === undefined) return [210, 206, 198];
+  const n = parseInt(digits, 16);
   return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
 }
 

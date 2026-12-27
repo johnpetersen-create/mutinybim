@@ -6,6 +6,7 @@ import {
   builtinPartType,
   elementsAabb,
   executeCommand,
+  sightBodyOf,
   sightlineSectionCommands,
   sightlineTableCommand,
   sightlineViewCommands,
@@ -84,6 +85,45 @@ function handClearance(m: ModelState, eyeFt: number): number {
   const lineAtUnit = eye.z + ((PARAPET_TOP - eye.z) * toUnit) / toParapet;
   return lineAtUnit - box.max.z;
 }
+
+describe("sightBodyOf", () => {
+  it("detaches prism outlines, holes and bounds from the model and the visibility cache", () => {
+    const m = runCmds(roofModel(), [{
+      type: "create_element", elementId: "floor", kind: "slab", levelId: "L1",
+      placement: {
+        kind: "area", outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }],
+        holes: [[{ x: 500, y: 500 }, { x: 500, y: 1000 }, { x: 1000, y: 1000 }, { x: 1000, y: 500 }]],
+      },
+      size: { thicknessMm: 200 },
+    }]);
+    const first = sightBodyOf(m, "floor")!;
+    const before = JSON.stringify(m.elements.floor);
+    const prism = first.prisms[0]!;
+    Object.assign(prism.outline[0]!, { x: -999 });
+    Object.assign(prism.holes[0]![0]!, { x: -999 });
+    Object.assign(first.min, { x: -999 });
+    Object.assign(first.max, { x: -999 });
+    expect(JSON.stringify(m.elements.floor)).toBe(before);
+    const next = sightBodyOf(m, "floor")!;
+    expect(next.min.x).toBe(0);
+    expect(next.max.x).toBe(4000);
+    expect(next.prisms[0]!.outline[0]!.x).toBe(0);
+    expect(next.prisms[0]!.holes[0]![0]!.x).toBe(500);
+    expect(sightBodyOf(m, "missing")).toBeNull();
+  });
+
+  it("does not let a caller corrupt the cached triangles of a round duct", () => {
+    const m = runCmds(roofModel(), [{
+      type: "route_run", idPrefix: "sight", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 12 * IN },
+      elevationMm: 900, system: { id: "sys-sa", kind: "supply_air" }, points: [{ x: 0, y: 0 }, { x: 3000, y: 0 }],
+    }]);
+    const first = sightBodyOf(m, "sight-s1")!;
+    expect(first.triangles.length).toBeGreaterThan(0);
+    const before = first.triangles.slice();
+    first.triangles.fill(NaN);
+    expect(sightBodyOf(m, "sight-s1")!.triangles).toEqual(before);
+  });
+});
 
 describe("sightlineVisibility", () => {
   const m = roofModel();

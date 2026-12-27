@@ -14,11 +14,11 @@ type Strokes = { before: Segment[]; after: Segment[]; unchanged: Segment[] };
 type Panels = ReadonlyMap<string, Strokes>;
 
 function circle(center: Vec2, radius: number): Segment[] {
-  const points = Array.from({ length: 16 }, (_, i) => {
+  const at = (i: number): Vec2 => {
     const angle = 2 * Math.PI * i / 16;
     return { x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle) };
-  });
-  return points.map((a, i) => [a, points[(i + 1) % points.length]!] as const);
+  };
+  return Array.from({ length: 16 }, (_, i) => [at(i), at((i + 1) % 16)] as const);
 }
 
 // Use the sheet's physical outlines without labels or view-wide schematic gaps.

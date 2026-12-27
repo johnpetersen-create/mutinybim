@@ -75,10 +75,11 @@ export function evaluateSelfClashesOnModel(
   touchedIds: readonly string[],
   options: SelfClashOptions = {},
 ): SelfClashReport {
-  return finish(stepsOnModel(after, touchedIds, options));
+  return finish(selfClashStepsOnModel(after, touchedIds, options));
 }
 
-function* stepsOnModel(after: ModelState, touchedIds: readonly string[], options: SelfClashOptions): Steps<SelfClashReport> {
+/** Yield between checks without replaying a script that already produced this model. */
+export function* selfClashStepsOnModel(after: ModelState, touchedIds: readonly string[], options: SelfClashOptions = {}): Steps<SelfClashReport> {
   // An edited part type reshapes its placed parts: they are checked as touched.
   const reach = withTypeInstances(after.elements, touchedIds);
   const cut = touchedScopeWarning(reach);
@@ -211,7 +212,7 @@ export function* selfClashSteps(
   );
 
   yield;
-  return yield* stepsOnModel(head, [...touched], options);
+  return yield* selfClashStepsOnModel(head, [...touched], options);
 }
 
 /** Formats a concise error message when `failOnSelfClash: true` rejects a run. */
