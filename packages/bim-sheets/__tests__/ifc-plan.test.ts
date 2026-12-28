@@ -255,8 +255,19 @@ describe("IFC -> plan background", () => {
       "#67=IFCSHAPEREPRESENTATION",
     ].join("\n")).replace("(#66)", `(${solids.join(",")})`);
     expect(check(many)).toMatchObject({ samples: 61, agreeing: 61, originChecks: 60, originsContained: 60 });
-    // A footprint is not evidence for the model's translation.
-    expect(() => check(clipped.replace("(#67,#73)", "(#73)"))).toThrow(/No direct extrusion origins/);
+    // With no door body to go by, the clipped wall is checked against its own profile and drawn at its exact place.
+    const alone = new TextEncoder().encode(clipped.replace("(#67,#73)", "(#73)"));
+    const id = api.OpenModel(alone, { COORDINATE_TO_ORIGIN: false });
+    try {
+      const { plan, frame } = cutIfcPlan(api, id, {
+        id: "clipped", file: "clipped.ifc", bytes: alone, discipline: "architecture", ifcToHostMetres: IDENTITY4,
+        storeyName: "Level 1", cutAboveLevelMm: 4 * FT, display: FIRST_PARTY_LINKED_DISPLAY,
+      });
+      expect(frame.derivation).toMatchObject({ method: "length unit", bodyChecks: 1, bodiesInPlace: 1 });
+      expect(extent(layer(plan, "cut:IFCWALL"))).toEqual({ minX: 0, maxX: 20 * FT, minY: 0, maxY: expect.closeTo(0.5 * FT, 0) });
+    } finally {
+      api.CloseModel(id);
+    }
     // A plausible scale cannot rescue a misplaced body.
     expect(() => check(clipped.replace("((1.5,0.1))", "((20.,0.1))"))).toThrow(/Mesh positions do not match/);
   });

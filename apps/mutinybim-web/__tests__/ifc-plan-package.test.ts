@@ -38,8 +38,12 @@ test("the packaged plan worker cuts a rotated IFC without a TS loader, shared ca
     expect(noisy.stderr).toContain("[WEB-IFC]");
     expect(JSON.parse(noisy.stdout).plan.layers).toEqual(JSON.parse(stdout).plan.layers);
 
-    // No body means there is no reliable placement. Return no paths, labels or partial plan.
+    // Nothing in the file has a shape: there is nothing to misplace, so the plan is empty.
     await writeFile(sample, fixture.replace("#49,#48,", "#49,$,"));
+    expect(JSON.parse((await run(sample)).stdout).plan).toMatchObject({ id: "studio", layers: [] });
+
+    // Its storeys can be listed, but a body no mesh can be read from still draws nothing at all.
+    await writeFile(sample, fixture.replace("(#46)", "(#90)").replace("ENDSEC;\nEND-ISO", "#90=IFCFACETEDBREP(#91);\n#91=IFCCLOSEDSHELL(());\nENDSEC;\nEND-ISO"));
     expect(JSON.parse((await run(sample)).stdout)).toEqual({ failure: "frame" });
   } finally {
     await rm(dir, { recursive: true, force: true });
