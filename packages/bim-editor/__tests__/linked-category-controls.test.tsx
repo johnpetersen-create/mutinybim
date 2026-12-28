@@ -339,6 +339,37 @@ it('an overhead request on one class outlives Show all on another category, thro
   expect(v.stored()).toEqual({ visible: true, halftone: true, categories: { IFCSLABSTANDARDCASE: { visible: true } } })
 })
 
+describe('a colour chosen for a class whose category prints overhead', () => {
+  const EXCEPTION = 'Floors (IFCSLABSTANDARDCASE only) of Studio'
+  const recolour = async (own: ReferenceCategoryDisplay) => {
+    const v = savedView({ visible: true, halftone: true, categories: { IFCSLABSTANDARDCASE: own } })
+    const tickFloors = () => { fireEvent.click(screen.getByRole('checkbox', { name: 'Print overhead floors of Studio' })) }
+    tickFloors()
+    const before = v.stored()
+    fireEvent.keyDown(screen.getByRole('combobox', { name: EXCEPTION }), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Full colour' }))
+    const chosen = v.stored()
+    v.undoLast()
+    expect(v.stored()).toEqual(before)
+    v.undoLast() // Undoing the undo puts the colour back.
+    expect(v.stored()).toEqual(chosen)
+    tickFloors()
+    return v
+  }
+
+  it('keeps its own overhead request', async () => {
+    const v = await recolour({ visible: true, halftone: true })
+    expect(v.printed()).toEqual(['IfcWallStandardCase', 'IfcSlabStandardCase'])
+    expect(v.stored()?.categories).toEqual({ IFCSLABSTANDARDCASE: { visible: true, halftone: false } })
+  })
+
+  it('gains no overhead request from its category', async () => {
+    const v = await recolour({ halftone: true })
+    expect(v.printed()).toEqual(['IfcWallStandardCase'])
+    expect(v.stored()?.categories).toEqual({ IFCSLABSTANDARDCASE: { halftone: false } })
+  })
+})
+
 describe('right-click › Hide category', () => {
   const pick = (ifcClass: string) => ({ referenceLabel: 'Architect', referenceId: LINK, globalId: null, properties: { ifcClass } })
   const hideCategory = (ifcClass: string, stored: ReferenceDisplay) => {

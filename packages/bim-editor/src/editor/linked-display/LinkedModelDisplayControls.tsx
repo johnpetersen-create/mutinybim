@@ -315,7 +315,9 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                             onValueChange={(value) => {
                               if (!isCategoryChoice(value) || value === choice) return
                               const style = keepShown(value)
-                              const keepOverhead = showOverhead && inherited === undefined && value !== 'hidden' && !(isException && value === 'follow')
+                              // Its own request, not one it follows: the category's tick can go off again.
+                              const asksOverhead = overhead && stored?.categories?.[c.category]?.visible === true
+                              const keepOverhead = asksOverhead && value !== 'hidden' && !(isException && value === 'follow')
                               display.setCategory(r.id, r.label, c.category, keepOverhead ? { ...style, visible: true } : style)
                             }}
                           >
