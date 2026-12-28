@@ -52,6 +52,8 @@ export interface ReverseClassMap {
   candidates(product: Pick<ImportProduct, "entity" | "predefinedType" | "objectType">): readonly ObjectClass[];
   /** The class and rule a product comes in through: a class of its own entity, else one of an entity it also is (`generalEntities`). */
   choose(product: Pick<ImportProduct, "entity" | "predefinedType" | "objectType" | "generalEntities" | "physical" | "statedClassId">): ImportChoiceResult;
+  /** The class and rule that take the unclassed (`ObjectClassIfc.takesUnclassed`), or null when no class does. */
+  unclassed(): ImportChoice | null;
   /** The class and rule a group of the file comes in through: the best class of its entity whose rule converts groups (`convertGroup`). */
   chooseGroup(group: Pick<ImportGroup, "entity" | "predefinedType" | "objectType">): ImportChoiceResult;
 }
@@ -170,8 +172,14 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
     return { ok: false, cls: best, reason: `${best.label} can't be edited here yet` };
   };
 
+  const unclassed = (): ImportChoice | null => {
+    const home = first(unclassedHomes, () => true);
+    return home.ok ? { ...home.choice, options: { ...home.choice.options, [UNCLASSED_OPTION]: true } } : null;
+  };
+
   return {
     candidates,
+    unclassed,
     choose(product) {
       // The class the file itself names, when that class asks for its own back and the file writes it as that class is written.
       const stated = product.statedClassId ? registry.getClass(product.statedClassId) : undefined;
@@ -186,8 +194,8 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
       // roof, a half-turn stair) isn't one: it stays linked.
       const named = [product.entity, ...(product.generalEntities ?? [])].flatMap((entity) => byEntity.get(entity.toUpperCase()) ?? []);
       if (found.length === 0 && product.physical === true && named.every(({ hint }) => hint.othersUnclassed === true)) {
-        const home = first(unclassedHomes, () => true);
-        if (home.ok) return { ok: true, choice: { ...home.choice, options: { ...home.choice.options, [UNCLASSED_OPTION]: true } } };
+        const home = unclassed();
+        if (home) return { ok: true, choice: home };
       }
       if (found.length === 0 && typeOf(product) === null) {
         // Say which class it would have been, had the file said what it is.

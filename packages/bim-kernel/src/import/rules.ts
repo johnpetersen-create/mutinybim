@@ -59,6 +59,7 @@ import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { joinedBoxes, solidFromPiece } from "./piece-evidence";
+import { EXACT_SLAB_OPTION, slabMeshProblem, slabNamesMaterial } from "./slab-shape";
 import { unevenLayers } from "./uneven-layers";
 import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
@@ -2639,6 +2640,14 @@ function piecesSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size:
   return { seat, size, solids: out };
 }
 
+/** A product that is one right prism pushed along any direction (a plate square to its slope), read as one piece. Null: it isn't one. */
+function slopedSeat(p: ImportProduct): Exclude<ReturnType<typeof piecesSeat>, string> | null {
+  const { extrusions, boxEvidence } = p.geometry;
+  if (!boxEvidence) return null;
+  const found = piecesSeat({ ...p, geometry: { ...p.geometry, pieces: [{ extrusions, boxEvidence, unread: null }] } });
+  return typeof found === "string" || found.size.x < 1 || found.size.y < 1 || found.size.z < 1 ? null : found;
+}
+
 const PIECE_SLANT = "a prism that couldn't be turned into the part's frame";
 
 /** The outline's own axes for a piece pushed along `axis`, as `solidFromPiece` reads them (`PieceSolid`). */
@@ -3130,17 +3139,21 @@ const part: ImportRuleDef = {
       if ((unclassed && !seat.own) || !matchesPartBox(p.geometry, centred.origin, centred.rotationDeg, size)) {
         // The file's placement can't seat it (tilted, upside down, the box turned inside it): the box's own turn, read from its shape.
         const own = evidenceSeat(p);
-        if (own === "tilted") return fail(TILTED_BOX);
-        const ownSize = own && sizeOf(own);
-        if (own && ownSize && ownSize.x >= 1 && ownSize.y >= 1 && ownSize.z >= 1 && matchesPartBox(p.geometry, own.origin, own.rotationDeg, ownSize)) {
+        // A slab no slab record holds (`slab-shape.ts`) may be one solid square to a slope: stored as that prism, pushed along its own direction.
+        const slab = ctx.options[EXACT_SLAB_OPTION] === true;
+        if (own === "tilted" && !slab) return fail(TILTED_BOX);
+        const ownSize = own && own !== "tilted" && sizeOf(own);
+        if (own && own !== "tilted" && ownSize && ownSize.x >= 1 && ownSize.y >= 1 && ownSize.z >= 1 && matchesPartBox(p.geometry, own.origin, own.rotationDeg, ownSize)) {
           seat = own;
           size = ownSize;
         } else {
           // Not a box: an upright or level prism or an upright cylinder, every face checked, is stored as itself.
           const prism = prismSeat(p);
-          if (typeof prism === "string" || !prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
+          const sloped = slab && (typeof prism === "string" || !prism) ? slopedSeat(p) : null;
+          if (sloped) ({ seat, size, solids } = sloped);
+          else if (typeof prism === "string" || !prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
             // Failing those, a free-form mesh is kept exactly, as a mesh file, before the product stays linked.
-            const meshed = meshSeat(p, ctx);
+            const meshed = (slab ? slabMeshProblem(p, ctx.meshFile !== undefined, ctx.meshChecks) : null) ?? meshSeat(p, ctx);
             if (typeof meshed === "string") return fail(meshed);
             if (!meshed) {
               if (typeof prism === "string") return fail(prism);
@@ -3219,7 +3232,7 @@ const part: ImportRuleDef = {
       rotationDeg: seat.rotationDeg,
       ...(mount ? { mount } : {}),
       mark: importedMark(ctx, p),
-      values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams), ...(unclassed ? materialValue(p) : {}) },
+      values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams), ...(unclassed && (ctx.options[EXACT_SLAB_OPTION] !== true || slabNamesMaterial(p)) ? materialValue(p) : {}) },
     };
     return { ok: true, records: [record] };
   },

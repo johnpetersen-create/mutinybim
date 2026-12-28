@@ -4,7 +4,7 @@ export { PART_HOSTING_MODES, PARTS_HUNG_HOSTING_FEATURE, isHungHosting, knownHos
 import { rotatePlanVector } from "./geometry";
 import { z } from "zod";
 import type { ClassId, ParameterDef } from "./registry/types";
-import type { Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
+import type { BimElement, Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
 import { dimSchema, PARAM_NAME, type Dim } from "./part-dim";
 import { evaluateFormula, FormulaError, formulaNames, parseFormula, PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "./part-model/formula";
 import { featureBoxes, modelDims, resolvePartModel } from "./part-model/resolve";
@@ -500,6 +500,23 @@ export const partSourceSchema = z.discriminatedUnion("kind", [
     boundingBoxGeometry: z.boolean(),
   }),
 ]);
+
+/**
+ * A part type that stands for a slab: a slab the import brought in as its exact shape, because no slab or roof record
+ * holds it, and that is written back as one (its stored export class, from an IfcSlab). Checks that tell a slab from
+ * other things (what one stands on, a door's landing, a guard's edge) treat parts of it as slabs.
+ */
+export function partTypeIsSlab(type: PartTypeElement): boolean {
+  const source = type.definition.source;
+  return source.kind === "ifc" && source.exportClass !== undefined && /^IfcSlab$/i.test(source.entity);
+}
+
+/** Whether an element is a part whose type stands for a slab (`partTypeIsSlab`). False for a part whose type is missing. */
+export function partIsSlab(elements: Readonly<Record<string, BimElement | undefined>>, el: BimElement): boolean {
+  if (el.kind !== "part") return false;
+  const type = elements[el.typeId];
+  return type?.kind === "part_type" && partTypeIsSlab(type);
+}
 
 /** A part made to share a filled opening, such as a sill pan or a frame
  * anchor. Store this as a type parameter so the editor, schedules and
