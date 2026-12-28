@@ -8,7 +8,7 @@
 import { linkedContextSolids, validateModel, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
-  HIDDEN_LINKED_SHOWCASE_GLOBAL_ID, HIDDEN_LINKED_SHOWCASE_LINK, HIDDEN_LINKED_SHOWCASE_NEIGHBOUR, HIDDEN_LINKED_SHOWCASE_SHEET, HIDDEN_LINKED_SHOWCASE_VIEWS, showcaseHiddenLinkedRows,
+  HIDDEN_LINKED_SHOWCASE_GLOBAL_ID, HIDDEN_LINKED_SHOWCASE_LINK, HIDDEN_LINKED_SHOWCASE_NEIGHBOUR, HIDDEN_LINKED_SHOWCASE_SHEET, HIDDEN_LINKED_SHOWCASE_VIEWS, showcaseHiddenLinkedRows, showcaseWallCategoryRows,
 } from "../src/seed/showcase-hidden-linked-elements";
 import { LINKED_ROOMS_SHOWCASE_SOURCE } from "../src/seed/showcase-linked-rooms";
 
@@ -46,6 +46,15 @@ it("tables what each view prints, worked by the same filter", () => {
   expect(rows.filter((r) => r.oneHidden === "Hidden by GlobalId").map((r) => r.globalId)).toEqual([HIDDEN_LINKED_SHOWCASE_GLOBAL_ID]);
   expect(rows.every((r) => r.both === "Prints")).toBe(true);
   expect(rows.find((r) => r.globalId === HIDDEN_LINKED_SHOWCASE_NEIGHBOUR)?.oneHidden).toBe("Prints");
+});
+
+it("tables which wall classes a hidden wall category covers", () => {
+  expect(showcaseWallCategoryRows()).toEqual([
+    { ifcClass: "IFCWALL", hidden: "Left out", exceptStandard: "Left out" },
+    { ifcClass: "IFCWALLSTANDARDCASE", hidden: "Left out", exceptStandard: "Draws" },
+    { ifcClass: "IFCWALLELEMENTEDCASE", hidden: "Left out", exceptStandard: "Left out" },
+    { ifcClass: "IFCCURTAINWALL", hidden: "Draws", exceptStandard: "Draws" },
+  ]);
 });
 
 it("leaves the model valid", () => {
