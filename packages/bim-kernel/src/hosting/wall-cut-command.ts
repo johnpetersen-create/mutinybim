@@ -2,6 +2,7 @@ import { refuse } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { elementTypeOf } from "../elements/types";
 import { round } from "../geometry";
+import { isReadonlyArray } from "../is-readonly-array";
 import { lineNameOf } from "../joins/hosted-openings";
 import { wallBaseAtMm } from "../placement/wall-span";
 import { readSuffixedValue } from "../spatial-occlusion";
@@ -58,7 +59,7 @@ export function wallWithCut(model: ModelState, wall: Wall, cutId: string, input:
   const name = lineNameOf(wall);
   const stop = (why: string): never => refuse("invalid_value", why, [wall.id]);
   const list: readonly WallCut[] = wall.cuts ?? [];
-  if (!Array.isArray(list)) stop(`${name}'s recesses can't be read, so they can't be changed`);
+  if (!isReadonlyArray(list)) stop(`${name}'s recesses can't be read, so they can't be changed`);
   const others = storedCuts(wall);
   const stored = others.find((c) => c.id === cutId);
   const named = (c: unknown): boolean => isCut(c) && c.id === cutId;
