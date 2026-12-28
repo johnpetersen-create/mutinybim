@@ -1,6 +1,6 @@
 import type { ImportPoint } from "@permitzip/bim-kernel";
 import { GeometryReader, IDENTITY, apply, compose, hostFrame, rotate, type Frame } from "./import/geometry";
-import { lengthScale, schemaEntity } from "./import/read-products";
+import { resolvedLengthScale, schemaEntity } from "./import/read-products";
 import { isIfcGuid } from "./guid";
 import { type ReadEntity, type StepToken } from "./read";
 import { stepReal } from "./step";
@@ -92,7 +92,8 @@ export interface MovedBase {
 export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, inModel: ReadonlySet<string>, link: BasePlacement | undefined): MovedBase {
   const patch = new StepPatch(text);
   const { file } = patch;
-  const scale = lengthScale(file);
+  const scale = resolvedLengthScale(file);
+  if (scale === null) throw new IfcBaseRefusal("Moving objects requires a single project length unit with a known positive conversion to millimetres.");
   const reader = new GeometryReader(file, scale);
   /** Why a placement can't be read, or null. */
   const unread = (t: StepToken | undefined): string | null => (reader.resolvedPlacement(t) ? null : reader.unresolvedPlacementReason(t));

@@ -21,6 +21,16 @@ describe("what the file says about holes, parts and placements (moves given by G
     edit(t, k, ids);
   });
 
+  it.each(["0.", "-0.3048", "1.E308"])("refuses a unit named FOOT with a conversion of %s", (factor) => {
+    const text = scene("ft").replace("IFCLENGTHMEASURE(0.3048)", "IFCLENGTHMEASURE(" + factor + ")");
+    expect(() => moveFile(text, { Table: by(1000) })).toThrow(/length unit/i);
+  });
+
+  it("refuses a conversion measured in the wrong dimension", () => {
+    const text = scene("ft").replace("IFCLENGTHMEASURE(0.3048)", "IFCMASSMEASURE(0.3048)");
+    expect(() => moveFile(text, { Table: by(1000) })).toThrow(/length unit/i);
+  });
+
   it("a wall that moved and a door in it that didn't", () => {
     expect(() => moveFile(single(), { "Wall A": by(100) })).toThrow("a door or window in its hole didn't");
   });

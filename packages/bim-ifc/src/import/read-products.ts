@@ -75,6 +75,12 @@ export function schemaEntity(upper: string): string {
   return special[base] ?? `Ifc${base.slice(3).charAt(0)}${base.slice(4).toLowerCase()}`;
 }
 
+/** Recognize a product occurrence by class even when its placement or body is absent. */
+export function isProductClass(written: string): boolean {
+  return written === "IfcSpace" || written === "IfcGrid" || written === "IfcAlignment" ||
+    (!written.endsWith("Type") && isInstantiableEntity(written));
+}
+
 function str(t: StepToken | undefined): string | null {
   if (!t) return null;
   if (t.kind === "string") return t.value;
@@ -109,7 +115,7 @@ function value(t: StepToken | undefined): ParamValue | null {
   return null;
 }
 
-/** Millimetres per file length unit, from the project's unit assignment (IFC's default: metres). */
+/** Geometry import may assume metres when the file omits its units. A writer must never make that assumption. */
 export function lengthScale(file: StepFile): number {
   const project = [...file.entities.values()].find((e) => e.type === "IFCPROJECT");
   const assignment = project ? file.entities.get(refs(project.args[8])[0] ?? -1) : undefined;
@@ -120,29 +126,30 @@ export function lengthScale(file: StepFile): number {
   return 1000;
 }
 
-/** Millimetres per one of a length unit (SI, or one converted from SI: feet, inches). Null: not a length unit this reads. */
-function lengthUnitScale(file: StepFile, u: ReadEntity | undefined): number | null {
-  if (!u) return null;
-  if (u.type === "IFCSIUNIT" && enumOf(u.args[1]) === "LENGTHUNIT") return siScale(u);
-  if (u.type === "IFCCONVERSIONBASEDUNIT" && enumOf(u.args[1]) === "LENGTHUNIT") {
-    const name = (str(u.args[2]) ?? "").toUpperCase();
-    if (name === "FOOT" || name === "FEET") return 304.8;
-    if (name === "INCH") return 25.4;
-    const measure = file.entities.get(refs(u.args[3])[0] ?? -1);
-    const factor = measure ? value(measure.args[0]) : null;
-    const unit = measure ? file.entities.get(refs(measure.args[1])[0] ?? -1) : undefined;
-    const base = unit?.type === "IFCSIUNIT" ? siScale(unit) : null;
-    if (typeof factor === "number" && base !== null) return factor * base;
-  }
-  return null;
+/** One unambiguous, measured length unit for an edit in the file's own coordinates. */
+export function resolvedLengthScale(file: StepFile): number | null {
+  const projects = [...file.entities.values()].filter(e => e.type === "IFCPROJECT");
+  const ref = projects.length === 1 ? projects[0]?.args[8] : undefined;
+  const assignment = ref?.kind === "ref" ? file.entities.get(ref.id) : undefined;
+  const list = assignment?.type === "IFCUNITASSIGNMENT" ? assignment.args[0] : undefined;
+  if (list?.kind !== "list" || list.items.some(t => t.kind !== "ref" || !file.entities.has(t.id))) return null;
+  const units = refs(list).map(id => file.entities.get(id)).filter(u => enumOf(u?.args[1]) === "LENGTHUNIT");
+  return units.length === 1 ? lengthUnitScale(file, units[0], true) : null;
 }
 
-/** Millimetres per one of an SI length unit, with any of IFC's sixteen prefixes. Null: a prefix IFC doesn't define. */
-function siScale(u: ReadEntity): number | null {
-  const prefix = enumOf(u.args[2]);
-  if (!prefix) return 1000;
-  const scale = SI_PREFIX[prefix];
-  return scale === undefined ? null : scale * 1000;
+/** Millimetres per file length, following conversion factors rather than trusting a display name. */
+function lengthUnitScale(file: StepFile, u: ReadEntity | undefined, requireMeasure = false): number | null {
+  if (!u || enumOf(u.args[1]) !== "LENGTHUNIT") return null;
+  const factor = siFactor(file, u, 0, true);
+  const mm = factor === null ? NaN : factor * 1000;
+  if (Number.isFinite(mm) && mm > 0) return mm;
+  // Older links may have only a conventional name. Preserve that import fallback for viewing, never for writing.
+  if (!requireMeasure && u.type === "IFCCONVERSIONBASEDUNIT") {
+    const name = str(u.args[2])?.toUpperCase();
+    if (name === "FOOT" || name === "FEET") return 304.8;
+    if (name === "INCH") return 25.4;
+  }
+  return null;
 }
 
 /**
@@ -198,11 +205,13 @@ const SI_NAME_POWER: Readonly<Record<string, number>> = { SQUARE_METRE: 2, CUBIC
  * How many SI units one of a file unit is: an SI unit with its prefix, a unit converted from another (a foot, a
  * US gallon, a minute), or one derived from others (cubic feet per minute). Null: not a unit this reads.
  */
-function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0): number | null {
+function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0, lengthOnly = false): number | null {
   if (!u || depth > 4) return null;
+  if (lengthOnly && (enumOf(u.args[1]) !== "LENGTHUNIT" || (u.type !== "IFCSIUNIT" && u.type !== "IFCCONVERSIONBASEDUNIT"))) return null;
   if (u.type === "IFCSIUNIT") {
     const prefix = enumOf(u.args[2]);
     const name = enumOf(u.args[3]) ?? "";
+    if (lengthOnly && (name !== "METRE" || (!prefix && u.args[2]?.kind !== "null"))) return null;
     const scale = prefix ? (SI_PREFIX[prefix] ?? null) : 1;
     if (scale === null) return null;
     // The SI unit of mass is the kilogram, and IFC names the gram.
@@ -211,7 +220,10 @@ function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0): number 
   if (u.type === "IFCCONVERSIONBASEDUNIT" || u.type === "IFCCONVERSIONBASEDUNITWITHOFFSET") {
     const measure = file.entities.get(refs(u.args[3])[0] ?? -1);
     const factor = measure ? value(measure.args[0]) : null;
-    const base = measure ? siFactor(file, file.entities.get(refs(measure.args[1])[0] ?? -1), depth + 1) : null;
+    if (lengthOnly && (u.args[3]?.kind !== "ref" || measure?.type !== "IFCMEASUREWITHUNIT" ||
+      measure.args[1]?.kind !== "ref" || measure.args[0]?.kind !== "typed" ||
+      !["IFCLENGTHMEASURE", "IFCPOSITIVELENGTHMEASURE"].includes(measure.args[0].type))) return null;
+    const base = measure ? siFactor(file, file.entities.get(refs(measure.args[1])[0] ?? -1), depth + 1, lengthOnly) : null;
     return typeof factor === "number" && factor > 0 && base !== null ? factor * base : null;
   }
   if (u.type === "IFCDERIVEDUNIT") {
@@ -491,7 +503,10 @@ function statedElevation(storey: ReadEntity, scale: number): number | null {
 }
 
 export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource {
-  const file = readStep(text);
+  return readIfcStepSource(readStep(text), opts);
+}
+
+export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportSource {
   const boxSchema = file.schemas.length === 1 ? file.schemas[0]?.toUpperCase() : undefined;
   const legacy = file.schemas.some((name) => name.toUpperCase().startsWith("IFC2X3"));
   const scale = lengthScale(file);
@@ -1707,7 +1722,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const placed = placement !== undefined && PLACEMENTS.has(placement.type);
     const written = schemaEntity(e.type);
     // Without a placement, distinguish product occurrences from types, relationships and properties.
-    if (!placed && written !== "IfcSpace" && written !== "IfcGrid" && written !== "IfcAlignment" && (written.endsWith("Type") || !isInstantiableEntity(written))) continue;
+    if (!placed && !isProductClass(written)) continue;
     if (checkedIds && isIfcGuid(sourceId)) {
       if (checkedIds.has(sourceId)) duplicateSourceIds?.add(sourceId);
       else checkedIds.add(sourceId);

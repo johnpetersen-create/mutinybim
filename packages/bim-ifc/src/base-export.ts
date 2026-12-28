@@ -1,7 +1,8 @@
 import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { exportIfc } from "./export";
-import { readIfcSource, type IfcReadOptions } from "./import";
+import { isProductClass, readIfcStepSource, schemaEntity, type IfcReadOptions } from "./import/read-products";
+import { readStep, rootedEntities, type StepFile } from "./read";
 import { bytesOfText, textOfBytes } from "./step-patch";
 
 export { IfcBaseRefusal, type BaseObject, type BasePlacement } from "./base-moves";
@@ -380,9 +381,10 @@ function labelOf(records: readonly Fields[]): string {
   return "";
 }
 
-function readBase(text: string, opts: IfcReadOptions): ImportSource {
+function readBase(text: string, opts: IfcReadOptions): { read: ImportSource; file: StepFile } {
   try {
-    return readIfcSource(text, opts);
+    const file = readStep(text);
+    return { read: readIfcStepSource(file, opts), file };
   } catch (err) {
     throw new IfcBaseRefusal(`The --base file can't be read as IFC (${err instanceof Error ? err.message : String(err)}).`);
   }
@@ -426,9 +428,9 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
   const referenceId = own.map((el) => provenance(fields(el)).ifcReferenceId).find((id) => typeof id === "string");
   const levelReference = own.map((el) => (el.kind === "level" ? el.source?.referenceId : undefined)).find((id) => id !== undefined);
   const meshFiles = Object.values(model.elements).some((el) => String(el.kind) === MESH_FILE_KIND);
-  const { products, storeys, storeyOf, unread, files, again, alone, reused } = withUpgradePolicy(() => true, () => {
+  const { products, storeys, storeyOf, unread, files, again, alone, reused, file } = withUpgradePolicy(() => true, () => {
     // The bytes read as the app reads them when it imports (a letter that isn't UTF-8 becomes a question mark there too).
-    const read = readBase(new TextDecoder("utf-8", { fatal: false }).decode(base), { sourceId: source, label: labelOf(own.map(fields)), disciplines: [], ...(placement ? { placement } : {}) });
+    const { read, file } = readBase(new TextDecoder("utf-8", { fatal: false }).decode(base), { sourceId: source, label: labelOf(own.map(fields)), disciplines: [], ...(placement ? { placement } : {}) });
     const importBeside = (materials: readonly BimElement[]) => {
       const beside: ModelState = { ...neutral, elements: Object.fromEntries([...mine.filter((el) => el.kind === "level" && !gone(el)), ...materials].map((el) => [el.id, el])) };
       const plan = planIfcImport(read, { model: beside, referenceId: typeof referenceId === "string" ? referenceId : levelReference ?? "", sourceKey: key, ...(meshFiles ? { meshFiles: true } : {}) });
@@ -448,6 +450,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     }
     const reused = new Set([...used].filter((id) => !alone.again.elements[id]));
     return {
+      file,
       products: new Map(read.products.map((p) => [p.sourceId, { globalId: p.sourceId, entity: p.entity, name: p.name || null }])),
       storeys: read.storeys,
       storeyOf: new Map(read.products.map((p) => [p.sourceId, p.storeyId])),
@@ -476,6 +479,14 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
   const refused: Array<{ object: string; why: string }> = [];
   const missing: Fields[] = [];
   const moves = new Map<string, { readonly move: BaseMove | null; readonly el: Fields }>();
+  // A single file object can back several records, including historical openings no longer made by the importer.
+  const claim = (id: string, move: BaseMove | null, el: Fields): void => {
+    const other = moves.get(id);
+    if (!other) moves.set(id, { move, el });
+    else if (!equal(other.move, move) && !(other.move && move && shiftedBy(other.move, move, { x: 0, y: 0 }))) {
+      refused.push({ object: words(el), why: "the file has it as one object, and its pieces moved apart in the model" });
+    }
+  };
   const byId = new Map<string, BaseMove | null>();
   /** Differences from the file that `keepOriginal` lets through. */
   const unsure: Array<{ object: string; why: string }> = [];
@@ -614,11 +625,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
       continue;
     }
     byId.set(made.id, move);
-    for (const id of globalIdsOf(was)) {
-      const other = moves.get(id);
-      if (other && !equal(other.move, move) && !(other.move && move && shiftedBy(other.move, move, { x: 0, y: 0 }))) refused.push({ object: words(was), why: "the file has it as one object, and its pieces moved apart in the model" });
-      moves.set(id, { move, el: was });
-    }
+    for (const id of globalIdsOf(was)) claim(id, move, was);
   }
 
   // What else the import makes, without a mark of the import on it: materials, layer sets, mesh files.
@@ -703,7 +710,17 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
 
   // ------------------------------------------------------------ what the file doesn't have
   const notAgain = own.filter((el) => !again.elements[el.id] && !gone(el));
-  const inFile = new Set(notAgain.length === 0 ? [] : [...textOfBytes(base).matchAll(/=\s*IFC\w+\s*\(\s*'([0-9A-Za-z_$]{22})'/gi)].map((m) => m[1]));
+  // A product without a body, such as a historical opening, can still be in the file. Its GlobalId must
+  // name exactly one parsed root. A comment or a property set bearing the same text cannot stand in for it.
+  const inFile = new Set<string>();
+  if (notAgain.length > 0) {
+    const seen = new Set<string>();
+    for (const { id, globalId, type } of rootedEntities(file)) {
+      if (seen.has(globalId)) inFile.delete(globalId);
+      else if (products.has(globalId) || ((file.entities.get(id)?.args.length ?? 0) >= 7 && isProductClass(schemaEntity(type)))) inFile.add(globalId);
+      seen.add(globalId);
+    }
+  }
   for (const el of notAgain) {
     const record = fieldsOf(el);
     const ids = globalIdsOf(record);
@@ -715,7 +732,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${chosen(el) && `: ${chosen(el)}`}${edited}${placed}` });
     if (edited) editedHere.push(record);
     if (kept) for (const id of ids) {
-      moves.set(id, { move: el.kind === "opening" ? byId.get(el.hostId) ?? null : null, el: record });
+      claim(id, el.kind === "opening" ? byId.get(el.hostId) ?? null : null, record);
       unsureIds.add(id);
     }
   }

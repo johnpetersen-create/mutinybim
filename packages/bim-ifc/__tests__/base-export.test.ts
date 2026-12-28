@@ -9,7 +9,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { executeCommand, gatedRecordFeatures, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { runScript, sliceModel } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { IfcBaseRefusal, danglingReferences, exportIfc, exportIfcOntoBase, importIfc, readStep, type BasePlacement, type IfcBaseExportResult } from "../src";
+import { GeometryReader, IfcBaseRefusal, danglingReferences, exportIfc, exportIfcOntoBase, importIfc, readStep, type BasePlacement, type IfcBaseExportResult } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { hostedCuts, keptSetsCurrent, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
@@ -103,6 +103,31 @@ describe("nothing changed", () => {
     const r = back(imported(text), text);
     expect(textFrom(r)).toBe(text);
     expect(r.report).toMatchObject({ moved: [], missing: [], changedRecords: 0, addedRecords: 0, linked: 1 });
+  });
+
+  it("moves a table by 1,000 mm in yards defined as three feet, independent of the file reader's unit lookup", () => {
+    const text = scene("ft").replace(/IFCUNITASSIGNMENT\(\(#(\d+)\)\);/,
+      "IFCUNITASSIGNMENT((#810002));\n#810001=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(3.),#$1);\n#810002=IFCCONVERSIONBASEDUNIT(#1,.LENGTHUNIT.,'YARD',#810001);");
+    const tableX = (file: string) => {
+      const step = readStep(file);
+      const table = [...step.entities.values()].find(e => e.type === "IFCFURNISHINGELEMENT")!;
+      return new GeometryReader(step, 3 * 304.8).placement(table.args[5]).o.x;
+    };
+    const m = imported(text);
+    expect(textFrom(back(m, text))).toBe(text);
+    const written = textFrom(back(move(m, byName(m, text, "Table"), 1000, 0), text));
+    expect(tableX(written) - tableX(text)).toBeCloseTo(1000, 4);
+  });
+
+  it.each([
+    ["missing", "IFCUNITASSIGNMENT(())"],
+    ["ambiguous", "IFCUNITASSIGNMENT((#1,#810003));\n#810003=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)"],
+    ["cyclic", "IFCUNITASSIGNMENT((#810003));\n#810003=IFCCONVERSIONBASEDUNIT(#1,.LENGTHUNIT.,'ODD',#810004);\n#810004=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),#810003)"],
+  ])("leaves bytes alone but refuses movement when the project length unit is %s", (_reason, unit) => {
+    const text = scene("m").replace(/IFCUNITASSIGNMENT\(\(#\d+\)\)/, unit);
+    const m = imported(text);
+    expect(textFrom(back(m, text))).toBe(text);
+    expect(refusal(move(m, byName(m, text, "Table"), 300, 0), text)).toMatch(/length unit/i);
   });
 
   it("counts a move there and back as nothing", () => {
@@ -1079,6 +1104,20 @@ describe("a file another version of MutinyBIM imported", () => {
     const hole = "imp.v1.hole";
     const record = (globalId: string | undefined) => ({ ...find(now, "opening", "D-2"), id: hole, hostId: objectOf(now, "Wall B").id, provenance: { ...rec(find(now, "opening", "D-2")).provenance, ifcGlobalId: globalId } }) as unknown as BimElement;
     const withHole = (globalId = names(text).get("Storefront")) => by({ ...now, elements: { ...now.elements, [hole]: record(globalId) } }, (e) => e);
+    it("does not let a historical opening overwrite an independent table move", () => {
+      const m = withHole(names(text).get("Table"));
+      expect(keepRefusal(move(m, objectOf(m, "Table"), 300, 0))).toContain("its pieces moved apart");
+    });
+
+    it("requires a historical opening to name one real product, not a comment or an ambiguous id", () => {
+      const id = "0000000000000000000zzz";
+      const opening = "IFCOPENINGELEMENT('" + id + "',$,'Opening',$,$,$,$,$,.OPENING.);";
+      const marked = (body: string) => text.replace("DATA;", "DATA;\n" + body);
+      expect(keepRefusal(withHole(id), marked("/* #810001=" + opening + " */"))).toContain(hole);
+      expect(keepRefusal(withHole(id), marked("#810001=" + opening + "\n#810002=" + opening))).toContain(hole);
+      expect(keepRefusal(withHole(id), marked("#810001=IFCGROUP('" + id + "',$,'Group',$,$);"))).toContain(hole);
+    });
+
     it("one it made then and doesn't now: needs the option, and an edit to it stops", () => {
       const m = withHole();
       expect(refusal(m, text)).toMatch(/add --keep-original[^]*imp\.v1\.hole.*reading this file again doesn't give this object/);
