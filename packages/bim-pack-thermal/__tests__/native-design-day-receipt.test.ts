@@ -97,6 +97,25 @@ it("does not make an attestation from a different input, annual weather, or a ru
   }
 });
 
+it("requires one successful run even when the sizing tables are complete", () => {
+  const failed = SUCCESS_LOG.replace(/EnergyPlus Completed Successfully--.*/, "EnergyPlus Terminated--Fatal Error Detected. 0 Warning; 1 Severe Errors;");
+  const [header, completion] = SUCCESS_LOG.split("\n");
+  for (const errText of [
+    SUCCESS_LOG + failed, failed + SUCCESS_LOG, SUCCESS_LOG + SUCCESS_LOG,
+    SUCCESS_LOG + header, SUCCESS_LOG + completion, completion + "\n" + header,
+    SUCCESS_LOG + "   ** Severe  ** Invalid object",
+    SUCCESS_LOG + "   **  Fatal  ** Processing stopped",
+    SUCCESS_LOG + "   ************* EnergyPlus Terminated--Fatal Error Detected.",
+    SUCCESS_LOG + "   ************* EnergyPlus Sizing Error Summary. During Sizing: 0 Warning; 1 Severe Errors.",
+  ]) {
+    const receipt = nativeDesignDayReceipt(basis, output({ errText }));
+    expect(receipt.state).toBe("unresolved");
+    expect(receipt).not.toHaveProperty("zones");
+  }
+  const withWarnings = SUCCESS_LOG.replace("\n", "\n   ** Warning ** Check the weather data.\n").replaceAll("\n", "\r\n");
+  expect(nativeDesignDayReceipt(basis, output({ errText: withWarnings })).state).toBe("read_back");
+});
+
 it("adds native evidence to the established HTTP solver without changing its writeback contract", async () => {
   const fetched: typeof fetch = async (_url, init) => {
     const posted = JSON.parse(String(init?.body)) as { epJson: Record<string, unknown> };

@@ -10,6 +10,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   acceptBack,
+  changedRecordNames,
   ancestorAnchor,
   commonAncestor,
   compareLineages,
@@ -29,7 +30,7 @@ import {
 import type { PrincipalLineage } from "../authorization";
 import type { HistoryReader } from "../branches/history";
 import type { MainLander } from "../merge/engine";
-import { peerHas, serverProtocol } from "../protocol-version";
+import { thisServerReads } from "../upgrade-policy";
 import { LINEAGES_ACCEPT_BACK_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ROLES_FEATURE, type LineageClientMessage, type LineageServerMessage } from "./protocol";
 import { canAct, LINEAGE_RIGHTS_WORDS, rightsOn, type LineageEditScope, type LineageRights, type LineageRow } from "./rights";
 
@@ -202,7 +203,7 @@ export class LineageService {
         const child = await this.side(msg.lineageId, anchor.revision);
         if (msg.atRevision !== undefined && child.head.revision !== msg.atRevision) throw new LineageError(LINEAGE_DELTA_WORDS.moved);
         const whole = lineageDelta(lookup, child, msg.to);
-        if (!msg.recordIds) return { type: "lineage_delta_result", requestId, anchor: whole.anchor, headRevision: child.head.revision, changedIds: whole.changedIds, deltaDigest: whole.deltaDigest };
+        if (!msg.recordIds) return { type: "lineage_delta_result", requestId, anchor: whole.anchor, headRevision: child.head.revision, changedIds: whole.changedIds, names: changedRecordNames(child, anchor.revision, whole.changedIds), deltaDigest: whole.deltaDigest };
         const chosen = [...new Set(msg.recordIds)].sort();
         const changed = new Set<string>(whole.changedIds);
         const missing = chosen.find((id) => !changed.has(id));
@@ -234,11 +235,12 @@ export class LineageService {
         const [child, target] = await Promise.all([this.side(msg.from, pin), this.side(to, pin)]);
         const policy: UpgradePolicy = this.opts.upgradePolicy
           ? await this.opts.upgradePolicy(to)
-          : (feature) => peerHas(serverProtocol(), feature);
+          : thisServerReads;
         const result = withUpgradePolicy(policy, () =>
           acceptBack({ lookup, child, target, recordIds: msg.recordIds, deltaDigest: msg.deltaDigest }),
+          thisServerReads,
         );
-        if (!result.ok) throw new LineageError(`${result.conflicts.length} of these records were also changed on the copy they go back to. Look at the differences again, then pick records that weren't.`);
+        if (!result.ok) throw new LineageError(result.words);
         if (!result.landing.ok) throw new LineageError(result.landing.error.message);
         const landed = result.landing;
         const writes: MergeWrite[] = [

@@ -2,6 +2,8 @@ import type { Command, ModelState, ScheduleDefinitionV2 } from '@permitzip/bim-k
 import { ScheduleDefinitionError, type RowSet, type RowSetColumn } from '@permitzip/bim-kernel/schedules'
 import {
   openModelSchedule,
+  previewSchedulePlan,
+  schedulePlanChanged,
   type ActorRef,
   type CellCommandPlanner,
   type CellEditBatch,
@@ -95,7 +97,7 @@ function resolveLocalDefinition(
     }
     return { viewId: target.viewId, definition: def }
   }
-  return { viewId: `adhoc:${target.definition.name}`, definition: target.definition as unknown as ScheduleDefinitionV2 }
+  return { viewId: `adhoc:${target.definition.name}`, definition: target.definition }
 }
 
 function evaluateSub(sub: LocalSub, getModel: () => ModelState | null): void {
@@ -153,12 +155,7 @@ export function createLocalScheduleConnection(options: LocalScheduleConnectionOp
         refusals: batch.edits.map((e) => ({ rowKey: e.rowKey, columnId: e.columnId, ...(e.parent ? { parent: e.parent } : {}), reason: 'The schedule rows have not loaded yet.' })),
       }
     }
-    const planned = options.planner.plan(sub.rows, batch)
-    return {
-      typeScope: planned.typeScope,
-      ...(planned.groupedRows && planned.groupedRows.length > 0 ? { groupedRows: planned.groupedRows } : {}),
-      refusals: planned.refusals,
-    }
+    return previewSchedulePlan(options.planner.plan(sub.rows, batch))
   }
 
   const edit = (sub: LocalSub, batch: CellEditBatch): EditOutcome => {
@@ -168,6 +165,8 @@ export function createLocalScheduleConnection(options: LocalScheduleConnectionOp
       const first = planned.refusals[0]?.reason ?? 'This cell could not be changed.'
       return { ok: false, message: first }
     }
+    const changed = schedulePlanChanged(batch, planned)
+    if (changed) return changed
     const label = batch.edits.length === 1 ? 'Schedule cell edit' : `Schedule edit (${batch.edits.length} cells)`
     const refused = options.submit(planned.command as Command, label)
     if (refused) return { ok: false, message: refused }

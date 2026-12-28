@@ -80,6 +80,8 @@ describe("the three flow lists are views of one registry", () => {
       "mechanical.flue",
       "mechanical.combustion_air",
       "mechanical.transfer_air",
+      "mechanical.steam_supply",
+      "mechanical.steam_condensate_return",
       "civil.storm",
       "civil.water",
       "civil.fire_water",
@@ -115,7 +117,7 @@ describe("the three flow lists are views of one registry", () => {
     expect(serviceWriteFeature("grease_waste", "system")).toBe(SERVICES_REGISTRY_FEATURE);
     expect(serviceById("grease_waste")?.asSystem).toBe(true);
     for (const row of firstPartyServiceRegistry().rows) if (!REGISTRY_SYSTEM_KIND_IDS.some((id) => id === row.id)) {
-      if (["electrical.controls", "electrical.battery_dc", "plumbing_gas.force_main", "plumbing_gas.sump_discharge", "plumbing_gas.detergent", "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent", "mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air"].includes(row.id)) {
+      if (["electrical.controls", "electrical.battery_dc", "plumbing_gas.force_main", "plumbing_gas.sump_discharge", "plumbing_gas.detergent", "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent", "mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air", "mechanical.steam_supply", "mechanical.steam_condensate_return"].includes(row.id)) {
         expect(row.feature).toBe(SERVICES_REGISTRY_FEATURE);
         expect(serviceWriteFeature(row.id, "system")).toBe(SERVICES_REGISTRY_FEATURE);
         expect(row.asLoad).toBe(false);

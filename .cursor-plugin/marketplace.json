@@ -1,0 +1,16 @@
+{
+  "name": "mutinybim",
+  "owner": {
+    "name": "PermitZIP"
+  },
+  "metadata": {
+    "description": "Work on MutinyBIM building models from Cursor."
+  },
+  "plugins": [
+    {
+      "name": "mutinybim",
+      "source": "packages/bim-plugin",
+      "description": "Read a building model, preview a script that changes it, and apply the change after you approve it. Covers architecture, structure and MEP."
+    }
+  ]
+}

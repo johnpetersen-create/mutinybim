@@ -1,0 +1,144 @@
+/**
+ * @jest-environment node
+ *
+ * #2263 in the kit: `parts.setAssetCare` stores warranty, life and
+ * maintenance on a type, `parts.setWarrantyStart` gives one unit its own
+ * start, `schedule.assetRegister` reads the register with each value's basis
+ * and the missing counts, and `documents.assetRegisterSchedule` prints the
+ * same rows live, MISSING for each value the model doesn't hold.
+ */
+import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type AssetRegister } from "../src";
+
+const FEATURES = Object.values(PROTOCOL_FEATURES);
+
+function baseModel(): ModelState {
+  const level = { id: "L1", version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement;
+  return { modelId: "asset-register-kit", revision: 1 as Revision, elements: { L1: level }, connections: [], settings: DEFAULT_SETTINGS };
+}
+
+type Ctx = Parameters<Parameters<typeof defineScript>[0]["run"]>[0];
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+function place(ctx: Ctx): string {
+  const space = building.space(ctx, { level: "L1", number: "P-01", name: "Plant room", outline: [at(0, 0), at(8000, 0), at(8000, 6000), at(0, 6000)], id: "sp-plant" });
+  const pump = parts.part("Pump", { category: "mechanical_equipment", type: "Inline" });
+  pump.box({ length: units.mm(400), width: units.mm(300), height: units.mm(300) });
+  pump.param("manufacturer", { label: "Manufacturer", value: "Example Pumps" });
+  pump.param("model_number", { label: "Model", value: "CP-2" });
+  const panel = parts.part("Panel", { category: "electrical_equipment", type: "225 A" });
+  panel.box({ length: units.mm(500), width: units.mm(150), height: units.mm(1200) });
+  ctx.edit({ type: "save_part_types", types: [{ typeId: "t.pump", definition: pump.build() }, { typeId: "t.panel", definition: panel.build() }] });
+  equipment.place(ctx, { level: "L1", type: "t.pump", at: at(1000, 1000), mark: "P-1" });
+  equipment.place(ctx, { level: "L1", type: "t.pump", at: at(2000, 1000), mark: "P-2" });
+  // Outside the plant room.
+  equipment.place(ctx, { level: "L1", type: "t.panel", at: at(20_000, 20_000), mark: "LP-1" });
+  return space;
+}
+
+async function run(body: (ctx: Ctx) => void, reads: Parameters<typeof defineScript>[0]["reads"] = { all: true }) {
+  const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => body(ctx) });
+  return runScript(script, { slice: sliceModel(baseModel(), reads, [], FEATURES), values: {}, scriptHash: "sha256:asset-register-kit" });
+}
+
+describe("asset register in the kit (#2263)", () => {
+  it("stores care, a per-unit start, reads the register and prints the same rows live", async () => {
+    let reg: AssetRegister | undefined;
+    let rows: ReturnType<typeof documents.scheduleRows> | undefined;
+    await run((ctx) => {
+      place(ctx);
+      expect(parts.setAssetCare(ctx, "t.pump", { warrantyStartPerUnit: true, warrantyYears: 2, expectedLifeYears: 15, maintenance: [{ task: "Check seal", intervalMonths: 6, reference: "O&M 2" }] })).toEqual({ typeId: "t.pump" });
+      expect(parts.setWarrantyStart(ctx, "P-1", "2027-07-15")).toEqual({ partId: expect.any(String) });
+      reg = schedule.assetRegister(ctx);
+      const view = documents.assetRegisterSchedule(ctx, { id: "view-assets" });
+      rows = documents.scheduleRows(ctx, view);
+    });
+    expect(reg!.rows.map((r) => [r.mark, r.space.value?.number ?? null, r.warrantyEnd.value, r.warrantyEnd.basis, r.model.basis])).toEqual([
+      ["LP-1", null, null, "missing", "missing"],
+      ["P-1", "P-01", "2029-07-15", "instance", "type"],
+      ["P-2", "P-01", null, "missing", "type"],
+    ]);
+    expect(reg!.missing).toMatchObject({ space: 1, manufacturer: 1, model: 1, warrantyEnd: 2, expectedLifeYears: 1 });
+    expect(reg!.summary).toContain("2 of 3 assets (67 %) have no warranty end.");
+    const printed = rows!.rows.map((r) => r.display);
+    expect(printed.map((d) => d.mark)).toEqual(reg!.rows.map((r) => r.mark));
+    expect(printed[0]).toMatchObject({ mark: "LP-1", space: "MISSING", manufacturer: "MISSING", warranty_end: "MISSING" });
+    expect(printed[1]).toMatchObject({ mark: "P-1", manufacturer: "Example Pumps", model: "CP-2", warranty_end: "2029-07-15", life: "15", maintenance: "Check seal every 6 mo" });
+  });
+
+  it("keeps omitted and empty filters apart, and filters by space", async () => {
+    await run((ctx) => {
+      const space = place(ctx);
+      expect(schedule.assetRegister(ctx).rows).toHaveLength(3);
+      expect(schedule.assetRegister(ctx, { categories: [] }).rows).toEqual([]);
+      const empty = documents.assetRegisterSchedule(ctx, { categories: [], id: "empty-assets" });
+      expect(documents.scheduleRows(ctx, empty).rows).toEqual([]);
+      expect(schedule.assetRegister(ctx, { spaces: [] }).rows).toEqual([]);
+      expect(schedule.assetRegister(ctx, { spaces: [space] }).rows.map((r) => r.mark)).toEqual(["P-1", "P-2"]);
+      for (const [i, spaces] of [[], ["  "], [space]].entries()) {
+        const view = documents.assetRegisterSchedule(ctx, { spaces, id: `assets-${i}`, name: `Assets ${i}` });
+        expect(documents.scheduleRows(ctx, view).rows.map((r) => r.display.mark)).toEqual(i === 2 ? ["P-1", "P-2"] : []);
+      }
+    });
+  });
+
+  it("checks the warranty options before reading a type or applying other changes", async () => {
+    const typo = { warrantyYears: 2, expectedLifeYear: 15 };
+    await expect(run((ctx) => { parts.setAssetCare(ctx, "missing", typo); }))
+      .rejects.toThrow(/parts\.setAssetCare option "expectedLifeYear" .*did you mean "expectedLifeYears"/);
+  });
+
+  it("requires the placed ID when two units share a mark", async () => {
+    await expect(run((ctx) => {
+      place(ctx);
+      parts.setAssetCare(ctx, "t.pump", { warrantyStartPerUnit: true });
+      const pump = equipment.place(ctx, { level: "L1", type: "t.pump", at: at(3500, 1000), mark: "P-1" });
+      expect(parts.setWarrantyStart(ctx, pump.id, "2027-01-01")).toEqual({ partId: pump.id });
+      parts.setWarrantyStart(ctx, "P-1", "2027-06-01");
+    })).rejects.toThrow(/more than one placed part has mark/);
+  });
+
+  it("refuses bad input in words", async () => {
+    await expect(run((ctx) => { place(ctx); parts.setAssetCare(ctx, "t.pump", { warrantyStart: "soon" }); })).rejects.toThrow(/parts\.setAssetCare: Pump Inline: "soon" isn't a date written YYYY-MM-DD/);
+    await expect(run((ctx) => { place(ctx); parts.setWarrantyStart(ctx, "P-1", "2027-01-01"); })).rejects.toThrow(/keeps one warranty start for every unit/);
+    await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { categories: ["boiler" as never] }); })).rejects.toThrow(/"boiler" isn't a part category/);
+    await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { space: ["x"] } as never); })).rejects.toThrow(/space isn't an option/);
+  });
+
+  it("refuses to read the register from a slice that would make spaces or systems read missing", async () => {
+    await expect(run((ctx) => {
+      schedule.assetRegister(ctx);
+    }, { kinds: ["part", "part_type"] })).rejects.toThrow(/add "level", "space", "room", "run_segment", "run_fitting", "mep_system", "service_link" to reads\.kinds/);
+  });
+
+  it("refuses a level or zone slice even when it holds every kind", async () => {
+    const reads = { all: true } as const;
+    const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => { schedule.assetRegister(ctx); } });
+    const slice = sliceModel(baseModel(), reads, [], FEATURES, {}, { areaOnly: true });
+    await expect(runScript(script, { slice, values: {}, scriptHash: "sha256:asset-register-area" })).rejects.toThrow(/without a level or zone/);
+  });
+
+  it("reads a transformer's system up its served-from feeder", async () => {
+    let reg: AssetRegister | undefined;
+    await run((ctx) => {
+      building.space(ctx, { level: "L1", number: "P-01", name: "Plant room", outline: [at(0, 0), at(8000, 0), at(8000, 6000), at(0, 6000)], id: "sp-plant" });
+      const mdp = equipment.place(ctx, { level: "L1", type: "builtin:switchboard-800-480@3", at: at(1500, 4500), mark: "MDP" });
+      const t1 = equipment.place(ctx, { level: "L1", type: "builtin:transformer-75kva@1", at: at(4000, 4500), mark: "T-1" });
+      ctx.edit({ type: "create_service_link", linkId: "fdr-t1", sourceId: mdp.id, positions: [2, 4, 6], members: [{ elementId: t1.id }], electrical: { ratingA: 125 } });
+      reg = schedule.assetRegister(ctx, { categories: ["electrical_equipment"] });
+    });
+    const t1 = reg!.rows.find((r) => r.mark === "T-1")!;
+    expect(t1.system).toMatchObject({ basis: "inferred", value: [{ id: "fdr-t1", name: "Power: MDP-2,4,6", via: "served_from", complete: true }] });
+    expect(reg!.rows.find((r) => r.mark === "MDP")!.system.basis).toBe("missing");
+    expect(reg!.problems).toEqual([]);
+  });
+
+  it("is in the reference and the declarations", () => {
+    const decl = kitDeclarations();
+    expect(decl).toContain("assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister");
+    expect(decl).toContain("setAssetCare(ctx: ScriptContext, partTypeRef: string, input: AssetCareInput)");
+    expect(decl).toContain("export interface AssetRegisterRow");
+    expect(searchReference("asset register warranty handover").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.assetRegister"]));
+  });
+});

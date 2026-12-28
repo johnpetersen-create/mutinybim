@@ -143,6 +143,101 @@ describe("an unbound wall top short of the structure over it", () => {
     expect(check(crossing.head)).toHaveLength(1);
   });
 
+  // Joists cross the wall at xsFt. The slab underside is 8 in. under Level 2 and the wall top is 2 in. lower.
+  function joists(xsFt: readonly number[], depthIn: number, options: { holes?: Vec2[][]; skewFt?: number; riseIn?: number; slabOutline?: Vec2[] } = {}) {
+    const { holes, skewFt = 0, riseIn = 0, slabOutline = PLATE } = options;
+    const m = fixture({ holes, slabOutline });
+    for (const x of xsFt) m.ok({ type: "create_element", kind: "beam", elementId: `j${x}`, levelId: "L2",
+      placement: { kind: "line", start: { x: (x - skewFt) * FT, y: -6 * FT }, end: { x: (x + skewFt) * FT, y: 6 * FT } }, size: { widthMm: 1.5 * IN, depthMm: depthIn * IN },
+      baseOffsetMm: -riseIn * IN / 2, endOffsetMm: riseIn * IN / 2 });
+    return check(m.head);
+  }
+
+  it("takes the space between joists that rest on the wall as filled, not the wall beyond them", () => {
+    const all = Array.from({ length: 11 }, (_, i) => 2 * i);
+    expect(joists(all, 10)).toEqual([]);
+    // Joists over the west half only: the east half is open.
+    const [open, ...rest] = joists(all.slice(0, 6), 10);
+    expect(rest).toEqual([]);
+    expect(open?.at.x_ft).toBeGreaterThan(12);
+    // Joists that stop an inch over the wall top rest on nothing.
+    expect(joists(all, 9)).toHaveLength(1);
+  });
+
+  const acrossWall = (fromFt: number, toFt: number) => [box(fromFt * FT, -2 * FT, toFt * FT, 2 * FT).reverse()];
+  const wideBay = [0, 3, 6, 7, 13, 14, 17, 20];
+
+  it("reports the unsupported end only where there is still slab beyond the opening", () => {
+    const xs = [3, 6, 9, 12, 15, 18];
+    expect(joists(xs, 10, { holes: acrossWall(-1, 1.2) })).toEqual([]);
+    const gaps = joists(xs, 10, { holes: acrossWall(-1, 0.6) });
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.at.x_ft).toBeGreaterThan(0.6);
+    expect(gaps[0]!.at.x_ft).toBeLessThan(1);
+  });
+
+  it("reports the same unsupported end at the outer slab edge as at an opening", () => {
+    const gaps = joists([3, 6, 9, 12, 15, 18], 10, { slabOutline: box(0.6 * FT, -6 * FT, 22 * FT, 6 * FT) });
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.at.x_ft).toBeGreaterThan(0.6);
+    expect(gaps[0]!.at.x_ft).toBeLessThan(1);
+  });
+
+  it("keeps the same measurements under an intact slab when a higher floor has a hole", () => {
+    const m = fixture();
+    const readings = () => wallHeadStations(m.head, element(m.head, "wall") as never).map((s) => s.stationMm);
+    const baseline = readings();
+    expect(baseline).toHaveLength(6);
+    m.ok({ type: "create_level", levelId: "L3", name: "Level 3", elevationMm: 2 * STOREY });
+    m.ok({ type: "create_element", kind: "slab", elementId: "high", levelId: "L3",
+      placement: { kind: "area", outline: PLATE, holes: acrossWall(0.5, 1) }, size: { thicknessMm: 8 * IN } });
+    expect(readings()).toEqual(baseline);
+    m.ok({ type: "set_element_phases", ids: ["high"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    expect(readings()).toEqual(baseline);
+  });
+
+  it("finds solid slab beside an opening in a wide bay even when the midpoint is open", () => {
+    expect(joists(wideBay, 10, { holes: acrossWall(9, 11) })).toEqual([]);
+    const gaps = joists(wideBay, 10, { holes: acrossWall(9.4, 10.6) });
+    expect(gaps).toHaveLength(1);
+    const fromCentre = Math.abs(gaps[0]!.at.x_ft - 10);
+    expect(fromCentre).toBeGreaterThan(0.6);
+    expect(fromCentre).toBeLessThan(1);
+  });
+
+  it("still checks the end when the first regular station lies in an opening", () => {
+    const gaps = joists([3, 6, 9, 12, 15, 18], 10, { holes: acrossWall(1.4, 1.9) });
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.at.x_ft).toBeLessThan(1);
+  });
+
+  it("checks solid material when another opening masks the first fallback point", () => {
+    const holes = [...acrossWall(0.6, 0.8), ...acrossWall(1.4, 1.9)];
+    const gaps = joists([3, 6, 9, 12, 15, 18], 10, { holes });
+    expect(gaps).toHaveLength(1);
+    const x = gaps[0]!.at.x_ft;
+    expect(x < 0.6 || (x > 0.8 && x < 1)).toBe(true);
+  });
+
+  it("finds the slab left between repeated two-inch slots", () => {
+    // Each 40 inch interval still has 34 inches of slab above the wall.
+    const holes = Array.from({ length: 6 }, (_, i) => [9.5, 20, 30.5].map((centre) =>
+      box((40 * i + centre - 1) * IN, -FT, (40 * i + centre + 1) * IN, FT).reverse())).flat();
+    expect(check(fixture({ holes }).head)).toHaveLength(1);
+  });
+
+  it("measures an inclined joist at the wall, clear of either remote end", () => {
+    const xs = [1, 4, 7, 10, 13, 16, 19];
+    // Four inches of rise in twelve feet leaves less than a tenth of an inch of rise each side of the axis.
+    expect(joists(xs, 9, { riseIn: 4 })).toHaveLength(1);
+    expect(joists(xs, 10, { riseIn: 4 })).toEqual([]);
+  });
+
+  it("counts only the part of a skewed joist over the wall", () => {
+    expect(joists([1, 4, 7, 10, 13, 16, 19], 10, { skewFt: 5 })).toEqual([]);
+    expect(joists(wideBay, 10, { skewFt: 5 })).toHaveLength(1);
+  });
+
   it("finds the open half of the slot under a rising beam", () => {
     const m = fixture();
     // The underside rises from 9 to 7 inches below L2, crossing the slab underside at 10 ft.

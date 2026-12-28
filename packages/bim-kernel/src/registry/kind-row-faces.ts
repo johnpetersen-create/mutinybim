@@ -1,10 +1,11 @@
 import type { StoryRead } from "../story-reads";
 import type { UnitSystem } from "../display-units";
-import type { DetailLevel, ViewCategory } from "../documents";
+import type { DetailLevel, DrawingItem, ViewCategory } from "../documents";
 import type { ViewGraphicsHints } from "../layout/view-graphics-point";
 import type { PhaseStanding } from "../organization/standing";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
+import type { SweptDiskPath } from "../math/swept-disk";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ConnectorRef, ElementId, Vec2 } from "../types";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
@@ -58,8 +59,8 @@ export type PlanTextAnchor = "start" | "middle" | "end";
  * tags or the record carries a tag of its own.
  */
 export type PlanGraphic =
-  | { readonly form: "line"; readonly a: Vec2; readonly b: Vec2; readonly pen: PlanPen; readonly dash?: string; readonly tone?: PlanTone }
-  | { readonly form: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly pen: PlanPen | "none"; readonly dash?: string; readonly fill?: string; readonly tone?: PlanTone }
+  | { readonly form: "line"; readonly a: Vec2; readonly b: Vec2; readonly pen: PlanPen; readonly dash?: string; readonly tone?: PlanTone; readonly colour?: string }
+  | { readonly form: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly pen: PlanPen | "none"; readonly dash?: string; readonly fill?: string; readonly tone?: PlanTone; readonly colour?: string }
   /** An axis-aligned box about `center`, `size` across (a unit's outline). */
   | { readonly form: "rect"; readonly center: Vec2; readonly size: Vec2; readonly pen: PlanPen }
   | { readonly form: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly pen: PlanPen; readonly dash?: string }
@@ -111,6 +112,10 @@ export interface PlanGraphicsContext {
   readonly cutHeightMmOf?: (el: BimElement) => number;
   /** The view's discipline id when set. */
   readonly discipline?: string;
+  /** The view being drawn, for a face that depends on what is placed on that view. Absent when no view is being drawn. */
+  readonly viewId?: string;
+  /** Visible components placed in the drawing view, after template and temporary visibility choices. */
+  readonly placedSymbols?: readonly DrawingItem[];
   /**
    * The drawing view's add-on settings (`ViewProps` as resolved through its
    * template), passed through as stored: a pack's face reads only the record
@@ -152,6 +157,8 @@ export interface SectionGraphicsContext {
   readonly look: Vec2;
   /** Far clip depth beyond the cut plane in model mm. */
   readonly depthMm: number;
+  /** The model's display units, for any lengths printed. */
+  readonly unitSystem?: UnitSystem;
 }
 
 /** Section/elevation graphics for one record in `(u, z)` coordinates, or null to fall back to projected 3D solid geometry. */
@@ -174,14 +181,16 @@ export type KindSolidShape =
   | { readonly form: "run"; readonly a: RunPoint; readonly b: RunPoint; readonly size: RunSize; readonly sizeMm: number; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** An upright prism over a convex plan outline, from `z0` to `z1`. */
   | { readonly form: "prism"; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly category: ViewCategory; readonly role: KindSolidRole }
-  /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
-  | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt; readonly finishRole?: "body" | "accessory" }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). `divided`: some of the blocks are one plate split round its openings, so views draw no line where they meet. */
+  | { readonly form: "prisms"; readonly divided?: boolean; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt; readonly finishRole?: "body" | "accessory" }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
   /**
    * An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples, optional `uvs` `[u0, v0, ...]` and `materialId`).
    * `convex` (1.14.0, optional): the same body as convex pieces that fill it once, for clash and clearance checks. A mesh without them
    * has no exact body for those checks: a concave mesh's hull would fill its hollows (a double tee's troughs), so a check leaves it to the record's own box.
    */
-  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly uvs?: readonly number[]; readonly materialId?: string; readonly convex?: readonly ConvexLoft[]; readonly category: ViewCategory; readonly role: KindSolidRole };
+  | { readonly form: "mesh"; readonly positionsMm: ArrayLike<number>; readonly indices: ArrayLike<number>; readonly uvs?: readonly number[]; readonly materialId?: string; readonly convex?: readonly ConvexLoft[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  /** One or more circular-section 3D paths with optional corner fillets, in world millimetres. */
+  | { readonly form: "swept_disk"; readonly paths: readonly SweptDiskPath[]; readonly radialSegments?: number; readonly category: ViewCategory; readonly role: KindSolidRole };
 
 /**
  * One convex piece of a body, world mm: the hull of two rings of the same convex section, one at each end of a
@@ -344,10 +353,19 @@ export type KindMoveObstacleFace = (el: BimElement, elements: Elements) =>
   | { readonly mode: "unresolved"; readonly reason: string }
   | null;
 
+// Keep the validation order and accepted callback keys in one place. Creation is a structured face.
+const CALLBACK_FACES = [
+  "symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid",
+  "displaySupplement", "moveObstacle", "surfaceQuery",
+  "ifcPredefinedType", "ifcParameters", "ifcAttributes", "ifcAlignment",
+] as const;
+
+type UncheckedFaces = { readonly [K in (typeof CALLBACK_FACES)[number] | "create"]?: unknown };
+
 /** Problems with the faces on one row (pack conformance), in words. */
-export function kindRowFaceProblems(kind: string, row: { readonly symbol?: unknown; readonly tagText?: unknown; readonly pickShape?: unknown; readonly planGraphics?: unknown; readonly sectionGraphics?: unknown; readonly solid?: unknown; readonly displaySupplement?: unknown; readonly moveObstacle?: unknown; readonly surfaceQuery?: unknown; readonly ifcPredefinedType?: unknown; readonly create?: unknown }): string[] {
+export function kindRowFaceProblems(kind: string, row: UncheckedFaces): string[] {
   const out: string[] = [];
-  for (const face of ["symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid", "displaySupplement", "moveObstacle", "surfaceQuery", "ifcPredefinedType"] as const) {
+  for (const face of CALLBACK_FACES) {
     if (row[face] !== undefined && typeof row[face] !== "function") out.push(`element kind ${kind}: ${face} must be a function`);
   }
   if (row.create !== undefined) out.push(...createFaceProblems(kind, row.create));
@@ -387,5 +405,8 @@ function createValuesProblems(kind: string, values: unknown): string[] {
 /** The most characters `key`'s text may hold when `create_element` makes a record of a kind with this create face: what the face declares, else `fallback`. */
 export function kindCreateValueMax(face: Pick<KindCreateFace, "values"> | undefined, key: string, fallback: number): number {
   const values = face?.values;
-  return values !== undefined && Object.hasOwn(values, key) ? values[key]!.maxLength : fallback;
+  if (values === undefined || !Object.hasOwn(values, key)) return fallback;
+  const declared = values[key];
+  if (!declared) throw new Error(`create.values["${key}"] must be { maxLength }.`);
+  return declared.maxLength;
 }

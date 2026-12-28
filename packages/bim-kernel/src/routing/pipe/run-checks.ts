@@ -97,13 +97,19 @@ function lowerOptimum(targets: number[], lo: number, hi: number): number[] {
   const heap: number[] = [];
   const at = targets.map((target) => {
     const x = Math.max(lo, Math.min(target, hi));
-    if (heap.length && heap[0]! > x) {
+    const top = heap.length ? heap[0] : undefined;
+    if (top !== undefined && top > x) {
       let i = 0;
       while (2 * i + 1 < heap.length) {
         let child = 2 * i + 1;
-        if (child + 1 < heap.length && heap[child + 1]! > heap[child]!) child++;
-        if (heap[child]! <= x) break;
-        heap[i] = heap[child]!;
+        let larger = heap[child];
+        const right = child + 1 < heap.length ? heap[child + 1] : undefined;
+        if (larger !== undefined && right !== undefined && right > larger) {
+          larger = right;
+          child++;
+        }
+        if (larger === undefined || larger <= x) break;
+        heap[i] = larger;
         i = child;
       }
       heap[i] = x;
@@ -111,14 +117,23 @@ function lowerOptimum(targets: number[], lo: number, hi: number): number[] {
     let i = heap.length;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      if (heap[parent]! >= x) break;
-      heap[i] = heap[parent]!;
+      const above = heap[parent];
+      if (above === undefined || above >= x) break;
+      heap[i] = above;
       i = parent;
     }
     heap[i] = x;
-    return heap[0]!;
+    // The largest so far: x itself when the heap was empty.
+    return heap[0] ?? x;
   });
-  for (let i = at.length - 2; i >= 0; i--) at[i] = Math.min(at[i]!, at[i + 1]!);
+  // From the far end back, no place may pass the one after it.
+  let after = Infinity;
+  for (let i = at.length - 1; i >= 0; i--) {
+    const own = at[i];
+    if (own === undefined) throw new Error("The slide plan is missing a place.");
+    after = Math.min(own, after);
+    at[i] = after;
+  }
   return at;
 }
 
@@ -126,7 +141,10 @@ function lowerOptimum(targets: number[], lo: number, hi: number): number[] {
  * between the two extreme solutions in favour of leaving more fittings alone. */
 function leastTravel(targets: number[], lo: number, hi: number): number[] {
   const lower = lowerOptimum(targets, lo, hi);
-  const moves = (at: number[]) => at.filter((s, i) => Math.abs(s - targets[i]!) >= 1e-3).length;
+  const moves = (at: number[]) => at.filter((s, i) => {
+    const target = targets[i];
+    return target !== undefined && Math.abs(s - target) >= 1e-3;
+  }).length;
   const count = moves(lower);
   if (count < 2) return lower;
   const upper = lowerOptimum(targets.map((s) => -s).reverse(), -hi, -lo).reverse().map((s) => -s);
@@ -151,21 +169,22 @@ export function hostedSlidePlan(layout: HostedPipeLayout, fixed?: ReadonlySet<st
     const free = spans.slice(first, end);
     let edge = lo;
     let fits = true;
-    const centres = free.map((span) => {
+    for (const span of free) {
       if (span.s - span.half < edge - SPAN_TOL) fits = false;
       edge = span.s + span.half;
-      return span.s;
-    });
+    }
     if (!fits || edge > hi + SPAN_TOL) {
       let needMm = 0;
-      const offsets = free.map((span) => {
+      const packed = free.map((span) => {
         needMm += 2 * span.half;
-        return needMm - span.half;
+        return { span, offset: needMm - span.half };
       });
       if (needMm > hi - lo + SPAN_TOL) return { ok: false, needMm, haveMm: Math.max(0, hi - lo) };
-      const at = leastTravel(centres.map((s, i) => s - offsets[i]!), lo, hi - needMm);
-      free.forEach((span, i) => {
-        const toS = Math.round((at[i]! + offsets[i]!) * 1000) / 1000;
+      const at = leastTravel(packed.map(({ span, offset }) => span.s - offset), lo, hi - needMm);
+      packed.forEach(({ span, offset }, i) => {
+        const start = at[i];
+        if (start === undefined) throw new Error(`The slide plan has no place for ${span.name} (${span.id}).`);
+        const toS = Math.round((start + offset) * 1000) / 1000;
         if (Math.abs(toS - span.s) < 1e-3) return;
         slides.push({ id: span.id, name: span.name, fromS: span.s, toS, byMm: toS - span.s });
       });

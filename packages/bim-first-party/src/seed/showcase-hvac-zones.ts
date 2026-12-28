@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, type Command, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
+import { UNIT_DROP_CURB } from "./showcase-unit-drop";
 import { compileModelToEpJson, type EpJsonOpeningFit, type EpJsonSplitRoom, type HvacSizingRow, type HvacSizingSource, type HvacTopologyEquipmentSummary, type HvacUnitSizing } from "@permitzip/bim-pack-thermal";
 
 /**
@@ -26,6 +27,8 @@ export interface ShowcaseHvacZones {
   readonly infiltrationCount: number;
   readonly mapped: readonly HvacTopologyEquipmentSummary[];
   readonly unmapped: readonly HvacTopologyEquipmentSummary[];
+  /** Parts named or filed like a unit whose data doesn't show one. */
+  readonly notUnits: readonly HvacTopologyEquipmentSummary[];
   readonly roomOfZone: ReadonlyMap<string, string>;
   /** Doors and windows written in parts (across a room line) or cut to fit their wall surface. */
   readonly openingFits: readonly EpJsonOpeningFit[];
@@ -33,6 +36,8 @@ export interface ShowcaseHvacZones {
   readonly zoneCount: number;
   /** Rooms split into sub-rooms: held by their sub-rooms' zones, never a zone of their own. */
   readonly splitRooms: readonly EpJsonSplitRoom[];
+  /** Roofs, slabs and canopies past the rooms, written as shade, and the site walls left out of it. */
+  readonly shade: { readonly surfaces: number; readonly areaFt2: number; readonly elements: number; readonly wallsLeftOut: number };
   /** Design outdoor air written per zone: how many zones take the governing ventilation result (Voz), and the sum. */
   readonly outdoorAir: { readonly fromVentilationCalc: number; readonly totalCfm: number };
 }
@@ -52,7 +57,14 @@ export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
     fromVentilationCalc: designOutdoorAir.filter((oa) => oa.source === "ventilation_calc").length,
     totalCfm: Math.round(convert(designOutdoorAir.reduce((sum, oa) => sum + oa.m3PerS, 0), "m3/s", "cfm")),
   };
-  return { outdoorAir, infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
+  const { shadingSurfaces, shadingOmissions } = compiled.boundaries;
+  const shade = {
+    surfaces: compiled.counts.shadings,
+    areaFt2: Math.round(convert(shadingSurfaces.reduce((sum, s) => sum + s.grossAreaM2, 0), "m2", "ft2")),
+    elements: new Set(shadingSurfaces.map((s) => s.sourceElementId)).size,
+    wallsLeftOut: shadingOmissions.filter((o) => o.reason === "freestanding_wall").length,
+  };
+  return { shade, outdoorAir, infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0 && e.kind !== "other"), notUnits: equipment.filter((e) => e.kind === "other"), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
 }
 
 const SOURCE_WORDS: Record<HvacSizingSource, string> = {
@@ -87,10 +99,16 @@ function sizingText(sizing: HvacUnitSizing | undefined): string {
   return [...groups].map(([text, whats]) => `${whats.join(", ")} ${text}`).join("; ");
 }
 
+/** The text up to the first `mark`, or all of it. */
+function textBefore(text: string, mark: string): string {
+  const at = text.indexOf(mark);
+  return at < 0 ? text : text.slice(0, at);
+}
+
 function groupedReasons(unmapped: readonly HvacTopologyEquipmentSummary[]): string[] {
   const byReason = new Map<string, string[]>();
   for (const e of unmapped) {
-    const reason = (e.unmapped ?? "").split(":")[0]!.split(". ")[0]!.trim();
+    const reason = textBefore(textBefore(e.unmapped ?? "", ":"), ". ").trim();
     const list = byReason.get(reason) ?? [];
     list.push(e.equipmentMark || e.equipmentId);
     byReason.set(reason, list);
@@ -105,9 +123,11 @@ function groupedReasons(unmapped: readonly HvacTopologyEquipmentSummary[]): stri
 function openingFitLines(fits: readonly EpJsonOpeningFit[], room: (zone: string) => string): string[] {
   const byOpening = new Map<string, EpJsonOpeningFit[]>();
   for (const f of fits) byOpening.set(f.elementId, [...(byOpening.get(f.elementId) ?? []), f]);
-  return [...byOpening.values()].map((parts) => {
+  return [...byOpening.values()].flatMap((parts) => {
+    const [opening] = parts;
+    if (!opening) return [];
     const pieces = parts.map((f) => `${room(f.zoneName)} ${f.fenestrationName ? `${f.exportedAreaM2.toFixed(2)} m²` : "none"}${f.clipped ? " (cut to fit its wall)" : ""}`);
-    return `${parts[0]!.label} (${parts[0]!.openingAreaM2.toFixed(2)} m²): ${pieces.join("; ")}.`;
+    return [`${opening.label} (${opening.openingAreaM2.toFixed(2)} m²): ${pieces.join("; ")}.`];
   });
 }
 
@@ -118,7 +138,7 @@ function joinWords(items: readonly string[]): string {
 
 /** The M-305 sheet and its note. Run on the finished model. */
 export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
-  const { mapped, unmapped, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms, outdoorAir } = showcaseHvacZones(model);
+  const { mapped, unmapped, notUnits, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms, outdoorAir, shade } = showcaseHvacZones(model);
   const room = (z: string): string => roomOfZone.get(z) ?? z;
   const rooms = (zones: readonly string[]): string => {
     const named = zones.map(room);
@@ -131,6 +151,7 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
       const objects = [...new Set(e.terminals.map((t) => t.object))].join(" / ");
       lines.push(`  Terminals (${e.terminals.length}, ${objects}): ${e.terminals.map((t) => `${room(t.zoneName)} ${t.airflow.source === "autosized" ? "autosized" : `${t.airflow.detail.split(",")[0]} ${SOURCE_WORDS[t.airflow.source]}`}`).join("; ")}.`);
     }
+    if (e.exhaustOnlyZoneNames?.length) lines.push(`  No supply air: ${rooms(e.exhaustOnlyZoneNames)}, exhausted with no supply diffuser from this unit. Its own loads stay in the model; the exhaust and the transfer air into it don't.`);
     if (e.controlZone) lines.push(`  Control zone: ${room(e.controlZone)}, ${e.controlZoneDetail ?? e.controlZoneBasis}.`);
     else if (e.controlZoneDetail) lines.push(`  Control: ${e.controlZoneDetail}.`);
     if (e.heating) lines.push(`  Heating: ${e.heating.type.replace(/_/g, " ")} (${e.heating.from}).`);
@@ -149,24 +170,29 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
       textSize: 3.1,
       paragraphs: [
         { runs: [{ bold: true, text: "SHOWCASE: HVAC SYSTEMS IN THE ENERGY MODEL (epJSON, hvacMode auto)  |  Snapshot at model creation." }] },
-        { runs: [{ text: "Each unit goes to the zones it serves: its service links, a zone's servedBy, or the diffusers on its ducts; a packaged terminal unit that serves nothing listed goes to the room it sits in. A ducted DX unit serving several rooms is ONE AirLoopHVAC with one AirLoopHVAC:UnitarySystem and a constant-volume terminal per zone, sized once. A packaged terminal unit is a PTHP only when its data says heat pump, else a PTAC with its stated heat." }] },
+        { runs: [{ text: "Each unit goes to the zones it serves: its service links, a zone's servedBy, or the diffusers on its ducts; a packaged terminal unit that serves nothing listed goes to the room it sits in. A ducted DX unit serving several rooms is ONE AirLoopHVAC with one AirLoopHVAC:UnitarySystem and a constant-volume terminal per zone, sized once. The room whose thermostat or temperature sensor is linked to that unit runs it (its control zone). With none linked, the only thermostat in its rooms decides, then the largest design cooling load, then the largest floor area. A packaged terminal unit is a PTHP only when its data says heat pump, else a PTAC with its stated heat." }] },
         { runs: [{ text: "Sizing: product data = hard-sized from the unit's ratings; design data = from the model's diffusers; autosized = EnergyPlus sizes it from design days; ASSUMED = a default the data does not state." }] },
         { runs: [{ bold: true, text: `IN THE SIMULATION (${mapped.length})` }] },
         ...unitParagraphs,
         { runs: [{ bold: true, text: `NOT IN THE SIMULATION (${unmapped.length})` }] },
         ...(unmapped.length === 0 ? [{ runs: [{ text: "None." }] }] : groupedReasons(unmapped).map((text) => ({ runs: [{ text }] }))),
+        { runs: [{ bold: true, text: `NOT UNITS (${notUnits.length})` }] },
+        ...groupedReasons(notUnits).map((text) => ({ runs: [{ text }] })),
+        { runs: [{ text: `A part is read from its sections, connections and ratings, not from a name it shares with its unit. The curb ${UNIT_DROP_CURB.mark} on M-218 has none of these. To make a listed part a unit, give its type ratings (PartBuilder.hvacRatings) or set the zone's servedBy.` }] },
         { runs: [{ bold: true, text: `WINDOWS ACROSS ROOM LINES OR PAST A CEILING (${new Set(openingFits.map((f) => f.elementId)).size})` }] },
         { runs: [{ text: "A window that crosses a room line is written once per room, the part on each room's wall; one that reaches past its wall surface (above the ceiling, past the wall's end) is cut to fit. Each part is a warning row in thermal.compileEpJson's summary.openingFits, so none is dropped." }] },
         ...(openingFits.length === 0 ? [{ runs: [{ text: "None." }] }] : openingFitLines(openingFits, room).map((text) => ({ runs: [{ text }] }))),
         { runs: [{ bold: true, text: `ROOMS SPLIT INTO SUB-ROOMS (${splitRooms.length})` }] },
         { runs: [{ text: `The export writes ${zoneCount} zones. Of these, ${roomOfZone.size} represent rooms or sub-rooms. Plenums are separate zones without their own ventilation demand. A room split into sub-rooms keeps its record (number, name, whole area) but is not a zone beside them: its volume, people, lights, infiltration and windows are written once, in its sub-rooms. thermal.compileEpJson's summary.splitRooms lists each with the zones that hold it; run the split-room-energy-zones example.` }] },
         ...(splitRooms.length === 0 ? [{ runs: [{ text: "None." }] }] : splitRooms.map((r) => ({ runs: [{ text: `${r.label}: zones of ${joinWords(r.zoneNames.map(room))}; not a zone of its own.` }] }))),
+        { runs: [{ bold: true, text: `SHADE FROM CANOPIES AND EAVES (${shade.surfaces})` }] },
+        { runs: [{ text: `The parts of ${shade.elements} roofs, slabs and canopies past the rooms are written as shade, ${shade.areaFt2.toLocaleString("en-US")} ft² in all. Nothing else on the site changes it. ${shade.wallsLeftOut} walls that bound no room but stand near enough to shade one cast no shade in the export, and its warnings say so. Run the canopy-shade-with-site-walls example.` }] },
         { runs: [{ text: "Ratings come from each unit's part type (heating_type, cooling_capacity_btuh, supply_airflow_cfm, seer2, eer2, hspf2; PartBuilder.hvacRatings in a script). A unit whose heating is not stated is left out, never guessed. Run the hvac-zone-map example: a ducted split heat pump serving two rooms (one air loop, two terminals), a PTAC with electric heat and a heat-pump VPAK." }] },
-        { runs: [{ text: `Envelope infiltration applies in ${infiltrationCount} zones. Compare a 0 ACH run with the thermal-design-day-receipt example. Outdoor ventilation remains in both cases.` }] },
+        { runs: [{ text: `Envelope infiltration applies in ${infiltrationCount} zones. Try 0 ACH with outdoor air in thermal-design-day-receipt. Compare saved runs in compare-design-day-runs.` }] },
         { runs: [{ bold: true, text: "LOADS FROM A NATIVE ENERGYPLUS RUN" }] },
         { runs: [{ text: `Outdoor air: ${outdoorAir.fromVentilationCalc} of ${roomOfZone.size} room zones take the governing ventilation result (Voz) from the ventilation calculation, ${outdoorAir.totalCfm.toLocaleString("en-US")} cfm in all, written per zone as DesignSpecification:OutdoorAir. The design-day load calculation uses the same figure. thermal.compileEpJson's summary.designOutdoorAir lists each zone's flow and its source.` }] },
         { runs: [{ text: "A design-day run on ideal-loads systems (thermal.runEnergyPlus, hvacMode ideal_loads) returns coil loads with outdoor air: sensible, latent and outdoor-air flow read from EnergyPlus at the cooling peak, at 50 % indoor relative humidity (loadBasis coil_with_ventilation). A run that cannot report them returns the room's sensible load only (loadBasis zone): the latent load and total are unknown, never estimated, and the space's load record is not replaced. Run the energyplus-coil-loads example." }] },
-        { runs: [{ text: "Verify systems, sizing and controls with a licensed professional before relying on the model." }] },
+        { runs: [{ text: "Check systems, sizing and controls before relying on the model." }] },
       ],
     },
   ];

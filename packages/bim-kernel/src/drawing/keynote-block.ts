@@ -1,4 +1,4 @@
-import { sheetKeynoteKeys, type KeynotesTableSpec } from "../annotation/keynotes";
+import { keynoteListRows, type KeynotesTableSpec } from "../annotation/keynotes";
 import type { DrawingItem } from "../documents";
 import type { ModelState } from "../types";
 import type { Primitive } from "./sheet";
@@ -86,9 +86,9 @@ function entriesFromFrozenText(frozenText: string, showGroups: boolean): Keynote
   for (const raw of frozenText.split("\n")) {
     const line = raw.trim();
     if (!line) continue;
-    const match = /^(\S+)\s{2,}(.+)$/.exec(line);
-    if (match) {
-      out.push({ kind: "item", key: match[1]!, text: match[2]! });
+    const [, key, text] = /^(\S+)\s{2,}(.+)$/.exec(line) ?? [];
+    if (key !== undefined && text !== undefined) {
+      out.push({ kind: "item", key, text });
     } else if (showGroups) {
       out.push({ kind: "group", text: line });
     }
@@ -114,11 +114,10 @@ function collectKeynoteEntries(
   if (sheet?.kind !== "sheet" || sheet.deleted) {
     return { entries: [], emptyMessage: "This keynote list's sheet no longer exists" };
   }
-  const keys = sheetKeynoteKeys(model, sheet);
+  const { keys, byKey } = keynoteListRows(model, sheet, spec);
   if (keys.length === 0) {
     return { entries: [], emptyMessage: "No keynotes on this sheet yet" };
   }
-  const byKey = new Map(spec.table.keynotes.map((k) => [k.key, k] as const));
   const entries: KeynoteDisplayEntry[] = [];
   let activeGroup: string | undefined;
   for (const key of keys) {
@@ -258,8 +257,7 @@ export function renderKeynotesBlockPrimitives(
     let spanStart = showColumnHeaders ? headerTopY : startY;
     let itemIndex = 0;
 
-    for (let idx = 0; idx < bandEntries.length; idx++) {
-      const entry = bandEntries[idx]!;
+    for (const [idx, entry] of bandEntries.entries()) {
       if (entry.kind === "group") {
         if (y > spanStart) colSpans.push([spanStart, y]);
         const groupSize = baseSize * 0.9;
@@ -312,8 +310,7 @@ export function renderKeynotesBlockPrimitives(
       const textStartBaselineY = wrapped.length === 1
         ? y + rowH / 2 + baseSize * 0.36
         : y + padY + baseSize;
-      for (let li = 0; li < wrapped.length; li++) {
-        const line = wrapped[li]!;
+      for (const [li, line] of wrapped.entries()) {
         if (!line) continue;
         prims.push({
           kind: "text",

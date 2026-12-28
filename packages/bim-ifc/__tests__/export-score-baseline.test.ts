@@ -24,7 +24,7 @@ const TIME_STAMP = "2026-12-10T00:00:00Z";
  * that had a shape before, or for a limit of 0: those are export bugs.
  */
 const MAX_BASELINE = {
-  bodilessWarned: 6,
+  bodilessWarned: 3,
   unplaced: 0,
   boxedSteel: 0,
   brokenCircuits: 0,
@@ -33,19 +33,16 @@ const MAX_BASELINE = {
 /** Products with no body and no warning, by entity. An entity not listed may have none. */
 const MAX_BODILESS_SILENT_BY_ENTITY: Readonly<Record<string, number>> = {
   IfcSpatialZone: 25,
-  IfcStairFlight: 2,
 };
 
 /** The products counted when those limits were set. A failure leaves them out, to name the new ones; this limits nothing. */
 const KNOWN: Partial<Record<IfcScoreFindingKind, readonly string[]>> = {
-  bodiless_warned: ["hvac-flex-1-f1", "hvac-flex-2-f1", "hvac-flex-3-f1", "hvac-flex-4-f1", "hvac-flex-5-f1", "hvac-flex-6-f1"],
+  bodiless_warned: ["g939-wrapped-t-f1", "ra-curb-f1", "ra-curb-f2"],
   bodiless_silent: [
     "catchment-c1", "catchment-c2", "civil-parcel-1", "civil-setback-1", "easement-fire-west", "easement-pue-north",
     "esc-lod-1", "esc-ps-1", "esc-stockpile-1", "esc-ts-1", "ls-buffer-north", "ls-island-east", "ls-island-south",
     "open-space-campus-courtyard", "open-space-campus-north", "open-space-north", "open-space-nw-lawn", "open-space-south-lawn",
     "parking-bay-dc-south", "parking-bay-east", "parking-bay-south", "pave-fire-lane-west", "region-fit-a", "region-fit-b", "sidewalk-front",
-    // Two stair flights, which the export gives no element id.
-    "16G1vVUaLUEemGsgTPYlxA", "0GeaBDOOPQpulPNt0Y2Log",
   ],
 };
 

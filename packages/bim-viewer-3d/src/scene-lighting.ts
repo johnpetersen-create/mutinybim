@@ -1,8 +1,14 @@
 import * as THREE from "three";
 import { isMesh } from "./scene-objects";
-import { VIEW_LIGHT_ENVIRONMENTS, type PhotometricDistribution } from "@permitzip/bim-kernel";
+import { VIEW_LIGHT_ENVIRONMENTS, type Lamp, type PhotometricDistribution } from "@permitzip/bim-kernel";
+import { Eyes, EYES_OPEN, FLICKER_GROUPS, flickerGroup } from "./walk-light";
+import { toneCurve } from "./tone-curve";
 import { MM, kernelToScene } from "./coords";
-import { buildMoodEnvironment, disposeEnvironmentTexture } from "./procedural-textures";
+import { luminance } from "./adaptive-ink";
+import { buildMoodEnvironment, disposeEnvironmentTexture, environmentLight } from "./procedural-textures";
+import { brighter, LAMP_DECAY, LampGrid, LampsNear, lampHeadroom, lampReachM, type RoomLamp } from "./room-lamps";
+import type { RoomsLit } from "./room-light";
+import { lampWhiteness, usedToLamps } from "./lamp-white";
 import { buildIesSpotTexture, buildIesSpotTexture2d } from "./ies-cookie";
 
 /**
@@ -26,53 +32,19 @@ export type SceneLightingPreset =
   | "night_blackout_90min"
   | "no_shadows";
 
-export interface SceneLightEmitter {
-  readonly id: string;
-  /** Emitter world position in kernel mm `[x, y, z]` (exact diffuser face center). */
-  readonly positionMm: readonly [number, number, number];
-  /** Unit aim direction in kernel coordinates `[dx, dy, dz]` (e.g. `[0, 0, -1]` straight down). */
-  readonly direction: readonly [number, number, number];
-  /** Peak intensity in candela along the primary beam (`0` for signage-only emitters). */
-  readonly intensityCandela: number;
-  /** Delivered flux in lumens (used for spotlight prioritization). */
-  readonly lumens: number;
-  /** Emitted light tint as 24-bit RGB hex (e.g. `0xfff1dc` warm white, `0xff2828` exit sign). */
+/** Whether a light is on, switched off, or has nothing to light it (its battery takes over if it has one). */
+export type EmitterState = "on" | "off" | "lost";
+
+export interface SceneFog {
   readonly colorHex: number;
-  /** Full cone angle in degrees (clamped to `[24, 156]`). */
-  readonly beamAngleDeg: number;
-  /** Cone edge softness in `[0, 1]`. */
-  readonly penumbra: number;
-  /** Attenuation reach in kernel mm. */
-  readonly rangeMm: number;
-  /** Optional host storey floor elevation in kernel mm (used to place mid-room diffuse bounce cleanly below the ceiling). */
-  readonly floorElevationMm?: number;
-  /** Luminous diffuser dimensions `[localXMm, localYMm]` aligned with the host part's local X (length) and Y (width) axes. */
-  readonly apertureMm: readonly [number, number];
-  /** Diffuser silhouette shape. */
-  readonly apertureShape?: "rect" | "round";
-  /** Diffuser plane orientation: horizontal bottom lens (default) or vertical front/back sign faces (`signHeightMm` in `apertureMm[1]`). */
-  readonly diffuserPlane?: "horizontal" | "vertical_double_face";
-  /** Housing thickness along local Y (mm) used to place vertical double-face signs flush on front & back faces. */
-  readonly signDepthMm?: number;
-  /** Plan yaw rotation in degrees (matches kernel part rotation). */
-  readonly rotationDeg?: number;
-  /** Mount geometry hint. */
-  readonly mountKind?: "ceiling" | "wall" | "pendant" | "pole" | "bollard";
-  /** Role controlling when the emitter activates (`standard` = normal + optional blackout, `emergency_only` = blackout only, `sign` = always-lit luminous legend without floodlight). */
-  readonly emitterRole?: "standard" | "emergency_only" | "sign";
-  /** True when this emitter illuminates during normal evening/night presets (defaults true except `emergency_only`). */
-  readonly activeInNormal?: boolean;
-  /** True when this emitter remains powered during `night_blackout` / `night_blackout_90min` mode. */
-  readonly activeInBlackout?: boolean;
-  /** Relative intensity scale `[0..1]` during initial blackout (`night_blackout`), e.g. `emergency_lumens / normal_lumens`. */
-  readonly blackoutScale?: number;
-  /** Relative intensity scale `[0..1]` at 90-minute end-of-discharge (`night_blackout_90min`). */
-  readonly blackout90MinScale?: number;
-  /** Optional normalized vertical IES candela curve samples from 0° nadir to 90° for spotlight projection. */
-  readonly candelaCurve?: readonly number[];
-  /** Optional full 2D (azimuth × elevation) IES photometric candela distribution for asymmetric / bilateral spotlight projection. */
-  readonly photometricDistribution?: PhotometricDistribution;
+  /** Per metre, as `THREE.FogExp2` has it. */
+  readonly density: number;
+  /** The sky shows above it: it lies low, and thins out from the horizon up. */
+  readonly sky?: true;
 }
+
+/** A lamp as the kernel has it (`kernel.lamp_source`). */
+export type SceneLightEmitter = Lamp;
 
 export interface ScenePresetConfig {
   readonly preset: SceneLightingPreset;
@@ -99,6 +71,16 @@ export interface ScenePresetConfig {
   readonly blackoutOnly: boolean;
   /** When true (with `blackoutOnly`), applies 90-minute end-of-discharge battery derate (`blackout90MinScale`). */
   readonly blackout90Min?: boolean;
+  /** How much of the daylight is left, 0 to 1 (`moodLight`). The levels above already have it; a sky or an environment picture doesn't. Absent: all of it. */
+  readonly daylight?: number;
+  /** How much further than in full light eyes open here (`moodLight`), on top of `exposure`. Absent: 1. */
+  readonly eyesOpen?: number;
+  /** Fog, ready for three.js. Absent: clear air. */
+  readonly fog?: SceneFog;
+  /** Lamps light the whole room they hang in: they reach the floor however high they are, and the room gives some of their light back. */
+  readonly lightsRooms?: boolean;
+  /** The camera is in a room. For someone walking, the open sky over them (`setOpenSky`) says so instead. */
+  readonly indoors?: boolean;
 }
 
 export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, ScenePresetConfig>> = {
@@ -241,10 +223,14 @@ function bouncePoolBudget(renderQuality: "draft" | "standard" | "high", mood: "d
 
 interface PrecomputedSpotCandidate {
   readonly id: string;
+  /** Which lamps it flickers with. */
+  readonly group: number;
   readonly isWall: boolean;
   readonly isExterior: boolean;
   readonly effectiveLumens: number;
   readonly colorHex: number;
+  /** How far its color passes for white (`lampWhiteness`). */
+  readonly whiteness: number;
   readonly intensity: number;
   readonly distanceM: number;
   readonly beamAngleDeg: number;
@@ -262,6 +248,8 @@ interface PrecomputedSpotCandidate {
   readonly bounceTarget?: readonly [number, number, number];
   readonly bounceIntensity?: number;
   readonly bounceDistanceM?: number;
+  /** Height above the floor it lights, for a lamp inside a building. */
+  readonly mountM: number;
 }
 
 /** Dispose every mesh/geometry/material/light inside `group` and clear its children. */
@@ -279,7 +267,7 @@ export function clearEmitterGroup(group: THREE.Group): void {
     }
   });
   for (const g of geometries) g.dispose();
-  for (const m of materials) m.dispose();
+  for (const m of materials) if (!m.userData.kept) m.dispose();
   group.clear();
 }
 
@@ -331,6 +319,34 @@ function selectDynamicSpotlights(items: readonly ActiveEmitterItem[], maxCount: 
   return picked;
 }
 
+const ROOM_CELL_M = 10;
+/** Lamps are looked for this near a walker first, then twice as far, up to where one no longer lights anything they'd notice. */
+const WALK_LAMPS_FROM_M = 15;
+const WALK_LAMPS_TO_M = 60;
+/** The room is lit again when the camera has moved this far (0.2 m, squared). */
+const LIT_AGAIN_M2 = 0.04;
+/** A ceiling gives a floor less than the floor, lit straight from the lamps, gives a ceiling. */
+const FROM_ABOVE = 0.7;
+/** How brightly fog shows the light round it. */
+const HAZE = 0.1;
+
+/** Daylight in a room has come off its floor and walls, so it is nearly white, a touch warm, and not the blue of the sky. */
+const DAY_INDOORS = new THREE.Color(0xfffdfa);
+/** A room's floor gives its ceiling this much of the light that comes from above. Outdoors the ground gives less. */
+const FROM_FLOOR = 0.8;
+/** The share of the surroundings' light that goes into that, deep indoors. The rest stays, so metal and glass still mirror something. */
+const SURROUNDINGS_IN = 0.6;
+
+/** Eyes see less color in the dark: in the deepest they get used to this much less of a lamp's, so a dark mood keeps its glow. */
+const DARK_KEEPS = 0.5;
+
+/** Ceiling lamps nearer each other than this on one storey share their light out. */
+const CROWDED_MM = 3200;
+
+function isOutdoors(em: SceneLightEmitter): boolean {
+  return em.mountKind === "wall" || em.mountKind === "pole" || em.mountKind === "bollard";
+}
+
 /** Precompute resolved active illuminating candidates (positions, targets, density-normalized intensities & frustum bounds). */
 function prepareActiveEmitters(
   emitters: readonly SceneLightEmitter[],
@@ -364,9 +380,16 @@ function prepareActiveEmitters(
   const tmpPos = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
   const spotCandidates: PrecomputedSpotCandidate[] = [];
+  const whitenesses = new Map<number, number>();
+  const whitenessOf = (colorHex: number): number => {
+    const known = whitenesses.get(colorHex) ?? lampWhiteness(colorHex);
+    whitenesses.set(colorHex, known);
+    return known;
+  };
+  const indoors = new LampGrid<SceneLightEmitter>(CROWDED_MM);
+  for (const { emitter } of illuminating) if (!isOutdoors(emitter)) indoors.add(emitter.positionMm[0], emitter.positionMm[1], emitter);
 
-  for (let i = 0; i < illuminating.length; i++) {
-    const item = illuminating[i]!;
+  for (const item of illuminating) {
     const em = item.emitter;
     const [sx, sy, sz] = kernelToScene(em.positionMm[0], em.positionMm[1], em.positionMm[2]);
     tmpPos.set(sx, sy, sz);
@@ -377,24 +400,25 @@ function prepareActiveEmitters(
     const isWall = em.mountKind === "wall";
     const isPole = em.mountKind === "pole";
     const isBollard = em.mountKind === "bollard";
-    const isExterior = isWall || isPole || isBollard;
+    const isExterior = isOutdoors(em);
     // Gently normalize overlapping dense fixture grids on the same storey so paired/grouped fixtures stay balanced
     // without stacking into pure-white floor clipping, while exterior sconces/poles/bollards keep full punch.
     let nearbySameStorey = 0;
     if (!isExterior) {
       const [ex, ey, ez] = em.positionMm;
-      for (let j = 0; j < illuminating.length; j++) {
-        if (i === j) continue;
-        const other = illuminating[j]!.emitter;
-        if (other.mountKind === "wall" || other.mountKind === "pole" || other.mountKind === "bollard") continue;
-        const [ox, oy, oz] = other.positionMm;
-        if (Math.abs(ez - oz) < 1400 && Math.hypot(ex - ox, ey - oy) < 3200) nearbySameStorey++;
-      }
+      indoors.near(ex, ey, CROWDED_MM, (other, away) => {
+        if (other !== em && away < CROWDED_MM && Math.abs(ez - other.positionMm[2]) < 1400) nearbySameStorey++;
+      });
     }
     const densityAtten = isExterior ? 1.0 : 1 / Math.sqrt(1 + nearbySameStorey * 0.55);
 
+    const floorM = em.floorElevationMm !== undefined ? em.floorElevationMm * MM : Math.max(0, sy - 2.8);
+    const mountM = Math.max(1.8, sy - floorM);
+    // Limits set for an ordinary ceiling leave a high one dark: in a lit room they follow its height.
+    const lightsRoom = config.lightsRooms === true && !isExterior;
+
     const gain = isPole ? 0.042 : isBollard ? 0.028 : isWall ? 0.019 : 0.0105;
-    const maxCap = isPole ? 42 : isBollard ? 14 : isWall ? 18 : 11.5;
+    const maxCap = isPole ? 42 : isBollard ? 14 : isWall ? 18 : lightsRoom ? 11.5 * lampHeadroom(mountM) : 11.5;
     const intensity = Math.max(config.blackoutOnly ? 0 : 0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
     // Exterior 18 ft site poles need ~15–20 m reach to wash parking stalls beneath them; interior
     // ceiling fixtures stay bounded (~1.65x mounting height) so Three.js attenuation stops cleanly at the floor.
@@ -404,7 +428,7 @@ function prepareActiveEmitters(
         ? Math.max(3.0, Math.min(6.0, em.rangeMm * MM))
         : isWall
           ? Math.max(3.2, Math.min(6.0, em.rangeMm * MM))
-          : Math.max(3.8, Math.min(6.4, em.rangeMm * MM));
+          : Math.max(3.8, Math.min(6.4, em.rangeMm * MM), lightsRoom ? lampReachM(intensity, mountM) : 0);
     // IES `beamAngleDeg` is the 50%-intensity FWHM angle, whereas Three.js `SpotLight.angle` is the
     // 0%-intensity field cutoff. Convert interior ceiling FWHM -> outer field half-angle (`* 0.72`,
     // clamped at `82°`) with soft `penumbra ~0.90` so Lambertian 120° troffers approximate cos(theta)
@@ -448,22 +472,22 @@ function prepareActiveEmitters(
     let bounceIntensity: number | undefined;
     let bounceDistanceM: number | undefined;
     if (!isExterior && (config.mood !== "day" || config.emitterFactor >= 0.85)) {
-      const floorY = em.floorElevationMm !== undefined ? em.floorElevationMm * MM : Math.max(0, sy - 2.8);
-      const mountH = Math.max(1.8, sy - floorY);
-      const bounceY = floorY + 0.4;
+      const bounceY = floorM + 0.4;
       const moodBounce = config.mood === "night" ? 1.0 : config.mood === "evening" ? 0.72 : 0.65;
       bouncePos = [sx, bounceY, sz];
       bounceTarget = [sx, bounceY + 3, sz];
-      bounceIntensity = Math.min(4.2, Math.max(config.blackoutOnly ? 0 : 0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
-      bounceDistanceM = Math.min(4.8, Math.max(3.1, mountH * 1.42));
+      bounceIntensity = Math.min(lightsRoom ? 4.2 * lampHeadroom(mountM, BOUNCE_DECAY) : 4.2, Math.max(config.blackoutOnly ? 0 : 0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
+      bounceDistanceM = Math.min(lightsRoom ? Infinity : 4.8, Math.max(3.1, mountM * 1.42));
     }
 
     spotCandidates.push({
       id: em.id,
+      group: flickerGroup(em.id),
       isWall,
       isExterior,
       effectiveLumens: item.effectiveLumens,
       colorHex: em.colorHex,
+      whiteness: whitenessOf(em.colorHex),
       intensity,
       distanceM,
       beamAngleDeg: em.beamAngleDeg,
@@ -475,6 +499,7 @@ function prepareActiveEmitters(
       target: [tx, ty, tz],
       boundCenter: [bx, by, bz],
       boundRadius,
+      mountM,
       ...(bouncePos !== undefined ? { bouncePos, bounceTarget, bounceIntensity, bounceDistanceM } : {}),
     });
   }
@@ -482,14 +507,29 @@ function prepareActiveEmitters(
   return { active, spotCandidates };
 }
 
-function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterItem[]): void {
+/** Lamps that are switched off or have no power, and the one material their faces share. */
+interface DullLamps {
+  readonly items: readonly ActiveEmitterItem[];
+  readonly material: THREE.Material;
+}
+
+/** What a lamp's face looks like at full light, kept with its material. */
+interface LensLight {
+  readonly group: number;
+  readonly color: THREE.Color;
+  readonly whiteness: number;
+}
+
+/** The faces of the lamps. One that is off has a face too, over a body that may glow by itself. */
+function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterItem[], dull?: DullLamps): readonly THREE.MeshBasicMaterial[] {
   const roundGeo = new THREE.CircleGeometry(0.5, 20);
   const rectGeo = new THREE.PlaneGeometry(1, 1);
   const diffuserMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
-  const diffuserMatOf = (colorHex: number, brightness: number): THREE.MeshBasicMaterial => {
+  // One material per color, brightness and group of lamps, so a flicker sets a few colors however many lamps there are.
+  const diffuserMatOf = (colorHex: number, brightness: number, group: number): THREE.MeshBasicMaterial => {
     const bucket = Math.round(Math.max(0.35, Math.min(1.0, brightness)) * 10);
-    const key = `${colorHex}:${bucket}`;
+    const key = `${colorHex}:${bucket}:${group}`;
     let mat = diffuserMatCache.get(key);
     if (!mat) {
       const col = new THREE.Color(colorHex).multiplyScalar(bucket / 10);
@@ -498,21 +538,24 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
         side: THREE.DoubleSide,
         toneMapped: true,
       });
+      if (group >= 0) mat.userData.flicker = { group, color: col.clone(), whiteness: lampWhiteness(colorHex) } satisfies LensLight;
       diffuserMatCache.set(key, mat);
     }
     return mat;
   };
 
-  for (const item of active) {
+  const faces: { readonly item: ActiveEmitterItem; readonly off?: THREE.Material }[] = active.map((item) => ({ item }));
+  if (dull) for (const item of dull.items) faces.push({ item, off: dull.material });
+  for (const { item, off } of faces) {
     const em = item.emitter;
     const [sx, sy, sz] = kernelToScene(em.positionMm[0], em.positionMm[1], em.positionMm[2]);
     const wM = Math.max(0.05, em.apertureMm[0] * MM);
     const lM = Math.max(0.05, em.apertureMm[1] * MM);
     const yawRad = ((em.rotationDeg ?? 0) * Math.PI) / 180;
     const lensBrightness = em.emitterRole === "sign" ? 0.92 : 0.45 + 0.55 * Math.min(1, item.scale);
-    const mat = diffuserMatOf(em.colorHex, lensBrightness);
+    const mat = off ?? diffuserMatOf(em.colorHex, lensBrightness, em.emitterRole === "sign" ? -1 : flickerGroup(em.id));
 
-    if (em.diffuserPlane === "vertical_double_face") {
+    if (em.plane === "vertical_double_face") {
       const halfDepthM = Math.max(0.015, (em.signDepthMm ?? 52) * 0.5 * MM) + 0.003;
       const signGroup = new THREE.Group();
       signGroup.position.set(sx, sy, sz);
@@ -547,6 +590,7 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
     diffuser.userData.nonPickable = true;
     root.add(diffuser);
   }
+  return [...diffuserMatCache.values()];
 }
 
 const IES_COOKIE_CACHE = new Map<string, THREE.DataTexture>();
@@ -596,6 +640,7 @@ function applyCandidateToSpot(
   spot.map = iesProjection ? iesCookieFor(cand) : null;
 }
 
+const BOUNCE_DECAY = 1.25;
 const BOUNCE_HALF_ANGLE_RAD = (74 * Math.PI) / 180;
 
 function applyCandidateToBounce(spot: THREE.SpotLight, cand: PrecomputedSpotCandidate | null): void {
@@ -611,6 +656,20 @@ function applyCandidateToBounce(spot: THREE.SpotLight, cand: PrecomputedSpotCand
   spot.position.set(cand.bouncePos[0], cand.bouncePos[1], cand.bouncePos[2]);
   spot.target.position.set(cand.bounceTarget[0], cand.bounceTarget[1], cand.bounceTarget[2]);
   spot.target.updateMatrixWorld();
+}
+
+/** The first `most` lamps with a floor bounce, leaving out any whose bounce would land on one already chosen. */
+function chooseBounces(candidates: readonly PrecomputedSpotCandidate[], most: number): PrecomputedSpotCandidate[] {
+  const chosen: PrecomputedSpotCandidate[] = [];
+  for (const c of candidates) {
+    if (chosen.length >= most) break;
+    const bp = c.bouncePos;
+    if (!bp) continue;
+    const tooClose = chosen.some(({ bouncePos: ob }) =>
+      ob !== undefined && Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75);
+    if (!tooClose) chosen.push(c);
+  }
+  return chosen;
 }
 
 /**
@@ -642,7 +701,7 @@ export function buildSceneLightEmitterGroup(
   );
   for (const cand of spotCandidates) {
     if (!pickedIds.has(cand.id)) continue;
-    const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, 1.4);
+    const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, LAMP_DECAY);
     spot.castShadow = false;
     spot.name = "direct-emitter";
     applyCandidateToSpot(spot, cand);
@@ -652,25 +711,14 @@ export function buildSceneLightEmitterGroup(
 
   const maxBounce = bouncePoolBudget(quality, config.mood);
   if (maxBounce > 0) {
-    const bounceCands = spotCandidates.filter((c) => c.bouncePos !== undefined);
-    const chosen: PrecomputedSpotCandidate[] = [];
-    for (const c of bounceCands) {
-      if (chosen.length >= maxBounce) break;
-      const bp = c.bouncePos!;
-      const tooClose = chosen.some((o) => {
-        const ob = o.bouncePos!;
-        return Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75;
-      });
-      if (!tooClose) chosen.push(c);
-    }
-    for (const cand of chosen) {
+    for (const cand of chooseBounces(spotCandidates, maxBounce)) {
       const bounce = new THREE.SpotLight(
         cand.colorHex,
         cand.bounceIntensity ?? 0,
         cand.bounceDistanceM ?? 3.8,
         BOUNCE_HALF_ANGLE_RAD,
         1.0,
-        1.25,
+        BOUNCE_DECAY,
       );
       bounce.castShadow = false;
       bounce.name = "interior-bounce";
@@ -717,12 +765,20 @@ export function computeSpotTextureBudget(opts: {
   return { maxSpotShadows, maxIesSpotMaps };
 }
 
+function lampsIndoors(lamps: readonly PrecomputedSpotCandidate[]): LampGrid<RoomLamp> {
+  const grid = new LampGrid<RoomLamp>(ROOM_CELL_M);
+  for (const lamp of lamps) if (!lamp.isExterior) grid.add(lamp.pos[0], lamp.pos[2], lamp);
+  return grid;
+}
+
 export class SceneLightingController {
   private preset: SceneLightingPreset = "noon";
   private customConfig: ScenePresetConfig | null = null;
   private emitterDimmer = 1.0;
   private emitterColorHexOverride: number | null = null;
   private emitters: readonly SceneLightEmitter[] = [];
+  /** Switches as of the last light beat. Rebuilding the scene must not show a queued switch early. */
+  private readonly switched = new Map<string, EmitterState>();
   private maxSpotShadows = 0;
   private maxIesSpotMaps = 0;
   private iesProjection = false;
@@ -737,7 +793,57 @@ export class SceneLightingController {
   /** Fixed-size pre-allocated floor-to-ceiling upward bounce SpotLight pool for evening/night/blackout interior inter-reflection (zero allocations on orbit/zoom). */
   private bouncePool: THREE.SpotLight[] = [];
   private spotCandidates: PrecomputedSpotCandidate[] = [];
-  private scoredIndices: Array<{ idx: number; score: number }> = [];
+  /** The fixture each pooled spot and bounce stands for now. None for one kept dark because its lamps are off, or none is near. */
+  private spotShown: (PrecomputedSpotCandidate | null)[] = [];
+  private bounceShown: (PrecomputedSpotCandidate | null)[] = [];
+  private lenses: readonly THREE.MeshBasicMaterial[] = [];
+  /** Plain grey, as light or dark as the room. It is kept while the lamps are drawn anew, so no switch makes three.js compile it again. */
+  private readonly dullLens = new THREE.MeshStandardMaterial({ color: 0xb8bbbf, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, userData: { kept: true } });
+  /** The same over a piece that glows, a hair nearer than the piece it lies on. */
+  private readonly dullPiece = Object.assign(this.dullLens.clone(), { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
+  /** What is drawn dull over each element, in a group of its own. */
+  private covers: { readonly group: THREE.Group; readonly ids: readonly string[] } | null = null;
+  private lampLevels = new Float32Array(FLICKER_GROUPS).fill(1);
+  /** The settings the scene is lit by now. */
+  private lit: ScenePresetConfig | null = null;
+  /** The lamps of rooms, by where they are. Null while they don't light the rooms. */
+  private roomLamps: LampGrid<RoomLamp> | null = null;
+  /** The same with those that are switched off. */
+  private hungLamps: LampGrid<RoomLamp> | null = null;
+  /** Whether the room gives light back of them. By day that is lost in the daylight, and would show outdoors. */
+  private roomGivesBack = false;
+  private readonly lampsNear = new LampsNear();
+  /** Counts up with every change of what `roomsLit` says. */
+  private roomsVersion = 0;
+  /** Where the room round someone was last lit from. */
+  private readonly litFrom = new THREE.Vector3(Number.NaN, 0, 0);
+  private readonly roomColor = new THREE.Color();
+  private readonly eyes = new Eyes();
+  private exposure = 1;
+  private walking = false;
+  /** A walk began, and what is over the walker isn't known yet. */
+  private arriving = false;
+  private readonly dayColor = new THREE.Color();
+  private openSky = 1;
+  /** The strength of the surroundings' light, kept while a frame is drawn from indoors. */
+  private surroundings: number | null = null;
+  private readonly scratchColor = new THREE.Color();
+  private readonly seenLamps = new THREE.Color();
+  /**
+   * Stands in for the environment picture in a 3D view drawn without one. The
+   * picture is most of the light a surface turned from the sun gets. Being a
+   * second sky light, it also tells metals to reflect the sky (`reflectSkyLight`).
+   */
+  private readonly standInLight = new THREE.HemisphereLight();
+  private standInWanted = false;
+  /** Whether the room was lit with an environment picture in the scene. */
+  private litWithPicture = false;
+  /** The lamps chosen from, best first once a camera has moved. */
+  private scored: { cand: PrecomputedSpotCandidate; score: number }[] = [];
+  /** Used over and over, so choosing lamps makes nothing to clean up. */
+  private readonly rankSlots: { cand: PrecomputedSpotCandidate; score: number }[] = [];
+  /** `spotCandidates` by where they are on plan. */
+  private nearLamps: LampGrid<PrecomputedSpotCandidate> | null = null;
   private bounceChosen: PrecomputedSpotCandidate[] = [];
   private readonly frustum = new THREE.Frustum();
   private readonly projScreenMatrix = new THREE.Matrix4();
@@ -757,7 +863,14 @@ export class SceneLightingController {
     private readonly emitterRoot: THREE.Group,
     private readonly defaultDayEnv: THREE.Texture | null,
     private readonly dayBackground: THREE.Color,
+    /** The pieces of an element that glow by themselves, to draw over it in `material` while it is off. Each call makes its own shapes, since they are disposed of here. */
+    private readonly glowOf: (elementId: string, material: THREE.Material) => readonly THREE.Object3D[] = () => [],
   ) {
+    this.standInLight.name = "environment-stand-in";
+    this.standInLight.visible = false;
+    scene.add(this.standInLight);
+    // three.js asks before it gathers the lights, for every frame, still, video and reflection.
+    scene.onBeforeRender = () => this.settleStandIn();
     this.envCache.set("day", defaultDayEnv);
     this.sunWantsShadow = sunLight.castShadow;
     this.sunWantsIntensity = sunLight.intensity;
@@ -790,6 +903,32 @@ export class SceneLightingController {
     this.rebuildEmitters(is3d, renderQuality);
   }
 
+  /** Light each element's emitters as `stateOf` says; null puts them all back on. True when one of `changed` has a light to redraw. */
+  setEmitterStates(
+    stateOf: ((elementId: string) => EmitterState) | null,
+    changed: ReadonlySet<string> | null,
+    is3d: boolean,
+    renderQuality: "draft" | "standard" | "high",
+  ): boolean {
+    if (!stateOf) this.switched.clear();
+    else {
+      const remember = (id: string) => {
+        const state = stateOf(id);
+        if (state === "on") this.switched.delete(id);
+        else this.switched.set(id, state);
+      };
+      if (changed) {
+        for (const id of changed) remember(id);
+      } else {
+        this.switched.clear();
+        for (const { elementId } of this.emitters) if (elementId !== undefined) remember(elementId);
+      }
+    }
+    if (changed && !this.emitters.some((e) => e.elementId !== undefined && changed.has(e.elementId))) return false;
+    this.rebuildEmitters(is3d, renderQuality);
+    return true;
+  }
+
   apply(
     preset: SceneLightingPreset,
     options: {
@@ -817,6 +956,11 @@ export class SceneLightingController {
   ): ScenePresetConfig {
     this.customConfig = cfg;
     return this.applyResolvedConfig(cfg, options);
+  }
+
+  /** Light the scene as it is lit now, for another mode or quality: solar time, a room's own light and the mood stay. */
+  reapply(options: Parameters<SceneLightingController["applyCustomConfig"]>[1]): ScenePresetConfig {
+    return this.applyResolvedConfig(this.getConfig(), options);
   }
 
   private applyResolvedConfig(
@@ -862,10 +1006,20 @@ export class SceneLightingController {
       }
     }
 
+    this.scene.backgroundIntensity = active.daylight ?? 1;
+    if (active.fog) this.scene.background = new THREE.Color(active.fog.colorHex);
+    this.scene.fog = active.fog ? new THREE.FogExp2(active.fog.colorHex, active.fog.density) : null;
+
     // 2. Hemisphere, directional sun/moon, and sky fill
-    this.hemiLight.color.setHex(active.hemiSkyHex);
-    this.hemiLight.groundColor.setHex(active.hemiGroundHex);
-    this.hemiLight.intensity = active.hemiIntensity;
+    this.lit = active;
+    this.unlightRoom();
+    this.standInWanted = options.is3d && options.renderQuality === "draft";
+    if (this.standInWanted) {
+      const { up, down } = environmentLight(active.mood);
+      this.standInLight.color.copy(up);
+      this.standInLight.groundColor.copy(down);
+    }
+    this.settleStandIn();
 
     const az = (active.sunAzimuthDeg * Math.PI) / 180;
     const el = (Math.max(4, Math.min(85, active.sunElevationDeg)) * Math.PI) / 180;
@@ -882,12 +1036,251 @@ export class SceneLightingController {
 
     // 3. Tone mapping exposure scaled cleanly by render quality
     const qBoost = options.renderQuality === "high" ? 0.05 : options.renderQuality === "draft" ? -0.04 : 0;
-    this.renderer.toneMappingExposure = active.exposure + qBoost;
+    // Keep black at zero in high quality and prevent a negative exposure in draft.
+    this.exposure = active.exposure > 0 ? Math.max(0, active.exposure + qBoost) : 0;
+    this.eyes.see(active.eyesOpen ?? 1, !this.walking);
+    this.expose();
 
     // 4. Rebuild physical emitters (all glowing diffusers + fixed-size camera-frustum SpotLight pool)
     this.rebuildEmitters(options.is3d, options.renderQuality);
+    this.lightRoom();
 
     return cfg;
+  }
+
+  /** Whether the stand-in lights what is drawn next. A style can bring its own environment picture after `apply`, and then rooms are lit again. */
+  private settleStandIn(): void {
+    this.standInLight.visible = this.standInWanted && !this.scene.environment;
+    if (this.litWithPicture !== Boolean(this.scene.environment)) this.lightRoom();
+  }
+
+  /** Dip the lamps: one level, 0 to 1, for each flicker group. Grows with the pooled lights and lens colors, never with the lamps in the model. */
+  setLampLevels(levels: Float32Array): void {
+    this.lampLevels.set(levels);
+    for (const [i, spot] of this.spotPool.entries()) {
+      const cand = this.spotShown[i];
+      if (cand) spot.intensity = cand.intensity * this.lampLevel(cand.group);
+    }
+    for (const [i, bounce] of this.bouncePool.entries()) {
+      const cand = this.bounceShown[i];
+      if (cand) bounce.intensity = (cand.bounceIntensity ?? 0) * this.lampLevel(cand.group);
+    }
+    for (const lens of this.lenses) {
+      const own = lens.userData.flicker as LensLight | undefined;
+      if (own) this.seenAs(lens.color.copy(own.color), own.whiteness).multiplyScalar(this.lampLevel(own.group));
+    }
+    this.lightRoom();
+  }
+
+  /** `color` of a lamp to eyes used to the ones round them. */
+  private seenAs(color: THREE.Color, whiteness: number): THREE.Color {
+    const { r, g, b } = this.eyes.lamps;
+    return color.setRGB(color.r * (1 + (r - 1) * whiteness), color.g * (1 + (g - 1) * whiteness), color.b * (1 + (b - 1) * whiteness));
+  }
+
+  /** Show every lamp there is a light for as eyes see it now. The same few lights and lens colors however many lamps there are, and no shader is built. */
+  private colorLamps(): void {
+    for (const [i, spot] of this.spotPool.entries()) {
+      const cand = this.spotShown[i];
+      if (cand) this.seenAs(spot.color.setHex(cand.colorHex), cand.whiteness);
+    }
+    for (const [i, bounce] of this.bouncePool.entries()) {
+      const cand = this.bounceShown[i];
+      if (cand) this.seenAs(bounce.color.setHex(cand.colorHex), cand.whiteness);
+    }
+    this.setLampLevels(this.lampLevels);
+  }
+
+  /** How far the camera is in a room that its lamps light, 1 in the middle of it to 0 outdoors. */
+  private amongLamps(lit: ScenePresetConfig): number {
+    if (!lit.lightsRooms || !this.roomLamps || Number.isNaN(this.litFrom.x)) return 0;
+    return this.walking ? 1 - this.openSky : lit.indoors ? 1 : 0;
+  }
+
+  /**
+   * Find out which color of lamps eyes get used to where the camera is: the
+   * white ones round it, less the more daylight there is, and none outdoors.
+   */
+  private seeLamps(): void {
+    const { lit } = this;
+    if (!lit) return;
+    const inside = this.amongLamps(lit);
+    const dark = DARK_KEEPS * Math.min(1, ((lit.eyesOpen ?? 1) - 1) / EYES_OPEN);
+    const day = luminance(this.dayColor.setHex(lit.hemiSkyHex)) * lit.hemiIntensity + luminance(environmentLight(lit.mood).up) * lit.envIntensity;
+    usedToLamps(this.lampsNear.whites(this.scratchColor), day, inside * (1 - dark), this.seenLamps);
+    const atOnce = !this.walking || this.arriving;
+    this.eyes.seeLamps(this.seenLamps, atOnce);
+    if (atOnce) this.colorLamps();
+  }
+
+  /**
+   * Light the room round the camera with what its surfaces give back of the
+   * lamps, and the fog in it. It goes into the light that is there already, so
+   * no material is built again. Grows with the lamps near the camera.
+   */
+  private lightRoom(): void {
+    this.roomsVersion++;
+    this.litWithPicture = Boolean(this.scene.environment);
+    const { lit, roomLamps, hemiLight, roomColor } = this;
+    const inside = 1 - this.openSky;
+    const lamps = this.roomGivesBack && roomLamps && !Number.isNaN(this.litFrom.x);
+    if (!lit?.lightsRooms || (!lamps && inside === 0)) return;
+    roomColor.setRGB(0, 0, 0);
+    if (lamps) this.lampsNear.givenBack((group) => this.lampLevel(group), this.eyes.lamps, 1 - this.amongLamps(lit), roomColor);
+    if (this.scene.fog && lit.fog) this.scene.fog.color.setHex(lit.fog.colorHex).add(this.scratchColor.copy(roomColor).multiplyScalar(HAZE));
+    const { sky, ground } = this.daylight(lit, inside);
+    this.standInLight.intensity = lit.envIntensity * (1 - SURROUNDINGS_IN * inside);
+    this.fillLight.color.setHex(lit.fillColorHex);
+    if (inside > 0) this.fillLight.color.lerp(this.dayColor.copy(DAY_INDOORS).multiplyScalar(luminance(this.fillLight.color)), inside);
+    // Darkness takes daylight away and leaves lamps, so it leaves what a room gives back of them too: a dimmer holds that back.
+    // Whichever is more: some settings already hold an even light for being indoors.
+    brighter(ground, roomColor);
+    brighter(sky, roomColor.multiplyScalar(FROM_ABOVE));
+    hemiLight.intensity = 1;
+  }
+
+  /** How bright the even light on a floor is now: what is left of the sky's, or what a room gives back of its lamps. No lamp or carried light by itself. */
+  evenLight(): number {
+    return luminance(this.hemiLight.color) * this.hemiLight.intensity;
+  }
+
+  private expose(): void {
+    this.renderer.toneMappingExposure = this.exposure * this.eyes.open;
+  }
+
+  /** Whether the picture is meant to look real, which decides how light turns into colors. */
+  setRealPicture(real: boolean): void {
+    const curve = toneCurve(real);
+    if (this.renderer.toneMapping === curve) return;
+    this.renderer.toneMapping = curve;
+    this.expose();
+  }
+
+  /** In a walk, eyes take a moment to get used to the dark and to the color of the lamps. */
+  setWalking(on: boolean): void {
+    this.walking = this.arriving = on;
+    this.seeLamps();
+  }
+
+  /** One frame of a walk. True when the picture changed. */
+  openEyes(dt: number): boolean {
+    const opened = this.eyes.step(dt), used = this.eyes.stepLamps(dt);
+    if (opened) this.expose();
+    if (used) this.colorLamps();
+    return opened || used;
+  }
+
+  /** Set the light from above and below to the sky's own, or `inside` of the way to what is left of it in a room. */
+  private daylight(lit: ScenePresetConfig, inside: number, { color: sky, groundColor: ground }: { readonly color: THREE.Color; readonly groundColor: THREE.Color } = this.hemiLight): { sky: THREE.Color; ground: THREE.Color } {
+    sky.setHex(lit.hemiSkyHex).multiplyScalar(lit.hemiIntensity);
+    ground.setHex(lit.hemiGroundHex).multiplyScalar(lit.hemiIntensity);
+    if (inside > 0) {
+      const above = luminance(sky);
+      const below = Math.max(luminance(ground), above * FROM_FLOOR);
+      sky.lerp(this.dayColor.copy(DAY_INDOORS).multiplyScalar(above), inside);
+      ground.lerp(this.dayColor.copy(DAY_INDOORS).multiplyScalar(below), inside);
+      if (this.scene.environment || this.standInWanted) {
+        const { up, down } = environmentLight(lit.mood);
+        const moved = lit.envIntensity * SURROUNDINGS_IN * inside;
+        sky.add(this.dayColor.copy(DAY_INDOORS).multiplyScalar(luminance(up) * moved));
+        ground.add(this.dayColor.copy(DAY_INDOORS).multiplyScalar(luminance(down) * moved));
+      }
+    }
+    return { sky, ground };
+  }
+
+  /** How each room is lit, whoever looks at it from wherever. Null while rooms have no light of their own. */
+  roomsLit(): RoomsLit | null {
+    this.settleStandIn();
+    const { lit } = this;
+    if (!lit?.lightsRooms) return null;
+    return {
+      version: this.roomsVersion,
+      lamps: this.roomGivesBack ? this.roomLamps : null,
+      hung: this.roomGivesBack && this.roomLamps ? this.hungLamps : null,
+      drawn: (lamp) => (this.spotShown as readonly (RoomLamp | null)[]).includes(lamp),
+      level: (group) => this.lampLevel(group),
+      seen: this.eyes.lamps,
+      day: (sky, ground) => {
+        this.daylight(lit, 1, { color: sky, groundColor: ground });
+        if (!this.standInWanted || this.scene.environment) return;
+        // As much of the stand-in as stays of the picture it is there for (`leftInRooms`).
+        const left = lit.envIntensity * (1 - SURROUNDINGS_IN);
+        sky.add(this.dayColor.copy(this.standInLight.color).multiplyScalar(left));
+        ground.add(this.dayColor.copy(this.standInLight.groundColor).multiplyScalar(left));
+      },
+      fromAbove: FROM_ABOVE,
+    };
+  }
+
+  /** The share of the surroundings' light and reflections there is in the scene now that is left in rooms. */
+  leftInRooms(): number {
+    return (1 - SURROUNDINGS_IN) / (this.surroundings === null ? 1 : 1 - SURROUNDINGS_IN * (1 - this.openSky));
+  }
+
+  /** How much of the sky is open over the camera, 1 outdoors to 0 deep inside. It only shows where rooms have a light of their own (`lightsRooms`). */
+  setOpenSky(share: number): void {
+    if (share === this.openSky) return;
+    this.openSky = share;
+    if (share === 1) this.lightSky();
+    this.lightRoom();
+    this.seeLamps();
+  }
+
+  /** Round the passes of one frame: indoors, part of the surroundings' light is in the room's instead. */
+  showIndoors(on: boolean): void {
+    if (this.surroundings !== null) this.scene.environmentIntensity = this.surroundings;
+    this.surroundings = null;
+    if (!on || this.openSky === 1 || !this.lit?.lightsRooms || !this.scene.environment) return;
+    this.surroundings = this.scene.environmentIntensity;
+    this.scene.environmentIntensity *= 1 - SURROUNDINGS_IN * (1 - this.openSky);
+  }
+
+  /** Every lamp's shadow is out of date: something in the model moved. */
+  invalidateShadows(): void {
+    for (const spot of this.spotPool) spot.shadow.needsUpdate = true;
+  }
+
+  /** Back to the sky's light alone, with no room's in it. */
+  private unlightRoom(): void {
+    this.roomLamps = this.hungLamps = null;
+    this.lightSky();
+  }
+
+  private lightSky(): void {
+    const { lit, hemiLight } = this;
+    if (!lit) return;
+    hemiLight.color.setHex(lit.hemiSkyHex);
+    hemiLight.groundColor.setHex(lit.hemiGroundHex);
+    hemiLight.intensity = lit.hemiIntensity;
+    this.standInLight.intensity = lit.envIntensity;
+    this.fillLight.color.setHex(lit.fillColorHex);
+    if (this.scene.fog && lit.fog) this.scene.fog.color.setHex(lit.fog.colorHex);
+  }
+
+  private showSpot(spot: THREE.SpotLight, i: number, cand: PrecomputedSpotCandidate): boolean {
+    const changed = this.spotShown[i] !== cand;
+    this.spotShown[i] = cand;
+    applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
+    spot.intensity *= this.lampLevel(cand.group);
+    this.seenAs(spot.color, cand.whiteness);
+    if (changed) {
+      spot.shadow.needsUpdate = true;
+      this.roomsVersion++;
+    }
+    return changed && spot.castShadow;
+  }
+
+  private showBounce(bounce: THREE.SpotLight, i: number, cand: PrecomputedSpotCandidate | null): void {
+    this.bounceShown[i] = cand;
+    applyCandidateToBounce(bounce, cand);
+    if (!cand) return;
+    bounce.intensity *= this.lampLevel(cand.group);
+    this.seenAs(bounce.color, cand.whiteness);
+  }
+
+  private lampLevel(group: number): number {
+    return this.lampLevels[group] ?? 1;
   }
 
   /**
@@ -941,8 +1334,7 @@ export class SceneLightingController {
     this.maxSpotShadows = nextShadows;
     this.maxIesSpotMaps = nextIesMaps;
     this.iesProjection = nextIes;
-    for (let i = 0; i < this.spotPool.length; i++) {
-      const spot = this.spotPool[i]!;
+    for (const [i, spot] of this.spotPool.entries()) {
       const enableShadow = i < this.maxSpotShadows;
       spot.castShadow = enableShadow;
       if (enableShadow) {
@@ -950,9 +1342,11 @@ export class SceneLightingController {
         spot.shadow.bias = -0.0005;
         spot.shadow.normalBias = 0.03;
         spot.shadow.camera.near = 0.25;
+        spot.shadow.autoUpdate = false;
+        spot.shadow.needsUpdate = true;
       }
-      const cand = this.spotCandidates[this.scoredIndices[i]?.idx ?? i];
-      if (cand) applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
+      const cand = this.scored[i]?.cand;
+      if (cand) this.showSpot(spot, i, cand);
       else spot.map = null;
     }
   }
@@ -962,8 +1356,14 @@ export class SceneLightingController {
     this.spotPool = [];
     this.bouncePool = [];
     this.spotCandidates = [];
-    this.scoredIndices = [];
+    this.scored = [];
+    this.nearLamps = null;
     this.bounceChosen = [];
+    this.spotShown = [];
+    this.bounceShown = [];
+    this.lenses = [];
+    this.covers = null;
+    this.unlightRoom();
     this.lastCamPos.set(Infinity, Infinity, Infinity);
     if (!is3d) return;
 
@@ -974,22 +1374,36 @@ export class SceneLightingController {
 
     const cfg: ScenePresetConfig =
       effectiveFactor === baseCfg.emitterFactor ? baseCfg : { ...baseCfg, emitterFactor: effectiveFactor };
+    const colorHex = this.emitterColorHexOverride;
     const effectiveEmitters =
-      this.emitterColorHexOverride === null
-        ? this.emitters
-        : this.emitters.map((e) => (e.emitterRole === "sign" ? e : { ...e, colorHex: this.emitterColorHexOverride! }));
+      colorHex === null ? this.emitters : this.emitters.map((e) => (e.emitterRole === "sign" ? e : { ...e, colorHex }));
 
-    const { active, spotCandidates } = prepareActiveEmitters(effectiveEmitters, cfg);
-    if (active.length === 0) return;
+    const all = prepareActiveEmitters(effectiveEmitters, cfg);
+    if (all.active.length === 0) return;
+    const { active, spotCandidates } = this.litEmitters(effectiveEmitters, cfg) ?? all;
 
     const group = new THREE.Group();
     group.name = "scene-light-emitters";
-    buildDiffuserMeshes(group, active);
+    const shining = new Set(active.map(({ emitter }) => emitter.id));
+    const off = all.active.filter(({ emitter }) => !shining.has(emitter.id));
+    const covered = this.coverGlow(group, active, off);
+    this.lenses = buildDiffuserMeshes(group, active, { items: off.filter(({ emitter }) => !covered.has(emitter.elementId ?? "")), material: this.dullLens });
 
     const poolMood: "day" | "evening" | "night" = cfg.mood === "day" && cfg.emitterFactor >= 0.85 ? "evening" : cfg.mood;
-    const poolSize = Math.min(spotCandidates.length, spotPoolBudget(renderQuality, poolMood));
+    // The pool holds the same lights however many are switched off, dark ones at no intensity: a different
+    // number of lights makes three.js compile every material again, a stall at each switch.
+    const poolSize = Math.min(all.spotCandidates.length, spotPoolBudget(renderQuality, poolMood));
     this.spotCandidates = spotCandidates;
-    this.scoredIndices = spotCandidates.map((_, idx) => ({ idx, score: 0 }));
+    this.roomGivesBack = poolMood !== "day";
+    if (cfg.lightsRooms) {
+      this.hungLamps = lampsIndoors(all.spotCandidates);
+      this.roomLamps = spotCandidates === all.spotCandidates ? this.hungLamps : lampsIndoors(spotCandidates);
+      if (!Number.isNaN(this.litFrom.x)) this.lampsNear.gather(this.roomLamps, this.litFrom);
+    }
+    this.seeLamps();
+    this.scored = spotCandidates.map((cand) => ({ cand, score: 0 }));
+    this.nearLamps = new LampGrid<PrecomputedSpotCandidate>(ROOM_CELL_M);
+    for (const cand of spotCandidates) this.nearLamps.add(cand.pos[0], cand.pos[2], cand);
 
     // Initial spatial selection until first camera tick focuses the pool on the live frustum
     const initial = selectDynamicSpotlights(
@@ -997,9 +1411,10 @@ export class SceneLightingController {
       poolSize,
     );
     const byId = new Map(spotCandidates.map((c) => [c.id, c]));
-    for (let i = 0; i < poolSize; i++) {
-      const cand = byId.get(initial[i]?.emitter.id ?? "") ?? spotCandidates[i]!;
-      const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, 1.4);
+    for (const [i, spare] of all.spotCandidates.slice(0, poolSize).entries()) {
+      const lit = byId.get(initial[i]?.emitter.id ?? "") ?? spotCandidates[i];
+      const cand = lit ?? spare;
+      const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, LAMP_DECAY);
       const enableShadow = i < this.maxSpotShadows && renderQuality !== "draft";
       spot.castShadow = enableShadow;
       if (enableShadow) {
@@ -1007,27 +1422,24 @@ export class SceneLightingController {
         spot.shadow.bias = -0.0005;
         spot.shadow.normalBias = 0.03;
         spot.shadow.camera.near = 0.25;
+        spot.shadow.autoUpdate = false;
       }
       spot.name = "direct-emitter";
-      applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
       group.add(spot);
       group.add(spot.target);
       this.spotPool.push(spot);
+      if (lit) this.showSpot(spot, i, lit);
+      else {
+        // It stands for no lamp, so a flicker leaves it dark.
+        applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
+        spot.intensity = 0;
+        spot.shadow.needsUpdate = true;
+      }
     }
 
     // Bounded floor-to-ceiling diffuse bounce pool (evening/night/blackout interior rooms only)
-    const bounceCands = spotCandidates.filter((c) => c.bouncePos !== undefined);
-    const bounceSize = Math.min(bounceCands.length, bouncePoolBudget(renderQuality, poolMood));
-    const initialBounce: PrecomputedSpotCandidate[] = [];
-    for (const c of bounceCands) {
-      if (initialBounce.length >= bounceSize) break;
-      const bp = c.bouncePos!;
-      const tooClose = initialBounce.some((o) => {
-        const ob = o.bouncePos!;
-        return Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75;
-      });
-      if (!tooClose) initialBounce.push(c);
-    }
+    const bounceSize = Math.min(all.spotCandidates.filter((c) => c.bouncePos !== undefined).length, bouncePoolBudget(renderQuality, poolMood));
+    const initialBounce = chooseBounces(spotCandidates, bounceSize);
     for (let i = 0; i < bounceSize; i++) {
       const cand = initialBounce[i] ?? null;
       const bounce = new THREE.SpotLight(
@@ -1036,17 +1448,58 @@ export class SceneLightingController {
         cand?.bounceDistanceM ?? 3.8,
         BOUNCE_HALF_ANGLE_RAD,
         1.0,
-        1.25,
+        BOUNCE_DECAY,
       );
       bounce.castShadow = false;
       bounce.name = "interior-bounce";
-      applyCandidateToBounce(bounce, cand);
       group.add(bounce);
       group.add(bounce.target);
       this.bouncePool.push(bounce);
+      this.showBounce(bounce, i, cand);
     }
 
+    this.setLampLevels(this.lampLevels);
     this.emitterRoot.add(group);
+  }
+
+  /** Draw what glows by itself on the lamps that are off dull, whatever its shape. The elements that had something to cover. */
+  private coverGlow(group: THREE.Group, active: readonly ActiveEmitterItem[], off: readonly ActiveEmitterItem[]): ReadonlySet<string> {
+    // One that still shines, on its battery or as a sign, is left as it is.
+    const shining = new Set(active.map(({ emitter }) => emitter.elementId));
+    const covered = new Set<string>();
+    const covers = new THREE.Group();
+    for (const id of new Set(off.map(({ emitter }) => emitter.elementId))) {
+      const pieces = id === undefined || shining.has(id) ? [] : this.glowOf(id, this.dullPiece);
+      if (id === undefined || pieces.length === 0) continue;
+      covered.add(id);
+      covers.add(...pieces);
+    }
+    if (covered.size > 0) group.add(covers);
+    this.covers = covered.size > 0 ? { group: covers, ids: [...covered] } : null;
+    return covered;
+  }
+
+  /** The model was drawn again: draw what covers the lamps that are off as they are now. */
+  coverAgain(): void {
+    if (!this.covers) return;
+    const { group, ids } = this.covers;
+    clearEmitterGroup(group);
+    for (const id of ids) group.add(...this.glowOf(id, this.dullPiece));
+  }
+
+  /** What shines with some lights switched off or without power; null when every light is on. */
+  private litEmitters(emitters: readonly SceneLightEmitter[], cfg: ScenePresetConfig): ReturnType<typeof prepareActiveEmitters> | null {
+    if (!this.switched.size) return null;
+    const on: SceneLightEmitter[] = [];
+    const lost: SceneLightEmitter[] = [];
+    for (const e of emitters) {
+      const state = e.elementId === undefined ? "on" : this.switched.get(e.elementId) ?? "on";
+      if (state === "on") on.push(e);
+      else if (state === "lost") lost.push(e);
+    }
+    const lit = prepareActiveEmitters(on, cfg);
+    const battery = prepareActiveEmitters(lost, { ...cfg, blackoutOnly: true });
+    return { active: [...lit.active, ...battery.active], spotCandidates: [...lit.spotCandidates, ...battery.spotCandidates] };
   }
 
   /**
@@ -1054,19 +1507,27 @@ export class SceneLightingController {
    * the fixtures visible inside the current camera frustum and closest to the
    * orbit focus. Runs in < 0.03 ms with zero allocations and zero WebGL shader
    * recompilations; skips work entirely whenever the camera has not moved.
+   * True when a light that casts shadows moved, so its map is out of date.
    */
-  updateCameraFocus(camera: THREE.Camera, orbitTarget: THREE.Vector3): void {
+  updateCameraFocus(camera: THREE.Camera, orbitTarget: THREE.Vector3, walking = false): boolean {
+    if (this.roomLamps && !(camera.position.distanceToSquared(this.litFrom) < LIT_AGAIN_M2)) {
+      this.litFrom.copy(camera.position);
+      this.lampsNear.gather(this.roomLamps, this.litFrom);
+      this.lightRoom();
+      this.seeLamps();
+    }
+    if (walking) this.arriving = false;
     const poolLen = this.spotPool.length;
     const bounceLen = this.bouncePool.length;
     const candLen = this.spotCandidates.length;
-    if ((poolLen === 0 && bounceLen === 0) || candLen === 0) return;
-    if (candLen <= poolLen && candLen <= bounceLen) return;
+    if ((poolLen === 0 && bounceLen === 0) || candLen === 0) return false;
+    if (candLen <= poolLen && candLen <= bounceLen) return false;
 
     camera.getWorldDirection(this.scratchDir);
     const posMovedSq = camera.position.distanceToSquared(this.lastCamPos);
     const tgtMovedSq = orbitTarget.distanceToSquared(this.lastCamTarget);
     const dirDot = this.scratchDir.dot(this.lastCamDir);
-    if (posMovedSq < 0.04 && tgtMovedSq < 0.04 && dirDot > 0.9994) return;
+    if (posMovedSq < 0.04 && tgtMovedSq < 0.04 && dirDot > 0.9994) return false;
 
     this.lastCamPos.copy(camera.position);
     this.lastCamTarget.copy(orbitTarget);
@@ -1083,8 +1544,9 @@ export class SceneLightingController {
     const fy = this.scratchFocus.y;
     const fz = this.scratchFocus.z;
 
-    for (let i = 0; i < candLen; i++) {
-      const c = this.spotCandidates[i]!;
+    let ranked = 0;
+    let inView = 0;
+    const rank = (c: PrecomputedSpotCandidate): void => {
       this.boundSphere.center.set(c.boundCenter[0], c.boundCenter[1], c.boundCenter[2]);
       this.boundSphere.radius = c.boundRadius;
       const inFrustum = this.frustum.intersectsSphere(this.boundSphere);
@@ -1095,47 +1557,76 @@ export class SceneLightingController {
       // Off-screen lights get pushed behind all visible lights; exterior poles, bollards & sconces keep priority when zoomed out on site
       let score = dist + (inFrustum ? 0 : 1000);
       if (zoomedOut && c.isExterior && inFrustum) score *= 0.35;
-      const slot = this.scoredIndices[i]!;
-      slot.idx = i;
+      const slot = (this.rankSlots[ranked] ??= { cand: c, score: 0 });
+      slot.cand = c;
       slot.score = score;
+      this.scored[ranked++] = slot;
+      if (inFrustum && dist <= within) inView++;
+    };
+    let within = Infinity;
+    if (walking && this.nearLamps) {
+      // Someone walking sees the lamps near them: look a little round them first, and farther only where lamps are few.
+      for (within = WALK_LAMPS_FROM_M; ; within *= 2) {
+        ranked = inView = 0;
+        this.nearLamps.near(fx, fz, within, rank);
+        if (inView >= Math.max(poolLen, bounceLen) || within >= WALK_LAMPS_TO_M) break;
+      }
+    } else {
+      for (const c of this.spotCandidates) rank(c);
     }
+    this.scored.length = ranked;
+    this.scored.sort((a, b) => a.score - b.score);
 
-    this.scoredIndices.sort((a, b) => a.score - b.score);
-
-    const activeSpots = Math.min(poolLen, candLen);
-    for (let i = 0; i < activeSpots; i++) {
-      const cand = this.spotCandidates[this.scoredIndices[i]!.idx]!;
-      applyCandidateToSpot(this.spotPool[i]!, cand, i < this.maxIesSpotMaps);
+    let shadowsMoved = false;
+    let shownSpots = 0;
+    for (const spot of this.spotPool) {
+      const slot = this.scored[shownSpots];
+      if (slot) {
+        if (this.showSpot(spot, shownSpots, slot.cand)) shadowsMoved = true;
+      } else {
+        // Fewer lamps near than there are lights: the rest would show a lamp twice, or one left behind.
+        if (this.spotShown[shownSpots]) this.roomsVersion++;
+        this.spotShown[shownSpots] = null;
+        spot.intensity = 0;
+      }
+      shownSpots++;
     }
 
     if (bounceLen > 0) {
       this.bounceChosen.length = 0;
-      for (let i = 0; i < candLen && this.bounceChosen.length < bounceLen; i++) {
-        const cand = this.spotCandidates[this.scoredIndices[i]!.idx]!;
+      for (const { cand } of this.scored) {
+        if (this.bounceChosen.length >= bounceLen) break;
         if (!cand.bouncePos) continue;
         const bp = cand.bouncePos;
         let tooClose = false;
-        for (let j = 0; j < this.bounceChosen.length; j++) {
-          const ob = this.bounceChosen[j]!.bouncePos!;
-          if (Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75) {
+        for (const { bouncePos: ob } of this.bounceChosen) {
+          if (ob && Math.abs(bp[1] - ob[1]) < 1.8 && Math.hypot(bp[0] - ob[0], bp[2] - ob[2]) < 1.75) {
             tooClose = true;
             break;
           }
         }
         if (!tooClose) this.bounceChosen.push(cand);
       }
-      for (let i = 0; i < bounceLen; i++) {
-        applyCandidateToBounce(this.bouncePool[i]!, this.bounceChosen[i] ?? null);
+      let shown = 0;
+      for (const bounce of this.bouncePool) {
+        this.showBounce(bounce, shown, this.bounceChosen[shown] ?? null);
+        shown++;
       }
     }
+    return shadowsMoved;
   }
 
   dispose(): void {
+    this.scene.remove(this.standInLight);
+    this.scene.onBeforeRender = () => {};
     clearEmitterGroup(this.emitterRoot);
+    this.dullLens.dispose();
+    this.dullPiece.dispose();
     this.spotPool = [];
     this.bouncePool = [];
     this.spotCandidates = [];
-    this.scoredIndices = [];
+    this.scored = [];
+    this.nearLamps = null;
     this.bounceChosen = [];
     for (const [mood, tex] of this.envCache) {
       if (mood !== "day" && tex) disposeEnvironmentTexture(tex);

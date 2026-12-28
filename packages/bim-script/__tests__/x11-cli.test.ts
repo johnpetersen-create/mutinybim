@@ -54,6 +54,13 @@ describe("x11 mutinybim-script CLI", () => {
     expect(await runCli(["run", "script.json", "--slice", "slice.json", "--values", '{"count":3}', "--out", "out.json"], io)).toBe(0);
     const output = JSON.parse(new TextDecoder().decode(files.get("out.json"))) as { steps: number };
     expect(output.steps).toBe(3);
+    // Null leaves the default. Anything a parameter can't hold is refused by the parameter's name.
+    expect(await runCli(["run", "script.json", "--slice", "slice.json", "--values", '{"count":null}', "--out", "default.json"], io)).toBe(0);
+    expect(JSON.parse(new TextDecoder().decode(files.get("default.json")))).toMatchObject({ steps: 2 });
+    for (const [given, said] of [['{"count":[3]}', "count is text, a number"], ["3", "takes a JSON object"], ["[null]", "takes a JSON object"], ['{"coutn":null}', 'no parameter "coutn"'], ['{"count":{"kind":"length","value":3}}', "isn't a quantity"]] as const) {
+      expect(await runCli(["run", "script.json", "--slice", "slice.json", "--values", given], io)).toBe(1);
+      expect(io.err.at(-1)).toContain(said);
+    }
     expect(await runCli(["check", "out.json", "--slice", "slice.json"], io)).toBe(0);
     expect(JSON.parse(io.out[0] ?? "{}")).toMatchObject({ kind: "edits", ok: true });
 

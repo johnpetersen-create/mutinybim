@@ -17,7 +17,7 @@ import { relianceFor, VALIDITY_RELIANCE_FEATURE } from "../validity";
 import { QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, questionAnswersWritable, questionCustodyWritable, questionDocumentRefsWritable, questionThreadsWritable, readQuestionAnswerBody, type QuestionAnswerBody, type QuestionAnswerElement, type QuestionEvent, type QuestionOutcomeLink, type QuestionReplyBody, type QuestionReplyElement } from "./records";
 import { mayAskAgain, nextThreadRecordId, ownerOf, samePerson } from "./thread";
 import { questionForwardPersonWritable } from "./forward";
-import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionDocumentRef, type QuestionExternalRef, type QuestionParty, type QuestionStatus } from "./types";
+import { QUESTION_LIMITS, QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionDocumentRef, type QuestionExternalRef, type QuestionParty, type QuestionStatus } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -35,7 +35,7 @@ const documentRefInput = z.object({ kind: z.enum(["sheet", "view", "detail"]), i
 
 const anchorInput = z
   .object({
-    elementIds: z.array(id).max(200).optional(),
+    elementIds: z.array(id).max(QUESTION_LIMITS.subjects).optional(),
     point: z.object({ levelId: id, position: vec2 }).strict().optional(),
     /** Sheets, views and details it is about ("see detail 4 on S-501"). Not a pin: a question still needs elements or a point. Replaces the list a question had; `[]` clears it. */
     documentRefs: z.array(documentRefInput).max(20).optional(),
@@ -66,7 +66,7 @@ const questionInput = z
     type: z.enum(QUESTION_TYPES).optional(),
     /** Absent: the next "Q-n". */
     number: text(20).min(1).optional(),
-    text: text(1000).min(1),
+    text: text(QUESTION_LIMITS.text).min(1),
     askOf: text(60).min(1),
     anchor: anchorInput,
     blocksIssue: z.boolean().optional(),
@@ -90,7 +90,7 @@ export const questionCommandSchemas = [
       questionId: id,
       questionType: z.enum(QUESTION_TYPES).optional(),
       number: text(20).min(1).optional(),
-      text: text(1000).min(1).optional(),
+      text: text(QUESTION_LIMITS.text).min(1).optional(),
       askOf: text(60).min(1).optional(),
       anchor: anchorInput.optional(),
       blocksIssue: z.boolean().optional(),
@@ -121,6 +121,9 @@ export const questionCommandSchemas = [
       questionId: id,
       /** Anyone may reply, at any time; a reply never answers, closes or reopens the question. */
       text: text(2000).min(1),
+      /** Source identifiers for an imported reply. Portable exchange records
+       * can only be attached through their separately checked exchange. */
+      externalRefs: z.array(externalRefInput.refine((r) => r.provider !== EXCHANGE_PACKET_PROVIDER && r.provider !== EXCHANGE_RESPONSE_PROVIDER)).max(20).optional(),
       /** Optional exact portable reply, checked again against the native question on apply. */
       exchange: questionExchangeReplyInput.optional(),
       at: atInput,
@@ -232,8 +235,7 @@ function current(e: Edit, qid: string): Question {
 type ThreadRecord = QuestionReplyElement | QuestionAnswerElement;
 
 function putRecord(e: Edit, rec: ThreadRecord, field: "reply" | "answer", body: QuestionReplyBody | QuestionAnswerBody): void {
-  // The store indexes any kind string; thread records sit outside the element union like questions.
-  (e.working as Record<string, BimElement | ThreadRecord>)[rec.id] = rec;
+  e.working[rec.id] = rec;
   e.touched.push(rec.id);
   e.authored.push({ elementId: rec.id, field, value: canonicalJson(body) });
 }
@@ -567,6 +569,7 @@ function replyQuestion(model: ModelState, command: Extract<QuestionCommand, { ty
   requireThreadPeers("A reply");
   const author = requireAuthor(e, "reply");
   if (command.exchange) {
+    if (command.externalRefs) refuse("invalid_value", "A portable response already identifies its exchange.", [q.id]);
     let checked: ReturnType<typeof reviewQuestionExchangeReply>;
     try { checked = reviewQuestionExchangeReply(model, command.exchange); }
     catch (error) { return refuse("invalid_value", error instanceof Error ? error.message : String(error), [q.id]); }
@@ -579,7 +582,7 @@ function replyQuestion(model: ModelState, command: Extract<QuestionCommand, { ty
       { provider: EXCHANGE_RESPONSE_PROVIDER, ref: command.exchange.response.digest },
     ]);
   } else {
-    writeReply(e, q, command.text, author, requireTime(e, command.at));
+    writeReply(e, q, command.text, author, requireTime(e, command.at), undefined, undefined, command.externalRefs);
   }
   e.summary.push(`Replied on ${questionLabel(q)}`);
   return done(e);

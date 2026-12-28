@@ -10,6 +10,7 @@ import {
   planCommit,
   resolveViewProps,
   viewAtmosphereSchema,
+  viewMoodOf,
   withUpgradePolicy,
   type CommandRequest,
   type ModelState,
@@ -165,5 +166,16 @@ describe("ViewProps.atmosphere persistence (#902)", () => {
       exposureOffset: 0.4,
       siteContext: { terrain: true, scatter: false },
     });
+  });
+
+  test("saves a mood, refuses one nobody could see in, and changes part of it", () => {
+    const mood = { darkness: 0.9, fog: { visibilityMm: 9000, color: "#8a93a0" }, flicker: 0.6, flashlight: { beamDeg: 32 } };
+    const model = commit(emptyModel(), { type: "create_view", viewId: "v-mood", name: "3D — After hours", viewType: "three_d", props: { atmosphere: { lightingPreset: "night", ...mood } } });
+    expect((model.elements[asElementId("v-mood")] as ViewElement).props?.atmosphere).toMatchObject(mood);
+    for (const wrong of [{ darkness: 2 }, { fog: {} }, { fog: { visibilityMm: 0 } }, { fog: { visibilityMm: 9000, color: "gray" } }, { flicker: -1 }, { flashlight: { beamDeg: 200 } }, { flashlight: { colour: "#ffffff" } }]) {
+      expect([wrong, viewAtmosphereSchema.safeParse(wrong).success]).toEqual([wrong, false]);
+    }
+    expect(mergeViewAtmosphere(mood, { fog: { visibilityMm: 3000 }, flashlight: null })).toEqual({ ...mood, fog: { visibilityMm: 3000, color: "#8a93a0" }, flashlight: null });
+    expect(viewMoodOf({ lightingPreset: "night", ...mood })).toEqual(mood);
   });
 });

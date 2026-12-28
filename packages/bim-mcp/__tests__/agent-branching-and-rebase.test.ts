@@ -248,6 +248,9 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     expect(fnNames).toEqual([
       "branches.current",
       "branches.list",
+      "branches.compareToBase",
+      "branches.orderedVariants",
+      "branches.questions",
       "branches.create",
       "branches.checkout",
       "branches.proposeMerge",
@@ -578,6 +581,14 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       script: { source: levelScript("level-branch-676", "Branch Only 676", 44000), reads: { levels: true } },
     });
     expect(await call("bim_apply_output", (branchEditPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+    // The branch also tries the level Main is about to make, and drops it.
+    for (const source of [
+      levelScript("level-main-676", "Tried here 676", 48000),
+      levelScript("level-main-676", "Tried here 676", 48000).replace(/ctx\.edit\(.*\);/, 'ctx.edit({ type: "delete_elements", ids: ["level-main-676"], policy: "refuse" });'),
+    ]) {
+      const preview = await call("bim_run_script", { model_id: "demo", script: { source, reads: { levels: true } } });
+      expect(await call("bim_apply_output", (preview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+    }
 
     const mainEditPreview = await call("bim_run_script", {
       model_id: "demo",
@@ -612,6 +623,9 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       base_revision: mainHeadAfter,
       main_head: mainHeadAfter,
       branch: { id: branchId, base_revision: mainHeadAfter },
+      // Nothing shows Main got its level from this branch, so it comes in, and the answer says so.
+      not_deleted: [{ elementId: "level-main-676", name: "Main Ahead 676" }],
+      message: expect.stringContaining("Delete it there again if it should go."),
     });
 
     // Branch now has BOTH Main's level-main-676 AND its own level-branch-676; Main does NOT have level-branch-676.
@@ -716,6 +730,14 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       branch: null,
     });
   }, 180_000);
+
+  test("withBranchRouting calls the handler the host has now, not the one it had when wrapped", async () => {
+    const host: { edit: NonNullable<Parameters<typeof withBranchRouting>[0]["edit"]> } = { edit: async () => ({ content: [{ type: "text", text: "first" }] }) };
+    const routed = withBranchRouting(host);
+    host.edit = async () => ({ content: [{ type: "text", text: "second" }] });
+    const reply = await routed.edit("edit", {}, { project_id: "local", model_id: "demo", branch: "main" }, {}, () => { throw new Error("not built"); });
+    expect(reply.content).toEqual([{ type: "text", text: "second" }]);
+  });
 
   test("withBranchRouting resolves branch by name, id, or main automatically for custom hosts that ignore args.branch", async () => {
     const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });

@@ -10,7 +10,7 @@
  */
 import { buildSheetSceneFor, buildViewScene, cameraFrame, isKind, modelToPaper, sceneToSvg, sheetProof, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PRINTED_3D_FLOORS_IDS, PRINTED_3D_FLOORS_ORIGIN, PRINTED_3D_FLOORS_SHEET, PRINTED_3D_FLOORS_STAIR_HOLE, PRINTED_3D_FLOORS_VAULT, PRINTED_3D_FLOORS_VIEWS, printed3dFloorsElementIds } from "../src/seed/showcase-printed-3d-floors";
+import { PRINTED_3D_FLOORS_CHASE, PRINTED_3D_FLOORS_IDS, PRINTED_3D_FLOORS_OPENINGS, PRINTED_3D_FLOORS_ORIGIN, PRINTED_3D_FLOORS_SHEET, PRINTED_3D_FLOORS_STAIR_HOLE, PRINTED_3D_FLOORS_VAULT, PRINTED_3D_FLOORS_VIEWS, printed3dFloorsElementIds } from "../src/seed/showcase-printed-3d-floors";
 
 type Line = Extract<Primitive, { kind: "line" }>;
 type P3 = { x: number; y: number; z: number };
@@ -76,6 +76,24 @@ describe("Showcase A-1097: printed 3D views draw floors, roofs and ceilings", ()
     expect(shown(corner(11.4), corner(11.95))).toBe(0);
   });
 
+  it("prints each wall face as one: the openings' outlines show, with no line over or under them or down from the gable's ridge", () => {
+    const { lines, paper } = printed(m, PRINTED_3D_FLOORS_VIEWS.whole);
+    const shown = (a: P3, b: P3) => coverage(lines, paper(a), paper(b), 0.05);
+    const face = -4 / 12;
+    for (const o of Object.values(PRINTED_3D_FLOORS_OPENINGS)) {
+      for (const x of [o.at - o.width / 2, o.at + o.width / 2]) {
+        // The floor's overhang covers the wall from 10 ft 8 in. up.
+        expect(shown(at(x, face, o.sill + 0.1), at(x, face, o.sill + o.height - 0.1))).toBeGreaterThan(0.95);
+        expect(shown(at(x, face, o.sill + o.height + 0.2), at(x, face, 10.4))).toBeLessThan(0.05);
+        expect(shown(at(x, face, 0.2), at(x, face, o.sill - 0.2))).toBeLessThan(0.05);
+      }
+    }
+    // The west gable: its wall runs up past the eaves (22 ft) to the roof, on one face either side of the ridge.
+    const gable = m.elements["a1097-wall-l2-3"];
+    expect(gable && "bodyProfile" in gable ? gable.bodyProfile : undefined).toHaveLength(3);
+    expect(shown(at(face, 12, 12.3), at(face, 12, 22))).toBeLessThan(0.05);
+  });
+
   it("from above, Level 2 cut 4 ft over its floor: the floor and its stair hole print, the partition under the hole shows and the one under the floor and the ceiling do not", () => {
     const { lines, paper } = printed(m, PRINTED_3D_FLOORS_VIEWS.cut);
     const shown = (a: P3, b: P3) => coverage(lines, paper(a), paper(b));
@@ -93,6 +111,19 @@ describe("Showcase A-1097: printed 3D views draw floors, roofs and ceilings", ()
     expect(shown(at(17 + half, 3, 10), at(17 + half, 11, 10))).toBe(0);
     // The ceiling under the floor: not a stroke of it, not even where the floor's triangles meet.
     for (const [a, b] of [[at(1, 1, 9), at(15, 1, 9)], [at(15, 1, 9), at(15, 23, 9)], [at(15, 23, 9), at(1, 23, 9)]] as const) expect(shown(a, b)).toBe(0);
+  });
+
+  it("prints the floor as one body round its stair hole and the pipe chase in line with it, with no joint across its cut face", () => {
+    const { lines, paper } = printed(m, PRINTED_3D_FLOORS_VIEWS.cut);
+    const shown = (a: P3, b: P3) => coverage(lines, paper(a), paper(b));
+    const chase = PRINTED_3D_FLOORS_CHASE;
+    const corners = [at(chase.x0, chase.y0, floorTop), at(chase.x1, chase.y0, floorTop), at(chase.x1, chase.y1, floorTop), at(chase.x0, chase.y1, floorTop)];
+    for (let i = 0; i < 4; i++) expect(shown(corners[i]!, corners[(i + 1) % 4]!)).toBeGreaterThan(0.95);
+    // Cut across the ridge at x = 16 ft. Drawn in pieces, the floor had a joint in line with each side of an opening.
+    const across = printed(m, PRINTED_3D_FLOORS_VIEWS.vault);
+    for (const y of [chase.y0, chase.y1, hole.y0, hole.y1]) {
+      expect(coverage(across.lines, across.paper(at(16, y, floorBottom)), across.paper(at(16, y, floorTop)))).toBeLessThan(0.1);
+    }
   });
 
   /** Height above Level 1 of the vault's underside at `y` ft north of the south wall, ft. */

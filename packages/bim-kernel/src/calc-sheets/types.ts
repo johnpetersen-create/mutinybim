@@ -103,6 +103,12 @@ export interface CalcSheetSpec {
   readonly sections?: readonly CalcSheetTableSection[];
   /** Which key is the answer, and what a person calls it. */
   readonly result: { readonly key: string; readonly label: string };
+  /**
+   * Elements the template read while it built the sheet, beyond its bound inputs and subject (a template that measures a
+   * set of elements directly). A block on a sheet redraws when one of them, or what it depends on, changes; an id not in
+   * the model now still counts, so its undo redraws too. Built each time, never stored.
+   */
+  readonly reads?: readonly ElementId[];
 }
 
 /** A lookup table a firm or project keeps (a library table item), as the sheet reads it. */

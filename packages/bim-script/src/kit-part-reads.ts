@@ -1,6 +1,7 @@
-import { levelElevationOf, partConnector, planHeadingDeg, resolveConnectors, worldConnector, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { connectorFit, levelElevationOf, partConnector, partHosting, planHeadingDeg, worldConnector, type ConnectorFacing, type ModelState, type PartHosting, type PartHostingMode, type PartInstance, type PartTypeElement, type RouteEndpoint } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 /**
@@ -107,13 +108,33 @@ export function partPlacement(ctx: ScriptContext, partId: string): PartPlacement
   return onWorking(ctx, "parts.placement", (model) => placementRead(model, placedPart(model, partId, "parts.placement").part));
 }
 
+/** What a part type mounts on, as `parts.hosting` reads it. */
+export interface PartHostingRead {
+  /** The first known mode from the type, library or category. Null if none applies. */
+  readonly mode: PartHostingMode | null;
+  /** "type": the saved type says so. "library": the built-in has no known saved mode and the library says so today. "category": what its category usually does. */
+  readonly from: PartHosting["from"] | null;
+  /** The saved type's own value as stored, known here or not. Null when it is blank. */
+  readonly saved: string | null;
+}
+
+/** `parts.hosting`: what the type mounts on as drawn. The ceiling check also accounts for each instance's mount. */
+export function partHostingRead(ctx: ScriptContext, typeId: string): PartHostingRead {
+  return onWorking(ctx, "parts.hosting", (model) => {
+    const type = model.elements[typeId];
+    if (type?.kind !== "part_type") throw new ScriptRunError(`parts.hosting: there is no part type ${typeId} in this model`);
+    const answer = partHosting(typeId, type.definition);
+    return { mode: answer?.mode ?? null, from: answer?.from ?? null, saved: type.definition.hosting ?? null };
+  });
+}
+
 /** `parts.connectorAt`: one connector of a placed part, where it is and which way it faces, in model terms. */
 export function partConnectorAt(ctx: ScriptContext, partId: string, connectorId: string): PartConnectorRead {
   return onWorking(ctx, "parts.connectorAt", (model) => {
     const { part, type } = placedPart(model, partId, "parts.connectorAt");
     const w = partConnector(part, type, connectorId);
     if (!w) {
-      const ids = resolveConnectors(type.definition, part.values).map((c) => c.id);
+      const ids = type.definition.connectors.map((c) => c.id);
       throw new ScriptRunError(`parts.connectorAt: ${part.mark || partId} has no connector "${connectorId}"; its connectors are ${ids.length > 0 ? ids.map((id) => `"${id}"`).join(", ") : "none"}.`);
     }
     const level = levelElevationOf(model.elements, part.levelId);
@@ -155,5 +176,70 @@ export function partConnectorAt(ctx: ScriptContext, partId: string, connectorId:
         return { x: mmOf(at.x + d * fwd.x - l * fwd.y), y: mmOf(at.y + d * fwd.y + l * fwd.x) };
       },
     };
+  });
+}
+
+/** A connector on a placed part. `placed.connector("supply")` gives one. */
+export interface ConnectorOnPart {
+  readonly partId: string;
+  readonly connectorId: string;
+}
+
+/** Two connectors and how close counts, for `parts.connectorFit`. */
+export interface ConnectorFitInput {
+  readonly from: ConnectorOnPart;
+  /** A second placed connector, or a rigid segment end or fitting port from routes.atRunEnd. */
+  readonly to: ConnectorOnPart | Extract<RouteEndpoint, { kind: "run_end" }>;
+  /** `opposed`: they face each other, as joined ports do. `same`: they face the same way, as a plug's mouth and the opening it comes out through do. */
+  readonly facing: ConnectorFacing;
+  readonly within: Measure;
+  readonly withinDeg: number;
+}
+
+/** Where a connector is and the way it faces, on the model's axes. */
+export interface ConnectorPoseRead {
+  readonly x: Measure;
+  readonly y: Measure;
+  /** Above project zero. */
+  readonly elevation: Measure;
+  readonly direction: { readonly x: number; readonly y: number; readonly z: number };
+}
+
+/** `unknown` always has a `reason`. It has no measurements when something isn't there to measure. */
+export interface ConnectorFitRead {
+  readonly result: "pass" | "fail" | "unknown";
+  readonly reason?: string;
+  readonly offBy?: Measure;
+  readonly turnedDeg?: number;
+  readonly from?: ConnectorPoseRead;
+  readonly to?: ConnectorPoseRead;
+}
+
+const CONNECTOR_FIT_OPTIONS = knownOptionKeys<ConnectorFitInput>({ from: true, to: true, facing: true, within: true, withinDeg: true });
+
+/** `parts.connectorFit`: does one named connector land on another and face the right way? The kernel's rule (`connectorFit`), so a sheet and a script agree. */
+export function partConnectorFit(ctx: ScriptContext, input: ConnectorFitInput): ConnectorFitRead {
+  assertKnownOptions(input, CONNECTOR_FIT_OPTIONS, "parts.connectorFit");
+  const { from, to, facing, within, withinDeg } = input;
+  if (facing !== "same" && facing !== "opposed") throw new ScriptRunError('parts.connectorFit: facing is "same" or "opposed".');
+  // A route end must identify itself. Do not reinterpret an incomplete or
+  // mixed reference as another placed connector just because its IDs fit.
+  if (!from || !to || typeof from !== "object" || typeof to !== "object" ||
+    ("partId" in to ? "kind" in to && to.kind !== "part" : to.kind !== "run_end")) {
+    return { result: "unknown", reason: "Give a placed connector and another connector or routes.atRunEnd." };
+  }
+  // Runtime scripts need not have been type-checked. Reject malformed measures before conversion can coerce their values.
+  if (typeof within !== "object" || within === null || within.kind !== "length" || !Number.isFinite(within.value)) {
+    return { result: "unknown", reason: "Give a finite length for the distance tolerance." };
+  }
+  return onWorking(ctx, "parts.connectorFit", (model) => {
+    const fit = connectorFit(model, {
+      from: { elementId: from.partId, port: from.connectorId },
+      to: "partId" in to ? { elementId: to.partId, port: to.connectorId } : to,
+      facing, toleranceMm: measureIn(within, "mm"), toleranceDeg: withinDeg,
+    });
+    if (!("offByMm" in fit)) return fit;
+    const pose = ({ atMm, direction }: typeof fit.from): ConnectorPoseRead => ({ x: mmOf(atMm.x), y: mmOf(atMm.y), elevation: mmOf(atMm.z), direction });
+    return { result: fit.result, ...(fit.reason ? { reason: fit.reason } : {}), offBy: mmOf(fit.offByMm), turnedDeg: fit.turnedDeg, from: pose(fit.from), to: pose(fit.to) };
   });
 }

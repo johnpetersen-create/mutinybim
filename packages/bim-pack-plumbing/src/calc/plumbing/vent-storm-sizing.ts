@@ -1,4 +1,4 @@
-import { elementsOfKind, isVerticalLeg, loadPointQuantities, loadPointTotals, mergePipeDesign, nominalInOf, primaryQuantity, runNeighbours as systemRunNeighbours, slopeAssessment, slopeColumn, slopeInPerFt, specOfSize, type ElementId, type MepSystem, type ModelState, type RunSegment, runEndOf } from "@permitzip/bim-kernel";
+import { elementsOfKind, isVerticalLeg, loadPointQuantities, loadPointTotals, mergePipeDesign, nominalInOf, primaryQuantity, runNeighbours as systemRunNeighbours, slopeAssessment, slopeColumn, slopeInPerFt, specOfSize, type ElementId, type LoadPointElement, type MepSystem, type ModelState, type PartInstance, type RunSegment, runEndOf } from "@permitzip/bim-kernel";
 import { pipeLoadWalk, pipeNodeId, type PipeLoadWalk, type PipeWarning } from "../../routing/pipe/hydraulics";
 import { nominalLabel, methodCite, ipcCite, type IpcEdition, round, ipcTables } from "@permitzip/bim-calc";
 import type { CalcStep, Citation } from "@permitzip/bim-calc";
@@ -45,7 +45,7 @@ type Mode = ReturnType<typeof systemSizingMode>;
 type Node = string;
 
 /** One sq ft of roof at 1 in/h drains 0.0104 gpm (IPC Appendix B): sq ft = gpm x 96.23 / rate. */
-const SQFT_PER_GPM_AT_1_IN_PER_HR = 96.23;
+export const SQFT_PER_GPM_AT_1_IN_PER_HR = 96.23;
 const ROOF_AREA_KEYS = ["roof_area_sqft", "roof_area"] as const;
 
 const vertical = (s: RunSegment) => isVerticalLeg({ x: s.end.x - s.start.x, y: s.end.y - s.start.y, z: s.end.z - s.start.z });
@@ -224,7 +224,7 @@ function stackFinder(model: ModelState) {
   const viaMemo = new Map<PipeLoadWalk, Map<Node, StackView | null>>();
   const via = (walk: PipeLoadWalk, n: Node): StackView | null => {
     let memo = viaMemo.get(walk);
-    if (!memo) viaMemo.set(walk, (memo = new Map()));
+    if (!memo) viaMemo.set(walk, (memo = new Map<Node, StackView | null>()));
     const path: Node[] = [];
     let found: StackView | null = null;
     for (let a: Node | null | undefined = n; a !== null && a !== undefined; a = walk.walk.parent.get(a)) {
@@ -643,19 +643,39 @@ function labelFor(model: ModelState, n: Node): string {
 
 // ------------------------------------------------------------------ storm
 
+/** The roof area entered for a drain, sq ft, and whether it was entered on the drain itself or comes from its library type. */
+export interface EnteredRoofArea {
+  readonly sqft: number;
+  readonly from: "drain" | "type";
+}
+
+const roofAreaOf = (bag: { readonly custom?: readonly { readonly name: string; readonly value: number }[] } | undefined): number | null => {
+  const area = bag?.custom?.find((c) => /roof\s*area|drain(ed|age)?\s*area/i.test(c.name));
+  return area && Number.isFinite(area.value) ? area.value : null;
+};
+
+/** What a drain's point or part says its roof area is; null when nothing does. Storm sizing and the roof drainage review both read it here. */
+export function enteredRoofArea(elements: ModelState["elements"], el: LoadPointElement | PartInstance): EnteredRoofArea | null {
+  if (el.kind === "load_point") {
+    const sqft = roofAreaOf(loadPointQuantities(elements, el));
+    return sqft === null ? null : { sqft, from: roofAreaOf(el.values) === null ? "type" : "drain" };
+  }
+  const type = elements[el.typeId];
+  for (const k of ROOF_AREA_KEYS) {
+    const own = el.values[k];
+    if (typeof own === "number" && own > 0) return { sqft: own, from: "drain" };
+    const typed = type?.kind === "part_type" ? type.definition.typeValues[k] : undefined;
+    if (own === undefined && typeof typed === "number" && typed > 0) return { sqft: typed, from: "type" };
+  }
+  return null;
+}
+
 /** A drain's roof area: what the point or part says, else its flow back to area at the design rate. */
 function ownRoofArea(model: ModelState, lw: PipeLoadWalk, n: Node, rate: number): number {
   const el = model.elements[n.includes("#") ? pipeNodeId(n) : n];
-  if (el?.kind === "load_point") {
-    const custom = loadPointQuantities(model.elements, el).custom ?? [];
-    const area = custom.find((c) => /roof\s*area|drain(ed|age)?\s*area/i.test(c.name));
-    if (area && Number.isFinite(area.value)) return area.value;
-  } else if (el?.kind === "part" && n.includes("#")) {
-    const type = model.elements[el.typeId];
-    for (const k of ROOF_AREA_KEYS) {
-      const v = el.values?.[k] ?? (type?.kind === "part_type" ? type.definition.typeValues[k] : undefined);
-      if (typeof v === "number" && v > 0) return v;
-    }
+  if (el?.kind === "load_point" || (el?.kind === "part" && n.includes("#"))) {
+    const entered = enteredRoofArea(model.elements, el);
+    if (entered) return entered.sqft;
   }
   const gpm = lw.own.get(n) ?? 0;
   return gpm > 0 ? (gpm * SQFT_PER_GPM_AT_1_IN_PER_HR) / rate : 0;
@@ -684,7 +704,15 @@ export function sizeStormSystem(model: ModelState, system: MepSystem, ipc: IpcEd
     const warnings: PipeWarning[] = [];
     const lw = pipeLoadWalk(model.elements, system, seg0.id as ElementId, design, warnings);
     for (const id of lw.memberIds) seen.add(id);
-    for (const w of warnings) findings.push({ code: "walk", severity: "warning", elementId: w.elementId, message: w.message.replace(/has no fixed flow; set it/, "has no roof area or flow; give it a custom quantity \"Roof area\" (sq ft) or a flow") });
+    for (const w of warnings) {
+      const el = w.elementId === null ? undefined : model.elements[w.elementId];
+      // A drain that gives its roof area needs no fixture units or flow.
+      if ((el?.kind === "part" || el?.kind === "load_point") && enteredRoofArea(model.elements, el) !== null) continue;
+      const message = w.message
+        .replace(/has no fixed flow; set it/, "has no roof area or flow; give it a custom quantity \"Roof area\" (sq ft) or a flow")
+        .replace(/has no drainage fixture units; add it to the fixture table or the part type/, "has no roof area, so nothing is sized for it; enter the area it drains (roof_area_sqft)");
+      findings.push({ code: "walk", severity: "warning", elementId: w.elementId, message });
+    }
     const order = lw.walk.order;
     const kids = (n: Node) => lw.walk.children.get(n) ?? [];
     const area = new Map<Node, number>();

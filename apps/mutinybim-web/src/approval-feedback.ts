@@ -7,6 +7,8 @@ export const REVIEW_NOTE_LIMIT = 800;
 export interface RequestedPlanReview extends ApprovalPlanEvidence {
   /** Authenticated OAuth grant that requested this review, never a browser-supplied recipient. */
   readonly recipientGrant: string;
+  /** The script run it asks for (`approvalWork`). Absent on requests kept by an older version. */
+  readonly work?: string;
 }
 
 export interface ReturnedPlanReview {

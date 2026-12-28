@@ -4,6 +4,7 @@
  * bim-calc for this trade comes from here.
  */
 export * from "./pack";
+export { SHOWCASE_PUMP_CHECKLIST } from "./commissioning-example";
 export { PLUMBING_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export * from "./measure";
 export * from "./agent-tools";
@@ -71,6 +72,10 @@ export { ADDON_UI, CLEANOUT_PROPOSAL_WORDS, FIXTURE_CONNECT_WORDS, OUTFALL_CONNE
 // Round 12: what Plumbing › Stacks sends (moved out of the host screens).
 export * from "./plumbing/stack-commands";
 export * from "./plumbing/expansion-tank";
+export * from "./plumbing/expansion-tank-review";
+export * from "./vents/appliance-vent-review";
+export * from "./plumbing/combustion-air-review";
+export * from "./plumbing/hot-water-loop-review";
 export * from "./checks/velocity-band";
 export * from "./checks/wet-vent";
 export { PLUMBING_MATERIAL, PLUMBING_MATERIALS } from "./materials";

@@ -11,7 +11,7 @@ Run `npm run example -- duct-bank` to compare the full internal areas for 4-inch
 | FMC | ½–4 | Unknown | Unknown |
 | SER and SEU cable | ¾–3 nominal routing sizes | Unknown | Inapplicable |
 
-The [Electrical add-on](../packages/bim-pack-electrical/src/conduit/products.ts) enumerates the discrete sizes and preserves the OD basis and source on each product. Unknown diameters return `null`. An empty `internalAreas` list means no tabulated area is available. The [calculation tables](../packages/bim-calc/src/packs/nec/tables.ts) supply the 100% areas from NEC Chapter 9, Table 4. Check the adopted edition, manufacturer dimensions and allowable fill separately before permit use. These reference values require licensed review.
+The [Electrical add-on](../packages/bim-pack-electrical/src/conduit/products.ts) enumerates the discrete sizes and preserves the OD basis and source on each product. Unknown diameters return `null`. An empty `internalAreas` list means no tabulated area is available. The [calculation tables](../packages/bim-calc/src/packs/nec/tables.ts) supply the 100% areas from NEC Chapter 9, Table 4. Check the adopted edition, manufacturer dimensions and allowable fill separately before permit use.
 
 ## Worked check on Showcase E-104
 

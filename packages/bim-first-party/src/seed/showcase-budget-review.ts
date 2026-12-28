@@ -3,6 +3,7 @@ import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import {
   costReportDigest,
   elementValues,
+  isReadonlyArray,
   payloadDigest,
   pricedTakeoffToCostReport,
   priceTakeoff,
@@ -41,7 +42,7 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
   const idsWithCode = (code: string) =>
     active
-      .filter((el) => "classification" in el && Array.isArray(el.classification) && el.classification.some((c) => c.system === "firm:csi_2018" && c.code === code))
+      .filter((el) => "classification" in el && isReadonlyArray(el.classification) && el.classification.some((c) => c.system === "firm:csi_2018" && c.code === code))
       .map((el) => el.id)
       .sort();
 
@@ -66,7 +67,8 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       rate("22 30 00", "qto.count", "ea", 925_000),
       rate("23 74 00", "qto.count", "ea", 2_425_000),
       rate("23 64 26", "qto.length", "ft", 32_000),
-      rate("23 64 26", "qto.count", "ea", 6_800_000),
+      // The code covers the cooling pipe too, which the length rate prices: a count rate is for the machines only.
+      { ...rate("23 64 26", "qto.count", "ea", 6_800_000), classId: "mep.mechanical_equipment" },
       rate("26 24 00", "qto.count", "ea", 8_500_000),
       rate("26 25 00", "qto.length", "ft", 42_000),
       rate("27 05 36", "qto.length", "ft", 16_500),

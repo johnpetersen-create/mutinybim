@@ -16,8 +16,15 @@ import {
   type StageDependency,
   type StageSegment,
 } from "@permitzip/bim-kernel";
-import type { ScriptContext } from "./context";
-import { onWorking, sliceOf } from "./working";
+import { stageAtRowsInModel } from "@permitzip/bim-kernel";
+import { STAGE_MEMBERSHIP_SHEET_ID, stageMembershipIdsFromOptions, stageMembershipSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import type { ScriptStageAtRow } from "./slice";
+import { billOfMaterialsRead } from "./kit-bill-of-materials";
+import { assetRegisterRead } from "./kit-asset-register";
+import { installStatusKit } from "./kit-install-status";
+import { onWorking, sliceOf, workingSlice } from "./working";
 
 export interface ScheduleStageSummary {
   readonly id: string;
@@ -97,6 +104,14 @@ export interface GanttScheduleAnalysis extends Omit<KernelGanttScheduleAnalysis,
  * the kit.
  */
 const PLACEHOLDER_DATA_DATE = "2000-01-01";
+
+/** The kit is callable from untyped scripts. A hole also counts as a missing id. */
+function isStageIdList(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value)) return false;
+  const ids: readonly unknown[] = value;
+  for (const id of ids) if (typeof id !== "string") return false;
+  return true;
+}
 
 /**
  * 4D Construction Schedule & Gantt kit: stages, zero-day milestones, FS/SS/FF/SF dependencies with
@@ -245,10 +260,156 @@ export const schedule = {
     });
   },
 
+  /**
+   * Bill of materials by product type: one row per part type with placed parts, with its count, product
+   * (or "Generic, not selected"), cut sheet, selection basis, submittals and the lead time stored with
+   * `parts.setLeadTime`. `longLeadOver: { weeks }` flags a type whose stored lead time, with its source, is over it.
+   */
+  billOfMaterials: billOfMaterialsRead,
+
+  /**
+   * Asset register for handover: one row per placed part the filter takes (`categories`, `families`,
+   * `spaces`; omitted takes all, an empty list none) with its stable id, type, level, space found by
+   * location, systems, manufacturer, model, warranty end, expected life and maintenance tasks. Each value
+   * says where it came from (`type`, `instance`, `inferred`, `missing`); `missing` counts each field and
+   * `summary` says what share of rows lacks it. Stored values it can't read are in `problems`.
+   */
+  assetRegister: assetRegisterRead,
+
+  /**
+   * Record elements installed or inspected on a day (#2291), or with `replace: true` back to not started. Each step
+   * keeps its own day and recorder, so recording the inspection keeps the install. A step already recorded with
+   * another day or name is refused unless `replace: true`; an inspection needs the install and can't predate it.
+   */
+  setInstallStatus: installStatusKit.setInstallStatus,
+
+  /** Each element's recorded installed status (`not_started`, `installed`, `inspected`), as of `on` when given, with each step's day and recorder. */
+  installStatus: installStatusKit.installStatus,
+
+  /**
+   * Progress against the 4D plan on a day: per stage what the plan has done by then against what site recorded,
+   * by count and by measured quantity, the stage's recorded percent beside it (and whether they disagree), and the
+   * late elements. Steps recorded after the day don't count. Needs `reads: { all: true }`.
+   */
+  progress: installStatusKit.progress,
+
+  /** A live progress block: pass `template` and `options` to `documents.placeCalcBlock`. It stores only the day (and stages, threshold) and reads the model on every draw. */
+  progressBlock: installStatusKit.progressBlock,
+
   /** Read-only preview of cascading date shifts across downstream dependents without editing the model. */
   previewCascadeShift(ctx: ScriptContext, stageId: string, deltaDays: number): CascadeShiftPreview {
     return onWorking(ctx, "schedule.previewCascadeShift", (model) => previewStageCascadeShift(constructionStages(model.elements), stageId, deltaDays));
   },
+
+  /**
+   * Which construction stage some elements were in at one saved revision of this model (#2350), read by the host
+   * before the script runs: declare `reads: { stageAt: { ids, at } }` with the element ids and each revision as a
+   * saved version's id or exact name from the Versions panel, or a revision number. Pass `at` (one of the declared
+   * revisions) and, optionally, `ids` (some of the declared ids). Each row says `assigned` (with the stage id, and the
+   * stage's name, order and planned dates from its record at that revision, or `stage: null` when that record can't
+   * be read), `unassigned`, `absent` (the element didn't exist then) or `unread`. The first 40 ids are read; the rest
+   * come back in `notAssessed`. Never restores a version or changes the model.
+   */
+  stageAt(ctx: ScriptContext, spec: StageAtSpec): StageAtResult {
+    const helper = "schedule.stageAt";
+    if (spec === null || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${helper}(ctx, { at, ids? }) takes one saved revision your script declares in reads.stageAt.`);
+    assertKnownOptions(spec, STAGE_AT_OPTIONS, helper);
+    const slice = workingSlice(ctx, helper);
+    const declared = slice?.reads.stageAt;
+    const at = spec.at;
+    if (at === undefined || (typeof at !== "string" && typeof at !== "number")) throw new ScriptRunError(`${helper}: pass at, a saved version's id or exact name, or a revision number.`);
+    if (spec.ids !== undefined && !isStageIdList(spec.ids)) throw new ScriptRunError(`${helper}: ids must be a list of element ids.`);
+    const declare = (ids: readonly string[], revisions: readonly (string | number)[]) =>
+      `declare reads: { stageAt: { ids: ${JSON.stringify(ids)}, at: ${JSON.stringify(revisions)} } } so the host reads them from the model's history before the script runs.`;
+    if (!declared) throw new ScriptRunError(`${helper}: ${declare(spec.ids ?? ["<element id>"], [at])}`);
+    if (!declared.at.includes(at)) throw new ScriptRunError(`${helper}: this script reads ${JSON.stringify(declared.at)}, not ${JSON.stringify(at)}. To read it, ${declare(declared.ids, [...declared.at, at])}`);
+    const asked = spec.ids === undefined ? declared.ids : spec.ids.map((id) => id.trim()).filter((id) => id !== "");
+    if (spec.ids !== undefined && asked.length === 0) throw new ScriptRunError(`${helper}: ids is empty. Leave it out to read every declared element.`);
+    const declaredIds = new Set(declared.ids.map((id) => id.trim()));
+    const missing = asked.filter((id) => !declaredIds.has(id));
+    if (missing.length > 0) throw new ScriptRunError(`${helper}: ${JSON.stringify(missing)} ${missing.length === 1 ? "isn't" : "aren't"} declared. To read ${missing.length === 1 ? "it" : "them"}, ${declare([...new Set([...declared.ids, ...missing])], declared.at)}`);
+    const read = slice?.stageAt;
+    if (!read) throw new ScriptRunError(`${helper}: this host didn't read saved revisions. Run the script through a model server that keeps saved versions (the Versions panel).`);
+    if ("refused" in read) throw new ScriptRunError(`${helper}: ${read.refused}`);
+    const index = declared.at.indexOf(at);
+    const revision = read.revisions[index];
+    if (!revision) throw new ScriptRunError(`${helper}: the host's answer has no revision for ${JSON.stringify(at)}. Run the script again.`);
+    const byId = new Map(revision.rows.map((r) => [r.id, r] as const));
+    const notAssessed = new Set(read.notAssessed);
+    const wanted = [...new Set(asked)];
+    return {
+      at,
+      revision: revision.revision,
+      ...(revision.versionId ? { versionId: revision.versionId } : {}),
+      ...(revision.name !== undefined ? { name: revision.name } : {}),
+      // A declared id the host neither read nor set aside isn't assumed: it is unread.
+      rows: wanted.filter((id) => !notAssessed.has(id)).map((id) => byId.get(id) ?? { id, state: "unread" as const }),
+      notAssessed: wanted.filter((id) => notAssessed.has(id)),
+    };
+  },
+
+  /**
+   * The same rows as `schedule.stageAt` for the model as it stands (#2350): the stage each named element stores now,
+   * with the stage's name, order and planned dates from its record. The first 40 ids are read; the rest come back
+   * in `notAssessed`. An id that isn't in the model reads `absent` only when the run read the whole model; otherwise
+   * `unread`.
+   */
+  stageNow(ctx: ScriptContext, ids: readonly string[]): StageNowResult {
+    const helper = "schedule.stageNow";
+    if (!isStageIdList(ids)) throw new ScriptRunError(`${helper}(ctx, ids) takes a list of element ids.`);
+    return onWorking(ctx, helper, (model) => {
+      // A run that loaded part of the model can't tell a missing element from one it didn't load.
+      const slice = sliceOf(ctx);
+      const whole = slice?.complete === true && !slice.areaOnly;
+      const read = stageAtRowsInModel(model.elements, ids);
+      if (read.rows.length === 0) throw new ScriptRunError(`${helper}: name at least one element id.`);
+      return { rows: whole ? read.rows : read.rows.map((r) => (r.state === "absent" ? { id: r.id, state: "unread" as const } : r)), notAssessed: read.notAssessed };
+    });
+  },
+
+  /**
+   * A live stage membership block for a sheet (#2350): pass `template` and `options` to `documents.placeCalcBlock`.
+   * The block stores only the element ids (at most 40); each time the sheet draws or prints it reads their stage
+   * again (`schedule.stageNow`), so moving an element to another stage, renaming or rescheduling the stage, or the
+   * undo of either changes the print. It shows the model as it stands, not a saved revision, and says so.
+   */
+  stageBlock(ids: readonly string[]): { readonly template: string; readonly options: Readonly<Record<string, string>> } {
+    const helper = "schedule.stageBlock";
+    if (!isStageIdList(ids)) throw new ScriptRunError(`${helper}(ids) takes a list of element ids.`);
+    if (ids.some((id) => id.includes(","))) throw new ScriptRunError(`${helper}: an element id can't contain a comma.`);
+    const options = stageMembershipSheetOptions(ids);
+    const checked = stageMembershipIdsFromOptions(options);
+    if ("refused" in checked) throw new ScriptRunError(`${helper}: ${checked.refused}`);
+    return { template: STAGE_MEMBERSHIP_SHEET_ID, options: stageMembershipSheetOptions(checked) };
+  },
 } as const;
 
+/** What `schedule.stageAt` reads: one declared saved revision, and some or all of the declared ids. */
+export interface StageAtSpec {
+  /** A saved version's id or exact name, or a revision number: one of `reads.stageAt.at`. */
+  readonly at: string | number;
+  /** Some of `reads.stageAt.ids`. Default: all of them. */
+  readonly ids?: readonly string[];
+}
+
+/** One saved revision's stage rows (`schedule.stageAt`). */
+export interface StageAtResult {
+  readonly at: string | number;
+  readonly revision: number;
+  /** The saved version, when asked by id or name or when exactly one saved version is at that revision. */
+  readonly versionId?: string;
+  readonly name?: string;
+  /** One row per assessed element, in the order asked. */
+  readonly rows: readonly ScriptStageAtRow[];
+  /** Asked ids past the 40-element limit: not read. */
+  readonly notAssessed: readonly string[];
+}
+
+/** The model-now stage rows (`schedule.stageNow`). */
+export interface StageNowResult {
+  readonly rows: readonly ScriptStageAtRow[];
+  readonly notAssessed: readonly string[];
+}
+
+const STAGE_AT_OPTIONS = knownOptionKeys<StageAtSpec>({ at: true, ids: true });
 export type { CascadeShiftPreview, ConstructionStageBody, PlannedStageState, StageDependency, StageSegment };

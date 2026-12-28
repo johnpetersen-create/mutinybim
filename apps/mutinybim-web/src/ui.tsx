@@ -5,9 +5,10 @@
  * the same ones the editor uses; the theme arrives as `--mutiny-*`
  * variables from `themeStyleSheet`, light, dark or the computer's setting.
  */
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Alert, AlertDescription, AlertTitle, Badge, Button, MutinyWordmark, themeStyleSheet, type MutinyColorScheme } from "@permitzip/bim-ui";
+import { Alert, AlertDescription, AlertTitle, Badge, Button, cn, Menu, MenuItem, MenuPanel, MenuTrigger, MutinyWordmark, themeStyleSheet, type MutinyColorScheme } from "@permitzip/bim-ui";
+import { ChevronDown, UserRound } from "lucide-react";
 import type { WaitingApproval } from "./assistant-approvals";
 import type { QuoteConfig } from "./config";
 
@@ -37,20 +38,29 @@ export interface FrameOptions {
   readonly user: FrameUser | null;
   readonly quote: QuoteConfig | null;
   /** Which header link is the current page. */
-  readonly current?: "models" | "connect" | "settings" | "quote" | "approvals";
+  readonly current?: "models" | "meet" | "connect" | "settings" | "quote" | "approvals";
   /** A one-line message above the page (after a save, or a problem). */
   readonly flash?: Flash;
   readonly scripts?: readonly string[];
   /** Narrow column for sign-in forms. */
   readonly narrow?: boolean;
+  /** The full width of the window, with one font for everything. */
+  readonly wide?: boolean;
+  /** More rows (`NoticeRow`) for the block of notices at the top. */
+  readonly notices?: readonly ReactNode[];
+  /** Where the message's Dismiss goes: this page's own address, without the message. */
+  readonly dismissHref?: string;
+  /** A search box, and the page's main button, in the header. */
+  readonly find?: ReactNode;
+  readonly action?: ReactNode;
 }
 
-function NavLink({ href, label, current }: { href: string; label: string; current: boolean }) {
+const PAGE_WIDTH = "mx-auto w-full max-w-[100rem] px-4 sm:px-8";
+
+function NavLink({ current, className, ...link }: { current: boolean } & ComponentProps<"a">) {
   return (
-    <Button asChild variant="ghost" size="sm" className={current ? "bg-(--mutiny-accent-subtle) shadow-[inset_0_-2px_0_var(--mutiny-selection)]" : undefined}>
-      <a href={href} aria-current={current ? "page" : undefined}>
-        {label}
-      </a>
+    <Button asChild variant="ghost" className={cn("relative h-10 px-1.5 font-normal sm:px-2 lg:h-14", current ? "text-(--mutiny-text) after:absolute after:inset-x-1.5 after:-bottom-px sm:after:inset-x-2 after:h-0.5 after:bg-(--mutiny-selection)" : "text-(--mutiny-muted) hover:text-(--mutiny-text)", className)}>
+      <a aria-current={current ? "page" : undefined} {...link} />
     </Button>
   );
 }
@@ -66,7 +76,7 @@ export function SchemeToggle({ scheme }: { scheme: MutinyColorScheme }) {
   return (
     <form method="post" action="/settings/scheme" className="inline-flex rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) p-0.5" aria-label="Theme">
       {SCHEMES.map((s) => (
-        <Button key={s.value} type="submit" name="scheme" value={s.value} size="sm" variant="ghost" aria-pressed={scheme === s.value} className={scheme === s.value ? "bg-(--mutiny-accent-subtle) text-(--mutiny-text) shadow-[inset_0_0_0_1px_var(--mutiny-selection)]" : "text-(--mutiny-muted)"} title={s.value === "system" ? "Match your computer's light or dark setting" : `${s.label} theme`}>
+        <Button key={s.value} type="submit" name="scheme" value={s.value} size="sm" variant="ghost" aria-pressed={scheme === s.value} className={cn("text-sm font-normal", scheme === s.value ? "bg-(--mutiny-accent-subtle) text-(--mutiny-text) shadow-[inset_0_0_0_1px_var(--mutiny-selection)]" : "text-(--mutiny-muted)")} title={s.value === "system" ? "Match your computer's light or dark setting" : `${s.label} theme`}>
           {s.label}
         </Button>
       ))}
@@ -74,45 +84,59 @@ export function SchemeToggle({ scheme }: { scheme: MutinyColorScheme }) {
   );
 }
 
-function Header({ user, quote, current }: Pick<FrameOptions, "user" | "quote" | "current">) {
+/** Settings, the theme and Log out. Below desktop width the name gives way to an icon. `quote`: a page whose header has no room for that button. */
+function AccountMenu({ user, current, quote }: { user: FrameUser; current: boolean; quote: QuoteConfig | null }) {
   return (
-    <header className="sticky top-0 z-10 border-b border-(--mutiny-border) bg-(--mutiny-surface)/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2.5">
-        <a href={user ? "/models" : "/"} data-slot="brand" className="mr-2 flex items-center gap-2 text-(--mutiny-text)" aria-label="MutinyBIM home">
-          <img src="/assets/bim-ui/mutiny-icon.svg" alt="" width={28} height={28} />
-          <MutinyWordmark className="h-5" title="MutinyBIM" />
-          <span className="text-xs font-semibold tracking-wide text-(--mutiny-muted)">BIM</span>
+    <Menu className="static lg:relative">
+      <MenuTrigger size="lg" className="font-normal text-(--mutiny-muted) hover:text-(--mutiny-text)" aria-label={`Account: ${user.displayName}`}>
+        <UserRound aria-hidden="true" className="xl:hidden" />
+        <span className="hidden max-w-[16ch] truncate xl:block">{user.displayName}</span>
+        <ChevronDown aria-hidden="true" className="hidden xl:block" />
+      </MenuTrigger>
+      <MenuPanel className="right-4 top-auto w-64 sm:right-8 lg:right-0">
+        <p className="px-2.5 py-1.5 text-sm [overflow-wrap:anywhere]">
+          <span className="block">{user.displayName}</span>
+          <span className="block text-(--mutiny-muted)">{user.email}</span>
+        </p>
+        <MenuItem asChild><a href="/settings" aria-current={current ? "page" : undefined}>Settings</a></MenuItem>
+        {quote ? <MenuItem asChild className="xl:hidden"><a href="/quote">{quote.label}</a></MenuItem> : null}
+        <div className="px-1.5 py-1"><SchemeToggle scheme={user.scheme} /></div>
+        <form method="post" action="/logout"><MenuItem type="submit">Log out</MenuItem></form>
+      </MenuPanel>
+    </Menu>
+  );
+}
+
+function Header({ user, quote, current, find, action }: Pick<FrameOptions, "user" | "quote" | "current" | "find" | "action">) {
+  return (
+    <header className="relative z-30 border-b border-(--mutiny-border) bg-(--mutiny-surface) lg:sticky lg:top-0">
+      <div className={cn(PAGE_WIDTH, "flex flex-wrap items-center gap-x-3 lg:flex-nowrap")}>
+        <a href={user ? "/models" : "/"} data-slot="brand" className="flex h-14 items-center gap-2 text-(--mutiny-text) lg:mr-3" aria-label="MutinyBIM home">
+          <img src="/assets/bim-ui/mutiny-icon.svg" alt="" width={24} height={24} />
+          <MutinyWordmark className="h-4.5" title="MutinyBIM" />
         </a>
         {user ? (
           <>
-            <nav className="flex flex-wrap items-center gap-1" aria-label="Main">
-              <NavLink href="/models" label="My models" current={current === "models"} />
-              <NavLink href="/connect" label="Connect an assistant" current={current === "connect"} />
-              <NavLink href="/settings" label="Settings" current={current === "settings"} />
-              <Button asChild variant="ghost" size="sm" className={current === "approvals" ? "bg-(--mutiny-accent-subtle) shadow-[inset_0_-2px_0_var(--mutiny-selection)]" : undefined}>
-                <a href="/approvals" aria-current={current === "approvals" ? "page" : undefined} aria-label={user.waitingApprovals.length > 0 ? `Approvals, ${user.waitingApprovals.length} waiting for you` : "Approvals"} data-approvals-nav="" data-testid="nav-approvals">
-                  Approvals
-                  <Badge variant="destructive" hidden={user.waitingApprovals.length === 0} data-approvals-count="" data-testid="nav-approvals-count">
-                    {user.waitingApprovals.length}
-                  </Badge>
-                </a>
-              </Button>
+            <nav className="order-last -mx-1.5 flex w-[calc(100%+0.75rem)] items-center overflow-x-auto sm:-mx-2 sm:w-[calc(100%+1rem)] sm:gap-x-1 lg:order-none lg:mx-0 lg:w-auto lg:overflow-visible" aria-label="Main">
+              <NavLink href="/models" current={current === "models"}>My models</NavLink>
+              <NavLink href="/meet" current={current === "meet"}>Meet</NavLink>
+              <NavLink href="/approvals" current={current === "approvals"} aria-label={user.waitingApprovals.length > 0 ? `Approvals, ${user.waitingApprovals.length} waiting for you` : "Approvals"} data-approvals-nav="" data-testid="nav-approvals">
+                Approvals
+                <Badge variant="destructive" className="px-1.5 py-0 text-sm" hidden={user.waitingApprovals.length === 0} data-approvals-count="" data-testid="nav-approvals-count">
+                  {user.waitingApprovals.length}
+                </Badge>
+              </NavLink>
+              <NavLink href="/connect" current={current === "connect"}>Connect an assistant</NavLink>
             </nav>
-            <div className="ml-auto flex flex-wrap items-center gap-2">
+            {find ? <div className="order-3 flex w-full min-w-0 pb-1 lg:order-none lg:ml-auto lg:w-auto lg:pb-0">{find}</div> : null}
+            <div className={cn("ml-auto flex items-center gap-2", find && "lg:ml-0")}>
               {quote ? (
-                <Button asChild size="sm" variant={current === "quote" ? "outline" : "default"}>
+                <Button asChild size="lg" variant={current === "quote" || action ? "outline" : "default"} className={action ? "hidden bg-transparent font-normal xl:inline-flex" : undefined}>
                   <a href="/quote">{quote.label}</a>
                 </Button>
               ) : null}
-              <SchemeToggle scheme={user.scheme} />
-              <span className="max-w-[16ch] truncate text-sm text-(--mutiny-muted)" title={user.email}>
-                {user.displayName}
-              </span>
-              <form method="post" action="/logout">
-                <Button type="submit" size="sm" variant="outline">
-                  Log out
-                </Button>
-              </form>
+              <AccountMenu user={user} current={current === "settings"} quote={action ? quote : null} />
+              {action}
             </div>
           </>
         ) : (
@@ -130,12 +154,26 @@ function Header({ user, quote, current }: Pick<FrameOptions, "user" | "quote" | 
   );
 }
 
-export function FlashMessage({ flash }: { flash: Flash }) {
+/** One line in the block of notices: what happened in bold, more about it, then what you can do. `ask` waits for an answer. */
+export function NoticeRow({ tone = "plain", title, actions, className, children, ...props }: { tone?: "plain" | "ask" | "error"; title?: ReactNode; actions?: ReactNode } & Omit<ComponentProps<typeof Alert>, "title" | "variant">) {
+  return (
+    <Alert role={undefined} variant={tone === "error" ? "destructive" : "default"} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 rounded-none border-0 [&_a:not([data-slot])]:text-(--mutiny-text) bg-(--mutiny-subtle) px-4 py-2.5 lg:flex-nowrap", tone === "ask" && "bg-(--mutiny-accent-subtle) [--mutiny-control-border:var(--mutiny-muted)]", tone === "error" && "bg-(--mutiny-panel)", className)} {...props}>
+      <div className="flex min-w-0 grow basis-full flex-wrap gap-x-1.5 [overflow-wrap:anywhere] lg:basis-0">
+        {title ? <AlertTitle className="font-semibold">{title}</AlertTitle> : null}
+        {children ? <AlertDescription>{children}</AlertDescription> : null}
+      </div>
+      {actions ? <div className="flex flex-wrap items-center gap-1">{actions}</div> : null}
+    </Alert>
+  );
+}
+
+function FlashMessage({ flash, dismissHref }: { flash: Flash; dismissHref?: string | undefined }) {
   if (!flash) return null;
   return (
-    <Alert variant={flash.kind === "error" ? "destructive" : "default"} role={flash.kind === "error" ? "alert" : "status"} className={flash.kind === "ok" ? "border-(--mutiny-selection) bg-(--mutiny-accent-subtle)" : "border-(--mutiny-danger)"} data-testid="flash">
-      {flash.text}
-    </Alert>
+    <NoticeRow tone={flash.kind === "error" ? "error" : "plain"} role={flash.kind === "error" ? "alert" : "status"} data-testid="flash"
+      actions={dismissHref ? <Button asChild variant="ghost" className="font-normal text-(--mutiny-muted)"><a href={dismissHref}>Dismiss</a></Button> : null}>
+      <span className={flash.kind === "error" ? "text-(--mutiny-danger)" : "text-(--mutiny-text)"}>{flash.text}</span>
+    </NoticeRow>
   );
 }
 
@@ -151,43 +189,43 @@ function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval
       {listed
         ? null
         : waiting.slice(0, NOTICES_SHOWN).map((w) => (
-            <Alert key={w.id} role="status" className="border-(--mutiny-selection) bg-(--mutiny-accent-subtle)" data-approval-notice={w.id} data-testid="approval-notice">
-              <AlertTitle>
-                {w.assistant} {w.outdated ? "asked" : "is waiting"} for your approval to change {w.modelId ? `“${w.modelName}”` : w.modelName}
-              </AlertTitle>
-              <AlertDescription className="break-words">{w.title}</AlertDescription>
-              {w.hasPlan ? <AlertDescription data-approval-why="">{w.outdated ?? REVIEW_PAGE_WORDS}</AlertDescription> : null}
-              <form method="post" action={w.href} className="mt-1.5 flex flex-wrap items-center gap-2">
-                {!w.hasPlan ? <Button type="submit" name="decision" value="approve" size="sm">Approve</Button> : null}
-                <Button type="submit" name="decision" value="decline" size="sm" variant="outline">
-                  {w.outdated ? "Dismiss" : "Decline"}
-                </Button>
-                <Button asChild size="sm" variant="ghost"><a href={w.href}>{w.outdated ? "See what changed" : w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
-              </form>
-            </Alert>
+            <NoticeRow key={w.id} tone="ask" role="status" data-approval-notice={w.id} data-testid="approval-notice"
+              title={<>{w.assistant} {w.outdated ? "asked" : "is waiting"} for your approval to change {w.modelId ? `“${w.modelName}”` : w.modelName}</>}
+              actions={
+                <form method="post" action={w.href} className="flex flex-wrap items-center gap-1">
+                  {!w.hasPlan ? <Button type="submit" name="decision" value="approve" variant="outline" className="bg-transparent font-normal">Approve</Button> : null}
+                  <Button asChild variant={w.hasPlan && !w.outdated ? "outline" : "ghost"} className="bg-transparent font-normal"><a href={w.href}>{w.outdated ? "See what changed" : w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
+                  <Button type="submit" name="decision" value="decline" variant="ghost" className="font-normal text-(--mutiny-muted)">
+                    {w.outdated ? "Dismiss" : "Decline"}
+                  </Button>
+                </form>
+              }>
+              {w.title}
+              {w.hasPlan ? <> <span data-approval-why="">{w.outdated ?? REVIEW_PAGE_WORDS}</span></> : null}
+            </NoticeRow>
           ))}
       {!listed && more > 0 ? (
-        <p className="text-sm" data-approval-more="">
+        <NoticeRow tone="ask" data-approval-more="">
           And {more} more waiting on <a href="/approvals">Approvals</a>.
-        </p>
+        </NoticeRow>
       ) : null}
-      <Alert role="status" hidden className="border-(--mutiny-selection) bg-(--mutiny-accent-subtle)" data-approvals-new="">
-        <AlertTitle>A new change is waiting for your approval.</AlertTitle>
-        <AlertDescription>
-          <a href="/approvals">Review it on Approvals</a>
-        </AlertDescription>
-      </Alert>
-      <Alert variant="destructive" hidden className="border-(--mutiny-danger)" data-approvals-problem="">
-        This page couldn't check for new approval requests. Reload it to see what is waiting.
-      </Alert>
+      <NoticeRow tone="ask" role="status" hidden data-approvals-new="" title="A new change is waiting for your approval.">
+        <a href="/approvals">Review it on Approvals</a>
+      </NoticeRow>
+      <NoticeRow tone="error" role="alert" hidden data-approvals-problem="">
+        <span className="text-(--mutiny-danger)">This page couldn&apos;t check for new approval requests. Reload it to see what is waiting.</span>
+      </NoticeRow>
     </section>
   );
 }
 
+/** One font and two weights for a whole page, over the headings' slab. */
+const ONE_FONT = "[--mutiny-font-heading:var(--mutiny-font-body)] [--mutiny-heading-weight:600]";
+
 export function page(body: ReactNode, options: FrameOptions): string {
   const scheme = options.user?.scheme ?? "system";
   const waiting = options.user?.waitingApprovals ?? [];
-  const scripts = [...(options.scripts ?? []), ...(options.user ? ["/static/approvals.js"] : [])];
+  const scripts = [...(options.scripts ?? []), ...(options.user ? ["/static/approvals.js", "/static/menus.js"] : [])];
   const markup = renderToStaticMarkup(
     <html lang="en" data-mutiny-scheme={scheme}>
       <head>
@@ -198,15 +236,20 @@ export function page(body: ReactNode, options: FrameOptions): string {
         <style dangerouslySetInnerHTML={{ __html: THEME_CSS }} />
         <link rel="stylesheet" href="/static/app.css" />
       </head>
-      <body className="flex min-h-dvh flex-col antialiased">
-        <Header user={options.user} quote={options.quote} current={options.current} />
-        <main className={`mx-auto flex w-full flex-1 flex-col gap-5 px-4 py-8 ${options.narrow ? "max-w-md" : "max-w-4xl"}`}>
-          <FlashMessage flash={options.flash ?? null} />
-          {options.user ? <WaitingNotices waiting={waiting} listed={options.current === "approvals"} /> : null}
+      <body className={cn("group/page flex min-h-dvh flex-col antialiased", options.wide && ONE_FONT)}>
+        <Header user={options.user} quote={options.quote} current={options.current} find={options.find} action={options.action} />
+        <main className={options.wide ? cn(PAGE_WIDTH, "flex flex-1 flex-col gap-8 py-8") : cn("mx-auto flex w-full flex-1 flex-col gap-5 px-4 py-8", options.narrow ? "max-w-md" : "max-w-4xl sm:px-8")}>
+          <div className="hidden gap-px overflow-hidden rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-border) has-[[data-slot=alert]:not([hidden])]:grid" data-testid="notices">
+            <FlashMessage flash={options.flash ?? null} dismissHref={options.dismissHref} />
+            {options.user ? <WaitingNotices waiting={waiting} listed={options.current === "approvals"} /> : null}
+            {options.notices}
+          </div>
           {body}
         </main>
-        <footer className="border-t border-(--mutiny-border) px-4 py-5 text-center text-xs text-(--mutiny-muted)">
+        <footer className="border-t border-(--mutiny-border) text-sm text-(--mutiny-muted) [&_a]:text-(--mutiny-muted)">
+          <div className={cn(PAGE_WIDTH, "py-4")}>
           MutinyBIM is open source (Apache-2.0). <a href="https://github.com/permitzip/mutinybim">Source code</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · Bring your own AI: this app pays for none and sees none of your keys.
+          </div>
         </footer>
         {scripts.map((src) => (
           <script key={src} type="module" src={src} />
@@ -220,6 +263,20 @@ export function page(body: ReactNode, options: FrameOptions): string {
 export function formatWhen(iso: string): string {
   const date = new Date(iso);
   return date.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" }) + " UTC";
+}
+
+/**
+ * A date without its time. The server writes it in UTC, and the page's script
+ * rewrites it for the reader's own day (`relative`: Today and Yesterday too).
+ */
+export function Day({ iso, relative = false }: { iso: string; relative?: boolean }) {
+  const date = new Date(iso);
+  const thisYear = date.getUTCFullYear() === new Date().getUTCFullYear();
+  return (
+    <time dateTime={iso} title={formatWhen(iso)} data-day={relative ? "relative" : "date"}>
+      {date.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), timeZone: "UTC" })}
+    </time>
+  );
 }
 
 /** Escapes text for the few places a page still writes raw HTML (the editor page shell). */

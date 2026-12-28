@@ -27,6 +27,8 @@ export interface MeshArtifactManifest extends MeshSceneFacts {
   /** Y-up writes source (x, z, -y). Z-up preserves the source axes. */
   readonly upAxis: "y" | "z";
   readonly handedness: "right";
+  /** Physical model size divided by this value; omitted for unscaled mesh formats. */
+  readonly scaleDenominator?: 1 | 10 | 20 | 30 | 50;
 }
 
 const ID_SAMPLE_LIMIT = 8;

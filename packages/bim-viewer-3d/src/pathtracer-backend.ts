@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isViewOffsetCamera } from "./view-offset-camera";
 import {
   registerRenderBackend,
   type RenderBackend,
@@ -94,32 +95,12 @@ function isWebGL2Renderer(renderer: THREE.WebGLRenderer): boolean {
   }
 }
 
-interface ViewOffsetCamera {
-  setViewOffset(
-    fullWidth: number,
-    fullHeight: number,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-  ): void;
-  clearViewOffset(): void;
-}
-
-function isViewOffsetCamera(camera: THREE.Camera): camera is THREE.Camera & ViewOffsetCamera {
-  const candidate = camera as unknown as Partial<ViewOffsetCamera>;
-  return (
-    typeof candidate.setViewOffset === "function" &&
-    typeof candidate.clearViewOffset === "function"
-  );
-}
-
 interface TargetSamplesConfigurable {
   setTargetSamples(samples: number): void;
 }
 
 function hasSetTargetSamples(backend: RenderBackend): backend is RenderBackend & TargetSamplesConfigurable {
-  return typeof (backend as unknown as Partial<TargetSamplesConfigurable>).setTargetSamples === "function";
+  return "setTargetSamples" in backend && typeof backend.setTargetSamples === "function";
 }
 
 function findPrimaryDirectionalLight(scene: THREE.Scene): THREE.DirectionalLight | null {
@@ -139,8 +120,7 @@ function findPrimaryDirectionalLight(scene: THREE.Scene): THREE.DirectionalLight
 }
 
 function hasEnvironmentRotation(scene: THREE.Scene): boolean {
-  const rot = (scene as unknown as { environmentRotation?: unknown }).environmentRotation;
-  return rot instanceof THREE.Euler;
+  return scene.environmentRotation instanceof THREE.Euler;
 }
 
 const QUAD_VERTEX_SHADER = /* glsl */ `
@@ -497,18 +477,14 @@ export class StudioPathTracerBackend implements RenderBackend {
       this.resetAccumulation();
     }
 
-    if (!this.ensureTargets(frame.renderer, frame.width, frame.height, frame.pixelRatio)) {
+    const ready = this.ensureTargets(frame.renderer, frame.width, frame.height, frame.pixelRatio);
+    const { sampleTarget, accumA, accumB, accumMaterial: accumMat, accumScene, quadCamera } = this;
+    if (!ready || !sampleTarget || !accumA || !accumB || !accumMat || !accumScene || !quadCamera) {
       frame.renderer.render(frame.scene, frame.camera);
       this.samples = this.targetSamples;
       return true;
     }
 
-    const sampleTarget = this.sampleTarget!;
-    const accumA = this.accumA!;
-    const accumB = this.accumB!;
-    const accumMat = this.accumMaterial!;
-    const accumScene = this.accumScene!;
-    const quadCamera = this.quadCamera!;
     const prevTarget = frame.renderer.getRenderTarget();
 
     // Already converged: re-blit accumulated buffer directly without re-rendering scene.

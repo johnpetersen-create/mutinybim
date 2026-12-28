@@ -52,7 +52,7 @@ export interface MeasureRuleDef {
   readonly measures: readonly MeasureDef[];
   /** Values by measure key; a measure it can't take is left out. */
   measure(element: BimElement, elements: Readonly<Record<string, BimElement>>): Readonly<Record<string, number>>;
-  /** Other elements a measure of `element` read (hosted openings for a wall's net area). */
+  /** Other elements a measure of `element` read (hosted openings for a wall's net area). A change to one re-measures `element`, so name every one, including an id that isn't in the model yet. */
   reads?(element: BimElement, elements: Readonly<Record<string, BimElement>>): readonly string[];
   /** Narrows `kinds` / `classes` further (a rule for one service's links). Absent: every element they name. */
   appliesTo?(element: BimElement, elements: Readonly<Record<string, BimElement>>): boolean;
@@ -217,6 +217,8 @@ export interface CostProvenance {
 }
 
 export interface CostRate {
+  /** "demolition": the price of taking it out, used only for demolished elements. Absent: the price of new work. */
+  readonly work?: "demolition";
   /** Classification code this rate targets; omit when targeting by native selector (`classId`, `groupKey`, `typeId`, etc.). */
   readonly classification?: ClassificationAssignment;
   /** Native class id selector (e.g. `"acme.partition"`). Matches lines whose `classId` or `group.key` (`"class:<id>"`) matches. */

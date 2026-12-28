@@ -5,7 +5,7 @@
  * rectangular beam's own depth, no force where nothing was calculated, and a
  * grade label that fits any material. Synthetic frames only.
  */
-import { scheduleV2Paper, type Beam, type BimElement, type Column, type Component, type ElementTypeElement, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { scheduleV2Paper, tagFieldValue, type Beam, type BimElement, type Column, type Component, type ElementTypeElement, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { installedFirstPartyPacks, PackSet, packFieldRegistry, withPackSet } from "@permitzip/bim-pack";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { to } from "@permitzip/bim-units";
@@ -64,6 +64,17 @@ function printed(m: ModelState, definition: ScheduleDefinitionV2, mark: string):
 }
 
 const beamOf = (r: LoadPathResult, id: string) => r.beams.find((b) => b.id === id)!;
+
+it("shares the tag's steel section or piece mark with schedules and leaves an unmarked plain beam blank", () => {
+  const m = frame(
+    plainBeam("PC", 100, { classId: "struct.beam_precast", values: { mark: "PC-1", "struct.section": "RB24/16" } }),
+    plainBeam("empty", 110, { values: {} }),
+  );
+  for (const [id, label] of [["B1", "W16X26"], ["PC", "PC-1"], ["empty", null]] as const) {
+    expect(read(m, id, "struct.beam_label")).toBe(label);
+    expect(inPack(() => tagFieldValue(m, m.elements[id]!, "struct.beam_label"))).toBe(label ?? "");
+  }
+});
 
 describe("beam depth", () => {
   it("prints a plain rectangular beam's own depth beside its width", () => {

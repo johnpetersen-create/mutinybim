@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { asElementId, drawPartSymbol, localBounds, modelToPaperPoint, partToWorld, resolveGeometry, type SheetReference, type Command, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Vec2, type ViewOnPaper, type WorkFrame } from '@permitzip/bim-kernel'
-import { WALL_FACE_SNAP_MM, wallCutHeight, ALIGN_SNAP_MM, POINT_SNAP_MM, drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable, newElementId, type DrawingPlacementSpec, type DrawingPlacementTarget } from '../placement'
+import { asElementId, drawPartSymbol, localBounds, modelToPaperPoint, partToWorld, resolveGeometry, snapsToWall, type SheetReference, type Command, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Vec2, type ViewOnPaper, type WorkFrame } from '@permitzip/bim-kernel'
+import { WALL_FACE_SNAP_MM, wallCutHeight, ALIGN_SNAP_MM, POINT_SNAP_MM, drawingPlacementCommand, drawingPlacementTarget, newElementId, type DrawingPlacementSpec, type DrawingPlacementTarget } from '../placement'
 import { snapDragHint, useSnapGridMm } from '../snap-grid'
 import { linkedSnapNear } from '../linked-reference/linked-reference-store'
 
@@ -31,11 +31,11 @@ interface Props {
   readonly workFrame?: WorkFrame
 }
 
-function definitionOf(model: ModelState, spec: DrawingPlacementSpec): PartTypeDefinition | null {
-  if (spec.kind === 'new') return spec.definition
+function typeOf(model: ModelState, spec: DrawingPlacementSpec): { readonly id: string; readonly definition: PartTypeDefinition } | null {
+  if (spec.kind === 'new') return { id: spec.typeId, definition: spec.definition }
   const part = model.elements[spec.partId]
   const type = part?.kind === 'part' ? model.elements[part.typeId] : undefined
-  return type?.kind === 'part_type' ? type.definition : null
+  return type?.kind === 'part_type' ? type : null
 }
 
 function nameOf(spec: DrawingPlacementSpec): string {
@@ -53,7 +53,8 @@ export function PlaceOnDrawingLayer({ backgrounds, model, view, spec, paperOf, s
   const [rotationDeg, setRotationDeg] = useState(spec.rotationDeg)
   const [target, setTarget] = useState<DrawingPlacementTarget | null>(null)
   const snapGridMm = useSnapGridMm()
-  const definition = useMemo(() => definitionOf(model, spec), [model, spec])
+  const type = useMemo(() => typeOf(model, spec), [model, spec])
+  const definition = type?.definition ?? null
   const box = useMemo(() => (definition ? localBounds(resolveGeometry(definition)) : null), [definition])
   const r = view.paperRect
   const name = nameOf(spec)
@@ -76,7 +77,7 @@ export function PlaceOnDrawingLayer({ backgrounds, model, view, spec, paperOf, s
   const aim = (e: React.PointerEvent<SVGElement>): DrawingPlacementTarget | null => {
     const p = paperOf(e)
     if (!p) return null
-    const placed = drawingPlacementTarget(model, view, p, spec.heightMm, workFrame, { ignorePlanes: e.shiftKey, wallSnap: !e.shiftKey && isWallFaceMountable(definition), backgrounds, linked: (levelId, at) => linkedSnapNear(model, levelId, at, LINKED_PLACE_REACH_MM, wallCutHeight(view)), gridMm: e.altKey ? 0 : snapGridMm })
+    const placed = drawingPlacementTarget(model, view, p, spec.heightMm, workFrame, { ignorePlanes: e.shiftKey, wallSnap: !e.shiftKey && !!type && snapsToWall(type.id, type.definition), backgrounds, linked: (levelId, at) => linkedSnapNear(model, levelId, at, LINKED_PLACE_REACH_MM, wallCutHeight(view)), gridMm: e.altKey ? 0 : snapGridMm })
     if (!placed.ok) {
       hint(placed.reason)
       setTarget(null)

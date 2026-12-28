@@ -39,6 +39,8 @@ test("joining opposite ports survives rebase and merge on the host without chang
   expect(preview).toMatchObject({ status: "preview", conflicts: [], autoMergedIds: ["B"] });
   const partial = expectAnswer(await main.client.request({ ...request, preview: true, resolutions: [{ elementId: "C", choose: "ours" }] }), "branch_merge_into_result");
   expect(partial.conflicts).toMatchObject([{ elementId: "B", kind: "connection" }]);
+  const grouped = expectAnswer(await main.client.request({ ...request, resolutions: [{ elementIds: ["C"], choose: "ours" }] }), "branch_merge_into_result");
+  expect(grouped).toMatchObject({ status: "conflict", conflicts: partial.conflicts });
   expect((await target.store.head()).revision).toBe(preview.targetHead);
   expectAnswer(await rebased.peer.client.request({ type: "branch_rebase" }), "branch_rebase_result");
   const applied = expectAnswer(await main.client.request({ ...request, expect: { sourceHead: preview.sourceHead, targetHead: preview.targetHead } }), "branch_merge_into_result");

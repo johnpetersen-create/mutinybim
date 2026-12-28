@@ -40,6 +40,12 @@ const oldcastle = "https://oldcastleinfrastructure.com/wp-content/uploads/2018/1
 const ncsu = "https://plants.ces.ncsu.edu/plants/";
 const p = (param: string, scale = 1, add = 0): Dim => ({ param, scale, add });
 
+function firstConnector(type: PartTypeDefinition) {
+  const [connector] = type.connectors;
+  if (!connector) throw new Error(`showcase: ${type.familyName} needs a connector`);
+  return connector;
+}
+
 // A reference describes just the identified component of an assembly. Do not
 // set manufacturer/model or listing fields for the whole installation.
 function study(typeId: string, template: PartTypeDefinition, geometry: PartPrimitive[], ref: Reference,
@@ -50,7 +56,11 @@ function study(typeId: string, template: PartTypeDefinition, geometry: PartPrimi
   ];
   if (ref.url) strings.push(["cut_sheet", "Source document", ref.url]);
   if (ref.additional) strings.push(["related_reference", "Companion reference", ref.additional]);
-  if (!template.typeValues.material_id) strings.push(["material_id", "Primary material", geometry[0]!.material!]);
+  if (!template.typeValues.material_id) {
+    const material = geometry[0]?.material;
+    if (!material) throw new Error(`showcase: ${typeId} needs a material on its first shape`);
+    strings.push(["material_id", "Primary material", material]);
+  }
   const fields: ParamDef[] = strings.map(([name, label]) => ({ name, label, kind: "text" }));
   const dims: ParamDef[] = settings.map(([name, label, , min, max]) => ({ name, label, kind: "length", min, max }));
   const definition: PartTypeDefinition = {
@@ -149,7 +159,7 @@ function fireFixture(hydrant: boolean) {
     cylinder(enamel, 0, 0, grade(638), 145, 32);
     for (let j = 0; j < 5; j++) cylinder(enamel, 0, 0, grade(667 + 26 * j), 132 - 17 * j, 26);
     box(iron, 0, 0, grade(784 + (32 * IN - 784) / 2), 44, 44, 32 * IN - 784);
-    ports.unshift({ ...FIRE_HYDRANT_TYPE.connectors[0]!, role: "load" });
+    ports.unshift({ ...firstConnector(FIRE_HYDRANT_TYPE), role: "load" });
   } else {
     cylinder(iron, 0, 100, -1067, 60, 200, "y");
     cylinder(plated, 0, 0, grade(15), 125, 30);
@@ -161,7 +171,7 @@ function fireFixture(hydrant: boolean) {
       cylinder(iron, s * 90, -reach + 15, grade(24 * IN - 69), 57, 30, "y");
       ports.push(hose(s < 0 ? "hose_w" : "hose_e", "Fire department inlet", [s * 90, -reach, grade(24 * IN - 69)], [0, -1, 0], 2.5, "in"));
     }
-    ports.unshift({ ...FDC_TYPE.connectors[0]!, role: "source", flowDirection: "out" });
+    ports.unshift({ ...firstConnector(FDC_TYPE), role: "source", flowDirection: "out" });
   }
   return study(hydrant ? "civil-fire-hydrant" : "civil-fdc", hydrant ? FIRE_HYDRANT_TYPE : FDC_TYPE, geometry, hydrant ? {
     source: "Mueller Super Centurion 250 · A-423 · FH-133 G", url: mueller + "fh-133_rev-g.pdf",
@@ -329,9 +339,8 @@ function bollard() {
   return study("civil-site-bollard", SITE_BOLLARD_TYPE, geometry, {
     source: "Reliance R-1007-06 · pipe diameter reference", url: "https://www.reliance-foundry.com/shop/bollard/pipe/6-inch/steel-pipe-bollard-6-inch-dia",
     scope: "6⅝ in OD. Site-selected exposed length, bands and concrete embedment. No impact rating or engineered footing implied.",
-  }, [["exposure", "Height above grade", 42 * IN, 600, 2000], ["embedment", "Foundation depth", 900, 300, 2000]], {
-    visualAsset: artwork(CURATED_VISUAL_ASSET_ID.architecturalBollard),
-  });
+    // No 3D file: one has a fixed height, and this pipe is as tall as its type says.
+  }, [["exposure", "Height above grade", 42 * IN, 600, 2000], ["embedment", "Foundation depth", 900, 300, 2000]]);
 }
 
 function erosion(entrance: boolean) {

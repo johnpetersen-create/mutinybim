@@ -29,6 +29,56 @@ function makeModel(): ModelState {
 }
 
 describe("bim-script markups kit & ctx.render", () => {
+  it.each(["resolved", "all"] as const)("prints and frames resolved notes when rendering %s markups", async (status) => {
+    const model = runCmd(makeModel(), { type: "update_sheet_markup", itemId: "mk-1", status: "resolved" });
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        markups.renderAllMarkedSheets(ctx, { status, padMm: 5 });
+        markups.renderSheet(ctx, "M-101", { focusStatus: status, padMm: 5 });
+        markups.renderSheet(ctx, "M-101", { focusStatus: status, includeResolvedMarkups: false, padMm: 5 });
+        markups.renderSheet(ctx, "M-101");
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "resolved-review" });
+    if (output.kind !== "edits") throw new Error("Expected rendered sheets");
+    const renders = output.renders ?? [];
+    expect(renders).toHaveLength(5);
+    const printed = renders.map(({ includeMarkups, includeResolvedMarkups }) =>
+      buildSheetSceneFor(model, "sheet-m101", { projectName: "Test", includeMarkups, includeResolvedMarkups })
+        .primitives.some(p => p.kind === "stroke" && p.markupLabel?.markupIds?.includes("mk-1")),
+    );
+    expect(printed).toEqual([true, true, true, false, false]);
+    expect(renders[0]?.regionMm).toBeUndefined();
+    expect(renders[1]?.regionMm).toEqual(renders[2]?.regionMm);
+    expect(renders[1]?.regionMm?.max.x).toBeGreaterThan(renders[3]!.regionMm!.max.x);
+  });
+
+  it("keeps a near miss on the sheet without assigning it to a plan in either review read", async () => {
+    let model = runCmd(makeModel(), { type: "update_sheet_markup", itemId: "mk-1", status: "resolved" });
+    model = runCmd(model, { type: "set_view_crop", viewId: "view-mech", keepViewportCenter: true,
+      crop: { min: { x: 0, y: 0 }, max: { x: 4800, y: 4800 } } });
+    model = runCmd(model, { type: "add_sheet_markup", itemId: "near", sheetId: "sheet-m101",
+      points: [{ x: 220, y: 210 }, { x: 260, y: 170 }] });
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        ctx.report("sheets", markups.sheetsWithMarkups(ctx));
+        ctx.report("items", markups.list(ctx, "M-101", { status: "open" }));
+        ctx.report("control", markups.list(ctx, "M-101", { status: "resolved" }));
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "near" });
+    if (output.kind !== "edits") throw new Error("Expected review reads");
+    expect(output.report).toMatchObject([
+      { label: "sheets", value: [{ markupIds: ["near"], viewports: [] }] },
+      { label: "items", value: [{ id: "near", viewports: [] }] },
+      { label: "control", value: [{ id: "mk-1", viewports: [{ viewportId: "vp-mech" }] }] },
+    ]);
+  });
+
   it("lists marked sheets, reads markups, and queues renders in a read-only script", async () => {
     const model = makeModel();
     const script = defineScript({
@@ -59,6 +109,28 @@ describe("bim-script markups kit & ctx.render", () => {
     expect(sheets).toHaveLength(1);
     expect(sheets[0]!.number).toBe("M-101");
     expect(sheets[0]!.openCount).toBe(1);
+  });
+
+  it("reads ordered paper points on request, including off-plan ink, without changing default reports", async () => {
+    const points = Array.from({ length: 500 }, (_, i) => ({ x: 50 - i * 0.01, y: 20 }));
+    const model = runCmd(makeModel(), { type: "add_sheet_markup", itemId: "long", sheetId: "sheet-m101",
+      points, markup: { status: "resolved" } });
+    const script = defineScript({
+      kind: "layout", reads: { kinds: ["sheet", "drawing_item"] }, parameters: {},
+      run(ctx) {
+        const [summary] = markups.list(ctx, "M-101", { status: "resolved" });
+        const marks = markups.list(ctx, "M-101", { status: "resolved", includePaperPoints: true });
+        const ink = marks[0]?.paperPointsMm;
+        ctx.report("default", summary);
+        ctx.report("ink", [marks.length, ink?.length, ink?.[0], ink?.[212], ink?.[499]]);
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "ink" });
+    if (output.kind !== "edits") throw new Error("Expected review reads");
+    expect(output.steps).toBe(0);
+    expect(output.report?.[0]?.value).toMatchObject({ id: "long", pointCount: 500, viewports: [] });
+    expect(output.report?.[0]?.value).not.toHaveProperty("paperPointsMm");
+    expect(output.report?.[1]?.value).toEqual([1, 500, { x: 50, y: 20 }, { x: 47.88, y: 20 }, { x: 45.01, y: 20 }]);
   });
 
   it("frames a later note edit in queued close-ups without changing explicit or full-sheet renders", async () => {
@@ -140,6 +212,28 @@ describe("bim-script markups kit & ctx.render", () => {
     expect(list.find((i) => i.id === "mk-1")?.markup?.addressedNote).toBe("Moved branch duct 18 inches north");
   });
 
+  it("saves the documented highlightColor and gives addressedColor precedence", async () => {
+    const model = makeModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        const pin = markups.comment(ctx, "M-101", { at: { x: 120, y: 120 }, text: "Check clearance" });
+        markups.markAddressed(ctx, ["mk-1", pin], { note: "Checked", highlightColor: "#ffeb3b" });
+        markups.markAddressed(ctx, pin, { highlightColor: "#ffeb3b", addressedColor: "#ffe066" });
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "backcheck-color" });
+    if (output.kind !== "edits") throw new Error("Expected markup edits");
+    const applied = runCmd(model, output.batches[0]!);
+    const items = documentIndex(applied).markupsBySheet.get("sheet-m101") ?? [];
+    expect(items.find(i => i.id === "mk-1")?.markup).toMatchObject({
+      status: "addressed", note: "Shift branch duct", addressedNote: "Checked", addressedColor: "#ffeb3b",
+    });
+    expect(items.find(i => i.markup?.markupKind === "comment")?.markup?.addressedColor).toBe("#ffe066");
+  });
+
   it("writes and removes a markup note with markups.setNote, and finds it by search", async () => {
     let model = makeModel();
     // A second stroke of the same hand-drawn mark, drawn with no words.
@@ -177,6 +271,37 @@ describe("bim-script markups kit & ctx.render", () => {
     for (const query of ["markup note", "print note beside markup", "check set markup words"]) {
       expect(searchReference(query).slice(0, 3).map((hit) => hit.name)).toContain("markups.setNote");
     }
+  });
+
+  it("fits marked sheets into the slots left by earlier renders and still lists every sheet", async () => {
+    let model = makeModel();
+    for (const number of ["A-101", "P-101"]) {
+      model = runCmd(model, { type: "create_sheet", sheetId: number, number, name: "PLAN" });
+      model = runCmd(model, { type: "add_sheet_markup", itemId: `mark-${number}`, sheetId: number, points: [{ x: 120, y: 100 }] });
+    }
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "view", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        ctx.render({ kind: "view", targetId: "view-mech", label: "Original plan" });
+        // Five slots cannot fit three pairs. First give each sheet a full image.
+        const first = markups.renderAllMarkedSheets(ctx);
+        expect(first.queuedRenders.map(r => r.targetId)).toEqual(first.sheets.map(s => s.sheetId));
+        expect(first.queuedRenders).toHaveLength(3);
+        const crop = markups.renderAllMarkedSheets(ctx, { mode: "crop", maxImages: 1 });
+        expect(crop.queuedRenders).toHaveLength(1);
+        const last = markups.renderAllMarkedSheets(ctx, { mode: "full" });
+        expect(last.queuedRenders).toHaveLength(1);
+        const exhausted = markups.renderAllMarkedSheets(ctx);
+        expect(exhausted.queuedRenders).toHaveLength(0);
+        expect(exhausted.sheets).toEqual(first.sheets);
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "remaining-renders" });
+    if (output.kind !== "edits") throw new Error("Expected a render preview");
+    expect(output.renders?.[0]?.label).toBe("Original plan");
+    expect(output.renders?.map(r => !!r.regionMm)).toEqual([false, false, false, false, true, false]);
   });
 
   it("caps render requests per script run at MAX_SCRIPT_RENDERS", async () => {

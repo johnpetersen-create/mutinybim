@@ -52,7 +52,7 @@ const note = (m: Log, id: string) => withModelStatePacks(m.head, () => slabNoteT
 describe("slab type text", () => {
   it("writes the direct note the way a structural note reads, from the slab and its type", () => {
     const m = fixture();
-    expect(note(m, "c")).toBe('8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT ON PREPARED SUBGRADE.');
+    expect(note(m, "c")).toBe('8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT, ON PREPARED SUBGRADE.');
     expect(slabToscText(m.head.elements, get(m.head, "c"), "imperial")).toBe("TOSC EL = 100'-0\"");
   });
 
@@ -62,25 +62,30 @@ describe("slab type text", () => {
     expect(slabReinforcementText(m.head.elements, get(m.head, "a"), "imperial", "legend")).toBe('#4 @ 12" OC EW TOP');
   });
 
-  it("invents no reinforcement: a type with a bar size and no spacing prints none", () => {
+  it("invents no reinforcement: a type with a bar size and no spacing leaves a blank to fill in", () => {
     const m = fixture();
     m.ok({ type: "create_element_type", typeId: "t-s3", name: "S3", forKinds: ["slab"], size: { thicknessMm: 6 * IN }, values: { [K.mark]: "S3", [K.rebarSize]: "#4" } });
     slab(m, "e", rect(80 * FT, 0, 5 * FT, 5 * FT), "t-s3");
     expect(slabReinforcementText(m.head.elements, get(m.head, "e"), "imperial", "legend")).toBeNull();
-    expect(note(m, "e")).toBe('6" CONC SLAB.');
-    expect(note(m, "d")).toBe('6" CONC SLAB.');
+    expect(note(m, "e")).toMatch(/^6" CONC SLAB REINF WITH ________, ON PREPARED SUBGRADE\. /);
+    expect(note(m, "d")).toBe(note(m, "e"));
   });
 
   it("two slabs of one type keep their own elevations", () => {
     const m = fixture();
     expect(slabToscText(m.head.elements, get(m.head, "a"), "imperial")).toBe("TOSC EL = 100'-0\"");
     expect(slabToscText(m.head.elements, get(m.head, "b"), "imperial")).toBe("TOSC EL = 99'-6\"");
+    // Between two sixteenths, the note says the value is rounded.
+    const L1 = Object.values(m.head.elements).find((e) => e.id === "L1");
+    if (L1?.kind !== "level") throw new Error("no level");
+    const raised = { ...m.head.elements, L1: { ...L1, elevationMm: L1.elevationMm + 0.7 } };
+    expect(slabToscText(raised, get(m.head, "a"), "imperial")).toBe("TOSC EL = 100'-0\"±");
     expect(Object.values(m.head.elements).filter((e) => e.kind === "element_type")).toHaveLength(2);
   });
 
   it("reads metric for a metric project and says nothing for a sloped slab's elevation", () => {
     const m = fixture();
-    expect(slabNoteText(m.head.elements, get(m.head, "c"), "metric")).toBe("203 mm CONC SLAB REINF WITH #5 AT 305 mm OC EW TOP AND BOT ON PREPARED SUBGRADE.");
+    expect(slabNoteText(m.head.elements, get(m.head, "c"), "metric")).toBe("203 mm CONC SLAB REINF WITH #5 AT 305 mm OC EW TOP AND BOT, ON PREPARED SUBGRADE.");
     m.ok({ type: "set_element_placement", elementId: "c", placement: { kind: "area", levelId: "L1", outline: rect(40 * FT, 0, 10 * FT, 20 * FT), offsetMm: 0, vertical: "top", slope: { directionDeg: 0, rise: 0.02 } } });
     expect(slabToscText(m.head.elements, get(m.head, "c"), "imperial")).toBeNull();
   });
@@ -97,12 +102,18 @@ describe("slab tags: one style, two annotation choices", () => {
     const m = fixture();
     m.ok({ type: "set_element_values", elementIds: ["d"], values: { [K.annotation]: "mark" } });
     m.ok({ type: "set_element_placement", elementId: "d", placement: { kind: "area", levelId: "L1", outline: rect(60 * FT, 0, 10 * FT, 10 * FT), offsetMm: -IN / 4, vertical: "top" } });
-    expect(tagOf(m, "d")).toEqual(["TOSC EL = 99'-11 3/4\"", '6" CONC SLAB.']);
+    expect(tagOf(m, "d")).toEqual(["TOSC EL = 99'-11 3/4\"", '6" CONC SLAB REINF WITH ________,', "ON PREPARED SUBGRADE. REF THE", "GEOTECHNICAL REPORT FOR", "SUBGRADE PREPARATION AND SLAB", "CONSTRUCTION NOTES. (PROVIDE", "VAPOR RETARDER PER SPECS", "IMMEDIATELY BELOW THE SLAB)"]);
+  });
+
+  it("a slab tag takes the built-in slab note with no style made or chosen", () => {
+    const m = fixture();
+    const lines = withPackSet(PackSet.create([ARCHITECTURE_PACK, STRUCTURAL_PACK]), () => withModelStatePacks(m.head, () => tagLines(m.head, { elementId: "c", template: "auto", leader: true })));
+    expect(lines).toEqual(["TOSC EL = 100'-0\"", '8" CONC SLAB REINF WITH #5 AT 12"', "OC EW TOP AND BOT, ON PREPARED", "SUBGRADE."]);
   });
 
   it("defaults to the direct note: TOSC line, the sentence, and no type key", () => {
     const m = fixture();
-    expect(tagOf(m, "c")).toEqual(["TOSC EL = 100'-0\"", '8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT ON PREPARED SUBGRADE.']);
+    expect(tagOf(m, "c")).toEqual(["TOSC EL = 100'-0\"", '8" CONC SLAB REINF WITH #5 AT 12"', "OC EW TOP AND BOT, ON PREPARED", "SUBGRADE."]);
   });
 
   it("a slab set to the type key shows only its mark, never the note beside it; its neighbour still shows the note", () => {
@@ -126,7 +137,7 @@ describe("slab tags: one style, two annotation choices", () => {
     expect(tagOf(m, "c")?.at(-1)).toBe("VERIFY AT SLAB DEPRESSION");
     m.ok({ type: "set_element_type", elementIds: ["c"], typeId: "t-s1" });
     const lines = tagOf(m, "c");
-    expect(lines?.[1]).toBe('5" CONC SLAB REINF WITH #4 AT 12" OC EW TOP TYPICAL SLAB.');
+    expect(lines?.slice(1, -1).join(" ")).toBe('5" CONC SLAB REINF WITH #4 AT 12" OC EW TOP, TYPICAL SLAB.');
     expect(lines?.at(-1)).toBe("VERIFY AT SLAB DEPRESSION");
   });
 
@@ -263,5 +274,57 @@ describe("slab legend and the existing concrete schedule", () => {
     const before = JSON.stringify(rows(m, concrete(true)).result);
     m.ok({ type: "set_element_values", elementIds: ["t-s1", "t-s2"], values: { [K.annotation]: "mark" } });
     expect(JSON.stringify(rows(m, concrete(true)).result)).toBe(before);
+  });
+});
+
+describe("which floors a note calls concrete", () => {
+  const says = (thicknessIn: number, extra: { classId?: string; values?: Record<string, string | number> }) => {
+    const m = fixture();
+    m.ok({ type: "create_element", elementId: "x", kind: "slab", levelId: "L1", placement: { kind: "area", outline: rect(120 * FT, 0, 5 * FT, 5 * FT) }, size: { thicknessMm: thicknessIn * IN }, ...extra });
+    return note(m, "x");
+  };
+
+  it("a slab drawn with nothing but its size, or with a finish named, has its note", () => {
+    expect(says(6, {})).toContain('6" CONC SLAB');
+    expect(says(6, { values: { "material.id": "architecture.terrazzo" } })).toContain('6" CONC SLAB');
+  });
+
+  it("paving, planting, timber and thin sheathing are not concrete slabs", () => {
+    expect(says(20, { values: { "material.id": "civil.asphalt_paving" } })).toBe("");
+    expect(says(20, { values: { "material.id": "civil.mulch_bed" } })).toBe("");
+    expect(says(6, { values: { "material.id": "architecture.wood_oak" } })).toBe("");
+    expect(says(0.75, {})).toBe("");
+  });
+
+  it("a layered assembly has a note once its bars are entered", () => {
+    expect(says(8, { values: { "material.layer_set": "custom-floor" } })).toBe("");
+    expect(says(8, { values: { "material.layer_set": "custom-floor", [K.rebarSize]: "#5", [K.rebarSpacingMm]: 12 * IN, [K.rebarDirection]: "EW", [K.rebarLayer]: "both" } })).toContain('8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT');
+  });
+
+  it("the short note reads as one line of text and says nothing of subgrade", () => {
+    const m = fixture();
+    m.ok({ type: "set_element_values", elementIds: ["a"], values: { [K.annotation]: "short" } });
+    expect(slabNoteText(m.head.elements, get(m.head, "a"), "imperial", "short")).toBe('5" SLAB ON GRADE REINF WITH #4 AT 12" OC EA WAY TOP.');
+  });
+});
+
+describe("deck tags", () => {
+  it("a roof deck and a floor deck take the slab note and say what they are, with no concrete words", () => {
+    const m = fixture();
+    m.ok({ type: "create_element", elementId: "rd", kind: "slab", levelId: "L1", classId: "struct.roof_deck", placement: { kind: "area", outline: rect(0, 40 * FT, 10 * FT, 10 * FT) }, size: { thicknessMm: 2 * IN } } as never);
+    const lines = withPackSet(PackSet.create([ARCHITECTURE_PACK, STRUCTURAL_PACK]), () => withModelStatePacks(m.head, () => tagLines(m.head, { elementId: "rd", template: "auto", leader: true })));
+    // Nothing entered yet: a blank to fill in, never a profile nobody chose.
+    expect(lines?.join(" ")).toBe("________ MTL DECK");
+    m.ok({ type: "set_element_values", elementIds: ["rd"], values: { "struct.deck_profile": "1.5WR", "struct.deck_gauge": "22", "struct.deck_type": "TYPE \"B\"", "struct.deck_reference": "S0.02" } });
+    const full = withPackSet(PackSet.create([ARCHITECTURE_PACK, STRUCTURAL_PACK]), () => withModelStatePacks(m.head, () => tagLines(m.head, { elementId: "rd", template: "auto", leader: true })));
+    expect(full?.join(" ")).toContain('1.5WR 22 GA TYPE "B" MTL DECK REF GENERAL NOTES ON SHT S0.02');
+  });
+
+  it("a deck made of concrete keeps the concrete slab note", () => {
+    const m = fixture();
+    m.ok({ type: "create_element", elementId: "cd", kind: "slab", levelId: "L1", classId: "struct.floor_deck", placement: { kind: "area", outline: rect(0, 40 * FT, 10 * FT, 10 * FT) }, size: { thicknessMm: 6 * IN }, values: { "material.id": "architecture.concrete_slab" } } as never);
+    const lines = withPackSet(PackSet.create([ARCHITECTURE_PACK, STRUCTURAL_PACK]), () => withModelStatePacks(m.head, () => tagLines(m.head, { elementId: "cd", template: "auto", leader: true })));
+    expect(lines?.join(" ")).toContain("CONC SLAB");
+    expect(lines?.join(" ")).not.toContain("MTL DECK");
   });
 });

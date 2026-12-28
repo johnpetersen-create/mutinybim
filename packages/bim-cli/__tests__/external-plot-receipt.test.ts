@@ -16,7 +16,7 @@ const expected = {
 
 const pt = (mm: number) => mm * 72 / 25.4;
 
-async function authorPdf(opts: { paper?: number; span?: number; titleOnPaper?: boolean; missing?: boolean; crop?: number } = {}) {
+async function authorPdf(opts: { paper?: number; span?: number; titleOnPaper?: boolean; missing?: boolean; repeated?: boolean; crop?: number } = {}) {
   const scale = opts.paper ?? 1;
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([pt(841 * scale), pt(594 * scale)]);
@@ -28,6 +28,7 @@ async function authorPdf(opts: { paper?: number; span?: number; titleOnPaper?: b
   ] as const) {
     page.drawText(text, { x: pt(x), y: pt(y), size: 12, font });
   }
+  if (opts.repeated) page.drawText("PLOT CONTROL A", { x: pt(100), y: pt(400), size: 12, font });
   if (opts.crop) page.setCropBox(0, 0, pt(841 * opts.crop), pt(594 * opts.crop));
   return pdf.save();
 }
@@ -72,4 +73,29 @@ it("checks original author bytes and refuses physical A1 shrink, content-only sh
   const absent = await check("unobserved", await authorPdf({ titleOnPaper: false, missing: true }));
   expect(absent).toMatchObject({ exit: 1, receipt: { assessment: { status: "needs_review",
     issues: ["title_block", "scale_unobserved"], measuredSpanMm: null } } });
+
+  const repeated = await check("repeated", await authorPdf({ repeated: true }));
+  expect(repeated).toMatchObject({ exit: 1, receipt: { evidence: { scaleAnchors: null }, assessment: { issues: ["scale_unobserved"], measuredSpanMm: null } } });
 }, 90_000);
+
+it("reads an author PDF without loading model commands, add-ons or rendering", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mutiny-plot-files-"));
+  const pdf = join(dir, "author.pdf"), expectation = join(dir, "expectation.json");
+  await writeFile(pdf, await authorPdf());
+  await writeFile(expectation, JSON.stringify(expected));
+  const moduleUrl = (source: string) => "data:text/javascript," + encodeURIComponent(source);
+  const loader = moduleUrl(`
+    export function load(name, context, next) {
+      const blocked = ["/bim-cli/src/cli.ts", "/bim-first-party/src/", "/bim-mcp-packs/src/index.ts",
+        "/bim-kernel/src/index.ts", "/bim-sheets/src/index.ts"];
+      if (blocked.some(path => name.includes(path))) throw new Error("Unexpected model import: " + name);
+      return next(name, context);
+    }
+  `);
+  const preload = moduleUrl(`import { register } from "node:module"; register(${JSON.stringify(loader)});`);
+  const result = spawnSync(process.execPath, ["--import", preload, resolve("packages/bim-cli/bin/mutiny.mjs"),
+    "plot-receipt", pdf, "--expect", expectation], { encoding: "utf8", timeout: 20_000 });
+  expect(result.error).toBeUndefined();
+  if (result.status !== 0) throw new Error(result.stderr || result.stdout || "No plot receipt.");
+  expect(JSON.parse(result.stdout)).toMatchObject({ number: "A-124", assessment: { status: "matches_selected_controls" } });
+});

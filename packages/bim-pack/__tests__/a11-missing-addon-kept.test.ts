@@ -35,12 +35,47 @@ describe("a11 missing add-on kept", () => {
     expect(writePackPin(read.pin)).toEqual(stored);
   });
 
+  it("stops at a repeated object when reading kept fields from memory", () => {
+    const kept: Record<string, unknown> = { catalogue: "current" };
+    kept.extensions = kept;
+    const read = readStoredPackPin({ id: "acme", version: "1.2.0", extensions: kept });
+    if (!read.ok) throw new Error(read.reason);
+    expect(writePackPin(read.pin)).toEqual({ id: "acme", version: "1.2.0", catalogue: "current" });
+  });
+
+  it("never takes a missing pin identity from kept fields", () => {
+    expect(readStoredPackPin({ version: "1.2.0", extensions: { id: "acme" } }).ok).toBe(false);
+    expect(readStoredPackPin({ id: "acme", extensions: { extensions: { version: "1.2.0" } } }).ok).toBe(false);
+  });
+
+  it("keeps JSON property names and outer values when repairing older saves", () => {
+    const fields = { ["__proto__"]: { label: "kept" }, constructor: "also kept", catalogue: "current" };
+    const pin = { id: "acme", version: "1.2.0", catalogue: "current", extensions: { ...fields, catalogue: "old" } };
+    const read = readStoredPackPin(pin);
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.pin.extensions).toEqual(fields);
+    expect(writePackPin(read.pin)).toEqual({ id: "acme", version: "1.2.0", ...fields });
+  });
+
+  it("keeps unreadable tiers but still rejects misplaced known fields on new pins", () => {
+    const pin = { id: "acme", version: "1.2.0" };
+    const stored = { ...pin, digest, tier: { future: true } };
+    const read = readStoredPackPin(stored);
+    if (!read.ok) throw new Error(read.reason);
+    expect(writePackPin(read.pin)).toEqual(stored);
+    expect(() => writePackPin({ ...pin, digest })).toThrow(/together/);
+    expect(() => writePackPin({ ...pin, digest, extensions: { tier: "data" } })).toThrow(/kept pin field/);
+    expect(() => writePackPin({ ...pin, tier: "data", extensions: { digest } })).toThrow(/kept pin field/);
+    expect(() => writePackPin({ ...pin, extensions: { extensions: { digest, tier: "data" } } })).toThrow(/kept pin field/);
+  });
+
   it("a pin from before digests, an unknown tier and a foreign digest read without loss", () => {
     expect(readStoredPackPins([{ id: "struct", version: "0.1.0" }])).toEqual([{ id: "struct", version: "0.1.0" }]);
     const odd = readStoredPackPin({ id: "acme", version: "2.0.0", digest: "blake3:abcdef0123456789", tier: "isolate" });
     if (!odd.ok) throw new Error(odd.reason);
     expect(odd.pin).toEqual({ id: "acme", version: "2.0.0", tier: "isolate", extensions: { digest: "blake3:abcdef0123456789" } });
     expect(odd.notes.length).toBe(2);
+    expect(writePackPin(odd.pin)).toEqual({ id: "acme", version: "2.0.0", digest: "blake3:abcdef0123456789", tier: "isolate" });
     expect(readStoredPackPins([{ id: "" }, { id: "ok", version: "1.0.0" }])).toEqual([{ id: "ok", version: "1.0.0" }]);
   });
 });

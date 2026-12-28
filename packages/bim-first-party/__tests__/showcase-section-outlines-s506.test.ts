@@ -5,11 +5,11 @@
  * W12X26 is drawn from its real section and keeps its catalogue weight, and the H and cruciform columns are cut in
  * plan as their outlines, turned and off their points as drawn.
  */
-import { buildSheetSceneFor, columnSectionPlan, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sectionProperties, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { visibleViewLevelElements, buildSheetSceneFor, columnSectionPlan, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sectionProperties, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { STRUCTURAL_FIELD_PROVIDER } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
-import { OWN_SECTION_TAKEOFF, S506_ANGLE, S506_CROSS, S506_H, S506_W12X26, SECTION_OUTLINES_SCHEDULE_VIEW, SECTION_OUTLINES_SHEET, SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
+import { OWN_SECTION_TAKEOFF, S506_ANGLE, S506_CROSS, S506_H, S506_W12X26, SECTION_OUTLINES_SCHEDULE_VIEW, SECTION_OUTLINES_PLAN_VIEW, SECTION_OUTLINES_SHEET, SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -59,7 +59,12 @@ it("cuts each column in plan as its turned outline, where it is drawn", () => {
   const xs = c.map((q) => q.x - cross.position.x);
   expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(2 * IN, 1);
   const scene = JSON.stringify(buildSheetSceneFor(model, SECTION_OUTLINES_SHEET, { projectName: "Showcase" }));
-  for (const id of Object.values(ids)) expect(scene).toContain(`"${id}"`);
+  // The beams are named by their keys. A column with a drawn outline and no section or base plate has nothing to
+  // be keyed with (columns are never called out by mark), so it is checked in the view itself.
+  for (const id of [ids.angle, ids.wide]) expect(scene).toContain(`"${id}"`);
+  const view = model.elements[SECTION_OUTLINES_PLAN_VIEW];
+  if (view?.kind !== "view") throw new Error("plan view");
+  expect(visibleViewLevelElements(model, view).map((el) => el.id)).toEqual(expect.arrayContaining([ids.h, ids.cross]));
 });
 
 it("keeps S-506's labels clear", () => {

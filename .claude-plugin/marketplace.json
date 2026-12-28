@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "mutinybim",
+  "metadata": {
+    "description": "Work on MutinyBIM building models from Claude Code."
+  },
+  "owner": {
+    "name": "PermitZIP",
+    "url": "https://permitzip.com"
+  },
+  "plugins": [
+    {
+      "name": "mutinybim",
+      "strict": false,
+      "skills": ["./"],
+      "source": "./packages/bim-plugin/skills/mutinybim",
+      "description": "Read a building model, preview a script that changes it, and apply the change after you approve it. Covers architecture, structure and MEP.",
+      "author": {
+        "name": "PermitZIP",
+        "url": "https://permitzip.com"
+      },
+      "homepage": "https://mutinybim.com",
+      "repository": "https://github.com/permitzip/mutinybim",
+      "license": "Apache-2.0",
+      "keywords": ["bim", "aec", "mep", "ifc", "building-model", "mcp"],
+      "category": "design",
+      "mcpServers": {
+        "mutinybim": {
+          "type": "http",
+          "url": "https://app.mutinybim.com/mcp"
+        }
+      }
+    }
+  ]
+}

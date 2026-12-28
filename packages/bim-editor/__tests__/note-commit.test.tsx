@@ -24,3 +24,19 @@ test.each([
     expect(onCommit).toHaveBeenCalledWith(initial)
   },
 )
+
+test('a unit symbol keeps its case on screen, across a style change, and in what is saved', async () => {
+  const onCommit = jest.fn()
+  const initial = [{ runs: [{ text: 'Trip 30 m', bold: true }, { text: 'A, not 30 MA' }] }]
+  render(<TooltipProvider>
+    <NoteEditor printCapitals origin={{ x: 0, y: 0 }} rotation={0} width={100} height={null}
+      paper={{ x: 420, y: 297 }} pxPerMm={2} size={2} lineSpacing={1}
+      initial={initial} overflow={false} onDraft={jest.fn()} onCommit={onCommit} onDiscard={jest.fn()} />
+  </TooltipProvider>)
+  const input = await screen.findByTestId('note-editor')
+  expect(screen.getByTestId('note-editor-box')).toHaveStyle({ textTransform: 'uppercase' })
+  const kept = Array.from(input.querySelectorAll<HTMLElement>('[style]')).filter((el) => el.style.textTransform === 'none').map((el) => el.textContent)
+  expect(kept.join('')).toBe('mAMA')
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(onCommit).toHaveBeenCalledWith(initial)
+})

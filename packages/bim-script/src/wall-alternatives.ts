@@ -69,7 +69,7 @@ function evidence(model: ModelState, id: string): WallAlternativeEvidence {
   return Number.isFinite(mm) && mm > 0 ? { status: "measured", centerline: lengthMm(mm) } : { status: "unsupported", kind: "wall" };
 }
 
-function checkAlternative(model: ModelState, ids: readonly string[], before: readonly WallAlternativeEvidence[], draft: WallAlternativeDraft, features: readonly string[]): WallAlternativeCheck {
+function checkAlternative(model: ModelState, before: readonly { readonly wallId: string; readonly prior: WallAlternativeEvidence }[], draft: WallAlternativeDraft, features: readonly string[]): WallAlternativeCheck {
   const label = typeof draft?.label === "string" ? draft.label.trim().slice(0, 100) : "";
   if (!label) return { status: "unsupported", label: "Unnamed alternative", reason: "Give each edit a short label." };
   if (draft.base?.modelId !== model.modelId || draft.base?.revision !== Number(model.revision)) {
@@ -97,8 +97,8 @@ function checkAlternative(model: ModelState, ids: readonly string[], before: rea
   }
   if (!after) return { status: "refused", label, reason: "The edit did not produce a readable preview." };
   const next = after;
-  const walls = ids.map((wallId, i): WallAlternativeRow => {
-    const prior = before[i]!, current = evidence(next, wallId);
+  const walls = before.map(({ wallId, prior }): WallAlternativeRow => {
+    const current = evidence(next, wallId);
     if (prior.status === "unsupported" || current.status === "unsupported") return { wallId, status: "unsupported", before: prior, after: current };
     if (prior.status === "measured" && current.status === "measured") {
       return { wallId, status: "matched", before: prior, after: current, delta: measure("length", current.centerline.value - prior.centerline.value, "m") };
@@ -134,10 +134,10 @@ export function compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativ
     if (!isReadonlyArray(spec.alternatives) || spec.alternatives.length !== 2) return { status: "not_checked", reason: "Supply exactly two proposed edits." };
 
     const ids = [...new Set(spec.wallIds)].sort();
-    const before = ids.map((id) => evidence(model, id));
+    const before = ids.map((wallId) => ({ wallId, prior: evidence(model, wallId) }));
     const base = { modelId: model.modelId, revision: Number(model.revision) };
-    const first = checkAlternative(model, ids, before, spec.alternatives[0], slice.features);
-    const second = checkAlternative(model, ids, before, spec.alternatives[1], slice.features);
+    const first = checkAlternative(model, before, spec.alternatives[0], slice.features);
+    const second = checkAlternative(model, before, spec.alternatives[1], slice.features);
     const comparable = first.status === "checked" && second.status === "checked" && first.totals !== undefined && second.totals !== undefined;
     return { status: comparable ? "comparable" : "not_comparable", base, alternatives: [first, second] };
   });

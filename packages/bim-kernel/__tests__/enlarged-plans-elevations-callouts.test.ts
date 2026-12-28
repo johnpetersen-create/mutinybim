@@ -54,13 +54,14 @@ function apply(m: ModelState, cmd: Command): ModelState {
 }
 
 describe("enlarged plans (Revit-style callout creates cropped view + live bubble)", () => {
-  it("creates a cropped enlarged plan inheriting parent level/discipline and places a live callout in one batch", () => {
+  it.each([undefined, true, false])("inherits level and discipline and keeps the callout live with showLabel=%s", (showLabel) => {
     let m = baseModel();
     const steps = enlargedPlanCommands(m, {
       parentViewId: "v-overall",
       viewId: "v-restroom",
       calloutId: "co-restroom",
       name: "Enlarged Restroom Plan",
+      ...(showLabel !== undefined ? { showLabel } : {}),
       box: { min: { x: 10 * FT, y: 10 * FT }, max: { x: 24 * FT, y: 20 * FT } },
     });
     expect(Array.isArray(steps)).toBe(true);
@@ -86,9 +87,12 @@ describe("enlarged plans (Revit-style callout creates cropped view + live bubble
     m = apply(m, { type: "place_viewport", viewportId: "vp-restroom", sheetId: "s-p401", viewId: "v-restroom", center: { x: 300, y: 250 }, scale: 48 });
     expect(calloutHead(m, { viewId: "v-restroom" })).toMatchObject({ top: "1", bottom: "P-401", resolved: true });
 
+    const item = m.elements["co-restroom"];
+    if (item?.kind !== "drawing_item") throw new Error("Missing callout");
+    expect(item.callout?.showLabel).toBe(showLabel);
     const scene = buildViewScene(m, "v-overall").scene;
     expect(scene.primitives.some((p) => p.kind === "text" && p.text === "P-401")).toBe(true);
-    expect(scene.primitives.some((p) => p.kind === "text" && p.text === "ENLARGED RESTROOM PLAN")).toBe(true);
+    expect(scene.primitives.some((p) => p.kind === "text" && p.text === "ENLARGED RESTROOM PLAN")).toBe(showLabel !== false);
 
     // Move viewport to P-402 -> callout bubble updates live and P-101 sheetDependsOn tracks it
     m = apply(m, { type: "create_sheet", sheetId: "s-p402", number: "P-402", name: "Enlarged Plans 2" });

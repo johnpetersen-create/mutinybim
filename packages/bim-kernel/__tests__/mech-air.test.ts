@@ -24,6 +24,9 @@ import {
   placedGeometry,
   placedSymbol,
   planCommit,
+  reviewRouteSelection,
+  scopeSummary,
+  tagFieldValue,
   validateModel,
   viewLevelElements,
   type BimElement,
@@ -36,6 +39,7 @@ import {
   type RunSegment,
   type ViewElement,
 } from "../src";
+import { elementRecord } from "../src/schedules/records";
 import { elementSolid } from "../src/drawing/solids";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 
@@ -319,6 +323,28 @@ describe("flex duct (mechanical WS4 T2)", () => {
     expect(validateModel(m.head)).toEqual([]);
     expect(flexLengthMm(flex)).toBeGreaterThan(3 * FT);
     expect(said).toMatch(/^8"Ø flex, \d+'-\d+(?: \d+\/\d+)?", from /);
+  });
+
+  it("reports the full axis through the stored flex points in reviews, selections and schedules", () => {
+    const m = withBranch();
+    m.ok({ type: "route_flex", segmentId: "fx-1", from: openEnd(m), to: { partId: "sd-1", connectorId: "neck" } });
+    const flex = m.el("fx-1");
+    if (flex.kind !== "run_segment" || !flex.flex) throw new Error("missing flex");
+    const points = [flex.start, ...flex.flex.path, flex.end];
+    let mm = 0;
+    for (const [i, a] of points.entries()) {
+      const b = points[i + 1];
+      if (b) mm += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    }
+    const review = reviewRouteSelection(m.head, { system: SA.id, members: [flex.id] });
+    expect(review.members[0]?.axisLength?.value).toBeCloseTo(mm / 1000, 8);
+    expect(scopeSummary(m.head, [flex.id]).lengthMm).toBe(Math.round(mm));
+    const record = elementRecord(m.head, flex, new Map());
+    expect(record?.numbers.length).toBeCloseTo(mm, 6);
+    const inches = Math.round(mm / IN);
+    expect(record?.values.length).toBe(`${Math.floor(inches / 12)}'-${inches % 12}"`);
+    expect(tagFieldValue(m.head, flex, "length")).toBe(`${Math.floor(inches / 12)}'-${inches % 12}"`);
+    expect(tagFieldValue({ ...m.head, settings: { ...m.head.settings, unitSystem: "metric" } }, flex, "length")).toBe(String(Math.round(mm)));
   });
 
   it("bends to follow the diffuser when it moves, still linked", () => {

@@ -20,6 +20,7 @@ const MERGE_REVIEWS: MergeApprovalSource = {
   proposalFor: async () => null,
 };
 type Body = Record<string, unknown>;
+const SEND_NOW = "unchanged now. That only asks them";
 
 function bodyOf(result: unknown): Body {
   const text = ((result as { content?: { text?: string }[] }).content ?? [])[0]?.text ?? "";
@@ -37,6 +38,7 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
   /** Every proposal the gate saw, and how many times the person was actually asked. */
   const proposals: ApprovalProposal[] = [];
   let asked = 0;
+  let says: "approved" | "declined" = "approved";
   let copyRole: "proposal" | "private" | "unsupported" = "proposal";
   let withdrawAtGate = false;
   let withdrawn = false;
@@ -55,12 +57,14 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
       async decide(extra, proposal) {
         proposals.push(proposal);
         if (withdrawAtGate && proposal.branchRule) withdrawn = true;
-        return inner.decide(extra, proposal, { confirm: async () => { asked += 1; return "approved"; } });
+        return inner.decide(extra, proposal, { confirm: async () => { asked += 1; return says; } });
       },
     };
     // The local server has no per-copy identities. Supply a synthetic rights-aware
     // lineage response, or exercise the unmodified unsupported server response.
     const withModel: typeof local.withModel = (extra, args, work) => local.withModel(extra, args, async (session) => {
+      // Somebody in a meeting waits for whatever is previewed with a request.
+      session.reportAsk = async () => true;
       if (args.branch === "main" && !session.branch() && copyRole !== "unsupported") {
         const model = session.model.bind(session);
         session.model = () => withdrawn ? { ...model(), settings: { ...model().settings, branchApprovals: "each_step" } } : model();
@@ -110,6 +114,7 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
 
     const protectedByDefault = await preview(levels("initial-protected", 1, 60000), { branch: "Architect A" });
     expect(protectedByDefault).not.toHaveProperty("lands_without_approval");
+    expect(await preview(levels("initial-protected", 1, 60000), { branch: "Architect A", request: "r" })).toMatchObject({ next: expect.stringContaining(SEND_NOW) });
     const enable = await preview(script('branches.setApprovals(ctx, { approvals: "none" }); ctx.label("Library");'), { branch: "main" });
     expect(enable).toMatchObject({ approval: "ask_every_time" });
     expect(await applyCounting(enable)).toMatchObject({ asked: true, result: { status: "saved" } });
@@ -119,6 +124,7 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
     // Creating a branch doesn't move the connection, so name the branch.
     const big = await preview(levels("lvl-a", 60, 20000), { branch: "Architect A" });
     expect(big).toMatchObject({ approval: "ask_every_time", lands_without_approval: true, approval_rule: expect.stringContaining("branches.setApprovals") });
+    expect(big.next).toContain("may save without another prompt");
     const landed = await applyCounting(big);
     expect(landed.asked).toBe(false);
     expect(landed.result).toMatchObject({ status: "saved", approved_by: "branch_rule", approval_note: BRANCH_RULE_NOTE });
@@ -135,6 +141,7 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
 
     const removal = await preview(script('ctx.edit({ type: "delete_elements", ids: ["lvl-a-0"], policy: "disconnect" });', "{ levels: true }"), { branch: "Architect A" });
     expect(removal).toMatchObject({ lands_without_approval: true });
+    expect(removal.next).toContain("may save without another prompt");
     const removed = await applyCounting(removal);
     expect(removed).toMatchObject({ asked: false, result: { status: "saved", approved_by: "branch_rule" } });
     expect((await models.head(onA))!.elements["lvl-a-0"]).toBeUndefined();
@@ -142,9 +149,52 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
     // Main is protected: it asks, and its preview doesn't claim otherwise.
     const onMain = await preview(levels("lvl-main", 1, 30000), { branch: "main" });
     expect(onMain).not.toHaveProperty("lands_without_approval");
+    expect(onMain.next).not.toContain("unattended");
     const mainLanded = await applyCounting(onMain);
     expect(mainLanded).toMatchObject({ asked: true, result: { status: "saved" } });
     expect(mainLanded.result).not.toHaveProperty("approved_by");
+  }, 240_000);
+
+  it("tells an assistant to send a requested change at once only where that is sure to ask", async () => {
+    const next = async (branch: string) => (await preview(levels("asked", 1, 70000), { branch, request: "r" })).next;
+    expect(await next("main")).toContain(SEND_NOW);
+    expect(await next("Architect A")).not.toContain(SEND_NOW);
+    // The rule can't be read, so it may be on.
+    copyRole = "unsupported";
+    try {
+      expect(await next("Architect A")).not.toContain(SEND_NOW);
+    } finally {
+      copyRole = "proposal";
+    }
+  }, 240_000);
+
+  it("asks for a change it said to send at once, though the owner allows unattended work before it is sent", async () => {
+    const allow = async (approvals: "each_step" | "none") =>
+      expect(await apply(await preview(script(`branches.setApprovals(ctx, { approvals: "${approvals}" });`), { branch: "main" }))).toMatchObject({ status: "saved" });
+    await allow("each_step");
+    const promised = await preview(levels("promised", 1, 71000), { branch: "Architect A", request: "r" });
+    expect(promised).toMatchObject({ next: expect.stringContaining(SEND_NOW), apply_with: { args: { ask_first: true } } });
+    const plain = await preview(levels("plain", 1, 72000), { branch: "Architect A" });
+    expect((plain.apply_with as { args: Body }).args).not.toHaveProperty("ask_first");
+    expect(plain.next).not.toContain("until they click Approve");
+    await allow("none");
+
+    // Without the promise the rule of the moment counts, as before. This also moves the branch on, so the other one is checked again on the new head.
+    expect(await applyCounting(plain)).toMatchObject({ asked: false, result: { status: "saved", approved_by: "branch_rule" } });
+    says = "declined";
+    try {
+      expect(await applyCounting(promised)).toMatchObject({ asked: true, result: { status: "not_approved" } });
+    } finally {
+      says = "approved";
+    }
+    expect((await models.head(onA))!.elements["promised-0"]).toBeUndefined();
+    // The same call again asks again.
+    const again = await applyCounting(promised);
+    expect(again).toMatchObject({ asked: true, result: { status: "saved" } });
+    expect(again.result).not.toHaveProperty("approved_by");
+    expect(proposals.at(-1)).toMatchObject({ rebasedOnto: expect.any(Number) });
+    expect(proposals.at(-1)).not.toHaveProperty("branchRule");
+    expect((await models.head(onA))!.elements["promised-0"]).toBeDefined();
   }, 240_000);
 
   it("lands field-block sheet edits without a card; real lock and sign-off steps still ask", async () => {
@@ -190,9 +240,16 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
 
     const closing = await preview(script('branches.mergeInto(ctx, { source: "Engineer B", target: "Architect A", closeSource: true });'), { branch: "Architect A" });
     expect(closing).not.toHaveProperty("lands_without_approval");
+    expect(closing.approval_reasons).toContainEqual(expect.stringContaining("approval each time"));
+    expect(closing.next).not.toContain("without another prompt");
     const review = () => preview(script('branches.mergeInto(ctx, { source: "Engineer B", target: "Architect A", summary: "Bring B in" });'), { branch: "Architect A" });
     const first = await review();
     expect(first).toMatchObject({ kind: "branch_action", lands_without_approval: true, merge_into: { creates: expect.arrayContaining(["lvl-b-0"]) } });
+    expect(first.message).not.toContain("until a person approves");
+    expect(first.message).toContain("Nothing was saved");
+    expect(first.next).toContain("may save without another prompt");
+    expect(first.approval_reasons).toEqual([expect.stringContaining("unless the branch rule allows")]);
+    expect((first.apply_with as { args: Body }).args.approval).toBe("ask_every_time");
     const targetBefore = (await models.head(onA))!.revision;
     // Another writer adds to the source. The target and the script itself are unchanged.
     expect(await apply(await preview(levels("later", 1, 41000), { branch: "Engineer B" }))).toMatchObject({ status: "saved" });

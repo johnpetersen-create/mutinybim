@@ -14,7 +14,8 @@
   "description": "MutinyBIM add-on (pack) authoring surface: the one import a pack uses. Re-exports the versioned pack contract, every layer's extension points and the types their items need, plus the pack conformance suite. Internal contract (PACK-CONTRACT.md), not yet a public promise. Must not import any host app's code.",
   "exports": {
     ".": "./src/index.ts",
-    "./runtime": "./src/runtime.ts"
+    "./runtime": "./src/runtime.ts",
+    "./install": "./src/install/index.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

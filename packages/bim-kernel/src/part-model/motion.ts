@@ -35,7 +35,7 @@ export function escapingRestBounds(drawnKey: string, bodies: readonly ResolvedBo
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < mesh.positions.length; i += 3) {
-      const point: Vec3Tuple = [mesh.positions[i]!, mesh.positions[i + 1]!, mesh.positions[i + 2]!];
+      const point: Vec3Tuple = [mesh.positions[i] ?? NaN, mesh.positions[i + 1] ?? NaN, mesh.positions[i + 2] ?? NaN];
       if (body.drawnBounds.some((b) => axes.every((a) => b.min[a] <= point[a] && point[a] <= b.max[a]))) continue;
       for (const a of axes) {
         min[a] = Math.min(min[a], point[a]);
@@ -80,8 +80,10 @@ export function sweepWitnessPrisms(state: SweepState): Array<readonly [Vec3Tuple
     if (loops.length !== 1 || ring?.length !== 4) continue;
     // Four non-zero edges, alternating between the U and V axes, form a rectangle.
     if (!ring.every(([u, v], i) => {
-      const [x, y] = ring[(i + 1) % ring.length]!;
-      const [nextX, nextY] = ring[(i + 2) % ring.length]!;
+      const next = ring[(i + 1) % ring.length], afterNext = ring[(i + 2) % ring.length];
+      if (next === undefined || afterNext === undefined) return false;
+      const [x, y] = next;
+      const [nextX, nextY] = afterNext;
       return (u === x && v !== y && nextX !== x && nextY === y) ||
         (v === y && u !== x && nextY !== y && nextX === x);
     })) continue;
@@ -119,7 +121,8 @@ export function encloseSweptMeshes(bounds: SweptBounds, first: SweepState, repre
     if (!box) continue;
     const joints: ResolvedJoint[] = [];
     for (let j = carrier.get(body.id); j; j = carrier.get(j.parent)) joints.push(j);
-    const rest = ([0, 1, 2] as const).map((a) => float32Ulp(restBoxes(body, represented).reduce((m, b) => Math.max(m, Math.abs(b.min[a]), Math.abs(b.max[a])), 0)) / 2);
+    const storageError = (a: 0 | 1 | 2) => float32Ulp(restBoxes(body, represented).reduce((m, b) => Math.max(m, Math.abs(b.min[a]), Math.abs(b.max[a])), 0)) / 2;
+    const rest: Vec3Tuple = [storageError(0), storageError(1), storageError(2)];
     const lo: [number, number, number] = [...box.min];
     const hi: [number, number, number] = [...box.max];
     for (const a of [0, 1, 2] as const) {
@@ -127,7 +130,7 @@ export function encloseSweptMeshes(bounds: SweptBounds, first: SweepState, repre
       const slides = joints.some((j) => j.kind === "prismatic" && j.axis?.along[a] !== 0);
       // A rotation can mix the rest-coordinate errors. On an unchanged axis, monotonic
       // rounding of the exact extremes already accounts for the storage error.
-      const restPad = rotates ? Math.hypot(...rest) : slides ? rest[a]! : 0;
+      const restPad = rotates ? Math.hypot(...rest) : slides ? rest[a] : 0;
       lo[a] = Math.min(lo[a], Math.fround(lo[a] - restPad));
       hi[a] = Math.max(hi[a], Math.fround(hi[a] + restPad));
       min[a] = Math.min(min[a], lo[a]);
@@ -191,13 +194,20 @@ export function largestTurnDeg(states: readonly SweepState[]): number {
     const prevJoints = states[i - 1]?.joints ?? [];
     const nowJoints = states[i]?.joints ?? [];
     for (let k = 0; k < prevJoints.length; k++) {
-      const j = prevJoints[k]!;
+      const j = jointAt(prevJoints, k);
       if (j.kind !== "revolute") continue;
       const after = nowJoints[k]?.id === j.id ? nowJoints[k] : nowJoints.find((x) => x.id === j.id);
       most = Math.max(most, jointStep(j, after));
     }
   }
   return most;
+}
+
+/** The joint in a slot: every state of one sweep lists the same joints in the same order. */
+function jointAt(joints: readonly ResolvedJoint[], slot: number): ResolvedJoint {
+  const joint = joints[slot];
+  if (!joint) throw new Error("A state of this sweep is missing one of the part's joints.");
+  return joint;
 }
 
 /**
@@ -220,26 +230,25 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
   if (!firstState) return null;
   const reach = new Map<string, Reach>();
   const firstCarrierSlot = new Map<string, number>();
-  for (let k = 0; k < firstState.joints.length; k++) {
-    const j = firstState.joints[k]!;
-    firstCarrierSlot.set(j.child, k);
-  }
+  for (const [k, j] of firstState.joints.entries()) firstCarrierSlot.set(j.child, k);
   let prev: SweepState | null = null;
   const steps = new Array<number>(firstState.joints.length).fill(0);
   for (let si = 0; si < states.length; si++) {
-    const state = states[si]!;
+    const state = states[si];
+    if (state === undefined) throw new Error("This sweep is missing one of its states.");
     if (prev) {
       const pj = prev.joints;
       const nj = state.joints;
       for (let k = 0; k < pj.length; k++) {
-        const j = pj[k]!;
+        const j = jointAt(pj, k);
         const after = nj[k]?.id === j.id ? nj[k] : nj.find((x) => x.id === j.id);
         const step = jointStep(j, after);
         steps[k] = step;
       }
     }
     for (let bi = 0; bi < state.bodies.length; bi++) {
-      const body = state.bodies[bi]!;
+      const body = state.bodies[bi];
+      if (body === undefined) throw new Error("A state of this sweep is missing one of the part's bodies.");
       if (body.drawnBounds.length === 0) continue;
       let r = reach.get(body.id);
       const boxes = restBoxes(body, represented);
@@ -247,7 +256,7 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
         const chainSlots: number[] = [];
         for (let slot = firstCarrierSlot.get(body.id); slot !== undefined && chainSlots.length <= firstCarrierSlot.size; ) {
           chainSlots.push(slot);
-          slot = firstCarrierSlot.get(firstState.joints[slot]!.parent);
+          slot = firstCarrierSlot.get(jointAt(firstState.joints, slot).parent);
         }
         r = {
           min: [Infinity, Infinity, Infinity],
@@ -268,7 +277,9 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
       const corners = new Array<Vec3Tuple>(rc.length);
       const m = body.transform;
       for (let ci = 0; ci < rc.length; ci++) {
-        const c = apply(m, rc[ci]!);
+        const rest = rc[ci];
+        if (rest === undefined) throw new Error("A body of this sweep is missing a corner.");
+        const c = apply(m, rest);
         corners[ci] = c;
         if (c[0] < r.min[0]) r.min[0] = c[0];
         if (c[1] < r.min[1]) r.min[1] = c[1];
@@ -281,8 +292,9 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
         const pj = prev.joints;
         const chainSlots = r.chainSlots;
         for (let li = 0; li < chainSlots.length; li++) {
-          const slot = chainSlots[li]!;
-          const j = pj[slot]!;
+          const slot = chainSlots[li];
+          if (slot === undefined) throw new Error("A body of this sweep is missing a joint it rides on.");
+          const j = jointAt(pj, slot);
           const step = steps[slot] ?? 0;
           if (j.kind === "fixed" || step === 0) continue;
           const along = j.axis?.along;
@@ -305,7 +317,8 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
         // Each turn counts its own step: two on one line can undo each other only when their values cancel exactly, which
         // two values that each read the driver needn't do between tested states (Fable r4c probe).
         for (let ci = 0; ci < r.before.length; ci++) {
-          const c = r.before[ci]!;
+          const c = r.before[ci];
+          if (c === undefined) throw new Error("A body of this sweep is missing a corner.");
           // `path`: how far the joints so far can carry the point. `p` and `held`: a point that rides with the next joint's
           // child and the most the links so far keep the corner from it, whatever those joints do (the rigid chain's reach).
           let path = 0;
@@ -313,8 +326,9 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
           let p: Vec3Tuple = c;
           let held = 0;
           for (let li = 0; li < chainSlots.length; li++) {
-            const slot = chainSlots[li]!;
-            const j = pj[slot]!;
+            const slot = chainSlots[li];
+            if (slot === undefined) throw new Error("A body of this sweep is missing a joint it rides on.");
+            const j = jointAt(pj, slot);
             const step = steps[slot] ?? 0;
             const axisAt = j.axis?.at;
             scale = Math.max(scale, Math.abs(j.value ?? 0));
@@ -355,12 +369,12 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
   for (const [id, r] of reach) {
     missedByBody[id] = r.missed;
     missedMm = Math.max(missedMm, r.missed);
-    for (let a = 0; a < 3; a++) {
+    for (const a of [0, 1, 2] as const) {
       const grow = r.moves[a] ? r.missed : 0;
-      r.min[a] = r.min[a]! - grow;
-      r.max[a] = r.max[a]! + grow;
-      if (r.min[a]! < min[a]!) min[a] = r.min[a]!;
-      if (r.max[a]! > max[a]!) max[a] = r.max[a]!;
+      r.min[a] -= grow;
+      r.max[a] += grow;
+      if (r.min[a] < min[a]) min[a] = r.min[a];
+      if (r.max[a] > max[a]) max[a] = r.max[a];
     }
     byBody[id] = { min: r.min, max: r.max };
   }

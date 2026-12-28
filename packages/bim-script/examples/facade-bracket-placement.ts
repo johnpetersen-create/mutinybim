@@ -16,6 +16,10 @@
  * measured on its own turned body (centreline, thickness and direction), so
  * a building a fraction of a degree off the grid reads the same.
  *
+ * A part that touches a roof's edge the same way (a fascia, rake trim, a
+ * gutter) is held up by the roof. What belongs outdoors and touches nothing,
+ * such as a site light, says so on its type: `param("site", { value: true })`.
+ *
  * Still found: the same row 300 mm off the face (near the wall, not on it)
  * and a bench standing in mid-air out in the parking lot: each is
  * `outside-building`.
@@ -40,7 +44,7 @@ const BRACKET = { width: 150, out: 300, height: 250, base: 2600, along: [-1800, 
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall", "slab", "part", "part_type"] },
+  reads: { levels: true, kinds: ["wall", "slab", "architecture.roof", "part", "part_type"] },
   parameters: {},
   run(ctx) {
     ctx.note({ publicNote: "Compare a synthetic eave bracket row against the placement and clash checks. Check its fixings to the wall separately." });
@@ -59,12 +63,19 @@ export default defineScript({
     for (const x of BRACKET.along) row.box({ length: mm(BRACKET.width), width: mm(BRACKET.out), height: mm(BRACKET.height) }, { x: mm(x), y: mm(BRACKET.out / 2), base: mm(0) });
     const bench = parts.part("Bench", { type: "Free-standing, 1200 mm", category: "generic" });
     bench.box({ length: mm(1200), width: mm(400), height: mm(450) });
+    const fascia = parts.part("Fascia board", { type: "4 m long, 25 x 250 mm", category: "generic", hosting: "free" });
+    fascia.box({ length: mm(4000), width: mm(25), height: mm(250) }, { x: mm(0), y: mm(12.5), base: mm(0) });
+    const light = parts.part("Site light", { type: "4 m pole", category: "lighting_fixture" });
+    light.box({ length: mm(150), width: mm(150), height: mm(4000) });
+    light.param("site", { label: "Belongs outdoors", value: true });
     ctx.edit({
       type: "save_part_types",
-      label: "Eave bracket row and a bench",
+      label: "Eave bracket row, fascia, site light and a bench",
       types: [
         { typeId: "example.eave-bracket-row", definition: row.build() },
         { typeId: "example.bench", definition: bench.build() },
+        { typeId: "example.fascia", definition: fascia.build() },
+        { typeId: "example.site-light", definition: light.build() },
       ],
     });
 
@@ -77,9 +88,14 @@ export default defineScript({
     // A bench out in the parking lot, 1 m off the ground, on nothing.
     const out = equipment.place(ctx, { level, type: "example.bench", at: at(3000, -6000), height: mm(1000), mark: "BN-1" });
 
-    const findings = checks.clashes(ctx, { ids: [onFace.id, offWall.id, out.id], involving: true, types: ["placement", "hard", "soft"] });
-    ctx.report("Parts", { onFace: onFace.id, offWall: offWall.id, bench: out.id, facade });
-    // Expect two: EB-2 and BN-1 outside the building. EB-1 bears on the facade: none.
+    // A flat roof to the walls' outside faces, with a fascia on its south edge, over the wall.
+    building.roof(ctx, { level, points: [at(-h, -h), at(LENGTH + h, -h), at(LENGTH + h, DEPTH + h), at(-h, DEPTH + h)], form: "flat", thickness: mm(200), baseOffset: mm(HEIGHT) });
+    const edge = equipment.place(ctx, { level, type: "example.fascia", at: at(6000, -h), rotationDeg: TURN_DEG + 180, height: mm(HEIGHT + 10), mark: "FB-1" });
+    const siteLight = equipment.place(ctx, { level, type: "example.site-light", at: at(9000, -9000), mark: "SL-1" });
+
+    const findings = checks.clashes(ctx, { ids: [onFace.id, offWall.id, out.id, edge.id, siteLight.id], involving: true, types: ["placement", "hard", "soft"] });
+    ctx.report("Parts", { onFace: onFace.id, offWall: offWall.id, bench: out.id, fascia: edge.id, siteLight: siteLight.id, facade });
+    // Expect two: EB-2 and BN-1 outside the building. EB-1 bears on the facade, FB-1 on the roof's edge, and SL-1 belongs outdoors: none.
     ctx.report("Findings", findings.map((f) => ({ rule: f.rule, severity: f.severity, elements: f.elementIds, message: f.message })));
     ctx.label(`Eave bracket row on a facade's outside face: ${findings.length} finding(s)`);
   },

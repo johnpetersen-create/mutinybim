@@ -1,4 +1,4 @@
-import type { BimElement, ElementTypeElement } from "../types";
+import type { BimElement, ElementTypeElement, PartTypeElement } from "../types";
 import type { ClassificationAssignment } from "../qto/types";
 
 /**
@@ -56,11 +56,19 @@ export function classificationTypeOf(elements: Elements, el: BimElement): Elemen
   return type?.kind === "element_type" ? type : null;
 }
 
-const resolvedCache = new WeakMap<BimElement, { readonly type: ElementTypeElement | null; readonly out: readonly ResolvedClassification[] }>();
+/** A placed or planned part inherits from its pinned family type. */
+export function classificationSourceType(elements: Elements, el: BimElement): ElementTypeElement | PartTypeElement | null {
+  if (el.kind === "element_type" || el.kind === "part_type") return null;
+  if (el.kind !== "part") return classificationTypeOf(elements, el);
+  const type = elements[el.typeId];
+  return type?.kind === "part_type" ? type : null;
+}
+
+const resolvedCache = new WeakMap<BimElement, { readonly type: ReturnType<typeof classificationSourceType>; readonly out: readonly ResolvedClassification[] }>();
 
 /** Instance codes first, then the type's for systems the instance doesn't code. */
 export function resolveClassification(elements: Elements, el: BimElement): readonly ResolvedClassification[] {
-  const type = el.kind === "element_type" ? null : classificationTypeOf(elements, el);
+  const type = classificationSourceType(elements, el);
   const hit = resolvedCache.get(el);
   if (hit && hit.type === type) return hit.out;
   const own = storedClassification(el);

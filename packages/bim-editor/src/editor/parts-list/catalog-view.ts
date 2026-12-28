@@ -3,7 +3,7 @@ import {
   MeshLambertMaterial, LineBasicMaterial, LineSegments, EdgesGeometry, Raycaster,
   OrthographicCamera, BufferGeometry, Float32BufferAttribute,
 } from 'three'
-import { localBounds, lyingMesh, materialOf, resolveGeometry, type PartTypeDefinition, type ResolvedPrimitive } from '@permitzip/bim-kernel'
+import { localBounds, lyingMesh, partMaterial, resolveGeometry, type PartTypeDefinition, type ResolvedPrimitive } from '@permitzip/bim-kernel'
 import type { Point, Hit } from './catalog-surface'
 
 /** Exactly the same geometry in thumbnails, the viewport and the face picker. */
@@ -33,9 +33,11 @@ export type CameraPose = { yaw: number; pitch: number; target: Point; span: numb
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo,n))
 export function homePose(def: PartTypeDefinition, index?: number): CameraPose {
   const shapes = resolveGeometry(def)
-  const { min,max } = localBounds(index == null ? shapes : [shapes[index]!])
-  const center = min.map((v,i) => (v+max[i]!)/2) as Point
-  const [x,y,z] = max.map((v,i) => v-min[i]!) as Point
+  const shape = index == null ? null : shapes[index]
+  if (shape === undefined) throw new Error('This solid is no longer in the part.')
+  const { min,max } = localBounds(shape ? [shape] : shapes)
+  const center: Point = [(min[0]+max[0])/2,(min[1]+max[1])/2,(min[2]+max[2])/2]
+  const [x,y,z] = [max[0]-min[0],max[1]-min[1],max[2]-min[2]]
   return {
     target:center, yaw:0.56+(def.hosting==='wall_face' ? Math.PI : 0),
     pitch:def.hosting==='ceiling' ? -Math.PI/6 : Math.PI/6,
@@ -79,7 +81,7 @@ export function zoomAt(pose: CameraPose,size: Size, factor: number,x = size.widt
 
 export function catalogObjects(definition: PartTypeDefinition) {
   const edges = new LineBasicMaterial({color:0x344557, transparent:true, opacity:0.68})
-  const caps: {index:number;center:Point;axis:number;side:number}[] = []
+  const caps: {index:number;center:Point;axis:0|1|2;side:number}[] = []
   const objects = resolveGeometry(definition).map((p,index) => {
     if (p.kind === 'cylinder') {
       const axis = {x:0,y:1,z:2}[p.axis] as 0|1|2
@@ -90,7 +92,7 @@ export function catalogObjects(definition: PartTypeDefinition) {
       }
     }
     const geometry = solidGeometry(p)
-    const swatch = materialOf(p.material ?? String(definition.typeValues.material_id ?? ''))
+    const swatch = partMaterial(definition, p.material ?? String(definition.typeValues.material_id ?? ''))
     const material = new MeshLambertMaterial({ color:swatch?.color ?? '#c2ced6', flatShading:true, polygonOffset:true, polygonOffsetUnits:1, polygonOffsetFactor:1 })
     const mesh = new Mesh(geometry,material)
     const lines = new LineSegments(new EdgesGeometry(geometry,20),edges)
@@ -120,7 +122,7 @@ export function fittingHit(model: ReturnType<typeof catalogObjects>, camera: Ret
     const distance = Math.hypot(x-cx,y-cy)
     if (distance >= radius) continue
     const hit = camera.pick(model.meshes,cx,cy)
-    if (hit?.index !== cap.index || hit.direction[cap.axis]!*cap.side < 0.999) continue
+    if (hit?.index !== cap.index || hit.direction[cap.axis]*cap.side < 0.999) continue
     radius = distance
     best = {...hit,position:cap.center}
   }

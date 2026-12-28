@@ -65,7 +65,7 @@ export const PRESTRESSED_CITES = {
 } as const;
 
 export const PRESTRESSED_REVIEW_NOTICE =
-  "A licensed structural engineer has not reviewed this calculation method. Do not use it for a permit or for production until one has; the engineer of record still checks every member.";
+  "A design aid, not a finding that the member meets a code. Check the loads, the inputs, the clauses and every result before relying on it.";
 
 const r = (v: number, places: number) => Math.round(v * 10 ** places) / 10 ** places;
 
@@ -244,7 +244,7 @@ export const PRESTRESSED_MEMBER_CALC = defineCalc({
   domain: "struct",
   title: "Prestressed precast member",
   summary:
-    "A simply supported pretensioned member (double tee, inverted tee, rectangular or L beam), with or without a composite topping, to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. Needs licensed review.",
+    "A simply supported pretensioned member (double tee, inverted tee, rectangular or L beam), with or without a composite topping, to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. A design aid.",
   codeFamily: null,
   needsModel: false,
   input: prestressedMemberInputSchema,

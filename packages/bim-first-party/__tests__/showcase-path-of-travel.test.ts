@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { planObstaclesInBand, segmentOutlineDistance, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
-import { PATH_OF_TRAVEL_PLAN, PATH_OF_TRAVEL_SHEET, showcasePathOfTravel, showcasePathsOfTravel } from "../src/seed/showcase-path-of-travel";
+import { PATH_OF_TRAVEL_PLAN, PATH_OF_TRAVEL_SHEET, STUDIO_BASE_IDS, showcasePathOfTravel, showcasePathsOfTravel } from "../src/seed/showcase-path-of-travel";
 
 /**
  * A-1099: each Level 1 room of the main building routed to D101, D105 or the front door D107 for a 36 in.
@@ -35,6 +35,24 @@ describe("Showcase A-1099 path of travel", () => {
         expect(d).toBeGreaterThanOrEqual(406.5 - 1e-6);
       }
     }
+  });
+
+  it("walks the studio's floor inside its wall base: each base is its own strip, and every route is the one found without them", () => {
+    const { obstacles } = planObstaclesInBand(model, "L1", { bottomMm: 50, topMm: 2000 });
+    for (const id of STUDIO_BASE_IDS) {
+      const strips = obstacles.filter((o) => o.id === id);
+      expect(strips.length).toBeGreaterThan(1);
+      expect(strips.filter((o) => o.grade !== "exact")).toEqual([]);
+    }
+    const elements = Object.fromEntries(Object.entries(model.elements).filter(([id]) => !STUDIO_BASE_IDS.some((base) => base === id)));
+    expect(study.routes).toEqual(showcasePathsOfTravel({ ...model, elements })?.routes);
+  });
+
+  it("compares the same points on either side of a temporary opening without changing the real door", () => {
+    const before = JSON.stringify(model.elements["d-101"]);
+    const note = showcasePathOfTravel(model).find((c) => c.type === "create_text_note");
+    expect(JSON.stringify(note)).toContain("Before the cut, no route found. With a temporary door, route found.");
+    expect(JSON.stringify(model.elements["d-101"])).toEqual(before);
   });
 
   it("identifies unread geometry in the study and on the printed note", () => {

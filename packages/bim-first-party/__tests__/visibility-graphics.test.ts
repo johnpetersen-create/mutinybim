@@ -85,11 +85,15 @@ describe("structural Visibility/Graphics category hierarchy and elementClass res
       expect(elementLook(model, hideStruct, model.elements["ftg-plain"]!, reg).visible).toBe(false);
       expect(elementLook(model, hideStruct, model.elements.desk!, reg).visible).toBe(true);
 
-      // Printed drawing respects the visibility toggle: F1 disappears from Arch Plan and appears on Foundation Plan.
+      // A 1500 mm pad is 4.92 ft wide. The plan keys its generated type,
+      // while the instance keeps its own mark for individual schedules.
+      expect(model.elements["ftg-pad"]).toMatchObject({ values: { mark: "F1" } });
       const archTexts = buildViewScene(model, "v-arch").scene.primitives.filter((p) => p.kind === "text").map((p) => (p.kind === "text" ? p.text : ""));
       const fndTexts = buildViewScene(model, "v-fnd").scene.primitives.filter((p) => p.kind === "text").map((p) => (p.kind === "text" ? p.text : ""));
-      expect(archTexts.some((t) => t.startsWith("F1"))).toBe(false);
-      expect(fndTexts.some((t) => t.startsWith("F1"))).toBe(true);
+      expect(archTexts).not.toContain("F4.9");
+      expect(archTexts).not.toContain("F1");
+      expect(fndTexts.filter((t) => t === "F4.9")).toHaveLength(1);
+      expect(fndTexts).not.toContain("F1");
     });
   });
 });

@@ -45,6 +45,22 @@ test('slide applies in millimeters and parent selector excludes descendants and 
   expect(motionIssue(addGroup(first.next, 'Repeated', ['first_leaf'], 'fixed').next)).toMatch(/one body/)
 })
 
+test('rename an empty carrier without claiming its child’s solids or changing its joints', () => {
+  const carrier = addGroup(panels(), 'Carrier', [], 'revolute')
+  const leaf = addGroup(carrier.next, 'Leaf', ['first_leaf'], 'fixed')
+  const model = mechanism(leaf.next)!
+  model.joints[1]!.parent = carrier.id
+  expect(motionIssue(leaf.next)).toBeUndefined()
+  const change = jest.fn()
+  render(<MotionTools def={leaf.next} change={change} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit group' }))
+  fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Pivot' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Update group' }))
+  expect(change).toHaveBeenCalledWith({
+    ...leaf.next, model: { ...model, bodies: [{ ...model.bodies[0], name: 'Pivot' }, model.bodies[1]] },
+  })
+})
+
 test('closed-loop controls preserve solved joints and report travel through the free driver', () => {
   const def = exampleFoldingLeaves()
   expect(setJointKind(def,'second','prismatic')).toBe(def)
@@ -82,4 +98,19 @@ test('group, preview, save positions and shorten the travel', () => {
   const d = save.mock.calls.at(-1)![0] as Definition
   expect(d.positions?.[2]?.sweep).toMatchObject({ from:0, to:75, param:'angle_1' })
   expect(motionIssue(d)).toBeUndefined()
+})
+
+test('a deleted group is refused in plain words, and the panel moves on to one that still exists', () => {
+  const first = addGroup(panels(), 'Door', ['first_leaf'], 'fixed')
+  const both = addGroup(first.next, 'Flap', ['second_leaf'], 'fixed')
+  expect(() => setJointKind(first.next, both.id, 'fixed')).toThrow('This moving group is no longer in the part.')
+  expect(() => setJointKind(first.next, both.id, 'prismatic')).toThrow('This moving group is no longer in the part.')
+
+  const change = jest.fn()
+  const { rerender } = render(<MotionTools def={both.next} change={change} />)
+  pickOption('Moving group', 'Flap')
+  rerender(<MotionTools def={first.next} change={change} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Slide' }))
+  expect(change).toHaveBeenCalledTimes(1)
+  expect(mechanism(change.mock.calls[0]?.[0])?.joints).toMatchObject([{ child: first.id, kind: 'prismatic' }])
 })

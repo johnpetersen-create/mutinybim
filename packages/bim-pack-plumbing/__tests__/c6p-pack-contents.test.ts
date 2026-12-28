@@ -60,6 +60,8 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.part_type",
         "kernel.pipe_product",
         "kernel.pipe_run_check",
+        // What someone walking in with a guest link sees of its values.
+        "kernel.play_values",
         "kernel.serves_rule",
         "kernel.starter_connection_type",
         "kernel.system_label",
@@ -84,7 +86,14 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.proposer",
       ].sort(),
     );
-    expect(byPoint("kernel.pipe_product").length).toBe(15);
+    const products = byPoint("kernel.pipe_product");
+    expect(products).toHaveLength(16);
+    expect(new Set(products.map((p) => (p as { id: string }).id)).size).toBe(products.length);
+    const grooved = "plumbing_gas.steel_sch40_grooved";
+    expect(products).toContainEqual(expect.objectContaining({
+      id: grooved, services: ["water"], defaultForMaterial: false, defaultEndType: "plumbing_gas.grooved",
+    }));
+    expect(byPoint("kernel.pipe_run_check").map((c) => (c as { id: string }).id)).toEqual(["drainage", grooved]);
     expect(byPoint("kernel.command").map((c) => (c as { type: string }).type)).toEqual(["name_stacks", "edit_stack", "delete_stacks", "set_stack_checks"]);
     expect(byPoint("kernel.diagram_graph").map((d) => (d as { kind: string }).kind)).toEqual(["plumbing_riser", "plumbing_isometric"]);
     expect(byPoint("kernel.diagram_layout").map((d) => (d as { kind: string }).kind)).toEqual(["plumbing_riser", "plumbing_isometric"]);

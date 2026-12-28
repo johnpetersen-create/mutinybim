@@ -380,6 +380,7 @@ export function planApply(model: ModelState, target: PadTarget, run: PadRun, sav
       ...(target.anchorAssembly ? { anchorAssembly: target.anchorAssembly } : {}),
       savedAt,
       newId,
+      types: elementsOfKind(model.elements, 'element_type'),
     })
   } catch (err) {
     if (err instanceof PadModelError) return { refused: err.message }

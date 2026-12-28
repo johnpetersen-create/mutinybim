@@ -6,13 +6,13 @@
  * live, and the lint engine reports the one plate wider than its footing as a
  * warning (never an error), and a rod moved off its plate as an error.
  */
-import { buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, scheduleV2Paper, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, scheduleV2Paper, sheetProof, tagsWithoutLeaderEnd, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
-import { ANCHORAGE_PLATE_IDS, ANCHORAGE_PLATE_SCHEDULE_VIEW, ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHORAGE_SHEET, ANCHORAGE_SUPPORT_IDS } from "../src/seed/showcase-anchorage";
+import { ANCHORAGE_CAST_IN, ANCHORAGE_DETAIL_TAGS, ANCHORAGE_DETAIL_VIEW, ANCHORAGE_PLATE_IDS, ANCHORAGE_PLATE_SCHEDULE_VIEW, ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHORAGE_SECTION_VIEW, ANCHORAGE_SHEET, ANCHORAGE_SUPPORT_IDS } from "../src/seed/showcase-anchorage";
 import { PAD_DESIGN_GROUP, PAD_HSS_GROUP } from "../src/seed/showcase-pad-footing";
 
 const IN = 25.4;
@@ -53,7 +53,7 @@ it("reads both schedules live from the same elements", () => {
 });
 
 it("keeps the S-521 assemblies and their supports out of campus quantities and handoff", () => {
-  const study = new Set<string>([...ANCHORAGE_PLATE_IDS, ...ANCHORAGE_SUPPORT_IDS]);
+  const study = new Set<string>([...ANCHORAGE_PLATE_IDS, ...ANCHORAGE_SUPPORT_IDS, ...ANCHORAGE_CAST_IN.across, ...ANCHORAGE_CAST_IN.along, ANCHORAGE_CAST_IN.tie]);
   for (const id of ["view-sched-campus-takeoff", "view-quantity-handoff"]) {
     const view = model.elements[id];
     if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing takeoff " + id);
@@ -69,6 +69,24 @@ it("draws every assembly on the sheet and keeps its labels clear", () => {
   const scene = JSON.stringify(buildSheetSceneFor(model, ANCHORAGE_SHEET, { projectName: "Showcase" }));
   for (const id of ANCHORAGE_PLATE_IDS) expect(scene).toContain(`"${id}"`);
   expect(sheetProof(model, ANCHORAGE_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+});
+
+it("shows the steel cast in BP1's footing over its concrete: solid in the cut, outlined past it, each tag's leader on it", () => {
+  withModelStatePacks(model, () => {
+    const drawn = (viewId: string, id: string) => {
+      const { primitives } = buildViewScene(model, viewId, [], { traceSources: true }).scene;
+      const own = primitives.filter((p) => p.source?.elementId === id);
+      return { solid: own.some((p) => p.kind === "fill" && p.grey < 0.3), lines: own.some((p) => p.kind === "line"), over: primitives.findLastIndex((p) => p.source?.elementId === id) > primitives.findLastIndex((p) => p.kind === "fill" && p.source?.elementId === ANCHORAGE_SUPPORT_IDS[0]) };
+    };
+    for (const id of [bp1, ...ANCHORAGE_CAST_IN.across]) expect(drawn(ANCHORAGE_DETAIL_VIEW, id)).toMatchObject({ solid: true, over: true });
+    for (const id of [ANCHORAGE_CAST_IN.tie, ANCHORAGE_CAST_IN.along[1]]) expect(drawn(ANCHORAGE_DETAIL_VIEW, id)).toEqual({ solid: false, lines: true, over: true });
+    // At 1/2 in. the rods and the bars the cut goes through show too.
+    for (const id of [bp1, bp3, ...ANCHORAGE_CAST_IN.along]) expect(drawn(ANCHORAGE_SECTION_VIEW, id)).toMatchObject({ solid: true, over: true });
+    const view = model.elements[ANCHORAGE_DETAIL_VIEW];
+    if (view?.kind !== "view") throw new Error("Missing the detail");
+    expect(tagsWithoutLeaderEnd(model, view)).toEqual([]);
+    for (const id of Object.values(ANCHORAGE_DETAIL_TAGS)) expect(model.elements[id]).toBeDefined();
+  });
 });
 
 it("reports only BP3's plate wider than its footing, as a warning", () => {

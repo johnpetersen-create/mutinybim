@@ -73,7 +73,7 @@ describe("Showcase M-214: roof exhaust fans over shaft openings", () => {
     const after: ModelState = { ...m, elements: rest };
     // With the cap gone the fan is also past the level's modeled footprint (outside-building); the host finding is the one here.
     expect(on(FAN_OVER_SHAFT_IDS.fanBearing, placementFindings(after)).filter((f) => f.rule === "floating-equipment").map((f) => f.message)).toEqual([
-      `M214-1 has nothing under it: its host slab ${FAN_OVER_SHAFT_IDS.capBearing} (deleted) is gone`,
+      `M214-1 has nothing under it: its host slab or roof ${FAN_OVER_SHAFT_IDS.capBearing} (deleted) is gone`,
     ]);
   });
 

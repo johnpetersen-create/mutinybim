@@ -1,3 +1,4 @@
+import { activeServiceRegistry, serviceById } from "../services/registry";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import type { SystemKind } from "../parts";
 import type { Vec2 } from "../types";
@@ -316,9 +317,18 @@ export function legalRunAngles(input: RunAngleConstraintsInput): LegalRunAngles 
   return { ...base, headingsDeg: shiftHeadings(base.headingsDeg, frame), workFrameDeg: frame };
 }
 
+export function arbitraryPipeHeadings(domain: RunDomain, systemKind?: SystemKind): boolean {
+  return domain === "pipe" && !!systemKind && serviceById(systemKind, activeServiceRegistry())?.arbitraryPipeHeadings === true;
+}
+
 function modelAxisRunAngles(input: RunAngleConstraintsInput): LegalRunAngles {
   if (input.domain === "profile") return { allowsAnyAngle: false, arbitraryHeadings: true, turnAnglesDeg: [90],
     planStepsDeg: [], headingsDeg: routeSnapHeadings(), maxTurnDeg: 90 };
+  if (arbitraryPipeHeadings(input.domain, input.systemKind)) {
+    const turns = input.discreteTurnAngles ?? pipeTurnAngles(input.systemKind, input.size?.shape === "pipe" ? input.size : undefined);
+    return { allowsAnyAngle: false, arbitraryHeadings: true, turnAnglesDeg: turns,
+      planStepsDeg: [], headingsDeg: routeSnapHeadings(), maxTurnDeg: Math.max(...turns, 90) };
+  }
   if (input.discreteTurnAngles && input.discreteTurnAngles.length > 0) {
     const turns = [...new Set(input.discreteTurnAngles.filter((a) => Number.isFinite(a) && a > 0 && a <= 180))].sort((a, b) => a - b);
     if (turns.length > 0) {
@@ -417,7 +427,7 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
   const dedupe = (raw: readonly Vec2[]): Vec2[] => {
     const out: Vec2[] = [];
     for (const p of raw) {
-      const prev = out.length > 0 ? out[out.length - 1]! : from;
+      const prev = out.at(-1) ?? from;
       if (Math.hypot(p.x - prev.x, p.y - prev.y) > 1) out.push(p);
     }
     return out;
@@ -628,9 +638,9 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
       return { points: [pt], headingDeg: inDeg, autoBent: false };
     }
     const lpts = planOrthogonalLRoute({ from, to: raw, startDir: inDir, gridMm, minLegMm: minLeg, legal });
-    if (lpts && lpts.length > 0) {
-      const prevPt = lpts.length >= 2 ? lpts[lpts.length - 2]! : from;
-      const lastPt = lpts[lpts.length - 1]!;
+    const lastPt = lpts?.at(-1);
+    if (lpts && lastPt) {
+      const prevPt = lpts.at(-2) ?? from;
       const headingDeg = normalizeDeg((Math.atan2(lastPt.y - prevPt.y, lastPt.x - prevPt.x) * 180) / Math.PI);
       return { points: lpts, headingDeg, autoBent: lpts.length > 1 };
     }
@@ -691,18 +701,18 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
     const lpts = planOrthogonalLRoute({
       from,
       to: raw,
-      ...(inDir && !isLegalTurnAngle(legal, angularDiffDeg(inDeg!, rawModelDeg)) ? { startDir: { x: -inDir.y, y: inDir.x } } : {}),
+      ...(inDir && inDeg !== null && !isLegalTurnAngle(legal, angularDiffDeg(inDeg, rawModelDeg)) ? { startDir: { x: -inDir.y, y: inDir.x } } : {}),
       workFrameDeg: frameDeg,
       gridMm,
       minLegMm: minLeg,
       legal,
     });
-    if (lpts && lpts.length === 2) {
-      const [c, end] = lpts;
-      const firstLegDeg = normalizeDeg((Math.atan2(c!.y - from.y, c!.x - from.x) * 180) / Math.PI);
+    const [c, end] = lpts ?? [];
+    if (lpts?.length === 2 && c && end) {
+      const firstLegDeg = normalizeDeg((Math.atan2(c.y - from.y, c.x - from.x) * 180) / Math.PI);
       const okFirst = inDeg === null || isLegalTurnAngle(legal, angularDiffDeg(inDeg, firstLegDeg));
       if (okFirst) {
-        const headingDeg = normalizeDeg((Math.atan2(end!.y - c!.y, end!.x - c!.x) * 180) / Math.PI);
+        const headingDeg = normalizeDeg((Math.atan2(end.y - c.y, end.x - c.x) * 180) / Math.PI);
         return { points: lpts, headingDeg, autoBent: true };
       }
     }

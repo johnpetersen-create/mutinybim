@@ -386,6 +386,62 @@ describe("Wave 6 (#1056) — trim_extend_runs and align_elements", () => {
   });
 });
 
+describe("align_elements between levels", () => {
+  const UP = 3000;
+  /** Level 2 is 3 m up. A 2" run and a box stand on each level at the same place in plan. */
+  function twoLevels(): TestModel {
+    const m = new TestModel("align-levels");
+    m.ok({ type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: UP });
+    m.ok({
+      type: "save_part_types",
+      types: [{
+        typeId: "pt-box",
+        definition: {
+          familyName: "Equipment", typeName: "Box", category: "mechanical_equipment", typeParams: [], typeValues: {}, instanceParams: [], tagFields: [],
+          source: { kind: "builtin", libraryVersion: "1" }, connectors: [],
+          geometry: [{ kind: "box", center: [0, 0, 300], size: [600, 600, 600] }], symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }],
+        },
+      }],
+    });
+    for (const [n, levelId] of [[1, "lvl-1"], [2, "lvl-2"]] as const) {
+      m.ok({ type: "route_run", idPrefix: `r${n}`, levelId, domain: "pipe", size: PIPE2, system: { ...CW, id: `sys-cw-${n}` }, elevationMm: 500, points: [{ x: 4000, y: 1000 * n }, { x: 7000, y: 1000 * n }] });
+      m.ok({ type: "place_part", partId: `box${n}`, typeId: "pt-box", levelId, position: { x: 1000, y: 5000 * n }, offsetMm: 200, mark: `B-${n}` });
+    }
+    return m;
+  }
+  const floor = (levelId: string) => (levelId === "lvl-2" ? UP : 0);
+  /** Height above the project's zero. */
+  function height(m: TestModel, id: string): number {
+    const el = m.head.elements[id];
+    if (el?.kind === "run_segment") return floor(el.levelId) + (el.start.z + el.end.z) / 2;
+    if (el?.kind === "part") return floor(el.levelId) + el.offsetMm;
+    throw new Error(`no height on ${id}`);
+  }
+
+  it.each(["r2-s1", "box2"])("%s aligned to the level it stands on goes to that level, not a storey above it", (id) => {
+    const m = twoLevels();
+    m.ok({ type: "align_elements", referenceId: "lvl-2", elementIds: [id], axis: "elevation" });
+    expect(height(m, id)).toBeCloseTo(UP, 3);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it.each([["r1-s1", "r2-s1"], ["r1-s1", "box2"], ["box1", "r2-s1"], ["box1", "box2"], ["r2-s1", "box1"]])(
+    "with %s as the reference, %s on another level goes to the same true height", (referenceId, id) => {
+      const m = twoLevels();
+      const want = height(m, referenceId);
+      m.ok({ type: "align_elements", referenceId, elementIds: [id], axis: "elevation" });
+      expect(height(m, id)).toBeCloseTo(want, 3);
+    });
+
+  it.each([undefined, "center", "x", "y"] as const)("a level is refused for axis %s and nothing moves to the origin", (axis) => {
+    const m = twoLevels();
+    for (const id of ["r2-s1", "box2"]) {
+      expect(m.refused({ type: "align_elements", referenceId: "lvl-2", elementIds: [id], ...(axis ? { axis } : {}) }))
+        .toBe("Level 2 is a level, so it only sets a height. Align by elevation, or pick a run, wall, grid, column or part to line up with.");
+    }
+  });
+});
+
 describe("Wave 6 (#1056 & #1059) — openEndsNear, resolveSegmentFlowDirection, and Fine 2D host-wall break", () => {
   it("openEndsNear finds nearby open ends via the 4 m spatial grid, sorted by distance and filtered cleanly", () => {
     const m = new TestModel("open-ends-near");

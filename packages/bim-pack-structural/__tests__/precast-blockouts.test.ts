@@ -58,7 +58,7 @@ function body(el: BimElement) {
 }
 
 /** Signed volume of a triangle mesh (divergence theorem), mm³: the enclosed volume when it is closed and faces out. */
-function meshVolume(positions: readonly number[], indices: readonly number[]): number {
+function meshVolume(positions: ArrayLike<number>, indices: ArrayLike<number>): number {
   let v = 0;
   for (let t = 0; t < indices.length; t += 3) {
     const [a, b, c] = [indices[t]!, indices[t + 1]!, indices[t + 2]!].map((i) => [positions[3 * i]!, positions[3 * i + 1]!, positions[3 * i + 2]!] as const);
@@ -68,7 +68,7 @@ function meshVolume(positions: readonly number[], indices: readonly number[]): n
 }
 
 /** Every edge, by its corners' positions, is used once in each direction: the mesh is closed and its faces agree. */
-function edgeBalance(positions: readonly number[], indices: readonly number[]): readonly string[] {
+function edgeBalance(positions: ArrayLike<number>, indices: ArrayLike<number>): readonly string[] {
   const key = (i: number) => [0, 1, 2].map((k) => Math.round(positions[3 * i + k]! * 1e6) / 1e6).join(",");
   const count = new Map<string, number>();
   for (let t = 0; t < indices.length; t += 3) {

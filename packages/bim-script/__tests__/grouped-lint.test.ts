@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim
 import type { RuleDef } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, checks, defineScript, evaluateClashes, evaluateClashReport, jsonBytes, routes, runScript, sliceModel, units, type GroupedLintOptions, type GroupedLintReport, type ScriptDefinition } from "../src";
-import { evaluateGroupedLint } from "../src/grouped-lint";
+import { evaluateGroupedLint } from "@permitzip/bim-lint";
 
 const execute = (model: ModelState, script: ScriptDefinition) =>
   runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sample" });
@@ -186,5 +186,237 @@ describe("a document check that crashes (#1465)", () => {
     const options = { onlyRules: [RULE], detail: "summary" } as const;
     expect(evaluateClashReport(withSchedules("empty", "broken"), options)).toMatchObject({ total: 2, shown: 0, warning: expect.stringMatching(/^Schedule broken not checked for rows\. The check failed: .+\.$/) });
     expect(evaluateClashReport(withSchedules("empty"), options).warning).toBeUndefined();
+  });
+});
+
+describe("a page of one group's findings (#2351)", () => {
+  /** 60 findings of one rule on Ground: one per segment, many times over. */
+  const many = (repeat: number, message = "Warning", from = 0): RuleDef[] => [{
+    id: "many", version: 1, pack: "coordination", scope: "element", kinds: ["run_segment"], title: "Test", severity: "warning",
+    run(ctx, el) {
+      for (let i = from; i < repeat; i++) ctx.emit({ rule: "many", severity: "warning", elementIds: [el.id, `copy-${String(i).padStart(2, "0")}`], at: { level: ctx.levelNameOf(el), x_ft: 0, y_ft: 0, z_ft: 0 }, message });
+    },
+  }];
+  const pageOf = (report: GroupedLintReport) => {
+    if (report.page?.status !== "available") throw new Error(`Expected a page, got ${JSON.stringify(report.page)}`);
+    return report.page;
+  };
+
+  it("returns two complete pages from one rule pass and preserves both cursors", () => {
+    const rules = many(6);
+    const rule = rules[0]!;
+    const spy = jest.spyOn(rule, "run");
+    const request = { group: { rule: "many", level: "Ground" }, limit: 2 };
+    const ordinary = evaluateGroupedLint(model, { page: request }, true, rules);
+    expect(ordinary.nextPage).toBeUndefined();
+    const visits = spy.mock.calls.length;
+    expect(visits).toBeGreaterThan(0);
+    spy.mockClear();
+    const result = evaluateGroupedLint(model, { page: { ...request, includeNext: true } }, true, rules);
+    expect(spy).toHaveBeenCalledTimes(visits);
+    const first = pageOf(ordinary);
+    const second = pageOf(evaluateGroupedLint(model, { page: { ...request, after: first.next! } }, true, rules));
+    expect(result).toEqual({ ...ordinary, nextPage: second });
+    const third = pageOf(evaluateGroupedLint(model, { page: { ...request, after: second.next! } }, true, rules));
+    expect(third.offset).toBe(4);
+    const stale = evaluateGroupedLint({ ...model, revision: (model.revision + 1) as Revision }, { page: { ...request, includeNext: true, after: first.next! } }, true, rules);
+    expect(stale.page).toMatchObject({ status: "stale_cursor", reason: "model_changed" });
+    expect(stale.nextPage).toBeUndefined();
+    spy.mockRestore();
+  });
+
+  it("leaves continuation to the cursor when two full pages would exceed the byte budget", () => {
+    const rules = many(6, "A".repeat(1050));
+    const request = { group: { rule: "many", level: "Ground" }, limit: 2, includeNext: true };
+    const report = evaluateGroupedLint(model, { page: request }, true, rules);
+    const first = pageOf(report);
+    expect(first.findings).toHaveLength(2);
+    expect(report.nextPage).toBeUndefined();
+    const second = pageOf(evaluateGroupedLint(model, { page: { ...request, after: first.next! } }, true, rules));
+    expect(second.offset).toBe(2);
+    expect(second.findings).toHaveLength(2);
+    expect(jsonBytes({ page: first, nextPage: second })).toBeGreaterThan(4_000);
+  });
+
+  it("pins a page to its model and accepts an exact level id", () => {
+    const rules = many(3);
+    const group = { rule: "many", level: "Ground" };
+    const first = pageOf(evaluateGroupedLint(model, { page: { group, limit: 2 } }, true, rules));
+    const level = Object.values(model.elements).find(e => e.kind === "level" && e.name === "Ground");
+    if (!level || !first.next) throw new Error("Missing level or page");
+    expect(pageOf(evaluateGroupedLint(model, { page: { group: { ...group, level: level.id }, limit: 2 } }, true, rules))).toEqual(first);
+    const page = { group, after: first.next };
+    expect(pageOf(evaluateGroupedLint({ ...model }, { page }, true, rules)).offset).toBe(2);
+    expect(evaluateGroupedLint({ ...model, modelId: model.modelId + "-copy" }, { page }, true, rules).page).toMatchObject({ status: "stale_cursor" });
+  });
+
+  it("reads every finding once, in the engine's order, page after page, and the last page has no next", () => {
+    const rules = many(15);
+    const whole = evaluateGroupedLint(model, {}, true, rules);
+    const group = { rule: "many", level: "Ground" };
+    const expected = whole.groups.find((g) => g.rule === "many" && g.level === "Ground")?.count;
+    expect(expected).toBe(30);
+    const seen: string[] = [];
+    let after: NonNullable<ReturnType<typeof pageOf>["next"]> | undefined;
+    let pages = 0;
+    do {
+      const page = pageOf(evaluateGroupedLint(model, { page: { group, limit: 7, ...(after ? { after } : {}) } }, true, rules));
+      expect(page).toMatchObject({ total: 30, offset: seen.length, revision: model.revision });
+      expect(page.findings.length).toBeLessThanOrEqual(7);
+      expect(page.findings.every((f) => f.rule === "many" && f.level === "Ground")).toBe(true);
+      seen.push(...page.findings.map((f) => f.id));
+      after = page.next;
+      pages++;
+      if (!after) expect(seen).toHaveLength(30);
+    } while (after);
+    expect(pages).toBe(5);
+    expect(new Set(seen).size).toBe(30);
+    // The same order as the page with no group, filtered to the group.
+    const all: string[] = [];
+    for (let next: ReturnType<typeof pageOf>["next"], first = true; first || next; first = false) {
+      const page = pageOf(evaluateGroupedLint(model, { page: { limit: 50, ...(next ? { after: next } : {}) } }, true, rules));
+      all.push(...page.findings.filter((f) => f.level === "Ground").map((f) => f.id));
+      next = page.next;
+    }
+    expect(all).toEqual(seen);
+  });
+
+  it("gives the same page after the model is serialized, reloaded and read in another order", async () => {
+    const ids = Object.keys(model.elements);
+    const first = (await run(model, ids, { ruleset: "default", page: { limit: 1 } })).page;
+    if (first?.status !== "available" || !first.next) throw new Error("Missing first page.");
+    const reloaded = JSON.parse(JSON.stringify(model)) as ModelState;
+    expect((await run(reloaded, [...ids].reverse(), { ruleset: "default", page: { limit: 1 } })).page).toEqual(first);
+    const second = (await run(reloaded, ids, { ruleset: "default", page: { limit: 1, after: first.next } })).page;
+    if (second?.status !== "available") throw new Error("Missing next page.");
+    const expected = evaluateClashes(model, { ruleset: "default" });
+    expect([...first.findings, ...second.findings].map((f) => f.id)).toEqual(expected.slice(0, 2).map((f) => f.id));
+    expect(second.offset).toBe(1);
+  });
+
+  it("refuses a cursor from another revision, a changed list, or one past the end, instead of a shifted page", () => {
+    const rules = many(3);
+    const group = { rule: "many", level: "Ground" };
+    const first = pageOf(evaluateGroupedLint(model, { page: { group, limit: 2 } }, true, rules));
+    const cursor = first.next!;
+    expect(cursor).toEqual({ revision: model.revision, offset: 2, lastId: first.findings[1]!.id, listDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const same = pageOf(evaluateGroupedLint(model, { page: { group, after: cursor } }, true, rules));
+    expect(same.offset).toBe(2);
+    // Replacing just the first ID in the group keeps the boundary and row count intact.
+    const replacement: RuleDef[] = [{ ...rules[0]!, run(ctx, el) {
+      for (let i = 0; i < 3; i++) {
+        const ids = [el.id, `copy-${String(i).padStart(2, "0")}`];
+        if (first.findings[0]!.elements.every((id) => ids.includes(id))) ids[1] = "copy-00-alternate";
+        ctx.emit({ rule: "many", severity: "warning", elementIds: ids, at: { level: ctx.levelNameOf(el), x_ft: 0, y_ft: 0, z_ft: 0 }, message: "Warning" });
+      }
+    } }];
+    const changed = pageOf(evaluateGroupedLint(model, { page: { group, limit: 2 } }, true, replacement));
+    expect(changed.total).toBe(first.total);
+    expect(changed.findings[0]!.id).not.toBe(first.findings[0]!.id);
+    expect(changed.next!.lastId).toBe(cursor.lastId);
+    expect(evaluateGroupedLint(model, { page: { group, after: cursor } }, true, replacement).page)
+      .toMatchObject({ status: "stale_cursor", reason: "list_changed" });
+    expect(evaluateGroupedLint({ ...model, revision: (model.revision + 1) as Revision }, { page: { group, after: cursor } }, true, rules).page)
+      .toEqual({ status: "stale_cursor", reason: "model_changed", revision: model.revision + 1 });
+    expect(evaluateGroupedLint(model, { page: { group: { rule: "many", level: "Upper" }, after: cursor } }, true, rules).page)
+      .toMatchObject({ status: "stale_cursor", reason: "list_changed" });
+    // A finding before the cursor is gone (the script edited the model): the list moved under it.
+    const fewer = many(3, "Warning", 1);
+    expect(evaluateGroupedLint(model, { page: { group, after: cursor } }, true, fewer).page).toMatchObject({ status: "stale_cursor", reason: "list_changed" });
+    const last = pageOf(evaluateGroupedLint(model, { page: { group, limit: 6 } }, true, rules));
+    expect(last.findings).toHaveLength(6);
+    expect(last).not.toHaveProperty("next");
+    expect(evaluateGroupedLint(model, { page: { group, after: { ...cursor, offset: 6, lastId: last.findings[5]!.id } } }, true, rules).page)
+      .toMatchObject({ status: "stale_cursor", reason: "past_end" });
+    expect(evaluateGroupedLint(model, { page: { group, after: { ...cursor, offset: 99 } } }, true, rules).page)
+      .toMatchObject({ status: "stale_cursor", reason: "list_changed" });
+  });
+
+  it("returns an empty first page for a known rule with nothing on that level, and refuses an unknown rule or level", async () => {
+    const rules = many(1);
+    expect(evaluateGroupedLint(model, { skipRules: ["many"], page: { group: { rule: "many", level: "Ground" } } }, true, rules).page)
+      .toEqual({ status: "available", total: 0, offset: 0, revision: model.revision, findings: [] });
+    expect(() => evaluateGroupedLint(model, { page: { group: { rule: "mnay", level: "Ground" } } }, true, rules)).toThrow(/No lint rule is called "mnay"/);
+    expect(() => evaluateGroupedLint(model, { page: { group: { rule: "many", level: "Gruond" } } }, true, rules)).toThrow(/No level is called "Gruond"; the levels are "Ground", "Upper"/);
+    const ids = Object.keys(model.elements);
+    await expect(run(model, ids, { page: { group: { rule: "clash-hard", level: "Level 9" } } })).rejects.toThrow(/checks\.groupedClashReport: No level is called "Level 9"/);
+  });
+
+  it("refuses a page size, cursor, key or budget it does not take", () => {
+    const rules = many(1);
+    for (const limit of [0, 51, 2.5, Number.NaN]) {
+      expect(() => evaluateGroupedLint(model, { page: { limit } }, true, rules)).toThrow(/page\.limit is a whole number from 1 to 50/);
+    }
+    expect(() => evaluateGroupedLint(model, { page: { after: { revision: 0, offset: 0, lastId: "x", listDigest: "a".repeat(64) } } }, true, rules)).toThrow(/page\.after is the `next`/);
+    expect(() => evaluateGroupedLint(model, { page: { offset: 3 } as never }, true, rules)).toThrow(/page takes group, limit, after and includeNext\. offset isn't one of them/);
+    expect(() => evaluateGroupedLint(model, { page: { includeNext: "yes" } as never }, true, rules)).toThrow(/page\.includeNext must be true or false/);
+    for (const budgetMs of [0, -1, 10_001, Number.POSITIVE_INFINITY]) {
+      expect(() => evaluateGroupedLint(model, { budgetMs }, true, rules)).toThrow(/budgetMs is a time in milliseconds/);
+    }
+  });
+
+  it("stops a page before about 4 KB of rows, and carries on from there", () => {
+    const rules = many(15, "Long message. ".repeat(12));
+    const group = { rule: "many", level: "Ground" };
+    const first = pageOf(evaluateGroupedLint(model, { page: { group, limit: 50 } }, true, rules));
+    expect(first.findings.length).toBeLessThan(30);
+    expect(first.next?.offset).toBe(first.findings.length);
+    expect(jsonBytes(first.findings)).toBeLessThanOrEqual(4_000);
+    const report = evaluateGroupedLint(model, { page: { group, limit: 50, after: first.next! } }, true, rules);
+    expect(pageOf(report).offset).toBe(first.findings.length);
+    expect(jsonBytes([{ label: "Grouped lint findings", value: report }])).toBeLessThan(16 * 1024);
+  });
+
+  it("names a finding too large for any page, and its next skips it", () => {
+    const rules: RuleDef[] = [{
+      id: "too-many-ids", version: 1, pack: "coordination", scope: "element", kinds: ["run_segment"], title: "Test", severity: "warning",
+      run(ctx, el) {
+        const huge = el.id === Object.values(model.elements).find((e) => e.kind === "run_segment")?.id;
+        ctx.emit({ rule: "too-many-ids", severity: "warning", elementIds: huge ? Array.from({ length: 140 }, (_, i) => `synthetic-long-element-id-${i}`) : [el.id],
+          at: { level: "Ground", x_ft: 0, y_ft: 0, z_ft: 0 }, message: huge ? "Too many ids to fit" : "Fits" });
+      },
+    }];
+    // Read every page: the rows that fit are listed, the one that cannot is named, and nothing is stepped over.
+    const listed: string[] = [];
+    const oversized: string[] = [];
+    let after: NonNullable<ReturnType<typeof pageOf>["next"]> | undefined;
+    do {
+      const report = evaluateGroupedLint(model, { page: { limit: 50, ...(after ? { after } : {}) } }, true, rules);
+      expect(jsonBytes(report)).toBeLessThan(16 * 1024);
+      const page = report.page;
+      if (page?.status === "oversized_finding") {
+        expect(page).toMatchObject({ total: 4, offset: listed.length + oversized.length, findingId: expect.stringMatching(/^too-many-ids:/) });
+        oversized.push(page.findingId);
+        after = page.next;
+      } else {
+        const rows = pageOf(report);
+        listed.push(...rows.findings.map((f) => f.id));
+        after = rows.next;
+      }
+    } while (after);
+    expect(oversized).toHaveLength(1);
+    expect(listed).toHaveLength(3);
+    expect(listed).not.toContain(oversized[0]);
+  });
+
+  it("says the time budget ran out instead of returning a short page that looks complete", () => {
+    const clock = jest.spyOn(performance, "now");
+    let time = 0;
+    clock.mockImplementation(() => time += 5);
+    try {
+      expect(evaluateGroupedLint(model, { budgetMs: 11, page: { group: { rule: "clash-hard", level: "Ground" } } }, true)).toMatchObject({
+        evaluation: "time_budget_exceeded", total: null, groups: [], page: { status: "time_budget_exceeded" }, coverage: { checked: 0 },
+      });
+    } finally { clock.mockRestore(); }
+    expect(evaluateGroupedLint(model, { budgetMs: 10_000 }, true)).toMatchObject({ evaluation: "finished", total: expect.any(Number) });
+  });
+
+  it("pages a script slice it labels as a slice, with the findings it can see", async () => {
+    const selected = Object.values(model.elements).find((el) => el.kind === "run_segment")?.id;
+    if (!selected) throw new Error("No run fixture.");
+    const result = await run(model, [selected], { page: {} });
+    expect(result).toMatchObject({ modelCoverage: "script_slice_only", page: { status: "available", offset: 0 } });
+    if (result.page?.status !== "available") throw new Error("Missing page.");
+    expect(result.page.total).toBe(result.total);
   });
 });

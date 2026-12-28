@@ -22,6 +22,8 @@ import {
   type PartInstance,
   type PartTypeDefinition,
   type PartTypeElement,
+  type RunFitting,
+  type RunSegment,
   type Slab,
   type Wall,
 } from '@permitzip/bim-kernel'
@@ -206,6 +208,37 @@ describe('MaterialFinishPanel', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  it("shows where a pipe elbow's finish comes from: its system, the runs it joins, or its own, which it can give up", () => {
+    const submit = jest.fn<ReturnType<SubmitCommand>, Parameters<SubmitCommand>>(() => null)
+    const core = { version: 1, authoredRev: {}, partition: DEFAULT_PARTITION, domain: 'pipe' as const, systemId: asElementId('sys'), levelId: asElementId('level-1') }
+    const size = { shape: 'pipe' as const, nominalMm: 50.8, material: 'pvc' as const }
+    const straight = (id: string, end: 'start' | 'end', port: string, materialId?: string): RunSegment => ({
+      ...core, id: asElementId(id), kind: 'run_segment', size, start: { x: 0, y: 0, z: 0 }, end: { x: 1000, y: 0, z: 0 }, branches: [], flow: 0,
+      links: { [end]: { elementId: asElementId('elbow'), port } }, ...(materialId ? { values: { [MATERIAL_ID_KEY]: materialId } } : {}),
+    })
+    const elbow = (materialId?: string): RunFitting => ({
+      ...core, id: asElementId('elbow'), kind: 'run_fitting', fittingType: 'elbow', label: 'Elbow', position: { x: 1000, y: 0, z: 0 },
+      ports: ['a', 'b'].map((id, i) => ({ id, position: { x: 1000, y: 0, z: 0 }, direction: { x: 1, y: 0, z: 0 }, size, link: { elementId: asElementId(`s${i + 1}`), port: i === 0 ? 'end' : 'start' } })),
+      ...(materialId ? { values: { [MATERIAL_ID_KEY]: materialId } } : {}),
+    })
+    const panel = (el: RunFitting, finish?: string) => {
+      const elements = { s1: straight('s1', 'end', 'a', finish), elbow: el, s2: straight('s2', 'start', 'b', finish) }
+      const model: ModelState = { modelId: 'elbow', revision: asRevision(1), elements, connections: [], settings: DEFAULT_SETTINGS }
+      return <MaterialFinishPanel model={model} el={el} what="pipe" submit={submit} editBlocked={null} notify={jest.fn()} />
+    }
+    const trigger = () => screen.getByTestId('material-swatch-trigger').textContent
+    const { rerender } = render(panel(elbow()))
+    expect(trigger()).toContain('System color')
+    rerender(panel(elbow(), 'architecture.wood_oak'))
+    expect(trigger()).toContain('From the runs it joins')
+    rerender(panel(elbow('architecture.brick_red'), 'architecture.wood_oak'))
+    expect(trigger()).toContain('Instance override')
+    fireEvent.click(screen.getByTestId('material-swatch-trigger'))
+    expect(screen.getByTestId('material-reset-default')).toHaveTextContent('Follow the runs it joins')
+    fireEvent.click(screen.getByTestId('material-reset-default'))
+    expect(submit).toHaveBeenLastCalledWith({ type: 'set_element_values', elementIds: ['elbow'], values: { [MATERIAL_ID_KEY]: null } }, 'Reset pipe material to default')
+  })
+
   it('assigns a registered material.layer_set and displays the visual layer stack and computed R-value', () => {
     const layerSetId = 'architecture.ext_wall_cedar_rainscreen'
     const expectedSet = materialLayerSetOf(layerSetId)
@@ -343,6 +376,28 @@ describe('MaterialFinishPanel', () => {
       },
       'Change floor bottom finish',
     )
+  })
+
+  it('opens the drawing window for a part, and says why it cannot', () => {
+    const partType = makePartType()
+    const part = makePartInstance(partType.id)
+    const onDraw = jest.fn()
+    const panel = (el: PartInstance, type: PartTypeElement, editBlocked: string | null) => (
+      <MaterialFinishPanel model={makeModel({ [type.id]: type, [el.id]: el })} el={el} what="part" submit={() => null} editBlocked={editBlocked} notify={() => {}} onDraw={onDraw} />
+    )
+    const { rerender } = render(panel(part, partType, null))
+    fireEvent.click(screen.getByRole('button', { name: 'Draw on it' }))
+    expect(onDraw).toHaveBeenCalledTimes(1)
+    const blocked: readonly [PartInstance, PartTypeElement, string | null, RegExp][] = [
+      [part, partType, 'You can only view this model.', /You can only view/],
+      [part, makePartType({ format: 'glb', uri: 'https://assets.example.com/chair.glb' }), null, /has its own look/],
+      [{ ...part, values: { [MATERIAL_ID_KEY]: 'finish.wood_oak' } }, partType, null, /wears one material all over/],
+    ]
+    for (const [el, type, why, words] of blocked) {
+      rerender(panel(el, type, why))
+      expect(screen.getByRole('button', { name: 'Draw on it' })).toBeDisabled()
+      expect(document.getElementById('draw-on-part-why')?.textContent).toMatch(words)
+    }
   })
 
   it('attaches via URL or local .glb upload and removes a visual asset on a part type via save_part_types', async () => {

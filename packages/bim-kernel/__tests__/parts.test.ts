@@ -4,6 +4,9 @@
 import {
   CONNECTOR_END_TYPES_FEATURE,
   withUpgradePolicy,
+  assetRegister,
+  withAssetCare,
+  WARRANTY_START_PARAM,
   builtinPartTypes,
   applyChangeset,
   asElementId,
@@ -326,6 +329,33 @@ describe("delete_elements dependency policy", () => {
 });
 
 describe("collaborative undo", () => {
+  it("keeps both installed units' dates through a switch to per-unit starts and restores the shared date on undo", () => {
+    withUpgradePolicy((feature) => feature === CONNECTOR_END_TYPES_FEATURE, () => {
+      const m = withLevel();
+      const shared = withAssetCare(DIFFUSER.definition, { warrantyStart: "2027-07-15", warrantyYears: 2 });
+      for (const [partId, x] of [["a", 1000], ["b", 2000]] as const) {
+        m.ok(PRIYA, {
+          type: "place_part", partId, typeId: "primary", partType: shared, levelId: "lvl-1",
+          position: { x, y: 2000 }, values: { airflow: 180 },
+        });
+      }
+      const ends = () => assetRegister(m.head.elements).rows.filter((r) => r.type.id === "primary").map((r) => r.warrantyEnd);
+      const sharedEnd = { value: "2029-07-15", basis: "type" };
+      expect(ends()).toEqual([sharedEnd, sharedEnd]);
+      const definition = withAssetCare(shared, { warrantyStartPerUnit: true });
+      const cs = m.ok(PRIYA, { type: "save_part_types", preserveInstanceParams: true, types: [{ typeId: "primary", definition }] });
+      const unitEnd = { ...sharedEnd, basis: "instance" };
+      expect(ends()).toEqual([unitEnd, unitEnd]);
+      for (const id of ["a", "b"]) expect(m.el(id)).toMatchObject({ values: { airflow: 180, [WARRANTY_START_PARAM]: "2027-07-15" } });
+      expect(validateModel(m.head)).toEqual([]);
+      m.ok(PRIYA, { type: "undo", revision: cs.revision });
+      expect(ends()).toEqual([sharedEnd, sharedEnd]);
+      expect(m.el("primary")).toMatchObject({ definition: shared });
+      for (const id of ["a", "b"]) expect(m.el(id)).not.toHaveProperty(`values.${WARRANTY_START_PARAM}`);
+    });
+  });
+
+
   it("drops only explicitly retired instance values and restores them with the type on undo", () => {
     // Use one connector schema throughout placement, library reload and undo.
     withUpgradePolicy((feature) => feature === CONNECTOR_END_TYPES_FEATURE, () => {
@@ -481,6 +511,32 @@ describe("Revit converter", () => {
     expect(receptacle?.ok && receptacle.definition.geometry[0]).toEqual({ kind: "box", center: [0, 0, 0], size: [60.96, 30.48, 121.92] });
     expect(receptacle?.ok && receptacle.definition.connectors[0]?.domain).toBe("electrical");
     expect(pipe?.ok).toBe(false);
+  });
+
+  it("keeps a pipe connector's gallons per minute as its flow only where its system counts gallons per minute (#1315)", () => {
+    // 10 gpm in cubic feet a second, as Revit exports it.
+    const cfs = 10 / 448.831;
+    const heater = (classification: string) =>
+      convertRevitType(
+        { id: 102, category: "Mechanical Equipment", builtInCategory: "OST_MechanicalEquipment", family: "Sample Heater", typeName: classification, parameters: [] },
+        {
+          point: [0, 0, 0],
+          rotation: 0,
+          bbox: { min: [-1, -1, 0], max: [1, 1, 2] },
+          parameters: [{ name: "System Classification", storage: "String", hasValue: true, readOnly: true, value: classification, display: classification }],
+          connectors: [{ domain: "DomainPiping", shape: "Round", origin: [1, 0, 1], direction: [1, 0, 0], radius: 0.0417, flow: cfs }],
+        },
+        { origin: "test" },
+      );
+    const hydronic = heater("Hydronic Supply");
+    expect(hydronic.ok && hydronic.definition.connectors[0]).toMatchObject({ systemKind: "hydronic_supply", flow: 10 });
+    for (const [classification, words] of [["Domestic Cold Water", "water supply fixture units (WSFU)"], ["Natural Gas", "thousand Btu per hour (MBH)"]] as const) {
+      const r = heater(classification);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.definition.connectors[0]?.flow).toBeUndefined();
+      expect(JSON.stringify(r.report)).toContain(`Pipe 1 carries 10 gpm in the export, but`);
+      expect(JSON.stringify(r.report)).toContain(`counts its flow in ${words}, so the flow was left off`);
+    }
   });
 
   it("refuses runs and system families with a reason instead of inventing a part", () => {

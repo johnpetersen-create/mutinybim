@@ -8,8 +8,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`drafting.view`](#draftingview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
 - [`drafting.fitCrop`](#draftingfitcrop): Fits a drafting view's crop box tightly around every drawn item, note, leader, and dimension with a clean paper margin (default 0.35 in).
-- [`drafting.line`](#draftingline): Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, tone ('ink', 'halftone' or 'screened'), category and detail group.
-- [`drafting.rect`](#draftingrect): Draws a rectangle as four joined detail lines; accepts `{ at, width, height }` or `{ corner, opposite }`.
+- [`drafting.line`](#draftingline): Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, colour (#rrggbb), tone ('ink', 'halftone' or 'screened'), category and detail group.
+- [`drafting.rect`](#draftingrect): Draws a rectangle as four joined detail lines with optional colour (#rrggbb).
 - [`drafting.chain`](#draftingchain): Draws a joined chain of detail lines through `points` (pass `closed: true` to close the loop).
 - [`drafting.polygon`](#draftingpolygon): Draws a regular inscribed or circumscribed N-sided polygon as joined detail lines.
 - [`drafting.arc`](#draftingarc): Draws a center-start-end circular detail arc.
@@ -17,23 +17,37 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.arcTangent`](#draftingarctangent): Draws a circular arc tangent to `from -> start` ending at `end`.
 - [`drafting.circle`](#draftingcircle): Draws a 2D detail circle from `center` and `radius`.
 - [`drafting.spline`](#draftingspline): Draws a smooth Catmull-Rom detail spline through three or more points.
+- [`drafting.path`](#draftingpath): A path as native lines and arcs in one detail group (select, move and copy together).
+- [`drafting.distribute`](#draftingdistribute): Round dots along a path of two or more points: a `count` spread end to end, or one every `spacing` measured along the path from the `align` end ("start", "center" or "end").
+- [`drafting.regionBelow`](#draftingregionbelow): A region from a line down `depth` below the line's lowest point (points run left to right): the earth under a grade, the fill under a slab, the insulation under a floor. `hatch` and `boundary` as `drafting.region`; with a `style` it takes the style's fill.
+- [`drafting.elevationMarker`](#draftingelevationmarker): An elevation marker: a `glyph` (`triangle` or `target`) at a point, an optional reference line (`lineLength`) and a note: `label` then `EL.` and the elevation in the project's units.
+- [`drafting.groups`](#draftinggroups): Lists the detail groups in a view: each group's item count, shapes and extent.
+- [`drafting.graphicStyle`](#draftinggraphicstyle): Stores a reusable graphic style (an organization entry) and returns its id.
 - [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
 - [`drafting.structuralSymbol`](#draftingstructuralsymbol): Place a bare_deck, composite_deck or negative_moment annotation.
 - [`drafting.structuralSymbolLinks`](#draftingstructuralsymbollinks): Check each linked composite deck note against its slab's current top elevation.
 - [`drafting.refreshStructuralSymbol`](#draftingrefreshstructuralsymbol): Update only the TOSC line on a linked composite deck symbol.
-- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …).
+- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a footing step symbol for drawings, with geometry modeled separately by `building.footingStep`), `break_line`, `flow_arrow`, …).
 - [`drafting.repeat`](#draftingrepeat): Repeats a 2D detail component evenly along `from -> to` (studs, decking, hangers, masonry courses).
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
 - [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
 - [`drafting.note`](#draftingnote): Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down).
 - [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note).
-- [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by exact wrapped line height (zero text overlaps) with horizontal-shoulder leaders to each target.
+- [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by wrapped line height with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
 - [`drafting.dimension`](#draftingdimension): Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style.
 - [`drafting.modify`](#draftingmodify): Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items.
 - [`drafting.group`](#draftinggroup): Assigns drafted items to a named detail group so they select, move, and copy together.
 - [`drafting.catalog`](#draftingcatalog): Lists all available 2D detail components (kernel + active discipline packs, with each parametric component's options), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
 - [`drafting.check`](#draftingcheck): Audits a drafting view for CAD legibility & print quality: text-vs-text overlaps, unmasked text crossing linework, items clipped outside crop, and orphaned dimensions.
+- [`drafting.annotationConflicts`](#draftingannotationconflicts): Read-only: where a view's annotations collide.
+- [`drafting.follow`](#draftingfollow): A target for a note leader to follow on a plan, section, elevation or detail view: an element or a drawn item and one of its named points (`start`, `end`, `mid`, `center`, `insertion`, `edge_left`, `edge_right`, or for a footing or column the middle of a box side).
+- [`drafting.anchorState`](#draftinganchorstate): Read-only: whether a reference resolves in a view, and if it doesn't, why.
+- [`drafting.detachReferences`](#draftingdetachreferences): Lets dimensions and notes go of what they follow, on purpose.
+- [`drafting.leaderRouting`](#draftingleaderrouting): Turns automatic routing on or off for a note's leaders (all of them, or the positions in `leaders`).
+- [`drafting.leaderRoutes`](#draftingleaderroutes): Read-only: every automatically routed leader in a view, as it draws now.
+- [`drafting.composeNotes`](#draftingcomposenotes): Read-only: a proposal for where a view's notes should sit so their words and routed leaders stay clear of each other and of the view's other annotation.
+- [`drafting.applyComposition`](#draftingapplycomposition): Makes the moves a `drafting.composeNotes` proposal lists, as ordinary note moves: each one undoes on its own, and no tip or reference changes.
 
 ## drafting.view
 
@@ -92,13 +106,15 @@ export default defineScript({
 
 ## drafting.line
 
-Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, tone ('ink', 'halftone' or 'screened'), category and detail group.
+Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, colour (#rrggbb), tone ('ink', 'halftone' or 'screened'), category and detail group. Halftone and screened lines print grey. Black-only printing turns coloured ink black.
 
 ```ts
 line(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; id?: string }): string
 ```
 
-Topics: detail line, typed length, exact length, line length, line, cad line, drafting line, centerline, hidden line, halftone line, screened line, line tone
+Topics: detail line, typed length, exact length, line length, line, cad line, drafting line, centerline, hidden line, halftone line, screened line, line tone, line colour, line color, coloured line, colored line, drafting colour, drafting color
+
+Search phrases: draft line
 
 <details><summary>Example script</summary>
 
@@ -110,7 +126,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Line Sample", scale: 16 });
-    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide", tone: "screened" });
+    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide", colour: "#1d4ed8" });
   },
 });
 ```
@@ -119,7 +135,7 @@ export default defineScript({
 
 ## drafting.rect
 
-Draws a rectangle as four joined detail lines; accepts `{ at, width, height }` or `{ corner, opposite }`.
+Draws a rectangle as four joined detail lines with optional colour (#rrggbb). Accepts `{ at, width, height }` or `{ corner, opposite }`.
 
 ```ts
 rect(ctx: ScriptContext, spec: DraftStyleSpec & DraftRectGeometry & { view: string; id?: string }): string[]
@@ -333,6 +349,219 @@ export default defineScript({
 
 </details>
 
+## drafting.path
+
+A path as native lines and arcs in one detail group (select, move and copy together). It runs through `points`, bends at a stated centreline `bendRadius` (one length, or one per bent vertex; `units.mm(0)` is a sharp corner), can turn at either end (`startTurn`, `endTurn`: angle, bend radius, tail and side all stated), be drawn at a `width` (both edges, capped), be `closed` (points counter-clockwise, optional `cornerTails` at one vertex) and be `repeat`ed at a count and spacing. Trade-neutral: a reinforcing bar, a tie, a conduit or a duct centreline is a path. No radius, width, turn or spacing is assumed, and a missing or impossible one is refused in words. How it looks comes only from `style` or the item's own `weight` and `pattern`. Rotate, mirror or array the result with `drafting.modify`. Returns `{ group, items }`.
+
+```ts
+path(ctx: ScriptContext, spec: DraftPathSpec): DraftPlaced
+```
+
+Topics: path, polyline, bend radius, rounded corner, hook, end turn, closed path, offset width, rebar, reinforcing bar, tie, stirrup, conduit, drafting, detail
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, reinforcement, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Footing", scale: 24, discipline: "structure" });
+    const p = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
+    drafting.path(ctx, { view: detail, points: [p(0, 0), p(48, 0), p(48, 18)], bendRadius: units.in(3), width: units.in(0.625), endTurn: { angleDeg: 90, bendRadius: units.in(3), extension: units.in(6), side: "left" }, repeat: { count: 4, spacing: units.in(12), directionDeg: 90 } });
+  },
+});
+```
+
+</details>
+
+## drafting.distribute
+
+Round dots along a path of two or more points: a `count` spread end to end, or one every `spacing` measured along the path from the `align` end ("start", "center" or "end"). Give count or spacing, not both. The dot's `diameter` is stated as drawn (a symbol, not scaled from anything). Each dot is a filled polygon region that takes the `style`'s fill; with no style it is solid black.
+
+```ts
+distribute(ctx: ScriptContext, spec: DraftDistributeSpec): DraftPlaced
+```
+
+Topics: dots, distribute, array along a path, bar sections, rebar dots, spacing, count, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, reinforcement, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Footing", scale: 24, discipline: "structure" });
+    const p = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
+    drafting.distribute(ctx, { view: detail, path: [p(0, 0), p(30, 0), p(30, 20)], spacing: units.in(8), align: "center", diameter: units.in(1.5) });
+  },
+});
+```
+
+</details>
+
+## drafting.regionBelow
+
+A region from a line down `depth` below the line's lowest point (points run left to right): the earth under a grade, the fill under a slab, the insulation under a floor. `hatch` and `boundary` as `drafting.region`; with a `style` it takes the style's fill. No hatch or outline is chosen for you.
+
+```ts
+regionBelow(ctx: ScriptContext, spec: DraftRegionBelowSpec): DraftPlaced
+```
+
+Topics: region below, earth, soil, fill, grade, hatch, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, reinforcement, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Footing", scale: 24, discipline: "structure" });
+    const p = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
+    drafting.regionBelow(ctx, { view: detail, path: [p(-40, 0), p(0, -6), p(40, 0)], depth: units.in(24), hatch: "earth", boundary: false });
+  },
+});
+```
+
+</details>
+
+## drafting.elevationMarker
+
+An elevation marker: a `glyph` (`triangle` or `target`) at a point, an optional reference line (`lineLength`) and a note: `label` then `EL.` and the elevation in the project's units. The elevation is the stated `elevation` or a model `level` (id or name): one, never both, never neither; it is never read from where the marker sits. The wording (`label`) and sizes on the sheet (`size`, `textHeight`) are yours. The marker, its line and its note share one detail group.
+
+```ts
+elevationMarker(ctx: ScriptContext, spec: DraftElevationMarkerSpec): DraftPlaced
+```
+
+Topics: elevation marker, level marker, datum, top of concrete, top of steel, finished floor, level line, elevation callout, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, reinforcement, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Footing", scale: 24, discipline: "structure" });
+    const p = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
+    drafting.elevationMarker(ctx, { view: detail, at: p(0, 0), glyph: "triangle", label: "T.O. CONC.", elevation: units.ft(100), side: "right", lineLength: units.in(40), size: units.in(0.1875), textHeight: units.in(0.09375) });
+  },
+});
+```
+
+</details>
+
+## drafting.groups
+
+Lists the detail groups in a view: each group's item count, shapes and extent. Reads only; use it to check what `drafting.path`, `drafting.distribute`, `drafting.elevationMarker` and the other drawing functions made.
+
+```ts
+groups(ctx: ScriptContext, view: string): readonly DraftGroupInfo[]
+```
+
+Topics: inspect groups, detail groups, list items
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, reinforcement, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Footing", scale: 24, discipline: "structure" });
+    const p = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
+    drafting.path(ctx, { view: detail, points: [p(0, 0), p(24, 0)] });
+    ctx.report("groups", drafting.groups(ctx, detail).map((g) => ({ group: g.group, items: g.items })));
+  },
+});
+```
+
+</details>
+
+## drafting.graphicStyle
+
+Stores a reusable graphic style (an organization entry) and returns its id. Pass the id as `style` on `drafting.region` (fill, hatch, grey, `cutPen` outline), or on `line`, `rect`, `circle`, `arc`, `polyline` and `spline` (`projectionPen`, `linePattern`, `tone`). An item's own weight, pattern, tone or fill wins over the style; an item with no `style` draws as before. A style can't be edited: store another for a different look. Each element keeps its own outline: nothing here treats two items of one style as one pour. A printed sheet is refused when a style sets something its item can't draw (a fill on a line, a projection pen on a region), or names a missing style.
+
+```ts
+graphicStyle(ctx: ScriptContext, spec: { name: string; fill?: "opaque" | "transparent" | "hatch" | "solid"; hatch?: HatchPattern; spacing?: Measure; grey?: number; tone?: RegionTone; cutPen?: LineWeight2D; projectionPen?: LineWeight2D; linePattern?: LinePattern2D; id?: string }): string
+```
+
+Topics: graphic style, style, concrete, poche, cut pen, projection pen, hatch, structural details, region style
+
+Search phrases: graphic style, opaque white concrete, cast-in-place concrete detail, cut outline pen, style a detail region
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Structural details under graphic styles: a pad footing, a wall on a strip footing, and a slab on grade, each drawn as
+ * native regions that name a stored graphic style, placed on sheet S-501.
+ *
+ * `drafting.graphicStyle` stores two styles once: cast-in-place concrete (opaque white under a heavy cut outline)
+ * and earth fill (a hatch under a medium outline). Items name a style with `style`. An item's own `weight`, `pattern`,
+ * `tone` or fill still wins over the style; an item that names no style draws as it always did. The projection pen
+ * styles the grade line and the centerline. Run with `npm run example -- structural-detail-styles`.
+ */
+import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
+
+const inch = units.in;
+const pt = (x: number, y: number) => ({ x: inch(x), y: inch(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const concrete = drafting.graphicStyle(ctx, { name: "Cast-in-place concrete", fill: "opaque", cutPen: "heavy" });
+    const earth = drafting.graphicStyle(ctx, { name: "Earth", fill: "hatch", hatch: "earth", cutPen: "medium", tone: "halftone" });
+    const grade = drafting.graphicStyle(ctx, { name: "Grade line", projectionPen: "wide" });
+    const center = drafting.graphicStyle(ctx, { name: "Centerline", projectionPen: "thin", linePattern: "center" });
+
+    // 1. Pad footing with a pedestal: two regions, each its own outline.
+    const pad = drafting.view(ctx, { name: "PAD FOOTING WITH PEDESTAL", scale: 24, discipline: "structure" });
+    drafting.region(ctx, { view: pad, rect: { at: pt(-30, -30), width: inch(60), height: inch(30) }, style: earth });
+    drafting.region(ctx, { view: pad, rect: { at: pt(-24, -18), width: inch(48), height: inch(18) }, style: concrete });
+    drafting.region(ctx, { view: pad, rect: { at: pt(-9, 0), width: inch(18), height: inch(30) }, style: concrete });
+    drafting.line(ctx, { view: pad, from: pt(-40, 0), to: pt(-9, 0), style: grade });
+    drafting.line(ctx, { view: pad, from: pt(0, -34), to: pt(0, 36), style: center });
+
+    // 2. Wall on a strip footing: the wall and footing keep their own outlines at the interface.
+    const wall = drafting.view(ctx, { name: "WALL ON STRIP FOOTING", scale: 24, discipline: "structure" });
+    drafting.region(ctx, { view: wall, rect: { at: pt(-18, -12), width: inch(36), height: inch(12) }, style: concrete });
+    drafting.region(ctx, { view: wall, rect: { at: pt(-6, 0), width: inch(12), height: inch(36) }, style: concrete });
+    drafting.line(ctx, { view: wall, from: pt(-30, 0), to: pt(-6, 0), style: grade });
+    drafting.line(ctx, { view: wall, from: pt(6, 0), to: pt(30, 0), style: grade });
+
+    // 3. Slab on grade over compacted fill, with one explicit override: this slab edge is drawn at the item's own weight.
+    const slab = drafting.view(ctx, { name: "SLAB ON GRADE", scale: 12, discipline: "structure" });
+    drafting.region(ctx, { view: slab, rect: { at: pt(-36, -12), width: inch(72), height: inch(8) }, style: earth });
+    drafting.region(ctx, { view: slab, rect: { at: pt(-36, -4), width: inch(72), height: inch(5) }, style: concrete, weight: "wide" });
+
+    for (const view of [pad, wall, slab]) drafting.fitCrop(ctx, view, { margin: inch(0.35) });
+
+    const sheet = documents.sheet(ctx, { number: "S-501", name: "STRUCTURAL DETAILS", discipline: "structure" });
+    documents.place(ctx, sheet, pad, { x: inch(8), y: inch(15) });
+    documents.place(ctx, sheet, wall, { x: inch(20), y: inch(15) });
+    documents.place(ctx, sheet, slab, { x: inch(14), y: inch(6) });
+    ctx.label("Structural details S-501 under graphic styles");
+  },
+});
+```
+
+</details>
+
 ## drafting.region
 
 Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline.
@@ -487,7 +716,7 @@ export default defineScript({
 
 ## drafting.component
 
-Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
+Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a footing step symbol for drawings, with geometry modeled separately by `building.footingStep`), `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
 
 ```ts
 component(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; at: PlanPoint; width?: Measure; height?: Measure; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean | Measure>>; id?: string }): string
@@ -602,13 +831,13 @@ export default defineScript({
 
 ## drafting.note
 
-Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. See the annotated-3d-detail example.
+Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. Use √ for a square root. For unsupported superscripts, write powers with a caret, as in 10^6. See the annotated-3d-detail example.
 
 ```ts
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
+Topics: note, sheet note, square root, √, superscript, math notation, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
 
 <details><summary>Example script</summary>
 
@@ -621,7 +850,7 @@ export default defineScript({
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Note Example", scale: 16 });
     drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(36), height: units.in(20), lineStyle: "wide" });
-    drafting.note(ctx, { view: detail, at: { x: units.in(48), y: units.in(18) }, text: "14\" INSULATED ROOF CURB\nW/ CANT STRIP & FLASHING", leaders: [{ to: { x: units.in(36), y: units.in(14) } }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(48), y: units.in(18) }, text: "14\" INSULATED ROOF CURB\nW/ CANT STRIP & FLASHING\nDIAGONAL = √(36² + 20²) IN.", leaders: [{ to: { x: units.in(36), y: units.in(14) } }] });
   },
 });
 ```
@@ -658,7 +887,7 @@ export default defineScript({
 
 ## drafting.calloutStack
 
-Places a vertically aligned left or right margin column of callout notes auto-spaced by exact wrapped line height (zero text overlaps) with horizontal-shoulder leaders to each target.
+Places a vertically aligned left or right margin column of callout notes auto-spaced by wrapped line height with horizontal-shoulder leaders to each target. Give text as a string, or mix words with measured sizes like ["COVER ", units.in(3)] so the size follows the model display units.
 
 ```ts
 calloutStack(ctx: ScriptContext, spec: DraftCalloutStackSpec): string[]
@@ -713,10 +942,10 @@ export default defineScript({
 
 ## drafting.dimension
 
-Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end.
+Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: "mm", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured.
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string
+dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string
 ```
 
 Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension, continuous dimension, baseline dimension, dimension string, multi-point dimension
@@ -825,10 +1054,10 @@ export default defineScript({
 
 ## drafting.check
 
-Audits a drafting view for CAD legibility & print quality: text-vs-text overlaps, unmasked text crossing linework, items clipped outside crop, and orphaned dimensions.
+Audits a drafting view for CAD legibility & print quality: text-vs-text overlaps, unmasked text crossing linework, items clipped outside crop, and orphaned dimensions. Passing `annotations` adds `annotationConflicts`, and needs the whole drawing (`reads: { all: true }`) unless the script creates the drafting detail in this run.
 
 ```ts
-check(ctx: ScriptContext, view: string): DetailAudit
+check(ctx: ScriptContext, view: string, options?: { annotations?: boolean | AnnotationConflictOptions }): DetailAudit
 ```
 
 Topics: detail audit, check detail, overlap, text collision, legibility, qa, crop check
@@ -848,6 +1077,265 @@ export default defineScript({
     drafting.fitCrop(ctx, detail);
     const qa = drafting.check(ctx, detail);
     ctx.report("Detail QA", qa);
+  },
+});
+```
+
+</details>
+
+## drafting.annotationConflicts
+
+Read-only: where a view's annotations collide. Reports crossing leaders, a leader through another note's text, overlapping text, text over linework, and annotation against dimension strings, each with the items involved, where, how severe, and whether the result is exact or approximate. It moves nothing and fixes nothing. Intentional contacts (a leader meeting its own note or arrowhead, leaders ending at one point, linework under a masked note) are counted in `excluded`, not reported. Classes it cannot judge are listed in `unsupported`. Pass `{ extended: true }` to add leaders against drawn geometry, annotation against symbols and tags, text against filled regions (judged by contrast, on the topmost fill) and dimension against dimension, with measured text bounds; each finding carries a `classification` (definite, potential, uncertain) and linework that more than one item could have drawn is reported as `ambiguous`, never guessed. Add `clearance: { defaultMm, rules }` to report separations under a minimum, in paper millimetres, the same at every scale. A leader ending on its target or crossing hatch is counted in `excluded`, not reported (`includePermitted: true` lists them). Pass `{ annotations: true }` to `drafting.check` to get the same report beside the legibility audit. Needs the whole drawing (`reads: { all: true }`) unless the script creates the drafting detail in this run: a partial read is refused rather than reported as clear.
+
+```ts
+annotationConflicts(ctx: ScriptContext, view: string, options?: AnnotationConflictOptions): AnnotationConflictReport
+```
+
+Topics: annotation conflict, crossing leaders, leader collision, text overlap, text over linework, annotation qa, collision detection, drafting quality
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Conflict Demo", scale: 16 });
+    drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(36), height: units.in(18), lineStyle: "wide" });
+    drafting.note(ctx, { view: detail, at: { x: units.in(40), y: units.in(2) }, text: "UPPER", width: units.in(1.2), leaders: [{ to: { x: units.in(30), y: units.in(16) } }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(40), y: units.in(14) }, text: "LOWER", width: units.in(1.2), leaders: [{ to: { x: units.in(30), y: units.in(2) } }] });
+    drafting.fitCrop(ctx, detail);
+    const found = drafting.annotationConflicts(ctx, detail, { extended: true, clearance: { defaultMm: 1 } });
+    ctx.report("Annotation conflicts", { total: found.counts.total, conflicts: found.conflicts.map((c) => ({ type: c.type, kind: c.kind, items: c.itemIds, severity: c.severity })) });
+  },
+});
+```
+
+</details>
+
+## drafting.follow
+
+A target for a note leader to follow on a plan, section, elevation or detail view: an element or a drawn item and one of its named points (`start`, `end`, `mid`, `center`, `insertion`, `edge_left`, `edge_right`, or for a footing or column the middle of a box side). Pass it as a leader's `to`. The arrow then follows the target when it moves; the position it was authored at is only a fallback, drawn with a red mark if the target is later deleted. A sheet with such a leader can't be printed or issued until it is repaired, detached (`drafting.detachReferences`) or deleted. Splitting what it follows moves the leader to the piece that now holds that point; copying without the target is refused unless the copy detaches.
+
+```ts
+follow(ctx: ScriptContext, target: string, anchor?: string, index?: number): DraftFollow
+```
+
+Topics: leader follows element, associative leader, anchor, note leader, attach leader, geometry associated annotation, orphaned leader, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Follow Demo", scale: 16 });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(36), y: units.in(0) }, lineStyle: "wide" });
+    const note = drafting.note(ctx, { view: detail, at: { x: units.in(40), y: units.in(6) }, text: "SEAL ALL JOINTS", width: units.in(1.6), leaders: [{ to: drafting.follow(ctx, sill, "end") }] });
+    drafting.fitCrop(ctx, detail);
+    ctx.report("Where the leader points", { state: drafting.anchorState(ctx, detail, sill, "end"), note });
+  },
+});
+```
+
+</details>
+
+## drafting.anchorState
+
+Read-only: whether a reference resolves in a view, and if it doesn't, why. Returns `{ state: "ok", at }` (view coordinates, mm), `{ state: "orphaned" }` (the target was deleted or never existed), `{ state: "unresolved_in_view", reason }` (it exists but this view can't place that point, for example a room a section doesn't cut, or an element the view hides) or `{ state: "invalid", reason }` (an unknown anchor name, or a point the item doesn't have). Changes nothing.
+
+```ts
+anchorState(ctx: ScriptContext, view: string, target: string, anchor?: string, index?: number): ReferenceResolution
+```
+
+Topics: anchor state, orphaned reference, unresolved in view, leader target, reference check, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Follow Demo", scale: 16 });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(36), y: units.in(0) }, lineStyle: "wide" });
+    const note = drafting.note(ctx, { view: detail, at: { x: units.in(40), y: units.in(6) }, text: "SEAL ALL JOINTS", width: units.in(1.6), leaders: [{ to: drafting.follow(ctx, sill, "end") }] });
+    drafting.fitCrop(ctx, detail);
+    ctx.report("Where the leader points", { state: drafting.anchorState(ctx, detail, sill, "end"), note });
+  },
+});
+```
+
+</details>
+
+## drafting.detachReferences
+
+Lets dimensions and notes go of what they follow, on purpose. Each keeps where it points now, or where it last pointed when its target is gone, so nothing moves. Every item has to be a drawing item in the view named; if one isn't, none are let go. This is how a dimension or note leader that `drafting.check` reports (and that blocks printing or issuing the sheet) is repaired without a target. To copy something that must not follow the original, use `drafting.modify` with a copy op and `detachReferences: true` instead.
+
+```ts
+detachReferences(ctx: ScriptContext, spec: { view: string; items: string[] }): void
+```
+
+Topics: detach reference, detach leader, fixed position, orphaned leader repair, copy without following, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Follow Demo", scale: 16 });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(36), y: units.in(0) }, lineStyle: "wide" });
+    const note = drafting.note(ctx, { view: detail, at: { x: units.in(40), y: units.in(6) }, text: "SEAL ALL JOINTS", width: units.in(1.6), leaders: [{ to: drafting.follow(ctx, sill, "end") }] });
+    drafting.detachReferences(ctx, { view: detail, items: [note] });
+    drafting.fitCrop(ctx, detail);
+    ctx.report("Where the leader points", { state: drafting.anchorState(ctx, detail, sill, "end"), note });
+  },
+});
+```
+
+</details>
+
+## drafting.leaderRouting
+
+Turns automatic routing on or off for a note's leaders (all of them, or the positions in `leaders`). With `route: "auto"` each leader's path is chosen when the view draws: straight, or with one or two bends, around the view's other notes, leaders and dimensions, and chosen again when anything moves. The tip, and what the leader follows (`drafting.follow`), never change, and the note never moves. With `route: "manual"` the leader goes back to a placed one, straight to its tip or through `elbow`. To route from the start, give a leader `route: "auto"` in `drafting.note`. Plans, sections, elevations and details only.
+
+```ts
+leaderRouting(ctx: ScriptContext, spec: { view: string; note: string; route: "auto" | "manual"; leaders?: number[]; elbow?: PlanPoint }): void
+```
+
+Topics: leader routing, auto route leader, leader path, avoid crossing leaders, elbow leader, dogleg leader, manual leader, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Routing Demo", scale: 16 });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(36), y: units.in(0) }, lineStyle: "wide" });
+    drafting.note(ctx, { view: detail, at: { x: units.in(20), y: units.in(4) }, text: "IN THE WAY", width: units.in(1.2) });
+    const note = drafting.note(ctx, { view: detail, at: { x: units.in(44), y: units.in(8) }, text: "SEAL ALL JOINTS", width: units.in(1.6), leaders: [{ to: drafting.follow(ctx, sill, "start"), route: "auto" }] });
+    drafting.fitCrop(ctx, detail);
+    ctx.report("Routed", drafting.leaderRoutes(ctx, detail).map((r) => ({ note: r.itemId, status: r.status, bends: r.bends })));
+    drafting.leaderRouting(ctx, { view: detail, note, route: "manual" });
+  },
+});
+```
+
+</details>
+
+## drafting.leaderRoutes
+
+Read-only: every automatically routed leader in a view, as it draws now. Each has its `path` (paper mm, note to tip), `bends`, `lengthMm`, `status` and the `issues` behind it, and `target` (what it follows: `ok`, `orphaned`, `unresolved_in_view`, `invalid`, or `none` for a fixed tip). `valid`: nothing in the way. `compromised`: clear of collisions but closer than 1 mm to other annotation, or crossing linework within 3 mm of its tip. `unresolved`: every path crosses text, another leader or a dimension; the least bad is drawn and `drafting.check` lists the note, but the sheet still prints and issues. Scoring, in order: collisions, clearance, crossings by the tip, length (5 mm steps), other linework crossings, bends, awkwardness, a fixed candidate order. Needs the whole drawing (`reads: { all: true }`) unless the script creates the drafting detail in this run: a partial read is refused rather than reported as clear.
+
+```ts
+leaderRoutes(ctx: ScriptContext, view: string): LeaderRouteInView[]
+```
+
+Topics: leader route status, routing diagnostics, leader collision, unresolved leader, annotation qa, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Routing Demo", scale: 16 });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(36), y: units.in(0) }, lineStyle: "wide" });
+    drafting.note(ctx, { view: detail, at: { x: units.in(44), y: units.in(8) }, text: "SEAL ALL JOINTS", width: units.in(1.6), leaders: [{ to: drafting.follow(ctx, sill, "end"), route: "auto" }] });
+    drafting.fitCrop(ctx, detail);
+    for (const r of drafting.leaderRoutes(ctx, detail)) ctx.report(r.itemId, { status: r.status, bends: r.bends, lengthMm: r.lengthMm, issues: r.issues });
+  },
+});
+```
+
+</details>
+
+## drafting.composeNotes
+
+Read-only: a proposal for where a view's notes should sit so their words and routed leaders stay clear of each other and of the view's other annotation. Changes nothing. Only notes whose leaders all route automatically (`route: "auto"`) may move; a note with a leader placed by hand, a note with no leader, one in `lock` or one left out of `only` stays where it is, and tags, dimensions and symbols never move. Tips and what each leader follows never change. Each note that may move and has a problem tries a fixed set of nearby positions (within `maxMoveMm`, default 30 paper mm, inside the view's window) and moves only if that is better on, in order: words over other text or a leader or dimension through its words; leaders that can't get past; words closer than 1 mm to other text; tight leaders; linework through its words. Ties go to the smaller move, then shorter leaders. A note that is clear in the drawing at the start is never moved and stays clear. Nothing that stays put (a fixed note, tag, dimension or symbol) and had no definite conflict gains one. A note that can't be improved without breaking that stays put, and the result says `unresolved` when something still collides. The proposal is checked by drawing the view with the moves made: `before`/`after` count routes and definite annotation conflicts as drawn, and each note's `outcome` (`kept`, `moved`, `compromise`, `unresolved` with a `reason`, `fixed`, `unsupported`) is read from that drawing. Use `reads: { all: true }` on the full model unless the script creates the drafting detail in this run. Apply it with `drafting.applyComposition`.
+
+```ts
+composeNotes(ctx: ScriptContext, spec: { view: string; lock?: string[]; only?: string[]; maxMoveMm?: number }): ViewComposition
+```
+
+Topics: compose annotations, arrange notes, note placement, declutter, text overlap, crossing leaders, annotation layout, whole view, drafting quality
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Compose Demo", scale: 20 });
+    const wall = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(0), y: units.in(60) }, lineStyle: "wide" });
+    const head = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(48) }, to: { x: units.in(12), y: units.in(48) } });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(12) }, to: { x: units.in(12), y: units.in(12) } });
+    drafting.note(ctx, { view: detail, at: { x: units.in(24), y: units.in(32) }, text: "HEAD FLASHING", leaders: [{ to: drafting.follow(ctx, head, "end"), route: "auto" }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(24), y: units.in(31) }, text: "SILL PAN", leaders: [{ to: drafting.follow(ctx, sill, "end"), route: "auto" }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(24), y: units.in(40) }, text: "BY HAND", leaders: [{ to: { x: units.in(0), y: units.in(30) } }] });
+    drafting.fitCrop(ctx, detail);
+    void wall;
+    const proposal = drafting.composeNotes(ctx, { view: detail });
+    ctx.report("Proposal", { status: proposal.status, before: proposal.before, after: proposal.after, notes: proposal.notes.map((n) => ({ note: n.itemId, outcome: n.outcome, moveMm: n.movePaperMm, reason: n.reason })) });
+    if (proposal.status !== "unresolved") drafting.applyComposition(ctx, proposal);
+  },
+});
+```
+
+</details>
+
+## drafting.applyComposition
+
+Makes the moves a `drafting.composeNotes` proposal lists, as ordinary note moves: each one undoes on its own, and no tip or reference changes. Use `reads: { all: true }` on the full model unless the script creates the drafting detail in this run. The view is composed again first; if that would move notes differently (the view changed since the preview), nothing moves and the call says so. Returns how many notes moved. On a model server that is an older version, moving a note with a routed leader is refused, as any edit of such a note is.
+
+```ts
+applyComposition(ctx: ScriptContext, proposal: ViewComposition): number
+```
+
+Topics: apply composition, arrange notes, note placement, annotation layout, drafting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Compose Demo", scale: 20 });
+    const wall = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(0), y: units.in(60) }, lineStyle: "wide" });
+    const head = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(48) }, to: { x: units.in(12), y: units.in(48) } });
+    const sill = drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(12) }, to: { x: units.in(12), y: units.in(12) } });
+    drafting.note(ctx, { view: detail, at: { x: units.in(24), y: units.in(32) }, text: "HEAD FLASHING", leaders: [{ to: drafting.follow(ctx, head, "end"), route: "auto" }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(24), y: units.in(31) }, text: "SILL PAN", leaders: [{ to: drafting.follow(ctx, sill, "end"), route: "auto" }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(24), y: units.in(40) }, text: "BY HAND", leaders: [{ to: { x: units.in(0), y: units.in(30) } }] });
+    drafting.fitCrop(ctx, detail);
+    void wall;
+    const proposal = drafting.composeNotes(ctx, { view: detail });
+    ctx.report("Proposal", { status: proposal.status, before: proposal.before, after: proposal.after, notes: proposal.notes.map((n) => ({ note: n.itemId, outcome: n.outcome, moveMm: n.movePaperMm, reason: n.reason })) });
+    if (proposal.status !== "unresolved") drafting.applyComposition(ctx, proposal);
   },
 });
 ```

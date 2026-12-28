@@ -3,7 +3,7 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, File
 import { formatBytes } from "./model-files";
 import { acceptUploads, categories, mediaType, type Upload, type Usage } from "./uploads";
 
-const amount = (bytes: number) => bytes < 1024 ** 3 ? formatBytes(bytes).replace("KB", "KiB").replace("MB", "MiB") : Number((bytes / 1024 ** 3).toFixed(2)) + " GiB";
+export const amount = (bytes: number) => bytes < 1024 ** 3 ? formatBytes(bytes).replace("KB", "KiB").replace("MB", "MiB") : Number((bytes / 1024 ** 3).toFixed(2)) + " GiB";
 
 export function StorageLink({ usage }: { usage: Usage }) {
   return <> · <a className="tabular-nums" href="/settings#storage">{amount(usage.used)} of {amount(usage.quota)} uploads</a></>;

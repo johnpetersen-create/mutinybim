@@ -240,6 +240,21 @@ export function analysisResultStatus(model: Pick<ModelState, "elements">, result
   return status;
 }
 
+/**
+ * A writer sees only public records, but a saved result must be checked against
+ * what it originally watched. Carry just the status into the projected snapshot.
+ * Neither private records nor a reference to the original model leave this call.
+ */
+export function carryAnalysisStatusForProjection(source: ModelState, projected: ModelState): void {
+  if (source.elements === projected.elements) return;
+  const known = new Map<AnalysisResultElement, AnalysisResultStatus>();
+  for (const element of recordsOfKinds(source.elements, [ANALYSIS_RESULT_KIND])) {
+    const result = readAnalysisResult(element);
+    if (result && projected.elements[result.id] === element) known.set(result, analysisResultStatus(source, result));
+  }
+  if (known.size) statuses.set(projected.elements, known);
+}
+
 /** "EnergyPlus 26.1, 2026-01-15, by A. Example": the source line a table prints under itself. */
 export function analysisResultWords(result: AnalysisResultElement): string {
   return `${result.engine} ${result.engineVersion}, ${result.ranAt.slice(0, 10)}${result.ranBy ? `, by ${authorWords(result.ranBy)}` : ""}`;

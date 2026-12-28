@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, Box, Maximize2, Minimize2, PencilRuler, FlipVertical2, RotateCw, RotateCcw, X } from 'lucide-react'
 import {
-  localBounds, materialOf, partGroupName, partTypeIssues, partTypeImportReport, resolveConnectors, resolveGeometry,
+  localBounds, partMaterial, partGroupName, partTypeIssues, partTypeImportReport, resolveConnectors, resolveGeometry,
   serviceLabel, type ResolvedConnector,
 } from '@permitzip/bim-kernel'
 import { newId } from '../views-sheets/types'
@@ -12,6 +12,7 @@ import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import type { CatalogEntry } from '../model-session'
+import { axes } from './catalog-dimensions'
 import { voltageText } from '../part-editor/VoltageField'
 import { PartPreview } from './PartPreview'
 
@@ -78,7 +79,7 @@ export function ProductInspector({ entry, usePlan, canEdit, onPlace, onClose, st
     try {
       const geometry = resolveGeometry(definition)
       const { min, max } = localBounds(geometry)
-      const extent = max.map((m,i) => Math.round(m - min[i]!)).join(' × ') + ' mm'
+      const extent = axes.map(i => Math.round(max[i] - min[i])).join(' × ') + ' mm'
       const materials = [...new Set(geometry.map(g => g.material ?? String(v.material_id ?? '')))].filter(Boolean)
       const ports = resolveConnectors(definition)
       const warning = definition !== initial ? partTypeIssues(definition)[0]?.message ?? partTypeImportReport(definition).problems[0]?.message : null
@@ -142,7 +143,7 @@ export function ProductInspector({ entry, usePlan, canEdit, onPlace, onClose, st
           </label>}
           <p className="leading-relaxed text-muted-foreground">{String(v.reference_notes ?? initial.description ?? '')}</p>
           {preview?.materials.map(id => {
-            const material = materialOf(id)
+            const material = partMaterial(definition, id)
             return <div className="flex items-center gap-2" key={id}><span className="size-3 shrink-0 rounded-sm border" style={{ backgroundColor: material?.color }} />{material?.name ?? id}</div>
           })}
         </>}

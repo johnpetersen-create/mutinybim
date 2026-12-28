@@ -16,6 +16,7 @@ import {
   DIAGRAM_KINDS,
   DIAGRAM_LAYOUT_POINT,
   DIAGRAM_OPEN_KINDS_FEATURE,
+  asElementId,
   canonicalJson,
   diagramKindLabel,
   diagramKindStoreRefusal,
@@ -105,5 +106,24 @@ describe("k14 stored diagram kinds are open", () => {
     m.ok({ type: "rename_view", viewId: "v-tray", name: "Tray, renamed" });
     m.ok({ type: "set_view_properties", viewId: "v-tray", props: { diagram: { kind: KIND, hints: { title: "Trays" } } } }, OLD_SERVER);
     expect(storedKind(m.head, "v-tray")).toBe(KIND);
+  });
+
+  it("a layout's closed shapes fill grey, black or as paper", () => {
+    const at = { min: { x: 0, y: 0 }, max: { x: 9, y: 9 } };
+    const filled: DiagramLayoutRow = { ...LAYOUT, layoutGraph: () => ({ extent: at, nodes: [], items: (["solid", "black", "mask"] as const).flatMap((fill) => [
+      { shape: "circle" as const, center: { x: 3, y: 3 }, radiusMm: 2, weight: "thin" as const, nodeId: fill, fill },
+      { shape: "polyline" as const, points: [{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 9 }], closed: true, weight: "thin" as const, nodeId: fill, fill },
+    ]) }) };
+    const graph: DiagramGraphDef = { kind: KIND, build: () => ({ roots: [{ id: "a", elementId: asElementId("a"), kind: "equipment", labelKind: "equipment", name: "A", lines: [], levelId: null, service: "tray", children: [] }], warnings: [], reads: [] }) };
+    const set = PackSet.create([definePack({ id: "zztray", name: "Test cable tray", version: "1.0.1", kernel: "^1.12.0" }, [contribute(DIAGRAM_GRAPH_POINT, [graph]), contribute(DIAGRAM_LAYOUT_POINT, [filled])])]);
+    const m = twoLevels("k14-kinds-fill");
+    withPackSet(set, () => {
+      m.ok(createTray());
+      const view = m.head.elements["v-tray"];
+      if (view?.kind !== "view") throw new Error("no view");
+      const fills = evaluateDiagram(m.head.elements, view, "imperial")?.items.filter((i) => i.shape === "region").map((i) => i.fill);
+      const [grey, black, paper] = [{ pattern: "solid" }, { pattern: "solid", grey: 0 }, { pattern: "solid", masking: true }];
+      expect(fills).toEqual([grey, grey, black, black, paper, paper]);
+    });
   });
 });

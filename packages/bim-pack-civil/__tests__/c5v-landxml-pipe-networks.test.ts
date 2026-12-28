@@ -33,6 +33,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { bindModelPacks, PackSet, withPackSet } from "@permitzip/bim-pack";
 import { END_INVERT_KEY, START_INVERT_KEY } from "@permitzip/bim-pack/runtime";
+import { solveStormNetwork } from "../src/network";
 import { IMPORT_LANDXML_SURFACES } from "../src/grading-command";
 import { CIVIL_CLASS, CIVIL_PARAM, CIVIL_RCP, CIVIL_STORM_SERVICE } from "../src/ids";
 import { MAX_XML_DEPTH, US_SURVEY_FOOT_METRES } from "../src/landxml";
@@ -191,6 +192,8 @@ describe("LandXML 1.2 PipeNetworks & Alignments parser", () => {
     expect(cb2.xMm).toBeCloseTo(200 * FT_MM, 4);
     expect(cb2.yMm).toBeCloseTo(100 * FT_MM, 4);
     expect(cb2.elevRimMm).toBeCloseTo(100.5 * FT_MM, 4);
+    expect(cb2.elevSumpMm).toBeCloseTo(96.3 * FT_MM, 4);
+    expect(cb2.invertMm).toBeCloseTo(96.5 * FT_MM, 4);
 
     // Distinct per-pipe inverts on MH-1 (SD-101 in 95.00, SD-102 in 95.20, SD-103 out 94.80).
     const sd101 = storm.pipes.find((p) => p.name === "SD-101")!;
@@ -226,6 +229,7 @@ describe("LandXML 1.2 PipeNetworks & Alignments parser", () => {
     expect(water.systemClassId).toBe("civil.water_system");
     expect(water.structures.find((s) => s.name === "GV-1")?.classId).toBe("civil.gate_valve");
     expect(water.structures.find((s) => s.name === "FH-1")?.classId).toBe("civil.fire_hydrant");
+    expect(water.structures.find((s) => s.name === "GV-1")?.invertMm).toBeCloseTo(95 * FT_MM, 4);
     const wm301 = water.pipes[0]!;
     expect(wm301.materialId).toBe("civil.dip");
     expect(wm301.baseMaterial).toBe("steel");
@@ -460,6 +464,102 @@ describe("IMPORT_LANDXML_PIPE_NETWORKS_COMMAND & round-trip export", () => {
   function empty(): ModelState {
     return { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   }
+
+  const storm = {
+    type: "civil.layout_storm",
+    name: "Station 0",
+    structures: [
+      { name: "CB1", kind: "catchBasin", x: -12000, y: 5000, width: 1200, rim: 1800, sump: 500, orificeDiameter: 150 },
+      { name: "MH0", kind: "manhole", x: 0, y: 0, width: 1500, rim: 1800 },
+      { name: "OF1", kind: "outfall", x: 8000, y: 0, width: 1200, rim: 1600 },
+    ],
+    pipes: [
+      { name: "P1", from: "CB1", to: "MH0", diameter: 300, startInvert: 1000, endInvert: 935 },
+      { name: "P2", from: "MH0", to: "OF1", diameter: 400, startInvert: 900, endInvert: 860 },
+    ],
+  };
+
+  it("holds the surveyed bearing and two MH0 port inverts through physical, gravity and LandXML reads", () => {
+    const { model } = commit(empty(), storm);
+    const runs = Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toMatchObject({ start: { x: -12000, y: 5000, z: 1150 }, end: { x: 0, y: 0, z: 1085 } });
+    expect(runs[1]).toMatchObject({ start: { x: 0, y: 0, z: 1100 }, end: { x: 8000, y: 0, z: 1060 } });
+    const mh = model.elements["st-station-0-mh0"] as PartInstance;
+    expect(mh.offsetMm).toBe(900);
+    expect(model.elements[mh.typeId]).toMatchObject({ definition: { connectors: [
+      { position: [0, 0, 185], diameter: 300, flowDirection: "in" },
+      { position: [0, 0, 200], diameter: 400, flowDirection: "out" },
+    ] } });
+    const result = withPackSet(TEST_SET, () => solveStormNetwork(model.elements));
+    expect(result.pipes).toHaveLength(2);
+    for (const pipe of result.pipes) expect(pipe.gravity?.slope).toBeCloseTo(0.005, 8);
+    const exported = exportLandXmlPipeNetworks(model.elements, { linearUnit: "meter" });
+    const back = commit(empty(), { type: IMPORT_LANDXML_PIPE_NETWORKS, landXml: exported.xml });
+    // The basin floor sits 500 mm below its outlet. Keep both elevations on exchange.
+    expect(back.model.elements["st-station-0-cb1"]).toMatchObject({
+      offsetMm: 500,
+      values: { "civil.sump_elevation_mm": 500, [CIVIL_PARAM.invertElevation]: 1000 },
+    });
+    // With no separate sump the lowest port remains the default bottom.
+    expect(back.model.elements["st-station-0-mh0"]).toMatchObject({
+      offsetMm: 900,
+      values: { "civil.sump_elevation_mm": 900, [CIVIL_PARAM.invertElevation]: 900 },
+    });
+    const read = Object.values(back.model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+    expect(read).toHaveLength(2);
+    for (const run of runs) expect(read).toContainEqual(expect.objectContaining({ start: run.start, end: run.end }));
+  });
+
+  it("sizes the sump, outlet plate, three-port tee and rectangular chamber independently", () => {
+    const [a, b, d] = storm.structures;
+    const { model } = commit(empty(), {
+      ...storm,
+      structures: [a, { ...b, kind: "tee" }, d, { name: "Store", kind: "chamber", x: 0, y: 12000,
+        width: 2000, length: 5000, rim: 2200, sump: 700 }],
+      pipes: [...storm.pipes, { name: "P3", from: "Store", to: "MH0", diameter: 300, startInvert: 1100, endInvert: 970 }],
+    });
+    const chamber = model.elements["st-station-0-store"] as PartInstance;
+    expect(chamber.values["civil.storage_m3"]).toBe(15);
+    expect(chamber.offsetMm).toBe(700);
+    // A rectangular chamber must not turn into a default round manhole on exchange.
+    const xml = exportLandXmlPipeNetworks(model.elements, { linearUnit: "meter" }).xml;
+    const { model: restored } = commit(empty(), { type: IMPORT_LANDXML_PIPE_NETWORKS, landXml: xml });
+    const back = restored.elements[chamber.id];
+    if (back?.kind !== "part") throw new Error("Missing storage chamber");
+    expect(restored.elements[back.typeId]).toMatchObject({
+      definition: { geometry: [{ kind: "box", size: [2000, 5000, 1500] }] },
+    });
+    const basin = model.elements["st-station-0-cb1"] as PartInstance;
+    expect(basin.offsetMm).toBe(500);
+    expect(basin.values["civil.orifice_diameter_mm"]).toBe(150);
+    const type = model.elements[basin.typeId];
+    expect(type?.kind === "part_type" && type.definition.geometry.some(p => p.kind === "extrusion")).toBe(true);
+    const tee = model.elements["st-station-0-mh0"] as PartInstance;
+    expect(Object.keys(tee.links ?? {})).toHaveLength(3);
+  });
+
+  it("keeps small explicit structure dimensions in the symbol and physical body", () => {
+    const { model } = commit(empty(), {
+      ...storm,
+      structures: storm.structures.map(s => ({ ...s, width: 250, orificeDiameter: undefined })),
+      pipes: storm.pipes.map(p => ({ ...p, diameter: 100 })),
+    });
+    const basin = model.elements["st-station-0-cb1"];
+    if (basin?.kind !== "part") throw new Error("Missing basin");
+    expect(model.elements[basin.typeId]).toMatchObject({
+      definition: { geometry: [{ kind: "cylinder", radius: 125 }], symbol: [{ kind: "circle", radius: 125 }] },
+    });
+  });
+
+  it("rejects uphill flow, unknown structures, high sumps and overlarge orifices", () => {
+    const [p, q] = storm.pipes;
+    const [a, ...tail] = storm.structures;
+    expect(() => commit(empty(), { ...storm, pipes: [{ ...p, endInvert: 1001 }, q] })).toThrow(/must fall/);
+    expect(() => commit(empty(), { ...storm, pipes: [{ ...p, from: "missing" }, q] })).toThrow(/known structures/);
+    expect(() => commit(empty(), { ...storm, structures: [{ ...a, sump: 1001 }, ...tail] })).toThrow(/sump/);
+    expect(() => commit(empty(), { ...storm, structures: [{ ...a, orificeDiameter: 310 }, ...tail] })).toThrow(/orifice/);
+  });
 
   it("executes IMPORT_LANDXML_PIPE_NETWORKS_COMMAND to create systems, structures, pipes, links, inverts & alignments", () => {
     const { model, summary } = commit(empty(), {

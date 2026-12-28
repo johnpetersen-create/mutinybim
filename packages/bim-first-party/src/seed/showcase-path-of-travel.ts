@@ -3,6 +3,7 @@ import {
   doorwayObstructions,
   findPathsOfTravel,
   openingThroat,
+  phaseStandingOf,
   planObstaclesInBand,
   spaceOutlines,
   standingPoint,
@@ -13,6 +14,7 @@ import {
   type PathOfTravel,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { SWEEP_KIND, encodeSweepPoints } from "@permitzip/bim-pack-architecture";
 
 /**
  * A-1099: path of travel on the main building's Level 1. From the most open spot
@@ -23,13 +25,35 @@ import {
  * the plan draws it; the note gives its length, the doors it goes through and the
  * narrowest place outside a doorway with what bounds it. The same kernel check
  * runs from a script as `building.pathOfTravel`. A layout check, not a code
- * determination: needs licensed review.
+ * determination.
+ *
+ * The studio's wall base (`showcaseStudioBase`) runs round the room from door to door.
+ * It blocks the 12 mm strip it stands on, never the floor it goes round.
  */
 export const PATH_OF_TRAVEL_SHEET = "sheet-a1099-path-of-travel";
 export const PATH_OF_TRAVEL_PLAN = "view-a1099-path-of-travel";
 const EXITS = ["d-101", "d-105", "d-107"] as const;
 const WIDTH = 915;
 const DOOR_WIDTH = 813;
+
+export const STUDIO_BASE_IDS = ["base-studio-north", "base-studio-south"] as const;
+
+/** A 100 mm wall base round the design studio from door to door, following its walls, storefront sills and columns, on the room's side (right of the path). */
+export function showcaseStudioBase(model: ModelState): Command[] {
+  if (!["w-l1-studio-div", "w-l1-n-east", "w-l1-print-w", "w-l1-print-s", "w-l1-s-east-solid", "w-l1-s-east-glass", "w-l1-e-glass", "w-l1-e-solid"].every((id) => model.elements[id]?.kind === "wall")) return [];
+  const section = encodeSweepPoints([{ x: 0, y: 0 }, { x: 0, y: 100 }, { x: -12, y: 100 }, { x: -12, y: 0 }]);
+  const paths: readonly (readonly [string, string, readonly Vec2[]])[] = [
+    [STUDIO_BASE_IDS[0], "WB-1", [{ x: 10427, y: 4400 }, { x: 10427, y: 8407 }, { x: 14263, y: 8407 }, { x: 14263, y: 6185 }, { x: 15180, y: 6185 }]],
+    [STUDIO_BASE_IDS[1], "WB-2", [
+      { x: 16216, y: 6185 }, { x: 16942, y: 6185 }, { x: 16942, y: 4572 }, { x: 17006, y: 4572 }, { x: 17006, y: 4369 }, { x: 16967, y: 4369 }, { x: 16967, y: 4165 },
+      { x: 17006, y: 4165 }, { x: 17006, y: 102 }, { x: 16967, y: 102 }, { x: 16967, y: 64 }, { x: 12192, y: 64 }, { x: 12192, y: 127 }, { x: 10427, y: 127 }, { x: 10427, y: 2606 },
+    ]],
+  ];
+  return paths.map(([elementId, mark, points]) => ({
+    type: "create_element", elementId, kind: SWEEP_KIND, levelId: "L1", placement: { kind: "polyline", points: [...points] },
+    values: { "architecture.sweep_section": section, "architecture.base_offset_mm": 0, "material.id": "architecture.wood_oak", mark },
+  }));
+}
 
 /** The routes, or null when the main building isn't in the model. */
 export function showcasePathsOfTravel(model: ModelState, unitSystem: UnitSystem = unitSystemOf(model)): {
@@ -64,7 +88,11 @@ export function showcasePathsOfTravel(model: ModelState, unitSystem: UnitSystem 
     area,
   });
   const inArea = (p: Vec2) => p.x >= area.min.x && p.x <= area.max.x && p.y >= area.min.y && p.y <= area.max.y;
-  const obstructed = doorwayObstructions(read, WIDTH / 2).filter((d) => inArea(read.openings.find((o) => o.id === d.opening)!.center));
+  const obstructed = doorwayObstructions(read, WIDTH / 2).filter((d) => {
+    const doorway = read.openings.find((o) => o.id === d.opening);
+    if (!doorway) throw new Error(`showcase: A-1099 has no opening ${d.opening}`);
+    return inArea(doorway.center);
+  });
   return { unread: read.unread, routes: res.routes, area, exits: Object.fromEntries(read.openings.map((o) => [o.id, o.mark || o.id])), obstructed };
 }
 
@@ -75,6 +103,38 @@ function nameOf(model: ModelState, id: string | null): string {
   const el = model.elements[id] as { mark?: unknown; label?: unknown; name?: unknown; typeName?: unknown; kind?: string } | undefined;
   for (const v of [el?.mark, el?.label, el?.name, el?.typeName]) if (typeof v === "string" && v.trim()) return v;
   return el?.kind === "wall" ? `wall ${id}` : id;
+}
+
+/** A separate what-if on A-1099. Keep the actual D101 geometry and change
+ * only its phase assignments in a local copy. The two points never move. */
+export function temporaryCrossing(model: ModelState): string {
+  const door = model.elements["d-101"], level = model.elements.L1;
+  const wall = door?.kind === "opening" && model.elements[door.hostId];
+  if (door?.kind !== "opening" || !wall || wall.kind !== "wall" || level?.kind !== "level") return "D101 geometry unavailable";
+  const isolated: ModelState = {
+    ...model, connections: [],
+    elements: {
+      L1: level,
+      [wall.id]: { ...wall, phaseCreated: "phase-existing" },
+      [door.id]: { ...door, phaseCreated: "phase-new", phaseDemolished: "phase-new" },
+    },
+  };
+  const { x, y } = door.position;
+  const results = ["phase-existing", "phase-new"].map((phaseId) => {
+    const standing = phaseStandingOf(isolated, { phaseId }, true);
+    const read = planObstaclesInBand(isolated, level.id, { bottomMm: 50, topMm: 2000 }, standing);
+    if (read.unread.length) return "unknown";
+    const route = findPathsOfTravel({
+      obstacles: read.obstacles, widthMm: WIDTH, snapMm: 0,
+      origins: [{ id: "inside", at: { x, y: y + 1000 } }],
+      targets: [{ id: "outside", at: { x, y: y - 1000 } }],
+      throats: read.openings.map((o) => openingThroat(o, WIDTH / 2, DOOR_WIDTH)),
+      area: { min: { x: x - 1000, y: y - 1500 }, max: { x: x + 1000, y: y + 1500 } },
+      unitSystem: "metric",
+    }).routes[0];
+    return route?.status === "reached" ? "route found" : "no route found";
+  });
+  return `D101 wall alone, fixed points 1 m each side. Before the cut, ${results[0]}. With a temporary door, ${results[1]}.`;
 }
 
 export function showcasePathOfTravel(model: ModelState): Command[] {
@@ -105,10 +165,13 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
   const lines: string[] = [];
   study.routes.forEach((r, i) => {
     if (r.status === "reached") {
-      r.route.slice(1).forEach((b, k) => {
-        cmds.push({ type: "add_drawing_item", itemId: `a1099-route-${i}-${k}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "line", points: [r.route[k]!, b], lineStyle: { weight: "wide" } });
+      const [start, ...rest] = r.route;
+      if (!start) throw new Error(`showcase: A-1099 route from ${r.origin} has no points`);
+      let from = start;
+      rest.forEach((to, k) => {
+        cmds.push({ type: "add_drawing_item", itemId: `a1099-route-${i}-${k}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "line", points: [from, to], lineStyle: { weight: "wide" } });
+        from = to;
       });
-      const start = r.route[0]!;
       cmds.push({ type: "add_drawing_item", itemId: `a1099-start-${i}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "circle", points: [start, { x: start.x + 250, y: start.y }], lineStyle: { weight: "wide" } });
       const pinch = r.narrowest ? `narrowest ${metres(r.narrowest.widthMm)} between ${nameOf(model, r.narrowest.between[0])} and ${nameOf(model, r.narrowest.between[1])}` : "no width reading outside doorways";
       const via = r.through.map((t) => study.exits[t] ?? t).filter((door) => door !== r.target).join(", ");
@@ -121,14 +184,17 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
     { type: "create_sheet", sheetId: PATH_OF_TRAVEL_SHEET, number: "A-1099", name: "PATH OF TRAVEL", discipline: "architecture", group: "Architectural", sortOrder: 1099, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-a1099-plan", sheetId: PATH_OF_TRAVEL_SHEET, viewId: PATH_OF_TRAVEL_PLAN, center: { x: 125, y: 150 } },
     {
-      type: "create_text_note", itemId: "note-a1099-path-of-travel", ownerId: PATH_OF_TRAVEL_SHEET, at: { x: 240, y: 40 }, width: 108, textSize: 2.2,
+      type: "create_text_note", itemId: "note-a1099-path-of-travel", ownerId: PATH_OF_TRAVEL_SHEET, at: { x: 240, y: 34 }, width: 108, textSize: 2.2,
       paragraphs: [
         { runs: [{ text: "PATH OF TRAVEL: LEVEL 1 ROOMS TO D101, D105 AND D107", bold: true }] },
         { runs: [{ text: `Study inputs: ${WIDTH} mm route, ${DOOR_WIDTH} mm in doorways. Obstacles checked from 50 mm to 2 m above the floor. Widths sampled outside doorways.` }] },
         ...(study.unread.length ? [{ runs: [{ text: `Incomplete check. Review ${study.unread.slice(0, 3).join(", ")}${study.unread.length > 3 ? " and " + (study.unread.length - 3) + " more" : ""} before relying on these routes.`, bold: true }] }] : []),
         ...lines.map((text) => ({ runs: [{ text }] })),
         ...study.obstructed.map((d) => ({ runs: [{ text: `In doorway ${study.exits[d.opening] ?? d.opening}: ${d.by.map((id) => nameOf(model, id)).join(", ")}.`, bold: true }] })),
-        { runs: [{ text: "Layout check only, not a code determination: needs licensed review. Recheck after the layout changes.", italic: true }] },
+        ...(STUDIO_BASE_IDS.every((id) => model.elements[id]) ? [{ runs: [{ text: "Wall bases WB-1 and WB-2 run round the design studio. Each blocks the strip it stands on, not the floor inside it." }] }] : []),
+        { runs: [{ text: "TEMPORARY CROSSING STUDY", bold: true }] },
+        { runs: [{ text: temporaryCrossing(model) }] },
+        { runs: [{ text: "Layout check only, not a code determination. Recheck after the layout changes.", italic: true }] },
       ],
     },
   );

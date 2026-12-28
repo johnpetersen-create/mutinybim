@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { lengthLabelSchema, lengthLabelText, type LengthLabel } from "../length-label";
+import { measureIn, type Measure } from "@permitzip/bim-units";
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "../display-units";
 import { anchor3dSchema, type Anchor3d } from "./anchor3d";
 import { NOTE_FONT_CODEPOINTS } from "./font-metrics.generated";
 
@@ -55,7 +58,34 @@ export const NOTE_SIZE_CHOICES: ReadonlyArray<{ readonly mm: number; readonly la
   { mm: 9.53, label: '3/8"' },
 ];
 
+/** Store the original SI measurement. Never parse a rounded caption on a unit switch. */
+export const quantityLabelSchema = z.object({
+  kind: z.enum(["area", "volume"]),
+  value: z.number().finite(),
+  units: z.enum(["imperial", "metric"]),
+}).strict();
+type QuantityLabel = z.infer<typeof quantityLabelSchema>;
+
+/** Display surface areas and liquid volumes using the model's unit system. */
+export function quantityLabelText(label: QuantityLabel, units: UnitSystem = label.units): string {
+  const imperial = units === "imperial";
+  if (label.kind === "area") {
+    const area = measureIn(label, imperial ? "ft2" : "m2");
+    return `${area.toFixed(1)} ${imperial ? "sq ft" : "m²"}`;
+  }
+  const unit = imperial ? "gal" : "L";
+  return `${measureIn(label, unit).toFixed(2)} ${unit}`;
+}
+
+export function quantityRun(m: Measure, units: UnitSystem): NoteRun {
+  const quantityLabel = quantityLabelSchema.parse({ kind: m.kind, value: m.value, units });
+  return { text: quantityLabelText(quantityLabel), quantityLabel };
+}
+
 export interface NoteRun {
+  /** An authored measurement. A manual edit to its text removes the link. */
+  readonly lengthLabel?: LengthLabel;
+  readonly quantityLabel?: QuantityLabel;
   readonly text: string;
   readonly bold?: boolean;
   readonly italic?: boolean;
@@ -65,6 +95,22 @@ export interface NoteRun {
   readonly font?: NoteFontFamily;
   /** "#rrggbb". Absent: black. */
   readonly color?: string;
+}
+
+/** Compose a generated note with exact dimensions. Plain strings remain literal, including numbers. */
+export function measuredRuns(strings: TemplateStringsArray, ...dimensions: (number | { sizeMm: number })[]): NoteRun[] {
+  const runs: NoteRun[] = [];
+  strings.forEach((text, i) => {
+    if (text) runs.push({ text });
+    const value = dimensions[i];
+    if (value === undefined) return;
+    const lengthLabel: LengthLabel = {
+      kind: "length", units: DEFAULT_UNIT_SYSTEM, prefix: "", suffix: "",
+      ...(typeof value === "number" ? { mm: value } : { mm: value.sizeMm, format: "size" }),
+    };
+    runs.push({ text: lengthLabelText(lengthLabel), lengthLabel });
+  });
+  return runs;
 }
 
 export interface NoteList {
@@ -92,9 +138,24 @@ export interface NoteBox {
 export const NOTE_LEADER_ARROWS = ["arrow", "filled_arrow", "dot", "filled_dot", "tick", "none"] as const;
 export type NoteLeaderArrow = (typeof NOTE_LEADER_ARROWS)[number];
 
+/**
+ * What a leader on a 2D view's note is attached to: the same name `DimSpec.refs` uses (`AnchorRef`), with a plain
+ * string anchor so a newer server's anchor name never breaks an older page. Resolved by `annotation/anchor-resolution`.
+ */
+export interface NoteLeaderRef {
+  readonly elementId: string;
+  readonly anchor: string;
+  readonly index?: number;
+}
+
 export interface NoteLeader {
-  /** Where the arrow points, in the owner's coordinates (paper mm on a sheet, model mm in a view). */
+  /**
+   * Where the arrow points, in the owner's coordinates (paper mm on a sheet, model mm in a view).
+   * With `ref`, only where the reference last resolved: a fallback, never the attachment (it is not refreshed when the target moves).
+   */
   readonly to: { readonly x: number; readonly y: number };
+  /** On a 2D model view or detail: the element or drawing item the arrow follows. Exclusive with `anchor`. */
+  readonly ref?: NoteLeaderRef;
   /** A bend on the way, same coordinates (an elbowed leader). */
   readonly elbow?: { readonly x: number; readonly y: number };
   /** Arrowhead; absent: an open arrow. `filled_arrow` / `filled_dot` draw solid NCS terminators. */
@@ -104,6 +165,12 @@ export interface NoteLeader {
    * `to` is then only where it last drew.
    */
   readonly anchor?: Anchor3d;
+  /**
+   * On a 2D model view or detail: `"auto"` chooses the path when the leader is drawn (straight, or with one or two bends,
+   * around the view's other annotation; `annotation/leader-routing.ts`), and `elbow` is ignored. Absent: drawn as stored.
+   * The tip is unchanged either way (`to`, or where `ref` resolves).
+   */
+  readonly route?: "auto";
 }
 
 export interface RichTextNote {
@@ -148,6 +215,8 @@ const sizeMm = z.number().finite().min(NOTE_LIMITS.minSizeMm).max(NOTE_LIMITS.ma
 export const noteRunSchema = z
   .object({
     text: z.string().max(NOTE_LIMITS.maxRunChars),
+    lengthLabel: lengthLabelSchema.optional(),
+    quantityLabel: quantityLabelSchema.optional(),
     bold: z.boolean().optional(),
     italic: z.boolean().optional(),
     underline: z.boolean().optional(),
@@ -155,7 +224,8 @@ export const noteRunSchema = z
     font: z.enum(NOTE_FONT_FAMILIES).optional(),
     color: hexColor.optional(),
   })
-  .strict();
+  .strict()
+  .refine(run => !(run.lengthLabel && run.quantityLabel), "A note run can carry only one measurement.");
 
 export const noteListSchema = z
   .object({
@@ -184,7 +254,8 @@ export const noteBoxSchema = z
   .strict();
 
 const leaderPoint = z.object({ x: z.number().finite(), y: z.number().finite() });
-export const noteLeaderSchema = z.object({ to: leaderPoint, elbow: leaderPoint.optional(), arrow: z.enum(NOTE_LEADER_ARROWS).optional(), anchor: anchor3dSchema.optional() }).strict();
+export const noteLeaderRefSchema = z.object({ elementId: z.string().min(1).max(200), anchor: z.string().min(1).max(40), index: z.number().int().min(0).max(49).optional() }).strict();
+export const noteLeaderSchema = z.object({ to: leaderPoint, elbow: leaderPoint.optional(), arrow: z.enum(NOTE_LEADER_ARROWS).optional(), anchor: anchor3dSchema.optional(), ref: noteLeaderRefSchema.optional(), route: z.literal("auto").optional() }).strict();
 
 export const lineSpacingSchema = z.number().finite().min(NOTE_LIMITS.minLineSpacing).max(NOTE_LIMITS.maxLineSpacing);
 
@@ -218,23 +289,32 @@ export function noteLabel(paragraphs: readonly NoteParagraph[], max = 40): strin
  */
 export function normalizeParagraphs(paragraphs: readonly NoteParagraph[]): NoteParagraph[] {
   return paragraphs.map((p) => {
-    const runs: NoteRun[] = [];
-    for (const raw of p.runs) {
-      if (raw.text.length === 0) continue;
-      const run = cleanRun(raw);
-      const last = runs[runs.length - 1];
-      if (last && sameStyle(last, run)) runs[runs.length - 1] = { ...last, text: last.text + run.text };
-      else runs.push(run);
-    }
+    const runs = normalizeNoteRuns(p.runs);
     const align = p.align && p.align !== "left" ? p.align : undefined;
     const list = p.list ? { kind: p.list.kind, level: p.list.level, ...(p.list.kind === "numbered" && p.list.start !== undefined ? { start: p.list.start } : {}) } : undefined;
     return { runs, ...(align ? { align } : {}), ...(list ? { list } : {}) };
   });
 }
 
+/** A measurement stays isolated so editing adjacent words cannot detach it. */
+export function normalizeNoteRuns(input: readonly NoteRun[]): NoteRun[] {
+  const runs: NoteRun[] = [];
+  for (const raw of input) {
+    if (raw.text.length === 0) continue;
+    const run = cleanRun(raw);
+    const last = runs[runs.length - 1];
+    if (last && !last.lengthLabel && !last.quantityLabel && !run.lengthLabel && !run.quantityLabel && sameStyle(last, run)) {
+      runs[runs.length - 1] = { ...last, text: last.text + run.text };
+    } else runs.push(run);
+  }
+  return runs;
+}
+
 function cleanRun(run: NoteRun): NoteRun {
   return {
     text: run.text,
+    ...(run.lengthLabel && run.text === lengthLabelText(run.lengthLabel) ? { lengthLabel: run.lengthLabel } : {}),
+    ...(run.quantityLabel && run.text === quantityLabelText(run.quantityLabel) ? { quantityLabel: run.quantityLabel } : {}),
     ...(run.bold ? { bold: true } : {}),
     ...(run.italic ? { italic: true } : {}),
     ...(run.underline ? { underline: true } : {}),
@@ -260,7 +340,12 @@ export function noteContentProblem(paragraphs: readonly NoteParagraph[]): string
   if (chars > NOTE_LIMITS.maxChars) return `The note has ${chars} characters; the most is ${NOTE_LIMITS.maxChars}. Split it into two notes.`;
   if (noteText(paragraphs).trim().length === 0) return "A note needs some text.";
   const bad = unsupportedCharacters(noteText(paragraphs));
-  if (bad.length > 0) return `The drawing font can't print ${bad.slice(0, 6).map((c) => `"${c}"`).join(", ")}${bad.length > 6 ? " and more" : ""}. Use plain letters, numbers and drafting symbols (°, ±, ½, Ø, –, •).`;
+  if (bad.length > 0) {
+    const hint = bad.some((ch) => "⁰⁴⁵⁶⁷⁸⁹".includes(ch))
+      ? "Write powers with a caret, for example 10^6."
+      : "Use plain letters, numbers and drafting symbols (°, ±, ½, Ø, –, •).";
+    return `The drawing font can't print ${bad.slice(0, 6).map((c) => `"${c}"`).join(", ")}${bad.length > 6 ? " and more" : ""}. ${hint}`;
+  }
   return null;
 }
 

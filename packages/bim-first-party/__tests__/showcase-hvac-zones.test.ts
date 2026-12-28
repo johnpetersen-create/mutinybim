@@ -5,9 +5,10 @@
  * (hvacMode auto): its system object, zones, terminals, control zone and
  * sizing source, compiled at seed time.
  */
-import { sheetProof } from "@permitzip/bim-kernel";
+import { extractModelAnalyticalBoundaries, sheetProof } from "@permitzip/bim-kernel";
 import { reviewRtu } from "@permitzip/bim-pack-mechanical";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { UNIT_DROP_CURB } from "../src/seed/showcase-unit-drop";
 import { HVAC_ZONES_NOTE, HVAC_ZONES_SHEET, showcaseHvacZones } from "../src/seed/showcase-hvac-zones";
 
 const model = createShowcaseDemoModel();
@@ -29,6 +30,21 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     for (const e of mapped) expect(note).toContain(`${e.equipmentMark || e.equipmentId} (${e.kind.toUpperCase()})`);
   });
 
+  it("reads no unit from the curb under M218-A or the plenum boxes, and says why for each", () => {
+    const { mapped, unmapped, notUnits } = showcaseHvacZones(model);
+    expect(model.elements[UNIT_DROP_CURB.id]).toMatchObject({ kind: "part", mark: UNIT_DROP_CURB.mark });
+    const units = [...mapped, ...unmapped].map((e) => e.equipmentMark);
+    expect(units).toContain("M218-A");
+    expect(units).not.toContain(UNIT_DROP_CURB.mark);
+    // The rest are a wall plenum and stand-in shapes with no HVAC data.
+    expect(notUnits.map((e) => e.equipmentMark).sort()).toEqual([UNIT_DROP_CURB.mark, "EQ-1", "M218-PB-A", "M218-PB-B", "M218-PB-C", "PTAC-1", "RTU-21", "RTU-22"]);
+    const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain("NOT UNITS (8)");
+    expect(note).toContain("M218-PB-A, M218-PB-B, M218-PB-C: it only carries air another unit moves.");
+    expect(note).toMatch(new RegExp(`${UNIT_DROP_CURB.mark}[^:]*: nothing in its data says it heats, cools or moves air or water\\.`));
+    expect(note).toContain(`The curb ${UNIT_DROP_CURB.mark} on M-218`);
+  });
+
   it("shows each air loop's system object, terminals, control zone and where every size came from", () => {
     const { mapped } = showcaseHvacZones(model);
     const rtu = mapped.find((e) => e.equipmentMark === "RTU-1");
@@ -36,15 +52,29 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(rtu).toMatchObject({ systemObject: "AirLoopHVAC:UnitarySystem", heating: { type: "gas" }, sizing: { coolingCapacity: { source: "product_data" }, airflow: { source: "product_data" } } });
     expect(rtu?.terminals?.length).toBe(rtu?.zoneNames.length);
     expect(rtu?.terminals).toHaveLength(7);
-    expect(rtu?.controlZone).toBeDefined();
+    // ZTS-1 is wired to DDC-1, which runs RTU-1: the energy model and RTU-1's controls sheets name the same room.
+    expect(rtu).toMatchObject({ controlZoneBasis: "thermostat", controlZoneDetail: "room temperature sensor ZTS-1 is linked to it through DDC-1" });
+    expect(rtu?.controlZone).toMatch(/_sp-104$/);
     expect(reviewRtu(model.elements, "rtu-1")?.spaceId).toBe("sp-104");
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain("Control zone: 104 DESIGN STUDIO, room temperature sensor ZTS-1 is linked to it through DDC-1.");
     expect(note).toContain("RTU-1 (RTU) = AirLoopHVAC:UnitarySystem");
     expect(note).toContain(`Terminals (${rtu!.terminals!.length}, AirTerminal:SingleDuct:ConstantVolume:NoReheat)`);
     expect(note).toContain("Control zone: ");
     expect(note).toContain(`cooling capacity product data (${rtu?.sizing?.coolingCapacity?.detail})`);
     expect(note).not.toContain("heat-pump proxy");
     for (const e of mapped) expect(e.sizing).toBeDefined();
+  });
+
+  it("gives break room 219B no supply air from RTU-81, whose zone it is on with only an exhaust grille", () => {
+    const { mapped, roomOfZone } = showcaseHvacZones(model);
+    const unit = mapped.find((e) => e.equipmentMark === "RTU-81");
+    expect(unit?.zoneNames.map((z) => roomOfZone.get(z))).toEqual(["218 NOC / OPERATIONS CENTER"]);
+    expect(unit?.exhaustOnlyZoneNames?.map((z) => roomOfZone.get(z))).toEqual(["219B OPS OFFICE & BREAK"]);
+    expect(unit?.terminals).toEqual([expect.objectContaining({ airflow: expect.objectContaining({ source: "design_data", detail: expect.stringContaining("1600 cfm") }) })]);
+    expect(JSON.stringify(model.elements[HVAC_ZONES_NOTE])).toContain("No supply air: 219B OPS OFFICE & BREAK, exhausted with no supply diffuser from this unit.");
+    expect(JSON.stringify(model.elements["note-m319-basis"])).toContain("Break room 219B is on the unit's zone with only an exhaust grille");
+    expect(sheetProof(model, "sheet-m319", { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
   });
 
   it("shows a six-ton candidate awaiting selection", () => {
@@ -114,6 +144,19 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(note).toContain(`${zoneCount} zones. Of these, ${roomOfZone.size} represent rooms or sub-rooms`);
   });
 
+  it("shades the building with its own canopies, whatever else stands on the site", () => {
+    const { shade } = showcaseHvacZones(model);
+    expect(shade.surfaces).toBeGreaterThan(0);
+    expect(shade.wallsLeftOut).toBeGreaterThan(0);
+    // Take the site walls away: the shade is the same.
+    const left = new Set(extractModelAnalyticalBoundaries(model).shadingOmissions.map((o) => o.elementId as string));
+    const cleared = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !left.has(id))) };
+    expect(showcaseHvacZones(cleared).shade).toEqual({ ...shade, wallsLeftOut: 0 });
+    const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain(`SHADE FROM CANOPIES AND EAVES (${shade.surfaces})`);
+    expect(note).toContain(`${shade.wallsLeftOut} walls that bound no room but stand near enough to shade one cast no shade`);
+  });
+
   it("states the outdoor air the export carries and what a native run's loads cover", () => {
     const { outdoorAir, roomOfZone } = showcaseHvacZones(model);
     // Nearly every Showcase room has a governing ventilation rate, and the export writes it.
@@ -121,6 +164,7 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(outdoorAir.fromVentilationCalc).toBeLessThanOrEqual(roomOfZone.size);
     expect(outdoorAir.totalCfm).toBeGreaterThan(0);
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain("Compare saved runs in compare-design-day-runs.");
     expect(note).toContain("LOADS FROM A NATIVE ENERGYPLUS RUN");
     expect(note).toContain(`Outdoor air: ${outdoorAir.fromVentilationCalc} of ${roomOfZone.size} room zones take the governing ventilation result (Voz)`);
     expect(note).toContain(`${outdoorAir.totalCfm.toLocaleString("en-US")} cfm in all`);

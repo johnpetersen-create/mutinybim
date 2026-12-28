@@ -183,6 +183,15 @@ export class PointZoomControls extends CameraControls {
     this._needsUpdate = true;
   }
 
+  /** Turn by this much, eased as a drag is: a held arrow key, each frame. Walking, the eye stays where it stands. */
+  turnBy(azimuthAngle: number, polarAngle: number): void {
+    if (azimuthAngle === 0 && polarAngle === 0) return;
+    this.turning = true;
+    this._sphericalEnd.theta += azimuthAngle;
+    this._sphericalEnd.phi = THREE.MathUtils.clamp(this._sphericalEnd.phi + polarAngle, this.minPolarAngle, this.maxPolarAngle);
+    this._needsUpdate = true;
+  }
+
   // The orientation ball and the preset views turn the camera (`ModelViewer3D.orbitBy`, `orientTo`): the eye stays.
   override rotate(azimuthAngle: number, polarAngle: number, enableTransition?: boolean): Promise<void> {
     this.turning = true;
@@ -301,7 +310,7 @@ export class PointZoomControls extends CameraControls {
     return true;
   }
 
-  /** Forget the pass-through (the view was reframed or the person dismissed the notice). */
+  /** Forget the pass-through (the view was reframed, or stays where it is). */
   clearPassThrough() {
     this.beforePassThrough = null;
     this.lastSurface = null;

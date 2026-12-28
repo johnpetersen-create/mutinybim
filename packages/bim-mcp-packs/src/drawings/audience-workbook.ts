@@ -51,8 +51,9 @@ export function inspectAudienceWorkbook(original: Uint8Array, artifactId: string
     else if (!standardPart.test(name) && !name.endsWith("/")) issue(`Workbook archive part ${i + 1}`, "unsupported_surface");
   });
   const read = (part: string): Row => {
-    if (!entries[part]) { issue(part, "unreadable"); return {}; }
-    try { return parsePart(entries[part]!); } catch { issue(part, "unreadable"); return {}; }
+    const bytes = entries[part];
+    if (!bytes) { issue(part, "unreadable"); return {}; }
+    try { return parsePart(bytes); } catch { issue(part, "unreadable"); return {}; }
   };
   let walked = 0;
   const walk = (data: unknown, path: string, depth: number): void => {
@@ -106,8 +107,9 @@ export function inspectAudienceWorkbook(original: Uint8Array, artifactId: string
       const at = `${where} cell ${cellId}`;
       const value = body(cell.v);
       if (cell["@_t"] === "s") {
-        if (!/^\d+$/.test(value) || shared[Number(value)] === undefined) issue(at, "unreadable");
-        else text(at, shared[Number(value)]!);
+        const words = /^\d+$/.test(value) ? shared[Number(value)] : undefined;
+        if (words === undefined) issue(at, "unreadable");
+        else text(at, words);
       } else {
         text(at, [value, body(cell.is)].filter(Boolean).join(" "));
       }

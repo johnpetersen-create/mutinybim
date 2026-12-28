@@ -13,6 +13,13 @@ import {
   type RecordFlythroughOptions,
 } from "./camera-path";
 
+declare global {
+  interface Window {
+    /** Older Safari's name for `AudioContext`. */
+    readonly webkitAudioContext?: typeof AudioContext;
+  }
+}
+
 /**
  * Presentation flythrough recording: a saved storyboard (`ViewProps.flythrough`)
  * played through `recordFlythroughTimeline`, with its captions and title cards
@@ -140,7 +147,7 @@ export async function loadFlythroughSoundtrack(
   opts?: { readonly timeoutMs?: number; readonly baseUrl?: string },
 ): Promise<FlythroughSoundtrackHandle | FlythroughSoundtrackProblem> {
   const AudioCtx: typeof AudioContext | undefined =
-    typeof window !== "undefined" ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) : undefined;
+    typeof window !== "undefined" ? (window.AudioContext ?? window.webkitAudioContext) : undefined;
   if (!AudioCtx || typeof Audio === "undefined") {
     return { problem: "This browser can't mix audio into a recording, so the video was exported without its soundtrack." };
   }

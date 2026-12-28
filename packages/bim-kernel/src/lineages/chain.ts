@@ -107,8 +107,8 @@ export interface MergeTargetLink extends LineageChainLink {
  */
 export function mergeTarget(chain: readonly LineageChainLink[], merged: (lineage: Lineage) => boolean): MergeTargetLink | null {
   let i = 1;
-  while (i < chain.length - 1 && merged(chain[i]!.lineage)) i++;
-  const link = chain[i];
+  let link = chain[i];
+  while (link && i < chain.length - 1 && merged(link.lineage)) link = chain[++i];
   if (!link || link.pinnedAt === null) return null;
   return { lineage: link.lineage, pinnedAt: link.pinnedAt, merged: chain.slice(1, i).map((l) => l.lineage) };
 }

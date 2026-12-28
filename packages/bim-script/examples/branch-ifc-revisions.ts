@@ -7,6 +7,7 @@ import { defineScript } from "@permitzip/bim-script";
 // reported array as reads.linkedRevisions: an edit, a report with reads.all,
 // documents.renderSheet(ctx, "M-101") or
 // documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }).
+// Without the pin, sheet pictures and PDFs draw the plans Main registers now.
 // Never use model_reference IDs.
 export default defineScript({
   kind: "report",

@@ -11,7 +11,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "MutinyBIM script runner: one script per fresh Node process with the kit's caps (1 GB, 30 s, 2 MB), an empty environment and Node's permission model. Bundles to two files a sealed host bakes into its image; LocalScriptRunner runs them on one person's own computer; ContainerScriptRunner runs them in a fresh sealed container per script. Must not import any host app's code.",
+  "description": "MutinyBIM script runner: one script per fresh Node process with the kit's caps (1 GB, 30 s, 2 MB), an empty environment and Node's permission model. Bundles to a directory a sealed host bakes into its image; LocalScriptRunner runs them on one person's own computer; ContainerScriptRunner runs them in a fresh sealed container per script. Must not import any host app's code.",
   "exports": {
     ".": "./src/index.ts",
     "./protocol": "./src/protocol.ts",
@@ -34,12 +34,14 @@
   },
   "peerDependencies": {
     "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-geometry": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
     "@permitzip/bim-moves": "*",
     "@permitzip/bim-pack-civil": "*",
     "@permitzip/bim-script": "*",
     "esbuild": "*",
+    "manifold-3d": "^4.0.0",
     "zod": "^4.0.0"
   }
 }

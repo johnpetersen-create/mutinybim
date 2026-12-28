@@ -24,8 +24,8 @@ const EXPECTED: Record<string, unknown> = {
   "openings.sortFindings": ["b life_safety", "a coordination"],
   "openings.records": ["WEATHERING_SETS: Normal exterior hollow-metal complete weathering parent"],
   // The model already holds the example tables, so the commands add none: the sets, doors, the plan-overlap demo (a
-  // wall, its door and two cabinets), the rolling door OP-5, view, sheet, viewport, the rating handover note and the card reader review note.
-  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_element", "create_hosted", "create_element", "create_element", "create_hosted", "create_view", "create_sheet", "place_viewport", "create_text_note", "create_text_note"],
+  // wall, its door and two cabinets), the rolling door OP-5, the working door's set on OP-6, view, sheet, viewport, the rating handover note and the card reader review note.
+  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_element", "create_hosted", "create_element", "create_element", "create_hosted", "create_hosted", "create_view", "create_sheet", "place_viewport", "create_text_note", "create_text_note"],
   // Idea #371: the electrified office door has a card reader; the one level names only the stair door, which has none.
   "openings.accessGaps": ["OP-2 has a card reader but no access level"],
 };

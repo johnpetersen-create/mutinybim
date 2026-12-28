@@ -467,8 +467,9 @@ export function prestressedMember(i: PrestressedMemberInput): PrestressedMemberR
     push({ key: "fps_method", label: "Strength: fse ≥ 0.5 fpu for the approximate fps", demand: 0.5 * fpu, capacity: fse, unit: "ksi", atFt: null, clause: "20.3.2.3.1", status: "fail", note: "The effective prestress is too low for the approximate fps; use strain compatibility (not in this calc yet)" });
   } else {
     const mid = flexure(half);
-    developmentLength = (fse / 3) * i.strand_diameter_in + (mid.fps - fse) * i.strand_diameter_in;
-    const stations = [...new Set([...grid.filter((x) => x >= developmentLength! && x <= half), ...(developmentLength < half ? [developmentLength] : [])])];
+    const ld = (fse / 3) * i.strand_diameter_in + (mid.fps - fse) * i.strand_diameter_in;
+    developmentLength = ld;
+    const stations = [...new Set([...grid.filter((x) => x >= ld && x <= half), ...(ld < half ? [ld] : [])])];
     let worst = { ratio: -Infinity, x: half, f: mid, mu: M(wu, half) };
     for (const x of stations) {
       const f = flexure(x);

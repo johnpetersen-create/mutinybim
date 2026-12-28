@@ -36,6 +36,16 @@ describe("documents.exportModel with format ifc", () => {
     expect(file?.metadata?.counts).toMatchObject({ storeys: 1 });
   });
 
+  it("says what the file holds by IFC entity, so the counts can be checked against the file (#2117)", async () => {
+    let m = sheetAndView();
+    m = run(m, { type: "create_elements", idPrefix: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, points: [{ x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 4000 }], closed: false });
+    m = run(m, { type: "create_hosted", elementId: "o1", kind: "opening", openingType: "opening", hostId: "w-1", s: 3000, side: 1, size: { widthMm: 1000, heightMm: 2100 } });
+    const [file] = await exportScriptRequests(m, [{ target: "ifc", scope: { kind: "model" }, label: "IFC" }], { timeStamp: "2026-12-21T00:00:00Z" });
+    expect(file?.metadata?.by_entity).toMatchObject({ IfcWall: 2, IfcOpeningElement: 1 });
+    // The unfilled opening is the hole, not an element: it counts with the openings.
+    expect(file?.metadata?.counts).toMatchObject({ elements: 2, openings: 1 });
+  });
+
   it("leaves skipped off a file that left nothing out, and off other formats", async () => {
     let m: ModelState = { modelId: "ifc-nothing-left-out", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = run(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });

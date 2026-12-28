@@ -47,14 +47,16 @@ interface ViewerLightingControls {
   exportGlb?: () => Promise<Uint8Array>
 }
 
-const LIGHTING_PRESETS: readonly {
+interface LightingPresetEntry {
   readonly id: SceneLightingPreset
   readonly label: string
   readonly azimuth: number
   readonly elevation: number
   readonly shadows: boolean
   readonly activeTone: boolean
-}[] = [
+}
+
+const LIGHTING_PRESETS: readonly [LightingPresetEntry, LightingPresetEntry, ...LightingPresetEntry[]] = [
   { id: 'morning', label: 'Morning', azimuth: 55, elevation: 28, shadows: true, activeTone: false },
   { id: 'noon', label: 'Noon', azimuth: 135, elevation: 62, shadows: true, activeTone: false },
   { id: 'afternoon', label: 'Afternoon', azimuth: 235, elevation: 24, shadows: true, activeTone: false },
@@ -127,7 +129,7 @@ export function SelectionLocksBar({
   const isEmergencyMode = currentPreset === 'night_blackout' || currentPreset === 'night_blackout_90min'
   const isLitMode = currentPreset === 'evening' || currentPreset === 'night' || isEmergencyMode
   const baseTimePreset: SceneLightingPreset = isEmergencyMode ? 'night' : currentPreset
-  const presetEntry = LIGHTING_PRESETS.find((p) => p.id === baseTimePreset) ?? LIGHTING_PRESETS[1]!
+  const presetEntry = LIGHTING_PRESETS.find((p) => p.id === baseTimePreset) ?? LIGHTING_PRESETS[1]
 
   const applyPreset = (nextId: SceneLightingPreset) => {
     setLocalPreset(nextId)
@@ -136,7 +138,7 @@ export function SelectionLocksBar({
     } else if (viewer?.setLightingPreset) {
       viewer.setLightingPreset(nextId)
     } else {
-      const entry = LIGHTING_PRESETS.find((p) => p.id === nextId) ?? LIGHTING_PRESETS[1]!
+      const entry = LIGHTING_PRESETS.find((p) => p.id === nextId) ?? LIGHTING_PRESETS[1]
       viewer?.setSun(entry.azimuth, entry.elevation)
       viewer?.setShadows(entry.shadows)
     }
@@ -144,8 +146,8 @@ export function SelectionLocksBar({
 
   const cycleSun = () => {
     const idx = LIGHTING_PRESETS.findIndex((p) => p.id === baseTimePreset)
-    const next = LIGHTING_PRESETS[(idx + 1) % LIGHTING_PRESETS.length]!
-    applyPreset(next.id)
+    const next = LIGHTING_PRESETS[(idx + 1) % LIGHTING_PRESETS.length]
+    if (next) applyPreset(next.id)
   }
 
   // Dedicated 1-click toggle between Normal lighting, Emergency Initial (0 min), and Emergency 90-Min battery derate
@@ -160,7 +162,8 @@ export function SelectionLocksBar({
   }
 
   const cycleQuality = () => {
-    const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length]!
+    const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length]
+    if (!next) return
     setQuality(next)
     viewer?.setRenderQuality(next)
   }
@@ -286,7 +289,7 @@ export function SelectionLocksBar({
               data-testid="lock-category-menu"
             >
               <Lock className="size-3" />
-              Categories{(lockedCategories?.size ?? 0) > 0 ? ` (${lockedCategories!.size})` : ''}
+              Categories{lockedCategories && lockedCategories.size > 0 ? ` (${lockedCategories.size})` : ''}
               <ChevronDown className="size-3" />
             </Button>
           </DropdownMenuTrigger>
@@ -315,13 +318,13 @@ export function SelectionLocksBar({
                 </DropdownMenuItem>
               )
             })}
-            {(lockedCategories?.size ?? 0) > 0 && (
+            {lockedCategories && lockedCategories.size > 0 && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className="cursor-pointer justify-center text-xs text-muted-foreground"
                   onSelect={() => {
-                    for (const cat of [...lockedCategories!]) onLockCategory(cat, false)
+                    for (const cat of [...lockedCategories]) onLockCategory(cat, false)
                   }}
                 >
                   Unlock all categories

@@ -45,9 +45,10 @@ function rigidTarget(geo: GeometryReader, ref: StepToken | undefined): Frame | u
     if (t?.kind === "null") return plain;
     const d = geo.entity(t);
     if (d?.type !== "IFCDIRECTION" || !numberList(d.args[0], 3)) return;
-    const [x, y, z] = d.args[0].items.map((v) => v.value);
-    const length = Math.hypot(x!, y!, z!);
-    return length > 0 ? { x: x! / length, y: y! / length, z: z! / length } : undefined;
+    const [x, y, z] = d.args[0].items;
+    if (!x || !y || !z) return;
+    const length = Math.hypot(x.value, y.value, z.value);
+    return length > 0 ? { x: x.value / length, y: y.value / length, z: z.value / length } : undefined;
   };
   const x = axis(ax, { x: 1, y: 0, z: 0 }), y = axis(ay, { x: 0, y: 1, z: 0 }), z = axis(az, { x: 0, y: 0, z: 1 });
   const point = geo.entity(at);

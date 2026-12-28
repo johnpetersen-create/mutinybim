@@ -39,6 +39,19 @@ export const TRANSFER_AIR_SERVICE: ServiceRow = {
   sourceDirection: "out",
 };
 
+/**
+ * Pipe identities only. The pressure routing regime keeps these runs out of
+ * gravity drainage. Neither service has a load, pipe family or sizing adapter.
+ */
+export const STEAM_SERVICES: readonly ServiceRow[] = [
+  { id: "mechanical.steam_supply", label: "Steam supply", discipline: "mechanical", medium: "vapor", regime: "pressure", connector: "pipe",
+    quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "SteamSupply"), graphics: { colour: "#ba4a18", pattern: "solid" },
+    feature: SERVICES_REGISTRY_FEATURE, lineCode: "STM" },
+  { id: "mechanical.steam_condensate_return", label: "Steam condensate return", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe",
+    quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "SteamCondensateReturn"), graphics: { colour: "#84552c", pattern: "dashed" },
+    feature: SERVICES_REGISTRY_FEATURE, lineCode: "SCR", sourceDirection: "in" },
+];
+
 export const MECHANICAL_SERVICE_ROWS: readonly ServiceRow[] = [
   air("supply_air", "Supply air", "AIRCONDITIONING", "#2f7fd8", true),
   air("return_air", "Return air", "AIRCONDITIONING", "#b04fc8", false),

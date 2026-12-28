@@ -1,13 +1,9 @@
-import { lengthText, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { outlineExtent, readFootingSteps } from "./footing-outline";
-import { drawnFootingThicknessMm } from "./bodies";
-import { frameSupportsOf, type FrameFooting } from "./frame";
+import { type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { frameSupportsOf, sectionNameOf, type FrameFooting } from "./frame";
 import { foundationCandidates, foundationPad } from "./load-path";
-import { foundationDisplayMark } from "./foundation-types";
 
 /**
- * What a column's foundation annotation reads, and from where. Nothing is copied: the footing's mark, size and
- * top of footing are read off the footing itself each time, so editing the footing edits the annotation.
+ * Which footing a column stands on, and what the column's own key says.
  *
  * Which footing a column stands on:
  * 1. the footing the engineer named on the column (`struct.footing`, an element id), when it exists; else
@@ -15,8 +11,7 @@ import { foundationDisplayMark } from "./foundation-types";
  * 3. no answer: "none" when nothing is under it, "ambiguous" when two or more footings qualify. Proximity alone
  *    is never enough, and an ambiguous column is left for a person to settle.
  *
- * The compact key uses the base plate notes the engineer states on the column
- * (`struct.base_plate` for the mark, `struct.base_plate_size`), each printed as typed.
+ * The footing prints its own key off its own edge, so the column's key never repeats it.
  */
 
 export type FootingChoice =
@@ -48,43 +43,12 @@ export function footingFor(model: Pick<ModelState, "elements">, column: BimEleme
   return { kind: "none" };
 }
 
-export interface FoundationCallout {
-  /** Leg 1: the column's section (and typed grade note) over its base plate. Empty lines are absent. */
-  readonly column: readonly string[];
-  /** Leg 2: the footing's mark and size over its top of footing, or one flagged line when the footing is in question. */
-  readonly footing: readonly string[];
-  /** Why leg 2 is flagged (ambiguous, or the named footing is gone); null when it is not. */
-  readonly flagged: "ambiguous" | "named_missing" | null;
-}
-
-/** The two legs' lines. A value that is not there leaves no line and no placeholder. */
-export function foundationCallout(model: Pick<ModelState, "elements">, column: BimElement, sectionName: string | null, units: "imperial" | "metric"): FoundationCallout {
-  const note = textOf(own(column, "struct.grade_note"));
-  const sectionLine = [sectionName, note ? `[${note}]` : ""].filter((x) => x).join(" ");
-  const plate = [textOf(own(column, "struct.base_plate")), textOf(own(column, "struct.base_plate_size"))].filter((x) => x).join(" ");
-  const columnLines = [sectionLine, plate].filter((x) => x);
-  const choice = footingFor(model, column);
-  const footing: string[] = [];
-  if (choice.kind === "ambiguous" || choice.kind === "named_missing") return { column: columnLines, footing: ["?"], flagged: choice.kind };
-  if (choice.kind === "ok") {
-    const f = model.elements[choice.footingId];
-    const frame = foundationPad(frameSupportsOf(model).footings, choice.footingId);
-    if (f && f.kind === "component") {
-      // The type's mark when the footing names a foundation type; the mark typed on the footing otherwise, as before.
-      const mark = foundationDisplayMark(model.elements, f) ?? "";
-      // A polygon's schedule dimensions describe its extents. The original
-      // rectangular size can be stale, and stepped bottoms have no single depth.
-      const extent = outlineExtent(f.values, f.size);
-      const steps = readFootingSteps(f.values);
-      const thickness = steps.kind === "none" ? drawnFootingThicknessMm(model.elements, f) : null;
-      const dims = [extent.x, extent.y, thickness].filter((n): n is number => typeof n === "number" && n > 0).map((n) => lengthText(n, units).replace(/ /g, "")).join("X");
-      const depth = steps.kind === "ok" ? "THK VARIES" : steps.kind === "invalid" ? "CHECK THK" : "";
-      const head = [mark, frame?.outline ? "EXTENTS" : "", dims, depth].filter((x) => x).join(" ");
-      if (head) footing.push(head);
-      if (frame) footing.push(lengthText(frame.topZMm, units));
-    }
-  }
-  const baseNote = textOf(own(column, "struct.base_note"));
-  if (baseNote) footing.push(`[${baseNote}]`);
-  return { column: columnLines, footing, flagged: null };
+/**
+ * A column key's two lines: its section, then its base plate mark with any comment typed for it (`BP9 - 65 KSI`). The
+ * comment is the column's grade note, then its foundation note; without a base plate the comment stands alone. A size
+ * prints only when no mark was given: a marked plate has its size in the base plate schedule.
+ */
+export function columnKeyLines(elements: ModelState["elements"], column: BimElement): { readonly section: string; readonly plate: string } {
+  const plate = textOf(own(column, "struct.base_plate")) || textOf(own(column, "struct.base_plate_size"));
+  return { section: sectionNameOf(elements, column) ?? "", plate: [plate, textOf(own(column, "struct.grade_note")), textOf(own(column, "struct.base_note"))].filter(Boolean).join(" - ") };
 }

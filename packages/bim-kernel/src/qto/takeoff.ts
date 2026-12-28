@@ -1,20 +1,21 @@
-import { instancesOfType } from "../elements/types";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
 import { constructionStageIdOf, qtoGroupOf, type QtoGroup } from "./group";
-import { hostIdOf } from "./hosted";
+import { carryHostedIndex } from "./hosted";
 import { measureClassOf, measureElement } from "./measure";
+import { carryReaders, elementsToRemeasure, warmReaders } from "./readers";
 import type { MeasureDef } from "./types";
 
 /**
  * The model's takeoff: every measured quantity totalled by classification
  * code (or type, or class), size, construction stage, type and system. Built
  * once per element record and code system, then carried to the next revision by
- * re-measuring only the changed elements, the hosts they name and, when a
- * type or system changed, its instances; totals move by the difference. This is
+ * re-measuring only the changed elements and those whose quantities read them
+ * (`readers.ts`: a host, a type's instances, a space made from rooms) or, when
+ * a system changed, its members; totals move by the difference. This is
  * what a takeoff schedule summarises and what a price source multiplies (in the
  * reader's process only, `cost/price.ts`).
  */
@@ -22,7 +23,7 @@ import type { MeasureDef } from "./types";
 type Elements = Readonly<Record<string, BimElement>>;
 
 export interface TakeoffTotal {
-  /** Stable key of the line: group, size, stage, type, measure and (when present) system. */
+  /** Stable key of the line: group, size, stage, type, measure, optional system and (when requested) class. */
   readonly key: string;
   readonly group: QtoGroup;
   /** Element class id resolved for this line, or null when unclassed. */
@@ -155,22 +156,14 @@ function build(elements: Elements, set: PackSet, system: string | undefined): Ta
     own.set(el.id, c);
     apply(totals, c, 1);
   }
+  warmReaders(elements, set);
   return { set, lines: { parent: null, own, depth: 0 }, totals };
 }
 
-/** What an edit at `changedIds` may have changed the measure of. */
-function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[]): Set<string> {
-  const dirty = new Set<string>(changedIds);
+/** What an edit at `changedIds` may have changed the lines of: every measure that reads a changed record, and the members of a changed system (a line names its system's kind). */
+export function affectedTakeoffIds(from: Elements, to: Elements, changedIds: readonly string[], set: PackSet = activePackSet()): Set<string> {
+  const dirty = elementsToRemeasure(from, to, changedIds, set);
   for (const id of changedIds) {
-    const hb = hostIdOf(from[id]);
-    const ha = hostIdOf(to[id]);
-    if (hb !== null) dirty.add(hb);
-    if (ha !== null) dirty.add(ha);
-    if (from[id]?.kind === "element_type" || to[id]?.kind === "element_type") {
-      // A type edit reaches its instances: one pass over the model, the model's own `instancesOfType`.
-      for (const inst of instancesOfType(to, id)) dirty.add(inst.id);
-      for (const inst of instancesOfType(from, id)) dirty.add(inst.id);
-    }
     if (hasSystemKind(from[id]) || hasSystemKind(to[id])) {
       // A system record edit reaches every element assigned to that system.
       for (const el of elementValues(to)) if (systemIdOf(el) === id) dirty.add(el.id);
@@ -183,7 +176,7 @@ function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[]): 
 function derive(index: TakeoffIndex, from: Elements, to: Elements, changedIds: readonly string[], system: string | undefined): TakeoffIndex {
   const own = new Map<string, Contribution | null>();
   const totals = new Map(index.totals);
-  for (const id of dirtyIds(from, to, changedIds)) {
+  for (const id of affectedTakeoffIds(from, to, changedIds, index.set)) {
     const was = contributionOf(index.lines, id);
     const el = to[id];
     const now = el ? contribute(to, el, index.set, system) : null;
@@ -200,9 +193,44 @@ function systemKey(system: string | undefined): string {
   return system ?? "";
 }
 
+interface TakeoffOptions {
+  readonly system?: string;
+  /** Keep contributors of different classes separate for these codes in the selected system. */
+  readonly splitByClass?: ReadonlySet<string>;
+  /** Total only these elements. Absent: the whole model. */
+  readonly only?: ReadonlySet<string>;
+}
+
+function splitContribution(c: Contribution | null, codes: ReadonlySet<string> | undefined): Contribution | null {
+  const code = c?.lines[0]?.group.classification?.code;
+  if (!c || code === undefined || !codes?.has(code)) return c;
+  const lines = c.lines.map((l) => ({ ...l, key: `${l.key}\u0000class\u0000${l.classId ?? ""}` }));
+  return { lines, lineKeys: lines.map((l) => l.key) };
+}
+
 /** The takeoff totals of a model record in the set in force. `system`: group codes from this classification system; absent, each element's first code. */
-export function takeoffTotals(elements: Elements, options: { readonly system?: string } = {}): readonly TakeoffTotal[] {
-  return [...indexFor(elements, options.system).totals.values()];
+export function takeoffTotals(elements: Elements, options: TakeoffOptions = {}): readonly TakeoffTotal[] {
+  const index = indexFor(elements, options.system);
+  const codes = options.splitByClass;
+  if (options.only) {
+    const some = new Map<string, TakeoffTotal>();
+    for (const id of options.only) apply(some, splitContribution(contributionOf(index.lines, id), codes), 1);
+    return [...some.values()];
+  }
+  if (!codes?.size) return [...index.totals.values()];
+  // Reuse the measured contributions. A class filter in one book must not change the shared totals.
+  const totals = new Map(index.totals);
+  for (const [key, line] of totals) {
+    const c = line.group.classification;
+    if (c && codes.has(c.code)) totals.delete(key);
+  }
+  if (totals.size === index.totals.size) return [...totals.values()];
+  const contributions = index.lines.parent ? fold(index.lines).own : index.lines.own;
+  for (const c of contributions.values()) {
+    const split = splitContribution(c, codes);
+    if (split !== c) apply(totals, split, 1);
+  }
+  return [...totals.values()];
 }
 
 function indexFor(elements: Elements, system?: string): TakeoffIndex {
@@ -221,11 +249,15 @@ function indexFor(elements: Elements, system?: string): TakeoffIndex {
   return index;
 }
 
+/** What one element adds to each takeoff line, in the same grouping as `takeoffTotals`. Empty when it isn't measured. */
+export function takeoffElementLines(elements: Elements, elementId: string, options: TakeoffOptions = {}): readonly Omit<TakeoffTotal, "elementCount">[] {
+  return splitContribution(contributionOf(indexFor(elements, options.system).lines, elementId), options.splitByClass)?.lines ?? [];
+}
+
 /** Look up one measured line for a named contributor without materializing
  * the reverse list for every takeoff line in the model. */
-export function takeoffContribution(elements: Elements, elementId: string, key: string, options: { readonly system?: string } = {}) {
-  const index = indexFor(elements, options.system);
-  return contributionOf(index.lines, elementId)?.lines.find((line) => line.key === key);
+export function takeoffContribution(elements: Elements, elementId: string, key: string, options: TakeoffOptions = {}) {
+  return takeoffElementLines(elements, elementId, options).find((line) => line.key === key);
 }
 
 /** Requested evidence only: materialize the contributors without adding work to ordinary schedule reads. */
@@ -251,6 +283,8 @@ export function takeoffWithContributors(elements: Elements): readonly (TakeoffTo
 export function carryTakeoff(from: Elements, to: Elements, changedIds: readonly string[]): void {
   const bySystem = cache.get(from);
   if (!bySystem || from === to) return;
+  carryHostedIndex(from, to, changedIds);
+  carryReaders(from, to, changedIds);
   let next = cache.get(to);
   if (!next) {
     next = new Map();

@@ -1,4 +1,5 @@
-import { FaceIndex, planProjector, projectSolid, splitHidden, type Projector } from "../drawing/projection";
+import { facesInSight, paintOrder } from "../drawing/paint-order";
+import { FaceIndex, isoProjector, planProjector, projectSolid, splitHidden, type Projector } from "../drawing/projection";
 import { meshEdges } from "../drawing/mesh-projection";
 import type { ElementSolid } from "../drawing/solids";
 import { p3 } from "../routing/geometry";
@@ -8,7 +9,7 @@ import { partMesh } from "./engine";
 import type { DetailLevel } from "./schema";
 
 /**
- * A part definition seen from above, the front or the side: shaded faces,
+ * A part definition in plan, front, side or isometric view. Shaded faces,
  * visible and hidden edges and its connectors, in drawing millimetres. The
  * part editor's views and the agents' previews both draw from this.
  *
@@ -24,8 +25,9 @@ export interface Seg {
   readonly b: { readonly u: number; readonly v: number };
 }
 
-export interface PartViewLinework {
-  readonly view: PartView;
+type Projection = PartView | "isometric";
+export interface PartViewLinework<V extends Projection = PartView> {
+  readonly view: V;
   readonly faces: ReadonlyArray<{ readonly poly: ReadonlyArray<{ readonly u: number; readonly v: number }>; readonly light: number }>;
   readonly visible: readonly Seg[];
   readonly hidden: readonly Seg[];
@@ -34,8 +36,10 @@ export interface PartViewLinework {
   readonly max: { readonly u: number; readonly v: number };
 }
 
-export function partViewProjector(view: PartView): Projector {
+export function partViewProjector(view: Projection): Projector {
   switch (view) {
+    case "isometric":
+      return isoProjector();
     case "plan":
       return planProjector(false);
     case "front":
@@ -46,7 +50,20 @@ export function partViewProjector(view: PartView): Projector {
 }
 
 /** Linework of a modeled part in one view. Needs the geometry engine (throws PartGeometryUnavailableError otherwise). */
-export function partViewLinework(def: PartTypeDefinition, view: PartView, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartViewLinework {
+export function partViewLinework<V extends Projection>(def: PartTypeDefinition, view: V, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartViewLinework<V> {
+  return projectPart(preparedPart(def, values, detail), view, true);
+}
+
+/** Visible edges for a set of type projections. Prepare the mesh, topology and ports once.
+ * Sheet linework needs occlusion but no shaded-face paint order or hidden segments. */
+export function partViewEdges<V extends Projection>(
+  def: PartTypeDefinition, views: readonly V[], values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine",
+): readonly Pick<PartViewLinework<V>, "view" | "visible" | "min" | "max">[] {
+  const part = preparedPart(def, values, detail);
+  return views.map(view => projectPart(part, view, false));
+}
+
+function preparedPart(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, detail: DetailLevel) {
   const local = partMesh(def, values, detail);
   const solid: ElementSolid = {
     owner: "part",
@@ -55,6 +72,10 @@ export function partViewLinework(def: PartTypeDefinition, view: PartView, values
     pieces: [],
     mesh: { positions: Float64Array.from(local.positions), indices: local.indices, edges: meshEdges(local.positions, local.indices) },
   };
+  return { solid, ports: resolveConnectors(def, values) };
+}
+
+function projectPart<V extends Projection>({ solid, ports }: ReturnType<typeof preparedPart>, view: V, full: boolean): PartViewLinework<V> {
   const proj = partViewProjector(view);
   const projected = projectSolid(solid, proj);
   let minU = Infinity;
@@ -67,7 +88,7 @@ export function partViewLinework(def: PartTypeDefinition, view: PartView, values
     maxU = Math.max(maxU, f.maxU);
     maxV = Math.max(maxV, f.maxV);
   }
-  const connectors = resolveConnectors(def, values).map((c) => {
+  const connectors = ports.map((c) => {
     const at = proj.project(p3(c.position[0], c.position[1], c.position[2]));
     const tip = proj.project(p3(c.position[0] + c.direction[0], c.position[1] + c.direction[1], c.position[2] + c.direction[2]));
     minU = Math.min(minU, at.u);
@@ -89,16 +110,16 @@ export function partViewLinework(def: PartTypeDefinition, view: PartView, values
   for (const e of projected.edges) {
     const split = splitHidden(e.a, e.b, index);
     for (const [a, b] of split.visible) visible.push({ a: { u: a.u, v: a.v }, b: { u: b.u, v: b.v } });
-    for (const [a, b] of split.hidden) hidden.push({ a: { u: a.u, v: a.v }, b: { u: b.u, v: b.v } });
+    if (full) for (const [a, b] of split.hidden) hidden.push({ a: { u: a.u, v: a.v }, b: { u: b.u, v: b.v } });
   }
-  const faces = [...projected.faces].sort((x, y) => x.meanNear - y.meanNear).map((f) => ({ poly: f.poly.map((q) => ({ u: q.u, v: q.v })), light: f.light }));
+  const faces = full ? paintOrder(facesInSight(projected.faces), 1).painted.map(({ face, outline }) => ({ poly: outline.map((q) => ({ u: q.x, v: q.y })), light: face.light })) : [];
   return { view, faces, visible, hidden, connectors, min: { u: minU, v: minV }, max: { u: maxU, v: maxV } };
 }
 
 const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
 
 /** One view as a standalone SVG (y up flipped to SVG's y down), sized to `widthPx`. */
-export function partViewSvg(lw: PartViewLinework, widthPx = 360): string {
+export function partViewSvg(lw: PartViewLinework<Projection>, widthPx = 360): string {
   const pad = 0.08 * Math.max(lw.max.u - lw.min.u, lw.max.v - lw.min.v, 1);
   const x0 = lw.min.u - pad;
   const y0 = lw.min.v - pad;

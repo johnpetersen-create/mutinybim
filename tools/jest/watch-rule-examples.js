@@ -5,9 +5,10 @@ export function watchRuleExamples(ids) {
   const engine = require.resolve("../../packages/bim-lint/src/engine");
   jest.doMock(engine, () => {
     const actual = jest.requireActual(engine);
-    const { run } = actual.LintEngine.prototype;
-    actual.LintEngine.prototype.run = function (...args) {
-      const findings = run.apply(this, args);
+    // Every check ends here: run and check are this, taken to the end.
+    const { runSteps } = actual.LintEngine.prototype;
+    actual.LintEngine.prototype.runSteps = function* (...args) {
+      const findings = yield* runSteps.apply(this, args);
       for (const finding of findings) {
         if (finding.subject !== "not-checked") missing.delete(finding.rule);
       }

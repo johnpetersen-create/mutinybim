@@ -5,6 +5,8 @@ import { stampNewElements } from "../organization/rules";
 import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { draftElements } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
+import { landingRecord, restoreRunEnds } from "./extension-origins";
+import { provenanceOf } from "./source-of";
 import { validateModel } from "../validate";
 import { isProjectAssetRecord } from "../materials/project";
 
@@ -29,24 +31,6 @@ export interface ImportLanding {
   readonly records: readonly BimElement[];
 }
 
-function provenanceOf(el: BimElement): unknown {
-  return Reflect.get(el, "provenance");
-}
-
-/** The live record's exact imported product and any source parts folded into it. */
-export function importSourceOf(el: BimElement): { readonly globalId: string; readonly source: string; readonly referenceId: string | null; readonly partGlobalIds: readonly string[] } | null {
-  if ("deleted" in el && el.deleted) return null;
-  const provenance = provenanceOf(el);
-  if (typeof provenance !== "object" || provenance === null) return null;
-  const globalId: unknown = Reflect.get(provenance, "ifcGlobalId");
-  const source: unknown = Reflect.get(provenance, "source");
-  if (typeof globalId !== "string" || !globalId || typeof source !== "string" || !source) return null;
-  const parts: unknown = Reflect.get(provenance, "ifcPartGlobalIds");
-  const partGlobalIds = Array.isArray(parts) && parts.every((part): part is string => typeof part === "string" && !!part) ? parts : [];
-  const referenceId: unknown = Reflect.get(provenance, "ifcReferenceId");
-  return { globalId, source, referenceId: typeof referenceId === "string" && referenceId ? referenceId : null, partGlobalIds };
-}
-
 /** Records an import shares rather than owns, so they carry no import's provenance: types, levels and mesh files. */
 function sharedByContent(r: BimElement): boolean {
   return r.kind === "part_type" || r.kind === "level" || String(r.kind) === MESH_FILE_KIND;
@@ -64,7 +48,7 @@ export function landImportChunk(model: ModelState, records: readonly BimElement[
     if (!sharedByContent(r) && !isProjectAssetRecord(r) && typeof provenanceOf(r) !== "object") {
       return { ok: false, error: { code: "invalid_value", message: `${r.id} doesn't say which linked model it came from. Nothing changed.`, elementIds: [r.id] } };
     }
-    working[r.id] = r;
+    working[r.id] = landingRecord(r);
     touched.push(r.id);
   }
   if (touched.length === 0) return { ok: false, error: { code: "invalid_value", message: "Nothing to import in this part of the model. Nothing changed.", elementIds: [] } };
@@ -200,7 +184,7 @@ export function importRefusals(model: ModelState, records: readonly BimElement[]
   let working = draftElements(model.elements);
   const before = refused.size;
   for (const r of kept) {
-    working[r.id] = r;
+    working[r.id] = landingRecord(r);
     // One record at a time, so a check that refuses one record names each record it refuses, not just the first.
     try {
       runEditHooks(model, working, [r.id]);
@@ -208,13 +192,22 @@ export function importRefusals(model: ModelState, records: readonly BimElement[]
       if (!(err instanceof KernelError)) throw err;
       // The record isn't in the model (one that was is refused above): take it back out.
       delete working[r.id];
+      // A run refused for a branch already on it (`spareHosts`): the branch is set aside, and the run is checked again without it below.
+      const branches = r.kind === "run_segment" ? err.elementIds.filter((id) => { const b = working[id]; return b?.kind === "run_fitting" && b.host?.segmentId === r.id; }) : [];
+      if (branches.length > 0) {
+        for (const id of branches) {
+          delete working[id];
+          refuse(id, err.message);
+        }
+        continue;
+      }
       refuse(r.id, err.message);
     }
   }
   if (refused.size > before) {
     kept = landable(records, refused);
     working = draftElements(model.elements);
-    for (const r of kept) working[r.id] = r;
+    for (const r of kept) working[r.id] = landingRecord(r);
     try {
       runEditHooks(model, working, kept.map((r) => r.id));
     } catch (err) {
@@ -229,7 +222,7 @@ export function importRefusals(model: ModelState, records: readonly BimElement[]
   const derived = recomputeDerivedAfter(model, working, touched);
   const mine = new Set(touched);
   for (const issue of validateModel(derived.model)) {
-    for (const id of issue.elementIds) if (mine.has(id)) refuse(id, issue.message);
+    for (const id of spareHosts(kept, issue.elementIds)) if (mine.has(id)) refuse(id, issue.message);
   }
   return out;
 }
@@ -250,6 +243,18 @@ function landChunk(model: ModelState, records: readonly BimElement[]): ExecuteRe
     if (err instanceof KernelError) return { ok: false, error: { code: err.code, message: err.message, elementIds: err.elementIds } };
     throw err;
   }
+}
+
+/**
+ * The ids a refusal names, without a run that a named branch sits on: a check of a branch (too near the run's end,
+ * too near another branch, a run that can't take branches) names the branch and its run, and the run lands without
+ * the branch, as it would have with the branch left on the linked model.
+ */
+export function spareHosts(pending: readonly BimElement[], named: readonly ElementId[]): ElementId[] {
+  const hosts = new Set<ElementId>();
+  for (const r of pending) if (r.kind === "run_fitting" && r.host && named.includes(r.id)) hosts.add(r.host.segmentId);
+  const kept = named.filter((id) => !hosts.has(id));
+  return kept.length > 0 ? kept : [...named];
 }
 
 /**
@@ -286,7 +291,7 @@ export function landImport(model: ModelState, records: readonly BimElement[], op
         break;
       }
       const inChunk = new Set(pending.map((r) => r.id));
-      const named = result.error.elementIds.filter((id) => inChunk.has(id));
+      const named = spareHosts(pending, result.error.elementIds.filter((id) => inChunk.has(id)));
       if (named.length === 0) throw new Error(`[bim-kernel/import] a chunk was refused: ${result.error.message}`);
       const setAside = attempt < retries ? [...named.map((id) => ({ id, reason: result.error.message })), ...importRefusals(current, pending)] : keptRefusing(pending, result.error.message);
       for (const { id, reason } of setAside) {
@@ -401,5 +406,5 @@ export function settleDropped(records: readonly BimElement[], dropped: ReadonlyS
     if (next.length === kept.length) break;
     kept = next;
   }
-  return { kept: kept.map((r) => unjoined(r, gone)), needing };
+  return { kept: restoreRunEnds(records, kept, gone).map((r) => unjoined(r, gone)), needing };
 }

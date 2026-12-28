@@ -1,9 +1,9 @@
 import {
-  areaConvexPieces, planOutlineProblem as outlineProblem, unionPlanOutlines as unionPolygons, planOutlineContains as containsPoint,
-  PLAN_OUTLINE_SNAP_MM as SNAP_MM, signedPolygonArea, type Vec2,
+  pathPieces, areaConvexPieces, isBentOutlineCorners, isPlanOutlineCorners, outlineChords, planOutlineProblem as outlineProblem, unionPlanOutlines as unionPolygons, planOutlineContains as containsPoint,
+  PLAN_OUTLINE_SNAP_MM as SNAP_MM, signedPolygonArea, type OutlineCorner, type Vec2,
 } from "@permitzip/bim-kernel";
 
-export { outlineProblem, unionPolygons, containsPoint, SNAP_MM };
+export { outlineChords, outlineProblem, unionPolygons, containsPoint, SNAP_MM, type OutlineCorner };
 export {
   unionPlanRegion as unionRegion, type PlanUnionResult as UnionResult, type PlanRegionResult as RegionResult,
   PLAN_OUTLINE_MIN_VERTICES as OUTLINE_MIN_VERTICES, PLAN_OUTLINE_MAX_VERTICES as OUTLINE_MAX_VERTICES,
@@ -19,6 +19,8 @@ export {
  * The outline is the footprint when stated. A footing made with one has its outline's bounding box as its `size`; a footing
  * changed by a join keeps the size it had (no command resizes a component) and every reader here takes its extent from the
  * outline, never `size`, so width and depth are read with `outlineExtent`.
+ * A corner may carry a third number, the bulge of the edge that leaves it (the tangent of a quarter of the arc's angle,
+ * positive turning left), for a footing curved in plan. Read back, a curved edge is short chords within 1 mm of the arc.
  * Outlines are simple polygons only: no repeated corners, no crossing edges, no zero area. Concave is fine.
  */
 
@@ -27,7 +29,7 @@ export const FOOTING_OUTLINE_KEY = "struct.footing_outline";
 export const FOOTING_JOINED_KEY = "struct.footing_joined_from";
 
 export type Pt = Vec2;
-export type OutlineRead = { readonly kind: "none" } | { readonly kind: "ok"; readonly points: readonly Pt[] } | { readonly kind: "invalid"; readonly reason: string };
+export type OutlineRead = { readonly kind: "none" } | { readonly kind: "ok"; readonly points: readonly Pt[]; readonly curved?: boolean; readonly radialWidthMm?: number } | { readonly kind: "invalid"; readonly reason: string };
 
 export const signedArea = signedPolygonArea;
 export const polygonArea = (p: readonly Pt[]): number => Math.abs(signedArea(p));
@@ -45,8 +47,23 @@ export const boundsOf = (p: readonly Pt[]) => {
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
 };
 
+/** Corners as stored text, counter-clockwise, rounded to 0.001 mm. Throws in words for ones that make no outline. */
+export function outlineCornersText(corners: readonly OutlineCorner[]): string {
+  const chords = outlineChords(corners), problem = outlineProblem(chords);
+  if (problem) throw new Error(`This footing outline can't be used: ${problem}.`);
+  const n = corners.length;
+  // Turned round, an edge is left from its other end and bends the other way.
+  const ccw = signedArea(chords) < 0 ? corners.map((_, i): OutlineCorner => { const at = corners[n - 1 - i], edge = corners[(2 * n - 2 - i) % n]; return { x: at?.x ?? 0, y: at?.y ?? 0, bulge: -(edge?.bulge ?? 0) }; }) : corners;
+  const r = (v: number) => Math.round(v * 1000) / 1000 + 0;
+  return JSON.stringify(ccw.map((c) => (c.bulge ? [r(c.x), r(c.y), Math.round(c.bulge * 1e9) / 1e9] : [r(c.x), r(c.y)])));
+}
+
+type Corner = readonly [number, number];
+const isStoredStep = (s: unknown): s is { readonly thicknessMm: number; readonly outlines: readonly (readonly Corner[])[] } =>
+  typeof s === "object" && s !== null && "thicknessMm" in s && typeof s.thicknessMm === "number" && "outlines" in s && Array.isArray(s.outlines) && s.outlines.every(isPlanOutlineCorners);
+
 /** The stored outline of a footing's values: none, valid corners, or why the stored text can't be used. */
-export function readFootingOutline(values: unknown): OutlineRead {
+export function readFootingOutline(values: unknown, measureStrip = false): OutlineRead {
   const raw = values && typeof values === "object" ? (values as Record<string, unknown>)[FOOTING_OUTLINE_KEY] : undefined;
   if (raw === undefined || raw === null || raw === "") return { kind: "none" };
   let parsed: unknown;
@@ -55,10 +72,30 @@ export function readFootingOutline(values: unknown): OutlineRead {
   } catch {
     return { kind: "invalid", reason: "the stored outline is not valid JSON" };
   }
-  if (!Array.isArray(parsed) || !parsed.every((c) => Array.isArray(c) && c.length === 2 && typeof c[0] === "number" && typeof c[1] === "number")) return { kind: "invalid", reason: "the stored outline is not a list of [x, y] corners" };
-  const points = (parsed as [number, number][]).map(([x, y]) => ({ x, y }));
+  if (!isBentOutlineCorners(parsed)) return { kind: "invalid", reason: "the stored outline is not a list of [x, y] corners" };
+  const points = outlineChords(parsed.map(([x, y, bulge]) => ({ x, y, ...(bulge ? { bulge } : {}) })));
   const problem = outlineProblem(points);
-  return problem ? { kind: "invalid", reason: problem } : { kind: "ok", points };
+  if (problem) return { kind: "invalid", reason: problem };
+  const curved = parsed.some(([, , bulge]) => !!bulge);
+  const radialWidthMm = measureStrip && curved ? concentricWidth(parsed) : null;
+  return { kind: "ok", points, ...(curved ? { curved: true } : {}), ...(radialWidthMm !== null ? { radialWidthMm } : {}) };
+}
+
+// A curved strip spans the difference between concentric radii. Its bounding
+// box also spans the bend, so it cannot supply the width of the section.
+function concentricWidth(corners: readonly (readonly [number, number, number?])[]): number | null {
+  if (corners.length !== 4) return null;
+  const arcs = corners.flatMap(([x, y, bulge], i) => {
+    const next = corners[(i + 1) % corners.length];
+    if (!bulge || !next) return [];
+    const arc = pathPieces({ start: { x, y }, segments: [{ kind: "arc", to: { x: next[0], y: next[1] }, bulge }] })[0];
+    return arc?.kind === "arc" ? [{ i, arc }] : [];
+  });
+  const [a, b] = arcs;
+  if (arcs.length !== 2 || !a || !b || b.i - a.i !== 2 || Math.abs(a.arc.sweep + b.arc.sweep) > 1e-7) return null;
+  if (Math.hypot(a.arc.center.x - b.arc.center.x, a.arc.center.y - b.arc.center.y) > 0.01) return null;
+  const width = Math.abs(a.arc.radiusMm - b.arc.radiusMm);
+  return Math.round(width * 1000) / 1000;
 }
 
 /** The outline as stored text: counter-clockwise, rounded to 0.001 mm. Throws in words for an invalid one. */
@@ -82,10 +119,17 @@ export const toLocal = (world: Pt, position: Pt, rotationDeg: number): Pt => rot
 
 /** A footing's width and depth as its schedule reads them: the outline's bounding box when stated, else its size. */
 export function outlineExtent(values: unknown, size: Pt): Pt {
-  const o = readFootingOutline(values);
-  if (o.kind !== "ok") return size;
-  const b = boundsOf(o.points);
-  return { x: b.maxX - b.minX, y: b.maxY - b.minY };
+  return footingPlanSize(values, size, false);
+}
+
+/** Width and depth used by type creation, matching and comparison. */
+export function footingPlanSize(values: unknown, size: Pt, continuous: boolean): Pt {
+  const o = readFootingOutline(values, continuous);
+  const b = o.kind === "ok" ? boundsOf(o.points) : null;
+  const extent = b ? { x: b.maxX - b.minX, y: b.maxY - b.minY } : size;
+  if (!continuous) return extent;
+  const radial = o.kind === "ok" ? o.radialWidthMm : undefined;
+  return { x: radial ?? Math.min(extent.x, extent.y), y: Math.max(extent.x, extent.y) };
 }
 
 /* ---------- stepped bottoms ---------- */
@@ -157,11 +201,10 @@ export function readFootingSteps(values: unknown): StepsRead {
   } catch {
     return { kind: "invalid", reason: "the stored steps are not valid JSON" };
   }
-  const corner = (c: unknown): c is [number, number] => Array.isArray(c) && c.length === 2 && typeof c[0] === "number" && typeof c[1] === "number";
-  if (!Array.isArray(parsed) || !parsed.every((s) => s && typeof s === "object" && typeof (s as { thicknessMm?: unknown }).thicknessMm === "number" && Array.isArray((s as { outlines?: unknown }).outlines) && (s as { outlines: unknown[] }).outlines.every((o) => Array.isArray(o) && o.every(corner)))) {
+  if (!Array.isArray(parsed) || !parsed.every(isStoredStep)) {
     return { kind: "invalid", reason: "the stored steps are not a list of { thicknessMm, outlines }" };
   }
-  const steps: FootingStep[] = (parsed as { thicknessMm: number; outlines: [number, number][][] }[]).map((s) => ({ thicknessMm: s.thicknessMm, outlines: s.outlines.map((o) => o.map(([x, y]) => ({ x, y }))) }));
+  const steps: FootingStep[] = parsed.map((s) => ({ thicknessMm: s.thicknessMm, outlines: s.outlines.map((o) => o.map(([x, y]) => ({ x, y }))) }));
   const problem = stepsProblem(steps);
   return problem ? { kind: "invalid", reason: problem } : { kind: "ok", steps };
 }

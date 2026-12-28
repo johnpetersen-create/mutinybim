@@ -44,7 +44,13 @@ const FINE: Record<UnitSystem, Formatter> = {
 
 // A supplied dimension can distinguish two catalogue sizes closer than the
 // normal drawing precision. Keep submillimetres without exposing float noise.
+const STOCK_IN = formatter("length", PROFILE_US_FEET_INCHES, { unit: "in", format: "inches_fraction", precision: { kind: "decimals", digits: 4 } });
 const STOCK_MM = formatter("length", PROFILE_METRIC_MM, { precision: { kind: "decimals", digits: 6 }, trimZeros: true });
+
+/** A stock dimension, preserving small differences such as sheet thicknesses. */
+export function stockSizeText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? metricStockSizeText(mm) : STOCK_IN(mm * SI_PER_MM).replace(/\.?0+"$/, '"');
+}
 
 /** A manufacturer dimension in millimetres, retaining fractional size labels. */
 export function metricStockSizeText(mm: number): string {
@@ -87,6 +93,25 @@ export function lengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM, 
   return LENGTH[units](snapped(mm, LENGTH_STEP_MM[units], options?.round ?? "nearest") * SI_PER_MM);
 }
 
+/** Levels and heights are often kept to the whole millimetre (9'-0" as 2743 mm), so a reading this close is the value. */
+const KEPT_TO_MM = 0.5;
+
+/** `±` where a length printed to 1/16" isn't the length modelled, else nothing. */
+export function roundedMark(mm: number): "" | "±" {
+  const step = LENGTH_STEP_MM.imperial;
+  return Math.abs(mm - Math.round(mm / step) * step) > KEPT_TO_MM + 1e-6 ? "±" : "";
+}
+
+/**
+ * An elevation or a height above a level as a drawing prints it: a level head,
+ * a spot elevation, a tag, a note. Someone builds to it, so it is `lengthText`
+ * (to 1/16", or whole millimetres in a metric model) and, in feet and inches,
+ * a value that is still rounded says so: `9'-0"±`.
+ */
+export function elevationText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  return units === "metric" ? lengthText(mm, units) : `${lengthText(mm, units)}${roundedMark(mm)}`;
+}
+
 /** A small length where a tolerance matters: `0.02"` or `0.5 mm`. */
 export function fineLengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   return FINE[units](mm * SI_PER_MM);
@@ -95,6 +120,21 @@ export function fineLengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYST
 /** A length on a sheet: `36"` or `914 mm`. */
 export function paperLengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   return PAPER[units](mm * SI_PER_MM);
+}
+
+const METRIC_SLOPE = formatter("slope", PROFILE_METRIC_MM, { trimZeros: true });
+/** 2 in 12, where a roof stops being low-slope: metric drawings give the steeper ones in degrees and the falls in percent. */
+const LOW_SLOPE = 2 / 12;
+
+/**
+ * How steep a roof or ceiling is, from its rise over run: `6 in 12`, or in a
+ * metric model `26.6°`. A metric slope under 2 in 12 is a fall, printed in
+ * percent (`2%`) as floors, drains and roofs that fall to drains print theirs.
+ */
+export function pitchText(rise: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  if (units !== "metric") return `${Math.round(rise * 12 * 10) / 10} in 12`;
+  if (Math.abs(rise) < LOW_SLOPE - 1e-9) return METRIC_SLOPE(rise);
+  return `${Math.round((Math.atan(rise) * 180 * 10) / Math.PI) / 10}°`;
 }
 
 const METRIC_NUMBER = formatter("length", PROFILE_METRIC_MM, { label: "none" });

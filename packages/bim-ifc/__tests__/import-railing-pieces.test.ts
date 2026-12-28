@@ -97,6 +97,18 @@ describe("importIfc: a railing of several solids comes in as one part of its exa
     ];
   }
 
+  it("imports 64 separate solids and keeps 65 linked even when a part can store more", () => {
+    const read = (count: number) => {
+      const t = start();
+      railing(t, Array.from({ length: count }, (_, i) => post(t, [i * 200, 0, 0], 50, 1100)));
+      return importIfc(t.text(), opts);
+    };
+    expect(onlyPart(read(64)).type.definition.geometry).toHaveLength(64);
+    const over = read(65);
+    expect(ofKind(over.records, "part")).toHaveLength(0);
+    expect(linkedReasons(over)).toMatchObject([{ count: 1, reason: expect.stringMatching(/more than 64 separate solids/) }]);
+  });
+
   it("a straight railing of posts, a level rail and balusters comes in exactly, at the file's place", () => {
     const t = start();
     const id = railing(t, straight(t));

@@ -26,8 +26,11 @@ import { createReadStream, existsSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { isRegistryIdShape } from "@permitzip/bim-kernel";
+import { fragmentReader, hostedSurfaces, sourceRevision } from "@permitzip/bim-mcp/linked-ifc";
+import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { z } from "zod";
 
 export const LINKED_ROUTE = "/api/local/linked-models/";
@@ -87,6 +90,40 @@ interface Manifest {
   readonly version: 2;
   references: StoredReference[];
 }
+
+const storedVersionSchema: z.ZodType<StoredVersion> = z.looseObject({
+  id: z.string(),
+  number: z.number(),
+  status: z.enum(["awaiting_upload", "queued", "converting", "ready", "failed", "abandoned"]),
+  error: z.string().nullable(),
+  originalFileName: z.string(),
+  declaredBytes: z.number(),
+  bytes: z.number().nullable(),
+  sha256: z.string().nullable(),
+  fragBytes: z.number().nullable(),
+  createdAt: z.string(),
+  readyAt: z.string().nullable(),
+  suppliedBy: z.looseObject({ name: z.string(), organization: z.string().nullable() }),
+});
+/** The kept list as this server writes it. The project id and unlink time are checked more closely where it is read. */
+const manifestSchema: z.ZodType<Manifest> = z.looseObject({
+  version: z.literal(2),
+  references: z.array(z.looseObject({
+    id: z.string(),
+    projectId: z.string(),
+    label: z.string(),
+    disciplines: z.array(z.string()),
+    contributor: z.looseObject({ organization: z.string().nullable(), contact: z.string().nullable() }).nullable(),
+    currentVersionId: z.string().nullable(),
+    versions: z.array(storedVersionSchema),
+    adjustment: z.looseObject({ x: z.number(), y: z.number(), z: z.number(), rotationDeg: z.number() }),
+    adjustedAt: z.string().nullable(),
+    unlinkedAt: z.string().exactOptional(),
+  })),
+});
+
+/** Whether a parsed list is one this server wrote. The list is then used as saved, not as Zod's copy: a link's revision hashes its adjustment, so its fields keep their saved order. */
+const isManifest = (saved: unknown): saved is Manifest => manifestSchema.safeParse(saved).success;
 
 /** Converts `ifcPath` to `fragPath`; stoppable. Swapped out in tests. */
 export type LinkedConverter = (input: { readonly ifcPath: string; readonly fragPath: string }) => {
@@ -172,6 +209,12 @@ const updateSchema = z.object({
   }).strict(),
 }).strict();
 const unlinkSchema = z.object({ projectId: projectIdSchema, referenceId: z.string().regex(ID_RE) }).strict();
+/** A script's linked read, as the local MCP server asks it (`devServerLinkedSurfaces` in bim-mcp). The reader sets the limits. */
+const surfacesSchema = z.object({
+  projectId: projectIdSchema,
+  points: z.object({ xMm: z.number(), yMm: z.number() }).strict().array().max(256).optional(),
+  expected: z.union([z.literal("current"), z.string().max(200).array().max(64)]).optional(),
+}).strict();
 
 /** Only the file's own name, with no folders and nothing a terminal or page would act on. */
 function displayFileName(raw: string): string {
@@ -244,6 +287,8 @@ export class LocalLinkedModels {
   private manifest: Manifest = { version: 2, references: [] };
   /** Versions whose file is arriving now: a second upload to the same one is refused, not raced. */
   private readonly uploading = new Set<string>();
+  /** An unlink can still roll back while its manifest write is pending. */
+  private readonly unlinking = new Set<StoredReference>();
   private saving: Promise<void> = Promise.resolve();
   private queue: string[] = [];
   private pumping: Promise<void> = Promise.resolve();
@@ -274,8 +319,22 @@ export class LocalLinkedModels {
     if (!existsSync(this.manifestFile)) return;
     // Treat an unreadable list like an unusable folder. Starting with an empty
     // list would let the next upload overwrite the project's existing links.
-    const raw = JSON.parse(await readFile(this.manifestFile, "utf8")) as Manifest;
-    if (raw?.version !== 2 || !Array.isArray(raw.references)) throw new Error("unknown manifest shape");
+    const saved: unknown = JSON.parse(await readFile(this.manifestFile, "utf8"));
+    if (!isManifest(saved)) {
+      const { error } = manifestSchema.safeParse(saved);
+      throw new Error(`unknown manifest shape in ${this.manifestFile}${error ? `: ${z.prettifyError(error)}` : ""}`);
+    }
+    const raw = saved;
+    // Validate before filtering. A bad project id or unlink marker can silently hide a live link.
+    for (const ref of raw.references) {
+      if (!projectIdSchema.safeParse(ref.projectId).success || !ref.projectId.trim()) {
+        throw new Error("invalid linked model project id");
+      }
+      const stamp = ref.unlinkedAt;
+      if (stamp !== undefined && (!Number.isFinite(Date.parse(stamp)) || new Date(stamp).toISOString() !== stamp)) {
+        throw new Error("invalid linked model unlink time");
+      }
+    }
     this.manifest = raw;
     let changed = false;
     for (const ref of [...this.manifest.references]) {
@@ -655,12 +714,15 @@ export class LocalLinkedModels {
     const ref = this.references(projectId).find((r) => r.id === referenceId);
     if (!ref) return { status: 404, body: { error: "That linked model isn't here any more. Reload the page." } };
     // Gone from the project; its files stay in the folder, so linking the same file again needs no new conversion.
+    this.unlinking.add(ref);
     ref.unlinkedAt = new Date().toISOString();
     try {
       await this.save();
     } catch {
       delete ref.unlinkedAt;
       return { status: 500, body: { error: "The model couldn't be unlinked. Check the linked models folder and try again." } };
+    } finally {
+      this.unlinking.delete(ref);
     }
     // Cancel conversions only after the unlink has persisted.
     for (const v of ref.versions) {
@@ -704,6 +766,51 @@ export class LocalLinkedModels {
     };
   }
 
+  /**
+   * The project's links as the shared linked IFC reader takes them (`IfcReference`, as the hosted app keeps them),
+   * with their converted versions. A link with no converted version to show (still converting, or its conversion
+   * failed) stays in the list naming its newest version, which has no Fragments: the reader then answers that the
+   * linked geometry is unavailable and linked checks are unverified, as it does hosted, rather than reading no links.
+   * An empty list means the project has none, so a list that wasn't read throws.
+   */
+  async surfaceReferences(projectId: string): Promise<IfcReference[]> {
+    if (!await this.available() || !this.options.servesProject(projectId)) throw new Error("This project's links can't be read here.");
+    for (const ref of this.unlinking) {
+      if (ref.projectId === projectId) throw new Error("A linked model is still being unlinked.");
+    }
+    return this.references(projectId).map((r) => {
+      const versions = r.versions.flatMap((v) => v.status === "ready" && v.bytes && v.fragBytes ? [{
+        id: v.id, fileId: v.id, number: v.number, bytes: v.bytes, fragBytes: v.fragBytes,
+        originalFileName: v.originalFileName, createdAt: v.createdAt, suppliedBy: v.suppliedBy,
+      }] : []);
+      const shown = r.currentVersionId && versions.some((v) => v.id === r.currentVersionId) ? r.currentVersionId : r.versions[0]?.id;
+      if (!shown) throw new Error("A link here has no version.");
+      return {
+        id: r.id, label: r.label, currentVersionId: shown, disciplines: [...r.disciplines],
+        contributor: r.contributor && { ...(r.contributor.organization ? { organization: r.contributor.organization } : {}), ...(r.contributor.contact ? { contact: r.contributor.contact } : {}) },
+        adjustment: { ...r.adjustment }, adjustedAt: r.adjustedAt, versions,
+      };
+    });
+  }
+
+  /**
+   * What a script reads of the project's links, through the reader the hosted app uses: each shown version's
+   * Fragments indexed at the link's placement in its own process. `expected` reads them for a working copy, as
+   * the hosted app does: the revisions it names, or "current" for the links as they stand.
+   */
+  readonly surfaces = hostedSurfaces((projectId) => this.surfaceReferences(projectId), fragmentReader({
+    open: async (versionId, bytes) => {
+      const file = await this.fragFile(versionId);
+      if (!file || (await stat(file)).size !== bytes) return null;
+      return { body: Readable.toWeb(createReadStream(file)) };
+    },
+  }));
+
+  /** The revision of each link a script read, to check that the links are unchanged before an edit is saved. */
+  async surfaceRevisions(projectId: string): Promise<string[]> {
+    return (await this.surfaceReferences(projectId)).map((ref) => sourceRevision(projectId, ref));
+  }
+
   /** The routes; false when the address isn't one of them. */
   handler() {
     return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -723,6 +830,11 @@ export class LocalLinkedModels {
         const projectId = url.searchParams.get("projectId") ?? "";
         if (!projectIdSchema.safeParse(projectId).success || !projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
         return send(res, 200, action === "list" ? await this.list(projectId) : { references: await this.sessionReferences(projectId) });
+      }
+      if (req.method === "GET" && action === "surfaces/revisions") {
+        const projectId = url.searchParams.get("projectId") ?? "";
+        if (!projectIdSchema.safeParse(projectId).success || !projectOk(projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        return send(res, 200, { revisions: await this.surfaceRevisions(projectId) });
       }
       const frag = action.match(/^file\/([0-9a-f-]{36})\.frag$/);
       if (req.method === "GET" && frag?.[1]) {
@@ -770,6 +882,13 @@ export class LocalLinkedModels {
         if (!input || !projectOk(input.projectId)) return send(res, 400, { error: "That change can't be saved: check the numbers (metres, and a turn under 360 degrees)." });
         const r = await this.update(input);
         return send(res, r.status, r.body);
+      }
+      if (action === "surfaces") {
+        const input = parse(surfacesSchema);
+        if (!input) return send(res, 400, { error: "That linked read isn't one this server takes." });
+        if (!projectOk(input.projectId)) return send(res, 404, { error: "This local server doesn't serve that project.", notServed: true });
+        const { verify, ...read } = await this.surfaces(input.projectId, async () => projectOk(input.projectId), input.points, input.expected);
+        return send(res, 200, { ...read, guarded: !!verify });
       }
       if (action === "unlink") {
         const input = parse(unlinkSchema);

@@ -52,6 +52,39 @@ describe("ScheduleBuilder", () => {
     expect(within(within(sheet).getByRole("list", { name: "Columns in this schedule" })).getByText("{own.mbh} * 1000")).toBeInTheDocument();
   });
 
+  it.each([
+    ["headings only", false],
+    ["total rows once asked for", true],
+  ])("sorts sheets by one field and groups them by another: %s", (_what, totals) => {
+    const mock = createMockCatalog();
+    const fields = ["number", "discipline", "set_order"].map((path) => ({ path, label: path, valueType: "text", editable: false, aggregation: "none" }) as const);
+    const { sheet, onSave } = openBuilder({ catalog: { ...mock, fieldsFor: () => fields } });
+    pickWaterHeaters(sheet);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Add number" }));
+    fireEvent.change(within(sheet).getByRole("combobox", { name: "Sort by" }), { target: { value: "set_order" } });
+    fireEvent.change(within(sheet).getByRole("combobox", { name: "Group by" }), { target: { value: "discipline" } });
+    if (totals) fireEvent.click(within(sheet).getByRole("checkbox", { name: "Totals for each group" }));
+    fireEvent.change(within(sheet).getByRole("textbox", { name: /name/i }), { target: { value: "Index" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Save schedule" }));
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({ sort: [{ path: "set_order", direction: "asc" }], groups: [{ path: "discipline", header: true, footer: totals, totals }] });
+  });
+
+  it("saves where a column's text sits, and stores nothing when it is centered", () => {
+    const { sheet, onSave } = openBuilder();
+    pickWaterHeaters(sheet);
+    for (const field of ["Add Gas input", "Add Serves load"]) fireEvent.click(within(sheet).getByRole("button", { name: field }));
+    const [first, second] = within(sheet).getAllByRole("combobox", { name: /^Text of .* on paper$/ });
+    if (!first || !second) throw new Error("no alignment controls");
+    fireEvent.change(first, { target: { value: "left" } });
+    fireEvent.change(second, { target: { value: "right" } });
+    fireEvent.change(second, { target: { value: "center" } });
+    fireEvent.change(within(sheet).getByRole("textbox", { name: /name/i }), { target: { value: "Heaters" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Save schedule" }));
+    const saved = onSave.mock.calls[0]?.[0] as { readonly columns: readonly { readonly align?: string }[] };
+    expect(saved.columns[0]?.align).toBe("left");
+    expect("align" in (saved.columns[1] ?? { align: "" })).toBe(false);
+  });
+
   it("refuses a total on served loads with the reason, and allows it on the heater's own input", () => {
     const { sheet } = openBuilder();
     pickWaterHeaters(sheet);

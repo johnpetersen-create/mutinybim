@@ -6,7 +6,7 @@
  * changed. They inform the review and never block it.
  */
 import { MODEL_SETTINGS_MERGE_ID, OPENING_SILL_KEY, withUpgradePolicy } from "@permitzip/bim-kernel";
-import { ProposalCheckReuse, changedSheets, mergeProposalChecks, mergeProposalChecksAsync } from "../src";
+import { ProposalCheckReuse, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, proposalChecksNeverRan, unfinishedProposalChecks } from "../src";
 import { FT, id, Model, RETURN, SUPPLY } from "./fixtures";
 
 const LONG_CLIENT = "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division";
@@ -272,5 +272,13 @@ describe("mergeProposalChecks", () => {
     expect(checks.words).not.toMatch(/no findings/i);
     expect(checks.checks.sheet.note).toMatch(/^Couldn't run/);
     expect(checks.words).toMatch(/sheet checks? couldn.t run/);
+  });
+
+  it("tells checks that never ran from ones that failed in part, and from an older report that doesn't say", () => {
+    const m = new Model();
+    const never = unfinishedProposalChecks(m.head, "The machine was busy.");
+    expect(proposalChecksNeverRan(never)).toBe(true);
+    expect(proposalChecksNeverRan({ checks: { ...never.checks, clash: { ...never.checks.clash, ran: true } } })).toBe(false);
+    expect(proposalChecksNeverRan({})).toBe(false);
   });
 });

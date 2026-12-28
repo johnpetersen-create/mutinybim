@@ -19,6 +19,7 @@ export const DWV_RULES_RESIZE = "p001-dwv-resize";
 export const DWV_MATERIAL_SYSTEM = "sys-p001-dwv-material";
 export const DWV_MATERIAL_RUN = "p001-dwv-mat";
 export const DWV_MATERIAL_CHANGE = "p001-dwv-mat-ci";
+export const DWV_MATERIAL_RESIZE = "p001-dwv-mat-3";
 export const DWV_MATERIAL_COUPLING = "dwv.transition_coupling";
 export const DWV_RULES_VIEW = "view-p001-dwv-rules";
 export const DWV_RULES_VIEWPORT = "vp-p001-dwv-rules";
@@ -35,10 +36,13 @@ export const DWV_RULES_GROUP = "group-p001-dwv-rules";
  * A fourth detail changes material: a 2" PVC drain whose middle stretch is cast
  * iron, joined at each end by a named transition coupling (`routes.resize` with
  * `transition`). The router never picks a material-change fitting by default.
+ * The whole drain is then resized to 3" with `keepMaterial`.
  */
 export function showcaseDwvFittingRuleRuns(): readonly Command[] {
   const system = { id: DWV_RULES_SYSTEM, kind: "sanitary" as const, name: "Fitting rules demo" };
   const base = { levelId: "L1", domain: "pipe" as const, system };
+  const gap = { ...base, type: "route_run" as const, size: pvc(2), slopeInPerFt: 0.25 };
+  const at = (x: number) => pt(X0 + x, Y0 + 1880);
   return [
     { type: "route_run", ...base, idPrefix: DWV_RULES_TRUNK, size: pvc(3), elevationMm: 1000, slopeInPerFt: 0.25, points: [pt(X0, Y0), pt(X0 + 3000, Y0), pt(X0 + 3000, Y0 + 1700)] },
     { type: "route_run", ...base, idPrefix: DWV_RULES_WYE, size: pvc(2), from: { kind: "run_branch", segmentId: `${DWV_RULES_TRUNK}-s1`, angleDeg: 45 }, points: [pt(X0 + 1200, Y0), pt(X0 + 200, Y0 - 1000)] },
@@ -46,9 +50,15 @@ export function showcaseDwvFittingRuleRuns(): readonly Command[] {
     { type: "route_run", ...base, idPrefix: "p001-dwv-foot", size: pvc(1.5), from: { kind: "run_end", elementId: `${DWV_RULES_SHORT_STUB}-s2`, port: "end" }, turnAtStart: true, slopeInPerFt: 0.25, flow: "with_points", points: [pt(X0 + 2850, Y0 - 1200)] },
     { type: "route_run", ...base, idPrefix: DWV_RULES_BRANCH, size: pvc(2), from: { kind: "run_branch", segmentId: `${DWV_RULES_TRUNK}-s1` }, points: [pt(X0 + 2550, Y0), pt(X0 + 2550, Y0 + 1500), pt(X0 + 1000, Y0 + 1500)] },
     { type: "resize_stretch", idPrefix: DWV_RULES_RESIZE, segmentIds: [`${DWV_RULES_TRUNK}-s1`, `${DWV_RULES_TRUNK}-s2`], size: pvc(6), slideHosted: true },
+    // Two existing ends, 2400 mm apart with 50 mm of fall between them.
+    { ...gap, idPrefix: "p001-dwv-high", elevationMm: 1010, points: [at(0), at(480)] },
+    { ...gap, idPrefix: "p001-dwv-low", elevationMm: 950, points: [at(2880), at(3360)] },
+    { ...gap, idPrefix: "p001-dwv-join", from: { kind: "run_end", elementId: "p001-dwv-high-s1", port: "end" }, to: { kind: "run_end", elementId: "p001-dwv-low-s1", port: "start" }, points: [] },
     // 4. A cast iron stretch inside a PVC drain, each end joined by a named transition coupling.
-    { type: "route_run", levelId: "L1", domain: "pipe", system: { id: DWV_MATERIAL_SYSTEM, kind: "sanitary" as const, name: "Material change demo" }, idPrefix: DWV_MATERIAL_RUN, size: pvc(2), elevationMm: 1000, points: [pt(X0 + 300, Y0 + 700), pt(X0 + 2300, Y0 + 700)] },
+    { type: "route_run", levelId: "L1", domain: "pipe", system: { id: DWV_MATERIAL_SYSTEM, kind: "sanitary" as const, name: "Material change demo" }, idPrefix: DWV_MATERIAL_RUN, size: pvc(2), elevationMm: 1000, points: [pt(X0 - 150, Y0 + 700), pt(X0 + 1850, Y0 + 700)] },
     { type: "resize_stretch", idPrefix: DWV_MATERIAL_CHANGE, segmentIds: [`${DWV_MATERIAL_RUN}-s1`], fromMm: 600, toMm: 1400, size: castIron(2), transition: { family: DWV_MATERIAL_COUPLING } },
+    // Then the whole drain to 3": keepMaterial leaves the PVC and the cast iron as they are.
+    { type: "resize_stretch", idPrefix: DWV_MATERIAL_RESIZE, segmentIds: [`${DWV_MATERIAL_RUN}-s1`, `${DWV_MATERIAL_CHANGE}-s1`, `${DWV_MATERIAL_CHANGE}-s2`], size: pvc(3), keepMaterial: true },
   ];
 }
 
@@ -72,7 +82,7 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
     { type: "assign_elements_to_group", ids: ["p001-dwv-co-trunk", "p001-dwv-co-branch"], groupId: DWV_RULES_GROUP },
     {
       type: "create_text_note", itemId: "note-p001-signed-fall", ownerId: "sheet-p001",
-      at: { x: 45, y: 204 }, width: 340,
+      at: { x: 45, y: 176 }, width: 340,
       paragraphs: [
         { runs: [{ text: "DRAIN FALL EXERCISE / SANITARY FITTING RULES", bold: true }] },
         { runs: [{ text: `Drain ${drain.id}, start to end. Drop ${fall.modelledDropMm} mm over ${fall.planMm} mm horizontal. Model against design — ${fall.modelAgainstDesign}.` }] },
@@ -90,8 +100,8 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
         { runs: [{ text: "1. 45° WYE. The 2\" branch at the left joins the sloped drain through a 45° wye (routes.branch with angleDeg: 45). The wye enters the drain pointing downstream, so its pipe heads back upstream at 45°. A leg aimed the other way is refused with the point to aim at." }] },
         { runs: [{ text: "2. SHORT STUB (CLOSE-NIPPLE LEG). The 1-1/2\" pipe at the lower right turns down 3 1/2\" from its start. This 90 mm stub leaves room for its elbow. At the foot, turnAtStart fits the sweep directly on the drop. The 960 mm outlet falls 20 mm. Vent a trap arm before it drops. Pipe may be shorter than the model's 5 15/16\" shortest straight piece, down to one pipe diameter, when the fittings at its ends fit. Duct and 6\" and larger pipe keep the model's limit." }] },
         { runs: [{ text: "3. RESIZE WITH A BRANCH BESIDE THE ELBOW. The drain was drawn 3\" and resized to 6\" (routes.resize with slideHosted: true). At 6\" the elbow and the branch fitting are longer and would overlap, so the fitting slid toward the start of the pipe by the least it needed and its branch followed. Without slideHosted the resize is refused and names the fitting, the direction and the distance." }] },
-        { runs: [{ text: "4. MATERIAL CHANGE. The 2\" drain in the middle of the view is PVC with a cast iron stretch, joined by a no-hub transition coupling at each end (routes.resize with transition: { family: \"dwv.transition_coupling\" }). The router never picks a material-change fitting for you: without one named, the edit is refused. Check the coupling listing and the pipe standards for both materials." }] },
-        { runs: [{ text: "The dwv-fitting-rules script does the same in a demo copy; dwv-material-transition shows the material change." }] },
+        { runs: [{ text: "4. MATERIAL CHANGE. The 3\" drain in the middle of the view is PVC with a cast iron stretch, joined by a no-hub transition coupling at each end (routes.resize with transition: { family: \"dwv.transition_coupling\" }). The router never picks a material-change fitting for you: without one named, the edit is refused. It was drawn 2\" and resized to 3\" in one edit with keepMaterial: true, so each piece kept its material. Check the coupling listing and the pipe standards for both materials." }] },
+        { runs: [{ text: "5. The top pipe spans two open ends, falling 50 mm in 2400 mm. See dwv-fitting-rules and dwv-material-transition." }] },
       ],
     },
     {

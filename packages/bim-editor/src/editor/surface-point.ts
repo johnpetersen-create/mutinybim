@@ -78,7 +78,7 @@ export const CURB_PLACE_MAX_MM = 914.4
 const STANDING: ReadonlySet<PartCategory> = new Set(['mechanical_equipment', 'electrical_equipment', 'plumbing_fixture', 'generic'])
 
 /**
- * What Place part records as the part's host for this hit: the slab (ours)
+ * What Place part records as the part's host for this hit: the slab or roof (ours)
  * or the linked surface it was set down on, with the typed height as its
  * curb. Null for things that hang or mount (air terminals, devices), for a
  * wall or soffit, and for a height too tall to be a curb.
@@ -87,13 +87,13 @@ export function hostForPlacement(
   hit: SurfaceHit,
   heightMm: number,
   category: PartCategory,
-  isOurSlab: (elementId: string) => boolean,
+  isOurSurface: (elementId: string) => boolean,
   linkedLabel: (referenceId: string) => string,
 ): { readonly host: PartHost; readonly curbMm: number } | null {
   if (!STANDING.has(category) || surfaceFacing(hit) !== 'up' || heightMm < 0 || heightMm > CURB_PLACE_MAX_MM) return null
   const curbMm = Math.round(heightMm * 10) / 10
   if (hit.linked) return { host: { kind: 'linked', referenceId: hit.linked.referenceId, localId: hit.linked.localId, name: `${linkedLabel(hit.linked.referenceId)} surface`, topMm: Math.round(hit.point.z * 10) / 10 }, curbMm }
-  if (hit.elementId && isOurSlab(hit.elementId)) return { host: { kind: 'slab', elementId: hit.elementId }, curbMm }
+  if (hit.elementId && isOurSurface(hit.elementId)) return { host: { kind: 'slab', elementId: hit.elementId }, curbMm }
   return null
 }
 

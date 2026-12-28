@@ -6,7 +6,7 @@
  * box or cylinder 12% bigger than the duct, centred on the corner, and
  * segments ran into it.
  */
-import { DEFAULT_SETTINGS, builtinPartType, planCommit, straightPiece, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, builtinPartType, planCommit, straightPiece, type Command, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
 import { elementSolids } from "../src/native-geometry";
 
 const FT = 304.8;
@@ -43,6 +43,27 @@ describe("routed fittings in 3D", () => {
     // A 14x10 radius elbow turning down reaches 10" along each leg: about 0.25 m of body plus half the duct.
     expect(Math.max(...(solid?.size ?? [0]))).toBeGreaterThan(0.25);
     expect(Math.max(...(solid?.size ?? [9]))).toBeLessThan(0.7);
+  });
+
+  it("shows a measured bare cap and takeoff at their actual extent, with no default cone or oversized box", () => {
+    const m = routed();
+    const trunk = m.elements["r-s1"];
+    const elbow = m.elements["r-f1"];
+    if (trunk?.kind !== "run_segment" || elbow?.kind !== "run_fitting") throw new Error("missing route");
+    const { family: _family, params: _params, ...bare } = elbow;
+    const p = { x: 0, y: 0, z: 3150 };
+    const cap: RunFitting = { ...bare, fittingType: "cap", position: p,
+      ports: [{ id: "end", position: { ...p, x: 25 }, direction: { x: 1, y: 0, z: 0 }, size: { shape: "rect", width: 600, height: 300 } }] };
+    const tap: RunFitting = { ...bare, fittingType: "tap", position: p, host: { segmentId: trunk.id, s: 2000, side: 1 }, tapDepthMm: 50,
+      ports: [{ id: "side", position: { ...p, y: 300 }, direction: { x: 0, y: 1, z: 0 }, size: { shape: "round", diameter: 150 } }] };
+    const [plate] = elementSolids(cap, undefined, m);
+    const [collar] = elementSolids(tap, undefined, m);
+    expect(plate?.shape).toBe("mesh");
+    expect(plate?.size.map((x) => Math.round(x * 1000))).toEqual([25, 300, 600]);
+    expect(collar?.shape).toBe("mesh");
+    const z = [...(collar?.mesh?.positions ?? [])].filter((_, i) => i % 3 === 2);
+    expect(Math.min(...z)).toBeCloseTo(-0.350, 5);
+    expect(Math.max(...z)).toBeCloseTo(-0.300, 5);
   });
 
   it("the duct between two fittings draws only its straight piece", () => {

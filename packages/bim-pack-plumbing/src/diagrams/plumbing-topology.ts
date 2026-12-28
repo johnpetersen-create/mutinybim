@@ -2,7 +2,7 @@ import { loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, sl
 import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
-import { pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
+import { directWaterFlow, pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
 import type { UnitSystem, MepSystem, PartInstance, PartTypeDefinition, RunFitting, RunPoint, RunSegment, BimElement, ElementId, DiagramEdge, DiagramNode, DiagramPipe, DiagramPipeRole } from "@permitzip/bim-kernel";
 
 /** Semantic device classification propagated from model part types / fitting families to diagram renderers. */
@@ -611,7 +611,8 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
 
   const kind = system.systemKind;
   const drain = drainSystemKinds().has(kind) || report.kind === "drainage";
-  const unit = systemRules(kind).flowUnit;
+  const water = kind === "domestic_cold_water" || kind === "domestic_hot_water";
+  const unit = water && directWaterFlow(system) ? "gpm" : systemRules(kind).flowUnit;
   const loads = new Map<string, number>();
   if (report.kind === "drainage" || report.kind === "water") for (const s of report.segments) loads.set(s.elementId, s.fixtureUnits);
   if (report.kind === "gas") for (const s of report.segments) loads.set(s.elementId, s.mbh);
@@ -635,7 +636,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     let rise = 0;
     let run = 0;
     for (const s of piece.segments) {
-      load = Math.max(load, loads.get(s.id) ?? (calculated ? 0 : s.flow));
+      load = Math.max(load, loads.get(s.id) ?? analysis.load?.get(s.id) ?? (calculated ? 0 : s.flow));
       rise += Math.abs(s.end.z - s.start.z);
       run += Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y);
     }
@@ -714,10 +715,10 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     const feed = edgeOf(piece);
     // The fixture's own load (its connector), not the pipe's: the pipe reaching it may carry the fixtures beyond it too.
     let own = 0;
-    if (part?.kind === "part" && calculated) {
+    if (part?.kind === "part" && (calculated || analysis.own)) {
       const connectorId = n.slice(n.indexOf("#") + 1);
       // Use the report's actual supply load, including hot demand carried by a heater inlet.
-      const load = report.kind === "water" && kind !== "domestic_hot_water_return"
+      const load = water || (report.kind === "water" && kind !== "domestic_hot_water_return")
         ? (analysis.own?.get(n) ?? 0)
         : loadOf(elements, part, connectorId);
       own = Math.round(load * 100) / 100;
@@ -864,7 +865,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
       const end = host?.kind === "run_segment" && on ? (on.port === "start" ? host.start : host.end) : undefined;
       const label = (el.mark || el.templateKey || el.connectionType || "LOAD").toUpperCase();
       // Its own load, as a fixture's is written, so a floor's total counts it.
-      const own = calculated ? Math.round(loadPointLoad(elements, el) * 100) / 100 : 0;
+      const own = calculated || analysis.own ? Math.round(loadPointLoad(elements, el) * 100) / 100 : 0;
       const lines = [{ text: label, bold: true }, ...(own > 0 && unit ? [{ text: `${own.toLocaleString("en-US")} ${unit}` }] : [])];
       return [node(uniqueId(el.id), el.id, "terminal", label, lines, host?.kind === "run_segment" ? host.levelId : null, host?.kind === "run_segment" && end ? abs3(elements, host.levelId, end) : undefined, edgeOf(before), [])];
     }

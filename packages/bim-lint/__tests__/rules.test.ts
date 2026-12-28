@@ -6,8 +6,8 @@
  * model that shows the case (LINT-CLASH-ENGINE.md § Proof).
  */
 import { buildViewScene, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
-import { LintEngine, lintEdit, type Finding } from "../src";
-import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
+import { LintEngine, findingId, lintEdit, type Finding } from "../src";
+import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, RTU, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
 import { Building, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const meta = { version: 0, authoredRev: {} };
@@ -201,6 +201,20 @@ describe("placement (bug log #27)", () => {
     expect(fired(m.head, "outside-building", [])).toEqual([]);
   });
 
+  it.each(["suspended", "ceiling_space", "wall_face", "ceiling", "floor"] as const)("downward ducts do not override %s hosting", (hosting) => {
+    if (!RTU) throw new Error("starter library is missing the RTU");
+    const m = new Model();
+    const partType = { ...RTU.definition, familyName: "Test downflow unit", hosting };
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "place_part", partId: "above", typeId: "unit", partType, levelId: "lvl-1", position: { x: 20 * FT, y: 20 * FT }, offsetMm: 9 * FT });
+      m.ok({ type: "place_part", partId: "below", typeId: "unit", levelId: "lvl-roof", position: { x: 40 * FT, y: 20 * FT }, offsetMm: -6 * IN });
+    });
+    const hits = engineFor(m.head, [linkedBuilding()]).check({ config: config(), onlyRules: ["floating-equipment", "buried-equipment"] });
+    expect(hits.map((f) => [f.rule, ...f.elementIds]).sort()).toEqual(hosting === "floor"
+      ? [["buried-equipment", "below"], ["floating-equipment", "above"]]
+      : []);
+  });
+
   it("floating-equipment: 2 ft above the roof", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT }, 2 * FT);
@@ -274,7 +288,7 @@ describe("placement (bug log #27)", () => {
     expect(gaps(true)).toMatchObject([{
       id: "outside-building:rtu-1|linked:corner", severity: "error",
       message: "RTU-1 is outside the modeled footprint, 1 524 mm past the edge of East (linked)",
-      fix: { hint: "Verify model coverage and alignment on this level before moving the equipment." },
+      fix: { hint: "Verify model coverage and alignment on this level before moving it. If it belongs outdoors (a site light, a downspout), give its type a `site` parameter set to true." },
     }]);
     expect(gaps(false)).toEqual([]);
   });
@@ -385,6 +399,27 @@ describe("systems", () => {
     expect(hits.join("\n")).toMatch(/v-tiny's crop is 0'-6 7\/8" x 0'-6 7\/8"/);
   });
 
+  it("unit-sanity: a live diagram has no crop box, so its stored crop is never measured", () => {
+    const m = new Model();
+    const crop = { cropMin: { x: 0, y: 0 }, cropMax: { x: 175, y: 175 } };
+    m.put(view("v-diagram", { ...crop, props: { diagram: { kind: "one_line" } } }));
+    expect(fired(m.head, "unit-sanity", [])).toEqual([]);
+    m.put(view("v-plan", crop));
+    expect(fired(m.head, "unit-sanity", [])).toEqual([expect.stringMatching(/v-plan's crop is/)]);
+  });
+
+  it("unit-sanity: checks a flex duct's stored curve length, not only its straight chord", () => {
+    const m = new Model();
+    const ids = m.duct("fx", SUPPLY, [[0, 0], [3, 0]], 9, { shape: "round", diameter: 8 * IN });
+    const seg = m.head.elements[ids.find((x) => x.startsWith("fx-s")) as string];
+    if (seg?.kind !== "run_segment") throw new Error("no segment");
+    // Endpoints are 3 ft apart, but a bogus intermediate point sends the curve past two miles.
+    m.put({ ...seg, flex: { path: [{ x: 2_000_000, y: 0, z: seg.start.z }] } });
+    const hits = fired(m.head, "unit-sanity", []);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatch(/feet vs mm\?/);
+  });
+
   it("open-validation-issue: a run on a level that no longer exists names the issue", () => {
     const m = new Model();
     const ids = m.duct("sa", SUPPLY, [[0, 0], [20, 0]], 9);
@@ -468,12 +503,18 @@ describe("documents", () => {
     expect(fired(m.head, "empty-schedule-on-sheet", [])).toEqual(["Schedule v-pipes is on a sheet with no rows (it prints NONE)"]);
   });
 
-  it("title-field-not-printing: the title block prints the model id as the project (#1); a project name clears it", () => {
+  it("title-field-not-printing: warn when the host prints the model id, not when the project is unnamed", () => {
     const m = new Model();
     m.put(sheet("s-1", { props: { fields: { project_number: "7334" } } }));
-    expect(fired(m.head, "title-field-not-printing", [])[0]).toMatch(/prints the model id site-7334/);
+    expect(fired(m.head, "title-field-not-printing", [])).toEqual([]);
     const e = engineFor(m.head);
+    const hits = e.check({ config: config({ ruleset: "documents" }), projectName: m.head.modelId });
+    expect(hits.find(f => f.rule === "title-field-not-printing")?.message).toMatch(/prints the model id site-7334/);
     expect(e.check({ config: config({ ruleset: "documents" }), projectName: "Hilltop Bistro" }).filter((f) => f.rule === "title-field-not-printing")).toEqual([]);
+    const named = withUpgradePolicy(() => true, () => executeCommand(m.head, { type: "set_project_parameters", values: { project_name: "Hilltop Bistro" } }));
+    if (!named.ok) throw new Error(named.error.message);
+    const check = engineFor(named.model).check({ config: config({ ruleset: "documents" }), projectName: m.head.modelId });
+    expect(check.filter(f => f.rule === "title-field-not-printing")).toEqual([]);
   });
 
   it("title-field-not-printing: fields an A4 title block has no room for are named, with a room hint (#716)", () => {
@@ -517,6 +558,43 @@ describe("documents", () => {
     expect(fired(placed(80).head, "labels-collide-on-sheet", [])).toEqual([]);
   });
 
+  it("labels-collide-on-sheet: lists the first 12 and its id covers every label, so one more isn't hidden by an accepted finding", () => {
+    const pile = (n: number) => {
+      const m = new Model();
+      m.put(sheet("s-1"));
+      for (let i = 0; i < n; i++) m.ok({ type: "add_drawing_item", itemId: `note-${String.fromCharCode(97 + i)}`, ownerId: "s-1", shape: "text", points: [{ x: 60 + i / 10, y: 60 }], text: "VERIFY IN FIELD" } as Command);
+      return m.head;
+    };
+    const read = (m: ModelState, accepted: readonly Finding[] = []) => engineFor(m).check({ config: config({ ruleset: "issue" }), accepted: new Set(accepted.map((f) => f.id)) }).filter((f) => f.rule === "labels-collide-on-sheet");
+    const before = read(pile(14));
+    expect(before.map((f) => f.elementIds.length)).toEqual([12]);
+    expect(read(pile(14), before)).toEqual([]);
+    expect(read(pile(15), before).map((f) => f.elementIds.length)).toEqual([12]);
+    // The sheet and 11 notes fit in the list, so that id is the one it always had.
+    expect(read(pile(11))[0]?.id).toBe(findingId("labels-collide-on-sheet", ["s-1", ..."abcdefghijk"].map((c) => (c === "s-1" ? c : `note-${c}`))));
+  });
+
+  it("labels-collide-on-sheet: a note named like two others can't stand in for them, whichever was accepted", () => {
+    const pile = (last: readonly string[]) => {
+      const m = new Model();
+      m.put(sheet("s-1"));
+      [...Array.from({ length: 10 }, (_, i) => `a${i}`), ...last].forEach((itemId, i) => m.ok({ type: "add_drawing_item", itemId, ownerId: "s-1", shape: "text", points: [{ x: 60 + i / 10, y: 60 }], text: "VERIFY IN FIELD" } as Command));
+      return m.head;
+    };
+    const read = (m: ModelState, accepted: readonly Finding[] = []) => engineFor(m).check({ config: config({ ruleset: "issue" }), accepted: new Set(accepted.map((f) => f.id)) }).filter((f) => f.rule === "labels-collide-on-sheet");
+    // Twelve elements fit the list; thirteen don't. Then the same with both groups past it.
+    for (const [one, two] of [[["y|z"], ["y", "z"]], [["b", "y|z"], ["b", "y", "z"]], [["b", "y|z", "w"], ["b", "y", "z|w"]]] as const) {
+      for (const [was, now] of [[one, two], [two, one]] as const) {
+        const accepted = read(pile(was));
+        expect(accepted).toHaveLength(1);
+        expect(read(pile(was), accepted)).toEqual([]);
+        expect(read(pile(now), accepted)).toHaveLength(1);
+      }
+    }
+    // A group that fits keeps the id it always had, odd names and all.
+    expect(read(pile(["y|z"]))[0]?.id).toBe("labels-collide-on-sheet:a0|a1|a2|a3|a4|a5|a6|a7|a8|a9|s-1|y|z");
+  });
+
   it("viewport-off-sheet: a viewport hanging off the paper, and two overlapping; near miss: two side by side", () => {
     const m = new Model();
     m.put(view("v-a"), view("v-b"), view("v-c"), sheet("s-1"), viewport("vp-a", "s-1", "v-a", { x: 900, y: 300 }), viewport("vp-b", "s-1", "v-b", { x: 200, y: 200 }), viewport("vp-c", "s-1", "v-c", { x: 300, y: 250 }));
@@ -550,6 +628,21 @@ describe("electrical", () => {
     expect(all.get("not-fed")).toEqual(["P1 is not fed from anything"]);
     // The one-line stopped drawing the phantom utility; the rule stays as the guard should it come back.
     expect(all.get("phantom-utility") ?? []).toEqual([]);
+  });
+
+  it("phantom-utility: lists the first four unfed panels and its id covers them all", () => {
+    const unfed = (n: number) => {
+      // The one-line no longer draws a phantom utility, so a panel's own name stands in for one here.
+      const b = withOneLine(new Building(), { utility: false });
+      b.place("named", "panel208", { panel_name: "UTILITY" }, "UTILITY");
+      for (let i = 0; i < n; i++) b.place(`u${i}`, "panel208", { panel_name: `U${i}` }, `U${i}`);
+      return b.head;
+    };
+    const read = (m: ModelState, accepted: readonly Finding[] = []) => engineFor(m).check({ config: config({ ruleset: "issue" }), accepted: new Set(accepted.map((f) => f.id)) }).filter((f) => f.rule === "phantom-utility");
+    const before = read(unfed(4));
+    expect(before.map((f) => f.elementIds.length)).toEqual([5]);
+    expect(read(unfed(4), before)).toEqual([]);
+    expect(read(unfed(5), before).map((f) => f.elementIds.length)).toEqual([5]);
   });
 
   it("near miss: the fed reference distribution has neither", () => {

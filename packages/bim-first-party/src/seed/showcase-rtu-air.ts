@@ -167,7 +167,14 @@ export function showcaseRtuBranches(floorHeight: number, plenum: number): Comman
       ...duct, levelId: "L1", idPrefix: "sa-105", size: round(6),
       from: { kind: "run_branch", segmentId: "sa-main-s2" },
       riseStyle: "45",
-      points: [at(47.12, 11.7), at(53.8, 11.7), { ...at(53.8, 12.75), elevationMm: lower }, at(53.8, 22.1)], to: neck("sd-6"),
+      // M-101, Print / Plotter 105. Keep this corner at one diameter even
+      // when the route default changes. The rise and drop still inherit it.
+      points: [
+        at(47.12, 11.7),
+        { ...at(53.8, 11.7), fitting: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } },
+        { ...at(53.8, 12.75), elevationMm: lower },
+        at(53.8, 22.1),
+      ], to: neck("sd-6"),
     },
     // 780 CFM rises through the loft along the east wall to the Level 2 plenum.
     {

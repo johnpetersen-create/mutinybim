@@ -1,12 +1,13 @@
 'use client'
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { z } from 'zod'
 import { Camera, Play, Square, X } from 'lucide-react'
 import { elementsOfKind, isBuildingStoryLevel, modelLevels, runLabel, type ModelState } from '@permitzip/bim-kernel'
 import { Button, Card, Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { advanceWalker, walkFloor, walkingPose } from './floor-walk'
-import { defaultFlight, flightPose, pointAlong, traceCameraRoute, trackingPose, validFlight, type CameraPose, type RunEnd, type Waypoint } from './camera-paths'
+import { defaultFlight, flightPose, pointAlong, traceCameraRoute, trackingPose, validFlight, waypointSchema, type CameraPose, type RunEnd, type Waypoint } from './camera-paths'
 
 const modes = [
   { id: 'walk', title: 'Floor walk' },
@@ -20,8 +21,8 @@ type Viewer = Pick<ModelViewer3D, 'camera3dState' | 'beginCameraMotion' | 'setCa
 
 function readFlight(key: string, camera: CameraPose | null): Waypoint[] {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Waypoint[] | null
-    if (Array.isArray(saved) && validFlight(saved)) return saved
+    const saved = z.array(waypointSchema).safeParse(JSON.parse(sessionStorage.getItem(key) ?? 'null'))
+    if (saved.success && validFlight(saved.data)) return saved.data
   } catch { /* An old or unavailable session store still allows a fresh flight. */ }
   return camera ? defaultFlight(camera) : []
 }
@@ -55,6 +56,7 @@ export default function CameraTools({ viewer, model, initialLevel, selectedId, r
   const route = useMemo(() => run && traceCameraRoute(model, run, entry), [model, run, entry])
   const storageKey = `mutinybim.camera-waypoints.v1.${model.modelId}`
   const [shots, setShots] = useState(() => readFlight(storageKey, viewer.camera3dState()))
+  const lastShot = shots[shots.length - 1]
   const [shotIndex, setShotIndex] = useState(0)
   const shot = shots[shotIndex]
   const saveShots = (next: Waypoint[]) => {
@@ -151,8 +153,8 @@ export default function CameraTools({ viewer, model, initialLevel, selectedId, r
         return { pose: trackingPose(pointAlong(route, at), camera), done: at >= route.length,
           status: `${(at / 1000).toFixed(1)} / ${(route.length / 1000).toFixed(1)} m · ${route.end}` }
       }, route.points)
-    } else if (mode === 'flight' && validFlight(shots)) {
-      const duration = shots[shots.length - 1]!.seconds
+    } else if (mode === 'flight' && lastShot && validFlight(shots)) {
+      const duration = lastShot.seconds
       play((_, seconds) => ({ pose: flightPose(shots, seconds), done: seconds >= duration, status: seconds >= duration ? 'Flyover complete' : `${seconds.toFixed(1)} / ${duration} s` }))
     }
   }
@@ -169,7 +171,7 @@ export default function CameraTools({ viewer, model, initialLevel, selectedId, r
     const { eye, target } = pose
     if (replace && shot) saveShots(shots.map((s, i) => i === shotIndex ? { ...s, eye, target } : s))
     else {
-      const seconds = shots.length ? shots[shots.length - 1]!.seconds + 4 : 0
+      const seconds = lastShot ? lastShot.seconds + 4 : 0
       saveShots([...shots, { seconds, eye, target }])
       setShotIndex(shots.length)
     }

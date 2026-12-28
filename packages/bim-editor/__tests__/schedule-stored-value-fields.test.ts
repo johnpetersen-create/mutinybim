@@ -21,3 +21,11 @@ it('offers stored values of the listed classes only', () => {
   expect(offered('struct.beam')).toEqual([{ path: 'demo.lead_weeks', label: 'LEAD WEEKS', valueType: 'quantity', kind: 'dimensionless', unit: '1', editable: true, aggregation: 'none' }])
   expect(offered('arch.wall')).toEqual([])
 })
+
+it('offers the same quantity totals as schedule shorthand and honors field exclusions', () => {
+  const catalog = registryCatalog()
+  const rooms = catalog.fieldsFor(['arch.room'])
+  expect(rooms.find(f => f.path === 'area')?.aggregation).toBe('sum')
+  expect(rooms.find(f => f.path === 'name')?.aggregation).toBe('none')
+  expect(catalog.fieldsFor(['gen.level']).find(f => f.path === 'elevation')?.aggregation).toBe('none')
+})

@@ -80,7 +80,7 @@ describe("the rules as lint sees them", () => {
   it("each rule has its own id, a version and a clause in its title", () => {
     expect(ventLayoutRules.map((r) => r.id)).toEqual([...VENT_LAYOUT_RULES]);
     for (const r of ventLayoutRules) {
-      expect(r.version).toBe(1);
+      expect(r.version).toBe(({ "vent-roof-terminal": 3, "vent-roof-review": 2, "air-admittance-valve-check": 2 } as Record<string, number>)[r.id] ?? 1);
       // The roof terminal rule applies no code clause: it only compares an outlet with the modeled roof.
       expect(r.title).toMatch(r.id === "common-vent" ? /IPC 706\.3/ : r.id === "vent-roof-terminal" ? /roof/ : /IPC (Table )?9\d\d/);
       expect(r.scope).toBe("system");

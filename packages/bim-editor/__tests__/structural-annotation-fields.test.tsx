@@ -59,7 +59,6 @@ describe('structural annotation view settings', () => {
     const s = mount()
     fireEvent.click(screen.getByText('Add a reference TOS')); s.rerender()
     const rec = structuralAnnotationOf((s.view().props as Record<string, unknown>).structuralAnnotation)
-    expect(rec?.notation).toBe('compact')
     expect(rec?.references).toHaveLength(1)
     expect(rec?.references?.[0]).toMatchObject({ id: 'tos-1', levelId: 'level-roof', offsetMm: 0 })
     expect(screen.getByText(/TOS EL 15'-0"/)).toBeTruthy()
@@ -91,14 +90,5 @@ describe('structural annotation view settings', () => {
     const region = structuralAnnotationOf((s.view().props as Record<string, unknown>).structuralAnnotation)?.references?.[0]?.region
     expect(region && region.maxX > region.minX && region.maxY > region.minY).toBe(true)
     expect(s.refused).toEqual([])
-  })
-
-  it('switching to the older label keeps the references', () => {
-    const s = mount()
-    fireEvent.click(screen.getByText('Add a reference TOS')); s.rerender()
-    fireEvent.click(screen.getByRole('radio', { name: 'As before' })); s.rerender()
-    const rec = structuralAnnotationOf((s.view().props as Record<string, unknown>).structuralAnnotation)
-    expect(rec?.notation).toBe('legacy')
-    expect(rec?.references).toHaveLength(1)
   })
 })

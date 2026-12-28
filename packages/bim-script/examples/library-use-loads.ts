@@ -11,17 +11,17 @@
  * room, and rates your library gives, come first.
  *
  * This draws three sample rooms when no room has the use to link, reads what
- * each one takes, then links that use. Showcase sheet M-306 prints the same.
+ * each one takes, then links that use. Showcase M-306 also uses the school table.
  * On your own model, set `use_name` and `builtin_use`.
  */
-import { building, defineScript, mechanical, units } from "@permitzip/bim-script";
+import { building, defineScript, units, type SpaceLoadAssumption } from "@permitzip/bim-script";
 
 const LIBRARY = "example-code-table";
 
 export default defineScript({
   kind: "layout",
   notes: { publicNote: "Linked a use from a firm's code table to a built-in use, so its rooms take that use's people, lights and equipment heat." },
-  reads: { all: true, levels: true, calc: ["mech.building_envelope_summary"] },
+  reads: { all: true, levels: true },
   parameters: {
     use_name: { type: "text", label: "Name of the use to link", default: "Seminar room" },
     builtin_use: { type: "text", label: "Built-in use it stands for (an id from building.spaceUses)", default: "classroom_9_plus" },
@@ -44,16 +44,16 @@ export default defineScript({
     }
 
     const read = (label: string) => {
-      const { ok, issues, spaceAssumptions } = mechanical.envelopeSchedule(ctx);
-      if (!ok) throw new Error(issues[0]?.message ?? "The load assumptions can't be read.");
+      type Load = Pick<SpaceLoadAssumption, "spaceNumber" | "use" | "lpdWPerFt2" | "lightingSource" | "epdWPerFt2" | "equipmentSource"> & { wattsPerPerson: number };
+      const rows = ctx.read<readonly Load[]>("mechanical.library_use_loads");
       ctx.report(
         label,
-        spaceAssumptions.filter((r) => r.use && !("matchedBy" in r.use && r.use.matchedBy === "id")).map(({ spaceNumber, use, gains, lpdWPerFt2, lightingSource, epdWPerFt2, equipmentSource }) => ({
+        rows.map(({ spaceNumber, use, wattsPerPerson, lpdWPerFt2, lightingSource, epdWPerFt2, equipmentSource }) => ({
           room: spaceNumber,
           use: use?.name,
           follows: use && "builtinUseId" in use ? `${use.builtinName} (${use.matchedBy})` : null,
           problem: use && "problem" in use ? use.problem : null,
-          wattsPerPerson: gains.people.heatW.value,
+          wattsPerPerson,
           lightsWPerFt2: lpdWPerFt2,
           lightsFrom: lightingSource,
           equipmentWPerFt2: epdWPerFt2,
@@ -64,7 +64,9 @@ export default defineScript({
 
     read("Before the link");
     for (const space of toLink()) {
-      if (space.use && space.use.builtinUseId !== builtin_use) building.editSpace(ctx, space.id, { use: { ...space.use, name: use_name, builtinUseId: builtin_use } });
+      if (!space.use || space.use.builtinUseId === builtin_use) continue;
+      const { rates, ...use } = space.use;
+      building.editSpace(ctx, space.id, { use: { ...use, ...(rates ? { rates: [...rates] } : {}), name: use_name, builtinUseId: builtin_use } });
     }
     read("With the link");
   },

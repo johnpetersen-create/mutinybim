@@ -194,7 +194,7 @@ describe("partial sheet resolution in an isolated runner", () => {
     const script = defineScript({
       kind: "layout", reads, parameters: {},
       run(ctx) {
-        if (renumber) documents.setSheet(ctx, "sheet-m101", { number: renumber });
+        if (renumber) documents.setSheet(ctx, "sheet-m101", { number: renumber, coordinateCitations: false });
         if (action === "render") documents.renderSheet(ctx, ref);
         else if (action === "mark") markups.add(ctx, ref, { points: [{ x: 10, y: 10 }, { x: 20, y: 20 }] });
         else documents.exportModel(ctx, { format: "pdf", scope: { sheets: [ref] } });

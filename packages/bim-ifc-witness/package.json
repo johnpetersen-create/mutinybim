@@ -1,0 +1,34 @@
+{
+  "name": "@permitzip/bim-ifc-witness",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-ifc-witness"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "description": "MutinyBIM IFC witnesses: opt-in, synthetic proofs that IFC data survives import and export, read back by an independent IfcOpenShell checker. fidelity/ captures sources, import branches, receipts and re-exports from a MutinyBIM checkout; interchange/ is a standalone Python reviewer for the IFC4 architecture example. Adds no MCP tool and no product dependency.",
+  "files": [
+    "fidelity",
+    "interchange",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p fidelity/tsconfig.json"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-ifc": "*",
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-mcp": "*",
+    "@permitzip/bim-pack-civil": "*",
+    "@permitzip/bim-sync": "*",
+    "tsx": "*"
+  }
+}

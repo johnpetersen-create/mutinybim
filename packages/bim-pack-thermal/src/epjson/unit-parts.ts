@@ -71,7 +71,8 @@ function loopObjects(objects: EpJsonObjects, airLoopName: string) {
   }
   const child = (field: string): Readonly<Record<string, unknown>> | undefined => take(text(unitary?.[`${field}_object_type`]), text(unitary?.[`${field}_name`]));
   child("supply_fan");
-  const cooling = child("cooling_coil");
+  const dxSystem = found.find((f) => f.type === "CoilSystem:Cooling:DX")?.body;
+  const cooling = child("cooling_coil") ?? (dxSystem ? take(text(dxSystem.cooling_coil_object_type), text(dxSystem.cooling_coil_name)) : undefined);
   const heating = child("heating_coil");
   const supplemental = child("supplemental_heating_coil");
   const performance = objects["Coil:Cooling:DX:CurveFit:Performance"]?.[text(cooling?.performance_object_name)];
@@ -98,7 +99,9 @@ function loopObjects(objects: EpJsonObjects, airLoopName: string) {
   if (alternatives.length > 0) {
     for (const [name, body] of Object.entries(objects["ZoneControl:Humidistat"] ?? {})) if (text(body.zone_name) === zone) take("ZoneControl:Humidistat", name);
   }
-  for (const m of rows(objects.AvailabilityManagerAssignmentList?.[text(loop?.availability_manager_list_name)]?.availability_managers)) {
+  const availability = objects.AvailabilityManagerAssignmentList?.[text(loop?.availability_manager_list_name)];
+  // Earlier exports used a non-schema field. Preserve their component maps on read.
+  for (const m of rows(availability?.managers ?? availability?.availability_managers)) {
     take(text(m.availability_manager_object_type), text(m.availability_manager_name));
   }
   return { found, loop, unitary, cooling, heating, supplemental, oaController, mixedNode, supplyNode, alternatives };

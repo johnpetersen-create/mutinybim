@@ -199,7 +199,8 @@ export function ScenarioComparePanel({
   const activeItems = useMemo(() => {
     const presetItems: Array<{ readonly overlay: ScenarioOverlay; readonly capexUsd?: number; readonly isCustom: boolean }> =
       enabledPresets.map((pid) => {
-        const meta = SCENARIO_PRESETS.find((p) => p.id === pid)!
+        const meta = SCENARIO_PRESETS.find((p) => p.id === pid)
+        if (!meta) throw new Error(`There is no scenario preset called ${pid}.`)
         return {
           overlay: buildPresetScenarioOverlay(pid, model),
           capexUsd: meta.defaultCapexUsd,
@@ -632,16 +633,20 @@ export function ScenarioComparePanel({
                       </TableCell>
                       <TableCell className="px-1.5 py-1.5 text-right text-[11px]">
                         <div className="font-medium">{FMT_DEC1.format(rowEui)}</div>
-                        <div className={euiDelta <= 0 ? 'text-[10px] text-success-700' : 'text-[10px] text-warning-700'}>
-                          {signedNum(euiDelta, 2)}
-                        </div>
+                        {row.siteEuiDeltaKbtuPerFt2Yr === null ? '—' : (
+                          <div className={euiDelta <= 0 ? 'text-[10px] text-success-700' : 'text-[10px] text-warning-700'}>
+                            {signedNum(euiDelta, 2)}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="px-1.5 py-1.5 text-right text-[11px]">
-                        <div className={row.annualEnergyCostSavingsUsd >= 0 ? 'text-success-700' : 'text-warning-700'}>
-                          {row.annualEnergyCostSavingsUsd >= 0
-                            ? `Save ${FMT_USD.format(row.annualEnergyCostSavingsUsd)}/yr`
-                            : `+${FMT_USD.format(Math.abs(row.annualEnergyCostSavingsUsd))}/yr`}
-                        </div>
+                        {row.annualEnergyCostSavingsUsd === null ? '—' : (
+                          <div className={row.annualEnergyCostSavingsUsd >= 0 ? 'text-success-700' : 'text-warning-700'}>
+                            {row.annualEnergyCostSavingsUsd >= 0
+                              ? `Save ${FMT_USD.format(row.annualEnergyCostSavingsUsd)}/yr`
+                              : `+${FMT_USD.format(Math.abs(row.annualEnergyCostSavingsUsd))}/yr`}
+                          </div>
+                        )}
                         <div className="text-[10px] text-muted-foreground">
                           {row.incrementalCapexUsd !== undefined ? FMT_USD.format(row.incrementalCapexUsd) : '—'}
                           {row.simplePaybackYears !== null ? ` · ${FMT_DEC1.format(row.simplePaybackYears)} yr` : ''}

@@ -21,7 +21,7 @@ jest.mock('../src/ui/select', () => {
 let mockCostSource: unknown = null
 jest.mock('@permitzip/bim-editor/host', () => ({ useEditorHost: () => ({ data: { costSource: mockCostSource } }) }))
 
-import { createLocalDataHost } from '../src/host/local-data'
+import { createLocalDataHost, jsonAnswer } from '../src/host/local-data'
 import { ChangeOrdersHubSection } from '../src/editor/hub/ChangeOrdersHubSection'
 
 const host = () => createLocalDataHost(undefined, undefined, { showcaseSeed: true })
@@ -32,7 +32,9 @@ async function showcaseOrders(): Promise<readonly HubChangeOrderRow[]> {
 }
 
 function renderHub(orders: readonly HubChangeOrderRow[]) {
-  render(<ChangeOrdersHubSection projectId="showcase-demo" model={null} port={undefined} orders={orders} onOrdersChanged={() => {}} onShowInModel={() => {}} onFocusRecord={() => {}} />)
+  // Some rows here aren't the Showcase's, so their history is answered here.
+  const port = { ...host().changeOrders!, read: async ({ id }: { id: string }) => jsonAnswer({ order: { id }, events: [] }) }
+  render(<ChangeOrdersHubSection projectId="showcase-demo" model={null} port={port} orders={orders} onOrdersChanged={() => {}} onShowInModel={() => {}} onFocusRecord={() => {}} />)
 }
 
 async function priceWith(bookId: string) {

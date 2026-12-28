@@ -260,7 +260,7 @@ describe('branch approvals normalization, schedule pane resilience, and properti
       },
     } as unknown as ReturnType<typeof createLocalEditorHost>
 
-    render(
+    const { rerender } = render(
       <EditorHostProvider host={host}>
         <TooltipProvider>
           <MergesWaiting projectId="proj-1" />
@@ -273,6 +273,21 @@ describe('branch approvals normalization, schedule pane resilience, and properti
     })
     expect(screen.queryByTestId('merge-approve')).toBeNull()
     expect(screen.getByTestId('merge-decline')).toBeInTheDocument()
+
+    // A host can withdraw review access while this panel is still open.
+    const responsibilities = host.data.responsibilities!
+    const viewer = { ...host, data: { ...host.data, responsibilities: { ...responsibilities, unavailable: 'View only' } } }
+    rerender(
+      <EditorHostProvider host={viewer}>
+        <TooltipProvider>
+          <MergesWaiting projectId="proj-1" />
+        </TooltipProvider>
+      </EditorHostProvider>,
+    )
+    expect(screen.queryByTestId('merge-decline')).toBeNull()
+    expect(screen.queryByTestId('merge-approved-by-you')).toBeNull()
+    expect(screen.getByTestId('merges-not-for-you')).toHaveTextContent('View only')
+    expect(responsibilities.merges).toHaveBeenCalledTimes(1)
   })
 
   test('ViewsSheetsPanel Collapse all / Expand all toggles Views and Sheets groups cleanly', () => {

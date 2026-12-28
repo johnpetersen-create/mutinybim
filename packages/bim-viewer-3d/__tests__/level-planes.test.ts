@@ -24,6 +24,23 @@ describe("level planes in 3D", () => {
 
   it("labels a level below project zero with its sign", () => {
     expect(levelPlaneLayout([{ id: "b", name: "Basement", elevationMm: -10 * FT }], EXTENT)[0]!.text).toBe(`Basement  -10'-0"`);
+    expect(levelPlaneLayout([{ id: "m", name: "Mezzanine", elevationMm: 8 * FT + 5.0625 * 25.4 }], EXTENT)[0]!.text).toBe(`Mezzanine  8'-5 1/16"`);
+  });
+
+  it("prints a level's height in the model's units", () => {
+    const l2 = { id: "l2", name: "Level 2", elevationMm: 850 };
+    expect(levelPlaneLayout([l2], EXTENT, "metric")[0]!.text).toBe("Level 2  850 mm");
+    expect(levelPlaneLayout([l2], EXTENT, "imperial")[0]!.text).toBe(levelPlaneLayout([l2], EXTENT)[0]!.text);
+
+    // What the label itself prints, and again after a redraw (a highlight redraws every label).
+    const printed: string[] = [];
+    const ctx = { measureText: () => ({ width: 100 }), fillRect: () => undefined, fillText: (t: string) => void printed.push(t) };
+    jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ctx as unknown as CanvasRenderingContext2D);
+    const planes = new LevelPlanes({ line: "#334455", highlight: "#ff7a1a", background: "#ffffff" });
+    planes.set([l2], EXTENT, "metric");
+    planes.setHighlighted("l2");
+    expect(printed).toEqual(["Level 2  850 mm", "Level 2  850 mm"]);
+    planes.dispose();
   });
 
   it("builds one outline and one label per level, hides with the toggle, and frees them on dispose", () => {

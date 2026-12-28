@@ -474,10 +474,7 @@ function textMatchesPattern(texts: readonly string[], normalizedTexts: readonly 
   const pLower = pattern.trim().toLowerCase();
   if (!pLower) return false;
   const pNorm = normalizeToken(pLower);
-  for (let i = 0; i < texts.length; i++) {
-    if (texts[i]!.includes(pLower) || normalizedTexts[i]!.includes(pNorm)) return true;
-  }
-  return false;
+  return texts.some((text) => text.includes(pLower)) || normalizedTexts.some((text) => text.includes(pNorm));
 }
 
 interface LevelLookup {
@@ -494,7 +491,7 @@ function buildLevelLookup(elements: Readonly<Record<string, BimElement>>): Level
     byId.set(lvl.id, lvl);
     byName.set(lvl.name.trim().toLowerCase(), lvl);
   }
-  return { byId, byName, singleLevel: levels.length === 1 ? levels[0]! : null };
+  return { byId, byName, singleLevel: levels.length === 1 ? levels[0] ?? null : null };
 }
 
 function wallLevelElevationMm(wall: Wall, levels: LevelLookup): number {
@@ -902,13 +899,11 @@ function clipLinearInterval(f0: number, f1: number, lo: number, hi: number, tLo:
 }
 
 function mergedCoverage(spans: readonly (readonly [number, number])[], joinTolerance = EPS): number {
-  if (spans.length === 0) return 0;
-  const sorted = [...spans].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const [first, ...rest] = [...spans].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!first) return 0;
   let total = 0;
-  let curLo = sorted[0]![0];
-  let curHi = sorted[0]![1];
-  for (let i = 1; i < sorted.length; i++) {
-    const [lo, hi] = sorted[i]!;
+  let [curLo, curHi] = first;
+  for (const [lo, hi] of rest) {
     if (lo <= curHi + joinTolerance) {
       if (hi > curHi) curHi = hi;
     } else {
@@ -1108,6 +1103,7 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
 
     // Gather matching run segments using indexed kind lookup (never a full-model scan).
     const allSegments = elementsOfKind(model.elements, "run_segment");
+    const orderedRules = activeRules.map((entry, order) => ({ entry, order }));
     const boundSegments: Array<{ readonly seg: RunSegment; readonly rules: readonly ResolvedRoutingZoneRule[] }> = [];
     for (const seg of allSegments) {
       if ("deleted" in seg && (seg as { deleted?: boolean }).deleted) continue;
@@ -1115,11 +1111,10 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
       if (segIdFilter && !segIdFilter.has(seg.id)) continue;
       const selector = selectorOfSegment(seg, model.elements);
       const matched: Array<ResolvedRoutingZoneRule & { readonly order: number }> = [];
-      for (let i = 0; i < activeRules.length; i++) {
-        const entry = activeRules[i]!;
+      for (const { entry, order } of orderedRules) {
         const spec = matchRoutingZoneAppliesTo(entry.rule, selector);
         if (spec === null) continue;
-        matched.push({ rule: entry.rule, layer: entry.layer, replaces: entry.replaces, specificity: spec, order: i });
+        matched.push({ rule: entry.rule, layer: entry.layer, replaces: entry.replaces, specificity: spec, order });
       }
       if (matched.length === 0) continue;
       matched.sort((a, b) => b.specificity - a.specificity || a.order - b.order);
@@ -1267,9 +1262,10 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
         const candidates = queryPolyBucket(map.get(key), pt, cellSize);
         for (const ps of candidates) {
           for (let i = 0; i < ps.outlines.length; i++) {
-            const b = ps.boxes[i]!;
+            const b = ps.boxes[i], outline = ps.outlines[i];
+            if (!b || !outline) throw new Error(`The space ${ps.name} has an outline without its box.`);
             if (pt.x < b.minX - EPS || pt.x > b.maxX + EPS || pt.y < b.minY - EPS || pt.y > b.maxY + EPS) continue;
-            if (containsPoint(ps.outlines[i]!, pt)) return ps;
+            if (containsPoint(outline, pt)) return ps;
           }
         }
         return null;
@@ -1363,7 +1359,8 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
         const chaseHits: WallContainmentHit[] | undefined = chases && rule.disallowedWallTags?.length ? [] : undefined;
         const faceSpans: [number, number][] | undefined = rule.wallFaceClearanceMm === undefined ? undefined : [];
         for (const wIdx of candidateWallIndices) {
-          const pw = preparedWalls[wIdx]!;
+          const pw = preparedWalls[wIdx];
+          if (!pw) throw new Error("The wall grid names a wall that wasn't prepared.");
           if (chases && !phasesCoexist(org, pw.wall, seg)) continue;
           const hit = exactEmbed
             ? testSegmentInWall(seg, sLen, z0, z1, pw, 0, 0)
@@ -1420,7 +1417,8 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
             (openToStructure && normalizeToken(pat) === "exposed"),
           );
         });
-        if (required.length === 0) continue;
+        const firstRequired = required[0];
+        if (!firstRequired) continue;
 
         // Classify all zones satisfied by this segment.
         const zonesDetected: RoutingZoneKind[] = [];
@@ -1453,7 +1451,7 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
         const space = (required.find(({ space: local }) =>
           !(local?.isServiceSpace && rule.allowedZones.includes("service_space")) &&
           !(local?.isShaft && rule.allowedZones.includes("shaft")),
-        ) ?? required[0]!).space;
+        ) ?? firstRequired).space;
         const whereText = space ? ` in "${space.name}"` : "";
         violations.push({
           code: "routing_zone_violation",

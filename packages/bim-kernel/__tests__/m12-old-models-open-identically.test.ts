@@ -23,6 +23,11 @@
  *
  * Refreshed once, for `fullbim-xs` view scenes only: its four ceiling plans gained thin lines for the wall over each
  * door and window whose head is below the wall's top (`ceiling-plan-headers.test.ts`). Nothing else in them moved.
+ * And once for `fullbim-xs` solids only: the pieces of its windows, which have both a frame and glass, now say which
+ * they are (`Piece.finish`, `printed-wall-seams.test.ts`). Without that field the solids hash as before.
+ * And once for the solids of eight models only: solids and their pieces now say what their surface is, for shaded
+ * drawings (`ElementSolid.surface` and `Piece.surface`, `printed-surface-colors.test.ts`). Without that field the
+ * solids of every model hash as before.
  *
  * Fails on round 11's code: nothing (it is the equivalence the move keeps);
  * it fails on any step of the move that changes a drawing, a tag or a pick.

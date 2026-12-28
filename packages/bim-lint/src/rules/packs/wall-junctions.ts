@@ -98,6 +98,8 @@ function junctionRule(id: RuleId, title: string): RuleDef {
   return {
     // Target, version 2: a missing named structure is reported as well as a missing roof (#416).
     id, title, version: id === TARGET ? 2 : 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
+    // A missing named target is a broken reference, not a detail on site; the two height checks are.
+    ...(id === TARGET ? {} : { constructability: "gap at structure" as const }),
     get reads() { return id === TARGET ? targetReads() : junctionReads(); },
     run(ctx, wall) {
       if (wall.kind !== "wall") return;

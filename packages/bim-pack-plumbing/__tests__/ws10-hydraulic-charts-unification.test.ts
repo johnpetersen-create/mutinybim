@@ -1,14 +1,13 @@
 import {
   BLOCKS_CALC_FEATURE,
+  VIEW_RANGE_AND_BROWSER_FEATURE,
   buildSheetSceneFor,
   elementsOfKind,
   evaluateDiagram,
-  registerChartKind,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import {
-  BIM_CALC_CHART_KINDS,
   FRICTION_LOSS_CHART_KIND,
   HUNTER_CHART_KIND,
   frictionLossChart,
@@ -27,7 +26,6 @@ import {
 
 beforeAll(() => {
   installFirstPartyAddOns();
-  for (const kind of BIM_CALC_CHART_KINDS) registerChartKind(kind);
 });
 
 describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bim-script, showcase)", () => {
@@ -123,7 +121,11 @@ describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bi
     });
     const basePlaceSlice = sliceModel(model, placeDef.manifest.reads);
     const placeRes = await dryRunScript(placeDef, {
-      slice: { ...basePlaceSlice, features: [...(basePlaceSlice.features ?? []), BLOCKS_CALC_FEATURE] },
+      // Editing a label validates the entire riser view, including its saved browser group.
+      slice: {
+        ...basePlaceSlice,
+        features: [...(basePlaceSlice.features ?? []), BLOCKS_CALC_FEATURE, VIEW_RANGE_AND_BROWSER_FEATURE],
+      },
       values: {},
       scriptHash: "unify-place-charts",
     });

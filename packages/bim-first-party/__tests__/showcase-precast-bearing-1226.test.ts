@@ -16,6 +16,8 @@ import { DEFAULT_LINT_CONFIG, LintEngine, type Finding, type LintConfig } from "
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { BEAM_END_STRETCH_IDS } from "../src/seed/showcase-beam-end-stretch";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
+import { ROUND_CLEARANCE_BEAM } from "../src/seed/showcase-round-clearance";
+import { STEEL_DECKS } from "../src/seed/showcase-steel-decks";
 
 const model = createShowcaseDemoModel("showcase-1226");
 
@@ -28,18 +30,23 @@ const free = (mark: string) => [`${mark} has no verified support at its end. Che
  */
 // S-506 (#923) shows two beams with their own section, resting on nothing: a section demonstration, not a frame.
 // S-510 shows a tube beam and a solid bar the same way.
+// S-636's beam carries steel joists. The sheet frames the floor and leaves the beam's own columns out.
+// G-465 shows only the beam segment beside the duct. Neither end has a modeled support.
+// M-318's four purlins only show what its panels hang from.
 // On S-522 both joist ends meet the girder geometrically. The starts and the two
 // girder ends are free. This check can see the crossing, unlike the gravity load path.
 const S522_IDS = new Set<string>(Object.values(BEAM_END_STRETCH_IDS));
 const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`)];
-const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1"), ...free("HT-B1"), ...free("HT-B2")].sort();
+const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("B-1"), ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1"), ...free("HT-B1"), ...free("HT-B2"), ...free("S636-B1"), ...["PUR-1", "PUR-2", "PUR-3", "PUR-4"].flatMap(free)].sort();
 /**
  * S-501 (#1223) starts its three 62 ft 12DT30s at LB-1's web face, so each sits the whole 6 in. ledge. The check
  * reads LB-1 by its L42/24 section (web on its line, ledge to one side). It used to read a box of the overall 30 in.
  * centred on the line, which put the ledge's edge 3 in. short and reported a 3 in. seat where 4 in. is needed.
  */
 const S501_SEATS = ["DT-1", "DT-2", "DT-3"].flatMap((m) => [`${m} bears 6" on IT-1 at its end; it needs 7" (clear span/180, at least 7")`, `${m} bears 6" on LB-1 at its start; it needs 7" (clear span/180, at least 7")`]);
-const elsewhere = (f: Finding) => f.elementIds.some((id) => id.startsWith("ramp-") || id.startsWith("s501-") || id.startsWith("s506-") || id.startsWith("s510-") || S522_IDS.has(id));
+const elsewhere = (f: Finding) =>
+  (f.rule === "struct.beam_end_unsupported" && f.elementIds.includes(ROUND_CLEARANCE_BEAM)) ||
+  f.elementIds.some((id) => id.startsWith("ramp-") || id.startsWith("s501-") || id.startsWith("s506-") || id.startsWith("s510-") || id.startsWith("m318-") || id === STEEL_DECKS.ell.supports[2] || S522_IDS.has(id));
 const inBay = (f: Finding) => f.elementIds.some((id) => id.startsWith("pc-"));
 const STRUCTURE_RULES = new Set(["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"]);
 
@@ -63,6 +70,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
   it("free beam ends elsewhere are warnings under struct.beam_end_unsupported, never struct.bearing_length", () => {
     const found = structure();
     const freeEnds = found.filter((f) => f.rule === "struct.beam_end_unsupported");
+    expect(freeEnds.filter(f => f.elementIds.includes(ROUND_CLEARANCE_BEAM)).map(f => f.message).sort()).toEqual(free("B-1"));
     expect(freeEnds.map((f) => f.message).sort()).toEqual(FREE_END_WARNINGS);
     expect(freeEnds.every((f) => f.severity === "warning")).toBe(true);
     expect(found.filter((f) => f.rule === "struct.bearing_length")).toEqual([]);

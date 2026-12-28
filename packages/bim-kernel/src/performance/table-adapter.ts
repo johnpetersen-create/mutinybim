@@ -247,8 +247,9 @@ export function gridToPerformanceCurve(
         ...(grid.maxY !== undefined ? { maxY: grid.maxY } : {}),
       };
       break;
-    case "quadratic":
-      if (grid.coefficients.length !== 3) {
+    case "quadratic": {
+      const [c0, c1, c2] = grid.coefficients;
+      if (grid.coefficients.length !== 3 || c0 === undefined || c1 === undefined || c2 === undefined) {
         return { ok: false, issues: ["Quadratic curve requires exactly 3 coefficients [c0, c1, c2]."] };
       }
       curve = {
@@ -257,15 +258,17 @@ export function gridToPerformanceCurve(
         dependentVar: grid.dependentVar.trim(),
         ...(grid.independentUnit ? { independentUnit: grid.independentUnit } : {}),
         ...(grid.dependentUnit ? { dependentUnit: grid.dependentUnit } : {}),
-        coefficients: [grid.coefficients[0]!, grid.coefficients[1]!, grid.coefficients[2]!],
+        coefficients: [c0, c1, c2],
         ...(grid.minX !== undefined ? { minX: grid.minX } : {}),
         ...(grid.maxX !== undefined ? { maxX: grid.maxX } : {}),
         ...(grid.minY !== undefined ? { minY: grid.minY } : {}),
         ...(grid.maxY !== undefined ? { maxY: grid.maxY } : {}),
       };
       break;
-    case "cubic":
-      if (grid.coefficients.length !== 4) {
+    }
+    case "cubic": {
+      const [c0, c1, c2, c3] = grid.coefficients;
+      if (grid.coefficients.length !== 4 || c0 === undefined || c1 === undefined || c2 === undefined || c3 === undefined) {
         return { ok: false, issues: ["Cubic curve requires exactly 4 coefficients [c0, c1, c2, c3]."] };
       }
       curve = {
@@ -274,15 +277,18 @@ export function gridToPerformanceCurve(
         dependentVar: grid.dependentVar.trim(),
         ...(grid.independentUnit ? { independentUnit: grid.independentUnit } : {}),
         ...(grid.dependentUnit ? { dependentUnit: grid.dependentUnit } : {}),
-        coefficients: [grid.coefficients[0]!, grid.coefficients[1]!, grid.coefficients[2]!, grid.coefficients[3]!],
+        coefficients: [c0, c1, c2, c3],
         ...(grid.minX !== undefined ? { minX: grid.minX } : {}),
         ...(grid.maxX !== undefined ? { maxX: grid.maxX } : {}),
         ...(grid.minY !== undefined ? { minY: grid.minY } : {}),
         ...(grid.maxY !== undefined ? { maxY: grid.maxY } : {}),
       };
       break;
-    case "biquadratic":
-      if (grid.coefficients.length !== 6) {
+    }
+    case "biquadratic": {
+      const [c1, c2, c3, c4, c5, c6] = grid.coefficients;
+      if (grid.coefficients.length !== 6 || c1 === undefined || c2 === undefined || c3 === undefined ||
+        c4 === undefined || c5 === undefined || c6 === undefined) {
         return { ok: false, issues: ["Biquadratic curve requires exactly 6 coefficients [c1..c6]."] };
       }
       curve = {
@@ -291,14 +297,7 @@ export function gridToPerformanceCurve(
         dependentVar: grid.dependentVar.trim(),
         ...(grid.independentUnits ? { independentUnits: [grid.independentUnits[0], grid.independentUnits[1]] } : {}),
         ...(grid.dependentUnit ? { dependentUnit: grid.dependentUnit } : {}),
-        coefficients: [
-          grid.coefficients[0]!,
-          grid.coefficients[1]!,
-          grid.coefficients[2]!,
-          grid.coefficients[3]!,
-          grid.coefficients[4]!,
-          grid.coefficients[5]!,
-        ],
+        coefficients: [c1, c2, c3, c4, c5, c6],
         ...(grid.minX !== undefined ? { minX: grid.minX } : {}),
         ...(grid.maxX !== undefined ? { maxX: grid.maxX } : {}),
         ...(grid.minY !== undefined ? { minY: grid.minY } : {}),
@@ -307,6 +306,7 @@ export function gridToPerformanceCurve(
         ...(grid.maxOut !== undefined ? { maxOut: grid.maxOut } : {}),
       };
       break;
+    }
   }
   const issues = performanceCurveIssues(curve);
   return issues.length === 0 ? { ok: true, curve } : { ok: false, issues };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { compareElementRemovals, type WhichChangedReport } from "@permitzip/bim-kernel";
+import { compareElementRemovals, copyPlainData, type WhichChangedReport } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
 import { onWorkingWithout } from "./working";
 
@@ -35,30 +35,7 @@ function refuse(message: string): never {
 /** Keep a value, not a reference to a script's reusable accumulator. Inspect data
  * properties only. A plain object may have come from the script's own JS realm. */
 function snapshot<T>(value: T): T {
-  const ancestors = new Set<object>();
-  const invalid = (): never => refuse("return plain data: finite numbers, strings, booleans, null, dense arrays and plain records without cycles.");
-  const copy = (v: unknown): unknown => {
-    if (v === null || typeof v === "string" || typeof v === "boolean" || Number.isFinite(v)) return v;
-    if (typeof v !== "object" || ancestors.has(v)) return invalid();
-    ancestors.add(v);
-    const field = (key: PropertyKey) => {
-      const d = Object.getOwnPropertyDescriptor(v, key);
-      if (!d?.enumerable || !("value" in d)) return invalid();
-      return copy(d.value);
-    };
-    let result: unknown;
-    if (Array.isArray(v)) {
-      if (Reflect.ownKeys(v).length !== v.length + 1) return invalid();
-      result = Array.from({ length: v.length }, (_, i) => field(i));
-    } else {
-      const proto: unknown = Object.getPrototypeOf(v);
-      if (proto !== null && (Object.getPrototypeOf(proto) !== null || Object.prototype.toString.call(v) !== "[object Object]")) return invalid();
-      result = Object.fromEntries(Reflect.ownKeys(v).map(key => typeof key === "string" ? [key, field(key)] : invalid()));
-    }
-    ancestors.delete(v);
-    return result;
-  };
-  return copy(value) as T;
+  return copyPlainData(value, () => refuse("return plain data: finite numbers, strings, booleans, null, dense arrays and plain records without cycles."));
 }
 
 export function whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): WhichChangedReport<T> {

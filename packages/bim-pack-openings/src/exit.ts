@@ -105,7 +105,7 @@ export const EXIT_TABLE_ROW: CatalogEntryTypeRow = {
   label: "Exit table",
   schema: EXIT_TABLE_SCHEMA,
   nameOf: (entry) => {
-    const v = Reflect.get(entry, "id");
+    const v: unknown = Reflect.get(entry, "id");
     return typeof v === "string" ? v : "";
   },
 };
@@ -137,8 +137,8 @@ export function exitRow(elements: Elements, occupants: number): ExitLookup {
   if (pick.s === "unreadable") return { s: "bad", name: pick.name, problem: pick.problem };
   const table = pick.table;
   const bad = (problem: string): ExitLookup => ({ s: "bad", name: table.name, problem });
-  const problems = lookupTableProblems(table);
-  if (problems.length > 0) return bad(problems[0]!);
+  const [problem] = lookupTableProblems(table);
+  if (problem !== undefined) return bad(problem);
   const col = (key: string) => table.columns.findIndex((c) => c.key === key);
   const li = col(EXIT_TABLE_LOAD_COLUMN);
   const wi = col(EXIT_TABLE_WIDTH_COLUMN);
@@ -146,6 +146,13 @@ export function exitRow(elements: Elements, occupants: number): ExitLookup {
   for (const [i, key] of [[li, EXIT_TABLE_LOAD_COLUMN], [wi, EXIT_TABLE_WIDTH_COLUMN], [si, EXIT_TABLE_SWING_COLUMN]] as const) if (i < 0) return bad(`no ${key} column`);
   // Batch 8: optional; a table without it deducts nothing.
   const di = col(EXIT_TABLE_DEDUCTION_COLUMN);
+  const widthColumn = table.columns[wi];
+  if (!widthColumn) return bad(`no ${EXIT_TABLE_WIDTH_COLUMN} column`);
+  const deductionColumn = table.columns[di];
+  const badUnit = (key: string): ExitLookup => {
+    const words = "a length (mm, cm, m, in, ft or another length bim-units knows)";
+    return bad(unitProblems(table.columns, [key], millimetresPer, words)[0] ?? `column ${key} isn't in ${words}`);
+  };
   const deductionOf = (row: readonly unknown[]): unknown => (di < 0 ? 0 : row[di]);
   // Batch 13 (Dot's twin, P5 F8): rows for one count must agree exactly anywhere in the table, not only at the row this
   // door uses. A table that contradicts itself stops the check for every door; the smallest such count is named.
@@ -170,16 +177,16 @@ export function exitRow(elements: Elements, occupants: number): ExitLookup {
   if (typeof best.width !== "number" || !Number.isFinite(best.width) || best.width < 0) return bad(`the clear width from ${best.from} occupants isn't a number`);
   if (best.swing !== 0 && best.swing !== 1) return bad(`swing_with_egress from ${best.from} occupants must be 0 or 1`);
   // The width cell is in its column's unit (millimetres unless it says otherwise).
-  if (lengthUnitOf(table.columns[wi]!.unit) === null) return bad(unitProblems(table.columns, [EXIT_TABLE_WIDTH_COLUMN], millimetresPer, "a length (mm, cm, m, in, ft or another length bim-units knows)")[0]!);
+  if (lengthUnitOf(widthColumn.unit) === null) return badUnit(EXIT_TABLE_WIDTH_COLUMN);
   // A stored table can skip the save check; a deduction that isn't a length of 0 or more stops the check.
   const d = best.deduction;
   if (typeof d !== "number" || !Number.isFinite(d) || d < 0) return bad(`the clear width deduction from ${best.from} occupants must be a length of 0 or more`);
-  if (di >= 0 && lengthUnitOf(table.columns[di]!.unit) === null) return bad(unitProblems(table.columns, [EXIT_TABLE_DEDUCTION_COLUMN], millimetresPer, "a length (mm, cm, m, in, ft or another length bim-units knows)")[0]!);
+  if (deductionColumn && lengthUnitOf(deductionColumn.unit) === null) return badUnit(EXIT_TABLE_DEDUCTION_COLUMN);
   // Batch 11: the converted values are checked again here, on read. The table pick re-parses every stored record with
   // the schema (table-pick.ts), whose conversionProblem refuses these first, so this guard is defence in depth.
-  const minWidthMm = toMillimetres(best.width, table.columns[wi]!.unit)!;
-  const deductionMm = di < 0 ? d : toMillimetres(d, table.columns[di]!.unit)!;
-  if (!Number.isFinite(minWidthMm) || !Number.isFinite(deductionMm)) return bad(`a width or deduction from ${best.from} occupants is too large to convert to millimetres`);
+  const minWidthMm = toMillimetres(best.width, widthColumn.unit);
+  const deductionMm = deductionColumn ? toMillimetres(d, deductionColumn.unit) : d;
+  if (minWidthMm === null || deductionMm === null || !Number.isFinite(minWidthMm) || !Number.isFinite(deductionMm)) return bad(`a width or deduction from ${best.from} occupants is too large to convert to millimetres`);
   return { s: "ok", name: table.name, minWidthMm, swingWithEgress: best.swing === 1, deductionMm, recordId: pick.recordId };
 }
 

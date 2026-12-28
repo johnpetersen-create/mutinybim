@@ -24,6 +24,16 @@ describe("reference-finds-options", () => {
     expect(names(searchReference(query, 3))).toContain("documents.reviewSourceIntake");
   });
 
+  it.each(["see yourself", "rear camera", "follow camera", "third person"])("finds the walk that starts from behind by %s", (query) => {
+    const preset = searchReference(query, 3).find((hit) => hit.name === "rendering.walkthroughPreset");
+    expect(summaryOf(preset)).toContain("walkProfile.startBehind");
+  });
+
+  it.each(["work clothes", "default avatar", "what people look like"])("finds the walk's crew by %s", (query) => {
+    const preset = searchReference(query, 3).find((hit) => hit.name === "rendering.walkthroughPreset");
+    expect(summaryOf(preset)).toContain("people.construction-man");
+  });
+
   it.each(["E-204", "HP-1", "hospital lighting"])("finds the Showcase demand comparison from %s", (query) => {
     const read = searchReference(query, 3).find((hit) => hit.name === "ctx.read");
     expect(summaryOf(read)).toContain('ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })');
@@ -45,6 +55,14 @@ describe("reference-finds-options", () => {
     expect(names(searchReference(query, 3))).toContain(target);
   });
 
+  it.each(["G-981", "Central European letters", "accented letters", "Czech room names", "Latin Extended-A", "letters on a sheet", "Czech sheet note"])('"%s" finds the letters example first', (query) => {
+    expect(names(searchReference(query, 3))[0]).toBe("central-european-letters");
+  });
+
+  it.each(["change equipment type", "swap a disconnect", "switch part type", "replace equipment", "retype a part", "values left out", "change part family"])('"%s" finds equipment.changeType first', (query) => {
+    expect(names(searchReference(query, 3))[0]).toBe("equipment.changeType");
+  });
+
   it.each(["calculate drain size", "plumbing edition", "code edition", "NEC edition", "fuel gas edition"])('"%s" finds ctx.calc in the first three results', (query) => {
     expect(names(searchReference(query, 3))).toContain("ctx.calc");
   });
@@ -58,6 +76,9 @@ describe("reference-finds-options", () => {
     ["run height", "routes.along"],
     ["vent riser", "aav-trap-arm"],
     ["pipe size", "routes.pipe"],
+    ["copper clearance", "routes.reviewPipeBody"],
+    ["plastic clearance", "routes.reviewPipeBody"],
+    ["PVC clearance", "routes.reviewPipeBody"],
   ])('"%s" finds %s in the first three results', (query, target) => {
     expect(names(searchReference(query, 3))).toContain(target);
   });
@@ -114,6 +135,22 @@ describe("reference-finds-options", () => {
     expect(summary).toContain("There is no `ctx.model.elements`");
     expect(model?.example).toContain('ctx.model.ofKind("part")');
     expect(model?.example).toContain(".find(");
+  });
+
+  it.each(["DWG sheet", "DWG with images", "DXF with PDF", "CAD ZIP"])('"%s" finds the sheet exporter in the first three results', (query) => {
+    expect(names(searchReference(query, 3))).toContain("documents.exportModel");
+  });
+
+  it.each(["drawing zip", "package a drawing", "send a DXF", "CAD attachments", "sheet with pictures"])('"%s" finds a CAD export in the first three results', (query) => {
+    expect(names(searchReference(query, 3))).toContain("documents.exportModel");
+  });
+
+  it.each(["P-501", "G-075"])("finds the export example by its Showcase sheet %s", (sheet) => {
+    expect(names(searchReference(sheet, 3))).toContain("export-sheet-dwg");
+  });
+
+  it("keeps the CAD link recipe first when the user asks to link a drawing", () => {
+    expect(searchReference("link CAD")[0]?.name).toBe("CAD link");
   });
 
   // #802: the IFC recipe said "a script can't write or read a file" while documents.exportModel wrote IFC.

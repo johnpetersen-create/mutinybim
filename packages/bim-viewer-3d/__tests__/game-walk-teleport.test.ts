@@ -3,11 +3,19 @@
  */
 import * as THREE from "three";
 import { asElementId } from "@permitzip/bim-kernel";
+import { cropBoxScenePlanes } from "../src/crop-box";
 import { DEFAULT_ATMOSPHERE_STATE } from "../src/atmosphere-controller";
 import { GameWalkController } from "../src/game-walk";
+import { WalkCompany } from "../src/walk-company";
+import { WalkAvatars } from "../src/walk-avatars";
+import { WalkBehind } from "../src/walk-behind";
+import { WalkMarks } from "../src/walk-marks";
 import { SiteContextRenderer } from "../src/site-context";
 import { ModelViewer3D } from "../src/viewer";
 import { WalkMotion } from "../src/walk";
+import { KeptDraws } from "../src/kept-draws";
+import { StandIn, WaitingDraws } from "../src/waiting-draws";
+import { drawSolids } from "./draw-solids";
 
 function makeFloorMesh(w: number, d: number, cx: number, cy: number, cz: number): THREE.Mesh {
   const geo = new THREE.BoxGeometry(w, 0.2, d);
@@ -29,8 +37,11 @@ function viewerRig(floorMesh: THREE.Mesh) {
   const massingGroup = new THREE.Group();
 
   const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+  const walkPlay = { stop: jest.fn() };
+  const avatars = new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], skins: () => [], material: () => new THREE.MeshBasicMaterial() });
   const fragments = { update: jest.fn(async () => {}) };
   Object.assign(viewer, {
+    options: {},
     mode: "3d",
     projection: "perspective",
     paused: false,
@@ -38,7 +49,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
     perspective,
     orthoView: ortho,
     container: canvas,
-    renderer: { domElement: canvas },
+    renderer: { domElement: canvas, clippingPlanes: [] },
     pointerClaims: new Set(),
     passThroughListeners: new Set(),
     cameraListeners: new Set(),
@@ -48,7 +59,13 @@ function viewerRig(floorMesh: THREE.Mesh) {
     walkOn: false,
     walkListeners: new Set(),
     gameWalk: new GameWalkController(),
+    company: new WalkCompany(),
+    walkPlay,
+    walkEffects: { stop: () => false },
     gameWalkOn: false,
+    avatars,
+    behind: new WalkBehind(avatars),
+    marks: new WalkMarks(),
     pendingTeleport: null,
     gameWalkListeners: new Set(),
     releaseGameWalkMode: null,
@@ -72,13 +89,13 @@ function viewerRig(floorMesh: THREE.Mesh) {
   void controls.setLookAt(20, 15, 20, 0, 0, 0, false);
   controls.update(0);
 
-  return { viewer, controls, perspective, gameWalk: viewer["gameWalk"] as GameWalkController };
+  return { viewer, controls, perspective, walkPlay, gameWalk: viewer["gameWalk"] as GameWalkController };
 }
 
 describe("walk mode teleportCamera (#903)", () => {
   it("keeps gameWalkOn true and controls disabled when teleportCamera is called while walking", () => {
     const floor = makeFloorMesh(20, 20, 0, 0, 0);
-    const { viewer, controls, perspective, gameWalk } = viewerRig(floor);
+    const { viewer, controls, perspective, walkPlay, gameWalk } = viewerRig(floor);
     const events: boolean[] = [];
     viewer.onGameWalkChange((active) => events.push(active));
 
@@ -99,7 +116,9 @@ describe("walk mode teleportCamera (#903)", () => {
     expect(perspective.position.y).toBeCloseTo(1.65, 2);
     expect(perspective.position.z).toBeCloseTo(-2, 3);
 
+    expect(walkPlay.stop).not.toHaveBeenCalled();
     viewer.setGameWalk(false);
+    expect(walkPlay.stop).toHaveBeenCalledTimes(1);
     expect(viewer.gameWalking()).toBe(false);
     expect(gameWalk.isActive()).toBe(false);
     expect(controls.enabled).toBe(true);
@@ -180,13 +199,13 @@ describe("walk mode teleportCamera (#903)", () => {
     const mount = jest.fn((_root: unknown, _id: string, _asset: unknown, _pose: unknown, loaded: () => void) => loaded());
     Object.assign(viewer, {
       siteContextRenderer: site,
-      nativeEntries: [], nativeEntriesByElement: new Map(),
+      keptDraws: new KeptDraws(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
       visualFallbackMeshes: new Map(), visualAssetRoot: new THREE.Group(),
       visualAssetModulePromise: Promise.resolve({}), visualAssetManager: { mount },
       visualStyle: "shaded", materials: new Map(), toneMaterials: new Map(),
       palette: { edge: new THREE.LineBasicMaterial() },
     });
-    viewer["drawSolid"]({
+    drawSolids(viewer).solid({
       elementId: asElementId("platform"), version: 1, shape: "box", group: "structure",
       center: [3, 0.2, -2], size: [4, 0.2, 4], yaw: 0,
       visualAsset: { format: "glb", uri: "/platform.glb" },
@@ -226,7 +245,7 @@ describe("walk mode teleportCamera (#903)", () => {
     };
     Object.assign(viewer, {
       siteContextRenderer: site,
-      nativeEntries: [], nativeEntriesByElement: new Map(),
+      keptDraws: new KeptDraws(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
       visualFallbackMeshes: new Map(), visualAssetRoot: new THREE.Group(),
       visualAssetModulePromise: Promise.resolve({}), visualAssetManager: { mount },
       visualStyle: "shaded", materials: new Map(), toneMaterials: new Map(),
@@ -234,17 +253,18 @@ describe("walk mode teleportCamera (#903)", () => {
     });
     const id = asElementId("platform");
     const material = new THREE.MeshBasicMaterial();
+    const drawn = drawSolids(viewer);
     const draw = (uri: string) => {
-      viewer["drawSolid"]({
+      drawn.solid({
         elementId: id, version: 1, shape: "box", group: "structure",
         center: [3, 0.2, -2], size: [4, 0.2, 4], yaw: 0,
         visualAsset: { format: "glb", uri }, visualAnchor: { position: [3, 0.2, -2], yaw: 0 },
       }, material, false);
       // Only the first solid carries the asset. Its sibling must follow the same visibility.
-      viewer["drawSolid"]({
+      drawn.solid({
         elementId: id, version: 1, shape: "box", group: "structure",
         center: [7, 0.2, -2], size: [3, 0.2, 4], yaw: 0,
-      }, material, false);
+      }, material, false, true);
     };
     const land = (eyeY: number) => {
       for (const x of [3000, 7000]) {
@@ -259,9 +279,7 @@ describe("walk mode teleportCamera (#903)", () => {
       await Promise.resolve();
       land(1.95);
       // Replace the authored solids under the same ID while the old mount is pending.
-      for (const { object } of viewer["nativeEntries"]) viewer["nativeRoot"].remove(object);
-      viewer["nativeEntries"] = [];
-      viewer["nativeEntriesByElement"].clear();
+      drawn.clear();
       viewer["visualFallbackMeshes"].clear();
       gameWalk.invalidateColliders();
       draw("/new.glb");
@@ -282,6 +300,59 @@ describe("walk mode teleportCamera (#903)", () => {
       expect(rebuild).toHaveBeenCalledTimes(3);
       viewer.setVisualStyle("hidden_line");
       land(1.95);
+    } finally {
+      viewer.setGameWalk(false);
+      site.dispose();
+      material.dispose();
+    }
+  });
+
+  it("hides all of a fallback once its asset came, also what of it wasn't drawn yet", async () => {
+    const { viewer, controls, perspective } = viewerRig(makeFloorMesh(20, 20, 0, 0, 0));
+    void controls.setLookAt(0, 1.65, -2, 1, 1.65, -2, false);
+    controls.update(0);
+    const site = new SiteContextRenderer();
+    const deliveries: Array<() => void> = [];
+    Object.assign(viewer, {
+      siteContextRenderer: site, waiting: new WaitingDraws(),
+      keptDraws: new KeptDraws(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
+      visualFallbackMeshes: new Map(), visualAssetRoot: new THREE.Group(),
+      visualAssetModulePromise: Promise.resolve({}),
+      visualAssetManager: { mount: (_root: unknown, _id: string, _asset: unknown, _pose: unknown, loaded: () => void) => { deliveries.push(loaded); } },
+      visualStyle: "shaded", materials: new Map(), toneMaterials: new Map(),
+      palette: { edge: new THREE.LineBasicMaterial() },
+    });
+    const id = asElementId("platform");
+    const material = new THREE.MeshBasicMaterial();
+    const root = viewer["nativeRoot"];
+    // Enough triangles nearer than the far half that it has to wait.
+    const many = 10_001;
+    const mesh = { positions: Float32Array.from([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0]), indices: Uint32Array.from({ length: many * 3 }, (_, i) => i % 3) };
+    drawSolids(viewer).together([
+      { elementId: id, version: 1, shape: "box", group: "structure", center: [3, 0.2, -2], size: [4, 0.2, 4], yaw: 0,
+        visualAsset: { format: "glb", uri: "/stage.glb" }, visualAnchor: { position: [3, 0.2, -2], yaw: 0 } },
+      { elementId: asElementId("carving"), version: 1, shape: "mesh", group: "structure", center: [2, 0.2, 1], size: [0.1, 0.1, 0.1], yaw: 0, mesh },
+      { elementId: id, version: 1, shape: "box", group: "structure", center: [7, 0.2, -2], size: [3, 0.2, 4], yaw: 0 },
+    ], material);
+    const waits = () => root.children.filter((child) => child instanceof StandIn).length;
+    const land = (eyeY: number) => {
+      for (const x of [3000, 7000]) {
+        viewer.teleportCamera(x, 2000, 1650);
+        expect(perspective.position.y).toBeCloseTo(eyeY, 3);
+      }
+    };
+    viewer.setGameWalk(true);
+    try {
+      await Promise.resolve();
+      expect([deliveries.length, waits()]).toEqual([1, 1]);
+      deliveries[0]!();
+      viewer["waiting"].come(new THREE.Vector3(), () => true);
+      expect(waits()).toBe(0);
+      land(1.65);
+      viewer.setVisualStyle("wireframe");
+      land(1.95);
+      viewer.setVisualStyle("shaded");
+      land(1.65);
     } finally {
       viewer.setGameWalk(false);
       site.dispose();
@@ -411,4 +482,80 @@ describe("walk mode teleportCamera (#903)", () => {
     expect(perspective.position.z).toBeCloseTo(eye.z, 3);
     viewer.setGameWalk(false);
   });
+
+  const hall = { l1: { id: "l1", kind: "level", name: "L1", elevationMm: 0 }, hall: { id: "hall", kind: "space", number: "", name: "Hall", levelId: "l1", bounds: { kind: "outline", outline: [{ x: 0, y: 0 }, { x: 12000, y: 0 }, { x: 12000, y: 8000 }, { x: 0, y: 8000 }] } } };
+
+  it("walks straight into the building from a bird's-eye view", () => {
+    const { viewer, perspective, gameWalk } = viewerRig(makeFloorMesh(12, 8, 6, 0, -4));
+    Object.assign(viewer, { solidsById: new Map(), hiddenElements: new Set(), lastAuthored: { accepted: { elements: hall }, view: { elements: hall } } });
+    perspective.position.set(30, 25, 30);
+    viewer.enterWalk(0);
+    expect(viewer.gameWalking()).toBe(true);
+    for (let i = 0; i < 30; i++) gameWalk.step(1 / 30);
+    expect(perspective.position.x).toBeGreaterThan(3);
+    expect(perspective.position.x).toBeLessThan(9);
+    expect(perspective.position.z).toBeCloseTo(-4, 0);
+    expect(perspective.position.y).toBeLessThan(2);
+    viewer.setGameWalk(false);
+  });
+
+  it("walks in the part of the model a cropped view shows, not in the building it cuts away", () => {
+    const outline = [{ x: 60000, y: 0 }, { x: 80000, y: 0 }, { x: 80000, y: 15000 }, { x: 60000, y: 15000 }];
+    const elements = { ...hall, warehouse: { id: "warehouse", kind: "slab", outline, thickness: 100, partition: { level: "L1" } } };
+    const { viewer, perspective } = viewerRig(makeFloorMesh(20, 15, 70, 0, -7.5));
+    Object.assign(viewer, { solidsById: new Map([["warehouse", {}]]), hiddenElements: new Set(), lastAuthored: { accepted: { elements }, view: { elements } } });
+    viewer["renderer"].clippingPlanes = cropBoxScenePlanes({ center: { x: 70000, y: 7500, z: 2200 }, halfSize: { x: 10200, y: 7700, z: 2500 }, rotationDeg: 0 }, 3);
+    // As high as an eye over the floor's level, but beside the floor.
+    perspective.position.set(59, 1.7, 1);
+    expect(viewer.isCameraAerial()).toBe(true);
+    viewer.enterWalk(0);
+    expect(perspective.position.x).toBeCloseTo(70, 0);
+    expect(perspective.position.z).toBeCloseTo(-7.5, 0);
+    expect(viewer.isCameraAerial()).toBe(false);
+    viewer.setGameWalk(false);
+  });
+
+  it("starts where you already stand, on an upper floor too", () => {
+    const { viewer, perspective } = viewerRig(makeFloorMesh(12, 8, 6, 0, -4));
+    const upper = makeFloorMesh(12, 8, 6, 8, -4);
+    viewer["nativeRoot"].add(upper);
+    Object.assign(viewer, { solidsById: new Map(), hiddenElements: new Set(), lastAuthored: { accepted: { elements: hall }, view: { elements: hall } } });
+    perspective.position.set(2, 9.7, -2);
+    viewer.enterWalk();
+    expect(perspective.position.x).toBeCloseTo(2, 3);
+    expect(perspective.position.y).toBeGreaterThan(9);
+    viewer.setGameWalk(false);
+  });
+});
+
+it("keeps operated doors and scripted movers independent without rebuilding the static index", () => {
+  const walk = new GameWalkController();
+  const door = makeFloorMesh(1, 1, 0, 0, 0);
+  const part = makeFloorMesh(1, 1, 0, 0, 0);
+  const initial = walk.colliderBuild();
+  walk.setMovers([part]);
+  walk.setDoorMovers([door]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part, door]);
+  walk.setMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([door]);
+  walk.setMovers([part]);
+  walk.setDoorMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part]);
+  expect(walk.colliderBuild()).toBe(initial);
+});
+
+it("keeps operated doors and scripted movers independent without rebuilding the static index", () => {
+  const walk = new GameWalkController();
+  const door = makeFloorMesh(1, 1, 0, 0, 0);
+  const part = makeFloorMesh(1, 1, 0, 0, 0);
+  const initial = walk.colliderBuild();
+  walk.setMovers([part]);
+  walk.setDoorMovers([door]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part, door]);
+  walk.setMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([door]);
+  walk.setMovers([part]);
+  walk.setDoorMovers([]);
+  expect(walk.collidersNear(0, 0, 1)).toEqual([part]);
+  expect(walk.colliderBuild()).toBe(initial);
 });

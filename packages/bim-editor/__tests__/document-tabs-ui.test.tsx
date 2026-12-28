@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from '@permitzip/bim-kernel'
+import { documentIndex, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from '@permitzip/bim-kernel'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { DocumentTabBar } from '../src/editor/views-sheets/DocumentTabBar'
+import { useSheetPager } from '../src/editor/views-sheets/SheetPager'
 import { ViewsSheetsPanel } from '../src/editor/views-sheets/ViewsSheetsPanel'
 
 function run(model: ModelState, cmd: Command): ModelState {
@@ -65,6 +66,67 @@ describe('document tab bar', () => {
   })
 })
 
+describe('sheet paging', () => {
+  const model = run(run(modelWithViewAndSheet(), { type: 'create_sheet', sheetId: 'a10', number: 'A-10', name: 'Details', group: 'Details' }),
+    { type: 'create_sheet', sheetId: 'a2', number: 'A-2', name: 'Plan', group: 'Plans' })
+
+  function Header({ id, open, source = model }: { id: string; open: jest.Mock; source?: ModelState }) {
+    const { sheets } = documentIndex(source)
+    const pager = useSheetPager(sheets, sheets.find(s => s.id === id) ?? null, open)
+    return (
+      <TooltipProvider>
+        <div onKeyDown={e => pager?.onKey(e.nativeEvent)}>
+          {pager?.controls}
+          <input aria-label="Search" />
+          <button type="button">Other control</button>
+          <button type="button" data-sheet-link="" aria-current="page">Open sheet</button>
+        </div>
+      </TooltipProvider>
+    )
+  }
+
+  test('buttons and shortcuts follow print order regardless of groups and stop at both ends', () => {
+    const open = jest.fn()
+    const { rerender } = render(<Header id="a2" open={open} />)
+    const group = screen.getByRole('group', { name: 'Browse drawing set' })
+    const previous = within(group).getByRole('button', { name: 'Previous sheet' })
+    const next = within(group).getByRole('button', { name: 'Next sheet' })
+    expect(group).toHaveTextContent('1 of 3')
+    expect(previous).toBeDisabled()
+    expect(next).toHaveAttribute('aria-keyshortcuts', 'ArrowRight PageDown')
+    fireEvent.keyDown(group, { key: 'ArrowLeft' })
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(next)
+    expect(open).toHaveBeenLastCalledWith({ kind: 'sheet', id: 'a10' })
+    rerender(<Header id="a10" open={open} />)
+    fireEvent.keyDown(screen.getByText('Open sheet'), { key: 'PageDown' })
+    expect(group).toHaveFocus()
+    expect(open).toHaveBeenLastCalledWith({ kind: 'sheet', id: 's-m101' })
+    rerender(<Header id="s-m101" open={open} />)
+    expect(next).toBeDisabled()
+    fireEvent.keyDown(group, { key: 'ArrowRight' })
+    expect(open).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(previous, { key: 'PageUp' })
+    expect(open).toHaveBeenLastCalledWith({ kind: 'sheet', id: 'a10' })
+    rerender(<Header source={modelWithViewAndSheet()} id="s-m101" open={open} />)
+    expect(group).not.toBeInTheDocument()
+  })
+
+  test('leaves keyboard focus, modified arrows, composition and repeats alone', () => {
+    const open = jest.fn()
+    render(<Header id="a10" open={open} />)
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(screen.getByText('Other control'), { key: 'ArrowRight' })
+    const group = screen.getByRole('group', { name: 'Browse drawing set' })
+    for (const flag of ['altKey', 'shiftKey', 'ctrlKey', 'metaKey', 'isComposing', 'repeat']) {
+      expect(fireEvent.keyDown(group, { key: 'ArrowLeft', [flag]: true })).toBe(true)
+    }
+    expect(open).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(group, { key: 'ArrowLeft' })).toBe(false)
+    expect(open).toHaveBeenCalledWith({ kind: 'sheet', id: 'a2' })
+  })
+})
+
 describe('views and sheets browser', () => {
   test('Enter releases search for walk keys only when the opened view starts a walkthrough', () => {
     const model = run(modelWithViewAndSheet(), {
@@ -112,20 +174,6 @@ describe('views and sheets browser', () => {
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(search).toHaveValue('')
     expect(screen.getByRole('button', { name: /Floor plans/ })).toHaveAttribute('aria-expanded', 'false')
-  })
-
-  test('pages in browser order and stops at the edge of a drawing set', () => {
-    const model = run(modelWithViewAndSheet(), { type: 'create_sheet', sheetId: 's-m102', number: 'M1.02', name: 'Second floor HVAC' })
-    const onOpen = jest.fn()
-    render(
-      <TooltipProvider>
-        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={onOpen} onRequest={jest.fn()} />
-      </TooltipProvider>,
-    )
-    const pager = within(screen.getByRole('group', { name: 'Browse drawing set' }))
-    expect(pager.getByRole('button', { name: 'Previous sheet' })).toBeDisabled()
-    fireEvent.click(pager.getByRole('button', { name: 'Next sheet' }))
-    expect(onOpen).toHaveBeenCalledWith({ kind: 'sheet', id: 's-m102' })
   })
 
   test('a large drawing set starts with folders, keeping only the active branch open', () => {

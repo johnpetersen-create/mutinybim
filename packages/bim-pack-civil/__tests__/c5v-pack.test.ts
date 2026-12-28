@@ -48,7 +48,7 @@ describe("civil pack contract", () => {
       reads: activePackSet().items(PACK_READ_POINT).map((r) => r.id).filter((id) => id.startsWith("civil.")),
       charts: activePackSet().items(CHART_KIND_POINT).map((c) => c.id).filter((id) => id.startsWith("civil.")),
     }));
-    expect(inside.manhole).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE" });
+    expect(inside.manhole).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE", import: { rule: "kernel.part", options: { nativeRoundPartCategory: "pipe_accessory", nativeRoundPartSystem: "civil.storm" } } });
     expect(inside.storm && isWalkedService(inside.storm)).toBe(true);
     expect(inside.network).toEqual(["civil.runoff"]);
     expect(inside.rcp).toBe("pe");
@@ -62,6 +62,9 @@ describe("civil pack contract", () => {
       "civil.ada_slope_violation",
       "civil.pad_drainage_toward_building",
       "civil.daylight_outside_parcel",
+      "civil.water_trapped",
+      "civil.road_not_drawn",
+      "civil.road_surface_out_of_date",
       "civil.terrain_wall_contact",
       "civil.terrain_wall_grade",
       "civil.hgl_surcharge",
@@ -89,6 +92,7 @@ describe("civil pack contract", () => {
       "civil.hec22_hgl",
       "civil.inlet_capacity",
       "civil.detention_routing",
+      "civil.design_storm",
       "civil.fire_flow",
       "civil.utility_demand",
       "civil.pressure_hydraulics",
@@ -116,21 +120,32 @@ describe("civil pack contract", () => {
       "civil.terrain_wall_findings",
       "civil.storm_network",
       "civil.grading_surfaces",
+      "civil.replay_bucket_cuts",
       "civil.site_diagnostics",
       "civil.site_constraints",
       "civil.site_evidence_pins",
+      "civil.plant_list",
+      "civil.slope_tie_in",
+      "civil.site_yield_study",
+      "civil.massing_fit",
+      "civil.feature_line_exchange",
+      "civil.road_report",
+      "civil.street_references",
+      "civil.road_ground",
       "civil.storm_hydraulics",
       "civil.grading_diagnostics",
       "civil.site_utilities",
       "civil.export_landxml",
       "civil.site_compliance",
       "civil.esc_summary",
+      "civil.clear_vision",
+      "civil.plant_spread",
     ]);
     expect(inside.charts).toEqual(["civil.inlet_capacity_curve"]);
 
     // First-party: Civil is always active beside Electrical, Architecture and Structural.
     expect(activePackSet().has("civil")).toBe(true);
-    expect(activeClassRegistry().getClass("civil.manhole")?.ifc).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE" });
+    expect(activeClassRegistry().getClass("civil.manhole")?.ifc).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE", import: { rule: "kernel.part", options: { nativeRoundPartCategory: "pipe_accessory", nativeRoundPartSystem: "civil.storm" } } });
     expect(serviceById("civil.storm")?.id).toBe("civil.storm");
     expect(pipeMaterialRow("civil.rcp")?.fallback).toBe("pe");
     expect(withPackSet(set, () => serviceById("storm"))).toBe(serviceById("storm"));
@@ -138,20 +153,22 @@ describe("civil pack contract", () => {
     // can add a class without changing the Civil contract.
     const classIds = set.packItems(CLASS_POINT).map((c) => c.id);
     const classesIn = (namespace: string) => classIds.filter((id) => id.startsWith(namespace + "."));
-    expect(classesIn("civil")).toEqual(expect.arrayContaining(["civil.water_body", "civil.basin_base", "civil.site_surface"]));
+    expect(classesIn("civil")).toEqual(expect.arrayContaining(["civil.water_body", "civil.basin_base", "civil.site_surface", "civil.road_pavement", "civil.road_curb", "civil.road_verge"]));
     expect(classesIn("arch")).toContain("arch.rafter_insulation");
     expect(classesIn("struct")).toEqual(expect.arrayContaining(["struct.beam_precast", "struct.column_precast"]));
     expect(classesIn("struct")).toEqual(expect.arrayContaining(["struct.pile", "struct.pile_cap"]));
+    // The device rows plus the three explicit profile import homes.
     expect(classesIn("electrical").sort()).toEqual([
+      "electrical.busway_path_elbow", "electrical.busway_path_segment", "electrical.data_tray_segment",
       "electrical.lighting_control", "electrical.receptacle", "electrical.transformer",
     ]);
     expect(classesIn("mechanical")).toEqual(expect.arrayContaining(["mechanical.control_point", "mechanical.sequence_step", "mechanical.sequence_test"]));
     expect(set.contributors(CLASS_POINT)).toEqual([
-      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 3 },
+      { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 6 },
       { packId: "mechanical", packName: "Mechanical", version: "1.0.0", count: classesIn("mechanical").length },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: classesIn("arch").length },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: classesIn("struct").length },
-      { packId: "civil", packName: "Civil", version: "0.1.0", count: 48 },
+      { packId: "civil", packName: "Civil", version: "0.1.0", count: 51 },
     ]);
   });
 

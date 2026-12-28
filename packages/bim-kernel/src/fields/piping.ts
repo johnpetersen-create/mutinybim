@@ -91,9 +91,12 @@ export function runHeightMm(elements: Elements, levelId: string, z: number): num
   return (lvl?.kind === "level" ? lvl.elevationMm : 0) + z;
 }
 
-function invertFt(elements: Elements, seg: RunSegment, end: "start" | "end"): number | null {
+/** Interior bottom elevation above the project datum. Nominal pipe sizes alone do not establish a bore. */
+export function pipeInvertMm(elements: Elements, seg: RunSegment, end: "start" | "end"): number | null {
   if (seg.size.shape !== "pipe") return null;
-  return (runHeightMm(elements, seg.levelId, seg[end].z) - pipeDims(seg.size).idMm / 2) / FT;
+  const dims = pipeDims(seg.size);
+  if (!dims.listed || !Number.isFinite(dims.idMm) || dims.idMm <= 0) return null;
+  return runHeightMm(elements, seg.levelId, seg[end].z) - dims.idMm / 2;
 }
 
 const out = (value: FieldScalar, text: string) => ({ value, text });
@@ -144,8 +147,8 @@ export function resolvePipingField(elements: Elements, elementId: string, path: 
     }
     case "invert_start":
     case "invert_end": {
-      const v = invertFt(elements, seg, path.endsWith("start") ? "start" : "end");
-      return v === null ? out(null, "") : out(Math.round(v * 100) / 100, feetText(v));
+      const v = pipeInvertMm(elements, seg, path.endsWith("start") ? "start" : "end");
+      return v === null ? out(null, "") : out(Math.round((v / FT) * 100) / 100, heightText(v, units));
     }
     case "flow": {
       const system = elements[seg.systemId];

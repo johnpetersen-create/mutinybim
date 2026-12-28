@@ -13,7 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer, type ApprovalDecision, type ApprovalGate, type BimToolHost, type ToolResult } from "../src";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "../src/local";
-import { createApplyLedger } from "../src/scripts/apply-ledger";
+import { createApplyLedger, type ReplayAllowed } from "../src/scripts/apply-ledger";
 
 type Body = Record<string, unknown>;
 
@@ -60,7 +60,7 @@ describe("an apply that ended before anyone was told it was pending", () => {
   const result = (status: string): ToolResult => ({ content: [{ type: "text", text: JSON.stringify({ status, revision: 1 }) }] });
   const branchAction = (action: string, version: number): ToolResult => ({ content: [{ type: "text", text: JSON.stringify({ status: "saved", kind: "branch_action", action, version }) }] });
   const status = (answer: ToolResult) => (JSON.parse((answer.content[0] as { text: string }).text) as { status: string }).status;
-  const callWith = (work: () => Promise<ToolResult>, stillAllowed = async () => true) => ({ key: "same", callerId: "owner", modelId: "demo", extra: {}, work, stillAllowed });
+  const callWith = (work: () => Promise<ToolResult>, stillAllowed: () => Promise<ReplayAllowed> = async () => true) => ({ key: "same", callerId: "owner", modelId: "demo", extra: {}, work, stillAllowed });
 
   it("gives a saved result to the same call again, without running it twice", async () => {
     const ended = jest.fn();
@@ -134,6 +134,25 @@ describe("an apply that ended before anyone was told it was pending", () => {
     expect(await ledger.answer(callWith(work))).toEqual(branchAction("rebase_from_main", 2));
   });
 
+  it("won't replay an edit on a branch rebased since, but still reads the rebase itself", async () => {
+    const renumbered = async () => "renumbered" as const;
+    const edit = jest.fn(async () => result("saved"));
+    const edits = createApplyLedger();
+    expect(status(await edits.answer({ ...callWith(edit), stillAllowed: renumbered }))).toBe("saved");
+    const again = await edits.answer({ ...callWith(edit), stillAllowed: renumbered });
+    expect(JSON.parse((again.content[0] as { text: string }).text)).toMatchObject({ status: "refused", code: "branch_rebased", nothing_changed: true });
+    expect(edit).toHaveBeenCalledTimes(1);
+
+    const rebases = createApplyLedger({ answerMs: 5 });
+    const first = Promise.withResolvers<ToolResult>();
+    const rebase = { ...callWith(jest.fn(() => first.promise)), stillAllowed: renumbered };
+    expect(status(await rebases.answer(rebase))).toBe("pending");
+    first.resolve(branchAction("rebase", 1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(status(await rebases.answer(rebase))).toBe("saved");
+    expect(rebase.work).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["saved", "refused"])("retains a pending action ending as %s until a waiting caller can read it", async (ending) => {
     const ledger = createApplyLedger({ answerMs: 5 });
     const first = Promise.withResolvers<ToolResult>();
@@ -172,8 +191,9 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     await models.close();
   });
 
-  async function connect(options: { approvals: ApprovalGate; slowEdit?: Promise<void>; permissions?: { script: boolean; privateNotes: boolean }; grant?: () => Promise<boolean>; ended?: (result: ToolResult) => void }) {
+  async function connect(options: { approvals: ApprovalGate; slowEdit?: Promise<void>; slowCheck?: Promise<void>; permissions?: { script: boolean; privateNotes: boolean }; grant?: () => Promise<boolean>; ended?: (result: ToolResult) => void }) {
     const edits = { value: 0 };
+    let previewed = false;
     const base = createLocalHost({
       server: models,
       repoRoot: resolve(__dirname, "../../.."),
@@ -181,6 +201,7 @@ describe("bim_apply_output answers pending instead of timing out", () => {
         id: "apply-pending-fixture",
         limits: { memoryMb: 128, outputBytes: 65536, wallMs: 2000 },
         async run() {
+          if (previewed) await options.slowCheck;
           return { ok: true, output: OUTPUT, bytes: 128, ms: 1 };
         },
       },
@@ -217,30 +238,38 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     };
     const preview = await call("bim_run_script", { model_id: "demo", script: { source: SOURCE } });
     expect(preview).toMatchObject({ status: "previewed" });
+    previewed = true;
     return { call, edits, args: (preview.apply_with as { args: Body }).args };
   }
 
   const levels = async () => Object.keys((await models.head("demo"))!.elements).filter((id) => id.startsWith("level-slow-")).sort();
 
   it("answers pending while the model server is slow, then reads the saved result and never lands twice", async () => {
+    const check = Promise.withResolvers<void>();
     const slow = Promise.withResolvers<void>();
     const ended: ToolResult[] = [];
     const { call, edits, args } = await connect({
       approvals: { mode: "auto", decide: async () => ({ approved: true, by: "auto" }) },
+      slowCheck: check.promise,
       slowEdit: slow.promise,
       ended: (result) => ended.push(result),
     });
     const before = (await models.head("demo"))!.revision;
 
     const first = await call("bim_apply_output", args);
-    expect(first).toMatchObject({ status: "pending", waiting_for: "saving", model_id: "demo" });
+    // Hold the script recheck, then the save, so both pending phases are exercised.
+    expect(first).toMatchObject({ status: "pending", waiting_for: "checking", model_id: "demo" });
     expect(first.apply_id).toMatch(/^apply_[0-9a-f]{24}$/);
     expect(String(first.next)).toContain("same apply_with.args");
     expect(first).not.toHaveProperty("nothing_changed");
 
-    // Sent again while it still runs: the same apply, not a second one.
+    expect(edits.value).toBe(0);
+    expect((await models.head("demo"))!.revision).toBe(before);
+    check.resolve();
+    await waitFor(() => edits.value === 1);
+    expect((await models.head("demo"))!.revision).toBe(before);
     const again = await call("bim_apply_output", args);
-    expect(again).toMatchObject({ status: "pending", apply_id: first.apply_id });
+    expect(again).toMatchObject({ status: "pending", waiting_for: "saving", model_id: "demo", apply_id: first.apply_id });
     expect(edits.value).toBe(1);
 
     slow.resolve();
@@ -249,7 +278,7 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     expect(read).toMatchObject({ status: "saved", revision: before + 1, apply_id: first.apply_id });
     expect(await levels()).toEqual(["level-slow-0", "level-slow-1", "level-slow-2"]);
     // Read as often as the agent likes: still the one save.
-    expect(await call("bim_apply_output", args)).toMatchObject({ status: "saved", revision: before + 1 });
+    expect(await call("bim_apply_output", args)).toMatchObject({ status: "saved", revision: before + 1, apply_id: first.apply_id });
     expect(edits.value).toBe(1);
     expect((await models.head("demo"))!.revision).toBe(before + 1);
   });

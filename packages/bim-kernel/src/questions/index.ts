@@ -9,3 +9,7 @@ export * from "./thread";
 export * from "./forward";
 export * from "./stale-after-edit";
 export * from "./exchange";
+export * from "./across-lines";
+export * from "./bcf-topics";
+export * from "./bcf-import";
+export { BCF_ARCHIVE_LIMITS, bcfEntryNameProblem, readBcfArchive, type BcfArchiveRead } from "./bcf-archive";

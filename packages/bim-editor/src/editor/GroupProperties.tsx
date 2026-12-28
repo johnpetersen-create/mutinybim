@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Maximize, Move, Trash2 } from 'lucide-react'
-import type { FittingChoice, RunSize, ScopeSummary, UnitSystem } from '@permitzip/bim-kernel'
+import type { FittingChoice, ScopeSummary, UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../ui/field'
 import { Input } from '../ui/input'
@@ -11,6 +11,7 @@ import { Separator } from '../ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'
 import { MM_PER_IN, feetText } from './placement'
 import { parseLengthMm } from './parse-feet'
+import type { SelectionSize } from './resize-scope'
 
 export interface GroupTotals {
   readonly summary: ScopeSummary
@@ -65,7 +66,7 @@ interface Props {
   readonly canEdit: boolean
   /** East / north in plan and up, mm, as one move. */
   readonly onMove: (deltaMm: { x: number; y: number }, upMm: number) => string | null
-  readonly onResize: (size: RunSize, transition: FittingChoice | undefined) => string | null
+  readonly onResize: (size: SelectionSize, transition: FittingChoice | undefined) => string | null
   readonly onDelete: () => void
   /** The model's units: the length and the move distances read in them. Absent: feet. */
   readonly units?: UnitSystem
@@ -100,10 +101,10 @@ function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize
     setDone(result ? null : ok)
   }
 
-  const size = (): RunSize | string => {
+  const size = (): SelectionSize | string => {
     const n = (v: string) => Number(v)
     const mm = (inches: number) => Math.round(inches * MM_PER_IN * 1000) / 1000
-    if (isPipe) return n(pipeIn) > 0 ? { shape: 'pipe', nominalMm: mm(n(pipeIn)), material: 'copper' } : 'Give the pipe size in inches.'
+    if (isPipe) return n(pipeIn) > 0 ? { shape: 'pipe', nominalMm: mm(n(pipeIn)) } : 'Give the pipe size in inches.'
     if (shape === 'round') return n(d) > 0 ? { shape: 'round', diameter: mm(n(d)) } : 'Give the diameter in inches.'
     if (!(n(w) > 0 && n(h) > 0)) return 'Give the width and height in inches.'
     if (shape === 'oval' && n(w) < n(h)) return 'A flat oval is wider than it is tall; swap the width and height.'
@@ -226,6 +227,7 @@ function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize
             <Field>
               <FieldLabel htmlFor="bm-group-size">Pipe size (in)</FieldLabel>
               <Input id="bm-group-size" inputMode="decimal" value={pipeIn} onChange={(e) => setPipeIn(e.target.value)} />
+              <FieldDescription>Each piece keeps its own material.</FieldDescription>
             </Field>
           )}
           <Button

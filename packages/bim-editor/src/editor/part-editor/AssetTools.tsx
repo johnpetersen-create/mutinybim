@@ -25,6 +25,10 @@ export type ToolProps = Props & { model: PartModel2 | PartModel3 }
 type Imported = Extract<PartFeature2, { kind: 'imported' }>
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Unable to read this file.'
 
+function extentText({ min, max }: NonNullable<ReturnType<typeof importedBody>>['bounds']) {
+  return ([0, 1, 2] as const).map(i => +(max[i] - min[i]).toFixed(2)).join(' × ')
+}
+
 export function AssetTools(props: Props) {
   const { def, index, tool } = props
   const model = def.model
@@ -85,6 +89,7 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
     const candidate = featureSchema2.safeParse({
       kind: 'imported', id: initial?.id ?? freshId('import', model.features.map(f => f.id)), name: name.trim() || 'Vendor body',
       body: reference, at, rotationDeg: turn, operation, visibility: levels, material: material.trim() || undefined,
+      ...(operation === 'join' && initial?.support ? { support: true } : {}),
     })
     if (!candidate.success) { setError(candidate.error.issues[0]?.message ?? 'Check the body fields.'); return }
     if (!initial && model.features.length >= 400) { setError('This part already has 400 features.'); return }
@@ -149,7 +154,7 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
         </label>
       </div>
       {body.mesh ? <div className="rounded-md bg-muted p-2 tabular-nums" role="status">
-        {body.mesh.bounds.max.map((v, i) => +(v - body.mesh!.bounds.min[i]!).toFixed(2)).join(' × ')} mm · {body.mesh.triangleCount.toLocaleString()} triangles
+        {extentText(body.mesh.bounds)} mm · {body.mesh.triangleCount.toLocaleString()} triangles
         <p className="truncate text-muted-foreground" title={reference.contentHash}>{reference.contentHash}</p>
       </div> : !body.problem && !pending && <p className="text-muted-foreground">This reference is not loaded. Load it in the host or choose a matching file.</p>}
       <label className="block">Body name<Input className="h-8" value={name} maxLength={80} onChange={e => setName(e.target.value)} /></label>
@@ -169,7 +174,7 @@ function VendorBody({ def, model, initial, index, change }: ToolProps & { initia
       </label>
       <details><summary className="cursor-pointer font-medium">Placement, material and detail</summary>
         <div className="mt-2 flex flex-col gap-2">
-          {(['x', 'y', 'z'] as const).map((key, i) => <DimField key={key} id={'pe-import-' + key} label={['Forward', 'Left', 'Up'][i]!}
+          {([['x', 'Forward'], ['y', 'Left'], ['z', 'Up']] as const).map(([key, label]) => <DimField key={key} id={'pe-import-' + key} label={label}
             params={params} value={at[key]} onChange={dim => setAt({ ...at, [key]: dim })} />)}
           <DimField id="pe-import-turn" label="Rotation" params={params} value={turn} unit="deg" onChange={setTurn} />
           <label className="block">Material<Input value={material} maxLength={80} onChange={e => setMaterial(e.target.value)} /></label>

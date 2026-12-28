@@ -91,6 +91,8 @@ export function serviceSolverOf(serviceId: string): string | undefined {
  * trap arm, an air admittance valve's riser). Drains never branch off vents.
  */
 export const PLUMBING_SERVICE_BRANCHES: readonly ServiceBranchDef[] = [
+  // A return tees off the hot supply. Each side keeps its own flow and sizing calculation.
+  { id: "plumbing_gas.domestic_hot_water_return", serviceId: "domestic_hot_water_return", branchesFrom: ["domestic_hot_water"], continuesFrom: "takeoff_only" },
   // A vent continues end to end only from the top of a stack (a stack vent), never from a drain's low or level end.
   { id: "plumbing_gas.vent", serviceId: "vent", branchesFrom: ["sanitary", "grease_waste", "indirect_waste"], continuesFrom: "upright_top" },
 ];

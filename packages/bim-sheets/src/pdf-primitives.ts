@@ -37,17 +37,20 @@ export function parsePdfColor(raw: string | null | undefined): RGB {
       return rgb(((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255);
     }
     if (/^[0-9a-fA-F]{3}$/.test(hex) || /^[0-9a-fA-F]{4}$/.test(hex)) {
-      const r = Number.parseInt(hex[0]!, 16) * 17;
-      const g = Number.parseInt(hex[1]!, 16) * 17;
-      const b = Number.parseInt(hex[2]!, 16) * 17;
-      return rgb(r / 255, g / 255, b / 255);
+      const channel = (at: number) => (Number.parseInt(hex.charAt(at), 16) * 17) / 255;
+      return rgb(channel(0), channel(1), channel(2));
     }
     return rgb(0, 0, 0);
   }
-  const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*[\d.]+\s*)?\)$/i.exec(s);
+  const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(s);
   if (rgbMatch) {
-    const clamp = (n: number) => Math.max(0, Math.min(255, Number.isFinite(n) ? n : 0)) / 255;
-    return rgb(clamp(Number(rgbMatch[1])), clamp(Number(rgbMatch[2])), clamp(Number(rgbMatch[3])));
+    const r = Number(rgbMatch[1]), g = Number(rgbMatch[2]), b = Number(rgbMatch[3]);
+    // The pattern lets "1.2.3" through, which is not a number.
+    // The PDF paints opacity separately, but an invalid alpha still makes the color invalid.
+    const alpha = Number(rgbMatch[4] ?? 1);
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || !Number.isFinite(alpha)) return rgb(0, 0, 0);
+    const clamp = (n: number) => Math.min(255, n) / 255;
+    return rgb(clamp(r), clamp(g), clamp(b));
   }
   if (s.toLowerCase() === "white") return rgb(1, 1, 1);
   return rgb(0, 0, 0);

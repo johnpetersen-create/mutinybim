@@ -116,3 +116,17 @@ test.each([{ blockedReason: 'View only' }, { revision: 3 }])('blocked or stale r
   expect(screen.getByTestId('propose-merge-merge')).toBeDisabled()
   expect(decide).not.toHaveBeenCalled()
 })
+
+test('a branch with nothing to merge still says what it deleted that Main has', async () => {
+  const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!, merges: async () => jsonAnswer({ ...ANSWER, proposals: [] }) } } }
+  const left = { ...preview, parts: [], notDeleted: [{ elementId: asElementId('s-101'), name: 'Office' }] }
+  render(
+    <EditorHostProvider host={host}>
+      <ProposeMergeDialog open onOpenChange={jest.fn()} projectId="site" branchId="b" blockedReason={null} requestPreview={async () => left} requestApply={jest.fn()} />
+    </EditorHostProvider>,
+  )
+  expect(await screen.findByTestId('propose-merge-not-deleted')).toHaveTextContent('“Option” deleted 1 record that Main still has: Office (s-101). The history doesn\'t show that Main got it from “Option”, so this merge leaves it. Delete it on Main if it should go.')
+  expect(screen.getByTestId('propose-merge-empty')).toHaveTextContent('This branch has nothing that would change Main.')
+  expect(screen.queryByText(/doesn’t already have/)).toBeNull()
+})

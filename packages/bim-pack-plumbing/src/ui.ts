@@ -7,7 +7,7 @@
 export const ADDON_UI = {
   addon: "plumbing_gas",
   name: "Plumbing and gas",
-  tabs: [{ id: "plumbing", label: "Plumbing", placement: "ribbon", plan: "plumbing", scheduleStart: "plumbing_fixture" }],
+  tabs: [{ id: "plumbing", label: "Plumbing", placement: "ribbon", plan: "plumbing", scheduleStart: "plumbing_fixture", discipline: "plumbing" }],
   // New schedule… names these while the add-on is off (schedules/templates.ts; keys and names kept in step by p15-fixture-schedule-template).
   scheduleTemplates: [
     { key: "plumbing_fixture_schedule", name: "Plumbing fixture schedule" },

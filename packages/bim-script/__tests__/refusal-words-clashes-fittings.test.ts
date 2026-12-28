@@ -112,7 +112,7 @@ describe("Showcase P-109: minSeverity keeps the door clearance error and drops t
       reads: { levels: true, kinds: ["wall", "opening", "element_type", "part", "part_type", "run_segment", "run_fitting", "mep_system", "component"] },
       run(ctx) {
         const p109 = (sev: "error" | "warning") => checks.clashes(ctx, { types: ["door_clearance"], scope: "all", minSeverity: sev, maxFindings: 200 })
-          .filter((f) => /P109-/.test(f.message)).map((f) => `${f.severity} ${f.message.slice(0, 12)}`).sort();
+          .filter((f) => /P109-/.test(f.message)).map((f) => `${f.severity} ${f.elementIds.slice().sort().join("|")}`).sort();
         let refused = "";
         try { checks.clashes(ctx, { types: ["door_clearance"], minSeverity: "hard" as never }); } catch (e) { refused = (e as Error).message; }
         ctx.report("p109", { error: p109("error"), warning: p109("warning"), refused });
@@ -120,8 +120,8 @@ describe("Showcase P-109: minSeverity keeps the door clearance error and drops t
     });
     const { output } = await exec(showcase, script);
     expect(output.report?.find((r) => r.label === "p109")?.value).toEqual({
-      error: ["error Door P109-1 "],
-      warning: ["error Door P109-1 ", "warning Door P109-2:"],
+      error: ["error p109-entry-door|p109-stack-co", "error p109-entry-door|p109-stack-s1"],
+      warning: ["error p109-entry-door|p109-stack-co", "error p109-entry-door|p109-stack-s1", "warning p109-interior-door|p109-sink-swing"],
       refused: expect.stringMatching(/"hard" is a clash type, not a severity\. Did you mean minSeverity: "error", or types: \["hard"\]\?/),
     });
   });

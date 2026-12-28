@@ -7,8 +7,8 @@
  * item's load change changes it and an unrelated edit or a no-op edit does not.
  */
 import { canonicalJson, fieldProviderRegistryBuilder, toDocumentRecord, type ModelState } from "../src";
-import { blockAffectedBy, blockFreshness, blockHashInput, fieldBlockTemplateProblem, LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE, renderFieldBlock, serviceOf, UNRESOLVED_TOKEN_TEXT } from "../src/blocks/render";
-import { fieldBlockTextBlock } from "../src/blocks/sheet-block";
+import { blockAffectedBy, blockFreshness, blockHashInput, fieldBlockTemplateProblem, LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE, serviceOf, UNRESOLVED_TOKEN_TEXT } from "../src/blocks/render";
+import { fieldBlockTextBlock, renderFieldBlock } from "../src/blocks";
 import { blockFieldChoices } from "../src/blocks/fields";
 import type { DrawingItem } from "../src/documents";
 import type { ElementId } from "../src/types";
@@ -152,4 +152,13 @@ describe("field blocks: on a sheet", () => {
     const frozen = fieldBlockTextBlock(b.head, item, { frozen: { "blk-1": { text: "Total connected 1 kVA", unresolved: [], dependsOn: [] } } });
     expect(lineTexts(frozen)).toEqual([LOAD_SUMMARY_TITLE, "Total connected 1 kVA"]);
   });
+});
+
+it("includes a comparison in the active profile's unit without leaving an unresolved field", () => {
+  const spec = { template: "Area[ 1.00 {units.m2|}][ 10.76 {units.ft2|}]" };
+  const imperial = renderFieldBlock({ elements: {}, settings: { unitSystem: "imperial" } }, spec);
+  const metric = renderFieldBlock({ elements: {}, settings: { unitSystem: "metric" } }, spec);
+  expect(imperial).toMatchObject({ text: "Area 10.76 ft²", unresolved: [] });
+  expect(metric).toMatchObject({ text: "Area 1.00 m²", unresolved: [] });
+  expect(blockHashInput(metric)).not.toEqual(blockHashInput(imperial));
 });

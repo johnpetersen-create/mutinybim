@@ -99,17 +99,16 @@ export function clarificationEvidenceReview(model: ModelState, spec: Clarificati
     const selector = documentEvidenceOf(row.anchor);
     if (!STAGES.includes(row.stage) || !selector) throw new Error("Choose a known stage and an exact asset digest and location.");
     const matches = byRecord.get(row.recordId)?.filter((a) => anchorKey(a) === anchorKey(selector)) ?? [];
-    if (matches.length !== 1) {
+    const [anchor] = matches;
+    if (matches.length !== 1 || !anchor) {
       stages.push({ stage: row.stage, recordId: row.recordId, status: matches.length ? "ambiguous" : "unavailable" });
       continue;
     }
-    const anchor = matches[0]!;
     if (anchor.reading === "direct") claimedStages.add(row.stage);
     stages.push({ stage: row.stage, recordId: row.recordId, status: anchor.reading === "direct" ? "direct_pin" : "pending_read", anchor });
   }
   const differences: ClarificationEvidenceReview["differences"][number][] = [];
-  for (let i = 0; i < claims.length; i++) {
-    const left = claims[i]!;
+  for (const [i, left] of claims.entries()) {
     if (left.status !== "anchored") continue;
     for (const right of claims.slice(i + 1)) {
       if (right.status !== "anchored" || left.key !== right.key || left.subjectKind !== right.subjectKind || left.subjectId !== right.subjectId) continue;

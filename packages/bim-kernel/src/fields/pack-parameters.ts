@@ -7,7 +7,7 @@ import type { ClassId, FieldDef, FieldReader, ParameterIfc, Registry, RegistryBu
 import type { Kind, UnitCode } from "../registry/units";
 import type { BimElement, ModelState, ParamValue } from "../types";
 import { partCategoryClass } from "../elements/recognise";
-import { parameterUnitForKind, paramValue, type PartTypeDefinition } from "../parts";
+import { PARAM_TEXT_DEFAULT_MAX, parameterUnitForKind, paramValue, type PartTypeDefinition } from "../parts";
 
 /**
  * Parameters a pack declares (KERNEL-FOUNDATION §3.2): one set of parameter
@@ -46,6 +46,12 @@ export interface PackParameter {
   readonly connectorLoadParam?: string;
   /** Explicit relationships to retarget on copy. Other text, even text matching an element id, is literal. */
   readonly copyReference?: "elementId" | { readonly idsIn: string };
+  /**
+   * Contract 1.25.0. Another parameter of the same add-on that is used in place of this one while the same record
+   * has a value for it (exact positions in place of a spacing). Setting this one then would change nothing, so
+   * `set_element_values` refuses it until the other is cleared, as it refuses a height on a wall whose top follows a level.
+   */
+  readonly yieldsTo?: string;
 }
 
 export interface PackParameterSet {
@@ -72,6 +78,23 @@ export function packParameterByKey(): ReadonlyMap<string, PackParameter> {
     for (const ps of set.items(PARAMETER_SET_POINT)) for (const p of ps.parameters) out.set(p.key, p);
     return out;
   });
+}
+
+/**
+ * Why `incoming` can't be written over `stored`: it sets a parameter that another one on the same record is used in
+ * place of (`yieldsTo`), so it would be kept and ignored. Null when every value takes effect. `name` says whose values they are.
+ */
+export function yieldingValueRefusal(name: string, stored: Readonly<Record<string, ParamValue>>, incoming: Readonly<Record<string, ParamValue | null>>): string | null {
+  const parameters = packParameterByKey();
+  for (const [key, value] of Object.entries(incoming)) {
+    const winner = value === null ? undefined : parameters.get(key)?.yieldsTo;
+    if (winner === undefined) continue;
+    const kept = winner in incoming ? incoming[winner] : stored[winner];
+    if (kept === undefined || kept === null || (typeof kept === "string" && kept.trim() === "")) continue;
+    const [mine, theirs] = [parameters.get(key)?.label ?? key, parameters.get(winner)?.label ?? winner];
+    return `${name} has "${theirs}", which is used in place of "${mine}". Clear "${theirs}" in the same edit, or leave "${mine}" out.`;
+  }
+  return null;
 }
 
 function storedValue(el: BimElement | undefined, key: string): unknown {
@@ -210,4 +233,28 @@ export function withPackParameters(base: Registry, set: PackSet = activePackSet(
   }
   byBase.set(base, out);
   return out;
+}
+
+/** The same declared value bounds apply in previews and writes. The write
+ * command also resolves class membership, edit access and peer support. */
+export function fieldValueProblem(field: Pick<FieldDef, "valueType" | "unit" | "label" | "choices" | "maxLength">, value: unknown): string | null {
+  switch (field.valueType) {
+    case "quantity":
+      return typeof value === "number" && Number.isFinite(value) ? null : `${field.label} is a number${field.unit ? ` in ${field.unit}` : ""}`;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${field.label} is yes or no`;
+    case "choice":
+      return typeof value === "string" && (field.choices ?? []).includes(value) ? null : `${field.label} is one of ${(field.choices ?? []).join(", ")}`;
+    default: {
+      if (typeof value !== "string") return `${field.label} is text`;
+      const limit = field.maxLength ?? PARAM_TEXT_DEFAULT_MAX;
+      return value.length <= limit ? null : `${field.label} must be at most ${limit} characters`;
+    }
+  }
+}
+
+/** Check a proposed parameter before there is an instance to edit. */
+export function packParameterValueProblem(key: string, value: unknown): string | null {
+  const field = packParameterByKey().get(key);
+  return field ? fieldValueProblem(field, value) : `${key} is not registered in the active packs`;
 }

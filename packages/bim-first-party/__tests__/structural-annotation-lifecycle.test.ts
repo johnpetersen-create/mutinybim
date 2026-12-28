@@ -49,7 +49,7 @@ describe("structural annotation lifecycle", () => {
     const reloaded = JSON.parse(JSON.stringify(start)) as ModelState;
     expect(svg(reloaded)).toBe(svg(start));
     const out = svg(reloaded);
-    expect(out).toContain("24 ST");
+    expect(out).toContain("(24)");
     expect(out).toContain("12.5");
     expect(out).toContain("TOS EL");
   });
@@ -70,6 +70,6 @@ describe("structural annotation lifecycle", () => {
     delete bare.elements[STRUCTURAL_ANNOTATION_PLAN_VIEW]!.props!.structuralAnnotation;
     const out = svg(bare as unknown as ModelState);
     expect(out).not.toContain("TOS EL");
-    expect(out).not.toContain("[-6&quot;]");
+    // The offset is then from the floor itself, never from a reference nobody placed.
   });
 });

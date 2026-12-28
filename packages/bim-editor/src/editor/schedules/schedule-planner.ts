@@ -1,7 +1,7 @@
-import { commandSchema, displayProfileOf, scheduleColumnPin, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
-import { beginScheduleEdits, ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
-import { pinnedForProfile, PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
-import { createScheduleUnits, type ColumnDisplay, type ScheduleUnits } from '@permitzip/bim-schedules-ui'
+import { commandSchema, displayProfileOf, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
+import { beginScheduleEdits, gridColumnDisplay, ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
+import { PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
+import { createScheduleUnits, type ScheduleUnits } from '@permitzip/bim-schedules-ui'
 import { activePackSet, withModelPacks, type PackSet } from '@permitzip/bim-kernel/packs'
 import { viewScheduleDefinition } from '../../contracts/bim/schedules/view-definition'
 import { openModelSchedule, type CellCommandPlanner, type CellEditBatch, type CellRef, type CellRefusal, type GroupedRowImpact, type TypeScopeImpact } from '@permitzip/bim-sync'
@@ -43,21 +43,7 @@ export function scheduleGridProfile(definition: ScheduleDefinitionV2 | null, uni
  */
 export function scheduleGridUnits(definition: ScheduleDefinitionV2 | null, units: UnitSystem): ScheduleUnits {
   const profile = scheduleGridProfile(definition, units)
-  if (profile === PROFILE_US_FEET_INCHES) return createScheduleUnits(profile)
-  return createScheduleUnits(profile, (column): ColumnDisplay => {
-    const def = definition?.columns.find((c) => c.id === column.id)
-    const kind = column.quantityKind
-    // The unit the definition pins, as the sheet prints it: one from the other system reads as its pair (`ft` is `m` here).
-    const pin = scheduleColumnPin(def, column.unit)
-    const pinned = pin && kind ? pinnedForProfile(pin, def?.precision, kind, profile) : undefined
-    // A sub-list column can share a top-level column's id; it carries the definition's unit only if it is that column.
-    if (pinned && (pin === column.unit || pinned.unit === column.unit)) {
-      const precision = pinned.precision ?? column.precision
-      return { unit: pinned.unit, ...(precision ? { precision } : {}) }
-    }
-    const unit = kind && profile.kinds[kind] ? undefined : column.unit
-    return { ...(unit ? { unit } : {}), ...(column.precision ? { precision: column.precision } : {}) }
-  })
+  return createScheduleUnits(profile, (column) => gridColumnDisplay(column, definition?.columns.find((c) => c.id === column.id), profile))
 }
 
 /** Many set_parameters on the same element and scope merge into one; anything else needs a batch. */
@@ -148,7 +134,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
       if (plan.scope === 'type' && plan.confirm) {
         typeScope.push({ typeLabel: plan.typeLabel, instanceCount: plan.affectedElementIds.length, columnHeading: heading })
       } else if (plan.scope === 'instance' && plan.confirm) {
-        groupedRows.push({ rowKey: edit.rowKey, itemCount: plan.affectedElementIds.length, columnHeading: heading, message: plan.confirm })
+        groupedRows.push({ rowKey: edit.rowKey, itemCount: plan.affectedElementIds.length, columnHeading: heading, message: plan.confirm, ...(plan.lockedCount ? { lockedCount: plan.lockedCount } : {}) })
       }
     }
     if (refusals.length > 0 || commands.length === 0) return { command: null, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals }

@@ -6,14 +6,20 @@
  * is the caller's (a view index); without one, a sheet scope covers nothing,
  * so it can never approve more than the lead meant.
  *
- * Every answer is per element; nothing here scans the model.
+ * Every answer is per element; nothing here scans the model. What part types
+ * are drawn from is read once, and only when a stored file is among them.
  */
 import { activeCategoryRegistry } from "../categories/registry";
 import { elementClass } from "../categories/element";
 import { resolveField } from "../fields/resolver";
-import { partitionOf } from "../partition";
+import { GLOBAL_PARTITION, partitionOf } from "../partition";
+import { MESH_FILE_KIND, meshFileIdsOf } from "../part-model/mesh-file";
 import { disciplineOfStoredCategory } from "../parts";
+import { connectorDomainOf, systemRules } from "../routing/rules";
+import type { MepSystem } from "../routing/types";
+import { isWalkedService, serviceById } from "../services/registry";
 import type { ScheduleValueFilter } from "../schedules/definition";
+import { elementsOfKind } from "../store";
 import type { BimElement, ModelState, Partition } from "../types";
 import type { CoverageContext } from "./types";
 
@@ -46,6 +52,13 @@ function filterHolds(value: string | number | boolean | null, text: string, f: S
   }
 }
 
+/** Unknown services can draw as generic pipe. That fallback cannot choose a reviewer. */
+function routedService(el: MepSystem) {
+  const row = serviceById(el.systemKind);
+  if (!row?.asSystem || !isWalkedService(row) || row.connector !== connectorDomainOf(el.domain)) return null;
+  return systemRules(el.systemKind).domain === el.domain ? row : null;
+}
+
 /**
  * The area shown in queries and used for review. Keep transport partitions
  * intact: types are global dependencies and legacy drawings use a default
@@ -54,6 +67,11 @@ function filterHolds(value: string | number | boolean | null, text: string, f: S
  */
 export function reviewPartition(el: BimElement): Partition {
   const stored = partitionOf(el);
+  // Native systems travel to every level with the global placeholder. Keep explicit trade assignments.
+  if (el.kind === "mep_system" && stored.level === GLOBAL_PARTITION.level && stored.zone === GLOBAL_PARTITION.zone && stored.discipline === GLOBAL_PARTITION.discipline) {
+    const service = routedService(el);
+    if (service) return { ...stored, discipline: service.discipline };
+  }
   if (el.kind === "part_type") return { ...stored, discipline: disciplineOfStoredCategory(el.definition.category) };
   if (el.kind === "drawing_item" && el.shape === "markup") return { ...stored, discipline: "documentation" };
   return stored;
@@ -67,11 +85,23 @@ export interface ModelCoverageOptions {
 export function modelCoverageContext(model: Pick<ModelState, "elements">, options: ModelCoverageOptions = {}): CoverageContext {
   const { elements } = model;
   const registry = activeCategoryRegistry();
+  // A stored file is reviewed with the part type drawn from it: nobody approves a file by itself.
+  let files: Map<string, string> | null = null;
+  const fileDiscipline = (id: string) => {
+    if (!files) {
+      files = new Map();
+      for (const type of elementsOfKind(elements, "part_type")) for (const file of meshFileIdsOf(type.definition)) {
+        if (!files.has(file)) files.set(file, reviewPartition(type).discipline);
+      }
+    }
+    return files.get(id);
+  };
   return {
-    disciplineOf: (el) => reviewPartition(el).discipline,
+    disciplineOf: (el) => (String(el.kind) === MESH_FILE_KIND ? fileDiscipline(el.id) : undefined) ?? reviewPartition(el).discipline,
     classOf: (el) => elementClass(elements, el, registry) ?? undefined,
     isA: (classId, ancestor) => classId === ancestor || registry.lineage(classId).includes(ancestor),
     systemsOf: (el) => {
+      if (el.kind === "mep_system" && routedService(el)) return [el.id, el.systemKind];
       const out: string[] = [];
       for (const key of ["systemId", "service"]) {
         const v = stringField(el, key);

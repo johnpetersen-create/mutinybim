@@ -1,3 +1,4 @@
+import { completeSum } from "../math/complete-sum";
 import { activeServiceRegistry, serviceById, serviceLabel, type ServiceRegistry } from "../services/registry";
 import type { ModelState } from "../types";
 import { networkForService, tradeAdapter } from "./model";
@@ -116,7 +117,12 @@ interface Tree {
 function spanningTree(problem: NetworkSolveProblem, root: string): Tree | string {
   const adj = new Map<string, LoopEdge[]>();
   for (const n of problem.nodes) adj.set(n.id, []);
+  const edgeIds = new Set<string>();
   for (const e of problem.edges) {
+    // The spanning tree and signed-flow map are keyed by this identity.
+    // Two distinct edges may be parallel, but may not share an id.
+    if (edgeIds.has(e.id)) return `two edges are both ${e.id}`;
+    edgeIds.add(e.id);
     const a = adj.get(e.from);
     const b = adj.get(e.to);
     if (!a || !b) return `edge ${e.id} joins ${e.from} and ${e.to}, but ${a ? e.to : e.from} isn't a node of the network`;
@@ -207,7 +213,15 @@ export function solveLoopNetwork(problem: NetworkSolveProblem, options?: Partial
     net += d;
     scale = Math.max(scale, Math.abs(d));
   }
-  if (Math.abs(net) > Math.max(opts.tolerance, scale * 1e-9)) return { status: "invalid", message: `${label} network draws ${net > 0 ? "more" : "less"} than it is supplied (out of balance by ${net}); every demand needs a source` };
+  if (!Number.isFinite(net)) return { status: "invalid", message: `${label} network demand sum is not finite` };
+  const balanceTolerance = (draw: number) => Math.max(opts.tolerance, Math.abs(draw) * 1e-9);
+  if (Math.abs(net) > balanceTolerance(scale)) return { status: "invalid", message: `${label} network draws ${net > 0 ? "more" : "less"} than it is supplied (out of balance by ${net}); every demand needs a source` };
+  if (problem.reference && (!demand.has(problem.reference.nodeId) || !Number.isFinite(problem.reference.potential))) {
+    return { status: "invalid", message: `${label} network needs a reference node in the network with finite potential` };
+  }
+  for (const edge of problem.edges) if (edge.initialFlow !== undefined && !Number.isFinite(edge.initialFlow)) {
+    return { status: "invalid", message: `edge ${edge.id} has a non-finite starting flow` };
+  }
   const root = problem.reference?.nodeId ?? problem.nodes.find((n) => (n.demand ?? 0) < 0)?.id ?? problem.nodes[0]?.id ?? "";
   const tree = spanningTree(problem, root);
   if (typeof tree === "string") return { status: "invalid", message: `${label} network can't be solved: ${tree}` };
@@ -233,8 +247,11 @@ export function solveLoopNetwork(problem: NetworkSolveProblem, options?: Partial
     subtotal.set(p, (subtotal.get(p) ?? 0) + need);
   }
 
+  for (const flow of flows.values()) if (!Number.isFinite(flow)) {
+    return { status: "invalid", message: `${label} network starting flows are not finite` };
+  }
   const loops = tree.chords.map((c) => loopOf(c, tree));
-  const broke: { at: string | null } = { at: null };
+  const broke: { at: string | null; numerical?: string } = { at: null };
   const outcome = iterateToConvergence(
     flows,
     (state) => {
@@ -245,15 +262,30 @@ export function solveLoopNetwork(problem: NetworkSolveProblem, options?: Partial
         let slope = 0;
         for (const { edge, sign } of loop) {
           const d = problem.drop(edge, next.get(edge.id) ?? 0);
+          if (!Number.isFinite(d.drop) || !Number.isFinite(d.slope) || d.slope < 0) {
+            broke.numerical = `edge ${edge.id} needs a finite drop and a finite nonnegative slope`;
+            return { next, residual: Number.NaN };
+          }
           sum += sign * d.drop;
-          slope += Math.abs(d.slope);
+          slope += d.slope;
+          if (!Number.isFinite(sum) || !Number.isFinite(slope)) {
+            broke.numerical = `loop closed by ${loop[0]?.edge.id} has a non-finite drop or slope sum`;
+            return { next, residual: Number.NaN };
+          }
         }
         if (!(slope > 0)) {
           broke.at = loop[0]?.edge.id ?? null;
           return { next, residual: Number.NaN };
         }
         const dq = -sum / slope;
-        for (const { edge, sign } of loop) next.set(edge.id, (next.get(edge.id) ?? 0) + sign * dq);
+        for (const { edge, sign } of loop) {
+          const flow = (next.get(edge.id) ?? 0) + sign * dq;
+          if (!Number.isFinite(flow)) {
+            broke.numerical = `edge ${edge.id} has a non-finite corrected flow`;
+            return { next, residual: Number.NaN };
+          }
+          next.set(edge.id, flow);
+        }
         largest = Math.max(largest, Math.abs(dq));
       }
       return { next, residual: largest };
@@ -261,7 +293,37 @@ export function solveLoopNetwork(problem: NetworkSolveProblem, options?: Partial
     opts,
   );
 
+  if (broke.numerical !== undefined) return { status: "invalid", message: `${label} network can't be solved: ${broke.numerical}` };
   const final = outcome.state;
+  if (outcome.status === "converged") {
+    // A large starting circulation can round away a small demand. Check the returned
+    // flows against each local demand so a large branch cannot mask a smaller one.
+    const balances = new Map<string, number[]>();
+    for (const [id, draw] of demand) balances.set(id, [draw]);
+    for (const edge of problem.edges) {
+      const flow = final.get(edge.id) ?? Number.NaN;
+      balances.get(edge.from)?.push(flow);
+      balances.get(edge.to)?.push(-flow);
+    }
+    for (const [id, terms] of balances) {
+      const imbalance = completeSum(terms);
+      if (imbalance === null || Math.abs(imbalance) > balanceTolerance(demand.get(id) ?? 0)) {
+        return { status: "invalid", message: `${label} network flows do not balance at node ${id}. Check the demands and starting flows.` };
+      }
+    }
+
+    // A last correction can leave an edge outside its drop rule's numerical domain,
+    // even when the correction itself met tolerance. Check each used loop edge once.
+    const checked = new Set<LoopEdge>();
+    for (const loop of loops) for (const { edge } of loop) {
+      if (checked.has(edge)) continue;
+      checked.add(edge);
+      const d = problem.drop(edge, final.get(edge.id) ?? 0);
+      if (!Number.isFinite(d.drop) || !Number.isFinite(d.slope) || d.slope < 0) {
+        return { status: "invalid", message: `edge ${edge.id} needs a finite drop and a finite nonnegative slope at the final flow` };
+      }
+    }
+  }
   let potentials: Record<string, number> | null = null;
   if (problem.reference) {
     potentials = { [root]: problem.reference.potential };
@@ -270,8 +332,13 @@ export function solveLoopNetwork(problem: NetworkSolveProblem, options?: Partial
       const p = tree.parent.get(n);
       if (!e || p === undefined) continue;
       const pp = potentials[p] ?? 0;
-      const d = problem.drop(e, final.get(e.id) ?? 0).drop;
-      potentials[n] = e.to === n ? pp - d : pp + d;
+      const d = problem.drop(e, final.get(e.id) ?? 0);
+      if (!Number.isFinite(d.drop) || !Number.isFinite(d.slope) || d.slope < 0) {
+        return { status: "invalid", message: `edge ${e.id} needs a finite drop and a finite nonnegative slope` };
+      }
+      const potential = e.to === n ? pp - d.drop : pp + d.drop;
+      if (!Number.isFinite(potential)) return { status: "invalid", message: `node ${n} has a non-finite potential` };
+      potentials[n] = potential;
     }
   }
   const message =

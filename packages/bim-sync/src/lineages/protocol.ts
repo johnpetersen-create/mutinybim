@@ -76,8 +76,8 @@ export type LineageServerMessage =
   | { readonly type: "lineage_compare_result"; readonly requestId: string; readonly ancestor: LineageAnchor; readonly differences: readonly LineageDifference[]; readonly truncated: boolean }
   /** `seq`: the sign-off record's sequence; `revision`: the target's new revision for an accept back. */
   | { readonly type: "lineage_act_recorded"; readonly requestId: string; readonly act: LineageAct; readonly seq?: number; readonly revision?: number }
-  /** `changedIds`: every record the copy changed since `anchor`, or the chosen ones (sorted); `headRevision`: the copy's head they were read at. */
-  | { readonly type: "lineage_delta_result"; readonly requestId: string; readonly anchor: LineageAnchor; readonly headRevision: number; readonly changedIds: readonly string[]; readonly deltaDigest: string }
+  /** `changedIds`: every record the copy changed since `anchor`, or the chosen ones (sorted); `names`: what people call each, sent with the whole list (older servers don't); `headRevision`: the copy's head they were read at. */
+  | { readonly type: "lineage_delta_result"; readonly requestId: string; readonly anchor: LineageAnchor; readonly headRevision: number; readonly changedIds: readonly string[]; readonly names?: Readonly<Record<string, string>>; readonly deltaDigest: string }
   | { readonly type: "request_refused"; readonly requestId: string; readonly reason: string };
 
 /** The feature a server advertises before a client may send each message. */

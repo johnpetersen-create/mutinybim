@@ -100,8 +100,10 @@ export function VisualAsset({ asset, save }: { asset?: PartVisualAsset; save: (v
       return rows.some(Boolean) ? rows.map(Number) : undefined
     }
     const uri = get('uri')
+    // The digest names the file that was there. Another address is another file, until somebody says which.
+    const digest = uri !== asset?.uri && get('digest') === asset?.digest ? undefined : get('digest') || undefined
     const parsed = partVisualAssetSchema.safeParse({
-      uri, format, digest: get('digest') || undefined, scale: get('scale') ? Number(get('scale')) : undefined,
+      uri, format, digest, scale: get('scale') ? Number(get('scale')) : undefined,
       offsetMm: values('offsetMm'), rotationDeg: values('rotationDeg'),
     })
     if (/^\/[\\/]/.test(uri)) return setError('Use a single leading slash for local paths.')

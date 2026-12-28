@@ -11,7 +11,7 @@
  * cathedral ceiling, a truss under its roof, framing seated on a wall, posts
  * and plates in their wall, partitions, openings and phases that never meet.
  */
-import { HOST_VOID_POINT, OPENING_SILL_KEY, type BimElement, type ModelState, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
+import { ANALYTICAL_STAND_IN_KEY, HOST_VOID_POINT, OPENING_SILL_KEY, type BimElement, type ModelState, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
 import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit, type Finding } from "../src";
@@ -172,6 +172,31 @@ describe("a ceiling and the roof over it", () => {
     m.ok({ type: "create_level", levelId: "L3", name: "High roof", elevationMm: 14 * FT });
     m.ok({ type: "create_element", kind: "architecture.roof", elementId: "high", levelId: "L3", placement: { kind: "area", outline: box(0, 0, 40, 24) }, size: { thicknessMm: 8 * IN }, values: { "architecture.roof_form": "flat" } });
   }
+
+  it("does not count an analytical roof as cover above a ceiling", () => {
+    const m = site();
+    roof(m, { rise: 0 });
+    ceiling(m, 13, box(1, 1, 39, 23));
+    m2(m);
+    expect(ceilings(m)).toEqual([]);
+    m.ok({ type: "set_element_values", elementIds: ["high"], values: { [ANALYTICAL_STAND_IN_KEY]: true } });
+    expect(ceilings(m).map((f) => f.elementIds)).toEqual([["clg", "roof"]]);
+  });
+
+  it("requires cover while the ceiling and lower roof stand together, including a change of roofs", () => {
+    const m = site();
+    roof(m, { rise: 0 });
+    ceiling(m, 13, box(1, 1, 39, 23));
+    m.ok({ type: "set_element_phases", ids: ["roof", "clg"], phaseCreated: "phase-existing" });
+    m2(m);
+    m.ok({ type: "set_element_phases", ids: ["high"], phaseCreated: "phase-new" });
+    // The new upper roof cannot hide the existing exposed ceiling.
+    expect(ceilings(m)).toMatchObject([{ elementIds: ["clg", "roof"], message: expect.stringContaining("in phase Existing") }]);
+    // An old slab covers it until the new roof takes over.
+    m.ok({ type: "create_element", kind: "slab", elementId: "old", levelId: "L3", placement: { kind: "area", outline: box(0, 0, 40, 24) }, size: { thicknessMm: 6 * IN } });
+    m.ok({ type: "set_element_phases", ids: ["old"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    expect(ceilings(m)).toEqual([]);
+  });
 
   it("skips an open-to-structure area and a roof demolished before the ceiling is built", () => {
     const open = site();

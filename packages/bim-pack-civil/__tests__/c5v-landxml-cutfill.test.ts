@@ -33,13 +33,13 @@
  */
 import { readFileSync } from "node:fs";
 import { qty, to, type UnitFor } from "@permitzip/bim-units";
-import { asElementId, commandSchema, DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, commandSchema, DEFAULT_SETTINGS, planCommit, planObstaclesInBand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { bindModelPacks, PackSet, runPackCalc, withPackSet } from "@permitzip/bim-pack";
 import { querySurfaceElevation, sampleSurfaceAlongPath } from "@permitzip/bim-pack/runtime";
 import { IMPORT_LANDXML_SURFACES } from "../src/grading-command";
 import { importLandXml, MAX_TIN_POINTS, MAX_XML_DEPTH } from "../src/landxml";
 import { CIVIL_PACK } from "../src/pack";
-import { GRADING_SURFACE_KIND_ROW, readGradingSurfaces, type GradingSurface, type SurfaceRole, type TinFace, type TinVertex } from "../src/surfaces";
+import { GRADING_SURFACE_KIND_ROW, gradingSurfaceRecord, readGradingSurfaces, type GradingSurface, type SurfaceRole, type TinFace, type TinVertex } from "../src/surfaces";
 import { cutFillBetween } from "../src/tin-volume";
 
 const DEMO_SITE = readFileSync(new URL("./fixtures/demo-site.landxml", import.meta.url), "utf8");
@@ -298,7 +298,7 @@ describe("grading surfaces in the model", () => {
     expect(value("cut_yd3")).toBeCloseTo(0, 6);
     expect(value("net_yd3")).toBeCloseTo(5000 / 27, 5);
     expect(value("overlap_area_ft2")).toBeCloseTo(4000, 3);
-    expect(run.run.issues.some((issue) => /licensed civil engineer/.test(issue.message))).toBe(true);
+    expect(run.run.issues.some((issue) => /Not for permit or bid/.test(issue.message))).toBe(true);
     expect(run.run.citations.map((c) => c.text).join(" ")).toMatch(/Prismoidal volume/);
   });
 
@@ -433,6 +433,64 @@ describe("grading surfaces in the model", () => {
     expect(to(result.fill, "ft3")).toBeCloseTo(320 * 320, 2);
     expect(to(result.cut, "ft3")).toBeCloseTo(0, 6);
     expect(elapsedMs).toBeLessThan(500);
+  });
+
+  function display(existing: GradingSurface, ...others: GradingSurface[]) {
+    const el = gradingSurfaceRecord(asElementId(existing.id), existing);
+    const elements = Object.fromEntries([el, ...others.map(s => gradingSurfaceRecord(asElementId(s.id), s))].map(e => [e.id, e]));
+    const mesh = GRADING_SURFACE_KIND_ROW.solid?.(el, { elements, floorMm: 0 });
+    if (mesh?.form !== "mesh") throw new Error("Expected visible existing ground");
+    return mesh;
+  }
+
+  it("keeps separate surveys and triangles sharing only a diagonal even with identical bounds", () => {
+    const west = tin("west", "existing", "m", [["1", 0, 0, 0], ["2", 10, 0, 1], ["3", 0, 10, 0]], [{ a: 0, b: 1, c: 2 }]);
+    const east = tin("east", "proposed", "m", [["1", 10, 10, 0], ["2", 10, 0, 0], ["3", 0, 10, 0]], [{ a: 0, b: 1, c: 2 }]);
+    const remote = rect("pad", "proposed", "m", 1000, 440, 1040, 480, 1);
+    expect(display(west, east, remote)).toEqual(display(west));
+  });
+
+  it("rechecks a remote survey moved onto a proposal under the same id", () => {
+    const level = { levelId: "L1", levelName: "Level 1" };
+    const base = commit(empty(), { type: "create_level", levelId: level.levelId, name: level.levelName, elevationMm: 0 });
+    const proposal = gradingSurfaceRecord(asElementId("pg"), rect("pg", "proposed", "m", 0, 0, 15, 15, 0), level);
+    const check = (x: number) => {
+      const survey = gradingSurfaceRecord(asElementId("eg"), rect("eg", "existing", "m", x, 0, x + 10, 10, 1), level);
+      const model = { ...base, elements: { ...base.elements, eg: survey, pg: proposal } };
+      return withPackSet(SET, () => planObstaclesInBand(model, "L1", { bottomMm: 50, topMm: 2000 }));
+    };
+    const remote = check(1000);
+    expect(remote.unread).toEqual([]);
+    expect(remote.obstacles.some(o => o.id === "eg")).toBe(true);
+    expect(check(1).unread).toEqual(["eg"]);
+  });
+
+  it("keeps the uncovered slope at its original elevations and texture coordinates around overlapping proposals", () => {
+    const old = rect("old", "existing", "m", 0, 0, 10, 10, (x, y) => 1 + x / 10 + y / 20);
+    const east = rect("east", "proposed", "m", 5, 0, 12, 10, 3, "anti");
+    const north = rect("north", "proposed", "mm", 0, 6000, 8000, 12000, 4000);
+    const { positionsMm, indices, uvs } = display(old, east, north);
+    let area = 0;
+    for (let i = 0; i < positionsMm.length; i += 3) {
+      const x = positionsMm[i]!, y = positionsMm[i + 1]!;
+      expect(x).toBeLessThanOrEqual(5000);
+      expect(y).toBeLessThanOrEqual(6000);
+      expect(positionsMm[i + 2]).toBeCloseTo(1000 + x / 10 + y / 20, 6);
+      expect(uvs?.[i / 3 * 2]).toBeCloseTo(x / 10_000);
+      expect(uvs?.[i / 3 * 2 + 1]).toBeCloseTo(y / 10_000);
+    }
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i]! * 3, b = indices[i + 1]! * 3, c = indices[i + 2]! * 3;
+      const twice = (positionsMm[b]! - positionsMm[a]!) * (positionsMm[c + 1]! - positionsMm[a + 1]!)
+        - (positionsMm[b + 1]! - positionsMm[a + 1]!) * (positionsMm[c]! - positionsMm[a]!);
+      expect(twice).toBeGreaterThan(0);
+      area += twice / 2;
+    }
+    expect(area).toBeCloseTo(5000 * 6000, 4);
+    const el = gradingSurfaceRecord(asElementId(old.id), old);
+    const cover = gradingSurfaceRecord(asElementId(east.id), east);
+    const whole = GRADING_SURFACE_KIND_ROW.solid?.(el, { elements: { [el.id]: el, [cover.id]: cover }, floorMm: 0, whole: true });
+    expect(whole?.form === "prisms" && whole.blocks).toHaveLength(2);
   });
 
   it("provides 3D solid prisms, civil-only 2D contour graphics, pick outline, and tag text for grading surfaces", () => {

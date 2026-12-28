@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import { createDemoLinkedModels } from '../../bim-editor/demo/local-linked-model
 import { createDemoProposals } from '../../bim-editor/demo/local-proposals';
 import { proposeProgressSchema, proposeStartedSchema, proposeStateSchema } from '../../bim-editor/src/contracts/building-model/ifc-import/contract';
 import { IfcText, architectureAndStructure, hostModel } from '../../bim-ifc/__tests__/i9-fixtures';
+import { material, segment, start as startIfc } from '../../bim-ifc/__tests__/revit-mep-fixtures';
 import { LocalLinkedModels, type LinkedConverter } from '../src/linked-models';
 import { LocalProposals, ReadFailed, childProcessReader, readerOutcome, type LinkedReader } from '../src/local-proposals';
 
@@ -75,7 +76,7 @@ function heldReader() {
   return { reader, calls };
 }
 
-async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number; readonly afterSubmit?: () => Promise<void> } = {}) {
+async function serve(dir: string, read: LinkedReader, options: { readonly chunkSize?: number; readonly keepFinishedRuns?: number; readonly keepReadingMs?: number; readonly afterSubmit?: () => Promise<void> } = {}) {
   const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: projectId } as ModelState);
   const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert: fakeConverter });
   const proposals = new LocalProposals({
@@ -139,10 +140,10 @@ async function waitFor<T>(read: () => Promise<T>, done: (v: T) => boolean): Prom
 type Served = Awaited<ReturnType<typeof serve>>;
 
 /** Link the fixture IFC; `convert: false` leaves its version waiting. */
-async function link(s: Served, convert = true, referenceId?: string): Promise<{ referenceId: string; versionId: string }> {
-  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { ...(referenceId ? { referenceId } : {}), fileName: 'Shell.ifc', bytes: IFC.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
+async function link(s: Served, convert = true, referenceId?: string, file = IFC): Promise<{ referenceId: string; versionId: string }> {
+  const started = await s.linked.linkedModels.startUpload!({ projectId, request: { ...(referenceId ? { referenceId } : {}), fileName: 'Shell.ifc', bytes: file.length, label: 'Main St shell', discipline: 'architecture', disciplines: ['architecture', 'structure'] } });
   const body = await started.json() as { referenceId: string; versionId: string; sourcePath: string };
-  const handle = await s.linked.linkedModels.putFile!({ sourcePath: body.sourcePath, file: new Blob([new Uint8Array(IFC)]) }, () => undefined);
+  const handle = await s.linked.linkedModels.putFile!({ sourcePath: body.sourcePath, file: new Blob([new Uint8Array(file)]) }, () => undefined);
   await handle.done;
   if (convert) {
     await s.linked.linkedModels.convert!({ projectId, versionId: body.versionId });
@@ -219,6 +220,226 @@ describe('Propose changes in the local demo', () => {
       await s.close();
     }
   });
+
+  it('retries only the selected pipe group from this person’s report and unchanged placement', async () => {
+    const t = startIfc();
+    const pipes = [12.7, 19.05].map((diameter, i) => {
+      const pipe = segment(t, 'IFCPIPESEGMENT', 'Pipe', [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: diameter / 2 });
+      t.pset('Dimensions', [pipe.id], { Size: i === 0 ? '15 mmø' : '20 mmø' });
+      return pipe.id;
+    });
+    material(t, 'Copper', pipes);
+    t.pset('Mechanical', pipes, { 'System Classification': 'Domestic Cold Water', 'System Name': 'Cold Water 1' });
+    const s = await serve(dir, inProcessReader);
+    try {
+      const { referenceId } = await link(s, true, undefined, Buffer.from(t.text()));
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['plumbing'] } });
+      const before = await s.host.main.sequencer.head();
+      const agreement = async () => proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const agreementVersion = await agreement();
+      const asked = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      const predicted = await finished(s, referenceId, asked.runId);
+      expect(predicted).toMatchObject({ status: 'done', branchId: null, report: { converted: 0 } });
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'As drawn' })).body);
+      const first = await finished(s, referenceId, runId);
+      expect(first).toMatchObject({ status: 'failed', branchId: null, report: { converted: 0 } });
+      expect(first.report?.pipeSizeReview).toEqual(predicted.report?.pipeSizeReview);
+      const half = first.report?.pipeSizeReview?.groups.find(g => g.nominalMm === 12.7);
+      expect(half).toMatchObject({ outsideMm: 15.875, reviewed: false, planned: 0 });
+      if (!half) throw new Error('Missing review group');
+      const request = (groupIds: string[]) => ({ agreementVersion, name: 'Reviewed', reviewPipeSizesFromRun: { runId, groupIds } });
+      for (const ids of [[half.id, 'unknown'], [half.id, half.id]]) {
+        expect((await start(s, referenceId, request(ids))).status).toBe(409);
+      }
+      const valid = request([half.id]);
+      const other = createDemoProposals({ ...person, userId: 'other' }, (href, init) => s.get(String(href), init));
+      const otherVersion = proposeStateSchema.parse(await (await other.state({ projectId, referenceId }, {})).json()).agreement.version;
+      expect((await other.start({ projectId, referenceId, body: { ...valid, agreementVersion: otherVersion } })).status).toBe(409);
+      const retry = proposeStartedSchema.parse((await start(s, referenceId, valid)).body);
+      const done = await finished(s, referenceId, retry.runId);
+      expect(done.status).toBe('done');
+      expect(done.report?.pipeSizeReview?.groups).toEqual(expect.arrayContaining([
+        expect.objectContaining({ nominalMm: 12.7, reviewed: true, planned: 1 }),
+        expect.objectContaining({ nominalMm: 19.05, reviewed: false, planned: 0 }),
+      ]));
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId);
+      const head = await (await s.host.open(branch!.modelId))!.store.head();
+      expect(elementValues(head.elements).flatMap(e => e.kind === 'run_segment' && e.size.shape === 'pipe' ? [e.size.nominalMm] : [])).toEqual([12.7]);
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 2, y: 0, z: 0, rotationDeg: 0 } } });
+      expect((await start(s, referenceId, { ...valid, agreementVersion: await agreement() })).status).toBe(409);
+      expect(await s.host.main.sequencer.head()).toEqual(before);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('lands a pipe of an unknown material only as the product this person chose for it, with any reviewed size', async () => {
+    const t = startIfc();
+    // A drain sloped 100 mm in 3 m whose only material is "Plastic", and a ½ in copper pipe drawn at its nominal size.
+    const drain = segment(t, 'IFCPIPESEGMENT', 'Drain', [0, 0, 3100], [3000, 0, 3000], { r: 48.26 / 2 })
+    t.pset('Mechanical', [drain.id], { 'System Classification': 'Sanitary', 'System Name': 'Sanitary 1', Material: 'Plastic' })
+    const copper = segment(t, 'IFCPIPESEGMENT', 'Pipe', [0, 1000, 3000], [3000, 1000, 3000], { r: 12.7 / 2 })
+    t.pset('Dimensions', [copper.id], { Size: '15 mmø' })
+    material(t, 'Copper', [copper.id])
+    t.pset('Mechanical', [copper.id], { 'System Classification': 'Domestic Cold Water', 'System Name': 'Cold Water 1' })
+    const s = await serve(dir, inProcessReader)
+    try {
+      const { referenceId } = await link(s, true, undefined, Buffer.from(t.text()))
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['plumbing'] } })
+      const before = await s.host.main.sequencer.head()
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'As drawn' })).body)
+      const first = await finished(s, referenceId, runId)
+      const [plastic] = first.report?.pipeMaterialReview?.materials ?? []
+      const pvc = plastic?.products.find(g => g.product === 'PVC DWV, schedule 40')
+      const abs = plastic?.products.find(g => g.product === 'ABS DWV, schedule 40')
+      const half = first.report?.pipeSizeReview?.groups.find(g => g.nominalMm === 12.7)
+      if (!pvc || !abs || !half) throw new Error('Missing a choice in the report')
+      expect(plastic).toMatchObject({ wordings: ['Plastic'], count: 1 })
+      expect(pvc).toMatchObject({ count: 1, chosen: false, planned: 0 })
+      const choose = (groupIds: string[], from = runId) => ({ agreementVersion, name: 'Chosen', choosePipeMaterialsFromRun: { runId: from, groupIds } })
+      for (const ids of [[pvc.id, abs.id], [pvc.id, 'unknown'], [half.id]]) {
+        expect((await start(s, referenceId, choose(ids))).status).toBe(409)
+      }
+      const retry = proposeStartedSchema.parse((await start(s, referenceId, { ...choose([pvc.id]), reviewPipeSizesFromRun: { runId, groupIds: [half.id] } })).body)
+      const done = await finished(s, referenceId, retry.runId)
+      expect(done.status).toBe('done')
+      expect(done.report?.pipeMaterialReview?.materials[0]?.products).toContainEqual({ ...pvc, chosen: true, planned: 1 })
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId)
+      const head = await (await s.host.open(branch!.modelId))!.store.head()
+      const runs = elementValues(head.elements).flatMap(e => e.kind === 'run_segment' && e.size.shape === 'pipe' ? [e] : [])
+      expect(runs.map(r => [r.size, r.provenance?.importChoices?.map(c => c.kind)])).toEqual(expect.arrayContaining([
+        [{ shape: 'pipe', nominalMm: 38.1, material: 'pvc', spec: 'dwv_sch40' }, ['pipe_material']],
+        [expect.objectContaining({ nominalMm: 12.7, material: 'copper' }), ['pipe_size']],
+      ]))
+      expect(runs).toHaveLength(2)
+      // A choice is read only from the report it was offered in: not again from the run that used it.
+      expect((await start(s, referenceId, choose([pvc.id], retry.runId))).status).toBe(409)
+      expect(await s.host.main.sequencer.head()).toEqual(before)
+    } finally {
+      await s.close()
+    }
+  })
+
+  /** Sanitary drains sloped 100 mm in 3 m until levelFrom, each [outside diameter, the file's material word]. */
+  function drains(pipes: readonly (readonly [number, string])[], levelFrom = Infinity): typeof IFC {
+    const t = startIfc()
+    pipes.forEach(([od, word], i) => {
+      const drain = segment(t, 'IFCPIPESEGMENT', `Drain ${i}`, [0, i * 1000, i >= levelFrom ? 3000 : 3100], [3000, i * 1000, 3000], { r: od / 2 })
+      t.pset('Mechanical', [drain.id], { 'System Classification': 'Sanitary', 'System Name': 'Sanitary 1', Material: word })
+    })
+    return Buffer.from(t.text())
+  }
+
+  /** Link `file` for plumbing, propose it once with nothing chosen, and hand back its report and a way to choose from it. */
+  async function firstReport(s: Served, file: typeof IFC) {
+    const { referenceId } = await link(s, true, undefined, file)
+    await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['plumbing'] } })
+    const version = async () => proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version
+    const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: await version(), name: 'As drawn' })).body)
+    const materials = (await finished(s, referenceId, runId)).report?.pipeMaterialReview?.materials ?? []
+    const id = (product: string) => {
+      const found = materials.flatMap(m => m.products).find(g => g.product === product)
+      if (!found) throw new Error(`${product} is not offered`)
+      return found.id
+    }
+    const choose = async (groupIds: string[]) => start(s, referenceId, { agreementVersion: await version(), name: 'Chosen', choosePipeMaterialsFromRun: { runId, groupIds } })
+    return { referenceId, materials, id, choose }
+  }
+
+  it('counts only landed pipes when a chosen drain is refused for its slope', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      const { referenceId, id, choose } = await firstReport(s, drains([[48.26, 'Plastic'], [48.26, 'Plastic'], [15.875, 'Plastic']], 1))
+      const { runId } = proposeStartedSchema.parse((await choose([id('PVC DWV, schedule 40')])).body)
+      const done = await finished(s, referenceId, runId)
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId)
+      const head = await (await s.host.open(branch!.modelId))!.store.head()
+      expect(elementValues(head.elements).filter(e => e.kind === 'run_segment')).toHaveLength(1)
+      expect(done.report?.pipeMaterialReview?.materials[0]?.products).toContainEqual(expect.objectContaining({ chosen: true, planned: 2 }))
+      expect(done.report).toMatchObject({ converted: 1, stayLinked: 2 })
+      expect(done.report?.summary).toMatch(/^Converted 1 pipe[.]/)
+      expect(done.report?.classes).toContainEqual(expect.objectContaining({ label: 'Pipe', converted: 1 }))
+      expect(done.report?.classes.flatMap(c => c.linked).reduce((n, row) => n + row.count, 0)).toBe(2)
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('retries all 100 long material names within the existing request limit', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      const names = Array.from({ length: 100 }, (_, i) => '管'.repeat(253) + String(i).padStart(2, '0'))
+      const { referenceId, materials, choose } = await firstReport(s, drains(names.map(name => [48.26, name])))
+      expect(materials.map(m => m.key)).toEqual(names)
+      const selections = materials.map(m => m.products.find(p => p.product === 'PVC DWV, schedule 40')!.id)
+      const { runId } = proposeStartedSchema.parse((await choose(selections)).body)
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: 'done', report: { converted: 100 } })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('takes one product for a material the file spells two ways, and refuses two', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      // PVC DWV fits only the first pipe and CPVC only the second.
+      const { referenceId, materials, id, choose } = await firstReport(s, drains([[48.26, 'Plastic'], [15.875, 'PLASTIC']]))
+      expect(materials.map(m => [m.wordings, m.count])).toEqual([[['Plastic', 'PLASTIC'], 2]])
+      const both = await choose([id('PVC DWV, schedule 40'), id('CPVC, SDR 11')])
+      expect(both).toMatchObject({ status: 409, body: { error: 'Choose one product for each pipe material. Nothing was started.' } })
+      const { runId } = proposeStartedSchema.parse((await choose([id('PVC DWV, schedule 40')])).body)
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: 'done', report: { converted: 1 } })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('does not carry a choice over to a changed file, even one offering the same product for the same material', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      const { referenceId, id, choose } = await firstReport(s, drains([[48.26, 'Plastic']]))
+      const pvc = id('PVC DWV, schedule 40')
+      await link(s, true, referenceId, drains([[48.26, 'Plastic'], [60.325, 'Plastic']]))
+      const refused = await choose([pvc])
+      expect(refused).toMatchObject({ status: 409, body: { error: expect.stringContaining('no longer matches this linked file') } })
+      // The new version's own report offers the very same id.
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Changed file' })).body)
+      const again = await finished(s, referenceId, runId)
+      expect(again.report?.pipeMaterialReview?.materials[0]?.products.map(g => g.id)).toContain(pvc)
+      expect(again.report?.converted).toBe(0)
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('undoing a landed import takes the chosen pipe out, and undoing that brings it back with its choice', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      const { referenceId, id, choose } = await firstReport(s, drains([[48.26, 'Plastic']]))
+      const { runId } = proposeStartedSchema.parse((await choose([id('PVC DWV, schedule 40')])).body)
+      const done = await finished(s, referenceId, runId)
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId)
+      const served = await s.host.open(branch!.modelId)
+      const pipes = async () => elementValues((await served!.store.head()).elements).filter(e => e.kind === 'run_segment')
+      const landed = await pipes()
+      expect(landed).toEqual([expect.objectContaining({ provenance: expect.objectContaining({ importChoices: [expect.objectContaining({ kind: 'pipe_material', fileMaterial: 'Plastic' })] }) })])
+      const undoLast = async () => {
+        const { revision } = await served!.sequencer.head()
+        const outcome = await served!.sequencer.submit({ idempotencyKey: `undo-pipe-choice-${revision}`, baseRevision: revision, clientSessionId: 'undo-pipe-choice',
+          actor: { id: person.userId, name: 'Priya', kind: 'human' }, command: { type: 'undo', revision } })
+        expect(outcome.status).toBe('committed')
+      }
+      expect((await served!.store.changesSince(branch!.baseRevision)).map(c => c.command.type)).toEqual(['import_elements'])
+      await undoLast()
+      expect(await pipes()).toEqual([])
+      await undoLast()
+      expect(await pipes()).toEqual(landed)
+    } finally {
+      await s.close()
+    }
+  })
 
   it('accepts the disclosure once per person but pins each start to the file version and placement shown', async () => {
     const held = heldReader();
@@ -448,6 +669,252 @@ describe('Propose changes in the local demo', () => {
     expect(readerOutcome({ ...none, code: null, signal: 'SIGKILL' })).toEqual({ error: expect.stringMatching(/ran out of memory/) });
     expect(readerOutcome({ ...none, stopped: 'Stopped.', code: null, signal: 'SIGKILL' })).toEqual({ error: 'Stopped.' });
     expect(readerOutcome({ ...none, answer: { ok: false, message: 'Its own reason.' } })).toEqual({ error: 'Its own reason.' });
+  });
+
+  /** Six ducts refused on landing, optionally with four walls and a level duct that convert. */
+  function refusedDucts(withConvertibleItems = false, flexible = false): typeof IFC {
+    const t = IfcText.start('mm');
+    t.storey('Level 1', 0);
+    if (withConvertibleItems) {
+      for (let i = 0; i < 4; i++) t.wall('Level 1', `Wall ${i + 1}`, [0, i * 2000], 6000, 200, 3000);
+    }
+    const system = t.system('Supply Air 1', 'AIRCONDITIONING');
+    const slopes = [0.15, 0.16, 0.17, 0.18, 0.19, 0.2];
+    if (withConvertibleItems) slopes.unshift(0);
+    const ducts = slopes.map((rise, i) => {
+      const n = Math.hypot(1, rise);
+      return t.product('Level 1', 'IFCDUCTSEGMENT', `Duct ${i}`, [i * 4000, 14_000, 2800], t.body([t.extrude(t.circle(100), 3000, t.axis3([0, 0, 0], [1 / n, 0, rise / n], [0, 1, 0]))]), flexible ? '.FLEXIBLESEGMENT.' : '.RIGIDSEGMENT.');
+    });
+    t.assign(system, ducts);
+    return Buffer.from(t.text());
+  }
+
+  const preview = async (s: Served, referenceId: string, body: unknown) => {
+    const res = await s.port.preview!({ projectId, referenceId, body });
+    return { status: res.status, body: await res.json() as Record<string, unknown> };
+  };
+
+  /** The in-process reader, counting its reads. */
+  function countedReader() {
+    const count = { reads: 0 };
+    const reader: LinkedReader = (input) => { count.reads += 1; return inProcessReader(input); };
+    return { reader, count };
+  }
+
+  it('previews exactly what the proposal then reports, with the model’s own refusals, makes no branch, and reads the file once', async () => {
+    const { reader, count } = countedReader();
+    const s = await serve(dir, reader, { chunkSize: 3 });
+    try {
+      const { referenceId } = await link(s, true, undefined, refusedDucts(true));
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['architecture', 'mechanical'] } });
+      const before = await s.host.main.sequencer.head();
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const asked = await preview(s, referenceId, { agreementVersion });
+      expect(asked.status).toBe(202);
+      const { runId } = proposeStartedSchema.parse(asked.body);
+      const previewed = await finished(s, referenceId, runId);
+      expect(previewed).toMatchObject({ status: 'done', branchId: null, error: null });
+      expect(previewed.report).toMatchObject({ converted: 5, stayLinked: 6 });
+      expect(previewed.report?.classes.flatMap((c) => c.linked)).toContainEqual({ reason: 'the model refused the conversion', count: 6 });
+      // It names no records: there is no branch for them to be on.
+      expect(previewed.report?.objectEvidence).toBeUndefined();
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+      expect(await s.host.main.sequencer.head()).toEqual(before);
+
+      const made = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Shell' })).body);
+      const done = await finished(s, referenceId, made.runId);
+      expect(done.status).toBe('done');
+      const { objectEvidence, ...report } = done.report!;
+      expect(objectEvidence?.rows.length).toBeGreaterThan(0);
+      expect(previewed.report).toEqual(report);
+      expect(count.reads).toBe(1);
+      // The kept read is used once.
+      const again = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Shell 2' })).body);
+      expect((await finished(s, referenceId, again.runId)).status).toBe('done');
+      expect(count.reads).toBe(2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('keeps even a level flexible duct linked without an explicit axis and matching ports', async () => {
+    const s = await serve(dir, inProcessReader, { chunkSize: 3 });
+    try {
+      const { referenceId } = await link(s, true, undefined, refusedDucts(true, true));
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['architecture', 'mechanical'] } });
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const asked = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      const predicted = await finished(s, referenceId, asked.runId);
+      expect(predicted).toMatchObject({ status: 'done', branchId: null, report: { converted: 4, stayLinked: 7 } });
+      expect(predicted.report?.classes.flatMap((c) => c.linked)).toContainEqual({
+        reason: 'its flexible shape has no readable three-dimensional axis and body', count: 7,
+      });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+      const made = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Walls only' })).body);
+      const actual = await finished(s, referenceId, made.runId);
+      expect(actual).toMatchObject({ status: 'done', branchId: expect.any(String), report: { converted: 4, stayLinked: 7 } });
+      expect(actual.report?.classes).toEqual(predicted.report?.classes);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('previews zero conversions when a proposal makes a branch but every duct is refused on landing', async () => {
+    const s = await serve(dir, inProcessReader, { chunkSize: 3 });
+    try {
+      const { referenceId } = await link(s, true, undefined, refusedDucts());
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['mechanical'] } });
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const asked = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      const predicted = await finished(s, referenceId, asked.runId);
+      expect(predicted).toMatchObject({ status: 'done', branchId: null, report: { converted: 0, stayLinked: 6 } });
+      expect(predicted.report?.classes.flatMap((c) => c.linked)).toContainEqual({ reason: 'the model refused the conversion', count: 6 });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+
+      const made = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Ducts' })).body);
+      const actual = await finished(s, referenceId, made.runId);
+      expect(actual).toMatchObject({ status: 'done', branchId: expect.any(String), report: { converted: 0, stayLinked: 6 } });
+      expect(actual.report?.classes).toEqual(predicted.report?.classes);
+      expect(await s.host.registry.list(projectId)).toContainEqual(expect.objectContaining({ branchId: actual.branchId }));
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('reads the file again when the link moved, or the preview’s read was let go', async () => {
+    const { reader, count } = countedReader();
+    const s = await serve(dir, reader, { keepReadingMs: 0 });
+    try {
+      const { referenceId } = await link(s);
+      const version = async () => proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const run = async (asked: { status: number; body: unknown }) => finished(s, referenceId, proposeStartedSchema.parse(asked.body).runId);
+      const agreementVersion = await version();
+      expect((await run(await preview(s, referenceId, { agreementVersion }))).status).toBe('done');
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await run(await start(s, referenceId, { agreementVersion, name: 'Later' }))).status).toBe('done');
+      expect(count.reads).toBe(2);
+    } finally {
+      await s.close();
+    }
+    const kept = await serve(dir, reader);
+    try {
+      const { referenceId } = await link(kept);
+      const version = async () => proposeStateSchema.parse((await state(kept, referenceId)).body).agreement.version;
+      const agreementVersion = await version();
+      const first = proposeStartedSchema.parse((await preview(kept, referenceId, { agreementVersion })).body);
+      expect((await finished(kept, referenceId, first.runId)).status).toBe('done');
+      await kept.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 2, y: 0, z: 0, rotationDeg: 0 } } });
+      expect((await start(kept, referenceId, { agreementVersion, name: 'Old place' })).status).toBe(409);
+      expect((await preview(kept, referenceId, { agreementVersion })).status).toBe(409);
+      const moved = proposeStartedSchema.parse((await start(kept, referenceId, { agreementVersion: await version(), name: 'New place' })).body);
+      expect((await finished(kept, referenceId, moved.runId)).status).toBe('done');
+      expect(count.reads).toBe(4);
+    } finally {
+      await kept.close();
+    }
+  });
+
+  it('starts one read when two requests arrive together', async () => {
+    const held = heldReader();
+    const s = await serve(dir, held.reader);
+    try {
+      const { referenceId } = await link(s);
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const input = { projectId, referenceId, agreementVersion, userId: person.userId };
+      const both = [() => s.proposals.preview(input), () => s.proposals.start({ ...input, name: 'Together' })];
+      for (const [i, asks] of [[both[0]!, both[0]!], [both[1]!, both[1]!], both].entries()) {
+        const answers = await Promise.all(asks.map((ask) => ask()));
+        expect(answers.map((a) => a.status).sort()).toEqual([202, 409]);
+        expect(held.calls).toHaveLength(i + 1);
+        const { runId } = proposeStartedSchema.parse(answers.find((a) => a.status === 202)!.body);
+        await s.port.stop({ projectId, referenceId, runId });
+        expect((await finished(s, referenceId, runId)).status).toBe('cancelled');
+      }
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('does not reuse a preview’s read once the file on disk was replaced', async () => {
+    // Checks the file's digest as the real reader process does.
+    const checked: LinkedReader = (input) => ({
+      result: (async () => {
+        if (sha256(await readFile(input.ifcPath)) !== input.expectedSha256) throw new ReadFailed('The stored file no longer matches this linked version.');
+        return inProcessReader(input).result;
+      })(),
+      cancel: () => undefined,
+    });
+    const s = await serve(dir, checked);
+    try {
+      const { referenceId } = await link(s);
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const previewed = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      expect((await finished(s, referenceId, previewed.runId)).status).toBe('done');
+      const { ifcPath } = (await s.store.proposalSource(projectId, referenceId))!;
+      await rm(ifcPath!);
+      await writeFile(ifcPath!, walls(1));
+      const started = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Replaced' })).body);
+      expect(await finished(s, referenceId, started.runId)).toMatchObject({ status: 'failed', branchId: null, error: expect.stringMatching(/no longer matches/) });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('stops a preview during its last check of the link, and keeps no read', async () => {
+    const { reader, count } = countedReader();
+    const s = await serve(dir, reader);
+    try {
+      const { referenceId } = await link(s);
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const lookUp = s.store.proposalSource.bind(s.store);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let lookups = 0;
+      // A preview looks the link up when it is asked for, after the read, and once more before it finishes.
+      const spy = jest.spyOn(s.store, 'proposalSource').mockImplementation(async (...args) => {
+        lookups += 1;
+        if (lookups === 3) await held;
+        return lookUp(...args);
+      });
+      const { runId } = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      await waitFor(async () => lookups, (n) => n === 3);
+      expect((await s.port.stop({ projectId, referenceId, runId })).status).toBe(200);
+      release();
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: 'cancelled', report: null, branchId: null });
+      spy.mockRestore();
+      expect(count.reads).toBe(1);
+      const started = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'After the stop' })).body);
+      expect((await finished(s, referenceId, started.runId)).status).toBe('done');
+      expect(count.reads).toBe(2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('stops a preview, refuses a second run beside it, and fails one whose link changed while it read', async () => {
+    const held = heldReader();
+    const s = await serve(dir, held.reader);
+    try {
+      const { referenceId } = await link(s);
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      expect((await preview(s, referenceId, {})).status).toBe(400);
+      expect((await preview(s, referenceId, { agreementVersion: 'old' })).status).toBe(409);
+      const first = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      expect((await start(s, referenceId, { agreementVersion, name: 'Beside it' })).status).toBe(409);
+      await s.port.stop({ projectId, referenceId, runId: first.runId });
+      expect(held.calls[0]!.cancelled).toBe(true);
+      expect(await finished(s, referenceId, first.runId)).toMatchObject({ status: 'cancelled', report: null, branchId: null });
+
+      const second = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      await waitFor(async () => held.calls.length, (n) => n === 2);
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { adjustment: { x: 1, y: 0, z: 0, rotationDeg: 0 } } });
+      held.calls[1]!.release(readIfcSource(IFC.toString('utf8'), held.calls[1]!.read));
+      expect(await finished(s, referenceId, second.runId)).toMatchObject({ status: 'failed', report: null, error: expect.stringMatching(/linked model changed/) });
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+    } finally {
+      await s.close();
+    }
   });
 
   it('keeps a renamed duplicate within 70 characters, and forgets old finished runs only', async () => {

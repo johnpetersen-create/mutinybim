@@ -108,11 +108,19 @@ function saveEntry(model: ModelState, command: { readonly entry: CatalogEntry; r
   const authored: AuthoredWrite[] = [{ elementId: id, field: "catalog", value: canonicalJson(entry) }];
   const removedIds: ElementId[] = [];
   const renaming = command.replaces !== undefined && catalogKey(command.replaces) !== catalogKey(name);
+  const checkEdit = (prior: ServiceCatalogElement) => {
+    const oldName = catalogEntryName(prior.entry);
+    const conflict = row.references?.editConflict?.(model.elements, catalogKey(oldName), prior.entry, entry);
+    if (!conflict) return;
+    const { uses, reason } = conflict;
+    refuse("in_use", `${what} ${oldName} ${reason}: ${listed(uses.map((u) => u.name))}`, uses.slice(0, 20).map((u) => u.id));
+  };
   if (renaming && command.replaces !== undefined) {
     const oldId = catalogElementId(entry.type, command.replaces);
     const old = reader.find(oldId);
     if (old?.kind !== "service_catalog") refuse("element_not_found", `There is no ${what.toLowerCase()} ${command.replaces} to rename`, [oldId]);
     if (current) refuse("already_exists", `${what} ${name} already exists; pick another name or edit that one`, [id]);
+    checkEdit(old);
     delete working[oldId];
     removedIds.push(oldId);
     for (const use of usesOf(model.elements, row, command.replaces)) {
@@ -125,6 +133,7 @@ function saveEntry(model: ModelState, command: { readonly entry: CatalogEntry; r
   } else if (current?.kind === "service_catalog" && catalogKey(catalogEntryName(current.entry)) !== catalogKey(name)) {
     refuse("already_exists", `${id} holds ${catalogEntryName(current.entry)}`, [id]);
   }
+  if (current?.kind === "service_catalog") checkEdit(current);
   working[id] = record(id, entry, row, current);
   const fingerprint = canonicalJson(entry);
   const intents = (): IntentPredicate[] => [{ kind: "field_equals", elementId: id, field: "catalog", value: fingerprint }];

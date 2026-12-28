@@ -1,4 +1,4 @@
-import { walkKeyOf, WALK_START_CODE } from '@permitzip/bim-viewer-3d/startup'
+import { lookKeyOf, walkKeyOf, WALK_START_CODE } from '@permitzip/bim-viewer-3d/startup'
 
 /** What a key press means for walking the 3D view: start a walk, feed the camera, leave the walk, or nothing. */
 export type WalkKeyAction = 'start' | 'move' | 'stop' | null
@@ -17,5 +17,24 @@ export function walkKeyAction(key: { readonly code: string; readonly key: string
   return plain && key.key === 'Escape' ? 'stop' : null
 }
 
+/**
+ * What a key that can nudge the selection does in the 3D view: `nudge` it,
+ * `look` around, or `hold` (nothing, and nobody else gets it).
+ *
+ * - Walking, an arrow looks and nothing moves the model, whatever is selected.
+ * - Otherwise a selection takes the keys, but only from a fresh press: one still down when a walk ends never starts to move it.
+ */
+export function nudgeKeyAction(
+  key: { readonly code: string; readonly repeat: boolean },
+  now: { readonly walking: boolean; readonly selected: boolean; readonly nudging: boolean },
+): 'look' | 'nudge' | 'hold' | null {
+  const looks = lookKeyOf(key.code) !== null
+  if (now.walking) return looks ? 'look' : 'hold'
+  if (!now.selected) return null
+  return !key.repeat || now.nudging ? 'nudge' : 'hold'
+}
+
+export { arrowsBelongTo } from '@permitzip/bim-viewer-3d/startup'
+
 /** The live hint while the walk holds. */
-export const WALKING_HINT = 'Walking: W A S D move, E and Q go up and down, drag to look around, right-button + scroll for speed. Esc stops.'
+export const WALKING_HINT = 'Walking: W A S D move, E and Q go up and down, drag or hold an arrow key to look around, right-button + scroll for speed. Esc stops.'

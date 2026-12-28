@@ -1,4 +1,4 @@
-import { fittingBody, segmentRings, type Ring, type Tube } from "../routing/fittings/geometry";
+import { drawsLibraryBody, fittingBody, segmentRings, type Ring, type Tube } from "../routing/fittings/geometry";
 import { flexPlanLines, flexRings } from "../routing/flex";
 import { len3, p3, scale3 } from "../routing/geometry";
 import type { BimElement, ModelState, RunFitting, RunSegment, Vec2 } from "../types";
@@ -47,7 +47,7 @@ export function insulationEnvelope(model: Pick<ModelState, "elements">, el: BimE
     const rings = segmentRings(model.elements, el);
     return rings.lengthMm > 0 ? [{ rings: [grow(rings.start, layer), grow(rings.end, layer)], faceted: true }] : [];
   }
-  if (el.family === undefined) return [];
+  if (!drawsLibraryBody(el)) return [];
   return fittingBody(model.elements, el).tubes.map((t) => ({ ...t, rings: t.rings.map((r) => grow(r, layer)) }));
 }
 

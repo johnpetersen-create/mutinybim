@@ -348,4 +348,4 @@ export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | n
   return { ...rest, placement, ...(body.profile ? { bodyProfile: body.profile } : {}) };
 }
 
-export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile } from "./wall-span";
+export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile, wallProfileAt, wallSpan } from "./wall-span";

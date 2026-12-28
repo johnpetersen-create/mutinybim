@@ -237,7 +237,7 @@ const interceptorLoadsCache = new WeakMap<object, Map<ElementId, readonly LoadPo
  */
 export function greaseInterceptorLoads(elements: Elements, interceptorId: ElementId): readonly LoadPointElement[] {
   let byGi = interceptorLoadsCache.get(elements);
-  if (!byGi) interceptorLoadsCache.set(elements, (byGi = new Map()));
+  if (!byGi) interceptorLoadsCache.set(elements, (byGi = new Map<ElementId, readonly LoadPointElement[]>()));
   const known = byGi.get(interceptorId);
   if (known) return known;
   const out: LoadPointElement[] = [];

@@ -21,11 +21,14 @@ import {
   FilePlus2,
   Focus,
   Lock,
+  Ruler,
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
 import type { ModelState, QuantityDelta } from '@permitzip/bim-kernel'
 import type { EditorChangeOrdersPort } from '@permitzip/bim-editor-host'
+import { useOptionalEditorHost } from '../../host'
+import { unavailableWords } from '../../host/unavailable'
 import type { ProjectHubSection } from '../views-sheets/types'
 import { HubLoadError, useHubRead, type HubLoadState } from './HubRead'
 import { PriceDeltaWith } from '../change-orders/PriceDeltaWith'
@@ -156,14 +159,27 @@ interface HubProps {
   /** How the list stands; `orders` is empty unless it is ready. */
   loadState?: HubLoadState
   onOrdersChanged: () => void
+  /** Open the window that measures a change (since a version, or a branch against Main) and prices it. */
+  onMeasureChange?: () => void
   onShowInModel: (elementIds: readonly string[], label: string) => void
   onFocusRecord: (section: ProjectHubSection, recordId: string) => void
 }
 
 const READY: HubLoadState = { status: 'ready', refreshing: false }
 
+/** A saved tab or a link can still land here where the host keeps no change orders. */
+function NoChangeOrders() {
+  return (
+    <section className="flex flex-col gap-5" data-testid="hub-section-change-orders">
+      <h1 className="border-b pb-4 text-lg font-semibold">Change Orders &amp; Additional Services</h1>
+      <p role="status" className="rounded-lg border p-6 text-sm text-muted-foreground">{unavailableWords('Change orders', useOptionalEditorHost()?.capabilities)}</p>
+    </section>
+  )
+}
+
 // A delayed reply or typed draft from one project must never be shown in another project.
 export function ChangeOrdersHubSection(props: HubProps) {
+  if (!props.port) return <NoChangeOrders />
   return <ProjectOrders key={props.projectId} {...props} />
 }
 
@@ -175,6 +191,7 @@ function ProjectOrders({
   canOpen = false,
   loadState = READY,
   onOrdersChanged,
+  onMeasureChange,
   onShowInModel,
   onFocusRecord,
 }: HubProps) {
@@ -336,6 +353,12 @@ function ProjectOrders({
             <FilePlus2 className="size-3.5" data-icon="inline-start" />
             {composerOpen ? 'Close Form' : 'New PCO / ASR'}
           </Button>
+          {onMeasureChange ? (
+            <Button size="sm" variant="outline" onClick={onMeasureChange} data-testid="co-measure-change">
+              <Ruler className="size-3.5" data-icon="inline-start" />
+              Measure from the model
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -540,10 +563,10 @@ function ProjectOrders({
               {selected.description && <p className="text-xs leading-relaxed text-foreground/90">{selected.description}</p>}
 
               {/* Linked Engineering Records (Commercial Firewall: read-only one-way citations) */}
-              {(selected.linkedRecordIds?.length ?? 0) > 0 && (
+              {selected.linkedRecordIds && selected.linkedRecordIds.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <span className="font-medium text-muted-foreground">Cited engineering records:</span>
-                  {selected.linkedRecordIds!.map((rid) => (
+                  {selected.linkedRecordIds.map((rid) => (
                     <Button
                       key={rid}
                       size="sm"
@@ -591,7 +614,7 @@ function ProjectOrders({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {selected.quantityDeltas!.map((row, idx) => (
+                        {selected.quantityDeltas?.map((row, idx) => (
                           <TableRow key={`${row.csiCode}-${idx}`}>
                             <TableCell className="font-mono text-xs">{row.csiCode}</TableCell>
                             <TableCell className="text-xs">{row.description}</TableCell>

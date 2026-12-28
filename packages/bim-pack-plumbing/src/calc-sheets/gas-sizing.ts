@@ -190,7 +190,7 @@ export function gasSizingSpec(model: Pick<ModelState, "elements">, request: Calc
   ];
   if (zoneCount > 0) {
     const zoneDesc = network.zones
-      .map((z, i) => `Zone ${i + 1} (${z.label}, ${pressureLabel(z.inletInWc)} / ${pressureLabel(z.allowableDropInWc)} drop, longest ${Math.round(z.longestFt)} ft, ${Math.round(z.totalMbh)} MBH)`)
+      .map((z, i) => `Zone ${i + 1} (${z.label} / ${pressureLabel(z.allowableDropInWc)} drop, longest ${Math.round(z.longestFt)} ft, ${Math.round(z.totalMbh)} MBH)`)
       .join("; ");
     citations.push({
       section: `Network summary (${zoneCount} pressure zone${zoneCount === 1 ? "" : "s"}, ${segmentCount} segment${segmentCount === 1 ? "" : "s"})`,
@@ -208,8 +208,7 @@ export function gasSizingSpec(model: Pick<ModelState, "elements">, request: Calc
 
   // Build explicit Per-Zone Sizing Breakdown subtable (e.g. Zone 1: 2 PSI upstream of GR-1 vs. Zone 2: 7" W.C. downstream of GR-1)
   const zoneRows: string[][] = [];
-  for (let zi = 0; zi < network.zones.length; zi++) {
-    const z = network.zones[zi]!;
+  for (const [zi, z] of network.zones.entries()) {
     const zDemandCfh = Math.round(((z.totalMbh * 1000) / network.heatingValueBtuPerCf) * 10) / 10;
     const zLenFt = Math.max(1, Math.round(z.longestFt * 10) / 10);
     // Find governing drawn header segment in this zone (largest pipe diameter in zone, tie-broken by carried MBH)
@@ -233,7 +232,7 @@ export function gasSizingSpec(model: Pick<ModelState, "elements">, request: Calc
     const zInletPsi = z.inletInWc / IN_WC_PER_PSI;
     const zDropPsi = z.allowableDropInWc / IN_WC_PER_PSI;
     const zHighP = usesHighPressure({ value: zInletPsi, unit: "psi", lessThan: false });
-    const zTableLen = IFGC_FALLBACK_LENGTHS_FT.find((l) => l >= zLenFt) ?? IFGC_FALLBACK_LENGTHS_FT[IFGC_FALLBACK_LENGTHS_FT.length - 1]!;
+    const zTableLen = IFGC_FALLBACK_LENGTHS_FT.find((l) => l >= zLenFt) ?? Math.max(...IFGC_FALLBACK_LENGTHS_FT);
     const capCfh = drawnEntry
       ? Math.max(
           0,
@@ -247,7 +246,7 @@ export function gasSizingSpec(model: Pick<ModelState, "elements">, request: Calc
     const utilPct = capCfh && capCfh > 0 ? `${Math.round((zDemandCfh / capCfh) * 1000) / 10}%` : "—";
     const sizeText = drawnIn !== null ? `${nominalLabel(drawnIn)}"` : "—";
     zoneRows.push([
-      `Z${zi + 1}: ${z.label} (${pressureLabel(z.inletInWc)})`,
+      `Z${zi + 1}: ${pressureLabel(z.inletInWc)} — ${z.supplyLabel}`,
       `${zLenFt} ft`,
       `${Math.round(zDemandCfh).toLocaleString("en-US")} CFH`,
       capCfh !== null ? `${capCfh.toLocaleString("en-US")} CFH (${sizeText})` : "—",

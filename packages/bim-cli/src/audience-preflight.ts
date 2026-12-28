@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { audienceRuleSchema, audienceSchema, canonicalBytes } from "@permitzip/bim-kernel";
-import { drawings } from "@permitzip/bim-mcp-packs";
+import { audienceRuleSchema, audienceSchema, canonicalBytes } from "@permitzip/bim-kernel/audience";
+import * as drawings from "@permitzip/bim-mcp-packs/drawings/audience-issue";
 import { z } from "zod";
 
 export const AUDIENCE_PREFLIGHT_USAGE = "audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]";
@@ -38,7 +38,10 @@ export async function runAudiencePreflight(path: string, out?: string, reviewed?
   if (reviewed !== preflight.digest) throw new Error("The staged input or audience no longer matches the reviewed receipt.");
   // No destination is created until every actual byte passes the recheck.
   await mkdir(out, { mode: 0o700 });
-  for (const file of files) await writeFile(join(out, `${file.id}.${file.kind}`), file.bytes!, { flag: "wx", mode: 0o600 });
+  for (const file of files) {
+    if (!file.bytes) throw new Error(`The file for ${file.id} could not be read, so it can't be staged.`);
+    await writeFile(join(out, `${file.id}.${file.kind}`), file.bytes, { flag: "wx", mode: 0o600 });
+  }
   await writeFile(join(out, "preflight.json"), canonicalBytes(preflight), { flag: "wx", mode: 0o600 });
   return preflight;
 }

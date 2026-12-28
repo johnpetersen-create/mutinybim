@@ -10,10 +10,17 @@
  * top 1200 mm, structure discipline). The raised brace (PV-BR2) is above that range and
  * is left off, and its tag with it; the column, PV-BR1 and its tag stay.
  *
+ * A power plan of the same bay is cut at 4 ft. PV-BR2 is above the cut and is
+ * another discipline's framing, so the plan leaves it out. The report names
+ * the setting that shows it: `showReferenceDisciplines`. A gutter drawn as a
+ * part (PV-G1) hangs at 12 ft and still draws: nothing says what it is. The
+ * report counts it, and once `equipment.setClass` makes it a roof part
+ * (`arch.roof_part`) the plan leaves it out, as it does a roof.
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plan-visibility-explainer`.
  */
-import { building, defineScript, documents, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 // Far outside the Showcase campus and the other examples.
@@ -49,5 +56,23 @@ export default defineScript({
       tags: report.tags.map((t) => ({ host: t.hostId, drawn: t.drawn })),
       findings: report.findings.map((f) => ({ code: f.code, fix: f.fix })),
     });
+
+    const power = documents.planView(ctx, { level: l1, name: "Visibility Example Power Plan", discipline: "electrical", cutHeight: ft(4) });
+    const overhead = documents.planVisibility(ctx, power).findings.find((f) => f.code === "overhead_framing_left_out");
+    ctx.report("Power plan", { message: overhead?.message, fix: overhead?.fix });
+
+    const profile = parts.part("Eave gutter", { type: "20 ft x 6 x 6 in.", category: "generic", hosting: "free" });
+    profile.box({ length: ft(20), width: units.in(6), height: units.in(6) });
+    ctx.edit({ type: "save_part_types", label: "Eave gutter", types: [{ typeId: "example.eave-gutter", definition: profile.build() }] });
+    const gutter = equipment.place(ctx, { level: l1, type: "example.eave-gutter", at: at(10, -1), height: ft(12), mark: "PV-G1" }).id;
+    const onPowerPlan = () => {
+      const seen = documents.planVisibility(ctx, power);
+      const el = seen.elements.find((e) => e.id === gutter);
+      const finding = seen.findings.find((f) => f.code === "overhead_parts_drawn");
+      return { drawn: el?.drawn, reason: el?.reason, message: finding?.message, fix: finding?.fix };
+    };
+    const unclassed = onPowerPlan();
+    equipment.setClass(ctx, { parts: gutter, classId: "arch.roof_part" });
+    ctx.report("Gutter on the power plan", { unclassed, classedAsRoofPart: onPowerPlan() });
   },
 });

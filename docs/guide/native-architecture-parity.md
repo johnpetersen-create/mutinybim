@@ -5,7 +5,7 @@ compares editor input commands, an isolated kit runner with the same server
 feature set, and actual core MCP check, preview and apply. It uses no model
 provider, benchmark holdout, or scored agent runs.
 
-    npx jest --runInBand --runTestsByPath tools/mutinybench/__tests__/native-architecture-parity.test.ts
+    npx jest --runInBand --runTestsByPath packages/bim-bench/__tests__/native-architecture-parity.test.ts
 
 A wall drawn 16 feet long and a 36-inch door centred six feet from its start
 must produce the expected native IDs, dimensions, host and mark. The resulting

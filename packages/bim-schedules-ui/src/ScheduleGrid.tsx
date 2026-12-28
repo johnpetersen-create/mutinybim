@@ -235,16 +235,17 @@ function ScheduleGridSession(props: ScheduleGridProps) {
         const preview = await sub.preview(batch);
         if (sub !== subRef.current) return;
         const groupedImpacts = preview.groupedRows ?? [];
+        const checked = preview.previewKey !== undefined ? { ...batch, previewKey: preview.previewKey } : batch;
         if (preview.typeScope.length > 0 || groupedImpacts.length > 0) {
-          setConfirm({ batch, texts, impacts: preview.typeScope, groupedImpacts });
+          setConfirm({ batch: checked, texts, impacts: preview.typeScope, groupedImpacts });
           return;
         }
+        await send(checked, texts);
       } catch (err) {
         console.error("[ScheduleGrid] preview failed", err);
         setMessage("Couldn't check what this change affects. Nothing was changed; try again.");
         return;
       }
-      await send(batch, texts);
     },
     [send],
   );
@@ -409,7 +410,8 @@ function ScheduleGridSession(props: ScheduleGridProps) {
   const confirmCount = confirm
     ? confirm.impacts.reduce((n, i) => n + i.instanceCount, 0) + confirm.groupedImpacts.reduce((n, g) => n + g.itemCount, 0)
     : 0;
-  const confirmTitle = confirm && confirm.impacts.length === 0 && confirm.groupedImpacts.length > 0
+  const partial = confirm?.groupedImpacts.some((g) => g.lockedCount);
+  const confirmTitle = partial ? "Apply these changes?" : confirm && confirm.impacts.length === 0 && confirm.groupedImpacts.length > 0
     ? "Change every item on this row?"
     : "Change every part of this type?";
 
@@ -498,7 +500,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
       <ConfirmDialog
         open={confirm !== null}
         title={confirmTitle}
-        confirmLabel={confirm ? `Change all ${confirmCount.toLocaleString("en-US")}` : "Change all"}
+        confirmLabel={partial ? "Apply changes" : confirm ? `Change all ${confirmCount.toLocaleString("en-US")}` : "Change all"}
         onCancel={() => {
           if (confirm) {
             setOverlay(confirm.batch.edits.map((e) => [cellKey(e), null] as const));
@@ -517,7 +519,7 @@ function ScheduleGridSession(props: ScheduleGridProps) {
         <ul className="mutiny-sched-impacts">
           {(confirm?.impacts ?? []).map((i) => (
             <li key={`type|${i.typeLabel}|${i.columnHeading}`}>
-              Changes all {plural(i.instanceCount, "part")} of type {i.typeLabel} ({i.columnHeading}), including any not in this schedule.
+              Changes all {plural(i.instanceCount, "part")} of type {i.typeLabel} ({i.columnHeading}), including any not in this schedule. Instance locks do not prevent type changes.
             </li>
           ))}
           {(confirm?.groupedImpacts ?? []).map((g) => (

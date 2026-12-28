@@ -11,6 +11,14 @@ export function mechanism(def: Definition): PartModel3 | null {
   return isPartModel3(def.model) ? def.model : { ...def.model, schema: 3, bodies: [], joints: [], closures: [] }
 }
 
+const missingGroup = 'This moving group is no longer in the part.'
+
+function solidMechanism(def: Definition): PartModel3 {
+  const model = mechanism(def)
+  if (!model) throw new Error('Choose a solid program to add motion.')
+  return model
+}
+
 export function motionIssue(def: Definition) {
   const result = partTypeDefinitionSchema.safeParse(def)
   if (!result.success) return result.error.issues[0]?.message ?? 'Check the group settings.'
@@ -24,7 +32,7 @@ export function unique(prefix: string, ids: readonly string[]) {
 }
 
 export function addGroup(def: Definition, name: string, features: string[], kind: JointKind) {
-  const model = mechanism(def)!
+  const model = solidMechanism(def)
   const id = unique('body', model.bodies.map(b => b.id))
   const body = { id, name: name.trim(), features }
   const grouped = { ...def, model: { ...model, bodies: [...model.bodies, body] } }
@@ -43,7 +51,7 @@ export function parentChoices(model: PartModel3, id: string) {
 }
 
 export function drawnBounds(def: Definition, id: string) {
-  const model = mechanism(def)!
+  const model = solidMechanism(def)
   const body = resolvePartModel(model, d => resolveDim(def, {}, d)).bodies?.find(b => b.id === id)
   const boxes = body?.drawnBounds
   if (!boxes?.length) return null
@@ -54,7 +62,7 @@ export function drawnBounds(def: Definition, id: string) {
 }
 
 export function replaceJoint(def: Definition, next: PartJoint): Definition {
-  const model = mechanism(def)!
+  const model = solidMechanism(def)
   const joints = [...model.joints.filter(j => j.child !== next.child), next]
   return { ...def, model: { ...model, joints } }
 }
@@ -62,15 +70,18 @@ export function replaceJoint(def: Definition, next: PartJoint): Definition {
 /** A new movement has a distinct instance control. Never reinterpret a
  * shared length parameter as an angle when switching the kind. */
 export function setJointKind(def: Definition, id: string, kind: JointKind): Definition {
-  const model = mechanism(def)!
-  const group = model.bodies.find(b => b.id === id)!
+  const model = solidMechanism(def)
+  const group = model.bodies.find(b => b.id === id)
   const current = model.joints.find(j => j.child === id)
   if (current && model.closures.some(c => c.solve?.joints.includes(current.id))) return def
+  const name = current?.name ?? group?.name
+  if (name === undefined) throw new Error(missingGroup)
   const joint = {
     id: current?.id ?? unique('joint', model.joints.map(j => j.id)),
-    name: current?.name ?? group.name, parent: current?.parent ?? GROUND_BODY, child: id,
+    name, parent: current?.parent ?? GROUND_BODY, child: id,
   }
   if (kind === 'fixed') return replaceJoint(def, { ...joint, kind })
+  if (!group) throw new Error(missingGroup)
   const hinge = kind === 'revolute'
   const param = unique(hinge ? 'angle_' : 'slide_', [...def.typeParams, ...def.instanceParams].map(p => p.name))
   const bounds = drawnBounds(def, id)

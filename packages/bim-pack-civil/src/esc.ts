@@ -47,7 +47,7 @@ const CITE_ESC_MANUAL: Citation = {
   code: "State E&SC Handbook / EPA CGP",
   edition: "2022",
   clause: "Minimum Standards (Perimeter Control, Inlet Protection, Stabilization)",
-  text: "State E&SC Handbook & EPA Construction General Permit — perimeter sediment controls, storm inlet protection, and phased stabilization (needs licensed civil review)",
+  text: "State E&SC Handbook & EPA Construction General Permit — perimeter sediment controls, storm inlet protection, and phased stabilization (check against the state's current handbook and permit)",
 };
 
 const CITE_USDA_SOILS: Citation = {
@@ -69,14 +69,15 @@ function strVal(values: Readonly<Record<string, unknown>> | undefined, key: stri
 }
 
 function polylineLengthFt(pts: readonly Vec2[], closed: boolean): number {
-  if (pts.length < 2) return 0;
+  const [first, ...rest] = pts;
+  if (!first) return 0;
   let sumMm = 0;
-  for (let i = 1; i < pts.length; i++) {
-    sumMm += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+  let prev = first;
+  for (const p of rest) {
+    sumMm += Math.hypot(p.x - prev.x, p.y - prev.y);
+    prev = p;
   }
-  if (closed && pts.length >= 3) {
-    sumMm += Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y);
-  }
+  if (closed && pts.length >= 3) sumMm += Math.hypot(first.x - prev.x, first.y - prev.y);
   return sumMm / MM_PER_FT;
 }
 
@@ -400,7 +401,7 @@ export const ESC_QUANTITIES_CALC = defineCalc({
   domain: "civil",
   title: "Phased Erosion & Sediment Control (E&SC) quantity takeoff & soils summary",
   summary:
-    "Computes phase-filtered E&SC BMP quantities (LOD acres, silt fence/diversion dike LF, construction entrances, inlet protections, topsoil stockpile CY, temporary/permanent seeding & mulch acres), USDA soils summary, and inlet/perimeter compliance checks from construction_stage-tagged model elements. Needs licensed civil review.",
+    "Computes phase-filtered E&SC BMP quantities (LOD acres, silt fence/diversion dike LF, construction entrances, inlet protections, topsoil stockpile CY, temporary/permanent seeding & mulch acres), USDA soils summary, and inlet/perimeter compliance checks from construction_stage-tagged model elements. Preliminary: check it against the state's handbook and permit.",
   codeFamily: null,
   needsModel: true,
   input: escQuantitiesInput,
@@ -452,7 +453,7 @@ export const ESC_QUANTITIES_CALC = defineCalc({
 
     issues.push({
       severity: "info",
-      message: "Needs licensed review: E&SC sequence, BMP sizing, and state permit thresholds require review by a licensed civil engineer. Unit prices are excluded from the model and attach at read time.",
+      message: "Preliminary: check the E&SC sequence, BMP sizing and permit thresholds against the state's handbook and permit. Unit prices are excluded from the model and attach at read time.",
       cite: [CITE_ESC_MANUAL, CITE_USDA_SOILS],
     });
 

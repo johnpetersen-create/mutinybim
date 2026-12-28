@@ -119,9 +119,7 @@ describe("discipline plan labels", () => {
     expect(printedWords(model, viewNamed(model, "Level 2 - Mechanical")).some((w) => w.text === "ELECTRICAL")).toBe(true);
   });
 
-  it("keeps a tag off the size of the beam that the limit or deduplication leaves untagged", () => {
-    // At 1:96 the first candidate for the upper beam lies over the lower
-    // beam’s automatic size label. Both pieces carry the same mark.
+  it("leaves steel beams to the plan, which prints each one's size already", () => {
     const beam = (id: string, y: number): Command => ({
       type: "create_element", elementId: id, kind: "beam", levelId: "l", classId: "struct.beam_steel", label: "W16X26",
       placement: { kind: "line", start: { x: 0, y }, end: { x: 4800, y } }, size: { widthMm: 150, depthMm: 400 },
@@ -132,17 +130,10 @@ describe("discipline plan labels", () => {
       { type: "create_view", viewId: "v", name: "Framing", viewType: "floor_plan", crop: { min: { x: -1200, y: -1500 }, max: { x: 6900, y: 3400 } }, props: { level: "L", scale: 96, discipline: "structure" } },
       beam("upper", 750), beam("lower", 0),
     ]);
-    for (const options of [{ limit: 1 }, { dedupeBy: "mark" }]) {
-      const plan = planAutoTags(m, "v", { idPrefix: "t", categories: ["beam"], ...options });
-      expect(plan.items.map((i) => i.elementId)).toEqual(["upper"]);
-      const tag = plan.items[0]!;
-      const after = runCmds(m, [{ type: "add_drawing_item", itemId: tag.itemId, ownerId: "v", shape: "tag", points: [tag.at], tag: tag.tag }]);
-      const view = viewNamed(after, "Framing");
-      const [box] = annotationBoxes(after, view, documentIndex(after).itemsByOwner.get("v")!, paperMapping(view).toPaper);
-      const sizes = printedWords(after, view).filter((w) => /^W16[×X]26/.test(w.text));
-      expect(sizes).toHaveLength(1);
-      expect(overlap(box!, sizes[0]!.box)).toBe(false);
-    }
+    const plan = planAutoTags(m, "v", { idPrefix: "t", categories: ["beam"] });
+    expect(plan.items).toEqual([]);
+    expect(plan.skipped.map((s) => s.code)).toEqual(["plan_key", "plan_key"]);
+    expect(printedWords(m, viewNamed(m, "Framing")).filter((w) => w.text === "W16X26")).toHaveLength(2);
   });
 
   it("a discipline plan shows another discipline's member labels when asked", () => {

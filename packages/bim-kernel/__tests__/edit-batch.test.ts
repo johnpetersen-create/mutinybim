@@ -6,6 +6,7 @@
  * commands: 500 revisions, and undo took back one cell.
  */
 import { MAX_EDIT_BATCH_STEPS, applyChangeset, asConnectionId, asElementId, canonicalJson, commandSchema, executeCommand, executeSteps, planCommit, withUpgradePolicy, type Changeset, type Command, type Connection, type ModelState, type ScheduleDefinition } from "../src";
+import { directEdits } from "../src/command-core";
 import { openSchedule, scheduleV1ToV2, type RowSet } from "../src/schedules/engine";
 import { FULL_BIM_TIERS, createFullBimModel } from "@permitzip/bim-first-party/seed";
 
@@ -245,8 +246,8 @@ describe("batch_edits", () => {
       [{ type: "cut" }, { type: "readd" }],
       (m, step) =>
         step.type === "cut"
-          ? { ok: true, model: { ...m, connections: m.connections.filter((c) => c.id !== conn.id) }, changedIds: [], removedIds: [], removedConnections: [conn], addedConnections: [], readSet: {}, authored: [], intents: [] }
-          : { ok: true, model: { ...m, connections: [...m.connections, conn] }, changedIds: [], removedIds: [], removedConnections: [], addedConnections: [conn], readSet: {}, authored: [], intents: [] },
+          ? { ok: true, model: { ...m, connections: m.connections.filter((c) => c.id !== conn.id) }, changedIds: [], removedIds: [], removedConnections: [conn], addedConnections: [], readSet: {}, authored: [], intents: [], [directEdits]: [] }
+          : { ok: true, model: { ...m, connections: [...m.connections, conn] }, changedIds: [], removedIds: [], removedConnections: [], addedConnections: [conn], readSet: {}, authored: [], intents: [], [directEdits]: [] },
       "Cut and re-add same connection",
     );
     expect(result.ok).toBe(true);

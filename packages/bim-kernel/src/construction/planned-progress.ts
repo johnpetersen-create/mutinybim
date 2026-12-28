@@ -3,6 +3,9 @@ import { organizationOf } from "../organization/model";
 import type { ConstructionStageElement } from "../qto/types";
 import { constructionStageIdOf } from "../qto/group";
 import { constructionStages, stageMembersOf } from "./members";
+import { datesOf, isPlannedDate, stateAt, type PlannedStageState } from "./stage-dates";
+
+export { isPlannedDate, type PlannedStageState } from "./stage-dates";
 
 /**
  * What the schedule plans for a date: each construction stage is not yet
@@ -12,8 +15,6 @@ import { constructionStages, stageMembersOf } from "./members";
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
-
-export type PlannedStageState = "not-started" | "in-progress" | "complete";
 
 export interface PlannedStageProgress {
   readonly id: string;
@@ -32,26 +33,6 @@ export interface PlannedProgressAt {
   readonly undatedStageIds: readonly string[];
   /** Ids per state, over every element in a dated stage. */
   readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
-}
-
-/** True for a real calendar day written YYYY-MM-DD. */
-export function isPlannedDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-function datesOf(stage: ConstructionStageElement): { readonly start: string; readonly finish: string } | null {
-  const start = stage.stage.plannedStart?.slice(0, 10);
-  // A milestone sits on its start date.
-  const finish = stage.stage.kind === "milestone" ? start : stage.stage.plannedFinish?.slice(0, 10);
-  if (!start || !finish || !isPlannedDate(start) || !isPlannedDate(finish) || start > finish) return null;
-  return { start, finish };
-}
-
-function stateAt(start: string, finish: string, date: string): PlannedStageState {
-  if (date < start) return "not-started";
-  return date < finish ? "in-progress" : "complete";
 }
 
 function checkDate(date: string): void {

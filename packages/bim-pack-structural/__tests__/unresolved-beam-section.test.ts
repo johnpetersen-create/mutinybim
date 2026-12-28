@@ -1,4 +1,5 @@
 import { measureElement } from "@permitzip/bim-kernel";
+import { beamPlanKey } from "../src/plan-keys";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel/types";
 import { STEEL_BEAM_BODY } from "../src/bodies";
 import { frameOf } from "../src/frame";
@@ -110,7 +111,8 @@ describe("unresolved steel beam sections", () => {
       elements: model.elements, scale: 100, levelId: "L1", detail: "fine", drawing: "sheet", lookingUp: false, connectedTo: () => null,
     });
     expect(drawing?.filter(g => g.form === "line")).toHaveLength(1);
-    expect(drawing).toContainEqual(expect.objectContaining({ form: "tag_place", text: "SYNTHETIC-UNKNOWN-260x310" }));
+    const named = beamPlanKey(beam, { elements: model.elements, scale: 100, levelId: "L1", detail: "fine", drawing: "sheet", discipline: "structure", lookingUp: false, connectedTo: () => null });
+    expect(named).toContainEqual(expect.objectContaining({ form: "tag_place", text: expect.stringMatching(/^SYNTHETIC-UNKNOWN-260x310$/i) }));
   });
 
   it("checks a valid imported outline without requiring a matching catalogue name", () => {

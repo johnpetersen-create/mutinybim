@@ -40,6 +40,7 @@ it("offers a native Architecture template in New schedule and lists only treatme
 
 it("prints the treatment marks on A-107 without crowding other plans", () => {
   const page = sheet(model);
+  expect(sheetProof(model, "sheet-a107", { labelsOnly: true }).findings.filter(f => f.ids.includes("note-ac-legend"))).toEqual([]);
   for (const id of ids) expect(page).toContain(">" + id.slice("ac-201-".length) + "</text>");
   for (const sheetId of ["sheet-a102", "sheet-e101", "sheet-p102"]) {
     const findings = sheetProof(model, sheetId, { labelsOnly: true }).findings;

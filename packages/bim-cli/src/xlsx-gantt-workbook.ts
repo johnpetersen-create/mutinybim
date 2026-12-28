@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
-import { inflateRawSync } from "node:zlib";
-import { ganttCellAddress, ganttCellPosition, ganttRangeBounds, styledGanttSelection, type GanttCellFill, type GanttCellValue, type StyledGanttEvidence, type StyledGanttLayout } from "@permitzip/bim-kernel/schedules";
+import { crc32, inflateRawSync } from "node:zlib";
+import { ganttCellAddress, ganttCellPosition, ganttRangeBounds, styledGanttSelection, type GanttCellFill, type GanttCellValue, type StyledGanttEvidence, type StyledGanttLayout } from "@permitzip/bim-kernel/received-files";
 
 const MAX_FILE = 16 * 1024 * 1024;
 const MAX_PART = 12 * 1024 * 1024;
@@ -12,22 +12,10 @@ const OFFICE_REL = ["http://schemas.openxmlformats.org/officeDocument/2006/relat
 const OPC_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
 const OPC_CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
-  let crc = value;
-  for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-  return crc >>> 0;
-});
-
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255]!;
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
 interface ZipEntry { readonly offset: number; readonly flags: number; readonly method: number; readonly size: number; readonly compressed: number; readonly crc: number }
 
 /** XLSX needs a small set of named XML parts. No extraction to disk and no XML-controlled system opens. */
-function zipReader(bytes: Uint8Array): (path: string, optional?: boolean) => string | null {
+function zipReader(bytes: Uint8Array): (path: string) => string {
   if (bytes.length > MAX_FILE || bytes.length < 22) throw new Error("Choose an unencrypted .xlsx workbook up to 16 MB.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const word = (offset: number) => view.getUint16(offset, true);
@@ -54,10 +42,10 @@ function zipReader(bytes: Uint8Array): (path: string, optional?: boolean) => str
 
   let inspected = 0;
   const read = new Map<string, string>();
-  return (name, optional = false) => {
-    if (read.has(name)) return read.get(name)!;
+  return (name) => {
+    const earlier = read.get(name);
+    if (earlier !== undefined) return earlier;
     const entry = entries.get(name);
-    if (!entry && optional) return null;
     if (!entry) throw new Error(`Missing XLSX part ${name}.`);
     if ((entry.flags & (1 | 32 | 64 | 8192)) || (entry.method !== 0 && entry.method !== 8) || entry.size > MAX_PART || inspected + entry.size > MAX_EXPANDED) throw new Error("An XLSX part is protected, unsupported or above the intake limit.");
     const local = entry.offset;
@@ -95,6 +83,8 @@ function splitQName(qname: string): { readonly prefix: string; readonly local: s
   const colon = qname.indexOf(":");
   return colon === -1 ? { prefix: "", local: qname } : { prefix: qname.slice(0, colon), local: qname.slice(colon + 1) };
 }
+
+const SPACE = /\s/, TAG_NAME = /[^\s/>]/, ATTRIBUTE_NAME = /[^\s=/>]/;
 
 /** Strict, zero-dependency, namespace-aware XML 1.0 parser for OOXML SpreadsheetML parts (rejects DTDs). */
 function xml(text: string): XmlNode {
@@ -153,23 +143,23 @@ function xml(text: string): XmlNode {
 
     // Parse opening tag: <qname attr="val" ... [/]>
     let pos = lt + 1;
-    while (pos < n && !/[\s/>]/.test(text[pos]!)) pos++;
+    for (let char = text[pos]; char !== undefined && TAG_NAME.test(char); char = text[++pos]);
     const rawName = text.slice(lt + 1, pos);
     if (!rawName) throw new Error("Empty XML tag name in XLSX part.");
 
     const rawAttrs: { readonly qname: string; readonly value: string }[] = [];
     let selfClosing = false;
     while (pos < n) {
-      while (pos < n && /\s/.test(text[pos]!)) pos++;
+      for (let char = text[pos]; char !== undefined && SPACE.test(char); char = text[++pos]);
       if (text[pos] === ">") { pos++; break; }
       if (text.startsWith("/>", pos)) { selfClosing = true; pos += 2; break; }
       const nameStart = pos;
-      while (pos < n && !/[\s=/>]/.test(text[pos]!)) pos++;
+      for (let char = text[pos]; char !== undefined && ATTRIBUTE_NAME.test(char); char = text[++pos]);
       const qname = text.slice(nameStart, pos);
-      while (pos < n && /\s/.test(text[pos]!)) pos++;
+      for (let char = text[pos]; char !== undefined && SPACE.test(char); char = text[++pos]);
       if (text[pos] !== "=") throw new Error(`Malformed XML attribute "${qname}" in XLSX part.`);
       pos++;
-      while (pos < n && /\s/.test(text[pos]!)) pos++;
+      for (let char = text[pos]; char !== undefined && SPACE.test(char); char = text[++pos]);
       const quote = text[pos];
       if (quote !== '"' && quote !== "'") throw new Error(`Unquoted XML attribute "${qname}" in XLSX part.`);
       const valStart = ++pos;
@@ -316,8 +306,8 @@ function includes(range: Bound, c: number, r: number): boolean {
 function conditionalRanges(root: XmlNode): readonly Bound[] | null {
   const result: Bound[] = [];
   const pending = [root];
-  for (let i = 0; i < pending.length; i++) {
-    const node = pending[i]!;
+  // The walk grows its own list: each node adds its children to the end.
+  for (const node of pending) {
     for (const child of node.children) pending.push(child);
     if (node.name !== "conditionalFormatting") continue;
     const ref = attr(node, "sqref") ?? node.children.find((c) => c.name === "sqref")?.text;
@@ -335,29 +325,30 @@ function conditionalRanges(root: XmlNode): readonly Bound[] | null {
 export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayout): StyledGanttEvidence {
   const selected = styledGanttSelection(layout);
   const get = zipReader(bytes);
-  const workbookRels = relationships(get("_rels/.rels")!);
+  const workbookRels = relationships(get("_rels/.rels"));
   const workbookRel = uniqueOfficeRelationship(workbookRels, "officeDocument");
   if (!workbookRel) throw new Error("The XLSX package has no workbook.");
   const workbookPath = part(workbookRel, "");
-  const contentTypes = xml(get("[Content_Types].xml")!);
+  const contentTypes = xml(get("[Content_Types].xml"));
   const workbookTypes = kids(contentTypes, "Override").filter((row) => attr(row, "PartName") === `/${workbookPath}`);
   if (contentTypes.name !== "Types" || contentTypes.ns !== OPC_CONTENT_TYPES || workbookTypes.length !== 1
     || attr(workbookTypes[0], "ContentType") !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml") throw new Error("Choose a standard .xlsx workbook. Macro-enabled or binary spreadsheets are not supported.");
-  const workbook = spreadsheet(xml(get(workbookPath)!), "workbook");
-  const rels = relationships(get(posix.join(posix.dirname(workbookPath), "_rels", `${posix.basename(workbookPath)}.rels`))!);
+  const workbook = spreadsheet(xml(get(workbookPath)), "workbook");
+  const rels = relationships(get(posix.join(posix.dirname(workbookPath), "_rels", `${posix.basename(workbookPath)}.rels`)));
   const matches = kids(child(workbook, "sheets"), "sheet").filter((sheet) => attr(sheet, "name") === layout.sheet);
   const relId = OFFICE_REL.map((ns) => attr(matches[0], "id", ns)).find(Boolean);
   const sheetRel = rels.find((rel) => rel.id === relId && isOffice(rel, "worksheet"));
   if (matches.length !== 1 || !sheetRel) throw new Error(`There is no unique worksheet named ${layout.sheet}.`);
   const sheetPart = part(sheetRel, workbookPath);
-  const sheet = spreadsheet(xml(get(sheetPart)!), "worksheet");
+  const sheet = spreadsheet(xml(get(sheetPart)), "worksheet");
   const stylesRel = uniqueOfficeRelationship(rels, "styles");
   const fillOf = stylesOf(stylesRel ? get(part(stylesRel, workbookPath)) : null);
   const stringsRel = uniqueOfficeRelationship(rels, "sharedStrings");
-  const shared = stringsRel ? kids(spreadsheet(xml(get(part(stringsRel, workbookPath))!), "sst"), "si").map(stringOf) : [];
+  const shared = stringsRel ? kids(spreadsheet(xml(get(part(stringsRel, workbookPath))), "sst"), "si").map(stringOf) : [];
   const cf = conditionalRanges(sheet);
-  const merges = kids(child(sheet, "mergeCells"), "mergeCell").map((row) => ganttRangeBounds(attr(row, "ref") ?? ""));
-  if (merges.some((m) => !m) || merges.length > 1024) throw new Error("The XLSX merged-cell list is invalid or too large.");
+  const mergeCells = kids(child(sheet, "mergeCells"), "mergeCell");
+  const merges = mergeCells.map((row) => ganttRangeBounds(attr(row, "ref") ?? "")).filter((range) => range !== null);
+  if (merges.length !== mergeCells.length || merges.length > 1024) throw new Error("The XLSX merged-cell list is invalid or too large.");
 
   const { dateRow } = layout;
   const { firstColumn, lastColumn, firstRow, lastRow, labelColumn } = selected;
@@ -394,7 +385,7 @@ export function readXlsxGanttEvidence(bytes: Uint8Array, layout: StyledGanttLayo
     const s = attr(cell, "s");
     const style = int(s);
     const value = cell ? valueOf(cell, shared) : { kind: "blank" as const };
-    const fill: GanttCellFill = merges.some((range) => includes(range!, c, r)) ? { kind: "merged" }
+    const fill: GanttCellFill = merges.some((range) => includes(range, c, r)) ? { kind: "merged" }
       : cf === null || cf.some((range) => includes(range, c, r)) ? { kind: "conditional" }
       : s !== undefined ? style === undefined ? { kind: "unsupported" } : fillOf(style)
       : styledRows.has(r) || styledColumns.has(c) ? { kind: "inherited" } : { kind: "unfilled" };

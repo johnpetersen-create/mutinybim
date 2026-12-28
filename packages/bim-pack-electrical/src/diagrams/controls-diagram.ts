@@ -104,7 +104,7 @@ interface ZoneEntry {
   readonly totalWatts: number;
 }
 
-function collectControlZones(elements: Elements): {
+function collectControlZones(elements: Elements, hints: DiagramHints): {
   readonly zones: readonly ZoneEntry[];
   readonly panels: readonly { readonly id: ElementId; readonly name: string; readonly ratings: string }[];
   readonly reads: readonly ElementId[];
@@ -116,11 +116,12 @@ function collectControlZones(elements: Elements): {
     for (const m of el.members) linkByMember.set(m.elementId, el);
   }
 
+  const leftOff = new Set<string>(hints.excludeEquipmentIds);
   const byLeg = new Map<string, { controllers: PartInstance[]; loads: PartInstance[] }>();
   const unswitchedEmLoads: PartInstance[] = [];
 
   for (const el of Object.values(elements)) {
-    if (el.kind !== "part" || el.planned !== undefined || ("deleted" in el && el.deleted)) continue;
+    if (el.kind !== "part" || leftOff.has(el.id) || el.planned !== undefined || ("deleted" in el && el.deleted)) continue;
     const type = partTypeOf(elements, el);
     if (!type) continue;
     const cat = type.definition.category;
@@ -224,8 +225,7 @@ function collectControlZones(elements: Elements): {
   };
 
   const zones: ZoneEntry[] = [];
-  for (const leg of [...byLeg.keys()].sort()) {
-    const bucket = byLeg.get(leg)!;
+  for (const [leg, bucket] of [...byLeg].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     zones.push(buildZone(leg, `ZONE ${leg.toUpperCase()}`, bucket.controllers, bucket.loads, false));
   }
   if (unswitchedEmLoads.length > 0) {
@@ -236,8 +236,8 @@ function collectControlZones(elements: Elements): {
 }
 
 /** Graph builder for `DIAGRAM_GRAPH_POINT` (`kind: "electrical.controls_diagram"`). */
-export function lightingControlsDiagramGraph(elements: Elements, _hints: DiagramHints): DiagramGraph {
-  const { zones, panels, reads } = collectControlZones(elements);
+export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramHints): DiagramGraph {
+  const { zones, panels, reads } = collectControlZones(elements, hints);
   if (zones.length === 0) return { roots: [], warnings: [], reads };
 
   const zoneNodes: DiagramNode[] = zones.map((z) => {
@@ -322,7 +322,7 @@ function wrapLabelLines(text: string, maxChars: number): OneLineTextLine[] {
 /** Lay out the live lighting controls schematic diagram in drawing mm (y up). */
 export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): DiagramGraphLayoutResult {
   const { elements, hints } = input;
-  const { zones, panels } = collectControlZones(elements);
+  const { zones, panels } = collectControlZones(elements, hints);
   const items: OneLineItem[] = [];
   const nodes: DiagramLayoutNode[] = [];
   const ranges: Record<string, readonly [number, number]> = {};
@@ -358,7 +358,8 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   items.push(textBox("title", originX + totalW / 2 - titleW / 2, BUS_Y + BUS_H + 14, titleW, [{ text: titleText, bold: true }], "center"));
 
   // Top tier: feeding panel bus bar(s)
-  const panelList = panels.length > 0 ? panels : [{ id: "bus:lighting" as ElementId, name: "LIGHTING PANEL", ratings: "277/480V" }];
+  const [firstPanel = { id: "bus:lighting" as ElementId, name: "LIGHTING PANEL", ratings: "277/480V" }] = panels;
+  const panelList = panels.length > 0 ? panels : [firstPanel];
   const busSpan = Math.max(COL_W, (totalW - (panelList.length - 1) * 10) / panelList.length);
   const panelBounds = new Map<string, { readonly left: number; readonly right: number; readonly cx: number }>();
 
@@ -381,7 +382,7 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   // Assign each zone its own distinct breaker tap X on its feeding panel's bottom bus so individual home runs stay distinct.
   const panelZones = new Map<string, number[]>();
   zones.forEach((z, idx) => {
-    const pid = z.panels[0]?.id ?? panelList[0]!.id;
+    const pid = z.panels[0]?.id ?? firstPanel.id;
     const list = panelZones.get(pid) ?? [];
     list.push(idx);
     panelZones.set(pid, list);

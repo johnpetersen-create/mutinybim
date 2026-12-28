@@ -1,0 +1,24 @@
+{
+  "name": "@permitzip/bim-pack-rc",
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-pack-rc"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "description": "MutinyBIM Reinforced Concrete & Rebar pack (namespace rc): parametric cast-in-place concrete structures, construction joints (kickers), penetrations, BS 8666 / ISO 3766 3D rebar cages, cover/clash/lap lint rules, BBS schedules, and IFC 4.3 IfcReinforcingBar round-trip. Built strictly on the add-on contract.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-pack": "*",
+    "@permitzip/bim-units": "*",
+    "zod": "^4.0.0"
+  }
+}

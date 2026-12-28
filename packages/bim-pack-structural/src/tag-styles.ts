@@ -1,11 +1,14 @@
 import type { TagStylePresetRow } from "@permitzip/bim-pack/runtime";
+import { SLAB_TAG_LINES } from "./slab-types";
 
 /**
  * Tag style presets for beams, columns and footings. They are offered in Tag
- * styles › Start from and by `bim_save_tag_style`; none is a default, so a
- * model draws exactly as before until someone picks one (Phase 6 decides
- * defaults). Every optional part sits in a `[ … ]` group, so it drops with no
- * gap when its field has no value.
+ * styles › Start from and by `bim_save_tag_style`. Three are the default for
+ * their kind in every model: the beam's size and camber, the column's mark and
+ * section, and the foundation's type mark. A style the model itself makes the
+ * default for a kind keeps that kind, and editing or deleting the built-in one
+ * in the model overrides it. Every optional part sits in a `[ … ]` group, so it
+ * drops with no gap when its field has no value.
  */
 export const STRUCTURAL_TAG_PRESETS: readonly TagStylePresetRow[] = [
   {
@@ -15,9 +18,10 @@ export const STRUCTURAL_TAG_PRESETS: readonly TagStylePresetRow[] = [
       id: "structural.beam_size_camber",
       name: "Beam size and camber",
       trade: "structural",
-      description: "The beam's section, then its camber when one is set (W14X22 C=3/4\"). Nothing prints for a camber that isn't set.",
-      lines: ['{struct.section}[ C={struct.camber}"]'],
+      description: "A steel beam's section, or another beam's piece mark, then its camber when one is set (W14X22 C=3/4\"). Nothing prints for a camber that isn't set.",
+      lines: ['{struct.beam_label}[ C={struct.camber}"]'],
       appliesTo: ["beam"],
+      defaultFor: ["beam"],
       orientation: "along",
       box: "none",
     },
@@ -32,6 +36,7 @@ export const STRUCTURAL_TAG_PRESETS: readonly TagStylePresetRow[] = [
       description: "The column's mark and section, one per line. A line with no value drops, with no gap.",
       lines: ["{mark}", "{struct.section}"],
       appliesTo: ["column"],
+      defaultFor: ["column"],
       box: "none",
     },
   },
@@ -49,15 +54,30 @@ export const STRUCTURAL_TAG_PRESETS: readonly TagStylePresetRow[] = [
     },
   },
   {
+    id: "structural.slab_note",
+    rank: 25,
+    preset: {
+      id: "structural.slab_note",
+      name: "Slab note",
+      trade: "structural",
+      description: "The slab's type key or its direct note: top of structural concrete, thickness, reinforcement and the engineer's added instruction. A line with no value drops.",
+      lines: [...SLAB_TAG_LINES],
+      appliesTo: ["slab"],
+      defaultFor: ["slab"],
+      box: "none",
+    },
+  },
+  {
     id: "structural.foundation_type_mark",
     rank: 40,
     preset: {
       id: "structural.foundation_type_mark",
       name: "Foundation type mark",
       trade: "structural",
-      description: "The foundation type's mark (F5.0, F5.0A, CF5.0-2.5, PD1, P1). An element with no type prints the mark typed on it.",
+      description: "The foundation type's mark (F5.0, F5.0A, CF5.0-2.5, PC1, PD1, P1). An element with no type prints the mark typed on it.",
       lines: ["{fnd.tag_mark}"],
       appliesTo: ["footing"],
+      defaultFor: ["footing"],
       box: "none",
     },
   },

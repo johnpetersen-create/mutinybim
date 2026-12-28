@@ -2,6 +2,7 @@ export * from "./feature";
 export * from "./recognise";
 export * from "./upgrade";
 export * from "./read";
+export * from "./beam-depth";
 export * from "./beam-prism";
 export * from "./member-section";
 export { catalogueSectionOf, hasSectionCatalogue } from "./member-catalogue";

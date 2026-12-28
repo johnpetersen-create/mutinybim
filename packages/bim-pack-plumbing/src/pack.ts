@@ -15,7 +15,7 @@ import { PLUMBING_AGENT_TOOLS, PLUMBING_PACK_READS } from "./agent-tools";
 import { PLUMBING_CALCS } from "./calc/plumbing/plugins";
 import { BIM_CALC_CHART_KINDS } from "./calc/plumbing/hunter-chart";
 import { equipmentProducts, equipmentConnectionTypes } from "./library/equipment-products";
-import { fixtureProducts, fixtureConnectionTypes } from "./library/fixture-products";
+import { earlierFixtureProducts, fixtureProducts, fixtureConnectionTypes } from "./library/fixture-products";
 import { airAdmittanceValves } from "./library/air-admittance";
 import { gasServiceRegulators } from "./library/service-regulator";
 import { commercialHeaterConnections, commercialHeaters } from "./library/commercial-heaters";
@@ -25,6 +25,7 @@ import { DRAINAGE_RUN_CHECK } from "./routing/pipe/drainage";
 import { GAS_FUEL_SYSTEM_LABEL } from "./routing/pipe/gas-fuel";
 import { GAS_MINIMUM_INLET_CHECK } from "./routing/pipe/gas-connection-checks";
 import { executeVerticalRunCommand, isVerticalRunCommand, verticalRunCommandSchemas } from "./plumbing/commands";
+import { VERTICAL_RUN_KIND } from "./plumbing/element";
 import { plumbingAdapter, plumbingDrawnSource } from "./connections/plumbing/adapter";
 import { plumbingConnect, plumbingSourcesFor } from "./connect/fixtures";
 import { plumbingDiagramGraph } from "./diagrams/plumbing-graph";
@@ -53,16 +54,37 @@ import { PLUMBING_LOAD_SECTION_ROWS } from "./facets";
 import { PIPE_END_TYPES } from "./routing/pipe/end-types";
 import { PIPE_FITTING_FAMILY_ROWS } from "./routing/pipe/families";
 import { withDoubleChoice } from "./routing/pipe/double-choice";
-import { PIPE_PRODUCTS } from "./routing/pipe/products";
+import { GROOVED_WATER_CHECK, PIPE_PRODUCTS } from "./routing/pipe/products";
 import { PLUMBING_DISCIPLINES } from "./disciplines";
-import { DIAGRAM_LAYOUT_POINT, GRAVITY_OUTFALL_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, MATERIAL_POINT, VIEW_GRAPHICS_POINT } from "@permitzip/bim-kernel";
+import { DIAGRAM_LAYOUT_POINT, GRAVITY_OUTFALL_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, MATERIAL_POINT, PLAY_VALUES_POINT, VIEW_GRAPHICS_POINT } from "@permitzip/bim-kernel";
 import { PLUMBING_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { PLUMBING_MATERIALS } from "./materials";
 import { ASSEMBLY_STUBS_VIEW_GRAPHICS } from "@permitzip/bim-kernel/typicals";
 import { SEWER_CONNECTION_OUTFALL } from "./drainage/outfall";
 
+const SURFACES: NetworkAdapterItem["surfaces"] = {
+  groups: {
+    sprinkler: { label: "Sprinkler default", color: 0xd8463b, roughness: 0.45, metalness: 0.3, realistic: { color: 0xb23a30, roughness: 0.45, metalness: 0.1 } },
+  },
+  parts: { pipe_accessory: "pipe", plumbing_fixture: "pipe" },
+  runs: {
+    pipe: {
+      segment: "pipe",
+      material: (el) => {
+        const values = "values" in el ? el.values : undefined;
+        const hint = String(values?.["pipeMaterial"] ?? values?.["material"] ?? "").toLowerCase();
+        if (hint.includes("cast") || hint.includes("ci")) return "plumbing_gas.cast_iron_dwv";
+        if (hint.includes("pvc") || hint.includes("cpvc")) return "plumbing_gas.pvc_white";
+        if (hint.includes("pex")) return hint.includes("hot") || hint.includes("red") ? "plumbing_gas.pex_red" : "plumbing_gas.pex_blue";
+        if (hint.includes("steel") || hint.includes("gas") || hint.includes("black")) return "plumbing_gas.black_steel";
+        return "plumbing_gas.copper_type_l";
+      },
+    },
+  },
+};
+
 /** `sourcesFor` / `connect` (round 15): the "+" grip on a fixture or an open pipe end offers the nearest runs of its system and drops as one `connect_into`. */
-const ADAPTER: NetworkAdapterItem = { id: "plumbing", adapter: plumbingAdapter, sourcesFor: plumbingSourcesFor, connect: plumbingConnect };
+const ADAPTER: NetworkAdapterItem = { surfaces: SURFACES, id: "plumbing", adapter: plumbingAdapter, sourcesFor: plumbingSourcesFor, connect: plumbingConnect };
 
 const FIELDS: readonly FieldProviderRow[] = [
   { id: "plumbing", provider: PLUMBING_FIELD_PROVIDER, rank: 20 },
@@ -117,7 +139,7 @@ const DIAGRAMS: readonly DiagramGraphDef[] = [
 
 /** The plumbing starter library: fixtures and equipment shipped with starter connection types. */
 const plumbingStarters = plumbingStarterTypes(BUILTIN_LIBRARY_VERSION);
-const PART_TYPES = [
+const offeredParts = [
   ...plumbingStarters,
   ...equipmentProducts(plumbingStarters),
   ...fixtureProducts(plumbingStarters),
@@ -125,8 +147,12 @@ const PART_TYPES = [
   ...commercialHeaters(plumbingStarters),
   ...airAdmittanceValves(BUILTIN_LIBRARY_VERSION),
   ...gasServiceRegulators(BUILTIN_LIBRARY_VERSION),
-].map((entry) => ({ entry }));
+];
+const PART_TYPES = [
+  ...offeredParts.map((entry) => ({ entry })),
+  ...earlierFixtureProducts(plumbingStarters).map((entry) => ({ entry, superseded: true })),
+];
 
-export const PLUMBING_GAS_CONTRIBUTIONS: readonly ErasedContribution[] = [contribute(PARAMETER_SET_POINT, [CLEANOUT_ACCESS_PARAMETERS]), contribute(DISCIPLINE_POINT, PLUMBING_DISCIPLINES), contribute(NETWORK_ADAPTER_POINT, [ADAPTER]), contribute(FIELD_PROVIDER_POINT, FIELDS), contribute(DIAGRAM_GRAPH_POINT, DIAGRAMS), contribute(DIAGRAM_LAYOUT_POINT, PLUMBING_DIAGRAM_LAYOUT_ROWS), contribute(FORM_SCHEDULE_POINT, [...FUEL_FORM_ROWS, ...PIPE_INSULATION_FORM_ROWS]), contribute(FIELD_RESOLVER_POINT, RESOLVERS), contribute(TAG_STYLE_PRESET_POINT, TAG_PRESETS), contribute(COMMAND_POINT, STACK_COMMANDS), contribute(BLOCK_TABLE_POINT, [GAS_TABLE]), contribute(SYSTEM_LABEL_POINT, [GAS_FUEL_SYSTEM_LABEL]), contribute(PIPE_RUN_CHECK_POINT, [DRAINAGE_RUN_CHECK]), contribute(SERVES_RULE_POINT, [GAS_SERVES_RULE]), contribute(STARTER_CONNECTION_TYPE_POINT, [...PLUMBING_STARTER_CONNECTION_TYPES, ...equipmentConnectionTypes, ...commercialHeaterConnections, ...fixtureConnectionTypes]), contribute(CONNECTION_QUANTITY_CHECK_POINT, [GAS_MINIMUM_INLET_CHECK]), contribute(PART_TYPE_POINT, PART_TYPES), contribute(CALC_POINT, PLUMBING_CALCS), contribute(CHART_KIND_POINT, BIM_CALC_CHART_KINDS), contribute(LINT_RULE_POINT, PLUMBING_LINT_RULES), contribute(DRAWN_SOURCE_POINT, [{ id: "plumbing", check: plumbingDrawnSource }]), contribute(NETWORK_COUPLING_POINT, [WATER_HEATER_COUPLING]), contribute(AGENT_TOOL_POINT, PLUMBING_AGENT_TOOLS), contribute(PACK_READ_POINT, PLUMBING_PACK_READS), contribute(MEASURE_RULE_POINT, [PLUMBING_MEASURE_RULE]), contribute(CONNECTOR_END_TYPE_POINT, PIPE_END_TYPES), contribute(PIPE_PRODUCT_POINT, PIPE_PRODUCTS), contribute(FITTING_FAMILY_POINT, withDoubleChoice(PIPE_FITTING_FAMILY_ROWS)), contribute(SERVICE_POINT, [...PLUMBING_SERVICE_ROWS, ...PLUMBING_PROCESS_SERVICE_ROWS]), contribute(SERVICE_LINE_CODE_POINT, PLUMBING_SERVICE_LINE_CODES), contribute(SERVICE_BRANCH_POINT, PLUMBING_SERVICE_BRANCHES), contribute(SERVICE_OPEN_END_POINT, INDIRECT_DISCHARGE_SERVICES), contribute(LOAD_SECTION_POINT, PLUMBING_LOAD_SECTION_ROWS), contribute(CATALOG_ENTRY_POINT, PLUMBING_CATALOG_ENTRY_ROWS), contribute(DESIGN_LIMIT_DEFAULT_POINT, PLUMBING_DESIGN_LIMIT_DEFAULTS), contribute(DESIGN_LIMIT_MEASURE_POINT, [PIPE_VELOCITY_MEASURE]), contribute(PROPOSER_POINT, [CLEANOUT_PROPOSER]), contribute(CALC_SHEET_POINT, PLUMBING_CALC_SHEET_TEMPLATES), contribute(GRAVITY_OUTFALL_POINT, [SEWER_CONNECTION_OUTFALL]), contribute(VIEW_GRAPHICS_POINT, [ASSEMBLY_STUBS_VIEW_GRAPHICS]), contribute(LIBRARY_ROWS_POINT, [...PLUMBING_SCHEDULE_TEMPLATES, ...PLUMBING_KEYNOTE_TABLES]), contribute(LINKED_PLAN_DISPLAY_POINT, PLUMBING_LINKED_PLAN_DISPLAY), contribute(MATERIAL_POINT, PLUMBING_MATERIALS)];
+export const PLUMBING_GAS_CONTRIBUTIONS: readonly ErasedContribution[] = [contribute(PARAMETER_SET_POINT, [CLEANOUT_ACCESS_PARAMETERS]), contribute(DISCIPLINE_POINT, PLUMBING_DISCIPLINES), contribute(NETWORK_ADAPTER_POINT, [ADAPTER]), contribute(FIELD_PROVIDER_POINT, FIELDS), contribute(DIAGRAM_GRAPH_POINT, DIAGRAMS), contribute(DIAGRAM_LAYOUT_POINT, PLUMBING_DIAGRAM_LAYOUT_ROWS), contribute(FORM_SCHEDULE_POINT, [...FUEL_FORM_ROWS, ...PIPE_INSULATION_FORM_ROWS]), contribute(FIELD_RESOLVER_POINT, RESOLVERS), contribute(TAG_STYLE_PRESET_POINT, TAG_PRESETS), contribute(COMMAND_POINT, STACK_COMMANDS), contribute(BLOCK_TABLE_POINT, [GAS_TABLE]), contribute(SYSTEM_LABEL_POINT, [GAS_FUEL_SYSTEM_LABEL]), contribute(PIPE_RUN_CHECK_POINT, [DRAINAGE_RUN_CHECK, GROOVED_WATER_CHECK]), contribute(SERVES_RULE_POINT, [GAS_SERVES_RULE]), contribute(STARTER_CONNECTION_TYPE_POINT, [...PLUMBING_STARTER_CONNECTION_TYPES, ...equipmentConnectionTypes, ...commercialHeaterConnections, ...fixtureConnectionTypes]), contribute(CONNECTION_QUANTITY_CHECK_POINT, [GAS_MINIMUM_INLET_CHECK]), contribute(PART_TYPE_POINT, PART_TYPES), contribute(CALC_POINT, PLUMBING_CALCS), contribute(CHART_KIND_POINT, BIM_CALC_CHART_KINDS), contribute(LINT_RULE_POINT, PLUMBING_LINT_RULES), contribute(DRAWN_SOURCE_POINT, [{ id: "plumbing", check: plumbingDrawnSource }]), contribute(NETWORK_COUPLING_POINT, [WATER_HEATER_COUPLING]), contribute(AGENT_TOOL_POINT, PLUMBING_AGENT_TOOLS), contribute(PACK_READ_POINT, PLUMBING_PACK_READS), contribute(MEASURE_RULE_POINT, [PLUMBING_MEASURE_RULE]), contribute(CONNECTOR_END_TYPE_POINT, PIPE_END_TYPES), contribute(PIPE_PRODUCT_POINT, PIPE_PRODUCTS), contribute(FITTING_FAMILY_POINT, withDoubleChoice(PIPE_FITTING_FAMILY_ROWS)), contribute(SERVICE_POINT, [...PLUMBING_SERVICE_ROWS, ...PLUMBING_PROCESS_SERVICE_ROWS]), contribute(SERVICE_LINE_CODE_POINT, PLUMBING_SERVICE_LINE_CODES), contribute(SERVICE_BRANCH_POINT, PLUMBING_SERVICE_BRANCHES), contribute(SERVICE_OPEN_END_POINT, INDIRECT_DISCHARGE_SERVICES), contribute(LOAD_SECTION_POINT, PLUMBING_LOAD_SECTION_ROWS), contribute(CATALOG_ENTRY_POINT, PLUMBING_CATALOG_ENTRY_ROWS), contribute(DESIGN_LIMIT_DEFAULT_POINT, PLUMBING_DESIGN_LIMIT_DEFAULTS), contribute(DESIGN_LIMIT_MEASURE_POINT, [PIPE_VELOCITY_MEASURE]), contribute(PROPOSER_POINT, [CLEANOUT_PROPOSER]), contribute(CALC_SHEET_POINT, PLUMBING_CALC_SHEET_TEMPLATES), contribute(GRAVITY_OUTFALL_POINT, [SEWER_CONNECTION_OUTFALL]), contribute(VIEW_GRAPHICS_POINT, [ASSEMBLY_STUBS_VIEW_GRAPHICS]), contribute(LIBRARY_ROWS_POINT, [...PLUMBING_SCHEDULE_TEMPLATES, ...PLUMBING_KEYNOTE_TABLES]), contribute(LINKED_PLAN_DISPLAY_POINT, PLUMBING_LINKED_PLAN_DISPLAY), contribute(MATERIAL_POINT, PLUMBING_MATERIALS), contribute(PLAY_VALUES_POINT, [{ id: "plumbing_gas.records", keys: [], unseenKinds: [VERTICAL_RUN_KIND] }])];
 
 export const PLUMBING_GAS_PACK: Pack = definePack(PLUMBING_GAS_MANIFEST, PLUMBING_GAS_CONTRIBUTIONS);

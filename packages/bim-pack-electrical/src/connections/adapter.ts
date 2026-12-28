@@ -78,6 +78,8 @@ export const electricalAdapter: TradeAdapter = {
     if (positions.length === 0) return {};
     if (role === "feeder") {
       const d = members[0] ? distributionOf(elements, members[0].part) : null;
+      // A medium-voltage bus nameplate does not specify feeder protection.
+      if (d && d.supply.lineToLine > 1000) return {};
       const rating = d?.mainA ?? d?.busA ?? null;
       return rating ? { electrical: { ratingA: rating } } : {};
     }

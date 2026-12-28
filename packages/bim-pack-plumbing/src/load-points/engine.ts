@@ -87,7 +87,11 @@ export class PlumbingNetworkEngine {
     const quantity = primaryQuantity(cached.system.systemKind);
     if (!quantity || !cached.roots.size) return null;
     let total = 0;
-    for (const root of cached.roots) total += cached.totals.get(root)!.totalOf(root);
+    for (const root of cached.roots) {
+      const totals = cached.totals.get(root);
+      if (!totals) throw new Error(`${cached.system.name} has no total for the pipes that start at ${root}, so its load can't be added up.`);
+      total += totals.totalOf(root);
+    }
     return { systemId: cached.system.id, quantity, value: total };
   }
 

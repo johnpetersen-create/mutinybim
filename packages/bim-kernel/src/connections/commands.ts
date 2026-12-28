@@ -9,8 +9,9 @@ import { peerReads } from "../elements/feature";
 import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { resolveConnectors } from "../parts";
-import type { MemberCandidate, TradeAdapter } from "./adapter";
-import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
+import type { MemberCandidate, SourcePortRules, TradeAdapter } from "./adapter";
+import { SINGLE_DESTINATION_GUIDANCE } from "./links";
+import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, linkPortRules, sourceTradeOf, usesLogicalPorts, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceRole, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -171,25 +172,32 @@ function requireLink(reader: TrackedReader, id: string): ServiceLink {
 
 interface SourceContext {
   readonly part: PartInstance;
+  readonly port?: SourcePortRules | null;
   readonly adapter: TradeAdapter;
   readonly info: NonNullable<ReturnType<TradeAdapter["source"]>>;
 }
 
-function sourceContext(reader: TrackedReader, sourceId: string): SourceContext {
+function sourceContext(reader: TrackedReader, sourceId: string, sourcePort?: string, design?: ServiceLink["design"]): SourceContext {
   const part = requirePart(reader, sourceId, "What a circuit is fed from");
   const found = sourceTradeOf(reader.model.elements, part);
   if (!found) refuse("wrong_kind", `${part.mark || part.id} can't feed anything: it isn't distribution equipment with a readable voltage (a panel needs a voltage and phases)`, [part.id]);
-  return { part, adapter: found.adapter, info: found.info };
+  const port = sourcePort ? found.adapter.sourcePort?.(reader.model.elements, part, sourcePort, design?.[found.adapter.trade]) : null;
+  if (port?.refusal) refuse("invalid_value", port.refusal, [part.id]);
+  return { part, adapter: found.adapter, info: found.info, port: port ?? null };
 }
 
 /** Resolve each listed member's connector and check it is free (except on `linkId`). */
-function resolveMembers(reader: TrackedReader, { adapter, part: source }: SourceContext, members: ReadonlyArray<{ elementId: string; connector?: string }>, linkId: string): MemberCandidate[] {
+function resolveMembers(reader: TrackedReader, { adapter, part: source, port }: SourceContext, members: ReadonlyArray<{ elementId: string; connector?: string }>, linkId: string): MemberCandidate[] {
   const elements = reader.model.elements;
   const seen = new Set<string>();
   return members.map((m) => {
     const part = requirePart(reader, m.elementId, "A circuit member");
-    const options = adapter.connectors(elements, part);
-    const connector = m.connector ?? (options.length > 1 ? adapter.inferMemberConnector?.(elements, source, part) : options[0]);
+    const options = port ? port.connectors(part) : adapter.connectors(elements, part);
+    let connector = m.connector ?? (options.length === 1 ? options[0] : undefined);
+    if (connector === undefined && options.length > 1 && !port) connector = adapter.inferMemberConnector?.(elements, source, part);
+    if (port && (options.length === 0 || (connector !== undefined && !options.includes(connector)))) {
+      refuse("invalid_value", `Choose a receiving connector for ${port.service} on ${nameOf(elements, part)} (${connectorsText(elements, part)}).`, [part.id]);
+    }
     if (connector === undefined) {
       refuse("invalid_value", options.length === 0 ? `${nameOf(elements, part)} has no ${adapter.trade} connector to serve (${connectorsText(elements, part)}); give its type one, or leave it off this link` : `${nameOf(elements, part)} has ${options.length} ${adapter.trade} connectors (${options.join(", ")}); say which one`, [part.id]);
     }
@@ -213,9 +221,11 @@ function roleOf(elements: Readonly<Record<string, BimElement>>, adapter: TradeAd
     return s !== null && (s.input === m.connector || (s.alternateInputs ?? []).includes(m.connector));
   });
   if (feeders.length === 0) return members.length > 0 ? "branch" : fallback;
-  if (feeders.length !== members.length || members.length > 1) {
+  const mixed = feeders.length !== members.length;
+  if (mixed || members.length > 1) {
     const first = feeders[0];
-    refuse("invalid_value", `${first ? nameOf(elements, first.part) : "Distribution equipment"} takes its own feeder; feed it on its own, not on a circuit with other things`, members.map((m) => m.part.id));
+    const advice = mixed ? "Connect other loads on a separate branch circuit." : SINGLE_DESTINATION_GUIDANCE;
+    refuse("invalid_value", `${first ? nameOf(elements, first.part) : "Distribution equipment"} takes its own feeder. ${advice}`, members.map((m) => m.part.id));
   }
   return "feeder";
 }
@@ -335,6 +345,7 @@ type CreateLinkCommand = Extract<ServiceLinkCommand, { type: "create_service_lin
 function newLogicalLink(
   reader: TrackedReader,
   command: CreateLinkCommand,
+  adapterId: string,
 ): { readonly link: ServiceLink; readonly sourcePart: PartInstance; readonly members: readonly MemberCandidate[] } {
   if (!peerReads(LINKS_DESIGN_FEATURE)) {
     refuse("invalid_value", "Logical service links with custom adapter/design can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
@@ -342,7 +353,6 @@ function newLogicalLink(
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const sourcePart = requirePart(reader, command.sourceId, "What a link is fed from");
-  const adapterId = command.adapter!;
   const trade: ServiceTrade = isKnownServiceTrade(adapterId) ? adapterId : SERVICE_TRADES[2];
   const role = (command.role ?? "branch") as ServiceRole;
   const sourcePort = command.sourcePort ?? "out";
@@ -386,16 +396,22 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
   if (command.adapter) {
     const part = requirePart(reader, command.sourceId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, part);
-    if (!found || found.adapter.trade !== command.adapter) {
-      return newLogicalLink(reader, command);
+    if (usesLogicalPorts(command.adapter, found)) {
+      return newLogicalLink(reader, command, command.adapter);
     }
   }
   const model = reader.model;
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
-  const ctx = sourceContext(reader, command.sourceId);
+  const ctx = sourceContext(reader, command.sourceId, command.sourcePort, command.design);
   const members = resolveMembers(reader, ctx, command.members, command.linkId);
-  const role = (command.role ?? roleOf(model.elements, ctx.adapter, members, "branch")) as ServiceRole;
+  // An explicit branch can serve one distribution input, but it must pass
+  // the same member check as add_link_members. Leave custom roles to their adapter.
+  const explicit = command.role as ServiceRole | undefined;
+  if (explicit && isKnownServiceRole(explicit) && members.length > 1) {
+    roleOf(model.elements, ctx.adapter, members, explicit);
+  }
+  const role = explicit ?? roleOf(model.elements, ctx.adapter, members, "branch");
   const positions = choosePositions(reader, ctx, command.positions, members, role, command.linkId);
   checkMembers(reader, ctx, positions, members, role);
   const defaults = ctx.adapter.defaultDesign?.(model.elements, members, role, positions) ?? {};
@@ -465,7 +481,8 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
   const reader = new TrackedReader(model);
   const current = requireLink(reader, command.linkId);
   const link = command.realizedBy === undefined ? current : assignRuns(reader, current, command.realizedBy);
-  const moving = command.sourceId !== undefined && command.sourceId !== link.source.elementId;
+  const destinationId = asElementId(command.sourceId ?? link.source.elementId);
+  const moving = destinationId !== link.source.elementId;
   if (
     command.sourceId === undefined &&
     command.positions === undefined &&
@@ -480,15 +497,20 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
     working[link.id] = link;
     return finish(reader, working, [link.id], [{ elementId: link.id, field: "service", value: serviceFingerprint(link) }], linkIntent(link));
   }
-  const linkAdapter = link.adapter ?? link.trade;
+  // A planned link can acquire a typed outlet when its source changes. Resolve
+  // it against the destination before allowing the logical-port shortcut.
+  const selected = command.sourcePort ?? link.source.port;
+  const destinationRules = moving && linkPortRules(model.elements, {
+    ...link, source: { ...link.source, elementId: destinationId, port: selected },
+  });
   if (link.adapter !== undefined) {
     const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, existingSource);
-    if (!found || found.adapter.trade !== linkAdapter) {
+    if (!destinationRules && usesLogicalPorts(link.adapter, found)) {
       if (!peerReads(LINKS_DESIGN_FEATURE)) {
         refuse("invalid_value", "Logical service links can't be updated yet: the model server this model is open on is an older version. Try again once the server is updated", []);
       }
-      const nextSource = requirePart(reader, command.sourceId ?? link.source.elementId, "What a link is fed from");
+      const nextSource = requirePart(reader, destinationId, "What a link is fed from");
       const next: ServiceLink = {
         ...editLinkDesign(link, command),
         source: {
@@ -513,19 +535,24 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
       return finish(reader, working, touched, [{ elementId: link.id, field: "service", value: serviceFingerprint(next) }], linkIntent(next));
     }
   }
-  const ctx = sourceContext(reader, command.sourceId ?? link.source.elementId);
+  const edited = editLinkDesign(link, command);
+  const sourcePort = moving && !destinationRules ? command.sourcePort : selected;
+  const ctx = sourceContext(reader, destinationId, sourcePort, edited.design);
   if (ctx.adapter.trade !== link.trade) refuse("invalid_value", `${ctx.info.name} is ${ctx.adapter.trade}; this link is ${link.trade}`, [ctx.part.id]);
-  const members = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
+  const changedPort = moving || command.sourcePort !== undefined;
+  const recheck = changedPort && (ctx.port || linkPortRules(model.elements, link));
+  const members = recheck ? resolveMembers(reader, ctx, link.members, link.id)
+    : link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
   const repositions = moving || command.positions !== undefined;
   if (repositions) {
     const locked = lockedRefusal(model.elements, link, { ...(command.sourceId ? { sourceId: command.sourceId } : {}), ...(command.positions ? { positions: command.positions } : {}) });
     if (locked) refuse("invalid_value", locked, [link.id]);
   }
   const positions = repositions ? choosePositions(reader, ctx, command.positions, members, link.role, link.id) : [...link.source.positions];
-  if (repositions) checkMembers(reader, ctx, positions, members, link.role);
+  if (repositions || recheck) checkMembers(reader, ctx, positions, members, link.role);
   const next: ServiceLink = {
-    ...editLinkDesign(link, command),
-    source: { elementId: ctx.part.id, port: command.sourcePort ?? (moving ? ctx.info.port : link.source.port), positions },
+    ...edited,
+    source: { elementId: ctx.part.id, port: sourcePort ?? ctx.info.port, positions },
     ...(command.description !== undefined ? { description: command.description } : {}),
   };
   const working = draftElements(model.elements);
@@ -546,11 +573,10 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
 function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { type: "add_link_members" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const link = requireLink(reader, command.linkId);
-  const linkAdapter = link.adapter ?? link.trade;
   if (link.adapter !== undefined) {
     const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, existingSource);
-    if (!found || found.adapter.trade !== linkAdapter) {
+    if (usesLogicalPorts(link.adapter, found)) {
       const seen = new Set<string>(link.members.map((m) => `${m.elementId}#${m.connector}`));
       const incoming: MemberCandidate[] = [];
       for (const m of command.members) {
@@ -579,7 +605,7 @@ function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { ty
       return finish(reader, working, [link.id, ...incoming.map((m) => m.part.id)], [{ elementId: link.id, field: "service", value: serviceFingerprint(next) }], linkIntent(next));
     }
   }
-  const ctx = sourceContext(reader, link.source.elementId);
+  const ctx = sourceContext(reader, link.source.elementId, link.source.port, link.design);
   const incoming = resolveMembers(reader, ctx, command.members, link.id).filter((m) => !serviceHasMember(link, m.part.id, m.connector));
   if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);
   const existing = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));

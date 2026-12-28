@@ -241,21 +241,24 @@ const TIER_RANK: Readonly<Record<Tier, number>> = { life_safety: 0, code: 1, coo
 /** A finding from another add-on has no tier here; it sorts with coordination. */
 const UNTIERED_RANK = TIER_RANK.coordination;
 
-const tierRank = (f: Finding): number => {
+/** What the order reads of a finding. */
+type Ranked = Pick<Finding, "id" | "rule" | "severity">;
+
+const tierRank = (f: Ranked): number => {
   const t = tierOf(f.rule);
   return t === undefined ? UNTIERED_RANK : TIER_RANK[t];
 };
 
 /** Within a tier: decided and failing, then undecided, then a warning a person decides, then other information. */
-const standing = (f: Finding): number => (f.severity === "error" ? 0 : isNotChecked(f.rule) ? 1 : f.severity === "warning" ? 2 : 3);
+const standing = (f: Ranked): number => (f.severity === "error" ? 0 : isNotChecked(f.rule) ? 1 : f.severity === "warning" ? 2 : 3);
 
 /**
  * Worst tier first; within a tier, errors, then "not checked", then warnings, then the rest; then by finding id. So an
  * undecided life-safety finding sorts above every warning. The editor's own order stays the engine's (severity first).
  */
-export function compareFindings(a: Finding, b: Finding): number {
+export function compareFindings(a: Ranked, b: Ranked): number {
   return tierRank(a) - tierRank(b) || standing(a) - standing(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 /** A sorted copy. */
-export const sortFindings = <F extends Finding>(findings: readonly F[]): F[] => [...findings].sort(compareFindings);
+export const sortFindings = <F extends Ranked>(findings: readonly F[]): F[] => [...findings].sort(compareFindings);

@@ -28,7 +28,7 @@ function placePanel(m: Model, at: { x: number; y: number }): void {
   m.ok({ type: "set_part_clearances", id: "mdp-1", scope: "instance", overrides: { working_space: { name: WORKING.name, purpose: "working_space", face: "front", depth: 3 * FT, width: 30 * IN, height: 6.5 * FT, fromFloor: true } } });
 }
 
-describe("clearance-intrusion on linked slopes", () => {
+describe("Clearance and support on linked slopes", () => {
   // A closed slab rises four feet, crossing floor level halfway along Y.
   const w = 60 * FT, h = 40 * FT;
   const xyz = [-3, -2].flatMap(z => [[0, 0, z * FT], [w, 0, z * FT], [w, h, (z + 4) * FT], [0, h, (z + 4) * FT]]);
@@ -70,6 +70,35 @@ describe("clearance-intrusion on linked slopes", () => {
       expect(fired(m, "clearance-intrusion", ramp(indices.flatMap(i => xyz[i]!))))
         .toEqual([expect.stringContaining("working space")]);
     }
+  });
+
+  it("does not let empty space over a linked roof edge hold up equipment", () => {
+    const warnings = (offsetMm: number, mesh?: readonly number[], gap = 0) => {
+      const m = new Model();
+      m.ok({
+        type: "place_part", partId: "unit", typeId: "edge-unit", mark: "U-1", levelId: "lvl-roof",
+        position: { x: -500 - gap, y: 10 * FT }, offsetMm,
+        partType: {
+          familyName: "Unit", typeName: "Roof", category: "mechanical_equipment",
+          typeParams: [{ name: "mounting", label: "Mount", kind: "text" }], typeValues: { mounting: "roof" },
+          instanceParams: [], connectors: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+          geometry: [{ kind: "box", center: [0, 0, 400], size: [1000, 800, 800] }],
+          symbol: [{ kind: "rect", center: [0, 0], size: [1000, 800] }],
+        },
+      });
+      return engineFor(m.head, ramp(mesh, ROOF_ELEVATION)).check({
+        config: config({ ruleset: "issue", include_linked: true }), onlyRules: ["outside-building", "floating-equipment"],
+      }).map(f => f.rule).sort();
+    };
+    // At the uphill end of the unit, the roof top is still 1 ft - 40 mm below its base.
+    const unsupported = ["floating-equipment", "outside-building"];
+    expect(warnings(0, faces)).toEqual(unsupported);
+    expect(warnings(-FT, faces)).toEqual([]);
+    expect(warnings(-FT, faces, 0.5 * IN)).toEqual([]);
+    expect(warnings(-FT, faces, 0.5 * IN + 1)).toEqual(unsupported);
+    // An open mesh or bounds alone cannot prove a miss.
+    expect(warnings(0, faces.slice(9))).toEqual([]);
+    expect(warnings(0)).toEqual([]);
   });
 
   it("checks a rooftop service zone above the local deck", () => {
@@ -268,6 +297,6 @@ describe("the drill, through the per-edit lint block", () => {
     expect(moved.new.find((f) => f.rule === "clearance-intrusion")?.msg).toMatch(/RTU-2 is .* into RTU-1's service access/);
 
     const removed = edit(engine, m, () => m.ok({ type: "delete_elements", ids: ["deck-1"], policy: "refuse" }));
-    expect(removed.new.find((f) => f.rule === "floating-equipment" && f.ids.includes("rtu-1"))?.msg).toBe("RTU-1 has nothing under it: its host slab deck-1 (deleted) is gone");
+    expect(removed.new.find((f) => f.rule === "floating-equipment" && f.ids.includes("rtu-1"))?.msg).toBe("RTU-1 has nothing under it: its host slab or roof deck-1 (deleted) is gone");
   });
 });

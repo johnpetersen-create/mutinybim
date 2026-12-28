@@ -3,6 +3,9 @@ import type { RiserLevel } from "@permitzip/bim-kernel";
 /** A pipe or fixture up to 4 ft under a floor belongs to that floor (a branch in the ceiling below the fixtures it serves). */
 export const RISER_PIPE_TOLERANCE_MM = 1219;
 
+/** Pressurized gas mains use the slab tolerance when an assigned level is unavailable. */
+export const RISER_GAS_TOLERANCE_MM = 150;
+
 /** Equipment belongs to the floor it is on: only rounding below that floor is forgiven. */
 export const RISER_EQUIPMENT_TOLERANCE_MM = 1;
 

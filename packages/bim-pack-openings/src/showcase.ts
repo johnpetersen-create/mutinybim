@@ -48,6 +48,7 @@ export const OPENINGS_SHOWCASE_DOORS = {
   "OP-3": "an exterior hollow-metal door whose weathering set's states are lost in the workbook: the not-checked finding, and a rating finding that says no rating is written",
   "OP-4": "a door whose leaf swing overlaps a base cabinet in plan (height not checked); a cabinet just past its hinge stays clear",
   "OP-5": "a 45 min rolling door in the same 1-hour wall: read by the same rating rule and schedule as the hinged doors (0.10.0)",
+  "OP-6": "an exit door with the hardware of the working door on the Showcase's sheet G-455: its deadbolt draws with the latch, so one motion opens it (0.10.1)",
 } as const;
 
 const EXAMPLE = { source: "Example values only; not compliance guidance" } as const;
@@ -93,7 +94,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     size: { widthMm: 900, heightMm: 2100 },
     values: { "architecture.door_operation": "SINGLE_SWING_RIGHT", "architecture.door_handing": "RH", ...values },
   });
-  const hardwareSet = (id: string, name: string, fields: Record<string, string>) => ({
+  const hardwareSet = (id: string, name: string, fields: Record<string, unknown>) => ({
     type: "save_catalog_entry",
     entry: { type: "openings.hardware_set", id: set(id), name, closingDevice: "closer", latching: "positive_latch", holdOpen: "none", pairHardware: "none", handed: "RH", ...fields },
   });
@@ -144,6 +145,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     hardwareSet("stair", "Stair exit: closer, latch, panic", {}),
     hardwareSet("office", "Office: electrified lock, fail-secure, free egress", { electrifiedLock: "fail_secure", egressSide: "free" }),
     hardwareSet("exterior", "Exterior: closer, latch", {}),
+    hardwareSet("working", "Working door: closer, mortise lock with deadbolt", { handed: "LHR", mechanicalLock: "one_operation", egressRestraints: [{ label: "deadbolt", release: "with_latch" }] }),
     door(1, 1500, {
       "arch.fire_rating": "60 min",
       [OCCUPANT_LOAD_KEY]: 60,
@@ -168,6 +170,9 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     cabinet("clear", x + 2260, y - 13500),
     // 0.10.0 (#358): a rolling door in the same rated wall, with no library fields: the rating rule reads it like the others.
     door(5, 3000, { "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
+    // 0.10.1: the set of the door people can work in the Showcase (G-455), designated an exit so the one-motion rule reads its deadbolt.
+    // Like that door it is left hand reverse: from the key side its hinges are on the left and it opens toward you, the way people leave.
+    door(6, 6000, { "architecture.door_operation": "SINGLE_SWING_LEFT", "architecture.door_handing": "LHR", "host.side": -1, "arch.fire_rating": "60 min", "openings.egress_door": true, "openings.egress_direction": "OUTWARD", [OCCUPANT_LOAD_KEY]: 20, "openings.hardware_set": set("working") }),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },

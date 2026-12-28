@@ -2,12 +2,15 @@ import {
   boxToPaper,
   calloutBoundaryPolygon,
   calloutSyncCommands,
+  dimensionPaperAxis,
+  dimensionParts,
   dimensionPoints,
   endsOf,
   figureFrame,
   pdfAspect,
   modifyCommand,
   noteAutoShoulderPaper,
+  noteIn2dView,
   paperToBox,
   resolveNote,
   textBlockFor,
@@ -33,6 +36,7 @@ import type { SnapPoint } from '../annotation-tools'
 export type GripKind =
   | 'dim-point'
   | 'dim-offset'
+  | 'dim-text'
   | 'tag-head'
   | 'leader-tip'
   | 'leader-elbow'
@@ -68,13 +72,9 @@ function noteLeaders(item: DrawingItem): NoteLeader[] {
   return [...(item.note?.leader ? [item.note.leader] : []), ...(item.note?.leaders ?? [])]
 }
 
-/** The axis and normal a linear / aligned dimension line runs on, on paper. */
-function dimAxis(item: DrawingItem, paper: readonly Vec2[]): { axis: Vec2; normal: Vec2 } | null {
-  const spec = item.dim
-  const [p0, p1] = paper
-  if (!spec || !p0 || !p1) return null
-  const axis = spec.kind === 'aligned' ? unit(sub(p1, p0)) : spec.direction === 'vertical' ? { x: 0, y: 1 } : { x: 1, y: 0 }
-  return { axis, normal: { x: -axis.y, y: axis.x } }
+/** The texts of a dimension that can be moved, in the order `textMoves` places them. */
+function dimensionTexts(model: ModelState, view: ViewElement | null, item: DrawingItem, toPaper: (p: Vec2) => Vec2) {
+  return dimensionParts({ model, view, toPaper, scale: 1 }, item).flatMap(({ text, frame }) => (frame ? [{ text, frame }] : []))
 }
 
 export function annotationGrips(model: ModelState, view: ViewElement | null, item: DrawingItem, toPaper: (p: Vec2) => Vec2): Grip[] {
@@ -85,18 +85,17 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
     paper.forEach((at, index) => out.push({ key: `p${index}`, kind: 'dim-point', index, at, follows: Boolean(spec.refs?.[index]), label: spec.refs?.[index] ? 'Follows the model. Drag it off to measure a fixed point instead.' : 'Drag to a point; it follows what it lands on.' }))
     const [p0, p1] = paper
     if (p0 && p1 && (spec.kind === 'linear' || spec.kind === 'aligned') && !spec.chain) {
-      const ax = dimAxis(item, paper)
-      if (ax) {
-        const mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 }
-        const along = dot(sub(mid, p0), ax.axis)
-        out.push({ key: 'offset', kind: 'dim-offset', index: 0, at: { x: p0.x + ax.axis.x * along + ax.normal.x * spec.offsetMm, y: p0.y + ax.axis.y * along + ax.normal.y * spec.offsetMm }, follows: false, label: 'Drag to move the dimension line' })
-      }
+      const axis = dimensionPaperAxis(spec, p0, p1, toPaper)
+      const along = dot(sub(p1, p0), axis) / 2
+      const at = { x: p0.x + axis.x * along - axis.y * spec.offsetMm, y: p0.y + axis.y * along + axis.x * spec.offsetMm }
+      out.push({ key: 'offset', kind: 'dim-offset', index: 0, at, follows: false, label: 'Drag to move the dimension line' })
     }
     if (p0 && p1 && spec.kind === 'angular') {
       const r = Math.max(4, Math.abs(spec.offsetMm))
       const d = unit(sub(p1, p0))
       out.push({ key: 'offset', kind: 'dim-offset', index: 0, at: { x: p0.x + d.x * r, y: p0.y + d.y * r }, follows: false, label: 'Drag to change the arc radius' })
     }
+    dimensionTexts(model, view, item, toPaper).forEach(({ text }, index) => out.push({ key: `t${index}`, kind: 'dim-text', index, at: { x: (text.min.x + text.max.x) / 2, y: (text.min.y + text.max.y) / 2 }, follows: false, label: 'Drag to move the text' }))
     return out
   }
   if ((item.shape === 'line' || item.shape === 'arc') && !item.dim) {
@@ -116,8 +115,9 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
       })
       // Direct edge-slide handles for every P-line edge (like dragging a wall in/out without opening Edit Boundary).
       for (let i = 0; i < bnd.length; i++) {
-        const p0 = bnd[i]!
-        const p1 = bnd[(i + 1) % bnd.length]!
+        const p0 = bnd[i]
+        const p1 = bnd[(i + 1) % bnd.length]
+        if (!p0 || !p1) continue
         const dx = Math.abs(p1.x - p0.x)
         const dy = Math.abs(p1.y - p0.y)
         if (Math.hypot(dx, dy) < 25) continue
@@ -162,14 +162,18 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
     corners.forEach((c, index) => out.push({ key: `corner${index}`, kind: 'frame-corner', index, at: toPaper(c), follows: false, label: 'Drag to resize; the opposite corner stays put' }))
     return out
   }
-  if (item.tag && item.points[0]) out.push({ key: 'head', kind: 'tag-head', index: 0, at: toPaper(item.points[0]), follows: false, label: 'Drag to move the tag; its words stay with the element' })
+  if (item.tag && item.points[0]) {
+    const planPart = (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan') && model.elements[item.tag.elementId]?.kind === 'part'
+    const label = planPart ? 'Drag to move the tag. Shift-drag for a straight leader perpendicular to a rectangular face.' : 'Drag to move the tag; its words stay with the element'
+    out.push({ key: 'head', kind: 'tag-head', index: 0, at: toPaper(item.points[0]), follows: false, label })
+  }
   if (item.shape === 'text' && item.note) {
     const block = textBlockFor(item, toPaper)
-    noteLeaders(item).forEach((l, index) => {
+    noteLeaders(noteIn2dView(model, view, item)).forEach((l, index) => {
       const tipPaper = toPaper(l.to)
-      out.push({ key: `tip${index}`, kind: 'leader-tip', index, at: tipPaper, follows: false, label: 'Drag the arrow to what it points at' })
-      const elbowPaper = l.elbow ? toPaper(l.elbow) : block ? noteAutoShoulderPaper(block, tipPaper) : null
-      if (elbowPaper) out.push({ key: `elbow${index}`, kind: 'leader-elbow', index, at: elbowPaper, follows: false, label: 'Drag the leader landing / bend (snaps to note lines and flips side)' })
+      out.push({ key: `tip${index}`, kind: 'leader-tip', index, at: tipPaper, follows: Boolean(l.ref), label: l.ref ? 'Follows its target. Drag to another snap point or detach the note leaders first.' : 'Drag the arrow to what it points at' })
+      const elbowPaper = l.elbow && !l.route ? toPaper(l.elbow) : block ? noteAutoShoulderPaper(block, tipPaper) : null
+      if (elbowPaper) out.push({ key: `elbow${index}`, kind: 'leader-elbow', index, at: elbowPaper, follows: false, label: l.route ? 'Drag to set the bend manually instead of automatic routing.' : 'Drag the leader landing / bend (snaps to note lines and flips side)' })
     })
   }
   return out
@@ -183,8 +187,9 @@ export function calloutBoundaryAfterGrip(
 ): { readonly boundary: Vec2[]; readonly head: Vec2; readonly headOnly: boolean } | null {
   if (item.shape !== 'callout' || !item.callout) return null
   const poly = calloutBoundaryPolygon(item)
-  if (!poly || poly.length < 3) return null
-  const currentHead = item.points[2] ?? poly[0]!
+  const firstCorner = poly?.[0]
+  if (!poly || !firstCorner || poly.length < 3) return null
+  const currentHead = item.points[2] ?? firstCorner
   if (grip.kind === 'callout-head') return { boundary: poly, head: storedTo, headOnly: true }
   if (grip.kind === 'callout-vertex') {
     if (grip.index < 0 || grip.index >= poly.length) return null
@@ -309,9 +314,23 @@ export function gripCommand(input: {
       const p0 = paper[0]
       if (!p0) return null
       if (spec.kind === 'angular') return { type: 'update_drawing_item', itemId: item.id, dim: { ...spec, offsetMm: Math.round(Math.max(4, Math.hypot(to.x - p0.x, to.y - p0.y)) * 10) / 10 } }
-      const ax = dimAxis(item, paper)
-      if (!ax) return null
-      return { type: 'update_drawing_item', itemId: item.id, dim: { ...spec, offsetMm: Math.round(dot(sub(to, p0), ax.normal) * 10) / 10 } }
+      const p1 = paper[1]
+      if (!p1) return null
+      const axis = dimensionPaperAxis(spec, p0, p1, toPaper)
+      return { type: 'update_drawing_item', itemId: item.id, dim: { ...spec, offsetMm: Math.round(dot(sub(to, p0), { x: -axis.y, y: axis.x }) * 10) / 10 } }
+    }
+    case 'dim-text': {
+      const spec = item.dim
+      const texts = dimensionTexts(model, view, item, toPaper)
+      const moved = texts[grip.index]
+      if (!spec || !moved) return null
+      const by = sub(to, grip.at)
+      const round = (v: number) => Math.round(v * 10) / 10
+      const textMoves = texts.map(({ frame }, i) => {
+        const was = spec.textMoves?.[i] ?? null
+        return i === grip.index ? { along: round((was?.along ?? 0) + dot(by, frame.along)), off: round((was?.off ?? 0) + dot(by, frame.off)) } : was
+      })
+      return { type: 'update_drawing_item', itemId: item.id, dim: { ...spec, textMoves } }
     }
     case 'tag-head':
       return { type: 'update_drawing_item', itemId: item.id, points: [toStored(to)] }
@@ -345,9 +364,13 @@ export function gripCommand(input: {
     case 'leader-tip':
     case 'leader-elbow': {
       if (!resolveNote(item)) return null
-      const leaders = noteLeaders(item).map((l, i) => {
+      const current = noteLeaders(item)
+      if (grip.kind === 'leader-tip' && current[grip.index]?.ref && !snap) return 'This arrow follows its target. Drag it onto another snap point or detach the note leaders first.'
+      const leaders = current.map((l, i) => {
         if (i !== grip.index) return l
-        if (grip.kind === 'leader-tip') return { ...l, to: toStored(to) }
+        if (grip.kind === 'leader-tip') return { ...l, to: toStored(to), ...(l.ref && snap ? { ref: snap.ref } : {}) }
+        // A manual bend takes over routing for just this leader. Keep its target.
+        const { route: _auto, ...manual } = l
         // Snap elbow cleanly to a horizontal shoulder with any line of the note when within 2.5 paper mm
         const block = textBlockFor(item, toPaper)
         if (block) {
@@ -363,10 +386,10 @@ export function gripCommand(input: {
             }
           }
           if (bestMid !== null) {
-            return { ...l, elbow: toStored(boxToPaper(block, { x: local.x, y: bestMid })) }
+            return { ...manual, elbow: toStored(boxToPaper(block, { x: local.x, y: bestMid })) }
           }
         }
-        return { ...l, elbow: toStored(to) }
+        return { ...manual, elbow: toStored(to) }
       })
       return { type: 'move_text_note', itemId: item.id, leaders }
     }

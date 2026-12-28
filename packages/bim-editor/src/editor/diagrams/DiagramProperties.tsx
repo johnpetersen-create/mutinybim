@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, EyeOff, RotateCcw, TriangleAlert } from 'lucide-react'
 import { diagramGraphDef, diagramKindLabel, elementsOfKind, evaluateDiagram, unitSystemOf, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -47,13 +48,19 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
   const [error, setError] = useState<string | null>(null)
   const def = view.props?.diagram
   const units = unitSystemOf(model)
-  const evaluation = useMemo(() => evaluateDiagram(model.elements, view, units), [model.elements, view, units])
+  const evaluation = useMemo(() => withModelStatePacks(model, () => evaluateDiagram(model.elements, view, units)), [model, view, units])
   if (!def || !evaluation) return null
   const hints: DiagramHints = def.hints ?? {}
   const isOneLine = def.kind === 'one_line'
-  const isTreeDiagram = isTreeOrderingDiagram(view)
-  const isSchematic = isComposableSchematicDiagram(view)
-  const scopePresets = scopePresetsForDiagramKind(def.kind)
+  // What the diagram's own add-on says about it, read with the add-ons this model pins.
+  const { isTreeDiagram, isSchematic, scopePresets, emptyMessage, instructions, kindLabel } = withModelStatePacks(model, () => ({
+    isTreeDiagram: isTreeOrderingDiagram(view),
+    isSchematic: isComposableSchematicDiagram(view),
+    scopePresets: scopePresetsForDiagramKind(def.kind),
+    emptyMessage: diagramEmptyMessage(def.kind),
+    instructions: diagramGraphDef(def.kind)?.ui?.drawingSetInstructions,
+    kindLabel: diagramKindLabel(def.kind),
+  }))
   const piping = isPipingDiagram(view)
   if (piping) return <PipingDiagramProperties model={model} view={view} selectedIds={selectedIds} canEdit={canEdit} blockedReason={blockedReason} submit={submit} />
   const disabledReason = canEdit ? null : blockedReason
@@ -73,8 +80,6 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
     if (command) setError(submit(command, `move ${selectedBox.name} ${step < 0 ? 'earlier' : 'later'} on ${view.name}`))
   }
 
-  const emptyMessage = diagramEmptyMessage(def.kind)
-
   const resetPositions = (
     <>
       <Button variant="outline" size="sm" className="self-start" disabled={!canEdit || pins === 0} title={pins === 0 ? 'Nothing has been moved on this diagram' : (disabledReason ?? undefined)} onClick={() => set({ pins: undefined, textOffsets: undefined }, `reset positions on ${view.name}`)} data-testid="diagram-reset-pins">
@@ -84,11 +89,10 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
       {error && <FieldDescription className="text-danger-600">{error}</FieldDescription>}
     </>
   )
-  const instructions = diagramGraphDef(def.kind)?.ui?.drawingSetInstructions
   if (instructions) return (
     <section className="flex flex-col gap-3" aria-label="Diagram" data-testid="diagram-properties">
       <Separator />
-      <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{diagramKindLabel(def.kind)}</span>
+      <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{kindLabel}</span>
       <p className="text-xs text-muted-foreground" data-testid="diagram-summary">
         {evaluation.equipment.length ? instructions : emptyMessage}
       </p>
@@ -104,7 +108,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
     <section className="flex flex-col gap-3" aria-label="Diagram" data-testid="diagram-properties">
       <Separator />
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{diagramKindLabel(def.kind)}</span>
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{kindLabel}</span>
         <p className="text-xs text-muted-foreground" data-testid="diagram-summary">
           Drawn from the model: {evaluation.equipment.length === 0 ? emptyMessage : `${evaluation.equipment.length} piece${evaluation.equipment.length === 1 ? '' : 's'} of equipment, redrawn whenever the model changes.`} Click equipment to select it; drag it to move it on this diagram.
         </p>

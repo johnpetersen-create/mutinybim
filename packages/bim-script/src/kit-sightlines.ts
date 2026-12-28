@@ -135,6 +135,8 @@ export interface SightlineSectionKitSpec {
   /** Level whose plan shows the section mark. */
   readonly level?: string;
   readonly discipline?: string;
+  /** Limit the mark to these plan disciplines. Omit, pass [] or include "all" to leave it unrestricted. */
+  readonly showInDisciplines?: readonly string[];
   readonly id?: string;
 }
 
@@ -354,6 +356,7 @@ export const sightlines = {
       ...(spec.scale !== undefined ? { scale: spec.scale } : {}),
       ...(spec.level !== undefined ? { level: spec.level } : {}),
       ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
+      ...(spec.showInDisciplines !== undefined ? { showInDisciplines: spec.showInDisciplines } : {}),
     });
     for (const cmd of cmds) ctx.edit(cmd);
     return viewId;

@@ -1,6 +1,7 @@
 import {
   WALL_SUPPORT_KEY, planStemWall, planStemWallPerimeter, planWallAlignment, planWallSupport, wallSupportStatus, isStructuralWall,
   type StemWallInput, type StructuralWallKind, type SupportStatus, type WallAlignment, type WallSupportMode,
+  bearingReads,
 } from "@permitzip/bim-pack-structural";
 import { unitSystemOf, type BimElement, type Command } from "@permitzip/bim-kernel";
 import { onWorkingIfAny } from "./working";
@@ -72,7 +73,8 @@ function elementsFor(ctx: ScriptContext, ids: readonly string[]): Record<string,
     if (el) out[id] = el;
     return el;
   };
-  for (const id of ids) {
+  // With a footing go the pieces of its steps, which carry the same wall.
+  for (const id of new Set(ids.flatMap((id) => { const el = read(id); return el ? [id, ...bearingReads(el)] : [id]; }))) {
     const el = read(id);
     if (!el) continue;
     if ("typeId" in el && el.typeId && !read(el.typeId)) throw new ScriptRunError(`Read element type ${el.typeId} before checking ${id}.`);

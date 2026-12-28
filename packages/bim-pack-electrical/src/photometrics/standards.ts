@@ -54,7 +54,7 @@ export const DEFAULT_ROOM_REFLECTANCES: RoomReflectances = {
   floor: 0.2,
 };
 
-export const NORMAL_LIGHTING_TARGETS: Readonly<Record<string, NormalLightingTarget>> = {
+const TARGETS = {
   office_open: {
     occupancyKey: "office_open",
     label: "Open Office / Studio",
@@ -199,9 +199,11 @@ export const NORMAL_LIGHTING_TARGETS: Readonly<Record<string, NormalLightingTarg
     maxLpdWPerSqFt: 0.8,
     defaultWorkplaneIn: 30,
   },
-};
+} as const satisfies Readonly<Record<string, NormalLightingTarget>>;
 
-const OCCUPANCY_RULES: readonly (readonly [RegExp, string])[] = [
+export const NORMAL_LIGHTING_TARGETS: Readonly<Record<string, NormalLightingTarget>> = TARGETS;
+
+const OCCUPANCY_RULES: readonly (readonly [RegExp, keyof typeof TARGETS])[] = [
   [/\b(stair|stairwell|steps)\b/i, "stair"],
   [/\b(corridor|hall|hallway|circulation|passage|egress)\b/i, "corridor"],
   [/\b(lobby|reception|vestibule|entry|foyer)\b/i, "lobby"],
@@ -219,23 +221,40 @@ const OCCUPANCY_RULES: readonly (readonly [RegExp, string])[] = [
   [/\b(office|private|exec|manager|suite)\b/i, "office_enclosed"],
 ];
 
+/** A lecture hall is a teaching room and a data entry room is a workroom: in these use ids "hall" and "entry" aren't ways out. */
+const NOT_A_WAY_OUT: readonly (readonly [RegExp, string])[] = [
+  [/\blecture hall\b/gi, "lecture"],
+  [/\bdata entry\b/gi, "data"],
+];
+
+/**
+ * The words the rules here read: a room's use, then its name. A use id joins
+ * its words with "_" or "." (`main_entry_lobby`), and "_" is a letter to `\b`,
+ * so the id is spelled out as words first. A room's name is read as written.
+ */
+export function roomWords(occupancyHint?: string | null, spaceName?: string | null): string {
+  const use = NOT_A_WAY_OUT.reduce((text, [phrase, words]) => text.replace(phrase, words), (occupancyHint ?? "").replace(/[_.]+/g, " "));
+  return `${use} ${spaceName ?? ""}`.trim();
+}
+
 /** Match an occupancy lighting target from a space's explicit occupancy key, use id/name, or room name. */
 export function resolveNormalLightingTarget(
   occupancyHint?: string | null,
   spaceName?: string | null,
 ): NormalLightingTarget {
   if (occupancyHint && Object.prototype.hasOwnProperty.call(NORMAL_LIGHTING_TARGETS, occupancyHint)) {
-    return NORMAL_LIGHTING_TARGETS[occupancyHint]!;
+    const named = NORMAL_LIGHTING_TARGETS[occupancyHint];
+    if (named) return named;
   }
-  const combined = `${occupancyHint ?? ""} ${spaceName ?? ""}`.trim();
+  const combined = roomWords(occupancyHint, spaceName);
   for (const [pattern, key] of OCCUPANCY_RULES) {
-    if (pattern.test(combined)) return NORMAL_LIGHTING_TARGETS[key]!;
+    if (pattern.test(combined)) return TARGETS[key];
   }
-  return NORMAL_LIGHTING_TARGETS.default!;
+  return TARGETS.default;
 }
 
 /** True when a space/room is part of a building's interior means of egress (corridors, lobbies, stairs, exits). */
 export function isEgressSpace(occupancyHint?: string | null, spaceName?: string | null): boolean {
-  const combined = `${occupancyHint ?? ""} ${spaceName ?? ""}`.trim();
+  const combined = roomWords(occupancyHint, spaceName);
   return /\b(corridor|hall|hallway|circulation|lobby|reception|vestibule|entry|foyer|stair|stairwell|exit|egress)\b/i.test(combined);
 }

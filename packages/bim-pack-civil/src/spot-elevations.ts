@@ -2,7 +2,7 @@
 import { z } from "zod";
 import {
   asElementId, draftElements, finish, guard, isLiveElement, refuse, TrackedReader,
-  type BimElement, type ElementKindItem, type PlanGraphic, type UnitSystem,
+  type BimElement, type ElementKindItem, type PlanGraphic, type StoredAddOnElement, type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
 import { siteElevationText } from "./units-text";
@@ -55,6 +55,14 @@ const commandSchema = z
   .strict();
 
 export type SpotElevation = Omit<z.output<typeof recordSchema>, "kind">;
+
+declare module "@permitzip/bim-kernel/types" {
+  interface AddOnElementTypes { "civil.spot_elevation": StoredAddOnElement<z.output<typeof recordSchema>> }
+}
+type CreateSpotElevationCommand = z.output<typeof commandSchema>;
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes { [CREATE_SPOT_ELEVATION]: CreateSpotElevationCommand }
+}
 
 /** One stored spot elevation, or null when the record is not a whole one. */
 export function readSpotElevation(record: object): SpotElevation | null {
@@ -183,7 +191,7 @@ export const CREATE_SPOT_ELEVATION_COMMAND: PackCommandDef = {
         version: 0,
         authoredRev: {},
         ...(partition ? { partition } : {}),
-      } as unknown as BimElement;
+      };
       return finish(reader, working, [spotId], [], () => [], {
         summary: [`Placed spot elevation ${spotId} (${given.role}, ${given.basis}).`],
       });

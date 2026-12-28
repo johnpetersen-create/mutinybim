@@ -2,21 +2,27 @@ import { ipcTables, nominalLabel } from "@permitzip/bim-calc";
 import {
   elementsOfKind,
   fittingFamily,
-  highestRoofTopAt,
+  highestRoofAt,
   lengthText,
+  levelsNameUnreadLink,
   nominalInOf,
   placedConnectors,
+  runLabel,
   runNeighbours,
+  runOpenEnds,
   serviceOf,
   unitSystemOf,
   worldConnector,
   type BimElement,
+  type LinkedSurfaceSource,
   type ModelState,
   type PartInstance,
   type PortRef,
+  type RoofTopAt,
   type RunFitting,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { firstOf, type FindingGroup, type LinkedGap } from "@permitzip/bim-lint";
 import { dist, lerp, ventPipeIndex, type P3, type SegInfo, type Tap } from "./vent-pipe-index";
 import { ventByTable } from "../calc/plumbing/vent-table";
 import { projectPlumbingSettings } from "../routing/pipe/plumbing-catalog";
@@ -87,6 +93,7 @@ export type VentLayoutRule =
   | "vent-drain-back"
   | "air-admittance-valve-check"
   | "vent-roof-terminal"
+  | "vent-roof-review"
   | "vent-header-sizing"
   | "common-vent";
 
@@ -100,6 +107,7 @@ export const VENT_LAYOUT_RULES: readonly VentLayoutRule[] = [
   "vent-drain-back",
   "air-admittance-valve-check",
   "vent-roof-terminal",
+  "vent-roof-review",
   "vent-header-sizing",
   "common-vent",
 ];
@@ -124,6 +132,9 @@ export type VentLayoutCode =
   | "aav_no_open_air_vent"
   | "vent_terminal_below_roof"
   | "vent_terminal_roof_unverified"
+  | "vent_terminal_linked_roof_by_hand"
+  | "vent_pipe_open_below_roof"
+  | "vent_pipe_linked_roof_by_hand"
   | "vent_header_limit_unknown"
   | "vent_header_undersized"
   | "double_sanitary_tee_back_to_back_wc";
@@ -133,6 +144,10 @@ export interface VentLayoutFinding {
   readonly code: VentLayoutCode;
   readonly severity: "error" | "warning";
   readonly elementIds: readonly string[];
+  /** Every element of a group too long for `elementIds`, which then lists its first few. */
+  readonly group?: FindingGroup;
+  /** The linked model's roof the finding was read against. */
+  readonly linkedRoof?: NonNullable<RoofTopAt["linked"]>;
   readonly anchorId: string;
   /** The pipe system the finding is reported under (the fixture's drain, or the vent piping). */
   readonly systemId: string | null;
@@ -938,7 +953,7 @@ interface VentComponent {
   /** Where this piping joins a drain: the drain pipe, the height, and the vent node there. */
   readonly anchors: { readonly drainSegId: string | null; readonly at: P3; readonly ventNode: string }[];
   /** A potential outlet: a vent terminal part or the free top of a vertical vent pipe. */
-  readonly terminals: { readonly node: string; readonly at: P3; readonly unverifiedPart?: boolean }[];
+  readonly terminals: { readonly node: string; readonly at: P3; readonly outlet: "free" | "intentional" | "declared" | "unverified" }[];
   readonly systemId: string;
 }
 
@@ -961,7 +976,12 @@ function ventComponents(net: Dwv): { readonly list: VentComponent[]; readonly of
           const at = end === "start" ? info.a : info.b;
           const tap = net.tapOfVentEnd.get(`${id}:${end}`);
           if (tap) comp.anchors.push({ drainSegId: tap.drainSegId, at: tap.at, ventNode: id });
-          else if (!info.seg.links[end] && info.vertical && at.z >= Math.max(info.a.z, info.b.z) - 1e-6) comp.terminals.push({ node: id, at });
+          else if (!info.seg.links[end] && info.vertical && at.z >= Math.max(info.a.z, info.b.z) - 1e-6) {
+            // A pipe handed off to work outside this model is not evidence of open air,
+            // even above a roof. Use the same port and disposition as checks.openEnds.
+            const open = runOpenEnds(net.els, info.seg, { includeIntentional: true }).find((e) => e.port === end);
+            comp.terminals.push({ node: id, at, outlet: !open ? "unverified" : open.disposition ? "intentional" : "free" });
+          }
         }
       } else {
         comp.fittings.push(id);
@@ -978,7 +998,7 @@ function ventComponents(net: Dwv): { readonly list: VentComponent[]; readonly of
             if (!comp.fixtureVents.includes(part.id)) comp.fixtureVents.push(part.id);
             comp.anchors.push({ drainSegId: null, at, ventNode: id });
           } else if (!partDefOf(net.els, part)?.connectors.some((c) => c.domain === "pipe" && (c.systemKind === "sanitary" || c.systemKind === "grease_waste" || c.systemKind === "storm"))) {
-            comp.terminals.push({ node: nb, at, unverifiedPart: !isDeclaredVentThroughRoof(net.els, part) });
+            comp.terminals.push({ node: nb, at, outlet: isDeclaredVentThroughRoof(net.els, part) ? "declared" : "unverified" });
           }
           continue;
         }
@@ -1107,7 +1127,7 @@ function checkVentDrainBack(net: Dwv, comps: readonly VentComponent[], out: Vent
       rule: "vent-drain-back",
       code: noDrain ? "vent_no_drain" : "vent_cannot_drain",
       severity: noDrain ? "error" : "warning",
-      elementIds: ids.slice(0, LIST_CAP),
+      ...firstOf(ids, LIST_CAP),
       anchorId: lowest.seg.id,
       systemId: comp.systemId,
       at,
@@ -1146,7 +1166,7 @@ const LISTED_VENT_IN: readonly number[] = ipcTables.TABLE_906_1_VENT_IN;
 
 /** Return the valves actually flagged for an unverified outlet. Another outdoor
  * path can satisfy a drain without verifying each individual roof terminal. */
-function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of: ReadonlyMap<string, VentComponent>, out: VentLayoutFinding[], roofAt: (point: P3) => number | null): ReadonlySet<PartInstance> {
+function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of: ReadonlyMap<string, VentComponent>, out: VentLayoutFinding[], roofAt: RoofReader): ReadonlySet<PartInstance> {
   const flagged = new Set<PartInstance>();
   const vr = net.rules.venting;
   if (!comps.some((comp) => comp.aavs.length > 0)) return flagged;
@@ -1181,10 +1201,10 @@ function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of:
     // the roof model (including a possible sidewall termination) needs review.
     // This is a location check only, not a roof clearance calculation.
     if (vr.aavRequireOpenAirVent && comp.anchors.length > 0) {
-      for (const { at, unverifiedPart } of comp.terminals) {
-        const top = roofAt(at);
-        if (top !== null && at.z <= top) continue;
-        const target = top === null || unverifiedPart ? unverifiedDrains : openAirDrains;
+      for (const { at, outlet } of comp.terminals) {
+        const { state } = roofAt(at);
+        if (state === "below") continue;
+        const target = state !== "clear" || outlet === "unverified" ? unverifiedDrains : openAirDrains;
         for (const c of drains) target.add(c);
         if (target === openAirDrains) break;
       }
@@ -1234,7 +1254,7 @@ function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of:
             ...base,
             code: "aav_other_floor",
             severity: "error",
-            elementIds: [valve.id, ...off.slice(0, LIST_CAP).map((f) => f.part.id)],
+            ...firstOf(off.map((f) => f.part.id), LIST_CAP, [valve.id]),
             message: `Air admittance valve ${name} vents ${listed(off.map((f) => f.name))} on another floor; an individual or branch valve vents only fixtures on its own floor (IPC 918.3.1)`,
             cite: `${net.rules.codeBasis} / IPC 918.3.1`,
             fixHint: "give each floor's fixtures their own valve or vent, on that floor",
@@ -1246,7 +1266,7 @@ function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of:
             ...base,
             code: "aav_not_on_branch",
             severity: "error",
-            elementIds: [valve.id, ...onStack.slice(0, LIST_CAP).map((f) => f.part.id)],
+            ...firstOf(onStack.map((f) => f.part.id), LIST_CAP, [valve.id]),
             message: `Air admittance valve ${name} vents ${listed(onStack.map((f) => f.name))}, which drain straight into a stack; an individual or branch valve vents fixtures that connect to a horizontal branch drain (IPC 918.3.1)`,
             cite: `${net.rules.codeBasis} / IPC 918.3.1`,
             fixHint: "connect the fixture to a horizontal branch drain, or vent it with a vent pipe to the open air",
@@ -1261,7 +1281,7 @@ function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of:
           ...base,
           code: "aav_too_low",
           severity: "error",
-          elementIds: [valve.id, ...served.slice(0, LIST_CAP).map((f) => f.part.id)],
+          ...firstOf(served.map((f) => f.part.id), LIST_CAP, [valve.id]),
           message: `Air admittance valve ${name} is ${net.len(Math.abs(valveAt.z - drainZ))} ${valveAt.z >= drainZ ? "above" : "below"} the drain it vents; it sits at least ${net.atLeast(need)} above the fixture drain or horizontal branch (IPC 918.4)`,
           cite: `${net.rules.codeBasis} / IPC 918.4`,
           fixHint: `raise the valve to at least ${net.atLeast(need)} above the drain it vents`,
@@ -1307,7 +1327,7 @@ function checkAirAdmittanceValves(net: Dwv, comps: readonly VentComponent[], of:
       rule: "air-admittance-valve-check",
       code: unverified ? "aav_open_air_unverified" : "aav_no_open_air_vent",
       severity: unverified ? "warning" : "error",
-      elementIds: distinct.slice(0, LIST_CAP).map((v) => v.id),
+      ...firstOf(distinct.map((v) => v.id), LIST_CAP),
       anchorId: first.id,
       systemId: comp?.systemId ?? null,
       at: { x: first.position.x, y: first.position.y, z: net.worldZ(first.levelId, first.offsetMm) },
@@ -1411,6 +1431,105 @@ function checkDryVentRise(net: Dwv, of: ReadonlyMap<string, VentComponent>, out:
 }
 
 /**
+ * How a vent's open end stands to the highest roof over it. "by_hand": a linked roof known only by its bounds reaches
+ * at least this high somewhere, and nothing measured is above the outlet, so the outlet may or may not clear it.
+ */
+type RoofOverOutlet =
+  | { readonly state: "none" | "clear" }
+  | { readonly state: "below" | "by_hand"; readonly roof: RoofTopAt };
+type RoofReader = (point: P3) => RoofOverOutlet;
+
+function roofOverOutlet(model: Pick<ModelState, "elements">, at: P3, linked: readonly LinkedSurfaceSource[]): RoofOverOutlet {
+  const { top, unmeasured } = highestRoofAt(model, at, linked);
+  if (top && at.z <= top.topMm) return { state: "below", roof: top };
+  if (unmeasured && at.z <= unmeasured.topMm) return { state: "by_hand", roof: unmeasured };
+  return { state: top || unmeasured ? "clear" : "none" };
+}
+
+/** What is known not to have been read, for an outlet with no roof over it. Null: nothing says a link is missing, so nothing is said. */
+function unreadRoofWords(net: Dwv, linked: readonly LinkedSurfaceSource[], gap: LinkedGap, unread: readonly string[]): string | null {
+  if (gap === "left_out") return "linked models are left out of this check";
+  if (gap === "not_read") {
+    const [first] = unread;
+    if (first === undefined) return "linked models were not fully read";
+    return `linked model "${shortName(first)}"${unread.length > 1 ? ` and ${unread.length - 1} more were` : " was"} not fully read`;
+  }
+  return levelsNameUnreadLink({ elements: net.els }, linked) ? "the linked model its levels name was not read" : null;
+}
+
+const ROOF_NAME_MAX = 30;
+const shortName = (name: string, max = ROOF_NAME_MAX): string => (name.length > max ? `${name.slice(0, max - 1).trimEnd()}…` : name);
+/** "roof modeled over it", or the linked roof by its name. */
+function roofWords({ linked }: RoofTopAt): string {
+  if (!linked) return "roof modeled over it";
+  return `linked roof over it (${shortName(linked.name)})`;
+}
+
+/** Vent ends under one linked roof that has to be checked by hand, collected per vent system: one finding, not one per vent. */
+interface ByHand {
+  readonly systemId: string | null;
+  readonly kind: "outlet" | "pipe";
+  readonly roof: RoofTopAt & { readonly linked: NonNullable<RoofTopAt["linked"]> };
+  readonly ends: { readonly id: string; readonly name: string; readonly at: P3 }[];
+}
+
+function addByHand(all: Map<string, ByHand>, systemId: string | null, kind: ByHand["kind"], roof: RoofTopAt, end: ByHand["ends"][number]): void {
+  const { linked } = roof;
+  if (!linked) return;
+  const key = JSON.stringify([systemId, kind, linked.modelId, linked.globalId]);
+  const group = all.get(key);
+  if (group) group.ends.push(end);
+  else all.set(key, { systemId, kind, roof: { ...roof, linked }, ends: [end] });
+}
+
+function byHandFinding(net: Dwv, { systemId, kind, roof, ends }: ByHand): VentLayoutFinding {
+  const sorted = [...ends].sort((a, c) => (a.id < c.id ? -1 : 1));
+  const first = sorted[0] as ByHand["ends"][number];
+  const one = sorted.length === 1;
+  const names = one ? first.name : `${first.name} and ${sorted.length - 1} more`;
+  const above = roof.topMm - Math.min(...sorted.map((e) => e.at.z));
+  const { linked } = roof;
+  const what = kind === "outlet" ? (one ? "vent outlet" : "vent outlets") : (one ? "open vent pipe" : "open vent pipes");
+  return {
+    rule: "vent-roof-review",
+    code: kind === "outlet" ? "vent_terminal_linked_roof_by_hand" : "vent_pipe_linked_roof_by_hand",
+    severity: "warning",
+    ...firstOf(sorted.map((e) => e.id), LIST_CAP),
+    linkedRoof: linked,
+    anchorId: first.id,
+    systemId,
+    at: first.at,
+    // The name comes last: a long message is cut at its end.
+    message: `Check ${what} ${names} by hand: only the highest point of the linked roof over ${one ? "it" : "them"} was read, ${above > 1 ? `${net.len(above)} above` : "level with"} ${one ? "this vent" : "the lowest"} (${shortName(linked.name, 20)})`,
+    cite: `${net.rules.codeBasis} / linked roof bounds (height above the roof is not checked)`,
+    fixHint: "compare the vent with the roof at that spot in section: a sloped roof can be much lower there than at its highest point, and the vent may already clear it",
+  };
+}
+
+/** The free top of a vertical vent pipe against the roof modeled over it (see `checkVentRoofTerminals`). */
+function checkOpenVentPipe(net: Dwv, comp: VentComponent, t: VentComponent["terminals"][number], out: VentLayoutFinding[], roofAt: RoofReader, byHand: Map<string, ByHand>): void {
+  const pipe = net.els[t.node];
+  if (pipe?.kind !== "run_segment") return;
+  const over = roofAt(t.at);
+  if (over.state === "by_hand") addByHand(byHand, comp.systemId, "pipe", over.roof, { id: pipe.id, name: runLabel(net.els, pipe), at: t.at });
+  if (over.state !== "below") return;
+  const below = over.roof.topMm - t.at.z;
+  out.push({
+    rule: "vent-roof-review",
+    code: "vent_pipe_open_below_roof",
+    severity: "warning",
+    elementIds: [pipe.id],
+    ...(over.roof.linked ? { linkedRoof: over.roof.linked } : {}),
+    anchorId: pipe.id,
+    systemId: comp.systemId,
+    at: t.at,
+    message: `${runLabel(net.els, pipe)} ends open ${below > 1 ? `${net.len(below)} below` : "level with"} the top of the ${roofWords(over.roof)}, so the vent does not go through the roof`,
+    cite: `${net.rules.codeBasis} / modeled roof top (height above the roof is not checked)`,
+    fixHint: "extend the vent up through the roof or join it to a vent that does; cap it if it is for later, or put a connection point on it if it goes on in another model",
+  });
+}
+
+/**
  * A vent outlet the placed part declares as through the roof (`default_connection_type` VTR) must stand
  * above the roof modeled over it, whether or not the system has an air admittance valve. The roof is the
  * highest modeled roof top at the outlet's plan point, so a stepped or sloped roof is read where the
@@ -1419,57 +1538,78 @@ function checkDryVentRise(net: Dwv, of: ReadonlyMap<string, VentComponent>, out:
  * system however many outlets it has. A vent whose air admittance valves already ask for that review under
  * `aavRequireOpenAirVent` is not asked twice. This is a location check only: it applies no height above
  * the roof and no distance from openings, which depend on the adopted code and the project.
+ *
+ * A vent pipe whose open top has nothing on it is read against the same roof: at or below that top it is
+ * a warning, since the pipe doesn't say where it was meant to end. An end that is capped, marked open on
+ * purpose or joined to a connection point is left out (`runOpenEnds`), and so is one with no roof modeled
+ * over it, where there is nothing to compare.
+ *
+ * A linked model's roof counts like one of ours where its faces were read. One known only by its bounds can't fail a
+ * vent, since a sloped roof's highest point says nothing about its eave: a vent above it clears it, and any other is a
+ * warning to check by hand.
  */
-function checkVentRoofTerminals(net: Dwv, comps: readonly VentComponent[], out: VentLayoutFinding[], roofAt: (point: P3) => number | null, flagged: ReadonlySet<PartInstance>): void {
+function checkVentRoofTerminals(net: Dwv, comps: readonly VentComponent[], out: VentLayoutFinding[], roofAt: RoofReader, flagged: ReadonlySet<PartInstance>, unread: () => string | null): void {
+  const byHand = new Map<string, ByHand>();
   const unverified = new Map<string | null, { readonly part: PartInstance; readonly at: P3 }[]>();
   for (const comp of comps) {
     const seen = new Set<string>();
     // A system whose valves already ask for review of the same outlets is not asked twice.
     const askedByValves = comp.aavs.some((valve) => flagged.has(valve));
     for (const t of comp.terminals) {
-      if (t.unverifiedPart !== false) continue;
+      if (t.outlet === "free") {
+        checkOpenVentPipe(net, comp, t, out, roofAt, byHand);
+        continue;
+      }
+      if (t.outlet !== "declared") continue;
       const part = net.els[idOfNode(t.node)];
       if (part?.kind !== "part" || seen.has(part.id)) continue;
       seen.add(part.id);
-      const top = roofAt(t.at);
-      if (top === null) {
+      const over = roofAt(t.at);
+      if (over.state === "by_hand" && !askedByValves) addByHand(byHand, comp.systemId, "outlet", over.roof, { id: part.id, name: part.mark.trim() || part.id, at: t.at });
+      if (over.state === "none") {
         if (askedByValves) continue;
         const list = unverified.get(comp.systemId);
         if (list) list.push({ part, at: t.at });
         else unverified.set(comp.systemId, [{ part, at: t.at }]);
         continue;
       }
-      if (t.at.z > top) continue;
-      const below = top - t.at.z;
+      if (over.state !== "below") continue;
+      const below = over.roof.topMm - t.at.z;
       out.push({
         rule: "vent-roof-terminal",
         code: "vent_terminal_below_roof",
         severity: "error",
         elementIds: [part.id],
+        ...(over.roof.linked ? { linkedRoof: over.roof.linked } : {}),
         anchorId: part.id,
         systemId: comp.systemId,
         at: t.at,
-        message: `The vent outlet ${part.mark.trim() || part.id} is ${below > 1 ? `${net.len(below)} below` : "level with"} the top of the roof modeled over it, so the vent does not clear the roof`,
+        message: `The vent outlet ${part.mark.trim() || part.id} is ${below > 1 ? `${net.len(below)} below` : "level with"} the top of the ${roofWords(over.roof)}, so the vent does not clear the roof`,
         cite: `${net.rules.codeBasis} / modeled roof top (height above the roof is not checked)`,
         fixHint: "extend the vent up through the roof so its outlet is above the roof top, or correct the roof modeled over it",
       });
     }
   }
+  for (const group of byHand.values()) out.push(byHandFinding(net, group));
+  const missing = unverified.size > 0 ? unread() : null;
   for (const [systemId, list] of unverified) {
     list.sort((a, c) => (a.part.id < c.part.id ? -1 : 1));
     const first = list[0] as { readonly part: PartInstance; readonly at: P3 };
     const names = list.slice(0, LIST_CAP).map((u) => u.part.mark.trim() || u.part.id);
+    const outlets = `vent outlet${names.length === 1 ? "" : "s"} ${names.join(", ")}${list.length > LIST_CAP ? " and others" : ""}`;
     out.push({
-      rule: "vent-roof-terminal",
+      rule: "vent-roof-review",
       code: "vent_terminal_roof_unverified",
       severity: "warning",
-      elementIds: list.slice(0, LIST_CAP).map((u) => u.part.id),
+      ...firstOf(list.map((u) => u.part.id), LIST_CAP),
       anchorId: first.part.id,
       systemId,
       at: first.at,
-      message: `No roof is modeled over the vent outlet${names.length === 1 ? "" : "s"} ${names.join(", ")}${list.length > LIST_CAP ? " and others" : ""}, so whether ${names.length === 1 ? "it clears" : "they clear"} the roof is not checked`,
+      message: missing
+        ? `The roof over ${outlets} was not checked: this model has none there, and ${missing}`
+        : `No roof is modeled over the ${outlets}, so whether ${names.length === 1 ? "it clears" : "they clear"} the roof is not checked`,
       cite: `${net.rules.codeBasis} / modeled roof top (height above the roof is not checked)`,
-      fixHint: "model the roof over the outlet, or confirm the termination in section (a sidewall termination may be intended)",
+      fixHint: `${missing ? "check again with every linked model loaded; if none of them has this roof, " : ""}model the roof over the outlet, or confirm the termination in section (a sidewall termination may be intended)`,
     });
   }
 }
@@ -1561,7 +1701,7 @@ function checkVentHeaders(net: Dwv, comps: readonly VentComponent[], out: VentLa
         rule: "vent-header-sizing",
         code: "vent_header_limit_unknown",
         severity: "warning",
-        elementIds: headers.slice(0, LIST_CAP).map((s) => s.seg.id),
+        ...firstOf(headers.map((s) => s.seg.id), LIST_CAP),
         anchorId: first.seg.id,
         systemId: comp.systemId,
         at: first.a,
@@ -1579,7 +1719,7 @@ function checkVentHeaders(net: Dwv, comps: readonly VentComponent[], out: VentLa
       rule: "vent-header-sizing",
       code: "vent_header_undersized",
       severity: "error",
-      elementIds: small.slice(0, LIST_CAP).map((s) => s.seg.id),
+      ...firstOf(small.map((s) => s.seg.id), LIST_CAP),
       anchorId: first.seg.id,
       systemId: comp.systemId,
       at: first.a,
@@ -1615,7 +1755,7 @@ function checkTrapArms(net: Dwv, limits: ReadonlyMap<number, number>, out: VentL
         rule: "fixture-drain-vertical-before-vent",
         code: "drain_vertical_before_vent",
         severity: "error",
-        elementIds: [f.part.id, ...f.armIds.slice(0, LIST_CAP)],
+        ...firstOf(f.armIds, LIST_CAP, [f.part.id]),
         message: `${what} drain drops ${net.len(f.verticalDropMm)} before any vent, so the trap can siphon; vent it above the trap weir (IPC 909.2 / 1002.1)`,
         cite: `${net.rules.codeBasis} / IPC 909.2`,
         fixHint: "vent the fixture drain before it turns down (a vent off the trap arm, above the trap weir)",
@@ -1629,7 +1769,7 @@ function checkTrapArms(net: Dwv, limits: ReadonlyMap<number, number>, out: VentL
         rule: "trap-arm-length",
         code: "trap_arm_limit_unknown",
         severity: "warning",
-        elementIds: [f.part.id, ...f.armIds.slice(0, LIST_CAP)],
+        ...firstOf(f.armIds, LIST_CAP, [f.part.id]),
         message: `Review trap arm length. No ${inchText(f.trapIn)} row in the project trap-to-vent table for ${f.name}.`,
         cite: `${net.rules.codeBasis} / project trap-to-vent table`,
         fixHint: "verify the trap size and add the adopted limit to the project table, keeping its other rows",
@@ -1642,7 +1782,7 @@ function checkTrapArms(net: Dwv, limits: ReadonlyMap<number, number>, out: VentL
         rule: "trap-arm-length",
         code: "trap_arm_too_long",
         severity: own ? "warning" : "error",
-        elementIds: [f.part.id, ...f.armIds.slice(0, LIST_CAP)],
+        ...firstOf(f.armIds, LIST_CAP, [f.part.id]),
         message: own
           ? `Estimated trap arm from the vent connector is ${net.len(f.armMm)} at ${f.name}, above ${maxFt} ft. Verify the trap weir location (${source})`
           : `${what} is ${net.len(f.armMm)} from its ${f.commonWith.length > 0 ? `common vent with ${f.commonWith.map((o) => o.name).join(", ")}` : "vent"}; a ${inchText(f.trapIn)} trap allows ${maxFt} ft (${source})`,
@@ -1658,7 +1798,7 @@ function checkTrapArms(net: Dwv, limits: ReadonlyMap<number, number>, out: VentL
         rule: "trap-arm-fall",
         code: "trap_arm_fall",
         severity: "error",
-        elementIds: [f.part.id, ...f.armIds.slice(0, LIST_CAP)],
+        ...firstOf(f.armIds, LIST_CAP, [f.part.id]),
         message: `${what} drain falls ${net.len(f.fallMm)} from trap to vent, above ${vr.trapArmMaxFallDiameters} times its diameter (${source})`,
         cite: `${net.rules.codeBasis} / ${source}`,
         fixHint: "bring the vent closer to the trap, or flatten the fixture drain to its minimum slope",
@@ -1705,7 +1845,7 @@ function checkWetVents(net: Dwv, out: VentLayoutFinding[]): void {
       rule: "wet-vent-order",
       code: "wet_vent_too_many_upstream",
       severity: "error",
-      elementIds: [...fixtures.slice(0, LIST_CAP).map((f) => f.part.id), ...(dry ? [dry] : [])],
+      ...firstOf(fixtures.map((f) => f.part.id), LIST_CAP, dry ? [dry] : []),
       anchorId: first.part.id,
       systemId: first.systemId,
       at: (first.vent as VentPoint).at,
@@ -1721,7 +1861,7 @@ function checkWetVents(net: Dwv, out: VentLayoutFinding[]): void {
       rule: "wet-vent-connections",
       code: "wet_vent_shared_connection",
       severity: "error",
-      elementIds: [...fixtures.slice(0, LIST_CAP).map((f) => f.part.id), jointId],
+      ...firstOf(fixtures.map((f) => f.part.id), LIST_CAP, [jointId]),
       anchorId: first.part.id,
       systemId: first.systemId,
       at: (first.vent as VentPoint).at,
@@ -1756,7 +1896,7 @@ function checkWetVents(net: Dwv, out: VentLayoutFinding[]): void {
         rule: "wet-vent-connections",
         code: "wet_vent_other_fixture",
         severity: "error",
-        elementIds: [other.part.id, segId, ...e.fixtures.slice(0, 3).map((f) => f.part.id)],
+        ...firstOf(e.fixtures.map((f) => f.part.id), 3, [other.part.id, segId]),
         anchorId: other.part.id,
         systemId: other.systemId,
         at: other.drainAt,
@@ -1858,7 +1998,7 @@ function checkCommonVents(net: Dwv, out: VentLayoutFinding[]): void {
 }
 
 /** Every venting layout check, from one walk of the model's drainage and vent piping. */
-export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] }, rulesOverride?: ResolvedPlumbingCodeRules): VentLayoutAnalysis {
+export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] }, rulesOverride?: ResolvedPlumbingCodeRules, linked: readonly LinkedSurfaceSource[] = [], linkedGap: LinkedGap = null, linkedUnread: readonly string[] = []): VentLayoutAnalysis {
   const els = model.elements;
   const rules = rulesOverride ?? resolvePlumbingCodeRulesFromEntry(projectPlumbingSettings(els));
   const net = new Dwv(els, rules, unitSystemOf(model));
@@ -1887,16 +2027,14 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
   checkDryVentRise(net, of, findings);
   checkVentDrainBack(net, comps, findings);
   // Both checks visit the same terminal points. Read each roof once per model evaluation.
-  const roofTops = new Map<P3, number | null>();
-  const roofAt = (point: P3): number | null => {
-    const cached = roofTops.get(point);
-    if (cached !== undefined) return cached;
-    const top = highestRoofTopAt({ elements: net.els }, point);
-    roofTops.set(point, top);
-    return top;
+  const roofs = new Map<P3, RoofOverOutlet>();
+  const roofAt: RoofReader = (point) => {
+    let over = roofs.get(point);
+    if (!over) roofs.set(point, (over = roofOverOutlet({ elements: net.els }, point, linked)));
+    return over;
   };
   const flagged = checkAirAdmittanceValves(net, comps, of, findings, roofAt);
-  checkVentRoofTerminals(net, comps, findings, roofAt, flagged);
+  checkVentRoofTerminals(net, comps, findings, roofAt, flagged, () => unreadRoofWords(net, linked, linkedGap, linkedUnread));
   checkVentHeaders(net, comps, findings);
 
   const fixtures: FixtureVenting[] = net.fixtures.map((f) => {
@@ -1919,7 +2057,7 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
   for (let i = 0; i < findings.length; i++) findings[i] = { ...(findings[i] as VentLayoutFinding), message: keepClause((findings[i] as VentLayoutFinding).message) };
   for (const f of findings) {
     let bySystem = byRule.get(f.rule);
-    if (!bySystem) byRule.set(f.rule, (bySystem = new Map()));
+    if (!bySystem) byRule.set(f.rule, (bySystem = new Map<string, VentLayoutFinding[]>()));
     const key = f.systemId ?? "";
     const list = bySystem.get(key);
     if (list) list.push(f);
@@ -1929,6 +2067,6 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
 }
 
 /** The venting layout findings alone (see `analyzeVentLayout`). */
-export function checkVentLayout(model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] }, rulesOverride?: ResolvedPlumbingCodeRules): readonly VentLayoutFinding[] {
-  return analyzeVentLayout(model, rulesOverride).findings;
+export function checkVentLayout(model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] }, rulesOverride?: ResolvedPlumbingCodeRules, linked: readonly LinkedSurfaceSource[] = [], linkedGap: LinkedGap = null, linkedUnread: readonly string[] = []): readonly VentLayoutFinding[] {
+  return analyzeVentLayout(model, rulesOverride, linked, linkedGap, linkedUnread).findings;
 }

@@ -108,9 +108,35 @@ test("open pull requests are checked once per branch head, while conflicts, revi
       expect(row.conflicts?.length).toBeGreaterThan(0);
     } finally { clock.mockRestore(); }
 
+    // A save on the branch stops the checks of the head before it at their next pause.
+    await edit(pulls[2]!.modelId, { type: "update_level", levelId: "storey-2", elevationMm: 28_500 });
+    const steps = LintEngine.prototype.checkSteps;
+    let stopped = false, first = true;
+    const started = Promise.withResolvers<void>();
+    const slow = jest.spyOn(LintEngine.prototype, "checkSteps").mockImplementation(function* (this: LintEngine, options) {
+      if (!first) return yield* steps.call(this, options);
+      first = false;
+      started.resolve();
+      // As a model of many parts: still running when the save lands.
+      let ended = false;
+      try {
+        for (const end = Date.now() + 10_000; Date.now() < end;) yield;
+        ended = true;
+        return yield* steps.call(this, options);
+      } finally { stopped = !ended; }
+    });
+    try {
+      const reading = read(pulls[2]!.id);
+      await started.promise;
+      const saved = await edit(pulls[2]!.modelId, { type: "update_level", levelId: "storey-2", elevationMm: 28_600 });
+      const row = await reading;
+      expect(stopped).toBe(true);
+      expect(row.checks).toMatchObject({ revision: saved, complete: true });
+    } finally { slow.mockRestore(); }
+
     // A failed read is retried even when the same comparison is still on screen.
     await edit(pulls[1]!.modelId, { type: "update_level", levelId: "storey-1", elevationMm: 24_550 });
-    const clash = jest.spyOn(LintEngine.prototype, "check").mockImplementationOnce(() => { throw new Error("Interrupted"); });
+    const clash = jest.spyOn(LintEngine.prototype, "checkSteps").mockImplementationOnce(() => { throw new Error("Interrupted"); });
     try {
       expect((await read(pulls[1]!.id)).checks?.checks?.clash.ran).toBe(false);
       expect((await read(pulls[1]!.id)).checks?.checks?.clash.ran).toBe(true);
@@ -126,10 +152,18 @@ test("open pull requests are checked once per branch head, while conflicts, revi
     await expect(book.planForAgent({ ...agent, current: async () => book.checkWork.checked === priorChecks }, study.branchId))
       .rejects.toMatchObject({ status: 404 });
     const plan = await book.planForAgent(agent, study.branchId);
+    const comparison = { ...plan.pin, targetHead: plan.pin.mainHead, targetName: plan.targetName };
+    await expect(book.planCurrentForAgent(agent, comparison)).resolves.toBe(true);
+    await expect(book.planCurrentForAgent({ ...agent, current: async () => false }, comparison)).rejects.toMatchObject({ status: 404 });
+    await expect(book.planCurrentForAgent(agent, { ...comparison, refreshes: "another-proposal" })).resolves.toBe(false);
     const priorReuse = book.checkWork.reused;
     await expect(book.proposeForAgent({ ...agent, current: async () => book.checkWork.reused === priorReuse }, plan.pin))
       .rejects.toMatchObject({ status: 404 });
     expect((await book.waitingForAgent(agent)).some(p => p.branchId === study.branchId)).toBe(false);
+
+    // A destination save alone invalidates a pending comparison even when the source did not move.
+    await edit(projectId, { type: "update_level", levelId: "storey-3", elevationMm: 33_000 });
+    await expect(book.planCurrentForAgent(agent, comparison)).resolves.toBe(false);
 
     // Work kept for one reader never answers someone without access.
     await expect(read(pulls[1]!.id, stranger)).rejects.toThrow();

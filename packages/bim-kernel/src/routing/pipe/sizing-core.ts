@@ -58,6 +58,43 @@ export function pipeWalkTree(elements: Elements, nodes: readonly RunGraphNode[],
   return { nodes, root, parent, children, order };
 }
 
+/**
+ * Trace each entry to a reachable outlet, taking the fewest connections.
+ * The caller chooses which services and equipment a walk may cross. Reverse
+ * the accepted edges once, so entries sharing a trunk follow the same suffix.
+ * A dead end stays in the read set but has no step toward an outlet.
+ */
+export function pipeRoutesTo(
+  entries: readonly RunGraphNode[],
+  neighbours: (node: RunGraphNode) => readonly RunGraphNode[],
+  terminal: (node: RunGraphNode) => boolean,
+): { readonly visited: ReadonlySet<RunGraphNode>; readonly toward: ReadonlyMap<RunGraphNode, RunGraphNode> } {
+  const visited = new Set(entries);
+  const incoming = new Map<RunGraphNode, RunGraphNode[]>();
+  const queue: RunGraphNode[] = [];
+  for (const node of visited) {
+    if (terminal(node)) {
+      queue.push(node);
+      continue;
+    }
+    for (const next of neighbours(node)) {
+      visited.add(next);
+      const from = incoming.get(next);
+      if (from) from.push(node);
+      else incoming.set(next, [node]);
+    }
+  }
+  const toward = new Map<RunGraphNode, RunGraphNode>();
+  for (const node of queue) {
+    for (const from of incoming.get(node) ?? []) {
+      if (toward.has(from)) continue;
+      toward.set(from, node);
+      queue.push(from);
+    }
+  }
+  return { visited, toward };
+}
+
 /** Where along a segment a neighbour meets it (mm from its start). */
 export function pipePositionOn(elements: Elements, seg: RunSegment, n: RunGraphNode | null, total: number): number {
   if (n === null) return 0;

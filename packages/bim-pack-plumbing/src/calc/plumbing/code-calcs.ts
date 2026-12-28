@@ -1,7 +1,8 @@
+import { stackCapacityDfu } from "./drain-capacity";
 import { PIPE_DESIGN_DEFAULTS, PIPE_MATERIALS, PIPE_SPEC_IDS, pipeSpec, slopeColumn, slopeMeets } from "@permitzip/bim-kernel";
 import { flowTestSupplyPsi, hazenWilliamsPsiPer100Ft, hunterStyleGpm, interpolateTable } from "../../routing/pipe/hydraulics";
 import { z } from "zod";
-import { GAS_IN_WC_PER_PSI, nominalLabel, parseGasCapacityTable, lookupGasSize, pressureInWc, type GasCapacityTable, type GasTableSize, type Pressure, methodCite, findGasTable, gasTableCite, GAS_PROPERTIES, highPressureCfh, highPressureDiameter, ifgcCite, isIfgcEdition, lowPressureCfh, lowPressureDiameter, usesHighPressure, type IfgcEdition, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
+import { gasPressurePair, gasPressurePsi, nominalLabel, parseGasCapacityTable, lookupGasSize, pressureInWc, type GasCapacityTable, type GasTableSize, type Pressure, methodCite, findGasTable, gasTableCite, GAS_PROPERTIES, highPressureCfh, highPressureDiameter, ifgcCite, isIfgcEdition, lowPressureCfh, lowPressureDiameter, usesHighPressure, type IfgcEdition, ipcCite, isIpcEdition, type IpcEdition, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
 import { ASHRAE_CURVES, BUILDING_TYPES, LEGACY_FIT_CITE, readCurve, type DemandCurve } from "../packs/hunter/curves";
 import type { CalcIssue, CalcStep, CalcValue, Citation, CodeEdition } from "@permitzip/bim-calc";
 import { greaseFixturesPipedTo, type PipedGreaseFixture } from "./grease-fixtures";
@@ -411,7 +412,7 @@ export const sizeDrainCalc = defineCalc({
       cite = [ipcCite(ed, "branch_stack"), ipcCite(ed, "stack_reduction")];
       const intervals = input.branch_intervals ?? 1;
       const row = TABLE_710_1_2.find((r) => {
-        const total = intervals <= 3 ? r.stackUpTo3 : r.stackOver3;
+        const total = stackCapacityDfu(r, intervals);
         return total !== null && total >= dfu && (input.max_interval_dfu === undefined || (r.oneInterval !== null && r.oneInterval >= input.max_interval_dfu));
       });
       size = row?.nominalIn ?? null;
@@ -471,7 +472,11 @@ const gasInput = z
       .max(500),
     extra_tables: z.array(z.object({ citation: z.string().min(1).max(40), heading: z.string().min(1).max(120), text: z.string().min(1).max(20_000), code: z.string().min(1).max(20).default("VFGC"), edition: z.string().min(1).max(10).default("2021") }).strict()).max(10).optional().describe("402.4(n) tables loaded from the code library or a firm import, in the library's row text."),
   })
-  .strict();
+  .strict()
+  .superRefine(({ inlet, drop }, ctx) => {
+    const pair = gasPressurePair(inlet, drop);
+    if (!pair.ok) ctx.addIssue({ code: "custom", path: [pair.input], message: pair.reason });
+  });
 
 interface GasSegmentResult {
   readonly id: string;
@@ -492,8 +497,7 @@ interface GasSegmentResult {
 
 function equationCfh(d: number, lengthFt: number, inlet: Pressure, drop: Pressure, gas: "natural" | "propane"): number {
   if (usesHighPressure(inlet)) {
-    const p1 = inlet.unit === "psi" ? inlet.value : inlet.value / GAS_IN_WC_PER_PSI;
-    const dp = drop.unit === "psi" ? drop.value : drop.value / GAS_IN_WC_PER_PSI;
+    const p1 = gasPressurePsi(inlet), dp = gasPressurePsi(drop);
     return highPressureCfh(d, lengthFt, p1, p1 - dp, gas);
   }
   return lowPressureCfh(d, lengthFt, pressureInWc(drop), gas);
@@ -501,8 +505,7 @@ function equationCfh(d: number, lengthFt: number, inlet: Pressure, drop: Pressur
 
 function equationDiameter(cfh: number, lengthFt: number, inlet: Pressure, drop: Pressure, gas: "natural" | "propane"): number {
   if (usesHighPressure(inlet)) {
-    const p1 = inlet.unit === "psi" ? inlet.value : inlet.value / GAS_IN_WC_PER_PSI;
-    const dp = drop.unit === "psi" ? drop.value : drop.value / GAS_IN_WC_PER_PSI;
+    const p1 = gasPressurePsi(inlet), dp = gasPressurePsi(drop);
     return highPressureDiameter(cfh, lengthFt, p1, p1 - dp, gas);
   }
   return lowPressureDiameter(cfh, lengthFt, pressureInWc(drop), gas);
@@ -510,10 +513,10 @@ function equationDiameter(cfh: number, lengthFt: number, inlet: Pressure, drop: 
 
 export const sizeGasCalc = defineCalc({
   id: "plumbing.size_gas",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "plumbing",
   title: "Gas pipe sizing (IFGC 402.4)",
-  summary: "Sizes each gas segment for the load it carries by the longest length method (402.4.1) or the branch length method (402.4.2): from the matching Table 402.4(n) capacity table (code library or firm import) and from the 402.4 sizing equation, with their agreement. Natural gas or undiluted propane; Schedule 40, copper, CSST, PE.",
+  summary: "Refuses a drop that leaves a non-positive absolute outlet pressure. Sizes each gas segment for the load it carries by the longest length method (402.4.1) or the branch length method (402.4.2): from the matching Table 402.4(n) capacity table (code library or firm import) and from the 402.4 sizing equation, with their agreement. Natural gas or undiluted propane; Schedule 40, copper, CSST, PE.",
   codeFamily: "ifgc",
   needsModel: false,
   input: gasInput,

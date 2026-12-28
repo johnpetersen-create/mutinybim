@@ -120,7 +120,7 @@ export function showcaseRiserDatumSheet(model: ModelState): readonly Command[] {
       tag: { elementId: element, template: "duct_size", leader: true, anchorT: t, mask: true },
     })),
     { type: "create_sheet", sheetId: RISER_DATUM_SHEET, number: "M-204", name: "SUPPLY RISER THROUGH A DATUM LEVEL", discipline: "mechanical", group: "Mechanical", sortOrder: 406 },
-    { type: "place_viewport", viewportId: "vp-m204-riser-datum-elev", sheetId: RISER_DATUM_SHEET, viewId: RISER_DATUM_ELEVATION, center: { x: 330, y: 260 }, scale: 24 },
+    { type: "place_viewport", viewportId: "vp-m204-riser-datum-elev", sheetId: RISER_DATUM_SHEET, viewId: RISER_DATUM_ELEVATION, center: { x: 330, y: 247 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-m204-riser-datum", sheetId: RISER_DATUM_SHEET, viewId: RISER_DATUM_PLAN, center: { x: 330, y: 470 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-m204-branch-section", sheetId: RISER_DATUM_SHEET, viewId: RISER_BRANCH_SECTION, center: { x: 620, y: 300 }, scale: 24 },
     {
@@ -136,6 +136,7 @@ export function showcaseRiserDatumSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "Run rated-wall-elevations. The branch crosses the barrier on L1 Ceiling and clears the 7 ft wall on Level 1. Only the barrier needs a crossing review." }] },
         { runs: [{ text: "Preview wall-rating-metadata. The temporary shaft wall needs rating data. The barrier here has a rating field." }] },
         { runs: [{ text: "Datums read from their names (ceiling, roof, U.S./B.O./T.O., TOS, BOS, beam, joist, truss, bearing) or from building.setBuildingStory, which also marks a datum-named level a story. The riser-datum-taps script demonstrates both." }] },
+        { runs: [{ text: "Preview damper-placeholder. A frame citing this branch still needs a duct connection." }] },
       ],
     },
   ];

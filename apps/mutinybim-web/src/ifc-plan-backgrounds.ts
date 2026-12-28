@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFile } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,32 +7,48 @@ import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { planRequest, type CutInput } from "./ifc-plan-input";
-import { isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { z } from "zod";
+import { BRANCH_SEPARATOR, isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
-import { matchesRegistration } from "./ifc-surfaces";
+import { CHILD_SHARES, execNodeWithin, ShortOfMemoryError } from "@permitzip/bim-mcp";
+import { matchesRegistration } from "@permitzip/bim-mcp/linked-ifc";
 import type { HostedUploads } from "./uploads";
 
 type Skipped = { referenceId: string; label: string; reason: string; levelChoice?: { linkId: string; level: string; options: string[] } };
 type Drawn = { label: string; plan: ReferencePlan };
 type WorkerFailure = { failure: "frame" | "cut" };
+/** The one answer a plan worker prints: the drawn plan, why it drew none, or which step failed. */
+const workerAnswerSchema: z.ZodType<Drawn | Skipped | WorkerFailure> = z.union([
+  z.looseObject({ failure: z.enum(["frame", "cut"]) }),
+  // `failure` and `plan` say which answer it is, so neither may ride along on another kind.
+  z.looseObject({ label: z.string(), plan: z.custom<ReferencePlan>(isReferencePlan), failure: z.never().exactOptional() }),
+  z.looseObject({
+    referenceId: z.string(), label: z.string(), reason: z.string(), plan: z.never().exactOptional(), failure: z.never().exactOptional(),
+    levelChoice: z.looseObject({ linkId: z.string(), level: z.string(), options: z.array(z.string()) }).exactOptional(),
+  }),
+]);
 // Only these fixed strings may cross the worker boundary. Never forward subprocess errors.
 const planMessages = {
   frame: "Could not verify the linked IFC placement. Check its units, levels and placed geometry.",
   cut: "Could not cut the linked IFC plan. Check the storey and view range.",
   busy: "The linked plan renderer is busy. Wait for a running cut to finish and retry.",
+  memory: "The server is short of memory for this linked plan right now. Retry in a minute.",
   count: "Plan rendering supports up to 8 linked IFC files per model. Review the active links.",
   bytes: "The visible IFC files exceed 150 MiB for this plan. Hide unneeded links in the view and retry.",
   output: "The linked plan worker reached its output limit. Reduce the linked detail or view range and retry.",
   timeout: "The linked plan worker reached its time limit. Reduce the linked detail or view range and retry.",
+  copy: "Linked plans are drawn on Main or on an open proposal you can edit, with every copy up to Main an open proposal.",
+  connection: "This connection can't read linked plans. Use a web assistant.",
 };
 export class PlanCutFailure extends Error {
-  constructor(phase: keyof typeof planMessages) {
+  constructor(readonly phase: keyof typeof planMessages) {
     super(planMessages[phase]);
   }
+  /** The caller may not read any linked plan here, whatever the view asks for. */
+  get notAdmitted(): boolean { return this.phase === "copy" || this.phase === "connection"; }
 }
 type Allowed = () => Promise<boolean>;
 const imageWorker = fileURLToPath(new URL("./ifc-plan-worker.mjs", import.meta.url));
@@ -44,6 +59,8 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
   let active = 0;
   return async (model: string, input: unknown, allowed: Allowed, expected?: readonly string[]) => {
     const cut = planRequest.parse(input);
+    // Files are registered on Main. A copy's own id would match none and read as "nothing linked".
+    if (model.includes(BRANCH_SEPARATOR)) throw new Error("Cut a copy's linked plans from its Main model.");
     if (!await allowed()) throw new Error("Plan unavailable.");
     if (active >= 2) throw new PlanCutFailure("busy");
     const refs = await list(model);
@@ -81,19 +98,22 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
           const spec: CutInput = { id: ref.id, label: ref.label, cut, placement: placement(ref.adjustment),
             discipline };
           const worker = existsSync(imageWorker) ? imageWorker : await packagePlanWorker(folder);
-          const output = await promisify(execFile)(process.execPath,
+          const output = await execNodeWithin(CHILD_SHARES.linkedPlan,
             ["--max-old-space-size=1536", worker, file, JSON.stringify(spec)], {
-              timeout: 45000, killSignal: "SIGKILL", maxBuffer: 12 * 1024 ** 2, env: { PATH: process.env.PATH, TMPDIR: folder },
+              timeout: 45000, maxBuffer: 12 * 1024 ** 2, env: { PATH: process.env.PATH, TMPDIR: folder },
             }).catch((error: unknown) => {
+              if (error instanceof ShortOfMemoryError) return "memory" as const;
               if (error instanceof Error && "code" in error && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "output" as const;
               if (error instanceof Error && "killed" in error && error.killed && "signal" in error && error.signal === "SIGKILL") return "timeout" as const;
               throw error;
             });
           if (typeof output === "string") { failure = output; break; }
-          const result = JSON.parse(output.stdout) as Drawn | Skipped | WorkerFailure;
+          const answer = workerAnswerSchema.safeParse(JSON.parse(output.stdout));
+          if (!answer.success) throw new Error("Invalid drawing.");
+          const result = answer.data;
           if ("failure" in result) { failure = result.failure; break; }
           if ("plan" in result) {
-            if (!isReferencePlan(result.plan) || result.plan.id !== ref.id) throw new Error("Invalid drawing.");
+            if (result.plan.id !== ref.id) throw new Error("Invalid drawing.");
             backgrounds.push(result);
           } else skipped.push(result);
         } finally { await rm(folder, { recursive: true, force: true }); }
@@ -114,7 +134,8 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
     const cut = backgroundCutFor(view, levels, [], { elements: model.elements });
     if (cut?.kind !== "plan") continue;
     const key = JSON.stringify(cut);
-    if (!byCut.has(key)) {
+    let references = byCut.get(key);
+    if (!references) {
       if (byCut.size >= 8) throw new Error("Render fewer linked plans together.");
       // Process failures can include the command line, local paths and user-supplied linked file labels.
       const answer = await read(model.modelId, cut, allowed).catch((error: unknown) => {
@@ -122,9 +143,10 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
         throw new Error("The linked plan is unavailable. Check access and the current IFC revision before retrying.");
       });
       if (answer.skipped.length) throw new Error("Choose a linked storey in view properties before rendering.");
-      byCut.set(key, answer.backgrounds.map(b => sheetReferenceOf(b.plan)));
+      references = answer.backgrounds.map(b => sheetReferenceOf(b.plan));
+      byCut.set(key, references);
     }
-    result[view.id] = byCut.get(key)!;
+    result[view.id] = references;
   }
   return result;
 }

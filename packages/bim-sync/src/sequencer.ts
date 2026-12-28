@@ -1,4 +1,4 @@
-import { branchApprovalsOf, canonicalJson, managedRecordsChanged, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -31,8 +31,29 @@ type Listener = (cs: Changeset) => void;
 type DurableListener = (durableRevision: number, committed: readonly Changeset[]) => void;
 /** Why edits are refused right now, or null when they are accepted. */
 export type WriteGate = (write: BranchWrite) => string | null;
+/**
+ * Puts the files an edit's part types name, and the model doesn't have, beside the model. Answers what it now keeps, by
+ * digest, leaving out any it doesn't offer (the edit then saves as it does without this), or why the edit can't be saved.
+ * `addresses` is where the edit says a detailed look came from (`lookAddressesIn`): a name to look up, never to fetch.
+ */
+export type FileBringer = (modelId: string, digests: readonly string[], accountId?: string, addresses?: ReadonlyMap<string, readonly string[]>) => Promise<ReadonlyMap<string, StoredFileInfo> | { readonly refused: string }>;
+
+/** Several of them as one: each is asked for what those before it don't offer. */
+export const eachInTurn = (...bringers: readonly FileBringer[]): FileBringer => async (modelId, digests, accountId, addresses) => {
+  const kept = new Map<string, StoredFileInfo>();
+  for (const bring of bringers) {
+    const left = digests.filter((digest) => !kept.has(digest));
+    if (left.length === 0) break;
+    const brought = await bring(modelId, left, accountId, addresses);
+    if ("refused" in brought) return brought;
+    for (const [digest, info] of brought) kept.set(digest, info);
+  }
+  return kept;
+};
 /** A socket that already observed a downgrade can only recover an old decision or record a refusal. */
 type SubmissionContext = ServerCommandContext & {
+  /** From the host, never the actor the client sent. */
+  readonly fileAccountId?: string;
   readonly readOnlyReason?: string;
   /** Server-only authority check after entering the decision queue. No client input. */
   readonly recheck?: () => Promise<string | null>;
@@ -41,7 +62,55 @@ type SubmissionContext = ServerCommandContext & {
   readonly reviewedMerge?: true;
   /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
   readonly managerRequired?: true;
+  /** The host projects notes out of this editor's reads. Never accept blind replacements. */
+  readonly privateNotesHidden?: true;
+  /** Its files weren't fetched, because it was refused when it was tried. Should it be all right by now, it has to be sent again. */
+  readonly withoutFiles?: true;
+  /** Why its files can't be kept. It is about the files and not about who may edit, so the app shows these words. */
+  readonly filesRefused?: string;
+  /**
+   * What the edit's writer reads, taken when the edit arrived: it may have left, and others joined, by the time it is
+   * decided. Only used to tell a field left out on purpose from one an older app dropped unread. The hub sets it from
+   * the sender's hello, and this server sets `thisServerReads` for records it writes itself. Absent: an unknown
+   * writer, held to what the oldest app reads.
+   */
+  readonly writerReads?: UpgradePolicy;
 };
+
+const UNKNOWN_WRITER: UpgradePolicy = () => false;
+
+/** What kind of write this is, for the gate. */
+const writeOf = (request: CommandRequest, server: SubmissionContext): BranchWrite => (request.command.type !== "merge_branch_part" ? "direct"
+  : server.reviewedMerge && server.mergeLanding && server.recheck ? "reviewed_merge" : "unreviewed_merge");
+
+/** How long an edit, and its sender's later ones, wait for a file to be put beside the model. */
+const FILE_WAIT_MS = 30_000;
+
+async function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`No answer in ${ms} ms`)), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const privateNoteRefusal = (): CommitDecision => ({
+  ok: false, error: { code: "forbidden", message: "Only the model owner can change private notes.", elementIds: [] },
+});
+
+/** Inspect just the records this save would write, including undo, replacement, deletion and merge. */
+function changesHiddenNotes(head: ModelState, change: Changeset): boolean {
+  const created = change.privateNoteOrigin && new Set(change.privateNoteOrigin.ids);
+  for (const next of change.elements) {
+    const prior = head.elements[next.id];
+    // The hosted publishing workflow records a verified author's own original
+    // determination note. This exception never applies to an existing record.
+    if (!prior && created?.has(next.id) && next.kind === "determination" && !next.determination.privateNotes?.length) continue;
+    if (privateRecordNotesDiffer(prior, next)) return true;
+  }
+  return change.removedIds?.some(id => privateRecordNotesDiffer(head.elements[id], undefined)) ?? false;
+}
 
 /** Why a person who is not a model manager can't change the branch approval rule. */
 export const BRANCH_APPROVALS_MANAGER_ONLY = "Only the model's owner (a model manager) can change whether branches ask for approval at each step. Ask them to change it on Main.";
@@ -163,14 +232,74 @@ export class Sequencer {
   /** `server`: what only the model server supplies to a server-only command (a merged part's records). */
   submit(request: CommandRequest, server: SubmissionContext = {}): Promise<CommitOutcome> {
     const digest = commandDigest(request.command);
-    return this.submitWithDigest(request, digest, server).then((outcome) => answerFor(request, digest, outcome));
+    const named = this.bringFiles && !server.readOnlyReason ? filesNamedIn(request.command) : [];
+    const before = this.bringing.get(request.actor.id);
+    const decided = named.length === 0 && !before ? this.submitWithDigest(request, digest, server) : this.inTurn(request, digest, server, named, before);
+    return decided.then((outcome) => answerFor(request, digest, outcome));
   }
 
-  private submitWithDigest(request: CommandRequest, digest: string, server: SubmissionContext): Promise<CommitOutcome> {
+  /** Per person whose edit waits for a file: when their latest edit is in the queue. Gone once none waits. */
+  private readonly bringing = new Map<string, Promise<void>>();
+
+  /**
+   * An edit that needs a file joins the queue when the file is there, and nobody else's edit waits for it. The same
+   * person's later ones do: they may move what this one places, and would be refused if they were decided first.
+   */
+  private inTurn(request: CommandRequest, digest: string, server: SubmissionContext, named: readonly string[], before: Promise<void> | undefined): Promise<CommitOutcome> {
+    const person = request.actor.id;
+    const sent = (before ?? Promise.resolve()).then(() => (named.length > 0 ? this.withFiles(named, request, server) : server)).then((ready) => {
+      let joined = () => {};
+      const queued = new Promise<void>((resolve) => { joined = resolve; });
+      const decided = this.submitWithDigest(request, digest, ready, joined);
+      decided.then(joined, joined);
+      return { decided, queued };
+    });
+    const turn = sent.then(({ queued }) => queued).catch(() => undefined).then(() => {
+      if (this.bringing.get(person) === turn) this.bringing.delete(person);
+    });
+    this.bringing.set(person, turn);
+    return sent.then(({ decided }) => decided);
+  }
+
+  private bringFiles: FileBringer | null = null;
+
+  /** Where the files of part types a model doesn't have yet come from. Without one, only a file already in the model is drawn. */
+  setFileBringer(bring: FileBringer): void {
+    this.bringFiles = bring;
+  }
+
+  /** Whoever may not make this edit doesn't make the server copy a file for it either: the queue then refuses it. */
+  private async withFiles(named: readonly string[], request: CommandRequest, server: SubmissionContext): Promise<SubmissionContext> {
+    if (this.writeGate(writeOf(request, server)) !== null) return server;
+    const head = await this.store.head();
+    const missing = filesToBring(head, named);
+    // Those it has go along too: an undo sent just before may take their record away before this edit is decided.
+    const files = new Map(named.flatMap((digest) => {
+      const info = meshFileNamed(head.elements, digest);
+      return info ? [[digest, info] as const] : [];
+    }));
+    if (missing.length === 0 || !this.bringFiles) return { ...server, storedFiles: files };
+    // An edit that is refused anyway stores nothing, so it is tried without the files first. The queue gives the reason.
+    if (!await this.wouldSave(request, server, head)) return { ...server, storedFiles: files, withoutFiles: true };
+    const brought = await inTime(this.bringFiles(head.modelId, missing, server.fileAccountId, lookAddressesIn(request.command)), FILE_WAIT_MS).catch((err: unknown) => {
+      console.error("[bim-sync] a part's file couldn't be put beside the model", { modelId: head.modelId, missing, err });
+      return { refused: "A part's file couldn't be stored just now, so nothing was saved. Try again in a moment." };
+    });
+    return "refused" in brought ? { ...server, filesRefused: brought.refused } : { ...server, storedFiles: new Map([...files, ...brought]) };
+  }
+
+  private submitWithDigest(request: CommandRequest, digest: string, server: SubmissionContext, joined?: () => void): Promise<CommitOutcome> {
     const group = this.group;
-    if (!group) return this.submitSerial(request, digest, server);
+    if (!group) {
+      const serial = this.submitSerial(request, digest, server);
+      joined?.();
+      return serial;
+    }
     const repeat = this.inflight.get(request.idempotencyKey);
-    if (repeat) return repeat;
+    if (repeat) {
+      joined?.();
+      return repeat;
+    }
     // A request that may repeat an earlier owner's commit asks durable storage first, outside the queue:
     // after a failover every client resends at once, and those reads must not queue behind each other.
     const prior = group.store.needsPriorCheck(request.idempotencyKey, request.baseRevision) ? group.store.priorOutcome(request.idempotencyKey) : Promise.resolve(null);
@@ -183,6 +312,7 @@ export class Sequencer {
       // The queue holds only the decision; the durable write happens behind it, so the next edit decides at once.
       const decided = this.queue.then(() => this.decide(group.store, request, earlierChanges, digest, server));
       this.queue = decided.catch((err: unknown) => console.error("[bim-sync] decide failed", { key: request.idempotencyKey, err }));
+      joined?.();
       return decided.then((d) => d.durable);
     });
     this.inflight.set(request.idempotencyKey, outcome);
@@ -207,7 +337,10 @@ export class Sequencer {
     if (this.broken) throw this.broken;
   }
 
-  /** Every edit sent so far is decided and durable (or the pipeline is broken and this throws). Reads nothing. */
+  /**
+   * Every edit sent so far is decided and durable (or the pipeline is broken and this throws). Reads nothing. One still
+   * waiting for a file isn't counted: it joins after, or its sender sends it again.
+   */
   async settled(): Promise<void> {
     if (!this.group) {
       await this.queue;
@@ -216,6 +349,14 @@ export class Sequencer {
     // A submit starts its prior-outcome and history reads before joining the
     // decision queue. Include those requests too, without waiting on later ones.
     await Promise.all([this.queue.then(() => this.drain()), ...this.inflight.values()]);
+  }
+
+  /**
+   * Every decision queued so far is made, a running rebase included. Unlike `settled` it leaves out saves still
+   * being written, so it answers while people keep editing.
+   */
+  async decided(): Promise<void> {
+    await this.queue;
   }
 
   /** Complete model-linked state at the current durable head, captured atomically. */
@@ -260,40 +401,51 @@ export class Sequencer {
 
   private plan(request: CommandRequest, earlier: readonly Changeset[] | null, server: SubmissionContext) {
     return (head: ModelState, sinceBase: readonly Changeset[]): CommitDecision => {
-      const write: BranchWrite = request.command.type !== "merge_branch_part" ? "direct"
-        : server.reviewedMerge && server.mergeLanding && server.recheck ? "reviewed_merge" : "unreviewed_merge";
-      const refusal = server.readOnlyReason ?? this.writeGate(write);
+      const refusal = server.readOnlyReason ?? this.writeGate(writeOf(request, server));
       if (refusal !== null) return { ok: false, error: { code: "forbidden", message: refusal, elementIds: [] } };
+      if (server.filesRefused !== undefined) return { ok: false, error: { code: "invalid_value", message: server.filesRefused, elementIds: [] } };
+      if (server.privateNotesHidden) {
+        // Refuse even a no-op clear. The response must not disclose whether that party has a note.
+        const steps = request.command.type === "batch_edits" ? request.command.commands : [request.command];
+        if (steps.some(step => step.type === "set_record_notes" && step.privateNote !== undefined)) return privateNoteRefusal();
+      }
       const decision = decideWithUpgrades(request.command, this._upgradePolicy, () =>
-        planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase, server),
+        planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase,
+          { ...server, copyGeneration: this.store.copyGenerationFor?.(head) }),
+        server.writerReads ?? UNKNOWN_WRITER,
       );
+      // Restores and branch landings can replace a site record without a
+      // set_install_status command. Apply the peer gate to the actual delta.
+      if (decision.ok) {
+        for (const next of decision.changeset.elements) {
+          const prior = head.elements[next.id];
+          const a = prior && "installStatus" in prior ? prior.installStatus : undefined;
+          const b = "installStatus" in next ? next.installStatus : undefined;
+          if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
+          if (this._upgradePolicy(INSTALL_STATUS_FEATURE)) break;
+          return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message: "This changes recorded installation progress. Update the connected apps first.", elementIds: [next.id] } };
+        }
+      }
       // Undo restores whole records with schema upgrades suspended. Check the
       // proposed inverse here while the head and the negotiated policy are known.
       if (decision.ok && request.command.type === "undo") {
-        const guardFrames = !this._upgradePolicy(PARTS_DATUM_FRAMES_FEATURE);
         const guardSliders = !this._upgradePolicy(PARTS_SAVED_SLIDER_FEATURE);
-        if (guardFrames || guardSliders) {
-          const { elements, removedIds } = decision.changeset;
-          for (const id of [...elements.map(el => el.id), ...(removedIds ?? [])]) {
-            const prior = head.elements[id];
-            const next = decision.model.elements[id];
-            if (guardFrames && (prior?.kind === "part_type" || next?.kind === "part_type")) {
-              const a = prior?.kind === "part_type" ? prior.definition.datumFrames : undefined;
-              const b = next?.kind === "part_type" ? next.definition.datumFrames : undefined;
-              if (a !== b && canonicalJson(a ?? []) !== canonicalJson(b ?? [])) {
-                return { ok: false, error: { code: "undo_refused", message: "This undo changes named datum frames. Update the connected apps before undoing it.", elementIds: [id] } };
-              }
-            }
-            if (guardSliders) {
-              const a = prior?.kind === "part" ? prior.straightSlider : undefined;
-              const b = next?.kind === "part" ? next.straightSlider : undefined;
-              if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
-              return { ok: false, error: { code: "undo_refused", message: "This undo changes a saved slider. Update the connected apps before undoing it.", elementIds: [id] } };
-            }
+        const { elements, removedIds } = decision.changeset;
+        for (const id of [...elements.map(el => el.id), ...(removedIds ?? [])]) {
+          const prior = head.elements[id];
+          const next = decision.model.elements[id];
+          const refusal = partTypeFeatureRefusal(next, prior, this._upgradePolicy, "undo");
+          if (refusal) return { ok: false, error: { code: "undo_refused", message: refusal, elementIds: [id] } };
+          if (guardSliders) {
+            const a = prior?.kind === "part" ? prior.straightSlider : undefined;
+            const b = next?.kind === "part" ? next.straightSlider : undefined;
+            if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
+            return { ok: false, error: { code: "undo_refused", message: "This undo changes a saved slider. Update the connected apps before undoing it.", elementIds: [id] } };
           }
         }
       }
       // Decided against what the edit actually changes, so an undo, a batch or a merge is held to the same rule as a save.
+      if (decision.ok && server.privateNotesHidden && changesHiddenNotes(head, decision.changeset)) return privateNoteRefusal();
       if (decision.ok && server.managerRequired) {
         const managed = managedRecordsChanged(decision.changeset);
         if (managed.length > 0) return { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
@@ -303,8 +455,25 @@ export class Sequencer {
           return { ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_MANAGER_ONLY, elementIds: [] } };
         }
       }
+      if (decision.ok && server.withoutFiles) {
+        return { ok: false, error: { code: "invalid_value", message: "The model changed while this was being saved, so nothing was saved. Try again.", elementIds: [] } };
+      }
       return decision;
     };
+  }
+
+  /** Whether the edit would be saved if it were decided on this head. Nothing is kept. */
+  private async wouldSave(request: CommandRequest, server: SubmissionContext, head: ModelState): Promise<boolean> {
+    if (await server.recheck?.()) return false;
+    const [earlier, since] = await Promise.all([this.earlierFor(request), this.store.changesSince(request.baseRevision)]);
+    return this.plan(request, earlier, server)(head, since).ok;
+  }
+
+  /** What this command would change if it were saved now, under the same rules. Nothing is kept and nobody is told. */
+  async propose(request: CommandRequest, server: SubmissionContext = {}): Promise<CommitDecision> {
+    const earlier = await this.earlierFor(request);
+    const head = await this.store.head();
+    return this.plan({ ...request, baseRevision: head.revision }, earlier, server)(head, []);
   }
 
   /** Undo inverts a committed changeset and must see everything after it. Committed changesets never change. */

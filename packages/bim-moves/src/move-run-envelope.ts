@@ -20,18 +20,7 @@ export class MoveEnvelope {
     }
   }
   ring(r: Ring): void {
-    const extent = ringBoxRadius(r);
-    this.cover(r.center, extent);
-    if (r.saddle) {
-      // ringPoint projects the rim onto the host cylinder. Its height along
-      // the normal is in [0, radius], even between sampled mesh vertices.
-      const { normal: n, origin: o, radius: hostRadius } = r.saddle;
-      const h = (r.center.x - o.x) * n.x + (r.center.y - o.y) * n.y + (r.center.z - o.z) * n.z;
-      const spread = extent.x * Math.abs(n.x) + extent.y * Math.abs(n.y) + extent.z * Math.abs(n.z);
-      for (const shift of [-h - spread, hostRadius - h + spread]) {
-        this.cover({ x: r.center.x + shift * n.x, y: r.center.y + shift * n.y, z: r.center.z + shift * n.z }, extent);
-      }
-    }
+    this.cover(r.center, ringBoxRadius(r));
   }
   result(): Aabb | null {
     if (this.failed || !["x", "y", "z"].every(k => this.lo[k as keyof P3] <= this.hi[k as keyof P3])) return null;

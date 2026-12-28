@@ -1,7 +1,10 @@
+import { partDisplayName } from "../part-display-name";
 import { formatParam, paramsOfDims, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
 import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelSettings, type ModelState, type ParamValue, type RunSegment } from "../types";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
-import type { MepSystem } from "../routing/types";
+import { measuredRunPiece } from "../routing/fittings/geometry";
+import { segmentAxisLengthMm } from "../routing/geometry";
+import { AIR_RUN_DOMAIN, type MepSystem } from "../routing/types";
 import { runAirway, runOuterSize, insulationLabel, linerSurface, thicknessLabel } from "../routing/run-insulation";
 import { pipeDims, specOfSize } from "../routing/pipe/specs";
 import { activePackSet } from "../packs/scope";
@@ -114,11 +117,12 @@ export function elementRecord(model: RecordModel, el: BimElement, levels: LevelN
     const type = model.elements[el.typeId];
     if (type?.kind !== "part_type") return null;
     const def = type.definition;
+    const name = partDisplayName(def, unitSystemOf(model));
     const values: Record<string, string> = {
       mark: el.mark,
       family: def.familyName,
-      type: def.typeName,
-      type_name: def.typeName,
+      type: name,
+      type_name: name,
       ...(def.typeMark ? { type_mark: def.typeMark } : {}),
       level: levels.get(el.levelId) ?? "",
     };
@@ -239,7 +243,8 @@ function ductRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Rec
   const units = unitSystemOf(model);
   const system = model.elements[el.systemId];
   const design = system?.kind === "mep_system" ? system.design : undefined;
-  const lengthMm = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
+  // Straight material after a measured tap's depth (a flex run is left whole), along its stored curve when flex.
+  const lengthMm = segmentAxisLengthMm({ ...el, ...measuredRunPiece(model.elements, el) });
   const perf = el.flow > 0 ? runPerformance(model, el, design) : null;
   const r = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
   const values: Record<string, string> = {
@@ -343,7 +348,13 @@ export function legacyScheduleRecord(
   if (!base) return null;
   const reads = [el.id];
   if (el.kind === "part") reads.push(el.typeId, el.levelId);
-  else if (el.kind === "run_segment") reads.push(el.levelId, el.systemId);
+  else if (el.kind === "run_segment") {
+    reads.push(el.levelId, el.systemId);
+    // A takeoff edit can change straight material without moving either end.
+    if (el.domain === AIR_RUN_DOMAIN) {
+      for (const link of [el.links.start, el.links.end]) if (link) reads.push(link.elementId);
+    }
+  }
   const rec = relationshipFields.length > 0 && (el.kind === "part" || el.kind === "service_link") ? withRelationshipFields(model, el.id, base, relationshipFields) : base;
   return { values: rec.values, numbers: rec.numbers, reads };
 }

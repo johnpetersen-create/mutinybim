@@ -1,5 +1,5 @@
 import { convert, to, type Quantity } from '@permitzip/bim-units'
-import type { ElementId } from '@permitzip/bim-kernel'
+import type { ElementId, SpaceOccupancy } from '@permitzip/bim-kernel'
 import { VENTILATION_STANDARD_IDS, VENTILATION_STANDARDS, type SpaceVentilation, type VentilationStandardId, type VentilationTable, type ZoneVentilation } from './pack'
 
 /** What the Ventilation panel prints for one space: every number as text, "—" when there is none. */
@@ -10,6 +10,8 @@ export interface VentilationRow {
   readonly people: string
   /** "typed" or "from the use's density". */
   readonly peopleFrom: string
+  /** Both counts, the reason and the approval, when a typed count departs from the table's. */
+  readonly peopleNote: string | null
   readonly area: string
   readonly rp: string
   readonly ra: string
@@ -34,6 +36,8 @@ export interface VentilationZoneRow {
   readonly byStandard: readonly { readonly id: VentilationStandardId; readonly label: string; readonly voz: string; readonly governing: boolean }[]
   readonly unit: string | null
   readonly unitOa: string
+  /** What the unit's whole system needs: "840 cfm", "at least 840 cfm", or null when it isn't known. */
+  readonly unitNeeds: string | null
   readonly verdict: 'meets' | 'short' | 'unknown' | 'no_unit'
   readonly note: string
   readonly problem: string | null
@@ -48,13 +52,14 @@ function standardsOf(governing: VentilationStandardId, voz: (id: VentilationStan
   return order.map((id) => ({ id, label: VENTILATION_STANDARDS[id].label, voz: cfmText(voz(id)), governing: id === governing }))
 }
 
-export function ventilationRow(r: SpaceVentilation): VentilationRow {
+export function ventilationRow(r: SpaceVentilation, occupancy?: SpaceOccupancy): VentilationRow {
   const g = r.standards[r.governing.standard]
   return {
     spaceId: r.spaceId,
     label: r.label,
     use: r.useName ?? 'No use',
-    people: num(r.occupants),
+    people: `${num(r.occupants)}${occupancy && occupancy.tablePeople !== null ? ` (table ${num(occupancy.tablePeople)})` : ''}`,
+    peopleNote: occupancy?.statement ?? null,
     peopleFrom: r.occupantsBasis === 'typed' ? 'typed' : r.occupantsBasis === 'use_default' ? "from the use's density" : '',
     area: r.areaM2 === null ? '—' : `${num(convert(r.areaM2, 'm2', 'ft2'))} ft²`,
     rp: g.rp ? `${num(to(g.rp.value, 'cfm/occ'), 2)} cfm/person` : '—',
@@ -80,7 +85,10 @@ export function ventilationZoneRow(z: ZoneVentilation): VentilationZoneRow {
     voz: cfmText(g.voz),
     byStandard: standardsOf(z.governing.standard, (id) => z.standards[id].voz),
     unit: z.servedBy?.mark ?? null,
-    unitOa: z.servedBy ? (z.servedBy.outdoorAir === null ? 'not typed on the unit' : cfmText(z.servedBy.outdoorAir)) : '—',
+    unitOa: z.servedBy ? `${z.servedBy.outdoorAir === null ? 'not typed on the unit' : cfmText(z.servedBy.outdoorAir)}${z.servedBy.outdoorAirWarm !== undefined ? ` (${cfmText(z.servedBy.outdoorAirWarm)} with warm supply air)` : ''}` : '—',
+    unitNeeds: z.servedBy?.required
+      ? `${z.servedBy.requiredAtLeast ? 'at least ' : ''}${cfmText(z.servedBy.required)}${z.servedBy.requiredWarm ? ` (${cfmText(z.servedBy.requiredWarm)} with warm supply air)` : ''}`
+      : null,
     verdict: z.servedBy ? z.servedBy.comparison : 'no_unit',
     note: z.systemNote,
     problem: g.missing.length > 0 ? `${g.missing.length} of ${z.spaceIds.length} spaces can't be calculated: ${g.missing.map((m) => m.label).join(', ')}.` : z.spaceIds.length === 0 ? 'No spaces in this zone. Outdoor air is figured from the spaces a zone is made of; add spaces to see it.' : null,
@@ -100,7 +108,7 @@ export function ventilationView(table: VentilationTable): VentilationView {
   const g = table.governing?.standard ?? 'imc'
   const t = table.totals[g]
   return {
-    rows: table.spaces.map(ventilationRow),
+    rows: table.spaces.map((s) => ventilationRow(s, table.overrides?.[s.spaceId])),
     zones: table.zones.map(ventilationZoneRow),
     total: t.voz === null ? `No total yet: ${t.missing} space${t.missing === 1 ? '' : 's'} can't be calculated` : cfmText(t.voz),
     governingText: table.governing?.text ?? '',

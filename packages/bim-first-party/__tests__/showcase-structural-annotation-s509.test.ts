@@ -24,7 +24,7 @@ describe("Showcase S-509: compact structural annotation", () => {
 
   it("prints each beam's key: section, studs, camber, reactions, offset and grade note, and nothing more", () => {
     const out = svg();
-    expect(out).toContain('W18X35 24 ST C=3/4&quot;');
+    expect(out).toContain('W18X35 (24) C=3/4&quot;');
     expect(out).toContain("[65 KSI]");
     expect(out).toContain("W16X26");
     expect(out).toContain("W14X22");
@@ -34,7 +34,7 @@ describe("Showcase S-509: compact structural annotation", () => {
     expect(out).toContain("[-6&quot;]");
     expect(count(out, "[-6&quot;]")).toBe(1);
     // Reactions print as kips, each at its own end.
-    for (const k of ["15", "12.5", "8", "9", "11"]) expect(out).toContain(`>${k}<`);
+    for (const k of ["15", "12.5", "8", "9", "11"]) expect(out).toContain(`>${k}K<`);
   });
 
   it("prints the reference TOS marker with Level 2's elevation, and the spot elevation read from G-3", () => {
@@ -51,19 +51,19 @@ describe("Showcase S-509: compact structural annotation", () => {
     const out = svg();
     // The marker's two filled quarters are not triangles; the moment symbols are the only 3-point black fills on the sheet.
     const polygons = [...out.matchAll(/<polygon points="([^"]*)" fill="#000000" stroke="none"\/>/g)].map((m) => (m[1] ?? "").trim().split(" ").length);
-    // G-1 two, G-2 one, G-3 one, G-4 none = four 3-point triangles, plus the north arrow's own.
-    expect(polygons.filter((n) => n === 3)).toHaveLength(5);
+    // G-1 two, G-2 one, G-3 one, G-4 none = four 3-point triangles, plus a north arrow on each of the two plans.
+    expect(polygons.filter((n) => n === 3)).toHaveLength(6);
   });
 
-  it("prints the column annotation: mark, section, base plate, footing size and top of footing", () => {
+  it("keys each column by section and base plate, and each footing by size mark and top elevation", () => {
     const out = svg();
-    expect(out).toContain("C-1");
+    expect(out).not.toContain(">C-1<");
     expect(out).toContain("W8X31");
     expect(out).toContain("BP1");
-    expect(out).toContain('PL 14&quot;X14&quot;X1&quot;');
     expect(out).toContain("BP2");
-    expect(out).toContain("[65 KSI]");
-    expect(out).toContain("F1 5'-0&quot;X5'-0&quot;X1'-6&quot;");
+    expect(out).toContain("BP2 - 65 KSI");
+    expect(count(out, ">F5.0<")).toBeGreaterThan(1);
+    expect(out).toContain(">0'-0&quot;<");
     expect(STRUCTURAL_ANNOTATION_COLUMNS).toHaveLength(8);
   });
 

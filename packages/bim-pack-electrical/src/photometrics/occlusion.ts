@@ -142,14 +142,17 @@ function affectsElectricalOcclusion(elements: Elements, el: BimElement | undefin
 registerRevisionCarry("electrical.photometrics-occlusion", (from, to, changedIds) => {
   const prev = INDEX_CACHE.get(from);
   if (!prev) return;
-  for (let i = 0; i < changedIds.length; i++) {
-    const id = changedIds[i]!;
+  for (const id of changedIds) {
     if (affectsElectricalOcclusion(from, from[id]) || affectsElectricalOcclusion(to, to[id])) {
       return;
     }
   }
   INDEX_CACHE.set(to, prev);
 });
+
+function missingObstacle(index: number): Error {
+  return new RangeError(`Obstacle ${index + 1} on this level is missing its shape.`);
+}
 
 function cellCoord(mm: number): number {
   return Math.floor(mm / CELL_MM);
@@ -196,9 +199,8 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
   // Furniture, casework, kitchen counters & equipment oriented bounding boxes
   const { occluders: furniture } = extractPartPhotometrics(model);
   const furnGrid = new Map<number, { readonly idx: number; readonly box: OrientedPartBox }[]>();
-  for (let fi = 0; fi < furniture.length; fi++) {
-    const box = furniture[fi]!;
-    const entry = { idx: fi, box };
+  furniture.forEach((box, idx) => {
+    const entry = { idx, box };
     for (let cx = cellCoord(box.wMinX); cx <= cellCoord(box.wMaxX); cx++) {
       for (let cy = cellCoord(box.wMinY); cy <= cellCoord(box.wMaxY); cy++) {
         const key = cellKey(cx, cy);
@@ -207,7 +209,7 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
         else furnGrid.set(key, [entry]);
       }
     }
-  }
+  });
 
   // Solid stair flights & mid-landings
   const stairs = extractStairs3D(model);
@@ -271,7 +273,8 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
     const fBucket = furnGrid.get(cellKey(cx, cy));
     if (!fBucket) return transmission;
     for (let i = 0; i < fBucket.length; i++) {
-      const entry = fBucket[i]!;
+      const entry = fBucket[i];
+      if (entry === undefined) throw missingObstacle(i);
       if (furnStamp[entry.idx] === stamp) continue;
       furnStamp[entry.idx] = stamp;
       const f = entry.box;
@@ -317,7 +320,9 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
     // 2. Solid stair flights & mid-landings
     if (checkStairs) {
       for (let i = 0; i < stairLandings.length; i++) {
-        const l = stairLandings[i]!.landing;
+        const landing = stairLandings[i];
+        if (landing === undefined) throw missingObstacle(i);
+        const l = landing.landing;
         if (l.zTop <= zLo + 25 || l.zBot >= zHi - 25) continue;
         if (l.maxX < minX || l.minX > maxX || l.maxY < minY || l.minY > maxY) continue;
         if (Math.abs(rz) < 1) continue;
@@ -330,7 +335,8 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
         if (pointInPolygon2D(hx, hy, l.outline)) return 0;
       }
       for (let i = 0; i < stairFlights.length; i++) {
-        const fl = stairFlights[i]!;
+        const fl = stairFlights[i];
+        if (fl === undefined) throw missingObstacle(i);
         if (fl.maxX < minX || fl.minX > maxX || fl.maxY < minY || fl.minY > maxY) continue;
         if (fl.zMax < zLo + 25 || fl.zMin > zHi - 25) continue;
         if (rayHitsStairFlight(fl, ax, ay, az, rx, ry, rz)) return 0;
@@ -413,8 +419,7 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
     if (hasFurniture && options?.includeFurniture) {
       const fBucket = furnGrid.get(cellKey(cellCoord(x), cellCoord(y)));
       if (fBucket) {
-        for (let i = 0; i < fBucket.length; i++) {
-          const f = fBucket[i]!.box;
+        for (const { box: f } of fBucket) {
           if (options.ignorePartId && f.partId === options.ignorePartId) continue;
           if (f.transmittance > 0.01) continue;
           if (x < f.wMinX || x > f.wMaxX || y < f.wMinY || y > f.wMaxY) continue;
@@ -432,7 +437,8 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
     }
     if (hasStairs && options?.includeStairs !== false) {
       for (let i = 0; i < stairFlights.length; i++) {
-        const fl = stairFlights[i]!;
+        const fl = stairFlights[i];
+        if (fl === undefined) throw missingObstacle(i);
         if (x < fl.minX || x > fl.maxX || y < fl.minY || y > fl.maxY) continue;
         const f = fl.flight;
         const s = (x - f.start.x) * f.u.x + (y - f.start.y) * f.u.y;
@@ -441,8 +447,7 @@ function buildOcclusionIndex(model: ModelState): OcclusionIndex {
         if (Math.abs(w) > f.widthMm * 0.5 + 100) continue;
         if (z <= Math.max(f.z0, f.z1) + 50 && z >= Math.min(f.z0, f.z1) - 1200) return true;
       }
-      for (let i = 0; i < stairLandings.length; i++) {
-        const l = stairLandings[i]!.landing;
+      for (const { landing: l } of stairLandings) {
         if (x < l.minX - 100 || x > l.maxX + 100 || y < l.minY - 100 || y > l.maxY + 100) continue;
         if (!pointInPolygon2D(x, y, l.outline)) continue;
         if (z <= l.zTop + 50 && z >= l.zBot - 2000) return true;

@@ -41,7 +41,7 @@ function difference(from: PsychrometricState, to: PsychrometricState, kgPerS: nu
  * fan heat are already reflected in the specified delivery state.
  *
  * ASHRAE Fundamentals, ch. 1 (moist air) and nonresidential cooling load
- * calculations. A design-day scenario, subject to licensed review.
+ * calculations. A design-day scenario.
  */
 export function outdoorAirDelivery(model: ModelState, spec: OutdoorAirStudy, boundaries?: EvaluateAnalyticalDesignDayOptions["boundaries"]) {
   return evaluate(model, study.parse(spec), boundaries);

@@ -4,35 +4,36 @@
  * MutinyBIM primitives (packages/bim-ui). Every list has an empty state;
  * every form says what went wrong in words.
  */
-import { EarlyAccessInvite, type EarlyAccessProvider } from "./early-access";
 import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
-import { StorageCard, StorageLink, UploadCard } from "./upload-views";
+import { StorageCard, UploadCard } from "./upload-views";
 import type { Usage, Upload } from "./uploads";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
-import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
+import { approvalPlanEvidence, outdatedWords, type ApprovalStanding } from "./approval-plan";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
+import { savedByNewer } from "./approval-work";
 import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
-import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
-import type { LinkedProvider, LinkedView } from "./linked-hosts";
-import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
-import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, type ModelFileDetail } from "./model-files";
+import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, ModelAccess, ModelRow, ShareRow, UserRow } from "./db";
+import type { LinkedProvider } from "./linked-hosts";
+import type { PrivateCopySharing } from "./models";
+import type { ModelSummary } from "./model-summary";
+import { fileGroups, fileKindHint, fileKindLabel, formatBytes, laterIssues, type ModelFile, type ModelFileDetail } from "./model-files";
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
 import { formatWhen, page, REVIEW_PAGE_WORDS, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
 
-function frameUser(user: UserRow): FrameUser {
+export function frameUser(user: UserRow): FrameUser {
   return { displayName: user.display_name, email: user.email, scheme: user.color_scheme, waitingApprovals: waitingApprovalsOf(user.id) };
 }
 
-function providerName(p: OAuthProviderConfig): string {
+export function providerName(p: OAuthProviderConfig): string {
   return p.label.replace(/^Log in with /i, "");
 }
 
@@ -112,7 +113,7 @@ function TextField({ label, hint, ...input }: { label: string; hint?: string } &
   );
 }
 
-function ConfirmForm({ action, question, children, className }: { action: string; question: string; children: ReactNode; className?: string }) {
+export function ConfirmForm({ action, question, children, className }: { action: string; question: string; children: ReactNode; className?: string }) {
   return (
     <form method="post" action={action} data-confirm={question} className={className}>
       {children}
@@ -525,49 +526,59 @@ function ModelEmpty({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-function OwnModel({ m }: { m: ModelRow }) {
-  return (
-    <li className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <a href={`/m/${m.id}?view=plan`} className="truncate font-semibold">
-          {m.name}
-        </a>
-        <span className="text-xs text-(--mutiny-muted)">Changed {formatWhen(m.updated_at)}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button asChild size="sm">
-          <a href={`/m/${m.id}?view=plan`}>Open</a>
-        </Button>
-        <Button asChild size="sm" variant="outline">
-          <a href={`/models/${m.id}/share`}>Share</a>
-        </Button>
-        <Button asChild size="sm" variant="outline">
-          <a href={`/models/${m.id}/publish-notes`}>Publish notes</a>
-        </Button>
-        <Button asChild size="sm" variant="outline">
-          <a href={`/models/${m.id}/files`}>Files</a>
-        </Button>
-        <Button asChild size="sm" variant="ghost">
-          <a href={`/models/${m.id}/fork`}>Fork</a>
-        </Button>
-        <details className="group relative">
-          <summary data-slot="button" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "cursor-pointer list-none")}>
-            Rename
-          </summary>
-          <form method="post" action={`/models/${m.id}/rename`} className="absolute right-0 z-10 mt-1 flex w-72 gap-1.5 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-panel) p-2 shadow-md">
-            <Input name="name" required maxLength={120} defaultValue={m.name} aria-label="New name" className="h-8" />
-            <Button type="submit" size="sm">
-              Save
-            </Button>
-          </form>
-        </details>
-        <ConfirmForm action={`/models/${m.id}/delete`} question={`Delete “${m.name}”? People editing it are disconnected and lose access, and its printed and issued sets are deleted. This can't be undone from here.`}>
-          <Button type="submit" size="sm" variant="ghost" className="text-(--mutiny-danger)">
-            Delete
-          </Button>
-        </ConfirmForm>
-      </div>
-    </li>
+/** A model this person can open, and any meetings on it now. */
+export interface MeetRow {
+  readonly id: string;
+  readonly name: string;
+  /** Whose it is, when somebody shared it. */
+  readonly owner: string | null;
+  readonly changed: string;
+  readonly meetings: readonly { readonly modelId: string; readonly people: number }[];
+}
+
+/** Opening one of these puts the person straight into the meeting, or starts it. Access is checked there as for any model link. */
+function meetHref(row: MeetRow, modelId = row.id): string {
+  const branch = modelId === row.id ? "" : `&branch=${encodeURIComponent(modelId.slice(row.id.length + 1))}`;
+  return `/m/${row.id}?view=3d&meet=1${branch}`;
+}
+
+/** Pick a project and go in. Meetings that are on come first. */
+export function meetPage(config: WebConfig, user: UserRow, rows: readonly MeetRow[]): string {
+  return page(
+    <>
+      <PageTitle lede="Walk a project together and talk while you do. Pick one to go straight in.">Meet</PageTitle>
+      {rows.length === 0 ? (
+        <ModelEmpty title="No projects yet">
+          <a href="/models">Make a model</a> or ask someone to share theirs, then meet in it.
+        </ModelEmpty>
+      ) : (
+        <ul className="flex flex-col gap-2" data-testid="meet-projects">
+          {rows.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5" data-meet-model={row.id}>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-semibold">{row.name}</span>
+                <span className="text-xs text-(--mutiny-muted)">
+                  {row.owner && `${row.owner}'s · `}changed {formatWhen(row.changed)}
+                </span>
+              </div>
+              {row.meetings.map((m) => (
+                <Button key={m.modelId} asChild size="sm">
+                  <a href={meetHref(row, m.modelId)}>
+                    {m.people} {m.people === 1 ? "person" : "people"} in{m.modelId === row.id ? "" : " a copy"} now · Join
+                  </a>
+                </Button>
+              ))}
+              {row.meetings.some((m) => m.modelId === row.id) ? null : (
+                <Button asChild size="sm" variant="outline">
+                  <a href={meetHref(row)}>Start</a>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>,
+    { title: "Meet", user: frameUser(user), quote: config.quote, current: "meet" },
   );
 }
 
@@ -597,300 +608,6 @@ export function forkPage(config: WebConfig, user: UserRow, model: ModelRow, revi
       </CardContent>
     </Card>,
     { title: "Fork model", user: frameUser(user), quote: config.quote, flash: null, narrow: true },
-  );
-}
-
-/** The models a person may open on their linked hosts, and the state of each host (models page). */
-export interface LinkedModelsView {
-  readonly sections: readonly LinkedView[];
-  /** A provider is a linked host but the server has no link key (shown to people who use that provider). */
-  readonly keyMissing: readonly OAuthProviderConfig[];
-  /** Organization providers whose configured email domain matches the signed-in user and are not yet linked or dismissed. */
-  readonly linkPrompts?: readonly OAuthProviderConfig[];
-}
-
-function LinkedRow({ row, host }: { row: LinkedModelRow; host: string }) {
-  return (
-    <li className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
-      <span className="min-w-0 flex-1 truncate font-semibold">{row.label}</span>
-      <Badge variant={row.can_edit ? "default" : "secondary"}>{row.can_edit ? "Can edit" : "View only"}</Badge>
-      {row.open_url ? (
-        <Button asChild size="sm">
-          <a href={row.open_url} target="_blank" rel="noopener noreferrer">
-            Open in {host}
-          </a>
-        </Button>
-      ) : (
-        <span className="text-xs text-(--mutiny-muted)">Open it from {host}.</span>
-      )}
-    </li>
-  );
-}
-
-function LinkedSection({ view }: { view: LinkedView }) {
-  const { provider, state, rows } = view;
-  const host = providerName(provider);
-  const label = provider.models.label;
-  const start = `/auth/${provider.id}/models/start?return_to=%2Fmodels`;
-  return (
-    <Card data-testid={`linked-${provider.id}`}>
-      <CardHeader>
-        <CardTitle>{label}</CardTitle>
-        <CardDescription>Access and sharing are managed in {host}.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {state === "not_linked" ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="flex-1 text-sm">See your {label} here, beside your own models.</p>
-            <Button asChild>
-              <a href={start}>Show my {label}</a>
-            </Button>
-          </div>
-        ) : state === "reconnect" ? (
-          <div className="flex flex-wrap items-center gap-3" role="status">
-            <p className="flex-1 text-sm">{host} needs you to reconnect. Nothing changed in your own models.</p>
-            <Button asChild>
-              <a href={start}>Reconnect</a>
-            </Button>
-          </div>
-        ) : state === "down" ? (
-          <div className="flex flex-wrap items-center gap-3" role="status">
-            <p className="flex-1 text-sm">{host} can't be reached right now. Your own models are fine.</p>
-            <Button asChild variant="outline">
-              <a href="/models?fresh=1">Try again</a>
-            </Button>
-          </div>
-        ) : rows.length === 0 ? (
-          <ModelEmpty title={`No ${label} to open`}>{host} lists only projects with a building model that you can open there.</ModelEmpty>
-        ) : (
-          <ul className="flex flex-col gap-2" data-testid="linked-models">
-            {rows.map((row) => (
-              <LinkedRow key={row.alias_id} row={row} host={host} />
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) {
-  const sheetsShown = starter.sheets.slice(0, 3);
-  const more = starter.sheets.length - sheetsShown.length;
-  return (
-    <Card className="gap-2 p-3" data-testid={`starter-preview-${starter.kind}`}>
-      <CardTitle className="text-base">{starter.label}</CardTitle>
-      <dl className="flex flex-col gap-2 text-sm">
-        <div>
-          <dt className="font-medium">Levels and datums</dt>
-          <dd className="text-(--mutiny-muted)">{starter.levels.length
-            ? starter.levels.map(({ name, datum }) => datum ? `${name} (datum)` : name).join(", ")
-            : "None"}</dd>
-        </div>
-        <div>
-          <dt className="font-medium">Sheets</dt>
-          <dd className="text-(--mutiny-muted)" data-testid="starter-sheet-count">{starter.sheets.length === 0
-            ? "None"
-            : `${starter.sheets.length} included`}</dd>
-          {sheetsShown.length > 0 && (
-            <dd className="text-(--mutiny-muted)">
-              {sheetsShown.map(({ number, title }) => `${number} ${title}`).join(" · ")}{more > 0 ? ` · ${more} more` : ""}
-            </dd>
-          )}
-        </div>
-        <div>
-          <dt className="font-medium">Add-ons pinned by this starter</dt>
-          <dd className="text-(--mutiny-muted)">{starter.pins.length ? starter.pins.map(({ id, version }) => `${id} ${version}`).join(", ") : "None"}</dd>
-        </div>
-      </dl>
-    </Card>
-  );
-}
-
-export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage, offer?: EarlyAccessProvider["offer"]): string {
-  const atLimit = models.length + pending.length >= config.modelLimit;
-  const starters = atLimit ? [] : previewsOfStarters();
-  return page(
-    <>
-      <PageTitle>My models</PageTitle>
-      {offer && <EarlyAccessInvite user={user} offer={offer} />}
-      {invitations.map((invite) => (
-        <Card key={invite.id} data-testid="invitation">
-          <CardHeader>
-            <CardTitle>Join “{invite.model_name}”?</CardTitle>
-            <CardDescription>
-              {invite.inviter_name} invited {invite.email} to {invite.role === "edit" ? "edit" : "view"} this model. Nothing is shared until you accept. The invitation expires {formatWhen(invite.expires_at)}.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex gap-2">
-            <form method="post" action={`/invitations/${invite.id}/accept`}>
-              <Button type="submit">Accept invitation</Button>
-            </form>
-            <form method="post" action={`/invitations/${invite.id}/decline`}>
-              <Button type="submit" variant="outline">Decline</Button>
-            </form>
-          </CardContent>
-        </Card>
-      ))}
-      {inbox.map((offer) => (
-        <Card key={offer.id}>
-          <CardHeader>
-            <CardTitle>Take ownership of {offer.model_name}?</CardTitle>
-            <CardDescription>{offer.sender_name} offered you this model.{" "}
-              {atLimit ? "Your model slots are full. Free one to accept this offer." : "Accepting uses one of your model slots."}
-              {" "}{offer.retained === "none" ? "The sender gives up their personal access." : `The sender keeps ${offer.retained} access.`}
-              {" "}The offer expires {formatWhen(offer.expires_at)}.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex gap-2">
-            <ConfirmForm action={`/transfers/${offer.id}/accept`} question={`Take ownership of “${offer.model_name}”?`}>
-              <Button type="submit">Accept transfer</Button>
-            </ConfirmForm>
-            <form method="post" action={`/transfers/${offer.id}/decline`}>
-              <Button type="submit" variant="outline">Decline</Button>
-            </form>
-          </CardContent>
-        </Card>
-      ))}
-      {(linked.linkPrompts ?? []).map((p) => {
-        const host = providerName(p);
-        const domain = user.email.split("@")[1] ?? "";
-        return (
-          <Card key={p.id} data-testid={`link-prompt-${p.id}`}>
-            <CardContent className="flex flex-wrap items-center gap-3 pt-4">
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">Link your {host} account?</p>
-                <p className="text-sm text-(--mutiny-muted)">
-                  You signed in with an <code>@{domain}</code> email. Link {host} to log in either way{p.models ? ` and reach your ${p.models.label} here` : ""}.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button asChild size="sm">
-                  <a href={`/auth/${p.id}/start?link=1&return_to=%2Fmodels`}>Link {host}</a>
-                </Button>
-                <form method="post" action={`/auth/${p.id}/link-prompt/dismiss`}>
-                  <Button type="submit" size="sm" variant="ghost">
-                    Not now
-                  </Button>
-                </form>
-              </div>
-            </CardContent>
-          </Card>
-        );
-      })}
-      <Card>
-        <CardHeader>
-          <CardTitle>Yours</CardTitle>
-          <CardDescription>
-            {models.length} of {config.modelLimit} on a free account.{usage && <StorageLink usage={usage} />}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {models.length === 0 ? (
-            <ModelEmpty title="No models yet">Preview the available starters below before making your first model.</ModelEmpty>
-          ) : (
-            <ul className="flex flex-col gap-2" data-testid="own-models">
-              {models.map((m) => (
-                <OwnModel key={m.id} m={m} />
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-      {shared.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Shared with you</CardTitle>
-            <CardDescription>Models other people opened to you. Only they can share, rename or delete them.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="flex flex-col gap-2" data-testid="shared-models">
-              {shared.map((m) => (
-                <li key={m.id} className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5">
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <a href={`/m/${m.id}?view=plan`} className="truncate font-semibold">
-                      {m.name}
-                    </a>
-                    <span className="text-xs text-(--mutiny-muted)">
-                      {m.owner_name}'s{m.team_names.length > 0 && ` · via ${m.team_names.join(", ")}`} · changed {formatWhen(m.updated_at)}
-                    </span>
-                  </div>
-                  <Badge variant={m.role === "edit" ? "default" : "secondary"}>{m.role === "edit" ? "Can edit" : "View only"}</Badge>
-                  <Button asChild size="sm" variant="outline">
-                    <a href={`/m/${m.id}?view=plan`}>Open</a>
-                  </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <a href={`/models/${m.id}/files`}>Files</a>
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      ) : null}
-      {linked.sections.map((view) => (
-        <LinkedSection key={view.provider.id} view={view} />
-      ))}
-      {linked.keyMissing.map((p) => (
-        <Card key={p.id}>
-          <CardDescription>Projects from {providerName(p)} can't be shown on this server yet: its operator hasn't set the key it keeps those connections under. Your own models are fine.</CardDescription>
-        </Card>
-      ))}
-      {pending.map((request) => (
-        <Card key={request.model_id}>
-          <CardHeader><CardTitle>Creating {request.name}</CardTitle></CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            <form method="post" action="/models">
-              <input type="hidden" name="creation_key" value={request.creation_key} />
-              <input type="hidden" name="name" value={request.name} />
-              <input type="hidden" name="start" value={request.starter} />
-              <Button type="submit" size="sm">Resume creation</Button>
-            </form>
-            <form method="post" action="/models/creations/cancel">
-              <input type="hidden" name="creation_key" value={request.creation_key} />
-              <Button type="submit" size="sm" variant="outline">Cancel creation</Button>
-            </form>
-          </CardContent>
-        </Card>
-      ))}
-      {atLimit ? (
-        <Card>
-          <CardDescription>{pending.length ? "Pending creations reserve model slots. Cancelling a pending creation frees its slot." : "All your model slots are in use. Delete a model to make room for another."}</CardDescription>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>New model</CardTitle>
-          </CardHeader>
-          {starters.length === 0 ? (
-            <CardDescription>No model starters are available on this server right now.</CardDescription>
-          ) : (
-            <form method="post" action="/models" className="flex flex-col gap-4">
-              <input type="hidden" name="creation_key" value={randomUUID()} />
-              <TextField label="Name" name="name" required maxLength={120} placeholder="Sample Warehouse" />
-              <Field>
-                <Label htmlFor="model-starter">Start from</Label>
-                <NativeSelect id="model-starter" name="start" aria-describedby="model-starter-hint"
-                  defaultValue={starters.some(({ kind }) => kind === DEFAULT_STARTER) ? DEFAULT_STARTER : starters[0]?.kind}>
-                  {starters.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
-                </NativeSelect>
-                <FieldHint id="model-starter-hint">Preview the starter contents below. Nothing is created until you press Make the model.</FieldHint>
-              </Field>
-              <section className="grid gap-3 sm:grid-cols-2" aria-label="Starter previews">
-                {starters.map((starter) => <ModelStarterPreview key={starter.kind} starter={starter} />)}
-              </section>
-              <CardDescription>
-                Every starter uses the host&apos;s built-in add-ons: {HOST_STARTER_ADDONS.map(({ name, version }) => `${name} ${version}`).join(", ")}.
-                These are available to use and are not model-specific pins.
-              </CardDescription>
-              <div>
-                <Button type="submit" size="lg">Make the model</Button>
-              </div>
-            </form>
-          )}
-        </Card>
-      )}
-    </>,
-    { title: "My models", user: frameUser(user), quote: config.quote, current: "models", flash: flash ?? null, scripts: ["/static/confirm.js"] },
   );
 }
 
@@ -935,6 +652,7 @@ export function notePublicationPage(config: WebConfig, user: UserRow, model: Mod
 
 /** A model's stored files (#30): its printed and issued sets, for everyone who can open the model. */
 export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, access: ModelAccess, files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail> = new Map(), copy?: { readonly id: string; readonly name: string }, uploads?: { items: Upload[]; usage: Usage; page: number }): string {
+  const issuedAgain = copy ? new Map<string, never>() : laterIssues(files, details);
   return page(
     <>
       <div className="flex flex-col gap-3">
@@ -976,6 +694,7 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
                     {group.files.map((f) => {
                       const detail = details.get(f.id);
                       const sheets = detail?.sheets ?? [];
+                      const again = issuedAgain.get(f.id);
                       return (
                         <li key={f.id} className="flex flex-col gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5" data-testid="model-file">
                           <div className="flex flex-wrap items-center gap-3">
@@ -991,12 +710,23 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
                             <Badge variant={f.kind === "issued_set" ? "outline" : "secondary"} className="cursor-help" title={fileKindHint(f)}>
                               {fileKindLabel(f.kind)}
                             </Badge>
+                            {again?.every ? (
+                              <Badge variant="secondary" data-testid="model-file-issued-again-badge" title="Every sheet of this set was issued again in a later set. This set stays as it was issued.">
+                                Issued again
+                              </Badge>
+                            ) : null}
                             <Button asChild size="sm">
                               <a href={copy ? `/models/${model.id}/files/copy/${encodeURIComponent(copy.id)}/${f.id}` : `/files/${f.id}`} download>
                                 Download
                               </a>
                             </Button>
                           </div>
+                          {again ? (
+                            <p className="text-xs text-(--mutiny-muted)" data-testid="model-file-issued-again">
+                              {again.every ? "Every sheet was issued again later: " : "Issued again later: "}
+                              {again.later.map((l) => `${l.sheets.join(", ")} in “${l.file.name}” (${formatWhen(l.file.created_at)})`).join("; ")}. This set stays as it was issued; copies already downloaded are not changed.
+                            </p>
+                          ) : null}
                           {sheets.length > 0 ? (
                             <details className="text-xs text-(--mutiny-muted)" data-testid="model-file-sheets">
                               <summary className="cursor-pointer">
@@ -1116,7 +846,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
   const now = new Date().toISOString();
   return page(
     <>
-      <PageTitle lede={`Invite people by email. They accept from their My models page, signed in with that address once it's confirmed, and then see the model under “Shared with you”. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
+      <PageTitle lede={`Invite people by email. They accept from their My models page, signed in with that address once it's confirmed, and then see the model there with your name. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
       {options.link ? (
         <Card data-testid="invitation-link">
           <CardHeader>
@@ -1764,7 +1494,10 @@ const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   expired: "Dropped",
 };
 
-function ApprovalBadge({ state, returned = false, outdated = false }: { state: PendingApproval["state"]; returned?: boolean; outdated?: boolean }) {
+function ApprovalBadge({ item, outdated = false }: { item: PendingApproval; outdated?: boolean }) {
+  const { state } = item;
+  const returned = Boolean(returnedPlanReview(item.landing));
+  if (savedByNewer(item.landing)) return <Badge variant="secondary">Already saved</Badge>;
   if (outdated && state === "waiting") return <Badge variant="secondary">Out of date</Badge>;
   return <Badge variant={state === "waiting" ? "default" : !returned && (state === "failed" || state === "declined") ? "destructive" : "secondary"}>{returned ? "Returned for changes" : APPROVAL_STATE_WORDS[state]}</Badge>;
 }
@@ -1773,9 +1506,11 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   if (item.state !== "waiting") return null;
   return (
     <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
-      <Button type="submit" name="decision" value="approve" data-testid="approve" disabled={stale}>
-        Approve
-      </Button>
+      {stale ? null : (
+        <Button type="submit" name="decision" value="approve" data-testid="approve">
+          Approve
+        </Button>
+      )}
       <Button type="submit" name="decision" value="decline" variant="outline">
         {stale ? "Dismiss" : "Decline"}
       </Button>
@@ -1825,7 +1560,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
                       {approvalTitle(item)}
                     </a>{" "}
-                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={outdated.get(item.id) !== undefined} />
+                    <ApprovalBadge item={item} outdated={outdated.get(item.id) !== undefined} />
                   </CardTitle>
                   <CardDescription>
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
@@ -1889,10 +1624,12 @@ function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; re
   );
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
+  const outdated = item.state === "waiting" && standing ? outdatedWords(standing) : undefined;
+  const saved = savedByNewer(item.landing);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
-  const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
+  const canReturn = !outdated && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
   const [baseId, copyId] = item.modelId.split("~");
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
@@ -1907,12 +1644,14 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-2xl">
-          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={stale} />
+          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge item={item} outdated={outdated !== undefined} />
         </CardTitle>
         <CardDescription>
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
         </CardDescription>
       </CardHeader>
+      {outdated ? <Alert variant="destructive" role="status" data-testid={standing?.state === "conflict" ? "approval-conflict" : "approval-stale"}>{outdated}</Alert> : null}
+      {saved ? <Alert role="status" data-testid="approval-already-saved">{item.outcome}</Alert> : null}
       {read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
       {read.block ? <ConsequencesCard block={read.block} /> : null}
       {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
@@ -1922,17 +1661,12 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
         </Alert>
       ) : null}
-      {stale && standing?.state === "conflict" ? (
-        <Alert variant="destructive" role="status" data-testid="approval-conflict">
-          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
-        </Alert>
-      ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
-      {item.outcome ? (
+      {item.outcome && !saved ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}
         </CardDescription>
       ) : null}
-      <ApprovalButtons item={item} stale={stale} />
+      <ApprovalButtons item={item} stale={outdated !== undefined} />
       <CardFooter>
         <a href="/approvals">All approvals</a>
       </CardFooter>

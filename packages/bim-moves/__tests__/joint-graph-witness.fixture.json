@@ -1,0 +1,1553 @@
+{
+ "generated": "Once, by solveGraph from the Moves Graph 01 donor solver (base 5686dd6e) with the reader overlay; requests built as in cases.cjs from holiday-wheel.ts (wheel, stageLift). Keys are case:cabinCount; '-path-dN' = path motion 0..30 deg at maxDepth N. Each witness is JSON-serialized exactly as solved. Regenerate only if the wire format changes.",
+ "witnesses": {
+  "start:1": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Wheel",
+       "range": [
+        0,
+        0
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Axle",
+       "parent": -1,
+       "kind": "R",
+       "at": [
+        0,
+        0,
+        13
+       ],
+       "axis": 1,
+       "q": [
+        {
+         "op": "*",
+         "a": -1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      },
+      {
+       "id": "Cabin 01",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        0,
+        0,
+        -10
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Cabin 01",
+       "frame": 1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Market crate",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         2.5881904510252074,
+         0,
+         1.25
+        ],
+        "half": [
+         0.6000000000000001,
+         0.65,
+         1.25
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 11,
+     "maxLeaves": 2048
+    },
+    "motion": {
+     "kind": "box"
+    }
+   },
+   "route": [],
+   "proof": [
+    {
+     "inclusion": {
+      "box": [],
+      "inverse": []
+     },
+     "planes": [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    }
+   ],
+   "summary": {
+    "verdict": "clear",
+    "stop": null,
+    "failure": null,
+    "leaves": 1,
+    "prefix": 1,
+    "verified": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  "step:1": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Wheel",
+       "range": [
+        0,
+        30
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Axle",
+       "parent": -1,
+       "kind": "R",
+       "at": [
+        0,
+        0,
+        13
+       ],
+       "axis": 1,
+       "q": [
+        {
+         "op": "*",
+         "a": -1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      },
+      {
+       "id": "Cabin 01",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        0,
+        0,
+        -10
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Cabin 01",
+       "frame": 1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Market crate",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         2.5881904510252074,
+         0,
+         1.25
+        ],
+        "half": [
+         0.6000000000000001,
+         0.65,
+         1.25
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 11,
+     "maxLeaves": 2048
+    },
+    "motion": {
+     "kind": "box"
+    }
+   },
+   "route": [],
+   "proof": [
+    {
+     "inclusion": {
+      "box": [],
+      "inverse": []
+     },
+     "planes": [
+      null
+     ],
+     "contact": {
+      "pair": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "pin": [
+       15
+      ]
+     }
+    }
+   ],
+   "summary": {
+    "verdict": "blocked",
+    "stop": "contact",
+    "failure": "Cabin 01 / Market crate",
+    "leaves": 1,
+    "prefix": 0,
+    "verified": null
+   }
+  },
+  "lift:1": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Lift",
+       "range": [
+        1.32,
+        5.34
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Batten",
+       "parent": -1,
+       "kind": "P",
+       "at": [
+        0,
+        -0.95,
+        0
+       ],
+       "axis": 2,
+       "q": [
+        {
+         "op": "*",
+         "a": 1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Lighting bar",
+       "frame": 0,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         2.94,
+         0.12,
+         0.1
+        ]
+       }
+      },
+      {
+       "id": "Transport brace",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         -0.95,
+         3.25
+        ],
+        "half": [
+         3.45,
+         0.13999999999999996,
+         0.20000000000000018
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 9,
+     "maxLeaves": 512
+    },
+    "motion": {
+     "kind": "box"
+    }
+   },
+   "route": [],
+   "proof": [
+    {
+     "inclusion": {
+      "box": [],
+      "inverse": []
+     },
+     "planes": [
+      null
+     ],
+     "contact": {
+      "pair": 0,
+      "point": [
+       0,
+       0,
+       0
+      ],
+      "pin": [
+       3.33
+      ]
+     }
+    }
+   ],
+   "summary": {
+    "verdict": "blocked",
+    "stop": "contact",
+    "failure": "Lighting bar / Transport brace",
+    "leaves": 1,
+    "prefix": 0,
+    "verified": null
+   }
+  },
+  "parked:1": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Lift",
+       "range": [
+        1.32,
+        5.34
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Batten",
+       "parent": -1,
+       "kind": "P",
+       "at": [
+        0,
+        -0.95,
+        0
+       ],
+       "axis": 2,
+       "q": [
+        {
+         "op": "*",
+         "a": 1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Lighting bar",
+       "frame": 0,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         2.94,
+         0.12,
+         0.1
+        ]
+       }
+      },
+      {
+       "id": "Transport brace",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0.6,
+         3.25
+        ],
+        "half": [
+         3.45,
+         0.14,
+         0.20000000000000018
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 9,
+     "maxLeaves": 512
+    },
+    "motion": {
+     "kind": "box"
+    }
+   },
+   "route": [],
+   "proof": [
+    {
+     "inclusion": {
+      "box": [],
+      "inverse": []
+     },
+     "planes": [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "summary": {
+    "verdict": "clear",
+    "stop": null,
+    "failure": null,
+    "leaves": 1,
+    "prefix": 1,
+    "verified": [
+     [
+      1.32,
+      5.34
+     ]
+    ]
+   }
+  },
+  "start:12": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Wheel",
+       "range": [
+        0,
+        0
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Axle",
+       "parent": -1,
+       "kind": "R",
+       "at": [
+        0,
+        0,
+        13
+       ],
+       "axis": 1,
+       "q": [
+        {
+         "op": "*",
+         "a": -1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      },
+      {
+       "id": "Cabin 01",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        0,
+        0,
+        -10
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 02",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        4.999999999999999,
+        0,
+        -8.660254037844387
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 03",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        8.660254037844386,
+        0,
+        -5.000000000000001
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 04",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        10,
+        0,
+        -6.123233995736766e-16
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 05",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        8.660254037844387,
+        0,
+        4.999999999999998
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 06",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        4.999999999999999,
+        0,
+        8.660254037844387
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 07",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        1.2246467991473533e-15,
+        0,
+        10
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 08",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        -4.999999999999997,
+        0,
+        8.660254037844389
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 09",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        -8.660254037844386,
+        0,
+        5.000000000000004
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 10",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        -10,
+        0,
+        1.8369701987210296e-15
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 11",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        -8.660254037844386,
+        0,
+        -5.000000000000001
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      },
+      {
+       "id": "Cabin 12",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        -5.000000000000004,
+        0,
+        -8.660254037844384
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Cabin 01",
+       "frame": 1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 02",
+       "frame": 2,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 03",
+       "frame": 3,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 04",
+       "frame": 4,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 05",
+       "frame": 5,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 06",
+       "frame": 6,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 07",
+       "frame": 7,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 08",
+       "frame": 8,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 09",
+       "frame": 9,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 10",
+       "frame": 10,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 11",
+       "frame": 11,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Cabin 12",
+       "frame": 12,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Market crate",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         2.5881904510252074,
+         0,
+         1.25
+        ],
+        "half": [
+         0.6000000000000001,
+         0.65,
+         1.25
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       12
+      ],
+      [
+       1,
+       12
+      ],
+      [
+       2,
+       12
+      ],
+      [
+       3,
+       12
+      ],
+      [
+       4,
+       12
+      ],
+      [
+       5,
+       12
+      ],
+      [
+       6,
+       12
+      ],
+      [
+       7,
+       12
+      ],
+      [
+       8,
+       12
+      ],
+      [
+       9,
+       12
+      ],
+      [
+       10,
+       12
+      ],
+      [
+       11,
+       12
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 11,
+     "maxLeaves": 2048
+    },
+    "motion": {
+     "kind": "box"
+    }
+   },
+   "route": [],
+   "proof": [
+    {
+     "inclusion": {
+      "box": [],
+      "inverse": []
+     },
+     "planes": [
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ],
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    }
+   ],
+   "summary": {
+    "verdict": "clear",
+    "stop": null,
+    "failure": null,
+    "leaves": 1,
+    "prefix": 1,
+    "verified": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  "step-path-d3:1": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Wheel",
+       "range": [
+        0,
+        30
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Axle",
+       "parent": -1,
+       "kind": "R",
+       "at": [
+        0,
+        0,
+        13
+       ],
+       "axis": 1,
+       "q": [
+        {
+         "op": "*",
+         "a": -1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      },
+      {
+       "id": "Cabin 01",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        0,
+        0,
+        -10
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Cabin 01",
+       "frame": 1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Market crate",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         2.5881904510252074,
+         0,
+         1.25
+        ],
+        "half": [
+         0.6000000000000001,
+         0.65,
+         1.25
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 3,
+     "maxLeaves": 2048
+    },
+    "motion": {
+     "kind": "path",
+     "segments": [
+      [
+       [
+        0
+       ],
+       [
+        30
+       ]
+      ]
+     ],
+     "tube": [
+      0
+     ]
+    }
+   },
+   "route": [
+    [
+     [
+      0
+     ],
+     [
+      30
+     ]
+    ]
+   ],
+   "proof": [
+    {
+     "split": 0,
+     "cut": 0.5,
+     "left": {
+      "split": 0,
+      "cut": 0.25,
+      "left": {
+       "split": 0,
+       "cut": 0.125,
+       "left": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         [
+          1,
+          0,
+          0
+         ]
+        ]
+       },
+       "right": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         null
+        ]
+       }
+      },
+      "right": {
+       "split": 0,
+       "cut": 0.375,
+       "left": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         null
+        ],
+        "contact": {
+         "pair": 0,
+         "point": [
+          0.7200809098832297,
+          0,
+          -0.47913696833609704
+         ]
+        }
+       },
+       "right": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         null
+        ],
+        "contact": {
+         "pair": 0,
+         "point": [
+          0.3186436154319612,
+          0,
+          -0.7664444665385057
+         ]
+        }
+       }
+      }
+     },
+     "right": {
+      "split": 0,
+      "cut": 0.75,
+      "left": {
+       "split": 0,
+       "cut": 0.625,
+       "left": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         null
+        ],
+        "contact": {
+         "pair": 0,
+         "point": [
+          -0.156551050501603,
+          0,
+          -0.4678601105395651
+         ]
+        }
+       },
+       "right": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         null
+        ],
+        "contact": {
+         "pair": 0,
+         "point": [
+          -0.6993180279870385,
+          0,
+          -0.859463767476029
+         ]
+        }
+       }
+      },
+      "right": {
+       "split": 0,
+       "cut": 0.875,
+       "left": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         null
+        ]
+       },
+       "right": {
+        "inclusion": {
+         "box": [],
+         "inverse": []
+        },
+        "planes": [
+         [
+          1,
+          0,
+          0
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "summary": {
+    "verdict": "blocked",
+    "stop": "contact",
+    "failure": "Cabin 01 / Market crate",
+    "leaves": 8,
+    "prefix": 1,
+    "verified": [
+     [
+      0,
+      0.125
+     ]
+    ]
+   }
+  },
+  "step-path-d2:1": {
+   "schema": "mutiny.spatial/3",
+   "kind": "joint-graph",
+   "request": {
+    "graph": {
+     "drivers": [
+      {
+       "id": "Wheel",
+       "range": [
+        0,
+        30
+       ]
+      }
+     ],
+     "joints": [
+      {
+       "id": "Axle",
+       "parent": -1,
+       "kind": "R",
+       "at": [
+        0,
+        0,
+        13
+       ],
+       "axis": 1,
+       "q": [
+        {
+         "op": "*",
+         "a": -1,
+         "b": {
+          "d": 0
+         }
+        }
+       ]
+      },
+      {
+       "id": "Cabin 01",
+       "parent": 0,
+       "kind": "plumb",
+       "at": [
+        0,
+        0,
+        -10
+       ],
+       "axis": 2,
+       "q": [
+        1.25
+       ]
+      }
+     ],
+     "seed": [],
+     "constraints": [],
+     "rows": [],
+     "bodies": [
+      {
+       "id": "Cabin 01",
+       "frame": 1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         0,
+         0,
+         0
+        ],
+        "half": [
+         0.9,
+         0.82,
+         0.88
+        ]
+       }
+      },
+      {
+       "id": "Market crate",
+       "frame": -1,
+       "shape": {
+        "kind": "box",
+        "center": [
+         2.5881904510252074,
+         0,
+         1.25
+        ],
+        "half": [
+         0.6000000000000001,
+         0.65,
+         1.25
+        ]
+       }
+      }
+     ],
+     "pairs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "excludeAdjacent": false,
+     "maxDepth": 2,
+     "maxLeaves": 2048
+    },
+    "motion": {
+     "kind": "path",
+     "segments": [
+      [
+       [
+        0
+       ],
+       [
+        30
+       ]
+      ]
+     ],
+     "tube": [
+      0
+     ]
+    }
+   },
+   "route": [
+    [
+     [
+      0
+     ],
+     [
+      30
+     ]
+    ]
+   ],
+   "proof": [
+    {
+     "split": 0,
+     "cut": 0.5,
+     "left": {
+      "split": 0,
+      "cut": 0.25,
+      "left": {
+       "inclusion": {
+        "box": [],
+        "inverse": []
+       },
+       "planes": [
+        null
+       ]
+      },
+      "right": {
+       "inclusion": {
+        "box": [],
+        "inverse": []
+       },
+       "planes": [
+        null
+       ]
+      }
+     },
+     "right": {
+      "split": 0,
+      "cut": 0.75,
+      "left": {
+       "inclusion": {
+        "box": [],
+        "inverse": []
+       },
+       "planes": [
+        null
+       ]
+      },
+      "right": {
+       "inclusion": {
+        "box": [],
+        "inverse": []
+       },
+       "planes": [
+        null
+       ]
+      }
+     }
+    }
+   ],
+   "summary": {
+    "verdict": "not_proven",
+    "stop": "clearance unresolved",
+    "failure": null,
+    "leaves": 4,
+    "prefix": 0,
+    "verified": null
+   }
+  }
+ }
+}

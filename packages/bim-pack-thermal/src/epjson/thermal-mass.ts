@@ -127,6 +127,8 @@ export interface ResolvedSurfaceThermalAssembly {
   readonly layerSetMissing?: readonly AssemblyMissingLayer[];
   /** Why the declared layer set could not be used, in words. */
   readonly layerSetIssue?: string;
+  /** Why the declared layer set was discarded, including an explicit thermal override. */
+  readonly layerSetStatus?: "not-registered" | "incomplete" | "no-usable-layers" | "authored-value-wins";
   /** Conductivity-only material below the EnergyPlus resistance minimum. */
   readonly resistanceLimited?: true;
   /** Inclusive, one-based range replaced by an equivalent resistance in a reduced construction. */
@@ -231,6 +233,9 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
   };
 }
 
+/** What an assembly is worked out from: an analytical surface, or an element being inspected without one. */
+export type AssemblySurface = Pick<AnalyticalSurface, "id" | "category" | "sourceElementId" | "materialLayerSetId" | "uValue" | "rValue">;
+
 /**
  * Resolve an explicitly authored `material.id` for an analytical surface from:
  * 1. `surface.materialId` (when attached directly on the analytical surface)
@@ -241,7 +246,7 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
  */
 export function resolveSurfaceAuthoredMaterialId(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: Pick<AnalyticalSurface, "sourceElementId">,
 ): string | null {
   const directSurfaceMat = (surface as { readonly materialId?: unknown }).materialId;
   if (typeof directSurfaceMat === "string" && directSurfaceMat.trim().length > 0) {
@@ -275,12 +280,12 @@ function layerSetOfSurface(model: Pick<ModelState, "elements">, id: string, laye
  * 1. Its `MaterialLayerSet` total layer thickness (when provided)
  * 2. Direct `surface.thicknessMm` (if present)
  * 3. `wall.thickness` / `slab.thickness`
- * 4. Add-on/element `size.thicknessMm` (e.g. `architecture.roof`)
+ * 4. Add-on instance `thicknessMm` or `size.thicknessMm`
  * 5. Element or type `values` thickness keys or `element_type.size.thicknessMm`
  */
 export function resolveSurfaceThicknessMm(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: AssemblySurface,
   layerSets?: ReadonlyMap<string, MaterialLayerSet>,
 ): number | null {
   if (surface.materialLayerSetId) {
@@ -302,6 +307,13 @@ export function resolveSurfaceThicknessMm(
 
   if (el.kind === "wall" || el.kind === "slab") {
     const t = positiveFinite(el.thickness);
+    if (t !== null) return t;
+  }
+
+  // Add-ons can store the resolved thickness on the instance. An explicit
+  // thickness wins over its type and remains meaningful after detaching it.
+  if ("thicknessMm" in el) {
+    const t = positiveFinite(el.thicknessMm);
     if (t !== null) return t;
   }
 
@@ -432,7 +444,7 @@ function buildEpNoMassLayer(epMaterialName: string, thermalResistanceSi: number)
   };
 }
 
-function extractExplicitTargetMaterialRSi(surface: AnalyticalSurface): number | null {
+function extractExplicitTargetMaterialRSi(surface: AssemblySurface): number | null {
   if (surface.rValue?.parsedNumericSi !== undefined && surface.rValue.parsedNumericSi > 0) {
     return surface.rValue.parsedNumericSi;
   }
@@ -471,7 +483,7 @@ function extractExplicitTargetMaterialRSi(surface: AnalyticalSurface): number | 
  */
 export function resolveSurfaceThermalAssembly(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: AssemblySurface,
   opts?: { readonly layerSets?: ReadonlyMap<string, MaterialLayerSet> },
 ): ResolvedSurfaceThermalAssembly {
   const warnings: string[] = [];
@@ -492,7 +504,8 @@ export function resolveSurfaceThermalAssembly(
       const fallback = targetMaterialRSi !== null ? "the authored R/U-value is used without its layers' mass" : "the category default construction is used, no resistance is made up for it";
       warnings.push(`Thermal: ${issue}; ${fallback}.`);
       const base = targetMaterialRSi !== null ? noMassAssembly(targetMaterialRSi, warnings) : defaultAssembly(surface.category, warnings);
-      return { ...base, layerSetId: setId, layerSetMissing: missing, layerSetIssue: issue, ...(targetMaterialRSi !== null ? { authoredTarget: true } : {}) };
+      const layerSetStatus = !set ? "not-registered" : missing.length > 0 ? "incomplete" : "no-usable-layers";
+      return { ...base, layerSetId: setId, layerSetMissing: missing, layerSetIssue: issue, layerSetStatus, ...(targetMaterialRSi !== null ? { authoredTarget: true } : {}) };
     }
 
     const layersR = layered.layers.reduce((sum, l) => sum + l.rSiM2KPerW, 0);
@@ -512,7 +525,7 @@ export function resolveSurfaceThermalAssembly(
       return { ...layeredAssembly(sanitizeEpName(`Const_LayerSet_${set.id}_R${String(roundN(target, 3)).replace(".", "_")}`), layers, warnings, setId), authoredTarget: true };
     }
     warnings.push(`Thermal: authored U ${targetU} W/m²·K is higher than layer set ${setId} (U ${layersU} W/m²·K); the authored value wins as a no-mass construction. Remove the authored value to use the layers.`);
-    return { ...noMassAssembly(target, warnings), layerSetId: setId, authoredTarget: true };
+    return { ...noMassAssembly(target, warnings), layerSetId: setId, layerSetStatus: "authored-value-wins", authoredTarget: true };
   }
 
 

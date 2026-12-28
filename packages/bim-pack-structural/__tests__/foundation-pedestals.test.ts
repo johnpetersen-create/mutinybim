@@ -10,12 +10,14 @@
  * Fails on the code before it: the class, its parameters, body, quantity, plan graphics, fields, schedule and
  * load path did not exist.
  */
-import { DEFAULT_SETTINGS, renderCalcBlock, asElementId, classSolidsOf, executeCommand, measureElement, planGraphicsContext, planGraphicsOf, takeoffTotals, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { foundationPlanKey } from "../src/plan-keys";
+import { buildRowSet } from "@permitzip/bim-kernel/schedules";
+import { DEFAULT_SETTINGS, fieldProviderRegistry, renderCalcBlock, asElementId, classSolidsOf, executeCommand, measureElement, planGraphicsContext, planGraphicsOf, takeoffTotals, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { activeClassRegistry, buildClassIndex } from "@permitzip/bim-kernel/registry";
 import { installedFirstPartyPacks, PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { to } from "@permitzip/bim-units";
-import { footingFor, foundationCallout } from "../src/foundation-annotation";
-import { FOOTING_SCHEDULE, SPREAD_FOOTING_SHEET_ID, PEDESTAL_SCHEDULE, STRUCTURAL_BODIES, STRUCTURAL_CLASSES, STRUCTURAL_FIELD_PROVIDER, STRUCTURAL_SCHEDULE_TEMPLATES, STRUCT_PARAMETER_SET, structuralLoadPath } from "../src";
+import { footingFor } from "../src/foundation-annotation";
+import { FOOTING_SCHEDULE, FOUNDATION_PEDESTAL_TYPE_SCHEDULE, PEDESTAL_SCHEDULE, SPREAD_FOOTING_SHEET_ID, STRUCTURAL_BODIES, STRUCTURAL_CLASSES, STRUCTURAL_FIELD_PROVIDER, STRUCTURAL_SCHEDULE_TEMPLATES, STRUCT_PARAMETER_SET, structuralLoadPath } from "../src";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -92,9 +94,8 @@ describe("foundation pedestals: class and kind", () => {
 });
 
 describe("column keys over a pedestal", () => {
-  it("labels the supporting pad and its elevation, never the intermediate pedestal", () => inPack(() => {
+  it("finds the supporting pad, never the intermediate pedestal", () => inPack(() => {
     expect(footingFor(model, el("c1"))).toEqual({ kind: "ok", footingId: "f1", how: "geometry" });
-    expect(foundationCallout(model, el("c1"), "W10X33", "imperial").footing[0]).toBe(`F1 6'-0"X6'-0"X1'-6"`);
     expect(footingFor(model, { ...el("c1"), values: { "struct.footing": "pd1" } } as BimElement)).toEqual({ kind: "named_missing", name: "pd1" });
     const free = run(base.filter(c => !("elementId" in c && c.elementId === "f1")));
     expect(footingFor(free, el("c1", free))).toEqual({ kind: "none" });
@@ -139,7 +140,8 @@ describe("foundation pedestals: geometry", () => {
   it("draws no body, quantity or elevation for a pedestal with no stated positive height", () => {
     const d = el("pd1");
     for (const value of [undefined, 0, -5, Number.NaN, Infinity, "30"]) {
-      const bad = { ...d, values: { mark: "PD1", ...(value === undefined ? {} : { "struct.pedestal_height_mm": value }) } } as BimElement;
+      const { typeId: _typeId, ...untyped } = d as BimElement & { typeId?: string };
+      const bad = { ...untyped, values: { mark: "PD1", ...(value === undefined ? {} : { "struct.pedestal_height_mm": value }) } } as BimElement;
       const elements = { ...model.elements, pd1: bad };
       expect(classSolidsOf(bad, { elements, floorMm: 0 }, activeClassRegistry())).toBeNull();
       expect(measureElement(elements, bad)?.values ?? {}).toEqual({});
@@ -178,15 +180,28 @@ describe("foundation pedestals: quantities and schedules", () => {
     expect(volume("struct.footing_pad")).toBeCloseTo(1.8288 ** 2 * 0.4572, 6);
   });
 
-  it("is in its own schedule and absent from the footing schedule", () => {
-    expect(PEDESTAL_SCHEDULE.source).toEqual({ kind: "classes", classes: ["struct.pedestal"], includeSubclasses: true });
-    expect(FOOTING_SCHEDULE.source).toMatchObject({ classes: ["struct.footing"] });
+  it("uses its family type schedule by default", () => {
+    expect(FOUNDATION_PEDESTAL_TYPE_SCHEDULE.source).toEqual({ kind: "classes", classes: ["struct.foundation_type"], includeSubclasses: false });
+    expect(FOUNDATION_PEDESTAL_TYPE_SCHEDULE.filters).toEqual([{ path: "fnd.family", op: "equals", value: "pedestal" }]);
     expect(activeClassRegistry().ancestors("struct.pedestal")).not.toContain("struct.footing");
-    expect(STRUCTURAL_SCHEDULE_TEMPLATES.map((t) => t.item.key)).toContain("pedestal_schedule");
-    // Every column the schedule shows is one the pedestal class (or the quantity reader) answers.
-    const paths = PEDESTAL_SCHEDULE.columns.map((c) => (c.kind === "field" ? c.path : ""));
-    for (const path of paths.filter((p) => !p.startsWith("qto.") && p !== "mark")) expect(STRUCTURAL_FIELD_PROVIDER.fields?.some((f) => f.path === path && f.classes.includes("struct.pedestal"))).toBe(true);
+    const keys = STRUCTURAL_SCHEDULE_TEMPLATES.filter((row) => !row.item.deprecated).map((t) => t.item.key);
+    expect(keys).toContain("foundation_pedestal_schedule");
+    expect(keys).not.toContain("pedestal_schedule");
+    expect(keys).not.toContain("footing_schedule");
   });
+
+  it("keeps the detailed rows linked to their footing, column and transferred load", () => inPack(() => {
+    const options = { viewId: "v", revision: model.revision, registry: fieldProviderRegistry() };
+    const pads = buildRowSet(model, FOOTING_SCHEDULE, options);
+    const pedestals = buildRowSet(model, PEDESTAL_SCHEDULE, options);
+    expect(pads.elementIds).toEqual(["f1"]);
+    const supported = pedestals.elementIds.indexOf("pd1");
+    expect(pedestals.values.get("footing_below")?.values[supported]).toBe("F1");
+    expect(pedestals.values.get("supported_columns")?.values[supported]).toContain("c1");
+    expect(pedestals.values.get("footing_below")?.values[pedestals.elementIds.indexOf("pd2")]).toBeNull();
+    expect(pads.values.get("gravity_total")?.values[0]).toBeGreaterThan(0);
+    expect(pedestals.values.get("gravity_total")?.values[supported]).toBeGreaterThan(0);
+  }));
 
   it("tells a pedestal from a footing in the foundation role field", () => {
     const role = (id: string) => STRUCTURAL_FIELD_PROVIDER.fields?.find((f) => f.path === "foundation_role")?.read?.(el(id), { elements: model.elements });
@@ -198,11 +213,11 @@ describe("foundation pedestals: quantities and schedules", () => {
 describe("foundation pedestals: plan graphics", () => {
   const ctx = planGraphicsContext(model, { levelId: "L1", scale: 48, discipline: "structure", detail: "medium", drawing: "view" });
 
-  it("draws a solid rectangular outline with its mark and size", () => {
+  it("draws a solid rectangular outline; its mark is in the plan key", () => {
     const g = planGraphicsOf(el("pd1"), ctx);
     expect(g).toContainEqual(expect.objectContaining({ form: "polyline", closed: true }));
     expect(g?.find((x) => x.form === "polyline")).not.toHaveProperty("dash", "hidden");
-    expect(g).toContainEqual(expect.objectContaining({ form: "tag_place", text: expect.stringContaining("PD1") }));
+    expect(foundationPlanKey(el("pd1"), ctx)).toContainEqual(expect.objectContaining({ form: "tag_place", text: "PD1" }));
   });
 
   it("draws a round pedestal as a full circle of its radius", () => {
@@ -210,7 +225,8 @@ describe("foundation pedestals: plan graphics", () => {
   });
 
   it("draws nothing for a pedestal with no height, as it has no body", () => {
-    const bare = { ...el("pd1"), values: { mark: "PD1" } } as BimElement;
+    const { typeId: _typeId, ...untyped } = el("pd1") as BimElement & { typeId?: string };
+    const bare = { ...untyped, values: { mark: "PD1" } } as BimElement;
     expect(planGraphicsOf(bare, { ...ctx, elements: { ...model.elements, pd1: bare } })).toBeNull();
   });
 });

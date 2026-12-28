@@ -6,6 +6,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import type { BimElement, ModelState, PartInstance, Vec2, ViewElement } from "../types";
+import { ANCHOR_POINTS_VIEW_GRAPHICS } from "../anchor-points-sheet";
 
 /**
  * View graphics (contract 1.10.0, `kernel.view_graphics` v1).
@@ -54,6 +55,8 @@ export interface ViewGraphicsRow {
   draw(ctx: ViewGraphicsContext, hints: unknown): void;
   /** Add to model z for printed spot elevations only. Absent means no requested shift. */
   spotElevationOffsetMm?(elements: ModelState["elements"], hints: unknown): number | undefined;
+  /** Whether a view with this record shows the site, so its spot elevations read the ground and not a floor over it. Absent: never. */
+  spotsReadGround?(hints: unknown): boolean;
   /** Optional second pass drawn on top of parts (e.g. labels for an `under_parts` row so labels stay above masks and avoid part marks). */
   drawOver?(ctx: ViewGraphicsContext, hints: unknown): void;
   /** Strict writer for the record a view stores under `hintsKey`. Absent: any object. (Round 13, additive.) */
@@ -85,6 +88,8 @@ export const VIEW_GRAPHICS_POINT = defineExtensionPoint<ViewGraphicsRow>({
   version: 1,
   label: "View graphics",
   idOf: (row) => row.id,
+  // The kernel's own: anchor drill points belong to every trade's run supports.
+  builtins: () => [ANCHOR_POINTS_VIEW_GRAPHICS],
 });
 
 /** Problems with view graphics rows (pack conformance), in words. */
@@ -116,6 +121,12 @@ export function viewSpotElevationOffsetMm(elements: ModelState["elements"], view
     offset = value;
   }
   return offset ?? 0;
+}
+
+/** Whether a view (with its template's settings on it) shows the site, so a spot elevation reads the ground under it everywhere. */
+export function viewReadsGround(view: Pick<ViewElement, "props">): boolean {
+  const props = (view.props ?? {}) as Readonly<Record<string, unknown>>;
+  return viewGraphicsRows().some((row) => props[row.hintsKey] !== undefined && row.spotsReadGround?.(props[row.hintsKey]) === true);
 }
 
 /** The row that keeps its record under `hintsKey` in the set in force, or null. */

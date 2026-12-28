@@ -107,6 +107,15 @@ export function disciplineLabel(id: string, set?: PackSet): string {
   return table(set).byId.get(id)?.label ?? rawRegistryWords(id);
 }
 
+/**
+ * What people call this discipline's drawings: its label, said as drawings are
+ * ("Structure" heads the "Structural" sheets). The sheet browser and a drawing
+ * index both read it. A label that doesn't end that way is used as it is.
+ */
+export function disciplineOnDrawings(id: string, set?: PackSet): string {
+  return disciplineLabel(id, set).replace(/(ect|uct)ure$/, "$1ural");
+}
+
 /** The disciplines a stored id is part of, nearest first (`fire_alarm` → [`fire_protection`]). Empty for an unknown id. */
 export function disciplineAncestors(id: string, set?: PackSet): readonly string[] {
   return table(set).ancestors.get(id) ?? [];
@@ -120,6 +129,11 @@ export function disciplineChildren(id: string, set?: PackSet): readonly string[]
 /** Whether `scope` covers a stored discipline `id`: the same id, or one of its ancestors (a Fire protection filter covers fire alarm). */
 export function disciplineCovers(scope: string, id: string, set?: PackSet): boolean {
   return scope === id || disciplineAncestors(id, set).includes(scope);
+}
+
+/** Whether a view's list of disciplines (`showReferenceDisciplines`, `showInDisciplines`) takes in `id`: it lists `"all"`, the id itself or a parent. */
+export function disciplineListCovers(list: readonly string[], id: string): boolean {
+  return list.some((d) => d === "all" || disciplineCovers(d, id));
 }
 
 /** The protocol feature a writer needs the peers to advertise before storing `id`; null for the six frozen ids. */

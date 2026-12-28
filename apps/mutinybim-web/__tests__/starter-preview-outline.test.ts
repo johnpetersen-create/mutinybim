@@ -16,7 +16,7 @@ test("the starter cards are read without building the Showcase", () => {
     }));
     const models: typeof import("../src/models") = require("../src/models");
     const sample = models.previewOfStarter("sample");
-    expect(sample).toMatchObject({ kind: "sample", label: "The sample building showcase" });
+    expect(sample).toMatchObject({ kind: "sample", label: "Sample building" });
     expect({ levels: sample?.levels, sheets: sample?.sheets, pins: sample?.pins }).toEqual(actual.SHOWCASE_OUTLINE);
     expect(models.previewsOfStarters().map(({ kind }) => kind)).toEqual(["blank", "sample"]);
   });

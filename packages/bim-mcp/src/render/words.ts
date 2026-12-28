@@ -13,6 +13,9 @@ export class RenderJobError extends Error {
   }
 }
 
+/** Work that gave way because the machine ran short of memory, whoever took it: the same work can go through in a minute. */
+export class ShortOfMemoryError extends RenderJobError {}
+
 /** A job stopped at its wall-clock limit (`timeoutMs`); `flythrough` adds fps to what to lower. */
 export function ranPastWords(timeoutMs: number, flythrough: boolean): string {
   return `The render ran past ${Number((timeoutMs / 1000).toFixed(timeoutMs < 10000 ? 1 : 0))} s and was stopped. Nothing was saved. Lower samples, size or bounces${flythrough ? ", or fps" : ""}, and render again.`;

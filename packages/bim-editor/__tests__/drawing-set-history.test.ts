@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { fetchIssueHistoryFrom } from '../src/editor/views-sheets/drawing-set-client'
 
-const sets = { issues: [{ issueId: 'issued-a' }], lastPrint: null }
+const sets = { issues: [{ issueId: 'issued-a', name: 'Bid set', modelRevision: 4, issuedAt: '2026-01-02T00:00:00Z', sheets: [], downloadUrl: '/issued-a.pdf' }], lastPrint: null }
 
 function olderHost() {
   return {

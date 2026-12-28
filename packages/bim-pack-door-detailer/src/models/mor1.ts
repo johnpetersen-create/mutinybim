@@ -46,8 +46,8 @@ export const MOR1_DESIGN_PROPERTIES = ["FireDoesNotUnlock"] as const;
 
 export const MOR1_SWITCHES = ["WrongRexInput", "BothLevers", "AllowEPTBreak"] as const;
 
-export function checkMor1Constants(c: Mor1Constants): void {
-  checkConstants("MOR-1", c as unknown as Mor1Constants & Readonly<Record<string, unknown>>, MOR1_SWITCHES);
+export function checkMor1Constants(c: object): asserts c is Mor1Constants {
+  checkConstants("MOR-1", c, MOR1_SWITCHES);
 }
 
 export function mor1Spec(c: Mor1Constants, options: ModelOptions = {}): Spec<Mor1State> {

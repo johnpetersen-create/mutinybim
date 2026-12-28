@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { KernelError } from "../model";
 import type { ElementId } from "../types";
-import type { NoteParagraph, NoteRun } from "./rich-text";
+import { normalizeNoteRuns, type NoteParagraph, type NoteRun } from "./rich-text";
 
 /**
  * Shared targeted text-patching primitives used across every text-bearing
@@ -91,7 +91,8 @@ export function applyTextReplaces(
   let current = text;
   for (const op of ops) {
     const offsets = findMatchOffsets(current, op.old, label, elementIds);
-    if (offsets.length === 0) {
+    const [idx] = offsets;
+    if (idx === undefined) {
       failPatch(`Text patch could not find "${previewSnippet(op.old)}" in ${label}.`, elementIds);
     }
     if (!op.all && offsets.length > 1) {
@@ -103,7 +104,6 @@ export function applyTextReplaces(
     if (op.all) {
       current = current.split(op.old).join(op.new);
     } else {
-      const idx = offsets[0]!;
       current = current.slice(0, idx) + op.new + current.slice(idx + op.old.length);
     }
   }
@@ -111,29 +111,6 @@ export function applyTextReplaces(
     failPatch(`Text patch in ${label} produced ${current.length} characters, exceeding the limit of ${maxLength}.`, elementIds);
   }
   return current;
-}
-
-function sameRunStyle(a: NoteRun, b: NoteRun): boolean {
-  return (
-    Boolean(a.bold) === Boolean(b.bold) &&
-    Boolean(a.italic) === Boolean(b.italic) &&
-    Boolean(a.underline) === Boolean(b.underline) &&
-    a.size === b.size
-  );
-}
-
-function mergeAdjacentRuns(runs: readonly NoteRun[]): NoteRun[] {
-  const out: NoteRun[] = [];
-  for (const r of runs) {
-    if (r.text.length === 0) continue;
-    const prev = out[out.length - 1];
-    if (prev && sameRunStyle(prev, r)) {
-      out[out.length - 1] = { ...prev, text: prev.text + r.text };
-    } else {
-      out.push(r);
-    }
-  }
-  return out.length > 0 ? out : [{ text: "" }];
 }
 
 function replaceSpanInRuns(runs: readonly NoteRun[], mStart: number, mEnd: number, replacement: string): NoteRun[] {
@@ -161,7 +138,8 @@ function replaceSpanInRuns(runs: readonly NoteRun[], mStart: number, mEnd: numbe
       out.push({ ...run, text: run.text.slice(mEnd - s) });
     }
   }
-  return mergeAdjacentRuns(out);
+  const merged = normalizeNoteRuns(out);
+  return merged.length ? merged : [{ text: "" }];
 }
 
 function applyOpToParagraphs(
@@ -170,8 +148,8 @@ function applyOpToParagraphs(
   label: string,
   elementIds: readonly ElementId[],
 ): NoteParagraph[] {
-  const perParagraph = paragraphs.map((p) => findMatchOffsets(p.runs.map((r) => r.text).join(""), op.old, label, elementIds));
-  const total = perParagraph.reduce((sum, list) => sum + list.length, 0);
+  const matched = paragraphs.map((p) => ({ p, offsets: findMatchOffsets(p.runs.map((r) => r.text).join(""), op.old, label, elementIds) }));
+  const total = matched.reduce((sum, { offsets }) => sum + offsets.length, 0);
   if (total === 0) {
     failPatch(`Text patch could not find "${previewSnippet(op.old)}" in ${label}.`, elementIds);
   }
@@ -181,13 +159,11 @@ function applyOpToParagraphs(
       elementIds,
     );
   }
-  return paragraphs.map((p, idx) => {
-    const offsets = perParagraph[idx]!;
+  return matched.map(({ p, offsets }) => {
     if (offsets.length === 0) return p;
     let runs: NoteRun[] = [...p.runs];
     // Apply right-to-left so earlier match indices stay valid.
-    for (let i = offsets.length - 1; i >= 0; i--) {
-      const start = offsets[i]!;
+    for (const start of [...offsets].reverse()) {
       runs = replaceSpanInRuns(runs, start, start + op.old.length, op.new);
     }
     return { ...p, runs };
@@ -285,9 +261,9 @@ export function applyKeyedTextPatch<T>(
 
   if (patch.replace && patch.replace.length > 0) {
     for (const entry of patch.replace) {
-      const idx = next.findIndex((it) => cfg.keyOf(it) === entry.key);
-      if (idx < 0) failPatch(`No ${cfg.keyLabel} "${entry.key}" in ${cfg.label} to patch.`, ids);
-      const cur = next[idx]!;
+      const found = [...next.entries()].find(([, it]) => cfg.keyOf(it) === entry.key);
+      if (!found) failPatch(`No ${cfg.keyLabel} "${entry.key}" in ${cfg.label} to patch.`, ids);
+      const [idx, cur] = found;
       const patchedText = applyTextReplaces(
         cfg.textOf(cur),
         entry.replace,

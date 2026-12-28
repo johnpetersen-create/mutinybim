@@ -1,4 +1,5 @@
 import { DIAGRAM_KINDS, PIPING_DIAGRAM_KINDS, diagramGraphDef, diagramKindLabel, diagramKinds, diagramNodes, unitSystemOf, documentIndex, type Command, type DiagramHints, type DiagramScopePreset, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 
 export type { DiagramScopePreset }
 
@@ -112,9 +113,13 @@ export function hintsCommand(view: ViewElement, patch: Partial<{ [K in keyof Dia
 /** Where a piece of equipment sits among what its source feeds: the parent and the siblings in drawing order. */
 export function siblingsOf(model: ModelState, view: ViewElement, elementId: string): { parentId: string; ids: string[] } | null {
   const def = view.props?.diagram
-  const graphDef = def ? diagramGraphDef(def.kind) : null
-  if (!def || !graphDef?.ui?.treeOrdering) return null
-  const graph = graphDef.build(model.elements, def.hints ?? {}, { units: unitSystemOf(model) })
+  if (!def) return null
+  // The kind can come from an add-on only this model uses.
+  const graph = withModelStatePacks(model, () => {
+    const graphDef = diagramGraphDef(def.kind)
+    return graphDef?.ui?.treeOrdering ? graphDef.build(model.elements, def.hints ?? {}, { units: unitSystemOf(model) }) : null
+  })
+  if (!graph) return null
   for (const n of diagramNodes(graph)) {
     const i = n.children.findIndex((c) => c.id === elementId)
     if (i >= 0 && n.elementId) return { parentId: n.elementId, ids: n.children.filter((c) => !c.placeholder && c.elementId).map((c) => c.id) }

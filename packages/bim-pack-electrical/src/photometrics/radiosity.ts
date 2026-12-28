@@ -1,4 +1,4 @@
-import { pointInPolygon2D, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, pointInPolygon2D, type Vec2 } from "@permitzip/bim-kernel";
 import type { OcclusionIndex, RayQueryOptions } from "./occlusion";
 import type { RoomReflectances } from "./standards";
 
@@ -77,10 +77,18 @@ export interface RoomRadiosityInput {
   readonly bounces?: number;
 }
 
+/** The solver sizes these arrays to its patch count, so every read is in range. One past the end would be NaN. */
+function numberAt(values: Float64Array, index: number): number {
+  const value = values[index];
+  return value === undefined ? NaN : value;
+}
+
 function signedArea2D(poly: readonly Vec2[]): number {
   let s = 0;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    s += poly[j]!.x * poly[i]!.y - poly[i]!.x * poly[j]!.y;
+  let prev = poly[poly.length - 1];
+  for (const p of poly) {
+    if (prev) s += prev.x * p.y - p.x * prev.y;
+    prev = p;
   }
   return s * 0.5;
 }
@@ -89,9 +97,9 @@ function isConvexPolygon(poly: readonly Vec2[]): boolean {
   if (poly.length < 3) return true;
   let sign = 0;
   for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    const c = poly[(i + 2) % poly.length]!;
+    const a = geometryAt(poly, i);
+    const b = geometryAt(poly, (i + 1) % poly.length);
+    const c = geometryAt(poly, (i + 2) % poly.length);
     const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
     if (Math.abs(cross) < 1e-3) continue;
     const s = cross > 0 ? 1 : -1;
@@ -195,8 +203,8 @@ function buildRoomPatches(
   const ccw = signedArea2D(outline) >= 0;
   let perimMm = 0;
   for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!;
-    const b = outline[(i + 1) % outline.length]!;
+    const a = geometryAt(outline, i);
+    const b = geometryAt(outline, (i + 1) % outline.length);
     perimMm += Math.hypot(b.x - a.x, b.y - a.y);
   }
   const vBands = heightMm > 2800 ? 2 : 1;
@@ -205,8 +213,8 @@ function buildRoomPatches(
   const bandH = heightMm / vBands;
 
   for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!;
-    const b = outline[(i + 1) % outline.length]!;
+    const a = geometryAt(outline, i);
+    const b = geometryAt(outline, (i + 1) % outline.length);
     const ex = b.x - a.x;
     const ey = b.y - a.y;
     const len = Math.hypot(ex, ey);
@@ -278,6 +286,11 @@ function patchFormFactor(
 export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosityField {
   const patches = buildRoomPatches(input.outline, input.workplaneZMm, input.ceilingZMm, input.reflectances);
   const n = patches.length;
+  const patchAt = (index: number): RadiosityPatch => {
+    const patch = patches[index];
+    if (patch === undefined) throw new RangeError(`Room surface patch ${index + 1} of ${n} is missing.`);
+    return patch;
+  };
   const bounces = Math.max(1, Math.min(8, input.bounces ?? 4));
   const empty = new Float64Array(n);
 
@@ -299,8 +312,7 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
   let pMaxY = -Infinity;
   let pMinZ = Infinity;
   let pMaxZ = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const p = patches[i]!;
+  for (const p of patches) {
     if (p.xMm < pMinX) pMinX = p.xMm;
     if (p.xMm > pMaxX) pMaxX = p.xMm;
     if (p.yMm < pMinY) pMinY = p.yMm;
@@ -309,8 +321,7 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
     if (p.zMm > pMaxZ) pMaxZ = p.zMm;
   }
   const visibleSources: RadiosityLuminaireSource[] = [];
-  for (let si = 0; si < input.sources.length; si++) {
-    const src = input.sources[si]!;
+  for (const src of input.sources) {
     if (!input.occlusion.isBoxOccludedFromPoint(pMinX, pMaxX, pMinY, pMaxY, pMinZ, pMaxZ, src.xMm, src.yMm, src.zMm)) {
       visibleSources.push(src);
     }
@@ -319,10 +330,10 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
   const directE = new Float64Array(n);
   let hasAnyDirect = false;
   for (let i = 0; i < n; i++) {
-    const p = patches[i]!;
+    const p = patchAt(i);
     let e = 0;
-    for (let si = 0; si < visibleSources.length; si++) {
-      e += visibleSources[si]!.directIlluminanceOnSurface(p.xMm, p.yMm, p.zMm, p.nx, p.ny, p.nz);
+    for (const src of visibleSources) {
+      e += src.directIlluminanceOnSurface(p.xMm, p.yMm, p.zMm, p.nx, p.ny, p.nz);
     }
     if (input.extraDirectOnPatch) {
       e += input.extraDirectOnPatch(p);
@@ -352,10 +363,10 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
   const rowSums = new Float64Array(n);
 
   for (let i = 0; i < n; i++) {
-    const a = patches[i]!;
+    const a = patchAt(i);
     const rowOffI = i * n;
     for (let j = i + 1; j < n; j++) {
-      const b = patches[j]!;
+      const b = patchAt(j);
       // Coplanar surfaces on the same plane cannot see each other
       if (a.surface === b.surface && (a.surface === "floor" || a.surface === "ceiling")) continue;
       const fij = patchFormFactor(a.xMm, a.yMm, a.zMm, a.nx, a.ny, a.nz, b);
@@ -367,20 +378,20 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
       const effIJ = fij * vis;
       const effJI = b.areaSqFt > 1e-6 ? effIJ * (a.areaSqFt / b.areaSqFt) : 0;
       formFactors[rowOffI + j] = effIJ;
-      rowSums[i] = rowSums[i]! + effIJ;
+      rowSums[i] = numberAt(rowSums, i) + effIJ;
       if (effJI > 1e-5) {
         formFactors[j * n + i] = effJI;
-        rowSums[j] = rowSums[j]! + effJI;
+        rowSums[j] = numberAt(rowSums, j) + effJI;
       }
     }
   }
   // Enforce exact hemispherical energy conservation: sum_j F_ij <= 1.0
   for (let i = 0; i < n; i++) {
-    const rowSum = rowSums[i]!;
+    const rowSum = numberAt(rowSums, i);
     if (rowSum > 1.0) {
       const inv = 1 / rowSum;
       const rowOff = i * n;
-      for (let j = 0; j < n; j++) formFactors[rowOff + j] = formFactors[rowOff + j]! * inv;
+      for (let j = 0; j < n; j++) formFactors[rowOff + j] = numberAt(formFactors, rowOff + j) * inv;
     }
   }
 
@@ -390,7 +401,7 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
   let B = new Float64Array(n);
   let Bnext = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    B[i] = patches[i]!.reflectance * directE[i]!;
+    B[i] = patchAt(i).reflectance * numberAt(directE, i);
   }
 
   for (let iter = 1; iter < bounces; iter++) {
@@ -398,10 +409,10 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
       const rowOff = i * n;
       let incoming = 0;
       for (let j = 0; j < n; j++) {
-        const fij = formFactors[rowOff + j]!;
-        if (fij > 0) incoming += fij * B[j]!;
+        const fij = numberAt(formFactors, rowOff + j);
+        if (fij > 0) incoming += fij * numberAt(B, j);
       }
-      Bnext[i] = patches[i]!.reflectance * (directE[i]! + incoming);
+      Bnext[i] = patchAt(i).reflectance * (numberAt(directE, i) + incoming);
     }
     const swap = B;
     B = Bnext;
@@ -412,15 +423,15 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
   let floorIndirectSum = 0;
   let floorAreaSum = 0;
   for (let i = 0; i < n; i++) {
-    const p = patches[i]!;
+    const p = patchAt(i);
     if (p.surface !== "floor") continue;
     const rowOff = i * n;
     let inc = 0;
     let rowF = 0;
     for (let j = 0; j < n; j++) {
-      const fij = formFactors[rowOff + j]!;
+      const fij = numberAt(formFactors, rowOff + j);
       if (fij > 0) {
-        inc += fij * B[j]!;
+        inc += fij * numberAt(B, j);
         rowF += fij;
       }
     }
@@ -445,7 +456,7 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
     let eSum = 0;
     const checkVis = !convex && occlusion !== undefined;
     for (let j = 0; j < n; j++) {
-      const b = patches[j]!;
+      const b = patchAt(j);
       // Upward-facing horizontal workplane only receives bounce from ceiling & wall patches above it
       if (nz > 0.9 && b.surface === "floor") continue;
       const f = patchFormFactor(pxMm, pyMm, pzMm, nx, ny, nz, b);
@@ -454,7 +465,7 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
       if (vis <= 0.01) continue;
       const eff = f * vis;
       fSum += eff;
-      const bj = B[j]!;
+      const bj = numberAt(B, j);
       if (bj > 1e-5) eSum += eff * bj;
     }
     // Radiosity closure law (sum_j F_{p->j} = 1 inside an enclosed convex cavity):

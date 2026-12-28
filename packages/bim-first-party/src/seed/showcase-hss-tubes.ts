@@ -15,9 +15,10 @@ import { hollowRectangleSection, type Command, type ModelState, type ScheduleDef
  * - HT-C2: an 8 x 4 in. tube column, 1/4 in. wall, turned 30 degrees, 10 ft.
  *
  * Sheet S-510 holds a plan (the columns cut as rings), a section across both
- * beams (the tube is a ring, the bar is full) and a HSS TUBE TAKEOFF schedule.
+ * beams (the tube is a ring, the bar is full, and each tag's leader ends on
+ * its beam's cut) and a HSS TUBE TAKEOFF schedule.
  * Corners are square and the wall is the nominal one: drawn shape, not a
- * tabulated property, and engineering choices a licensed engineer confirms.
+ * tabulated property.
  *
  * Synthetic, in its own group, shown only on S-510.
  */
@@ -34,6 +35,9 @@ export const HSS_TUBES_PLAN_VIEW = "view-s510-plan";
 export const HSS_TUBES_SECTION_VIEW = "view-s510-section";
 export const HSS_TUBES_SCHEDULE_VIEW = "view-s510-takeoff";
 export const HSS_TUBE_IDS = { tubeBeam: "s510-tube-beam", bar: "s510-bar", squareColumn: "s510-square-column", rectColumn: "s510-rect-column" } as const;
+
+/** The section's tags, each with a leader. */
+export const HSS_TUBE_TAGS = { tubeBeam: "tag-s510-tube-beam", bar: "tag-s510-bar" } as const;
 
 function tube(width: number, depth: number, wall: number, verticalDatum: "top" | "center") {
   const profile = hollowRectangleSection({ widthMm: width * IN, depthMm: depth * IN, wallMm: wall * IN, verticalDatum });
@@ -96,6 +100,9 @@ export function showcaseHssTubesSheet(model: ModelState): readonly Command[] {
         section: { start: at(6, -2), end: at(6, 8), depthMm: 1 * FT, direction: -1, referencingViewId: HSS_TUBES_PLAN_VIEW, showInDisciplines: ["structure"] },
       },
     },
+    // Both beams run on past the 1 ft the section looks, so each leader ends on the cut itself: the tube's ring, the bar's face.
+    { type: "add_drawing_item", itemId: HSS_TUBE_TAGS.tubeBeam, ownerId: HSS_TUBES_SECTION_VIEW, shape: "tag", points: [{ x: 6.6 * FT, y: 8.8 * FT }], tag: { elementId: HSS_TUBE_IDS.tubeBeam, template: "mark", leader: true } },
+    { type: "add_drawing_item", itemId: HSS_TUBE_TAGS.bar, ownerId: HSS_TUBES_SECTION_VIEW, shape: "tag", points: [{ x: 3.4 * FT, y: 8.8 * FT }], tag: { elementId: HSS_TUBE_IDS.bar, template: "mark", leader: true } },
     { type: "create_view", viewId: HSS_TUBES_SCHEDULE_VIEW, name: "HSS Tube Takeoff", viewType: "schedule", props: { discipline: "structure", scheduleV2: HSS_TUBE_TAKEOFF } },
     { type: "create_sheet", sheetId: HSS_TUBES_SHEET, number: "S-510", name: "HSS TUBES DRAWN HOLLOW", discipline: "structure", group: "Structural", sortOrder: 363 },
     { type: "place_viewport", viewportId: "vp-s510-plan", sheetId: HSS_TUBES_SHEET, viewId: HSS_TUBES_PLAN_VIEW, center: { x: 230, y: 300 } },

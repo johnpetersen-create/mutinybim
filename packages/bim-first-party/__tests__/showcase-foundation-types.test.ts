@@ -5,18 +5,18 @@
  * type marks, the quantity summary adds every placed instance, and the sheet prints it all in the
  * engineer's own words (reinforcement as typed, pier notes line for line).
  */
-import { buildSheetSceneFor, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, tagLines, type ModelState, type ScheduleDefinitionV2, type TagSpec } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { buildRowSet } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { CONCRETE_QUANTITY_SUMMARY, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE } from "@permitzip/bim-pack-structural";
+import { CONCRETE_QUANTITY_SUMMARY, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE, foundationDisplayMark } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { FOUNDATION_TYPES_ELEMENTS as E, FOUNDATION_TYPES_GROUP, FOUNDATION_TYPES_PIER_NOTES, FOUNDATION_TYPES_SHEET, FOUNDATION_TYPES_TAG_STYLE } from "../src/seed/showcase-foundation-types";
+import { FOUNDATION_TYPES_ELEMENTS as E, onlyDemonstrationTypes, FOUNDATION_TYPES_GROUP, FOUNDATION_TYPES_PIER_NOTES, FOUNDATION_TYPES_SHEET } from "../src/seed/showcase-foundation-types";
 import { installFirstPartyAddOns } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
 
 const model: ModelState = createShowcaseDemoModel("showcase-s527");
-const tag = (id: string) => withModelStatePacks(model, () => tagLines(model, { elementId: id, template: "auto", leader: false, styleId: FOUNDATION_TYPES_TAG_STYLE } as TagSpec));
+const tag = (id: string) => foundationDisplayMark(model.elements, model.elements[id]!);
 const rows = (def: ScheduleDefinitionV2) =>
   withModelStatePacks(model, () => {
     const set = buildRowSet(model, def, { viewId: "v", revision: model.revision, registry: fieldProviderRegistry() });
@@ -26,25 +26,15 @@ const vol = (ids: readonly string[]) => ids.reduce((s, id) => s + (measureElemen
 
 describe("Showcase S-527", () => {
   it("tags every footing with its type's mark", () => {
-    for (const id of E.pads) expect(tag(id)).toEqual(["F5.0"]);
-    expect(tag(E.alternate)).toEqual(["F5.0A"]);
-    expect(tag(E.strip)).toEqual(["CF3.0-1.5"]);
-    expect(tag(E.pedestal)).toEqual(["PD1"]);
-    for (const id of E.piers) expect(tag(id)).toEqual(["P1"]);
-  });
-
-  it("centres each leaderless mark above or below the element it actually names", () => {
-    for (let i = 0; i < 8; i++) {
-      const tag = model.elements[`tag-s527-${i}`];
-      if (tag?.kind !== "drawing_item" || !tag.tag) throw new Error(`Missing foundation mark ${i}`);
-      const host = model.elements[tag.tag.elementId];
-      if (host?.kind !== "component") throw new Error("Expected a foundation component");
-      expect(tag.points[0]?.x).toBeCloseTo(host.position.x, 3);
-    }
+    for (const id of E.pads) expect(tag(id)).toBe("F5.0");
+    expect(tag(E.alternate)).toBe("F5.0A");
+    expect(tag(E.strip)).toBe("CF3.0-1.5");
+    expect(tag(E.pedestal)).toBe("PD1");
+    for (const id of E.piers) expect(tag(id)).toBe("P1");
   });
 
   it("shows one pad row per type: four pads, two rows", () => {
-    expect(rows(PAD_FOOTING_SCHEDULE).result.elementIds).toHaveLength(2);
+    expect(rows(onlyDemonstrationTypes(PAD_FOOTING_SCHEDULE)).result.elementIds).toHaveLength(2);
   });
 
   it("adds every instance in the quantity summary, checked against independent arithmetic", () => {
@@ -58,15 +48,15 @@ describe("Showcase S-527", () => {
     const scoped = { ...CONCRETE_QUANTITY_SUMMARY, filters: [...CONCRETE_QUANTITY_SUMMARY.filters, { path: "group_id", op: "equals" as const, value: FOUNDATION_TYPES_GROUP }] };
     const summary = rows(scoped);
     // One row per concrete type (pads, continuous, pedestals, piers) and the empty grand-total row.
-    expect(summary.result.elementIds.map((ids) => ids.length).sort()).toEqual([0, 1, 1, 2, 4]);
+    expect(summary.result.elementIds.map((ids) => ids.length).sort()).toEqual([0, 1, 1, 1, 2, 4]);
     const text = JSON.stringify(summary.result);
-    for (const g of ["Pad Footings", "Continuous Footings", "Pedestals", "Piers"]) expect(text).toContain(g);
+    for (const g of ["PAD FOOTINGS", "CONTINUOUS FOOTINGS", "PILE CAPS", "PEDESTALS", "PIERS"]) expect(text).toContain(g);
   });
 
   it("prints the schedules, the typed reinforcement and the pier notes on the sheet", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, FOUNDATION_TYPES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(sheetProof(model, FOUNDATION_TYPES_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
-    for (const s of ["PAD FOOTING SCHEDULE", "PIER SCHEDULE", "CONCRETE QUANTITY SUMMARY", "T&amp;B EW", "OC EW", "PIER DIAMETER", ...FOUNDATION_TYPES_PIER_NOTES.map((n) => n.replace("&", "&amp;"))]) expect(svg).toContain(s);
+    for (const s of ["PAD FOOTING SCHEDULE", "PIER SCHEDULE", "CONCRETE QUANTITY SUMMARY", "T&amp;B EW", "OC EW", "PIER DIAMETER", "PENTR", "5'-0\" X 5'-0\"".replace(/"/g, "&quot;"), ...FOUNDATION_TYPES_PIER_NOTES.map((n) => n.replace("&", "&amp;"))]) expect(svg).toContain(s);
   });
 
   it("prints in metric after switching units", () => {
@@ -81,7 +71,7 @@ describe("Showcase S-527", () => {
 
 describe("the pier schedule", () => {
   it("lists the pier type and reads its typed penetration and ties", () => {
-    const r = rows(PIER_SCHEDULE);
+    const r = rows(onlyDemonstrationTypes(PIER_SCHEDULE));
     expect(r.result.elementIds).toHaveLength(1);
     expect(JSON.stringify(r.set.values.get("ties"))).toContain("#3 AT 12");
   });

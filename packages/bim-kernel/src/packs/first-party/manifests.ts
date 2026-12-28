@@ -64,7 +64,7 @@ const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPa
   /** Kernel commands whose case for a kind a first-party add-on owns (`PackCommandDef.claims`): refused naming it when it isn't loaded. */
   claim: new Map([["slide_branch", M], ["resize_run", M], ["move_equipment", M]]),
   diagram: new Map([["one_line", E], ["electrical_riser", E], ["controls_diagram", E], ["plumbing_riser", P], ["plumbing_isometric", P], ["air_schematic", M], [`${M}.rtu_flow`, M], [`${M}.rtu_modes`, M], [`${M}.rtu_tests`, M], [`${M}.rtu_objects`, M]]),
-  form: new Map([["panel", E], ["switchboard", E], ["feeder", E], ["connection_types", E], ["equipment_connections", E], ["lighting_controls", E], ["photometric_summary", E], ["egress_lighting_compliance", E], ["gas_equipment", P], ["gas_connections", P], [`${M}.rtu_points`, M], [`${M}.rtu_spaces`, M], [`${M}.rtu_proof`, M], [`${M}.rtu_sequence`, M], [`${M}.rtu_bacnet`, M], [`${M}.rtu_alarms`, M], [`${M}.rtu_commissioning`, M]]),
+  form: new Map([["panel", E], ["switchboard", E], ["feeder", E], ["connection_types", E], ["equipment_connections", E], ["lighting_controls", E], ["photometric_summary", E], ["egress_lighting_compliance", E], [`${E}.daylight_study`, E], ["gas_equipment", P], ["gas_connections", P], [`${M}.rtu_points`, M], [`${M}.rtu_spaces`, M], [`${M}.rtu_proof`, M], [`${M}.rtu_sequence`, M], [`${M}.rtu_bacnet`, M], [`${M}.rtu_alarms`, M], [`${M}.rtu_commissioning`, M]]),
   table: new Map([
     ["ventilation", M],
     ["pressurization", M],
@@ -78,13 +78,19 @@ const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPa
   /** Built-in pipe materials whose products (sizes, joints) a first-party add-on supplies. */
   pipe_material: new Map(["copper", "pex", "cpvc", "cast_iron", "pvc", "abs", "steel", "black_steel", "galvanized", "pp_r", "csst", "pe"].map((m) => [m, P])),
   /** Stored catalog record types (`CATALOG_ENTRY_POINT`) a first-party add-on registers (round 12, E12). */
-  catalog: new Map([["feeder_type", E], ["circuit_template", E], ["photometric_profile", E], ["demand_profile", E], ["energy_code", M], ["pipe_type", P], ["plumbing_settings", P]]),
+  catalog: new Map([["feeder_type", E], ["circuit_template", E], ["photometric_profile", E], ["demand_profile", E], ["energy_code", M], ["iaq_design", M], ["pipe_type", P], ["plumbing_settings", P]]),
   /** Stored fitting family ids by their first word (`pipe.…`): the kernel draws no pipe family of its own (round 12). */
   fitting_family: new Map([["pipe", P]]),
 };
 
 /** The first-party pack that owns a stored name (a command type, a diagram kind, a form kind, a block table kind), or null. */
 export function firstPartyStoredOwner(kind: StoredNameKind, name: string): FirstPartyPackId | null {
+  // New catalog types use the contributing pack's reserved namespace.
+  // Bare records predating namespaces still need the explicit table above.
+  if (kind === "catalog") {
+    const [prefix, type, extra] = name.split(".");
+    if (prefix && type && extra === undefined && isFirstPartyPackId(prefix)) return prefix;
+  }
   return STORED_OWNERS[kind].get(name) ?? null;
 }
 

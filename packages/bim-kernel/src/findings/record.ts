@@ -7,14 +7,15 @@ import { finish, guard, refuse, type ExecuteResult } from "../command-core";
 import { peerReads } from "../elements/feature";
 import { isRequirementStateRecord } from "../graph/records";
 import { TrackedReader } from "../model";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 import { GLOBAL_PARTITION } from "../partition";
 import { registerKernelKindRows, type ElementKindItem } from "../registry/element-kind-point";
 import { draftElements, recordsOfKinds, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelElementBase, type ModelState } from "../types";
 import type { PackCommandDef } from "../commands";
 import type { CommandContext } from "../part-commands";
-import { DISPOSITION_REASON_MAX, DISPOSITION_REASON_MIN, FINDING_DISPOSITION_KIND, MAIN_LINEAGE, readFindingDisposition, writeFindingDisposition, type FindingDisposition, type FindingDispositionScope } from "./disposition";
-import { findingRefId } from "./ref";
+import { decisionElementIds, DISPOSITION_REASON_MAX, DISPOSITION_REASON_MIN, FINDING_DISPOSITION_KIND, MAIN_LINEAGE, readFindingDisposition, writeFindingDisposition, type FindingDisposition, type FindingDispositionScope } from "./disposition";
+import { FINDING_SUBJECTS_MAX, findingRefId } from "./ref";
 
 /**
  * A disposition is a record in the model (round 11, D2): open source, it
@@ -155,6 +156,8 @@ export const recordFindingDispositionSchema = z
     untilGate: z.string().trim().min(1).max(200).optional(),
     untilStage: z.string().trim().min(1).max(200).optional(),
     at: iso.optional(),
+    /** The finding's own `elementIds`, so the decision still says what it is about when a long finding id can't. */
+    elementIds: z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).min(1).max(FINDING_SUBJECTS_MAX).optional(),
   })
   .strict();
 
@@ -180,13 +183,12 @@ export function executeRecordFindingDisposition(model: ModelState, c: RecordFind
     const own: unknown = Reflect.get(actor, "provider");
     const by = authorFromActor(actor, typeof own === "string" && PROVIDER_ID.test(own) ? own : UNSIGNED_PROVIDER_ID);
     const scope: FindingDispositionScope = { lineageId: c.lineageId ?? MAIN_LINEAGE, ...(c.untilGate ? { untilGate: c.untilGate } : {}), ...(c.untilStage ? { untilStage: c.untilStage } : {}) };
-    const d: FindingDisposition = { findingId: c.findingId, sourceVersion: c.sourceVersion, action: c.action, reason: c.reason, by, at: ctx.at ?? c.at ?? new Date().toISOString(), scope };
+    const d: FindingDisposition = { findingId: c.findingId, sourceVersion: c.sourceVersion, action: c.action, reason: c.reason, by, at: ctx.at ?? c.at ?? new Date().toISOString(), scope, ...(c.elementIds ? { elementIds: decisionElementIds(c.elementIds) } : {}) };
     const rec = dispositionRecord(d);
     const reader = new TrackedReader(model);
     const working = draftElements(model.elements);
     const prior = working[rec.id];
-    // Records sit outside the element union; the store indexes any kind string.
-    working[rec.id] = { ...rec, version: prior?.version ?? 0 } as unknown as BimElement;
+    working[rec.id] = { ...rec, version: prior?.version ?? 0 };
     const summary = c.action === "retracted" ? `Took back the decision on ${c.findingId}` : `Recorded ${c.action.replace(/_/g, " ")} on ${c.findingId}`;
     return finish(reader, working, [rec.id], [{ elementId: rec.id, field: FINDING_DISPOSITION_KIND, value: canonicalJson(rec.disposition) }], () => [], { summary: [summary] });
   });

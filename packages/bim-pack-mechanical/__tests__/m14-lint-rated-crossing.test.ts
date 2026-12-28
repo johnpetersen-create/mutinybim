@@ -18,7 +18,8 @@ import { checkRouteSpan, routeFinishPlan } from "@permitzip/bim-kernel/rated-rou
 import { withPackSet } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { DUCT_CEILING_CLEARANCE_RULE_ID, DUCT_RATED_CROSSING_RULE_ID, routeCrossingRules } from "../src/lint/route-crossings";
-import { M14_SET, ratedWalls, routeSupply, segmentIds, withDamperType } from "./m14-fixtures";
+import { damperPlaceholderRule } from "../src/lint/damper-placeholder";
+import { damperType, M14_SET, ratedWalls, routeSupply, segmentIds, withDamperType } from "./m14-fixtures";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 
 describe("m14 lint: rated crossings and ceiling clearance on touched ducts", () => {
@@ -82,6 +83,41 @@ describe("m14 lint: rated crossings and ceiling clearance on touched ducts", () 
     });
   });
 
+  it.each([true, false])("skips unsuitable frames when Finish supplies no values (required %s)", (required) => {
+    withPackSet(M14_SET, () => {
+      const base = ratedWalls().head;
+      const routed = new Log(base);
+      const added = routed.ok({ ...routeSupply("lower"), elevationMm: 2400 });
+      const [id] = segmentIds(routed.head, added.elements.map(e => e.id));
+      if (!id) throw new Error("Missing duct");
+      const lower = asElementId(id);
+      const m = new Log(withDamperType(routed.head, "t-frame", "fire_smoke", {
+        ...damperType("fire_smoke", "FSD frame"),
+        instanceParams: [{ name: "duct_ref", label: "Duct reference", kind: "text", ...(required ? { required: true } : { default: lower }) }],
+      }));
+      m.ok({ type: "place_part", partId: "frame", typeId: "t-frame", ...(required ? { values: { duct_ref: lower } } : {}), levelId: "L1", position: { x: 3000, y: 0 }, offsetMm: 2400 });
+      const part = m.head.elements.frame;
+      if (part?.kind !== "part") throw new Error("Missing frame");
+      expect(part.values.duct_ref).toBe(required ? lower : undefined);
+      const engine = new LintEngine([...routeCrossingRules, damperPlaceholderRule]);
+      engine.build(m.head);
+      const issues = engine.check({ config: DEFAULT_LINT_CONFIG });
+      expect(issues.some(f => f.rule === DUCT_RATED_CROSSING_RULE_ID && f.elementIds.includes("corridor"))).toBe(true);
+      expect(issues.some(f => f.rule === "duct-damper-placeholder" && f.elementIds.includes("frame"))).toBe(true);
+      expect(routeFinishPlan(m.head, [lower], "verify").left.find(({ hit }) => hit.hostId === "corridor")?.why).toContain("without extra values");
+      const ready = withDamperType(m.head, "z-device", "fire_smoke");
+      const fix = routeFinishPlan(ready, [lower], "verify");
+      expect(fix.placed.some(hit => hit.hostId === "corridor")).toBe(true);
+      expect(fix.commands).toContainEqual(expect.objectContaining({ type: "place_part", typeId: "z-device" }));
+      const repaired = new Log(ready);
+      for (const command of fix.commands) repaired.ok(command);
+      expect(routeFinishPlan(repaired.head, [lower], "again").commands).toEqual([]);
+      const planned = new LintEngine([damperPlaceholderRule]);
+      planned.build({ ...m.head, elements: { ...m.head.elements, frame: { ...part, planned: {} } } });
+      expect(planned.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+    });
+  });
+
   it("respects explicit host and run associations even for coincident insertion points", () => {
     withPackSet(M14_SET, () => {
       const m = new Log(withDamperType(ratedWalls().head, "t-fsd", "fire_smoke"));
@@ -100,6 +136,12 @@ describe("m14 lint: rated crossings and ceiling clearance on touched ducts", () 
         const model = { ...m.head, elements: { ...m.head.elements, [part.id]: { ...part, ...patch } } };
         return routeFinishPlan(model, [lower], "verify").placed.some(hit => hit.hostId === "corridor");
       };
+      const values = { duct_ref: lower };
+      expect(needsFire({ values })).toBe(true);
+      expect(needsFire({ values, supportedRunId: lower })).toBe(false);
+      const engine = new LintEngine([damperPlaceholderRule]);
+      engine.build({ ...m.head, elements: { ...m.head.elements, [part.id]: { ...part, values } } });
+      expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toMatchObject([{ rule: "duct-damper-placeholder", elementIds: [part.id] }]);
       expect(needsFire({ supportedRunId: lower })).toBe(false);
       expect(needsFire({ supportedRunId: upper })).toBe(true);
       expect(needsFire({ links: { in: { elementId: upper, port: "end" } } })).toBe(true);

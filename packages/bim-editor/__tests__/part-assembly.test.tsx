@@ -135,6 +135,17 @@ test('a visual asset requires an explicit valid address and edit permission', ()
   click('Attach model')
   expect(read().visualAsset).toMatchObject({format:'glb',uri:'/assets/pump.glb'})
   expect(() => reviewPartScript(partScript(read())!, blankDraft().definition)).toThrow(/asset/)
+  // A digest names the file at that address. Another address is another file.
+  const digest = `sha384:${'a'.repeat(96)}`
+  enter('Content digest (optional)', digest)
+  click('Update model')
+  expect(read().visualAsset).toMatchObject({uri:'/assets/pump.glb',digest})
+  const saved = read(), other = { ...saved, visualAsset: { ...saved.visualAsset!, digest: `sha384:${'b'.repeat(96)}` } }
+  expect(() => reviewPartScript(partScript(other)!, saved)).toThrow(/asset/)
+  enter('Model URL','/assets/fan.glb')
+  click('Update model')
+  expect(read().visualAsset?.uri).toBe('/assets/fan.glb')
+  expect(read().visualAsset?.digest).toBeUndefined()
 })
 
 test('a read-only draft cannot add components', () => {

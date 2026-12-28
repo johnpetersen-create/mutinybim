@@ -225,6 +225,18 @@ test("hosted reviews require an explicit firm choice and pin the read to that ve
   expect(reads).toEqual(["first-next", "first-next-next"]);
 });
 
+test("a guest gets the scans of real finishes, and keeps them for a year", async () => {
+  await start({}, undefined, { editor: true });
+  const { FINISH_SCANS } = await import("../../../packages/bim-pack-architecture/src/finish-scans");
+  const scan = await fetch(base + FINISH_SCANS.oak.albedo);
+  expect(scan.status).toBe(200);
+  expect(scan.headers.get("content-type")).toBe("image/webp");
+  expect(scan.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect((await scan.arrayBuffer()).byteLength).toBeGreaterThan(10_000);
+  const font = await fetch(base + "/mutinybim/fonts/LiberationSans-Regular.ttf");
+  expect(font.headers.get("cache-control")).toBe("public, max-age=3600");
+});
+
 test("hosted reviews bind the signed-in session, model and live revision across the provider call", async () => {
   await start({}, undefined, { editor: true });
   const owner = await signUp("review-owner@example.test");
@@ -308,6 +320,71 @@ test("hosted reviews bind the signed-in session, model and live revision across 
   expect((await reviewsFor(modelId, guest, guestId)).status).toBe(404);
   during = () => app!.db.deleteSessionsOf(ownerId);
   expect((await reviewsFor(modelId, owner, ownerId)).status).toBe(401);
+}, 60_000);
+
+test("someone who can only view is refused every change to a branch, and their page is told what it may ask for", async () => {
+  await start({}, undefined, { editor: true });
+  const [ownerEmail, viewerEmail] = ["branch-owner@example.test", "branch-viewer@example.test"];
+  const cookies = [await signUp(ownerEmail, "Branch owner"), await signUp(viewerEmail, "Branch viewer")] as const;
+  const modelId = await makeModel(cookies[0], "Branch rights");
+  await shareByInvitation(base, dataDir, { owner: cookies[0], recipient: cookies[1], modelId, email: viewerEmail, role: "view" });
+  const users = [await app!.db.userByEmail(ownerEmail), await app!.db.userByEmail(viewerEmail)] as const;
+  const open: AgentSession[] = [];
+  const connect = async (who: 0 | 1, on: string) => {
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId: on,
+      actor: { id: users[who]!.id, kind: "human", name: users[who]!.display_name }, timeoutMs: 4000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie: cookies[who] } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => handles.onMessage(data.toString()));
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    open.push(session);
+    return session;
+  };
+  const pageFor = async (who: 0 | 1, branch = "") => {
+    const page = await (await fetch(`${base}/m/${modelId}${branch && `?branch=${branch}`}`, { headers: { cookie: cookies[who] } })).text();
+    return JSON.parse(page.match(/id="mutinybim-page">(.*?)<\/script>/)![1]!) as { access: string; mergeReviews: boolean };
+  };
+  try {
+    const owner = await connect(0, modelId);
+    const made = [];
+    for (const name of ["Roof", "Garden"]) {
+      const answer = await owner.request({ type: "branch_create", name });
+      if (answer.type !== "branch_saved") throw new Error(JSON.stringify(answer));
+      made.push(answer.branch);
+    }
+    const [roof, garden] = made as [typeof made[0], typeof made[0]];
+    const before = JSON.stringify(await owner.request({ type: "branch_list" }));
+    const heads = () => Promise.all([modelId, roof.modelId, garden.modelId].map(async (id) => (await connect(0, id)).revision()));
+    const revisions = await heads();
+    for (const on of [modelId, roof.modelId]) {
+      const viewer = await connect(1, on);
+      const merge = { type: "branch_merge_into", source: garden.branchId, target: roof.branchId } as const;
+      for (const ask of [
+        { type: "branch_create", name: "Mine" }, { type: "branch_create", name: "Mine", from: garden.branchId },
+        { type: "branch_close", branchId: roof.branchId }, { type: "branch_close", branchId: garden.branchId },
+        { type: "branch_rebase" }, { type: "branch_rebase", onto: "main" },
+        merge, { ...merge, preview: true }, { ...merge, closeSource: true },
+      ] as const) expect([on === modelId ? "Main" : "branch", ask, (await viewer.request(ask)).type]).toEqual([on === modelId ? "Main" : "branch", ask, "request_refused"]);
+    }
+    const list = JSON.parse(JSON.stringify(await owner.request({ type: "branch_list" }))) as { branches: unknown };
+    expect(list.branches).toEqual((JSON.parse(before) as { branches: unknown }).branches);
+    expect(await heads()).toEqual(revisions);
+
+    // Merge reviews go by access to the model, also on a copy of their own that they may edit.
+    const own = await (await connect(1, modelId)).lineageRequest({ type: "lineage_create", name: "Sketch", role: "private_option" });
+    if (own.type !== "lineage_saved") throw new Error(JSON.stringify(own));
+    expect(await pageFor(1)).toMatchObject({ access: "view", mergeReviews: false });
+    expect(await pageFor(1, own.lineage.id)).toMatchObject({ access: "edit", mergeReviews: false });
+    expect(await pageFor(0)).toMatchObject({ access: "owner", mergeReviews: true });
+  } finally {
+    for (const session of open) session.close();
+  }
 }, 60_000);
 
 test("hosted private options are editable by the creator without granting upward or wider access", async () => {
@@ -628,6 +705,19 @@ test("only the verified author can release reviewed determination wording, with 
     })).toMatchObject({ status: "committed" });
     expect(await ownConn.edit(active, { idempotencyKey: "first-verified-note" })).toMatchObject({ status: "saved" });
     expect(await otherConn.edit(foreign, { idempotencyKey: "other-verified-note" })).toMatchObject({ status: "saved" });
+    // The editor can update public text but cannot replace the withheld project-team or firm notes.
+    const change = { type: "set_record_notes", recordId: old.determinationId } as const;
+    const privateNote = { partyId: "firm:gc", text: "Owner's cost review" };
+    expect(await ownConn.edit({ ...change, privateNote }, { idempotencyKey: "owner-firm-note" })).toMatchObject({ status: "saved" });
+    expect(await otherConn.edit({ ...change, publicNote: "Updated public summary" }, { idempotencyKey: "edit-public-note" })).toMatchObject({ status: "saved" });
+    expect(await otherConn.edit({ ...change, privateNote: { partyId: "internal", text: "Replacement" } }, { idempotencyKey: "blind-team-note" }))
+      .toMatchObject({ status: "refused", code: "forbidden" });
+    expect(await otherConn.edit({ ...change, privateNote: { partyId: privateNote.partyId, text: null } }, { idempotencyKey: "blind-firm-clear" }))
+      .toMatchObject({ status: "refused", code: "forbidden" });
+    expect((await main.sequencer.head()).elements[old.determinationId]).toMatchObject({
+      determination: { publicNote: "Updated public summary", privateNote: old.privateNote, privateNotes: [privateNote] },
+    });
+    expect(wire.editor.join("\n")).not.toContain(privateNote.text);
     const kept = await main.sequencer.changesSince(0);
     expect(kept.find((c) => c.idempotencyKey === "note-predates-authorship")?.privateNoteOrigin).toBeUndefined();
     expect(kept.find((c) => c.idempotencyKey === "first-verified-note")?.privateNoteOrigin).toMatchObject({ accountId: author.id, ids: [active.determinationId] });
@@ -1015,9 +1105,10 @@ test("sharing: view only can look but not edit, edit can edit, only the owner sh
 
   await shareByInvitation(base, dataDir, { owner, recipient: guest, modelId: id, email: "GUEST@example.com", role: "view" });
   const list = await (await fetch(`${base}/models`, { headers: { cookie: guest } })).text();
-  expect(list).toContain("Shared with you");
   expect(list).toContain("Shared warehouse");
-  expect(list).toContain("View only");
+  expect(list).toContain("Olive Owner, <time");
+  expect(list).toContain(", view only");
+  expect(list).not.toContain(`/models/${id}/share`);
   expect((await fetch(`${base}/api/hosted/models/${id}/summary`, { headers: { cookie: guest } })).status).toBe(200);
   expect(await agentEdit(guestKey, id, "level-view")).not.toMatchObject({ status: "saved" });
   expect((await post(`/models/${id}/rename`, { name: "Mine now" }, guest)).status).toBe(403);
@@ -1053,9 +1144,9 @@ test("East plant team edit survives personal unsharing, while the original hando
   const offer = `/models/${id}/transfer`;
   const terms = { recipient: beaId, retained: "none" };
   const list = await (await fetch(base + "/models", { headers: { cookie: bea } })).text();
-  expect(list.match(/East plant room/g)).toHaveLength(1);
-  expect(list).toContain("Can edit");
-  expect(list).toContain("via Mechanical");
+  expect(list.match(/data-testid="shared-model"/g)).toHaveLength(1);
+  expect(list).toContain("Alex via Mechanical, <time");
+  expect(list).not.toContain("view only");
   expect((await fetch(base + share, { headers: { cookie: bea } })).status).toBe(403);
   expect(await app.db.sharesOf(id)).toEqual([]);
   const directPage = await (await fetch(base + share, { headers: { cookie: alex } })).text();
@@ -1600,6 +1691,7 @@ test("the theme choice is kept in the account and drawn on every page", async ()
   const page = await (await fetch(`${base}/settings`, { headers: { cookie } })).text();
   expect(page).toContain('data-mutiny-scheme="dark"');
   expect(page).toContain("--mutiny-surface");
+  expect(page).toContain('href="/connect">Connect it to your models</a>');
   const json = await fetch(`${base}/settings/scheme`, { method: "POST", headers: { origin: base, cookie, "content-type": "application/json" }, body: JSON.stringify({ scheme: "light" }) });
   expect(json.status).toBe(204);
   expect((await app?.db.userByEmail("sam@example.com"))?.color_scheme).toBe("light");

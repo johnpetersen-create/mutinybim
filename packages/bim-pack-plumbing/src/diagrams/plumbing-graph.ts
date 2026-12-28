@@ -57,9 +57,9 @@ function rerootAt(root: DiagramNode, targetElementId: string): DiagramNode | nul
   if (!find(root) || path.length < 2) return null;
   // Walk upward from the fixture leaf back to the original root (VTR / roof terminal).
   let prevChild: DiagramNode | null = null;
-  for (let i = 0; i < path.length - 1; i++) {
-    const parent = path[i]!;
-    const nextInPath = path[i + 1]!;
+  for (const [i, parent] of path.entries()) {
+    const nextInPath = path[i + 1];
+    if (!nextInPath) break;
     const siblings = parent.children.filter((c) => c !== nextInPath);
     const rebuilt: DiagramNode = copyPlumbingNodeMeta(parent, {
       ...parent,

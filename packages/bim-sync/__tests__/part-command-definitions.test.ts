@@ -11,6 +11,8 @@ const position = { x: 0, y: 0 };
 describe("part definitions carried by sync commands", () => {
   it.each([
     ["place_part", { type: "place_part", partId: "p-1", typeId: "t-1", partType: inverse, levelId: "L1", position }],
+    ["set_part_type", { type: "set_part_type", partIds: ["p-1"], typeId: "t-1", partType: inverse }],
+    ["resize_stretch", { type: "resize_stretch", retypeEnd: { partId: "p-1", typeId: "t-1", partType: inverse } }],
     ["plan_part", { type: "plan_part", partId: "p-1", typeId: "t-1", partType: inverse }],
     ["save_part_types", { type: "save_part_types", types: [{ typeId: "t-1", definition: inverse }] }],
     ["place_devices", {

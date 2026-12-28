@@ -1,5 +1,5 @@
 import { rectangularTube } from "./hss-designation";
-import { beamTopZ, columnVerticalSpan, convexSections as kernelConvexSections, extrudeSection, memberSectionOutline, sweptSectionPieces, type BimElement, type CatalogueProfile, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
+import { beamDepthScale, beamTopZ, columnVerticalSpan, convexSections as kernelConvexSections, extrudeSection, memberSectionOutline, sweptSectionPieces, type BimElement, type CatalogueProfile, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { pedestalHeightMm, pedestalIsRound, sectionNameOf, steelSectionOf as sectionOf, STRUCT_KEYS } from "./frame";
@@ -85,10 +85,13 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
     if (len < 1e-3) return null;
     const sec = sectionOf(ctx.elements, el);
     if (!sec) return [];
-    const depth = to(sec.depth, "mm");
+    // The ends are plumb. With its depth square to the member, the depth and both flange thicknesses are the catalogue's
+    // measured across the slope, so they are taller here; the flange width and web thickness lie across it and don't change.
+    const scale = beamDepthScale(el);
+    const depth = to(sec.depth, "mm") * scale;
     const bf = to(sec.flangeWidth, "mm");
     // Display minima cannot change the clearance available inside the section.
-    const tf = to(sec.flangeThickness, "mm");
+    const tf = to(sec.flangeThickness, "mm") * scale;
     const tw = to(sec.webThickness, "mm");
     const p = el.placement?.kind === "line" ? el.placement : null;
     const startOff = p?.startOffsetMm ?? 0;
@@ -517,8 +520,8 @@ export function convexSections(profile: readonly ProfilePoint[]): readonly (read
  * swept the same way (the kernel's `sweptSectionPieces`). Together they are the member exactly, so what hangs in a
  * double tee's trough, between its stems, is clear of it, and what crosses a stem is not.
  */
-export function sweptConvexPieces(profile: readonly ProfilePoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number): readonly ConvexLoft[] {
-  return sweptSectionPieces(profile, start, end, zStart, zEnd);
+export function sweptConvexPieces(profile: readonly ProfilePoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number, depthScale = 1): readonly ConvexLoft[] {
+  return sweptSectionPieces(profile, start, end, zStart, zEnd, null, depthScale);
 }
 
 export const PRECAST_BEAM_BODY: ClassSolidsRow = {
@@ -529,17 +532,18 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
     const sec = precastSectionOf(ctx.elements, el);
     if (!sec || sec.member !== "beam") return null;
     const z = beamTopZ(el, ctx.floorMm, to(sec.depth, "mm"));
+    const scale = beamDepthScale(el);
     const blockouts = precastBlockoutsOf(el, sec);
     if (blockouts) {
       // Blocked out: the same sweep with each blockout cut from the mesh and from its convex pieces alike.
-      const cut = blockedOutSweep(sec.profile, convexSections(sec.profile), blockouts, el.start, el.end, z.start, z.end);
+      const cut = blockedOutSweep(sec.profile, convexSections(sec.profile), blockouts, el.start, el.end, z.start, z.end, scale);
       if (!cut) return null;
       return [{ shape: { form: "mesh", positionsMm: cut.positionsMm, indices: cut.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex: cut.convex, category: "structure", role: "architecture" } }];
     }
-    const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end);
+    const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end, undefined, scale);
     if (!mesh) return null;
     // The convex pieces are the same section: clash checks test the flange and the stems, never a box over the troughs.
-    const convex = sweptConvexPieces(sec.profile, el.start, el.end, z.start, z.end);
+    const convex = sweptConvexPieces(sec.profile, el.start, el.end, z.start, z.end, scale);
     return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex, category: "structure", role: "architecture" } }];
   },
 };

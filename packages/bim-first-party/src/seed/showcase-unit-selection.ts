@@ -16,6 +16,7 @@ import {
   unitAirPath,
   type CoolingCapacityRow,
   type CoolingCapacityTables,
+  type CoolingCapacityTableSpec,
 } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 
@@ -66,13 +67,24 @@ function rows(stage: SyntheticStage, reheatShare: number): CoolingCapacityRow[] 
 const SOURCE = "Synthetic table SYN-RTU-5R, not a manufacturer's data";
 const airflow = (stage: number): ParamDef => ({ name: coolingStageAirflowParam(stage), label: `Supply airflow, cooling stage ${stage}`, kind: "number", unit: "cfm" });
 
-/** Made-up capacity for every stage, in cooling, subcooling and hot gas reheat: the curves, parameters and values a part type carries. */
-export function syntheticCapacity(source: string, stages: readonly SyntheticStage[]): { readonly curves: NonNullable<PartTypeDefinition["curves"]>; readonly params: readonly ParamDef[]; readonly values: Readonly<Record<string, string | number>> } {
-  const built = buildCoolingCapacityTables({
+/** The curves, parameters and values a part type carries for its capacity tables. */
+export interface CapacityOnType {
+  readonly curves: NonNullable<PartTypeDefinition["curves"]>;
+  readonly params: readonly ParamDef[];
+  readonly values: Readonly<Record<string, string | number>>;
+}
+
+/** Made-up capacity for every stage in cooling, and in subcooling and hot gas reheat from stage `driesFrom` up. */
+export const syntheticCapacity = (source: string, stages: readonly SyntheticStage[], driesFrom = 1): CapacityOnType =>
+  capacityOnType({
     basis: "gross",
     source,
-    stages: stages.map((stage) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } })),
+    stages: stages.map((stage, i) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), ...(i + 1 >= driesFrom ? { subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } } : {}) })),
   });
+
+export function capacityOnType(spec: CoolingCapacityTableSpec): CapacityOnType {
+  const { source } = spec;
+  const built = buildCoolingCapacityTables(spec);
   if (built.issues.length > 0) throw new Error(`${source}: ${built.issues.join(" ")}`);
   return {
     curves: built.curves,
@@ -113,6 +125,7 @@ export const UNIT_SELECTION_LOAD: UnitSelectionCooling = {
   roomDryBulbC: C(75),
   roomRelativeHumidity: 0.5,
   maxRoomRelativeHumidity: 0.6,
+  maxRoomRelativeHumiditySource: "example value",
   outdoorAirCfm: 250,
   roomSensibleBtuh: 14_000,
   roomLatentBtuh: 12_000,
@@ -178,7 +191,7 @@ export function showcaseUnitSelectionSheet(): readonly Command[] {
     { type: "create_sheet", sheetId: UNIT_SELECTION_SHEET, number: "M-308", name: "UNIT SELECTION FROM PUBLISHED CAPACITY", discipline: "mechanical", group: "Mechanical", sortOrder: 408 },
     note("basis", 34, "A ROOFTOP UNIT CHECKED AGAINST ITS PUBLISHED CAPACITY", [
       `${SOURCE}. Reference only: ${btuh(rating.grossTotalBtuh)} gross at ${DX_RATING_POINT.edbF} °F db / ${DX_RATING_POINT.ewbF} °F wb entering, ${DX_RATING_POINT.odbF} °F outside and ${n0(top.airflowCfm)} cfm. The scenario uses ${UNIT_SELECTION_LOAD.fanW} W of fan heat before the coil.`,
-      `Load: ${n0(UNIT_SELECTION_LOAD.roomSensibleBtuh)} Btu/h sensible and ${n0(UNIT_SELECTION_LOAD.roomLatentBtuh)} Btu/h latent in the room, ${UNIT_SELECTION_LOAD.outdoorAirCfm} cfm of outdoor air at ${OUTDOOR.dbF} °F db / ${OUTDOOR.wbF} °F wb: a humid day at part load. Room design 75 °F, 50% RH; up to 60% RH accepted. Worked by the selection function when the Showcase was built; it does not change when the model does.`,
+      `Load: ${n0(UNIT_SELECTION_LOAD.roomSensibleBtuh)} Btu/h sensible and ${n0(UNIT_SELECTION_LOAD.roomLatentBtuh)} Btu/h latent in the room, ${UNIT_SELECTION_LOAD.outdoorAirCfm} cfm of outdoor air at ${OUTDOOR.dbF} °F db / ${OUTDOOR.wbF} °F wb: a humid day at part load. Room design 75 °F, 50% RH; a limit of 60% RH is entered (an example value). Worked by the selection function when the Showcase was built; it does not change when the model does.`,
     ]),
     showcaseTable(UNIT_SELECTION_SHEET, "note-m308-states", 4, 45, 80, 680, "AIR STATES AT 50% ROOM RH", ["Point | Airflow | Dry bulb | Wet bulb | Humidity ratio | Relative humidity", ...shown.states.map((s) => `${s.label} | ${n0(s.airflowCfm)} cfm | ${s.dryBulbF.toFixed(1)} °F | ${s.wetBulbF.toFixed(1)} °F | ${(s.humidityRatio * 7000).toFixed(1)} gr/lb | ${s.relativeHumidityPct.toFixed(0)}%`)]),
     showcaseTable(UNIT_SELECTION_SHEET, "note-m308-checks", 4, 45, 176, 680, `SYNTHETIC CHECK WITH REHEAT AT 55% RH: ${shown.verdict.replace("_", " ").toUpperCase()}`, ["Check | Needed | Available | Margin | Margin share | Result", ...shown.checks.map(checkLine), shown.checks.find((c) => c.id === "cooling_latent")?.note ?? shown.summary]),
@@ -189,9 +202,9 @@ export function showcaseUnitSelectionSheet(): readonly Command[] {
     showcaseTable(UNIT_SELECTION_SHEET, "note-m308-modes", 4, 45, 312, 680, "CAPACITY AND LEAVING AIR IN EACH MODE, ROOM AT 55% RH", ["Mode | Total | Sensible | Latent | Sensible heat ratio | Air leaving, db / wb", ...leavingLine(shown), "The setpoint is an input, on the check and on each placed unit (dehumidification_setpoint_rh_pct). None is assumed."]),
     note("energyplus", 372, "THE SAME TABLES IN ENERGYPLUS", [
       `thermal.compileEpJson runs the unit's coil from these tables (Coil:Cooling:DX, one speed per stage). Largest difference from the published total: ${worst("totalMaxPct")}% over ${count((f) => f.residual.points)} points; from the published sensible in normal cooling: ${worst("sensibleMaxPct", "cooling")}%.`,
-      `The reheat coil in EnergyPlus 26.1 runs at the top stage only and needs a cooling call. It never heats the air: ${count((f) => f.pointsBelowZeroSensible)} published points with sensible below zero are held at zero. Each export lists what its simulation leaves out.`,
+      `The reheat coil in EnergyPlus 26.1 runs at the top stage only and needs a cooling call. It never heats the air: ${count((f) => f.pointsBelowZeroSensible)} published points with sensible below zero are held at zero, which leaves out up to ${n0(Math.max(...good.map((f) => f.mostHeatingLeftOut?.btuh ?? 0)))} Btu/h of heating. Each export lists what its simulation leaves out.`,
       `Run the rtu-real-performance example for the full path, or check this type live: mechanical.selectUnit(ctx, { unit: "${UNIT_SELECTION_TYPE}", … }).`,
-      "Needs licensed review. Use the submitted unit's own tables.",
+      "A screening check. Use the submitted unit's own tables.",
     ]),
   ];
 }

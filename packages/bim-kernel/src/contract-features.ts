@@ -26,3 +26,22 @@ export const SLABS_EDGE_THICKENING_FEATURE = "slabs:edge_thickening";
  * point-placed element's plan box (`edge_minx` ... `edge_maxy`). A peer without it is sent none of these.
  */
 export const PLACEMENT_ANCHORS_FEATURE = "placement:anchors";
+
+/** A dimension style that prints in its own units on a model of either system (`fixedUnits`). A peer without it would refuse the field. */
+export const DIMENSION_FIXED_UNITS_FEATURE = "annotation:dimension_fixed_units";
+
+/** Dimension text moved by hand and its opaque background (`DimSpec.textMoves`, `DimSpec.mask`). A peer without it refuses both fields, so writers refuse first. */
+export const DIMENSION_TEXT_FEATURE = "annotation:dimension_text";
+
+/**
+ * A 2D note's leader that names what it points at (`NoteLeader.ref`, the dimension `AnchorRef`), so the arrow follows
+ * the element or drawing item. A peer without it is sent none, and an edit that would drop one is refused.
+ */
+export const NOTE_LEADER_REFS_FEATURE = "annotation:leader_refs";
+
+/**
+ * A 2D note leader whose path is chosen when it is drawn (`NoteLeader.route: "auto"`): straight, or with one or two
+ * bends, around the other annotation in the view. A peer without it is sent none, and an edit that would drop the
+ * setting is refused.
+ */
+export const LEADER_ROUTING_FEATURE = "annotation:leader_routing";

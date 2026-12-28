@@ -466,6 +466,19 @@ export const MOTOR_CONDUCTOR_FACTOR = 1.25;
 /** 310.10(G)(1): conductors 1/0 AWG and larger may be run in parallel. */
 export const PARALLEL_MIN_SIZE = "1/0";
 
+// ------------------------------------------------------------------ 314.16 box fill
+
+/** The conductor sizes 314.16 gives a box volume for, smallest to largest. 18 and 16 AWG are fixture wires, so they aren't in CONDUCTOR_SIZES. */
+export const BOX_FILL_SIZES = ["18", "16", "14", "12", "10", "8", "6"] as const;
+export type BoxFillSize = (typeof BOX_FILL_SIZES)[number];
+
+/** Free space in a box for one conductor, in³. */
+export const BOX_FILL_ALLOWANCE_IN3: Readonly<Record<BoxFillSize, number>> = { "18": 1.5, "16": 1.75, "14": 2, "12": 2.25, "10": 2.5, "8": 3, "6": 5 };
+
+/** 314.16(B)(5): this many equipment grounding conductors share one allowance, and each one more adds a quarter. */
+export const BOX_FILL_GROUNDS_IN_ONE = 4;
+export const BOX_FILL_EXTRA_GROUND = 0.25;
+
 // ------------------------------------------------------------------ sources
 
 export const SOURCES: Readonly<Record<string, TableSource>> = {
@@ -509,6 +522,10 @@ export const SOURCES: Readonly<Record<string, TableSource>> = {
   workingSpace: {
     table: "110.26(A)(1), (A)(2), (A)(3)",
     note: "Transcribed 2026-10-23; same in 2020 and 2023 (cross-check against the adopted edition before issuing). Depth by nominal voltage to ground and condition: 0–150 V 3 ft in every condition; 151–600 V 3, 3½ and 4 ft; 601–1000 V 3, 4 and 5 ft. Width: the equipment's width or 30 in., whichever is greater. Height: 6½ ft or the equipment's height, whichever is greater. Feet values (the code's metric values are 900 mm, 1.0 m, 1.2 m, 1.5 m, 750 mm and 2.0 m).",
+  },
+  boxFill: {
+    table: "314.16(B) (2020) / 314.16(B)(1) (2023)",
+    note: "Recorded 2026-12-25. Individual conductor allowances for an independently written calculation. See box-fill-sources.md and US Copyright Office Compendium §707.1. Cross-checks include IRC E3905.12, Electrical Contractor, October 2022 and Minnesota DLI 2023 checklist item 046. The last covers 14, 12 and 10 AWG and the additional allowance after four equipment grounds. Both editions count a quarter allowance per equipment ground beyond four. The 2023 method adds terminal blocks and excludes bonding jumpers. Confirm the adopted rules before issue.",
   },
   parallel: { table: "310.10(G)", note: "Transcribed 2026-10-22; 1/0 AWG and larger in parallel, same length, material, size, insulation and termination in each set, each set in its own raceway with a full-size equipment grounding conductor (250.122(F))." },
 };

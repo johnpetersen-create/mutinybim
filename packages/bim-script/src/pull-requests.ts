@@ -56,6 +56,7 @@ export const scriptPullRequestSchema = z.object({
   mergePolicy: z.object({ allowOwnerMerge: z.boolean(), hasMergeAdmins: z.boolean() }).optional(),
   elementIds: z.array(z.string()), blockers: z.array(z.string()), canComment: z.boolean(),
   conflicts: z.array(scriptPullConflictSchema).optional(), conflictsCount: revision.optional(),
+  notDeleted: z.array(z.object({ elementId: z.string(), name: z.string() })).optional(), notDeletedCount: revision.optional(), checkCutShort: z.boolean().optional(),
   reviewers: z.array(person.extend({ state: z.enum(["pending", "approved", "changes_requested"]) })),
   checks: z.object({
     scope: z.object({ model: z.literal("source"), baseRevision: revision, targetRevision: revision }).optional(),

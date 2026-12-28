@@ -109,3 +109,16 @@ describe("a column drawn as a faceted brep", () => {
     expect(linkedReasons(plan)).toEqual(["its shape is an outline with holes"]);
   });
 });
+
+it("recovers a solid column after merging coplanar side triangles", () => {
+  const f = IfcText.start();
+  f.storey("Level 1", 0);
+  const triangles = tubeFaces(square(150), 3000).flatMap(face => {
+    const q = face[0]!;
+    return [[[q[0]!, q[1]!, q[2]!]], [[q[0]!, q[2]!, q[3]!]]];
+  });
+  brepColumn(f, "Triangulated", [2000, 1000, 0], triangles);
+  const plan = importIfc(f.text(), opts);
+  expect(linkedReasons(plan)).toEqual([]);
+  expect(plan.records.find(r => r.kind === "column")).toMatchObject({ size: { x: 300, y: 300 }, height: 3000 });
+});

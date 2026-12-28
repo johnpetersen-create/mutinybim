@@ -155,7 +155,18 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "tag-3", ownerId: "v-plan", shape: "tag", points: [{ x: 25 * FT, y: 14 * FT }], tag: { elementId: "fd-3", template: "mark", leader: false } });
     const bad = kinds(m, "value_mismatch");
     expect(bad.map((f) => f.ids)).toEqual([["tag-3", "fd-3"]]);
-    expect(bad[0]!.message).toMatch(/tag prints "\?"/);
+    expect(bad[0]!.message).toMatch(/tag prints "\?".*host has no value/);
+  });
+
+  it("distinguishes a printed tag whose host is gone from a live host with no mark", () => {
+    const m = run(withDrains(sheetWithPlan()), { type: "add_drawing_item", itemId: "tag-1", ownerId: "v-plan", shape: "tag",
+      points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId: "fd-1", template: "mark", leader: false } });
+    // An older saved drawing can still contain a tag after its target was removed.
+    const elements = { ...m.elements };
+    delete elements["fd-1"];
+    const bad = kinds({ ...m, elements }, "value_mismatch");
+    expect(bad.map((f) => f.ids)).toEqual([["tag-1", "fd-1"]]);
+    expect(bad[0]!.message).toContain('tag prints "?" in view v-plan: its host fd-1 is missing');
   });
 
   it("on a metric model, a dimension prints millimetres whether its style names no units or feet and inches; the imperial model is clean", () => {
@@ -183,6 +194,42 @@ describe("sheetProof", () => {
     expect(sheetProof(m, "s-1", { labelsOnly: true }).counts.collision).toBe(1);
     m = run(m, { type: "update_drawing_item", itemId: "note-b", points: [{ x: 64, y: 80 }] });
     expect(sheetProof(m, "s-1").findings).toEqual([]);
+  });
+
+  it.each([0, 90])("checks the printed lines of wide notes at %i degrees, once per pair", (rotation) => {
+    const note = (m: ModelState, itemId: string, offset: number, words: string[]) => run(m, {
+      type: "create_text_note", itemId, ownerId: "s-1", rotation, width: 110, textSize: 3,
+      at: rotation ? { x: 60, y: 60 + offset } : { x: 60 + offset, y: 60 },
+      paragraphs: words.map(text => ({ runs: [{ text }] })),
+    });
+    const first = note(sheetWithPlan(), "a", 0, ["SUPPLY", "VERIFY IN FIELD BEFORE INSTALLING"]);
+    // The second note sits over the short line's empty width, clear of the long line below it.
+    const clear = note(first, "b", 60, ["RETURN"]);
+    const crossing = note(first, "b", 3, ["RETURN", "VERIFY"]);
+    for (const labelsOnly of [true, false]) {
+      const proof = sheetProof(clear, "s-1", { labelsOnly });
+      expect(proof.counts.collision + proof.counts.tight).toBe(0);
+      const hit = sheetProof(crossing, "s-1", { labelsOnly });
+      expect(hit.findings.filter(f => f.kind === "collision" || f.kind === "tight")).toEqual([
+        expect.objectContaining({ kind: "collision", ids: expect.arrayContaining(["a", "b"]) }),
+      ]);
+      expect(hit.crowdedLabels).toBe(2);
+    }
+  });
+
+  it("keeps a view note's white mask over the gap beside a short line", () => {
+    const first = run(sheetWithPlan(), {
+      type: "create_text_note", itemId: "short", ownerId: "v-plan", at: { x: 48 * 30, y: 0 },
+      width: 30, textSize: 3, paragraphs: [{ runs: [{ text: "SEE PLAN" }] }],
+    });
+    const cover = (mask: boolean) => withUpgradePolicy(() => true, () => run(first, {
+      type: "create_text_note", itemId: "cover", ownerId: "v-plan", at: { x: 0, y: 0 }, mask,
+      width: 110, textSize: 3, paragraphs: ["CHECK", "VERIFY IN FIELD BEFORE INSTALLING"].map(text => ({ runs: [{ text }] })),
+    }));
+    expect(kinds(cover(false), "collision")).toEqual([]);
+    expect(kinds(cover(true), "collision")).toEqual([
+      expect.objectContaining({ viewId: "v-plan", ids: expect.arrayContaining(["cover", "short"]) }),
+    ]);
   });
 
   it("flags two different notes with the same words at the exact same spot; one such note alone prints clear", () => {
@@ -267,6 +314,58 @@ describe("sheetProof", () => {
     );
   });
 
+  it("checks sheet note ink against a moved north arrow and the view title, in proof and lint", () => {
+    const base = sheetWithPlan();
+    const viewport = base.elements["vp-1"];
+    if (viewport?.kind !== "viewport") throw new Error("Missing test viewport");
+    const moved: ModelState = { ...base, elements: { ...base.elements, "vp-1": {
+      ...viewport, northArrowOffsetMm: { x: 35, y: 15 },
+    } } };
+    const scene = buildSheetSceneFor(moved, "s-1", { projectName: "Test" });
+    const north = scene.primitives.find(p => p.kind === "text" && p.text === "N");
+    const title = scene.primitives.find(p => p.kind === "text" && p.text.toUpperCase().includes("LEVEL 1"));
+    if (north?.kind !== "text" || title?.kind !== "text") throw new Error("Missing title or north arrow");
+    const note = (m: ModelState, x: number, y: number) => run(m, {
+      type: "create_text_note", itemId: "check", ownerId: "s-1", at: { x, y }, width: 120,
+      paragraphs: [{ runs: [{ text: "CHECK" }] }], textSize: 4,
+    });
+    const hidden: ModelState = { ...base, elements: { ...base.elements, "vp-1": { ...viewport, northArrow: false } } };
+    const normal = buildSheetSceneFor(hidden, "s-1", { projectName: "Test" });
+    expect(normal.primitives.some(p => p.kind === "text" && p.text === "N")).toBe(false);
+    for (const labelsOnly of [true, false]) {
+      const hits = (m: ModelState) => sheetProof(m, "s-1", { labelsOnly }).findings.filter(f => f.ids.includes("check") && f.ids.includes("v-plan"));
+      const crossing = note(moved, north.at.x - 5, north.at.y + 7);
+      expect(hits(crossing)).toEqual([expect.objectContaining({ kind: "collision", message: expect.stringContaining("north arrow") })]);
+      expect(hits(note(moved, title.at.x, title.at.y - 2))).toEqual([
+        expect.objectContaining({ kind: "collision", message: expect.stringContaining(title.text) }),
+        expect.objectContaining({ kind: "collision", message: expect.stringContaining("SCALE") }),
+      ]);
+      expect(hits(note(base, north.at.x - 5, north.at.y + 7))).toEqual([]);
+      // The empty width of a note may cross the arrow.
+      expect(hits(note(moved, north.at.x - 50, north.at.y + 7))).toEqual([]);
+    }
+  });
+
+  it("checks sheet notes against the printed viewport title in full proof and lint", () => {
+    const m = sheetWithPlan();
+    const heading = buildSheetSceneFor(m, "s-1", { projectName: "Test" }).primitives.find((p) => p.kind === "text" && p.text.toUpperCase().includes("LEVEL 1"));
+    if (heading?.kind !== "text") throw new Error("Missing plan title");
+    const covered = run(m, { type: "add_drawing_item", itemId: "check", ownerId: "s-1", shape: "text", points: [heading.at], text: "VERIFY", textSize: 2.5 });
+    const shifted = run(covered, { type: "set_viewport_title", viewportId: "vp-1", titleOffsetMm: { x: 70, y: 0 } });
+    const hidden = withUpgradePolicy(() => true, () => run(covered, { type: "set_viewport_title", viewportId: "vp-1", title: "none" }));
+    for (const labelsOnly of [true, false]) {
+      const hits = (model: ModelState) => sheetProof(model, "s-1", { labelsOnly }).findings.filter((f) => f.kind === "collision");
+      expect(hits(m)).toEqual([]);
+      const expected = [expect.objectContaining({ ids: expect.arrayContaining(["check", "v-plan"]), message: expect.stringContaining(heading.text) })];
+      // Proof can reuse the cached full print, which lacks the optional proof inputs.
+      buildSheetSceneFor(covered, "s-1", { projectName: "" });
+      expect(hits(covered)).toEqual(expected);
+      expect(hits(covered)).toEqual(expected);
+      expect(hits(shifted)).toEqual([]);
+      expect(hits(hidden)).toEqual([]);
+    }
+  });
+
   it("checks a sheet note against printed schedule text in full proof and lint", () => {
     let m = withDrains(sheetWithPlan());
     const schedule: ScheduleDefinition = { category: "plumbing_fixture", columns: [{ field: "mark" }] };
@@ -344,6 +443,17 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "tag-b", ownerId: "v-plan", shape: "tag", points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId: "fd-1", template: "mark", leader: false } });
     const hits = kinds(m, "collision").filter((f) => f.ids.includes("tag-a") && f.ids.includes("tag-b"));
     expect(hits).toHaveLength(1);
+  });
+
+  it("attributes a collision to the visible tag when a hidden twin occupies the same spot", () => {
+    let m = withDrains(sheetWithPlan());
+    for (const [itemId, elementId] of [["tag-a", "fd-1"], ["tag-b", "fd-1"], ["tag-c", "fd-2"]] as const) {
+      m = run(m, { type: "add_drawing_item", itemId, ownerId: "v-plan", shape: "tag", points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId, template: "mark", leader: false } });
+    }
+    const hidden = withUpgradePolicy(() => true, () => run(m, {
+      type: "set_view_properties", viewId: "v-plan", props: { hiddenElementIds: ["tag-a"] },
+    }));
+    expect(kinds(hidden, "collision").map(f => [...f.ids].sort())).toEqual([["tag-b", "tag-c"]]);
   });
 
   it("catches imperial units split across a soft-wrapped paragraph in a rich note", () => {

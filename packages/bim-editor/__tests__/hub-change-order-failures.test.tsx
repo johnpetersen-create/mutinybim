@@ -52,6 +52,13 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {})
 })
 
+it('opens the window that measures a change from the model', async () => {
+  const onMeasureChange = jest.fn()
+  render(<ChangeOrdersHubSection projectId="demo" model={null} port={localPort()} orders={[]} canOpen onOrdersChanged={() => {}} onMeasureChange={onMeasureChange} onShowInModel={() => {}} onFocusRecord={() => {}} />)
+  await click('Measure from the model')
+  expect(onMeasureChange).toHaveBeenCalledTimes(1)
+})
+
 describe('Project Hub change orders say when an action fails', () => {
   it.each([
     ['offline', offline, OFFLINE],
@@ -138,11 +145,10 @@ describe('Project Hub change orders say when an action fails', () => {
     expect(changed).not.toHaveBeenCalled()
   })
 
-  it('says change orders are unavailable instead of ignoring Create when the host has none', async () => {
+  it('says change orders are unavailable, and offers no form, when the host has none', () => {
     renderHub(undefined, [])
-    await fillNewOrder()
-    await click('Create Construction PCO Draft')
-    expect(screen.getByRole('alert').textContent).toMatch(/^Change orders: not available here/)
+    expect(screen.getByRole('status').textContent).toMatch(/^Change orders: not available here/)
+    expect(screen.queryAllByRole('button')).toEqual([])
   })
 
   it('opens one, closes the form and shows no error when the host accepts it', async () => {

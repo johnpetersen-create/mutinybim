@@ -123,6 +123,22 @@ export function paperPointAt(view: PaperView, fitWidthPx: number, paper: PaperMm
   return { x: (at.x - view.x) / pxPerMm, y: (at.y - view.y) / pxPerMm }
 }
 
+// Opening a rail changes fit width. Preserve actual scale and the picked point's
+// relative screen position, so a detail stays visible while its properties open.
+export function resizeAboutPaperPoint(view: PaperView, before: Size, after: Size, paper: PaperMm, at: PaperMm): PaperView {
+  const from = fitWidthFor(before, paper)
+  const to = fitWidthFor(after, paper)
+  if (!from || !to || !before.h || !after.h || !paper.x) return view
+  const zoom = clampZoom(view.zoom * from / to, zoomLimits(paper.x, to))
+  const oldScale = view.zoom * from / paper.x
+  const newScale = zoom * to / paper.x
+  return {
+    zoom,
+    x: (view.x + at.x * oldScale) * after.w / before.w - at.x * newScale,
+    y: (view.y + at.y * oldScale) * after.h / before.h - at.y * newScale,
+  }
+}
+
 interface State extends PaperView {
   /** Untouched since the last fit: a window resize fits again. */
   readonly fitted: boolean
@@ -154,7 +170,7 @@ function sameView(a: PaperView, b: PaperView): boolean {
  * pauses for PREVIEW_SETTLE_MS the paper is laid out at the new size and the
  * transform drops, in the same frame.
  */
-export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, paperRef: RefObject<HTMLDivElement | null>, paper: PaperMm) {
+export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, paperRef: RefObject<HTMLDivElement | null>, paper: PaperMm, resizeAnchor?: PaperMm) {
   /** What the paper is laid out at (React state; drives layout, `zoom` and `percent`). */
   const [state, setState] = useState<State>({ zoom: 1, x: 0, y: 0, fitted: true })
   const [size, setSize] = useState<Size>({ w: 0, h: 0 })
@@ -163,10 +179,10 @@ export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, pa
   const live = useRef<State>(state)
   /** The layout the DOM actually has (updated after React commits it). */
   const laidOut = useRef<State>(state)
-  const env = useRef({ size, paper })
+  const env = useRef({ size, paper, resizeAnchor })
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
   useLayoutEffect(() => {
-    env.current = { size, paper }
+    env.current = { size, paper, resizeAnchor }
   })
 
   const fitWidthPx = fitWidthFor(size, paper)
@@ -247,7 +263,9 @@ export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, pa
       if (next.w === prev.w && next.h === prev.h) return
       env.current = { ...env.current, size: next }
       setSize(next)
-      if (live.current.fitted) show({ ...fittedView(next, env.current.paper), fitted: true }, true)
+      const { paper: p, resizeAnchor: anchor } = env.current
+      if (live.current.fitted) show({ ...fittedView(next, p), fitted: true }, true)
+      else if (anchor) show({ ...resizeAboutPaperPoint(live.current, prev, next, p, anchor), fitted: false }, true)
     }
     update()
     if (typeof ResizeObserver === 'undefined') return

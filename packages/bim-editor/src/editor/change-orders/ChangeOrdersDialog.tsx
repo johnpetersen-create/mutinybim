@@ -295,7 +295,7 @@ function ChangeOrderDetail({ projectId, id, model, channel, canInvite, onBack, o
       </div>
 
       <QuantityDeltaList state={delta} onRetry={retry} onSelect={onSelectQuantitySource} projectId={projectId} versions={versions} />
-      {delta.status === 'ready' && delta.read.deltas.length > 0 ? <PriceDeltaWith projectId={projectId} deltas={delta.read.deltas} /> : null}
+      {delta.status === 'ready' && delta.read.reviewDeltas.length > 0 ? <PriceDeltaWith projectId={projectId} deltas={delta.read.reviewDeltas} /> : null}
 
       {needsLogin && order.status !== 'draft' ? (
         invited || order.invitePending ? (

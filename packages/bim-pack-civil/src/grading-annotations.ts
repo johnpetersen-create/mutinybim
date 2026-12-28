@@ -298,11 +298,12 @@ export function generateGradingAnnotations(
     };
 
     for (const { line, pts } of resolvedLines) {
-      if (NON_GRADING_FEATURE_LINE_ROLES.has(line.role) || pts.length === 0) continue;
+      const [first] = pts;
+      if (NON_GRADING_FEATURE_LINE_ROLES.has(line.role) || !first) continue;
 
       // A ramped or stepped pad has no single floor height. Never
       // average the vertex heights into an invented spot elevation.
-      if (line.role === "building_pad" && line.closed && pts.every((p) => p.elevationMm === pts[0]?.elevationMm)) {
+      if (line.role === "building_pad" && line.closed && pts.every((p) => p.elevationMm === first.elevationMm)) {
         let sx = 0;
         let sy = 0;
         for (const p of pts) {
@@ -311,15 +312,14 @@ export function generateGradingAnnotations(
         }
         emitSpot(
           { x: sx / pts.length, y: sy / pts.length },
-          pts[0]!.elevationMm,
+          first.elevationMm,
           "FFE",
           line.id,
         );
         continue;
       }
 
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i]!;
+      for (const [i, p] of pts.entries()) {
         const vKey = `${line.id}:${p.index}`;
         if (consumedSecondary.has(vKey)) continue;
 
@@ -404,10 +404,9 @@ export function generateGradingAnnotations(
 
     for (const { line, pts } of resolvedLines) {
       if (!slopedRoles.has(line.role) || pts.length < 2) continue;
-      const segCount = line.closed ? pts.length : pts.length - 1;
-      for (let i = 0; i < segCount; i++) {
-        const a = pts[i]!;
-        const b = pts[(i + 1) % pts.length]!;
+      for (const [i, a] of pts.entries()) {
+        const b = pts[i + 1] ?? (line.closed ? pts[0] : undefined);
+        if (!b) break;
         const dx = b.xMm - a.xMm;
         const dy = b.yMm - a.yMm;
         const segLen = Math.hypot(dx, dy);

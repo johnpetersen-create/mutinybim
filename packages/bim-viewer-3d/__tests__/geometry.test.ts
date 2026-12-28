@@ -8,6 +8,7 @@ import {
   ifcPlacementToScene,
   isMat4Rows,
   kernelToScene,
+  multiply,
   sceneToKernel,
   toColumnMajor,
   transformPoint,
@@ -39,6 +40,13 @@ describe("coordinates", () => {
     close(placed[0], -10);
     close(placed[1], 3 + 5.2366e-5);
     close(placed[2], 20);
+  });
+
+  it("gives an empty matrix cell as 0, never -0", () => {
+    const identity: Mat4Rows = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+    const negative: Mat4Rows = [[-1, -0, -0, -2], [-0, -1, -0, -3], [-0, -0, -1, -4], [-0, -0, -0, -1]];
+    // toEqual tells 0 from -0.
+    expect(multiply(negative, identity)).toEqual([[-1, 0, 0, -2], [0, -1, 0, -3], [0, 0, -1, -4], [0, 0, 0, -1]]);
   });
 
   it("produces the column-major layout three.js expects", () => {

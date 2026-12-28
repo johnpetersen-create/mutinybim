@@ -8,6 +8,9 @@ import type { MaterialLayerSet } from "@permitzip/bim-kernel";
  * thickness (mm) so 3D per-face finishes (outermost -> exterior/top, innermost
  * -> interior/bottom), ISO 6946 thermal R/U-value calculations, 2D section
  * poché, and quantity takeoffs all share one single source of truth.
+ *
+ * `studSpace` marks batts between studs: the partitions, which nothing else
+ * holds up. Batts over block or concrete are a solid layer.
  */
 export const ARCHITECTURE_LAYER_SETS: readonly MaterialLayerSet[] = [
   {
@@ -54,7 +57,7 @@ export const ARCHITECTURE_LAYER_SETS: readonly MaterialLayerSet[] = [
     name: "Interior Partition — Painted Gypsum Both Sides (Acoustic Batt)",
     layers: [
       { materialId: "architecture.gypsum_partition", thicknessMm: 16, function: "finish" },
-      { materialId: "architecture.batt_insulation", thicknessMm: 92, function: "insulation" },
+      { materialId: "architecture.batt_insulation", thicknessMm: 92, function: "insulation", studSpace: true },
       { materialId: "architecture.gypsum_partition", thicknessMm: 16, function: "finish" },
     ],
   },
@@ -63,7 +66,7 @@ export const ARCHITECTURE_LAYER_SETS: readonly MaterialLayerSet[] = [
     name: "Interior Feature Partition — White Oak Slat / Warm Plaster",
     layers: [
       { materialId: "architecture.wood_oak", thicknessMm: 20, function: "finish" },
-      { materialId: "architecture.batt_insulation", thicknessMm: 92, function: "insulation" },
+      { materialId: "architecture.batt_insulation", thicknessMm: 92, function: "insulation", studSpace: true },
       { materialId: "architecture.plaster_warm", thicknessMm: 16, function: "finish" },
     ],
   },

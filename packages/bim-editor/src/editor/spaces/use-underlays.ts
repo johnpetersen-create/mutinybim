@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { z } from 'zod'
 import { visibleUnderlayLayerSet, type DrawingUnderlay } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
@@ -20,14 +21,44 @@ const NO_LINES: readonly UnderlaySegment[] = []
 
 export type Loadable<T> = { readonly state: 'loading' } | { readonly state: 'error'; readonly message: string } | { readonly state: 'ready'; readonly value: T }
 
-async function readJson<T>(url: string, request: () => Promise<EditorDataAnswer>, what: string): Promise<T> {
+const format = z.enum(['pdf', 'image', 'dxf', 'dwg'])
+const candidatesSchema: z.ZodType<{ files: UnderlayCandidate[] }> = z.looseObject({
+  files: z.array(z.looseObject({
+    fileId: z.string(),
+    name: z.string(),
+    format,
+    sizeBytes: z.number().nullable(),
+    updatedAt: z.string(),
+    unsupportedReason: z.string().nullable(),
+  })),
+})
+const pageInfoSchema: z.ZodType<UnderlayPageInfo> = z.looseObject({
+  fileId: z.string(),
+  name: z.string(),
+  format,
+  page: z.number(),
+  pageCount: z.number(),
+  width: z.number().positive(),
+  height: z.number().positive(),
+  imageUrl: z.string(),
+  sourceDigest: z.string().optional(),
+  lineworkUrl: z.string().nullable(),
+})
+/** A sheet can hold 100,000 segments, so one loop reads them instead of a schema for each. */
+const isSegments = (v: unknown): v is UnderlaySegment[] => Array.isArray(v) && v.every((s) => Array.isArray(s) && s.length >= 4 && s.every(Number.isFinite))
+const lineworkSchema: z.ZodType<{ segments: UnderlaySegment[] }> = z.looseObject({ segments: z.custom<UnderlaySegment[]>(isSegments, 'not a list of segments') })
+
+async function readJson<T>(url: string, request: () => Promise<EditorDataAnswer>, schema: z.ZodType<T>, what: string): Promise<T> {
   const res = await request()
   const body: unknown = await res.json().catch((err: unknown) => {
     console.error('[use-underlays] reading the reply failed', { url, err })
     return null
   })
   if (!res.ok) throw new Error(underlayReplyMessage(res.status, body, what))
-  return body as T
+  const read = schema.safeParse(body)
+  if (read.success) return read.data
+  console.error('[use-underlays] unexpected reply', { url, issues: read.error.issues.slice(0, 3) })
+  throw new Error(`${what} didn’t load: this page can’t read the app’s answer. Reload the page and try again.`)
 }
 
 /** What a refused underlay request says to the person: access in plain words, otherwise the server's own reason. */
@@ -47,7 +78,7 @@ export function useUnderlayCandidatesFrom(port: UnderlaysPort, projectId: string
     if (!enabled || !port) return
     let live = true
     setFiles({ state: 'loading' })
-    readJson<{ files: UnderlayCandidate[] }>('underlay candidates', () => port.candidates({ projectId }), 'The drawings list')
+    readJson('underlay candidates', () => port.candidates({ projectId }), candidatesSchema, 'The drawings list')
       .then((r) => live && setFiles({ state: 'ready', value: r.files }))
       .catch((err: unknown) => {
         console.error('[use-underlays] listing drawings failed', { projectId, err })
@@ -78,13 +109,13 @@ function setLru<T>(map: Map<string, T>, key: string, value: T, max = UNDERLAY_CA
 export function underlayPageInfoFrom(port: UnderlaysPort, projectId: string, fileId: string, page: number, fresh = false): Promise<UnderlayPageInfo> {
   if (!port) return Promise.reject(new EditorServiceUnavailableError(DRAWINGS))
   const url = underlayRoutes(projectId, fileId, page).info
-  if (fresh) return readJson<UnderlayPageInfo>(url, () => port.pageInfo({ projectId, fileId, page }), 'The drawing page')
+  if (fresh) return readJson(url, () => port.pageInfo({ projectId, fileId, page }), pageInfoSchema, 'The drawing page')
   const cached = infoCache.get(url)
   if (cached) {
     setLru(infoCache, url, cached)
     return cached
   }
-  const p = readJson<UnderlayPageInfo>(url, () => port.pageInfo({ projectId, fileId, page }), 'The drawing page')
+  const p = readJson(url, () => port.pageInfo({ projectId, fileId, page }), pageInfoSchema, 'The drawing page')
   p.catch(() => {
     if (infoCache.get(url) === p) infoCache.delete(url)
   })
@@ -99,7 +130,7 @@ export function underlayLineworkFrom(port: UnderlaysPort, url: string): Promise<
     setLru(lineworkCache, url, cached)
     return cached
   }
-  const p = readJson<{ segments: UnderlaySegment[] }>(url, () => port.linework({ url }), 'The drawing linework').then((r) => r.segments)
+  const p = readJson(url, () => port.linework({ url }), lineworkSchema, 'The drawing linework').then((r) => r.segments)
   p.catch(() => {
     if (lineworkCache.get(url) === p) lineworkCache.delete(url)
   })

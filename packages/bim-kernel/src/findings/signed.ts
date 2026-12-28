@@ -32,7 +32,7 @@ function entry(d: FindingDisposition): { readonly [key: string]: SignoffJson } {
   const scope: { [key: string]: SignoffJson } = { lineage_id: d.scope.lineageId };
   if (d.scope.untilGate) scope.until_gate = d.scope.untilGate;
   if (d.scope.untilStage) scope.until_stage = d.scope.untilStage;
-  return { finding_id: d.findingId, source_version: d.sourceVersion, action: d.action, reason: d.reason, by, at: d.at, scope };
+  return { finding_id: d.findingId, source_version: d.sourceVersion, action: d.action, reason: d.reason, by, at: d.at, scope, ...(d.elementIds?.length ? { element_ids: [...d.elementIds] } : {}) };
 }
 
 export type SignedDispositionsWrite = { readonly ok: true; readonly section: { readonly [SIGNED_DISPOSITIONS_KEY]: readonly SignoffJson[] } } | { readonly ok: false; readonly reason: string };

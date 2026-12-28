@@ -31,6 +31,12 @@ describe("Showcase working copies", () => {
     const crah = optionHead.elements["dc-crah-1"] as { values?: Record<string, unknown> };
     expect(crah.values?.serves).toBe("Data Hall 01 (2N option, study only)");
 
+    // G-713: the GC copy asks the MEP option, and only the GC copy holds the question.
+    const asking = await (await host.open(made[1]!.modelId))!.sequencer.head();
+    expect(asking.elements["q-g713-busway"]).toMatchObject({ kind: "question", askOf: option.lineage.name });
+    expect(optionHead.elements["q-g713-busway"]).toBeUndefined();
+    expect(after.elements["q-g713-busway"]).toBeUndefined();
+
     const owner = await (await host.open(made[2]!.modelId))!.sequencer.head();
     expect(owner.elements["dc-crah-1"]).toEqual(before.elements["dc-crah-1"]);
   });

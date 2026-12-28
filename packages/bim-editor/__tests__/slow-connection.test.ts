@@ -28,7 +28,7 @@ function connecting(takesMs: number | null) {
   Object.assign(globalThis, { WebSocket: Socket })
   const received: string[] = []
   const session = Object.assign(Object.create(ModelSession.prototype), {
-    disposed: false, halted: false, attempts: 0, status: 'connecting', reconnectMs: 500, silenceMs: STALE_CONNECTION_MS,
+    reconnectRandom: () => 0.5, disposed: false, halted: false, attempts: 0, status: 'connecting', reconnectMs: 500, silenceMs: STALE_CONNECTION_MS,
     askedSince: null, unanswered: [], socket: null, connectTimer: null, reconnectTimer: null,
     authority: { url: 'ws://127.0.0.1/sync', modelId: 'm-slow' }, getToken: async () => 'token', events: { onProblem: jest.fn() },
     client: {

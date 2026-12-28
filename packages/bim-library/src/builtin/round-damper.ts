@@ -22,9 +22,12 @@ export function roundDamperType(kind: DamperKind, diameterMm: number, systemKind
   const axis = (value: number): [number, number, number] => direction ? [0, 0, direction * value] : [value, 0, 0];
   const dIn = Math.round((diameterMm / 25.4) * 10) / 10;
   const typeId = `mutiny.damper.${kind}.r${Math.round(diameterMm)}` + (direction ? `.${systemKind}.${direction > 0 ? "up" : "down"}.${diameterMm}` : "");
+  const suffix = " round" + (direction ? (direction > 0 ? " up" : " down") : "");
+  const typeName = `${dIn}"${suffix}`;
   const definition: PartTypeDefinition = {
     familyName: meta.family,
-    typeName: `${dIn}" round` + (direction ? (direction > 0 ? " up" : " down") : ""),
+    typeName,
+    dimensionLabel: { originalName: typeName, parameter: "diameter", suffix },
     category: "duct_accessory",
     description: `Inline ${meta.family.toLowerCase()} sized to match ${dIn}" round duct.`,
     typeParams: [

@@ -116,6 +116,11 @@ export interface CalcPlugin<S extends z.ZodType, D> {
   readonly codeFamily: string | null;
   readonly needsModel: boolean;
   /**
+   * It runs without a model but reads one it is given, so part of a model would answer for all of it. A script then
+   * needs its whole read (`reads.calc`), as for `needsModel`.
+   */
+  readonly readsGivenModel?: true;
+  /**
    * Every element kind it reads from the model, when the list is known to be
    * complete ("civil.grading_surface"). Leave it out otherwise: the calc may
    * then read anything, and a caller that holds part of a model (a script's

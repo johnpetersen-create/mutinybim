@@ -7,7 +7,7 @@
  */
 import { evaluatePerformanceCurve } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
-import { buildCoolingCapacityTables, coolingCapacityAt, coolingCapacityCurveKey, fitCoolingStage, readCoolingCapacityTables, type CoilFitStage, type CoolingCapacityTableSpec } from "../src";
+import { airflowPastTable, buildCoolingCapacityTables, coolingCapacityAt, coolingTableCautions, stageCapacityGrid, TABLE_AIRFLOW_TOLERANCE, coolingCapacityCurveKey, fitCoolingStage, readCoolingCapacityTables, type CoilFitStage, type CoolingCapacityTableSpec } from "../src";
 import { NOMINAL, partTypeWith, syntheticRows, syntheticShr, syntheticSpec, syntheticTotal, tablesOf } from "./synthetic-unit-table";
 
 const fit = (tables: ReturnType<typeof tablesOf>, i = 1): CoilFitStage => {
@@ -45,6 +45,44 @@ describe("reading a published table", () => {
     const humid = coolingCapacityAt(top.modes.hot_gas_reheat!, { ...at, ewbF: 72, edbF: 75 });
     expect(humid.ok && humid.grossSensibleBtuh).toBeCloseTo(63_600 * (0.42 - 0.7), 6);
     expect(tablesOf(syntheticSpec()).stages[1]!.modes).toEqual({});
+  });
+});
+
+describe("a stage airflow just outside its table", () => {
+  const at = { ewbF: 67, edbF: 80, odbF: 95 };
+  const running = (airflowCfm: number, over: Partial<CoolingCapacityTableSpec["stages"][number]> = {}) => tablesOf({ basis: "gross", source: "Synthetic", stages: [{ airflowCfm, rows: syntheticRows(2), ...over }] }).stages[0]!;
+
+  it("is held at the table's nearest airflow up to the rating test's 3%, never extrapolated, and never read as published", () => {
+    expect(TABLE_AIRFLOW_TOLERANCE).toBe(0.03);
+    const edge = coolingCapacityAt(running(1600), { airflowCfm: 1600, ...at });
+    const got = coolingCapacityAt(running(1580), { airflowCfm: 1580, ...at });
+    if (!edge.ok || got.ok) throw new Error("the wrong one is published");
+    expect(got.reason).toBe("stage 1: airflow 1,580 cfm is outside the published 1,600 to 2,400 cfm, 1.3% under the lowest");
+    expect(got.held).toEqual({ grossTotalBtuh: edge.grossTotalBtuh, grossSensibleBtuh: edge.grossSensibleBtuh, grossLatentBtuh: edge.grossLatentBtuh, compressorKw: null });
+    // 3% of 1,600 is 48 and of 2,400 is 72.
+    expect([1552, 1551, 2472, 2473].map((cfm) => { const r = coolingCapacityAt(running(cfm), { airflowCfm: cfm, ...at }); return !r.ok && r.held !== undefined; })).toEqual([true, false, true, false]);
+    // A temperature outside as well leaves nothing to hold.
+    expect(coolingCapacityAt(running(1580), { airflowCfm: 1580, ...at, odbF: 112 })).toEqual({ ok: false, reason: `${got.reason}; outdoor temperature 112 °F is outside the published 75 to 105 °F` });
+  });
+
+  it("says how far out it is and how much capacity changes with airflow there", () => {
+    // Total goes by 0.8 + 0.2 × cfm / 2,000: from 0.96 to 1 over 400 cfm, so 20 cfm is 0.04 / 0.96 / 20 = 0.21%.
+    const words = "cooling stage 1: it runs at 1,580 cfm, 1.3% under the lowest airflow in its table. Its capacity is held at the table's 1,600 cfm. That isn't published for its airflow, so it isn't verified. At the change the table prints from there to 2,000 cfm, total would differ by up to 0.2% and sensible by up to 0.2% of total";
+    expect(airflowPastTable(running(1580))).toBe(words);
+    expect(coolingTableCautions(running(1580))).toEqual([words]);
+    expect(airflowPastTable(running(1580), true)).toContain("746 L/s, 1.3% under");
+    expect(airflowPastTable(running(1580, { rows: syntheticRows(2).filter((r) => r.airflowCfm === 1600) }))).toMatch(/The table has one airflow, so it doesn't show how much capacity changes with airflow$/);
+    for (const cfm of [1600, 2000, 2400, 1500]) expect(airflowPastTable(running(cfm))).toBeNull();
+  });
+
+  it("gives EnergyPlus the held table, and refuses one farther out with both ways to fix it", () => {
+    expect(stageCapacityGrid(running(1580))).toEqual(stageCapacityGrid(running(1600)));
+    const f = fitCoolingStage(running(1580)) as CoilFitStage;
+    expect([f.airflowCfm, f.referenceGrossTotalBtuh]).toEqual([1580, syntheticTotal(2, 67, 95, 1600)]);
+    expect(evaluatePerformanceCurve(f.curves.capacityOfFlow, 1)).toBeCloseTo(1, 12);
+    for (const got of [stageCapacityGrid(running(1500)), fitCoolingStage(running(1500))]) {
+      expect(got).toMatch(/airflow 1,500 cfm is outside the published 1,600 to 2,400 cfm, 6\.3% under the lowest\. A table is held at its edge up to 3%, the airflow tolerance of the federal rating test \(10 CFR 431 .*\)\. Correct the stage's airflow, or add the maker's rows for it$/);
+    }
   });
 });
 

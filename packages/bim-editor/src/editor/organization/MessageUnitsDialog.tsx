@@ -26,7 +26,7 @@ export function MessageUnitsDialog({ model, canEdit, blockedReason, submit, onCl
       <DialogContent container={portal}>
         <DialogHeader>
           <DialogTitle>Message units</DialogTitle>
-          <DialogDescription>Choose how this model reports lengths in refusals, findings and Properties. This does not change model measurements or units on drawings.</DialogDescription>
+          <DialogDescription>Choose how lengths appear in refusals, findings, Properties and linked measurements in drawing notes. Stored measurements and plain text stay the same.</DialogDescription>
         </DialogHeader>
         {!canEdit && <Alert><AlertDescription>{blockedReason}</AlertDescription></Alert>}
         <Field>

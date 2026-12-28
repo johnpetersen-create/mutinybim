@@ -108,6 +108,16 @@ export interface OrganizationLock {
  * reads it predicts the landing's refusal exactly.
  */
 export function organizationLocksOn(base: ModelState, working: Readonly<Record<string, BimElement>>, ids: readonly ElementId[]): OrganizationLock[] {
+  return locksForEdit(base, ids, working);
+}
+
+/** Check planned writes to existing records before any commands are built.
+ * No synthetic replacement records are needed, even on a large selection. */
+export function organizationLocksForWrite(elements: ModelState["elements"], ids: readonly ElementId[]): OrganizationLock[] {
+  return locksForEdit({ elements, connections: [] }, ids);
+}
+
+function locksForEdit(base: Pick<ModelState, "elements" | "connections">, ids: readonly ElementId[], working?: Readonly<Record<string, BimElement>>): OrganizationLock[] {
   const org = organizationOf(base);
   const hasGroupLock = org.groups.some((g) => g.entry.locked);
   const hasElementLock = org.lockedElementIds.size > 0;
@@ -116,7 +126,7 @@ export function organizationLocksOn(base: ModelState, working: Readonly<Record<s
   const out: OrganizationLock[] = [];
   for (const id of ids) {
     const before = base.elements[id];
-    const after = working[id];
+    const after = working?.[id];
     const subject = before ?? after;
     if (!subject || after === before) continue;
     const created = !before;
@@ -132,7 +142,7 @@ export function organizationLocksOn(base: ModelState, working: Readonly<Record<s
       continue;
     }
     if (hasCategoryLock && isOrganized(subject)) {
-      const cat = elementViewCategory(before ? base.elements : working, subject);
+      const cat = elementViewCategory(before || !working ? base.elements : working, subject);
       if (cat && org.lockedCategories.has(cat)) out.push({ elementId: id, reason: "category", label: activeCategoryRegistry().get(cat)?.label ?? cat, subject, created });
     }
   }

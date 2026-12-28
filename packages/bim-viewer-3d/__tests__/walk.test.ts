@@ -435,6 +435,7 @@ interface Walker {
   setPaused(paused: boolean): void;
   releaseWalkKeys(): void;
   stepWalk(delta: number): void;
+  lookKey(code: string, down: boolean): boolean;
 }
 
 function viewer(opts: { mode?: "3d" | "plan"; projection?: "perspective" | "orthographic" } = {}): { viewer: Walker; camera: THREE.PerspectiveCamera; controls: PointZoomControls } {
@@ -495,6 +496,41 @@ describe("ModelViewer3D walking", () => {
     // The orbit point is 10.8 m away: 5.4 m/s, a touch under for the ease-in.
     expect(went.length()).toBeGreaterThan(4);
     expect(went.length()).toBeLessThan(5.4);
+  });
+
+  it.each([["ArrowLeft", 1, 0], ["ArrowRight", -1, 0], ["ArrowUp", 0, 1], ["ArrowDown", 0, -1]])("%s turns the view where the eye stands, and only in a walk", (code, left, up) => {
+    const { viewer: w, camera, controls } = viewer();
+    expect(w.lookKey(code, true)).toBe(false);
+    w.setWalk(true);
+    frames(w, controls, 1 / 60);
+    const before = aim(camera);
+    expect(w.lookKey(code, true)).toBe(true);
+    frames(w, controls, 0.4);
+    const after = aim(camera);
+    // Left of where it faced is a turn counterclockwise from above.
+    expect(Math.sign(Math.round(before.clone().cross(after).y * 1e3)) + 0).toBe(left);
+    expect(Math.sign(Math.round((after.y - before.y) * 1e3)) + 0).toBe(up);
+    expect(camera.position.distanceTo(EYE)).toBeLessThan(1e-6);
+    w.lookKey(code, false);
+    frames(w, controls, 1.5);
+    const rest = aim(camera);
+    frames(w, controls, 0.5);
+    expect(aim(camera).angleTo(rest)).toBeLessThan(1e-6);
+  });
+
+  it("an arrow still held when the walk ends stops turning, and W with an arrow walks a curve", () => {
+    const { viewer: w, camera, controls } = viewer();
+    w.setWalk(true);
+    w.walkKey("KeyW", true);
+    w.lookKey("ArrowLeft", true);
+    frames(w, controls, 0.5);
+    expect(camera.position.distanceTo(EYE)).toBeGreaterThan(0.5);
+    w.setWalk(false);
+    frames(w, controls, 1.5);
+    const rest = aim(camera);
+    frames(w, controls, 0.5);
+    expect(aim(camera).angleTo(rest)).toBeLessThan(1e-6);
+    expect(w.lookKey("KeyW", true)).toBe(false);
   });
 
   it("E rises and Q sinks; the eye goes straight up and down", () => {

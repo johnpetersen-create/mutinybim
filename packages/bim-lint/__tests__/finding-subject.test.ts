@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { catalogEntryOf, type Command } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, findingId, lintEdit, type RuleDef } from "../src";
+import { DEFAULT_LINT_CONFIG, LintEngine, clashComparisonKey, findingId, lintEdit, type RuleDef } from "../src";
 import { Model } from "./fixtures";
 
 const TABLE = "Reviewed template";
@@ -69,4 +69,17 @@ describe("lint finding subject invalidation (#512 / #446)", () => {
     expect(findingId("r", ["b", "a"], [], "pricing_baseline:abc")).toBe("r:a|b|subject:pricing_baseline:abc");
     expect(findingId("r", ["a"], [], "x|b")).toBe("r:a|subject:x%7Cb");
   });
+});
+
+it("compares linked findings by the model and GlobalId together, independent of link order", () => {
+  const link = (modelId: string, globalId: string) => ({ modelId, globalId, name: "Wall", ifcClass: "IfcWall" });
+  const linked = [link("west", "1"), link("east", "2")];
+  const id = findingId("clash-hard", ["duct"], linked);
+  const key = clashComparisonKey({ id, linked });
+  expect(clashComparisonKey({ id })).toBe(id);
+  expect(clashComparisonKey({ id, linked: [...linked].reverse(), ruleVersion: "1" })).toBe(key);
+  expect(clashComparisonKey({ id, linked, ruleVersion: "2" })).not.toBe(key);
+  const swapped = [link("east", "1"), link("west", "2")];
+  expect(findingId("clash-hard", ["duct"], swapped)).toBe(id);
+  expect(clashComparisonKey({ id, linked: swapped })).not.toBe(key);
 });

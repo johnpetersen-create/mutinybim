@@ -149,7 +149,8 @@ export const ELECTRICAL_MATERIALS: readonly MaterialDef[] = [
     metalness: 0,
     opacity: 0.92,
     ior: 1.49,
-    transmission: 0.45,
+    // Opal: light comes through (`visibleTransmittance`), a clear picture of what is behind doesn't. `transmission` is
+    // for what people look through: any of it in sight has the whole scene drawn a second time.
     visibleTransmittance: 0.82,
     emissive: "#fff4d6",
     emissiveIntensity: 1.2,

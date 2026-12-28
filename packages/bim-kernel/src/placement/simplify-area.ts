@@ -1,3 +1,4 @@
+import { cornerAt, signedPolygonArea } from "./area-pieces";
 import type { Vec2 } from "../types";
 import { areaRingsProblem } from "./area-holes";
 
@@ -30,16 +31,6 @@ export interface SimplifiedArea {
 /** The steps tried, mm, smallest first. Each is used only while it is within the caller's tolerance. */
 const STEPS_MM = [0.01, 0.1, 0.5, 1, 2, 5, 10, 20, 50];
 
-function signedArea(ring: readonly Vec2[]): number {
-  let s = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    s += a.x * b.y - b.x * a.y;
-  }
-  return s / 2;
-}
-
 function toSegment(p: Vec2, a: Vec2, b: Vec2): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -51,12 +42,13 @@ function toSegment(p: Vec2, a: Vec2, b: Vec2): number {
 /** Douglas–Peucker on an open chain, keeping both ends: the indices kept. */
 function chain(points: readonly Vec2[], from: number, to: number, step: number, keep: boolean[]): void {
   const stack: [number, number][] = [[from, to]];
-  while (stack.length > 0) {
-    const [i, j] = stack.pop()!;
+  for (let span = stack.pop(); span; span = stack.pop()) {
+    const [i, j] = span;
+    const a = cornerAt(points, i), b = cornerAt(points, j);
     let far = -1;
     let most = step;
     for (let k = i + 1; k < j; k++) {
-      const d = toSegment(points[k]!, points[i]!, points[j]!);
+      const d = toSegment(cornerAt(points, k), a, b);
       if (d > most) {
         most = d;
         far = k;
@@ -72,9 +64,20 @@ function chain(points: readonly Vec2[], from: number, to: number, step: number, 
 function ring(points: readonly Vec2[], step: number): Vec2[] {
   const n = points.length;
   if (n <= 3) return [...points];
-  const first = points[0]!;
+  const first = cornerAt(points, 0);
+  const fromFirst = (k: number) => {
+    const p = cornerAt(points, k);
+    return Math.hypot(p.x - first.x, p.y - first.y);
+  };
   let far = 1;
-  for (let k = 2; k < n; k++) if (Math.hypot(points[k]!.x - first.x, points[k]!.y - first.y) > Math.hypot(points[far]!.x - first.x, points[far]!.y - first.y)) far = k;
+  let farthest = fromFirst(1);
+  for (let k = 2; k < n; k++) {
+    const d = fromFirst(k);
+    if (d > farthest) {
+      farthest = d;
+      far = k;
+    }
+  }
   const keep = new Array<boolean>(n + 1).fill(false);
   keep[0] = keep[far] = keep[n] = true;
   const closed = [...points, first];
@@ -88,29 +91,32 @@ function deviation(points: readonly Vec2[], kept: readonly Vec2[], limit: number
   let worst = 0;
   for (const p of points) {
     let best = Infinity;
-    for (let i = 0; i < kept.length && best > 0; i++) best = Math.min(best, toSegment(p, kept[i]!, kept[(i + 1) % kept.length]!));
+    for (let i = 0; i < kept.length && best > 0; i++) best = Math.min(best, toSegment(p, cornerAt(kept, i), cornerAt(kept, (i + 1) % kept.length)));
     worst = Math.max(worst, best);
     if (worst > limit) return worst;
   }
   return worst;
 }
 
-const net = (outline: readonly Vec2[], holes: readonly (readonly Vec2[])[]): number => Math.abs(signedArea(outline)) - holes.reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+const net = (outline: readonly Vec2[], holes: readonly (readonly Vec2[])[]): number => Math.abs(signedPolygonArea(outline)) - holes.reduce((s, h) => s + Math.abs(signedPolygonArea(h)), 0);
 
 export function simplifyArea(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[], limits: SimplifyAreaLimits): SimplifiedArea | null {
   const before = net(outline, holes);
   if (!(before > 0)) return null;
-  const rings = [outline, ...holes];
   for (const step of STEPS_MM) {
     if (step > limits.toleranceMm) break;
-    const out = rings.map((r) => ring(r, step));
-    if (out.some((r) => r.length < 3 || r.length > limits.maxPoints)) continue;
-    const [o, ...h] = out as [Vec2[], ...Vec2[][]];
+    const o = ring(outline, step);
+    const simplified = holes.map((drawn) => ({ drawn, kept: ring(drawn, step) }));
+    const h = simplified.map(({ kept }) => kept);
+    if ([o, ...h].some((r) => r.length < 3 || r.length > limits.maxPoints)) continue;
     if (areaRingsProblem(o, h)) continue;
     const share = Math.abs(net(o, h) - before) / before;
     if (share > limits.areaShare) continue;
-    let worst = 0;
-    for (let i = 0; i < rings.length && worst <= limits.toleranceMm; i++) worst = Math.max(worst, deviation(rings[i]!, out[i]!, limits.toleranceMm));
+    let worst = deviation(outline, o, limits.toleranceMm);
+    for (const { drawn, kept } of simplified) {
+      if (worst > limits.toleranceMm) break;
+      worst = Math.max(worst, deviation(drawn, kept, limits.toleranceMm));
+    }
     if (worst > limits.toleranceMm) continue;
     return { outline: o, holes: h, deviationMm: worst, areaShare: share };
   }

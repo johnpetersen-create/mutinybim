@@ -23,6 +23,11 @@ export function kernelToScene(x: number, y: number, elevationMm: number): Vec3Tu
   return [x * MM, elevationMm * MM, -y * MM];
 }
 
+/** Scene metres back to a kernel point, millimetres. */
+export function sceneToPoint(point: { readonly x: number; readonly y: number; readonly z: number }): { x: number; y: number; z: number } {
+  return { ...sceneToKernel(point), z: point.y / MM };
+}
+
 /** Scene metres back to kernel plan millimetres (elevation dropped). */
 export function sceneToKernel(point: { readonly x: number; readonly z: number }): { x: number; y: number } {
   return { x: point.x / MM, y: -point.z / MM };
@@ -47,16 +52,15 @@ const SCENE_TO_IFC: Mat4Rows = [
 ];
 
 export function multiply(a: Mat4Rows, b: Mat4Rows): Mat4Rows {
-  const row = (r: number): [number, number, number, number] => {
-    const out: [number, number, number, number] = [0, 0, 0, 0];
-    for (let c = 0; c < 4; c++) {
-      let sum = 0;
-      for (let k = 0; k < 4; k++) sum += a[r]![k]! * b[k]![c]!;
-      out[c] = sum;
-    }
-    return out;
-  };
-  return [row(0), row(1), row(2), row(3)];
+  const [b0, b1, b2, b3] = b;
+  // Starting each sum at 0 keeps an empty cell 0, never -0.
+  const row = (r: Mat4Rows[number]): Mat4Rows[number] => [
+    0 + r[0] * b0[0] + r[1] * b1[0] + r[2] * b2[0] + r[3] * b3[0],
+    0 + r[0] * b0[1] + r[1] * b1[1] + r[2] * b2[1] + r[3] * b3[1],
+    0 + r[0] * b0[2] + r[1] * b1[2] + r[2] * b2[2] + r[3] * b3[2],
+    0 + r[0] * b0[3] + r[1] * b1[3] + r[2] * b2[3] + r[3] * b3[3],
+  ];
+  return [row(a[0]), row(a[1]), row(a[2]), row(a[3])];
 }
 
 /**
@@ -70,16 +74,18 @@ export function ifcPlacementToScene(ifcRows: Mat4Rows): Mat4Rows {
 
 /** Column-major flat array, the layout THREE.Matrix4.fromArray expects. */
 export function toColumnMajor(rows: Mat4Rows): number[] {
-  const out: number[] = [];
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out.push(rows[r]![c]!);
-  return out;
+  const [a, b, c, d] = rows;
+  return [
+    a[0], b[0], c[0], d[0],
+    a[1], b[1], c[1], d[1],
+    a[2], b[2], c[2], d[2],
+    a[3], b[3], c[3], d[3],
+  ];
 }
 
 export function transformPoint(rows: Mat4Rows, p: Vec3Tuple): Vec3Tuple {
-  const v = [p[0], p[1], p[2], 1] as const;
-  const out = [0, 0, 0];
-  for (let r = 0; r < 3; r++) out[r] = rows[r]![0]! * v[0] + rows[r]![1]! * v[1] + rows[r]![2]! * v[2] + rows[r]![3]! * v[3];
-  return [out[0]!, out[1]!, out[2]!];
+  const at = (row: Mat4Rows[number]) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3];
+  return [at(rows[0]), at(rows[1]), at(rows[2])];
 }
 
 /** A point in a reference file's own frame (IFC axes, metres) to scene metres, through that reference's placement. */

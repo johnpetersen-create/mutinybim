@@ -73,7 +73,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 const MM_PER_FT = 304.8;
 
 const DRAIN_KINDS: ReadonlySet<string> = new Set(["sanitary", "grease_waste", "indirect_waste"]);
-const POTABLE_KINDS: ReadonlySet<string> = new Set(["domestic_cold_water", "domestic_hot_water", "domestic_hot_water_return"]);
+export const POTABLE_KINDS: ReadonlySet<string> = new Set(["domestic_cold_water", "domestic_hot_water", "domestic_hot_water_return"]);
 
 // ------------------------------------------------------------------ shared helpers
 
@@ -455,7 +455,7 @@ function intakeTargetsInModel(ctx: RuleContext, vtrId: ElementId): IntakeTarget[
 
 // ------------------------------------------------------------------ gas water heater / appliance helpers
 
-function isGasFiredPart(part: PartInstance, def: PartTypeDefinition): boolean {
+export function isGasFiredPart(part: PartInstance, def: PartTypeDefinition): boolean {
   const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
   if (starter === "WH-E" || starter === "WH-ET") return false;
   const heaterKind = readStringParam(def, part, "heater_kind").toLowerCase();
@@ -472,7 +472,7 @@ function isGasFiredPart(part: PartInstance, def: PartTypeDefinition): boolean {
   return /\b(gas[- ]?fired|natural[- ]?gas|propane|gas[- ]?water[- ]?heater|gas[- ]?furnace|gas[- ]?boiler)\b/i.test(text);
 }
 
-function isWaterHeaterPart(els: Elements, part: PartInstance, def: PartTypeDefinition): boolean {
+export function isWaterHeaterPart(els: Elements, part: PartInstance, def: PartTypeDefinition): boolean {
   if (plumbingSourceRole(els, part) === "water_heater") return true;
   if (readStringParam(def, part, "heater_kind") !== "") return true;
   const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
@@ -634,12 +634,21 @@ function isPrvFitting(els: Elements, fit: RunFitting): boolean {
   return rf?.family.pipe?.accessory === "prv" || /\bprv\b/i.test(fit.family ?? "");
 }
 
-function isCheckOrClosingFitting(els: Elements, fit: RunFitting): boolean {
+export function isCheckOrClosingFitting(els: Elements, fit: RunFitting): boolean {
   if (isPrvFitting(els, fit) || fit.family === "pipe.valve.check") return true;
   return /\b(check|prv|backflow|rpz|dcva)\b/i.test(fit.family ?? "");
 }
 
-function isClosingDevicePart(els: Elements, part: PartInstance): boolean {
+/** A closed supply or pressure reducer alone does not establish a check on a return. */
+export function hasCheckValve(els: Elements, part: PartInstance): boolean {
+  const def = partDef(els, part);
+  if (!def) return false;
+  const declared = readParam(def, part, "check_valve");
+  if (declared !== undefined) return declared === true;
+  return def.category === "pipe_accessory" && [def.familyName, def.typeName].some((name) => /^(?:swing |spring |lift |double )?check[- ]?valve\b/i.test(name));
+}
+
+export function isClosingDevicePart(els: Elements, part: PartInstance): boolean {
   if (backflowDeviceKindOf(els, part) !== null || isPrvPart(els, part)) return true;
   const def = partDef(els, part);
   if (!def) return false;
@@ -647,7 +656,7 @@ function isClosingDevicePart(els: Elements, part: PartInstance): boolean {
   return def.category === "pipe_accessory" && /\b(check[- ]?valve|backflow|pressure[- ]?reducing)\b/i.test(partWords(def, part));
 }
 
-function isExpansionTankPart(els: Elements, part: PartInstance): boolean {
+export function isExpansionTankPart(els: Elements, part: PartInstance): boolean {
   const def = partDef(els, part);
   if (!def) return false;
   if (readParam(def, part, "expansion_tank") === true) return true;
@@ -865,16 +874,16 @@ const ventConnections = (ctx: RuleContext): ReadonlyMap<string, readonly Venting
     return by;
   });
 const trapVenting = (ctx: RuleContext): VentingBySystem => ctx.once("plumbing.venting.trap", () => byFixturePiping(ctx.model.elements, checkTrapVenting(ctx.model)));
-const ventLayout = (ctx: RuleContext) => ctx.once("plumbing.venting.layout", () => analyzeVentLayout(ctx.model));
+const ventLayout = (ctx: RuleContext) => ctx.once("plumbing.venting.layout", () => analyzeVentLayout(ctx.model, undefined, ctx.linked, ctx.linkedGap, ctx.linkedUnread));
 
 const isDrainSystem = (el: BimElement): el is MepSystem => el.kind === "mep_system" && (el.systemKind === "sanitary" || el.systemKind === "grease_waste");
 const isVentSystem = (el: BimElement): el is MepSystem => el.kind === "mep_system" && el.systemKind === "vent";
 
 /** One of the venting layout rules (#1128): its findings for this system, from the run's one walk of the piping. */
-function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: string; readonly severity: "error" | "warning"; readonly fixTool: string }): RuleDef {
+function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: string; readonly severity: "error" | "warning"; readonly fixTool: string; readonly version?: number }): RuleDef {
   return {
     id: spec.id,
-    version: 1,
+    version: spec.version ?? 1,
     pack: "systems",
     severity: spec.severity,
     title: spec.title,
@@ -882,8 +891,8 @@ function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: str
     partialModelReadIssue: (model, scope) => {
       // A named check needs the network even when no system survived the slice.
       // A slice can hide the roof above a terminal. Require the active roof providers
-      // for both consumers of the shared outlet check, including third-party ones.
-      const needsRoof = spec.id === "vent-roof-terminal" || spec.id === "air-admittance-valve-check";
+      // for every rule that checks an outlet against the roof.
+      const needsRoof = spec.id === "vent-roof-terminal" || spec.id === "vent-roof-review" || spec.id === "air-admittance-valve-check";
       const roofKinds = needsRoof ? surfaceFaceKinds().filter((kind) => surfaceFaceRow(kind)?.role === "roof") : [];
       // Keep local limits when the script read the project record by id.
       const missing = ["level", "part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", ...roofKinds].filter((kind) => !scope.holdsAll(kind));
@@ -901,6 +910,8 @@ function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: str
           subject: f.code,
           severity: f.severity,
           elementIds: [...f.elementIds],
+          ...(f.group ? { group: f.group } : {}),
+          ...(f.linkedRoof ? { linked: [{ modelId: f.linkedRoof.modelId, globalId: f.linkedRoof.globalId, name: f.linkedRoof.name, ifcClass: f.linkedRoof.ifcClass }] } : {}),
           at: { level: ctx.levelNameOf(anchor), x_ft: feet(f.at.x), y_ft: feet(f.at.y), z_ft: feet(f.at.z) },
           message: clip(f.message),
           fix: { tool: spec.fixTool, hint: f.fixHint },
@@ -919,8 +930,9 @@ export const ventLayoutRules: readonly RuleDef[] = [
   ventLayoutRule({ id: "wet-vent-connections", severity: "error", fixTool: "bim_run_script", title: "Horizontal wet vent takes a fixture outside the bathroom group or its floor, or two fixture drains through one connection (IPC 912.1)" }),
   ventLayoutRule({ id: "dry-vent-rise", severity: "error", fixTool: "bim_run_script", title: "Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5)" }),
   ventLayoutRule({ id: "vent-drain-back", severity: "warning", fixTool: "bim_run_script", title: "Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2)" }),
-  ventLayoutRule({ id: "air-admittance-valve-check", severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them" }),
-  ventLayoutRule({ id: "vent-roof-terminal", severity: "error", fixTool: "bim_run_script", title: "Vent terminal at or below the modeled roof, or missing roof geometry (IPC 903, vent terminals). Check the required extension and distances from openings separately" }),
+  ventLayoutRule({ id: "air-admittance-valve-check", version: 2, severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them" }),
+  ventLayoutRule({ id: "vent-roof-terminal", version: 3, severity: "error", fixTool: "bim_run_script", title: "Declared vent terminal at or below the modeled or linked roof (IPC 903, vent terminals). Check the required extension and distances from openings separately" }),
+  ventLayoutRule({ id: "vent-roof-review", version: 2, severity: "warning", fixTool: "bim_run_script", title: "Open vent pipe at or below the modeled or linked roof, or no roof over a declared vent terminal or only a linked roof's bounds (IPC 903, vent terminals). Check the intended outlet and roof geometry" }),
   ventLayoutRule({ id: "vent-header-sizing", severity: "error", fixTool: "bim_resize_run", title: "Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1)" }),
   ventLayoutRule({ id: "common-vent", severity: "error", fixTool: "bim_run_script", title: "A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3)" }),
 ];

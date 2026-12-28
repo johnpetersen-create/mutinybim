@@ -9,7 +9,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
+import { CEILINGS_FEATURE, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, evaluateSelfClashes, rendering, routes, runScript, sliceModel, units, type ScriptContext, type ScriptOutput } from "../src";
 
 const { ft, in: inch } = units;
@@ -18,7 +18,7 @@ const READS = { levels: true, kinds: ["wall", "opening", "run_segment", "run_fit
 
 async function output(model: ModelState, run: (ctx: ScriptContext) => void, reads: Parameters<typeof defineScript>[0]["reads"] = READS): Promise<ScriptOutput> {
   const script = defineScript({ kind: "layout", reads, parameters: {}, run });
-  return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:wall-opening-self-clash" });
+  return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], [...SERVER_FEATURES, CEILINGS_FEATURE]), values: {}, scriptHash: "sha256:wall-opening-self-clash" });
 }
 
 function apply(model: ModelState, out: ScriptOutput): ModelState {
@@ -40,7 +40,7 @@ const duct = (ctx: ScriptContext, size: ReturnType<typeof routes.round>, x: numb
     points: [{ x: ft(x), y: ft(-4) }, { x: ft(x), y: ft(endY) }],
   });
 
-describe("wall openings in the self-clash guard and checks.clashes", () => {
+describe("wall and ceiling openings in the self-clash guard and checks.clashes", () => {
   let unit: ModelState;
   beforeAll(async () => {
     installFirstPartyAddOns();
@@ -53,6 +53,25 @@ describe("wall openings in the self-clash guard and checks.clashes", () => {
       building.wallOpening(ctx, { wall, along: ft(12), width: inch(13), height: inch(9), sill: inch(CENTRE_IN - 4.5), mark: "L-1" });
       building.wallOpening(ctx, { wall, along: ft(20), diameter: inch(5), sill: inch(CENTRE_IN - 2.5), mark: "OA-2" });
     }));
+  });
+
+  it("keeps the ceiling rule on a riser warning and leaves a duct below the ceiling clear", async () => {
+    const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+    const room = apply(unit, await output(unit, (ctx) => {
+      building.ceiling(ctx, { level: "L2", height: ft(9), outline: [at(0, 1), at(10, 1), at(10, 10), at(0, 10)] });
+    }));
+    const preview = async (top: number) => evaluateSelfClashes(room, await output(room, (ctx) => {
+      routes.along(ctx, {
+        level: "L2", domain: "duct", size: routes.round(inch(10)), height: ft(1),
+        system: { id: "sa", kind: "supply_air", name: "Supply" },
+        points: [at(5, 5), { ...at(5, 5), height: ft(top) }],
+      });
+    }));
+    expect(await preview(8)).toMatchObject({ evaluated: true, total: 0 });
+    expect(await preview(12)).toMatchObject({
+      total: 1, byRule: { "ceiling-riser-opening": 1 },
+      warnings: [{ rule: "ceiling-riser-opening", severity: "info" }],
+    });
   });
 
   it("passes a round duct ending in its opening and a rectangular duct through a louver opening", async () => {

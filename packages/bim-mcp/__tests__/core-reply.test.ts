@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { callCore } from "../src/examples";
+import { callCore, runExample } from "../src/examples";
 
 test("the example runner refuses malformed text blocks and reads only the first reply", async () => {
   const client = new Client({ name: "example", version: "1" });
@@ -31,4 +31,21 @@ test("truncated JSON cannot start a preview or expose a partial reply", async ()
     status: "refused", message: "bim_check_output returned an unreadable reply.",
   });
   expect(reply).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { reply: { isError: true, content: [{ type: "text" as const, text: "private transport detail" }] }, detail: "bim_check_output refused. Check your model, options and access." },
+  { reply: { content: [{ type: "text" as const, text: JSON.stringify({ status: "has_issues", message: "Check the source." }) }] }, detail: "Check the source." },
+  { reply: { content: [{ type: "text" as const, text: "{}" }] }, detail: "No details returned." },
+])("the example stops at a failed check with no findings and reports $detail", async ({ reply, detail }) => {
+  const call = jest.spyOn(Client.prototype, "callTool").mockResolvedValue(reply);
+  try {
+    await expect(runExample("script", { repoRoot: process.cwd() })).rejects.toMatchObject({
+      name: "ExampleRunError", message: `bim_check_output: ${detail}`,
+    });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0]?.[0].name).toBe("bim_check_output");
+  } finally {
+    call.mockRestore();
+  }
 });

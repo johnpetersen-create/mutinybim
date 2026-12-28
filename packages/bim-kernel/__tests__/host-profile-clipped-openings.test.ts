@@ -52,6 +52,15 @@ describe("host cuts on a profiled wall", () => {
     expect(measuredValue(elements, "w", "qto.volume")).toBeCloseTo(1.836, 9);
   });
 
+  it("clips overlapping doors against the full semicircular face, including the portion past the chord length", () => {
+    const start = { x: 0, y: 0 }, end = { x: 6000, y: 0 };
+    const placement = { kind: "path", levelId: "lvl-1", start, segments: [{ kind: "arc", to: end, bulge: 1 }], offsetMm: 0, lateral: "center" };
+    const wall = wallRecord("w", start, end, { height: 2400, thickness: 200, placement });
+    const { elements } = modelOf([wall, door(3000), openingRecord("d2", "w", "door", 900, 2100, 3000)]);
+    expect(measuredValue(elements, "w", "qto.length")).toBeCloseTo(3 * Math.PI, 9);
+    expect(measuredValue(elements, "w", "qto.area_net")).toBeCloseTo(3 * Math.PI * 2.4 - 0.9 * 2.1, 9);
+  });
+
   it("cuts half a round opening centred on the slope", () => {
     const wall = wallRecord("w", { x: 0, y: 0 }, { x: 6000, y: 0 }, { bodyProfile: rising });
     const seed = openingRecord("round", "w", "window", 600, 600, 1500);

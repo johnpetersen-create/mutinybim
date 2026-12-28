@@ -338,6 +338,23 @@ describe("what the model refuses, in plain words", () => {
     expect(messages(changed((m) => ({ ...m, bodies: [...m.bodies, { id: "ground", name: "Frame", features: ["track_rail"] }] })))).toMatch(/"ground" is the part's fixed piece; give body "Frame" another id/);
   });
 
+  it("a body with no solids of its own carries another, as a steering knuckle carries its wheel", () => {
+    const def = changed((m) => ({
+      ...m,
+      closures: [],
+      bodies: [...m.bodies, { id: "knuckle", name: "Knuckle", features: [] }],
+      joints: [
+        { kind: "revolute" as const, id: "kingpin", name: "Kingpin", parent: "ground", child: "knuckle", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" as const }, value: 90 },
+        { kind: "fixed" as const, id: "held", name: "Held", parent: "knuckle", child: "first" },
+      ],
+    }));
+    expect(messages(def)).toBe("");
+    expect(partTypeDefinitionSchema.parse(def).model).toEqual(def.model);
+    const turned = (id: string) => partBodyPoses(def).find((b) => b.id === id)?.transform;
+    expect(turned("first")).toEqual(turned("knuckle"));
+    expect(turned("first")?.[1]).toBeCloseTo(1);
+  });
+
   it("a body whose first feature cuts", () => {
     const cutFirst = changed((m) => ({ ...m, features: m.features.map((f) => (f.id === "first_leaf" && f.kind === "extrude" ? { ...f, operation: "cut" as const } : f)) }));
     expect(messages(cutFirst)).toMatch(/Body "First leaf": its first solid feature must add material \(join\)/);

@@ -217,7 +217,7 @@ export function defineScript<P extends ParameterDecls = Record<string, never>>(s
  * given ones over both. Refuses an unknown name, a missing required value
  * or one out of range, in words. Quantities may be given as measures.
  */
-export function resolveValues(manifest: ScriptManifest, given: Readonly<Record<string, ScriptValue | Measure>> = {}, presetId?: string): Record<string, ScriptValue> {
+export function resolveValues(manifest: ScriptManifest, given: Readonly<Record<string, ScriptValue | Measure | null>> = {}, presetId?: string): Record<string, ScriptValue> {
   const preset = presetId === undefined ? undefined : manifest.presets.find((p) => p.id === presetId);
   if (presetId !== undefined && !preset) throw new ScriptDefinitionError(`This script has no preset "${presetId}" (it has ${manifest.presets.map((p) => p.id).join(", ") || "none"}).`);
   const out: Record<string, ScriptValue> = {};

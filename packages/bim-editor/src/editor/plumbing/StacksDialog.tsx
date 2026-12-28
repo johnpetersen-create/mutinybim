@@ -26,7 +26,7 @@ interface Props {
 }
 
 /**
- * Systems › Stacks (ROADMAP P6): every sanitary, vent and storm
+ * Systems › Stacks (ROADMAP P6): every sanitary, vent, storm and condensate
  * stack drawn in the model, read from the pipe (floors, size, running DFU,
  * offsets, rooms served), with the number and name a person gives it and the
  * tag it prints (`4"//S/K/L//19`). Also where the base-of-stack check is turned
@@ -83,7 +83,7 @@ export function StacksDialog({ open, onOpenChange, model, editBlocked, submit }:
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl" data-testid="stacks-dialog">
         <DialogHeader>
           <DialogTitle>Stacks</DialogTitle>
-          <DialogDescription>Sanitary, vent and storm stacks drawn in the model. Floors, sizes, fixture units, offsets and rooms are read from the pipe; you give each stack its number. The tag prints size // system / rooms // number.</DialogDescription>
+          <DialogDescription>Number the sanitary, vent, storm and condensate (CD) stacks in the model. The pipe determines the floors, sizes, offsets and rooms. The tag shows size // system / rooms // number.</DialogDescription>
         </DialogHeader>
         {editBlocked && (
           <Alert data-testid="stacks-denied">
@@ -113,7 +113,7 @@ export function StacksDialog({ open, onOpenChange, model, editBlocked, submit }:
                 <Layers />
               </EmptyMedia>
               <EmptyTitle>No stacks drawn yet</EmptyTitle>
-              <EmptyDescription>Draw sanitary, vent or storm pipe that runs up through a floor (Plumbing › Route pipe), and it shows here as a stack to number.</EmptyDescription>
+              <EmptyDescription>Draw sanitary, vent, storm or condensate pipe that runs up through a floor (Plumbing › Route pipe), and it shows here as a stack to number.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (

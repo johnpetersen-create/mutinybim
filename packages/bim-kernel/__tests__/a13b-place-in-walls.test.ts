@@ -11,12 +11,14 @@
  */
 import { executeSpaceDesignCommand, SPACES_BOUNDED_NOT_YET } from "../src/spaces/space-commands";
 import { boundarySegmentsOnLevel } from "../src/spaces/boundaries/point";
-import { boundaryIndexStats } from "../src/spaces/boundaries/boundary-index";
+import { boundaryIndexStats, boundarySegmentsOfLevel } from "../src/spaces/boundaries/boundary-index";
+import { faceAround } from "../src/spaces/boundaries/face-walk";
+import { previewRoomFromWalls } from "../src/spaces/boundaries/preview";
 import { roomAt } from "../src/spaces/boundaries/room-at";
 import { spaceAreaM2 } from "../src/spaces/space-geometry";
 import { spaceAt } from "../src/spaces/space-index";
 import { SPACES_BOUNDED_FEATURE } from "../src/spaces/boundary-facts";
-import { carryRevision, withUpgradePolicy, type BimElement, type ModelState } from "../src";
+import { asElementId, carryRevision, withUpgradePolicy, type BimElement, type ModelState } from "../src";
 import { withPackSet } from "../src/packs";
 import { box, L1, L2, modelWith, wall, BUILTINS } from "./a13b-fixtures";
 
@@ -60,12 +62,71 @@ describe("a13b place a space in walls", () => {
     expect(r.error.elementIds?.length).toBe(1);
   });
 
+  it("defers the gap until the last search ring, keeping the first wall's claim on coincident ends", () => {
+    const seed = { x: 1600, y: 2000 };
+    const segments = [
+      { elementId: asElementId("east"), start: { x: 4000, y: 0 }, end: { x: 4000, y: 4000 } },
+      { elementId: asElementId("base"), start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } },
+      { elementId: asElementId("west"), start: { x: 0, y: 0 }, end: { x: 0, y: 4000 } },
+      { elementId: asElementId("also-west"), start: { x: 0, y: 4000 }, end: { x: 0, y: 0 } },
+    ];
+    expect(faceAround(segments, seed, false)).toEqual({ ok: false });
+    expect(faceAround(segments, seed)).toEqual({ ok: false, gap: { at: { x: 0, y: 4000 }, elementId: "also-west" } });
+    // The last wall meets the sides at exactly the half-millimetre tolerance.
+    const closed = [...segments, { elementId: asElementId("north"), start: { x: 0.5, y: 4000 }, end: { x: 3999.5, y: 4000 } }];
+    const face = faceAround(closed, seed, false);
+    expect(face).toMatchObject({ ok: true, boundary: expect.arrayContaining([expect.objectContaining({ elementId: "also-west" })]) });
+    expect(faceAround([...closed].reverse(), seed)).toEqual(face);
+  });
+
   it("a level with nothing bounding says so; walls on another level don't bound this one", () => {
     const m = modelWith(box("w", 0, 0, 6000, 4000));
     const r = run(() => executeSpaceDesignCommand(m, { type: "place_space_in_walls", spaceId: "s-1", levelId: "L2", seed: { x: 2500, y: 1500 } }));
     expect(!r.ok && r.error.message).toMatch(/nothing on this level bounds rooms yet/);
     expect(run(() => boundarySegmentsOnLevel(m, L2))).toEqual([]);
     expect(run(() => boundarySegmentsOnLevel(m, L1))).toHaveLength(8);
+  });
+
+  // Without its guards this search never ends, so a regression shows as a hung run.
+  it.each([{ x: NaN, y: 2000 }, { x: 3000, y: NaN }, { x: Infinity, y: 2000 }, { x: 1e21, y: 2000 }])("a point without real coordinates, or absurdly far off, is in no room: $x, $y", (seed) => {
+    const m = modelWith(box("w", 0, 0, 6000, 4000));
+    expect(run(() => previewRoomFromWalls(m.elements, L1, seed))).toEqual({ ok: false, message: expect.stringMatching(/the walls on this level don't enclose that point/) });
+  });
+
+  // One grid cell wide, in a cell whose number is past the safe integers. Counting through it never ended.
+  describe.each([
+    ["wall", 2, (x: number) => wall("divider", { x, y: 500 }, { x, y: 1500 })],
+    ["separation line", 1, (x: number) => ({ id: asElementId("divider"), kind: "space_separator", version: 1, authoredRev: {}, levelId: L1, start: { x, y: 500 }, end: { x, y: 1500 } }) as BimElement],
+  ])("a %s stored absurdly far off", (_kind, faces, divider) => {
+    const FAR = 1e21;
+    const seed = { x: 2500, y: 1500 };
+    const room = (m: ModelState) => run(() => roomAt(m.elements, L1, seed));
+    const held = (m: ModelState) => run(() => boundarySegmentsOfLevel(m.elements, L1)).filter((s) => s.elementId === "divider").length;
+    const plain = room(modelWith(box("w", 0, 0, 6000, 4000)));
+
+    it.each([["far off", FAR], ["nearby, outside the room", 9000]])("is indexed with the rest, and the room is still found: %s", (_, x) => {
+      const m = modelWith([...box("w", 0, 0, 6000, 4000), divider(x)]);
+      const found = room(m);
+      if (!found.ok || !plain.ok) throw new Error("not closed");
+      expect(found.outline).toEqual(plain.outline);
+      expect(held(m)).toBe(faces);
+    });
+
+    it("can be moved there and back, and the index follows each move", () => {
+      const at = (m: ModelState, x: number): ModelState => {
+        const next = { ...m, elements: { ...m.elements, divider: divider(x) } };
+        run(() => carryRevision(m.elements, next.elements, ["divider"]));
+        return next;
+      };
+      const near = modelWith([...box("w", 0, 0, 6000, 4000), divider(9000)]);
+      expect(room(near).ok).toBe(true);
+      const far = at(near, FAR);
+      expect([room(far).ok, held(far)]).toEqual([true, faces]);
+      const back = at(far, 9000);
+      expect([room(back).ok, held(back)]).toEqual([true, faces]);
+      expect(run(() => boundaryIndexStats(back.elements))).toEqual({ levelBuilds: 1, advances: 2 });
+      expect(run(() => boundarySegmentsOnLevel(back, L1))).toEqual(run(() => boundarySegmentsOnLevel(modelWith([...box("w", 0, 0, 6000, 4000), divider(9000)]), L1)));
+    });
   });
 
   it("a second click in the same room is refused; a retried id is refused", () => {

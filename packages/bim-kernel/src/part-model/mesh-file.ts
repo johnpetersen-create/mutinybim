@@ -1,12 +1,17 @@
 import type { TriangleMesh } from "@permitzip/bim-geometry";
 import { meshBounds } from "./mat4";
-import { parseContentDigest } from "../authorship/canonical";
+import { matchesContentDigest, parseContentDigest } from "../authorship/canonical";
 import { sha384Digest } from "../authorship/sha384";
 import { mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
-import { asElementId, type BimElement, type ElementId, type ModelElementBase, type Vec2 } from "../types";
-import { addImportedBodyFallback, importedBodiesChanged } from "./bodies";
+import { asElementId, type BimElement, type ElementId, type ModelElementBase, type ModelState, type Vec2 } from "../types";
+import { addImportedBodyFallback, importedBodiesChanged, type AnyFeature } from "./bodies";
+import { parseBranchModelId } from "../branches/types";
+import { modelInForce } from "../packs/scope";
 import type { PartTypeDefinition } from "../parts";
-import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2 } from "./schema-2";
+import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2, type SkinSurfaceRef } from "./schema-2";
+import { isSkinFile, readSkinFile, SKIN_FILE_FORMAT, skinFileInfoSchema, skinPictureDigests, type SkinFile, type SkinFileInfo } from "./skin-file";
+import { storedField } from "../stored-record";
+import { VISUAL_FILE_FORMAT, visualFileIn, visualFileInfoSchema, type VisualFileInfo } from "./visual-file";
 
 /**
  * Mesh files: a part's exact shape as triangles, kept beside the model and named by its content digest, never inline.
@@ -17,7 +22,7 @@ import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2 } from "./sc
  *   which files it needs, and its counts, box, volume and area read without the file. Several types may name one.
  * - A **part type** draws it as a modeled part with one imported body (`format: "mbmesh"`, `contentHash` the digest,
  *   `fileId` the record's id): the path a vendor's glTF body already takes. The kernel never opens the file: a host
- *   loads it (`MeshFileBodies`), and a body not loaded is said in words, never drawn as another shape.
+ *   loads it for that model (`MeshFileBodies`), and a body not loaded is said in words, never drawn as another shape.
  *
  * File layout (little-endian):
  *
@@ -28,6 +33,9 @@ import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2 } from "./sc
  *   then         T × (a, b, c) uint32 vertex numbers from 0, counter-clockwise seen from outside
  *
  * Its digest is `sha384:` of the whole file. Float64, so an export writes back the numbers the file was read from.
+ *
+ * A surface that bends (`mbskin`, `skin-file.ts`) is kept, named and loaded the same way, and drawn by a `skin`.
+ * The detailed look of a part (`glb`, `visual-file.ts`) is kept and named the same way, and loaded only from near by.
  */
 
 export const MESH_FILE_KIND = "mesh_file";
@@ -40,6 +48,9 @@ const HEADER_BYTES = 16;
  * is never bigger than a body the editor would take. 500,000 corners and 300,000 triangles make at most 15.6 MB.
  */
 export const MESH_FILE_LIMITS = { vertices: 500_000, triangles: 300_000, extentMm: 300_000 } as const;
+
+/** The biggest a mesh file can be, in bytes. A host refuses more before it reads the file. */
+export const MESH_FILE_MAX_BYTES = 16 + MESH_FILE_LIMITS.vertices * 24 + MESH_FILE_LIMITS.triangles * 12;
 
 /** Box of a mesh in its part's frame, millimetres. */
 export interface MeshFileBounds {
@@ -63,15 +74,20 @@ export interface MeshFileInfo {
   readonly areaMm2: number;
 }
 
-/** A mesh file the model names (a record outside the element union, `kinds/records/rows.ts`). */
+/** A mesh file the model names (kept through a kind row, `kinds/records/rows.ts`). */
 export interface MeshFileRecord extends ModelElementBase {
   readonly kind: typeof MESH_FILE_KIND;
   /**
    * Everything it holds, all read from the file. No import's provenance: a record is named and written by its content
    * alone, so two imports sharing a shape (two linked files, two branches) add the very same record.
    */
-  readonly mesh: MeshFileInfo;
+  readonly mesh?: MeshFileInfo | SkinFileInfo;
+  /** The same of a detailed look. A page or a server from before there were any reads `mesh` only, and leaves this alone. */
+  readonly file?: VisualFileInfo;
 }
+
+/** What a `mesh_file` record keeps: a solid's file, a surface's that bends, or a detailed look's. */
+export type StoredFileInfo = MeshFileInfo | SkinFileInfo | VisualFileInfo;
 
 /** A mesh read back from its file. */
 export interface MeshFileMesh {
@@ -79,15 +95,17 @@ export interface MeshFileMesh {
   readonly indices: Uint32Array;
 }
 
+const AXES = [0, 1, 2] as const;
+
 /** Box of float64 corners (bim-geometry's `meshBounds` reads float32). */
 function boundsOf(positions: ArrayLike<number>): { min: [number, number, number]; max: [number, number, number] } {
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i + 2 < positions.length; i += 3) {
-    for (let a = 0; a < 3; a++) {
+    for (const a of AXES) {
       const v = positions[i + a] as number;
-      if (v < min[a]!) min[a] = v;
-      if (v > max[a]!) max[a] = v;
+      if (v < min[a]) min[a] = v;
+      if (v > max[a]) max[a] = v;
     }
   }
   return positions.length === 0 ? { min: [0, 0, 0], max: [0, 0, 0] } : { min, max };
@@ -108,8 +126,21 @@ export function encodeMeshFile(positions: ArrayLike<number>, indices: ArrayLike<
   return out;
 }
 
+/** How many corners or triangles are read before whoever is waiting gets a turn: a few milliseconds' work at most. */
+const SLICE = 4096;
+/** Work that can stop between slices, for a page people are using meanwhile. */
+type Sliced<T> = Generator<undefined, T>;
+/** The same work, all at once. */
+function atOnce<T>(work: Sliced<T>): T {
+  for (let step = work.next(); ; step = work.next()) if (step.done) return step.value;
+}
+
 /** A mesh file read back, or why it can't be one. Every number is checked: a file is data from outside. */
 export function decodeMeshFile(bytes: Uint8Array): MeshFileMesh | string {
+  return atOnce(decodingMeshFile(bytes));
+}
+
+function* decodingMeshFile(bytes: Uint8Array): Sliced<MeshFileMesh | string> {
   if (bytes.length < HEADER_BYTES) return "it is too short to be a mesh file";
   for (let i = 0; i < MAGIC.length; i++) if (bytes[i] !== MAGIC.charCodeAt(i)) return "it isn't a mesh file (MBMESH01)";
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -120,12 +151,14 @@ export function decodeMeshFile(bytes: Uint8Array): MeshFileMesh | string {
   const positions = new Float64Array(v * 3);
   let at = HEADER_BYTES;
   for (let i = 0; i < positions.length; i++, at += 8) {
+    if (i % (3 * SLICE) === 0) yield;
     const n = view.getFloat64(at, true);
     if (!Number.isFinite(n)) return "it has a corner that isn't a number";
     positions[i] = n;
   }
   const indices = new Uint32Array(t * 3);
   for (let i = 0; i < indices.length; i++, at += 4) {
+    if (i % (3 * SLICE) === 0) yield;
     const k = view.getUint32(at, true);
     if (k >= v) return `triangle ${Math.floor(i / 3) + 1} names corner ${k + 1}, which isn't in the file`;
     indices[i] = k;
@@ -161,6 +194,10 @@ export interface CheckedMesh extends MeshFileMesh {
  * 5. Its volume must be more than nothing, and within the limits.
  */
 export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<number>): CheckedMesh | string {
+  return atOnce(checkingMesh(positionsIn, indicesIn));
+}
+
+function* checkingMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<number>): Sliced<CheckedMesh | string> {
   const nIn = Math.floor(positionsIn.length / 3);
   if (indicesIn.length === 0 || indicesIn.length % 3 !== 0) return "it has no triangles";
   if (indicesIn.length / 3 > MESH_FILE_LIMITS.triangles) return `it has ${indicesIn.length / 3} triangles, more than the ${MESH_FILE_LIMITS.triangles} a mesh file holds`;
@@ -169,6 +206,7 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   const remap = new Uint32Array(nIn);
   const kept: number[] = [];
   for (let i = 0; i < nIn; i++) {
+    if (i % SLICE === 0) yield;
     // `+ 0` makes a −0 corner 0: the same place, and the same bytes however a file wrote it (an export writes no −0).
     const x = (positionsIn[i * 3] ?? NaN) + 0, y = (positionsIn[i * 3 + 1] ?? NaN) + 0, z = (positionsIn[i * 3 + 2] ?? NaN) + 0;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return "it has a corner that isn't a number";
@@ -186,6 +224,7 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   const tris: number[] = [];
   let collapsed = 0;
   for (let t = 0; t < indicesIn.length; t += 3) {
+    if (t % (3 * SLICE) === 0) yield;
     const raw = [indicesIn[t], indicesIn[t + 1], indicesIn[t + 2]];
     if (raw.some((k) => k === undefined || !Number.isInteger(k) || k < 0 || k >= nIn)) return `triangle ${t / 3 + 1} names a corner that isn't there`;
     const [a, b, c] = raw.map((k) => remap[k as number] as number) as [number, number, number];
@@ -199,6 +238,7 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   if (tris.length === 0) return "it has no triangles with an area";
   const positionsOut: number[] = [];
   for (let i = 0; i < tris.length; i++) {
+    if (i % (3 * SLICE) === 0) yield;
     const k = tris[i] as number;
     if (used[k] === -1) {
       used[k] = positionsOut.length / 3;
@@ -213,6 +253,7 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   const edgeKey = (a: number, b: number) => (a < b ? a * nv + b : b * nv + a);
   const byEdge = new Map<number, number[]>();
   for (let t = 0; t < nt; t++) {
+    if (t % SLICE === 0) yield;
     for (let e = 0; e < 3; e++) {
       const k = edgeKey(tris[t * 3 + e] as number, tris[t * 3 + ((e + 1) % 3)] as number);
       const list = byEdge.get(k);
@@ -220,8 +261,9 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
       else byEdge.set(k, [t]);
     }
   }
-  let open = 0, many = 0;
+  let open = 0, many = 0, looked = 0;
   for (const list of byEdge.values()) {
+    if (looked++ % SLICE === 0) yield;
     if (list.length === 1) open++;
     else if (list.length > 2) many++;
   }
@@ -229,17 +271,16 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   if (many > 0) return `it isn't one solid surface: ${many} ${many === 1 ? "edge is" : "edges are"} shared by three or more triangles`;
   // 4. Wound one way round each piece: walk from triangle to neighbour; a shared edge runs opposite ways in two triangles wound alike.
   const flip = new Int8Array(nt); // 0 unseen, 1 as given, -1 turned
-  const pieceOf = new Int32Array(nt).fill(-1);
-  const pieces: number[] = [];
+  let pieces = 0;
   const corner = (t: number, e: number) => (flip[t] === -1 ? tris[t * 3 + (2 - e)] : tris[t * 3 + e]) as number;
+  let walked = 0;
   for (let start = 0; start < nt; start++) {
     if (flip[start] !== 0) continue;
-    const piece = pieces.length;
-    pieces.push(0);
+    pieces++;
     flip[start] = 1;
-    pieceOf[start] = piece;
     const stack = [start];
     while (stack.length > 0) {
+      if (walked++ % SLICE === 0) yield;
       const t = stack.pop() as number;
       for (let e = 0; e < 3; e++) {
         const a = corner(t, e), b = corner(t, (e + 1) % 3);
@@ -250,7 +291,6 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
         const want: 1 | -1 = sameWay ? 1 : -1;
         if (flip[other] === 0) {
           flip[other] = want;
-          pieceOf[other] = piece;
           stack.push(other);
         } else if (flip[other] !== want) return "it is a one-sided surface: its triangles can't all face out";
       }
@@ -259,34 +299,29 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   // One piece only. A hollow (a shell with another inside it) would be one solid, but telling a hollow from a piece
   // beside, across or touching the shell needs an exact inside test that edges and touching faces can fool, and real
   // nested hollows are rare in imported objects. So any mesh of more than one piece stays linked, saying so.
-  if (pieces.length > 1) return MESH_SEVERAL_PIECES;
+  if (pieces > 1) return MESH_SEVERAL_PIECES;
   // The piece keeps the way round most of its triangles are given in the file (a few wound against it are turned).
-  const against = new Array<number>(pieces.length).fill(0);
-  const size = new Array<number>(pieces.length).fill(0);
-  for (let t = 0; t < nt; t++) {
-    size[pieceOf[t] as number]! += 1;
-    if (flip[t] === -1) against[pieceOf[t] as number]! += 1;
-  }
-  for (let t = 0; t < nt; t++) {
-    const k = pieceOf[t] as number;
-    if (2 * (against[k] as number) > (size[k] as number)) flip[t] = flip[t] === -1 ? 1 : -1;
-  }
+  let against = 0;
+  for (let t = 0; t < nt; t++) if (flip[t] === -1) against++;
+  if (2 * against > nt) for (let t = 0; t < nt; t++) flip[t] = flip[t] === -1 ? 1 : -1;
   // Volumes from the middle of the box, for precision.
   const box = boundsOf(positionsOut);
-  const mid = [0, 1, 2].map((a) => (box.min[a]! + box.max[a]!) / 2) as [number, number, number];
-  for (let a = 0; a < 3; a++) if (box.max[a]! - box.min[a]! > MESH_FILE_LIMITS.extentMm) return `it is ${Math.round((box.max[a]! - box.min[a]!) / 1000)} m across, more than a part may be (${MESH_FILE_LIMITS.extentMm / 1000} m)`;
-  const p = (k: number, a: number) => (positionsOut[k * 3 + a] as number) - mid[a]!;
+  const middle = (a: 0 | 1 | 2) => (box.min[a] + box.max[a]) / 2;
+  const mid = [middle(0), middle(1), middle(2)] as const;
+  const extents = AXES.map((a) => box.max[a] - box.min[a]);
+  for (const extent of extents) if (extent > MESH_FILE_LIMITS.extentMm) return `it is ${Math.round(extent / 1000)} m across, more than a part may be (${MESH_FILE_LIMITS.extentMm / 1000} m)`;
+  const p = (k: number, a: 0 | 1 | 2) => (positionsOut[k * 3 + a] as number) - mid[a];
+  let volume = 0;
   for (let t = 0; t < nt; t++) {
+    if (t % SLICE === 0) yield;
     const a = corner(t, 0), b = corner(t, 1), c = corner(t, 2);
     const det = p(a, 0) * (p(b, 1) * p(c, 2) - p(b, 2) * p(c, 1)) - p(a, 1) * (p(b, 0) * p(c, 2) - p(b, 2) * p(c, 0)) + p(a, 2) * (p(b, 0) * p(c, 1) - p(b, 1) * p(c, 0));
-    pieces[pieceOf[t] as number]! += det / 6;
+    volume += det / 6;
   }
-  let volume = 0;
-  for (const v of pieces) volume += v;
   // A piece that holds next to nothing (under a millionth of a millionth of the box's cube): a face given twice, back to
   // back, a sliver, or a speck beside the rest. Its volume can't be told from rounding, so it isn't kept.
-  const scale = Math.max(1, ...[0, 1, 2].map((a) => box.max[a]! - box.min[a]!)) ** 3;
-  if (pieces.some((v) => Math.abs(v) <= scale * 1e-12)) return "part of it encloses next to no volume: a face given twice, back to back, or a piece too thin or too small beside the rest to measure";
+  const scale = Math.max(1, ...extents) ** 3;
+  if (Math.abs(volume) <= scale * 1e-12) return "part of it encloses next to no volume: a face given twice, back to back, or a piece too thin or too small beside the rest to measure";
   // Inside out as a whole: every triangle turned.
   const outward = volume < 0 ? -1 : 1;
   volume = Math.abs(volume);
@@ -295,6 +330,7 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   const indices = new Uint32Array(nt * 3);
   let area = 0;
   for (let t = 0; t < nt; t++) {
+    if (t % SLICE === 0) yield;
     const turn = (flip[t] === -1) !== (outward === -1);
     if (turn) turned++;
     const [a, b, c] = [tris[t * 3] as number, tris[t * 3 + 1] as number, tris[t * 3 + 2] as number];
@@ -322,12 +358,14 @@ interface Point3 {
  */
 export function faceTriangles(loops: readonly (readonly Point3[])[]): number[] | null {
   const [outer, ...holes] = loops;
-  if (!outer || outer.length < 3) return null;
-  if (outer.length === 3 && holes.length === 0) return [outer[0]!.x, outer[0]!.y, outer[0]!.z, outer[1]!.x, outer[1]!.y, outer[1]!.z, outer[2]!.x, outer[2]!.y, outer[2]!.z];
+  if (!outer) return null;
+  const [first, second, third] = outer;
+  if (first === undefined || second === undefined || third === undefined) return null;
+  if (outer.length === 3 && holes.length === 0) return [first.x, first.y, first.z, second.x, second.y, second.z, third.x, third.y, third.z];
   // The face's normal (Newell's), and the axis it is most along, dropped to lay the face flat.
   let nx = 0, ny = 0, nz = 0;
   outer.forEach((p, i) => {
-    const q = outer[(i + 1) % outer.length]!;
+    const q = outer[i + 1] ?? first;
     nx += (p.y - q.y) * (p.z + q.z);
     ny += (p.z - q.z) * (p.x + q.x);
     nz += (p.x - q.x) * (p.y + q.y);
@@ -351,12 +389,18 @@ export function faceTriangles(loops: readonly (readonly Point3[])[]): number[] |
   const want = Math.abs(signedArea2(outer2)) - holes2.reduce((a, h) => a + Math.abs(signedArea2(h)), 0);
   let got = 0;
   const out: number[] = [];
+  const cornerAt = (t: number): Vec2 => {
+    const k = tri[t];
+    const q = k === undefined ? undefined : ring[k];
+    if (!q) throw new Error("A triangle of this face names a corner the face doesn't have.");
+    return q;
+  };
   for (let t = 0; t + 2 < tri.length; t += 3) {
-    let abc = [ring[tri[t]!]!, ring[tri[t + 1]!]!, ring[tri[t + 2]!]!];
+    const a = cornerAt(t), b = cornerAt(t + 1), c = cornerAt(t + 2);
+    const abc = [a, b, c];
     const area = signedArea2(abc);
     got += Math.abs(area);
-    if (area * sign < 0) abc = [abc[0]!, abc[2]!, abc[1]!];
-    for (const q of abc) {
+    for (const q of area * sign < 0 ? [a, c, b] : abc) {
       const p = back.get(`${q.x},${q.y}`);
       if (!p) return null;
       out.push(p.x, p.y, p.z);
@@ -394,19 +438,80 @@ export function meshFileOf(mesh: MeshFileMesh): { readonly bytes: Uint8Array; re
 }
 
 /** The record naming a mesh file: the same record for the same file, whoever adds it. */
-export function meshFileRecord(info: MeshFileInfo, partition?: ModelElementBase["partition"]): BimElement {
-  const record: MeshFileRecord = { id: meshFileId(info.digest), kind: MESH_FILE_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), mesh: info };
-  // A record kind outside the element union (`kinds/records/rows.ts`), stored like the others there.
-  return record as unknown as BimElement;
+export function meshFileRecord(info: StoredFileInfo, partition?: ModelElementBase["partition"]): MeshFileRecord {
+  return { id: meshFileId(info.digest), kind: MESH_FILE_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), ...(info.format === VISUAL_FILE_FORMAT ? { file: info } : { mesh: info }) };
 }
 
-/** What a `mesh_file` record keeps, when `el` is one. */
-export function meshFileInfoOf(el: BimElement | undefined): MeshFileInfo | null {
-  if (!el || String(el.kind) !== MESH_FILE_KIND) return null;
-  const mesh: unknown = Reflect.get(el, "mesh");
-  if (typeof mesh !== "object" || mesh === null) return null;
-  const digest: unknown = Reflect.get(mesh, "digest");
-  return typeof digest === "string" && parseContentDigest(digest) ? (mesh as MeshFileInfo) : null;
+const checkedInfos = new WeakMap<object, StoredFileInfo | null>();
+
+const formatOf = (stored: unknown): unknown => (typeof stored === "object" && stored !== null ? Reflect.get(stored, "format") : undefined);
+
+/**
+ * What a `mesh_file` record keeps, of any format, when `el` is one. Null for a format this version doesn't know: the
+ * record stays as it is, and nobody asks for its file or draws it as something else.
+ */
+export function storedFileInfoOf(el: object | undefined): StoredFileInfo | null {
+  if (!el || String(storedField(el, "kind")) !== MESH_FILE_KIND) return null;
+  const [mesh, file] = [storedField(el, "mesh"), storedField(el, "file")];
+  const stored = mesh ?? file, format = formatOf(stored);
+  if (typeof stored !== "object" || stored === null) return null;
+  const digest: unknown = Reflect.get(stored, "digest");
+  if (typeof digest !== "string" || !parseContentDigest(digest)) return null;
+  if (stored === mesh && format === MESH_FILE_FORMAT) return stored as MeshFileInfo;
+  const schema = stored === mesh && format === SKIN_FILE_FORMAT ? skinFileInfoSchema : stored === file && format === VISUAL_FILE_FORMAT ? visualFileInfoSchema : null;
+  if (!schema) return null;
+  let info = checkedInfos.get(stored);
+  if (info === undefined) checkedInfos.set(stored, (info = schema.safeParse(stored).data ?? null));
+  return info;
+}
+
+/** What a `mesh_file` record keeps about a solid's file, when `el` is one. */
+export function meshFileInfoOf(el: object | undefined): MeshFileInfo | null {
+  const info = storedFileInfoOf(el);
+  return info?.format === MESH_FILE_FORMAT ? info : null;
+}
+
+/** What a `mesh_file` record keeps about the file of a surface that bends, when `el` is one. */
+export function skinFileInfoOf(el: object | undefined): SkinFileInfo | null {
+  const info = storedFileInfoOf(el);
+  return info?.format === SKIN_FILE_FORMAT ? info : null;
+}
+
+/** What a `mesh_file` record keeps about the file of a detailed look, when `el` is one. */
+export function visualFileInfoOf(el: object | undefined): VisualFileInfo | null {
+  const info = storedFileInfoOf(el);
+  return info?.format === VISUAL_FILE_FORMAT ? info : null;
+}
+
+/**
+ * What a model's own `mesh_file` record keeps about the file with this digest, or null when it has none. This is
+ * what says a model may be given a stored file. A part type naming the digest doesn't count: any script can write a
+ * part type, and only a server writes the record (`refuseWrittenMeshFiles`).
+ */
+export function meshFileNamed(elements: Readonly<Record<string, BimElement>>, digest: string): StoredFileInfo | null {
+  if (!parseContentDigest(digest)) return null;
+  const info = storedFileInfoOf(elements[meshFileId(digest)]);
+  return info?.digest === digest ? info : null;
+}
+
+/** The same when that file is a detailed look, and null when it is anything else. */
+export function visualFileNamed(elements: Readonly<Record<string, BimElement>>, digest: string): VisualFileInfo | null {
+  const info = meshFileNamed(elements, digest);
+  return info?.format === VISUAL_FILE_FORMAT ? info : null;
+}
+
+/** The commands that may bring in a `mesh_file` record: a server lands it, or the model gets back one it had. */
+const MESH_FILE_WRITERS: ReadonlySet<string> = new Set(["import_elements", "merge_branch_part", "undo", "discard_branch_changes"]);
+
+/**
+ * Why this edit is refused, when it would add or change a `mesh_file` record and isn't one of the few that may. A
+ * host gives out a stored file by that record, so a person or a script that could write one could ask for any file
+ * whose digest they know.
+ */
+export function refuseWrittenMeshFiles(before: ModelState, command: string, after: Pick<ModelState, "elements">, changed: readonly ElementId[]): string | null {
+  if (MESH_FILE_WRITERS.has(command)) return null;
+  const written = changed.some((id) => String(after.elements[id]?.kind) === MESH_FILE_KIND && after.elements[id] !== before.elements[id]);
+  return written ? "A mesh file's record is written by the server that stores the file, never by an edit. Nothing changed." : null;
 }
 
 /** The imported body of a part type whose whole shape is one mesh file: one `join`, nothing else. */
@@ -420,15 +525,25 @@ export function meshFileBodyOf(def: PartTypeDefinition): ImportedBodyRef | null 
   return f.body;
 }
 
+/** The stored files a part type's shape is made from: its imported bodies' and its skins'. A merge asks this of stored types, so a damaged entry names none. */
+function shapeFilesOf({ model }: Pick<PartTypeDefinition, "model">): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] {
+  const stored: unknown = model?.features;
+  const features: readonly (AnyFeature | null | undefined)[] = Array.isArray(stored) ? stored : [];
+  return features.flatMap((f): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] => {
+    const file = f?.kind === "imported" && f.body?.format === MESH_FILE_FORMAT ? f.body : f?.kind === "skin" ? f.surface : null;
+    return typeof file?.fileId === "string" ? [file] : [];
+  });
+}
+
+/** Every stored file a part type names: those its shape is made from, and its detailed look. */
+export function storedFilesOf(def: Pick<PartTypeDefinition, "model" | "visualAsset">): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] {
+  const look = visualFileIn(def);
+  return look === null ? shapeFilesOf(def) : [...shapeFilesOf(def), { fileId: meshFileId(look), contentHash: look }];
+}
+
 /** The `mesh_file` record ids a part type names. */
 export function meshFileIdsOf(def: PartTypeDefinition): readonly ElementId[] {
-  const model = def.model;
-  if (!model || !("features" in model)) return [];
-  const out: ElementId[] = [];
-  for (const f of model.features as readonly { kind: string; body?: ImportedBodyRef }[]) {
-    if (f.kind === "imported" && f.body?.format === MESH_FILE_FORMAT) out.push(f.body.fileId as ElementId);
-  }
-  return out;
+  return storedFilesOf(def).map((f) => asElementId(f.fileId));
 }
 
 /**
@@ -453,67 +568,236 @@ export function meshFilePartModel(info: MeshFileInfo): PartModel2 {
   };
 }
 
+/** One mesh file as read: what is drawn (float32) and what an export writes (float64, as stored). */
+type ReadMeshFile = { readonly mesh: TriangleMesh; readonly exact: MeshFileMesh; readonly skin?: undefined } | { readonly skin: SkinFile; readonly mesh?: undefined; readonly exact?: undefined };
+
+/** Whether these bytes are the file this digest names, worked out away from the page where the page can (Web Crypto). */
+export const isStoredFile = async (digest: string, bytes: Uint8Array): Promise<boolean> => (globalThis.crypto?.subtle ? matchesContentDigest(bytes, digest) : sha384Digest(bytes) === digest);
+
+/** The model a file is held for: a branch is part of the model it came from. */
+const heldFor = (modelId: string): string => parseBranchModelId(modelId)?.baseModelId ?? modelId;
+
 /**
- * Mesh files a host has read, by digest: an imported-body source the kernel draws from (`bodies.ts`). `add` checks
- * the file against its digest and reads it; a file that doesn't match is refused, so a wrong file is never drawn.
+ * Mesh files a host has read: an imported-body source the kernel draws from (`bodies.ts`). `add` checks the file
+ * against its digest and reads it; a file that doesn't match is refused, so a wrong file is never drawn.
+ *
+ * Each file is held for a model, and only that model (its branches included) is drawn, exported or answered from it:
+ * a server holds many people's models at once, and any part type can name any digest. The model is the one being read
+ * (`modelInForce`); while none is, only shared files are found. Two models with the same file share one copy in memory.
  */
 export class MeshFileBodies {
-  private readonly meshes = new Map<string, TriangleMesh>();
-  private readonly exact = new Map<string, MeshFileMesh>();
+  private readonly files = new Map<string, ReadMeshFile>();
+  private readonly byModel = new Map<string, Set<string>>();
+  private readonly forAll = new Set<string>();
+  private readonly keys = new Map<string, number>();
+  private nextKey = 1;
+  /** The key of every model with no files of its own: 0 until a file is shared with all of them. */
+  private sharedKey = 0;
+  private readonly opened = new Map<string, number>();
+  private readonly apart = new Set<string>();
   private release: (() => void) | null = null;
 
-  /** Keep a file read from storage under the digest it was asked for. Returns why not, when it isn't kept. */
-  add(digest: string, bytes: Uint8Array): string | null {
-    if (sha384Digest(bytes) !== digest) return "the file doesn't match its digest";
-    const mesh = decodeMeshFile(bytes);
-    if (typeof mesh === "string") return mesh;
-    // Whoever wrote it, a file is drawn only as an import writes one: one closed solid, every corner once, wound out.
-    const solid = checkMesh(mesh.positions, mesh.indices);
-    if (typeof solid === "string") return `it isn't one closed solid: ${solid}`;
-    if (solid.turned + solid.collapsed + solid.merged > 0) return "it isn't written as an import writes one (corners repeated, triangles with no area or wound inwards)";
-    const positions = Float32Array.from(mesh.positions);
-    this.exact.set(digest, mesh);
-    this.meshes.set(digest, { positions, indices: mesh.indices, triangleCount: mesh.indices.length / 3, bounds: meshBounds(positions) });
-    if (this.release) importedBodiesChanged();
-    else this.release = addImportedBodyFallback({ body: (ref) => (ref.format === MESH_FILE_FORMAT ? this.meshes.get(ref.contentHash) ?? null : null) });
+  /** Keep a file read from storage under the digest it was asked for, for one model. Returns why not, when it isn't kept. */
+  add(modelId: string, digest: string, bytes: Uint8Array): string | null {
+    if (!modelId) return "it wasn't said which model it is for";
+    const why = this.read(digest, bytes);
+    if (why) return why;
+    this.hold(modelId, digest);
     return null;
   }
 
-  has(digest: string): boolean {
-    return this.meshes.has(digest);
+  /**
+   * `add` for a page somebody is moving in: the same checks, a slice at a time, with `turn` awaited whenever `sliceMs`
+   * is used up. `wanted` is asked after each: once it says no, nothing is kept.
+   */
+  async addInSlices(modelId: string, digest: string, bytes: Uint8Array, { turn, wanted, sliceMs = 6 }: { readonly turn: () => Promise<void>; readonly wanted: () => boolean; readonly sliceMs?: number }): Promise<string | null> {
+    if (!modelId) return "it wasn't said which model it is for";
+    if (!await isStoredFile(digest, bytes)) return "the file doesn't match its digest";
+    const work = this.reading(digest, bytes, await skinPictureDigests(bytes));
+    for (let since = performance.now(); ; ) {
+      if (!wanted()) return "nobody has this model open any more";
+      const step = work.next();
+      if (step.done) {
+        if (step.value) return step.value;
+        this.hold(modelId, digest);
+        return null;
+      }
+      if (performance.now() - since < sliceMs) continue;
+      await turn();
+      since = performance.now();
+    }
   }
 
-  /** The file's triangles, in its part's frame (mm), or null when it isn't loaded. */
-  mesh(digest: string): TriangleMesh | null {
-    return this.meshes.get(digest) ?? null;
+  private hold(modelId: string, digest: string): void {
+    const model = heldFor(modelId);
+    const held = this.byModel.get(model) ?? new Set<string>();
+    this.byModel.set(model, held.add(digest));
+    if (!this.apart.has(model)) return this.changed();
+    this.keys.delete(model);
+    this.answer();
   }
 
-  /** The file's own numbers (float64, as stored), or null when it isn't loaded: what an export writes. */
-  exactMesh(digest: string): MeshFileMesh | null {
-    return this.exact.get(digest) ?? null;
+  /** Keep a file that ships with the product (the Showcase's), for every model. Never a file a person brought. */
+  share(digest: string, bytes: Uint8Array): string | null {
+    const why = this.read(digest, bytes);
+    if (why) return why;
+    this.forAll.add(digest);
+    this.sharedKey = this.nextKey++;
+    this.changed();
+    return null;
+  }
+
+  private read(digest: string, bytes: Uint8Array): string | null {
+    if (sha384Digest(bytes) !== digest) return "the file doesn't match its digest";
+    return atOnce(this.reading(digest, bytes));
+  }
+
+  /** The digest is checked already. */
+  private *reading(digest: string, bytes: Uint8Array, pictures: readonly string[] | null = null): Sliced<string | null> {
+    if (this.files.has(digest)) return null;
+    if (isSkinFile(bytes)) {
+      const skin = readSkinFile(digest, bytes, pictures);
+      if (typeof skin === "string") return skin;
+      this.files.set(digest, { skin });
+      return null;
+    }
+    const mesh = yield* decodingMeshFile(bytes);
+    if (typeof mesh === "string") return mesh;
+    // Whoever wrote it, a file is drawn only as an import writes one: one closed solid, every corner once, wound out.
+    const solid = yield* checkingMesh(mesh.positions, mesh.indices);
+    if (typeof solid === "string") return `it isn't one closed solid: ${solid}`;
+    if (solid.turned + solid.collapsed + solid.merged > 0) return "it isn't written as an import writes one (corners repeated, triangles with no area or wound inwards)";
+    const positions = Float32Array.from(mesh.positions);
+    yield;
+    this.files.set(digest, { exact: mesh, mesh: { positions, indices: mesh.indices, triangleCount: mesh.indices.length / 3, bounds: meshBounds(positions) } });
+    return null;
+  }
+
+  private changed(): void {
+    this.keys.clear();
+    if (this.release) importedBodiesChanged();
+    else this.answer();
+  }
+
+  /** Be a source of shapes for whichever model is being read. */
+  private answer(): void {
+    this.release ??= addImportedBodyFallback({
+      body: (ref) => (ref.format === MESH_FILE_FORMAT ? this.mesh(modelInForce(), ref.contentHash) : null),
+      skin: (digest) => this.skin(modelInForce(), digest),
+      heldKey: () => this.heldKey(modelInForce()),
+    });
+  }
+
+  /** A small number for what this model draws from: 0 for nothing, and a new one after any change. It is read for every part drawn. */
+  private heldKey(modelId: string | null): number {
+    const model = modelId ? heldFor(modelId) : "";
+    if (!this.byModel.has(model)) return this.sharedKey;
+    let key = this.keys.get(model);
+    if (key === undefined) this.keys.set(model, (key = this.nextKey++));
+    return key;
+  }
+
+  /** Whether the file is loaded for this model (null: only a shared one counts). */
+  has(modelId: string | null, digest: string): boolean {
+    return this.forAll.has(digest) || (modelId !== null && (this.byModel.get(heldFor(modelId))?.has(digest) ?? false));
+  }
+
+  /** The file's triangles, in its part's frame (mm), or null when it isn't loaded for this model. */
+  mesh(modelId: string | null, digest: string): TriangleMesh | null {
+    return this.has(modelId, digest) ? this.files.get(digest)?.mesh ?? null : null;
+  }
+
+  /** The file's own numbers (float64, as stored), or null when it isn't loaded for this model: what an export writes. */
+  exactMesh(modelId: string | null, digest: string): MeshFileMesh | null {
+    return this.has(modelId, digest) ? this.files.get(digest)?.exact ?? null : null;
+  }
+
+  /** A surface that bends, as its file holds it, or null when it isn't loaded for this model. */
+  skin(modelId: string | null, digest: string): SkinFile | null {
+    return this.has(modelId, digest) ? this.files.get(digest)?.skin ?? null : null;
+  }
+
+  /** A picture a loaded surface brings, by the id its paint names it by (`skinPicture`). Null for any other. */
+  picture(modelId: string | null, fileId: string): Uint8Array | null {
+    const [digest = "", place] = fileId.split("#");
+    return place === undefined ? null : this.skin(modelId, digest)?.pictures[Number(place)] ?? null;
+  }
+
+  /** The file itself, of either format, to pass on to another process. Null when it isn't loaded for this model. */
+  file(modelId: string | null, digest: string): Uint8Array | null {
+    const mesh = this.exactMesh(modelId, digest);
+    return mesh ? encodeMeshFile(mesh.positions, mesh.indices) : this.skin(modelId, digest)?.bytes ?? null;
+  }
+
+  /**
+   * Say a model is open here, and get back what closes it. When the last one that opened it closes (two tabs' sessions,
+   * a model and its branch), its files are forgotten, except one another model holds or one that ships with the product.
+   * A model nobody opened this way keeps its files for as long as the process runs.
+   * `apart`: it is read only by name (`withModelInForce`) and is no part of any building, such as the figures people
+   * walk as. A file that comes for it leaves every drawing made so far as it is.
+   */
+  open(modelId: string, { apart = false }: { readonly apart?: boolean } = {}): () => void {
+    const model = heldFor(modelId);
+    if (apart) this.apart.add(model);
+    this.answer();
+    this.opened.set(model, (this.opened.get(model) ?? 0) + 1);
+    let closed = false;
+    return () => {
+      if (closed) return;
+      closed = true;
+      const left = (this.opened.get(model) ?? 1) - 1;
+      if (left > 0) {
+        this.opened.set(model, left);
+        return;
+      }
+      this.opened.delete(model);
+      this.forget(model);
+    };
+  }
+
+  private forget(model: string): void {
+    const held = this.byModel.get(model);
+    if (!held) return;
+    this.byModel.delete(model);
+    const apart = this.apart.delete(model);
+    for (const digest of held) {
+      if (this.forAll.has(digest) || [...this.byModel.values()].some((other) => other.has(digest))) continue;
+      this.files.delete(digest);
+    }
+    if (this.files.size === 0) this.clear();
+    else if (!apart) this.changed();
+  }
+
+  /** What is in memory: files read (each once, however many models hold it), and models holding any. */
+  get counts(): { readonly files: number; readonly models: number } {
+    return { files: this.files.size, models: this.byModel.size };
   }
 
   /** Forget every file and stop being a source. */
   clear(): void {
     this.release?.();
     this.release = null;
-    this.meshes.clear();
-    this.exact.clear();
+    this.files.clear();
+    this.byModel.clear();
+    this.apart.clear();
+    this.forAll.clear();
+    this.keys.clear();
+    this.sharedKey = 0;
   }
 }
 
-/** The process's mesh files: what this host has loaded (the editor's tab, the dev server, a test). */
+/** The process's mesh files: what this host has loaded, model by model (the editor's tab, the dev server, a test). */
 export const meshFileBodies = new MeshFileBodies();
 
-/** Whether a part type's whole shape is a mesh file this host has loaded (false for any other type). */
+/** Whether a part type's whole shape is a mesh file this host has loaded for the model being read (false for any other type). */
 export function meshFileLoaded(def: PartTypeDefinition): boolean {
   const ref = meshFileBodyOf(def);
-  return ref !== null && meshFileBodies.has(ref.contentHash);
+  return ref !== null && meshFileBodies.has(modelInForce(), ref.contentHash);
 }
 
-/** A mesh file's own numbers (float64) for an imported body, when this host has it loaded. */
+/** A mesh file's own numbers (float64) for an imported body, when this host has it loaded for the model being read. */
 export function meshFileExact(ref: ImportedBodyRef): MeshFileMesh | null {
-  return ref.format === MESH_FILE_FORMAT ? meshFileBodies.exactMesh(ref.contentHash) : null;
+  return ref.format === MESH_FILE_FORMAT ? meshFileBodies.exactMesh(modelInForce(), ref.contentHash) : null;
 }
 
 /**
@@ -524,7 +808,8 @@ export function meshFileExact(ref: ImportedBodyRef): MeshFileMesh | null {
  */
 export interface MeshFileStore {
   get(digest: string): Promise<Uint8Array | null>;
-  put(digest: string, bytes: Uint8Array): Promise<void>;
+  /** `modelId` is the model it is kept for, for a host whose store isn't one model's already. */
+  put(digest: string, bytes: Uint8Array, modelId: string): Promise<void>;
 }
 
 /** The key a store keeps a mesh file under: `mesh-files/sha384-<hex>.mbmesh`. */
@@ -546,23 +831,28 @@ export function memoryMeshFileStore(): MeshFileStore & { readonly files: Readonl
   };
 }
 
-/** Every mesh file digest a model names: its `mesh_file` records and its part types' mesh bodies. */
+/**
+ * The digests of the files a model's shapes are made from: its `mesh_file` records', and its part types' mesh bodies and
+ * skins. A host loads them all when it opens the model. A detailed look isn't one of them: it can be as big, and the
+ * page that draws it asks for it when somebody comes near.
+ */
 export function meshFileDigestsOf(elements: Readonly<Record<string, BimElement>>): readonly string[] {
   const out = new Set<string>();
   for (const el of Object.values(elements)) {
-    const info = meshFileInfoOf(el);
-    if (info) out.add(info.digest);
-    else if (el.kind === "part_type") {
-      const model = el.definition.model;
-      if (model && "features" in model) {
-        for (const f of model.features as readonly { kind: string; body?: ImportedBodyRef }[]) {
-          if (f.kind === "imported" && f.body?.format === MESH_FILE_FORMAT && parseContentDigest(f.body.contentHash)) out.add(f.body.contentHash);
-        }
-      }
-    }
+    const info = storedFileInfoOf(el);
+    if (info) { if (info.format !== VISUAL_FILE_FORMAT) out.add(info.digest); }
+    else if (el.kind === "part_type") for (const digest of shapeFileDigestsIn(el.definition)) out.add(digest);
   }
   return [...out];
 }
+
+const digestsOf = (files: ReturnType<typeof storedFilesOf>): readonly string[] => files.flatMap(({ contentHash }) => (parseContentDigest(contentHash) ? [contentHash] : []));
+
+/** Every stored file one part type names, by digest: what its copy, its guests and its model's storage need. */
+export const meshFileDigestsIn = (def: PartTypeDefinition): readonly string[] => digestsOf(storedFilesOf(def));
+
+/** Those its shape is made from, solids and surfaces that bend: without one, the part isn't drawn. */
+export const shapeFileDigestsIn = (def: PartTypeDefinition): readonly string[] => digestsOf(shapeFilesOf(def));
 
 /** What loading a model's mesh files found: the files now loaded, and each one that couldn't be, with why. */
 export interface MeshFilesLoaded {
@@ -571,15 +861,15 @@ export interface MeshFilesLoaded {
 }
 
 /**
- * Load every mesh file a model names that this host hasn't yet, from `store`, checked against its digest. A file
+ * Load every mesh file a model names that this host hasn't yet for that model, from `store`, checked against its digest. A file
  * the store hasn't got, or that doesn't match, is reported missing; the parts it shapes then say their file isn't
  * loaded, and draw nothing rather than a wrong shape.
  */
-export async function loadMeshFiles(elements: Readonly<Record<string, BimElement>>, store: Pick<MeshFileStore, "get">, bodies: MeshFileBodies = meshFileBodies): Promise<MeshFilesLoaded> {
+export async function loadMeshFiles(model: Pick<ModelState, "modelId" | "elements">, store: Pick<MeshFileStore, "get">, bodies: MeshFileBodies = meshFileBodies): Promise<MeshFilesLoaded> {
   let loaded = 0;
   const missing: { digest: string; why: string }[] = [];
-  for (const digest of meshFileDigestsOf(elements)) {
-    if (bodies.has(digest)) continue;
+  for (const digest of meshFileDigestsOf(model.elements)) {
+    if (bodies.has(model.modelId, digest)) continue;
     let bytes: Uint8Array | null;
     try {
       bytes = await store.get(digest);
@@ -591,7 +881,7 @@ export async function loadMeshFiles(elements: Readonly<Record<string, BimElement
       missing.push({ digest, why: "the store has no file with this digest" });
       continue;
     }
-    const why = bodies.add(digest, bytes);
+    const why = await bodies.addInSlices(model.modelId, digest, bytes, { turn: () => new Promise((resolve) => setTimeout(resolve, 0)), wanted: () => true });
     if (why) missing.push({ digest, why });
     else loaded++;
   }

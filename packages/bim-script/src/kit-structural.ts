@@ -2,6 +2,35 @@ import { equipmentOperatingMass, equipmentWeight } from "@permitzip/bim-pack-str
 export type { EquipmentWeightInput, EquipmentWeightResult } from "@permitzip/bim-pack-structural";
 import type { ScriptContext } from "./context";
 import { padFooting } from "./kit-pad-footing";
+import { wallFraming } from "./kit-wall-framing";
+import { floorFraming } from "./kit-floor-framing";
+import { houseFraming } from "./kit-house-framing";
+import { roofFraming } from "./kit-roof-framing";
+import { gravityTransfer } from "./kit-gravity-transfer";
+import { lateralSystem } from "./kit-lateral";
+import { connectorCatalog } from "./kit-connector-catalog";
+import { connectors } from "./kit-connectors";
+import { fireBlocking } from "./kit-fire-blocking";
+import { wallBracing } from "./kit-wall-bracing";
+import { framingCuts } from "./kit-framing-cuts";
+import { serviceNetworks } from "./kit-service-networks";
+import { serviceRoutes } from "./kit-service-routes";
+import { woodOrder } from "./kit-wood-order";
+import { lumberOrder } from "./kit-lumber-order";
+import { woodFabrication } from "./kit-wood-fabrication";
+import { woodEngineering } from "./kit-wood-engineering";
+import { woodPurchase } from "./kit-wood-purchase";
+import { woodHouse } from "./kit-wood-house";
+import { roofUplift } from "./kit-roof-uplift";
+import { foundationDepth } from "./kit-foundation-depth";
+import { foundationLayout } from "./kit-foundation-layout";
+import { masonry } from "./kit-masonry";
+import { structuralSheetSet } from "./kit-structural-sheet-set";
+import { steelFraming } from "./kit-steel-framing";
+import { steelDecks } from "./kit-steel-deck";
+import { woodDesign } from "./kit-wood-design";
+import { woodMembers } from "./kit-wood-member";
+import { woodProducts } from "./kit-wood-products";
 import { measureIn, qty, to, type Measure, type UnitCode } from "@permitzip/bim-units";
 import type { StructuralLoadCriteriaReadResult as StructuralPackLoadCriteriaReadResult, StructuralLoadCriterionKey } from "@permitzip/bim-pack-structural";
 
@@ -210,4 +239,4 @@ function equipmentMass(ctx: ScriptContext, partId: string): Measure | null {
 }
 
 /** Structural script kit. Reads are subject to the script's declared model slice. */
-export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, equipmentMass, equipmentWeight, ...padFooting });
+export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, equipmentMass, equipmentWeight, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });

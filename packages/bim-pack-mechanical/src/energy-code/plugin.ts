@@ -2,11 +2,11 @@
 
 import { defineCalc, loadProvisionSet, recordedProvisionSet, type CalcIssue, type CalcValue, type Citation, type CompiledProvisionSet, type ProvisionResult } from "@permitzip/bim-calc";
 import type { ModelState } from "@permitzip/bim-kernel";
-import { ENERGY_CODE_INPUT_DEFS, energyCodeValueIssue } from "@permitzip/bim-pack-thermal";
+import { economizerLimitText, ENERGY_CODE_INPUT_DEFS, energyCodeValueIssue } from "@permitzip/bim-pack-thermal";
 import { z } from "zod";
-import { declaredFacts, energyCodeProject, energyCodeUnits, evaluateEnergyCode, selectEnergyCodeUnits } from "./read-units";
+import { declaredFacts, energyCodeProject, energyCodeUnits, evaluateEnergyCode, selectEnergyCodeUnits, type EnergyCodeUnit } from "./read-units";
 import { comcheckTable, ENERGY_CODE_REVIEW_NOTE, energyCodeStatus, energyCodeStatusText, openItemsTable, overallStatusText, requirementsTable, type CheckedUnit, type EnergyCodeTable } from "./tables";
-import { ENERGY_CODE_SCOPE } from "./vocabulary";
+import { ENERGY_CODE_SCOPE, HIGH_LIMIT_FACTS } from "./vocabulary";
 
 const value = z.union([z.number(), z.string().max(400), z.boolean()]);
 const energyCodeInput = z
@@ -58,6 +58,15 @@ function declaredIssue(set: CompiledProvisionSet, of: "item" | "project", name: 
   return typeof v === want ? null : `${name} is ${fact.type === "quantity" ? `a number${fact.unit ? `, ${fact.unit}` : ""}` : fact.type === "text" ? "text" : "true or false"}`;
 }
 
+/** High limits the units state that no rule in this code reads. */
+function limitsNotChecked(set: CompiledProvisionSet, units: readonly EnergyCodeUnit[]): readonly string[] {
+  return HIGH_LIMIT_FACTS.flatMap(({ key, path, label }) => {
+    if (set.provisions.some((p) => p.rests.has(path))) return [];
+    const stated = units.flatMap(({ label: unit, data }) => { const v = data[key]?.value; return v === undefined ? [] : [`${unit} (${economizerLimitText(key === "highLimitF" ? { dryBulbF: v } : { enthalpyBtuLb: v })})`]; });
+    return stated.length > 0 ? [`economizer ${label}, which ${set.set.label} has no rule for here: ${stated.join(", ")}`] : [];
+  });
+}
+
 const sentence = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
 
 export const energyCodeCheckCalc = defineCalc({
@@ -66,7 +75,7 @@ export const energyCodeCheckCalc = defineCalc({
   domain: "mechanical",
   title: "HVAC equipment energy code check",
   summary:
-    "Checks each fan cooling unit's published capacity, efficiency, airflows, fans, dampers and controls against the project's energy code of record, or a code you name. Codes are data: IECC 2021 C403 is supplied, and a script saves another edition or a place's amendments. Each answer is required, not required or unknown, with the section, the input used, whether the product provides it, and any local change it rests on. A missing input is unknown, never a pass. Also gives the values to type into COMcheck; nothing is sent there. Needs licensed review against the locally adopted, amended code.",
+    "Checks each fan cooling unit's published capacity, efficiency, airflows, fans, dampers and controls against the project's energy code of record, or a code you name. Codes are data: IECC 2021 C403 is supplied, and a script saves another edition or a place's amendments. Each answer is required, not required or unknown, with the section, the input used, whether the product provides it, and any local change it rests on. A missing input is unknown, never a pass. Also gives the values to type into COMcheck; nothing is sent there. Check the result against the locally adopted, amended code.",
   codeFamily: null,
   needsModel: true,
   input: energyCodeInput,
@@ -111,11 +120,12 @@ export const energyCodeCheckCalc = defineCalc({
       ...c, requirement: "unknown", provided: "unknown",
       reason: `Building total unverified. Check all placed fan cooling units and resolve exclusions. Selected units only: ${c.reason}`,
     }));
+    const notChecked = [...set.set.not_checked, ...limitsNotChecked(set, units)];
     const checked: CheckedUnit[] = units.map((u, i) => ({ id: u.id, label: u.label, typeName: u.typeName, data: u.data, checks: report.items[i]?.results ?? [] }));
     const all = checked.flatMap((u) => u.checks.map((c) => ({ u, c, status: energyCodeStatus(c) })));
     const count = (status: ReturnType<typeof energyCodeStatus>): number => all.filter((r) => r.status === status).length;
     const total = (key: string, name: string, n: number): CalcValue => ({ key, label: name, value: n, unit: "1", cite: cite("every provision held") });
-    const short = (who: string, c: ProvisionResult): string => `${who}: ${c.label.toLowerCase()} is required (${c.section}) and the product data ${energyCodeStatus(c) === "missing" ? "doesn't provide it" : "doesn't state it"}. ${c.reason}`;
+    const short = (who: string, c: ProvisionResult): string => `${who}: ${c.label.toLowerCase()} is required (${c.section}) and ${energyCodeStatus(c) === "missing" ? "not provided" : "not confirmed"}. ${c.reason}`;
     const issues: CalcIssue[] = [
       ...code.notes.map((message) => ({ severity: "info" as const, message, cite: [] })),
       ...(project.climateZone ? [] : [{ severity: "warning" as const, message: `${sentence(project.zoneNote)} Answers that depend on it are unknown.`, cite: [] }]),
@@ -138,7 +148,7 @@ export const energyCodeCheckCalc = defineCalc({
       units: checked.map(({ data: _data, ...u }) => u),
       overall,
       skipped: args.units ? [] : found.skipped,
-      notChecked: set.set.not_checked,
+      notChecked,
       tables: { requirements: requirementsTable(checked, printed), openItems: openItemsTable(checked, overall, printed), comcheck: comcheckTable(checked) },
     };
     return {
@@ -153,7 +163,7 @@ export const energyCodeCheckCalc = defineCalc({
         { label: "Code", detail: `${label}, ${code.chosen === "named" ? "named for this check" : "the project's energy code of record"}.${set.set.source ? ` Read from: ${set.set.source}.` : ""}${set.amendments.map((a) => ` Local change: ${a.text}.`).join("")}`, cite: [] },
         ...all.map(({ u, c }) => ({ label: `${u.label}: ${c.label}`, detail: `${energyCodeStatusText(c)}. ${c.reason} Input: ${c.input}.${c.amendments.map((a) => ` Local change: ${a}.`).join("")}`, cite: cite(c.section) })),
         ...overall.map((c) => ({ label: c.label, detail: `${overallStatusText(c)}. ${c.reason}`, cite: cite(c.section) })),
-        ...(set.set.not_checked.length > 0 ? [{ label: "Not checked", detail: `${set.set.not_checked.join("; ")}.`, cite: [] }] : []),
+        ...(notChecked.length > 0 ? [{ label: "Not checked", detail: `${notChecked.join("; ")}.`, cite: [] }] : []),
         { label: "Review", detail: ENERGY_CODE_REVIEW_NOTE, cite: [] },
       ],
       issues,

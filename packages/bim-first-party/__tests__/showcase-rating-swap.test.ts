@@ -1,0 +1,109 @@
+/**
+ * @jest-environment node
+ *
+ * A-1140 (#2324): a door type swap read live against every rating. The block
+ * is built from the door, its type, the proposed type and the host wall each
+ * time the sheet draws: an edit to the proposed type reprints it, and undo prints
+ * it exactly as before.
+ */
+import { applyChangeset, buildSheetSceneFor, canonicalJson, commandSchema, planCommit, renderFieldBlock, withUpgradePolicy, sceneToSvg, sheetDependsOn, type Changeset, type ModelState } from "@permitzip/bim-kernel";
+import { elementRatings } from "@permitzip/bim-kernel/rated-routes";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
+import { createShowcaseDemoModel } from "../src/seed";
+import { RATING_SWAP_BLOCK, RATING_SWAP_DOOR, RATING_SWAP_PROPOSED_TYPE, RATING_SWAP_SHEET, RATING_SWAP_WALL } from "../src/seed/showcase-rating-swap";
+
+let model: ModelState;
+beforeAll(() => {
+  model = createShowcaseDemoModel("showcase-rating-swap");
+}, 300_000);
+
+function blockText(m: ModelState): string {
+  const item = m.elements[RATING_SWAP_BLOCK];
+  if (item?.kind !== "drawing_item" || item.shape !== "field_block" || !item.block) throw new Error("Missing the A-1140 block.");
+  return renderFieldBlock(m, item.block).text;
+}
+const print = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, RATING_SWAP_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+const lines = (text: string) => text.split("\n");
+
+class Session {
+  readonly log: Changeset[] = [];
+  private seq = 0;
+  constructor(public head: ModelState) {}
+  ok(command: { readonly type: string } & Readonly<Record<string, unknown>>): Changeset {
+    const parsed = commandSchema.parse(command);
+    this.seq += 1;
+    const d = withUpgradePolicy(() => true, () => planCommit(this.head, [], { idempotencyKey: `a1140-${this.seq}`, baseRevision: this.head.revision, actor: { id: "agent:test", name: "Test", kind: "agent" }, command: parsed }, () => "2026-12-27T00:00:00.000Z", this.log));
+    if (!d.ok) throw new Error(`${command.type} refused: ${d.error.message}`);
+    expect(canonicalJson(applyChangeset(this.head, d.changeset))).toBe(canonicalJson(d.model));
+    this.head = d.model;
+    this.log.push(d.changeset);
+    return d.changeset;
+  }
+}
+
+describe("A-1140 door type swap against every rating", () => {
+  it("is one sheet, and its block prints the STC the fire-only swap loses", () => {
+    expect(model.elements[RATING_SWAP_SHEET]).toMatchObject({ kind: "sheet", number: "A-1140" });
+    expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "A-1140")).toHaveLength(1);
+    const text = lines(blockText(model));
+    expect(text).toContain("Fire resistance | 45-minute | 45-minute | kept");
+    expect(text).toContain("Sound transmission class | STC 45 | not rated | LOST");
+    expect(text).toContain('1 | Sound transmission class: STC 45 now, none with "HM Door 3070, 45 min".');
+    // Only this sample host uses the declared STC 45 assembly.
+    expect(model.elements[RATING_SWAP_WALL]).toMatchObject({ typeId: "type-rating-swap-partition" });
+    expect(model.elements["type-wall-interior"]).not.toMatchObject({ values: { "architecture.acoustic_rating": "STC 45" } });
+    expect(text).toContain("Sound transmission class | STC 45");
+    const svg = print(model);
+    for (const words of ["DOOR RS1", "LOST", "STC 45"]) expect(svg).toContain(words);
+    // The plan of door RS1 in its wall prints with the block.
+    expect(buildSheetSceneFor(model, RATING_SWAP_SHEET, { projectName: "Showcase" }).primitives.length).toBeGreaterThan(200);
+  });
+
+  it("prints what elementRatings reads for the same door and type", () => {
+    const door = model.elements[RATING_SWAP_DOOR]!;
+    const type = model.elements[RATING_SWAP_PROPOSED_TYPE]!;
+    const read = elementRatings(model.elements, door, { type, name: "HM Door 3070, 45 min" });
+    const text = lines(blockText(model));
+    for (const r of read.ratings) expect(text).toContain(`${r.label} | ${r.text ?? "not rated"} | ${r.afterText ?? "not rated"} | ${r.lost ? "LOST" : r.lowered ? "LOWER" : "kept"}`);
+    expect(read.losses).toHaveLength(1);
+  });
+
+  it("reprints when the proposed type gains a sound class, prints exactly as before after undo", () => {
+    const s = new Session(model);
+    const before = print(model);
+    const beforeText = blockText(model);
+    const reaches = sheetDependsOn(model, RATING_SWAP_SHEET);
+    expect(reaches(RATING_SWAP_PROPOSED_TYPE, model.elements[RATING_SWAP_PROPOSED_TYPE]!)).toBe(true);
+    expect(reaches(RATING_SWAP_WALL, model.elements[RATING_SWAP_WALL]!)).toBe(true);
+    const cs = s.ok({ type: "set_element_values", elementIds: [RATING_SWAP_PROPOSED_TYPE], values: { "architecture.acoustic_rating": "STC 45" } });
+    const after = lines(blockText(s.head));
+    expect(after).toContain("Sound transmission class | STC 45 | STC 45 | kept");
+    expect(after).toContain("- | (none) the swap keeps every rating");
+    expect(print(s.head)).not.toBe(before);
+    s.ok({ type: "undo", revision: cs.revision });
+    expect(blockText(s.head)).toBe(beforeText);
+    expect(print(s.head)).toBe(before);
+  });
+
+  it("reprints when the door's own type loses its STC (the swap then loses nothing)", () => {
+    const s = new Session(model);
+    const door = model.elements[RATING_SWAP_DOOR]!;
+    const typeId = Reflect.get(door, "typeId") as string;
+    s.ok({ type: "set_element_values", elementIds: [typeId], values: { "architecture.acoustic_rating": "NR" } });
+    const text = lines(blockText(s.head));
+    expect(text).toContain("Sound transmission class | not rated | not rated | kept");
+    expect(text).toContain("- | (none) the swap keeps every rating");
+  });
+});
+
+it("keeps the isolated A-1140 door and wall out of A-103 and campus quantities", () => {
+  for (const id of ["view-sched-walls", "view-sched-doors", "view-sched-campus-takeoff", "view-quantity-handoff"]) {
+    const view = model.elements[id];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing schedule " + id);
+    const rows = openScheduleWithFallback(model, view.props.scheduleV2, { viewId: view.id, revision: model.revision }).rows();
+    const members = rows.rowElementIds?.flat() ?? rows.elementIds;
+    expect(members.length).toBeGreaterThan(0);
+    expect(members).not.toContain(RATING_SWAP_WALL);
+    expect(members).not.toContain(RATING_SWAP_DOOR);
+  }
+});

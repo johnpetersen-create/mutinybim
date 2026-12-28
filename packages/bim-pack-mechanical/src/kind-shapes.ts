@@ -126,13 +126,13 @@ function anchorOfOwned(el: BimElement): Vec2 | null {
   }
 }
 
-type Faces = Pick<ElementKindItem, "nature" | "shape" | "connectorEnds" | "anchor">;
+type Faces = Pick<ElementKindItem, "nature" | "play" | "shape" | "connectorEnds" | "anchor">;
 
 /** The faces of each owned kind, by stored kind. */
 export const MECHANICAL_KIND_FACES: Readonly<Record<"equipment" | "duct_segment" | "tap" | "elbow" | "terminal", Faces>> = {
-  equipment: { nature: "physical", shape: UNIT_SHAPE, connectorEnds: UNIT_ENDS, anchor: anchorOfOwned },
-  duct_segment: { nature: "physical", shape: SEGMENT_SHAPE, connectorEnds: SEGMENT_ENDS, anchor: anchorOfOwned },
-  tap: { nature: "physical", shape: TAP_SHAPE, connectorEnds: TAP_ENDS, anchor: anchorOfOwned },
-  elbow: { nature: "physical", shape: ELBOW_SHAPE, connectorEnds: ELBOW_ENDS, anchor: anchorOfOwned },
-  terminal: { nature: "physical", shape: TERMINAL_SHAPE, connectorEnds: TERMINAL_ENDS, anchor: anchorOfOwned },
+  equipment: { nature: "physical", play: { fields: ["systemClass", "service", "position", "size", "portOffset"], blank: { mark: "", typeName: "" } }, shape: UNIT_SHAPE, connectorEnds: UNIT_ENDS, anchor: anchorOfOwned },
+  duct_segment: { nature: "physical", play: { fields: ["systemClass", "service", "start", "end", "profile"] }, shape: SEGMENT_SHAPE, connectorEnds: SEGMENT_ENDS, anchor: anchorOfOwned },
+  tap: { nature: "physical", play: { fields: ["systemClass", "service", "hostId", "s", "side", "profile", "position"] }, shape: TAP_SHAPE, connectorEnds: TAP_ENDS, anchor: anchorOfOwned },
+  elbow: { nature: "physical", play: { fields: ["systemClass", "service", "position", "profile"] }, shape: ELBOW_SHAPE, connectorEnds: ELBOW_ENDS, anchor: anchorOfOwned },
+  terminal: { nature: "physical", play: { fields: ["systemClass", "service", "position", "anchored"], blank: { mark: "", typeName: "" } }, shape: TERMINAL_SHAPE, connectorEnds: TERMINAL_ENDS, anchor: anchorOfOwned },
 };

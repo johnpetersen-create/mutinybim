@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, SCHEDULES_COLUMN_ALIGN_FEATURE, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { defineScript, documents, runScript, sliceModel } from "../src";
 
@@ -23,6 +23,19 @@ describe("documents.schedule category form column validation (#841)", () => {
     });
     const out = await runScript(script, { slice: sliceModel(emptyModel(), script.manifest.reads), values: {}, scriptHash: "sched-841-ok" });
     expect(out.kind).toBe("edits");
+  });
+
+  it("keeps a column's heading and alignment", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["view", "sheet"] },
+      parameters: {},
+      run(ctx) {
+        documents.schedule(ctx, { name: "Sheets", category: "sheet_list", columns: ["number", { field: "name", heading: "TITLE", align: "left" }] });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(emptyModel(), script.manifest.reads, [], [SCHEDULES_COLUMN_ALIGN_FEATURE]), values: {}, scriptHash: "sched-841-align" });
+    expect(JSON.stringify(out)).toContain('{"id":"name","heading":"TITLE","align":"left","kind":"field","path":"name"}');
   });
 
   it("throws an actionable ScriptRunError instead of TypeError when a column entry has no field string", async () => {

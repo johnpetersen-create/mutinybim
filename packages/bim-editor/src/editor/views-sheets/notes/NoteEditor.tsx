@@ -6,14 +6,16 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import TextAlign from '@tiptap/extension-text-align'
 import { TextStyle } from '@tiptap/extension-text-style'
+import { Plugin } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Check, Italic, List, ListOrdered, Underline, Undo2 } from 'lucide-react'
-import { NOTE_LINE_HEIGHT, NOTE_LIST_INDENT_EM, NOTE_SIZE_CHOICES, NOTE_SVG_FONT_FAMILY, emForCapHeight, type NoteParagraph, type Vec2 } from '@permitzip/bim-kernel'
+import { NOTE_LINE_HEIGHT, NOTE_LIST_INDENT_EM, NOTE_SIZE_CHOICES, NOTE_SVG_FONT_FAMILY, emForCapHeight, unitSymbolRanges, type NoteParagraph, type Vec2 } from '@permitzip/bim-kernel'
 import { Button } from '../../../ui/button'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../../ui/select'
 import { Separator } from '../../../ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '../../../ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
-import { NOTE_SIZE_ATTR, docToParagraphs, paragraphsToDoc } from './note-doc'
+import { NOTE_LENGTH_ATTR, NOTE_QUANTITY_ATTR, NOTE_SIZE_ATTR, docToParagraphs, paragraphsToDoc } from './note-doc'
 
 /**
  * Edit a note in place. The visible text while you type is the layout
@@ -31,6 +33,8 @@ const NoteSize = Extension.create({
       {
         types: ['textStyle'],
         attributes: {
+          [NOTE_QUANTITY_ATTR]: { default: null, rendered: false },
+          [NOTE_LENGTH_ATTR]: { default: null, rendered: false },
           [NOTE_SIZE_ATTR]: {
             default: null,
             parseHTML: (el: HTMLElement) => {
@@ -49,8 +53,33 @@ const NoteSize = Extension.create({
   },
 })
 
+/** The letters are in capitals here as they print. A unit symbol prints as typed (30 mA), so it keeps its case, and its width, here too. */
+const UnitCase = Extension.create({
+  name: 'unitCase',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          decorations: ({ doc }) => {
+            const found: Decoration[] = []
+            doc.descendants((node, pos) => {
+              if (!node.isTextblock) return true
+              // One character for a line break, so offsets in the words are offsets in the document.
+              const words = node.textBetween(0, node.content.size, undefined, '\n')
+              for (const [from, to] of unitSymbolRanges(words)) found.push(Decoration.inline(pos + 1 + from, pos + 1 + to, { style: 'text-transform: none' }))
+              return false
+            })
+            return DecorationSet.create(doc, found)
+          },
+        },
+      }),
+    ]
+  },
+})
+
 export interface NoteEditorProps {
   /** Box top-left on paper, mm. */
+  readonly printCapitals?: boolean
   readonly origin: Vec2
   readonly rotation: number
   readonly width: number
@@ -77,7 +106,7 @@ function isNoteDocument(value: unknown): value is JSONContent {
 
 const SIZE_LABEL = (mm: number) => NOTE_SIZE_CHOICES.find((c) => Math.abs(c.mm - mm) < 0.01)?.label ?? `${mm.toFixed(2)} mm`
 
-export function NoteEditor({ origin, rotation, width, height, paper, pxPerMm, size, lineSpacing, initial, overflow, onDraft, onCommit, onDiscard }: NoteEditorProps) {
+export function NoteEditor({ printCapitals = false, origin, rotation, width, height, paper, pxPerMm, size, lineSpacing, initial, overflow, onDraft, onCommit, onDiscard }: NoteEditorProps) {
   const latest = useRef({ onDraft, onCommit, onDiscard })
   useLayoutEffect(() => {
     latest.current = { onDraft, onCommit, onDiscard }
@@ -90,6 +119,7 @@ export function NoteEditor({ origin, rotation, width, height, paper, pxPerMm, si
       StarterKit.configure({ heading: false, blockquote: false, code: false, codeBlock: false, horizontalRule: false, strike: false, link: false, dropcursor: false, gapcursor: false, trailingNode: false }),
       TextStyle,
       NoteSize,
+      UnitCase,
       TextAlign.configure({ types: ['paragraph'], alignments: ['left', 'center', 'right', 'justify'], defaultAlignment: 'left' }),
     ],
     content,
@@ -147,6 +177,8 @@ export function NoteEditor({ origin, rotation, width, height, paper, pxPerMm, si
     fontKerning: 'none',
     fontVariantLigatures: 'none',
     fontFeatureSettings: "'kern' 0, 'liga' 0",
+    // The caret sits on the capitals the note prints in (`UnitCase` leaves unit symbols be). What is typed keeps its case.
+    textTransform: printCapitals ? 'uppercase' : 'none',
     letterSpacing: 0,
     wordSpacing: 0,
     textRendering: 'geometricPrecision',

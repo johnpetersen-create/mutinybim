@@ -15,9 +15,9 @@ export interface SavedDesignOptionsSpec {
 }
 
 const versionOf = (versions: readonly SavedVersion[], head: number, modelId: string, pin: Pin): SavedVersion | null => {
-  const match = versions.filter((version) => version.versionId === pin.versionId && version.revision === pin.revision &&
+  const [match, ...others] = versions.filter((version) => version.versionId === pin.versionId && version.revision === pin.revision &&
     version.modelId === modelId && Number.isSafeInteger(version.revision) && version.revision >= 0 && version.revision <= head);
-  return match.length === 1 ? match[0]! : null;
+  return match && others.length === 0 ? match : null;
 };
 const exact = (reader: Reader, modelId: string) => reader.confirmedModel()?.modelId === modelId;
 const display = ({ versionId, revision, savedBy }: SavedVersion) => ({ versionId, revision, savedBy });

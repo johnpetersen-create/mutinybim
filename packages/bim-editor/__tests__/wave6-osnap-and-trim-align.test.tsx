@@ -305,6 +305,15 @@ describe('TR & AL two-key chords and 2-click command state machines', () => {
       })
     }
   })
+
+  it('Align takes a level as the reference only when it lines up heights', () => {
+    const { model } = buildPipePlanModel()
+    const level = Object.values(model.elements).find((el) => el.kind === 'level')!
+    const plan = new AlignSession()
+    expect(plan.pick(level.id, model)).toEqual({ status: 'refused', reason: expect.stringContaining('is a level, so it only sets a height. Click a run, wall') })
+    expect(plan.step).toBe(1)
+    expect(new AlignSession('elevation').pick(level.id, model).status).toBe('need_target')
+  })
 })
 
 describe('modify-tab.ts & tool-shortcuts.ts enablement for model elements', () => {

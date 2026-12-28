@@ -233,6 +233,11 @@ export class GraphAux {
     return [...out];
   }
 
+  /** Every instance of a class (and its subclasses), in a space or not. */
+  instancesOf(classId: string): readonly BimElement[] {
+    return this.classIndex().index.elementsOf(classId);
+  }
+
   /** Instances of a class (and its subclasses) placed in a space. */
   instancesIn(spaceId: ElementId, classId: string): readonly ElementId[] {
     const { index } = this.classIndex();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, PartTypeDefinition } from "@permitzip/bim-kernel";
+import { measuredRuns, type Command, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { BLOCKOUTS_KEY, encodeBlockouts, type Blockout } from "@permitzip/bim-pack-structural";
 import { showcasePrecastBeam } from "./showcase-precast";
 
@@ -55,7 +55,7 @@ export const DOUBLE_TEE_TROUGH_IDS = {
 } as const;
 /** PC-6's place along the tees (ft), its size and the clear space round it inside each blockout (in.). */
 export const DOUBLE_TEE_JOINT_COLUMN = { alongFt: 30, sizeIn: 18, clearIn: 1 } as const;
-/** What the coordination check reports on the bay: JF-3 against DT-A, nothing else. */
+/** Hard clashes only. JF-3 also lacks service space. */
 export const DOUBLE_TEE_TROUGH_CLASHES: readonly (readonly [string, string])[] = [["DT-A", "JF-3"]];
 
 const FLANGE = 4;
@@ -81,6 +81,7 @@ export function showcaseDoubleTeeTroughs(): readonly Command[] {
   const ids = DOUBLE_TEE_TROUGH_IDS;
   // As `building.beam` draws a `section: "12DT34"` tee, its top on Level 2.
   const col = DOUBLE_TEE_JOINT_COLUMN;
+  const size = (inches: number) => ({ sizeMm: inches * IN });
   // Each tee's flange blocked out round PC-6: looking north along the tees, the joint is DT-A's right and DT-B's left.
   const blockout = (side: Blockout["side"]): Blockout => ({ alongMm: col.alongFt * FT, side, lengthMm: (col.sizeIn + 2 * col.clearIn) * IN, depthMm: (col.sizeIn / 2 + col.clearIn) * IN });
   const tee = (mark: keyof typeof ids.tees, xIn: number): Command => {
@@ -156,17 +157,17 @@ export function showcaseDoubleTeeTroughs(): readonly Command[] {
       type: "create_text_note", itemId: "note-s603-troughs", ownerId: sheetId, at: { x: 450, y: 80 }, width: 300, textSize: 2.4,
       paragraphs: [
         { runs: [{ text: "JET FANS IN DOUBLE TEE TROUGHS", bold: true }] },
-        { runs: [{ text: "DT-A AND DT-B: 12DT34, 4\" FLANGE, STEMS 6'-0\" APART, 5 3/4\" AT THE BOTTOM AND 8 3/4\" UNDER THE FLANGE. TYPICAL PCI DESIGN HANDBOOK PROPORTIONS: CONFIRM AGAINST THE PRECASTER'S SHOP DRAWINGS." }] },
-        { runs: [{ text: "JF-1 TO JF-4: JET FAN ENVELOPES 24\" WIDE, 18\" HIGH, 6'-0\" LONG. THE TEES BEAR 8\" ON WALLS BW-1 AND BW-2." }] },
-        { runs: [{ text: "CLASH CHECK (checks.clashes, HARD): THE TEES ARE TESTED BY THEIR SECTION, FLANGE AND STEMS, NOT A 12'-0\" x 34\" BOX.", bold: true }] },
-        { runs: [{ text: "JF-1, IN DT-A'S TROUGH 3\" UNDER THE FLANGE: CLEAR." }] },
-        { runs: [{ text: "JF-2, IN THE JOINT TROUGH BETWEEN DT-A AND DT-B 3\" UNDER THE FLANGES: CLEAR." }] },
-        { runs: [{ text: "JF-3, ACROSS DT-A'S EAST STEM: HARD CLASH." }] },
-        { runs: [{ text: "JF-4, UNDER DT-A'S EAST STEM 3\" BELOW IT: CLEAR." }] },
+        { runs: measuredRuns`DT-A AND DT-B: 12DT34, ${size(FLANGE)} FLANGE, STEMS ${STEMS * IN} APART, ${size(5.75)} AT THE BOTTOM AND ${size(8.75)} UNDER THE FLANGE. TYPICAL PCI DESIGN HANDBOOK PROPORTIONS: CONFIRM AGAINST THE PRECASTER'S SHOP DRAWINGS.` },
+        { runs: measuredRuns`JF-1 TO JF-4: JET FAN ENVELOPES ${size(FAN_W)} WIDE, ${size(FAN_H)} HIGH, ${FAN_L * IN} LONG. THE TEES BEAR ${size(WALL)} ON WALLS BW-1 AND BW-2.` },
+        { runs: measuredRuns`CLASH CHECK (checks.clashes, HARD): THE TEES ARE TESTED BY THEIR SECTION, FLANGE AND STEMS, NOT A ${12 * FT} x ${size(DEPTH)} BOX.`.map(run => ({ ...run, bold: true })) },
+        { runs: measuredRuns`JF-1, IN DT-A'S TROUGH ${size(GAP)} UNDER THE FLANGE: CLEAR.` },
+        { runs: measuredRuns`JF-2, IN THE JOINT TROUGH BETWEEN DT-A AND DT-B ${size(GAP)} UNDER THE FLANGES: CLEAR.` },
+        { runs: [{ text: "JF-3, ACROSS DT-A'S EAST STEM: HARD CLASH AND NO CLEAR SERVICE SPACE." }] },
+        { runs: measuredRuns`JF-4, UNDER DT-A'S EAST STEM ${size(GAP)} BELOW IT: CLEAR.` },
         { runs: [{ text: "FRAMING PLAN 2 SHOWS THE TEES FROM LEVEL 2 WITH THEIR STEMS DASHED; THE FANS HANG BELOW AND ARE SHOWN IN SECTION 1." }] },
-        { runs: [{ text: "PC-6: A CONTINUOUS 18\" PRECAST COLUMN THROUGH THE JOINT BETWEEN DT-A AND DT-B, 30'-0\" ALONG, TO THE ROOF. EACH TEE'S FLANGE IS BLOCKED OUT 20\" x 10\" ROUND IT (1\" CLEAR), SEE FRAMING PLAN 2 AND ENLARGED PLAN 3.", bold: true }] },
+        { runs: measuredRuns`PC-6: A CONTINUOUS ${size(col.sizeIn)} PRECAST COLUMN THROUGH THE JOINT BETWEEN DT-A AND DT-B, ${col.alongFt * FT} ALONG, TO THE ROOF. EACH TEE'S FLANGE IS BLOCKED OUT ${size(col.sizeIn + 2 * col.clearIn)} x ${size(col.sizeIn / 2 + col.clearIn)} ROUND IT (${size(col.clearIn)} CLEAR), SEE FRAMING PLAN 2 AND ENLARGED PLAN 3.`.map(run => ({ ...run, bold: true })) },
         { runs: [{ text: "STRUCTURE CHECK (struct.member_clash): NO CLASH, THE BLOCKED-OUT TEES NO LONGER OVERLAP THE COLUMN. THROUGH WHOLE TEES IT WOULD CLASH WITH EACH. THE double-tee-column-blockout SCRIPT EXAMPLE (building.setBeamBlockouts) RUNS THE SAME CHECK." }] },
-        { runs: [{ text: "THE double-tee-trough-clashes SCRIPT EXAMPLE RUNS THE SAME CHECK. A PLAIN RECTANGULAR BEAM IS STILL TESTED AS ITS BOX. 3\" IS PAST THE CHECK'S 2\" STRUCTURE CLEARANCE, SO NO CLEARANCE WARNING EITHER." }] },
+        { runs: measuredRuns`THE double-tee-trough-clashes SCRIPT EXAMPLE RUNS THE SAME CHECK. A PLAIN RECTANGULAR BEAM IS STILL TESTED AS ITS BOX. ${size(GAP)} IS PAST THE CHECK'S ${size(2)} STRUCTURE CLEARANCE, SO NO CLEARANCE WARNING EITHER.` },
       ],
     },
   ];

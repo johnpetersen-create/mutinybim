@@ -4,7 +4,8 @@ import { buildSheetSceneFor, buildViewScene, canonicalJson, modelToPaper, withCa
 import type { RenderSetOptions, RenderedDrawingSet, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import { RenderJobError } from "./words";
 import { loadResvg } from "../scripts/render-images";
-import { highlightInView, highlightOnSheet, padBox, rasterizeSceneImage, unionBoxes, type PaperBox, type RenderedImage, type SceneImageOptions } from "./scene-image";
+import { modelPicture, type ModelPictureKind } from "./model-picture";
+import { highlightInView, highlightOnSheet, padBox, RENDER_MAX_DPI, rasterizeSceneImage, unionBoxes, type PaperBox, type RenderedImage, type SceneImageOptions } from "./scene-image";
 
 /**
  * What the opt-in drawing tools draw from a saved model: a picture of a view
@@ -52,7 +53,15 @@ export interface SheetImageDrawing extends PictureSettings {
   readonly monochrome?: boolean;
 }
 
-export type ImageDrawing = ViewImageDrawing | SheetImageDrawing;
+/** One small picture that stands for the whole model (`model-picture.ts`). */
+export interface ModelImageDrawing {
+  readonly kind: "model";
+  /** Which drawings to look for, in this order. The first with something in it is drawn; with none, a blank sheet. */
+  readonly choices: readonly ModelPictureKind[];
+  readonly maxPx: number;
+}
+
+export type ImageDrawing = ViewImageDrawing | SheetImageDrawing | ModelImageDrawing;
 
 export interface DrawnImage {
   readonly image: RenderedImage;
@@ -201,9 +210,19 @@ async function sheetImage(model: ModelState, drawing: SheetImageDrawing, categor
   return { image, revision: scene.revision, paper: scene.paper, highlighted: highlight.found, notHighlighted: highlight.missing, focusMissing: [], focusOutside: [] };
 }
 
+async function modelImage(model: ModelState, { choices, maxPx }: ModelImageDrawing, categories: CategoryRegistry): Promise<DrawnImage> {
+  const { NOTE_FONTS_DIR } = await import("@permitzip/bim-sheets");
+  const { scene, region, penScale } = withCategoryRegistry(categories, () => modelPicture(model, choices, maxPx));
+  const image = await rasterize(scene, { dpi: RENDER_MAX_DPI, maxPx, region, penScale, fontDir: NOTE_FONTS_DIR });
+  return { image, revision: scene.revision, paper: scene.paper, highlighted: [], notHighlighted: [], focusMissing: [], focusOutside: [] };
+}
+
 /** Draws in this process, on the calling thread: for an embedding host or a test, never a server with others to answer. */
 export const savedDrawingsHere: SavedDrawings = {
-  image: (model, drawing, { categories }) => drawing.kind === "view" ? viewImage(model, drawing, categories) : sheetImage(model, drawing, categories),
+  image: (model, drawing, { categories }) => {
+    if (drawing.kind === "model") return modelImage(model, drawing, categories);
+    return drawing.kind === "view" ? viewImage(model, drawing, categories) : sheetImage(model, drawing, categories);
+  },
   async viewPdf(model, { viewId, title, backgrounds, fontDir }, { categories }) {
     const { nodeNoteFonts, renderSheetPdf } = await import("@permitzip/bim-sheets");
     const { scene } = withCategoryRegistry(categories, () => buildViewScene(model, viewId, backgrounds));

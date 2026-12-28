@@ -70,7 +70,8 @@ it("draws every footing's dashed outline on the plan, at its size and turn", () 
   // A footing with no thickness has no body, so it draws nothing in plan, as before.
   const s = model.elements[strip]!;
   if (s.kind !== "component") throw new Error("strip footing");
-  const bare = { ...s, values: {} } as BimElement;
+  // No thickness of its own and no type to give it one.
+  const bare = { ...s, typeId: undefined, values: {} } as BimElement;
   expect(planGraphicsOf(bare, { ...ctx, elements: { ...model.elements, [strip]: bare } })).toBeNull();
 });
 

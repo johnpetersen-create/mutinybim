@@ -34,7 +34,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { ScriptReadError } from "./slice";
+import { ScriptReadError, unreadLinksWords } from "./slice";
 import { onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 /**
@@ -268,6 +268,8 @@ function fromLink(ctx: ScriptContext, level: Level, want: string | undefined): G
   const chosen = ids[0];
   const sources = sliceOf(ctx)?.linkedSources ?? [];
   if (chosen === undefined) {
+    const unread = unreadLinksWords(sliceOf(ctx)?.linkedUnread);
+    if (unread) throw new ScriptRunError(`${HELPER}: no wall was read on ${level.name}. ${unread}`);
     if (!sources.length) throw new ScriptRunError(noLinkWords(level));
     if (want !== undefined) throw new ScriptRunError(`${HELPER}: linked model ${said(want)} has no walls standing on ${level.name}. Check the level and linkedModelId.`);
     throw new ScriptRunError(`${HELPER}: no linked wall stands on ${level.name} (elevation ${lengthWords(ctx, level.elevationMm)}). Check the level, or pass the walls as linked: { walls }.`);

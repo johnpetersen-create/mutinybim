@@ -14,6 +14,7 @@ A check runs one ruleset. An add-on's rules run in `default` and `issue`; an add
 | `coordination` | `coordination`, `placement`, `clearance` |
 | `documents` | `documents` |
 | `issue` | `coordination`, `placement`, `clearance`, `systems`, `documents`, `electrical`, `process` |
+| `constructability` |  |
 
 ## Changing a rule
 
@@ -35,8 +36,11 @@ From an add-on.
 | --- | --- | --- | --- | --- | --- |
 | `architecture.stair_arrival` | warning | 1 | `default`, `coordination`, `issue` | none | Check the stair exit against its named upper slab |
 | `architecture.wall_rating_metadata` | warning | 1 | `default`, `coordination`, `issue` | none | Wall rating in name only |
-| `architecture.door_clearance` | warning | 2 | `default`, `coordination`, `issue` | [`code_basis`](#architecturedoor_clearance), [`landing_depth_in`](#architecturedoor_clearance), [`width_allowance_in`](#architecturedoor_clearance); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5) |
-| `architecture.exterior_door_landing` | error | 2 | `default`, `coordination`, `issue` | [`code_basis`](#architectureexterior_door_landing), [`landing_depth_in`](#architectureexterior_door_landing), [`width_allowance_in`](#architectureexterior_door_landing); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5) |
+| `architecture.continuous_surface_split` | info | 1 | `default`, `coordination`, `issue` | [`min_seam_mm`](#architecturecontinuous_surface_split) | Check whether a continuous roof or wall was split intentionally |
+| `architecture.door_clearance` | warning | 6 | `default`, `coordination`, `issue`, `constructability` | [`code_basis`](#architecturedoor_clearance), [`landing_depth_in`](#architecturedoor_clearance), [`width_allowance_in`](#architecturedoor_clearance); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. A landing is as wide as the door and starts at the wall's face; what stands only within width_allowance_in beside it is a note (architecture.door_landing_side). A solid in a native door's doorway, inside the wall's thickness, counts too, except frame solids at the jambs and head and a part mounted on the wall at the door. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. A part declared opening_accessory and mounted at a native door is its hardware: solids over 4 in. proud of the wall, or in the clear width below 34 in., still count, but not a leaf's sweep or kick plate up to 1/2 in. thick. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Parameters code_basis, landing_depth_in and width_allowance_in are the same on every rule here (checks.doorClearance sets them all; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5) |
+| `architecture.exterior_door_landing` | error | 6 | `default`, `coordination`, `issue`, `constructability` | [`code_basis`](#architectureexterior_door_landing), [`landing_depth_in`](#architectureexterior_door_landing), [`width_allowance_in`](#architectureexterior_door_landing); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. A landing is as wide as the door and starts at the wall's face; what stands only within width_allowance_in beside it is a note (architecture.door_landing_side). A solid in a native door's doorway, inside the wall's thickness, counts too, except frame solids at the jambs and head and a part mounted on the wall at the door. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. A part declared opening_accessory and mounted at a native door is its hardware: solids over 4 in. proud of the wall, or in the clear width below 34 in., still count, but not a leaf's sweep or kick plate up to 1/2 in. thick. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Parameters code_basis, landing_depth_in and width_allowance_in are the same on every rule here (checks.doorClearance sets them all; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5) |
+| `architecture.door_landing_side` | info | 1 | `default`, `coordination`, `issue` | [`code_basis`](#architecturedoor_landing_side), [`landing_depth_in`](#architecturedoor_landing_side), [`width_allowance_in`](#architecturedoor_landing_side); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. A landing is as wide as the door and starts at the wall's face; what stands only within width_allowance_in beside it is a note (architecture.door_landing_side). A solid in a native door's doorway, inside the wall's thickness, counts too, except frame solids at the jambs and head and a part mounted on the wall at the door. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. A part declared opening_accessory and mounted at a native door is its hardware: solids over 4 in. proud of the wall, or in the clear width below 34 in., still count, but not a leaf's sweep or kick plate up to 1/2 in. thick. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Parameters code_basis, landing_depth_in and width_allowance_in are the same on every rule here (checks.doorClearance sets them all; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component close beside a door's landing, clear of the door's width |
+| `architecture.hollow_metal_wall` | warning | 1 | `default`, `issue` | none | Hollow metal frame worked for another wall thickness than the wall it stands in |
 | `architecture.stair_riser_tread` | error | 1 | `default`, `issue` | [`riser_min_in`](#architecturestair_riser_tread), [`riser_max_in`](#architecturestair_riser_tread), [`tread_min_in`](#architecturestair_riser_tread), [`uniformity_in`](#architecturestair_riser_tread); limits: Parameters default to IBC 2021 1011.5.2, 1011.5.4; a project sets its own with checks.configureRules. | Stair riser height, tread depth and their uniformity in a flight, the floor slabs included (IBC 2021 1011.5.2, 1011.5.4) |
 | `architecture.stair_width` | error | 1 | `default`, `issue` | [`min_width_in`](#architecturestair_width), [`reduced_min_width_in`](#architecturestair_width), [`reduced_below_occupants`](#architecturestair_width), [`occupant_load`](#architecturestair_width); limits: Parameters default to IBC 2021 1011.2; a project sets its own with checks.configureRules. | Stair narrower than the minimum width (IBC 2021 1011.2) |
 | `architecture.stair_landing` | error | 1 | `default`, `issue` | [`straight_run_cap_in`](#architecturestair_landing); limits: Parameters default to IBC 2021 1011.6; a project sets its own with checks.configureRules. | Stair landing shallower than the stair width in the direction of travel (IBC 2021 1011.6) |
@@ -46,7 +50,7 @@ From an add-on.
 | `architecture.garage_clear_height` | error | 1 | `default`, `issue` | [`min_clear_height_in`](#architecturegarage_clear_height), [`sample_spacing_ft`](#architecturegarage_clear_height), [`vehicle_area_words`](#architecturegarage_clear_height); limits: Parameters default to IBC 2021 406.2.2; a project sets its own with checks.configureRules. | Parking garage clear height under 7 ft over a traffic area (IBC 2021 406.2.2) |
 | `architecture.garage_vehicle_barrier` | error | 1 | `default`, `issue` | [`min_height_in`](#architecturegarage_vehicle_barrier), [`drop_in`](#architecturegarage_vehicle_barrier), [`band_in`](#architecturegarage_vehicle_barrier), [`max_gap_in`](#architecturegarage_vehicle_barrier), [`vehicle_area_words`](#architecturegarage_vehicle_barrier); limits: Parameters default to IBC 2021 406.4.3; a project sets its own with checks.configureRules. | Parking deck edge dropping more than 1 ft without a 2'-9" vehicle barrier (IBC 2021 406.4.3; loads per ASCE 7 4.5.3 not checked) |
 | `architecture.garage_openness` | warning | 1 | `default`, `issue` | [`min_open_area_pct`](#architecturegarage_openness), [`min_open_length_pct`](#architecturegarage_openness), [`min_open_sides`](#architecturegarage_openness), [`band_in`](#architecturegarage_openness), [`vehicle_area_words`](#architecturegarage_openness); limits: Parameters default to IBC 2021 406.5.2; a project sets its own with checks.configureRules. | Open parking garage tier with openings under 20% of the perimeter wall area or 40% of its length, or on fewer than 2 sides (IBC 2021 406.5.2) |
-| `architecture.building_code_unverified` | info | 1 | `default`, `issue` | limits: Uses the enabled building-code checks and their configured limits. checks.buildingCode lists missing evidence alongside passes and failures. | Missing model evidence for stair, guard or parking garage checks |
+| `architecture.building_code_unverified` | info | 1 | `default`, `issue` | limits: Uses the enabled building-code checks and their configured limits. checks.buildingCode lists missing evidence alongside passes and failures. | Missing model evidence for stair, guard or parking garage checks, or linked stairs they can't check |
 
 ## civil
 
@@ -61,8 +65,11 @@ From an add-on.
 | `civil.turf_slope_too_flat` | warning | 1 | `default`, `issue` | none | Turf or swale grading flatter than 2.0% minimum slope |
 | `civil.slope_too_steep` | warning | 1 | `default`, `issue` | none | Cut or fill grading slope steeper than 3:1 maximum |
 | `civil.ada_slope_violation` | error | 1 | `default`, `issue` | none | ADA accessible stall, route, or ramp exceeds maximum slope |
-| `civil.pad_drainage_toward_building` | error | 1 | `default`, `issue` | none | Proposed grade slopes toward building pad instead of away |
+| `civil.pad_drainage_toward_building` | error | 2 | `default`, `issue` | none | Proposed grade slopes toward building pad instead of away |
 | `civil.daylight_outside_parcel` | error | 1 | `default`, `issue` | none | Daylight grading extends outside the parcel boundary |
+| `civil.water_trapped` | warning | 1 | `default`, `issue` | [`minPondingDepthMm`](#civilwater_trapped) | Potential trapped surface water or incomplete ponding evidence |
+| `civil.road_not_drawn` | error | 1 | `default`, `issue` | none | Road strip that can't be drawn on its centreline |
+| `civil.road_surface_out_of_date` | warning | 1 | `default`, `issue` | none | Graded road surface that no longer fits its road or ground |
 | `civil.terrain_wall_contact` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain does not meet its designated wall face |
 | `civil.terrain_wall_grade` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain differs from the intended height along a wall |
 | `civil.hgl_surcharge` | warning | 1 | `default`, `issue` | none | Storm HGL surcharges pipe crown or violates rim freeboard |
@@ -74,11 +81,11 @@ From an add-on.
 | `civil.water_velocity_pressure` | warning | 1 | `default`, `issue` | none | Water or fire pipe exceeds velocity limit or falls below minimum pressure |
 | `civil.setback_encroachment` | error | 1 | `default`, `issue` | none | Building footprint encroaches beyond drawn zoning setback envelope |
 | `civil.easement_building_conflict` | error | 1 | `default`, `issue` | none | Building footprint overlaps a drawn site easement |
-| `civil.parking_ada_compliance` | warning | 1 | `default`, `issue` | none | Site parking or 2010 ADA accessible stall count below zoning/ADA minimum |
+| `civil.parking_ada_compliance` | warning | 3 | `default`, `issue` | none | Site parking or 2010 ADA accessible stall count below zoning/ADA minimum |
 | `civil.esc_inlet_protection_missing` | error | 1 | `default`, `issue` | none | Storm inlet inside Limit of Disturbance (LOD) lacks inlet protection (IP) |
 | `civil.esc_perimeter_control_missing` | error | 1 | `default`, `issue` | none | Disturbed area (LOD) exceeds threshold with no perimeter sediment control |
 | `civil.landscape_compliance` | warning | 1 | `default`, `issue` | none | Site parking lot landscaping area or peripheral buffer tree count below ordinance minimum |
-| `civil.swept_path_conflict` | error | 1 | `default`, `issue` | none | Vehicle swept-path envelope clips curb, island, parking bay, or building footprint |
+| `civil.swept_path_conflict` | error | 2 | `default`, `issue` | none | Vehicle swept-path envelope clips a curb, island, parking bay, building footprint or a solid above the pavement |
 | `civil.swept_path_terrain` | error | 2 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
 
 ## clearance
@@ -87,9 +94,11 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `clearance-intrusion` | error | 3 | `default`, `coordination`, `issue` | none | Something inside a part's clearance or an opening's fixed keep-out zone |
-| `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
-| `duct-ceiling-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step comes within the clearance of a duct's top |
+| `clearance-intrusion` | error | 3 | `default`, `coordination`, `issue`, `constructability` | none | Something inside a part's clearance or an opening's fixed keep-out zone |
+| `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue`, `constructability` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
+| `duct-ceiling-clearance` | warning | 4 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step is too close to a duct or its outer wrap |
+| `equipment-air-clearance-missing` | warning | 3 | `default`, `coordination`, `issue` | none | Standing equipment that takes in outdoor air or rejects heat, with no clearance declared where that air enters or leaves |
+| `equipment-service-space` | warning | 1 | `default`, `coordination`, `issue` | [`depth_in`](#equipment-service-space), [`height_in`](#equipment-service-space), [`width_in`](#equipment-service-space) | Mechanical equipment with no clear space to service it, or a closed ceiling through its service access |
 | `typical-copy-intake-near-exhaust` | warning | 1 | `default`, `coordination`, `issue` | none | A typical copy's outdoor-air intake lands within 10 ft of another copy's exhaust or plumbing vent |
 
 ## coordination
@@ -99,27 +108,41 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 3 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
-| `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
-| `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 3 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-hard` | error | 12 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-outline` | warning | 3 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
+| `penetration` | info | 2 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
+| `clash-self` | error | 3 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
+| `clash-soft` | warning | 12 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 1 | `default`, `coordination`, `issue` | none | Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
-| `envelope-missing-thermal-data` | warning | 1 | `default`, `coordination`, `issue` | none | An exterior wall, ground/top slab, or exterior opening is missing typed thermal assembly data |
+| `envelope-missing-thermal-data` | warning | 2 | `default`, `coordination`, `issue` | none | An exterior wall, ground/top slab, or exterior opening is missing typed thermal assembly data |
 | `envelope-opening-geometry` | error | 1 | `default`, `coordination`, `issue` | none | A hosted opening extends outside its host wall bounds or overlaps a sibling opening on the same wall |
 | `envelope-missing-thermal-zone` | info | 1 | `default`, `coordination`, `issue` | none | A space is unassigned to any thermal zone or lacks a pinned SpaceUseRef inside a thermal zone |
 | `wall-junction-target` | warning | 2 | `default`, `coordination`, `issue` | none | A wall's explicitly bound top target is missing |
-| `wall-junction-coverage` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's bound roof stops short of the wall in plan |
+| `wall-junction-coverage` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A wall's bound roof stops short of the wall in plan |
 | `wall-junction-base-target` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's explicitly bound base target is missing |
-| `wall-junction-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended roof height |
-| `wall-floor-junction-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall base differs from its intended slab height |
-| `wall-top-slab-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended slab height |
-| `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
+| `wall-junction-clearance` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A wall top differs from its intended roof height |
+| `wall-floor-junction-clearance` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A wall base differs from its intended slab height |
+| `wall-top-slab-clearance` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A wall top differs from its intended slab height |
+| `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
-| `ceiling-through-roof` | error | 1 | `default`, `coordination`, `issue` | none | A ceiling comes out through a roof, or lies above it |
+| `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue`, `constructability` | none | A ceiling comes out through a roof, or lies above it |
+| `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
+| `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
+| `wall-thickness-differs-from-type` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's thickness differs from its type's |
+| `barrier-reversed-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap that leads water behind the piece below |
+| `barrier-short-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap shorter than the length stated for it |
+| `barrier-gap` | error | 1 | `default`, `coordination`, `issue` | none | A gap in a water, air or vapor barrier |
+| `barrier-edge-no-end` | warning | 1 | `default`, `coordination`, `issue` | none | A barrier edge with no lap and no stated end |
+| `barrier-open-edge-uphill` | error | 1 | `default`, `coordination`, `issue` | none | An open barrier edge that faces uphill |
+| `barrier-lap-not-sealed` | warning | 1 | `default`, `coordination`, `issue` | none | A lap that has to seal and doesn't |
+| `barrier-drawn-other-way` | warning | 1 | `default`, `coordination`, `issue` | none | A lap modelled the other way round from how it is stated |
+| `barrier-not-compatible` | error | 1 | `default`, `coordination`, `issue` | none | Two barrier materials stated not to touch |
+| `barrier-install-loop` | warning | 1 | `default`, `coordination`, `issue` | none | Barrier laps that can't be built in any order |
+| `barrier-piece-missing` | error | 1 | `default`, `coordination`, `issue` | none | A barrier record about something that is gone |
 
 ## documents
 
@@ -135,7 +158,8 @@ Built in.
 | `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other, or the sheet couldn't be checked |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
-| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true |
+| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A dimension that stopped following its element, a tag in a section or elevation that shows none of it, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there |
+| `annotation-leader-unresolved` | error | 1 | `default`, `documents`, `issue` | none | A note leader in a plan, section, elevation or detail whose element or drawing item was deleted, or that the view can't place |
 | `question-anchor-gone` | warning | 1 | `default`, `documents`, `issue` | none | A question or assumption pinned to elements that were deleted |
 | `typicals-over-contract` | warning | 1 | `default`, `documents`, `issue` | none | More typical types than the contract covers |
 
@@ -159,9 +183,10 @@ From an add-on.
 | `load-voltage-mismatch` | warning | 1 | `default`, `issue` | none | A power load whose panel can't serve its voltage or poles |
 | `feeder-raceway` | warning | 1 | `default`, `issue` | [`minimumTradeSizeIn`](#feeder-raceway) | Feeder raceway missing, inconsistent with the schedule or unverified |
 | `fire-alarm-connectivity` | warning | 1 | `default`, `issue` | none | A fire-alarm device with no circuit, an empty or broken circuit, a missing panel or type, or a device on a circuit type it does not accept. Model integrity only: no spacing, capacity or code check |
-| `photometrics-normal-illuminance` | warning | 1 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |
-| `photometrics-egress-compliance` | error | 1 | `default`, `issue` | none | Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria |
+| `photometrics-normal-illuminance` | warning | 2 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |
+| `photometrics-egress-compliance` | error | 2 | `default`, `issue` | none | Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria |
 | `electrical.site_spill_light` | warning | 1 | `default`, `issue` | none | Exterior site lighting exceeds property-line spill light limit (IES/IDA MLO) |
+| `photometric-sheet-incomplete` | warning | 1 | `default`, `issue` | none | A lighting sheet's normal photometrics overlay draws nothing, or the sheet has no photometric summary schedule with rows |
 
 ## placement
 
@@ -169,12 +194,13 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 6 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
-| `floating-equipment` | warning | 4 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
-| `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
-| `no-host` | warning | 2 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |
-| `slab-opening-invalid` | warning | 1 | `default`, `coordination`, `issue` | none | A slab opening outside the slab, duplicated, overlapping another or crossing itself |
+| `outside-building` | error | 9 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `floating-equipment` | warning | 7 | `default`, `coordination`, `issue`, `constructability` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
+| `buried-equipment` | warning | 2 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
+| `no-host` | warning | 4 | `default`, `coordination`, `issue`, `constructability` | none | A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height |
+| `slab-opening-invalid` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A slab opening outside the slab, duplicated, overlapping another or crossing itself |
 | `lighting-control-plan-symbol` | warning | 1 | `default`, `coordination`, `issue` | none | A lighting control with no plan symbol at any detail level |
+| `client-layout-drift` | warning | 1 | `default`, `coordination`, `issue` | none | Room layout differs from the client review or cannot be verified |
 
 ## process
 
@@ -193,16 +219,61 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `struct.stem_wall_support` | warning | 1 | `default`, `issue` | none | Structural wall that no longer sits on its footing |
+| `struct.footing_step` | warning | 1 | `default`, `issue` | [`max_drop_in`](#structfooting_step), [`min_run_factor`](#structfooting_step), [`min_riser_offset_in`](#structfooting_step), [`course_in`](#structfooting_step) | Footing step that departs from the typical footing step |
 | `struct.footing_unsupported` | error | 3 | `default`, `issue` | limits: A column standing on a beam is reported by struct.column_on_beam, not here: run both to see every column the load path stops at. | Column with no footing, column or beam below it |
-| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
-| `struct.bearing_length` | error | 2 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`unstated_material`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length); limits: The ACI criterion is for precast seats. An explicitly seated steel end or check_steel uses the threshold only to request a connection review. It establishes no connection capacity. Other steel ends are struct.steel_connectivity's. | Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end short of the column the load path counts under it |
-| `struct.beam_end_unsupported` | warning | 2 | `default`, `coordination`, `issue` | [`candidate_part_ids`](#structbeam_end_unsupported); limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, and a steel end's reach on struct.steel_connectivity, so the rules read each beam end alike. An end said to be free (struct.end_condition_start or _end), or one tip of a Cantilever with a supported root, is not reported. Declaring both ends free does not establish support. Include part and part_type in script reads to identify structural parts or selected generic instances near the underside. Proximity does not establish bearing or capacity. Turn this rule off to stop reporting free ends. | Beam end with no verified support. Check the seat, framing connection or cantilever |
-| `struct.steel_connectivity` | error | 1 | `default`, `coordination`, `issue` | [`connection_tolerance_in`](#structsteel_connectivity); limits: Geometric inference from member centerlines and solids, or an explicit struct.start_support or struct.end_support. Naming a support does not waive the geometric tolerance. It checks no moment restraint, capacity, connection design or whether the support itself is carried. Members with different struct.separation_group values never connect. An end with no support near it is struct.beam_end_unsupported's. | Steel beam end whose analytical centerline misses the support it runs to (error), or has a partial overlap on top, rival supports or conflicting materials (warnings) |
+| `struct.member_clash` | error | 3 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. A beam or column wholly in the studs of a wall isn't a clash either, when a layer of the wall's layer set says it is stud space (rendering.defineLayerSet `studSpace`, or a material of category framing); a script sees a wall type's layers only when its reads include element_type. Boring, notching and nailing of the studs and plates aren't checked. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
+| `struct.bearing_length` | error | 5 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`unstated_material`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length); limits: The ACI criterion is for precast seats. An explicitly seated steel end or check_steel uses the threshold only to request a connection review. It establishes no connection capacity. Other steel ends are struct.steel_connectivity's. An end on a plate, itself a beam, needs only to meet it: the length of a timber seat, a birdsmouth and a tie are not checked. A level wood plate up to 4 in. thick is followed down to what carries it: a stud, wall, slab or beam under the end, or one within 4 ft on each side. An end between two supports is accepted by position alone. Plate bending is never checked, and no code limit is applied: studs over 16 in. apart, or a single plate, get a note for the engineer. A sloped plate, or one on parts, is not followed. A column more than 12 in. below the member and not tied to its level is not read as its support. | Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end apart from the column, or the plate on it, that should carry it |
+| `struct.beam_end_unsupported` | warning | 7 | `default`, `coordination`, `issue` | [`candidate_part_ids`](#structbeam_end_unsupported); limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, and a steel end's reach on struct.steel_connectivity, so the rules read each beam end alike. An end said to be free (struct.end_condition_start or _end), or one tip of a Cantilever with a supported root, is not reported. Declaring both ends free does not establish support. Include part and part_type in script reads to follow a steel end through clips and framing parts, and to identify structural parts or selected generic instances near the underside, or against the end face or side of a member that is not steel. Another member that touches the end there is named too, unless it ends at the same place, as another ply does. An end that touches something isn't said to stop short of a stud below it. Proximity does not establish bearing or capacity. Turn this rule off to stop reporting free ends. | Beam end with no verified support, or on a wood plate that nothing carries on one side. Check the seat, framing connection or cantilever |
+| `struct.steel_connectivity` | error | 2 | `default`, `coordination`, `issue` | [`connection_tolerance_in`](#structsteel_connectivity); limits: Geometric inference from member centerlines and solids, or an explicit struct.start_support or struct.end_support. Naming a support does not waive the geometric tolerance. An end may also meet its support through parts classed struct.framing_part that touch it: a clip up to 24 in. long to a column or along a beam, or a frame part that leads by contact to a column, footing, pedestal, anchor assembly or floor, or that stands on its own level at least 4 ft tall. Touching means the solids are within 1 mm (about 1/32 in.). Everything on the way must stand at the same time as the beam. A part known only by an outline is not followed. A wall that a member runs along holds its end only on its top, against its face, or as the bearing of a lintel. Include part, part_type and opening in script reads for these. Contact proves no bolt, weld or strength. It checks no moment restraint, capacity, connection design or whether the support itself is carried. Members with different struct.separation_group values never connect. An end with no support near it is struct.beam_end_unsupported's. | Steel beam end whose analytical centerline misses the support it runs to (error), or has a partial overlap on top, rival supports or conflicting materials (warnings) |
 | `struct.column_on_beam` | warning | 2 | `default`, `issue` | limits: Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to struct.bearing_length's seat_gap_in, or below its top by up to the check's clash tolerance. | Column standing on a beam: the gravity load path does not yet carry its load into that beam |
 | `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |
 | `struct.pile_length_required` | error | 1 | `default`, `issue` | none | Pile with no valid length |
 | `struct.anchor_assembly_geometry` | error | 1 | `default`, `issue` | limits: Geometry and references only. It does not compare any value with a capacity, an edge distance minimum or a code. | Base plate and anchor rod geometry that cannot be built: non-positive sizes, a hole smaller than its rod, rods off or overlapping, embedment longer than the rod, a count that does not match, or a reference to nothing |
 | `struct.anchor_assembly_review` | warning | 2 | `default`, `issue` | limits: Geometry only: a plate wider than its pedestal is allowed, so it is a warning to look at, not an error. | Base plate larger than the pedestal or footing it names, a column that overhangs its plate, or a rod that does not project |
+| `struct.wall_framing_inputs` | error | 1 | `default`, `issue` | limits: Geometry and stated inputs only. It does not size a header or a stud, and it does not check bearing, bracing, uplift or any code requirement. | Wood wall framing that cannot be framed: a missing stud size, spacing, plate count, jack count, header size or bearing classification, an opening, stud pack, beam pocket, plate splice or backing that does not fit, a splice nearer another than its stated lap, or a wall that is missing or not straight |
+| `struct.wall_framing_review` | warning | 1 | `default`, `issue` | limits: Geometry and stated inputs only; it states nothing about strength. | Wood wall framing to review: a skipped opening, a corner or tee not framed, a defaulted sill height, an override for an opening that is gone, a header with no jacks to bear on, a top plate spliced over an opening or cut by a beam, or saved framing that no longer matches its wall |
+| `struct.wood_design_review` | warning | 1 | `default`, `issue` | limits: Reads the stored designs and the framing only. It runs no check of its own and never marks a design as passing. | Stored wood header, stud, floor or roof member designs to review: stale since the framing, the NDS Code of Record or the design values' catalog record changed, values never compared with their document or from a superseded one, no header size passing, a stud over a limit, or a selected header size the framing does not use |
+| `struct.wood_member_catalog_review` | warning | 1 | `default`, `issue` | limits: Reads what was entered. It can't tell a wrong value from a right one, or whether a newer document exists. | Wood member catalog that can't be read, or whose document is superseded |
+| `struct.floor_framing_inputs` | error | 1 | `default`, `issue` | limits: Geometry and stated inputs only. It does not size a joist, header or girder, and checks no code requirement. | Wood floor framing that cannot be framed: a joist end over no support, an opening or girder it cannot frame, an edge too short or too near the joists' direction, a cantilever without its backspan, or a setting not stated |
+| `struct.floor_framing_review` | warning | 1 | `default`, `issue` | limits: Geometry and stated inputs only; it states nothing about strength. | Wood floor framing to review: a listed support that does not bear, a sawn piece over 24 ft, an override for a hole that is gone, or saved framing that no longer matches its floor |
+| `struct.floor_framing_clash` | error | 1 | `default`, `coordination`, `issue` | limits: Derived (unsaved) floor framing only; saved parts are checked as parts. One finding per element met. Services are reported by the service clash rules. Nothing is cut or moved. | Wood floor framing overlapping a beam, column, wall, floor, roof or other framing (its own floor and listed supports excepted) |
+| `struct.roof_framing_inputs` | error | 1 | `default`, `issue` | limits: Geometry and stated inputs only. It does not size a rafter, ridge or header, checks no truss design, and checks no code requirement. | Wood roof framing that cannot be framed: a rafter over no support, a valley, an opening or ridge beam it cannot frame, a truss bearing on no listed wall, or a setting not stated |
+| `struct.roof_framing_review` | warning | 1 | `default`, `issue` | limits: Geometry and stated inputs only; it states nothing about strength. | Wood roof framing to review: ridge board thrust, a support that does not bear, a shallow ridge or hip, a long piece, a truss off its slope or spacing, or saved framing that no longer matches its roof |
+| `struct.roof_framing_clash` | error | 1 | `default`, `coordination`, `issue` | limits: Derived (unsaved) roof framing only; saved parts are checked as parts. One finding per element met. Services are reported by the service clash rules. Nothing is cut or moved. | Wood roof framing overlapping a beam, column, wall, floor or other framing (its own roof and listed walls excepted) |
+| `struct.gravity_transfer_path` | error | 1 | `default`, `issue` | limits: Geometric bearing and the engineer's stated loads only. It sizes nothing and checks no capacity, connection or code requirement. | Gravity load that reaches no support: a member end or bearing wall over nothing, a loop in the supports, a framing set counted twice, or no stated load |
+| `struct.gravity_transfer_review` | warning | 1 | `default`, `issue` | limits: Geometric bearing and the engineer's stated loads only; it states nothing about strength. | Gravity load path to review: a concentrated load on a wall or over an opening, a wall or post on floor framing, a reaction left to another analysis, or a stale review |
+| `struct.gravity_transfer_coordination` | error | 1 | `default`, `coordination`, `issue` | limits: Posts on the path (a storey of height above each base) and the posts and supports the path proposes (a storey below the load). Services only: framing clashes are the framing checks'. Nothing is moved. | A duct, pipe or equipment through a post on the gravity load path, or through a post the path needs |
+| `struct.lateral_load_path` | error | 1 | `default`, `issue` | limits: Statics on the engineer's stated story forces, with the capacities the engineer states, or an SDPWS 2021 capacity worked out from the nominal unit shear the engineer states. It computes no wind or seismic force, and looks up no table value, connector or coefficient. | Lateral force that reaches no footing, a shear wall demand over its stated capacity, or a lateral system with no confirmed loading standard |
+| `struct.lateral_review` | warning | 1 | `default`, `issue` | limits: The lateral system's own findings; it states nothing about strength beyond the stated capacities and the SDPWS ones worked out from stated values. | Lateral load path to review: a chord needing a post and tie, a missing hold-down, an unchecked demand, an uncounted segment or a stale review |
+| `struct.lateral_coordination` | error | 1 | `default`, `coordination`, `issue` | limits: Each segment end that takes tension, as a double 2x end post from the segment's base to its top. Services only. Nothing is moved. | A duct, pipe or equipment through a shear wall's chord and hold-down |
+| `struct.wood_connector_check` | error | 1 | `default`, `issue` | limits: Compares the capacities, fasteners, sizes and limits typed into the project's own library, from the product's source, with the reactions the gravity transfer and lateral system give. No rating is built in, and a foundation anchorage is never taken as adequate from the connector's rating. | Wood connector over its capacity, on the wrong connection or member size, or missing its fasteners or rating; or a connector catalog that can't be read |
+| `struct.wood_connector_review` | warning | 1 | `default`, `issue` | limits: Only the framing and shear walls the set's gravity transfer and lateral system carry. | Wood connection to review: a hanging end or lifting chord with no connector, an unverified anchorage, an unstated limit, a stale choice, or a product its catalog has since revised |
+| `struct.fire_blocking_inputs` | error | 1 | `default`, `issue` | limits: IRC 2021 R302.11 and R302.12 only. Other editions are refused, not approximated. | Fire blocking that can't be worked out: no confirmed IRC 2021 Code of Record, or framing it names that is missing or has no members |
+| `struct.fire_blocking_review` | warning | 1 | `default`, `issue` | limits: Listed framing sets only. A chimney, chase or soffit the model has no element for is checked only once it is stated. No fire-resistance rating is worked out: a listed assembly is compared with what was supplied for it. | Fire blocking to decide: a dropped ceiling, parallel studs, stairs, the space under a stair, what closes it in and its lining, a soffit, a cornice, a chase or draftstopping the model can't settle, framing inside a chimney's or a fireplace's clearance, a listing out of date, or saved blocks out of date |
+| `struct.fire_blocking_services` | warning | 3 | `default`, `coordination`, `issue` | limits: Plates and blocks of the listed walls, blocks between stated stringers, stated linings and chimneys, and the decks of the listed floors. It does not judge a sealant. A listed firestop is compared only with the limits supplied for it: hours, host and its construction, size, material, gap, insulation, sleeve and last day. Nothing is moved. | A pipe, duct or conduit through a plate, fire block, framed floor, draftstop or the lining under a stair, or inside a chimney's or a fireplace's clearance, with no statement of how it is dealt with |
+| `struct.wall_bracing_inputs` | error | 1 | `default`, `issue` | limits: IRC 2021 R602.10 only, for the lines a wall bracing set names. Table lengths are the engineer's reading and are not checked against the code. | Wall bracing that can't be worked out: no confirmed IRC 2021 Code of Record, a building R602.10 doesn't cover, or something not stated |
+| `struct.wall_bracing_length` | error | 1 | `default`, `issue` | limits: Every method of Table R602.10.4. How a panel is built is checked against its figure from the framing and what is stated. What the code's tables give (forces, header spans, stud counts) is as read by the engineer. Panel connections (R602.10.8) and supports (R602.10.9) are checked only where they are stated. | A braced wall line with too little bracing, or panels too far from its ends or from each other (IRC 2021 R602.10) |
+| `struct.lumber_order_open` | warning | 1 | `default`, `issue` | limits: Counts the framing sets' own members. Not covered: Prices, delivery, offcuts already on site, how many of a length the yard has, sheathing, trusses, steel studs and fasteners. Each piece is ordered at the square-ended length that holds its plumb and angled cuts: two bevelled ends are never nested. Lumber is taken as long as it is sold, with no trimming of its ends. | Lumber order that leaves framing out: no wood stated, longer than any length sold, framing in error, or bought twice |
+| `struct.wood_panels_open` | warning | 1 | `default`, `issue` | limits: Lays panels at their nominal size on the framing as it is now. Not covered: Whether a panel spans its supports, its rating and exposure, adhesive, clips and tape. Panels already on site. Curved and stepped walls. | Panel layout left open: a joint or edge with no framing behind it, no fasteners stated, a narrow piece, or a face laid twice |
+| `struct.wood_purchase_open` | warning | 1 | `default`, `issue` | limits: Compares the list with the model as it is now. Not covered: Tax, delivery, labour, equipment, returns, material already on site, adhesives, shims, gaskets, flashing, underlayment and roofing. Nails that come fixed to a product, and the plates and nails of trusses. A quotation's own terms. | Wood purchase list left open: framing with no order, layout or fastening, or a price that no longer holds |
+| `struct.wood_fabrication_open` | warning | 1 | `default`, `issue` | limits: Compares the list with the framing as it is now. Not covered: Shop tolerances, how much a cut may vary, camber, drying and movement, field conditions, and anything a supplier details (trusses, engineered wood, connectors). Holes are listed where a modelled service passes and are not drilled on the piece drawing. Whether a notch or seat is strong enough is a design check, not this list. | Wood piece list out of date or not ready to cut: the framing changed since it was issued, a design fails, or a service cuts a piece |
+| `struct.wood_engineering_review` | error | 1 | `default`, `issue` | limits: Runs each saved check again on what is stated and what the model has now. It says nothing of a member, joint or truss no check is saved for. | A saved wood engineering check that fails, is incomplete, or no longer matches what it was worked out from |
+| `struct.framing_cut_limits` | error | 3 | `default`, `coordination`, `issue` | limits: Wall, floor and roof framing sets, their saved parts, and wood trusses, by the service's outside size. The IRC's limits are judged only under a confirmed IRC 2021 Code of Record. The strength of a member with a hole in it isn't worked out. Nothing is moved or cut. | A service cutting a stud, plate, joist, beam or rafter past the 2021 IRC's limits or its maker's, right through it or lengthwise, standing in one, or touching a wood truss's chord, web or plate |
+| `struct.framing_cut_review` | warning | 3 | `default`, `coordination`, `issue` | limits: It can't see ties or plates, so accept the finding once one is in place. | A service through wood framing that is allowed only with a tie, doubled studs, a shield plate or a stated nonbearing wall, or that can't be judged until the code, or the maker's hole rule, is stated |
+| `struct.cfs_wall_inputs` | error | 1 | `default`, `issue` | limits: Only the walls, sizes and loads an engineer states. Strength covers what struct.cfs_member and the systems stated for the wall check, to AISI S100-16, S240-15 and S400-15. | Steel wall framing that can't be framed, or a member over its strength |
+| `struct.cfs_wall_review` | warning | 1 | `default`, `issue` | limits: Track, headers as assembled, uplift, anchors and bracing panels are worked out from the wall once the engineer states their loads and connection strengths (struct.cfs_systems). Each stays open until its own checks are made or the engineer says where it is settled. Connections other than those are always the engineer's to state. | Steel wall framing to review: an unframed opening or corner, a member not checked, a size accepted for other loads, or a section the roll former can't make |
+| `struct.cfs_wall_clash` | error | 1 | `default`, `coordination`, `issue` | limits: One finding for each thing met. A punchout counts as open only as the engineer states it, and insulation, grommets and separation of metals are not checked. Nothing is cut or moved. | A pipe, duct, conduit, part, beam or column through a steel wall's studs, track or bridging |
+| `struct.cfs_deck_inputs` | error | 1 | `default`, `issue` | limits: Only the floors, roofs, sizes, supports and loads an engineer states. Strength covers members to AISI S100-16, and connections against the strength stated for them. | Steel floor or roof framing that can't be framed: a member over no support, a valley, an opening it can't frame, a floor or roof also framed in wood, or a member over its strength |
+| `struct.cfs_deck_review` | warning | 1 | `default`, `issue` | limits: Each open item stays open until its inputs are stated or the engineer says where it is settled. Nothing here approves a design. | Steel floor or roof framing to review: a member or connection not checked, a support that does not bear, sizes accepted for other loads, a section the roll former can't make, or saved parts that no longer match |
+| `struct.cfs_deck_clash` | error | 1 | `default`, `coordination`, `issue` | limits: Unsaved framing only: saved parts are checked as parts. One finding for each thing met. A joist's punchout counts as open only as the engineer states it, and insulation, grommets and separation of metals are not checked. Rafters, headers, trimmers and girders are taken without holes. | A pipe, duct, beam, column, wall, floor or other framing through a steel floor's or roof's members |
+| `struct.masonry_wall_inputs` | error | 1 | `default`, `issue` | limits: Only the units, bars and loads an engineer states. Strength covers concrete masonry to the recorded edition of TMS 402, by the method the design states. | Masonry that can't be laid, is off its support, or does not meet a check |
+| `struct.masonry_wall_review` | warning | 1 | `default`, `issue` | limits: Movement joints, veneer ties and the strength of what is underneath are outside it. | Masonry to review: a missing lintel, one mark on two different lintels, a height or head off the coursing, a broken bond beam, bars nobody chose, a junction nobody decided, no declared support, a check not made, or a design accepted with something open or for other loads |
+| `struct.foundation_moved` | warning | 1 | `default`, `issue` | limits: Only footings and pedestals made by structural.layFoundation, and only their place in plan. It doesn't size them or check soil. | Footing no longer under the wall or column it was laid out for |
+| `struct.foundation_depth_short` | error | 1 | `default`, `issue` | limits: Only the footings and walls a review lists, against the depths it states. Slopes are read only as far as the ground surface goes. Bolt and hold-down strength needs stated loads. Soil and slope stability are outside it. | A footing shallower than the frost or least depth asked for or too near a slope, a sill bolt or hold-down that doesn't pass, or a depth review that names something it can't measure |
+| `struct.foundation_depth_review` | warning | 1 | `default`, `issue` | limits: Only the footings and walls a review lists, against the depths it states. Slopes are read only as far as the ground surface goes. Bolt and hold-down strength needs stated loads. Soil and slope stability are outside it. | Foundation depth not settled: no confirmed frost depth, jurisdiction or ground, a footing nobody reviewed, or sill bolts or a hold-down not laid or not checked |
+| `struct.foundation_check_stale` | warning | 2 | `default`, `issue` | limits: Only footings and stem walls laid by structural.layFoundation with a design. It compares the footing, what stands on it, the inputs kept with it and the gravity transfer with what was checked. Values changed only in the script show when the foundation is planned again. A neighboring footing that moves is reported on itself, not on the footings whose elastic settlement counted it. | Footing or stem wall's strength check is out of date, or not met |
+| `struct.roof_uplift_path` | error | 1 | `default`, `issue` | limits: Uplift the engineer or the truss supplier states, or works out from a stated site, down the gravity transfer's path, with the overturning, members and footings the set names. Not checked: Whether the stated pressures, coefficients and nominal values are the right ones; tornado loads (ASCE 7-22 Chapter 32), which are only said to apply or not; strength across the grain of a bottom plate, which has no design value and is only detailed against; seats under straps, members, shear walls and footings that this set does not name. | Roof uplift that is not carried to a foundation: a roof or truss with none stated, a support with nothing under it, overturning paired with the wrong wind, or no confirmed loading standard |
+| `struct.roof_uplift_review` | warning | 1 | `default`, `issue` | limits: Uplift the engineer or the truss supplier states, or works out from a stated site, down the gravity transfer's path, with the overturning, members and footings the set names. Not checked: Whether the stated pressures, coefficients and nominal values are the right ones; tornado loads (ASCE 7-22 Chapter 32), which are only said to apply or not; strength across the grain of a bottom plate, which has no design value and is only detailed against; seats under straps, members, shear walls and footings that this set does not name. | Roof uplift to look at: more than a hold-down, member or footing can take, into floor framing, steel or concrete, or across a ridge board |
 | `struct.footing_outline_invalid` | error | 1 | `default`, `issue` | none | Footing with an outline that can't be used |
 | `struct.footing_butt_inactive` | warning | 1 | `default`, `issue` | none | Strip footing whose link to a pad no longer applies |
 | `struct.beam_section_unresolved` | warning | 1 | `default`, `coordination`, `issue` | none | Beam section isn't in the steel catalogue |
@@ -213,7 +284,7 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `open-run-end` | info | 1 | `default`, `issue` | none | An open duct or pipe end that has no modeled terminal |
+| `open-run-end` | info | 1 | `default`, `issue`, `constructability` | none | An open duct or pipe end that has no modeled terminal |
 | `orphaned-fitting` | warning | 1 | `default`, `issue` | none | A fitting left with no live run or a dead branch takeoff on a trunk |
 | `system-without-terminals` | warning | 1 | `default`, `issue` | none | A duct system with equipment but no terminals (its CFM and pressure aren't meaningful) |
 | `parallel-supply-flow` | warning | 1 | `default`, `issue` | none | Stored pipe flow counts from one source on a shared supply header |
@@ -259,8 +330,9 @@ Built in.
 | `wet-vent-connections` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Horizontal wet vent takes a fixture outside the bathroom group or its floor, or two fixture drains through one connection (IPC 912.1) |
 | `dry-vent-rise` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5) |
 | `vent-drain-back` | warning | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2) |
-| `air-admittance-valve-check` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them |
-| `vent-roof-terminal` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent terminal at or below the modeled roof, or missing roof geometry (IPC 903, vent terminals). Check the required extension and distances from openings separately |
+| `air-admittance-valve-check` | error | 2 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them |
+| `vent-roof-terminal` | error | 3 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Declared vent terminal at or below the modeled or linked roof (IPC 903, vent terminals). Check the required extension and distances from openings separately |
+| `vent-roof-review` | warning | 2 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Open vent pipe at or below the modeled or linked roof, or no roof over a declared vent terminal or only a linked roof's bounds (IPC 903, vent terminals). Check the intended outlet and roof geometry |
 | `vent-header-sizing` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1) |
 | `common-vent` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3) |
 | `zone-pressure-off-target` | warning | 1 | `default`, `issue` | none | A zone positive where it should be negative (or the reverse) |
@@ -268,9 +340,11 @@ Built in.
 | `pressurization-airflow-missing` | info | 1 | `default`, `issue` | none | An exhaust fan, makeup air unit or unit with no airflow typed |
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
 | `duct-rated-crossing` | warning | 2 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
+| `duct-damper-placeholder` | warning | 1 | `default`, `issue` | none | Damper frame has no duct connection |
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
 | `energy-code-option-missing` | warning | 1 | `default`, `issue` | limits: the project's energy code of record: mechanical.energyCode(ctx), changed with mechanical.saveEnergyCode | A unit is past an energy-code threshold without the option it requires |
+| `occupancy-below-table` | warning | 1 | `default`, `issue` | none | A room has fewer people than its use's table count, with no approval recorded |
 | `control-point-no-device` | error | 1 | `default`, `issue` | none | A control point whose device or equipment section is gone |
 | `control-point-no-controller` | error | 1 | `default`, `issue` | none | A control point with no controller |
 | `control-terminal-used-twice` | error | 1 | `default`, `issue` | none | Two control points on one controller terminal |
@@ -294,15 +368,23 @@ Built in.
 
 The parameters each rule declares, with the value it uses when nobody has set one.
 
+### architecture.continuous_surface_split
+
+Check whether a continuous roof or wall was split intentionally. Pack `architecture`, info.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_seam_mm` | number | `300` | mm | 1 to … | Minimum shared roof edge in plan or shared wall height. |
+
 ### architecture.door_clearance
 
 Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, warning.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
-| `code_basis` | string | `IRC R311.3` |  | `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
+| `code_basis` | string | `project` |  | `project`, `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from. project reads the model's building code (Model settings > Codes) and the occupancy group recorded for the whole building; when neither settles it, the 2021 IBC's 44 in. is assumed and each finding says so. The others name it: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
 | `landing_depth_in` | number | `0` | in | 0 to 120 | Landing depth from the wall face in the direction of travel; 0 uses the code basis's depth. |
-| `width_allowance_in` | number | `3` | in | 0 to 24 | How far the landing extends past each jamb beyond the door's width. |
+| `width_allowance_in` | number | `3` | in | 0 to 24 | How far past each jamb, beyond the door's width, to note what stands beside the landing. Never an error or a warning; 0 notes nothing. |
 
 ### architecture.exterior_door_landing
 
@@ -310,9 +392,19 @@ Beam, pipe, duct, part or floor-standing component in an exterior door's landing
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
-| `code_basis` | string | `IRC R311.3` |  | `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
+| `code_basis` | string | `project` |  | `project`, `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from. project reads the model's building code (Model settings > Codes) and the occupancy group recorded for the whole building; when neither settles it, the 2021 IBC's 44 in. is assumed and each finding says so. The others name it: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
 | `landing_depth_in` | number | `0` | in | 0 to 120 | Landing depth from the wall face in the direction of travel; 0 uses the code basis's depth. |
-| `width_allowance_in` | number | `3` | in | 0 to 24 | How far the landing extends past each jamb beyond the door's width. |
+| `width_allowance_in` | number | `3` | in | 0 to 24 | How far past each jamb, beyond the door's width, to note what stands beside the landing. Never an error or a warning; 0 notes nothing. |
+
+### architecture.door_landing_side
+
+Beam, pipe, duct, part or floor-standing component close beside a door's landing, clear of the door's width. Pack `architecture`, info.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `code_basis` | string | `project` |  | `project`, `IRC R311.3`, `IBC 1010.1.5`, `IBC 1010.1.5 Exception`, `IBC 1010.1.6` | Where the landing depth comes from. project reads the model's building code (Model settings > Codes) and the occupancy group recorded for the whole building; when neither settles it, the 2021 IBC's 44 in. is assumed and each finding says so. The others name it: IRC R311.3 / VRC (36 in., exterior doors), 2021 IBC 1010.1.5 / VCC (44 in.), or its exception for Groups R-3 and U and within individual R-2 units (36 in.). IBC 1010.1.6 is a legacy 44 in. preset. |
+| `landing_depth_in` | number | `0` | in | 0 to 120 | Landing depth from the wall face in the direction of travel; 0 uses the code basis's depth. |
+| `width_allowance_in` | number | `3` | in | 0 to 24 | How far past each jamb, beyond the door's width, to note what stands beside the landing. Never an error or a warning; 0 notes nothing. |
 
 ### architecture.stair_riser_tread
 
@@ -407,6 +499,24 @@ Open parking garage tier with openings under 20% of the perimeter wall area or 4
 | `band_in` | number | `24` | in | 0 to 72 | How far either side of the deck edge a spandrel, wall, column or beam counts as perimeter construction. |
 | `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
 
+### civil.water_trapped
+
+Potential trapped surface water or incomplete ponding evidence. Pack `civil`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `minPondingDepthMm` | number | `25` | mm | 0 to … | Report trapped water deeper than this drafting threshold (not a code limit). |
+
+### equipment-service-space
+
+Mechanical equipment with no clear space to service it, or a closed ceiling through its service access. Pack `clearance`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `depth_in` | number | `30` | in | 12 to 60 | How far out from the equipment the service space reaches, for equipment that states no service access of its own. IMC 306.1 asks for 30 in. |
+| `height_in` | number | `30` | in | 12 to 80 | How high the space beside the equipment is. IMC 306.1 gives no height. |
+| `width_in` | number | `30` | in | 12 to 60 | How wide that space is along the equipment. IMC 306.1 asks for 30 in. |
+
 ### wall-top-structure-gap
 
 A wall top stops short of the slab or flat roof over it. Pack `coordination`, warning.
@@ -416,6 +526,22 @@ A wall top stops short of the slab or flat roof over it. Pack `coordination`, wa
 | `min_gap_in` | number | `0.5` | in | 0 to 12 | A gap up to this size between a wall top and the slab or roof over it is a fit-up allowance and is not reported. |
 | `max_gap_in` | number | `24` | in | 1 to 240 | A wall that stops more than this far under the slab or roof over it is taken as a deliberate low wall and is not reported. |
 
+### ceiling-no-opening
+
+A part passes through a ceiling with no opening that fits it. Pack `coordination`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `cover_up_to_in` | number | `6` | in | 0 to 48 | What is up to this wide each way at the ceiling (a pipe, a rod, a post) is finished with an escutcheon or a plate and is not reported. |
+
+### ceiling-riser-opening
+
+A pipe or duct riser passes through a ceiling with no opening that fits it. Pack `coordination`, info.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `cover_up_to_in` | number | `6` | in | 0 to 48 | What is up to this wide each way at the ceiling (a pipe, a rod, a post) is finished with an escutcheon or a plate and is not reported. |
+
 ### feeder-raceway
 
 Feeder raceway missing, inconsistent with the schedule or unverified. Pack `electrical`, warning.
@@ -423,6 +549,17 @@ Feeder raceway missing, inconsistent with the schedule or unverified. Pack `elec
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
 | `minimumTradeSizeIn` | number | `0` | in | 0 to … | Require a linked raceway at or above this nominal trade size. Zero turns off the project modeling requirement. Linked segments are still checked. |
+
+### struct.footing_step
+
+Footing step that departs from the typical footing step. Pack `struct`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `max_drop_in` | number | `23.999999999999996` | in | 1 to 120 | The most one drop in the higher footing's bottom may be where a continuous footing steps. The typical footing step uses 24 in. |
+| `min_run_factor` | number | `2` | ratio | 1 to 10 | Two drops in a footing step are at least this many times the larger drop apart. The typical footing step uses 2. |
+| `min_riser_offset_in` | number | `8` | in | 0 to 48 | The last drop in the higher footing's bottom is at least this far back from the riser. The typical footing step uses 8 in. |
+| `course_in` | number | `8` | in | 0 to 48 | The change in top of footing is a whole number of these, so the step can align with masonry courses. 0 turns the check off. The typical footing step uses 8 in. |
 
 ### struct.member_clash
 
@@ -435,7 +572,7 @@ Structural members overlap away from a joint: a beam through a column, wall or a
 
 ### struct.bearing_length
 
-Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end short of the column the load path counts under it. Pack `struct`, error.
+Precast beam end (or a steel end said to be seated) on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in.), or a non-steel end apart from the column, or the plate on it, that should carry it. Pack `struct`, error.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
@@ -448,7 +585,7 @@ Precast beam end (or a steel end said to be seated) on less than its minimum bea
 
 ### struct.beam_end_unsupported
 
-Beam end with no verified support. Check the seat, framing connection or cantilever. Pack `struct`, warning.
+Beam end with no verified support, or on a wood plate that nothing carries on one side. Check the seat, framing connection or cantilever. Pack `struct`, warning.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |

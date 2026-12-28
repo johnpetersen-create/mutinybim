@@ -200,4 +200,45 @@ describe("@permitzip/bim-script routing teardown helpers and vertical bottom-fac
     expect(tap?.host?.face).toBe("bottom");
     expect(validateModel(m)).toEqual([]);
   });
+
+  it("routes.deleteRun says what happens to the run end it leaves open: openEnds refuse stops, cap caps", async () => {
+    let m = runCmds(baseModel(), [{ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 }]);
+    const setup = defineScript({
+      kind: "route",
+      reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
+      parameters: {},
+      run(ctx) {
+        const cw = { id: "cw-1", kind: "domestic_cold_water" } as const;
+        routes.along(ctx, { id: "main", level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: cw, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
+        routes.along(ctx, { id: "ext", from: routes.atRunEnd("main-s1", "end"), level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: cw, height: units.ft(9), points: [{ x: units.ft(30), y: units.ft(0) }] });
+      },
+    });
+    const r1 = await runScript(setup, { slice: { ...sliceModel(m, setup.manifest.reads), features: Object.values(PROTOCOL_FEATURES) }, values: {}, scriptHash: "open-ends-setup" });
+    if (r1.kind !== "edits") throw new Error(`expected edits, got ${JSON.stringify(r1)}`);
+    m = runCmds(m, r1.batches);
+    expect(Object.keys(m.elements).some((id) => id.startsWith("ext-"))).toBe(true);
+
+    const remove = (openEnds: "refuse" | "cap") =>
+      defineScript({
+        kind: "route",
+        reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
+        parameters: {},
+        run(ctx) {
+          routes.deleteRun(ctx, { prefix: "ext", openEnds });
+        },
+      });
+    const refusing = remove("refuse");
+    await expect(runScript(refusing, { slice: { ...sliceModel(m, refusing.manifest.reads), features: Object.values(PROTOCOL_FEATURES) }, values: {}, scriptHash: "open-ends-refuse" })).rejects.toThrow(
+      /Nothing deleted: this would leave 1 open end: .*\(main-s1\) at its end\. Cap the run end \(openEnds "cap"\).*checks\.openEnds/,
+    );
+
+    const capping = remove("cap");
+    const capped = await runScript(capping, { slice: { ...sliceModel(m, capping.manifest.reads), features: Object.values(PROTOCOL_FEATURES) }, values: {}, scriptHash: "open-ends-cap" });
+    if (capped.kind !== "edits") throw new Error(`expected edits, got ${JSON.stringify(capped)}`);
+    m = runCmds(m, capped.batches);
+    expect(Object.keys(m.elements).filter((id) => id.startsWith("ext-"))).toEqual([]);
+    const main = m.elements["main-s1"] as RunSegment;
+    expect(main.links.end?.elementId).toBe("main-s1-cap-end");
+    expect(validateModel(m)).toEqual([]);
+  });
 });

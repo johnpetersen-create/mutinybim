@@ -2,14 +2,43 @@
 
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { asElementId, canonicalJson, DEFAULT_SETTINGS, type ModelState, type Opening, type Space, type Wall } from "@permitzip/bim-kernel";
-import { compileModelToEpJson, validateEpJsonDocument } from "../src";
+import { asElementId, asRevision, canonicalJson, DEFAULT_SETTINGS, SITE_ID, type ModelState, type Opening, type Space, type Wall } from "@permitzip/bim-kernel";
+import { AnalyticalDesignDaySolver, compileModelToEpJson, HttpThermalSolver, thermalDesignDayBasis, validateCompiledEpJson, validateEpJsonDocument, WasmThermalSolver } from "../src";
 
 beforeAll(() => {
   installFirstPartyAddOns();
 });
 
 describe("@permitzip/bim-pack-thermal epJSON 26.1 compiler (#306)", () => {
+  it("keeps the default location warning until annual weather supplies coordinates", () => {
+    const model = { modelId: "weather-test", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const datesOnly = compileModelToEpJson(model, { annual: {} });
+    expect(datesOnly.epJson["Site:Location"]).toMatchObject({ "Default Site": { latitude: 39.7392, longitude: -104.9903 } });
+    expect(datesOnly.warnings.join(" ")).toContain("39.7392, -104.9903");
+
+    const epwText = [
+      "LOCATION,Test City,AA,USA,Test,000000,42,-72,-5,50",
+      "DESIGN CONDITIONS,0", "TYPICAL/EXTREME PERIODS,0", "GROUND TEMPERATURES,0",
+      "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0", "COMMENTS 1,Test", "COMMENTS 2,Test",
+      "DATA PERIODS,1,1,Data,Sunday,1/1,12/31", "2024,1,1,1,60",
+    ].join("\n");
+    const imported = compileModelToEpJson(model, { annual: { epwText } });
+    expect(imported.epJson["Site:Location"]).toMatchObject({ "Test City, AA": { latitude: 42, longitude: -72 } });
+    expect(imported.warnings.join(" ")).not.toMatch(/39\.7392|-104\.9903|starter|synthesi/i);
+  });
+
+  it("keeps the default location warning in its place, after the non-convex notice", () => {
+    const model = createShowcaseDemoModel("showcase-warning-order");
+    const elements = { ...model.elements };
+    delete elements[asElementId(SITE_ID)];
+    const { warnings } = compileModelToEpJson({ ...model, elements });
+    // Hashed design-day receipts include these warnings in order.
+    expect(warnings[0]).toContain("Loads are incomplete");
+    const nonConvex = warnings.findIndex((warning) => warning.includes("Non-convex space(s)"));
+    expect(nonConvex).toBeGreaterThan(0);
+    expect(warnings[nonConvex + 1]).toContain("39.7392, -104.9903");
+  });
+
   it("compiles Showcase deterministically (byte-for-byte identical) and passes structural epJSON validation", () => {
     const model = createShowcaseDemoModel("showcase-epjson");
     const a = compileModelToEpJson(model);
@@ -22,6 +51,9 @@ describe("@permitzip/bim-pack-thermal epJSON 26.1 compiler (#306)", () => {
     expect(a.counts.surfaces).toBeGreaterThanOrEqual(40);
     expect(a.counts.fenestrations).toBeGreaterThanOrEqual(10);
     expect(a.counts.designDays).toBe(3);
+    const ideals = Object.values(a.epJson["ZoneHVAC:IdealLoadsAirSystem"] as Record<string, { outdoor_air_inlet_node_name: string }>);
+    expect(ideals.length).toBeGreaterThan(0);
+    expect(a.epJson["OutdoorAir:Node"]).toEqual(Object.fromEntries(ideals.map((system) => [system.outdoor_air_inlet_node_name, {}])));
     expect(Object.values(a.epJson.GlobalGeometryRules as Record<string, unknown>)).toEqual([
       expect.objectContaining({ starting_vertex_position: "LowerLeftCorner", vertex_entry_direction: "Counterclockwise" }),
     ]);
@@ -46,7 +78,7 @@ describe("@permitzip/bim-pack-thermal epJSON 26.1 compiler (#306)", () => {
 describe("interzone area matching", () => {
   it.each<{
     west: number; east: number; matches: boolean; door?: boolean;
-    gap?: number; shift?: number; stacked?: boolean; overlap?: number; split?: number;
+    shortRemainder?: boolean; gap?: number; shift?: number; stacked?: boolean; overlap?: number; split?: number;
   }>([
     { west: 3000, east: 3000, matches: true },
     { west: 3000, east: 3060, matches: true },
@@ -65,11 +97,12 @@ describe("interzone area matching", () => {
     { west: 3000, east: 3000, matches: false, shift: 300, split: 8.1 },
     { west: 3000, east: 3000, matches: false, gap: 200, shift: 800, split: 6.6 },
     { west: 3000, east: 3000, matches: false, gap: 200, shift: 300, door: true, split: 8.1 },
+    { west: 3000, east: 3600, matches: false, gap: 200, shift: 6, split: 8.982, shortRemainder: true },
     // The door crosses the split. Refuse the entire ambiguous pair.
     { west: 3000, east: 3000, matches: false, gap: 200, shift: 800, door: true },
     { west: 3000, east: 3000, matches: true, gap: 250, stacked: true },
     { west: 3000, east: 3000, matches: false, gap: 250, stacked: true, shift: 300, overlap: 10.8 },
-  ])("checks reciprocal boundaries %# %j", ({ west, east, matches, door, gap = 0, shift = 0, stacked, overlap, split }) => {
+  ])("checks reciprocal boundaries %# %j", ({ west, east, matches, door, gap = 0, shift = 0, stacked, overlap, split, shortRemainder }) => {
     const levelId = asElementId("level");
     const core = { version: 1, authoredRev: {} };
     const upperId = asElementId("upper");
@@ -132,7 +165,16 @@ describe("interzone area matching", () => {
         const zone = (compiled.epJson.Zone as Record<string, { volume: number }>)[String(face.zone_name)];
         expect(zone?.volume).toBeCloseTo(original * 12 / 1000, 4);
       }
-      expect(validateEpJsonDocument(compiled.epJson).errors).toEqual([]);
+      const validation = validateCompiledEpJson(compiled);
+      if (shortRemainder) {
+        expect(validation.ok).toBe(false);
+        expect(validation.errors).toEqual([expect.objectContaining({
+          code: "polygon_short_edge", path: expect.stringContaining("_unmatched_1.vertices"),
+          elementIds: ["west", "east", "wall"], message: expect.stringContaining("0.006 m apart"),
+        })]);
+      } else {
+        expect(validation.errors).toEqual([]);
+      }
     } else if (!matches) {
       expect(paired).toHaveLength(0);
       expect(compiled.warnings.filter(w => /interzone (areas|faces)/i.test(w))).toHaveLength(1);
@@ -152,14 +194,14 @@ describe("interzone area matching", () => {
 });
 
 describe("EnergyPlus coincident vertex threshold", () => {
-  function jog(mm: number) {
+  function jogModel(mm: number): ModelState {
     const levelId = asElementId("level");
     const core = { version: 1, authoredRev: {} };
     const outline = [
       { x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: mm },
       { x: 4500, y: mm }, { x: 4500, y: 3500 }, { x: 0, y: 3500 },
     ];
-    return compileModelToEpJson({
+    return {
       modelId: "jog", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
       elements: {
         level: { ...core, id: levelId, kind: "level", name: "First", elevationMm: 0, buildingStory: true },
@@ -168,22 +210,48 @@ describe("EnergyPlus coincident vertex threshold", () => {
           origin: { kind: "drawn" }, ceilingHeightMm: 3000, bounds: { kind: "outline", outline },
         },
       },
-    }).epJson;
+    };
   }
+  const jog = (mm: number) => compileModelToEpJson(jogModel(mm));
+
+  it("keeps both attributed warnings once when a short wall stops the run", async () => {
+    const model = jogModel(6);
+    const compiled = compileModelToEpJson(model);
+    const expected = validateCompiledEpJson(compiled).warnings.map((w) => `${w.path}: ${w.message}`);
+    expect(expected).toHaveLength(2);
+    const shortEdges = (messages: readonly string[]) => messages.filter((m) => m.includes("0.006 m apart"));
+    const basis = thermalDesignDayBasis(model, compiled);
+    expect(basis.compileWarnings).toEqual([...compiled.warnings, ...expected]);
+    expect(basis.schemaErrors).toHaveLength(1);
+    const unexpected = jest.fn(async (): Promise<never> => { throw new Error("invalid geometry reached a solver"); });
+    for (const solver of [
+      new HttpThermalSolver({ endpoint: "https://example.invalid", fetchFn: unexpected }),
+      new WasmThermalSolver({ runtime: unexpected }),
+      new AnalyticalDesignDaySolver(),
+    ]) {
+      const result = await solver.solve({ model });
+      expect(result.status).toBe("failed");
+      expect(shortEdges(result.warnings)).toEqual(expected);
+      expect(result.diagnostics).toEqual([expect.objectContaining({ severity: "error", code: "polygon_short_edge", elementIds: ["studio"] })]);
+    }
+    expect(unexpected).not.toHaveBeenCalled();
+    expect(shortEdges(thermalDesignDayBasis(jogModel(10)).compileWarnings)).toEqual([]);
+  });
 
   it("flags the thin wall even when its area is well above the area tolerance", () => {
-    const result = validateEpJsonDocument(jog(6));
+    const result = validateCompiledEpJson(jog(6));
     expect(result.ok).toBe(false);
     expect(result.errors).toContainEqual(expect.objectContaining({
       code: "polygon_short_edge", path: expect.stringMatching(/^BuildingSurface:Detailed\..+\.vertices$/),
       message: expect.stringContaining("0.006 m apart in epJSON, below the EnergyPlus 10 mm threshold"),
     }));
     expect(result.warnings.filter((w) => w.code === "polygon_short_edge")).toHaveLength(2);
-    expect(validateEpJsonDocument(jog(10))).toEqual({ ok: true, errors: [], warnings: [] });
+    expect(result.warnings.map(w => w.elementIds)).toEqual([["studio"], ["studio"]]);
+    expect(validateCompiledEpJson(jog(10))).toEqual({ ok: true, errors: [], warnings: [] });
   });
 
   it("checks the closing edge of numbered fenestration in 3D", () => {
-    const doc = jog(12);
+    const doc = jog(12).epJson;
     const [name, parent] = Object.entries(doc["BuildingSurface:Detailed"] as Record<string, Record<string, unknown>>)[0]!;
     const validate = (height: number) => validateEpJsonDocument({
       ...doc,

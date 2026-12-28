@@ -1,6 +1,7 @@
-import { declaredConnectorDemand, isSourceNode, isSupplyDeliveryKind, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, parallelSupplyBalance, pipeComponent, pipeNodeId, quantityText, routingIssues, runLoadTree, runNeighbours, runOpenEnds, serviceById, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { declaredConnectorDemand, isSourceNode, isSupplyDeliveryKind, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, parallelSupplyBalance, pipeComponent, pipeNodeId, quantityText, routingIssues, runLoadTree, runNeighbours, runOpenEnds, segmentAxisLengthMm, serviceById, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
+import { emitNotChecked } from "../not-checked";
 import type { RuleContext, RuleDef } from "../registry";
 
 /**
@@ -37,6 +38,7 @@ export const systemRules: readonly RuleDef[] = [
     id: "open-run-end",
     version: 1,
     pack: "systems",
+    constructability: "open end",
     severity: "info",
     title: "An open duct or pipe end that has no modeled terminal",
     scope: "element",
@@ -212,6 +214,7 @@ export const systemRules: readonly RuleDef[] = [
         if (connectors.length === 0 || connectors.some((c) => (declaredConnectorDemand(ctx.model.elements, el, c.id) ?? 0) > 0)) return;
       } catch (err) {
         console.error("[bim-lint] a terminal's connectors could not be resolved", { partId: el.id, err });
+        emitNotChecked(ctx, "zero-flow-terminal", el.id, `${clip(ctx.name(el.id), 60)} not checked for airflow`, err);
         return;
       }
       const name = ctx.name(el.id);
@@ -259,13 +262,14 @@ export const systemRules: readonly RuleDef[] = [
         if (Math.max(w, h) > 120 * MM_PER_IN) emit(`${ctx.name(el.id)} is ${Math.round(Math.max(w, h) / MM_PER_IN)} in. across, more than any duct (inches vs mm?)`, "check the size units", "bim_resize_run");
       }
       if (el.kind === "run_segment") {
-        const l = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
+        const l = segmentAxisLengthMm(el);
         if (l > TWO_MILES_MM) emit(`${ctx.name(el.id)} is ${lengthText(l, units)} long (feet vs mm?)`, "check the points' units", "bim_drag_run");
       }
       if (el.kind === "part" && (el.offsetMm > 1000 * MM_PER_FT || el.offsetMm < -200 * MM_PER_FT)) {
         emit(`${ctx.name(el.id)} sits ${lengthText(el.offsetMm, units)} from its level (feet vs mm?)`, "check the height's units", "bim_set_parameters");
       }
-      if (el.kind === "view" && !el.deleted && el.viewType !== "schedule" && el.viewType !== "three_d") {
+      // A live diagram is as big as what it draws: it has no crop box to set.
+      if (el.kind === "view" && !el.deleted && el.viewType !== "schedule" && el.viewType !== "three_d" && !el.props?.diagram) {
         const w = el.cropMax.x - el.cropMin.x;
         const h = el.cropMax.y - el.cropMin.y;
         if (Math.min(w, h) < MM_PER_FT || Math.max(w, h) > TWO_MILES_MM) {
