@@ -12,13 +12,13 @@
  * deck's open edge passed as its guard.
  */
 import { MeshCache } from "@permitzip/bim-geometry";
-import { builtinPartType, executeCommand, landImport, meshFileBodies, partIsSlab, PLACED_MESH_LINES_KEPT, placedMeshLinesKept, setPartMeshProvider, withModelInForce, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { builtinPartType, executeCommand, landImport, meshFileBodies, partIsSlab, PLACED_MESH_LINES_KEPT, placedMeshLinesBuilt, placedMeshLinesKept, setPartMeshProvider, withModelInForce, withUpgradePolicy, type BimElement, type Command, type ElementId, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { IndexState } from "../../bim-lint/src/index-state";
 import { partApproximation } from "../../bim-lint/src/shapes";
 import { convexHull2, elementShape, LintEngine, verticalSpan, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
-import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, fallHazards, GUARD_HEIGHT_RULE, SLAB_PART_NOT_WALKED, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
+import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, fallHazards, GUARD_HEIGHT_RULE, modelScene, spansAt, SLAB_PART_NOT_WALKED, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -710,6 +710,27 @@ describe("a slab part's openings and inside corners are read from its own triang
       expect(line(1000 + i * 10, 1000)).toHaveLength(1);
     }
     expect(withModelInForce(model.modelId, () => placedMeshLinesKept(type.definition, plate!.values))).toBe(PLACED_MESH_LINES_KEPT);
+  });
+
+  it("builds one reader per plate in the building code scene, however many plates share one file", async () => {
+    await engine(true);
+    const model = landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(3500, 2500, 4500, 3500)], zb: 2700, th: 240 }]));
+    const [plate] = slabParts(model);
+    // 20 copies of the plate in a row, 10 m apart: more than a file keeps placements for.
+    const copies = Array.from({ length: 20 }, (_, i): BimElement => ({ ...plate!, id: `${plate!.id}.copy${i}` as ElementId, position: { x: plate!.position.x + (i + 1) * 10_000, y: plate!.position.y } }));
+    const many: ModelState = { ...model, elements: { ...model.elements, ...Object.fromEntries(copies.map((c) => [c.id, c])) } };
+    withModelInForce(many.modelId, () => withPackSet(packs, () => {
+      const { scene } = modelScene(many);
+      const before = placedMeshLinesBuilt();
+      for (let round = 0; round < 3; round++) {
+        for (let i = 0; i < 20; i++) {
+          const x0 = (i + 1) * 10_000;
+          expect(spansAt(scene, x0 + 4000, 3000, 0, 6000).filter((s) => s.solid.id === copies[i]!.id)).toEqual([]);
+          expect(spansAt(scene, x0 + 1000, 1000, 0, 6000).filter((s) => s.solid.id === copies[i]!.id)).toHaveLength(1);
+        }
+      }
+      expect(placedMeshLinesBuilt() - before).toBe(20);
+    }));
   });
 
   it("a slab part kept as a plain prism is exact already: a notch in its section stays open", () => {

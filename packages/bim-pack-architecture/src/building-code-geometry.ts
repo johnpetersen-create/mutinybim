@@ -290,8 +290,11 @@ export function modelScene(model: ModelState, mode: "review" | "absence" = "revi
     }
     const pieces = shape.pieces;
     let cached: readonly Convex[] | null = null;
+    // Kept per solid like its pieces: plates of one file in many places would otherwise push each other out of the
+    // file's few kept placements and be rebuilt at every point.
     const line = shape.line;
-    grid.add(withHoles({ id: el.id, ...sceneKind(elements, el), box: shape.box, pieces: () => (cached ??= pieces()), ...(line ? { line } : {}) }, el, holes));
+    let reader: MeshLineReader | null | undefined;
+    grid.add(withHoles({ id: el.id, ...sceneKind(elements, el), box: shape.box, pieces: () => (cached ??= pieces()), ...(line ? { line: () => (reader === undefined ? (reader = line()) : reader) } : {}) }, el, holes));
   }
   return { scene: sceneOf(model, (box) => grid.query(box), absence ? skipped : undefined), unread };
 }

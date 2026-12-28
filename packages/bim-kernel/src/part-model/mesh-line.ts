@@ -129,6 +129,12 @@ function crossing(tri: readonly number[], o: number, x: number, y: number): numb
  */
 export const PLACED_MESH_LINES_KEPT = 8;
 const placedReaders = new WeakMap<object, Map<string, MeshLineReader>>();
+let placedBuilt = 0;
+
+/** How many placed readers have been built since the process started, whichever file. For tests. */
+export function placedMeshLinesBuilt(): number {
+  return placedBuilt;
+}
 
 /** How many placements of `def`'s loaded file have a reader kept (0 when none or not loaded). For tests. */
 export function placedMeshLinesKept(def: PartTypeDefinition, values: PartInstance["values"]): number {
@@ -174,6 +180,7 @@ export function placedMeshLine(def: PartTypeDefinition, part: Pick<PartInstance,
     placed[i + 2] = baseZ + mz;
   }
   const reader = meshLineReader(placed, mesh.indices);
+  placedBuilt++;
   if (byPlace.size >= PLACED_MESH_LINES_KEPT) {
     const oldest = byPlace.keys().next();
     if (!oldest.done) byPlace.delete(oldest.value);
