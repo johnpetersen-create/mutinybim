@@ -22,7 +22,7 @@ import { solveStormHydraulics } from "./hec22";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
 import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
-import { analyzeSiteUtilities, DEFAULT_STORM_MIN_COVER_FT, requiredCoverMm, resolveGradingSurfaceEvaluator, segmentCenterFromInvertsMm, segmentEndInvertsMm, segmentOuterDiamMm } from "./utility-checks";
+import { analyzeSiteUtilities, requiredCoverMm, resolveGradingSurfaceEvaluator, segmentCenterFromInvertsMm, segmentEndInvertsMm, segmentOuterDiamMm } from "./utility-checks";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { CIVIL_CLEAR_VISION_READ } from "./clear-vision";
@@ -226,8 +226,8 @@ const MAX_LIMIT_MM = 1_000_000;
 /** A minimum these reads check against. `kitOption` is what a script calls it, where that isn't the read's own name. */
 function limit(unit: "ft" | "in", kitOption?: string) {
   const most = MAX_LIMIT_MM / (unit === "ft" ? 304.8 : 25.4);
-  // Rounded down, so the number shown is one it takes.
-  const error = `${kitOption ? `${kitOption} ` : ""}can't be more than ${(Math.floor(most * 10) / 10).toLocaleString("en-US")} ${unit}.`;
+  // Rounded down, so the number to try is one it takes.
+  const error = `${kitOption ? `${kitOption} is ` : ""}over the limit of 1,000,000 mm. Try ${(Math.floor(most * 10) / 10).toLocaleString("en-US")} ${unit} or less.`;
   return z.number({ error: ({ input }) => (input === Infinity ? error : undefined) }).nonnegative().max(most, { error }).optional();
 }
 
@@ -256,7 +256,7 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
   run(model: ModelState, input: unknown) {
     const parsed = siteDiagnosticsInput.safeParse(input ?? {});
     if (!parsed.success) return badInput(parsed.error);
-    const { surfaceId, minCoverFt = DEFAULT_STORM_MIN_COVER_FT, minVerticalClearanceIn: minVerticalIn = 18, minHorizontalClearanceFt: minHorizontalFt = 10 } = parsed.data;
+    const { surfaceId, minCoverFt = 2.5, minVerticalClearanceIn: minVerticalIn = 18, minHorizontalClearanceFt: minHorizontalFt = 10 } = parsed.data;
 
     const site = siteOf(model);
     const ground = resolveGradingSurfaceEvaluator(model.elements, surfaceId);

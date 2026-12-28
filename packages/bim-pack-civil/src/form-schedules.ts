@@ -13,7 +13,7 @@ import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
 import { evaluateSiteStatistics, type ZoningLimitKey } from "./site-zoning";
-import { SITE_SAFETY_ZONES_FORM } from "./site-safety-form";
+import { SITE_SAFETY_ZONE_SERIES_FORM, SITE_SAFETY_ZONES_FORM } from "./site-safety-form";
 
 /**
  * Live model-backed form schedules for commercial site plan deliverables:
@@ -21,6 +21,7 @@ import { SITE_SAFETY_ZONES_FORM } from "./site-safety-form";
  * - `civil_esc_takeoff`: Phased Erosion & Sediment Control (E&SC) Quantity Takeoff (C-103)
  * - `civil_landscape_compliance`: Landscape & Buffer Compliance Summary (C-104)
  * - `civil.site_safety_zones`: Site safety zones a tracking system loads (C-120)
+ * - `civil.site_safety_zone_series`: The same zones period by period over the 4D schedule (C-129)
  *
  * Every cell evaluates live from the shared model on every redraw — never static text.
  */
@@ -354,4 +355,5 @@ export const CIVIL_FORM_SCHEDULES: readonly FormScheduleDef[] = [
     order: 62,
   },
   { ...SITE_SAFETY_ZONES_FORM, order: 63 },
+  { ...SITE_SAFETY_ZONE_SERIES_FORM, order: 64 },
 ];

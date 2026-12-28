@@ -33,6 +33,7 @@ const TIME = dim({ T: 1 });
 const ANGLE = dim({ A: 1 });
 const FORCE = dim({ M: 1, L: 1, T: -2 });
 const TORQUE = dim({ M: 1, L: 2, T: -2 });
+const ANGULAR_STIFFNESS = dim({ M: 1, L: 2, T: -2, A: -1 });
 const PRESSURE = dim({ M: 1, L: -1, T: -2 });
 const LINE_LOAD = dim({ M: 1, T: -2 });
 const DENSITY = dim({ M: 1, L: -3 });
@@ -155,6 +156,8 @@ const LIST: readonly UnitDefinition[] = [
   unit("lbf.in", "Pound-force inches", TORQUE, LBF * IN, "lb-in", { ucum: "[lbf_av].[in_i]", aliases: ["lb-in", "in-lb", "lbf-in"] }),
   unit("lbf.ft", "Pound-force feet", TORQUE, LBF * FT, "lb-ft", { ucum: "[lbf_av].[ft_i]", aliases: ["lb-ft", "ft-lb", "lbf-ft"] }),
   unit("kip.in", "Kip inches", TORQUE, 1000 * LBF * IN, "kip-in", { aliases: ["kip-in", "k-in", "in-kip"] }),
+  unit("N.m/rad", "Newton metres per radian", ANGULAR_STIFFNESS, 1, "N·m/rad", { aliases: ["Nm/rad", "N·m/rad"] }),
+  unit("lbf.ft/rad", "Pound-force feet per radian", ANGULAR_STIFFNESS, LBF * FT, "lb-ft/rad", { aliases: ["lbf-ft/rad"] }),
   unit("kip.ft", "Kip feet", TORQUE, 1000 * LBF * FT, "kip-ft", { aliases: ["kip-ft", "k-ft", "ft-kip"] }),
 
   unit("Pa", "Pascals", PRESSURE, 1, "Pa", { ucum: "Pa", ifc: ["PRESSUREUNIT", "PASCAL"], aliases: ["pascal", "pascals"] }),

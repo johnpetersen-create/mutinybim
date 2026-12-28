@@ -357,7 +357,7 @@ import { cost } from "./kit-cost";
 import { applyBcfImportIn, bcfQuestionsForExport, previewBcfImportIn, readBcfTopics, type BcfImportApplied, type BcfImportScriptOptions } from "./kit-bcf";
 import { pcfLinework, pcfLineworkBlock, type PcfLineworkRead, type PcfLineworkSpec, type PlacePcfLineworkOptions } from "./pcf-reads";
 export type { PcfLineworkRead, PcfLineworkSpec, PlacePcfLineworkOptions } from "./pcf-reads";
-import { safetyZonesForExport, type SafetyZoneSet } from "./kit-site-zones";
+import { safetyZonesForExport, type SafetyZonePeriod, type SafetyZoneSet } from "./kit-site-zones";
 import { layoutPoints, layoutPointsForExport, type LayoutPointRow, type LayoutPointSet, type LayoutPointsSpec } from "./kit-layout-points";
 
 export type { KeynoteConsistencyOptions, KeynoteConsistencyReport, SheetKeynoteLocation } from "./keynote-consistency";
@@ -1057,7 +1057,11 @@ export interface ProfileCrossingInput {
 /** One tabular station data band along the bottom of a profile view. */
 export interface ProfileBandInput {
   readonly label: string;
-  readonly values: readonly { readonly station: Measure; readonly text: string }[];
+  /** Use elevation for levels that follow project units, text for literal labels. */
+  readonly values: readonly (
+    | { readonly station: Measure; readonly text: string; readonly elevation?: never }
+    | { readonly station: Measure; readonly elevation: Measure; readonly text?: never }
+  )[];
 }
 
 /** Station-elevation profile view specification with independent horizontal and vertical scales (e.g. `1" = 50' H, 1" = 5' V` -> `horizontalScale: 600, verticalScale: 60`). */
@@ -2403,7 +2407,7 @@ interface TemplateScheduleSpec {
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, metrics: true, recordEvidenceIds: true, schema: true, zones: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
@@ -2953,6 +2957,8 @@ export interface ExportModelSpec {
   readonly recordEvidenceIds?: readonly string[];
   /** IFC only. IFC4 requires the whole model and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
+  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as a work schedule (tasks, dates, links and assigned elements). `metadata.counts` gains `tasks`, `milestones`, `taskSequences` and `taskAssignments`. */
+  readonly include4d?: boolean;
   /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
   readonly detail?: "fine" | "medium" | "coarse";
   /** Shift horizontal center to `(0, 0)` with base at `z = 0` (defaults to `true` for a single element or part type, `false` for multi-element/model). */
@@ -2971,8 +2977,8 @@ export interface ExportModelSpec {
   readonly points?: LayoutPointSet | readonly LayoutPointRow[];
   /** `layout-points-csv` only: coordinate column order, `"northing_easting"` (default) or `"easting_northing"`. */
   readonly columns?: "northing_easting" | "easting_northing";
-  /** `site-zones-geojson` only: the zones to write, the result of `civil.safetyZones` or its `items`. */
-  readonly zones?: SafetyZoneSet | readonly ScriptSiteZone[];
+  /** `site-zones-geojson` only: the zones to write, the result of `civil.safetyZones`, a period of `civil.safetyZoneSeries`, or their `items`. */
+  readonly zones?: SafetyZoneSet | SafetyZonePeriod | readonly ScriptSiteZone[];
   /** `bcf` only: the questions to write as BCF 3.0 topics, by id or number. Omitted: every question in the model; an empty list is refused. */
   readonly questions?: readonly string[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
@@ -3821,10 +3827,13 @@ export const documents = {
             bands: spec.bands.map(
               (b): ProfileBandRow => ({
                 label: b.label,
-                values: b.values.map((v, i) => ({
-                  stationMm: mm(v.station, `Band ${b.label} value ${i + 1} station`),
-                  text: v.text,
-                })),
+                values: b.values.map((v, i) => {
+                  const where = `Band ${b.label} value ${i + 1}`;
+                  const stationMm = mm(v.station, `${where} station`);
+                  if (v.elevation === undefined && typeof v.text === "string") return { stationMm, text: v.text };
+                  if (v.elevation !== undefined && v.text === undefined) return { stationMm, elevationMm: mm(v.elevation, `${where} elevation`) };
+                  throw new ScriptRunError(`${where} needs either text or an elevation.`);
+                }),
               }),
             ),
           }
@@ -7168,6 +7177,7 @@ export const documents = {
         label: spec.label?.trim() || defaultLabel,
         ...(spec.fileName?.trim() ? { fileName: spec.fileName.trim() } : {}),
         ...(spec.schema !== undefined ? { schema: spec.schema } : {}),
+        ...(spec.include4d !== undefined ? { include4d: spec.include4d } : {}),
         ...(spec.recordEvidenceIds !== undefined ? { recordEvidenceIds: spec.recordEvidenceIds } : {}),
         ...(spec.detail !== undefined ? { detail: spec.detail } : {}),
         ...(spec.centerAtOrigin !== undefined ? { centerAtOrigin: spec.centerAtOrigin } : {}),

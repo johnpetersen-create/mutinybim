@@ -3,7 +3,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, asRevision, type ModelState } from "@permitzip/bim-kernel";
-import { LIFT_REPORT } from "../../bim-first-party/src/seed/showcase-motion.recorded";
+import { LIFT_REPORT, MOMENT_REPORT } from "../../bim-first-party/src/seed/showcase-motion.recorded";
+import momentExample from "../examples/check-moment-balance";
 import liftExample from "../examples/check-scissor-lift";
 import { checks, runScript, sliceModel, searchReference, type ScriptDefinition, type ScissorLiftInput, type HeldTrackInput, type LoadHandoverInput, type RoutedTensionFixture, type TierFixture } from "../src";
 
@@ -123,17 +124,20 @@ async function comparisonRows(script: ScriptDefinition) {
   return answer.report;
 }
 
-it("replays the G-446 lift comparison without reading or editing any vehicles", async () => {
+it("replays the G-446 lift and hinge comparisons without reading or editing any vehicles", async () => {
   const rows = await comparisonRows(liftExample);
+  const hinge = await comparisonRows(momentExample);
   if (process.env.RECORD_MOTION === "1") {
     writeFileSync(join(__dirname, "../../bim-first-party/src/seed/showcase-motion.recorded.ts"), [
       "// SPDX-License-Identifier: Apache-2.0",
       "// Recorded by packages/bim-script/__tests__/declared-motion.test.ts with RECORD_MOTION=1.",
       "export const LIFT_REPORT = " + JSON.stringify(rows, null, 2) + " as const;",
+      "export const MOMENT_REPORT = " + JSON.stringify(hinge, null, 2) + " as const;",
       "",
     ].join("\n"));
   }
   expect(rows).toEqual(LIFT_REPORT);
+  expect(hinge).toEqual(MOMENT_REPORT);
 });
 
 it("checks the scissor lift against the retained section and rejects altered or dynamic receipts", async () => {

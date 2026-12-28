@@ -48,3 +48,15 @@ it.each(["Diesel", "NaturalGas", "Electricity"])("ignores custom meter suffixes 
   expect(report.totalSiteKwh).toBe(24);
   expect(report.endUses.fuelTotalKwh).toBe(fuel === "Electricity" ? 0 : 24);
 });
+
+it.each([0, 5])("keeps recovered heat out of purchases and bills %i kWh of genuine OtherFuel1 per month", (fuel) => {
+  // The DOAS emits a separate rate, not a fuel meter. Here it supplies 20 kWh of heat per month.
+  const meterCsv = [
+    "Date/Time,Electricity:Facility [kWh](Monthly),OtherFuel1:Facility [kWh](Monthly),DOAS_Reclaim Recovered Heat Rate [W](Monthly)",
+    ...days.map((d, i) => `${i + 1}/${d},100,${fuel},${20_000 / (24 * d)}`),
+  ].join("\n");
+  const result = parseAnnualEnergyResults({ meterCsv }, 100, { electricityRateUsdPerKwh: 0.1 });
+  expect(result.totalSiteKwh).toBe(1200 + 12 * fuel);
+  expect(result.endUses).toMatchObject({ fuelTotalKwh: 12 * fuel, electricityTotalKwh: 1200 });
+  if (!fuel) expect(result.estimatedAnnualEnergyCostUsd).toBe(120);
+});

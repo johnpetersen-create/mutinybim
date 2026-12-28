@@ -263,3 +263,48 @@ export function compareModels(before: ModelState, after: ModelState, options?: C
     ...(connectionsChanged ? { connectionsChanged: true, connectionEndpointIds: [...endpointSet].sort() } : {}),
   };
 }
+
+/** How many elements of one kind a comparison added, modified and removed. */
+export interface ModelDiffKindCounts extends Omit<ModelDiffCounts, "total"> {
+  readonly kind: string;
+}
+
+export interface ModelDiffElementCounts extends Omit<ModelDiffCounts, "total"> {
+  readonly byKind: readonly ModelDiffKindCounts[];
+}
+
+/** Totals for the same per-kind rows as a live sheet, saved comparison or script. */
+export function modelDiffElementCounts(byKind: readonly ModelDiffKindCounts[]): ModelDiffElementCounts {
+  let added = 0;
+  let modified = 0;
+  let removed = 0;
+  for (const row of byKind) {
+    added += row.added;
+    modified += row.modified;
+    removed += row.removed;
+  }
+  return { added, modified, removed, byKind };
+}
+
+/** Shared bounds for the element counts a saved-version comparison sends to a script. */
+export const VERSION_DELTA_MAX_KINDS = 2000;
+export const VERSION_DELTA_MAX_KIND_LENGTH = 200;
+
+/**
+ * A comparison's element counts per kind (#2274): one row per kind with any
+ * change, in kind order, so the same comparison always gives the same rows.
+ */
+export function modelDiffCountsByKind(summary: Pick<ModelDiffSummary, "added" | "modified" | "removed">): ModelDiffKindCounts[] {
+  const byKind = new Map<string, { added: number; modified: number; removed: number }>();
+  const tally = (records: readonly ElementRecordDiff[], status: ElementDiffStatus) => {
+    for (const r of records) {
+      const row = byKind.get(r.kind) ?? { added: 0, modified: 0, removed: 0 };
+      row[status] += 1;
+      byKind.set(r.kind, row);
+    }
+  };
+  tally(summary.added, "added");
+  tally(summary.modified, "modified");
+  tally(summary.removed, "removed");
+  return [...byKind.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([kind, row]) => ({ kind, ...row }));
+}

@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS, renderCalcBlock, type ModelState } from "@permitzip/b
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { WHOLE_MODEL_READ_SCOPE, bindModelPacks } from "@permitzip/bim-pack";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "../src/site-layout";
-import { evaluateSiteYield, type SiteYieldInput, type SiteYieldResult } from "../src/site-yield";
+import { evaluateUncheckedSiteYield, type SiteYieldInput, type SiteYieldResult, type UncheckedSiteYieldInput } from "../src/site-yield";
 import { SITE_YIELD_SHEET_ID, siteYieldInputFromSheet, siteYieldSheetOptions } from "../src/site-yield-sheet";
 import { CIVIL_SET, FT, commit } from "./fixtures/synthetic-site";
 
@@ -49,8 +49,8 @@ const INPUT: SiteYieldInput = {
   basis: "Test assumptions",
 };
 
-function study(model: ModelState, input: SiteYieldInput = INPUT): SiteYieldResult {
-  const out = evaluateSiteYield(model, input, WHOLE_MODEL_READ_SCOPE);
+function study(model: ModelState, input: SiteYieldInput | UncheckedSiteYieldInput = INPUT): SiteYieldResult {
+  const out = evaluateUncheckedSiteYield(model, input, WHOLE_MODEL_READ_SCOPE);
   if ("refused" in out) throw new Error(out.refused);
   return out;
 }
@@ -74,6 +74,8 @@ describe("site yield study sheet", () => {
     const none = { ...INPUT, controls: { ...INPUT.controls, maxFar: { none: true as const, ...src("FAR") }, maxCoveragePct: { none: true as const, ...src("coverage") } } };
     const back = siteYieldSheetOptions(none);
     expect(study(model, siteYieldInputFromSheet(back.subjectId, back.options))).toEqual(study(model, none));
+    // A stored value of the wrong type reaches the read, which names it.
+    expect(() => study(model, siteYieldInputFromSheet(subjectId, { ...options, efficiency: "most" }))).toThrow(/^efficiency: /);
   });
 
   it("prints every figure, the controls, the binding control and the result the read works", () => {

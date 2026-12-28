@@ -256,6 +256,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.",
     topics: ["level area", "mezzanine", "setback", "basement", "floor coverage"],
   },
+  { name: "floor-room-coverage", title: "Check room coverage on slabs of any outline",
+    builds: "Reads unclaimed and overlapping room area on three sample slabs: an L-shaped slab less its stair opening (62 m² net, 4 m² unclaimed, 8 m² claimed twice, the notch room off the slab), a slab with a diagonal edge (92 m², 16 m² unclaimed, 2 m² claimed twice) and a slab sloped 3 in 4 (50 m² in plan, 62.5 m² on its face). With showcase on it reads the saved Level 2 slab, its openings and the four Level 2 spaces on G-468, without editing.",
+    topics: ["room coverage", "floor coverage", "unclaimed slab area", "room overlap", "slab openings", "L-shaped slab", "notched slab", "diagonal edge", "sloped slab", "surface area"] },
   { name: "branch-ifc-revisions", title: "Read IFC revisions on Main",
     builds: "Reports every hosted IFC revision, to pin an edit, clash report, sheet proof or sheet PDF on an open proposal with reads.linkedRevisions. Refresh on Main after any replacement or placement change.",
     topics: ["linkedRevisions", "branch", "linked IFC", "registration", "clashes", "branch sheet PDF", "IFC sheet background"] },
@@ -521,8 +524,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "site-vehicles", title: "Scissor lift, pickup and pallet jack to drive, and a dock leveler", builds: "A scissor lift whose driver rides the platform up with their hands on its controls and steps off onto a mezzanine, buttons that call it, a crew-cab pickup truck with a seat, a steering wheel, front wheels that steer and a tailgate, a hand pallet jack that is walked with, pumped up by its handle and lifts a loaded pallet, and a loading dock whose leveler rises, folds its lip out and settles on a truck. All of it stops short of people. Press W in 3D, walk up to the lift or the pickup and press E.", topics: ["vehicle", "drive", "pickup truck", "car", "steering wheel", "tailgate", "pallet jack", "hand truck", "pallet", "pump", "scissor lift", "aerial lift", "platform", "mezzanine", "dock leveler", "loading dock", "call button", "signal", "wheels", "steering", "hydraulic ram", "grips", "hands", "game", "walk", "play", "interactive parts", "joints", "closures", "loft", "pattern"] },
   { name: "work-big-machines", title: "Read how far four big machines go in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-454, reads both ends of every control on a hangar door, a counterweight bridge, a gantry crane and a luffing jib crane, and works out where each end puts the machine. Then opens and shuts the door, raises and lowers the bridge and pulls the gantry crane's levers, as a person walking would. Changes nothing.", topics: ["machine", "hangar door", "bascule bridge", "drawbridge", "counterweight", "gantry crane", "stationary controls", "jib crane", "crane", "hoist", "winch", "rope", "sheave", "reach", "luffing", "slew", "lever", "interactive parts", "game", "walk", "use.play", "G-454"] },
   { name: "after-hours-walk", title: "Look of a place: time of day, dark, fog, lamps, flashlight", builds: "One room with four lamps and two walks: an afternoon, and after hours with nearly no daylight, fog, warm dim lamps that dip now and then, and a flashlight the walker switches with 1. Each setting is a number to change.", topics: ["walk", "mood", "look", "darkness", "fog", "time of day", "lamp color", "exposure", "flicker", "flashlight", "atmosphere", "night", "game", "lighting"] },
+  { name: "check-articulated-yard", title: "Replay a changing-articulation yard vehicle beside two posts", fixture: "showcase", builds: "G-473 depicts the declared chassis rectangles and alternate posts. Independently checks a clear route and an interior rear-body strike even though both parked ends clear. Reports the actual checked prefix and contact, with separate steady turning requirement. Changes nothing.", topics: ["articulated loader", "unequal axle spans", "changing hinge", "yard vehicle", "turning circle", "checks.articulatedYard", "G-473"] },
   { name: "check-held-track", title: "Check a spring return and its crank pin", fixture: "showcase", builds: "On G-454, compare two proposed spring-return mechanisms for a lever. Reports the difference between a closed slot and one too short to hold its pin. Changes nothing.", topics: ["Scotch yoke", "held track", "crank pin", "slot fit", "spring torque", "checks.heldTrack", "G-454"] },
   { name: "check-scissor-lift", title: "Check a scissor lift through its full angle range", builds: "Replays the three declarations printed on G-446. A 200 mm minimum ram length works. A 400 mm minimum fails between the endpoints. A beam moved over the platform blocks the deck. These synthetic sections do not measure the playable lift or certify capacity.", topics: ["scissor lift", "ram limits", "checks.scissorLift", "G-446"] },
+  { name: "check-moment-balance", title: "Check a spring against a deck opening moment", builds: "Replays the synthetic G-446 spring check. At 60 degrees a 110 N.m preload and 100 N.m per radian stiffness leave enough moment for a 5 N.m margin but too little for 6 N.m. No vehicle loads or moving hardware are inferred.", topics: ["moment balance", "spring", "checks.momentBalance", "G-446"] },
   { name: "check-loaded-handover", title: "Check a crate handover between two supports", fixture: "showcase", builds: "On G-456, compare declared handover times for the 400 kg CRATE-2. Reports positive overlap and then an instant change with no overlap. Changes nothing.", topics: ["loaded handover", "support overlap", "crate", "capacity", "checks.loadedHandover", "G-456"] },
   { name: "check-driven-arm", title: "Replay a driven arm against its peg", fixture: "showcase", builds: "Reads the positions of ARM-A and PEG-A on G-451. Checks the declared stick box throughout the turn and replays the receipt against the same inputs. Changes nothing.", topics: ["driven motion", "arm", "peg", "checks.drivenMotion", "G-451"] },
   { name: "check-joint-path", title: "Move two arm joints together", fixture: "showcase", builds: "On Showcase sheet G-451, the boom and stick on ARM-A turn in opposite directions. Reports a proven collision with PEG-A and any gaps in model coverage. Changes nothing.", topics: ["joint path", "boom", "stick", "articulated arm", "self collision", "checks.move", "G-451"] },
@@ -667,6 +672,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Trace a clash to its RFI and the determination answering it",
     builds: "A supply duct through a steel beam between two columns, an RFI on both linked to the clash, and a determination answering it. Reads the clash's standing, the RFI it links to and the determination with checks.findingLedger, then everything the RFI reached with documents.decisionReach.",
     topics: ["finding ledger", "decision reach", "clash decision", "feedback log", "rfi", "determination", "why is this duct here", "traceability"],
+  },
+  {
+    name: "gate-compare",
+    title: "Compare the design record with the as-built, gate to gate",
+    builds: "Reads two existing gates without freezing a stage or changing the project. Compares the design record and as-built on Showcase G-963, or the first and last gates in another model. Reports the quantity changes and the live block definition.",
+    topics: ["gate", "compare gates", "design record", "as built", "as-built", "frozen stage", "estimate versus actual", "quantities by basis", "traceability"],
   },
   {
     name: "check-rule-settings",
@@ -1075,11 +1086,24 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
   },
   {
+    name: "estimate-arithmetic",
+    title: "Check an estimate's own arithmetic",
+    builds: "Checks a synthetic bill of quantities before it is pinned: a transposed quantity × rate, a negative line not marked as a deduction, a subtotal passed as a line and a printed subtotal off by a typo. Reports only.",
+    topics: ["estimate", "bill of quantities", "arithmetic", "subtotal", "deduction", "cost"],
+  },
+  {
     name: "power-variant-paths",
     title: "Power variant paths",
     builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",
     fixture: "showcase",
     topics: ["compare declared grid and island source paths", "power variants", "grid", "island", "source path", "pinned source"],
+  },
+  {
+    name: "fire-evidence",
+    title: "Fire evidence for a handoff",
+    builds: "Lists the Showcase east parapet wall and its roof join for a fire engineer: ratings written in the model, the stated requirement and its pin, the declared assembly and its evidence. Nothing is edited; rows with gaps stay unverified.",
+    fixture: "showcase",
+    topics: ["fire evidence handoff for rated assemblies", "fire resistance", "assembly evidence", "missing evidence", "source pin"],
   },
   {
     name: "power-scenario",
@@ -1172,6 +1196,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
+    name: "bulk-phase-review",
+    title: "Bulk phase review",
+    builds: "Draws three walls and previews Built in and then Demolished in for them and a level, without applying either. Each record left out has a row with its reason: locked, already set, out of phase order, or a level that has no phase.",
+    topics: ["phase", "built in", "demolished in", "selection", "bulk edit", "lock", "phase order"],
   },
   {
     name: "zone-ceiling-evidence",
@@ -2443,6 +2473,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["site safety", "safety zones", "restricted area", "exclusion zone", "hazard", "muster point", "assembly point", "level boundary", "worker tracking", "equipment tracking", "geofence", "geojson", "site-zones-geojson", "survey basis", "civil.safetyZones", "civil.markSafetyZone", "C-120"],
   },
   {
+    name: "site-safety-zone-series",
+    title: "Site safety zones period by period over the 4D schedule",
+    fixture: "showcase",
+    builds: "Steps through the 4D schedule and lists, period by period, the construction stages planned on site and the site safety zones in force (a zone with its own window, or one that follows a stage's planned dates), then writes the GeoJSON zone file for the period that holds a chosen day, in the saved survey system (C-129 on Showcase). A model with no survey basis gets the periods and what to set, with no file.",
+    topics: ["site safety", "safety zones", "4d", "4d schedule", "construction stage", "series", "period", "time window", "crane swing", "excavation", "worker tracking", "geofence", "geojson", "site-zones-geojson", "civil.safetyZoneSeries", "site_safety.stage", "C-129"],
+  },
+  {
     name: "questions-bcf",
     title: "Questions as a BCF 3.0 file",
     fixture: "showcase",
@@ -2481,6 +2518,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check records made it into an IFC file",
     builds: "Export the saved model as IFC 4.3 and get, for a wall, a grid line and a sheet, each one's GlobalId in the file or why it has none, in metadata.record_evidence.",
     topics: ["ifc", "export ifc", "record evidence", "recordEvidenceIds", "globalid", "ifc globalid", "which records exported", "coordination"],
+  },
+  {
+    name: "ifc-work-schedule",
+    title: "Construction stages in an IFC file as a work schedule",
+    builds: "Export the saved model as IFC 4.3 with include4d: one IfcWorkSchedule, an IfcTask per construction stage with its planned dates, the stage links as IfcRelSequence with their lag, and the elements built in each stage. The counts come back in metadata.counts.",
+    topics: ["ifc", "export ifc", "4d", "4d schedule", "include4d", "work schedule", "IfcWorkSchedule", "IfcTask", "IfcRelSequence", "construction stages", "gantt", "contractor", "sequence"],
   },
   {
     name: "fixture-symbols",

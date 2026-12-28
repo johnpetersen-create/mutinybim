@@ -25,6 +25,14 @@ export interface CostReportLine {
   readonly objectIds?: readonly string[];
   /** Optional verified source-document anchor (PDF page region, image region, or worksheet cells). */
   readonly evidence?: DocumentEvidenceAnchor;
+  /** Optional quantity printed on the row. `checkCostReport` reads it; reconciliation ignores it. */
+  readonly quantity?: number;
+  /** Optional unit of `quantity`, a bim-units code such as `m3`, `ft` or `ea`. */
+  readonly unit?: string;
+  /** Optional unit rate printed on the row, in the report's currency. */
+  readonly unitRate?: MoneyAmount;
+  /** Marks a row that is meant to be negative (a credit or deduction). */
+  readonly deduction?: true;
 }
 
 export interface CostReport {
@@ -81,7 +89,8 @@ const amountSchema = z.strictObject({ minor: z.number().int(), currency });
 const reportSchema = z.strictObject({
   id: identifier, revision: identifier, kind: z.enum(["approved_budget", "detail_estimate"]),
   scope: z.strictObject({ projectId: identifier, scopeId: identifier, basis: identifier, currency }),
-  lines: z.array(z.strictObject({ category: identifier, line: identifier, sourceLine: identifier, amount: amountSchema, objectIds: z.array(identifier).optional(), evidence: documentEvidenceSchema.optional() })),
+  lines: z.array(z.strictObject({ category: identifier, line: identifier, sourceLine: identifier, amount: amountSchema, objectIds: z.array(identifier).optional(), evidence: documentEvidenceSchema.optional(),
+    quantity: z.number().finite().optional(), unit: identifier.optional(), unitRate: amountSchema.optional(), deduction: z.literal(true).optional() })),
 });
 
 const keyOf = ({ category, line }: CostReportLine) => JSON.stringify([category, line]);
@@ -125,6 +134,13 @@ function indexed(report: CostReport): Map<string, CostReportLine[]> {
     else rows.push(row);
   }
   return groups;
+}
+
+/** Validate one structured report before it is pinned and enforce the additive-row invariants (currency, one citation per row). */
+export function readCostReport(report: CostReport): CostReport {
+  const valid = validatedReport(report);
+  indexed(valid);
+  return valid;
 }
 
 /** Read one retained report and enforce the additive-row invariants used for reconciliation. */

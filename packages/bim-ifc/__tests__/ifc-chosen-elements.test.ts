@@ -209,6 +209,34 @@ describe("whole-model identity in chosen exports", () => {
     expect(() => chosen([second.id], on)).toThrow(ExportTargetError);
   });
 
+  it("refuses that clash before writing, naming both slabs, only for the project that makes it (#2786)", () => {
+    const { first, second, level } = twoSlabs();
+    const base = { ...model, connections: [], elements: { [level.id]: level, second } };
+    const generated = exportIfc({ model: base, project, timeStamp: TIME_STAMP }).report.globalIds.second;
+    if (!generated) throw new Error("Missing native slab");
+    const on: ModelState = { ...base, elements: { ...base.elements, first: { ...first, provenance: { ifcGlobalId: generated } } } };
+    const scope = { kind: "elements" as const, ids: [asElementId(second.id)] };
+    const check = (id: string) => () => IFC_EXPORT_TARGET.checkSelection?.({ model: on, scope, project: { id } });
+    expect(check(project.id)).toThrow(ExportTargetError);
+    expect(check(project.id)).toThrow(`IFC can't write "second": the GlobalId it would get, ${generated}, already belongs to "first".`);
+    // Generated GlobalIds come from the project: under another project the same slabs don't clash, and the file is written.
+    expect(check("proj-other")).not.toThrow();
+    const other = { ...project, id: "proj-other" };
+    const part = readStep(decode(exportTo("ifc", { model: on, project: other, timeStamp: TIME_STAMP, scope }).bytes));
+    expect(rootedEntities(part).filter((e) => e.type === "IFCSLAB")).toHaveLength(1);
+    for (const ids of [[first.id, second.id], [second.id, first.id]]) {
+      const both = { kind: "elements" as const, ids };
+      expect(() => IFC_EXPORT_TARGET.checkSelection?.({ model: on, scope: both, project })).toThrow(`IFC can't write "second": the GlobalId it would get, ${generated}, already belongs to "first".`);
+      expect(() => chosen(ids, on)).toThrow(/could not assign a GlobalId to "second"/);
+      expect(() => IFC_EXPORT_TARGET.checkSelection?.({ model: on, scope: both, project: other })).not.toThrow();
+      const file = exportTo("ifc", { model: on, project: other, timeStamp: TIME_STAMP, scope: both });
+      expect(rootedEntities(readStep(decode(file.bytes))).filter((e) => e.type === "IFCSLAB")).toHaveLength(2);
+    }
+    // Without a project the check can't work the IDs out; the writer still refuses.
+    expect(() => IFC_EXPORT_TARGET.checkSelection?.({ model: on, scope })).not.toThrow();
+    expect(() => chosen([second.id], on)).toThrow(/could not assign a GlobalId to "second"/);
+  });
+
   const typesById = (text: string) => new Map(rootedEntities(readStep(text)).map((e) => [e.globalId, e.type]));
   /** Every rooted object of a chosen file but its relationships must be the same object in the full file. */
   const sameAsFull = (text: string, whole: ReadonlyMap<string, string>) => {

@@ -612,24 +612,45 @@ export default defineScript({
   },
   {
     name: "cost.versionDelta",
-    summary: "The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, one line per measure and group (+98 ft of 15\" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book. Measured with the model's add-ons in force. Refuses another model's version, a backwards pair, more than 20,000 changed elements or 5,000 lines, and a run loaded with a level or zone, in words.",
+    summary: "The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, elements (how many were added, modified and removed, in all and per kind in byKind, from the model diff), one line per measure and group (+98 ft of 15\" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book. Measured with the model's add-ons in force. Refuses another model's version, a backwards pair, more than 20,000 changed elements or 5,000 lines, and a run loaded with a level or zone, in words.",
     signature: "versionDelta(ctx: ScriptContext, spec?: VersionDeltaSpec): VersionDelta",
-    topics: ["cost", "change summary", "what changed", "saved version", "versions", "issue", "revision", "quantity delta", "quantity change", "delta", "compare versions", "change order", "reissue", "5d"],
+    topics: ["cost", "change summary", "what changed", "saved version", "versions", "issue", "revision", "quantity delta", "quantity change", "delta", "compare versions", "change order", "reissue", "element counts", "added removed modified", "5d"],
     example: kitExampleSource("version-delta"),
   },
   {
     name: "cost.quantityChange",
-    summary: "The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds). Pass added: the element ids. Returns present and missing ids, one line per measure and group (+98 ft of 15\" reinforced concrete pipe) with the elements behind it, and the lines' digest. Worked from the elements' current records, so it follows every edit; the same lines a live quantity change block prints (cost.quantityChangeBlock). Not saved versions: that is cost.versionDelta. Quantities only. Needs reads: { all: true }.",
+    summary: "The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds). Pass added: the element ids. Returns present and missing ids, one line per measure and group (+98 ft of 15\" reinforced concrete pipe) with the elements behind it, elements (the present ones counted per kind), and the lines' digest. Worked from the elements' current records, so it follows every edit; the same lines a live quantity change block prints (cost.quantityChangeBlock). Not saved versions: that is cost.versionDelta. Quantities only. Needs reads: { all: true }.",
     signature: "quantityChange(ctx: ScriptContext, spec: QuantityChangeSpec): QuantityChangeRead",
     topics: ["cost", "change summary", "what changed", "issue", "quantity delta", "quantity change", "delta", "added elements", "live", "sheet", "5d"],
     example: kitExampleSource("quantity-change-block"),
   },
   {
     name: "cost.quantityChangeBlock",
-    summary: "A live quantity change table for a sheet (Showcase G-935). Pass from and to (the two issue names it prints) and added (the elements the later issue added); hand the returned template and options to documents.placeCalcBlock. The block stores only those, and measures the elements again each time the sheet draws or prints, so an edit to one of them, or its undo, changes the printed lines. It says on the sheet that the earlier issue is the model without those elements, not a saved copy. Quantities only.",
+    summary: "A live quantity change table for a sheet (Showcase G-935), with the elements counted per kind beside it. Pass from and to (the two issue names it prints) and added (the elements the later issue added); hand the returned template and options to documents.placeCalcBlock. The block stores only those, and measures the elements again each time the sheet draws or prints, so an edit to one of them, or its undo, changes the printed lines. It says on the sheet that the earlier issue is the model without those elements, not a saved copy. Quantities only.",
     signature: "quantityChangeBlock(spec: QuantityChangeBlockSpec): QuantityChangeBlock",
     topics: ["cost", "change summary", "quantity change", "issue", "live block", "calc block", "sheet", "placeCalcBlock", "G-935", "delta"],
     example: kitExampleSource("quantity-change-block"),
+  },
+  {
+    name: "cost.gates",
+    summary: "The model's gates (#2261): each frozen stage, oldest revision first, with its id, stage, label, purpose, the recorded lineage label (lineageId), revision, who froze it (frozenBy) and when (frozenAt), its digest, intact (whether the record still matches that digest) and how many quantity lines it holds. A gate is written when a person freezes a stage (freeze_stage); this only reads them. Pass two ids to cost.compareGates. Needs reads: { all: true }.",
+    signature: "gates(ctx: ScriptContext): readonly GateSummary[]",
+    topics: ["cost", "gate", "gates", "stage", "frozen stage", "freeze", "design record", "as built", "as-built", "lifecycle", "estimate versus actual"],
+    example: kitExampleSource("gate-compare"),
+  },
+  {
+    name: "cost.compareGates",
+    summary: "Two frozen gates compared quantity by quantity (#2261, Showcase G-963): the design record against the as-built, or any two gates, by record id (cost.gates). Each line that differs has group, label, measure, unit, before, after, delta and byBasis (the same split by basis: measured, assumed, not_recorded...), largest change first; sameLineage says whether the recorded lineage IDs match; from and to are the two gates' summaries. With price: { sourceId, reader, sources? } both gates' quantities are priced with your own list in your process: cost lists each basis's before and after in minor units, and unpriced the groups the list has no price for. Nothing is stored. A gate not in the model, a record that isn't a gate, the same gate twice and a gate whose record no longer matches the digest it was frozen with are refused in words. Read only. Needs reads: { all: true }.",
+    signature: "compareGates(ctx: ScriptContext, spec: CompareGatesSpec): GateRecordComparison",
+    topics: ["cost", "gate", "compare gates", "compareGates", "design record", "as built", "as-built", "estimate versus actual", "quantities by basis", "stage", "lifecycle", "trace", "G-963"],
+    example: kitExampleSource("gate-compare"),
+  },
+  {
+    name: "cost.gateComparisonBlock",
+    summary: "A live gate comparison table for a sheet (Showcase G-963). Pass from and to (two gate record ids); hand the returned template and options to documents.placeCalcBlock. The block stores only the two ids and reads both gates again each time the sheet draws or prints, printing each line that differs with its total before and after, the change and the bases that moved. Quantities only: no money prints. A gate removed or undone, or one changed after it was frozen, prints why it can't compare.",
+    signature: "gateComparisonBlock(spec: GateComparisonBlockSpec): GateComparisonBlock",
+    topics: ["cost", "gate", "gate comparison", "design record", "as built", "live block", "calc block", "sheet", "placeCalcBlock", "G-963"],
+    example: kitExampleSource("gate-compare"),
   },
   {
     name: "cost.bidPackages",
@@ -929,6 +950,13 @@ export default defineScript({
     signature: "reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation",
     topics: ["budget", "estimate", "cost reconciliation", "rollup", "rounding", "pin"],
     example: kitExampleSource("budget-reconciliation"),
+  },
+  {
+    name: "cost.checkReport",
+    summary: "Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report; cost.reconcile is unchanged.",
+    signature: "checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck",
+    topics: ["estimate", "budget", "bill of quantities", "BOQ", "arithmetic", "quantity times rate", "subtotal", "deduction", "negative line", "check estimate", "G-906"],
+    example: kitExampleSource("estimate-arithmetic"),
   },
   {
     name: "cost.reportDigest",
@@ -2380,10 +2408,10 @@ export default defineScript({
   },
   {
     name: "building.floorRoomCoverage",
-    summary: "Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.",
+    summary: "Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces. The slab can be notched or L-shaped, have openings (taken out of its area), have diagonal edges, or slope in one plane. Rooms are read from their own outlines, less their own holes. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script; if a pack registers cuts hosted on slabs, read those kinds too. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab, without judging whether overlaps are intentional. Each result samples up to 64 regions (24 with diagonal edges); a region with diagonal edges also gives its outline. On a sloped slab, areas stay horizontal and slabSurface and each region's surfaceArea give the same areas on the slab face. Any unread, unsupported or open room leaves coverage not checked. Curved or multi-plane faces, more than 512 corners and very many diagonal crossings are refused. For large reads, report the area totals separately from the sample regions.",
     signature: "floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage",
-    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });\n    const rect = (x0: number, x1: number) => [{ x: units.mm(x0), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(0) }, { x: units.mm(x1), y: units.mm(2000) }, { x: units.mm(x0), y: units.mm(2000) }];\n    const floor = building.floor(ctx, { level, points: rect(0, 10000), thickness: units.mm(200) });\n    const a = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000) });\n    const b = building.room(ctx, { level, name: "Library", number: "102", outline: rect(4000, 8000) });\n    const coverage = building.floorRoomCoverage(ctx, floor, [a, b]);\n    // The sample has 4 m² unclaimed and 4 m² claimed by both rooms.\n    ctx.report("Floor coverage for the supplied rooms", coverage);`),
-    topics: ["room coverage", "unclaimed slab area", "room overlap", "plan check", "space coverage"],
+    example: kitExampleSource("floor-room-coverage"),
+    topics: ["room coverage", "unclaimed slab area", "room overlap", "plan check", "space coverage", "slab openings", "L-shaped slab", "diagonal edge", "sloped slab", "surface area"],
   },
   {
     name: "building.roofType",
@@ -3474,6 +3502,20 @@ export default defineScript({
     topics: ["group", "bulk edit", "lock", "selection", "assignment"],
   },
   {
+    name: "building.creationPhaseReview",
+    summary: "Preview setting Built in (the phase an element is created in) on a mixed selection. Each selected id gets a row: eligible, already_set, locked, unavailable or phase_order (it would be demolished before it is created), with the reason. Returns a set_element_phases command that changes only Built in on the eligible ones, keeping their group and Demolished in. Requires a complete model read and never writes: apply the command only after the person reviews it.",
+    signature: "creationPhaseReview(ctx: ScriptContext, spec: { ids: readonly string[]; phase: string }): PhaseFieldReview",
+    example: kitExampleSource("bulk-phase-review"),
+    topics: ["built in", "phase created", "phase", "bulk edit", "lock", "selection", "phase order", "mixed selection"],
+  },
+  {
+    name: "building.demolitionPhaseReview",
+    summary: "Preview setting Demolished in on a mixed selection, or clearing it with phase: null. Each selected id gets a row: eligible, already_set, locked, unavailable or phase_order (it is built in a later phase), with the reason. Returns a set_element_phases command that changes only Demolished in on the eligible ones, keeping their group and Built in. Requires a complete model read and never writes: apply the command only after the person reviews it.",
+    signature: "demolitionPhaseReview(ctx: ScriptContext, spec: { ids: readonly string[]; phase: string | null }): PhaseFieldReview",
+    example: kitExampleSource("bulk-phase-review"),
+    topics: ["demolished in", "demolition phase", "phase demolished", "phase", "bulk edit", "lock", "selection", "phase order", "mixed selection"],
+  },
+  {
     name: "building.spaceInWalls",
     summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants` with its `occupantsBasis`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
     signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; occupantsBasis?: OccupantsBasis; id?: string }): string",
@@ -4448,6 +4490,20 @@ export default defineScript({
     topics: ["saved slider", "check travel", "parked pose", "blocked stroke", "travel", "straight slide", "first contact", "moving part", "swept path", "workcell", "motion", "reopen", "rail and shoe", "part collision"],
   },
   {
+    name: "checks.articulatedYard",
+    summary: "Check a caller-declared articulated chassis with changing hinge and signed front-axle speed. Coordinates and axle spans in mm, hinge controls in milliradians, leg duration in ms, speed controls in mm/s. Quadratic Bernstein controls are not interpolated samples. Front axle starts at (0,0), +X; rectangles are relative to the hinge, each in its own frame. Both lateral midpoint guards constrain the independent steady turning-circle proof. Pass { witness } to replay the stored SHA-384 receipt against the same declaration; an invalid/stale receipt is rejected and never freshly solved. Reports the checked prefix and witnessed contact, not first contact or actual site clearance, load, traction, equipment safety or steering actuator limits. No model/terrain/link read.",
+    signature: "articulatedYard(input: ArticulatedYardInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: ArticulatedYardCheck }>",
+    example: kitExampleSource("check-articulated-yard"),
+    topics: ["articulated loader", "unequal axle spans", "changing hinge", "yard vehicle", "swept clearance", "turning circle", "checks.articulatedYard", "G-473", "replay"],
+  },
+  {
+    name: "checks.assemblyFireEvidence",
+    summary: "Fire evidence for an engineering handoff, one row per assembly (wall, floor, roof, penetration, glazing, protection or join). Keeps apart the ratings written on the modeled members, the stated requirement and its source pin, the declared assembly performance and the evidence pins. Pins are checked against the digest saved on a drawing underlay (sha256, sha384 or sha512). Runs on a saved revision and edits nothing. A row with anything missing stays unverified and lists what is missing; no row ever passes. Include the members, their types and the source underlays in reads.",
+    signature: "assemblyFireEvidence(ctx: ScriptContext, spec: AssemblyFireEvidenceSpec): AssemblyFireEvidenceReport",
+    example: kitExampleSource("fire-evidence"),
+    topics: ["fire resistance", "fire rating evidence", "assembly evidence", "engineering handoff", "reaction to fire", "fire separation", "missing evidence", "source pin"],
+  },
+  {
     name: "checks.heldTrack",
     summary: "Check the pin, slot, stroke and spring torque of a declared centred Scotch yoke over a quarter turn. The range is tan(angle / 2) between 0 and 1. Use millimetres, newtons and newton-metres. Pass { witness } to independently replay a stored receipt against the same declaration. No model search, friction, impact or external loads.",
     signature: "heldTrack(input: HeldTrackInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: HeldTrackCheck }>",
@@ -4467,6 +4523,13 @@ export default defineScript({
     signature: "scissorLift(input: ScissorLiftInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: DeclaredGraphCheck }>",
     example: kitExampleSource("check-scissor-lift"),
     topics: ["scissor lift", "ram limits", "deck clearance", "checks.scissorLift", "G-446"],
+  },
+  {
+    name: "checks.momentBalance",
+    summary: "Check the opening moment of a hinged deck with a constrained lip over the declared angle and load ranges. Use radians for nonnegative deck and relative lip angles, with their sum at most 72 degrees. Use metres, newtons, newton metres, and newton metres per radian. Pass { witness } to replay. A clear result applies only to this static margin and does not establish stability, actuator capacity or safety.",
+    signature: "momentBalance(input: MomentBalanceInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: DeclaredGraphCheck }>",
+    example: kitExampleSource("check-moment-balance"),
+    topics: ["moment balance", "deck hinge", "torsion spring", "checks.momentBalance", "G-446"],
   },
   {
     name: "checks.drivenMotion",
@@ -4834,10 +4897,10 @@ export default defineScript({
   },
   {
     name: "documents.exportModel",
-    summary: "Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: \"pdf\", scope: { sheet: \"M-101\" } }). For one combined PDF in list order use `scope: { sheets: [\"M-201\", \"M-101\"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Format `bcf` writes the questions as a BCF 3.0 file (`questions`: ids or numbers, omitted for every question; see documents.bcfTopics and questions-bcf). Format `metrics-json` writes a metrics package computed on the saved revision (`metrics`: the metric set; see documents.metricsPackage and metrics-package). Also queues a 3D mesh, BIM, or CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a sheet (`{ sheet }`). In DWG and DXF a sheet opens as a layout ready to plot, with one viewport to scale per view over full-size views in model space (an `AC1015` DWG and any schedule or diagram are drawn on the sheet at printed size instead); views and sheets keep dimensions that measure, notes that wrap, hatches, dashes, lineweights and a layer per kind of element. For embedded PNGs, JPEGs and placed PDF pages add `zip: true` (R2018 by default). Extract the ZIP together before opening. Crops are visual, not redaction. Workspace-only pictures and external URLs are omitted with a warning. See export-sheet-dwg. An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model or chosen slabs and run segments (`scope: { elements: [...] }`, see campus-ifc), not one level. An IFC 4.3 file (`format: \"ifc\"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. For a full or selected IFC export, `recordEvidenceIds` lists 1–32 exact native record IDs; `metadata.record_evidence` gives each one's GlobalId in the file (`checked`) or why it has none (`not_checked`, `not_found`, `not_read`, `unsupported`). It does not check the IFC schema, geometry, properties or links. Public records outside the selection are `not_checked`. See ifc-record-evidence. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.",
+    summary: "Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: \"pdf\", scope: { sheet: \"M-101\" } }). For one combined PDF in list order use `scope: { sheets: [\"M-201\", \"M-101\"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Format `bcf` writes the questions as a BCF 3.0 file (`questions`: ids or numbers, omitted for every question; see documents.bcfTopics and questions-bcf). Format `metrics-json` writes a metrics package computed on the saved revision (`metrics`: the metric set; see documents.metricsPackage and metrics-package). Also queues a 3D mesh, BIM, or CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a sheet (`{ sheet }`). In DWG and DXF a sheet opens as a layout ready to plot, with one viewport to scale per view over full-size views in model space (an `AC1015` DWG and any schedule or diagram are drawn on the sheet at printed size instead); views and sheets keep dimensions that measure, notes that wrap, hatches, dashes, lineweights and a layer per kind of element. For embedded PNGs, JPEGs and placed PDF pages add `zip: true` (R2018 by default). Extract the ZIP together before opening. Crops are visual, not redaction. Workspace-only pictures and external URLs are omitted with a warning. See export-sheet-dwg. An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model or chosen slabs and run segments (`scope: { elements: [...] }`, see campus-ifc), not one level. An IFC 4.3 file (`format: \"ifc\"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. For a full or selected IFC export, `recordEvidenceIds` lists 1–32 exact native record IDs; `metadata.record_evidence` gives each one's GlobalId in the file (`checked`) or why it has none (`not_checked`, `not_found`, `not_read`, `unsupported`). It does not check the IFC schema, geometry, properties or links. Public records outside the selection are `not_checked`. See ifc-record-evidence. With `include4d: true` a whole-model IFC4X3_ADD2 export also writes the construction stages as a work schedule: one IfcWorkSchedule, an IfcTask per stage (milestones too) with its planned dates, the stage links as IfcRelSequence with their lag in calendar days, and the elements built in each stage through IfcRelAssignsToProcess; `metadata.counts` adds `tasks`, `milestones`, `taskSequences` and `taskAssignments`, and `warnings` names a stage written with no task time. See ifc-work-schedule. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.",
     signature: "exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest",
     example: layout(`    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });\n    const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in", fileName: "building-3d.dwg" });\n    documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });`),
-    topics: ["export", "pdf", "print pdf", "sheet set PDF", "combined PDF", "multiple sheets", "multipage PDF", "merge sheets", "print set", "vector PDF", "one PDF", "print sheet", "sheet pdf", "export pdf", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "DWG sheet", "DXF sheet", "CAD export", "CAD ZIP", "paper space", "editable dimensions", "DWG viewport", "DXF layout", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download", "pdf time limit", "export_note", "export ifc", "ifc 4.3", "skipped", "left out", "bcf", "bcf 3.0", "questions", "metrics-json", "metrics package", "record evidence", "globalid", "recordEvidenceIds", "ifc-record-evidence", "IFC manhole", "storm structures", "ifc-storm-parts"],
+    topics: ["export", "pdf", "print pdf", "sheet set PDF", "combined PDF", "multiple sheets", "multipage PDF", "merge sheets", "print set", "vector PDF", "one PDF", "print sheet", "sheet pdf", "export pdf", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "DWG sheet", "DXF sheet", "CAD export", "CAD ZIP", "paper space", "editable dimensions", "DWG viewport", "DXF layout", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download", "pdf time limit", "export_note", "export ifc", "ifc 4.3", "skipped", "left out", "bcf", "bcf 3.0", "questions", "metrics-json", "metrics package", "record evidence", "globalid", "recordEvidenceIds", "ifc-record-evidence", "include4d", "4d export", "IFC work schedule", "IfcTask", "ifc-work-schedule", "IFC manhole", "storm structures", "ifc-storm-parts"],
     searchPhrases: ["DWG with images", "DXF with images", "DWG with PDF", "DXF with PDF", "CAD with attachments", "export CAD layers", "drawing zip", "package a drawing", "send a DXF", "sheet with pictures", "DWG references"],
   },
   {
@@ -7213,22 +7276,33 @@ export default defineScript({
   },
   {
     name: "civil.safetyZones",
-    summary: "Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: \"site-zones-geojson\", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab; a level or zone filtered run is refused. See site-safety-zones.",
+    summary: "Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: \"site-zones-geojson\", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.",
     signature: "safetyZones(ctx: ScriptContext, spec?: { include?: readonly (\"restricted\" | \"hazard\" | \"muster\" | \"level_boundary\")[]; levels?: readonly string[] }): SafetyZoneSet",
     example: layout(`    const zones = civil.safetyZones(ctx, { include: ["restricted", "muster"] });
     ctx.report("Site safety zones", zones.items.map((z) => ({ zone: z.name, kind: z.kind, level: z.levelName, ...(z.site?.centre ?? {}) })));
-    if (zones.items.length && !zones.basisProblem) documents.exportModel(ctx, { format: "site-zones-geojson", zones, fileName: "site-zones.geojson" });`, '{ levels: true, kinds: ["site", "zone", "space", "room", "slab"] }'),
+    if (zones.items.length && !zones.basisProblem) documents.exportModel(ctx, { format: "site-zones-geojson", zones, fileName: "site-zones.geojson" });`, '{ levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] }'),
     topics: ["site safety", "safety zones", "restricted area", "exclusion zone", "hazard zone", "muster point", "assembly point", "level boundary", "floor boundary", "worker tracking", "equipment tracking", "geofence", "geojson", "site-zones-geojson", "site logistics", "crane swing", "survey basis", "C-120"],
   },
   {
+    name: "civil.safetyZoneSeries",
+    summary: "The site safety zones in force period by period, as the 4D schedule plans them, for a tracking system that loads one zone file per period. A new period starts each day a zone's window opens or the day after it closes, and each day a construction stage (not a milestone) is planned to start or the day after it is planned to finish; back-to-back periods with the same zones and stages are joined. Each period gives `from` and `until` (YYYY-MM-DD; null for the opening period before anything starts or stops, and for the last one, which runs on), the construction `stages` planned on site on every day of it, and `items`, the zones in force (as civil.safetyZones returns them). A window of date-times covers each day it touches. A zone that follows a stage (civil.markSafetyZone with `stage`) takes the stage's planned dates, read again each run. `from` / `to` limit the series to a stretch of days; `include` and `levels` filter as in civil.safetyZones. `zones` is the whole read. Pass a period to documents.exportModel(ctx, { format: \"site-zones-geojson\", zones: period }) for that period's file (at most 6 files a run). Planned dates only, never what was built. Reads every level, site, zone, space, room, slab and construction stage. See site-safety-zone-series.",
+    signature: "safetyZoneSeries(ctx: ScriptContext, spec?: { include?: readonly (\"restricted\" | \"hazard\" | \"muster\" | \"level_boundary\")[]; levels?: readonly string[]; from?: string; to?: string }): SafetyZoneSeries",
+    example: layout(`    const series = civil.safetyZoneSeries(ctx);
+    const periods = series.periods.length || !series.zones.items.length ? series.periods : [{ from: null, until: null, stages: [], items: series.zones.items }];
+    ctx.report("Zones by period", periods.map((p) => ({ from: p.from ?? "start", until: p.until ?? "on", stages: p.stages.map((s) => s.name), zones: p.items.map((z) => z.name) })));
+    const now = periods.find((p) => (p.from ?? "") <= "2026-05-01" && (p.until === null || "2026-05-01" <= p.until));
+    if (now && now.items.length && !series.zones.basisProblem) documents.exportModel(ctx, { format: "site-zones-geojson", zones: now, fileName: \`site-zones-\${now.from ?? "start"}.geojson\` });`, '{ levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] }'),
+    topics: ["site safety", "safety zones", "4d", "construction stage", "schedule", "series", "period", "time window", "crane swing", "worker tracking", "geofence", "geojson", "site-zones-geojson", "site logistics", "C-129"],
+  },
+  {
     name: "civil.markSafetyZone",
-    summary: "Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and an optional time window `from` / `to` (ISO 8601 date or date-time, from before to). A different kind or window already stored is refused unless `replace: true`; a window left out keeps the one stored. Returns the ids it marked.",
-    signature: "markSafetyZone(ctx: ScriptContext, spec: { ids: readonly string[]; kind: \"restricted\" | \"hazard\" | \"muster\" | \"level_boundary\"; from?: string; to?: string; replace?: boolean }): readonly string[]",
+    summary: "Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and either an optional time window `from` / `to` (ISO 8601 date or date-time, from before to) or a construction `stage` to follow (`site_safety.stage`: the zone is in force from the stage's planned start to its planned finish, and moves when they move; the stage needs both dates). A different kind, window or stage already stored is refused unless `replace: true`, which also clears a window when the zone switches to a stage and the reverse; a window left out keeps the one stored. Returns the ids it marked.",
+    signature: "markSafetyZone(ctx: ScriptContext, spec: { ids: readonly string[]; kind: \"restricted\" | \"hazard\" | \"muster\" | \"level_boundary\"; from?: string; to?: string; stage?: string; replace?: boolean }): readonly string[]",
     example: layout(`    const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
     const p = (x: number, y: number) => ({ x: x * 304.8, y: y * 304.8 });
     ctx.edit({ type: "create_zone", zoneId: "crane-tc1", name: "Crane swing TC-1", purpose: "firm:site_logistics", outline: { levelId: level, outline: [p(0, 0), p(30, 0), p(30, 30), p(0, 30)] } });
     civil.markSafetyZone(ctx, { ids: ["crane-tc1"], kind: "restricted", from: "2027-03-01", to: "2027-09-30" });`),
-    topics: ["site safety", "mark safety zone", "restricted area", "hazard zone", "muster point", "level boundary", "time window", "site_safety.zone", "site logistics"],
+    topics: ["site safety", "mark safety zone", "restricted area", "hazard zone", "muster point", "level boundary", "time window", "site_safety.zone", "site_safety.stage", "construction stage", "site logistics"],
   },
   {
     name: "civil.featureLine",

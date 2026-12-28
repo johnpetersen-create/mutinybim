@@ -1,4 +1,4 @@
-import { DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import {
   defineCalc,
   END_INVERT_KEY,
@@ -657,7 +657,7 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
     const s = structById.get(structId);
     if (!s) return null;
     for (const surface of proposedSurfaces) {
-      const sample = querySurfaceElevation(elements, s.position.x, s.position.y, { elementId: surface.id as never });
+      const sample = querySurfaceElevation(elements, s.position.x, s.position.y, { elementId: asElementId(surface.id) });
       if (sample) return sample.elevationMm / MM_PER_FT;
     }
     return s.rim !== null ? to(s.rim, "ft") : null;

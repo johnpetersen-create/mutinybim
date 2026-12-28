@@ -34,3 +34,9 @@ export { checkLoadedHandoverForRequest } from "./geometry/loaded-handover-witnes
 
 // Declared symmetric scissor section, interpreted by the existing joint graph.
 export { proveScissorLift, readScissorLiftWitness, type ScissorLiftInput, type ScissorLiftSectionRect, type ScissorLiftAnswer } from "./geometry/scissor-lift";
+// Declared continuous articulated chassis; does not inspect model inventories.
+export { proveArticulatedYard, type ArticulatedYardInput, type ArticulatedYardLeg, type ArticulatedYardReceipt } from "./geometry/steering/articulated-yard";
+export { readArticulatedYardWitness } from "./geometry/steering/articulated-yard-witness";
+
+// Declared static deck-hinge moment margin, interpreted by the existing joint graph.
+export { proveMomentBalance, readMomentBalanceWitness, type MomentBalanceInput, type MomentBalanceAnswer } from "./geometry/moment-balance";

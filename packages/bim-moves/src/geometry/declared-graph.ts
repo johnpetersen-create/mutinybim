@@ -5,6 +5,8 @@ import { solveGraph } from "./joint-graph";
 import { readGraph, type GraphRead, type GraphRequest, type GraphSummary, type GraphWitness } from "./joint-graph-witness";
 
 export type Metres = SiInput<"length", "m">;
+export type Newtons = SiInput<"force", "N">;
+export type SpringRate = SiInput<"angular_stiffness", "N.m/rad">;
 export type Radians = SiInput<"angle", "rad">;
 export type Range<T> = readonly [T, T];
 

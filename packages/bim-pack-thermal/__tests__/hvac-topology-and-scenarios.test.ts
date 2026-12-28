@@ -1267,6 +1267,94 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
     expect(row?.terminals?.map((t) => t.airflow.source)).toEqual(["design_data", "design_data"]);
   });
 
+  it("keeps DOAS dew point, reheat, heat pump and electric trim separate from ordinary air loops", () => {
+    const base = freshShowcase("doas-controls");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("outside-type", { familyName: "Dedicated outdoor air system", typeName: "DOAS with hot gas reheat", category: "mechanical_equipment", connectors: supplyAir }),
+      ...zones.flatMap((zone, i) => [
+        makePart("oa-" + i, "outside-type", levelId, "OA-" + i, { x: 0, y: 0 }),
+        makeMechLink("link-" + i, "oa-" + i, [zone.spaceId], "Outdoor air"),
+      ]),
+    ]);
+    const selection = {
+      airflowM3s: 0.6, selectionAirflowM3s: 0.5, supplyC: 21, dewPointC: 11,
+      coolingW: 18000, sensibleHeatRatio: 0.62, lowSpeedFraction: 0.65, reheatLimitW: 8100,
+      recoveryFraction: 0.4, heatPumpW: 12000, heatingCop: 3, heatingBelowC: 15, compressorLockoutC: -7, trimW: 18000,
+    };
+    // The same two linked rooms need terminal flows for a full or scoped export.
+    // The separate single-zone units below retain their 0.6 m³/s fallback.
+    const shared = withAddedElements(withoutExistingHvac(base), [
+      makePartType("shared-type", { familyName: "Dedicated outdoor air system", typeName: "DOAS with hot gas reheat", category: "mechanical_equipment", connectors: supplyAir }),
+      makePart("shared", "shared-type", levelId, "Shared OA", { x: 0, y: 0 }),
+      makeMechLink("link-shared", "shared", zones.map(z => z.spaceId), "Outdoor air"),
+    ]);
+    expect(zones).toHaveLength(2);
+    for (const scope of [zones, zones.slice(0, 1), zones.slice(1)]) {
+      expect(() => compileHvacTopologyToEpJson(shared, scope, { doasControls: { shared: selection } })).toThrow(/diffuser flow/);
+    }
+    const options = { doasControls: { "oa-0": selection, "oa-1": { ...selection, dewPointC: 10 } } };
+    const { objects, warnings } = compileHvacTopologyToEpJson(model, zones, options);
+    const rows = (key: string) => Object.values(objects[key] ?? {});
+    expect(rows("AirLoopHVAC").map(x => x.design_supply_air_flow_rate)).toEqual([0.6, 0.6]);
+    expect(rows("AirTerminal:SingleDuct:ConstantVolume:NoReheat").map(x => x.maximum_air_flow_rate)).toEqual([0.6, 0.6]);
+    expect(rows("Controller:OutdoorAir")[0]).toMatchObject({ minimum_outdoor_air_flow_rate: 0.6, maximum_outdoor_air_flow_rate: 0.6 });
+    expect(rows("CoilSystem:Cooling:DX")[0]).toMatchObject({ dehumidification_control_type: "CoolReheat", run_on_latent_load: "Yes" });
+    expect(rows("Coil:Cooling:DX:TwoSpeed")[0]).toMatchObject({ high_speed_gross_rated_total_cooling_capacity: 18000, low_speed_gross_rated_total_cooling_capacity: 11700 });
+    expect(rows("Coil:Heating:Fuel")).toHaveLength(0);
+    expect(rows("Coil:UserDefined")).toHaveLength(2);
+    expect(rows("EnergyManagementSystem:OutputVariable")).toHaveLength(2);
+    expect(rows("EnergyManagementSystem:OutputVariable")[0]).toMatchObject({
+      units: "W", ems_variable_name: "qRecovered", update_frequency: "SystemTimestep",
+    });
+    expect(rows("EnergyManagementSystem:MeteredOutputVariable")).toHaveLength(0);
+    expect(rows("Coil:Heating:Electric")[0]?.nominal_capacity).toBe(18000);
+    expect(rows("Coil:Heating:DX:SingleSpeed")[0]?.minimum_outdoor_dry_bulb_temperature_for_compressor_operation).toBe(-7);
+    expect(rows("EnergyManagementSystem:Program")).toHaveLength(4);
+    const logic = JSON.stringify(rows("EnergyManagementSystem:Program"));
+    expect(logic).toContain("@WFnTdpPb 11 ");
+    expect(logic).toContain("@WFnTdpPb 10 ");
+    expect(logic).toContain("@Min 8100 qRejected");
+    expect(logic).toContain("SET Doas1_cool = 0");
+    expect(logic).toContain("SET Doas1_heat = Doas1_heatingAvailable");
+    expect(logic).toContain("SET Doas1_outFlow = Doas1_flow");
+    expect(logic).toContain("SET Doas1_outW = Doas1_w");
+    expect(logic).toContain("@Min qDemand qAvailable");
+    expect(rows("CoilSystem:Cooling:DX")[0]?.availability_schedule_name).toMatch(/_CoolEnable$/);
+    expect(() => compileHvacTopologyToEpJson(model, zones, { ...options, mode: "ideal_loads" })).toThrow(/require auto/);
+    expect(warnings.some(w => w.includes("differs from selection"))).toBe(true);
+    expect(compileHvacTopologyToEpJson(model, zones).objects["EnergyManagementSystem:Program"]).toBeUndefined();
+    for (const heating_type of ["gas", "electric_resistance"]) {
+      const conflict = withAddedElements(model, [
+        makePartType("outside-type", { familyName: "Dedicated outdoor air system", typeName: "DOAS", category: "mechanical_equipment", connectors: supplyAir, typeValues: { heating_type } }),
+      ]);
+      expect(() => compileHvacTopologyToEpJson(conflict, zones, options)).toThrow(/conflict with the modeled heating type/);
+    }
+    const staged = withAddedElements(model, [
+      makePartType("outside-type", {
+        familyName: "Dedicated outdoor air system", typeName: "DOAS", category: "mechanical_equipment", connectors: supplyAir,
+        sections: [
+          { id: "trim", name: "B", role: "heating_coil", order: 2, params: { medium: "electric" }, scheduleKey: "TrimOff" },
+          { id: "primary", name: "A", role: "heating_coil", order: 1, params: { medium: "dx" } },
+        ],
+      }),
+    ]);
+    expect(() => compileHvacTopologyToEpJson(staged, zones, options)).toThrow(/missing DOAS stage schedule/);
+    const trimOff: OperatingSchedule = {
+      id: "TrimOff", name: "TrimOff", valueType: "on_off",
+      rules: [{ dayTypes: ["all_other_days"], periods: [{ untilHour: 24, value: 0 }] }],
+    };
+    const stages = compileHvacTopologyToEpJson(staged, zones, { ...options, scheduleLibrary: { TrimOff: trimOff } }).objects;
+    const heater = Object.values(stages["Coil:Heating:Electric"] ?? {})[0];
+    expect(heater?.availability_schedule_name).toMatch(/TrimOff/i);
+    expect(stages["EnergyManagementSystem:Sensor"]?.Doas1_heatingAvailable?.output_variable_or_output_meter_index_key_name).toBe("AlwaysOn");
+    expect(() => compileHvacTopologyToEpJson(model, zones, { doasControls: JSON.parse("true") })).toThrow(/keyed by part ID/);
+    expect(() => compileHvacTopologyToEpJson(model, zones, { doasControls: { missing: selection } })).toThrow(/No exported/);
+    for (const bad of [{ dewPointC: 25 }, { recoveryFraction: 1.1 }, { airflowM3s: 0 }, { coolingW: NaN }]) {
+      expect(() => compileHvacTopologyToEpJson(model, zones, { doasControls: { "oa-0": { ...selection, ...bad } } })).toThrow(/Invalid DOAS/);
+    }
+  });
+
   it("sizes a shared room once across ducted units, even with a separate outdoor air terminal", () => {
     const base = freshShowcase("shared-terminal-sizing");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);

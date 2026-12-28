@@ -98,7 +98,7 @@ const MUTATIONS: Readonly<Record<OpeningsRuleId, Mutation>> = {
     d.pair
       ? [[setValues([d.id], { "architecture.door_operation": "SINGLE_SWING_LEFT" })]]
       : [[saveSet(setOf(d.id), { ...d.set!, pairHardware: "coordinator" }, setOf(d.id))]],
-  [R.doorRatingUnreadable]: (d) => [[setValues([d.id], { "arch.fire_rating": "45-minute" })]],
+  [R.doorRatingUnreadable]: (d) => [[setValues([d.id], { "arch.fire_rating": "45 mn" })]],
   [R.ratingNotChecked]: (d) => [[setValues([wallOf(d.id)], { "arch.fire_resistance": 3 })], [setValues([wallOf(d.id)], { "arch.fire_rating": "test text" })]],
   [R.exitSwingDirection]: (d) => (d.exit?.egress ? [[setValues([d.id], { "openings.egress_direction": d.exit.egress === "INWARD" ? "OUTWARD" : "INWARD" })]] : "needs an occupant load and an egress direction"),
   [R.exitClearWidth]: (d) => [[setValues([d.id], { "openings.occupant_load": 150 })]],
@@ -228,7 +228,7 @@ describe("mutation proof: one change per rule on a clean door", () => {
     [R.handingMismatch, "D-C2", [setValues(["D-C2"], { "architecture.door_handing": "LH" })]],
     [R.pairHardwareMissing, "D-C5", [saveSet("HW-C5", { closingDevice: "none", pairHardware: "none" }, "HW-C5")]],
     [R.pairHardwareOnSingle, "D-C1", [saveSet("HW-C1", { pairHardware: "coordinator" }, "HW-C1")]],
-    [R.doorRatingUnreadable, "D-C2", [setValues(["D-C2"], { "arch.fire_rating": "45-minute" })]],
+    [R.doorRatingUnreadable, "D-C2", [setValues(["D-C2"], { "arch.fire_rating": "45 mn" })]],
     [R.ratingNotChecked, "D-C2", [setValues(["W-C2"], { "arch.fire_resistance": 3 })]],
     [R.exitSwingDirection, "D-C7", [setValues(["D-C7"], { "openings.egress_direction": "OUTWARD" })]],
     [R.exitClearWidth, "D-C7", [setValues(["D-C7"], { "openings.occupant_load": 150 })]],

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementLevel, elementsOfKind, hostedIds, organizationOf, phaseMembership, wallLength, type BimElement, type ElementId, type Opening, type Wall } from "@permitzip/bim-kernel";
-import { DOOR_FIRE_RATING_KEY, FIRE_RESISTANCE_KEY, FIRE_RESISTANCE_RATING, ratingHours } from "./ratings";
-import { valueOf } from "./values";
+import { FIRE_RESISTANCE_RATING, ratingHours, writtenFireRating as written } from "./ratings";
 
 /**
  * Every opening in the fire-rated walls of one level, held to the ratings the caller gives for that wall rating. The
@@ -68,20 +67,9 @@ const NOT_CHECKED = [
 ] as const;
 const RANK: Record<RatedOpening["status"], number> = { not_allowed: 0, short: 1, not_known: 2, enough: 3 };
 const TOP = FIRE_RESISTANCE_RATING.levels?.at(-1) ?? 4;
-const NONE = /^(?:-|nr|n\/a|na|none|no|(?:un|non[- ]?|not )rated|0+(?:\.0+)?(?:\s*(?:min(?:utes?)?|h(?:rs?|ours?)?))?)$/i;
 const MISSING_ROW = "not allowed";
 
 export const ratingWords = (hours: number): string => (hours < 1 ? `${Number((hours * 60).toFixed(3))} min` : `${Number(hours.toFixed(4))} hr`);
-
-/** A rating as hours, the text that doesn't read as one, or null when none is written. "90" with no unit is 90 hours: not one. */
-function written(elements: Elements, el: BimElement): { readonly hours: number } | { readonly raw: string } | null {
-  const texts = [valueOf(el, elements, FIRE_RESISTANCE_KEY), valueOf(el, elements, DOOR_FIRE_RATING_KEY)]
-    .filter((v) => typeof v === "string" || typeof v === "number").map((v) => String(v).trim()).filter((v) => v !== "" && !NONE.test(v));
-  const [raw] = texts;
-  if (raw === undefined) return null;
-  const hours = FIRE_RESISTANCE_RATING.read?.(el, elements) ?? null;
-  return hours === null || hours > TOP + 1e-9 ? { raw: raw.slice(0, 40) } : { hours };
-}
 
 /** Normalize only representation noise in equivalent durations such as 1-2/3 hours and 100 minutes. */
 const durationKey = (hours: number) => Number(hours.toPrecision(12));

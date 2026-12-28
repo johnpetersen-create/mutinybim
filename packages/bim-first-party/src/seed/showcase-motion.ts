@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
-import { LIFT_REPORT } from "./showcase-motion.recorded";
+import { LIFT_REPORT, MOMENT_REPORT } from "./showcase-motion.recorded";
 
 // The script test replays the recorded rows. Opening the demo never loads the motion solver.
 function comparison(sheetId: string, column: number, example: string, title: string,
@@ -33,5 +33,7 @@ export function motionComparisons(sheetId: string): Command[] {
   return [
     ...comparison(sheetId, 0, "check-scissor-lift", "SCISSOR LIFT   /   20 TO 70 DEGREES", LIFT_REPORT,
       "The 400 mm ram fits at both ends but binds near 45 degrees. Synthetic deck and ram only. Arm sweep and loads are unchecked."),
+    ...comparison(sheetId, 1, "check-moment-balance", "DECK HINGE   /   60 DEGREES", MOMENT_REPORT,
+      "The 110 N.m preload falls by 100 N.m per radian. This synthetic spring has no external load. Only the static margin is checked."),
   ];
 }

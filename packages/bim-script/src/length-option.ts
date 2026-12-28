@@ -13,7 +13,7 @@ export function lengthOptionIn(value: Measure | number, unit: "mm" | "ft" | "in"
     return value;
   }
   if (value?.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value?.kind}.`);
-  if ("unit" in value) throw new ScriptRunError(`${what} has an extra unit field. Use units.mm(…) for millimeters or pass a number in ${unit}.`);
+  if ("unit" in value) throw new ScriptRunError(`${what} has an extra unit field. Use units.mm(…) for millimeters.`);
   assertKnownOptions(value, MEASURE_KEYS, what);
   const amount = value.value;
   if (!Number.isFinite(amount)) throw new ScriptRunError(`${what} must be a finite length.`);

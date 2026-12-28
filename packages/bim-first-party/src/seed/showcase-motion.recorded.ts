@@ -14,3 +14,13 @@ export const LIFT_REPORT = [
     "value": "blocked"
   }
 ] as const;
+export const MOMENT_REPORT = [
+  {
+    "label": "Margin of 5 N.m",
+    "value": "clear"
+  },
+  {
+    "label": "Margin of 6 N.m",
+    "value": "blocked"
+  }
+] as const;

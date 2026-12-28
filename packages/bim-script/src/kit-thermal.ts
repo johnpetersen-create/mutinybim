@@ -386,6 +386,8 @@ export interface RunEnergyPlusSpec {
   readonly runPeriod?: EnergyPlusRunPeriodSpec;
   /** Optional HVAC compilation mode forwarded to the EnergyPlus host runner (`"ideal_loads" | "auto" | "detailed"`). */
   readonly hvacMode?: CompileEpJsonHvacMode;
+  /** Use the same equipment-specific DOAS controls as compileEpJson. */
+  readonly hvacOptions?: Pick<HvacTopologyOptions, "doasControls">;
   /** When `true`, request an annual 8,760-hr EnergyPlus RunPeriod simulation with monthly meters and summary reports. */
   readonly annual?: boolean;
   /** Optional level id or name to scope the EnergyPlus compilation. */
@@ -921,6 +923,7 @@ export const thermal = {
       ...(opts.epwText !== undefined ? { epwText: opts.epwText } : {}),
       ...(runPeriod ? { runPeriod } : {}),
       ...(opts.hvacMode !== undefined ? { hvacMode: opts.hvacMode } : {}),
+      ...(opts.hvacOptions?.doasControls !== undefined ? { hvacOptions: { doasControls: opts.hvacOptions.doasControls } } : {}),
       ...(opts.annual !== undefined ? { annual: opts.annual } : {}),
       ...(levelId !== undefined ? { levelId: asElementId(levelId) } : {}),
       ...(opts.indoorCoolingTempC !== undefined ? { indoorCoolingTempC: opts.indoorCoolingTempC } : {}),

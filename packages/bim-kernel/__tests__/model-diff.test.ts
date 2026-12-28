@@ -1,4 +1,5 @@
-import { compareModels, compareModelSnapshots, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { compareModels, compareModelSnapshots, modelDiffCountsByKind, modelDiffElementCounts, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { quantityChangeOf } from "@permitzip/bim-kernel/calc-sheets";
 
 function emptyModel(modelId: string): ModelState {
   return { modelId, revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -113,5 +114,30 @@ describe("compareModels (discipline-agnostic kernel diff bedrock)", () => {
     expect(paths(wall("Ground floor", "bbbb", "b"), 2)).toEqual([["partition.level", "tag"]]);
     expect(paths(wall("Ground floor", "bbbb", "b"), 1)).toEqual([["partition.level"]]);
     expect(paths(wall("Level 1", "bbbb"))).toEqual([["provenance.ifcSetsOf"]]);
+  });
+});
+
+describe("modelDiffCountsByKind (#2274 change summary counts)", () => {
+  const rec = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({ id, kind, ...extra }) as unknown as BimElement;
+
+  it("counts added, modified and removed per kind, in kind order, and leaves out unchanged records", () => {
+    const before = { w1: rec("w1", "wall", { name: "A" }), w2: rec("w2", "wall"), d1: rec("d1", "door"), s1: rec("s1", "space") };
+    const after = { w1: rec("w1", "wall", { name: "B" }), w3: rec("w3", "wall"), d1: rec("d1", "door"), d2: rec("d2", "door"), s1: rec("s1", "space") };
+    const summary = compareModelSnapshots(before, after);
+    expect(modelDiffElementCounts(modelDiffCountsByKind(summary))).toMatchObject({ added: 2, modified: 1, removed: 1 });
+    expect(modelDiffCountsByKind(summary)).toEqual([
+      { kind: "door", added: 1, modified: 0, removed: 0 },
+      { kind: "wall", added: 1, modified: 1, removed: 1 },
+    ]);
+  });
+
+  it("excludes soft-deleted named elements from both live quantities and counts", () => {
+    const model = { ...emptyModel("removed"), elements: { w1: rec("w1", "wall", { deleted: true }) } };
+    expect(quantityChangeOf(model, ["w1"])).toEqual({ present: [], missing: ["w1"], lines: [], elementCounts: [] });
+  });
+
+  it("gives no rows when nothing changed", () => {
+    const same = { w1: rec("w1", "wall") };
+    expect(modelDiffCountsByKind(compareModelSnapshots(same, same))).toEqual([]);
   });
 });

@@ -3,9 +3,9 @@ import {
   ancestorsOf, asElementId, boundarySegmentsOnLevel, clipSegmentToPolygon, containsPoint, elementsOfKind, elementValueSource, hostLineOf, hostVoidsOf, isBuildingStoryLevel, isRoofDatumLevel, isLiveElement, modelLevels, outlineCentroid, sideBeyondEdge, signedPolygonArea, slabMaterialProblem, slabTopAt, spaceAt, spaceBoundaryFacts, wallBodyProfile, wallProfileAt, WALL_JOIN_ROW, zoneBoundsOf,
   type BimElement, type ElementId, type Level, type ModelState, type Space, type Vec2, type Zone,
 } from "@permitzip/bim-kernel";
-import { ratingOf, ratingSourceOf } from "@permitzip/bim-kernel/rated-routes";
+import { ratingKindRow } from "@permitzip/bim-kernel/rated-routes";
 import { insideSlab, slabRings } from "./building-code-geometry";
-import { FIRE_RESISTANCE_RATING } from "./ratings";
+import { FIRE_RESISTANCE_RATING, fireResistanceOf } from "./ratings";
 
 /**
  * Named compartments and what is modeled round them. A compartment is a zone with a purpose such as `fire_area`: its
@@ -110,10 +110,9 @@ const holds = (elements: Elements, rooms: readonly Space[], room: Space): boolea
 const some = (names: readonly string[]): string => `${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
 
 function rated(elements: Elements, el: BimElement, evidenceKey: string | undefined): CompartmentRating {
-  const source = ratingSourceOf(elements, el, FIRE_RESISTANCE_RATING.id);
-  const hours = ratingOf(elements, el, FIRE_RESISTANCE_RATING.id);
+  const rating = ratingKindRow(FIRE_RESISTANCE_RATING.id) ? fireResistanceOf(el, elements) : null;
   const text = evidenceKey === undefined ? undefined : elementValueSource(elements, el, evidenceKey).value;
-  return { hours, from: hours === null ? null : (source?.ownKeys.length ?? 0) > 0 ? "element" : "type", evidence: typeof text === "string" && text.trim() !== "" ? text.trim() : null };
+  return { hours: rating?.hours ?? null, from: !rating ? null : rating.from === "instance" ? "element" : "type", evidence: typeof text === "string" && text.trim() !== "" ? text.trim() : null };
 }
 
 /** The outline's edges, cut where one wall ends and another starts. Where no wall's face is on it, the piece has no element. */
