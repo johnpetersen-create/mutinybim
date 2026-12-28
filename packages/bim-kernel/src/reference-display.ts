@@ -181,10 +181,27 @@ export function withHiddenLinkedElements(
   return next.length > 0 ? { ...rest, hiddenElements: next } : rest;
 }
 
+/**
+ * The stored categories that change how a linked model draws, as stored. An
+ * empty entry changes nothing, and neither does a plain `visible: true`,
+ * unless it shows a class inside a hidden category or, in 3D, asks for
+ * overhead work.
+ */
+export function changedReferenceCategories(display: ReferenceDisplay | undefined, surface: ReferenceSurface): string[] {
+  const categories = display?.categories ?? {};
+  return Object.entries(categories).flatMap(([category, own]) => {
+    if (own.halftone !== undefined || own.visible === false) return [category];
+    if (own.visible !== true) return [];
+    const covering = linkedCategoryOf(category);
+    const inherited = covering === category ? undefined : categories[covering]?.visible;
+    return inherited === false || (inherited === undefined && surface === "3d" && isOverheadReferenceCategory(category)) ? [category] : [];
+  });
+}
+
 /** The preset a stored display matches, or "custom". Absent counts as the view's default (halftone). */
-export function referenceDisplayPreset(display: ReferenceDisplay | undefined): ReferenceDisplayPreset | "custom" {
+export function referenceDisplayPreset(display: ReferenceDisplay | undefined, surface: ReferenceSurface = "3d"): ReferenceDisplayPreset | "custom" {
   if (!display) return "halftone";
-  if (display.categories && Object.keys(display.categories).length > 0) return "custom";
+  if (changedReferenceCategories(display, surface).length > 0) return "custom";
   if (!display.visible) return "hidden";
   if (display.underlay) return display.halftone && display.transparencyPct === undefined ? "underlay" : "custom";
   if (!display.halftone) return (display.transparencyPct ?? 0) === 0 ? "normal" : "custom";
@@ -288,14 +305,21 @@ export function hiddenReferenceCategories(display: ReferenceDisplay | undefined)
   return Object.entries(display?.categories ?? {}).flatMap(([category, c]) => (c.visible === false ? [category] : []));
 }
 
-/** A stored display with every hidden category showing again; a halftone or colour choice on one stays. */
+/** A stored display with every hidden category showing again; a halftone or colour choice on one stays, and what then changes nothing goes. */
 export function withCategoriesShown(display: ReferenceDisplay): ReferenceDisplay {
   const categories: Record<string, ReferenceCategoryDisplay> = {};
   for (const [category, c] of Object.entries(display.categories ?? {})) {
     if (c.visible !== false) categories[category] = c;
     else if (c.halftone !== undefined) categories[category] = { halftone: c.halftone };
   }
-  return withCategories(display, categories);
+  const changed = new Set(changedReferenceCategories({ ...display, categories }, "3d"));
+  return withCategories(display, Object.fromEntries(Object.entries(categories).filter(([category]) => changed.has(category))));
+}
+
+/** The IFC class a layer belongs to: a plan cut puts a wall's layer joints on `IFCWALL:LAYER_JOINT` and a ceiling's grid on `IFCCOVERING:GRID`. */
+function layerClass(category: string): string {
+  const colon = category.indexOf(":");
+  return colon < 0 ? category : category.slice(0, colon);
 }
 
 const UNDERLAY_TONE: Tone = "screened";
@@ -315,19 +339,19 @@ export function applyReferenceDisplay(ref: SheetReference, display: ResolvedRefe
   if (!display.visible) return null;
   const categories = display.categories;
   const hasOverrides = Object.keys(categories).length > 0;
-  const layers = hasOverrides ? ref.plan.layers.filter((l) => categories[l.category]?.visible !== false) : ref.plan.layers;
+  const layers = hasOverrides ? ref.plan.layers.filter((l) => categories[layerClass(l.category)]?.visible !== false) : ref.plan.layers;
   if (layers.length === 0 && ref.plan.labels.length === 0) return null;
   const base: ReferenceStroke = { pen: ref.pen, tone: ref.tone };
   const strokes: Record<string, ReferenceStroke> = {};
   for (const [key, stroke] of Object.entries(ref.strokes ?? {})) {
-    const category = key.includes(":") ? key.slice(key.indexOf(":") + 1) : null;
+    const category = key.includes(":") ? layerClass(key.slice(key.indexOf(":") + 1)) : null;
     const halftone = category ? (categories[category]?.halftone ?? display.halftone) : display.halftone;
     strokes[key] = toned(stroke, halftone, display.underlay);
   }
   // A category whose tone differs from the model's needs its own stroke for every layer kind it appears in.
   if (hasOverrides) {
     for (const layer of layers) {
-      const override = categories[layer.category];
+      const override = categories[layerClass(layer.category)];
       if (!override || override.halftone === display.halftone) continue;
       const key = `${layer.kind}:${layer.category}`;
       if (strokes[key]) continue;
