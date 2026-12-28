@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import {
-  IFC_IMPORT_KIND, elementValues, ifcImportsOf, summarizeChangeset, type BimElement, type Command, type MergeApprovalRecord, type ModelState, type ReadImportSource, type Responsibility,
+  IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, elementValues, ifcImportsOf, summarizeChangeset, type BimElement, type Command, type MergeApprovalRecord, type ModelState, type ReadImportSource, type Responsibility,
 } from "@permitzip/bim-kernel";
 import { DurableLog, GroupCommitMemoryStore, InMemoryBranchHost, Sequencer, StaleLeaseError, readSavedVersionDelta, type ApprovalSnapshot, type MergeApprovalSource, type MergeServerMessage } from "@permitzip/bim-sync";
 import { previewImport } from "@permitzip/bim-sync/import-land";
@@ -111,6 +111,25 @@ describe("landing it", () => {
       expect(done.result.report.objectEvidence?.landing?.revision).toBe(done.head.revision);
       expect(shown(done)).not.toBeNull();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("the import itself is done"), expect.anything());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("is as big in the model as it was made, and when it can't fit the import is done without one", async () => {
+    const [stored] = recordsIn((await land(await InMemoryBranchHost.start(main()))).head);
+    // Saving gives it its first version, in place of 0. Nothing else about it changes.
+    expect(stored).toMatchObject({ version: 1, authoredRev: {} });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const from = source();
+      if (!from.file) throw new Error("the reader names no file");
+      const done = await land(await InMemoryBranchHost.start(main()), { source: { ...from, file: { ...from.file, schema: "X".repeat(IFC_IMPORT_MAX_BYTES) } } });
+      expect(recordsIn(done.head)).toEqual([]);
+      expect(imported(done.head)).toHaveLength(done.result.landed);
+      expect(done.result.report.objectEvidence?.landing?.revision).toBe(done.head.revision);
+      expect(shown(done)).not.toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/leaves no record.*the import itself is done/), expect.anything());
     } finally {
       warn.mockRestore();
     }

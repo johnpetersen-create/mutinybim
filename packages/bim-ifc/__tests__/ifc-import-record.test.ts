@@ -288,14 +288,29 @@ describe("an IFC4 export", () => {
   });
 });
 
+const size = (el: BimElement) => Buffer.byteLength(JSON.stringify(el));
+
+/** The import whose record is the smallest there can be: each limit is a byte under the last record's size, until none fits. */
+function smallest(...[host, text, key, placement, more]: Parameters<typeof importInto>): ReturnType<typeof importInto> {
+  let last = importInto(host, text, key, placement, more);
+  for (;;) {
+    const limit = size(last.stored) - 1;
+    try {
+      last = importInto(host, text, key, placement, { ...more, maxBytes: limit });
+    } catch (err) {
+      if (err instanceof Error && err.message === "no record") return last;
+      throw err;
+    }
+    expect(size(last.stored)).toBeLessThanOrEqual(limit);
+  }
+}
+
 describe("the record's size", () => {
   const crowded = (): ModelState => {
     const host = hostModel();
     const levels = Array.from({ length: 9000 }, (_, i) => ({ id: `lv-${i}`, kind: "level", version: 0, authoredRev: {}, name: `Extra level ${i}`, elevationMm: 100_000 + i * 3000 }) as unknown as BimElement);
     return { ...host, elements: { ...host.elements, ...Object.fromEntries(levels.map((l) => [l.id, l])) } };
   };
-  const size = (el: BimElement) => Buffer.byteLength(JSON.stringify(el));
-
   it("leaves the copies out of a model with very many levels, and says so", () => {
     const { read, stored } = importInto(crowded(), scene());
     expect(read.leftOut).toEqual(["met"]);
@@ -305,8 +320,23 @@ describe("the record's size", () => {
     expect(size(stored)).toBeLessThan(IFC_IMPORT_MAX_BYTES);
   });
 
+  it("counts the whole record as it is stored: at its own size it fits, and a byte below it doesn't", () => {
+    const { stored, read } = importInto(hostModel(), scene(), "v1", LINK);
+    expect(read.leftOut).toBeUndefined();
+    expect(importInto(hostModel(), scene(), "v1", LINK, { maxBytes: size(stored) }).stored).toEqual(stored);
+    const less = importInto(hostModel(), scene(), "v1", LINK, { maxBytes: size(stored) - 1 });
+    expect(less.read.leftOut).toEqual(["met"]);
+    expect(size(less.stored)).toBeLessThan(size(stored));
+  });
+
+  it("there is no record when it doesn't fit with every list left out either", () => {
+    const least = smallest(hostModel(), scene(), "v1", LINK);
+    expect(importInto(hostModel(), scene(), "v1", LINK, { maxBytes: size(least.stored) }).stored).toEqual(least.stored);
+    expect(() => importInto(hostModel(), scene(), "v1", LINK, { maxBytes: size(least.stored) - 1 })).toThrow("no record");
+  });
+
   it("leaves out list after list until it fits, and always keeps the file", () => {
-    const { read, stored } = importInto(hostModel(), scene(), "v1", LINK, { maxBytes: 1 });
+    const { read, stored } = smallest(hostModel(), scene(), "v1", LINK);
     expect(read.leftOut).toEqual(expect.arrayContaining(["met", "made"]));
     for (const list of read.leftOut ?? []) expect(Object.keys(read)).not.toContain(list);
     // The storeys went too, so they aren't known: an empty list would say the file had none.
@@ -389,10 +419,52 @@ describe("what a person chose for the pipes", () => {
 
   it("goes after every other list", () => {
     const { size } = offers(pipes());
-    const bare = Buffer.byteLength(canonicalJson(importInto(hostModel(), pipes(), "v1", undefined, { maxBytes: 1, reviewedPipeSizeGroups: [size] }).stored));
-    const { read } = importInto(hostModel(), pipes(), "v1", undefined, { maxBytes: bare + size.length, reviewedPipeSizeGroups: [size] });
+    const { stored } = smallest(hostModel(), pipes(), "v1", undefined, { reviewedPipeSizeGroups: [size] });
+    const { read } = importInto(hostModel(), pipes(), "v1", undefined, { maxBytes: Buffer.byteLength(JSON.stringify(stored)) + size.length + 100, reviewedPipeSizeGroups: [size] });
     expect(read.sizeGroups).toEqual([size]);
     expect(read.leftOut).toEqual(["met", "made"]);
+  });
+});
+
+describe("the model's own materials and layer sets in it", () => {
+  const entry = (type: "material" | "material_layer_set", id: string, more: object): Command => ({ type: "save_catalog_entry", entry: { type, id, name: `The ${type} ${id}`, ...more } }) as unknown as Command;
+  const paint = (id: string) => entry("material", id, { color: "#336699" });
+  const layers = (id: string, ...of: string[]) => entry("material_layer_set", id, { layers: of.map((materialId) => ({ materialId, thicknessMm: 100 })) });
+  const host = () => run(hostModel(), paint("project.mine"), paint("project.core"), paint("project.same"), layers("project.lined", "project.core", "project.mine"), layers("project.same", "project.core"));
+  /** The materials and layer sets in the record of an import whose wall has `fields`. */
+  const metBy = (fields: { readonly mark?: string; readonly values?: Readonly<Record<string, string>> }): string[] => {
+    const { source, plan, landed } = importInto(host(), scene());
+    const wall = plan.records.find((r) => r.kind === "wall");
+    if (!wall) throw new Error("the import made no wall");
+    const elements = { ...landed.elements, [wall.id]: { ...wall, ...fields } as BimElement };
+    const record = all(() => ifcImportRecord({ main: host(), landed: { ...landed, elements }, source, referenceId: "ref", sourceKey: "v1", planned: plan.records }));
+    return (ifcImportOf(record ?? undefined)?.met ?? []).filter((el) => el.kind === "service_catalog").map((el) => el.id).sort();
+  };
+
+  it("a mark, or any other text, that equals an id brings in nothing", () => {
+    expect(metBy({ mark: "project.mine" })).toEqual([]);
+    expect(metBy({ mark: "project.lined", values: { "note.text": "project.mine", "material.exterior_side": "project.core" } })).toEqual([]);
+  });
+
+  it("a value that names a material or a layer set brings it in, and a layer set its materials", () => {
+    expect(metBy({ values: { "material.id": "project.mine" } })).toEqual(["etype:material:PROJECT.MINE"]);
+    expect(metBy({ values: { "material.interior_id": "project.core" } })).toEqual(["etype:material:PROJECT.CORE"]);
+    expect(metBy({ values: { "material.layer_set": "project.lined" } })).toEqual(["etype:layer_set:PROJECT.LINED", "etype:material:PROJECT.CORE", "etype:material:PROJECT.MINE"]);
+  });
+
+  it("a material and a layer set with one id are both in it when both are used, and only the one that is used otherwise", () => {
+    expect(metBy({ values: { "material.id": "project.same", "material.layer_set": "project.same" } })).toEqual(["etype:layer_set:PROJECT.SAME", "etype:material:PROJECT.CORE", "etype:material:PROJECT.SAME"]);
+    expect(metBy({ values: { "material.id": "project.same" } })).toEqual(["etype:material:PROJECT.SAME"]);
+    expect(metBy({ values: { "material.layer_set": "project.same" } })).toEqual(["etype:layer_set:PROJECT.SAME", "etype:material:PROJECT.CORE"]);
+  });
+
+  it("one that only holds a name the import wanted is in it, by its own type", () => {
+    // Another look than the file's Concrete, so the import makes a material of its own beside it.
+    const beside = run(hostModel(), entry("material", "project.concrete", { name: "Concrete", color: "#ff0000" }), layers("project.concrete", "project.concrete"));
+    const { read, landed } = importInto(beside, coloured());
+    expect(Object.keys(landed.elements)).toContain("etype:material:PROJECT.CONCRETE_2");
+    expect((read.met ?? []).map((el) => el.id)).toContain("etype:material:PROJECT.CONCRETE");
+    expect((read.met ?? []).map((el) => el.id)).not.toContain("etype:layer_set:PROJECT.CONCRETE");
   });
 });
 
@@ -405,7 +477,7 @@ describe("the record's size, when one list alone is too big", () => {
     const made = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`imp.v1.extra-${i}`, { ...small.plan.records.find((r) => r.kind === "level"), id: `imp.v1.extra-${i}` } as BimElement]));
     const planned = [...small.plan.records, ...Object.values(made)];
     const input = { main: hostModel(), landed: { ...small.landed, elements: { ...small.landed.elements, ...made } }, source: small.source, referenceId: "ref", sourceKey: "v1", planned };
-    const read = ifcImportOf(ifcImportRecord({ ...input, maxBytes: bytes(others) + bytes(small.read.met) + 100 }) ?? undefined);
+    const read = ifcImportOf(ifcImportRecord({ ...input, maxBytes: bytes(others) + bytes(small.read.met) + 200 }) ?? undefined);
     expect(read?.leftOut).toEqual(["made"]);
     expect(read?.met).toEqual(small.read.met);
   });
