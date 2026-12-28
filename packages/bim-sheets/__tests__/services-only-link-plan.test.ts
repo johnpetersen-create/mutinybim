@@ -149,6 +149,15 @@ describe("a linked file whose shapes can't all be compared", () => {
     open({ bodies: [...good, "half-turned-copy"], turnDeg }, (id) => expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 21, bodiesInPlace: 20 }));
   });
 
+  it.each([[33, 0, 4], [33, 0, 3], [33, 20, 3], [71, 47, 3], [33, 20, 5]])("draws a copy turned %s and tipped %s degrees whose axes are written to %s decimals", (turnDeg, tiltDeg, decimals) => {
+    const { stats, plan, frame } = cut({ bodies: ["rounded-copy"], turnDeg, tiltDeg, decimals });
+    expect(stats.elementsWithGeometry).toBe(1);
+    const turn = (turnDeg * Math.PI) / 180;
+    // The 4 m edge along the ground is level however the copy is tipped.
+    expect(plan.bounds.max.y).toBeGreaterThan(DUCT_MM.minY + 4000 * Math.sin(turn) - 5);
+    expect(frame.derivation.bodiesInPlace).toBe(frame.derivation.bodyChecks);
+  });
+
   it("counts a copy stretched by Scale2 at its written size", () => {
     expect(cut({ bodies: ["stretched-copy"] })).toMatchObject({ plan: { bounds: BOX }, frame: { derivation: { samples: 1, bodyChecks: 0 } } });
   });
@@ -192,13 +201,13 @@ describe("a linked file the reader can't place", () => {
     expect(refusal({ bodies: Array.from({ length: 200 }, () => "extruded" as const), onGrid: 1 }).reason).toBe("grid placement");
   });
 
-  it.each(["IFCPOLYLINE", "IFCINDEXEDPOLYCURVE", "IFCGRADIENTCURVE"] as const)("draws something placed along an %s where the file puts it", (along) => {
-    const { min, max } = cut({ along }).plan.bounds;
+  it("draws something placed along a polyline where the file puts it", () => {
+    const { min, max } = cut({ along: "IFCPOLYLINE" }).plan.bounds;
     // The curve starts at 10, 20 m and the duct stands 30 m along it.
     expect([min.x, max.x, min.y, max.y]).toEqual([40_000, 44_000, 20_000, 20_400]);
   });
 
-  it.each(["IFCLINE", "IFCOFFSETCURVEBYDISTANCES"] as const)("refuses any file with something placed along an %s, sampled or not", (along) => {
+  it.each(["IFCLINE", "IFCOFFSETCURVEBYDISTANCES", "IFCINDEXEDPOLYCURVE", "IFCGRADIENTCURVE", "IFCCOMPOSITECURVE"] as const)("refuses any file with something placed along an %s, sampled or not", (along) => {
     expect(refusal({ along }).reason).toBe("linear placement");
     expect(refusal({ along, bodies: Array.from({ length: 200 }, () => "extruded" as const) }).reason).toBe("linear placement");
   });

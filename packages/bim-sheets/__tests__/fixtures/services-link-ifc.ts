@@ -35,6 +35,8 @@ export type ServicesBody =
   | "stretched-copy"
   /** A copy turned by `turnDeg`, written with its Axis1 alone. */
   | "half-turned-copy"
+  /** A copy turned by `turnDeg` and tipped by `tiltDeg`, its three axes written to `decimals` places. */
+  | "rounded-copy"
   /** One shape twice: plain, and 1 m above it as a copy of a copy, ten deep. */
   | "deep-copy"
   /** The faceted duct in many strips. */
@@ -55,9 +57,11 @@ export interface ServicesIfcOptions {
   /** Objects placed on a grid crossing at 30, 20 m instead of by coordinates, counted from the last. */
   readonly onGrid?: number;
   /** The last object placed 30 m along a line of this kind, which runs along x from 10, 20 m. */
-  readonly along?: "IFCPOLYLINE" | "IFCINDEXEDPOLYCURVE" | "IFCGRADIENTCURVE" | "IFCLINE" | "IFCOFFSETCURVEBYDISTANCES";
-  /** Turn of a "half-turned-copy". */
+  readonly along?: "IFCPOLYLINE" | "IFCINDEXEDPOLYCURVE" | "IFCGRADIENTCURVE" | "IFCCOMPOSITECURVE" | "IFCLINE" | "IFCOFFSETCURVEBYDISTANCES";
+  /** How a "half-turned-copy" or "rounded-copy" is turned. */
   readonly turnDeg?: number;
+  readonly tiltDeg?: number;
+  readonly decimals?: number;
   /** What the bodies' representations are called; null leaves it out. */
   readonly identifier?: string | null;
   /** What holds the bodies: elements in the storey, or the site or a space itself. */
@@ -206,6 +210,15 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
           : copy(`IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,${point(0, 0, 0)},1.,$,1.,2.)`);
         return { item: `${plain},${other}`, type: "MappedRepresentation" };
       }
+      case "rounded-copy": {
+        const map = add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${shape(extrude(polygon(0, 0, L, W), [0, 0, 0], H), "SweptSolid")})`);
+        const [turn, tilt] = [opts.turnDeg ?? 0, opts.tiltDeg ?? 0].map((d) => (d * Math.PI) / 180) as [number, number];
+        const written = (...d: number[]) => dir(...d.map((v) => +v.toFixed(opts.decimals ?? 9)));
+        const x = written(Math.cos(turn), Math.sin(turn), 0);
+        const y = written(-Math.sin(turn) * Math.cos(tilt), Math.cos(turn) * Math.cos(tilt), Math.sin(tilt));
+        const z = written(Math.sin(turn) * Math.sin(tilt), -Math.cos(turn) * Math.sin(tilt), Math.cos(tilt));
+        return { item: add(`IFCMAPPEDITEM(${map},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D(${x},${y},${point(0, 0, 0)},1.,${z})`)})`), type: "MappedRepresentation" };
+      }
       case "stretched-copy":
       case "half-turned-copy": {
         const width = body === "stretched-copy" ? W / 4 : W;
@@ -254,8 +267,10 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
           const under = add(`IFCPOLYLINE(${ends()})`);
           return add(`IFCOFFSETCURVEBYDISTANCES(${under},(${add(`IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(0.),${len(0)},$,$,${under})`)}),$)`);
         }
+        case "IFCCOMPOSITECURVE":
         case "IFCGRADIENTCURVE": {
           const plan = add(`IFCCOMPOSITECURVE((${segment(add(`IFCAXIS2PLACEMENT2D(${point(10, 20)},${dir(1, 0)})`))}),.F.)`);
+          if (curve === "IFCCOMPOSITECURVE") return plan;
           return add(`IFCGRADIENTCURVE((${segment(add(`IFCAXIS2PLACEMENT2D(${point(0, 0)},${dir(1, 0)})`))}),.F.,${plan},$)`);
         }
       }

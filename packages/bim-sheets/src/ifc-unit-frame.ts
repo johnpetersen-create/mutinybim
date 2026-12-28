@@ -46,7 +46,7 @@ export type IfcFrameReason =
   | "moved"
   /** Something is placed on a grid, which the reader ignores: it would land at the origin. */
   | "grid placement"
-  /** Something is placed along a kind of curve the reader isn't known to follow: it can land at the curve's start. */
+  /** Something is placed along a kind of curve the reader isn't known to follow: it can land metres off. */
   | "linear placement";
 
 /** The reader's meshes can't be placed with certainty, so nothing of the file is drawn. */
@@ -71,8 +71,8 @@ const LOADED_TRIANGLES = 1_000_000;
 const ENOUGH_BODIES = 10;
 /** Placements along a curve read before giving up on the file. */
 const LINEAR_PLACEMENTS = 10_000;
-/** Curves the reader is shown to place things along correctly. It leaves them at the start of a line or an offset curve. */
-const FOLLOWED_CURVES = new Set(["IFCPOLYLINE", "IFCINDEXEDPOLYCURVE", "IFCGRADIENTCURVE"]);
+/** The one curve the reader places things along correctly: arcs in the others land metres off, and a line leaves them at its start. */
+const FOLLOWED_CURVE = "IFCPOLYLINE";
 /** How far a mesh may sit from the file's own points, metres. */
 const IN_PLACE = 0.005;
 
@@ -111,7 +111,7 @@ export function unitFrame(api: IfcApi, modelId: number, unit: { readonly metres:
     throw new IfcFrameError("grid placement", "The file places objects on a grid, which can't be read: they would be drawn at the origin");
   }
   if (!followsCurves(api, modelId)) {
-    throw new IfcFrameError("linear placement", "The file places objects along a kind of curve that can't be read: they would be drawn at its start");
+    throw new IfcFrameError("linear placement", "The file places objects along a kind of curve that can't be read: they would be drawn in the wrong place");
   }
   const u = unit.metres;
   const meshToIfcMetres = multiply(scaleMat(u), invertAffine([u, 0, 0, 0, 0, 0, -u, 0, 0, u, 0, 0, 0, 0, 0, 1]));
@@ -150,7 +150,7 @@ function followsCurves(api: IfcApi, modelId: number): boolean {
   const next = (id: number | undefined, key: string) => (id === undefined ? undefined : refOf(field(line(api, modelId, id), key)));
   return placements.length <= LINEAR_PLACEMENTS && placements.every((id) => {
     const curve = next(next(next(id, "RelativePlacement"), "Location"), "BasisCurve");
-    return curve !== undefined && FOLLOWED_CURVES.has(typeName(api, modelId, curve));
+    return curve !== undefined && typeName(api, modelId, curve) === FOLLOWED_CURVE;
   });
 }
 
@@ -443,11 +443,11 @@ function volume(m: Mat4): number {
   return a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
 }
 
-/** Whether a matrix leans or flattens a square shape. */
+/** Whether a matrix leans or flattens a square shape, beyond what axes written with a few decimals do. */
 function skewed(m: Mat4): boolean {
   const [x, y, z] = [0, 4, 8].map((c) => [m[c] ?? 0, m[c + 1] ?? 0, m[c + 2] ?? 0] as const);
   const lean = (a: Vec3 = [0, 0, 0], b: Vec3 = [0, 0, 0]) => Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b));
-  return ![lean(x, y), lean(y, z), lean(z, x)].every((l) => l < 1e-6);
+  return ![lean(x, y), lean(y, z), lean(z, x)].every((l) => l < 1e-3);
 }
 
 /** Copies get room for the ways a reader can take left-out axes; a wrong length unit is out by far more. */
