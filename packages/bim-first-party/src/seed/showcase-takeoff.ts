@@ -35,6 +35,7 @@ import { MASONRY_GROUP } from "./showcase-masonry";
 import { STEEL_FRAMING_GROUP } from "./showcase-steel-framing";
 import { STEEL_DECKS_GROUP } from "./showcase-steel-decks";
 import { FEEDBACK_LOG_GROUP } from "./showcase-finding-trace";
+import { WALL_RECESS_GROUP } from "./showcase-wall-recesses";
 import { SHELL_CROSSINGS_GROUP } from "./showcase-shell-crossings";
 import { BARRIER_GROUP } from "./showcase-barrier-laps";
 import { GIVEN_STAIR_GROUP } from "./showcase-stair-given-sizes";
@@ -159,6 +160,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   CEILING_PLAN_HEADERS_GROUP,
   CEILING_CLEARANCE_GROUP,
   CEILING_CROSSINGS_GROUP,
+  WALL_RECESS_GROUP,
   EQUIPMENT_AIR_GROUP,
   HUNG_PANELS_GROUP,
   POWERED_ROOM_GROUP,
