@@ -19,7 +19,7 @@ export const PARTS_CLASS_SOLIDS_FEATURE = "parts:class_solids";
 /** A slab's turned-down or thickened edges (`Slab.edgeThickenings`, `set_slab_edge_thickening`). A peer without it would drop the field, so writers refuse first. */
 export const SLABS_EDGE_THICKENING_FEATURE = "slabs:edge_thickening";
 
-/** Cuts part way into a wall (`Wall.cuts`, `set_wall_cut`). A peer without it would draw the wall whole, so writers refuse first. */
+/** Cuts part way into a wall (`Wall.cuts`, `set_wall_cut`). A peer without it can draw the wall whole, so `set_wall_cut` is refused; an undo, a copy of the wall and a branch merge still land. */
 export const WALLS_CUTS_FEATURE = "walls:cuts";
 
 /**

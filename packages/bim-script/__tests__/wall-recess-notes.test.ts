@@ -35,6 +35,15 @@ it("says a recess is no longer cut, in the preview and when it lands", async () 
   expect(await run((ctx) => ctx.edit(thick(90) as never))).toEqual({ preview: [`${GONE}.`], landed: [GONE] });
 });
 
+it("names one the script made and then spoiled, in the preview and when it lands", async () => {
+  const add = { type: "set_wall_cut", wallId: "w", cutId: "new", cut: { kind: "recess", face: "left", fromMm: 3000, toMm: 3800, bottomMm: 500, topMm: 1500, depthMm: 100 } };
+  const shorter = { type: "move_line_end", elementId: "w", end: "end", to: { x: 3400, y: 0 } };
+  const gone = "Recess new in Wall w isn't cut, because it would leave almost no wall behind it; it is kept, and comes back if it fits again";
+  const partly = "Recess new in Wall w runs past the edge of the wall, so only part of it is cut";
+  expect(await run((ctx) => { ctx.edit(add as never); ctx.edit(thick(90) as never); })).toEqual({ preview: [`${GONE}. ${gone}.`], landed: [GONE, gone] });
+  expect(await run((ctx) => { ctx.edit(add as never); ctx.edit(shorter as never); })).toEqual({ preview: [`${partly}.`], landed: [partly] });
+});
+
 it("says nothing when the script ends with the recess as it was", async () => {
   expect(await run((ctx) => { ctx.edit(thick(90) as never); ctx.edit(thick(200) as never); })).toEqual({ preview: [], landed: [] });
 });

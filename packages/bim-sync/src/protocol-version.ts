@@ -296,7 +296,7 @@ export const PROTOCOL_FEATURES = {
   wallsEndAttachment: WALLS_END_ATTACHMENT_FEATURE,
   /** A slab's turned-down or thickened edges (`Slab.edgeThickenings`, `set_slab_edge_thickening`); a peer without it would drop the field, so writers refuse first. Advertised by both peers. */
   slabsEdgeThickening: SLABS_EDGE_THICKENING_FEATURE,
-  /** Cuts part way into a wall (`Wall.cuts`, `set_wall_cut`); a peer without it would draw the wall whole, so writers refuse first. Advertised by both peers. */
+  /** Cuts part way into a wall (`Wall.cuts`, `set_wall_cut`); a peer without it can draw the wall whole, so that command is refused. An undo, a copy of the wall and a branch merge still land. Advertised by both peers. */
   wallsCuts: WALLS_CUTS_FEATURE,
   /** A component's placement anchor and supports list, and dimension references to the side of a footing or column. */
   placementAnchors: PLACEMENT_ANCHORS_FEATURE,

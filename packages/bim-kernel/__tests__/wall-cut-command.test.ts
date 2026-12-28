@@ -3,7 +3,7 @@
  *
  * `set_wall_cut` (issue #2365): make, change and remove a recess, and every reason it is refused.
  */
-import { commandSchema, executeCommand, measureElement, planCommit, wallCutsOf, WALLS_CUTS_FEATURE, withUpgradePolicy, type Command, type Wall, type WallCut } from "../src";
+import { commandSchema, executeCommand, measureElement, planCommit, recessNotes, wallCutsOf, WALLS_CUTS_FEATURE, withUpgradePolicy, type Command, type Wall, type WallCut } from "../src";
 import { element, twoLevels, type Log } from "./a13a-fixtures";
 
 const box = { kind: "recess", face: "left", fromMm: 1000, toMm: 1800, bottomMm: 500, topMm: 1500, depthMm: 100 };
@@ -207,6 +207,20 @@ describe("set_wall_cut", () => {
     expect(m.refused(set())).toMatch(/lock/i);
   });
 
+  it("stops only the command for that peer: an undo, a copy and a merge of a recess that exists still land", () => {
+    const older = (feature: string): boolean => feature !== WALLS_CUTS_FEATURE;
+    const m = wall();
+    m.ok(set());
+    m.ok({ type: "copy_to_levels", ids: ["w-1"], targets: [{ levelId: "L2", idMap: { "w-1": "w-2" } }] }, older);
+    expect(element(m.head, "w-2")).toMatchObject({ cuts: [{ id: "r" }] });
+    const removed = m.ok(drop());
+    m.ok({ type: "undo", revision: removed.revision }, older);
+    expect(cutsOf(m)).toHaveLength(1);
+    const record = { ...wallOf(m), cuts: [...cutsOf(m), { id: "s", ...box, fromMm: 3000, toMm: 3500 }] };
+    const merged = withUpgradePolicy(older, () => executeCommand(m.head, { type: "merge_branch_part" } as never, { mergeLanding: { writes: [{ elementId: record.id, record }], add: [], remove: [] } } as never));
+    expect(merged).toMatchObject({ ok: true, model: { elements: { "w-1": { cuts: [{ id: "r" }, { id: "s" }] } } } });
+  });
+
   it("measures from the foot of a wall raised off its level, and the message gives the height there", () => {
     const m = wall();
     m.ok({ type: "set_element_placement", elementId: "w-1", placement: { kind: "line", levelId: "L1", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 }, startOffsetMm: 500, endOffsetMm: 500, lateral: "center", vertical: "bottom" } });
@@ -226,5 +240,50 @@ describe("set_wall_cut", () => {
     expect(from(set({ fromMm: 3000, toMm: 3500 }, "s"))).toMatchObject({ ok: true });
     const dragged = from({ type: "move_line_end", elementId: "w-1", end: "start", to: { x: 400, y: 0 } });
     expect(dragged).toMatchObject({ ok: true, model: { elements: { "w-1": { cuts: [{ id: "r", fromMm: 600, toMm: 1400 }] } } } });
+  });
+
+  describe("a recess that wasn't there before the edit", () => {
+    const batch = (...commands: readonly object[]) => ({ type: "batch_edits", label: "Edits", commands });
+    const thick = (thicknessMm: number) => ({ type: "set_element_thickness", elementIds: ["w-1"], thicknessMm });
+    const endAt = (x: number) => ({ type: "move_line_end", elementId: "w-1", end: "end", to: { x, y: 0 } });
+    const notes = (m: Log, command: Record<string, unknown>): readonly string[] => said(m, command).filter((line) => line.startsWith("Recess"));
+    const gone = (why: string): string => `Recess r in Wall w-1 isn't cut, because ${why}; it is kept, and comes back if it fits again`;
+    const PARTLY = "Recess r in Wall w-1 runs past the edge of the wall, so only part of it is cut";
+
+    it("is named when the same batch leaves it uncut or cut off, and only then", () => {
+      expect(notes(wall(), batch(set(), thick(90)))).toEqual([gone("it would leave almost no wall behind it")]);
+      expect(notes(wall(), batch(set(), endAt(1400)))).toEqual([PARTLY]);
+      expect(notes(wall(), batch(set(), endAt(900)))).toEqual([gone("it is past the edge of the wall")]);
+      expect(notes(wall(), batch(set(), { type: "set_element_values", elementIds: ["w-1"], values: { "architecture.wall_function": "CURTAIN" } }))).toEqual([gone("the wall is a curtain or glazed wall")]);
+      expect(notes(wall(), batch(set(), thick(90), thick(200)))).toEqual([]);
+      expect(notes(wall(), batch(set(), thick(90), drop()))).toEqual([]);
+      expect(notes(wall(), set())).toEqual([]);
+    });
+
+    it("is named when undoing its removal brings it back cut off or uncut", () => {
+      for (const [x, words] of [[1400, PARTLY], [900, gone("it is past the edge of the wall")]] as const) {
+        const m = wall();
+        m.ok(set());
+        m.ok(endAt(x));
+        const before = m.head;
+        const removed = m.ok(drop());
+        const bare = m.head;
+        const cs = m.ok({ type: "undo", revision: removed.revision });
+        expect(cutsOf(m)).toHaveLength(1);
+        expect(recessNotes(bare, m.head, cs.elements.map((e) => e.id))).toEqual([words]);
+        // The wall as it was says nothing new.
+        expect(recessNotes(before, m.head, ["w-1"])).toEqual([]);
+      }
+    });
+
+    it("names five at most when a wall comes in with more", () => {
+      const m = wall();
+      const cuts = Array.from({ length: 8 }, (_, i) => ({ ...box, id: `r${i}`, fromMm: 7000 + i * 100, toMm: 7050 + i * 100 })) as unknown as readonly WallCut[];
+      const before = m.head;
+      store(m, { cuts });
+      const told = recessNotes(before, m.head, ["w-1"]);
+      expect(told).toHaveLength(6);
+      expect(told[5]).toBe("3 more changes to recesses; run the model checks to see which don't fit");
+    });
   });
 });

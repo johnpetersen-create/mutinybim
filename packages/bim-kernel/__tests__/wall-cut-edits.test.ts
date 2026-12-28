@@ -432,7 +432,11 @@ describe("a wall copied to another level", () => {
     const cuts = [recess(), { ...atEnd(), id: "e" }, recess({ id: "off", fromMm: 5000, toMm: 7000, face: "right" }), { id: "g", kind: "groove" }];
     const m = room(cuts);
     m.ok(door(4000));
-    expect(answer(m.head, copy(["w-1", "d"])).filter((line) => line.startsWith("Recess"))).toEqual([]);
+    // The copy's recesses are new to the model, so the two it doesn't cut are named.
+    expect(answer(m.head, copy(["w-1", "d"])).filter((line) => line.startsWith("Recess"))).toEqual([
+      expect.stringMatching(/^Recess off in Wall w-1-up isn't cut, because it would leave almost no wall behind it/),
+      expect.stringMatching(/^Recess g in Wall w-1-up isn't cut, because this version doesn't know that kind of cut/),
+    ]);
     m.ok(copy(["w-1", "d"]));
     expect(wallOf(m.head, "w-1-up").cuts).toEqual(cuts);
     expect(wallCutsOf(m.head.elements, wallOf(m.head, "w-1-up"))).toEqual(wallCutsOf(m.head.elements, wallOf(m.head)));

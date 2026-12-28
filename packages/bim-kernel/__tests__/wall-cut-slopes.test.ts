@@ -174,7 +174,7 @@ describe("recesses in walls that aren't level", () => {
     expect(problems(m)).toEqual([expect.objectContaining({ problem: "cut_off" })]);
     expect(roof(3000)).toEqual(["Recess r in Wall w is no longer cut, because it is past the edge of the wall; it is kept, and comes back if it fits again"]);
     expect(problems(m)).toEqual([expect.objectContaining({ problem: "not_cut" })]);
-    expect(roof(3600)).toEqual(["Recess r in Wall w is cut again"]);
+    expect(roof(3600)).toEqual(["Recess r in Wall w is cut again, but only part of it, because it runs past the edge of the wall"]);
     roof(3000);
     expect(roof(4000)).toEqual(["Recess r in Wall w is cut again"]);
     expect(problems(m)).toEqual([]);

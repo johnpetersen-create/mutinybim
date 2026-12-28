@@ -240,7 +240,8 @@ function wallsReached(before: Elements, after: Elements, changedIds: readonly st
 }
 
 /**
- * What an edit did to recesses beyond moving them, in words: compares what is cut before and after it.
+ * What an edit did to recesses beyond moving them, in words: compares what is cut before and after it. One the wall
+ * didn't have before is named only when it ends up uncut, cut off or in the way: made and spoiled in one batch, or put back by an undo.
  * `changedIds` takes the removed ones too. Costs one read per changed record when no wall has a cut.
  */
 export function recessNotes(before: ModelState, after: ModelState, changedIds: readonly string[]): readonly string[] {
@@ -252,11 +253,15 @@ export function recessNotes(before: ModelState, after: ModelState, changedIds: r
     const cutBefore = new Map(was.recesses.map((r) => [r.id, r]));
     const uncutBefore = new Set(was.unfit.map((u) => u.id));
     const name = lineNameOf(wall);
-    for (const u of now.unfit) if (u.id !== null && cutBefore.has(u.id)) notes.push(`Recess ${u.id} in ${name} is no longer cut, because ${WHY[u.reason]}; it is kept, and comes back if it fits again`);
+    for (const u of now.unfit) {
+      if (u.id === null || uncutBefore.has(u.id)) continue;
+      notes.push(`Recess ${u.id} in ${name} ${cutBefore.has(u.id) ? "is no longer" : "isn't"} cut, because ${WHY[u.reason]}; it is kept, and comes back if it fits again`);
+    }
     for (const r of now.recesses) {
       const prior = cutBefore.get(r.id);
-      if (prior && old?.kind === "wall" && cutOff(wall, r) && !cutOff(old, prior)) notes.push(`Recess ${r.id} in ${name} now runs past the edge of the wall, so only part of it is cut`);
-      if (uncutBefore.has(r.id)) notes.push(`Recess ${r.id} in ${name} is cut again`);
+      const partly = cutOff(wall, r);
+      if (uncutBefore.has(r.id)) notes.push(`Recess ${r.id} in ${name} is cut again${partly ? ", but only part of it, because it runs past the edge of the wall" : ""}`);
+      else if (partly && !(prior && old?.kind === "wall" && cutOff(old, prior))) notes.push(`Recess ${r.id} in ${name} ${prior ? "now runs" : "runs"} past the edge of the wall, so only part of it is cut`);
     }
     const pairs = overlappingRecesses(wall, now);
     if (pairs.size) {
