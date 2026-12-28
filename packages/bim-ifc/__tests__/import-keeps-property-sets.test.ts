@@ -10,7 +10,7 @@
  * Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IFC_SET_KIND, OPENING_CUT_KEYS, executeCommand, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
+import { IFC_SET_KIND, OPENING_CUT_KEYS, executeCommand, keptQuantitiesHold, keptSetsFingerprint, withoutGroupPhasesAndStage, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfc4Architecture, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -302,6 +302,29 @@ describe("kept sets an export can trust", () => {
     const reopened = landedFrom(exported.text);
     expect(only(reopened, "opening")).toMatchObject({ values: { [OPENING_CUT_KEYS.start]: 100 } });
     expect(keptSetsCurrent(only(reopened, "wall"), reopened.elements)).toBe(true);
+    const savedDoor = only(reopened, "opening");
+    const savedWall = only(reopened, "wall");
+    if (savedDoor.kind !== "opening" || savedWall.kind !== "wall" || !savedWall.provenance) throw new Error("Imported door or wall missing");
+    // Recreate the stored pre-margin host stamp, including the ordinary door sill and shape.
+    const { id, openingType, offset, width, height } = savedDoor;
+    const oldStamp = keptSetsFingerprint(withoutGroupPhasesAndStage(savedWall), [{ id, openingType, offset, width, height, sill: 0, shape: null }]);
+    const legacyWall = { ...savedWall, provenance: { ...savedWall.provenance, ifcSetsOf: oldStamp } };
+    const legacy = { ...reopened, elements: { ...reopened.elements, [savedWall.id]: legacyWall } };
+    for (const saved of [legacy, reopened]) {
+      const clear = withUpgradePolicy(() => true, () => executeCommand(saved, {
+        type: "set_element_values", elementIds: [savedDoor.id], values: { [OPENING_CUT_KEYS.start]: null },
+      }));
+      if (!clear.ok) throw new Error(JSON.stringify(clear.error));
+      const group = withUpgradePolicy(() => true, () => executeCommand(clear.model, { type: "create_group", groupId: "east", name: "East" }));
+      if (!group.ok) throw new Error(JSON.stringify(group.error));
+      const filed = withUpgradePolicy(() => true, () => executeCommand(group.model, { type: "assign_elements_to_group", ids: [savedWall.id], groupId: "east" }));
+      if (!filed.ok) throw new Error(JSON.stringify(filed.error));
+      const current = filed.model.elements[savedWall.id];
+      if (current?.kind !== "wall") throw new Error("Missing cleared wall");
+      expect(keptQuantitiesHold(current, filed.model.elements)).toBe(false);
+      const fresh = exportIfc({ model: filed.model, project: PROJECT, timeStamp: STAMP });
+      expect(Number(/IFCQUANTITYAREA\('NetSideArea',\$,\$,([0-9.]+),/.exec(fresh.text)?.[1])).toBeCloseTo(13.11, 3);
+    }
     expect(keptSetsCurrent(wall, edit(widened, null).elements)).toBe(true);
     expect(keptSetsCurrent(wall, edit(widened, 0).elements)).toBe(true);
   });

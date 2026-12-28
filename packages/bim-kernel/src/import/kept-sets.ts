@@ -150,10 +150,10 @@ function openingCut(o: BimElement, elements: Readonly<Record<string, BimElement>
   if (o.kind !== "opening") return ownFields(o);
   const shape: unknown = elementTypeValue(elements, o, OPENING_SHAPE_KEY);
   const hole = { id: o.id, openingType: o.openingType, offset: o.offset, width: o.width, height: o.height, sill: openingSillMm(o, elements), shape: shape ?? null };
-  // Keep the existing stamp for ordinary cuts. Older stamps cannot certify a larger hole because they
-  // recorded only the fill size. Use the same effective margins as the host's void and its takeoff.
-  const cut = openingCutOf(o, elements);
-  return cut.start || cut.end || cut.above || cut.below ? { ...hole, cut } : hole;
+  // Always bind all four effective margins, even zero. A legacy stamp with no
+  // cut could mean either zero or an unrecorded allowance. Clearing an allowance
+  // must never revive those quantities. The stored source sets remain available.
+  return { ...hole, cut: openingCutOf(o, elements) };
 }
 
 /** What shapes the holes `elements` holds in `hostId`, in id order (`openingCut`). */
