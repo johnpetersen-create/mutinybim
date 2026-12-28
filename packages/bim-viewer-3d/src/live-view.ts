@@ -4,7 +4,7 @@
  * plan of the linked storey "LEVEL 1" shows ductwork routed on "Level 1"), the
  * same floor, and a plan cut that never slices away the work its drawing shows.
  */
-import { DEFAULT_CUT_HEIGHT_MM, viewFloorMm, viewLevelNames, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { DEFAULT_CUT_HEIGHT_MM, resolveViewProps, viewFloorMm, viewLevelNames, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 import { MM } from "./coords";
 import { DEFAULT_ELEVATIONS, modelSolids, type ElevationRules, type Solid } from "./native-geometry";
 
@@ -51,9 +51,9 @@ export function solidsTopMm(solids: readonly Solid[]): number | null {
   return Number.isFinite(top) ? top / MM : null;
 }
 
-/** Where a plan cuts the live model: its cut height above its floor, raised above the work on its levels. */
+/** Where a plan cuts the live model: its cut height (its view template's, when that sets one) above its floor, raised above the work on its levels. */
 export function livePlanCutMm(model: ModelState, view: LiveViewSource, floorMm: number, rules: ElevationRules = DEFAULT_ELEVATIONS): number {
-  const cut = floorMm + (view.props?.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM);
+  const cut = floorMm + (resolveViewProps(model.elements, view).props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM);
   const top = solidsTopMm(modelSolids(model, rules, liveView(model, view).levels ?? undefined));
   return top === null ? cut : Math.max(cut, top + CUT_HEADROOM_MM);
 }

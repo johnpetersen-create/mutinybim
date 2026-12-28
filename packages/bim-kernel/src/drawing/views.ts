@@ -889,6 +889,8 @@ interface PendingLine {
   readonly tone: Tone;
   readonly dash?: readonly number[];
   readonly owner: string;
+  /** A load point draws at the host's depth, but its strokes belong to the marker. */
+  readonly markerId?: string;
   readonly category: ViewCategory | null;
   readonly runMeta?: RunLineMeta;
   /** The record's own ink (`PlanGraphic.colour`). */
@@ -905,18 +907,36 @@ function circleAt(c: Vec2, r: number, line: (a: Vec2, b: Vec2, pen: Pen) => void
   }
 }
 
-/** A load point on a run element's open end: a small circle at the end and its designator beside it (the "nub"). */
-function drawLoadPoints(model: ModelState, hostId: string, line: (a: Vec2, b: Vec2, pen: Pen) => void, text: (at: Vec2, text: string, size: number) => void, scaleMm: number): void {
+/**
+ * A load point on a run element's open end: a small circle at the end and its designator beside it (the "nub").
+ * The view hides one like any other element: by id (`hiddenElementIds`) or by its class, Load points
+ * (`categoryOverrides["mep.load_point"]`, the view's or its template's) (#1119).
+ */
+function drawLoadPoints(
+  model: ModelState, view: ViewElement, hostId: string, p: Painter, pending: PendingLine[],
+  shownAs: ReturnType<typeof organizationDisplay>, hostTone: Tone, scaleMm: number,
+): void {
   for (const lp of loadPointsOnHost(model.elements, hostId)) {
+    const look = elementLook(model, view, lp);
+    const shown = shownAs(lp);
+    if (!look.visible || !shown.visible) continue;
     const at = loadPointPosition(model.elements, lp);
     if (!at) continue;
     const c = { x: at.point.x, y: at.point.y };
     const r = 1.2 * scaleMm;
-    circleAt(c, r, line, "medium");
+    const tone = hostTone === "screened" ? hostTone : shown.halftone ? "halftone" : lookTone(look, hostTone);
+    const dash = shown.dashed ? PHASE_DASH : patternDash(look);
+    const ink = look.colour ? { color: look.colour } : {};
+    const category = elementViewCategory(model.elements, lp);
+    // Keep the host for hidden-line clipping, so its own pipe cannot obscure the circle.
+    circleAt(c, r, (a, b, pen) => {
+      pending.push({ a, b, pen, tone, dash, owner: hostId, markerId: lp.id, category, ...ink });
+    }, look.lineWeights.projection ?? "medium");
     const name = lp.mark || lp.connectionType;
     if (name) {
+      drawing(p, { elementId: lp.id });
       const d = Math.hypot(at.direction.x, at.direction.y) > 0.1 ? unit({ x: at.direction.x, y: at.direction.y }) : { x: 1, y: 0 };
-      text(add(c, scale(d, r + (1 + 0.6 * name.length) * scaleMm)), name, 2);
+      textIn(p, add(c, scale(d, r + (1 + 0.6 * name.length) * scaleMm)), name, 2, "middle", tone, ink);
     }
   }
 }
@@ -1722,7 +1742,6 @@ function drawPlan(
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
-        drawLoadPoints(model, el.id, line, (at, text, size) => textIn(p, at, text, size, "middle", tone), frame.scale);
         break;
       }
       case "run_fitting": {
@@ -1741,7 +1760,6 @@ function drawPlan(
           showInsulation: !runInsulationHidden(view),
           symbolScale: symScale,
         });
-        drawLoadPoints(model, el.id, line, (at, text, size) => textIn(p, at, text, size, "middle", tone), frame.scale);
         break;
       }
       case "part":
@@ -1759,6 +1777,9 @@ function drawPlan(
         // what does: runs below it lost their outlines. A shaded plan still paints its faces.
         if (body && !fillsFaces(display.style)) bodies.pop();
         break;
+    }
+    if (el.kind === "run_segment" || el.kind === "run_fitting") {
+      drawLoadPoints(model, view, el.id, p, pending, shownAs, tone, frame.scale);
     }
   }
   drawing(p);
@@ -1805,7 +1826,7 @@ function drawPlan(
   };
   if (!hidesEdges(style) && !fillsFaces(style)) {
     for (const l of pending) {
-      drawing(p, { elementId: l.owner });
+      drawing(p, { elementId: l.markerId ?? l.owner });
       lineIn(p, l.a, l.b, l.pen, l.tone, l.dash, l.runMeta, l.color);
     }
     for (const t of pendingInline) emitInline(t);
@@ -1951,7 +1972,7 @@ function drawPlan(
     if (l.runMeta) singleLineRunOwners.add(l.owner);
   }
   for (const l of pending) {
-    drawing(p, { elementId: l.owner });
+    drawing(p, { elementId: l.markerId ?? l.owner });
     if (!hidesEdges(style)) {
       lineIn(p, l.a, l.b, l.pen, l.tone, l.dash, l.runMeta, l.color);
       continue;

@@ -12206,7 +12206,7 @@ export type ManageStackSpec =
   | { readonly action: "checks"; readonly baseClearanceDiameters: number | null }
   | { readonly action: "list" };
 export interface ManageStackResult {
-  readonly action: string; readonly stackIds?: readonly string[]; readonly stacks?: readonly unknown[]; readonly baseClearanceDiameters?: number | null;
+  readonly action: string; readonly stackIds?: readonly string[]; readonly stacks?: readonly unknown[]; readonly lost?: readonly unknown[]; readonly baseClearanceDiameters?: number | null;
 }
 export interface SetInsulationScheduleSpec {
   readonly rows: readonly { readonly systemKinds: readonly string[]; readonly belowNominal: Measure | number; readonly thickness: Measure | number; readonly material?: string }[];

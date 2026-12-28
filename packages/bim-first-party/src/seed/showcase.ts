@@ -6662,6 +6662,12 @@ function buildShowcase(modelId: string): ModelState {
       { kind: "weir_rectangular", crest_ft: 93.5, length_ft: 5.0 },
     ],
   });
+  // Match the script's synthetic near-dry regression. It is independent of the site pond.
+  const chamberControl = runDetentionRouting({
+    area_acres: 0.001, rainfall_in: 4.5, curve_number: 86, tc_min: 15, dt_min: 1,
+    basin: { kind: "underground_chambers", invert_ft: 0.15, count: 1, diameter_ft: 1, length_ft: 100, stone_void_ratio: 1e-15 },
+    outlets: [{ kind: "orifice_circular", invert_ft: 0.15, diameter_ft: 0.01 }],
+  }).detail.routing;
   // Route the same storm through a deliberately undersized comparison basin.
   // Only the storage-range refusal is expected. Other errors must reach the caller.
   const storageTrial = (() => {
@@ -7480,6 +7486,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: `INFLOW PEAK: ${showcaseDetention.detail.routing.peakInflowCfs.toFixed(2)} cfs   |   ROUTED OUTFLOW PEAK: ${showcaseDetention.detail.routing.peakOutflowCfs.toFixed(2)} cfs (${showcaseDetention.detail.routing.attenuationPct.toFixed(1)}% ATTENUATION)` }] },
         { runs: [{ text: `PEAK WSEL: ${showcaseDetention.detail.routing.peakStageFt.toFixed(2)} ft   |   MAX STORAGE: ${showcaseDetention.detail.routing.maxStorageFt3.toFixed(0)} ft³ (${showcaseDetention.detail.routing.maxStorageAcFt.toFixed(3)} ac-ft)` }] },
         { runs: [{ text: `VOLUME RESIDUAL: ${showcaseDetention.detail.routing.volumeBalanceResidualFt3.toExponential(2)} ft³   |   20 ft³ TEST BASIN: ${storageTrial}` }] },
+        { runs: [{ text: `NEAR-DRY CHAMBER TEST (SEPARATE FROM SITE): PEAK STORAGE ${chamberControl.maxStorageFt3.toFixed(3)} ft³   |   PEAK FLOW ${chamberControl.peakOutflowCfs.toFixed(6)} cfs` }] },
         { runs: [{ text: `OUTFALL RIPRAP APRON (FHWA HEC-14, 18" RCP): L = ${showcaseApron.apronLengthFt.toFixed(1)} ft, W = ${showcaseApron.upstreamWidthFt.toFixed(1)}' to ${showcaseApron.downstreamWidthFt.toFixed(1)}', D50 = ${showcaseApron.d50In.toFixed(1)}" (${showcaseApron.riprapClass})` }] },
         { runs: [{ text: "NOTE: Preliminary hydraulic & detention calculations. Not for permit." }] },
       ],
