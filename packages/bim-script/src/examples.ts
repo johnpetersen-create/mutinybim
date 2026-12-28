@@ -1402,7 +1402,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "floor-plans",
     title: "A floor plan for each floor",
-    builds: "Draws walls on two of three levels and makes a floor plan for each of the two; the empty third gets none, and the report says why. A second call makes nothing. With sample off it reads the open model: on Showcase, where every floor has a plan, it makes none.",
+    builds: "Draws walls on two of three levels and makes a floor plan for each of the two; the empty third gets none, and the report says why. A second call makes nothing. With sample off it reads the open model: on Showcase it makes none, since every floor with something to draw has one.",
     topics: ["floor plan", "each floor", "plan per level", "missing floor plans", "ifc import", "G-934"],
   },
   {
