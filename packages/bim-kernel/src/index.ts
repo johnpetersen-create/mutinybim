@@ -339,6 +339,7 @@ export * from "./drawing/deliverable-matrix";
 export * from "./drawing/deliverable-approval";
 export * from "./drawing/record-set";
 export * from "./drawing/phase-readiness";
+export * from "./drawing/review-assignment";
 // Authoring helpers for add-ons: field-provider writers and readers, form-schedule grids, room-outline geometry.
 export { pushTo } from "./collections";
 export { csvCells, csvLine, csvList, csvListItems, csvPlain, csvTable } from "./csv-cells";

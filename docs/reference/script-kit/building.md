@@ -90,6 +90,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
 - [`building.turningSpace`](#buildingturningspace): The largest unobstructed circle in a room at a band of heights, and whether the diameter you ask for fits (a wheelchair turning circle, a cart, a service clearance).
 - [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
+- [`building.measurePathOfTravel`](#buildingmeasurepathoftravel): Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched.
 - [`building.pathOfTravelInPhases`](#buildingpathoftravelinphases): Check fixed plan endpoints and the same width at selected construction checkpoints in saved phase order.
 - [`building.daylight`](#buildingdaylight): A daylight study of rooms, typed: per room the mean and minimum daylight factor (meanDf, minDf as fractions, 0.02 = 2 %) under a CIE overcast sky, the illuminance on a workplane grid (mean, minimum, maximum and every point as measures), and shareAboveThreshold: the share of grid points at or above a threshold you supply (threshold: { daylightFactor } or { illuminance }; no rating-scheme threshold is built in). sky: "overcast" (default) or { kind: "sunny", at: "2027-03-21T12:00" }, the sun placed from the site's location at that local standard time (sky.sun gives altitude and azimuth).
 - [`building.countertop`](#buildingcountertop): Draws a countertop or vanity top with its cutouts and returns its id.
@@ -3702,6 +3703,88 @@ export default defineScript({
       seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
       narrowest: text(r.narrowest?.width), between: r.narrowest?.between.join(" | "), through: r.through?.join(", "),
     })));
+  },
+});
+```
+
+</details>
+
+## building.measurePathOfTravel
+
+Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched. Each leg is held to the same exact check building.pathOfTravel gives the routes it finds: every point keeps half the body `width` clear of everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor, and of `keepOut` zones; half `doorWidth` inside a doorway. Reports status clear (exact, and nothing on the level unread), blocked (a leg comes too close to something read as its own shape) or not_checked (something unread, or only bodies read larger than they are in the way); `blockedBy`, every leg (counted from 1) that comes too close to something, with what (mark, label or id) and its distance from the centreline (0: the route passes through it); the length, withinLimit with `limit`, the doors passed through, the least clearance and the narrowest width outside doorways with what bounds it either side. Door leaves are not read: a door counts as its open gap. A layout check, not a code determination. Reads the whole model: declare reads: { all: true }. Read-only.
+
+```ts
+measurePathOfTravel(ctx: ScriptContext, spec: MeasurePathOfTravelSpec): MeasurePathOfTravelResult
+```
+
+Topics: path of travel, measure a route, given route, marked route, egress, travel distance, clear width, pinch point, accessible route, corridor, circulation, obstruction
+
+Search phrases: measure the marked egress path, how long is this route, what does this route hit, check a route I drew, narrowest point along a given path, does a cart fit along this path
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Measure a route you already have along a corridor, and name what it hits.
+ *
+ * A 12 m by 1.8 m corridor with a 36 in. door at its east end and a 600 mm deep
+ * cabinet, CAB-3, against its north wall. A reviewer marks two routes to the door
+ * and measures each for a 36 in. body (`building.measurePathOfTravel`): the
+ * corridor's centreline, and a line that keeps to the south side past the cabinet.
+ * Each leg is held to the same exact check `building.pathOfTravel` gives the routes
+ * it finds: every point keeps 18 in. clear of everything standing between 50 mm and
+ * 2 m above the floor. Nothing is searched and no point moves.
+ *
+ * The centreline comes within 225 mm of the cabinet, so it is blocked on its first
+ * leg, by CAB-3. The south-side line is clear: its length, the narrowest width
+ * beside the cabinet and the door it goes through are reported. Last, the route
+ * `building.pathOfTravel` finds is measured again and gives the same length.
+ *
+ * This is a layout check, not a code determination.
+ *
+ * Start with a blank model. Run it: `npm run example -- measure-path-of-travel`, or
+ * paste it to an assistant connected to the MutinyBIM tool server.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const mm = units.mm;
+// Clear of anything else in the model.
+const X = 640_000;
+const Y = 300_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+
+export default defineScript({
+  kind: "layout",
+  // Everything standing on the level can narrow a route, so the check reads the whole model.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Measure a marked route along a corridor");
+    ctx.note({ publicNote: "Measure two marked routes along a corridor past a cabinet, and name what the blocked one hits." });
+
+    const level = building.level(ctx, { name: "Corridor level", elevation: mm(0) });
+    // South wall first, then the east wall that holds the door.
+    const walls = building.walls(ctx, { level, points: [at(0, 0), at(12000, 0), at(12000, 1800), at(0, 1800)], closed: true, thickness: mm(150), height: mm(3000) });
+    building.door(ctx, { wall: walls.element(2), along: mm(900), width: units.in(36), height: units.in(84), mark: "D1" });
+    building.furniture(ctx, { level, at: at(5600, 1425), width: mm(1200), depth: mm(600), height: mm(900), category: "casework", label: "CAB-3" });
+
+    const spec = { level, width: units.in(36) };
+    const centreline = building.measurePathOfTravel(ctx, { ...spec, points: [at(700, 900), at(12000, 900)] });
+    ctx.report("Centreline", { status: centreline.status, message: centreline.message, length: centreline.length, blockedBy: centreline.blockedBy });
+
+    const southSide = building.measurePathOfTravel(ctx, { ...spec, points: [at(700, 900), at(4400, 560), at(6800, 560), at(11400, 900), at(12000, 900)], limit: units.ft(75) });
+    ctx.report("South side", {
+      status: southSide.status, length: southSide.length, withinLimit: southSide.withinLimit, through: southSide.through,
+      narrowest: southSide.narrowest, minClearance: southSide.minClearance,
+    });
+
+    // A route the search finds, measured as given: the same check, so the same length.
+    const found = building.pathOfTravel(ctx, { ...spec, from: [{ at: at(700, 900), label: "West end" }], to: ["D1"] }).routes[0];
+    if (found?.points) {
+      const again = building.measurePathOfTravel(ctx, { ...spec, points: found.points });
+      ctx.report("Found, then measured", { found: found.length, measured: again.length, status: again.status });
+    }
   },
 });
 ```

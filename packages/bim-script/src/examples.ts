@@ -1062,6 +1062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["phase readiness and exact handoff", "phase readiness", "prerequisite", "handoff", "blocked", "freeze"],
   },
   {
+    name: "review-assignments",
+    title: "Who is reviewing each deliverable",
+    builds: "Names one reviewer for a synthetic plan, records that revision 1 reached them and was accepted, then shows revision 2 arriving: the reviewer stays and the old answer moves to history. Lays out a synthetic notes sheet. Nothing is sent.",
+    topics: ["review assignment", "reviewer", "revision", "stale review", "deliverable"],
+  },
+  {
     name: "deliverable-matrix",
     title: "Declared deliverables by phase and discipline",
     builds: "Expands a permit template into expected sheets, calculations, reports and editable files, then lays out a synthetic review sheet. Exact receipts, a scoped waiver and matching review evidence stay distinct. Nothing is issued.",
@@ -2550,6 +2556,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["layout points", "point file", "total station", "robotic total station", "layout tool", "stakeout", "set out", "field layout", "northing easting", "site coordinates", "state plane", "grid intersections", "sleeves", "csv", "layout-points-csv", "survey basis", "documents.layoutPoints", "G-945"],
   },
   {
+    name: "anchor-layout-points",
+    title: "Ceiling anchor drill point file",
+    fixture: "showcase",
+    builds: "Writes the run supports' ceiling anchor holes on Level 1 (RS-1-A1, RS-1-A2 at the Level 2 slab underside) and each support's insertion point as the CSV layout point file, in the saved survey system, for a layout tool or drilling robot (E-105 and G-945 on Showcase). Holes with nothing above them, or inside a slab opening, are listed and left out. A model with no survey basis gets the points and what to set, with no file.",
+    topics: ["anchor points", "drill points", "drill point file", "ceiling anchors", "hanger anchors", "drilling robot", "layout points", "part insertion points", "total station", "point file", "layout-points-csv", "documents.layoutPoints", "routes.anchorPoints", "E-105", "G-945"],
+  },
+  {
     name: "site-safety-zones",
     title: "Site safety zones as GeoJSON for a tracking system",
     fixture: "showcase",
@@ -3451,6 +3464,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check whether a reached route reaches its requested point",
     builds: "Builds a wall and reports a relocated plan target, an exact target, a fixed-phase checkpoint refusal, a fixed door and an obstructed door. The displacement is measured to the actual selected destination. A layout check, not a code determination.",
     topics: ["path of travel", "target displacement", "route endpoint", "snap", "fixed phase checkpoint", "fixed door"],
+  },
+  {
+    name: "measure-path-of-travel",
+    title: "Measure a marked route along a corridor and name what it hits",
+    builds: "A 12 m by 1.8 m corridor with a 36 in. door at its east end and a 600 mm cabinet, CAB-3, against its north wall. Measures two marked routes to the door for a 36 in. body (building.measurePathOfTravel), each leg held to the same exact check as building.pathOfTravel: the centreline is blocked on its first leg by CAB-3; a line keeping to the south side past the cabinet is clear, with its length, a 75 ft limit, the narrowest width and the door it goes through. The route building.pathOfTravel finds, measured again, gives the same length. A layout check, not a code determination.",
+    topics: ["path of travel", "measure a route", "marked route", "given route", "egress path", "corridor", "clear width", "pinch point", "cabinet", "what is in the way", "travel distance", "accessible route"],
   },
   {
     name: "sightline-study",

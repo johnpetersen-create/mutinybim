@@ -278,3 +278,10 @@ test("games whose views draw the same things are asked about once, wherever each
   expect(playViews(b.log.head.elements, VIEW).map(({ look }) => look)).toHaveLength(4);
   expect(new Set(playViews(b.log.head.elements, VIEW).map(({ look }) => look)).size).toBe(2);
 });
+
+test("guest halftones include only transmitted elements", () => {
+  const b = building();
+  b.edit(show({ hiddenElementIds: ["secret"], halftoneElementIds: ["front", "secret"] }));
+  expect(b.has()).not.toContain("secret");
+  expect((b.copy().model.elements[VIEW as BimElement["id"]] as ViewElement).props?.halftoneElementIds).toEqual(["front"]);
+});

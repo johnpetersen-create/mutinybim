@@ -21,7 +21,8 @@ import { onCompleteWorking, withWorkingEdits } from "./working";
  * order: a list of steps, each naming the elements it installs and a short
  * instruction. `documents.installSequence` reads it against the model;
  * `documents.installSheet` puts it on one sheet as a live block, with one 3D
- * picture per step showing the assembly as it stands once that step is done.
+ * picture per step showing the assembly as it stands once that step is done:
+ * what earlier steps put in is greyed and the step's own elements are in ink.
  *
  * The block stores the steps, never what it read: each time the sheet draws or
  * prints, every step's parts list (parts by type with a count, duct and pipe
@@ -82,7 +83,8 @@ export function installSequenceRead(ctx: ScriptContext, spec: InstallSequenceSpe
 /**
  * `documents.installSheet`: one new sheet for the assembly with the live install sequence block and, unless
  * `pictures` is false, one isometric per step. Step N's picture hides what isn't in yet after step N (later steps'
- * elements and members no step names); it is cropped round every member. Returns the ids and the read.
+ * elements and members no step names) and greys what earlier steps put in, so step N's own elements are the ones in
+ * ink; it is cropped round every member. Returns the ids and the read.
  */
 export function installSheet(ctx: ScriptContext, spec: InstallSheetSpec): InstallSheetResult {
   const helper = "documents.installSheet";
@@ -135,7 +137,7 @@ export function installSheet(ctx: ScriptContext, spec: InstallSheetSpec): Instal
     if (plan) for (const step of plan.steps) {
       const viewId = ctx.id(`install-step-${step.number}`);
       ctx.edit({ type: "create_3d_view", viewId, name: step.name, cropBox: plan.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false });
-      ctx.edit({ type: "set_view_properties", viewId, props: { detailLevel: "fine", scale: plan.scale, ...(step.hidden.length > 0 ? { hiddenElementIds: [...step.hidden] } : {}) } });
+      ctx.edit({ type: "set_view_properties", viewId, props: { detailLevel: "fine", scale: plan.scale, ...(step.hidden.length > 0 ? { hiddenElementIds: [...step.hidden] } : {}), ...(step.greyed.length > 0 ? { halftoneElementIds: [...step.greyed] } : {}) } });
       const viewportId = ctx.id(`vp-install-step-${step.number}`);
       const { center } = step;
       ctx.edit({ type: "place_viewport", viewportId, sheetId, viewId, center, scale: plan.scale });

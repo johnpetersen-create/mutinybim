@@ -225,7 +225,7 @@ import { passageBottleneckEvidence } from "./passage-evidence";
 import { foundationAnchors } from "./kit-foundation-anchors";
 import { massing } from "./kit-massing";
 import { materialFlow } from "./kit-material-flow";
-import { pathOfTravel, pathOfTravelInPhases } from "./kit-path-of-travel";
+import { measurePathOfTravel, pathOfTravel, pathOfTravelInPhases } from "./kit-path-of-travel";
 import { daylight } from "./kit-daylight";
 import { roomConstraints } from "./kit-room-constraints";
 import { furnitureList } from "./kit-furniture-list";
@@ -2156,6 +2156,8 @@ export const building = {
   /** Routes a person can take across one level past what stands there, each checked exactly: length, narrowest width and what bounds it. Read-only. */
   pathOfTravel,
   pathOfTravelInPhases,
+  /** Measures a route you give across one level with the same exact check: length, narrowest width, doors passed, and every leg that hits something. Read-only. */
+  measurePathOfTravel,
   /** What a layout in one room works round: outline, doors with their swings and clear paths, windows, what stands on the floor, and keep-clear zones with what stands in each. Read-only. */
   roomConstraints,
   furnitureList,

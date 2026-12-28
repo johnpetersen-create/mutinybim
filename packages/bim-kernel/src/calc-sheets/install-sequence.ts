@@ -409,8 +409,11 @@ export interface InstallStepPictures {
   readonly cropBox: InstallCropBox;
   /** Model units per paper unit: the largest of the usual scales at which the isometric fits `cell`. */
   readonly scale: number;
-  /** Per step, in order: what isn't in yet once the step is done (later steps' elements, members no step names). */
-  readonly steps: readonly { readonly number: number; readonly name: string; readonly center: { x: number; y: number }; readonly hidden: readonly string[] }[];
+  /**
+   * Per step, in order: what isn't in yet once the step is done (later steps' elements, members no step names), hidden;
+   * and what earlier steps put in, greyed (drawn halftone), so the step's own elements stand out in ink.
+   */
+  readonly steps: readonly { readonly number: number; readonly name: string; readonly center: { x: number; y: number }; readonly hidden: readonly string[]; readonly greyed: readonly string[] }[];
 }
 
 /** Paper size of one picture's cell, mm. */
@@ -430,8 +433,9 @@ const FT_MM = 304.8;
 
 /**
  * The per-step pictures for `input`, or null when no member has a body to crop round. Step N hides every member and
- * step element that isn't in once step N is done, so its picture shows what the crew has put in so far. Only ids in the
- * model are hidden (a view's hidden list names elements). Views are named by `sheetNumber` and step, so a second sheet
+ * step element that isn't in once step N is done, so its picture shows what the crew has put in so far, and greys what
+ * earlier steps put in, so the step's own elements are the ones in ink. An element named again in step N is step N's.
+ * Only ids in the model are hidden or greyed (a view's lists name elements). Views are named by `sheetNumber` and step, so a second sheet
  * for the same assembly does not collide with the first (view names are unique; sheet numbers are refused when taken).
  */
 export function installStepPictures(model: ModelState, raw: InstallSequenceInput, sheetNumber: string, grid = CELLS): InstallStepPictures | null {
@@ -464,9 +468,17 @@ export function installStepPictures(model: ModelState, raw: InstallSequenceInput
   const scale = PICTURE_SCALES.find((s) => width / s <= grid.width * 0.85 && height / s <= grid.height * 0.75) ?? 192;
   const installed = new Set<string>();
   const steps = input.steps.map((s, i) => {
-    for (const id of s.elements) installed.add(id);
+    const earlier = new Set(installed);
+    for (const id of s.elements) {
+      installed.add(id);
+      earlier.delete(id);
+    }
     const center = { x: grid.x + grid.width * ((i % grid.columns) + 0.5), y: grid.y + grid.height * (Math.floor(i / grid.columns) + 0.5) };
-    return { number: i + 1, center, name: `${sheetNumber.trim()} step ${i + 1}: ${s.title}`.slice(0, 120), hidden: everything.filter((id) => !installed.has(id)) };
+    return {
+      number: i + 1, center, name: `${sheetNumber.trim()} step ${i + 1}: ${s.title}`.slice(0, 120),
+      hidden: everything.filter((id) => !installed.has(id)),
+      greyed: everything.filter((id) => earlier.has(id)),
+    };
   });
   return { cropBox, scale, steps };
 }

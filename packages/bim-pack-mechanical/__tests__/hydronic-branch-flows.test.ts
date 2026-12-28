@@ -342,6 +342,73 @@ describe("hydronic schematic branch flows", () => {
       expect(shown(repaired)).toStrictEqual(shown(normal));
     });
 
+    it("withholds stored totals when the unit whose scheduled flow fails is left off as a control", () => {
+      const model = withType(boilerAndTwoCoils(), "C-1", (d) => {
+        const failing = broken("design_gpm");
+        return { ...failing, typeParams: [...failing.typeParams, { name: "hydronic_role", label: "Role", kind: "text" as const }], typeValues: { ...failing.typeValues, hydronic_role: "controls" }, connectors: ports(d, (p) => p.flow) };
+      });
+      const graph = hydronicSchematicGraph(model.elements, { showControls: false });
+      expect(graph.roots.map((r) => [r.name, r.lines[1]?.text])).toStrictEqual([["B-1", "FLOW UNKNOWN"], ["C-2", "FLOW UNKNOWN"]]);
+      expect(graph.reads).toContain("type-C-1");
+    });
+
+    it.each(["gpm", "design_gpm", "heating_btuh"].flatMap((name) => [[name, []], [name, ["C-1"]]] as [string, string[]][]))("draws a unit whose stored pipes outlive its ports when %s fails (hidden: %j)", (name, hidden) => {
+      const model = withType(boilerAndTwoCoils(), "C-1", () => ({ ...broken(name), connectors: [] }));
+      const { roots } = hydronicSchematicGraph(model.elements, { hidden });
+      const lines = Object.fromEntries(roots.map((r) => [r.name, r.lines[1]?.text]));
+      // A rating the drawing never reads leaves the other units' flows alone.
+      const others = name === "heating_btuh" && hidden.length ? { "B-1": "50 GPM", "C-2": "45 GPM" } : { "B-1": "FLOW UNKNOWN", "C-2": "FLOW UNKNOWN" };
+      expect(lines).toEqual({ ...others, ...(hidden.length ? {} : { "C-1": name === "heating_btuh" ? "HEATING UNKNOWN" : "FIX FORMULA" }) });
+    });
+
+    it.each([
+      ["domestic_cold_water", {}],
+      ["chilled_water_supply", { systemKinds: [SUPPLY.kind, RETURN.kind] }],
+    ])("draws past a damaged pipe of a %s system it leaves out", (systemKind, hints) => {
+      const model = withType(boilerAndTwoCoils(), "C-1", failingFlow);
+      const pipe = model.elements[asElementId("supply-main-s1")];
+      const system = model.elements[asElementId(SUPPLY.id)];
+      if (pipe?.kind !== "run_segment" || system?.kind !== "mep_system") throw new Error("Missing pipe");
+      // Its start says a port, but not of what.
+      const other = { ...pipe, id: asElementId("cw-s1"), systemId: asElementId("sys-cw"), links: { ...pipe.links, start: { port: "end" } } } as unknown as typeof pipe;
+      const water = { ...system, id: asElementId("sys-cw"), systemKind } as typeof system;
+      const { roots } = hydronicSchematicGraph({ ...model.elements, [water.id]: water, [other.id]: other }, hints);
+      expect(Object.fromEntries(roots.map((r) => [r.name, r.lines[1]?.text]))).toStrictEqual(C1_FAILED.boxes);
+    });
+
+    it("draws when a pipe named after a unit's port reaches that unit, left off as a control", () => {
+      const model = withType(boilerAndTwoCoils(), "C-1", () => ({
+        ...broken("design_gpm"), typeParams: [...broken("design_gpm").typeParams, { name: "hydronic_role", label: "Role", kind: "text" as const }], typeValues: { n: 0, hydronic_role: "controls" }, connectors: [],
+      }));
+      const pipe = model.elements[asElementId("supply-main-s1")];
+      if (pipe?.kind !== "run_segment") throw new Error("Missing pipe");
+      const units = Object.fromEntries(Object.entries(model.elements).filter(([, el]) => el.kind !== "run_segment" && el.kind !== "run_fitting"));
+      const named = { ...pipe, id: asElementId("C-1#supply-s1"), links: {} };
+      expect(hydronicSchematicGraph({ ...units, [named.id]: named }, { showControls: false }).roots.map((r) => r.name)).toStrictEqual(["B-1", "C-2"]);
+    });
+
+    it("never gives a unit whose type is missing the values of a repaired one", () => {
+      const model = withType(boilerAndTwoCoils(), "C-1", () => {
+        const failing = broken("design_gpm");
+        return { ...failing, typeParams: [...failing.typeParams, { name: "heating_btuh", label: "Heating", kind: "number" as const }], typeValues: { ...failing.typeValues, heating_btuh: 50000 } };
+      });
+      const lost = model.elements[asElementId("C-2")];
+      if (lost?.kind !== "part") throw new Error("Missing unit");
+      const { roots } = hydronicSchematicGraph({ ...model.elements, "C-2": { ...lost, typeId: asElementId("type-C-1:C-1") } });
+      expect(roots.find((r) => r.name === "C-1")?.lines.map((l) => l.text).join()).toContain("50 MBH");
+      expect(JSON.stringify(roots.find((r) => r.id === "C-2")?.lines)).not.toContain("MBH");
+    });
+
+    it("draws when several units without ports have a failed flow", () => {
+      const lost = () => ({ ...broken("gpm"), connectors: [] });
+      const model = withType(withType(boilerAndTwoCoils(), "C-1", lost), "C-2", lost);
+      for (const hints of [{}, { hidden: [RETURN.id] }, { hidden: [SUPPLY.id, "C-2"] }]) {
+        const { roots } = hydronicSchematicGraph(model.elements, hints);
+        expect(roots.map((r) => r.name)).toContain("B-1");
+        expect(JSON.stringify(roots)).not.toContain("GPM");
+      }
+    });
+
     it("keeps every path's service and pipe size", () => {
       const labels = (m: ModelState) => hydronicSchematicGraph(m.elements).edges?.map((e) => [e.id, e.label, e.kind]);
       expect(labels(boilerAndTwoCoils())?.[0]?.[1]).toMatch(/\d/);
