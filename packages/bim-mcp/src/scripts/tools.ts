@@ -1330,7 +1330,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         ...(orderedVariants ? { orderedVariants } : {}),
         ...(compareToBase ? { compareToBase } : {}),
         ...(asked ? { branchQuestions: asked.read } : {}),
-        ...(branchesAvailable ? sliceBranchContext(branchRef, liveBranches, proposals) : {}),
+        ...(branchesAvailable ? sliceBranchContext(branchRef, liveBranches, proposals, session.actorId?.()) : {}),
         ...(args.seedRevision !== undefined ? { seedRevision: args.seedRevision } : {}),
         ...(linkedSources ? { linkedSources } : {}),
         ...(linkedIncomplete ? { linkedIncomplete: true as const } : {}),

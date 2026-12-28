@@ -48,7 +48,7 @@ const sequence = (ids: { curb: string; unit: string; trap: string }) => ({
 });
 
 describe("install sheets in the kit (#2288)", () => {
-  it("reads the steps and makes one sheet: live block, one picture per step hiding what isn't in yet", async () => {
+  it("reads the steps and makes one sheet: live block, one picture per step hiding what isn't in yet and greying earlier steps", async () => {
     let read: InstallSequence | undefined;
     let sheet: InstallSheetResult | undefined;
     let ids: { curb: string; unit: string; trap: string } | undefined;
@@ -61,13 +61,16 @@ describe("install sheets in the kit (#2288)", () => {
     expect(read!.unassigned).toEqual([ids!.trap]);
     expect(sheet!.viewIds).toHaveLength(2);
     expect(sheet!.unassigned).toEqual([ids!.trap]);
-    const cmds = (out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []) as unknown as { type: string; viewId?: string; number?: string; name?: string; props?: { hiddenElementIds?: string[] }; block?: { calc?: { template: string; options: Record<string, unknown> } } }[];
+    const cmds = (out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []) as unknown as { type: string; viewId?: string; number?: string; name?: string; props?: { hiddenElementIds?: string[]; halftoneElementIds?: string[] }; block?: { calc?: { template: string; options: Record<string, unknown> } } }[];
     expect(cmds.find((c) => c.type === "create_sheet")).toMatchObject({ number: "M-900", name: "INSTALL SEQUENCE: RTU-1" });
     const block = cmds.find((c) => c.type === "add_field_block")!.block!.calc!;
     expect(block.template).toBe("kernel.install_sequence");
     expect(block.options).toMatchObject({ assembly: "RTU-1", steps: 2, "step1.note": "Level it." });
     const hidden = cmds.filter((c) => c.type === "set_view_properties").map((c) => [...(c.props?.hiddenElementIds ?? [])].sort());
     expect(hidden).toEqual([[ids!.trap, ids!.unit].sort(), [ids!.trap]]);
+    // Step 2 greys the curb step 1 put in; its own unit stays in ink.
+    const greyed = cmds.filter((c) => c.type === "set_view_properties").map((c) => c.props?.halftoneElementIds ?? []);
+    expect(greyed).toEqual([[], [ids!.curb]]);
     expect(cmds.filter((c) => c.type === "place_viewport")).toHaveLength(2);
   });
 

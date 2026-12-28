@@ -97,6 +97,7 @@ export function renderSheetPdf(scene: SheetScene, meta: PdfMetadata, noteFonts: 
     sha256: async (bytes) => createHash("sha256").update(bytes).digest("hex"),
   }, noteFonts, images, {
     sceneFonts: print.sceneFonts ?? nodeSceneFonts(),
+    ...(print.fetchImage ? { fetchImage: print.fetchImage } : {}),
     ...(print.monochrome ? { monochrome: true } : {}),
     ...(print.resolveDocumentUrl ? { resolveDocumentUrl: print.resolveDocumentUrl } : {}),
   });

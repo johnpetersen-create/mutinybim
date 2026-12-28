@@ -200,16 +200,34 @@ export async function usesWithout(ctx: ScriptContext, asks: readonly UseCheckSpe
   });
 }
 
+/** Keep the declaration and receipt as handed over. Call this before the first await:
+ * the engine loads lazily, and the caller can change either object while it does. */
+function handedOver<T>(input: T, replay: unknown): { declaration: T; field: ReturnType<typeof replayField> } | null {
+  const invalid = (): never => { throw new ScriptBuildError("Invalid declared check data."); };
+  try {
+    const field = replayField(replay, "witness");
+    return {
+      declaration: copyPlainData(input, invalid),
+      field: field && { value: copyPlainData(field.value, invalid) },
+    };
+  } catch (e) {
+    if (e instanceof ScriptBuildError) return null;
+    throw e;
+  }
+}
+
 /** A receipt checks only the declared moving frames, obstacles and limits.
  * Supplying an unreadable receipt must never trigger a fresh calculation. */
 export async function drivenMotion(fixture: TierFixture, replay?: { witness: unknown }): Promise<{ witness: unknown; check: TierCheck }> {
+  const taken = handedOver(fixture, replay);
   const { checkDeclaredTierWitness, paveTier, tierProblem } = await import("@permitzip/bim-moves");
-  const problem = tierProblem(fixture);
+  if (!taken) return { witness: null, check: { status: "rejected", reason: "shape" } };
+  const { declaration, field } = taken;
+  const problem = tierProblem(declaration);
   if (problem) throw new ScriptBuildError("Invalid driven motion declaration: " + problem);
-  const field = replayField(replay, "witness");
   if (field === null) return { witness: null, check: { status: "rejected", reason: "shape" } };
-  const witness = field ? field.value : paveTier(fixture).witness;
-  const check = checkDeclaredTierWitness(witness, fixture);
+  const witness = field ? field.value : paveTier(declaration).witness;
+  const check = checkDeclaredTierWitness(witness, declaration);
   return { witness: check.status === "ok" ? witness : null, check };
 }
 
@@ -221,20 +239,23 @@ export type ArticulatedYardCheck =
 
 /** A bounded declared program, not a model-backed vehicle move. */
 export async function articulatedYard(input: ArticulatedYardInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: ArticulatedYardCheck }> {
-  const { proveArticulatedYard, readArticulatedYardWitness } = await import("@permitzip/bim-moves");
   const field = replayField(replay, "witness");
   if (field === null) return { witness: null, check: { ok: false, reason: "shape" } };
   const invalid = (): never => { throw new ScriptBuildError("Invalid articulated yard proof data."); };
   const limits = { depth: 16, entries: 4096, characters: 32768 };
   let declaration: ArticulatedYardInput, witness: unknown;
+  let engine: typeof import("@permitzip/bim-moves");
   try {
+    // Both copies come before the first await, so a later change to either object can't reach the answer.
     declaration = copyPlainData(input, invalid, limits);
-    witness = copyPlainData(field ? field.value : proveArticulatedYard(declaration), invalid, limits);
+    if (field) witness = copyPlainData(field.value, invalid, limits);
+    engine = await import("@permitzip/bim-moves");
+    if (!field) witness = copyPlainData(engine.proveArticulatedYard(declaration), invalid, limits);
   } catch (e) {
     if (e instanceof RangeError || e instanceof ScriptBuildError) return { witness: null, check: { ok: false, reason: "shape" } };
     throw e;
   }
-  if (!readArticulatedYardWitness(witness, declaration)) return { witness: null, check: { ok: false, reason: "rejected" } };
+  if (!engine.readArticulatedYardWitness(witness, declaration)) return { witness: null, check: { ok: false, reason: "rejected" } };
   // The independent replay has just validated every record and bound its exact input.
   const receipt = witness as ArticulatedYardReceipt;
   return { witness, check: { ok: true, verdict: receipt.obstacles.verdict, clearMs: receipt.obstacles.clearMs,
@@ -327,11 +348,12 @@ export type HeldTrackCheck =
   | { readonly ok: false; readonly reason: string };
 
 export async function heldTrack(input: HeldTrackInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: HeldTrackCheck }> {
+  const taken = handedOver(input, replay);
+  if (!taken || taken.field === null) return { witness: null, check: { ok: false, reason: "shape" } };
+  const { declaration, field } = taken;
   const { proveHeldTrack, checkDeclaredHeldTrackWitness } = await import("@permitzip/bim-moves");
-  const field = replayField(replay, "witness");
-  if (field === null) return { witness: null, check: { ok: false, reason: "shape" } };
-  const witness = field ? field.value : proveHeldTrack(input);
-  const check = checkDeclaredHeldTrackWitness(witness, input);
+  const witness = field ? field.value : proveHeldTrack(declaration);
+  const check = checkDeclaredHeldTrackWitness(witness, declaration);
   return { witness: check.ok ? witness : null, check };
 }
 
@@ -340,12 +362,13 @@ export type LoadedHandoverCheck =
   | { readonly accepted: false; readonly reason: string | null };
 
 export async function loadedHandover(input: LoadHandoverInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: LoadedHandoverCheck }> {
+  const taken = handedOver(input, replay);
+  if (!taken || taken.field === null) return { witness: null, check: { accepted: false, reason: "shape" } };
+  const { declaration, field } = taken;
   const { proveLoadedHandover, checkLoadedHandoverForRequest } = await import("@permitzip/bim-moves");
-  const field = replayField(replay, "witness");
-  if (field === null) return { witness: null, check: { accepted: false, reason: "shape" } };
-  const current = proveLoadedHandover(input);
+  const current = proveLoadedHandover(declaration);
   const witness: unknown = field ? field.value : current;
-  const checked = checkLoadedHandoverForRequest(witness, input);
+  const checked = checkLoadedHandoverForRequest(witness, declaration);
   if (!checked.accepted) return { witness: null, check: { accepted: false, reason: checked.reason } };
   const { verdict, stop } = current.result;
   return { witness, check: { accepted: true, verdict, stop } };

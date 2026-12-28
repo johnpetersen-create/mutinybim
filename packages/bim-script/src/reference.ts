@@ -53,7 +53,7 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "structural.sheetSet",
-    summary: "Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans from the foundation to the roof (S-1xx), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601). `materials` picks the detail series (steel, CMU and CFS when left out), `areas` repeats each plan for distinct, named segments. Give `levels` as a list of live level ids or unambiguous names. An unknown level or invalid sheet leaves the set unchanged. A sheet whose number is taken keeps its saved number and title. It creates the sheets and places the 3D view; plan views and details are yours to add. Walls, floor decks and roof decks show when their class is structural. Ordinary slabs and site paving stay hidden, including later additions. Declare `reads: { levels: true, kinds: [\"view\", \"sheet\", \"viewport\"] }`.",
+    summary: "Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans (foundation S-100, next level S-110, up past the roof), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601). Each level with structure on it gets a plan view on its sheet: architecture and MEP each in halftone or hidden (`background`; halftone when left out) with their labels off, view range for that level, one fitted scale for all plans, grid dimensions, and the plan's own beam, column and footing labels. Plans frame the largest group of structure; `notes` says what was left out. `materials` picks the detail series (steel, CMU and CFS when left out), `areas` repeats each plan sheet for named segments (those start empty). `levels` limits the levels, by live id or unambiguous name. A sheet whose number is taken keeps its saved number and title; an empty plan sheet with the planned title gets its plan. An unknown level or invalid sheet leaves the set unchanged. Elevation and detail sheets start empty. In the 3D view walls and decks show when their class is structural; ordinary slabs and site paving stay hidden. Declare `reads: { all: true }`.",
     topics: ["structural", "sheet set", "drawing set", "sheet order", "sheet index", "general notes", "foundation plan", "framing plan", "structural details", "base plate", "connection details", "CMU", "cold-formed steel", "overall 3D view"],
     signature: "sheetSet(ctx: ScriptContext, spec?: StructuralSheetSetSpec): StructuralSheetSetResult",
     example: kitExampleSource("structural-sheet-set"),
@@ -3144,16 +3144,22 @@ export interface StructuralLoadCriteriaLevel {
 export interface StructuralSheetSetSpec {
   /** Detail series: "concrete", "cmu", "cfs", "steel", "wood". Steel, CMU and CFS when left out. */
   readonly materials?: readonly ("concrete" | "cmu" | "cfs" | "steel" | "wood")[];
-  /** Plan segments, such as ["Area A", "Area B"]. */
+  /** Plan segments, such as ["Area A", "Area B"]: each plan sheet is repeated per segment. */
   readonly areas?: readonly string[];
   readonly generalNotesSheets?: number;
-  /** The levels that get plans, by id or name. Every level when left out. */
+  /** How new plans draw architecture and MEP (every other trade): "halftone" (when left out) or "hidden". */
+  readonly background?: { readonly architecture?: "halftone" | "hidden"; readonly mep?: "halftone" | "hidden" };
+  /** The levels that may get plans, by id or name. A level with no structure on it gets none. */
   readonly levels?: readonly string[];
 }
 export interface StructuralSheetSetResult {
   /** In reading order. \`created\` is false for a saved sheet. Its number and name are returned as stored. The kind and level describe the planned position. */
-  readonly sheets: readonly { readonly number: string; readonly name: string; readonly kind: "general_notes" | "overall_3d" | "plan" | "elevations" | "details"; readonly levelId?: string; readonly sheetId: string; readonly created: boolean }[];
+  readonly sheets: readonly { readonly number: string; readonly name: string; readonly kind: "general_notes" | "overall_3d" | "plan" | "elevations" | "details"; readonly levelId?: string; readonly sheetId: string; readonly created: boolean; readonly viewId?: string }[];
   readonly view3dId: string | null;
+  /** Levels left without a plan because nothing structural stands on them. */
+  readonly skippedLevels: readonly string[];
+  /** What the set left out or couldn't fit, and why. */
+  readonly notes: readonly string[];
 }
 export interface StructuralLoadCriteriaReadResult {
   readonly recordStatus: "saved" | "not_saved"; readonly appliedToAnalysis: false; readonly message: string;
@@ -5182,7 +5188,7 @@ export interface MoneyAmount { readonly minor: number; readonly currency: string
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 /** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its pending merge (state "open" or "partly_merged"), null when none, absent when the host can't tell. Open proposals may already be approved. */
-export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal | null }
+export interface SliceBranchInfo { readonly mine?: boolean; readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal | null }
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
@@ -5755,6 +5761,33 @@ export interface DeliverableRow extends DeliverableScope {
   readonly staleReviewRefs: readonly string[]; readonly waiver?: { readonly decisionRef: string; readonly reason: string };
   readonly approval?: { readonly approvalRef: string; readonly signer: { readonly subject: string; readonly provider: string; readonly displayName?: string; readonly kind: string; readonly keyId?: string } };
 }
+/** A person by account id. kind must be "person" for a reviewer or an answer. */
+export interface ReviewPersonRef { readonly provider: string; readonly subject: string; readonly kind: "person" | "agent" | (string & {}); readonly displayName?: string }
+export interface ReviewAssignment {
+  readonly id: string; readonly scope: DeliverableScope; readonly reviewerOrganizationId: string; readonly reviewerRole: string;
+  readonly reviewer: ReviewPersonRef; readonly assignedOn: string;
+}
+export interface ReviewArrival { readonly id: string; readonly assignmentId: string; readonly artifact: DeliverableArtifact; readonly arrivedOn: string }
+export type ReviewChoice = "accepted" | "changes-requested" | "declined";
+export interface ReviewResponse {
+  readonly id: string; readonly assignmentId: string; readonly arrivalId: string; readonly responder: ReviewPersonRef;
+  readonly decidedOn: string; readonly choice: ReviewChoice; readonly delegationRef?: string;
+}
+export interface ReviewAssignmentEvidence { readonly arrivals?: readonly ReviewArrival[]; readonly responses?: readonly ReviewResponse[] }
+export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery" | "not-the-reviewer" | "delegate-not-checked";
+export type ReviewHistoryEntry =
+  | { readonly kind: "arrival"; readonly arrival: ReviewArrival; readonly reason: ReviewHistoryReason }
+  | { readonly kind: "response"; readonly response: ReviewResponse; readonly artifact: DeliverableArtifact; readonly reason: ReviewHistoryReason };
+export type ReviewAssignmentState = "not-required" | "awaiting-file" | "awaiting-response" | "accepted" | "changes-requested" | "declined" | "unresolved";
+export interface ReviewAssignmentRow {
+  readonly assignment: ReviewAssignment; readonly artifact: DeliverableArtifact | null; readonly state: ReviewAssignmentState;
+  readonly arrival: ReviewArrival | null; readonly response: ReviewResponse | null;
+  readonly conflicting: readonly ReviewResponse[]; readonly history: readonly ReviewHistoryEntry[];
+}
+export interface ReviewAssignmentsReport {
+  readonly modelId: string; readonly modelRevision: number; readonly rows: readonly ReviewAssignmentRow[];
+  readonly counts: Readonly<Record<ReviewAssignmentState, number>>;
+}
 export interface DesignFactKey { readonly subjectKind: string; readonly subjectId: string | null; readonly key: string; }
 export interface DesignFactPin {
   readonly id: string; readonly version: number; readonly fact: DesignFactKey; readonly status: string;
@@ -6269,6 +6302,17 @@ export interface PathOfTravelPhaseCheck {
 export interface PathOfTravelInPhasesResult {
   readonly checkpoint: "after_demolition_with_temporary_work"; readonly allClear: boolean; readonly firstNonClear: PathOfTravelPhaseCheck | null;
   readonly phases: readonly PathOfTravelPhaseCheck[] }
+/** A route you give, measured as given: points in order (2 to 500), never moved. Band and doorWidth as for PathOfTravelSpec. */
+export interface MeasurePathOfTravelSpec { readonly level: string; readonly points: readonly PlanPoint[]; readonly width: Measure;
+  readonly doorWidth?: Measure; readonly height?: Measure; readonly floorClearance?: Measure; readonly keepOut?: readonly PathOfTravelKeepOut[]; readonly limit?: Measure }
+/** leg counts from 1 (points[0] to points[1]). distance 0: the route passes through it. exact false: only an outline read larger than the body is in the way. */
+export interface MeasurePathOfTravelBlock { readonly leg: number; readonly by: string; readonly distance: Measure; readonly exact: boolean }
+/** clear: exact, nothing unread. blocked: a leg comes too close to something read as its own shape. not_checked: something unread, or only larger-than-body outlines in the way. */
+export interface MeasurePathOfTravelResult { readonly level: string; readonly band: { readonly bottom: Measure; readonly top: Measure }; readonly width: Measure; readonly doorWidth: Measure;
+  readonly status: "clear" | "blocked" | "not_checked"; readonly message: string; readonly length: Measure; readonly withinLimit?: boolean; readonly points: readonly PlanPoint[];
+  readonly minClearance: Measure; readonly minClearanceIsLowerBound: boolean; readonly through: readonly string[]; readonly narrowest: PathOfTravelNarrowest | null;
+  readonly blockedBy: readonly MeasurePathOfTravelBlock[]; readonly approximate: readonly string[]; readonly unread: readonly string[];
+  readonly obstructedDoors: readonly { readonly door: string; readonly by: readonly string[] }[] }
 /** What building.roomConstraints reads: a space's id or number; band floorClearance (default 50 mm) up to height (default 2000 mm); each door's clear path approach deep (default 48 in., a layout default). */
 export interface RoomConstraintsSpec { readonly space: string; readonly height?: Measure; readonly floorClearance?: Measure; readonly approach?: Measure }
 /** One swinging leaf as the plan draws it: closed and open free ends, and the quarter disc it sweeps. */
@@ -7851,6 +7895,8 @@ export interface ViewChanges {
   symbolScale?: number;
   hide?: string[];
   hideElements?: readonly string[];
+  /** Replaces the element ids drawn halftone (greyed) in this view only; [] puts them back in ink. A hidden element stays hidden. */
+  halftoneElements?: readonly string[];
   showClearanceLabels?: boolean;
   hideDeviceMarks?: boolean;
   /** Drafting categories hidden on this view. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); enlarged-plan callouts stay until callouts is listed. */
@@ -11423,7 +11469,7 @@ export interface ViewSettingsReport {
   };
   readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic" | null; readonly surfaceColors: "material" | "gray"; readonly cutFill: "solid" | "material"; readonly embeddedBeyond: boolean;
   readonly offsetStackedRuns: boolean; readonly stackedRunSpacingMm: number; readonly stackedRunCallout: boolean;
-  readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[];
+  readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[]; readonly halftoneElementIds: readonly string[];
   readonly categoryOverrides: Readonly<Record<string, ViewCategoryOverride>>;
 }
 export interface StandardNoteSetSummary {
@@ -14393,6 +14439,38 @@ export interface CivilUtilityGroundProfile {
   /** Sampled stations are not continuous ground and not a minimum-cover decision. */
   readonly note: string;
 }
+/** One pipe bound to one CAD layer: the layer holds exactly one 3D line for it in each revision; z says what the line's height marks. */
+export interface CivilCadUtilityBinding { readonly segment: string; readonly layer: string; readonly z: "invert" | "centerline" | "crown" }
+/** What civil.reviewCadUtilityRevision compares: two linked CAD revisions, one grading surface, 1 to 16 pipes. The unit must be stated. */
+export interface CivilCadUtilityRevisionSpec {
+  readonly before: string; readonly after: string; readonly surface: string;
+  readonly unit: "mm" | "cm" | "m" | "in" | "ft";
+  readonly bindings: readonly CivilCadUtilityBinding[];
+}
+/** One revision's line for a pipe. Elevations in mm; pairs are [pipe start, pipe end]; slope is rise over run, negative falls to the end. */
+export type CivilCadRevisionLine =
+  | { readonly state: "not_read"; readonly reason: "no_line" | "several_lines" | "flat_line" | "cannot_orient"; readonly lines: number; readonly message: string }
+  | { readonly state: "read"; readonly reversed: boolean;
+      readonly endsMm: readonly [{ readonly x: number; readonly y: number }, { readonly x: number; readonly y: number }];
+      readonly invertsMm: readonly [number, number]; readonly slope: number;
+      readonly planShiftMm: readonly [number, number]; readonly invertShiftMm: readonly [number, number];
+      readonly endCoverMm: readonly [number | null, number | null] };
+export type CivilCadRevisionRow =
+  | { readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"]; readonly state: "not_read";
+      readonly reason: "not_found" | "not_a_straight_pipe" | "no_level" | "outer_diameter_unknown" | "half_recorded_inverts" | "no_plan_length"; readonly message: string }
+  | { readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"]; readonly state: "read"; readonly outerDiameterMm: number;
+      readonly saved: { readonly invertBasis: "recorded_inverts" | "pipe_geometry"; readonly invertsMm: readonly [number, number]; readonly slope: number; readonly endCoverMm: readonly [number | null, number | null] };
+      readonly before: CivilCadRevisionLine; readonly after: CivilCadRevisionLine;
+      /** After minus before at start and end, when both revisions were read. */
+      readonly revisionInvertShiftMm: readonly [number, number] | null };
+export interface CivilCadUtilityRevision {
+  readonly before: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly after: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly surfaceId: string; readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly rows: readonly CivilCadRevisionRow[];
+  /** A read: nothing is changed or connected. */
+  readonly note: string;
+}
 
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
@@ -14904,6 +14982,58 @@ export interface CivilPlantingMixItem {
   readonly schedule?: CivilPlantingLayoutSpec["schedule"];
 }
 
+/** Where a side road ends on a through road, for civil.junction. */
+export interface JunctionSpec {
+  readonly name: string;
+  readonly id?: string;
+  /** The road that runs on. Its lanes aren't touched. */
+  readonly through: string;
+  /** The road that ends. Its centreline runs to the through road's. */
+  readonly side: string;
+  /** Which end of the side road is at the junction. Default: the nearer one. */
+  readonly end?: "start" | "end";
+  /** Radius of the lane edge at each corner, or one for each, looking from the side road toward the through road. */
+  readonly radius: Measure | { readonly left: Measure; readonly right: Measure };
+  /** The mouth's paving. Default: the side road's lane beside its centreline. */
+  readonly depth?: Measure;
+  readonly material?: string;
+  /** Change the junction with this id. Default false: an existing one is refused. */
+  readonly replace?: boolean;
+}
+
+/** One element of a junction. A figure is null when it can't be read, never zero. */
+export interface RoadJunctionPart {
+  readonly elementId: string; readonly name: string; readonly corner: "left" | "right" | null; readonly use: RoadStripUse | "mouth";
+  readonly materialId: string | null; readonly materialName: string | null;
+  readonly areaM2: number | null; readonly depthMm: number | null; readonly volumeM3: number | null;
+}
+export interface RoadJunctionReport {
+  readonly junctionId: string; readonly name: string; readonly throughRoadId: string; readonly sideRoadId: string; readonly sideEnd: "start" | "end";
+  /** Where the centrelines meet. Null, like the figures below, when the junction can't be worked out. */
+  readonly at: { readonly x: number; readonly y: number } | null;
+  readonly throughStationMm: number | null;
+  /** Station where the side road's lanes stop. */
+  readonly mouthStationMm: number | null;
+  /** 90 when square. */
+  readonly angleDeg: number | null;
+  /** From the through road's lane edge into the side road, + up. */
+  readonly mouthGradePct: number | null;
+  readonly corners: readonly { readonly corner: "left" | "right"; readonly radiusMm: number; readonly throughStationMm: number; readonly sideStationMm: number }[];
+  readonly parts: readonly RoadJunctionPart[];
+  readonly problems: readonly string[];
+  readonly notChecked: readonly string[];
+}
+
+/** How the roads in a model join. */
+export interface RoadNetwork {
+  readonly nodes: readonly { readonly nodeId: string; readonly kind: "junction" | "end"; readonly name: string; readonly x: number; readonly y: number; readonly roadIds: readonly string[] }[];
+  /** One stretch of one road between two nodes, by station. */
+  readonly edges: readonly { readonly edgeId: string; readonly roadId: string; readonly name: string; readonly fromNode: string; readonly toNode: string; readonly fromStationMm: number; readonly toStationMm: number; readonly lengthM: number }[];
+  /** Roads that touch or cross in plan with no junction between them. */
+  readonly unjoined: readonly { readonly roadIds: readonly [string, string]; readonly x: number; readonly y: number; readonly message: string }[];
+  readonly notRead: readonly { readonly id: string; readonly message: string }[];
+}
+
 export interface CivilPlantingLayoutSpec {
   /** The bed: a zone whose purpose is civil.landscape_bed, or a slab such as a civil.groundcover area. Any other zone is refused. A slab's holes are left out. */
   readonly bed: string;
@@ -14920,6 +15050,8 @@ export interface CivilPlantingLayoutSpec {
   readonly pattern: "square" | "triangular";
   /** Direction of the rows, degrees counter-clockwise from +X. Default 0. */
   readonly rowAngleDeg?: number;
+  /** Move each candidate by up to a quarter of the spacing, repeatably for a given seed. */
+  readonly scatter?: { readonly distance: Measure; readonly seed: number };
   /** Areas to keep clear, each a ring of corners. */
   readonly exclusions?: readonly (readonly PlanPoint[])[];
   /** More places than this refuses the layout. Default 250, at most 2000. */
@@ -14941,7 +15073,7 @@ export interface CivilPlantingPlace {
   readonly column: number;
   readonly xMm: number;
   readonly yMm: number;
-  /** open: free to plant. taken: a plant already stands here or closer than one spacing. */
+  /** open: free to plant. taken: a plant already stands here or closer than one spacing minus twice the scatter distance (zero by default). */
   readonly status: "open" | "taken";
   /** The plant that takes the place. */
   readonly takenBy?: string;
@@ -15620,6 +15752,64 @@ export interface FurnitureListResult {
     readonly ids: readonly string[];
     readonly message: string;
   }[];
+}
+
+/** One place to count direct sun at: a point on a level, or a slab, room or outlined zone. */
+export interface SunPlaceOptions {
+  readonly name?: string;
+  /** A point in plan, with level. Give this or over. */
+  readonly at?: PlanPoint;
+  readonly level?: string;
+  /** The id of a slab, a room or a zone with its own outline. */
+  readonly over?: string;
+  /** Above the level, or above the slab. Default 0. */
+  readonly height?: Measure;
+}
+
+export interface SunHoursSpec {
+  /** The day, such as "2027-06-21". */
+  readonly date: string;
+  readonly places: readonly SunPlaceOptions[];
+  /** Count only between these times, such as "09:00" and "15:00". Standard time: there is no daylight saving. */
+  readonly from?: string;
+  readonly to?: string;
+  /** Default 10. */
+  readonly stepMinutes?: number;
+  /** Spacing of the points over an area. Default 1 m. */
+  readonly grid?: Measure;
+}
+
+export interface SunHoursPlace {
+  readonly name: string;
+  /** The slab, room or zone. Null for a point. */
+  readonly over: string | null;
+  /** The mean over an area, or a point's own. */
+  readonly hours: number;
+  /** The part of hours that came through glass. */
+  readonly throughGlassHours: number;
+  readonly minHours: number;
+  readonly maxHours: number;
+  /** When any of it is in the sun, in clock hours: 13.5 is 13:30. */
+  readonly periods: readonly { readonly from: number; readonly to: number }[];
+  /** Plan points in mm, with the hours each one gets. */
+  readonly points: readonly { readonly x: number; readonly y: number; readonly hours: number }[];
+}
+
+export interface SunHoursResult {
+  readonly date: string;
+  readonly site: {
+    readonly latitudeDeg: number; readonly longitudeDeg: number; readonly timeZoneOffsetHours: number;
+    /** True when the site states no time zone and it was worked out from the longitude. */
+    readonly timeZoneAssumed: boolean;
+    readonly trueNorthDeg: number;
+  };
+  /** Hours the sun is above the horizon, between from and to. */
+  readonly possibleHours: number;
+  /** The sun on each clock hour it is up. Azimuth is clockwise from true north. */
+  readonly sun: readonly { readonly hour: number; readonly altitudeDeg: number; readonly azimuthDeg: number }[];
+  readonly places: readonly SunHoursPlace[];
+  /** What casts no shade in this count, in words. */
+  readonly notCounted: readonly string[];
 }
 
 export type SpaceAdjacencyRelation = "required" | "preferred" | "prohibited";

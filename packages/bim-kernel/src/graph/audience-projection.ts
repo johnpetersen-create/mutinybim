@@ -83,6 +83,14 @@ export function independentFork(source: ModelState, modelId: string): ModelState
   return { modelId, revision: asRevision(0), elements, connections: source.connections, settings };
 }
 
+// A comparison names a changed field in "key", a merge conflict in "path".
+// The values on either side need the same protection as the note itself.
+function namesPrivateNote(field: unknown): boolean {
+  return typeof field === "string" && field.split(/[.[\]]/).some(part => part === "privateNote" || part === "privateNotes");
+}
+
+const NOTE_SIDES = new Set(["base", "ours", "theirs", "before", "after"]);
+
 /**
  * A `JSON.stringify`/`JSON.parse` replacer for data already serialized away
  * from `ModelState` (wire frames, changesets, history rows). Same rule as
@@ -93,6 +101,10 @@ export function privateNoteFieldReplacer(reader: AudienceReader = {}): (key: str
   return (key, value) => {
     if (party === "*") return value;
     if (key === "privateNote") return undefined;
+    if (value && typeof value === "object" &&
+        (("key" in value && namesPrivateNote(value.key)) || ("path" in value && namesPrivateNote(value.path)))) {
+      return Object.fromEntries(Object.entries(value).filter(([name]) => !NOTE_SIDES.has(name)));
+    }
     if (key !== "privateNotes" || !Array.isArray(value)) return value;
     if (!party) return undefined;
     const kept = (value as readonly PartyPrivateNote[]).filter((n) => n && typeof n.partyId === "string" && n.partyId === party);

@@ -9,7 +9,7 @@
  * Fails before #1339: `branch_create` has no `from`, there is no
  * `branch_merge_into`, and branches carry no parent.
  */
-import { MERGE_INTO_MAIN_REFUSED, mergeIntoRecordOf, type BimElement } from "@permitzip/bim-kernel";
+import { lintSettingsElementId, MERGE_INTO_MAIN_REFUSED, mergeIntoRecordOf, type BimElement } from "@permitzip/bim-kernel";
 import {
   BRANCH_EDIT_REQUIRED,
   BRANCHES_MERGE_INTO_FEATURE,
@@ -99,6 +99,37 @@ describe("merge a branch into another branch (#1339)", () => {
       }
       expect(clientMessageSchema.safeParse({ ...request, onlyIds: ["item-1"] }).success).toBe(false);
     }
+  });
+
+  it.each(["Firm", "Project"] as const)("checks the merging person's role for %s rules before saving the target", async (name) => {
+    const { host, main, b, aId, bId, aModel, bModel } = await unifiedSet();
+    const source = await host.open(bModel);
+    if (!source) throw new Error("missing source");
+    const manager = { actorId: avery.id, canWrite: true, canManage: true };
+    source.hub.setPrincipal("b-avery", manager);
+    b.client.submit({ type: "save_catalog_entry", entry: { type: "lint_settings", name, rules: { "clash-soft": { severity: "error" } } } });
+    await settle();
+    expect(b.outcomes[0]?.status).toBe("committed");
+
+    const before = await headOf(host, aModel);
+    const id = lintSettingsElementId(name);
+    const expected = (await headOf(host, bModel)).elements[id];
+    expect(expected).toBeDefined();
+    expect(before.elements[id]).toBeUndefined();
+    const merge = { type: "branch_merge_into" as const, source: bId, target: aId };
+    const preview = expectAnswer(await main.client.request({ ...merge, preview: true }), "branch_merge_into_result");
+    expect(preview.creates).toContain(id);
+    const apply = { ...merge, expect: { sourceHead: preview.sourceHead, targetHead: preview.targetHead } };
+    host.main.hub.setPrincipal("main-avery", { ...manager, canManage: false });
+    const reply = await main.client.request(apply);
+    const after = await headOf(host, aModel);
+    expect(after.elements[id]).toBeUndefined();
+    expect(after.revision).toBe(before.revision);
+    expect(expectAnswer(reply, "request_refused").reason).toMatch(/Only a model manager can change the check rule settings/);
+
+    host.main.hub.setPrincipal("main-avery", manager);
+    expect(expectAnswer(await main.client.request(apply), "branch_merge_into_result").status).toBe("merged");
+    expect((await headOf(host, aModel)).elements[id]).toEqual(expected);
   });
 
   it("previews creates, edits and deletes without saving, then lands one revision on the target with ids unchanged", async () => {

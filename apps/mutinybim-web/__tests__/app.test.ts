@@ -593,6 +593,15 @@ test("private copy creators can grant, change and revoke named access without ch
     expect(stillMain.session.model().elements["team-pin"]).toBeUndefined();
     const authorAgain = await track(1, copyId);
     expect(authorAgain.session.model().elements["team-pin"]).toMatchObject({ name: "Team datum" });
+
+    // Share just the nested copy after revoking the parent. The fork stays readable over /sync.
+    const child = await makeCopy(authorAgain.session, "Shared detail");
+    expect((await post(`${settings}/${child}`, { email: emails[2]!, copy_access: "read" }, creator)).status).toBe(303);
+    const { session } = await track(2, `${baseId}~${child}`);
+    const state = { type: "state_at" as const, revision: "head" as const, ids: ["team-pin"] };
+    expect(await session.request(state)).toMatchObject({ type: "state_at_result", elements: { "team-pin": { name: "Team datum" } } });
+    expect(await session.request({ ...state, model: "main" })).toMatchObject({ type: "request_refused" });
+    expect(await session.request({ type: "history_log" })).toMatchObject({ type: "request_refused" });
   } finally { for (const session of sessions) session.close(); }
 }, 60_000);
 
@@ -1349,6 +1358,76 @@ test("both open model connections reconnect with their new rights after a handov
   }
 });
 
+test("comparing or merging a question whose notes changed names the field and withholds the notes", async () => {
+  await start();
+  const owner = await signUp("question-owner@example.test", "Project author");
+  const modelId = await makeModel(owner, "Question notes test");
+  const people = { edit: "", view: "" };
+  for (const role of ["edit", "view"] as const) {
+    people[role] = await signUp(`question-${role}@example.test`, `Outside ${role}`);
+    await shareByInvitation(base, dataDir, { owner, recipient: people[role], modelId, email: `question-${role}@example.test`, role });
+  }
+  const sessions: AgentSession[] = [];
+  const frames: Record<string, string[]> = { owner: [], edit: [], view: [] };
+  async function join(who: "owner" | "edit" | "view", target = modelId) {
+    const user = (await app!.db.userByEmail(`question-${who}@example.test`))!;
+    const cookie = who === "owner" ? owner : people[who];
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId: target,
+      actor: { id: user.id, kind: "human", name: user.display_name }, timeoutMs: 4000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie, origin: base } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => { frames[who]!.push(data.toString()); handles.onMessage(data.toString()); });
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    sessions.push(session);
+    return session;
+  }
+  const secret = "INTERNAL-QUESTION-FIXTURE";
+  const note = (partyId: string, text: string) => ({ type: "set_record_notes", recordId: "", privateNote: { partyId, text } }) as const;
+  try {
+    const own = await join("owner");
+    expect(await own.edit({ type: "add_question", questions: [{ questionId: "q-1", type: "question", text: "Beam here?", askOf: "structural", anchor: { elementIds: ["level-1"] } }] }, { idempotencyKey: "ask-question" })).toMatchObject({ status: "saved" });
+    const question = Object.values(own.model().elements).find((el) => el?.kind === "question")!.id;
+    const before = own.model().revision;
+    expect(await own.edit({ ...note("firm:owner", secret), recordId: question }, { idempotencyKey: "owner-question-note" })).toMatchObject({ status: "saved" });
+
+    // Viewing is enough to compare Main with a copy of an earlier revision.
+    const viewer = await join("view");
+    const listed = await viewer.lineageRequest({ type: "lineage_list" });
+    if (listed.type !== "lineages") throw new Error("No lineages");
+    const main = listed.lineages.find((lineage) => lineage.parent === null)!.id;
+    const copy = await viewer.lineageRequest({ type: "lineage_create", name: "Earlier", role: "option", from: main, fromRevision: before });
+    if (copy.type !== "lineage_saved") throw new Error("No earlier copy");
+    const compared = await viewer.lineageRequest({ type: "lineage_compare", a: copy.lineage.id, b: main });
+    expect(compared).toMatchObject({ type: "lineage_compare_result", differences: [{ recordId: question, fields: [{ key: "privateNotes" }] }] });
+    expect(frames.view!.join("\n")).not.toContain(secret);
+
+    // Only the owner can write these notes. An editor can still review conflicting fields.
+    const editor = await join("edit");
+    const branches = [];
+    for (const name of ["one", "two"]) {
+      const saved = await editor.request({ type: "branch_create", name });
+      if (saved.type !== "branch_saved") throw new Error("No branch");
+      branches.push({ branch: saved.branch, session: await join("edit", saved.branch.modelId) });
+    }
+    const [one, two] = branches as [typeof branches[number], typeof branches[number]];
+    for (const [session, text] of [[await join("owner", one.branch.modelId), "one"], [await join("owner", two.branch.modelId), "two"], [own, "three"]] as const) {
+      expect(await session.edit({ ...note("firm:owner", secret + text), recordId: question }, { idempotencyKey: `branch-note-${text}` })).toMatchObject({ status: "saved" });
+    }
+    const conflicts = [{ elementId: question, fields: [{ path: "privateNotes" }] }];
+    expect(await one.session.mergeRequest({ type: "merge_preview" })).toMatchObject({ type: "merge_preview_result", preview: { conflicts } });
+    expect(await one.session.request({ type: "branch_rebase" })).toMatchObject({ type: "branch_rebase_result", conflicts });
+    expect(await one.session.request({ type: "branch_merge_into", source: one.branch.branchId, target: two.branch.branchId, preview: true })).toMatchObject({ type: "branch_merge_into_result", conflicts });
+    expect(frames.edit!.join("\n")).not.toContain(secret);
+    expect(frames.owner!.join("\n")).toContain(secret);
+  } finally { for (const session of sessions) session.close(); }
+}, 60_000);
+
 test("hosted sharing omits internal note text from editor state, live changes and revision history", async () => {
   await start();
   const ownerEmail = "notes-owner@example.test";
@@ -1414,6 +1493,25 @@ test("hosted sharing omits internal note text from editor state, live changes an
     expect(ownerEditor.frames.join("\n")).toContain(privateAfter);
     expect((await app?.models.head(modelId))?.elements["note-before"]).toMatchObject({ determination: { privateNote: privateBefore } });
     expect((await app?.models.head(modelId))?.elements["note-after"]).toMatchObject({ determination: { privateNote: privateAfter } });
+
+    // A larger model arrives in parts, whose text can't be read one part at a time.
+    guestEditor.session.close();
+    for (let part = 0; part < 4; part += 1) {
+      expect(await ownerEditor.session.edit({ type: "batch_edits", label: "Levels", commands: Array.from({ length: 500 }, (_, i) => ({
+        type: "create_level" as const, levelId: `tall-${part}-${i}`, name: `Level ${part}-${i}`, elevationMm: (part * 500 + i + 1) * 400,
+      })) }, { idempotencyKey: `tall-model-${part}` })).toMatchObject({ status: "saved" });
+    }
+    guestEditor = await editor(guest, guestEmail);
+    const parts = guestEditor.frames.filter((frame) => frame.startsWith('{"type":"welcome_part"'));
+    expect(parts.length).toBeGreaterThan(1);
+    const text = parts.map((frame) => (JSON.parse(frame) as { text: string }).text).join("");
+    expect(text).toContain("Coordination confirmed.");
+    for (const kept of ["privateNote", privateBefore, privateAfter]) expect(text).not.toContain(kept);
+    expect(guestEditor.session.model().elements["note-after"]).toMatchObject({ determination: { publicNote: "Coordination confirmed." } });
+    const again = await editor(owner, ownerEmail);
+    try {
+      expect(again.session.model().elements["note-after"]).toMatchObject({ determination: { privateNote: privateAfter } });
+    } finally { again.session.close(); }
   } finally {
     guestEditor?.session.close();
     ownerEditor.session.close();

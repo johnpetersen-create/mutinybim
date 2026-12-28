@@ -1060,6 +1060,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
   }, 120_000);
 
+  it("cad-utility-revision reads the sewer in both survey revisions and finds the downstream invert 40 mm lower", async () => {
+    const result = await run("cad-utility-revision");
+    const report = result.report?.find((r) => r.label === "Survey revision of the sewer")?.value as {
+      saved: { invertBasis: string }; before: { state: string; reversed: boolean }; after: { state: string; reversed: boolean; planShiftMm: number[] };
+      revisionInvertShiftMm: number[];
+    } | undefined;
+    if (!report) throw new Error("Expected the survey revision report");
+    expect(report.saved.invertBasis).toBe("pipe_geometry");
+    expect(report.before).toMatchObject({ state: "read", reversed: false });
+    expect(report.after).toMatchObject({ state: "read", reversed: true, planShiftMm: [0, 20] });
+    expect(report.revisionInvertShiftMm).toEqual([0, -40]);
+    // A read: the two linked drawings are the only underlays, and both are unchanged.
+    expect(ofKind(result.model, "drawing_underlay")).toHaveLength(2);
+  }, 120_000);
+
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -2720,6 +2735,17 @@ export default defineScript({
     expect(result.steps).toBe(3);
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-992"]);
     expect(result.label).toBe("Show the synthetic deliverable matrix");
+  }, 120_000);
+
+  it("review-assignments: keeps the reviewer on revision 2 and moves the old answer to history", async () => {
+    const result = await run("review-assignments");
+    expect(result.steps).toBe(3);
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-966"]);
+    expect(result.label).toBe("Show the reviewer on the revised plan");
+    const text = JSON.stringify(result.model.elements);
+    expect(text).toContain("Revision 1 — accepted (lead reviewer, sample-design-team)");
+    expect(text).toContain("Revision 2 — awaiting-response (lead reviewer, sample-design-team)");
+    expect(text).toContain("History: revision 1 accepted on 2026-03-03 — earlier-revision");
   }, 120_000);
 
   it("wall-junctions CLI reports plan coverage and its repair, then a wall clear under an off-centre gable ridge", async () => {
@@ -4809,6 +4835,70 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["layout-points"] ?? "", { repoRoot: REPO_ROOT, modelId: "layout-no-basis", start: "starter" });
     expect(exported).toBeUndefined();
     expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/no saved survey basis/);
+  }, 120_000);
+
+  it("anchor-layout-points writes RS-1's two ceiling anchors and its insertion point into the CSV point file, as E-105 rings them", async () => {
+    const { exported, report, steps } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(steps).toBe(0);
+    const [file] = exported ?? [];
+    expect([file?.target, file?.mime, file?.fileName]).toEqual(["layout-points-csv", "text/csv", "L1-anchors.csv"]);
+    const listed = report?.find((r) => r.label === "Drill points")?.value as { name: string; code: string; elevation: number }[];
+    expect(listed.map((p) => `${p.name}:${p.code}`)).toEqual(["RS-1:part", "RS-1-A1:anchor", "RS-1-A2:anchor"]);
+    expect(report?.find((r) => r.label === "Left out")?.value).toBe("none");
+    expect(file?.metadata).toMatchObject({ counts: { points: 3, part: 1, anchor: 2 } });
+    const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
+    expect(lines[0]).toBe("name,northing,easting,elevation,code");
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["RS-1", "RS-1-A1", "RS-1-A2"]);
+    // The holes are at the Level 2 slab underside, 3455 mm up, the same elevation routes.anchorPoints gives; the CSV is in US survey feet from the saved 102 ft.
+    const usFt = 1_200_000 / 3937;
+    const anchorElevation = Number(lines.find((l) => l.startsWith("RS-1-A1,"))?.split(",")[3]);
+    expect(anchorElevation).toBeCloseTo((102 * 304.8 + 3455) / usFt, 3);
+  }, 120_000);
+
+  it("anchor-layout-points still writes a support and lists both skipped rods when nothing is above it", async () => {
+    const model = freshShowcase();
+    const saddle = model.elements["hp1-saddle"];
+    if (saddle?.kind !== "part") throw new Error("Expected the RS-1 support");
+    const start = { ...model, elements: { ...model.elements, [saddle.id]: { ...saddle, position: { x: -1_000_000, y: -1_000_000 } } } };
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start });
+    expect(report?.find((r) => r.label === "Drill points")?.value).toMatchObject([{ name: "RS-1", code: "part" }]);
+    expect(report?.find((r) => r.label === "Left out")?.value).toEqual([
+      expect.stringContaining("hp1-saddle#1 of RS-1: No slab or deck"),
+      expect.stringContaining("hp1-saddle#2 of RS-1: No slab or deck"),
+    ]);
+    expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 1, part: 1 } });
+  }, 120_000);
+
+  it("refuses mixed wall selectors and writes wall, part and anchor rows from separate selectors", async () => {
+    const source = `import { defineScript, documents } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+  const wall = { walls: ["w-l1-core"], at: "corners" };
+  const parts = { parts: ["hp1-saddle"] };
+  const anchors = { anchors: ["hp1-saddle"] };
+  for (const other of [parts, anchors]) {
+    try {
+      documents.layoutPoints(ctx, { level: "L1", include: [{ ...wall, ...other }] });
+    } catch (error) {
+      ctx.report(Object.keys(other)[0], String(error));
+    }
+  }
+  const points = documents.layoutPoints(ctx, { level: "L1", include: [wall, parts, anchors, anchors] });
+  documents.exportModel(ctx, { format: "layout-points-csv", points, fileName: "combined.csv" });
+} });`;
+    const { report, exported } = await runExample(source, { repoRoot: REPO_ROOT, start: freshShowcase() });
+    for (const key of ["parts", "anchors"]) {
+      expect(report?.find((r) => r.label === key)?.value).toEqual(expect.stringContaining(`wall selector option "${key}"`));
+    }
+    const file = exported?.[0];
+    expect(file?.metadata).toMatchObject({ counts: { points: 5, wall: 2, part: 1, anchor: 2 } });
+    const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["w-l1-core-S", "w-l1-core-E", "RS-1", "RS-1-A1", "RS-1-A2"]);
+  }, 120_000);
+
+  it("anchor-layout-points on a model with no run supports says so and writes no file", async () => {
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, modelId: "anchors-none", start: "starter" });
+    expect(exported).toBeUndefined();
+    expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/No support on Level 1 declares the run it carries/);
   }, 120_000);
 
   it("site-safety-zones writes Showcase's marked zones as GeoJSON in the saved survey system, as C-120 lists them", async () => {

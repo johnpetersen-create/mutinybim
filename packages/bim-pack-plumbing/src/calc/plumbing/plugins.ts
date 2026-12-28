@@ -7,6 +7,7 @@ import { DRAINAGE_CALCS } from "./drainage-checks";
 import { gasSystemCalc } from "./gas-system";
 import { sizeSystemCalc } from "./system-sizing";
 import { serviceDemandCalc } from "./service-demand";
+import { WATER_FRICTION_REFERENCES } from "./water-friction-references";
 
 /**
  * Pipe calcs on the plugin interface, calling the kernel's hydraulics
@@ -36,6 +37,7 @@ export const waterFrictionCalc = defineCalc({
   needsModel: false,
   input: waterFrictionInput,
   example: { gpm: 10, inside_diameter_in: 0.785, hazen_c: 140 },
+  references: WATER_FRICTION_REFERENCES,
   run: (input) => {
     const psi = hazenWilliamsPsiPer100Ft(input.gpm, input.hazen_c, input.inside_diameter_in);
     const fps = input.gpm / 448.831 / ((Math.PI * (input.inside_diameter_in / 12) ** 2) / 4);

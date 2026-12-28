@@ -206,4 +206,4 @@ export {
 } from "./visual-assets";
 export { comparedOn, type CatalogSource, type CatalogVerification } from "./catalog-source";
 export { planStructuralSheetSet, STRUCTURAL_SHEET_LIMITS, STRUCTURAL_SHEET_MATERIALS, type StructuralSheetKind, type StructuralSheetMaterial, type StructuralSheetPlanEntry, type StructuralSheetSetInput } from "./sheet-set-order";
-export { structureOnlyCategoryOverrides } from "./structure-only-view";
+export { structureOnlyCategoryOverrides, structurePlanCategoryOverrides, structuralElementIds, type StructurePlanBackground } from "./structure-only-view";

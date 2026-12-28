@@ -1,7 +1,7 @@
 /** @jest-environment node */
-import { planObstaclesInBand, segmentOutlineDistance, sheetProof } from "@permitzip/bim-kernel";
+import { measureRouteOfTravel, openingThroat, planObstaclesInBand, segmentOutlineDistance, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
-import { PATH_OF_TRAVEL_PLAN, PATH_OF_TRAVEL_SHEET, STUDIO_BASE_IDS, showcasePathOfTravel, showcasePathsOfTravel } from "../src/seed/showcase-path-of-travel";
+import { MEASURED_ROUTE, MEASURED_ROUTE_NOTE, PATH_OF_TRAVEL_PLAN, PATH_OF_TRAVEL_SHEET, STUDIO_BASE_IDS, showcaseMeasuredRoute, showcasePathOfTravel, showcasePathsOfTravel } from "../src/seed/showcase-path-of-travel";
 
 /**
  * A-1099: each Level 1 room of the main building routed to D101, D105 or the front door D107 for a 36 in.
@@ -47,6 +47,32 @@ describe("Showcase A-1099 path of travel", () => {
     }
     const elements = Object.fromEntries(Object.entries(model.elements).filter(([id]) => !STUDIO_BASE_IDS.some((base) => base === id)));
     expect(study.routes).toEqual(showcasePathsOfTravel({ ...model, elements })?.routes);
+  });
+
+  it("measures a marked route from the print room with the search's own check, and names the tables it squeezes between", () => {
+    const m = showcaseMeasuredRoute(model)!;
+    expect(m).toMatchObject({ status: "blocked", through: ["d-106", "d-104", "d-107"] });
+    // Leg 4 runs between studio tables 3 and 4: 610 mm apart, under the 915 mm body.
+    expect(m.blockedBy.filter((b) => b.leg === 3).map((b) => b.id).sort()).toEqual(["tbl-studio-3", "tbl-studio-4"]);
+    expect(m.blockedBy.every((b) => b.grade === "exact" && b.distanceMm < 457.5)).toBe(true);
+    // The tail is the studio's found route: no leg of it is in the way.
+    expect(m.blockedBy.filter((b) => b.leg >= 5)).toEqual([]);
+    const plan = showcasePathOfTravel(model).filter((c) => c.type === "add_drawing_item" && c.itemId.startsWith("a1099-measured-"));
+    expect(plan).toHaveLength(MEASURED_ROUTE.length - 1);
+    const note = JSON.stringify(showcasePathOfTravel(model).find((c) => c.type === "create_text_note" && c.itemId === MEASURED_ROUTE_NOTE));
+    expect(note).toContain("MEASURED ROUTE: 105 ALONG A MARKED PATH");
+    expect(note).toContain("Leg 4, from its centreline: tbl-studio-3 305 mm, tbl-studio-4 305 mm.");
+  });
+
+  it("gives each route the search found the same length when measured as given", () => {
+    const read = planObstaclesInBand(model, "L1", { bottomMm: 50, topMm: 2000 });
+    const throats = read.openings.map((o) => openingThroat(o, 457.5, 813));
+    const reached = study.routes.flatMap((r) => (r.status === "reached" ? [r] : []));
+    expect(reached.length).toBeGreaterThan(2);
+    for (const r of reached) {
+      const m = measureRouteOfTravel({ obstacles: read.obstacles, route: r.route, widthMm: 915, throats });
+      expect(m).toMatchObject({ status: "clear", lengthMm: r.lengthMm, through: r.through, narrowest: r.narrowest });
+    }
   });
 
   it("compares the same points on either side of a temporary opening without changing the real door", () => {

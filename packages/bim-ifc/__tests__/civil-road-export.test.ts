@@ -28,3 +28,21 @@ it("writes each strip of a road as its own element", () => {
   // Every strip has a placed shape.
   expect([...text.matchAll(/=IFC(?:PAVEMENT|KERB|GEOGRAPHICELEMENT)\(([^;]*)\);/g)].map((e) => /#\d+,#\d+/.test(e[1] ?? ""))).toEqual([true, true, true, true]);
 });
+
+it("writes a junction's paving and corners, and opens the curb for them", () => {
+  const m = twoLevels("ifc-civil-junction");
+  withUpgradePolicy(() => true, () => {
+    for (const [id, a, b] of [["main", { x: 0, y: 0 }, { x: 100_000, y: 0 }], ["side", { x: 50_000, y: -40_000 }, { x: 50_000, y: 0 }]] as const) m.ok(commandSchema.parse({ type: "civil.create_alignment", id, name: id, levelId: "L1", points: [a, b] }));
+    const strips = [{ use: "lane", widthMm: 3500, depthMm: 200 }, { use: "curb", widthMm: 150, stepMm: 150, depthMm: 400 }];
+    for (const id of ["main", "side"]) m.ok(commandSchema.parse({ type: "civil.layout_road", roadId: `${id}-road`, name: id, alignmentId: id, left: strips, right: strips }));
+    m.ok(commandSchema.parse({ type: "civil.layout_junction", junctionId: "tee", name: "Main at Side", throughRoadId: "main-road", sideRoadId: "side-road", leftRadiusMm: 6000, rightRadiusMm: 6000 }));
+  });
+  const { text } = exportIfc({ model: m.head, project: { id: "4a7c9e21-8b3d-4f6a-9c12-7e5f8a2b4c6f", name: "Junction" }, timeStamp: "2026-12-28T00:00:00Z" });
+  const file = readStep(text);
+  expect(danglingReferences(file)).toEqual([]);
+  // Four lanes and the mouth. Four curbs and two corners.
+  expect(entityCounts(file)).toMatchObject({ IFCPAVEMENT: 5, IFCKERB: 6 });
+  expect(text).toMatch(/=IFCPAVEMENT\('[^']+',[^,]*,'Main at Side'/);
+  expect(text).toMatch(/=IFCKERB\('[^']+',[^,]*,'Curb, left corner'/);
+  expect([...text.matchAll(/=IFC(?:PAVEMENT|KERB)\(([^;]*)\);/g)].every((e) => /#\d+,#\d+/.test(e[1] ?? ""))).toBe(true);
+});

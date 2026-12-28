@@ -21694,7 +21694,11 @@ Run it: `npm run example -- install-sheet`, or paste it to an assistant connecte
  *   length, fittings by name) and what doesn't add up.
  * - `documents.installSheet` puts it on one new sheet: a live block with
  *   each step's parts list and instruction, and one isometric per step
- *   showing the assembly once that step is done.
+ *   showing the assembly once that step is done: what earlier steps put in
+ *   is greyed, the step's own elements are in ink and later steps are hidden.
+ *   `documents.viewSettings` reads each picture's greyed list back
+ *   (`halftoneElementIds`); `documents.setView(ctx, view, { halftoneElements })`
+ *   greys elements the same way in any view.
  *
  * The trap is a member of the assembly that no step names, on purpose: the
  * read lists it as unassigned and the sheet's CHECK rows print it. Add it to
@@ -21768,7 +21772,11 @@ export default defineScript({
       missing: read.missing,
       complete: read.complete,
     });
-    ctx.report("Install sheet", { sheet: sheet.sheetId, block: sheet.blockId, pictures: sheet.viewIds.length });
+    ctx.report("Install sheet", {
+      sheet: sheet.sheetId, block: sheet.blockId, pictures: sheet.viewIds.length,
+      // Step 1 greys nothing; each later picture greys what the steps before it put in.
+      greyed: sheet.viewIds.map((view, i) => ({ step: i + 1, greyed: documents.viewSettings(ctx, view).halftoneElementIds.length })),
+    });
     ctx.label(`Install sheet M-731 for RTU-1: ${read.steps.length} steps, ${read.unassigned.length} member${read.unassigned.length === 1 ? "" : "s"} in no step`);
   },
 });
@@ -22644,6 +22652,70 @@ export default defineScript({
 });
 ```
 
+## Who is reviewing each deliverable
+
+Names one reviewer for a synthetic plan, records that revision 1 reached them and was accepted, then shows revision 2 arriving: the reviewer stays and the old answer moves to history. Lays out a synthetic notes sheet. Nothing is sent.
+
+Run it: `npm run example -- review-assignments`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/review-assignments.ts`](../../packages/bim-script/examples/review-assignments.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Name a reviewer for a deliverable and see what a new revision does to their answer. The report is read-only.
+// npm run example -- review-assignments
+import { defineScript, documents, type DeliverableArtifact, type DeliverableTemplate, type ReviewAssignment,
+  type ReviewAssignmentEvidence } from "@permitzip/bim-script";
+
+const scope = { phase: "design", discipline: "layout", deliverable: "plan" } as const;
+const template: DeliverableTemplate = { id: "sample-review-template", version: "1", rules: [
+  { phases: [scope.phase], disciplines: [scope.discipline],
+    requirements: [{ id: scope.deliverable, kind: "sheet", label: "Layout plan", requiredStanding: "reviewed" }] },
+] };
+const assignment: ReviewAssignment = { id: "plan-review", scope, reviewerOrganizationId: "sample-design-team",
+  reviewerRole: "lead reviewer", reviewer: { kind: "person", provider: "example", subject: "reviewer-1" }, assignedOn: "2026-03-01" };
+// In a real review, measure these digests from the files that were sent. These are synthetic.
+const rev1: DeliverableArtifact = { sourceId: "sample-plan.pdf", revision: "1", digest: "sha512:" + "1".repeat(128) };
+const rev2: DeliverableArtifact = { sourceId: "sample-plan.pdf", revision: "2", digest: "sha512:" + "2".repeat(128) };
+const evidence: ReviewAssignmentEvidence = {
+  arrivals: [
+    { id: "arrived-rev1", assignmentId: assignment.id, artifact: rev1, arrivedOn: "2026-03-02" },
+    { id: "arrived-rev2", assignmentId: assignment.id, artifact: rev2, arrivedOn: "2026-03-10" },
+  ],
+  responses: [
+    { id: "answer-rev1", assignmentId: assignment.id, arrivalId: "arrived-rev1", responder: assignment.reviewer,
+      decidedOn: "2026-03-03", choice: "accepted" },
+  ],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const report = (file: DeliverableArtifact) => documents.reviewAssignments(ctx, { template, assignments: [assignment], evidence,
+      deliveries: { receipts: [{ ...scope, artifact: file, receiptRef: `sample-issue-${file.revision}` }] } });
+    const before = report(rev1).rows[0]!;
+    const after = report(rev2).rows[0]!;
+    ctx.report("Review of the plan before and after revision 2", { before, after });
+
+    // Optional demo display. Omit these edits to get only the report.
+    const sheet = documents.sheet(ctx, { number: "G-966", name: "Synthetic review assignments" });
+    const who = `${after.assignment.reviewerRole}, ${after.assignment.reviewerOrganizationId}`;
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("review-notes"), ownerId: sheet, at: { x: 70, y: 120 }, width: 480, textSize: 5,
+      paragraphs: [
+        { runs: [{ text: "REVIEW ASSIGNMENTS — DEMO", bold: true }] },
+        { runs: [{ text: `Revision 1 — ${before.state} (${who})` }] },
+        { runs: [{ text: `Revision 2 — ${after.state} (${who})` }] },
+        ...after.history.map((entry) => ({ runs: [{ text: entry.kind === "response"
+          ? `History: revision ${entry.artifact.revision} ${entry.response.choice} on ${entry.response.decidedOn} — ${entry.reason}`
+          : `History: revision ${entry.arrival.artifact.revision} arrived on ${entry.arrival.arrivedOn} — ${entry.reason}` }] })),
+        { runs: [{ text: "A recorded answer is not a signature or approval to issue." }] },
+      ] });
+    ctx.note({ publicNote: "Place a synthetic review assignment showing a stale answer after a new revision." });
+    ctx.label("Show the reviewer on the revised plan");
+  },
+});
+```
+
 ## Declared deliverables by phase and discipline
 
 Expands a permit template into expected sheets, calculations, reports and editable files, then lays out a synthetic review sheet. Exact receipts, a scoped waiver and matching review evidence stay distinct. Nothing is issued.
@@ -23315,6 +23387,63 @@ export default defineScript({
 
     const sheet = documents.sheet(ctx, { number: params.sheet, name: "FIRE COMPARTMENTS", discipline: "architecture" });
     documents.placeCalcBlock(ctx, sheet, "architecture.compartments", { x: mm(20), y: mm(20) }, { title: "SAMPLE COMPARTMENTS", options: { ids: ids.join(", "), wallHours: params.wallHours, openingHours: params.doorHours, skipOutside: true } });
+  },
+});
+```
+
+## Count the direct sun on a terrace before and after a wall goes up
+
+A terrace with a bench. Direct sun is counted in June and December, then again with a 3 m wall to the south, and a live block on a new sheet lists the hours.
+
+Run it: `npm run example -- sun-hours`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sun-hours.ts`](../../packages/bim-script/examples/sun-hours.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Hours of direct sun on a terrace, in summer and winter.
+ *
+ * Builds a 10 m by 5 m terrace and counts the direct sun on it, and at a bench,
+ * on 21 June and 21 December. Then it adds a 3 m wall along the south edge and
+ * counts December again: the low winter sun leaves the bench in shadow all day.
+ * Sheet A-1161 shows the plan beside a live block of the winter count.
+ *
+ * A clear day's geometry: not daylight in a room, not heat, and not a test
+ * against a rule. A blank model gets a sample site first.
+ *
+ * Run: npm run example -- sun-hours
+ */
+import { building, defineScript, documents, units, type SunHoursResult } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 700_000, Y = 360_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const brief = (r: SunHoursResult) => ({ possible: Math.round(r.possibleHours * 10) / 10, places: r.places.map((p) => `${p.name}: ${p.hours.toFixed(1)} h`) });
+
+export default defineScript({
+  kind: "layout",
+  // Anything in the model can cast a shadow.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Count the direct sun on a terrace in summer and winter, before and after a wall goes up." });
+    if (!building.siteLocation(ctx).location) building.setSiteLocation(ctx, { location: { latitudeDeg: 37.5407, longitudeDeg: -77.436, timeZoneOffsetHours: -5, label: "Sample site" } });
+    const level = building.level(ctx, { name: "Sun sample", elevation: units.m(200) });
+    const terrace = building.floor(ctx, { level, points: [at(0, 0), at(10_000, 0), at(10_000, 5000), at(0, 5000)], thickness: mm(150) });
+    const places = [{ name: "Terrace", over: terrace }, { name: "Bench", at: at(5000, 1500), level, height: mm(450) }];
+    const winter = { date: "2027-12-21", places, grid: mm(500) };
+
+    ctx.report("June, open", brief(building.sunHours(ctx, { ...winter, date: "2027-06-21" })));
+    ctx.report("December, open", brief(building.sunHours(ctx, winter)));
+    building.wall(ctx, { level, from: at(-3000, -75), to: at(13_000, -75), thickness: mm(150), height: mm(3000) });
+    ctx.report("December, with a 3 m wall to the south", brief(building.sunHours(ctx, winter)));
+
+    const plan = documents.planView(ctx, { level, name: "Sun sample terrace", scale: 100, discipline: "architecture", crop: { from: at(-3500, -1500), to: at(13_500, 6000) } });
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "TERRACE SUN", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: mm(112), y: mm(70) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", { x: mm(212), y: mm(20) }, {
+      title: "TERRACE, 21 DECEMBER", options: { date: "2027-12-21", over: `Terrace = ${terrace}`, gridMm: 500, points: `Bench = ${X + 5000}, ${Y + 1500}, 450`, levelId: level },
+    });
   },
 });
 ```
@@ -25274,6 +25403,7 @@ export default defineScript({
     if (step !== "inspect") throw new Error("Choose inspect or close.");
     ctx.report("Branches", {
       current: branches.current(ctx),
+      myOpenBranches: all.filter(b => b.mine && (b.state === "open" || b.state === "merge_proposed")).map(b => b.name),
       closable: all.filter((b) => b.state === "open" || b.state === "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
       notClosable: all.filter((b) => b.state !== "open" && b.state !== "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
       note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : "Run again with step \"close\" and a target to close one.",
@@ -28134,6 +28264,31 @@ function buildPlant(ctx: ScriptContext): void {
   ctx.edit({ type: "create_service_link", linkId: "ckt-rtu1", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 }, description: "RTU-1" });
   ctx.edit({ type: "create_service_link", linkId: "ckt-ltg", sourceId: hp.id, positions: [7], members: [{ elementId: f1.id }, { elementId: f2.id }], electrical: { ratingA: 20 }, description: "Office lighting" });
 }
+```
+
+## Check modeled power connections from a named source
+
+On E-201, traces the native MDP links to RTU-1 and HP-1, and reports an exact source, link and port witness only for a supported single-path radial chain. Reads the whole model; changes nothing. Not energized state or a rating.
+
+Run it: `npm run example -- electrical-supply-path --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/electrical-supply-path.ts`](../../packages/bim-script/examples/electrical-supply-path.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Reads the native MDP tree represented on E-201. No physical switching,
+ * voltage, protection, equipment rating or energized-state claim. */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Positive modeled path from MDP", ctx.read("electrical.supply_path", {
+      sourceId: "mdp",
+      loadIds: ["rtu-1", "hp-1"],
+    }));
+  },
+});
 ```
 
 ## Fire-alarm panel, devices and circuits
@@ -31250,7 +31405,8 @@ Run it: `npm run example -- planting-mix`, or paste it to an assistant connected
  *
  * `civil.plantingLayout` works out the places for the whole bed at one spacing, then shares them out: each plant gets
  * the whole number nearest its weight. The weights, spacing and group size are the script's own. Nothing here knows
- * which plants grow well together.
+ * which plants grow well together. `scatter` moves each plant up to 6 in. off the grid; the same seed always gives
+ * the same places.
  *
  * Run it: `npm run example -- planting-mix`.
  */
@@ -31280,6 +31436,7 @@ export default defineScript({
       spacing: ft(3),
       edgeSetback: ft(1.5),
       pattern: "square",
+      scatter: { distance: ft(0.5), seed: 7 },
     };
     const preview = civil.plantingLayout(ctx, layout);
     ctx.report("Preview", { places: preview.count, mix: preview.mix });
@@ -32645,6 +32802,62 @@ export default defineScript({
 });
 ```
 
+## Join a side street to a through street
+
+Two streets that share a curb and sidewalk, a T-junction with a different radius at each corner, and a sheet with its plan and live quantities. It reads the roads as nodes and edges, before and after.
+
+Run it: `npm run example -- road-junction`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/road-junction.ts`](../../packages/bim-script/examples/road-junction.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-junction
+ * Lays two streets, finds that they meet with no junction, joins them, and puts the plan and live quantities on a sheet.
+ * The widths, falls and radii are made up: use your own road standard's.
+ */
+import { building, civil, defineScript, documents, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-130", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay two streets, join them with a T-junction, and list the junction's paving and corners on a new sheet." });
+    const level = building.level(ctx, { name: "Junction study", elevation: m(160) });
+    const high = civil.alignment(ctx, { name: "High Street", level, points: [{ x: m(0), y: m(0) }, { x: m(90), y: m(0) }], profile: [{ station: m(0), elevation: m(0) }, { station: m(90), elevation: m(0.9) }] });
+    // The side street's centreline runs to the through street's.
+    const well = civil.alignment(ctx, { name: "Well Lane", level, points: [{ x: m(45), y: m(-45) }, { x: m(45), y: m(0) }], profile: [{ station: m(0), elevation: m(0.9) }, { station: m(45), elevation: m(0.45) }] });
+
+    const asphalt = "civil.asphalt_paving", concrete = "civil.concrete_sidewalk";
+    const lane = (width: number): RoadStripSpec => ({ use: "lane", width: m(width), fall: 2, depth: mm(200), material: asphalt });
+    // The strips outside the lanes are the same on both streets, so they can turn the corner.
+    const edge: RoadStripSpec[] = [
+      { use: "curb", width: mm(150), step: mm(125), depth: mm(400), material: concrete },
+      { use: "sidewalk", width: m(2), fall: -2, depth: mm(100), material: concrete },
+    ];
+    const through = civil.road(ctx, { alignment: high, name: "High Street", both: [lane(3.5), ...edge] });
+    const side = civil.road(ctx, { alignment: well, name: "Well Lane", both: [lane(3), ...edge] });
+    ctx.report("Before", { unjoined: civil.roadNetwork(ctx).unjoined.map((u) => u.message) });
+
+    const junction = civil.junction(ctx, { name: "High Street at Well Lane", through, side, radius: { left: m(6), right: m(8) } });
+    const read = civil.junctionReport(ctx, junction), network = civil.roadNetwork(ctx);
+    ctx.report("After", {
+      stationM: (read.throughStationMm ?? NaN) / 1000, lanesStopAtM: (read.mouthStationMm ?? NaN) / 1000, gradePct: read.mouthGradePct?.toFixed(2),
+      parts: read.parts.map((p) => `${p.name}: ${p.areaM2?.toFixed(2)} m²`),
+      stretches: network.edges.map((e) => `${e.name}, ${e.lengthM.toFixed(1)} m`), unjoined: network.unjoined.length, problems: read.problems,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "High Street at Well Lane plan", scale: 300, discipline: "civil", crop: { from: { x: m(25), y: m(-24) }, to: { x: m(67), y: m(9) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HIGH STREET AT WELL LANE", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(80) });
+    // Live: moving either street, or changing a strip, redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.road_junction", { x: mm(182), y: mm(20) }, { subjectId: junction, title: "HIGH STREET AT WELL LANE" });
+  },
+});
+```
+
 ## Live site yield block on a sheet (C-118)
 
 Places Parcel B-1's yield study on a new sheet as a live calculation block that works the read again each time the sheet draws or prints, then raises the parcel's stored FAR and reads the new figures the block prints.
@@ -33175,6 +33388,91 @@ export default defineScript({
       coverage: pipe.coverage,
       groundPieces: pieces.length,
       note: read.note,
+    });
+  },
+});
+```
+
+## Compare a revised utility survey with the saved sewer
+
+Imports a TIN, lays an 8" sanitary pipe and links two DXF survey revisions with 3D lines: the second re-shoots the sewer 40 mm lower downstream, drawn the other way, and adds a water line. Reviews the sewer's line on layer SAN-1 in both with civil.reviewCadUtilityRevision: inverts, slope, plan and invert shift, and cover at the ends. Nothing is changed.
+
+Run it: `npm run example -- cad-utility-revision`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cad-utility-revision.ts`](../../packages/bim-script/examples/cad-utility-revision.ts).
+
+```ts
+/**
+ * A revised utility survey against the saved sewer: two linked DXF revisions of one sanitary
+ * line, the second re-shot 40 mm lower at the downstream manhole and drawn the other way,
+ * with a new water line added. The review reads each revision's line on layer SAN-1, matches
+ * its ends to the pipe's, and reports inverts, slope, shifts and cover at the two ends.
+ * Nothing is changed. All geometry is synthetic.
+ *
+ * Run: npm run example -- cad-utility-revision
+ */
+import { building, civil, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const m = units.m;
+// LandXML points are northing, easting, elevation: ground rising gently to the east.
+const TIN = `<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces>
+  <Surface name="Survey Ground"><Definition surfType="TIN"><Pnts>
+    <P id="1">0 0 5.0</P><P id="2">3 0 5.0</P><P id="3">3 12 5.3</P><P id="4">0 12 5.3</P>
+  </Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface>
+</Surfaces></LandXML>`;
+
+/** One survey revision as a DXF reader stores it: metres, heights kept on 3D lines (x1, y1, z1, x2, y2, z2, layer). */
+function survey(lines: readonly (readonly [number, number, number, number, number, number, number])[]) {
+  return {
+    cadUnit: "m" as const,
+    layers: [{ name: "SAN-1", color: "#16a34a" }, { name: "W-NEW", color: "#2563eb" }],
+    segments: [],
+    segments3d: lines,
+    bounds: { minX: 1, minY: 1, maxX: 11, maxY: 2, minZ: 3.1, maxZ: 4.0 },
+  };
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Survey revision against the saved sewer");
+    ctx.note({ publicNote: "Link two revisions of a utility survey and compare the sewer's line in each with the saved pipe. Nothing in the model is changed." });
+    const level = building.level(ctx, { name: "Survey datum", elevation: m(0) });
+    civil.importLandXml(ctx, { landXml: TIN, level, roles: { "Survey Ground": "existing" } });
+    const run = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"),
+      system: { id: "survey-sanitary", kind: "sanitary", name: "Sanitary" },
+      height: m(3.5), slope: { rise: m(0.02), per: m(1) }, flow: "with_points",
+      points: [{ x: m(1), y: m(1) }, { x: m(11), y: m(1) }],
+    });
+    const pipe = run.segment(1);
+
+    // Revision A: the sewer shot from the upstream manhole. Revision B: drawn from the downstream end,
+    // 40 mm lower there and 20 mm north, plus a new water line on its own layer.
+    const before = documents.linkCad(ctx, {
+      id: "cad-util-rev-a", name: "utility-survey-rev-a.dxf", format: "dxf", cadUnit: "m",
+      host: { kind: "level", level },
+      vectors: survey([[1, 1, 3.39, 11, 1, 3.19, 0]]),
+    });
+    const after = documents.linkCad(ctx, {
+      id: "cad-util-rev-b", name: "utility-survey-rev-b.dxf", format: "dxf", cadUnit: "m",
+      host: { kind: "level", level },
+      vectors: survey([[11, 1.02, 3.15, 1, 1, 3.39, 0], [1, 2, 4.0, 11, 2, 3.9, 1]]),
+    });
+
+    const review = civil.reviewCadUtilityRevision(ctx, {
+      before, after, surface: "gs-survey-ground", unit: "m",
+      bindings: [{ segment: pipe, layer: "SAN-1", z: "invert" }],
+    });
+    const row = review.rows[0];
+    if (row?.state !== "read") throw new Error(`The sewer was not reviewed: ${row?.state === "not_read" ? row.message : "missing"}`);
+    ctx.report("Survey revision of the sewer", {
+      pipe,
+      saved: row.saved,
+      before: row.before,
+      after: row.after,
+      revisionInvertShiftMm: row.revisionInvertShiftMm,
+      note: review.note,
     });
   },
 });
@@ -41411,6 +41709,56 @@ export default defineScript({
 });
 ```
 
+## Which calcs are checked against a reference case
+
+Changes nothing. Lists, from ctx.calcs(), each calc's reference cases: how many compare it with a published worked example, a hand calculation or another program, by kind, and how many calcs in each domain have at least one. A calc with none says so. Agreement on one input, not proof a calc is right everywhere.
+
+Run it: `npm run example -- calc-reference-cases --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/calc-reference-cases.ts`](../../packages/bim-script/examples/calc-reference-cases.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Which calcs have been checked against a value worked out another way.
+ *
+ * `ctx.calcs()` gives each calc's `references`: how many reference cases
+ * compare it with a published worked example, a hand calculation shown step
+ * by step, or another program, by kind. A calc with none says
+ * `{ count: 0, kinds: {} }`. Tell the person which it is before they rely on
+ * a result. A case shows agreement on one input, not that the calc is right
+ * everywhere. The calc reference page has the same counts in its "Checked
+ * against" column.
+ *
+ * Reads only the calc list (and the levels, the smallest read a script declares). Changes nothing.
+ * Run it: `npm run example -- calc-reference-cases --showcase`.
+ */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const calcs = ctx.calcs();
+    const checked = calcs.filter((c) => c.references.count > 0);
+    ctx.label(`${checked.length} of ${calcs.length} calcs have a reference case`);
+    ctx.report(
+      "Checked against",
+      checked.map((c) => ({ calc: c.id, domain: c.domain, cases: c.references.count, ...c.references.kinds })),
+    );
+    const byDomain = new Map<string, { calcs: number; checked: number }>();
+    for (const c of calcs) {
+      const row = byDomain.get(c.domain) ?? { calcs: 0, checked: 0 };
+      row.calcs += 1;
+      if (c.references.count > 0) row.checked += 1;
+      byDomain.set(c.domain, row);
+    }
+    ctx.report("By domain", [...byDomain].sort(([a], [b]) => a.localeCompare(b)).map(([domain, row]) => ({ domain, ...row })));
+    const manning = calcs.find((c) => c.id === "civil.manning_full_capacity");
+    if (manning) ctx.report("Storm pipe capacity", manning.references.count > 0 ? `${manning.title}: ${manning.references.count} reference case(s)` : `${manning.title}: none yet`);
+  },
+});
+```
+
 ## Load calculation report on a sheet
 
 Works the building's heating and cooling loads with mechanical.loadCalculationReport and reports each unit's coil load at its own peak hour or why it can't be worked, whether the saved loads still agree, and every assumed input to confirm. Then puts the same report on a new sheet with mechanical.placeLoadReport: a summary, the rooms and what to confirm, as live tables. Showcase has it on sheet M-310.
@@ -43938,6 +44286,66 @@ export default defineScript({
     }
     ctx.report("Survey basis", `${pts.basis} (${pts.unit})`);
     documents.exportModel(ctx, { format: "layout-points-csv", points: pts, fileName: "L1-layout.csv", label: "Level 1 layout points (CSV)" });
+  },
+});
+```
+
+## Ceiling anchor drill point file
+
+Writes the run supports' ceiling anchor holes on Level 1 (RS-1-A1, RS-1-A2 at the Level 2 slab underside) and each support's insertion point as the CSV layout point file, in the saved survey system, for a layout tool or drilling robot (E-105 and G-945 on Showcase). Holes with nothing above them, or inside a slab opening, are listed and left out. A model with no survey basis gets the points and what to set, with no file.
+
+Run it: `npm run example -- anchor-layout-points --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/anchor-layout-points.ts`](../../packages/bim-script/examples/anchor-layout-points.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A drill point file for the ceiling anchors on Level 1: each run support's
+ * holes at the slab underside (RS-1-A1, RS-1-A2, code anchor) and the
+ * support's own insertion point (RS-1, code part), in the saved survey
+ * system, written as the same CSV point file (name, northing, easting,
+ * elevation, code) a total station, layout tool or drilling robot loads. On
+ * Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs from two rods; E-105
+ * rings the two holes and G-945 lists them with the grid and sleeve points.
+ *
+ * A rod with nothing above it, or a hole inside a slab opening, is listed and
+ * never written. A model with no saved survey basis gets the points and what
+ * to set, and no file. Nothing in the model changes.
+ *
+ * Run it: `npm run example -- anchor-layout-points --showcase`, or paste it to
+ * an assistant connected to the MutinyBIM tool server ("run this script").
+ */
+import { defineScript, documents, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  // The anchor read needs the whole model, so a slab the script didn't read can't leave a hole out.
+  reads: { all: true },
+  parameters: {
+    withSupports: { type: "boolean", default: true, label: "Also write each support's insertion point (code part)" },
+  },
+  run(ctx, { withSupports }) {
+    const { points, unhosted } = routes.anchorPoints(ctx, { levels: ["Level 1"] });
+    const supports = [...new Set([...points, ...unhosted].map((p) => p.supportId))];
+    if (supports.length === 0) {
+      ctx.report("Point file", "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+      return;
+    }
+    const pts = documents.layoutPoints(ctx, {
+      level: "Level 1",
+      include: withSupports ? ["anchors", { parts: supports }] : ["anchors"],
+    });
+    ctx.report("Drill points", pts.points.map((p) => ({ name: p.name, code: p.code, ...(p.site ?? {}) })));
+    ctx.report("Left out", pts.skipped.length ? pts.skipped : "none");
+    if (pts.basisProblem) {
+      ctx.report("Point file", pts.basisProblem);
+      return;
+    }
+    if (pts.points.length === 0) {
+      ctx.report("Point file", "Every anchor on Level 1 is left out above, so there is nothing to drill.");
+      return;
+    }
+    ctx.report("Survey basis", `${pts.basis} (${pts.unit})`);
+    documents.exportModel(ctx, { format: "layout-points-csv", points: pts, fileName: "L1-anchors.csv", label: "Level 1 ceiling anchor drill points (CSV)" });
   },
 });
 ```
@@ -46903,7 +47311,7 @@ export default defineScript({
 
 ## Structural sheet set in reading order
 
-Lays out a structural set for a synthetic two-level building with structural.sheetSet: general notes, a structure-only 3D view, plans from the foundation to the roof, frame elevations, foundation details, CMU and cold-formed steel, then steel from the base plates up. Sheets already numbered are left alone. The detail sheets start empty.
+Lays out a structural set for a synthetic two-level building with structural.sheetSet: general notes, a structure-only 3D view, a plan of each level with structure (other trades halftone), frame elevations, foundation details, CMU and cold-formed steel, then steel from the base plates up. Sheets already numbered are left alone. Elevation and detail sheets start empty.
 
 Run it: `npm run example -- structural-sheet-set`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structural-sheet-set.ts`](../../packages/bim-script/examples/structural-sheet-set.ts).
 
@@ -46911,11 +47319,11 @@ Run it: `npm run example -- structural-sheet-set`, or paste it to an assistant c
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Lay out the structural drawing set in its reading order: general notes, a
- * structure-only 3D view, plans from the foundation to the roof, elevations,
+ * structure-only 3D view, a plan of each level with structure, elevations,
  * foundation details, masonry and cold-formed steel, then steel from the base
- * plates up. A sheet whose number is taken is left as it is.
+ * plates up. A sheet whose number is taken keeps its saved number and title.
  *
- * The building here is synthetic. The detail sheets start empty.
+ * The building here is synthetic. Elevation and detail sheets start empty.
  *
  * Run it: `npm run example -- structural-sheet-set`.
  */
@@ -46923,12 +47331,27 @@ import { building, defineScript, structural, units } from "@permitzip/bim-script
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["view", "sheet", "viewport"] },
+  notes: { publicNote: "Show grid dimensions and structural member labels on a sample foundation and roof plan." },
+  reads: { all: true },
   parameters: {},
   run(ctx) {
     const ground = building.level(ctx, { name: "Sheet set foundation", elevation: units.ft(0) });
     const roof = building.level(ctx, { name: "Sheet set roof", elevation: units.ft(14) });
-    building.column(ctx, { level: ground, at: { x: units.ft(0), y: units.ft(0) }, section: "W10X33", height: units.ft(14) });
+    // Three 20 ft bays by two 18 ft bays, with a column and pad at every intersection.
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const xs = [0, 20, 40, 60];
+    const ys = [0, 18, 36];
+    for (const [i, x] of xs.entries()) {
+      building.grid(ctx, { level: ground, from: at(x, -8), to: at(x, 44), label: `X${i + 1}` });
+      for (const [j, y] of ys.entries()) {
+        if (i === 0) building.grid(ctx, { level: ground, from: at(-8, y), to: at(68, y), label: `Y${j + 1}` });
+        const mark = 1 + i * ys.length + j;
+        building.footing(ctx, { level: ground, at: at(x, y), width: units.ft(5), depth: units.ft(5), thickness: units.in(18), mark: `F${mark}` });
+        building.column(ctx, { level: ground, at: at(x, y), section: "W10X33", height: units.ft(14), mark: `C${mark}` });
+        if (i > 0) building.beam(ctx, { level: roof, from: at(x - 20, y), to: at(x, y), section: "W12X26", mark: `BX${mark}` });
+        if (j > 0) building.beam(ctx, { level: roof, from: at(x, y - 18), to: at(x, y), section: "W12X26", mark: `BY${mark}` });
+      }
+    }
 
     const set = structural.sheetSet(ctx, { levels: [ground, roof], materials: ["cmu", "cfs", "steel"] });
     ctx.report("Structural sheet set", set.sheets.map((s) => `${s.number} ${s.name}${s.created ? "" : " (already there)"}`));
@@ -53599,6 +54022,78 @@ export default defineScript({
     building.door(ctx, { wall: walls.element(1), along: mm(2000), width: mm(914), height: mm(2134), mark: "D1" });
     ctx.report("Fixed door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"] }).routes[0]);
     ctx.report("Blocked door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"], keepOut: [{ label: "Obstruction", outline: [at(3075, -100), at(3225, -100), at(3225, 100), at(3075, 100)] }] }).routes[0]);
+  },
+});
+```
+
+## Measure a marked route along a corridor and name what it hits
+
+A 12 m by 1.8 m corridor with a 36 in. door at its east end and a 600 mm cabinet, CAB-3, against its north wall. Measures two marked routes to the door for a 36 in. body (building.measurePathOfTravel), each leg held to the same exact check as building.pathOfTravel: the centreline is blocked on its first leg by CAB-3; a line keeping to the south side past the cabinet is clear, with its length, a 75 ft limit, the narrowest width and the door it goes through. The route building.pathOfTravel finds, measured again, gives the same length. A layout check, not a code determination.
+
+Run it: `npm run example -- measure-path-of-travel`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/measure-path-of-travel.ts`](../../packages/bim-script/examples/measure-path-of-travel.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Measure a route you already have along a corridor, and name what it hits.
+ *
+ * A 12 m by 1.8 m corridor with a 36 in. door at its east end and a 600 mm deep
+ * cabinet, CAB-3, against its north wall. A reviewer marks two routes to the door
+ * and measures each for a 36 in. body (`building.measurePathOfTravel`): the
+ * corridor's centreline, and a line that keeps to the south side past the cabinet.
+ * Each leg is held to the same exact check `building.pathOfTravel` gives the routes
+ * it finds: every point keeps 18 in. clear of everything standing between 50 mm and
+ * 2 m above the floor. Nothing is searched and no point moves.
+ *
+ * The centreline comes within 225 mm of the cabinet, so it is blocked on its first
+ * leg, by CAB-3. The south-side line is clear: its length, the narrowest width
+ * beside the cabinet and the door it goes through are reported. Last, the route
+ * `building.pathOfTravel` finds is measured again and gives the same length.
+ *
+ * This is a layout check, not a code determination.
+ *
+ * Start with a blank model. Run it: `npm run example -- measure-path-of-travel`, or
+ * paste it to an assistant connected to the MutinyBIM tool server.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const mm = units.mm;
+// Clear of anything else in the model.
+const X = 640_000;
+const Y = 300_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+
+export default defineScript({
+  kind: "layout",
+  // Everything standing on the level can narrow a route, so the check reads the whole model.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Measure a marked route along a corridor");
+    ctx.note({ publicNote: "Measure two marked routes along a corridor past a cabinet, and name what the blocked one hits." });
+
+    const level = building.level(ctx, { name: "Corridor level", elevation: mm(0) });
+    // South wall first, then the east wall that holds the door.
+    const walls = building.walls(ctx, { level, points: [at(0, 0), at(12000, 0), at(12000, 1800), at(0, 1800)], closed: true, thickness: mm(150), height: mm(3000) });
+    building.door(ctx, { wall: walls.element(2), along: mm(900), width: units.in(36), height: units.in(84), mark: "D1" });
+    building.furniture(ctx, { level, at: at(5600, 1425), width: mm(1200), depth: mm(600), height: mm(900), category: "casework", label: "CAB-3" });
+
+    const spec = { level, width: units.in(36) };
+    const centreline = building.measurePathOfTravel(ctx, { ...spec, points: [at(700, 900), at(12000, 900)] });
+    ctx.report("Centreline", { status: centreline.status, message: centreline.message, length: centreline.length, blockedBy: centreline.blockedBy });
+
+    const southSide = building.measurePathOfTravel(ctx, { ...spec, points: [at(700, 900), at(4400, 560), at(6800, 560), at(11400, 900), at(12000, 900)], limit: units.ft(75) });
+    ctx.report("South side", {
+      status: southSide.status, length: southSide.length, withinLimit: southSide.withinLimit, through: southSide.through,
+      narrowest: southSide.narrowest, minClearance: southSide.minClearance,
+    });
+
+    // A route the search finds, measured as given: the same check, so the same length.
+    const found = building.pathOfTravel(ctx, { ...spec, from: [{ at: at(700, 900), label: "West end" }], to: ["D1"] }).routes[0];
+    if (found?.points) {
+      const again = building.measurePathOfTravel(ctx, { ...spec, points: found.points });
+      ctx.report("Found, then measured", { found: found.length, measured: again.length, status: again.status });
+    }
   },
 });
 ```

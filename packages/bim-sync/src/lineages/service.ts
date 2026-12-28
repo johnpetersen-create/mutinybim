@@ -90,13 +90,14 @@ export interface LineageServiceOptions {
   /** Absent: reviews and accept backs are not served (their features are not advertised). */
   readonly acts?: LineageActRecorder;
   /** Lands an accept back on the target copy as the person. Absent: accept back is not served. */
-  readonly lander?: (targetLineageId: string, actor: Actor, fromLineageId: string) => Promise<MainLander>;
+  readonly lander?: (targetLineageId: string, actor: Actor, fromLineageId: string, managerRequired: boolean) => Promise<MainLander>;
   /** Peer-read policy for gated schema features on the target lineage (defaults to this server's protocol). */
   readonly upgradePolicy?: (targetLineageId: string) => Promise<UpgradePolicy> | UpgradePolicy;
   readonly now?: () => string;
 }
 
 export interface LineageCaller {
+  readonly canManage?: boolean;
   readonly actorId: string;
   /** The connection the request came on (the host finds the person's sign-in from it). */
   readonly connectionId?: string;
@@ -251,7 +252,7 @@ export class LineageService {
         // Signed first: a host that refuses the act lands nothing. Landing after a recorded act can be
         // retried; the same act records once.
         const recorded = await acts.record({ baseModelId: this.opts.baseModelId, act: result.act, anchor: result.anchor, by: authorOf(who), caller: who });
-        const lander = await landerFor(to, actor, msg.from);
+        const lander = await landerFor(to, actor, msg.from, who.canManage === false);
         const fromName = lookup(msg.from)?.name ?? msg.from;
         const outcome = await lander.land({ writes, add: landed.addedConnections, remove: landed.removedConnections, label: `Accept back from ${fromName}`, mainHead: target.head.revision });
         if (!outcome.ok) throw new LineageError(outcome.message);

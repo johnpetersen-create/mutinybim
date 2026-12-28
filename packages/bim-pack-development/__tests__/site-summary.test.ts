@@ -46,6 +46,18 @@ function proForma(over: Partial<ProFormaReport["total"]> = {}, warnings = 0): Pr
 const block = (blocks: readonly SiteSummaryBlock[], name: SiteSummaryBlock["name"]) => blocks.find((b) => b.name === name)!;
 
 describe("site summary blocks", () => {
+  it("withholds positive controls on incomplete floor geometry, keeping verified failures and independent ADA checks", () => {
+    const read = zoning();
+    const s = siteSummary({ basis: BASIS, zoning: { ...read, controlBasis: { ...read.controlBasis, incompleteFloorArea: true } } });
+    const rows = block(s.blocks, "zoning").rows;
+    for (const key of ["far", "impervious", "openSpace", "setbacks", "easements"]) {
+      expect(rows.find(r => r.key === key)).toMatchObject({ result: null, state: "unverified", value: "Incomplete building geometry" });
+    }
+    expect(rows.find(r => r.key === "parking")?.result).toBe("does_not_meet");
+    expect(rows.find(r => r.key === "ada")?.result).toBe("meets");
+    expect(block(s.blocks, "yield").rows[0]).toMatchObject({ state: "unverified", value: "Incomplete building geometry" });
+  });
+
   it("keeps the gross area in yield without judging a parcel by offsite floors", () => {
     const read = zoning();
     const s = siteSummary({ basis: BASIS, zoning: { ...read, controlBasis: { ...read.controlBasis, floorsWithinParcel: false } } });

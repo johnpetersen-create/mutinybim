@@ -123,6 +123,27 @@ it("finds the wall change and stages the frame, wall and steel together only wit
   expect(clashes(model)).toEqual([]);
 });
 
+it("keeps a recess in the wall when a frame follows its thickness, and says so when it no longer fits", async () => {
+  const first = await exec(empty(), layout((ctx, level) => {
+    const frame = building.hollowMetalFrame(ctx, { id: "hm", mark: "HM-1", wall: mm(190) });
+    const wall = building.wall(ctx, { id: "host", level, from: { x: mm(-1500), y: frame.wallCenter }, to: { x: mm(1500), y: frame.wallCenter }, thickness: mm(190), height: mm(2700) });
+    building.wallOpening(ctx, { wall, along: mm(1500), width: frame.holeWidth, height: frame.holeHeight, sill: mm(0) });
+    equipment.place(ctx, { level, type: frame.opening, mark: "HM-1", at: { x: mm(0), y: mm(0) } });
+  }));
+  const host = first.model.elements["host-1"];
+  if (host?.kind !== "wall") throw new Error("Missing wall");
+  const cuts = [{ id: "r", kind: "recess" as const, face: "left" as const, fromMm: 100, toMm: 500, bottomMm: 500, topMm: 1500, depthMm: 120 }];
+  const cut: ModelState = { ...first.model, elements: { ...first.model.elements, "host-1": { ...host, cuts } } };
+  const resize = (thickness: number) => defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) { building.hollowMetalWallChange(ctx, "host-1", mm(thickness)); } });
+  const warnings = (output: ScriptOutput) => (output.report ?? []).filter((r) => r.label === "Warning: wall recesses this script changed").map((r) => r.value);
+  for (const [thickness, said] of [[210, []], [124, [expect.stringContaining("Recess r in Wall host-1 is no longer cut")]]] as const) {
+    const { model, output } = await exec(cut, resize(thickness));
+    expect(model.elements["host-1"]).toMatchObject({ thickness, cuts });
+    expect(openingIn(model, "hm").opening.wall.thicknessMm).toBe(thickness);
+    expect(warnings(output)).toEqual(said);
+  }
+});
+
 it("queries sorted, unique or ambiguous frame hosts without editing and refuses a partial model", async () => {
   const { model } = await exec(metric(), layout((ctx, level) => {
     const frame = building.hollowMetalFrame(ctx, { id: "hm", mark: "HM-1" });

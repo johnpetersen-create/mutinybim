@@ -324,7 +324,7 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
 
     setFilesFor(personId) {
       // A set PDF's link is its /files/<id> address, checked against the reader's access on each download.
-      // Only PDFs get rows. Bucket manifests download through the issued PDF’s row.
+      // Only PDFs get rows. Both disk and bucket manifests use the issued PDF's access checks.
       // Person ids are this app's own (UUIDs); one that can't be a folder name is a defect.
       const sets = valueOrThrow(parseObjectKey(`${personId}/sets`));
       const files = storeDrawingSetFiles(scopedObjectStore(store, sets), (relative) => {
@@ -339,7 +339,7 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
           const folder = SET_MODEL_FOLDER.exec(relative)?.[1];
           if (folder && !await publishable(sourceOfFolder(folder))) throw new Error(NOT_PUBLISHABLE);
           const stored = await files.put(relative, bytes, contentType);
-          if (!options.localFileUrl && ISSUE_PDF.test(relative)) return { ...stored, manifestUrl: `${stored.downloadUrl}/manifest` };
+          if (ISSUE_PDF.test(relative)) return { ...stored, manifestUrl: `${stored.downloadUrl}/manifest` };
           // A retry can repair a failed index, but only from the write-once
           // record that actually landed, never the losing caller's bytes.
           if (PRINT_RECORD.test(relative) || ISSUE_SUMMARY.test(relative)) {

@@ -106,6 +106,8 @@ export type SliceCompareToBase = CompareToBaseReview;
 
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 export interface SliceBranchInfo {
+  /** Started by the viewer or their assistant. Absent when the host cannot say. */
+  readonly mine?: boolean;
   readonly id: string;
   readonly name: string;
   readonly state: string;
@@ -410,6 +412,7 @@ export function modelAddOns(model: ModelState): ScriptAddOn[] {
 }
 
 const sliceBranchInfoSchema = z.object({
+  mine: z.boolean().optional(),
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
   state: z.string().min(1).max(40),

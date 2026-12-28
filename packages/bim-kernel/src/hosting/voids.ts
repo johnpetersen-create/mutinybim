@@ -337,13 +337,14 @@ export function rectangularHostCutter(voids: readonly Hole[], baseAt?: (station:
  * With `standing`, joined and cut only by what stands in that view's phase.
  *
  * A wall with recesses is split into layers by depth, each cut by its openings and the recesses that reach it. So the
- * wall behind a recess stays one piece, and no joint of the front shows on the plain face.
+ * wall behind a recess stays one piece, and no joint of the front shows on the plain face. `sameBackMm` is only for
+ * finding lines (`wallDepthLayers`).
  */
-export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null, standing: PhaseStanding | null = null): HostBlock[] | null {
+export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null, standing: PhaseStanding | null = null, sameBackMm = 0): HostBlock[] | null {
   const j = lineJoinsOf(elements, host.id, undefined, standing);
   if (!j) return null;
   const voids = hostVoidsOf(elements, host.id, standing);
-  const layers = host.kind === "wall" ? wallDepthLayers(elements, host) : null;
+  const layers = host.kind === "wall" ? wallDepthLayers(elements, host, sameBackMm) : null;
   if (layers) return layers.flatMap((layer) => blocksOf(depthSlice(j, layer), host, [...voids, ...layer.recesses.map((r) => ({ profile: recessProfile(r) }))], heightMm, profile, clippedOutline));
   if (!(profile && profile.length >= 2) && voids.length === 0 && joinsChangeNothing(j)) return null;
   return blocksOf(j, host, voids, heightMm, profile, outlineBetween);

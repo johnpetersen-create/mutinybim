@@ -3,7 +3,8 @@
  *
  * `civil.plantingLayout` works out the places for the whole bed at one spacing, then shares them out: each plant gets
  * the whole number nearest its weight. The weights, spacing and group size are the script's own. Nothing here knows
- * which plants grow well together.
+ * which plants grow well together. `scatter` moves each plant up to 6 in. off the grid; the same seed always gives
+ * the same places.
  *
  * Run it: `npm run example -- planting-mix`.
  */
@@ -33,6 +34,7 @@ export default defineScript({
       spacing: ft(3),
       edgeSetback: ft(1.5),
       pattern: "square",
+      scatter: { distance: ft(0.5), seed: 7 },
     };
     const preview = civil.plantingLayout(ctx, layout);
     ctx.report("Preview", { places: preview.count, mix: preview.mix });

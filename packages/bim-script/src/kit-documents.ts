@@ -54,6 +54,7 @@ import {
   boxAroundAabb,
   boxForRegion,
   buildDeliverableMatrix,
+  buildReviewAssignments,
   buildPhaseReadiness,
   buildSheetSceneFor,
   buildViewScene,
@@ -187,6 +188,9 @@ import {
   type DeliverableEvidence,
   type DeliverableMatrix,
   type DeliverableTemplate,
+  type ReviewAssignment,
+  type ReviewAssignmentEvidence,
+  type ReviewAssignmentsReport,
   type DetailAssemblyDef,
   type CaptureDetailOptions,
   captureDetailAssembly,
@@ -297,6 +301,8 @@ import {
 } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
+export type { ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
+  ReviewChoice, ReviewHistoryEntry, ReviewHistoryReason, ReviewResponse } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
   nativeStageDateRebaseInput,
@@ -1788,6 +1794,12 @@ export interface ViewChanges {
   readonly hide?: ViewProps["hiddenCategories"];
   /** Replaces the individual element ids hidden in this view (`[]` shows all). A level's id hides its line and head in a section or elevation. */
   readonly hideElements?: readonly string[];
+  /**
+   * Replaces the individual element ids drawn halftone (greyed) in this view only (`[]` puts them back in ink), whatever
+   * their category or discipline says, in the view and where it prints; a hidden element stays hidden. Install sheets
+   * grey what earlier steps put in this way.
+   */
+  readonly halftoneElements?: readonly string[];
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
@@ -1816,6 +1828,8 @@ export interface ViewChanges {
    * How linked models draw in this view, per link (`linkedPlacementId ?? linkedModelId` from
    * `ctx.model.linkedElements()`): `{ visible, halftone, transparencyPct?, underlay?, categories?, cutPen?,
    * beyondPen?, hiddenElements? }`, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }`.
+   * A category covers every class that names the same thing (`IFCWALL`: standard-case and elemented walls too, never
+   * curtain walls); an entry for one exact class is an exception to its category.
    * Each link named replaces that link's display; `null` puts it back to the default; links left out keep theirs.
    * To hide single elements by GlobalId use `documents.hideLinkedElements`, which merges.
    */
@@ -1828,7 +1842,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2981,6 +2995,8 @@ export interface ViewSettingsReport {
   readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
+  /** Elements this view draws halftone by id (`setView`'s `halftoneElements`). */
+  readonly halftoneElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
 }
 
@@ -3249,7 +3265,8 @@ export const documents = {
 
   /**
    * Named layout points on one level for a total station or layout tool: grid intersections (`A-3`), both ends of named
-   * walls (`<wall>-S`, `<wall>-E`) and the centre of every wall sleeve, each with its model position and its site
+   * walls (`<wall>-S`, `<wall>-E`), the centre of every wall sleeve, named parts' insertion points (code `part`) and run
+   * supports' ceiling anchor drill points (`<support>-A1`, code `anchor`), each with its model position and its site
    * coordinates in the saved survey system (null, with `basisProblem`, when the model has none). Export them with
    * `documents.exportModel(ctx, { format: "layout-points-csv", points })`.
    */
@@ -3616,6 +3633,14 @@ export const documents = {
     readonly deliveries?: DeliverableEvidence; readonly readiness?: PhaseReadinessEvidence }): PhaseReadinessReport {
     return onWorking(ctx, "documents.phaseReadiness", (model) => buildPhaseReadiness(
       buildDeliverableMatrix(model, args.template, args.deliveries), args.plan, args.readiness,
+    ));
+  },
+
+  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing and checks no delegate. */
+  reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[];
+    readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport {
+    return onWorking(ctx, "documents.reviewAssignments", (model) => buildReviewAssignments(
+      buildDeliverableMatrix(model, args.template, args.deliveries), args.assignments, args.evidence,
     ));
   },
 
@@ -4180,6 +4205,7 @@ export const documents = {
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
+        ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
@@ -4390,6 +4416,7 @@ export const documents = {
         stackedRunCallout: props.stackedRunCallout === true,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
+        halftoneElementIds: props.halftoneElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
       };
     });

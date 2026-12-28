@@ -11,7 +11,7 @@ import { inspectPlanRings } from "./placement/plan-rings";
 import { readSlabEdgeThickenings } from "./placement/slab-edge-thickening";
 import { modelToShared, siteOf, SITE_ID, type SharedCoordinates } from "./site";
 import { partBaseMm, slabTopElevationMm, storeyElevationMm } from "./spatial";
-import { elementsOfKind } from "./store";
+import { elementsOfKind, isLiveElement } from "./store";
 import type { Beam, ModelState, PartInstance, Slab, Vec2 } from "./types";
 
 /**
@@ -114,7 +114,7 @@ interface BeamLine {
 const round = (v: number) => Math.round(v);
 
 function beamLines(model: ModelState): BeamLine[] {
-  return elementsOfKind(model.elements, "beam").map((beam) => {
+  return elementsOfKind(model.elements, "beam").filter(isLiveElement).map((beam) => {
     const line = beam.placement?.kind === "line" ? beam.placement : null;
     const { widthMm, depthMm } = beamDimensions(model.elements, beam);
     const floor = storeyElevationMm(model, line?.levelId, beam.partition?.level);
@@ -196,10 +196,6 @@ function toWorld(part: PartInstance, local: Vec2): Vec2 {
   return { x: part.position.x + local.x * c - local.y * s, y: part.position.y + local.x * s + local.y * c };
 }
 
-function holesOf(slab: Slab): readonly (readonly Vec2[])[] {
-  return slab.placement?.kind === "area" && slab.placement.holes?.length ? (inspectPlanRings(slab)?.holes ?? []) : [];
-}
-
 /** Every support's anchor points on the structure above it. */
 export function supportAnchorPoints(model: ModelState, options: AnchorPointOptions = {}): AnchorPointSet {
   const edgeZoneMm = options.edgeZoneMm ?? ANCHOR_EDGE_ZONE_MM;
@@ -208,21 +204,30 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
   const skipped: { supportId: string; reason: string }[] = [];
   const supports: PartInstance[] = [];
   if (options.supportIds) {
-    for (const id of options.supportIds) {
+    for (const id of new Set(options.supportIds)) {
       const el = model.elements[id];
-      if (el?.kind !== "part") skipped.push({ supportId: id, reason: el ? `${id} is a ${el.kind}, not a placed part.` : `${id} is not in the model.` });
+      if (!isLiveElement(el)) skipped.push({ supportId: id, reason: `${id} is not in the model.` });
+      else if (el.kind !== "part") skipped.push({ supportId: id, reason: `${id} is a ${el.kind}, not a placed part.` });
       else supports.push(el);
     }
   } else {
     for (const part of elementsOfKind(model.elements, "part")) {
-      if (part.supportedRunId !== undefined) supports.push(part);
+      if (isLiveElement(part) && part.supportedRunId !== undefined) supports.push(part);
     }
     supports.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
   const org = organizationOf(model);
   const slabs = new OutlineGrid<Slab>(5000, (outline, at) => pointInOutline(at, outline));
-  for (const slab of elementsOfKind(model.elements, "slab")) if (slab.outline.length >= 3) slabs.add(slab);
   const openings = new Map<Slab, readonly (readonly Vec2[])[]>();
+  for (const slab of elementsOfKind(model.elements, "slab")) {
+    if (!isLiveElement(slab)) continue;
+    const rings = inspectPlanRings(slab);
+    if (!rings) continue;
+    // An unreadable opening still blocks a more distant slab. Keep the nearest body in the index.
+    const body = rings.outline === slab.outline ? slab : { ...slab, outline: rings.outline };
+    slabs.add(body);
+    if (!rings.problem) openings.set(body, rings.holes);
+  }
   const beams = beamLines(model);
   const site = siteOf(model);
   const points: AnchorPoint[] = [];
@@ -260,6 +265,11 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
         unhosted.push({ id, supportId: part.id, mark: part.mark, runId, at: { x: round(p.x), y: round(p.y) }, reason: "No slab or deck above this point." });
         return;
       }
+      const holes = openings.get(host.slab);
+      if (!holes) {
+        unhosted.push({ id, supportId: part.id, mark: part.mark, runId, at: { x: round(p.x), y: round(p.y) }, reason: `The openings in ${host.slab.id} cannot be checked.` });
+        return;
+      }
       const flags: AnchorFlag[] = [];
       let z = host.under;
       let beamId: string | null = null;
@@ -284,11 +294,6 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
       } else if (beamDistanceMm !== null && beamDistanceMm < beamZoneMm) flags.push("near_beam");
       const edgeDistanceMm = distanceToOutline(p, host.slab.outline);
       if (edgeDistanceMm < edgeZoneMm) flags.push("slab_edge");
-      let holes = openings.get(host.slab);
-      if (!holes) {
-        holes = holesOf(host.slab);
-        openings.set(host.slab, holes);
-      }
       let openingDistanceMm: number | null = null;
       for (const hole of holes) {
         const distance = pointInOutline(p, hole) ? 0 : distanceToOutline(p, hole);

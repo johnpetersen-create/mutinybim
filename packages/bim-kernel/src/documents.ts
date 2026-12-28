@@ -262,7 +262,7 @@ export interface ReferenceDisplay {
   readonly transparencyPct?: number;
   /** Draw beneath the view's own work, greyed: screened linework on paper, faint in 3D. Absent: off. */
   readonly underlay?: boolean;
-  /** Per IFC category ("IFCWALL", "IFCDOOR"…). Absent categories follow the model. */
+  /** Per IFC category ("IFCWALL", "IFCDOOR"…). It covers the classes that name the same thing (`ifc-display-class.ts`); one of those set on its own is an exception. Absent categories follow the model. */
   readonly categories?: Readonly<Record<string, ReferenceCategoryDisplay>>;
   /** Drawings: the pen for what the cut passes through (walls). Absent: wide. */
   readonly cutPen?: LineWeight;
@@ -434,6 +434,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "discipline",
   "hiddenCategories",
   "hiddenElementIds",
+  "halftoneElementIds",
   "detailSource",
   "showClearanceLabels",
   "hideDeviceMarks",
@@ -707,6 +708,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenCategories?: readonly ViewCategory[];
   /** Individual element ids hidden in this view only; cleared by removing them from the list. Stored only when peers advertise `views:hidden_elements`. */
   readonly hiddenElementIds?: readonly string[];
+  /** Individual element ids drawn halftone (greyed) in this view only, whatever their category or discipline says; a hidden one stays hidden. Stored only when peers advertise `views:halftone_elements`. */
+  readonly halftoneElementIds?: readonly string[];
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Absent: on. */
@@ -900,6 +903,8 @@ export function viewportHasTitle(title: ViewportTitle | undefined): boolean {
 /** Peers that store per-view hidden element lists (`ViewProps.hiddenElementIds`). */
 export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
 export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
+/** Peers that store per-view halftone element lists (`ViewProps.halftoneElementIds`). */
+export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {
