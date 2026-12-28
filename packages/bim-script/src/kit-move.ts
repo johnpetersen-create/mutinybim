@@ -1,5 +1,5 @@
 import { copyPlainData, type ModelState } from "@permitzip/bim-kernel";
-import type { ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput } from "@permitzip/bim-moves";
+import type { ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -240,6 +240,87 @@ export async function articulatedYard(input: ArticulatedYardInput, replay?: { wi
   return { witness, check: { ok: true, verdict: receipt.obstacles.verdict, clearMs: receipt.obstacles.clearMs,
     turning: receipt.travel.turning.status, minimumMm: receipt.travel.turning.minimumMm, hit: receipt.obstacles.hit } };
 }
+
+/** Caller-declared steering; Measure lengths and velocities, radians and seconds. No model inventory. */
+type VehicleSteerRect = readonly [xmin: Measure, xmax: Measure, ymin: Measure, ymax: Measure];
+type VehicleSteerWheelRates = readonly [fl: number, fr: number, rl: number, rr: number];
+interface VehicleSteerBase {
+  readonly start: { readonly x: Measure; readonly y: Measure; readonly yaw: number };
+  readonly obstacles: readonly { readonly id: string; readonly rect: VehicleSteerRect }[];
+  readonly maxTurningDiameter: Measure;
+}
+export type VehicleSteerInput = VehicleSteerBase & (
+  | { readonly kind: "all-wheel"; readonly body: VehicleSteerRect; readonly frontAxle: Measure; readonly rearAxle: Measure;
+      readonly halfTrack: Measure; readonly steerLimit: number; readonly program: readonly { readonly duration: number; readonly mode: "crab" | "all-wheel"; readonly speed: Measure; readonly front: number; readonly rear: number }[] }
+  | { readonly kind: "articulated"; readonly frontBody: VehicleSteerRect; readonly rearBody: VehicleSteerRect; readonly frontAxle: Measure; readonly rearAxle: Measure;
+      readonly hingeLimit: number; readonly program: readonly { readonly duration: number; readonly speed: Measure; readonly hinge: number }[] }
+  | { readonly kind: "differential"; readonly body: VehicleSteerRect; readonly wheelRadius: Measure; readonly track: Measure;
+      readonly program: readonly { readonly duration: number; readonly left: number; readonly right: number }[] }
+  | { readonly kind: "mecanum"; readonly body: VehicleSteerRect; readonly wheelRadius: Measure; readonly halfLength: Measure; readonly halfWidth: Measure;
+      readonly wheelLimit: VehicleSteerWheelRates; readonly program: readonly ({ readonly duration: number } & ({ readonly wheels: VehicleSteerWheelRates } | { readonly command: { readonly vx: Measure; readonly vy: Measure; readonly w: number } }))[] }
+);
+
+/** Normalize the captured declaration once, before solving or replaying. Receipts stay in engine units. */
+function steeringDeclaration(input: VehicleSteerInput): NativeSteering {
+  const rect = (r: VehicleSteerRect) => {
+    if (!Array.isArray(r) || r.length !== 4) throw new ScriptBuildError("Give four rectangle limits.");
+    return [mm(r[0]), mm(r[1]), mm(r[2]), mm(r[3])] as const;
+  };
+  const speed = (v: Measure) => {
+    if (!Number.isFinite(v?.value)) throw new ScriptBuildError("Give a finite vehicle speed.");
+    return measureIn(v, "m/s") * 1000;
+  };
+  const common = {
+    start: { ...input.start, x: mm(input.start.x), y: mm(input.start.y) },
+    obstacles: input.obstacles.map(o => ({ ...o, rect: rect(o.rect) })),
+    maxTurningDiameter: mm(input.maxTurningDiameter),
+  };
+  switch (input.kind) {
+    case "all-wheel":
+      return { ...input, ...common, body: rect(input.body), frontAxle: mm(input.frontAxle), rearAxle: mm(input.rearAxle),
+        halfTrack: mm(input.halfTrack), program: input.program.map(p => ({ ...p, speed: speed(p.speed) })) };
+    case "articulated":
+      return { ...input, ...common, frontBody: rect(input.frontBody), rearBody: rect(input.rearBody),
+        frontAxle: mm(input.frontAxle), rearAxle: mm(input.rearAxle), program: input.program.map(p => ({ ...p, speed: speed(p.speed) })) };
+    case "differential":
+      return { ...input, ...common, body: rect(input.body), wheelRadius: mm(input.wheelRadius), track: mm(input.track) };
+    case "mecanum":
+      return { ...input, ...common, body: rect(input.body), wheelRadius: mm(input.wheelRadius), halfLength: mm(input.halfLength),
+        halfWidth: mm(input.halfWidth), program: input.program.map(p => "command" in p
+          ? { ...p, command: { ...p.command, vx: speed(p.command.vx), vy: speed(p.command.vy) } } : p) };
+    default:
+      throw new ScriptBuildError("Unknown steering kind.");
+  }
+}
+
+/** Snapshot strict JSON-like data without invoking accessors. A stored proof is
+ * caller-controlled; it is not an opportunity to calculate a replacement. */
+function steeringData<T>(value: T): T | null {
+  try {
+    return copyPlainData(value, () => { throw new ScriptBuildError("Invalid steering proof data."); },
+      { depth: 16, entries: 100_000, characters: 4 * 1024 * 1024 });
+  } catch { return null; }
+}
+
+export async function vehicleSteer(input: VehicleSteerInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: VehicleSteerWitnessCheck }> {
+  const rejected = { witness: null, check: { ok: false, reason: "shape" } } as const;
+  const field = replayField(replay, "witness");
+  if (field === null) return rejected;
+  const snapshot = steeringData(input);
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return rejected;
+  let declaration: NativeSteering;
+  try { declaration = steeringDeclaration(snapshot); } catch { return rejected; }
+  // An own data field (even undefined) means replay, not a fresh solve. Copy
+  // both paths so a returned receipt cannot mutate shared engine assumptions.
+  const saved = field ? steeringData(field.value) : undefined;
+  if (field && (saved === null || saved === undefined)) return rejected;
+  const { solveVehicleSteer, checkVehicleSteerWitness } = await import("@permitzip/bim-moves");
+  const witness = field ? saved : steeringData(solveVehicleSteer(declaration));
+  if (witness === null) return rejected;
+  const check = checkVehicleSteerWitness(witness, declaration);
+  return { witness: check.ok ? witness : null, check };
+}
+
 
 export type HeldTrackCheck =
   | { readonly ok: true; readonly verdict: "met" | "short" | "not proven"; readonly checkedRange: readonly [number, number] | null }

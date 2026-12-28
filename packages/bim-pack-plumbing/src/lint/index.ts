@@ -1,4 +1,5 @@
 import { withLintRank, type RuleDef } from "@permitzip/bim-lint";
+import { waterStraightDrop } from "./water-straight-drop";
 import { backflowRules } from "./backflow";
 import { drainageRules } from "./drainage";
 import { batch5cPlumbingRules, plumbingCodeRules, ventLayoutRules } from "./plumbing";
@@ -70,4 +71,5 @@ export const PLUMBING_LINT_RULES: readonly RuleDef[] = [
   // The venting layout rules (#1128) run after the code rules they sit beside; no earlier rule moves.
   ...withLintRank(withCodeRuleLimits(ventLayoutRules, "venting"), 915),
   ...withLintRank(drainageRules.filter((r) => AFTER_5C.has(r.id)), 1250),
+  ...withLintRank([waterStraightDrop], 1255),
 ];

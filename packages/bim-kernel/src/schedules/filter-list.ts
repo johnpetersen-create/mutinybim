@@ -11,13 +11,25 @@ export function isListFilter(filter: ScheduleFilter): filter is ScheduleListFilt
 
 // Scripts can open a definition directly, bypassing the view command.
 export const singleFilterValue = z.string({ error: 'This filter condition takes one value. To match several, use "in" or "not_in" with a list' }).max(120).optional();
+const MAX_LIST_VALUES = 100;
 export const listFilterValues = z
   .array(z.string().trim().min(1, "A filter's list can't hold a blank value. Use \"present\" or \"absent\" to filter on blanks").max(120), {
     error: 'The "in" and "not_in" filter conditions take a list of values, such as ["B-01", "B-02"]',
   })
   .min(1, 'The "in" and "not_in" filter conditions need at least one value')
-  .max(100, "A filter can hold at most 100 values")
+  .max(MAX_LIST_VALUES, `A filter can hold at most ${MAX_LIST_VALUES} values`)
   .readonly();
+
+/** Schedule filters combine with AND. Only exclusions may be split this way:
+ * a row must be absent from every batch. Keep the normal per-filter limits. */
+export function scheduleExclusions(path: string, values: readonly string[]): ScheduleListFilter[] {
+  const unique = [...new Set(values)];
+  const filters: ScheduleListFilter[] = [];
+  for (let i = 0; i < unique.length; i += MAX_LIST_VALUES) {
+    filters.push({ path, op: "not_in", value: unique.slice(i, i + MAX_LIST_VALUES) });
+  }
+  return filters;
+}
 
 export function filterValueProblem(filter: ScheduleFilter): string | null {
   const result = (isListFilter(filter) ? listFilterValues : singleFilterValue).safeParse(filter.value);
