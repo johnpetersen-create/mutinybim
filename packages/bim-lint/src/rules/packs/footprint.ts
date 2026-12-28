@@ -15,10 +15,11 @@ import type { RuleContext } from "../registry";
 const MM_PER_IN = 25.4;
 
 /**
- * Linked slabs that are the site, not the building: an architect models the
- * grass, parking and sidewalk around a building as floor slabs, and those
- * reach far past its walls. The index has only the element name to tell them
- * by (IFC exports them as IfcSlab with no site predefined type).
+ * Slabs that are the site, not the building: an architect models the grass,
+ * parking and sidewalk around a building as floor slabs, and those reach far
+ * past its walls. The index has only names to tell them by (IFC exports them
+ * as IfcSlab with no site predefined type): a linked slab's name, or a slab
+ * part's mark or type name.
  */
 const SITE_SLAB_NAME = /\b(sidewalks?|parking|paving|pavement|grass|lawn|landscap\w*|hardscape|topo\w*|driveway|asphalt|gravel)\b/i;
 
@@ -27,7 +28,10 @@ export function isSiteSlabName(name: string): boolean {
 }
 
 export function isSiteSurface(s: Surface): boolean {
-  return s.linked !== null && s.kind === "slab" && isSiteSlabName(s.name);
+  if (s.kind !== "slab") return false;
+  if (s.linked !== null) return isSiteSlabName(s.name);
+  // A slab the file types ROOF is the building's roof ("Asphalt shingle roof", "Gravel ballasted roof"), never the site.
+  return s.fromBody === true && s.roof !== true && (isSiteSlabName(s.name) || isSiteSlabName(s.typeName ?? ""));
 }
 
 /** Surfaces this far below a part's base still count as "its level" (a diffuser hung 9 ft above its floor). */

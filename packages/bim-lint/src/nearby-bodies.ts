@@ -89,7 +89,8 @@ export function bodiesNear(model: ModelState, box: Aabb, skip: ReadonlySet<strin
     }
     if (pieces?.length) {
       const basis = partShapeBasis(pieces);
-      if (basis === "features") missing("its modeled shape can't be worked out");
+      // Feature boxes, or a mesh file's plan hull before the geometry engine loads: not its shape.
+      if (basis === "features" || basis === "mesh outline") missing("its modeled shape can't be worked out");
       else bodies.push({ id: el.id, name: elementName(elements, el), pieces, outer: basis !== undefined });
       continue;
     }

@@ -1,0 +1,540 @@
+/**
+ * @jest-environment node
+ *
+ * A slab the import brings in as a part of its exact shape is a slab to the checks that tell slabs from other things,
+ * as it was while it stayed linked: what equipment stands on, the floor a stair lands on, the floor past a deck's edge,
+ * and somewhere to stand beyond an open edge, never the guard along it. Each case is imported from IFC text and checked
+ * twice: with the slab landed as a part, and with the same body given to the checks as a linked slab, as main has it
+ * (the linked path is unchanged here). The two must give the same answers, except where the part's own body is the
+ * truer answer (a sloped plate's height at a point, the open corner of an L), which each test says.
+ *
+ * Fails before the fix: the part was neither a surface nor a slab, so a unit on it floated, and a raised plate beside a
+ * deck's open edge passed as its guard.
+ */
+import { MeshCache } from "@permitzip/bim-geometry";
+import { builtinPartType, executeCommand, landImport, meshFileBodies, meshFileBodyOf, partIsSlab, setPartMeshProvider, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
+import { IndexState } from "../../bim-lint/src/index-state";
+import { partApproximation } from "../../bim-lint/src/shapes";
+import { convexHull2, elementShape, LintEngine, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
+import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, GUARD_HEIGHT_RULE, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
+import { importIfc } from "../src";
+import { hostModel, IfcText } from "./i9-fixtures";
+
+type V = readonly [number, number, number];
+type P = readonly [number, number];
+
+const IN = 25.4;
+const FT = 304.8;
+const packs = PackSet.create([ARCHITECTURE_PACK]);
+const RTU = builtinPartType("builtin:rtu-5-ton@1")!;
+const LEVELS = [{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 3000 }];
+
+/** The faces of a plate `th` thick on `outline` (counter-clockwise from above) with `holes`, its underside at `zb`; its north side leans 50 mm, so no native slab holds it. */
+function plateFaces(outline: readonly P[], holes: readonly (readonly P[])[], zb: number, th: number): V[][][] {
+  const north = Math.max(...outline.map(([, y]) => y));
+  const lo = (ring: readonly P[]): V[] => ring.map(([x, y]) => [x, y, zb]);
+  const hi = (ring: readonly P[]): V[] => ring.map(([x, y]) => [x, y === north ? y - 50 : y, zb + th]);
+  const sides = (a: V[], b: V[], out: boolean): V[][][] => a.map((p, i) => {
+    const j = (i + 1) % a.length;
+    return [out ? [p, a[j]!, b[j]!, b[i]!] : [a[j]!, p, b[i]!, b[j]!]];
+  });
+  return [
+    [[...lo(outline)].reverse(), ...holes.map(lo)],
+    [hi(outline), ...holes.map((h) => [...hi(h)].reverse())],
+    ...sides(lo(outline), hi(outline), true),
+    ...holes.flatMap((h) => sides(lo(h), hi(h), false)),
+  ];
+}
+
+function brep(t: IfcText, faces: readonly (readonly (readonly V[])[])[]): number {
+  const ids = faces.map((loops) => t.add("IFCFACE", `(${loops.map((loop, i) => {
+    const line = t.add("IFCPOLYLOOP", `(${loop.map((c) => `#${t.pt(...c)}`).join(",")})`);
+    return `#${t.add(i === 0 ? "IFCFACEOUTERBOUND" : "IFCFACEBOUND", `#${line},.T.`)}`;
+  }).join(",")})`));
+  return t.add("IFCFACETEDBREP", `#${t.add("IFCCLOSEDSHELL", `(${ids.map((i) => `#${i}`).join(",")})`)}`);
+}
+
+const rect = (x0: number, y0: number, x1: number, y1: number): P[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+
+interface Plate {
+  readonly outline: readonly P[];
+  readonly holes?: readonly (readonly P[])[];
+  readonly zb: number;
+  readonly th: number;
+}
+
+/** A file of flat plates (each an IfcSlab no slab record holds) and, with `slope`, one roof plate 6 m by 4 m on the slope, 200 thick, pushed square to it, its low eave along y = 0 at 3 m. */
+function file(plates: readonly Plate[], slope?: number): string {
+  const t = IfcText.start();
+  t.storey("Level 1", 0);
+  t.storey("Level 2", 3000);
+  plates.forEach((p, i) => t.product("Level 1", "IFCSLAB", `Plate ${i + 1}`, [0, 0, 0], t.body([brep(t, plateFaces(p.outline, p.holes ?? [], p.zb, p.th))], "Body", "Brep"), ".FLOOR.", { tag: `PL-${i + 1}` }));
+  if (slope !== undefined) {
+    const [c, s] = [Math.cos(slope), Math.sin(slope)];
+    t.product("Level 1", "IFCSLAB", "Roof plate", [0, 0, 3000], t.body([t.extrude(t.rect(6000, 4000, [3000, 2000]), 200, t.axis3([0, 0, 0], [0, -s, c], [1, 0, 0]))]), ".ROOF.", { tag: "RP-1" });
+  }
+  return t.text();
+}
+
+/** The file landed on a host with two levels, then `more` built on it: every plate is a part. */
+/** The mesh files of the last file landed, to take away and give back. */
+let lastMeshFiles: readonly (readonly [string, Uint8Array])[] = [];
+
+function landed(ifc: string, more: readonly Command[] = []): ModelState {
+  const host = hostModel(LEVELS);
+  const plan = importIfc(ifc, { model: host, referenceId: "ref", sourceKey: "surface", sourceId: "v1", label: "Other tool", disciplines: ["architecture"], meshFiles: true });
+  lastMeshFiles = [...(plan.meshFiles ?? [])];
+  for (const [digest, bytes] of lastMeshFiles) meshFileBodies.add(digest, bytes);
+  expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
+  const land = withUpgradePolicy(() => true, () => landImport(host, plan.records));
+  expect(land.dropped).toEqual([]);
+  return more.reduce((m, command) => {
+    const r = withPackSet(packs, () => withUpgradePolicy(() => true, () => executeCommand(m, command)));
+    if (!r.ok) throw new Error(`${command.type}: ${r.error.message}`);
+    return r.model;
+  }, land.model);
+}
+
+const slabParts = (model: ModelState) => Object.values(model.elements).filter((e): e is PartInstance => e?.kind === "part" && /^imp\./.test(e.id));
+
+/** The faces of a solid of section `sec` (x, z, either winding) run along y from `y0` to `y1`: a roof plate of any pitch. */
+function yPrism(sec: readonly P[], y0: number, y1: number): V[][][] {
+  let area = 0;
+  for (let i = 0; i < sec.length; i++) {
+    const p = sec[i]!, q = sec[(i + 1) % sec.length]!;
+    area += p[0] * q[1] - q[0] * p[1];
+  }
+  const ccw = area > 0 ? sec : [...sec].reverse();
+  const at = (y: number): V[] => ccw.map(([x, z]) => [x, y, z]);
+  const a = at(y0), b = at(y1);
+  return [[a], [[...b].reverse()], ...a.map((p, i) => { const j = (i + 1) % a.length; return [[a[j]!, p, b[i]!, b[j]!]]; })];
+}
+
+/** A file of solids given by their faces, each an IfcSlab. */
+function solidsFile(solids: readonly V[][][][]): string {
+  const t = IfcText.start();
+  t.storey("Level 1", 0);
+  t.storey("Level 2", 3000);
+  solids.forEach((faces, i) => t.product("Level 1", "IFCSLAB", `Roof ${i + 1}`, [0, 0, 0], t.body([brep(t, faces)], "Body", "Brep"), ".ROOF.", { tag: `RF-${i + 1}` }));
+  return t.text();
+}
+
+/** The same model with its imported plates taken out and given back as a linked model's slabs, their bodies as main reads a linked slab: plan hull, box. */
+function asLinked(model: ModelState): { model: ModelState; linked: LinkedModelIndex[] } {
+  const parts = slabParts(model);
+  const elements = { ...model.elements };
+  const linked = parts.map((part) => {
+    const shape = elementShape(model.elements, part, () => 0)!;
+    const plan = shape.pieces().flatMap((piece) => piece.points.map((q) => ({ x: q.x, y: q.y })));
+    const { min, max } = shape.box;
+    delete elements[part.id];
+    delete elements[part.typeId];
+    return { globalId: part.id, name: part.mark ?? part.id, ifcClass: "IfcSlab", kind: "slab" as const, storey: "Level 1", box: [min.x, min.y, min.z, max.x, max.y, max.z] as const, hull: convexHull2(plan).flatMap((q) => [q.x, q.y]) };
+  });
+  return { model: { ...model, elements: elements as Record<string, BimElement> }, linked: [{ modelId: "arch", label: "Architecture", discipline: "architecture", storeys: LEVELS.map((l) => ({ name: l.name, elevationMm: l.elevationMm })), elements: linked }] };
+}
+
+/** Findings of `rules`, without the slab's own id (a part on one side, linked on the other). */
+function check(model: ModelState, linked: LinkedModelIndex[], rules: readonly string[]): string[] {
+  const ours = new Set(slabParts(model).map((p) => p.id as string));
+  const found: Finding[] = withPackSet(packs, () => {
+    const engine = new LintEngine();
+    engine.build(model, linked);
+    return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [...rules] });
+  });
+  return found.map((f) => `${f.rule} ${f.severity} ${f.subject ?? ""} [${f.elementIds.filter((id) => !ours.has(id)).sort().join(",")}]`).sort();
+}
+
+/** The findings with the plates as parts, and with the same plates linked. */
+function both(model: ModelState, rules: readonly string[]): { part: string[]; linked: string[] } {
+  const l = asLinked(model);
+  return { part: check(model, [], rules), linked: check(l.model, l.linked, rules) };
+}
+
+const unit = (id: string, x: number, y: number, offsetMm: number, first: boolean): Command => ({ type: "place_part", partId: id, typeId: RTU.id, ...(first ? { partType: RTU.definition } : {}), levelId: "L1", position: { x, y }, offsetMm, mark: id.toUpperCase() });
+const EQUIPMENT = ["floating-equipment", "buried-equipment", "outside-building"];
+
+afterEach(() => {
+  meshFileBodies.clear();
+  setPartMeshProvider(null);
+});
+
+describe("equipment on a slab imported as a part", () => {
+  const slope = Math.PI / 9; // 20°
+  const c = Math.cos(slope);
+  const eaveDeck: Command = { type: "create_element", kind: "slab", elementId: "eave-deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(-4000, 0, 0, 4000).map(([x, y]) => ({ x, y })) } };
+  /** The roof plate's top at plan y (its eave at y = 0). */
+  const top = (y: number) => 3000 + y * Math.tan(slope) + 200 / c;
+
+  it("a unit set on the sloped roof plate at its low end, middle and high end stands on it", () => {
+    const at = [600, 2000 * c, 4000 * c - 600];
+    // A native deck west of the plate, at its eave, so the check has a floor nearby to judge each unit by.
+    const model = landed(file([], slope), [eaveDeck, ...at.map((y, i) => unit(`u${i}`, 3000, y, top(y) - 0.5, i === 0))]);
+    const got = both(model, EQUIPMENT);
+    expect(got.part).toEqual([]);
+    // Main reads a linked plate flat at the top of its box, so every unit below that top is in it: floating (nothing
+    // holds it up) and, past the curb tolerance, buried. The part's own height at each point is the true answer.
+    expect(got.linked).toEqual(expect.arrayContaining(["floating-equipment warning  [u0]", "floating-equipment warning  [u1]", "floating-equipment warning  [u2]"]));
+  });
+
+  it("a unit sunk 200 mm into the plate is buried, at each point, as on a native slab", () => {
+    const at = [600, 2000 * c, 4000 * c - 600];
+    const model = landed(file([], slope), at.map((y, i) => unit(`u${i}`, 3000, y, top(y) - 200, i === 0)));
+    expect(both(model, ["buried-equipment"]).part.map((f) => f.split(" [")[1])).toEqual(["u0]", "u1]", "u2]"]);
+  });
+
+  it("a unit over the open corner of an L, or over a hole, has nothing under it; one whose middle is on the plate stands on it", async () => {
+    // The plates are kept as mesh files: their pieces are the mesh's convex parts once the geometry engine is loaded.
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    // An L 6 m by 6 m, legs 2 m wide, at 3 m; and a plate 6 m by 4 m with a 2 m hole, at 3 m, 8 m east.
+    const plates: Plate[] = [
+      { outline: [[0, 0], [6000, 0], [6000, 2000], [2000, 2000], [2000, 6000], [0, 6000]], zb: 2800, th: 200 },
+      { outline: rect(8000, 0, 14_000, 4000), holes: [rect(10_000, 1000, 12_000, 3000)], zb: 2800, th: 200 },
+    ];
+    const model = landed(file(plates), [unit("corner", 3500, 3500, 3000, true), unit("hole", 11_000, 2000, 3000, false), unit("edge", 1900, 4000, 3000, false), unit("rim", 9900, 2000, 3000, false)]);
+    const got = both(model, ["floating-equipment"]);
+    expect(got.part).toEqual([
+      expect.stringMatching(/^floating-equipment warning .*\[corner\]$/),
+      expect.stringMatching(/^floating-equipment warning .*\[hole\]$/),
+    ]);
+    // Main reads a linked slab by its plan hull, which covers the corner and the hole: the body is the true answer.
+    expect(got.linked).toEqual([]);
+    // Before the engine is loaded, a mesh part is read by its plan hull, which covers the corner and the hole as main's does.
+    setPartMeshProvider(null);
+    expect(both(model, ["floating-equipment"]).part).toEqual([]);
+  });
+});
+
+describe("a slab imported as a part, beside an open deck edge", () => {
+  /** A native deck 6 m by 4 m on Level 2 (top at 3 m), every edge open; and `beside` (a plate, or the same as a native slab) along its east edge. */
+  const deck: Command = { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
+  /** The deck's east edge (its second): what the checks say about it. */
+  const guardFindings = (model: ModelState, linked: LinkedModelIndex[] = []) => check(model, linked, [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE]).filter((f) => f.includes("edge 2") && /\[(.*,)?deck(,.*)?\]$/.test(f));
+
+  it("a plate level with the deck carries the floor on: no drop at that edge, as linked", () => {
+    const model = landed(file([{ outline: rect(6000, 0, 9000, 4000), zb: 2800, th: 200 }]), [deck]);
+    const got = both(model, [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE]);
+    expect(got.part).toEqual(got.linked);
+    expect(guardFindings(model)).toEqual([]);
+  });
+
+  /** A native slab of the plate's plan, `rise` above the deck on its own level, in place of the plate. */
+  const raisedNative = (rise: number) => landed(file([]), [
+    deck,
+    { type: "create_level", levelId: "LR", name: "Raised", elevationMm: 3000 + rise },
+    { type: "create_element", kind: "slab", elementId: "raised", levelId: "LR", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(6000, 0, 9000, 4000).map(([x, y]) => ({ x, y })) } },
+  ]);
+
+  it("a plate 300 mm up, its underside 100 mm over the deck all the way out, is reported as a native slab there is", () => {
+    const model = landed(file([{ outline: rect(6000, 0, 9000, 4000), zb: 3100, th: 200 }]), [deck]);
+    expect(guardFindings(model)).not.toEqual([]);
+    expect(guardFindings(model)).toEqual(guardFindings(raisedNative(300)));
+  });
+
+  it.each([42 * IN, 2000])("a plate whose top is %d mm above the deck is never the edge's guard: the same as linked, and as a native slab there", (rise) => {
+    const model = landed(file([{ outline: rect(6000, 0, 9000, 4000), zb: 2800 + rise, th: 200 }]), [deck]);
+    const got = both(model, [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE]);
+    expect(got.part).toEqual(got.linked);
+    expect(guardFindings(model)).not.toEqual([]);
+    expect(guardFindings(raisedNative(rise))).toEqual(guardFindings(model));
+  });
+});
+
+describe("a stair and a garage deck with a slab imported as a part", () => {
+  it("a stair landing on a plate finds its floor, as linked", () => {
+    // 22 risers of 6.6 in from Level 1 up to a plate at 145.2 in, the stair as the building code tests draw it.
+    const rise = 22 * 6.6 * IN;
+    const treads = 10;
+    const model = landed(file([{ outline: rect(treads * 11 * IN, -2 * FT, 20 * FT, 14 * FT), zb: rise - 200, th: 200 }]), [
+      { type: "create_level", levelId: "LS", name: "Stair top", elevationMm: rise },
+      { type: "create_element", kind: "slab", elementId: "floor-1", levelId: "L1", size: { thicknessMm: 8 * IN }, placement: { kind: "area", outline: rect(-6 * FT, -2 * FT, 20 * FT, 14 * FT).map(([x, y]) => ({ x, y })) } },
+      {
+        type: "create_element", kind: "architecture.stair", elementId: "st", levelId: "L1",
+        placement: { kind: "line", start: { x: 0, y: 4 * FT }, end: { x: treads * 11 * IN, y: 4 * FT } }, size: { widthMm: 5 * FT },
+        values: { "architecture.top_level": "LS", "architecture.risers": 22, "architecture.stair_form": "straight" },
+      },
+    ]);
+    const got = both(model, [STAIR_RISER_TREAD_RULE, STAIR_LANDING_RULE, BUILDING_CODE_UNVERIFIED_RULE]);
+    expect(got.part).toEqual(got.linked);
+    expect(got.part.filter((f) => /floor/i.test(f))).toEqual([]);
+  });
+
+  it("a plate level with a garage deck past its edge is floor, not open perimeter, as linked", () => {
+    const deck = (id: string, levelId: string): Command => ({ type: "create_element", kind: "slab", elementId: id, levelId, size: { thicknessMm: 10 * IN }, placement: { kind: "area", outline: rect(0, 0, 60 * FT, 40 * FT).map(([x, y]) => ({ x, y })) }, values: { mark: `PARKING DECK ${levelId}` } });
+    const wall = (id: string, a: P, b: P, h: number): Command => ({ type: "create_element", kind: "wall", elementId: id, levelId: "L1", size: { heightMm: h * IN, thicknessMm: 8 * IN }, placement: { kind: "line", start: { x: a[0] * FT, y: a[1] * FT }, end: { x: b[0] * FT, y: b[1] * FT } } });
+    const model = landed(file([{ outline: rect(0, -20 * FT, 60 * FT, 0), zb: -200, th: 200 }]), [
+      { type: "create_level", levelId: "P2", name: "P2", elevationMm: 10 * FT },
+      deck("d1", "L1"), deck("d2", "P2"),
+      wall("we", [60, 0], [60, 40], 110), wall("ww", [0, 0], [0, 40], 110), wall("wn", [0, 40], [60, 40], 42),
+    ]);
+    const got = both(model, [GARAGE_OPENNESS_RULE, BUILDING_CODE_UNVERIFIED_RULE]);
+    expect(got.part).toEqual(got.linked);
+  });
+});
+
+describe("the surface follows the part", () => {
+  it("is read from the type as it stands: gone when the type stops being a slab, back on undo", () => {
+    // A native deck beside the plate, so the check has a floor nearby to judge the unit by.
+    const model = landed(file([{ outline: rect(0, 0, 4000, 4000), zb: 2800, th: 200 }]), [
+      { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(4000, 0, 8000, 4000).map(([x, y]) => ({ x, y })) } },
+      unit("u", 2000, 2000, 3000, true),
+    ]);
+    expect(check(model, [], ["floating-equipment"])).toEqual([]);
+    const [part] = slabParts(model);
+    const type = model.elements[part!.typeId] as Extract<BimElement, { kind: "part_type" }>;
+    const source = type.definition.source as Extract<typeof type.definition.source, { kind: "ifc" }>;
+    const edited = withUpgradePolicy(() => true, () => executeCommand(model, { type: "save_part_types", types: [{ typeId: type.id, definition: { ...type.definition, source: { ...source, entity: "IfcBuildingElementProxy" } } }] }));
+    if (!edited.ok) throw new Error(edited.error.message);
+    // One engine, built once and moved on by each change, as the editor keeps it.
+    const engine = new LintEngine();
+    const run = (m: ModelState) => withPackSet(packs, () => {
+      engine.advance(m, [type.id]);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment"] }).map((f) => f.elementIds.join(","));
+    });
+    withPackSet(packs, () => engine.build(model, []));
+    expect(run(model)).toEqual([]);
+    expect(run(edited.model)).toEqual(["u"]);
+    expect(run(model)).toEqual([]);
+  });
+
+  it("a part whose type is missing is no slab", () => {
+    const model = landed(file([{ outline: rect(0, 0, 4000, 4000), zb: 2800, th: 200 }]));
+    const [part] = slabParts(model);
+    expect(partIsSlab(model.elements, part!)).toBe(true);
+    const elements = { ...model.elements };
+    delete elements[part!.typeId];
+    expect(partIsSlab(elements, part!)).toBe(false);
+  });
+});
+
+describe("the outline of a slab part is worked out when first read, and kept until the part changes", () => {
+  const westDeck: Command = { type: "create_element", kind: "slab", elementId: "west-deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(-12_000, 0, -8000, 4000).map(([x, y]) => ({ x, y })) } };
+  const floating = (engine: LintEngine) => withPackSet(packs, () => engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment"] }).map((f) => f.elementIds.join(",")).sort());
+
+  it("names the plate under a unit that floats above it: the surface read at a point keeps every field", () => {
+    const model = landed(file([{ outline: rect(0, 0, 4000, 4000), zb: 2800, th: 200 }]), [unit("u", 2000, 2000, 3400, true)]);
+    const found = withPackSet(packs, () => {
+      const engine = new LintEngine();
+      engine.build(model, []);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment"] });
+    });
+    expect(found.map((f) => f.message)).toEqual([expect.stringMatching(/floats .* above slab PL-1 \(top /)]);
+  });
+
+  it("follows the plate when it moves, goes when it is deleted, and comes back on undo", () => {
+    const model = landed(file([{ outline: rect(0, 0, 4000, 4000), zb: 2800, th: 200 }]), [westDeck, unit("u", 2000, 2000, 3000, true), unit("v", 12_000, 2000, 3000, false)]);
+    const [part] = slabParts(model);
+    const engine = new LintEngine();
+    withPackSet(packs, () => engine.build(model, []));
+    expect(floating(engine)).toEqual(["v"]);
+    const moved = { ...model, elements: { ...model.elements, [part!.id]: { ...part!, position: { ...part!.position, x: part!.position.x + 10_000 } } } };
+    engine.advance(moved, [part!.id]);
+    expect(floating(engine)).toEqual(["u"]);
+    const elements = { ...model.elements };
+    delete elements[part!.id];
+    engine.advance({ ...model, elements }, [part!.id]);
+    expect(floating(engine)).toEqual(["u", "v"]);
+    engine.advance(model, [part!.id]);
+    expect(floating(engine)).toEqual(["v"]);
+  });
+});
+
+describe("a slab part with no plan area", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it("is no surface anywhere, as before: a unit beside it is judged as with nothing there", () => {
+    const model = landed(file([{ outline: rect(0, 0, 4000, 4000), zb: 2800, th: 200 }]), [unit("u", 6000, 2000, 3000, true)]);
+    const [part] = slabParts(model);
+    // Its body gives no pieces: no plan area, so no outline.
+    const piecesAt = IndexState.prototype.piecesAt;
+    jest.spyOn(IndexState.prototype, "piecesAt").mockImplementation(function (this: IndexState, slot: number) {
+      return (this as unknown as { keyOf: string[] }).keyOf[slot] === part!.id ? [] : piecesAt.call(this, slot);
+    });
+    expect(check(model, [], ["floating-equipment", "outside-building", "buried-equipment"])).toEqual([]);
+  });
+});
+
+describe("parts' shapes arriving after the checks have read the model", () => {
+  const deck: Command = { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
+  /** A C-shaped plate beside the deck's east edge, open towards it: its hull covers the edge, its body only the edge's two ends. */
+  const ring: Plate = { outline: [[6000, -10], [12_000, -10], [12_000, 4010], [6000, 4010], [6000, 3500], [11_000, 3500], [11_000, 500], [6000, 500]], zb: 2800, th: 200 };
+  const edge2 = (engine: LintEngine) => withPackSet(packs, () => engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE] }))
+    .filter((f) => /edge 2/.test(f.subject ?? "") && f.elementIds.includes("deck")).map((f) => `${f.rule} ${f.subject}`);
+
+  it("reads the C-shaped plate again when the geometry engine loads, on the same engine, as a fresh one does", async () => {
+    setPartMeshProvider(null);
+    const model = landed(file([ring]), [deck]);
+    const kept = new LintEngine();
+    withPackSet(packs, () => kept.build(model, []));
+    // Read by its plan hull, the plate closes the deck's edge.
+    expect(edge2(kept)).toEqual([]);
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    const fresh = new LintEngine();
+    withPackSet(packs, () => fresh.build(model, []));
+    expect(edge2(fresh)).not.toEqual([]);
+    expect(edge2(kept)).toEqual(edge2(fresh));
+  });
+
+  it("reads a slab whose mesh file arrives after the index was built", () => {
+    const model = landed(file([{ outline: [[0, 0], [6000, 0], [6000, 2000], [2000, 2000], [2000, 6000], [0, 6000]], zb: 2800, th: 200 }]), [deck, unit("u", 1000, 5000, 3000, true)]);
+    const files = lastMeshFiles;
+    expect(files).not.toHaveLength(0);
+    meshFileBodies.clear();
+    const kept = new LintEngine();
+    withPackSet(packs, () => kept.build(model, []));
+    const placed = () => withPackSet(packs, () => kept.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment", "outside-building"] }).map((f) => `${f.rule} ${f.elementIds.join(",")}`).sort());
+    // No file: the plate has no shape, so nothing holds the unit up.
+    expect(placed()).toEqual(["floating-equipment u", "outside-building u"]);
+    for (const [digest, bytes] of files) meshFileBodies.add(digest, bytes);
+    expect(placed()).toEqual([]);
+  });
+
+  it("reads the parts again only when shapes arrive, never building the index again", () => {
+    const model = landed(file([{ outline: [[0, 0], [6000, 0], [6000, 2000], [2000, 2000], [2000, 6000], [0, 6000]], zb: 2800, th: 200 }]), [deck, unit("u", 1000, 5000, 3000, true)]);
+    expect(lastMeshFiles).toHaveLength(1);
+    const kept = new LintEngine();
+    withPackSet(packs, () => kept.build(model, []));
+    const build = jest.spyOn(LintEngine.prototype, "build");
+    const reread = jest.spyOn(IndexState.prototype, "readNewShapes");
+    edge2(kept);
+    expect(reread).not.toHaveBeenCalled();
+    // The file loaded again (taken away and given back): two changes, read once when next checked.
+    meshFileBodies.clear();
+    meshFileBodies.add(...lastMeshFiles[0]!);
+    edge2(kept);
+    edge2(kept);
+    expect(reread).toHaveBeenCalledTimes(1);
+    expect(build).not.toHaveBeenCalled();
+    build.mockRestore();
+    reread.mockRestore();
+  });
+});
+
+describe("a mesh-file part before the geometry engine loads", () => {
+  /** A hip plate, a triangle in plan: its feature box is the whole rectangle around it. */
+  const hip: Plate = { outline: [[12_000, -10], [12_000, 4010], [6000, 4010]], zb: 2800, th: 200 };
+
+  it("is one piece, the hull of the file's own points, marked as an approximation and never past the old box", () => {
+    setPartMeshProvider(null);
+    const model = landed(file([hip]));
+    const [part] = slabParts(model);
+    const shape = elementShape(model.elements, part!, () => 0)!;
+    const pieces = shape.pieces();
+    expect(pieces).toHaveLength(1);
+    expect(partApproximation(pieces)).toBe("the mesh file's plan hull");
+    const { min, max } = shape.box;
+    for (const q of pieces[0]!.points) {
+      expect(q.x).toBeGreaterThanOrEqual(min.x - 1e-6);
+      expect(q.y).toBeGreaterThanOrEqual(min.y - 1e-6);
+      expect(q.z).toBeGreaterThanOrEqual(min.z - 1e-6);
+      expect(q.x).toBeLessThanOrEqual(max.x + 1e-6);
+      expect(q.y).toBeLessThanOrEqual(max.y + 1e-6);
+      expect(q.z).toBeLessThanOrEqual(max.z + 1e-6);
+    }
+    // The triangle, not the box: the box's corner the hip leaves out is not in it.
+    expect(pieces[0]!.points.filter((q) => q.x < 9000 && q.y < 2000)).toEqual([]);
+  });
+
+  it("finds the deck edge the hip plate leaves open, as with the engine and as linked", async () => {
+    const deck: Command = { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
+    const rules = [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE];
+    setPartMeshProvider(null);
+    const model = landed(file([hip]), [deck]);
+    const before = check(model, [], rules);
+    expect(before.some((f) => /edge 2/.test(f))).toBe(true);
+    const l = asLinked(model);
+    expect(before).toEqual(check(l.model, l.linked, rules));
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    expect(check(model, [], rules)).toEqual(before);
+  });
+});
+
+describe("a roof plate imported as a part, over an open deck edge", () => {
+  // The deck: 6 m by 4 m on Level 2, its top at 3 m, its east edge (edge 2) open over a drop to grade.
+  const deck: Command = { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
+  // The geometry engine on, as in the editor once it has loaded: plates are read as drawn.
+  let engine: MeshCache;
+  beforeAll(async () => {
+    engine = new MeshCache(await nodeManifoldEngine());
+  });
+  beforeEach(() => setPartMeshProvider(engine));
+  const edge2 = (model: ModelState) => check(model, [], [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE]).filter((f) => f.includes("edge 2") && /\[(.*,)?deck(,.*)?\]$/.test(f));
+  /** A 45 degree roof plate falling outward, 200 thick square to it, its underside 60 mm above the deck at the edge, coming down past the floor. */
+  const eave = yPrism([[4000, 5060], [6900, 2160], [6900, 2160 + 200 * Math.SQRT2], [4000, 5060 + 200 * Math.SQRT2]], -500, 4500);
+
+  it("is not read as closing the edge: the guard check still asks for a guard there", () => {
+    expect(edge2(landed(solidsFile([eave]), [deck]))).toEqual([expect.stringMatching(/guard_height slab edge 2 /)]);
+  });
+
+  it("leaves a parking deck's vehicle barrier asked for", () => {
+    const park: Command = { ...deck, values: { mark: "Parking deck" } } as Command;
+    const barrier = check(landed(solidsFile([eave]), [park]), [], [GARAGE_VEHICLE_BARRIER_RULE, BUILDING_CODE_UNVERIFIED_RULE]).filter((f) => f.includes("garage_vehicle_barrier deck edge 2 ") && /\[(.*,)?deck(,.*)?\]$/.test(f));
+    expect(barrier).toHaveLength(1);
+  });
+});
+
+describe("a site slab imported as a part", () => {
+  // The building: a native deck 6 m by 4 m on Level 1. The plate: 6 m by 4 m at grade, 14 m east, with a unit on it.
+  const building: Command = { type: "create_element", kind: "slab", elementId: "floor", levelId: "L1", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
+  const plate: Plate = { outline: rect(20_000, 0, 26_000, 4000), zb: -200, th: 200 };
+  /** The plate with this name, tag and type name, as the file gives them, typed `predefined`. */
+  const siteFile = (name: string, tag?: string, typeName?: string, predefined = "FLOOR"): string => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.storey("Level 2", 3000);
+    const id = t.product("Level 1", "IFCSLAB", name, [0, 0, 0], t.body([brep(t, plateFaces(plate.outline, [], plate.zb, plate.th))], "Body", "Brep"), `.${predefined}.`, tag ? { tag } : {});
+    if (typeName) t.type("IFCSLABTYPE", typeName, [id], predefined);
+    return t.text();
+  };
+  const outside = (model: ModelState) => both(model, ["outside-building"]);
+
+  it("a unit on a plate named Sidewalk, with no tag, is outside the building, as linked", () => {
+    const got = outside(landed(siteFile("Sidewalk"), [building, unit("u", 23_000, 2000, 0, true)]));
+    expect(got.part).toEqual([expect.stringMatching(/^outside-building .*\[u\]$/)]);
+    expect(got.part).toEqual(got.linked);
+  });
+
+  it("a unit on a tagged plate of a type named Parking lot is outside the building", () => {
+    const got = outside(landed(siteFile("Slab 7", "SW-1", "Parking lot"), [building, unit("u", 23_000, 2000, 0, true)]));
+    expect(got.part).toEqual([expect.stringMatching(/^outside-building .*\[u\]$/)]);
+  });
+
+  it("a tagged plate with no type is named by its name: Sidewalk is the site", () => {
+    const got = outside(landed(siteFile("Sidewalk", "SW-1"), [building, unit("u", 23_000, 2000, 0, true)]));
+    expect(got.part).toEqual([expect.stringMatching(/^outside-building .*\[u\]$/)]);
+  });
+
+  it.each(["Asphalt shingle roof", "Gravel ballasted roof"])("a plate typed ROOF whose type is %s is the building's roof, never the site", (typeName) => {
+    const got = outside(landed(siteFile("SLA-014", "RF-1", typeName, "ROOF"), [building, unit("u", 23_000, 2000, 0, true)]));
+    expect(got.part).toEqual([]);
+  });
+
+  it("a plate typed ROOF named Sidewalk is still the building's roof; one typed FLOOR named Sidewalk is the site", () => {
+    expect(outside(landed(siteFile("Sidewalk", undefined, undefined, "ROOF"), [building, unit("u", 23_000, 2000, 0, true)])).part).toEqual([]);
+    meshFileBodies.clear();
+    expect(outside(landed(siteFile("Sidewalk", "SW-1", "Sidewalk"), [building, unit("u", 23_000, 2000, 0, true)])).part).toEqual([expect.stringMatching(/^outside-building .*\[u\]$/)]);
+  });
+
+  it("a plate whose site word is only in its name, with a tag and a type of another name, counts as the building: the name isn't kept", () => {
+    const got = outside(landed(siteFile("Sidewalk", "SW-1", "Floor 200"), [building, unit("u", 23_000, 2000, 0, true)]));
+    expect(got.part).toEqual([]);
+  });
+});
+
+describe("messages about a slab part in a metric model", () => {
+  it("give lengths in the model's units", () => {
+    const model = landed(file([{ outline: rect(0, 0, 4000, 4000), zb: 2800, th: 200 }]), [
+      { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" } as Command,
+      unit("over", 1000, 2000, 3400, true), unit("sunk", 3000, 2000, 2800, false),
+    ]);
+    const found = withPackSet(packs, () => {
+      const engine = new LintEngine();
+      engine.build(model, []);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [...EQUIPMENT] });
+    });
+    expect(found.length).toBeGreaterThan(0);
+    for (const f of found) expect(f.message).not.toMatch(/\d['"]|\bin\.|\bft\b/);
+  });
+});

@@ -7,7 +7,7 @@
  */
 import { componentPlanOutline, elementValues, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { aabbOfPoints, clearanceGap, facetDepthMm, growAabb, type Aabb } from "./geometry/convex";
-import { elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
+import { coarsePieces, elementName, elementShape, isTangentJoint, type BodyRole, type ElementShape } from "./shapes";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { bodyJoint, coexist } from "./body-pairs";
 import { expectsBody } from "./nearby-bodies";
@@ -141,7 +141,7 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
   let pieces;
   try {
     pieces = own.shape.pieces();
-    if (!pieces.length || partShapeBasis(pieces) === "features") return { readings: [], unread: isTangentJoint(elements, own.el) ? [] : [id] };
+    if (!pieces.length || coarsePieces(pieces)) return { readings: [], unread: isTangentJoint(elements, own.el) ? [] : [id] };
   } catch {
     // not skipped: the subject is the unread body, so its schedule cannot report a clear gap.
     return { readings: [], unread: [id] };
@@ -157,7 +157,7 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
     try {
       if (joined(id, other.el.id)) continue;
       theirs = other.shape.pieces();
-      if (!theirs.length || partShapeBasis(theirs) === "features") {
+      if (!theirs.length || coarsePieces(theirs)) {
         if (!isTangentJoint(elements, other.el)) unread.push(other.el.id);
         continue;
       }

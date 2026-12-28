@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { inspectPlanRings, elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, unloadedMeshBoundsMm, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { inspectPlanRings, elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, unloadedMeshBoundsMm, type BimElement, type ModelState, type Slab, type Vec2, partIsSlab } from "@permitzip/bim-kernel";
 import { elementShape, loftConvex, pointInPolygon, prismConvex, verticalSpan, type Aabb, type BodyRecord, type Convex, type P3 } from "@permitzip/bim-lint";
 import { asStair, ROOF_KIND, stairGeometry, stairLayout, STAIR_KIND, type StairLayout, type StairRecord } from "./kinds";
 import { asRailing, railingSpec, RAILING_KIND } from "./railing";
@@ -284,9 +284,14 @@ export function modelScene(model: ModelState, mode: "review" | "absence" = "revi
     }
     const pieces = shape.pieces;
     let cached: readonly Convex[] | null = null;
-    grid.add(withHoles({ id: el.id, kind: el.kind, box: shape.box, pieces: () => (cached ??= pieces()) }, el, holes));
+    grid.add(withHoles({ id: el.id, ...sceneKind(elements, el), box: shape.box, pieces: () => (cached ??= pieces()) }, el, holes));
   }
   return { scene: sceneOf(model, (box) => grid.query(box), absence ? skipped : undefined), unread };
+}
+
+/** A solid's kind in the scene: a part that stands for a slab is a slab, as a linked slab is; anything else its own kind. */
+function sceneKind(elements: Elements, el: BimElement): Pick<CodeSolid, "kind"> {
+  return partIsSlab(elements, el) ? { kind: "slab" } : { kind: el.kind };
 }
 
 /** A lint run's scene: the engine's own index for kernel bodies and linked obstacles. */
@@ -299,9 +304,9 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
     const known = solids.get(id);
     if (known) return [known];
     const el = b.elementId ? elements[b.elementId] : undefined;
-    const kind = el?.kind ?? b.linkedKind ?? "other";
+    const kind = el ? sceneKind(elements, el) : { kind: b.linkedKind ?? "other" };
     let cached: readonly Convex[] | null = null;
-    const base: CodeSolid = { id, kind, box: b.box, pieces: () => (cached ??= b.pieces()) };
+    const base: CodeSolid = { id, ...kind, box: b.box, pieces: () => (cached ??= b.pieces()) };
     const solid = el?.kind === "wall" ? withHoles(base, el, (holes ??= wallHoles(elements))) : base;
     solids.set(id, solid);
     return [solid];
