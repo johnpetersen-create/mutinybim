@@ -9,8 +9,10 @@
  * Fails without the change: every one of these stayed linked as "its shape is a mesh" or "it isn't flat".
  */
 import {
+  GLOBAL_PARTITION,
   MESH_FILE_KIND,
   decodeMeshFile,
+  executeCommand,
   landImport,
   localBounds,
   meshFileBodies,
@@ -21,7 +23,8 @@ import {
   type PartInstance,
   type PartTypeElement,
 } from "@permitzip/bim-kernel";
-import { exportIfc, importIfc } from "../src";
+import { exportIfc, exportIfcOntoBase, importIfc } from "../src";
+import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 type V = readonly [number, number, number];
@@ -132,6 +135,8 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
     expect(got.parts).toHaveLength(1);
     expect(got.parts[0]).toMatchObject({ levelId: "L1", position: { x: 2000, y: 3000 }, offsetMm: 2500, mark: "RP-1" });
     expect(got.types[0]?.definition).toMatchObject({ category: "generic", typeName: "Roof plate", source: { kind: "ifc", entity: "IfcSlab", predefinedType: "ROOF" } });
+    // A type of the whole model, as every imported part type is.
+    expect(got.types[0]?.partition).toEqual(GLOBAL_PARTITION);
     expect(meshCorners(got)).toEqual(placed([...HIP_BOTTOM, ...HIP_TOP]));
     expect(got.mesh[0]?.volumeMm3).toBeCloseTo(volumeOf(hipPlate()), 0);
   });
@@ -164,6 +169,27 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
     const got = read(text(t));
     expect(got.linked).toEqual([]);
     expect(meshCorners(got)).toEqual(placed([...HIP_BOTTOM, ...HIP_TOP], at));
+  });
+
+  it("moved, and written back onto the file it came from, it stays the file's IfcSlab of its own type, where it was moved to", () => {
+    const t = start();
+    slab(t, [brep(t, hipPlate())]);
+    // A second plate that stays where it is, so the export can tell the file sits where it was imported.
+    t.product("Level 1", "IFCSLAB", "Roof plate", [20_000, 3000, 2500], t.body([brep(t, hipPlate())], "Body", "Brep"), ".ROOF.", { tag: "RP-2" });
+    const original = text(t);
+    const first = read(original);
+    for (const [digest, bytes] of first.plan.meshFiles ?? []) expect(meshFileBodies.add(opts.model.modelId, digest, bytes)).toBeNull();
+    const landed = withUpgradePolicy(() => true, () => landImport(opts.model, first.plan.records)).model;
+    const part = Object.values(landed.elements).find((e): e is PartInstance => e?.kind === "part" && e.mark === "RP-1")!;
+    const moved = withUpgradePolicy(() => true, () => executeCommand(landed, { type: "move_elements", ids: [part.id], delta: { x: 1500, y: -700 } }));
+    if (!moved.ok) throw new Error(moved.error.message);
+    const out = textOfBytes(exportIfcOntoBase({ model: JSON.parse(JSON.stringify(moved.model)) as typeof landed, base: bytesOfText(original) }).bytes);
+    // Only its placement changed: the slab, its type and its shape are the file's own records.
+    expect(out.match(/IFCSLAB\(/g)).toHaveLength(2);
+    const again = read(out);
+    expect(again.linked).toEqual([]);
+    expect(again.parts.map((p) => [p.mark, p.position.x, p.position.y, p.offsetMm]).sort()).toEqual([["RP-1", 2000 + 1500, 3000 - 700, 2500], ["RP-2", 20_000, 3000, 2500]]);
+    for (const type of again.types) expect(type.definition).toMatchObject({ typeName: "Roof plate", source: { kind: "ifc", entity: "IfcSlab", predefinedType: "ROOF" } });
   });
 
   it("a straight extrusion square to its slope is that prism, with no mesh file, with or without somewhere to keep one", () => {
