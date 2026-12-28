@@ -133,7 +133,7 @@ import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChai
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
 import { layerJointPoint, layerJointsOf } from "../joins/layer-joints";
 import { lineJoinsOf } from "../joins/solve";
-import { BUILDING_ROLE, drawnSolid, elementSolid, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
+import { BUILDING_ROLE, drawnSolid, elementSolid, hasSolidBody, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
 import { readableSlab, slabSlopeGradient } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { planBoxesMeet, planBoxOf, solidInPlanBox, reachesPlanBox, type PlanBox } from "./plan-bounds";
@@ -3914,10 +3914,13 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     if (shown.dashed) dashed.add(el.id);
   }
   const context: ProjectedSolid[] = [];
-  // Any solid of ours counts, drawn in this view or not: a view that hides ours must not bring its linked copy back.
-  const replaced = linked3d.length > 0
-    ? replacedGlobalIds(model, (el) => drawn.has(el.id) || viewSolid3d(model, el, elementFloorMm(model, el)) !== null)
-    : undefined;
+  // Any body of ours counts, drawn in this view or not: a view that hides ours must not bring its linked copy back.
+  // Only for copies that reach this picture, so a small view doesn't build the body of everything converted.
+  const replaced = (copies: ReadonlySet<string>) => replacedGlobalIds(model, (el) => {
+    const tie = importSourceOf(el);
+    if (!tie || !(copies.has(tie.globalId) || tie.partGlobalIds.some((id) => copies.has(id)))) return false;
+    return hasSolidBody(drawn.get(el.id)) || hasSolidBody(viewSolid3d(model, el, elementFloorMm(model, el)));
+  });
   for (const solid of linkedContextSolids(linked3d, view, bounds, replaced)) {
     const proj = projectSolidInBox(solid, projector, planes);
     if (proj.faces.length > 0 || proj.edges.length > 0) context.push(proj);

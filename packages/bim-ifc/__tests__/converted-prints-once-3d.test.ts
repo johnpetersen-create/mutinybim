@@ -15,6 +15,8 @@ import {
   type BimElement, type Command, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { IFC_MESH_PART_IDS } from "../../bim-first-party/src/seed/showcase-ifc-mesh";
 import { importIfc } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
@@ -82,6 +84,13 @@ const oursOf = (model: ModelState, name: string): BimElement => {
 const withRecord = <T extends { readonly id: string }>(model: ModelState, el: T): ModelState => ({ ...model, elements: { ...model.elements, [el.id]: el as unknown as BimElement } });
 const picture = (model: ModelState, ...linked3d: LinkedSurfaceSource[]) => buildViewScene(model, "v3", [], { linked3d }).scene.primitives;
 const ALL = Object.keys(BOXES);
+/** Only these elements, in a link the model has nothing from. */
+const UNRELATED = (names: readonly string[]) => link(ALL.filter((n) => !names.includes(n)), { linkId: "other", modelId: "other", versionId: "o1", versionIds: ["o1"] });
+/** A door as wide and as high as the wall it is in. */
+const doorFilling = (wall: BimElement) => ({
+  id: "door-all", version: 0, authoredRev: {}, partition: { level: "Level 1", zone: "Z1", discipline: "architecture" }, provenance: {},
+  kind: "opening", openingType: "door", mark: "D1", hostId: wall.id, offset: 3000, width: 6000, height: 3000, position: { x: 3000, y: 0 },
+});
 
 describe("a converted element's linked copy in a printed 3D view", () => {
   const model = converted();
@@ -115,11 +124,45 @@ describe("a converted element's linked copy in a printed 3D view", () => {
     expect(picture(part, link())).not.toEqual(picture(part));
   });
 
-  it("prints while ours has no body to draw", () => {
-    const wall = oursOf(model, "Wall A");
-    const flat = withRecord(model, { ...wall, height: 0, heightMm: 0 });
-    expect(picture(flat)).not.toEqual(picture(model));
-    expect(picture(flat, link())).toEqual(picture(flat, link(ALL.filter((n) => n !== "Wall A"))));
+  it("prints while a door fills the whole of our wall, and goes once the door does", () => {
+    const filled = withRecord(model, doorFilling(oursOf(model, "Wall A")));
+    expect(picture(filled)).not.toEqual(picture(model));
+    // The same copy from an unrelated link is what must be on paper: comparing with ours alone would miss it.
+    expect(picture(filled, link())).toEqual(picture(filled, UNRELATED(["Wall A"])));
+    expect(picture(filled, link()).length).toBeGreaterThan(picture(filled).length);
+    expect(picture(run(filled, { type: "delete_elements", ids: ["door-all"] }), link())).toEqual(picture(model));
+  });
+
+  it("prints while a hole takes the whole of our floor", () => {
+    const floor = oursOf(model, "Floor") as BimElement & { outline: readonly { x: number; y: number }[] };
+    const holed = withRecord(model, { ...floor, placement: { kind: "area", holes: [floor.outline] } });
+    expect(picture(holed)).not.toEqual(picture(model));
+    expect(picture(holed, link())).toEqual(picture(holed, UNRELATED(["Floor"])));
+    expect(picture(holed, link())).not.toEqual(picture(holed));
+  });
+
+  it("prints while the mesh file of ours isn't loaded", () => {
+    const showcase = createShowcaseDemoModel("mesh-not-loaded");
+    const part = showcase.elements[IFC_MESH_PART_IDS[0]] as BimElement & { typeId: string; levelId: string; position: { x: number; y: number } };
+    const tie = importSourceOf(part);
+    if (!tie) throw new Error("The planter names no source");
+    const type = showcase.elements[part.typeId] as BimElement;
+    const small = (typeRecord: BimElement): ModelState => run(
+      { ...showcase, connections: [], elements: Object.fromEntries([part, typeRecord, showcase.elements[part.levelId] as BimElement].map((el) => [el.id, el])) },
+      { type: "create_3d_view", viewId: "v3", name: "3D", lookFrom: "south_west", cropBox: { center: { x: part.position.x, y: part.position.y, z: 500 }, halfSize: { x: 1500, y: 1500, z: 1500 }, rotationDeg: 0 } },
+    );
+    const { x, y } = part.position;
+    const element: LinkedSurfaceElement = { globalId: tie.globalId, name: "Planter", ifcClass: "IFCBUILDINGELEMENTPROXY", kind: "other", box: [x - 450, y - 450, 0, x + 450, y + 450, 700] };
+    const own = link([], { linkId: tie.referenceId ?? tie.source, versionId: tie.source, versionIds: [tie.source], elements: [element] });
+    const stranger = link([], { linkId: "other", modelId: "other", versionId: "o1", versionIds: ["o1"], elements: [element] });
+    const loaded = small(type);
+    expect(picture(loaded).length).toBeGreaterThan(0);
+    expect(picture(loaded, own)).toEqual(picture(loaded));
+    const digest = /sha384:[0-9a-f]{96}/g;
+    const unknown = small(JSON.parse(JSON.stringify(type).replace(digest, `sha384:${"0".repeat(96)}`)) as BimElement);
+    expect(picture(unknown)).toEqual([]);
+    expect(picture(unknown, stranger).length).toBeGreaterThan(0);
+    expect(picture(unknown, own)).toEqual(picture(unknown, stranger));
   });
 
   it("goes only from the link it came from, though another carries the same GlobalId", () => {
@@ -199,16 +242,32 @@ describe("a converted element's linked copy in a printed 3D view", () => {
     expect(picture(bare, link()).length).toBeGreaterThan(picture(bare).length);
   });
 
-  it("a kept sheet is drawn again when a converted element its view doesn't show goes", () => {
-    const upper = run(model, { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 9000 });
+  /** A sheet with the 3D view, kept to a level none of ours is on, so nothing ours is or carries is drawn on it. */
+  const keptSheet = (from: ModelState): ModelState => {
+    const upper = run(from, { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 9000 });
     const view = upper.elements.v3 as BimElement & { props: object };
-    let sheet = withRecord(upper, { ...view, props: { ...view.props, level: "Level 2" } });
-    sheet = run(sheet, { type: "create_sheet", sheetId: "s", number: "A-1", name: "3D", discipline: "general", titleBlock: "ansi_b_mutinybim" });
-    sheet = run(sheet, { type: "place_viewport", viewportId: "vp", sheetId: "s", viewId: "v3", center: { x: 180, y: 120 }, scale: 100 });
+    const sheet = run(withRecord(upper, { ...view, props: { ...view.props, level: "Level 2" } }), { type: "create_sheet", sheetId: "s", number: "A-1", name: "3D", discipline: "general", titleBlock: "ansi_b_mutinybim" });
+    return run(sheet, { type: "place_viewport", viewportId: "vp", sheetId: "s", viewId: "v3", center: { x: 180, y: 120 }, scale: 100 });
+  };
+  /** The sheet drawn, changed by `command` and drawn again, beside the same sheet drawn with nothing kept. */
+  const redrawn = (sheet: ModelState, command: object) => {
     const linked3d = [link()];
     const draw = (m: ModelState) => buildSheetBaseScene(m, "s", { projectName: "", linked3d }).primitives;
     const before = draw(sheet);
-    const after = run(sheet, { type: "delete_elements", ids: [oursOf(model, "Column 1").id] });
-    expect(draw(after)).not.toEqual(before);
+    const changed = run(sheet, command);
+    return { before, after: draw(changed), fresh: draw({ ...changed, elements: { ...changed.elements } }) };
+  };
+
+  it("a kept sheet is drawn again when a converted element its view doesn't show goes", () => {
+    const { before, after, fresh } = redrawn(keptSheet(model), { type: "delete_elements", ids: [oursOf(model, "Column 1").id] });
+    expect(after).toEqual(fresh);
+    expect(after).not.toEqual(before);
+  });
+
+  it("a kept sheet is drawn again when a door its view doesn't show fills our wall", () => {
+    const door = { ...doorFilling(oursOf(model, "Wall A")), width: 900, height: 2100 };
+    const { before, after, fresh } = redrawn(keptSheet(withRecord(model, door)), { type: "set_opening_size", elementIds: [door.id], widthMm: 6000, heightMm: 3000 });
+    expect(after).toEqual(fresh);
+    expect(after).not.toEqual(before);
   });
 });
