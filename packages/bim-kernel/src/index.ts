@@ -387,6 +387,7 @@ export * from "./registry/class-plan-graphics-point";
 export * from "./elements/section-parameter-point";
 export * from "./connections/run-faces";
 export * from "./elements/create-feature";
+export * from "./elements/type-reach";
 export * from "./datums/rows";
 export { REFERENCE_PLANE_KIND, isReferencePlane, referencePlaneLabel, type ReferencePlane as DatumReferencePlane } from "./datums/reference-plane";
 export * from "./datums/grid-labels";

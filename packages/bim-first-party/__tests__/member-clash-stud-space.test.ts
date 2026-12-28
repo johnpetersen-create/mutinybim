@@ -7,7 +7,7 @@
  * too deep for them, or one that crosses the wall, is still a clash.
  */
 import { ARCHITECTURE_LAYER_SETS } from "@permitzip/bim-pack-architecture";
-import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine } from "@permitzip/bim-lint";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { installFirstPartyAddOns } from "../src";
 
@@ -74,6 +74,36 @@ describe("struct.member_clash and the studs of a layered wall", () => {
     expect(header.found()).toEqual([]);
     cut(header, { topMm: 7.4 * FT, depthMm: 106 });
     expect(header.found()).toEqual([expect.stringMatching(OVERLAP)]);
+  });
+
+  it("finds it again when only the wall's project material or the recess changes, with the post untouched", () => {
+    const w = wall(partition(3.5), 4.75);
+    const finish = (pattern: string) => w.m.ok({ type: "save_catalog_entry", entry: { type: "material", id: "project.finish", name: "Finish", category: "finish", color: "#cccccc", pattern } });
+    finish("concrete");
+    w.post(3);
+    const own = w.m.head.elements["wall"] as never as { values: object };
+    const put = (over: object) => { w.m.head = { ...w.m.head, revision: w.m.head.revision + 1, elements: { ...w.m.head.elements, wall: { ...own, values: { ...own.values, "material.id": "project.finish" }, ...over } } } as never; };
+    const cuts = (depthMm: number) => ({ cuts: [{ id: "r", kind: "recess", face: "right", fromMm: 4 * FT, toMm: 6 * FT, bottomMm: 600, topMm: 2400, depthMm }] });
+    put(cuts(60));
+    const engine = new LintEngine();
+    engine.build(w.m.head);
+    const edits: readonly (readonly [() => void, "new" | "resolved"])[] = [
+      [() => finish("glass"), "resolved"],
+      [() => finish("concrete"), "new"],
+      [() => put(cuts(10)), "resolved"],
+      [() => put(cuts(60)), "new"],
+    ];
+    for (const [edit, side] of edits) {
+      const before = w.m.head;
+      edit();
+      const after = w.m.head;
+      const changedIds = Object.keys(after.elements).filter((id) => before.elements[id] !== after.elements[id]);
+      expect(changedIds).not.toContain("post");
+      const block = lintEdit(engine, { before, after, changedIds, options: { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.member_clash"] }, budgetMs: Infinity });
+      expect([block.status, block.new.length, block.resolved.length]).toEqual(["ok", side === "new" ? 1 : 0, side === "resolved" ? 1 : 0]);
+      expect(w.found()).toHaveLength(side === "new" ? 1 : 0);
+      expect(engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.member_clash"] })).toHaveLength(side === "new" ? 1 : 0);
+    }
   });
 
   it("leaves a post alone that fills the studs exactly", () => {

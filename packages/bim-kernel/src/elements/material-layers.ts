@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { MATERIAL_EXTERIOR_SIDE_KEY, layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
+import { MATERIAL_EXTERIOR_SIDE_KEY, layerSetIn, materialIn, materialLayerSetCatalogue, projectLayerSetRecordId, projectMaterialRecordId } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -77,6 +77,14 @@ const LEAST_STUD_MM = 38;
  */
 export function isStudSpaceLayer(elements: Readonly<Record<string, BimElement>>, layer: MaterialLayer): boolean {
   return layer.studSpace ?? (layer.thicknessMm >= LEAST_STUD_MM && materialIn(elements, layer.materialId)?.category?.trim().toLowerCase() === FRAMING_MATERIAL_CATEGORY);
+}
+
+/** The project records that decide whether an element's layers hold stud space: its layer set, and the material of each layer that doesn't say so itself. */
+export function studSpaceRecordIds(elements: Readonly<Record<string, BimElement>>, el: BimElement): readonly string[] {
+  const set = layerSetOf(elements, el);
+  if (!set) return [];
+  const asked = set.layers.filter((layer) => layer.studSpace === undefined && layer.thicknessMm >= LEAST_STUD_MM);
+  return [projectLayerSetRecordId(set.id), ...asked.map((layer) => projectMaterialRecordId(layer.materialId))];
 }
 
 /** Layers fit an element when they and it differ by at most this, mm… */

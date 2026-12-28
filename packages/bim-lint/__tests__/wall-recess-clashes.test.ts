@@ -386,4 +386,31 @@ describe("a door's body where its wall has a recess", () => {
       expect(hard(pipe(m, [{ x: 4200, y: 900 }, { x: 4200, y: 60 }], 2300, 50))).toEqual(["d-s1+d1"]);
     });
   });
+
+  it.each(["type", "project material"])("reads the door again in a kept index when only the wall's %s changes", (what) => withPackSet(PackSet.create([TRACKED]), () => {
+    const m = wallWith([]);
+    // Solid, or a curtain or glazed wall, in which no recess is cut.
+    const turn = (solid: boolean): string[] => {
+      const before = m.head;
+      if (what === "type") m.put({ id: "t", kind: "element_type", version: 1, authoredRev: {}, name: "T", forKinds: ["wall"], values: { "architecture.wall_function": solid ? "EXTERIOR" : "CURTAIN" } } as unknown as BimElement);
+      else m.ok({ type: "save_catalog_entry", entry: { type: "material", id: "project.finish", name: "Finish", category: "finish", color: "#cccccc", pattern: solid ? "concrete" : "glass" } } as unknown as Command);
+      return Object.keys(m.head.elements).filter((id) => m.head.elements[id] !== before.elements[id]);
+    };
+    turn(true);
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "create_hosted", elementId: "d1", kind: "opening", openingType: "door", mark: "D1", hostId: "w", s: 3000, side: 1, size: { widthMm: 3 * FT, heightMm: 7 * FT } });
+      m.ok({ type: "set_element_class", elementIds: ["d1"], classId: "zzrc.door" });
+    });
+    cut(m, [high], { ...(what === "type" ? { typeId: "t" as Wall["typeId"] } : { values: { "material.id": "project.finish" } }) } as Partial<Wall>);
+    expect(hard(pipe(m, [{ x: 4200, y: 900 }, { x: 4200, y: 60 }], 2300, 50))).toEqual(["d-s1+d1"]);
+    const engine = engineFor(m.head);
+    const pairs = () => engine.check({ config: config({ ruleset: "coordination" }), onlyRules: ["clash-hard"] }).map((f) => [...f.elementIds].sort().join("+")).sort();
+    expect(pairs()).toEqual(["d-s1+d1"]);
+    for (const [solid, found] of [[false, ["d-s1+w"]], [true, ["d-s1+d1"]]] as const) {
+      const ids = turn(solid);
+      expect(ids).toHaveLength(1);
+      engine.advance(m.head, ids);
+      expect(pairs()).toEqual(found);
+    }
+  }));
 });
