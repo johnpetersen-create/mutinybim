@@ -32,6 +32,7 @@ import {
   planCommit,
   planLevelSync,
   resolveModelLevel,
+  sheetDependsOn,
   sliceModel,
   threeWayMerge,
   type BimElement,
@@ -120,6 +121,17 @@ describe("a level stored without a partition", () => {
     expect(ids(modelLevels(sliceModel(m, interest)))).toEqual(["imp-entry", "imp-upper"]);
     const moved = ok(m, { type: "update_level", levelId: "imp-entry", elevationMm: 50 });
     expect(changesetInInterest(moved.changeset, interest)).toBe(true);
+  });
+
+  it("tells a sheet showing one level that it changed, so the sheet is drawn again", () => {
+    let m = imported();
+    for (const c of [
+      { type: "create_view", viewId: "v", name: "Upper 3D", viewType: "three_d", props: { level: "Upper", scale: 50 } },
+      { type: "create_sheet", sheetId: "s", number: "A-901", name: "Upper" },
+      { type: "place_viewport", viewportId: "vp", sheetId: "s", viewId: "v", center: { x: 300, y: 300 } },
+    ] satisfies Command[]) m = ok(m, c).model;
+    const moved = ok(m, { type: "update_level", levelId: "imp-upper", elevationMm: 3900 }).model;
+    expect(sheetDependsOn(m, "s")("imp-upper", moved.elements["imp-upper"])).toBe(true);
   });
 
   it("isn't rewritten by being read, and moving it changes only what was asked", () => {
