@@ -236,7 +236,7 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
 type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
 
 /** What a piece of a body says of its own surface; `elementSurfaces` decides what it shows. */
-type PieceRef = { readonly [K in keyof Pick<SurfacePiece, "group" | "materialId">]?: SurfacePiece[K] | undefined };
+export type PieceRef = { readonly [K in keyof Pick<SurfacePiece, "group" | "materialId">]?: SurfacePiece[K] | undefined };
 
 /** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
 class MeshBuilder {
@@ -854,6 +854,20 @@ function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface): 
   };
 }
 
+/**
+ * What each piece of an element's body looks like in an exported file, by what the piece says of itself: the color,
+ * see-through share and name the 3D editor shows there. The mesh and IFC writers both read it, so their files agree.
+ * Call it inside the model's add-on scope (`withModelPacks`).
+ */
+export function elementExportMaterials(model: ModelState, el: BimElement): (ref: PieceRef) => ExportMaterial {
+  const surfaceOf = elementSurfaces(model, el);
+  return (ref) => {
+    // A piece naming a material the model doesn't have shows the element's own.
+    const materialId = ref.materialId && (isPartMaterialRef(ref.materialId) || materialIn(model.elements, ref.materialId)) ? ref.materialId : undefined;
+    return exportMaterialOf(model, el, surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) }));
+  };
+}
+
 const NON_GEOMETRIC_KERNEL_KINDS: ReadonlySet<string> = new Set([
   "level",
   "grid",
@@ -1190,11 +1204,9 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materials: ExportMaterial[] = [];
 
   const materialIndexesOf = (el: BimElement): ((ref: PieceRef) => number) => {
-    const surfaceOf = elementSurfaces(model, el);
+    const materialOfPiece = elementExportMaterials(model, el);
     return (ref) => {
-      // A piece naming a material the model doesn't have shows the element's own.
-      const materialId = ref.materialId && (isPartMaterialRef(ref.materialId) || materialIn(model.elements, ref.materialId)) ? ref.materialId : undefined;
-      const material = exportMaterialOf(model, el, surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) }));
+      const material = materialOfPiece(ref);
       let index = materialMap.get(material.id);
       if (index === undefined) {
         index = materials.push(material) - 1;

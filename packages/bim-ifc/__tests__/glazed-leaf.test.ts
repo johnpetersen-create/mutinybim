@@ -64,6 +64,9 @@ function convert(input: string, rotationDeg = 0) {
   return { model: landed.model, door, parts };
 }
 
+/** How see-through a pane with no material goes out: what the 3D editor shows. */
+const CLEAR = 0.64;
+
 /** Read dimensions and transparency from the actual Body of the sole IfcDoor. */
 function doorBody(file: StepFile, operation: string) {
   const doors = ofType(file, "IFCDOOR");
@@ -91,7 +94,7 @@ it.each([0, 90])("keeps a styled pane separate from its opaque frame through IFC
   expect(parts.some((p) => p.look !== "glazing")).toBe(true);
   const { file, text: output } = exported(model);
   const transparencies = doorBody(file, "SINGLE_SWING_LEFT").map(([, , , transparency]) => transparency);
-  expect(transparencies).toEqual(parts.map((p) => p.look === "glazing" ? 0.72 : 0));
+  expect(transparencies).toEqual(parts.map((p) => p.look === "glazing" ? CLEAR : 0));
   // The direct Body styles must also work in a file stripped of the native property.
   expect(output).toContain("'GlazedLeaf'");
   expect(output).not.toContain("'GlazingDividers'");
@@ -122,7 +125,7 @@ it("keeps divided glazing and its opaque bars on one hosted swing door through n
   expect(body).toHaveLength(7 + 3 + 4); // frame and rails, bars, panes
   expect(body).toEqual(expect.arrayContaining([
     [30, 45, 1870, 0], [258, 45, 30, 0], [492, 45, 30, 0],
-    [258, 6, 733, 0.72], [258, 6, 1107, 0.72], [492, 6, 733, 0.72], [492, 6, 1107, 0.72],
+    [258, 6, 733, CLEAR], [258, 6, 1107, CLEAR], [492, 6, 733, CLEAR], [492, 6, 1107, CLEAR],
   ]));
   expect(output).toContain("'GlazingDividers'");
   const again = convert(output);
@@ -137,7 +140,7 @@ it("keeps the opaque control opaque on import and export", () => {
   expect(door.values?.[KEY]).toBeUndefined();
   expect(parts.some((p) => p.look === "glazing")).toBe(false);
   const { file, text: output } = exported(model);
-  expect(ofType(file, "IFCSTYLEDITEM")).toHaveLength(0);
+  expect(doorBody(file, "SINGLE_SWING_LEFT").map(([, , , transparency]) => transparency)).toEqual([0]);
   expect(convert(output).parts.some((p) => p.look === "glazing")).toBe(false);
 });
 
@@ -175,10 +178,10 @@ it("exports a storefront's double door as two framed panes, and a solid pair as 
   };
   const before = m.head;
   const transparencies = doorBody(door({}), "DOUBLE_DOOR_SINGLE_SWING").map(([, , , t]) => t);
-  expect(transparencies.filter((t) => t === 0.72)).toHaveLength(2);
+  expect(transparencies.filter((t) => t === CLEAR)).toHaveLength(2);
   expect(transparencies.filter((t) => t === 0)).toHaveLength(3 + 2 * 4);
   m.head = before;
-  expect(ofType(door({ [KEY]: false }), "IFCSTYLEDITEM")).toHaveLength(0);
+  expect(doorBody(door({ [KEY]: false }), "DOUBLE_DOOR_SINGLE_SWING").map(([, , , t]) => t)).toEqual([0]);
 });
 
 describe("a door drawn with glass, whatever its operation", () => {
@@ -195,7 +198,7 @@ describe("a door drawn with glass, whatever its operation", () => {
     return { parts, ...exported(m.head) };
   };
   const heights = (parts: readonly ClassSolidPart[]) =>
-    parts.map(({ shape, look }) => [shape.form === "prism" ? Math.round(shape.z1 - shape.z0) : null, look === "glazing" ? 0.72 : 0]);
+    parts.map(({ shape, look }) => [shape.form === "prism" ? Math.round(shape.z1 - shape.z0) : null, look === "glazing" ? CLEAR : 0]);
 
   // [operation, parts drawn in a storefront, panes among them]
   it.each([
@@ -216,7 +219,7 @@ describe("a door drawn with glass, whatever its operation", () => {
 
   it("keeps the glass beside a solid leaf in an ordinary wall, and doesn't read the leaf back as glazed", () => {
     const { parts, file, text: output } = hosted("SWING_FIXED_LEFT", false);
-    expect(doorBody(file, "SWING_FIXED_LEFT").filter(([, , , clear]) => clear === 0.72)).toHaveLength(1);
+    expect(doorBody(file, "SWING_FIXED_LEFT").filter(([, , , clear]) => clear === CLEAR)).toHaveLength(1);
     const back = convert(output);
     expect(back.door.values?.[KEY]).toBeUndefined();
     expect(heights(back.parts)).toEqual(heights(parts));
@@ -232,7 +235,7 @@ it("sends a door type's bottom rail height out in the body and as a property, an
   m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", typeId: "type", s: 1900, side: 1, size: { widthMm: 1000, heightMm: 2100 } });
   const { file, text: output } = exported(m.head);
   // The 780 mm clear width: the bottom rail, the 60 mm top rail, and the pane between them.
-  expect(doorBody(file, "SINGLE_SWING_LEFT").filter(([width]) => width === 780)).toEqual([[780, 45, 255, 0], [780, 45, 60, 0], [780, 6, 1735, 0.72]]);
+  expect(doorBody(file, "SINGLE_SWING_LEFT").filter(([width]) => width === 780)).toEqual([[780, 45, 255, 0], [780, 45, 60, 0], [780, 6, 1735, CLEAR]]);
   expect(output).toMatch(/'BottomRailHeight',\$,IFC\w+\(255\.?\)/);
   const again = convert(output);
   const { elements } = m.head;
@@ -249,7 +252,7 @@ it("sends a door type's stile width out in the body and as a property, and reads
   const body = doorBody(file, "SINGLE_SWING_LEFT");
   // Two 125 mm stiles, and between them the 120 mm bottom rail, the matching top rail and the pane.
   expect(body.filter(([width]) => width === 125)).toHaveLength(2);
-  expect(body.filter(([width]) => width === 650)).toEqual([[650, 45, 120, 0], [650, 45, 125, 0], [650, 6, 1805, 0.72]]);
+  expect(body.filter(([width]) => width === 650)).toEqual([[650, 45, 120, 0], [650, 45, 125, 0], [650, 6, 1805, CLEAR]]);
   expect(output).toMatch(/'StileWidth',\$,IFC\w+\(125\.?\)/);
   const { elements } = m.head;
   expect(convert(output).parts).toEqual(classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry()));
@@ -277,15 +280,15 @@ it("a door's glass goes out in the colour and transparency of the material it na
     const rgb = file.entities.get(ref(shade, 0))!;
     return [num(rgb, 1), num(rgb, 2), num(rgb, 3), num(shade, 1)].map((v) => Math.round((v ?? NaN) * 1000) / 1000);
   }));
-  const frame = [0.12, 0.12, 0.12, 0];
-  // Control: glass with no material keeps the look it always had.
-  expect(colours(exported(m.head).file)).toEqual(expect.arrayContaining([[0.55, 0.8, 0.92, 0.72], frame]));
+  const frame = [0.235, 0.227, 0.216, 0];
+  // Control: glass with no material shows as it does in the 3D editor.
+  expect(colours(exported(m.head).file)).toEqual(expect.arrayContaining([[0.482, 0.663, 0.769, CLEAR], frame]));
   m.ok({ type: "set_element_values", elementIds: ["door"], values: { [MATERIAL_GLAZING_ID_KEY]: "architecture.clear_glazing" } });
   const { file, text: output } = exported(m.head);
   const named = colours(file);
   // #c8e0ee at 0.32 opacity.
   expect(named).toEqual(expect.arrayContaining([[0.784, 0.878, 0.933, 0.68], frame]));
-  expect(named).not.toContainEqual([0.55, 0.8, 0.92, 0.72]);
+  expect(named).not.toContainEqual([0.482, 0.663, 0.769, CLEAR]);
   // The file names the material, and the door still reads back as glazed.
   expect(output).toContain("'material.glazing_id'");
   expect(convert(output).parts.filter((p) => p.look === "glazing")).toHaveLength(1);

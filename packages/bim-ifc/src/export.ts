@@ -8,6 +8,8 @@ import {
   activeClassRegistry,
   activeServiceRegistry,
   classSolidsOf,
+  hasClassSolids,
+  shapeMaterial,
   unionPlanRegion,
   componentBaseMm,
   componentHeightMm,
@@ -74,6 +76,7 @@ import {
   meshFileBodyOf,
   meshFileExact,
   partBodyMeshes,
+  partMaterialMeshes,
   phaseStatusAt,
   pipeMaterialOf,
   placementOf,
@@ -159,7 +162,9 @@ import { str255 } from "./labels";
 import { isIfc4Terrain, IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { measureOf, UnitSet } from "./units";
-import { StyledMaterialWriter } from "./material-style";
+import { elementExportMaterials } from "@permitzip/bim-kernel/formats";
+import { classPieces, kindPiece, largestPiece, modeledPiece, primitivePieces, type BodyPiece } from "./body-pieces";
+import { BodyStyleWriter, StyledMaterialWriter, bodyItems } from "./material-style";
 import { ClassificationWriter } from "./classification-export";
 import { MaterialLayerWriter, flatLayerPlace, wallLayerPlace, type LayerPlace } from "./material-layers";
 import { writeWorkSchedule, type IfcWorkScheduleReport } from "./work-schedule";
@@ -273,6 +278,8 @@ export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
 
 /** Records the exporter writes in their own way (spatial tree, groups, ports). */
 const STRUCTURE_KINDS = new Set(["organization", "site", "level", "space", "room", "zone", "mep_system", "service_link", "load_point"]);
+/** Products whose shape is a hole, a divider or a reference line, not a surface. */
+const COLOURLESS_ENTITIES: ReadonlySet<string> = new Set(["IfcOpeningElement", "IfcVoidingFeature", "IfcVirtualElement", "IfcAnnotation", "IfcAlignment"]);
 /** Physical kinds that are drawing aids, not built things: a work plane parts are hosted on. */
 const DRAWING_AID_KINDS = new Set(["mounting_plane"]);
 
@@ -1078,6 +1085,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       console.error(`[bim-ifc] a record's writer threw; the record ${what} left out of the file`, { elementId: el.id, kind: el.kind, err });
       g.dropFrom(from);
       geo.dropFrom(from);
+      bodyStyles.dropFrom(from);
       if (axisContext && axisContext.ref > from) axisContext = undefined;
       guids.undo();
       warnings.length = warned;
@@ -1105,6 +1113,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const context = g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", [$, str("Model"), { int: 3 }, real(1e-5), world, g.add("IFCDIRECTION", [list([real(north.x), real(north.y)])])]);
   const bodyContext = g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Body"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const geo = new GeometryWriter(g, bodyContext, schema !== IFC4_ARCHITECTURE_SCHEMA);
+  const bodyStyles = new BodyStyleWriter(g, str255);
   let axisContext: StepRef | undefined;
   const siteRecord = els["site"];
   if (siteRecord?.kind === "site") {
@@ -1511,6 +1520,44 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const own = ownMaterial(id);
     return own ? styledMaterials.ref(own) : materialRef(materialIn(els, id)?.name ?? id);
   });
+  /**
+   * Give each shape of a body the colour the 3D editor shows there. `pieces`: what the shapes are, in the order they
+   * were written; a body written as fewer or other shapes (a box around a part) takes its largest piece's. A look that
+   * can't be read leaves the body with no colour, never out of the file.
+   */
+  const paintBody = (el: BimElement, body: StepRef | null, pieces: readonly BodyPiece[]): void => {
+    const items = body ? bodyItems(g, body) : [];
+    if (items.length === 0) return;
+    let looks: readonly ReturnType<ReturnType<typeof elementExportMaterials>>[];
+    try {
+      const lookOf = elementExportMaterials(model, el);
+      const largest = lookOf(largestPiece(pieces));
+      looks = items.map((_, i) => (pieces.length === items.length ? lookOf(pieces[i] ?? {}) : largest));
+    } catch (err) {
+      console.error("[bim-ifc] a record's colour did not resolve; its body is written without one", { elementId: el.id, err });
+      return;
+    }
+    items.forEach((item, i) => {
+      const look = looks[i];
+      if (look) bodyStyles.paint(item, look);
+    });
+  };
+  /**
+   * What a body's shapes are when its own writer didn't say: the class's parts, else the kind's body, as the 3D editor
+   * draws them. The body a file measures can be another one that names no finish (a grading surface's solid under its turf).
+   */
+  const piecesOf = (el: BimElement): readonly BodyPiece[] => {
+    try {
+      const parts = hasClassSolids() ? classSolidsOf(el, { elements: els, floorMm: 0 }, registry) : null;
+      if (parts?.length) return classPieces(parts);
+      const shape = kindRowOf(el.kind)?.solid?.(el, { elements: els, floorMm: 0, detail: "fine" });
+      if (shape) return [kindPiece(shape)];
+    } catch (err) {
+      console.error("[bim-ifc] a drawn body did not resolve; the record takes its kind's colour", { elementId: el.id, err });
+    }
+    // A door or window nothing draws is one closed panel or pane.
+    return el.kind === "opening" ? [{ group: el.openingType === "window" ? "glazing" : "closure", areaMm2: 0 }] : [];
+  };
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
     const c = contained.get(structureKey) ?? { structure, structureGuid, items: [] };
@@ -1723,6 +1770,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // The R-value as the model holds it: the file has no unit for it, so the label names the one it is in.
     if (insulation.rValue !== undefined) bag.set("MutinyBIM_Insulation", { kind: "number", name: "R-value (h·ft²·°F/Btu)", value: insulation.rValue });
     attachSets(ref, guid, `insulation:${el.id}`, bag);
+    paintBody(el, body, [{ group: "insulation", areaMm2: 0 }]);
     return { ref, material };
   };
 
@@ -1755,6 +1803,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const coverings: Array<{ readonly ref: StepRef; readonly material: string | null }> = [];
     /** Where its material layers lie in its placement, or why that can't be said (a wall, slab or roof). */
     let layerPlace: LayerPlace | "side" | "shape" = "shape";
+    /** What the body's shapes are, for their colours, where its writer knows better than its class (`piecesOf`). */
+    let pieces: readonly BodyPiece[] | undefined;
 
     if (el.kind === "part") {
       const type = partTypeOf(el);
@@ -1814,9 +1864,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               if (file && !fileMesh) throw new Error("Its mesh file has no body to write.");
               body = fileMesh ? geo.meshes([{ positions: mountedPositions(fileMesh.positions, el.mount), indices: fileMesh.indices }], true, true)
                 : geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
+              pieces = [modeledPiece(partMaterialMeshes(type.definition, el.values, "fine"))];
             } else if (!body) {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const solids = resolveGeometry(type.definition, el.values);
+              pieces = primitivePieces(solids);
               // One upright prism or cylinder, placed as drawn, is written as itself; anything else as its box.
               const [only] = solids;
               if (!type.definition.model && !el.mount && solids.length === 1 && only?.kind === "extrusion") body = geo.prism(only.profile, only.z, only.height);
@@ -1933,7 +1985,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (el.openingType === "door" || el.openingType === "window") {
           const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
           if (parts && (activePocket(el) || parts.some(p => p.look === "glazing"))) {
-            body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle, materialIn(els, parts.find((p) => p.look === "glazing")?.materialId));
+            body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
           // Its frame fills the hole, so in one that reaches further past one end its middle is not the middle of its body.
           const cut = openingCutOf(el, els);
@@ -2274,6 +2326,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const down = (q: Vec3): Vec3 => linear ? linearPoint(linear, q) : { x: q.x, y: q.y, z: q.z - floorMm };
         try {
           const shape = solidFace?.(el, { elements: els, floorMm, whole: true });
+          if (shape && shapeMaterial(shape)) pieces = [kindPiece(shape)];
           if (!solidFace && line) {
             const path = line(el, els);
             if (path) body = geo.polyline3d(context, path.map(down));
@@ -2484,6 +2537,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
     }
     attachSets(product.ref, product.guid, el.id, bag, cls.entity);
+    // A hole, a room divider and a line are not surfaces anyone sees.
+    if (!COLOURLESS_ENTITIES.has(cls.entity)) {
+      const plain = el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting";
+      paintBody(el, product.body ?? null, pieces ?? (plain ? [] : piecesOf(el)));
+    }
     // Its material layers (a wall's, slab's or roof's): the IFC4 architecture profile writes no materials.
     // A wall's or slab's thickness, or an add-on kind's stated one (a roof's).
     const layerThickness = el.kind === "wall" || el.kind === "slab" ? el.thickness : el.kind === "ceiling" ? null : numberField(el, "thicknessMm");
@@ -2632,6 +2690,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const solids = sharedSolids.get(el.id);
         const body = voidBox ? geo.box(voidBox.min, voidBox.max)
           : solids && o.ownerSolids && placement ? geo.solids(o.ownerSolids.flatMap((i) => solids[i] ?? [])) : null;
+        if (solids && o.ownerSolids && !isVoid) paintBody(el, body, primitivePieces(o.ownerSolids.flatMap((i) => solids[i] ?? [])));
         if (isVoid && !body) warn(`${el.id}: the model has no size for the hole it cuts, so its host is not cut there in the file. Check its width, its height and the thickness of what it is in, then export again`);
         const ref = g.add(o.entity.toUpperCase(), [str(guid), $, opt(o.name), $, $, placement ?? $, body ?? $, $, ...tail]);
         if (o.useOwnerBody && owner?.body) {

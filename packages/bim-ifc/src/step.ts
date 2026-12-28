@@ -108,6 +108,11 @@ export class StepGraph {
     this.entities[to.ref - 1] = { ...dst, attrs: dst.attrs.map((a, i) => i === index ? value : a) };
   }
 
+  /** What a handle holds; undefined once dropped. */
+  entity(handle: StepRef): StepEntity | undefined {
+    return this.entities[handle.ref - 1] ?? undefined;
+  }
+
   /** How many handles have been given out. Read before a record is written, it is the mark `dropFrom` takes. */
   get size(): number {
     return this.entities.length;

@@ -1,6 +1,5 @@
-import { geometryAt, parseHexColor, type MaterialDef, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, raw, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
-import { transparencyFromOpacity } from "./material-opacity";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -474,15 +473,15 @@ export class GeometryWriter {
     return solids.length ? this.shape(...solids) : null;
   }
 
-  /** Registered rectangular frame and glass parts in the opening's local coordinates. `glassLook`: the glass's own material, when one is named. */
-  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number, glassLook: MaterialDef | null = null): StepRef | null {
+  /** Registered rectangular frame and glass parts in the opening's local coordinates, one shape each in the order given. */
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
     if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     // Along an axis exactly, a half turn's 1e-16 would put noise in every size.
     const square = (v: number) => (Math.abs(v - Math.round(v)) < 1e-12 ? Math.round(v) : v);
     const c = square(Math.cos(a)), s = square(Math.sin(a));
     const boxes = [];
-    for (const { shape, look } of parts) {
+    for (const { shape } of parts) {
       if (shape.form !== "prism" || shape.outline.length !== 4) return null;
       const xs = shape.outline.map((p) => (p.x - origin.x) * c + (p.y - origin.y) * s);
       const ys = shape.outline.map((p) => (p.y - origin.y) * c - (p.x - origin.x) * s);
@@ -491,27 +490,12 @@ export class GeometryWriter {
       if (max.x - min.x <= EPS || max.y - min.y <= EPS || max.z - min.z <= EPS) return null;
       const between = (v: number, lo: number, hi: number) => v > lo + 1e-5 && v < hi - 1e-5;
       if (xs.some((x) => between(x, min.x, max.x)) || ys.some((y) => between(y, min.y, max.y))) return null;
-      boxes.push({ min, max, glass: look === "glazing" });
+      boxes.push({ min, max });
     }
-    const glazed = boxes.some(box => box.glass);
-    // The native look distinguishes clear and opaque parts. These presentation
-    // styles carry that distinction without inventing optical property values.
-    const style = (rgb: number[], transparency: number) => {
-      const colour = this.g.add("IFCCOLOURRGB", [$, ...rgb.map(real)]);
-      const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
-      return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
-    };
-    const named = glassLook && parseHexColor(glassLook.color);
-    const glass = !glazed ? null
-      : glassLook && typeof named === "number" ? style([16, 8, 0].map((shift) => ((named >> shift) & 0xff) / 255), transparencyFromOpacity(glassLook.opacity ?? 1))
-        : style([0.55, 0.8, 0.92], 0.72);
-    const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
     const items: StepRef[] = [];
     for (const box of boxes) {
       const item = this.boxItem(box.min, box.max);
       if (!item) return null;
-      const appearance = box.glass ? glass : frame;
-      if (appearance) this.g.add("IFCSTYLEDITEM", [item, list([appearance]), $]);
       items.push(item);
     }
     return this.shape(...items);

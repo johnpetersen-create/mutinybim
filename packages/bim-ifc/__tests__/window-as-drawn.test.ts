@@ -134,5 +134,6 @@ it("a file that says none of it, as one box, comes in measured as before", () =>
 
 it("writes a window as drawn in the IFC4 architecture profile too", () => {
   const { text } = exportIfc4Architecture({ model: model({}), project: PROJECT, timeStamp: "2026-11-04T00:00:00" });
-  expect(text.match(/IFCSTYLEDITEM\(/g)?.length).toBe(6);
+  // The window's six solids and the wall.
+  expect(text.match(/IFCSTYLEDITEM\(/g)?.length).toBe(7);
 });
