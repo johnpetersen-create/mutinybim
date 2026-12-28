@@ -3,7 +3,7 @@ import { cross, dot, sub, unit } from "../geometry";
 import { lineNameOf, openingNameOf } from "../joins/hosted-openings";
 import { hasCuts } from "../joins/keep-recesses";
 import { lineMeetingsOf } from "../joins/solve";
-import { wallBaseAtMm, wallSpan } from "../placement/wall-span";
+import { wallBaseAtMm, wallBodyProfile, wallProfileCoversBand, wallProfileStretch, wallSpan } from "../placement/wall-span";
 import { hostedIds } from "../qto/hosted";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, ModelState, Wall, WallRecess } from "../types";
@@ -38,7 +38,9 @@ const WHY: Readonly<Record<UnfitCut["reason"], string>> = {
 function cutOff(wall: Wall, r: CutRecess): boolean {
   // The list can hold anything: a neighbour in it may be null.
   const stored = wall.cuts?.find((c): c is WallRecess => isCut(c) && c.id === r.id && c.kind === "recess");
-  return stored !== undefined && (r.a - (stored.fromMm ?? r.a) > TOUCHING_MM || (stored.toMm ?? r.b) - r.b > TOUCHING_MM || stored.topMm - stored.bottomMm - (r.hi - r.lo) > TOUCHING_MM);
+  if (!stored) return false;
+  if (r.a - (stored.fromMm ?? r.a) > TOUCHING_MM || (stored.toMm ?? r.b) - r.b > TOUCHING_MM || stored.topMm - stored.bottomMm - (r.hi - r.lo) > TOUCHING_MM) return true;
+  return wallBodyProfile(wall) !== null && !wallProfileCoversBand(wallProfileStretch(wall, r.a, r.b, wall.height), r.footMm + r.lo, r.footMm + r.hi);
 }
 
 interface OpeningOverlap {

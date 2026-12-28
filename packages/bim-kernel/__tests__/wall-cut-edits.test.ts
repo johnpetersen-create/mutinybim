@@ -672,6 +672,31 @@ describe("a door and a recess in each other's way", () => {
     expect(answer(m.head, sill(["t", "e"], 1000))).toContain(words);
   });
 
+  it("checks the wall's height where the recess is, including a step exactly at its end", () => {
+    const { head } = room();
+    const point = (atMm: number, topMm: number) => ({ atMm, baseMm: 0, topMm });
+    const profiled = (end: number, top: number): ModelState => {
+      const bodyProfile = [point(0, top), point(end, top), point(end, 3000), point(6000, 3000)];
+      return { ...head, elements: { ...head.elements, "w-1": { ...wallOf(head), bodyProfile } } };
+    };
+    // The recess runs from 1000 to 1800, and from 500 to 1500 above its foot.
+    const lowered = profiled(1800, 400);
+    expect(wallCutsOf(lowered.elements, wallOf(lowered))).toEqual({ recesses: [], unfit: [{ id: "r", reason: "outside_wall" }] });
+    expect(recessNotes(head, lowered, [wallOf(head).id])).toEqual([expect.stringContaining("is no longer cut")]);
+    const partly = profiled(1400, 400);
+    expect(recessNotes(head, partly, [wallOf(head).id])).toEqual([expect.stringContaining("only part of it is cut")]);
+    const whole = profiled(1000, 400);
+    expect(recessProblems(whole.elements, wallOf(whole))).toEqual([]);
+  });
+
+  it("reports a top that only clips the low end of a recess on a slope", () => {
+    const { head } = room();
+    // The wall top rises from 1400 to 1720 across the 1500 high head of the recess.
+    const bodyProfile = [{ atMm: 0, baseMm: 0, topMm: 1000 }, { atMm: 6000, baseMm: 0, topMm: 3400 }];
+    const wall = { ...wallOf(head), bodyProfile };
+    expect(recessProblems({ ...head.elements, "w-1": wall }, wall).map((p) => p.problem)).toEqual(["cut_off"]);
+  });
+
   it("reads both at their own place on a sloping foot", () => {
     const foot = { bodyProfile: [{ atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 6000, baseMm: 1200, topMm: 4200 }] };
     const m = room([]);
