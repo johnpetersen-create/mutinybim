@@ -1,4 +1,4 @@
-import { linkedCategoryOf, linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS } from '@permitzip/bim-kernel'
+import { classesCoveredBy, linkedCategoryOf, linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS } from '@permitzip/bim-kernel'
 import { linkedCategoryNoun } from './linked-category-names'
 import type { LinkedDisplay } from './use-linked-display'
 
@@ -7,8 +7,8 @@ import type { LinkedDisplay } from './use-linked-display'
  * architect's IFC): the view hides that one element by its IFC GlobalId, and
  * the rest of its category still draws (an old rooftop unit proxy goes; the
  * trees, trim and gutters modelled as proxies stay). Hide category hides its
- * whole category for that link, as the linked model panel does: every wall for a
- * standard-case wall, and the menu says so first. Both save through
+ * whole category for that link, as the linked model panel does: every wall,
+ * however the file writes it, and the menu says so first. Both save through
  * the view's linked model display, so drawings and prints follow. Pure, so the
  * menu is tested without a canvas.
  */
@@ -39,8 +39,8 @@ export function linkedPickVisibility(
   const globalId = linkedGlobalIdSchema.safeParse(pick.globalId).success ? pick.globalId : null
   const ifcClass = pick.properties?.ifcClass?.toUpperCase() ?? null
   const category = ifcClass ? linkedCategoryOf(ifcClass) : null
-  // Picked as one of the classes the category covers: say that the rest go too.
-  const categoryLabel = category && category !== ifcClass ? `${category}: all ${linkedCategoryNoun(category)}` : category
+  // The category covers other classes: say that they go too, whichever of them was picked.
+  const categoryLabel = category && classesCoveredBy(category).length > 0 ? `${category}: all ${linkedCategoryNoun(category)}` : category
   const entry = id ? display.entry(id) : null
   const already = entry && globalId ? entry.resolved.hiddenElements.includes(globalId) : false
   const elementBlocked = !id || !pick.properties ? NOT_READ

@@ -166,6 +166,12 @@ describe('right-click › Hide category', () => {
     expect(saved).toEqual([{ visible: true, halftone: true, categories: { [category]: hidden } }])
   })
 
+  it('on a plain wall says that every wall goes, and on a class that covers no other just names it', () => {
+    const untouched: ReferenceDisplay = { visible: true, halftone: true }
+    expect(hideCategory('IfcWall', untouched).action.label).toBe('Hide category (IFCWALL: all walls) in this view')
+    expect(hideCategory('IfcPipeSegment', untouched).action.label).toBe('Hide category (IFCPIPESEGMENT) in this view')
+  })
+
   it('is blocked when the category already hides the picked class', () => {
     expect(hideCategory('IfcWallStandardCase', { visible: true, halftone: true, categories: { IFCWALL: hidden } }).action.blocked).toMatch(/already hidden/)
   })
