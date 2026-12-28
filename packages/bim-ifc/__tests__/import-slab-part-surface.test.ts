@@ -12,7 +12,7 @@
  * deck's open edge passed as its guard.
  */
 import { MeshCache } from "@permitzip/bim-geometry";
-import { builtinPartType, executeCommand, landImport, meshFileBodies, meshFileBodyOf, partIsSlab, setPartMeshProvider, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { builtinPartType, executeCommand, landImport, meshFileBodies, partIsSlab, setPartMeshProvider, withModelInForce, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { IndexState } from "../../bim-lint/src/index-state";
@@ -86,7 +86,7 @@ function landed(ifc: string, more: readonly Command[] = []): ModelState {
   const host = hostModel(LEVELS);
   const plan = importIfc(ifc, { model: host, referenceId: "ref", sourceKey: "surface", sourceId: "v1", label: "Other tool", disciplines: ["architecture"], meshFiles: true });
   lastMeshFiles = [...(plan.meshFiles ?? [])];
-  for (const [digest, bytes] of lastMeshFiles) meshFileBodies.add(digest, bytes);
+  for (const [digest, bytes] of lastMeshFiles) meshFileBodies.add(host.modelId, digest, bytes);
   expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
   const land = withUpgradePolicy(() => true, () => landImport(host, plan.records));
   expect(land.dropped).toEqual([]);
@@ -126,8 +126,8 @@ function asLinked(model: ModelState): { model: ModelState; linked: LinkedModelIn
   const parts = slabParts(model);
   const elements = { ...model.elements };
   const linked = parts.map((part) => {
-    const shape = elementShape(model.elements, part, () => 0)!;
-    const plan = shape.pieces().flatMap((piece) => piece.points.map((q) => ({ x: q.x, y: q.y })));
+    const shape = withModelInForce(model.modelId, () => elementShape(model.elements, part, () => 0))!;
+    const plan = withModelInForce(model.modelId, () => shape.pieces()).flatMap((piece) => piece.points.map((q) => ({ x: q.x, y: q.y })));
     const { min, max } = shape.box;
     delete elements[part.id];
     delete elements[part.typeId];
@@ -387,7 +387,7 @@ describe("parts' shapes arriving after the checks have read the model", () => {
     const placed = () => withPackSet(packs, () => kept.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment", "outside-building"] }).map((f) => `${f.rule} ${f.elementIds.join(",")}`).sort());
     // No file: the plate has no shape, so nothing holds the unit up.
     expect(placed()).toEqual(["floating-equipment u", "outside-building u"]);
-    for (const [digest, bytes] of files) meshFileBodies.add(digest, bytes);
+    for (const [digest, bytes] of files) meshFileBodies.add(model.modelId, digest, bytes);
     expect(placed()).toEqual([]);
   });
 
@@ -401,12 +401,16 @@ describe("parts' shapes arriving after the checks have read the model", () => {
     const opts = { config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment", "outside-building"] };
     const named = (found: readonly Finding[]) => found.map((f) => `${f.rule} ${f.elementIds.join(",")}`).sort();
     const reread = jest.spyOn(IndexState.prototype, "readNewShapes");
+    // A clock that moves on at each reading, so every step of the check is a turn of its own.
+    let ms = 0;
+    const clock = jest.spyOn(performance, "now").mockImplementation(() => (ms += 10));
     const steps = kept.checkSteps(opts);
     let step = withPackSet(packs, () => steps.next());
     expect(step.done).toBe(false);
     // The file arrives between two steps of the check.
-    for (const [digest, bytes] of files) meshFileBodies.add(digest, bytes);
+    for (const [digest, bytes] of files) meshFileBodies.add(model.modelId, digest, bytes);
     while (!step.done) step = withPackSet(packs, () => steps.next());
+    clock.mockRestore();
     expect(reread).not.toHaveBeenCalled();
     expect(named(step.value)).toEqual(["floating-equipment u", "outside-building u"]);
     expect(named(withPackSet(packs, () => kept.check(opts)))).toEqual([]);
@@ -425,7 +429,7 @@ describe("parts' shapes arriving after the checks have read the model", () => {
     expect(reread).not.toHaveBeenCalled();
     // The file loaded again (taken away and given back): two changes, read once when next checked.
     meshFileBodies.clear();
-    meshFileBodies.add(...lastMeshFiles[0]!);
+    meshFileBodies.add(model.modelId, ...lastMeshFiles[0]!);
     edge2(kept);
     edge2(kept);
     expect(reread).toHaveBeenCalledTimes(1);
@@ -443,8 +447,9 @@ describe("a mesh-file part before the geometry engine loads", () => {
     setPartMeshProvider(null);
     const model = landed(file([hip]));
     const [part] = slabParts(model);
-    const shape = elementShape(model.elements, part!, () => 0)!;
-    const pieces = shape.pieces();
+    const shape = withModelInForce(model.modelId, () => elementShape(model.elements, part!, () => 0))!;
+    // Read in the model, as the checks read it: its files are kept for it alone.
+    const pieces = withModelInForce(model.modelId, () => shape.pieces());
     expect(pieces).toHaveLength(1);
     expect(partApproximation(pieces)).toBe("the mesh file's plan hull");
     const { min, max } = shape.box;

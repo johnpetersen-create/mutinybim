@@ -42,7 +42,7 @@ function file(entity: string, rest: string, finish = false): string {
 
 function land(ifc: string): { model: ModelState; parts: number } {
   const plan = importIfc(ifc, opts);
-  for (const [digest, bytes] of plan.meshFiles ?? []) meshFileBodies.add(digest, bytes);
+  for (const [digest, bytes] of plan.meshFiles ?? []) meshFileBodies.add(opts.model.modelId, digest, bytes);
   const landed = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records));
   expect(landed.dropped).toEqual([]);
   return { model: landed.model, parts: plan.records.filter((r) => r.kind === "part").length };

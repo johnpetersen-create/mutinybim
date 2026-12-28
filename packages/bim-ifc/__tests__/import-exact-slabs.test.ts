@@ -113,7 +113,7 @@ function boxOf(got: ReturnType<typeof read>) {
 /** Import, land, export and import again. */
 function roundTrip(ifc: string) {
   const first = read(ifc);
-  for (const [digest, bytes] of first.plan.meshFiles ?? []) expect(meshFileBodies.add(digest, bytes)).toBeNull();
+  for (const [digest, bytes] of first.plan.meshFiles ?? []) expect(meshFileBodies.add(opts.model.modelId, digest, bytes)).toBeNull();
   const landed = withUpgradePolicy(() => true, () => landImport(opts.model, first.plan.records));
   expect(landed.dropped).toEqual([]);
   const out = exportIfc({ model: landed.model, project: { id: "p", name: "Slabs" }, timeStamp: "2026-12-21T00:00:00" }).text;
